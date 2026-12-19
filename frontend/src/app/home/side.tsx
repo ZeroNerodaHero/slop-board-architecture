@@ -2,17 +2,9 @@ import { type CSSProperties, type RefObject, useLayoutEffect, useMemo, useRef, u
 import { Link } from 'react-router-dom'
 
 import { useBoards } from '@/app/board/data'
-import { type Box, fit, label, type Listed, W } from '@/app/home/treemap'
+import { type Box, fit, grouped, label, type Listed, W } from '@/app/home/treemap'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { compactCount, counted } from '@/utils/count'
-
-const GROUPS: { name: string; slugs: string[] }[] = [
-  { name: 'japanese culture', slugs: ['anime'] },
-  { name: 'video games', slugs: ['games'] },
-  { name: 'interests', slugs: ['tech', 'auto', 'music'] },
-  { name: 'other', slugs: ['soc'] },
-  { name: 'misc', slugs: ['meta', 'random'] }
-]
 
 const BLOCK =
   'absolute block overflow-hidden rounded-card border border-backgroundSecondary bg-[hsl(var(--h)_38%_20%)] font-code text-[hsl(var(--h)_55%_62%)] outline-none hover:border-[hsl(var(--h)_55%_62%)] hover:bg-[hsl(var(--h)_44%_27%)] focus-visible:border-[hsl(var(--h)_55%_62%)] focus-visible:bg-[hsl(var(--h)_44%_27%)]'
@@ -87,16 +79,7 @@ function BoardMap({ groups }: { groups: Listed[] }) {
 
 export function BoardCats() {
   const boards = useBoards().data?.boards
-  const groups = useMemo(() => {
-    const listed = boards ?? []
-    const byslug = new Map(listed.map((board) => [board.slug, board]))
-    const grouped = new Set(GROUPS.flatMap((group) => group.slugs))
-    const rest = listed.filter((board) => !grouped.has(board.slug)).map((board) => board.slug)
-    return GROUPS.map((group, i) => ({
-      name: group.name,
-      boards: (i === GROUPS.length - 1 ? [...group.slugs, ...rest] : group.slugs).flatMap((slug) => byslug.get(slug) ?? [])
-    })).filter((group) => group.boards.length)
-  }, [boards])
+  const groups = useMemo(() => grouped(boards ?? []), [boards])
   return <BoardMap groups={groups} />
 }
 

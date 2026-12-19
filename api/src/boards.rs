@@ -38,6 +38,7 @@ type HmacSha256 = Hmac<Sha256>;
 
 const SUBJECT_MAX: usize = 80;
 const BOARD_TITLE_MAX: usize = 64;
+const BOARD_CATEGORY_MAX: usize = 32;
 const FEED_DEFAULT: i64 = 40;
 const CARD_DEFAULT: i64 = 50;
 const CARD_ALL_MAX: i64 = 300;
@@ -323,6 +324,7 @@ struct BoardRow {
     strict_sfw: bool,
     auto_archive: bool,
     site_mods_only: bool,
+    category: String,
     threads: i32,
     posts: i64,
     images: i64,
@@ -333,7 +335,7 @@ fn board_json(row: &BoardRow) -> Value {
     json!({
         "slug": row.slug, "title": row.title, "description": row.description, "belong": row.belong, "dont": row.dont, "note": row.note,
         "hue": row.hue, "slots": row.slots, "bumpLimit": row.bump_limit, "postMax": row.post_max, "strictSfw": row.strict_sfw,
-        "autoArchive": row.auto_archive, "siteModsOnly": row.site_mods_only, "threads": row.threads,
+        "autoArchive": row.auto_archive, "siteModsOnly": row.site_mods_only, "category": row.category, "threads": row.threads,
         "posts": row.posts, "images": row.images, "archived": row.archived,
     })
 }
@@ -347,7 +349,7 @@ fn site_totals(boards: &[BoardRow]) -> Value {
     })
 }
 
-const BOARD_COLS: &str = "b.slug, b.name AS title, b.description, b.belong, b.dont, b.note, b.hue, b.slot_cap AS slots, b.bump_limit, b.post_max, b.strict_sfw, b.auto_archive, b.site_mods_only, b.thread_count AS threads,
+const BOARD_COLS: &str = "b.slug, b.name AS title, b.description, b.belong, b.dont, b.note, b.hue, b.slot_cap AS slots, b.bump_limit, b.post_max, b.strict_sfw, b.auto_archive, b.site_mods_only, b.category, b.thread_count AS threads,
     (SELECT count(*) + COALESCE(sum(t.reply_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint AS posts,
     (SELECT COALESCE(sum(t.image_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint AS images,
     (SELECT count(*) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NOT NULL) AS archived";
@@ -2375,6 +2377,11 @@ struct BoardWrite {
     strict_sfw: Option<bool>,
     auto_archive: Option<bool>,
     site_mods_only: Option<bool>,
+    category: Option<String>,
+}
+
+fn category_of(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
 fn slug_ok(slug: &str) -> Result<(), ApiError> {
@@ -2390,6 +2397,9 @@ fn board_write_ok(body: &BoardWrite) -> Result<(), ApiError> {
         return Err(bad());
     }
     if body.hue.is_some_and(|h| !(0..=359).contains(&h)) || body.slots.is_some_and(|n| n <= 0) || body.bump_limit.is_some_and(|n| n <= 0) || body.post_max.is_some_and(|n| !(1..=8000).contains(&n)) {
+        return Err(bad());
+    }
+    if body.category.as_deref().map(category_of).is_some_and(|c| c.chars().count() > BOARD_CATEGORY_MAX || c.chars().any(char::is_control)) {
         return Err(bad());
     }
     Ok(())
@@ -2429,8 +2439,8 @@ async fn admin_board_create(State(s): State<AppState>, headers: HeaderMap, body:
     slug_ok(&slug)?;
     let title = body.title.unwrap_or_default();
     sqlx::query(
-        "INSERT INTO boards (slug, name, description, belong, dont, note, hue, slot_cap, bump_limit, post_max, strict_sfw, auto_archive, site_mods_only, position)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, (SELECT COALESCE(max(position), 0) + 1 FROM boards))",
+        "INSERT INTO boards (slug, name, description, belong, dont, note, hue, slot_cap, bump_limit, post_max, strict_sfw, auto_archive, site_mods_only, category, position)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, (SELECT COALESCE(max(position), 0) + 1 FROM boards))",
     )
     .bind(&slug)
     .bind(title.trim())
@@ -2445,6 +2455,7 @@ async fn admin_board_create(State(s): State<AppState>, headers: HeaderMap, body:
     .bind(body.strict_sfw.unwrap_or(false))
     .bind(body.auto_archive.unwrap_or(true))
     .bind(body.site_mods_only.unwrap_or(false))
+    .bind(body.category.as_deref().map(category_of).unwrap_or_default())
     .execute(&s.db)
     .await
     .map_err(board_write_err)?;
@@ -2461,7 +2472,8 @@ async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(s
         "UPDATE boards SET
             name = COALESCE($2, name), description = COALESCE($3, description), belong = COALESCE($4, belong), dont = COALESCE($5, dont), note = COALESCE($6, note),
             hue = COALESCE($7, hue), slot_cap = COALESCE($8, slot_cap), bump_limit = COALESCE($9, bump_limit), post_max = COALESCE($10, post_max),
-            strict_sfw = COALESCE($11, strict_sfw), auto_archive = COALESCE($12, auto_archive), site_mods_only = COALESCE($13, site_mods_only)
+            strict_sfw = COALESCE($11, strict_sfw), auto_archive = COALESCE($12, auto_archive), site_mods_only = COALESCE($13, site_mods_only),
+            category = COALESCE($14, category)
          WHERE id = $1",
     )
     .bind(id)
@@ -2477,6 +2489,7 @@ async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(s
     .bind(body.strict_sfw)
     .bind(body.auto_archive)
     .bind(body.site_mods_only)
+    .bind(body.category.as_deref().map(category_of))
     .execute(&s.db)
     .await
     .map_err(board_write_err)?;
@@ -3152,6 +3165,7 @@ mod tests {
             strict_sfw: false,
             auto_archive: true,
             site_mods_only: false,
+            category: String::new(),
             threads,
             posts,
             images,
@@ -3418,6 +3432,11 @@ mod tests {
         for slug in ["meta", "random", "tech", "games", "auto", "anime", "music", "soc"] {
             assert!(sql.contains(&format!("('{slug}', ")), "{slug}");
         }
+        let filled = include_str!("../migrations/0004-board-category.sql");
+        for slug in ["meta", "random", "tech", "games", "auto", "anime", "music", "soc"] {
+            assert!(filled.contains(&format!("'{slug}'")), "{slug} has a category");
+        }
+        assert!(!filled.contains("DELETE"));
         let seed = include_str!("../../scripts/seed-boards.sql");
         assert!(seed.contains("as_account"));
         assert!(seed.contains("'seed'"));
@@ -3750,6 +3769,34 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn admin_board_category_is_saved_cleared_and_listed() {
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let bare = format!("cat{run}");
+        let filed = format!("cot{run}");
+        let create = |slug: &str, category: Option<&str>| Ok(Json(BoardWrite { slug: Some(slug.into()), title: Some(slug.into()), category: category.map(Into::into), ..Default::default() }));
+        let long = "x".repeat(BOARD_CATEGORY_MAX + 1);
+        assert_eq!(admin_board_create(State(s.clone()), ops(), create(&bare, Some(&long))).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(admin_board_create(State(s.clone()), ops(), create(&bare, None)).await.unwrap().status(), StatusCode::CREATED);
+        assert_eq!(admin_board_create(State(s.clone()), ops(), create(&filed, Some("  Video   Games "))).await.unwrap().status(), StatusCode::CREATED);
+        let listed = list_boards(State(s.clone())).await.unwrap();
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(listed.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let category = |slug: &str| body["boards"].as_array().unwrap().iter().find(|b| b["slug"] == slug).map(|b| b["category"].clone());
+        assert_eq!(category(&bare), Some(json!("")));
+        assert_eq!(category(&filed), Some(json!("video games")));
+        let patch = |category: &str| Ok(Json(BoardWrite { category: Some(category.into()), ..Default::default() }));
+        assert_eq!(admin_board_patch(State(s.clone()), ops(), Path(bare.clone()), patch(&long)).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(admin_board_patch(State(s.clone()), ops(), Path(bare.clone()), patch("ai stuff")).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert_eq!(admin_board_patch(State(s.clone()), ops(), Path(filed.clone()), patch(" ")).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert_eq!(admin_board_patch(State(s.clone()), ops(), Path(bare.clone()), Ok(Json(BoardWrite { hue: Some(9), ..Default::default() }))).await.unwrap().status(), StatusCode::NO_CONTENT);
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT slug, category FROM boards WHERE slug = ANY($1) ORDER BY slug").bind(vec![bare.clone(), filed.clone()]).fetch_all(&db).await.unwrap();
+        assert_eq!(rows, vec![(bare.clone(), "ai stuff".to_string()), (filed.clone(), String::new())]);
+        sqlx::query("DELETE FROM boards WHERE slug = ANY($1)").bind(vec![bare, filed]).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn db_restoring_an_old_thread_on_a_full_board_keeps_it_and_pushes_the_oldest_out() {
         let s = admin_state().await;
         let db = s.db.clone();
@@ -3932,7 +3979,7 @@ mod tests {
         assert_eq!(now, reversed);
         admin_board_order(State(s.clone()), ops(), Ok(Json(BoardOrder { slugs: all }))).await.unwrap();
         let added = format!("adn{run}");
-        let created = admin_board_create(State(s.clone()), ops(), Ok(Json(BoardWrite { slug: Some(added.clone()), title: Some("added".into()), hue: None, description: None, belong: None, dont: None, note: None, slots: None, bump_limit: None, post_max: None, strict_sfw: None, auto_archive: None, site_mods_only: None }))).await.unwrap();
+        let created = admin_board_create(State(s.clone()), ops(), Ok(Json(BoardWrite { slug: Some(added.clone()), title: Some("added".into()), hue: None, description: None, belong: None, dont: None, note: None, slots: None, bump_limit: None, post_max: None, strict_sfw: None, auto_archive: None, site_mods_only: None, category: None }))).await.unwrap();
         assert_eq!(created.status(), StatusCode::CREATED);
         let last: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position DESC, slug DESC LIMIT 1").fetch_all(&db).await.unwrap();
         assert_eq!(last, vec![added.clone()]);

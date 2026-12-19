@@ -182,6 +182,7 @@ The columns below are what `0001-baseline.sql` creates. Times are `timestamptz`.
 | strict_sfw | boolean not null default false | `/soc/` is true |
 | auto_archive | boolean not null default true | `/meta/` is false |
 | site_mods_only | boolean not null default false | `/meta/` is true. only site admins moderate every board anyway; this column records Billy's board |
+| category | text not null default `''` | the home map group, at most 32 chars, lowercase. empty shows under `other`. set in admin. filled by `0004-board-category` for the seeded boards |
 | position | integer not null default 0 | home order |
 | thread_count | integer not null default 0 | threads not archived. kept by the trigger `board_threads_thread_count` |
 | archived_at | timestamptz null | set when an admin archives the board. not a delete |

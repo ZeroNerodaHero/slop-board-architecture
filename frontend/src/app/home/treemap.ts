@@ -10,6 +10,16 @@ export type Listed = { name: string; boards: Board[] }
 export type Placed = Box & { name: string; boards: Rect<Board>[] }
 
 export const W = 400
+export const UNFILED = 'other'
+
+export function grouped(boards: readonly Board[]): Listed[] {
+  const groups = new Map<string, Board[]>()
+  for (const board of boards) {
+    const name = board.category?.trim() || UNFILED
+    groups.set(name, [...(groups.get(name) ?? []), board])
+  }
+  return [...groups].map(([name, listed]) => ({ name, boards: listed }))
+}
 export const LABEL = 14
 export const EDGE = 4
 export const TAP = 44
