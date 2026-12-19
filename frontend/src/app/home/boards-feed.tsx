@@ -179,7 +179,9 @@ export function SiteNews() {
                   <li key={item.id} className={cn(ROW, phone)}>
                     <Link to={newsPath(item)} className={cn(ROW_LINK, NEWS_COLS)}>
                       <span className={cn(CELL, 'font-semibold text-textPrimary')}>{item.title}</span>
-                      <NewsPreview inline body={item.body} className={CELL} />
+                      <span className={CELL}>
+                        <NewsPreview inline body={item.body} className="truncate" />
+                      </span>
                       <span className={cn(CELL, AGE)}>
                         <Tooltip content={new Date(item.publishedAt).toLocaleString()}>
                           <Ago short at={item.publishedAt} />

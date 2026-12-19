@@ -35,7 +35,7 @@ test('news links show their host or path', () => {
 
 test('home news cards show the body through the markdown renderer, never html', () => {
   const feed = read('app/home/boards-feed.tsx')
-  assert.match(feed, /<NewsPreview inline body=\{item\.body\}/)
+  assert.match(feed, /<span className=\{CELL\}>\s*<NewsPreview inline body=\{item\.body\}/)
   assert.match(feed, /to=\{newsPath\(item\)\}/)
   assert.match(feed, /no news yet/)
   const list = read('app/home/NewsPage.tsx')
