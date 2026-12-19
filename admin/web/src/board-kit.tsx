@@ -1,3 +1,4 @@
+import { RiPlayFill } from '@remixicon/react';
 import { type ComponentProps, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError, boardImageUrl, type Page } from './api';
@@ -163,18 +164,23 @@ export function When({ at }: { at: number | null }) {
   );
 }
 
-export function Thumb({ id, size = 'sm' }: { id: string; size?: 'sm' | 'md' }) {
+export function Thumb({ id, size = 'sm', removed = false, video = false }: { id: string; size?: 'sm' | 'md'; removed?: boolean; video?: boolean }) {
+  const [broken, setBroken] = useState(false);
+  const box = cn('relative inline-flex shrink-0 overflow-hidden border border-primaryStroke bg-backgroundTertiary', size === 'sm' ? 'h-12 w-12' : 'h-24 w-24');
+  if (removed || broken)
+    return (
+      <span role="img" aria-label="removed" data-removed-tile="" className={cn(box, 'items-center justify-center text-[10px] text-textTertiary')}>
+        removed
+      </span>
+    );
   return (
-    <ExternalLink
-      href={boardImageUrl(id)}
-      aria-label="open image"
-      className={cn(
-        'inline-flex shrink-0 overflow-hidden border border-primaryStroke bg-backgroundTertiary',
-        FOCUS,
-        size === 'sm' ? 'h-12 w-12' : 'h-24 w-24'
+    <ExternalLink href={boardImageUrl(id)} aria-label={video ? 'open video poster' : 'open image'} className={cn(box, FOCUS)}>
+      <img src={boardImageUrl(id)} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} className="h-full w-full object-cover" />
+      {video && (
+        <span aria-hidden className="pointer-events-none absolute left-1/2 top-1/2 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-control border border-white/30 bg-black/70 text-white">
+          <RiPlayFill size={14} />
+        </span>
       )}
-    >
-      <img src={boardImageUrl(id)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
     </ExternalLink>
   );
 }
