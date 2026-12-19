@@ -3448,7 +3448,7 @@ pub async fn run() -> anyhow::Result<()> {
             if cfg.versions_from.is_none() {
                 log::warn!("live follows beta, but VERSIONS_REPO is off, so no migration can be checked and every version is held");
             }
-            log::info!("live follows beta: a beta version newer than live, healthy for {} minutes at {}, is promoted to {}, checked every {}s", crate::live_follow::WINDOW_SECS / 60, cfg.live.beta_url, cfg.live.live_url, cfg.live.every.as_secs());
+            log::info!("live follows beta: a beta version newer than live, healthy for {}s at {}, is promoted to {}, checked every {}s", crate::live_follow::WINDOW_SECS, cfg.live.beta_url, cfg.live.live_url, cfg.live.every.as_secs());
             tokio::spawn(live_loop(app.clone()));
         }
     }
@@ -4796,7 +4796,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn live_waits_for_two_healthy_minutes_of_beta_then_promotes_that_version() {
+    async fn live_waits_for_one_healthy_minute_of_beta_then_promotes_that_version() {
         let fake = site("v902", "v901");
         fake.lock().unwrap().files = vec![file("api/src/main.rs", "modified"), file("frontend/src/main.tsx", "modified")];
         let base = fake_site(fake.clone()).await;
@@ -4806,9 +4806,9 @@ mod tests {
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty(), "a fresh beta is not promoted");
         let status = app.slots.live_status()["status"].as_str().unwrap_or_default().to_owned();
-        assert!(status.starts_with("promotes v902 at ") && status.ends_with("Z, healthy 0m of 2m"), "{status}");
+        assert!(status.starts_with("promotes v902 at ") && status.ends_with("Z, healthy 0m of 1m"), "{status}");
         let due = |s: i64| (started + TimeDelta::seconds(s)).format("%H:%MZ").to_string();
-        assert!([due(120), due(180), due(185)].iter().any(|at| status == format!("promotes v902 at {at}, healthy 0m of 2m")), "{status}");
+        assert!([due(60), due(120), due(125)].iter().any(|at| status == format!("promotes v902 at {at}, healthy 0m of 1m")), "{status}");
         assert_eq!(fake.lock().unwrap().compares, 0);
         let mut watch = ready("v902");
         live_tick(&app, &mut watch).await;
@@ -4856,7 +4856,7 @@ mod tests {
         live_tick(&app, &mut watch).await;
         assert_eq!(fake.lock().unwrap().runs.len(), 1);
         let status = app.slots.live_status()["status"].as_str().unwrap_or_default().to_owned();
-        assert!(status.starts_with("promotes v877 at ") && status.ends_with("Z, healthy 0m of 2m"), "{status}");
+        assert!(status.starts_with("promotes v877 at ") && status.ends_with("Z, healthy 0m of 1m"), "{status}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4922,7 +4922,7 @@ mod tests {
         std::fs::remove_file(dir.join("slot-state.json")).unwrap();
         live_tick(&app, &mut ready("v902")).await;
         assert!(fake.lock().unwrap().runs.is_empty());
-        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (no beta deploy on record), its 2m start again"));
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (no beta deploy on record), its 1m start again"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -5144,7 +5144,7 @@ mod tests {
         let mut watch = ready("v902");
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty());
-        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (beta health answered 503), its 2m start again"));
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (beta health answered 503), its 1m start again"));
         fake.lock().unwrap().beta_down = false;
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty(), "the window starts again after a bad check");
@@ -5154,7 +5154,7 @@ mod tests {
         app.metrics.lock().await.insert("node".into(), History { latest: Some(s), ..Default::default() });
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty());
-        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (slot-beta-backend is unhealthy), its 2m start again"));
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (slot-beta-backend is unhealthy), its 1m start again"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -5169,13 +5169,13 @@ mod tests {
             for _ in 0..3 {
                 live_tick(&app, &mut watch).await;
                 assert!(fake.lock().unwrap().runs.is_empty(), "{path}");
-                assert_eq!(app.slots.live_status()["status"].as_str(), Some(format!("beta unhealthy (beta {path} answered 500), its 2m start again").as_str()));
+                assert_eq!(app.slots.live_status()["status"].as_str(), Some(format!("beta unhealthy (beta {path} answered 500), its 1m start again").as_str()));
             }
             fake.lock().unwrap().beta_broken = None;
             live_tick(&app, &mut watch).await;
             assert!(fake.lock().unwrap().runs.is_empty(), "{path}: the window starts from the first good check");
             let status = app.slots.live_status()["status"].as_str().unwrap_or_default().to_owned();
-            assert!(status.starts_with("promotes v883 at ") && status.ends_with("Z, healthy 0m of 2m"), "{status}");
+            assert!(status.starts_with("promotes v883 at ") && status.ends_with("Z, healthy 0m of 1m"), "{status}");
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

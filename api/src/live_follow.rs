@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-pub(crate) const WINDOW_SECS: i64 = 120;
+pub(crate) const WINDOW_SECS: i64 = 60;
 pub(crate) const REPLACE_GRACE_SECS: i64 = 120;
 const GAP_SECS: i64 = 180;
 const GITHUB_FILES_CAP: usize = 300;
@@ -279,8 +279,8 @@ mod tests {
     const W: i64 = WINDOW_SECS;
 
     #[test]
-    fn the_window_is_two_minutes() {
-        assert_eq!((WINDOW_SECS, REPLACE_GRACE_SECS, GAP_SECS), (120, 120, 180));
+    fn the_window_is_one_minute() {
+        assert_eq!((WINDOW_SECS, REPLACE_GRACE_SECS, GAP_SECS), (60, 120, 180));
     }
 
     #[test]
@@ -305,19 +305,20 @@ mod tests {
 
     #[test]
     fn a_newer_beta_keeps_the_clock_of_the_build_before_it() {
+        let h = W / 2;
         let mut w = Watch::default();
-        for t in (0..90).step_by(30) {
+        for t in (0..h).step_by(15) {
             w.step(&healthy("v902"), at(t));
         }
-        assert_eq!(w.step(&healthy("v903"), at(90)), waiting("v903", &[("v902", 90), ("v903", 0)]));
-        assert_eq!(w.step(&healthy("v903"), at(W)), Step::Healthy { on: "v903".into(), ready: Some("v902".into()), pending: vec![("v903".into(), W - 90)] });
-        for t in (W + 30..90 + W).step_by(30) {
+        assert_eq!(w.step(&healthy("v903"), at(h)), waiting("v903", &[("v902", h), ("v903", 0)]));
+        assert_eq!(w.step(&healthy("v903"), at(W)), Step::Healthy { on: "v903".into(), ready: Some("v902".into()), pending: vec![("v903".into(), W - h)] });
+        for t in (W + 15..h + W).step_by(15) {
             w.step(&healthy("v903"), at(t));
         }
-        assert_eq!(ready_of(&w.step(&healthy("v903"), at(90 + W))).as_deref(), Some("v903"));
+        assert_eq!(ready_of(&w.step(&healthy("v903"), at(h + W))).as_deref(), Some("v903"));
         let mut w = Watch::default();
         w.step(&healthy("v903"), at(0));
-        assert_eq!(w.step(&healthy("v902"), at(60)), waiting("v902", &[("v902", 0)]), "an older beta starts again");
+        assert_eq!(w.step(&healthy("v902"), at(h)), waiting("v902", &[("v902", 0)]), "an older beta starts again");
     }
 
     fn promoted_over(builds_every: i64, down_for: i64, hour: i64) -> (Vec<String>, Watch) {
@@ -350,7 +351,7 @@ mod tests {
         let (promoted, w) = promoted_over(90, 0, 3600);
         assert_eq!(promoted.first().map(String::as_str), Some("v870"));
         assert!(promoted.len() >= 30, "{promoted:?}");
-        assert_eq!(promoted.last().map(String::as_str), Some("v908"));
+        assert_eq!(promoted.last().map(String::as_str), Some("v909"));
         assert!(w.arrivals.len() <= 3, "{:?}", w.arrivals);
         let (promoted, _) = promoted_over(90, 30, 3600);
         assert!(promoted.len() >= 30, "beta down 30s per deploy: {promoted:?}");
@@ -359,19 +360,20 @@ mod tests {
 
     #[test]
     fn an_unhealthy_beta_still_starts_the_clock_again_across_builds() {
+        let h = W / 2;
         let mut w = Watch::default();
-        for t in (0..90).step_by(30) {
+        for t in (0..h).step_by(15) {
             w.step(&healthy("v870"), at(t));
         }
         let sick = Beta { trouble: Some("slot-beta-backend is unhealthy".into()), ..healthy("v870") };
-        assert!(matches!(w.step(&sick, at(90)), Step::Unhealthy(_)));
-        assert_eq!(w.step(&healthy("v870"), at(120)), waiting("v870", &[("v870", 0)]));
-        w.step(&healthy("v870"), at(150));
-        assert_eq!(w.step(&healthy("v871"), at(180)), waiting("v871", &[("v870", 60), ("v871", 0)]));
-        for t in (210..120 + W).step_by(30) {
+        assert!(matches!(w.step(&sick, at(h)), Step::Unhealthy(_)));
+        let back = h + 15;
+        assert_eq!(w.step(&healthy("v870"), at(back)), waiting("v870", &[("v870", 0)]));
+        assert_eq!(w.step(&healthy("v871"), at(back + h)), waiting("v871", &[("v870", h), ("v871", 0)]));
+        for t in (back + h + 15..back + W).step_by(15) {
             assert_eq!(ready_of(&w.step(&healthy("v871"), at(t))), None, "at {t}s");
         }
-        assert_eq!(ready_of(&w.step(&healthy("v871"), at(120 + W))).as_deref(), Some("v870"));
+        assert_eq!(ready_of(&w.step(&healthy("v871"), at(back + W))).as_deref(), Some("v870"));
     }
 
     #[test]

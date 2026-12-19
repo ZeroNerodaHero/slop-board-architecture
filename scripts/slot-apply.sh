@@ -68,6 +68,18 @@ node_target() {
   [ -n "$dir" ] || dir="STREAM/slop-stream-architecture"
 }
 
+prefetch() {
+  local images name
+  images="$(read_env IMAGES)"
+  [ -n "$images" ] || return 0
+  images="${images%/}/"
+  printf '%s' "$images" | grep -Eq '^[A-Za-z0-9._:/-]+$' || return 0
+  for name in "$@"; do
+    docker image inspect "${images}nodentity-${name}:${version}" >/dev/null 2>&1 || docker pull -q "${images}nodentity-${name}:${version}" >/dev/null 2>&1 &
+  done
+  wait
+}
+
 if [ "$op" = slot ]; then
   [ "$slot" != main ] || { echo "bad slot" >&2; exit 2; }
   node_target
@@ -82,6 +94,7 @@ if [ "$op" = slot ]; then
     echo "bad node dir" >&2
     exit 2
   fi
+  prefetch pages api </dev/null >/dev/null 2>&1 &
   exec ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "cd $(printf '%q' "$dir") && sudo ./scripts/slot-up.sh $(printf '%q' "$slot") $(printf '%q' "$version")"
 fi
 
@@ -137,26 +150,13 @@ node_ssh() {
   ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "$1"
 }
 
-prefetch() {
-  local images name
-  images="$(read_env IMAGES)"
-  [ -n "$images" ] || return 0
-  images="${images%/}/"
-  printf '%s' "$images" | grep -Eq '^[A-Za-z0-9._:/-]+$' || return 0
-  for name in pages api; do
-    case "$name:$seen" in
-      pages:*" frontend "*|api:*" api "*|api:*" stats "*) ;;
-      *) continue ;;
-    esac
-    docker image inspect "${images}nodentity-${name}:${version}" >/dev/null 2>&1 || docker pull -q "${images}nodentity-${name}:${version}" >/dev/null 2>&1 &
-  done
-  wait
-}
-
 case "$seen" in *" frontend "*) pages=1 ;; *) pages=0 ;; esac
 prefetching=""
 if [ "${#edge[@]}" -gt 0 ]; then
-  prefetch &
+  want=()
+  case "$seen" in *" frontend "*) want+=(pages) ;; esac
+  case "$seen" in *" api "*|*" stats "*) want+=(api) ;; esac
+  prefetch ${want[@]+"${want[@]}"} &
   prefetching=$!
 fi
 pulled=0

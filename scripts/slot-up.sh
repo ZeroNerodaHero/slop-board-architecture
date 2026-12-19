@@ -150,5 +150,7 @@ esac
 export IMAGES="$images" TAG="$version" SLOT="$slot" SLOT_PORT="$port" SLOT_BIND="$bind"
 export SLOT_REDIS_PREFIX="$prefix" SLOT_DATABASE_URL="$dburl"
 export SLOT_REDIS_URL="$redisurl" SLOT_NETWORK="$net" SLOT_ENV_FILE="$envfile"
+SLOT_CADDYFILE_SUM="$(cksum < slots/Caddyfile 2>/dev/null | tr -cd '0-9 ' || true)"
+export SLOT_CADDYFILE_SUM
 
-docker compose -p "slot-${slot}" -f fleet/slots.yml up -d --force-recreate --remove-orphans
+docker compose -p "slot-${slot}" -f fleet/slots.yml up -d --remove-orphans

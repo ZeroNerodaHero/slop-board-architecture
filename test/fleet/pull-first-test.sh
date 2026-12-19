@@ -113,6 +113,25 @@ reset
 apply main main v810 voice >/dev/null 2>&1 || bad "a voice only run"
 lacks "voice alone needs no node pull" "$(cat "$D/log")" "--pull"
 
+echo "== a slot deploy pulls the live images on the edge too, without waiting on them"
+printf 'SLOTS_NODE_SSH=node1\nSLOTS_NODE_DIR=STREAM/x\nIMAGES=ghcr.io/o\n' > "$A/.env"
+reset nodepull
+apply slot beta v810 frontend api >/dev/null 2>&1 || bad "a beta deploy"
+has "beta goes up on the node" "$(cat "$D/log")" "slot-up.sh beta v810"
+for _ in $(seq 1 50); do
+  grep -q 'pull -q ghcr.io/o/nodentity-api:v810' "$D/log" && grep -q 'pull -q ghcr.io/o/nodentity-pages:v810' "$D/log" && break
+  sleep 0.1
+done
+has "the edge pulls api while beta runs" "$(cat "$D/log")" "pull -q ghcr.io/o/nodentity-api:v810"
+has "and pages" "$(cat "$D/log")" "pull -q ghcr.io/o/nodentity-pages:v810"
+reset nodepull nopull-api nopull-pages
+apply slot beta v810 frontend api >/dev/null 2>&1 || bad "an edge pull that fails leaves the beta deploy alone"
+for _ in $(seq 1 50); do [ "$(grep -c 'pull -q' "$D/log")" -ge 2 ] && break; sleep 0.1; done
+reset nodepull have-ghcr.io_o_nodentity-api_v810 have-ghcr.io_o_nodentity-pages_v810
+apply promote main v810 frontend api >/dev/null 2>&1 || bad "a promote after the beta pull"
+lacks "the promote finds them there and pulls nothing on the edge" "$(cat "$D/log")" "pull -q"
+printf 'SLOTS_NODE_SSH=node1\nSLOTS_NODE_DIR=STREAM/x\n' > "$A/.env"
+
 echo "== slot-apply.sh deploys admin and blog on the node, keeping the live images first"
 reset nodepull
 SLOT_FROM=v809 apply promote main v810 frontend api admin-web admin-api blog >/dev/null 2>&1 || bad "a promote with admin and blog"
@@ -175,6 +194,7 @@ lacks "a local image is not pulled again" "$(cat "$D/log")" "pull -q ghcr.io/o/n
 has "the missing one is" "$(cat "$D/log")" "pull -q ghcr.io/o/nodentity-api:v810"
 is_eq "then the env file" "$(ls "$U/env")" "alpha.env"
 has "then compose up" "$(cat "$D/log")" "compose -p slot-alpha"
+lacks "unchanged slot containers are not recreated" "$(cat "$D/log")" "--force-recreate"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

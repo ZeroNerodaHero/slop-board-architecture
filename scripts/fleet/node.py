@@ -51,7 +51,7 @@ FORCE_GRACE = "7"
 
 
 def roll_times():
-    t = {"stop": float(DRAIN_SECS), "drain_api": 10.0, "drain": 3.0, "ready": 90.0, "soak": 5.0, "wait": 120.0, "retry": 5.0, "done": 60.0, "poll": 1.0}
+    t = {"stop": float(DRAIN_SECS), "drain_api": 3.0, "drain": 3.0, "ready": 90.0, "soak": 3.0, "wait": 120.0, "retry": 5.0, "done": 60.0, "poll": 1.0}
     for part in os.environ.get("SLOP_ROLL_TIMES", "").split(","):
         k, _, v = part.partition("=")
         try:
