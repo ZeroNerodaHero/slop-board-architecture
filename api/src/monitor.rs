@@ -3041,13 +3041,13 @@ pub async fn run() -> anyhow::Result<()> {
     if !cfg.probes.is_empty() {
         log::info!("probing every {}s, an http answer under 500 counts as up: {}", cfg.check_every.as_secs(), cfg.probes.iter().map(|t| format!("{}={}", t.name, t.url)).collect::<Vec<_>>().join(", "));
     }
-    let gate = Arc::new(Gate::from_env());
+    let gate = Arc::new(Gate::from_env().with_store(&cfg.data_dir));
     match (gate.is_set(), gate.accounts()) {
         (_, Some(a)) => log::info!("password sign-in checks the shared accounts at {}{}", a.base(), if gate.is_set() { ", after STATS_USER" } else { "" }),
         (true, None) => log::info!("ADMIN_ACCOUNTS_URL is off: only STATS_USER signs in with a password"),
         (false, None) => log::warn!("password sign-in is closed: ADMIN_ACCOUNTS_URL is off and STATS_USER and STATS_PASSWORD are empty"),
     }
-    let github = Arc::new(GitHubGate::new(crate::github_gate::Config::from_env(), gate.clone()));
+    let github = Arc::new(GitHubGate::new(crate::github_gate::Config::from_env(), gate.clone()).with_store(&cfg.data_dir));
     if !github.cfg.ready() {
         log::warn!("editing is off until STATS_GITHUB_CLIENT_ID, STATS_GITHUB_CLIENT_SECRET and STATS_GITHUB_ALLOWED_IDS are set");
     }
@@ -3192,6 +3192,7 @@ fn router(app: App) -> Router {
         .route("/api/monitor/github/logout", post(crate::github_gate::logout))
         .with_state(app.github.clone());
     let slots = crate::slot_ctl::routes(app.slots.clone());
+    let renew = app.github.clone();
     Router::new()
         .route("/", get(page))
         .route("/favicon.ico", get(icon_small))
@@ -3205,6 +3206,8 @@ fn router(app: App) -> Router {
         .merge(github)
         .merge(slots)
         .route_layer(axum::middleware::from_fn_with_state(crate::ratelimit::Local::default(), crate::ratelimit::local))
+        .layer(axum::middleware::from_fn_with_state(renew, crate::github_gate::keep_signed_in))
+        .layer(axum::middleware::from_fn(crate::monitor_gate::same_origin))
         .layer(axum::middleware::map_response(crate::agent::no_store))
 }
 
@@ -4903,9 +4906,7 @@ mod tests {
         let ok = sign_in(&c, &base, "billy", "hunter2").await;
         assert_eq!(ok.status(), 204);
         let set = ok.headers()["set-cookie"].to_str().unwrap().to_owned();
-        for part in ["HttpOnly", "Secure", "SameSite=Strict", "Path=/", "Max-Age=604800"] {
-            assert!(set.contains(part), "{set} has no {part}");
-        }
+        assert!(set.ends_with("; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax"), "{set}");
         let cookie = set.split(';').next().unwrap().to_owned();
 
         let page = c.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap();
@@ -4939,6 +4940,113 @@ mod tests {
         assert_eq!(c.get(format!("{base}/api/monitor")).header("cookie", &cookie).send().await.unwrap().status(), 401);
         let again = c.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap();
         assert!(again.contains(r#"id="login""#), "signed out, / is the form again");
+    }
+
+    #[tokio::test]
+    async fn a_cross_site_change_with_a_good_cookie_is_refused_and_the_stats_page_is_not() {
+        let app = gated(Gate::new("billy", "hunter2"));
+        let gate = app.gate.clone();
+        let base = serve(router(app)).await;
+        let host = base.trim_start_matches("http://").to_owned();
+        let c = reqwest::Client::new();
+        let token = gate.open(Instant::now());
+        let cookie = format!("stats_session={token}");
+        for (origin, site) in [("https://evil.example", None), ("http://evil.example", Some("cross-site")), (base.as_str(), Some("same-site")), ("null", None)] {
+            for path in ["/api/monitor/logout", "/api/monitor/github/logout", "/api/monitor/account/password", "/api/monitor/slots/deploy", "/api/monitor/slots/promote", "/api/monitor/slots/flags", "/api/monitor/mod/allow", "/api/monitor/mod/allow/me", "/api/monitor/mod/allow/1/remove", "/api/monitor/mod/ip-bans/1/lift", "/api/monitor/login"] {
+                let mut req = c.post(format!("{base}{path}")).header("cookie", &cookie).header("origin", origin).json(&json!({}));
+                if let Some(site) = site {
+                    req = req.header("sec-fetch-site", site);
+                }
+                let res = req.send().await.unwrap();
+                assert_eq!(res.status(), 403, "{path} from {origin}");
+                assert_eq!(res.json::<Value>().await.unwrap()["error"], crate::monitor_gate::CROSS_SITE);
+            }
+        }
+        assert!(gate.valid(&token, Instant::now()), "the refused sign-out did nothing");
+        let out = c.post(format!("{base}/api/monitor/logout")).header("cookie", &cookie).header("origin", &base).header("sec-fetch-site", "same-origin").send().await.unwrap();
+        assert_eq!(out.status(), 204);
+        assert!(!gate.valid(&token, Instant::now()));
+        assert_eq!(c.get(format!("{base}/api/monitor")).header("cookie", &cookie).send().await.unwrap().status(), 401, "a replayed cookie is nobody");
+        let ok = c.post(format!("{base}/api/monitor/login")).header("origin", format!("http://{host}")).json(&json!({ "user": "billy", "password": "hunter2" })).send().await.unwrap();
+        assert_eq!(ok.status(), 204, "the page's own sign-in");
+    }
+
+    #[tokio::test]
+    async fn the_deploy_token_still_deploys_without_an_origin_and_is_never_a_session() {
+        let dir = std::env::temp_dir().join(format!("monitor-slots-token-{}", crate::github_gate::random_hex()));
+        let token = format!("pl-deploy-{}", crate::github_gate::random_hex());
+        let mut app = gated(Gate::new("billy", "hunter2"));
+        app.slots = crate::slot_ctl::ctl(dir.clone(), token.clone(), String::new(), String::new(), None, quick(false));
+        let base = serve(router(app)).await;
+        let c = reqwest::Client::new();
+        let body = json!({ "slot": "beta", "version": "v1" });
+        let wrong = c.post(format!("{base}/api/monitor/slots/deploy")).bearer_auth("pl-wrong").json(&body).send().await.unwrap();
+        assert_eq!(wrong.status(), 401);
+        for origin in [None, Some("https://github.com")] {
+            let mut req = c.post(format!("{base}/api/monitor/slots/deploy")).bearer_auth(&token).json(&body);
+            if let Some(o) = origin {
+                req = req.header("origin", o);
+            }
+            let res = req.send().await.unwrap();
+            assert!(res.headers().get("set-cookie").is_none(), "the token opens no session");
+            let st = res.status().as_u16();
+            let said = res.json::<Value>().await.unwrap_or(Value::Null);
+            assert!(st != 401 && st != 403, "{origin:?}: {st} {said}");
+            assert_ne!(said["error"], crate::monitor_gate::CROSS_SITE);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_revoked_account_is_ended_on_any_route_even_the_slots_view() {
+        use crate::monitor_gate::tests::{mock_admin, Admin};
+        let admin = Admin::with(&[("pl-ann", "pl-ann-password-1", "view")]);
+        let accounts = mock_admin(admin.clone()).await;
+        let mut gate = Gate::new("", "").with_accounts(Some(&accounts));
+        gate.recheck = Duration::ZERO;
+        let mut app = gated(gate);
+        let dir = std::env::temp_dir().join(format!("monitor-slots-view-{}", crate::github_gate::random_hex()));
+        app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), String::new(), String::new(), Some(app.github.clone()), quick(false));
+        let gate = app.gate.clone();
+        let base = serve(router(app)).await;
+        let c = reqwest::Client::new();
+        let res = c.post(format!("{base}/api/monitor/login")).json(&json!({ "user": "pl-ann", "password": "pl-ann-password-1" })).send().await.unwrap();
+        assert_eq!(res.status(), 204);
+        let cookie = res.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned();
+        let token = cookie.trim_start_matches("stats_session=").to_owned();
+        assert_eq!(c.get(format!("{base}/api/monitor/slots")).header("cookie", &cookie).send().await.unwrap().status(), 200);
+        admin.level("pl-ann", "none");
+        gate.age(&token, Duration::from_secs(24 * 3600));
+        let res = c.get(format!("{base}/api/monitor/slots")).header("cookie", &cookie).send().await.unwrap();
+        assert_eq!(res.status(), 401);
+        assert!(res.headers().get("set-cookie").is_none(), "never renewed once admin said no");
+        assert!(!gate.valid(&token, Instant::now()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_poll_gets_a_new_cookie_at_most_once_a_day() {
+        let app = gated(Gate::new("billy", "hunter2"));
+        let gate = app.gate.clone();
+        let base = serve(router(app)).await;
+        let c = reqwest::Client::new();
+        let token = gate.open(Instant::now());
+        let cookie = format!("stats_session={token}");
+        let poll = || async { c.get(format!("{base}/api/monitor/me")).header("cookie", &cookie).send().await.unwrap() };
+        for _ in 0..3 {
+            let res = poll().await;
+            assert_eq!(res.status(), 200);
+            assert!(res.headers().get("set-cookie").is_none(), "a fresh session gets no new cookie");
+        }
+        gate.age(&token, Duration::from_secs(24 * 3600));
+        let res = poll().await;
+        let set: Vec<String> = res.headers().get_all("set-cookie").iter().map(|v| v.to_str().unwrap().to_owned()).collect();
+        assert_eq!(set, [format!("stats_session={token}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax")]);
+        assert!(poll().await.headers().get("set-cookie").is_none(), "renewed once, then quiet again");
+        let stale = format!("stats_session={}", crate::github_gate::random_hex());
+        let res = c.get(format!("{base}/api/monitor/me")).header("cookie", &stale).send().await.unwrap();
+        assert_eq!(res.status(), 401);
+        assert!(res.headers().get("set-cookie").is_none(), "an unknown cookie is never renewed");
     }
 
     #[tokio::test]
@@ -5028,9 +5136,7 @@ mod tests {
         let set = set_cookies(&res);
         assert!(set.iter().any(|c| c.starts_with("__Host-stats_pre=;") && c.contains("Max-Age=0")), "{set:?}");
         let gh_line = set.iter().find(|c| c.starts_with("__Host-stats_gh=")).unwrap();
-        for part in ["Path=/", "Max-Age=28800", "HttpOnly", "Secure", "SameSite=Strict"] {
-            assert!(gh_line.split("; ").any(|p| p == part), "{gh_line} has no {part}");
-        }
+        assert!(gh_line.ends_with("; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax"), "{gh_line}");
         let cookie = format!("__Host-stats_gh={}", cookie_value(&set, "__Host-stats_gh").unwrap());
 
         let page = c.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap();

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -10,15 +11,17 @@ use axum::Json;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use rand::RngCore;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::monitor_gate::{self, Gate, Level};
+use crate::stats_sessions::{self, Clock, SessionFile};
 
 pub(crate) const COOKIE: &str = "__Host-stats_gh";
 pub(crate) const PRE_COOKIE: &str = "__Host-stats_pre";
-pub(crate) const SESSION_TTL: Duration = Duration::from_secs(8 * 3600);
+pub(crate) const SESSION_TTL: Duration = stats_sessions::TTL;
+pub(crate) const FILE: &str = "stats-github.json";
 pub(crate) const STATE_TTL: Duration = Duration::from_secs(600);
 pub(crate) const CALLBACK: &str = "https://stats.nodentity.xyz/api/monitor/github/callback";
 pub(crate) const FINISH: &str = "/api/monitor/github/finish";
@@ -89,13 +92,14 @@ struct Pending {
     created: Instant,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Grant {
     pub(crate) id: u64,
     pub(crate) login: String,
     pub(crate) avatar_url: String,
     session: Option<[u8; 32]>,
-    until: Instant,
+    until: u64,
+    renewed: u64,
 }
 
 impl Grant {
@@ -133,6 +137,8 @@ pub(crate) struct GitHubGate {
     pending: Mutex<HashMap<[u8; 32], Pending>>,
     grants: Mutex<HashMap<[u8; 32], Grant>>,
     http: reqwest::Client,
+    file: Option<SessionFile>,
+    clock: Clock,
 }
 
 fn digest(s: &str) -> [u8; 32] {
@@ -179,8 +185,8 @@ fn html_escape(raw: &str) -> String {
 
 pub(crate) fn cookie(token: Option<&str>) -> HeaderValue {
     let c = match token {
-        Some(t) => format!("{COOKIE}={t}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Strict", SESSION_TTL.as_secs()),
-        None => format!("{COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"),
+        Some(t) => format!("{COOKIE}={t}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Lax", SESSION_TTL.as_secs()),
+        None => format!("{COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"),
     };
     HeaderValue::from_str(&c).expect("a cookie header")
 }
@@ -253,7 +259,46 @@ struct UserAnswer {
 impl GitHubGate {
     pub(crate) fn new(cfg: Config, gate: Arc<Gate>) -> GitHubGate {
         let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).build().expect("an http client");
-        GitHubGate { cfg, gate, pending: Mutex::default(), grants: Mutex::default(), http }
+        GitHubGate { cfg, gate, pending: Mutex::default(), grants: Mutex::default(), http, file: None, clock: Clock::new() }
+    }
+
+    pub(crate) fn with_store(mut self, dir: &Path) -> GitHubGate {
+        let file = SessionFile::new(dir, FILE);
+        let mut grants: HashMap<[u8; 32], Grant> = if self.clock.plausible() { file.load() } else { HashMap::new() };
+        let now = self.clock.secs(Instant::now());
+        stats_sessions::trim(&mut grants, |g| g.until > now, |g| g.until);
+        log::info!("{} stats github sign-in(s) kept from {}", grants.len(), file.path().display());
+        self.grants = Mutex::new(grants);
+        self.file = Some(file);
+        self
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, HashMap<[u8; 32], Grant>> {
+        self.grants.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn persist(&self) {
+        if let Some(file) = &self.file {
+            file.save(|| self.held().clone());
+        }
+    }
+
+    pub(crate) fn renew(&self, headers: &HeaderMap, now: Instant) -> Option<String> {
+        let token = grant_token(headers)?;
+        self.grant(headers, now).filter(|g| self.cfg.ready() && self.cfg.allows(g.id))?;
+        let at = self.clock.secs(now);
+        let renewed = match self.held().get_mut(&digest(&token)) {
+            Some(g) if at.saturating_sub(g.renewed) >= stats_sessions::RENEW_AFTER.as_secs() => {
+                g.renewed = at;
+                g.until = at + SESSION_TTL.as_secs();
+                true
+            }
+            _ => false,
+        };
+        renewed.then(|| {
+            self.persist();
+            token
+        })
     }
 
     fn session(&self, headers: &HeaderMap, now: Instant) -> Option<[u8; 32]> {
@@ -357,21 +402,28 @@ impl GitHubGate {
         if !self.cfg.allows(user.id) {
             return Ok(Finished::Denied { id: user.id, login: user.login, bound: pending.session.is_some() });
         }
-        let grant = Grant { id: user.id, login: user.login, avatar_url: user.avatar_url.unwrap_or_default(), session: pending.session, until: now + SESSION_TTL };
+        let at = self.clock.secs(now);
+        let grant = Grant { id: user.id, login: user.login, avatar_url: user.avatar_url.unwrap_or_default(), session: pending.session, until: at + SESSION_TTL.as_secs(), renewed: at };
         let token = random_hex();
-        let mut g = self.grants.lock().unwrap_or_else(|e| e.into_inner());
-        trim_to(&mut g, |v| v.until > now, |v| v.until);
-        g.insert(digest(&token), grant.clone());
+        {
+            let mut g = self.held();
+            stats_sessions::trim(&mut g, |v| v.until > at, |v| v.until);
+            g.insert(digest(&token), grant.clone());
+        }
+        self.persist();
         Ok(Finished::Signed { token, grant })
     }
 
     pub(crate) fn grant(&self, headers: &HeaderMap, now: Instant) -> Option<Grant> {
         let key = digest(&grant_token(headers)?);
+        let at = self.clock.secs(now);
         let grant = {
-            let mut g = self.grants.lock().unwrap_or_else(|e| e.into_inner());
+            let mut g = self.held();
             let grant = g.get(&key)?.clone();
-            if grant.until <= now {
+            if grant.until <= at {
                 g.remove(&key);
+                drop(g);
+                self.persist();
                 return None;
             }
             grant
@@ -424,7 +476,9 @@ impl GitHubGate {
 
     pub(crate) fn close(&self, headers: &HeaderMap) {
         if let Some(t) = grant_token(headers) {
-            self.grants.lock().unwrap_or_else(|e| e.into_inner()).remove(&digest(&t));
+            if self.held().remove(&digest(&t)).is_some() {
+                self.persist();
+            }
         }
     }
 
@@ -461,6 +515,32 @@ pub(crate) async fn require_reader(State(gh): State<Arc<GitHubGate>>, req: Reque
         return next.run(req).await;
     }
     refuse(StatusCode::UNAUTHORIZED, SIGN_IN_FIRST)
+}
+
+fn sets(res: &Response, name: &str) -> bool {
+    let prefix = format!("{name}=");
+    res.headers().get_all(header::SET_COOKIE).iter().any(|v| v.as_bytes().starts_with(prefix.as_bytes()))
+}
+
+pub(crate) async fn keep_signed_in(State(gh): State<Arc<GitHubGate>>, req: Request, next: Next) -> Response {
+    let headers = req.headers().clone();
+    let checked = gh.gate.refresh(&headers, Instant::now()).await.is_ok();
+    let mut res = next.run(req).await;
+    if !checked || !(res.status().is_success() || res.status().is_redirection()) {
+        return res;
+    }
+    let now = Instant::now();
+    if let Some(t) = monitor_gate::token(&headers) {
+        if !sets(&res, monitor_gate::COOKIE) && gh.gate.renew(&t, now) {
+            res.headers_mut().append(header::SET_COOKIE, monitor_gate::cookie(&t, monitor_gate::SESSION_TTL.as_secs()));
+        }
+    }
+    if !sets(&res, COOKIE) {
+        if let Some(t) = gh.renew(&headers, now) {
+            res.headers_mut().append(header::SET_COOKIE, cookie(Some(&t)));
+        }
+    }
+    res
 }
 
 #[allow(dead_code)]
@@ -571,8 +651,10 @@ pub(crate) async fn password_logout(State(gh): State<Arc<GitHubGate>>, headers: 
 #[cfg(test)]
 pub(crate) fn open_for_test(gh: &GitHubGate, session_token: Option<&str>, id: u64, login: &str) -> String {
     let token = random_hex();
-    let grant = Grant { id, login: login.to_owned(), avatar_url: String::new(), session: session_token.map(digest), until: Instant::now() + SESSION_TTL };
-    gh.grants.lock().unwrap().insert(digest(&token), grant);
+    let at = gh.clock.secs(Instant::now());
+    let grant = Grant { id, login: login.to_owned(), avatar_url: String::new(), session: session_token.map(digest), until: at + SESSION_TTL.as_secs(), renewed: at };
+    gh.held().insert(digest(&token), grant);
+    gh.persist();
     token
 }
 
@@ -670,15 +752,9 @@ mod tests {
     }
 
     #[test]
-    fn the_cookie_is_host_only_http_only_secure_and_strict() {
-        let c = cookie(Some("ab"));
-        let c = c.to_str().unwrap();
-        assert!(c.starts_with("__Host-stats_gh=ab;"));
-        for part in ["Path=/", "HttpOnly", "Secure", "SameSite=Strict", "Max-Age=28800"] {
-            assert!(c.split("; ").any(|p| p == part), "{c} has no {part}");
-        }
-        assert!(!c.to_lowercase().contains("domain"));
-        assert!(cookie(None).to_str().unwrap().contains("Max-Age=0"));
+    fn the_cookie_is_host_only_http_only_secure_lax_and_lasts_thirty_days() {
+        assert_eq!(cookie(Some("ab")).to_str().unwrap(), "__Host-stats_gh=ab; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax");
+        assert_eq!(cookie(None).to_str().unwrap(), "__Host-stats_gh=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
     }
 
     fn begin(gh: &GitHubGate, session: Option<[u8; 32]>, now: Instant) -> (String, String, String) {
@@ -832,6 +908,50 @@ mod tests {
         assert!(!later.reader(&standalone_headers(&alone), now));
         assert_eq!(later.check(&standalone_headers(&alone), now).unwrap_err().0, StatusCode::UNAUTHORIZED);
         assert_eq!(later.status(&standalone_headers(&alone))["github"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn a_github_sign_in_outlives_a_restart_and_ends_when_the_id_leaves_the_allowlist() {
+        let dir = crate::stats_sessions::scratch();
+        let gate = password_gate();
+        let gh = GitHubGate::new(config("19499098"), gate.clone()).with_store(&dir);
+        let alone = open_for_test(&gh, None, BILLY, "ZeroNerodaHero");
+        let file = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        assert!(!file.contains(&alone));
+        drop(gh);
+        let now = Instant::now();
+        let again = GitHubGate::new(config("19499098"), gate.clone()).with_store(&dir);
+        assert!(again.reader(&standalone_headers(&alone), now));
+        assert!(again.check(&standalone_headers(&alone), now).is_ok());
+        let dropped = GitHubGate::new(config("42"), gate.clone()).with_store(&dir);
+        assert!(!dropped.reader(&standalone_headers(&alone), now), "off the allowlist, out on the next request");
+        assert!(dropped.check(&standalone_headers(&alone), now).is_err());
+        assert!(dropped.renew(&standalone_headers(&alone), now + Duration::from_secs(2 * 86400)).is_none());
+        let off = GitHubGate::new(Config::from_vars(None, None, None, None), gate).with_store(&dir);
+        assert!(!off.reader(&standalone_headers(&alone), now), "github sign-in switched off");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_github_sign_in_slides_once_a_day_and_sign_out_ends_it_for_good() {
+        let dir = crate::stats_sessions::scratch();
+        let gh = GitHubGate::new(config("19499098"), password_gate()).with_store(&dir);
+        let t0 = Instant::now();
+        let alone = open_for_test(&gh, None, BILLY, "ZeroNerodaHero");
+        let h = standalone_headers(&alone);
+        let day = Duration::from_secs(86400);
+        assert!(gh.renew(&h, t0).is_none());
+        assert!(gh.renew(&h, t0 + day - Duration::from_secs(60)).is_none());
+        assert_eq!(gh.renew(&h, t0 + day + Duration::from_secs(1)).as_deref(), Some(alone.as_str()));
+        assert!(gh.renew(&h, t0 + day + Duration::from_secs(6)).is_none());
+        assert!(gh.reader(&h, t0 + SESSION_TTL + Duration::from_secs(3600)), "renewed, it outlives the first 30 days");
+        assert!(!gh.reader(&h, t0 + day + SESSION_TTL + Duration::from_secs(2)));
+        let alone = open_for_test(&gh, None, BILLY, "ZeroNerodaHero");
+        let h = standalone_headers(&alone);
+        gh.close(&h);
+        assert!(!gh.reader(&h, Instant::now()));
+        assert!(!GitHubGate::new(config("19499098"), password_gate()).with_store(&dir).reader(&h, Instant::now()), "replayed after a restart");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
