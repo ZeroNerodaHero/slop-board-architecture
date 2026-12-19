@@ -46,7 +46,8 @@ const ICON_BUTTON =
 const REMOVE_BUTTON = cn(
   ICON_BUTTON,
   'absolute right-2 top-2 bg-backgroundSecondary opacity-0 transition-opacity duration-150 focus-visible:opacity-100',
-  'group-hover/notification:opacity-100 group-focus-within/notification:opacity-100 max-md:h-9 max-md:w-9 max-md:opacity-100 [@media(hover:none)]:opacity-100'
+  'group-hover/notification:opacity-100 group-focus-within/notification:opacity-100 max-md:h-9 max-md:w-9 max-md:opacity-100 [@media(hover:none)]:opacity-100',
+  "max-md:after:absolute max-md:after:-inset-[5px] max-md:after:content-['']"
 );
 
 const KIND_ICON: Record<NotificationKind, typeof RiUserFollowLine> = {
@@ -329,7 +330,7 @@ function NotificationsList() {
         </h2>
         {me && (
           <Tooltip content="which kinds are kept">
-            <button id="notifications-settings" type="button" aria-label="notification settings" onClick={toSettings} className={ICON_BUTTON}>
+            <button id="notifications-settings" type="button" aria-label="notification settings" onClick={toSettings} className={cn(ICON_BUTTON, SHEET_CLOSE)}>
               <RiSettings3Line aria-hidden size={16} />
             </button>
           </Tooltip>
