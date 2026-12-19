@@ -36,6 +36,7 @@ pub(crate) fn pages_build_and_version(dir: &Path) -> (String, String) {
     let Ok(bytes) = std::fs::read(dir.join("version.json")) else { return Default::default() };
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return Default::default() };
     let field = |key: &str, ok: fn(&str) -> bool| v.get(key).and_then(|b| b.as_str()).filter(|b| ok(b)).unwrap_or_default().to_owned();
+
     (field("build", build_ok), field("version", tag_ok))
 }
 
