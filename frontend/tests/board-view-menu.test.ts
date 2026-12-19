@@ -52,3 +52,10 @@ test('hide images is gone and its saved pref is cleared', () => {
   assert.doesNotMatch(menu, /hide images|noImages/)
   assert.match(prefsSrc, /write\('boards:no-images', null\)/)
 })
+
+test('on a phone the view menu stays above the keyboard', () => {
+  assert.match(menu, /const unwatch = watchKeyboard\(\(now\) => \{\s*kb = now\s*place\(\)/)
+  assert.match(menu, /if \(phone && kb\?\.keyboard\) \{\s*const lo = kb\.top \+ EDGE\s*const hi = kb\.top \+ kb\.height - EDGE/)
+  assert.match(menu, /el\.style\.maxHeight = `\$\{Math\.max\(0, hi - top\)\}px`/)
+  assert.match(menu, /\[&>\*\]:shrink-0/)
+})
