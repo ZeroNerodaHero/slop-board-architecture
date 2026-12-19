@@ -233,5 +233,53 @@ class Scratch(unittest.TestCase):
         self.assertNotEqual(ai.scratch_name(), ai.scratch_name())
 
 
+class Maps(unittest.TestCase):
+    page = doc([block("a", "schedule", days=["mon"])])
+
+    def test_map_puts_a_page_on_another_name(self):
+        p = ai.plan([old("ghost", published=self.page)], [new("ghostly")], {}, {}, maps={"ghost": "ghostly"})
+        self.assertEqual([(f["old"], f["name"], f["how"]) for f in p["fill"]], [("ghost", "ghostly", "mapped")])
+        self.assertEqual(p["maps"], [("ghost", "ghostly", "fill")])
+        self.assertEqual(p["unmatched"], [])
+
+    def test_map_beats_a_login_match(self):
+        users = [new("eve", id="a", idents=[("github", "1")]), new("evie", id="b")]
+        p = ai.plan([old("eve", idents=[("github", "1")], published=self.page)], users, {}, {}, maps={"eve": "evie"})
+        self.assertEqual([f["name"] for f in p["fill"]], ["evie"])
+
+    def test_map_follows_the_empty_rule(self):
+        p = ai.plan([old("ghost", published=self.page)], [new("ghostly", draft=doc([block("z")]))], {}, {}, maps={"ghost": "ghostly"})
+        self.assertEqual(p["fill"], [])
+        self.assertEqual(p["maps"], [("ghost", "ghostly", "already built on the new site, left alone")])
+
+    def test_map_second_run_is_done(self):
+        p = ai.plan([old("ghost", published=self.page)], [new("ghostly", published=ai.convert_doc(self.page))], {}, {}, maps={"ghost": "ghostly"})
+        self.assertEqual(p["maps"], [("ghost", "ghostly", "already imported")])
+
+    def test_map_to_no_account(self):
+        p = ai.plan([old("ghost", published=self.page)], [new("eve")], {}, {}, maps={"ghost": "nobody"})
+        self.assertEqual(p["fill"], [])
+        self.assertEqual(p["maps"], [("ghost", "nobody", "mapped to nobody, no account of that name")])
+
+    def test_map_of_no_old_page(self):
+        p = ai.plan([], [new("eve")], {}, {}, maps={"nope": "eve"})
+        self.assertEqual(p["maps"], [("nope", "eve", "no old page of that name")])
+
+    def test_map_onto_a_taken_account_is_unsafe(self):
+        users = [new("eve")]
+        p = ai.plan([old("eve", published=self.page), old("ghost", id="g", published=self.page)], users, {}, {}, maps={"ghost": "eve"})
+        self.assertEqual(p["fill"], [])
+        self.assertIn("would also get the old page of eve", dict(p["maps"] and [(a, s) for a, _, s in p["maps"]])["ghost"])
+
+    def test_parse_maps(self):
+        self.assertEqual(ai.parse_maps(["Ghost=Ghostly", "a = b"]), {"ghost": "ghostly", "a": "b"})
+        for bad in (["ghost"], ["=x"], ["x="]):
+            with self.assertRaises(ai.Halt):
+                ai.parse_maps(bad)
+        with self.assertRaises(ai.Halt):
+            ai.parse_maps(["a=b", "a=c"])
+        self.assertEqual(ai.parse_maps(["a=b", "a=b"]), {"a": "b"})
+
+
 if __name__ == "__main__":
     unittest.main()

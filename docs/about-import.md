@@ -9,6 +9,7 @@
    - a shared login (`oauth_identities` provider and provider id) wins, so a renamed account is found;
    - otherwise the same name, unless both accounts have a login of the same provider with different ids. When the old account had a login and the new one shares none, the name alone is not trusted: it is listed and skipped unless named in `--trust`;
    - a name and a login that point at two different users, or two old pages that land on one user, are skipped as unsafe.
+   - `--map old=new` (repeatable) puts the old page `old` on the current account `new`, for people who came back under another name. It replaces the automatic match for that old page and follows the same fill rules. The dry run prints every mapping and what it will do. A mapping onto an account that another old page also lands on skips both.
    Old test streamers (`is_test`) are skipped unless `--keep-tests`. Pages that only exist as the pre-grid v1 `about_page` are listed and not imported.
 3. Fills only what is empty. The page (`about_published` from the old `about_live`, `about_draft`) is written only when the user's published page and draft both have no blocks. `about_presets` is written only when no preset slot has blocks. The check runs again inside the write, row locked, so a page built between the dry run and the apply is left alone.
 4. Keeps every block as it was, retired kinds included (schedule, stats, gallery, clip, sound, quote, panel, buttons, divider). Only the layout of old 10 column pages, and of span-based pages from before the free grid, is moved to 16 columns the way the editor's grid size change does it.
@@ -35,7 +36,7 @@ Take a backup of the live data first (on the edge: `sudo systemctl start slop-ba
 python3 scripts/about_import.py --apply --docker "sudo docker" --dump $B/stream.dump --s3-tar $B/s3.tar.gz
 ```
 
-Read the dry run's list of names skipped for a missing login. If Billy confirms some of them are the same people, add `--trust a,b` to the apply. `--only a,b` limits it to some names, old or new. `--live-s3`, `--live-bucket`, `--old-bucket` and the key flags override the defaults (`nodentity` and `stream` seaweedfs, as in `docker-compose.yml` before and after the rename).
+Read the dry run's list of names skipped for a missing login. If Billy confirms some of them are the same people, add `--trust a,b` to the apply. For old pages with no account of that name, Billy can say where each goes: add `--map cause7b7=newname` once per page to the dry run, check the `mappings` lines, then apply with the same flags. `--only a,b` limits it to some names, old or new. `--live-s3`, `--live-bucket`, `--old-bucket` and the key flags override the defaults (`nodentity` and `stream` seaweedfs, as in `docker-compose.yml` before and after the rename).
 
 ## after the import
 

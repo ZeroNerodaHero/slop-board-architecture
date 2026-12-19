@@ -180,6 +180,7 @@ INSERT INTO users (name, id, about_published, about_draft) VALUES
   ('frank', '$NEW_FRANK', NULL, NULL),
   ('oldv1', '$NEW_V1', NULL, NULL),
   ('alex', '$NEW_ALEX', NULL, NULL),
+  ('ghostly', gen_random_uuid(), NULL, NULL),
   ('dummy-1', gen_random_uuid(), NULL, NULL);
 INSERT INTO oauth_identities (user_id, provider, provider_user_id) VALUES
   ('$NEW_EVE', 'github', '1'), ('$NEW_CAROL', 'google', '7'), ('$NEW_DAVE', 'github', '5');
@@ -268,6 +269,24 @@ grep -q '  alex (name, trusted): page, 0 files' <<<"$again" || fail "alex with -
 [ "$(psql_in nodentity <<<"SELECT about_published->'blocks'->0->>'md' FROM users WHERE name = 'alex'")" = "old alex" ] || fail "alex filled"
 leftovers
 ok "--trust takes a name-only match"
+
+mapped="$(run --dry-run --map ghost=ghostly --map nope=eve)"
+printf '%s\n' "$mapped"
+grep -q '  ghost -> ghostly: fill' <<<"$mapped" || fail "mapping shown in the dry run"
+grep -q '  nope -> eve: no old page of that name' <<<"$mapped" || fail "bad mapping shown"
+grep -q '  ghost -> ghostly (mapped): page, 0 files' <<<"$mapped" || fail "mapped fill line"
+[ "$(psql_in nodentity <<<"SELECT about_published IS NULL FROM users WHERE name = 'ghostly'")" = t ] || fail "dry run mapping wrote"
+leftovers
+mapped="$(run --apply --map ghost=ghostly)"
+grep -q 'filled pages: 1, presets: 0, file rows: 0' <<<"$mapped" || fail "mapped apply"
+[ "$(psql_in nodentity <<<"SELECT about_published->'blocks'->0->>'md' FROM users WHERE name = 'ghostly'")" = boo ] || fail "ghostly filled"
+mapped="$(run --apply --map ghost=ghostly --map frank=eve)"
+printf '%s\n' "$mapped"
+grep -q '  ghost -> ghostly: already imported' <<<"$mapped" || fail "mapping second run"
+grep -q '  frank -> eve: eve would also get the old page of eve' <<<"$mapped" || fail "mapping onto a built page"
+grep -q 'nothing to fill' <<<"$mapped" || fail "mapping second run writes nothing"
+leftovers
+ok "--map puts an old page on a renamed account, same rules"
 
 raced="$(python3 -I - "$ROOT/scripts" "$NEW_BOB" <<'PY' | psql_in nodentity
 import sys
