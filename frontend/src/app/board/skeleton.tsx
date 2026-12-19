@@ -4,7 +4,7 @@ import { SideBones, storedListWidth } from '@/app/board/ThreadSidebar'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 
-export const STAGE = 'flex h-full min-h-0 items-stretch gap-6 overflow-clip max-md:block max-md:h-[calc(100dvh-var(--page-top,5.5rem))]'
+export const STAGE = 'flex h-full min-h-0 items-stretch gap-6 overflow-clip max-md:block max-md:h-[calc(var(--vvh,100dvh)-var(--page-top,5.5rem))]'
 
 const TILES = 12
 const ROWS = 8

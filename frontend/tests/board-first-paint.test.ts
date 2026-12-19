@@ -73,6 +73,11 @@ test('the board stage draws its frame while it loads', () => {
   assert.match(stage, /<div className=\{STAGE\}>/)
 })
 
+test('the phone board stage shrinks to the space above the keyboard', () => {
+  assert.match(skeleton, /max-md:h-\[calc\(var\(--vvh,100dvh\)-var\(--page-top,5\.5rem\)\)\]/)
+  assert.doesNotMatch(skeleton, /max-md:h-\[calc\(100dvh-/)
+})
+
 test('a loading thread shows bones, not a blank pane', () => {
   assert.match(thread, /<ThreadBones \/>/)
   assert.doesNotMatch(thread, /onClose=\{\(\) => void retry\(\)\} \/> : null/)
