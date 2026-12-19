@@ -17,7 +17,7 @@ on:
 
 concurrency:
   group: images
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -93,7 +93,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: |
             target
@@ -103,7 +103,8 @@ jobs:
             rust-${{ hashFiles('Cargo.lock') }}-
             rust-
 
-      - name: compile
+      - id: compile
+        name: compile
         env:
           API: ${{ needs.plan.outputs.api }}
           VOICE: ${{ needs.plan.outputs.voice }}
@@ -117,12 +118,22 @@ jobs:
           docker run --rm -v "$PWD:/src" -v "$HOME/.cargo-ci:/usr/local/cargo/registry" -w /src \
             -e CARGO_INCREMENTAL=1 -e CARGO_TERM_COLOR=never \
             rust:1-bookworm cargo build --release --locked "${pkgs[@]}"
-          sudo chown -R "$(id -u):$(id -g)" target ~/.cargo-ci
           out="$RUNNER_TEMP/bin/src/target/release"
           mkdir -p "$out"
           [ "$API" = true ] && cp target/release/api "$out/api"
           [ "$VOICE" = true ] && cp target/release/voice "$out/voice"
           ls -l "$out"
+
+      - if: always() && steps.compile.outcome != 'skipped'
+        run: sudo chown -R "$(id -u):$(id -g)" target ~/.cargo-ci
+
+      - if: always() && steps.compile.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            target
+            ~/.cargo-ci
+          key: rust-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
 
       - uses: docker/setup-buildx-action@v3
 
