@@ -23,7 +23,7 @@ export function newsLinkShown(href: string): string {
   }
 }
 
-export function sameNews(post: { id: string; slug: string }, wanted: string): boolean {
+export function findNews<T extends { id: string; slug: string }>(posts: T[], wanted: string): T | undefined {
   const clean = newsSlug(wanted)
-  return post.id === wanted || post.slug === wanted || (clean !== '' && newsSlug(post.slug) === clean)
+  return posts.find((p) => p.id === wanted || p.slug === wanted) ?? posts.find((p) => clean !== '' && newsSlug(p.slug) === clean)
 }

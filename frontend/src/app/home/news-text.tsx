@@ -62,7 +62,7 @@ export function NewsBody({ body }: { body: string }) {
 
 export function NewsLinkMark({ href }: { href: string }) {
   return (
-    <span className="flex min-w-0 shrink items-center gap-1 text-primaryBlue">
+    <span className="flex min-w-0 max-w-[45%] shrink items-center gap-1 text-primaryBlue">
       <RiLinkM aria-hidden size={12} className="shrink-0" />
       <span className="truncate">{newsLinkShown(href)}</span>
     </span>

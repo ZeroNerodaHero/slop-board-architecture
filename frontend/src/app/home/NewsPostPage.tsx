@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 
 import { Ago } from '@/app/board/clock'
-import { newsLinkShown, sameNews } from '@/app/home/news-slug'
+import { findNews, newsLinkShown } from '@/app/home/news-slug'
 import { NewsBody } from '@/app/home/news-text'
 import { getNewsPost, type GetSiteNewsResponse } from '@/contracts/get-site-news'
 import { ApiError } from '@/infra/api'
@@ -44,7 +44,7 @@ export function NewsPostPage() {
     queryKey: ['site-news', 'post', slug],
     queryFn: () => getNewsPost(slug),
     placeholderData: () => {
-      const post = client.getQueryData<GetSiteNewsResponse>(['site-news'])?.posts.find((p) => sameNews(p, slug))
+      const post = findNews(client.getQueryData<GetSiteNewsResponse>(['site-news'])?.posts ?? [], slug)
       return post ? { post } : undefined
     },
     retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2

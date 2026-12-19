@@ -1799,22 +1799,38 @@ fn news_free_slug(wanted: &str, taken: &HashSet<String>) -> String {
 
 type NewsRow = (Uuid, String, String, String, Option<String>, DateTime<Utc>);
 
-fn news_json(row: NewsRow) -> Value {
-    let slug = news_slug(&row.1);
-    json!({ "id": row.0, "slug": if slug.is_empty() { row.0.to_string() } else { slug }, "title": row.2, "body": row.3, "href": row.4, "publishedAt": ms(row.5) })
+fn news_json(row: NewsRow, slug: String) -> Value {
+    json!({ "id": row.0, "slug": slug, "title": row.2, "body": row.3, "href": row.4, "publishedAt": ms(row.5) })
+}
+
+fn news_slugs(rows: &[(Uuid, String)]) -> Vec<String> {
+    let mut used = HashSet::new();
+    rows.iter()
+        .map(|(id, slug)| {
+            let clean = news_slug(slug);
+            if clean.is_empty() || news_pick(rows, &clean) != Some(*id) || !used.insert(clean.clone()) { id.to_string() } else { clean }
+        })
+        .collect()
 }
 
 async fn news(State(s): State<AppState>) -> Result<Response, ApiError> {
     let rows: Vec<NewsRow> =
         sqlx::query_as("SELECT id, slug, title, body, href, published_at FROM site_news WHERE published_at IS NOT NULL ORDER BY published_at DESC LIMIT 200").fetch_all(&s.db).await?;
-    let posts: Vec<Value> = rows.into_iter().map(news_json).collect();
+    let keys: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, slug FROM site_news WHERE published_at IS NOT NULL ORDER BY published_at DESC").fetch_all(&s.db).await?;
+    let all = news_slugs(&keys);
+    let shown: HashMap<Uuid, String> = keys.iter().map(|k| k.0).zip(all).collect();
+    let posts: Vec<Value> = rows.into_iter().map(|row| {
+        let slug = shown.get(&row.0).cloned().unwrap_or_else(|| row.0.to_string());
+        news_json(row, slug)
+    }).collect();
     Ok(cached(json!({ "posts": posts }), 60))
 }
 
 fn news_pick(rows: &[(Uuid, String)], wanted: &str) -> Option<Uuid> {
     let clean = news_slug(wanted);
     rows.iter()
-        .find(|(id, slug)| id.to_string() == wanted || slug == wanted || (!clean.is_empty() && news_slug(slug) == clean))
+        .find(|(id, slug)| id.to_string() == wanted || slug == wanted)
+        .or_else(|| rows.iter().find(|(_, slug)| !clean.is_empty() && news_slug(slug) == clean))
         .map(|(id, _)| *id)
 }
 
@@ -1824,12 +1840,13 @@ async fn news_post(State(s): State<AppState>, Path(slug): Path<String>) -> Resul
     let Some(id) = news_pick(&rows, &slug) else {
         return Err(coded(StatusCode::NOT_FOUND, "no such news", "not_found"));
     };
+    let shown = rows.iter().map(|k| k.0).zip(news_slugs(&rows)).find(|(at, _)| *at == id).map(|(_, slug)| slug).unwrap_or_else(|| id.to_string());
     let row: Option<NewsRow> =
         sqlx::query_as("SELECT id, slug, title, body, href, published_at FROM site_news WHERE id = $1 AND published_at IS NOT NULL").bind(id).fetch_optional(&s.db).await?;
     let Some(row) = row else {
         return Err(coded(StatusCode::NOT_FOUND, "no such news", "not_found"));
     };
-    Ok(cached(json!({ "post": news_json(row) }), 60))
+    Ok(cached(json!({ "post": news_json(row, shown) }), 60))
 }
 
 fn blog_slot() -> &'static Mutex<Option<BlogCache>> {
@@ -3372,6 +3389,12 @@ mod tests {
         assert_eq!(news_pick(&rows, &id.to_string()), Some(id));
         assert_eq!(news_pick(&rows, "missing"), None);
         assert_eq!(news_pick(&rows, "---"), None);
+        let older = Uuid::from_u128(9);
+        let twins = [(id, "foo bar".to_owned()), (older, "foo-bar".to_owned()), (Uuid::from_u128(10), "🎉".to_owned())];
+        assert_eq!(news_pick(&twins, "foo-bar"), Some(older));
+        assert_eq!(news_pick(&twins, "foo bar"), Some(id));
+        assert_eq!(news_slugs(&twins), vec![id.to_string(), "foo-bar".to_owned(), Uuid::from_u128(10).to_string()]);
+        assert_eq!(news_slugs(&rows), vec!["testing-news".to_owned(), "other".to_owned()]);
     }
 
     #[test]

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-const { newsSlug, newsPath, newsLinkShown, sameNews } = await import('../src/app/home/news-slug.ts')
+const { newsSlug, newsPath, newsLinkShown, findNews } = await import('../src/app/home/news-slug.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -19,11 +19,13 @@ test('a news post opens by its clean slug, even an old one with spaces', () => {
   const old = { id: 'fcd336e0', slug: 'testing news' }
   assert.equal(newsPath(old), '/news/testing-news')
   assert.equal(newsPath({ id: 'abc', slug: '🎉' }), '/news/abc')
-  assert.ok(sameNews(old, 'testing-news'))
-  assert.ok(sameNews(old, 'testing news'))
-  assert.ok(sameNews(old, 'fcd336e0'))
-  assert.ok(!sameNews(old, 'testing'))
-  assert.ok(!sameNews(old, '---'))
+  assert.equal(findNews([old], 'testing-news'), old)
+  assert.equal(findNews([old], 'testing news'), old)
+  assert.equal(findNews([old], 'fcd336e0'), old)
+  assert.equal(findNews([old], 'testing'), undefined)
+  assert.equal(findNews([old], '---'), undefined)
+  const exact = { id: 'b', slug: 'testing-news' }
+  assert.equal(findNews([old, exact], 'testing-news'), exact)
 })
 
 test('news links show their host or path', () => {

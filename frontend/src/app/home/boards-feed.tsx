@@ -132,14 +132,14 @@ export function SiteNews() {
                 <li key={item.id} className={NEW_ROW}>
                   <Link to={newsPath(item)} className={ROW_LINK}>
                     <span className="min-w-0 flex-1">
-                      <span className="flex h-5 items-center gap-2 text-xs">
+                      <span className="flex items-center gap-2 text-xs">
                         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-textPrimary">{item.title}</span>
                         {item.href && <NewsLinkMark href={item.href} />}
                         <Tooltip content={new Date(item.publishedAt).toLocaleString()}>
                           <Ago at={item.publishedAt} className="shrink-0 text-textTertiary" />
                         </Tooltip>
                       </span>
-                      <NewsPreview body={item.body} className="mt-0.5 line-clamp-2 text-sm leading-5" />
+                      <NewsPreview body={item.body} className="mt-0.5 line-clamp-2 text-sm leading-[1.125rem]" />
                     </span>
                   </Link>
                 </li>
