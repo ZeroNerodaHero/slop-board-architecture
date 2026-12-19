@@ -292,22 +292,27 @@ async function errorRowsByKeyboard(browser) {
       const exp = () => page.evaluate(() => {
         const r = [...document.querySelectorAll('table.dps')[0].querySelectorAll('tr.pick')][1];
         const a = document.activeElement;
-        return { aria: r.getAttribute('aria-expanded'), open: !!(r.nextElementSibling && r.nextElementSibling.querySelector('.dpopen')), focus: !!a && a.matches('tr.pick') && a.children[0].textContent === r.children[0].textContent, rel: r.children[0].textContent };
+        const dr = document.querySelector('.dpdr');
+        return { sel: r.getAttribute('aria-selected'), aria: r.hasAttribute('aria-expanded'), mark: r.classList.contains('open'), open: !!dr && dr.classList.contains('on'), inline: !!document.querySelector('table.dps .dpopen'), rowFocus: a === r, inDrawer: !!dr && dr.contains(a) };
       });
       expect(await previousTabbable(page, 'table.dps:first-of-type tr.pick:nth-of-type(2)'), 'a deploy row takes no tab stop');
       await page.keyboard.press('Tab');
-      expect((await exp()).focus, 'Tab did not reach the deploy row');
+      expect((await exp()).rowFocus, 'Tab did not reach the deploy row');
       await page.keyboard.press('Enter');
       let e = await exp();
-      expect(e.open && e.aria === 'true' && e.focus, `deploy row Enter: ${JSON.stringify(e)}`);
+      expect(e.open && e.mark && e.sel === 'true' && e.inDrawer && !e.aria && !e.inline, `deploy row Enter: ${JSON.stringify(e)}`);
+      await page.keyboard.press('Escape');
+      e = await exp();
+      expect(!e.open && !e.mark && e.sel === 'false' && e.rowFocus, `deploy row Escape: ${JSON.stringify(e)}`);
       await page.keyboard.press(' ');
       e = await exp();
-      expect(!e.open && e.aria === 'false' && e.focus, `deploy row Space: ${JSON.stringify(e)}`);
+      expect(e.open && e.inDrawer, `deploy row Space: ${JSON.stringify(e)}`);
+      await page.keyboard.press('Escape');
       await dragSelect(page, 'table.dps >> nth=0 >> tr.pick >> nth=1 >> td.dsub');
       e = await exp();
-      expect(!e.open, 'a click that ended a text selection opened the deploy row');
+      expect(!e.open, 'a click that ended a text selection opened the deploy panel');
       expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-      out.push('deploy rows: the same');
+      out.push('deploy rows: a tab stop, Enter and Space open the panel, Escape returns focus, a selecting drag does not open');
     } finally {
       await context.close();
     }
@@ -1034,32 +1039,204 @@ async function pickerFollowsTheList(browser) {
   }
 }
 
+const deployPanel = (page) => page.evaluate(() => {
+  const dr = document.querySelector('.dpdr');
+  const a = document.activeElement;
+  const q = (s) => (dr && dr.querySelector(s) ? dr.querySelector(s).textContent : '');
+  return {
+    on: !!dr && dr.classList.contains('on'),
+    name: q('.dr-name'),
+    sub: q('.dr-sub'),
+    count: q('.dr-nav span'),
+    text: dr ? dr.textContent : '',
+    open: [...document.querySelectorAll('table.dps tr.pick.open')].map((r) => r.dataset.key),
+    focus: dr && dr.contains(a) ? 'drawer' : a && a.dataset ? a.dataset.key || '' : '',
+    hash: location.hash,
+  };
+});
+const deployKey = (page, rel, to) => page.evaluate(([r, t]) => [...document.querySelectorAll('table.dps tbody tr.pick')].find((x) => x.cells[0].textContent === r && x.cells[1].textContent === t).dataset.key, [rel, to]);
+
 async function deployRowsOpenAlone(browser) {
   const { context, page, errors } = await open(browser, '#tab=deploys');
   try {
     await page.waitForSelector('table.dps tbody tr.pick', { timeout: 20000 });
     await page.waitForFunction(() => document.querySelectorAll('table.dps tbody tr.pick').length === 3, null, { timeout: 10000 });
-    const pick = () => page.evaluate(() => [...document.querySelectorAll('table.dps tbody tr.pick')].find((r) => r.cells[0].textContent === 'v806' && r.cells[1].textContent === 'charlie').dataset.key);
-    const key = await pick();
-    await page.focus(`table.dps tr.pick[data-key="${key}"]`);
+    const charlie = await deployKey(page, 'v806', 'charlie');
+    const alpha = await deployKey(page, 'v806', 'alpha');
+    await page.focus(`table.dps tr.pick[data-key="${charlie}"]`);
     await page.keyboard.press('Enter');
     await frames(page, 2);
-    const got = await page.evaluate((k) => ({
-      open: [...document.querySelectorAll('table.dps tr.pick[aria-expanded="true"]')].map((r) => `${r.cells[0].textContent} ${r.cells[1].textContent}`),
-      details: document.querySelectorAll('table.dps .dpopen').length,
-      focus: document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : '',
-      served: [...document.querySelectorAll('table.dps tbody tr.pick')].map((r) => r.cells[7].textContent),
-      by: document.querySelector('table.dps .dpopen').textContent,
-    }), key);
-    expect(got.open.join(',') === 'v806 charlie', `open rows: ${got.open.join(',')}`);
-    expect(got.details === 1, `${got.details} detail rows`);
-    expect(got.focus === key, `focus on ${got.focus}, want ${key}`);
-    expect(got.served.every((t) => t === '—'), `slot rows show served marks: ${got.served.join(',')}`);
-    await page.keyboard.press('Enter');
+    const c = await deployPanel(page);
+    expect(c.on && c.name === 'v806' && c.sub.startsWith('to charlie'), `charlie panel: ${JSON.stringify(c)}`);
+    expect(c.open.join(',') === charlie && c.focus === 'drawer', `open ${c.open.join(',')}, focus ${c.focus}`);
+    expect(c.hash.includes(`row=${charlie}`), `hash ${c.hash}`);
+    expect(await page.evaluate(() => document.querySelectorAll('table.dps .dpopen, table.dps tr[aria-expanded]').length === 0), 'an inline detail or aria-expanded is left');
+    const served = await page.evaluate(() => [...document.querySelectorAll('table.dps tbody tr.pick')].map((r) => r.cells[7].textContent));
+    expect(served.every((t) => t === '—'), `slot rows show served marks: ${served.join(',')}`);
+    await page.click(`table.dps tr.pick[data-key="${alpha}"] td.dsub`);
     await frames(page, 2);
-    expect(await page.evaluate(() => !document.querySelector('table.dps tr.pick[aria-expanded="true"]')), 'a second Enter did not close it');
+    const a = await deployPanel(page);
+    expect(a.on && a.name === 'v806' && a.sub.startsWith('to alpha') && a.open.join(',') === alpha, `alpha panel: ${JSON.stringify(a)}`);
+    expect(a.sub !== c.sub && a.text !== c.text, 'two v806 rows open the same panel');
+    const inside = await page.evaluate(() => {
+      const dr = document.querySelector('.dpdr');
+      return {
+        buttons: [...dr.querySelectorAll('button')].map((b) => b.getAttribute('aria-label')).join(','),
+        links: [...dr.querySelectorAll('a')].every((x) => x.href.startsWith('https://github.com/ZeroNerodaHero/')),
+        forms: dr.querySelectorAll('form, input, select, textarea, dialog, [popover]').length,
+      };
+    });
+    expect(inside.buttons === 'previous deploy,next deploy,close' && inside.links && !inside.forms, `the panel holds ${JSON.stringify(inside)}`);
+    const before = FAKE.posts.length;
+    for (const label of ['previous deploy', 'next deploy', 'next deploy', 'close']) {
+      const b = await page.$(`.dpdr .dr-nav button[aria-label="${label}"]:not([disabled])`);
+      if (b) await b.click();
+      await frames(page, 2);
+      expect(await page.evaluate(() => !document.querySelector('dialog[open], :popover-open')), `${label} opened a dialog`);
+    }
+    expect(FAKE.posts.length === before, 'the panel sent something');
+    const shut = await deployPanel(page);
+    expect(!shut.on && shut.focus && shut.focus !== 'drawer', `close left ${JSON.stringify(shut)}`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return 'of two v806 slot rows only the one pressed opens, keeps focus, and closes again; slot rows carry no served marks';
+    return 'two v806 slot rows open their own panels; no inline row, no served marks; the panel holds only its arrows and close, and sends nothing';
+  } finally {
+    await context.close();
+  }
+}
+
+async function deployDrawerWalk(browser) {
+  const { context, page, errors } = await open(browser, '#tab=deploys');
+  try {
+    await page.waitForFunction(() => document.querySelectorAll('table.dps tbody tr.pick').length === 12, null, { timeout: 20000 });
+    await page.click('table.dps tbody tr.pick[data-key="m699"] td.dsub');
+    await frames(page, 2);
+    let s = await deployPanel(page);
+    expect(s.on && s.name === 'v699' && s.count === '2 of 12' && s.focus === 'drawer', `v699: ${JSON.stringify(s)}`);
+    for (const want of ['b'.repeat(40), '#901', 'change 699 (#901)', 'beforev698', 'buildbbbbbbb', 'pl-amy', 'to main']) expect(s.text.includes(want), `the v699 panel lacks ${want}: ${s.text}`);
+    expect(s.hash.includes('row=m699'), `hash ${s.hash}`);
+    await page.keyboard.press('ArrowDown');
+    s = await deployPanel(page);
+    expect(s.name === 'v698' && s.count === '3 of 12' && s.open.join(',') === 'm698' && s.focus === 'drawer', `ArrowDown: ${JSON.stringify(s)}`);
+    await page.click('.dpdr button[aria-label="previous deploy"]');
+    await page.keyboard.press('k');
+    s = await deployPanel(page);
+    expect(s.name === 'v700' && s.count === '1 of 12', `up twice: ${JSON.stringify(s)}`);
+    expect(await page.evaluate(() => document.querySelector('.dpdr button[aria-label="previous deploy"]').disabled), 'the first row can still step up');
+    await page.keyboard.press('Escape');
+    s = await deployPanel(page);
+    expect(!s.on && s.focus === 'm700' && !s.hash.includes('row='), `Escape: ${JSON.stringify(s)}`);
+    await page.click('table.dps tbody tr.pick[data-key="m690"] td.dsub');
+    await page.click('.dpdr button[aria-label="close"]');
+    s = await deployPanel(page);
+    expect(!s.on && s.focus === 'm690', `close: ${JSON.stringify(s)}`);
+    await page.goto(`${FAKE.url}/#tab=deploys&row=m695`, { waitUntil: 'domcontentloaded' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.dpdr.on', { timeout: 20000 });
+    s = await deployPanel(page);
+    expect(s.name === 'v695' && s.count === '6 of 12' && s.open.join(',') === 'm695', `from the hash: ${JSON.stringify(s)}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'a row opens its facts, arrows and buttons step in table order with the count, Escape and close return focus, the hash reopens it';
+  } finally {
+    await context.close();
+  }
+}
+
+const stripRects = (page) => page.evaluate(() => [...document.querySelectorAll('.slot-strip .scard')].map((b) => { const r = b.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(','); }).join('|'));
+
+async function deployDrawerHoldsStill(browser) {
+  const { context, page, errors } = await open(browser, '#tab=deploys');
+  try {
+    await page.waitForFunction(() => document.querySelectorAll('table.dps tbody tr.pick').length === 12, null, { timeout: 20000 });
+    await page.waitForTimeout(400);
+    const strip = await stripRects(page);
+    await page.evaluate(() => { window.__sec = document.querySelector('.dpsec'); window.__table = document.querySelector('table.dps'); });
+    await page.click('table.dps tbody tr.pick[data-key="m699"] td.dsub');
+    await page.waitForTimeout(300);
+    const kept = await page.evaluate(() => ({ sec: window.__sec.isConnected && window.__sec === document.querySelector('.dpsec'), table: window.__table.isConnected }));
+    expect(kept.sec && kept.table, `opening the panel rebuilt the tab: ${JSON.stringify(kept)}`);
+    expect(await stripRects(page) === strip, 'opening the panel moved the slot boxes');
+    await page.evaluate(() => { window.__dr = document.querySelector('.dpdr'); window.__head = document.querySelector('.dpdr .dr-head'); });
+    await polls(page, '/api/monitor/deploys', 1);
+    let r = await page.evaluate(() => ({ dr: window.__dr.isConnected && window.__dr.classList.contains('on'), head: window.__head.isConnected }));
+    expect(r.dr && r.head, `an unchanged poll rebuilt the panel: ${JSON.stringify(r)}`);
+    FAKE.setSlots((o) => ({ ...o, slots: o.slots.map((x) => (x.slot === 'charlie' ? { ...x, version: 'v699' } : x)) }));
+    await polls(page, '/api/monitor/slots', 1, 40000);
+    await page.waitForTimeout(200);
+    r = await page.evaluate(() => ({ dr: window.__dr.isConnected && window.__dr === document.querySelector('.dpdr') && window.__dr.classList.contains('on'), text: window.__dr.textContent }));
+    expect(r.dr && r.text.includes('alpha, charlie'), `a change did not update the same panel: ${JSON.stringify(r).slice(0, 300)}`);
+    FAKE.setDeploys((o) => ({ ...o, log: { ...o.log, deploys: o.log.deploys.filter((d) => d.release !== 'v699') } }));
+    await polls(page, '/api/monitor/deploys', 1);
+    await page.waitForTimeout(200);
+    const s = await deployPanel(page);
+    expect(!s.on && !s.hash.includes('row='), `the panel stayed after its row left: ${JSON.stringify(s).slice(0, 300)}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'opening keeps the tab and the slot boxes, the panel is the same node over polls, updates in place, closes when its row leaves';
+  } finally {
+    await context.close();
+  }
+}
+
+async function deployDrawerWithTheRest(browser) {
+  const { context, page, errors } = await choicePage(browser, { me: 'github' });
+  try {
+    await page.click('.scard[data-slot="alpha"]');
+    await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+    await page.click('table.dps tbody tr.pick[data-key="m699"] td.dsub');
+    await frames(page, 2);
+    let s = await deployPanel(page);
+    expect(s.on && s.name === 'v699' && await page.evaluate(() => !document.querySelector('.spick:popover-open')), 'opening the panel left the version picker open');
+    await choiceOpen(page, 'bbbbbbb');
+    await page.click('table.dps tbody tr.pick[data-key="m698"] td.dsub');
+    await frames(page, 2);
+    s = await deployPanel(page);
+    expect(s.on && s.name === 'v698' && await page.evaluate(() => !document.querySelector('.bchoice:popover-open')), 'opening the panel left the deploy choice open');
+    await choiceOpen(page, 'bbbbbbb');
+    await page.keyboard.press('Escape');
+    await frames(page, 2);
+    s = await deployPanel(page);
+    expect(s.on && await page.evaluate(() => !document.querySelector('.bchoice:popover-open')), 'Escape on the choice did not close only the choice');
+    await page.click('.scard[data-slot="alpha"]');
+    await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+    const above = (id) => page.evaluate((i) => { const d = document.getElementById(i); const r = d.getBoundingClientRect(); const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return d.open && d.contains(t); }, id);
+    await page.evaluate(() => [...document.querySelectorAll('.spick-row')].find((r) => r.querySelector('.spick-rel').textContent === 'v824').click());
+    await page.waitForFunction(() => document.getElementById('slot-deploy').open, null, { timeout: 5000 });
+    expect(await above('slot-deploy'), 'the confirm is not above the panel');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.getElementById('slot-deploy').open, null, { timeout: 5000 });
+    s = await deployPanel(page);
+    expect(s.on && s.name === 'v698', `closing the confirm closed the panel: ${JSON.stringify(s).slice(0, 200)}`);
+    await page.evaluate(() => { document.getElementById('note-text').textContent = 'saved'; document.getElementById('note').showModal(); });
+    expect(await above('note'), 'the note is not above the panel');
+    await page.keyboard.press('Escape');
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'the panel closes the picker and the deploy choice, both still work with it open, a confirm and a note open above it';
+  } finally {
+    await context.close();
+  }
+}
+
+async function deployDrawerPhone(browser) {
+  const { context, page, errors } = await open(browser, '#tab=deploys', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  try {
+    await page.waitForFunction(() => document.querySelectorAll('table.dps tbody tr.pick').length === 12, null, { timeout: 20000 });
+    await page.waitForTimeout(400);
+    const strip = await stripRects(page);
+    await page.tap('table.dps tbody tr.pick[data-key="m699"] td:first-child');
+    await page.waitForTimeout(300);
+    let s = await deployPanel(page);
+    expect(s.on && s.name === 'v699', `tap: ${JSON.stringify(s).slice(0, 200)}`);
+    const box = await page.evaluate(() => { const r = document.querySelector('.dpdr').getBoundingClientRect(); const c = document.querySelector('.dpdr button[aria-label="close"]').getBoundingClientRect(); return { l: r.left, r: r.right, cr: c.right, cb: c.bottom }; });
+    expect(box.l >= 0 && box.r <= 390 && box.cr <= 390 && box.cb <= 844, `the panel spills off the phone: ${JSON.stringify(box)}`);
+    expect(await stripRects(page) === strip, 'the panel moved the slot boxes on a phone');
+    await page.tap('.dpdr button[aria-label="next deploy"]');
+    s = await deployPanel(page);
+    expect(s.name === 'v698' && s.count === '3 of 12', `next on a phone: ${JSON.stringify(s).slice(0, 200)}`);
+    await page.tap('.dpdr button[aria-label="close"]');
+    await page.waitForTimeout(300);
+    s = await deployPanel(page);
+    expect(!s.on && s.focus === 'm698', `close on a phone: ${JSON.stringify(s).slice(0, 200)}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'at 390x844 a tap opens the panel inside the screen, steps, closes back to the row, the slot boxes hold';
   } finally {
     await context.close();
   }
@@ -3597,6 +3774,10 @@ const NEW = [
   { name: 'mainSaysItFollowsBeta', fn: mainSaysItFollowsBeta },
   { name: 'pickerFollowsTheList', fn: pickerFollowsTheList },
   { name: 'deployRowsOpenAlone', fn: deployRowsOpenAlone, setup: { noLog: true } },
+  { name: 'deployDrawerWalk', fn: deployDrawerWalk },
+  { name: 'deployDrawerHoldsStill', fn: deployDrawerHoldsStill },
+  { name: 'deployDrawerWithTheRest', fn: deployDrawerWithTheRest },
+  { name: 'deployDrawerPhone', fn: deployDrawerPhone },
   { name: 'deployChoiceOpensTheConfirm', fn: deployChoiceOpensTheConfirm },
   { name: 'deployChoiceDisabledStates', fn: deployChoiceDisabledStates },
   { name: 'deployChoiceKeyboard', fn: deployChoiceKeyboard },
