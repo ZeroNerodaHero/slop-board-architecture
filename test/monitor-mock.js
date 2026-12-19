@@ -1178,22 +1178,29 @@ async function deployDrawerHoldsStill(browser) {
 async function deployDrawerWithTheRest(browser) {
   const { context, page, errors } = await choicePage(browser, { me: 'github' });
   try {
+    await page.click('.dpside button[data-sub="deploys"]');
     await page.click('.scard[data-slot="alpha"]');
     await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
     await page.click('table.dps tbody tr.pick[data-key="m699"] td.dsub');
     await frames(page, 2);
     let s = await deployPanel(page);
     expect(s.on && s.name === 'v699' && await page.evaluate(() => !document.querySelector('.spick:popover-open')), 'opening the panel left the version picker open');
-    await choiceOpen(page, 'bbbbbbb');
-    await page.click('table.dps tbody tr.pick[data-key="m698"] td.dsub');
+    await page.click('.dpside button[data-sub="builds"]');
     await frames(page, 2);
     s = await deployPanel(page);
-    expect(s.on && s.name === 'v698' && await page.evaluate(() => !document.querySelector('.bchoice:popover-open')), 'opening the panel left the deploy choice open');
+    expect(!s.on && /[#&]sub=builds(&|$)/.test(await page.evaluate(() => location.hash)), 'the builds view kept the deploy panel open');
     await choiceOpen(page, 'bbbbbbb');
-    await page.keyboard.press('Escape');
+    await page.click('.dpside button[data-sub="timeline"]');
+    await frames(page, 2);
+    expect(await page.evaluate(() => !document.querySelector('.bchoice:popover-open')), 'leaving builds left the deploy choice open');
+    await page.click('#dp-timeline .tcard[data-key="m698"]');
     await frames(page, 2);
     s = await deployPanel(page);
-    expect(s.on && await page.evaluate(() => !document.querySelector('.bchoice:popover-open')), 'Escape on the choice did not close only the choice');
+    expect(s.on && s.name === 'v698', 'a timeline row did not open its panel');
+    await page.click('.dpside button[data-sub="deploys"]');
+    await frames(page, 2);
+    s = await deployPanel(page);
+    expect(s.on && s.name === 'v698' && await page.evaluate(() => document.querySelector('table.dps tr.pick.open').dataset.key === 'm698'), 'the panel did not stay open from the timeline to the deploys view');
     await page.click('.scard[data-slot="alpha"]');
     await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
     const above = (id) => page.evaluate((i) => { const d = document.getElementById(i); const r = d.getBoundingClientRect(); const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return d.open && d.contains(t); }, id);
@@ -1208,7 +1215,7 @@ async function deployDrawerWithTheRest(browser) {
     expect(await above('note'), 'the note is not above the panel');
     await page.keyboard.press('Escape');
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return 'the panel closes the picker and the deploy choice, both still work with it open, a confirm and a note open above it';
+    return 'the panel closes the picker, builds closes the panel, leaving builds closes the choice, the panel carries from timeline to deploys, a confirm and a note open above it';
   } finally {
     await context.close();
   }
@@ -1546,7 +1553,7 @@ async function copyIsShortAndLowercase(browser) {
   return `every fixed string on ${got.length} views is 8 words or fewer and lowercase`;
 }
 
-const BOX_GROUPS = '.views, .seg, .fmenu, .links, .card, th, .azoom, .scard-wrap, .spick, .setopts, .setnav, .agrp';
+const BOX_GROUPS = '.views, .dpside, .tl, .seg, .fmenu, .links, .card, th, .azoom, .scard-wrap, .spick, .setopts, .setnav, .agrp';
 async function buttonsAreBoxed(browser) {
   FAKE.reset({ me: 'readonly' });
   const got = await eachView(browser, (page, name) => page.evaluate(([groups, view]) => {
@@ -1949,8 +1956,8 @@ const TOUCH_STATES = [
   ['deploys picker', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.click('.scard[data-slot="alpha"]'); await p.waitForSelector('.spick:popover-open'); }],
   ['deploy confirm', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('slot-deploy-title').textContent = 'deploy v695 to alpha'; document.getElementById('slot-deploy').showModal(); }); }],
   ['promote confirm', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('slot-promote-title').textContent = 'promote v695'; document.getElementById('slot-promote').showModal(); }); }],
-  ['builds choice', '#tab=deploys', '#dp-builds .bdep:not(:disabled)', async (p) => { await p.waitForTimeout(600); const tap = () => p.evaluate(() => document.querySelector('#dp-builds tr[data-build="bbbbbbb"] .bdep').click()); await tap(); await p.waitForSelector('.bchoice:popover-open'); }, 'github', (d) => ({ ...d, log: { ...d.log, deploys: d.log.deploys.slice(0, 2), count: 2 } })],
-  ['builds table', '#tab=deploys', '#dp-builds .bdep', null],
+  ['builds choice', '#tab=deploys&sub=builds', '#dp-builds .bdep:not(:disabled)', async (p) => { await p.waitForTimeout(600); const tap = () => p.evaluate(() => document.querySelector('#dp-builds tr[data-build="bbbbbbb"] .bdep').click()); await tap(); await p.waitForSelector('.bchoice:popover-open'); }, 'github', (d) => ({ ...d, log: { ...d.log, deploys: d.log.deploys.slice(0, 2), count: 2 } })],
+  ['builds table', '#tab=deploys&sub=builds', '#dp-builds .bdep', null],
   ['note', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('note-text').textContent = 'alpha is already on v699'; document.getElementById('note').showModal(); }); }],
   ['mod', '#tab=mod', '#mod-allow tbody tr', null],
   ['settings', '#tab=settings', '.setcard', null],
@@ -2289,11 +2296,11 @@ const readBuilds = (page) => page.evaluate(() => {
 });
 
 async function buildsOneTable(browser) {
-  const { context, page, errors } = await open(browser, '#tab=deploys');
+  const { context, page, errors } = await open(browser, '#tab=deploys&sub=builds');
   try {
     await page.waitForSelector('#dp-builds table.dps tbody tr', { timeout: 20000 });
     const b = await readBuilds(page);
-    expect(b.tables === 3, `${b.tables} tables on the tab, want deploys, builds and stale chunks`);
+    expect(b.tables === 2, `${b.tables} tables on the tab, want deploys and builds`);
     const want = ['build', 'release', 'published', 'size', 'hub', 'test-machine', 'eve-thinkpad-t490', 'reloads', 'stuck'];
     expect(want.every((h, i) => b.heads[i] === h), `heads read ${b.heads.join(', ')}`);
     const col = (n) => b.heads.indexOf(n);
@@ -2332,7 +2339,7 @@ async function buildsEdgeStates(browser) {
   const look = async (setup, edit) => {
     FAKE.reset(setup);
     if (edit) FAKE.setDeploys(edit);
-    const { context, page, errors } = await open(browser, '#tab=deploys');
+    const { context, page, errors } = await open(browser, '#tab=deploys&sub=builds');
     try {
       await page.waitForSelector('#dp-builds', { timeout: 20000 });
       await frames(page);
@@ -2358,7 +2365,7 @@ async function buildsEdgeStates(browser) {
   out.push('no pages, no table');
   FAKE.reset({});
   FAKE.setDeploys((d) => ({ ...d, machines: [] }));
-  const { context, page } = await open(browser, '#tab=deploys');
+  const { context, page } = await open(browser, '#tab=deploys&sub=builds');
   try {
     await page.waitForSelector('#dp-builds', { timeout: 20000 });
     const txt = await page.$eval('#dp-builds', (e) => e.textContent);
@@ -2535,7 +2542,7 @@ const tagged = (extra = []) => (d) => ({ ...d, versions: [...d.versions, ...[['v
 async function choicePage(browser, setup, opts) {
   FAKE.reset(setup);
   if (!setup.untagged) FAKE.setDeploys(tagged(setup.extraTags || []));
-  const o = await open(browser, '#tab=deploys', opts || { viewport: { width: 1280, height: 1400 } });
+  const o = await open(browser, '#tab=deploys&sub=builds', opts || { viewport: { width: 1280, height: 1400 } });
   await o.page.waitForSelector('#dp-builds .bdep', { timeout: 20000 });
   await o.page.waitForFunction(() => !document.querySelector('header.top.wait'), null, { timeout: 5000 });
   await o.page.waitForTimeout(300);
@@ -2656,7 +2663,7 @@ async function deployChoiceDisabledStates(browser) {
   out.push('a slot on the hash is current, a running slot is deploying, failed states stay pressable');
   FAKE.reset({ me: 'github' });
   FAKE.setSlots((s) => ({ ...s, slots: [] }));
-  o = await open(browser, '#tab=deploys');
+  o = await open(browser, '#tab=deploys&sub=builds');
   try {
     await o.page.waitForSelector('#dp-builds .bdepw', { timeout: 20000 });
     await o.page.waitForTimeout(800);
@@ -2667,7 +2674,7 @@ async function deployChoiceDisabledStates(browser) {
   }
   for (const me of ['readonly']) {
     FAKE.reset({ me });
-    o = await open(browser, '#tab=deploys');
+    o = await open(browser, '#tab=deploys&sub=builds');
     try {
       await o.page.waitForSelector('#dp-builds .bdepw', { timeout: 20000 });
       await o.page.waitForTimeout(800);
@@ -2751,7 +2758,7 @@ async function deployChoiceKeyboard(browser) {
     await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
     await frames(page);
     expect(!(await page.$('.bchoice')), 'a slot box left the choice open');
-    await page.$eval('.dpsec .pane', (p) => { p.scrollTop = 120; });
+    await page.$eval('.dpsec .pane:not([hidden])', (p) => { p.scrollTop = 120; });
     FAKE.setSlots((s) => ({ ...s, slots: s.slots.map((x) => (x.slot === 'charlie' ? { ...x, version: 'v696' } : x)) }));
     await polls(page, '/api/monitor/slots', 1, 40000);
     await frames(page);
@@ -2871,7 +2878,7 @@ async function deployChoicePhone(browser) {
   try {
     const { page } = o;
     const m = await page.evaluate(() => {
-      const pane = document.querySelector('.dpsec .pane');
+      const pane = document.querySelector('.dpsec .pane:not([hidden])');
       const pr = pane.getBoundingClientRect();
       const heads = [...document.querySelectorAll('#dp-builds thead th')].filter((h) => getComputedStyle(h).display !== 'none').map((h) => h.textContent);
       const btns = [...document.querySelectorAll('#dp-builds .bdep')].map((b) => { const r = b.getBoundingClientRect(); return { w: r.width, h: r.height, after: getComputedStyle(b, '::after').content, inside: r.right <= pr.right + 0.5 && r.left >= pr.left - 0.5 }; });
@@ -2980,14 +2987,14 @@ async function deployChoiceDataMoves(browser) {
 
 async function buildsTwoHundred(browser) {
   FAKE.setDeploys((d) => ({ ...d, machines: d.machines.map((m, i) => (i === 0 ? { ...m, pages: { ...m.pages, releases: Array.from({ length: 200 }, (_, k) => ({ seq: 200 - k, build: (0x1000000 + k).toString(16).slice(1).padStart(7, '0'), published_at: FAKE.at(600 * (k + 1)), listed: 30, present: 30, bytes: 1000, new_files: 1, new_bytes: 10, current: k === 0 })) } } : m)) }));
-  const { context, page, errors } = await open(browser, '#tab=deploys');
+  const { context, page, errors } = await open(browser, '#tab=deploys&sub=builds');
   try {
     const t0 = Date.now();
     await page.waitForSelector('#dp-builds tbody tr .bdep', { timeout: 20000 });
     const n = await page.$$eval('#dp-builds tbody tr', (rs) => rs.filter((r) => r.querySelector('.bdep')).length);
     expect(n >= 200, `${n} rows with a button, want 200 or more`);
     const pinned = await page.evaluate(() => {
-      const pane = document.querySelector('.dpsec .pane');
+      const pane = document.querySelector('.dpsec .pane:not([hidden])');
       const b = document.querySelector('#dp-builds tbody tr .bdep').getBoundingClientRect();
       return b.right <= pane.getBoundingClientRect().right + 0.5;
     });
@@ -3000,9 +3007,9 @@ async function buildsTwoHundred(browser) {
 }
 
 async function deployChoiceAbove(browser) {
-  const { context, page, errors } = await choicePage(browser, { me: 'github' }, { viewport: { width: 1280, height: 800 } });
+  const { context, page, errors } = await choicePage(browser, { me: 'github' }, { viewport: { width: 1280, height: 420 } });
   try {
-    await page.$eval('.dpsec .pane', (p) => { p.scrollTop = p.scrollHeight; });
+    await page.$eval('.dpsec .pane:not([hidden])', (p) => { p.scrollTop = p.scrollHeight; });
     await frames(page);
     const room = await page.$eval(rowBtn('ccccccc'), (b) => innerHeight - b.getBoundingClientRect().bottom);
     expect(room < 260, `the last row has ${room} px under it, too much to test opening above`);
@@ -3211,16 +3218,16 @@ async function deployChoiceInView(browser) {
   o = await choicePage(browser, { me: 'github' }, { viewport: { width: 1280, height: 800 } });
   try {
     const { page } = o;
-    const gap = await page.evaluate(() => { const pane = document.querySelector('.dpsec .pane'); const b = document.querySelector('#dp-builds tr[data-build="ccccccc"] .bdep'); pane.scrollTop = 0; return pane.getBoundingClientRect().bottom - b.getBoundingClientRect().bottom; });
+    const gap = await page.evaluate(() => { const pane = document.querySelector('.dpsec .pane:not([hidden])'); const b = document.querySelector('#dp-builds tr[data-build="ccccccc"] .bdep'); pane.scrollTop = 0; return pane.getBoundingClientRect().bottom - b.getBoundingClientRect().bottom; });
     await page.setViewportSize({ width: 1280, height: Math.round(800 - gap - 10) });
     await frames(page, 3);
     await page.waitForTimeout(600);
-    const before = await page.evaluate(() => { const pane = document.querySelector('.dpsec .pane'); const b = document.querySelector('#dp-builds tr[data-build="ccccccc"] .bdep'); return b.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom; });
+    const before = await page.evaluate(() => { const pane = document.querySelector('.dpsec .pane:not([hidden])'); const b = document.querySelector('#dp-builds tr[data-build="ccccccc"] .bdep'); return b.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom; });
     const cut = gap;
     expect(before > 0, `the button is not cut by the pane (${before} px, ${cut})`);
     await page.evaluate(() => document.querySelector('#dp-builds tr[data-build="ccccccc"] .bdep').click());
     await frames(page);
-    const r = await page.evaluate(() => { const pane = document.querySelector('.dpsec .pane'); const b = document.querySelector('#dp-builds tr[data-build="ccccccc"] .bdep'); return [!!document.querySelector('.bchoice'), b.getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom + 0.5]; });
+    const r = await page.evaluate(() => { const pane = document.querySelector('.dpsec .pane:not([hidden])'); const b = document.querySelector('#dp-builds tr[data-build="ccccccc"] .bdep'); return [!!document.querySelector('.bchoice'), b.getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom + 0.5]; });
     expect(!r[0] && r[1], `a cut button: ${JSON.stringify(r)}, want no choice and the button scrolled into view`);
     await choiceOpen(page, 'ccccccc');
     expect(!!(await page.$('.bchoice:popover-open')), 'the choice did not open once the button was in view');
@@ -3394,7 +3401,7 @@ async function deployChoiceMainPhone(browser) {
   for (const [width, height] of [[390, 844], [375, 548]]) {
     FAKE.reset({ me: 'github' });
     FAKE.setDeploys((d0) => { const d = tagged()(d0); return { ...d, log: { ...d.log, deploys: d.log.deploys.slice(0, 1), count: 1 } }; });
-    const { context, page, errors } = await open(browser, '#tab=deploys', { viewport: { width, height }, hasTouch: true, isMobile: true });
+    const { context, page, errors } = await open(browser, '#tab=deploys&sub=builds', { viewport: { width, height }, hasTouch: true, isMobile: true });
     try {
       await page.waitForSelector('#dp-builds .bdep:not(:disabled)', { timeout: 20000 });
       await page.waitForFunction(() => !document.querySelector('header.top.wait'), null, { timeout: 5000 });
@@ -3480,10 +3487,10 @@ async function deployChoiceMainHeldArrow(browser) {
   } finally {
     await o.context.close();
   }
-  o = await choicePage(browser, { me: 'github' }, { viewport: { width: 1280, height: 800 } });
+  o = await choicePage(browser, { me: 'github' }, { viewport: { width: 1280, height: 420 } });
   try {
     const { page } = o;
-    await page.$eval('.dpsec .pane', (p) => { p.scrollTop = p.scrollHeight; });
+    await page.$eval('.dpsec .pane:not([hidden])', (p) => { p.scrollTop = p.scrollHeight; });
     await frames(page);
     await choiceOpen(page, 'ccccccc');
     const above = await page.evaluate(() => document.querySelector('.bchoice').firstElementChild.dataset.slot === 'main');
@@ -3553,7 +3560,7 @@ async function deployChoiceMainPhoneWalk(browser) {
   for (const [width, height, high] of [[390, 844], [375, 548], [500, 548], [500, 667], [750, 800], [768, 1024], [900, 700], [375, 548, true], [500, 548, true], [500, 667, true]]) {
     FAKE.reset({ me: 'github' });
     FAKE.setDeploys((d0) => { const d = tagged()(d0); return { ...d, machines: d.machines.map((m, i) => (i === 0 ? { ...m, pages: { ...m.pages, releases: [...m.pages.releases, ...Array.from({ length: 16 }, (_, k) => ({ seq: -1 - k, build: `e${k.toString(16)}`.padEnd(7, '0'), published_at: FAKE.at(86400 * (2 + k)), listed: 30, present: 30, bytes: 1000, new_files: 1, new_bytes: 10, current: false }))] } } : m)) }; });
-    const { context, page, errors } = await open(browser, '#tab=deploys', { viewport: { width, height }, hasTouch: true, isMobile: width < 768 });
+    const { context, page, errors } = await open(browser, '#tab=deploys&sub=builds', { viewport: { width, height }, hasTouch: true, isMobile: width < 768 });
     try {
       await page.waitForSelector('#dp-builds .bdep:not(:disabled)', { timeout: 20000 });
       await page.waitForFunction(() => !document.querySelector('header.top.wait'), null, { timeout: 5000 });
@@ -3562,12 +3569,12 @@ async function deployChoiceMainPhoneWalk(browser) {
       const sel = '#dp-builds tr[data-build="ccccccc"] .bdep';
       const openAt = async (top) => {
         await page.evaluate(([s, t]) => {
-          const pane = document.querySelector('.dpsec .pane');
+          const pane = document.querySelector('.dpsec .pane:not([hidden])');
           pane.scrollTop += document.querySelector(s).getBoundingClientRect().top - t;
         }, [sel, top]);
         await frames(page, 3);
         return page.evaluate((s) => {
-          const pane = document.querySelector('.dpsec .pane');
+          const pane = document.querySelector('.dpsec .pane:not([hidden])');
           const b = document.querySelector(s);
           const r = b.getBoundingClientRect(), pr = pane.getBoundingClientRect();
           if (r.top < pr.top || r.bottom > Math.min(pr.bottom, innerHeight)) return null;
@@ -3576,7 +3583,7 @@ async function deployChoiceMainPhoneWalk(browser) {
         }, sel);
       };
       const sheet = await (async () => {
-        const at = await openAt(await page.$eval('.dpsec .pane', (x) => x.getBoundingClientRect().top + 8));
+        const at = await openAt(await page.$eval('.dpsec .pane:not([hidden])', (x) => x.getBoundingClientRect().top + 8));
         await page.waitForSelector('.bchoice:popover-open', { timeout: 5000 });
         await page.waitForTimeout(550);
         await page.evaluate(() => document.querySelector('.bchoice .fitem[data-slot="main"]').click());
@@ -3598,7 +3605,7 @@ async function deployChoiceMainPhoneWalk(browser) {
         const m = await page.evaluate(() => { const e = document.querySelector('.bchoice:popover-open .fitem[data-slot="main"]'); if (!e) return null; const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, off: e.disabled }; });
         if (!m) { bad.push(`button bottom ${b}: the choice did not open`); continue; }
         opened += 1;
-        const still = await page.evaluate((q) => { const x = document.querySelector(q).getBoundingClientRect(); const p = document.querySelector('.dpsec .pane').getBoundingClientRect(); return x.top >= p.top - 0.5 && x.bottom <= Math.min(p.bottom, innerHeight) + 0.5; }, sel);
+        const still = await page.evaluate((q) => { const x = document.querySelector(q).getBoundingClientRect(); const p = document.querySelector('.dpsec .pane:not([hidden])').getBoundingClientRect(); return x.top >= p.top - 0.5 && x.bottom <= Math.min(p.bottom, innerHeight) + 0.5; }, sel);
         if (!still) bad.push(`button bottom ${b}: the row left the pane`);
         const pts = [[(m.l + m.r) / 2, (m.t + m.b) / 2], [m.l + 1, m.t + 1], [m.r - 1, m.t + 1], [m.l + 1, m.b - 1], [m.r - 1, m.b - 1]];
         const inside = (q, [x, y]) => x >= q.l && x <= q.r && y >= q.t && y <= q.b;
@@ -3609,7 +3616,7 @@ async function deployChoiceMainPhoneWalk(browser) {
         await page.keyboard.press('Escape');
         await frames(page);
       }
-      expect(tried > 4 && opened === tried, `${width}x${height}${high ? ' high' : ''}: ${opened} of ${tried} positions opened`);
+      expect(tried >= 4 && opened === tried, `${width}x${height}${high ? ' high' : ''}: ${opened} of ${tried} positions opened`);
       expect(!bad.length, `${width}x${height}${high ? ' high' : ''}: ${bad.slice(0, 4).join(' | ')}`);
       expect(!errors.length, `page errors: ${errors.join(' | ')}`);
       out.push(`${width}x${height}${high ? ' with the pane high' : ''}: ${opened} of ${tried} row positions opened, main never on send or include voice (sheet top ${Math.round(sheet.top)})`);

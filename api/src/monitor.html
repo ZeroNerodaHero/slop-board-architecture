@@ -362,6 +362,13 @@
   .dps .pill { padding: 0 6px; font-size: 11px; }
   .dps .on-disk { color: var(--up); } .dps .partial { color: var(--warn); } .dps .gone { color: var(--t3); }
   .dps .hot { color: var(--warn); } .dps .bad { color: var(--down); }
+  .dps.dense td, .dps.dense th { padding: 1px 7px 1px 0; line-height: 18px; }
+  .dps.dense td { font-size: 12px; }
+  .dps.dense th { font-size: 10px; }
+  .dps.dense td.num, .dps.dense th.num { padding-right: 8px; }
+  .dps.dense .pill { font-size: 10px; padding: 0 5px; }
+  .dps.dense td.mx, .dps.dense th.mx { text-align: center; padding-right: 4px; }
+  .dps.dense td.dsub { max-width: 300px; }
   #dp-builds { max-width: 100%; overflow-x: auto; }
   #dp-builds td.act, #dp-builds th.act { width: 1%; text-align: right; padding-right: 0; padding-left: 8px; position: sticky; right: 0; background: var(--bg); }
   #dp-builds tr.cur td.act { background: rgb(30 38 56); }
@@ -636,7 +643,62 @@
   .dpdr .kv > span { display: flex; flex-wrap: wrap; gap: 2px 12px; }
   .dpdr .on-disk { color: var(--up); } .dpdr .partial { color: var(--warn); } .dpdr .gone { color: var(--t3); }
   .dpdr .dsvc.no { color: var(--down); }
-  @media (min-width: 721px) { .dpsec > .twrap > .pane { transition: margin-right .18s ease; } .dpsec > .twrap.dpsplit > .pane { margin-right: min(100%, max(360px, var(--drw, 50%))); } body.resizing .dpsec > .twrap > .pane { transition: none; } }
+  @media (min-width: 721px) { .dpsec .twrap > .pane { transition: margin-right .18s ease; } .dpsec .twrap.dpsplit > .pane { margin-right: min(100%, max(360px, var(--drw, 50%))); } body.resizing .dpsec .twrap > .pane { transition: none; } }
+  .dpbody { display: flex; gap: 12px; min-height: 0; }
+  .dpmain { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .dpside { flex: none; width: 172px; display: flex; flex-direction: column; gap: 2px; padding-right: 10px; border-right: 1px solid var(--stroke); }
+  .dpside button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; background: none; border: 0; border-left: 2px solid transparent; color: var(--t2); font-size: 14px; text-align: left; }
+  .dpside button:hover { color: var(--t1); background: var(--bg2); }
+  .dpside button:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+  .dpside button[aria-selected="true"] { color: var(--t1); background: var(--bg2); border-left-color: var(--blue); }
+  .dpside .n { margin-left: auto; color: var(--t3); }
+  .dpside button[aria-selected="true"] .n { color: var(--t2); }
+  .dpside .dpgap { flex: 1 1 auto; }
+  .dpside button.dpquiet { font-size: 12px; color: var(--t3); }
+  .dpside button.dpquiet .n.hot { color: var(--t3); }
+  .dpside .dphint { font-size: 11px; line-height: 1.4; color: var(--t3); padding: 0 10px 4px; }
+  @media (max-width: 720px) {
+    .dpbody { flex-direction: column; gap: 8px; }
+    .dpside { width: auto; flex-direction: row; gap: 0; padding: 0; border: 1px solid var(--stroke); }
+    .dpside button { flex: 1 1 0; justify-content: center; gap: 6px; padding: 4px 8px; border-left: 1px solid var(--stroke); background: var(--bg2); font-size: 13px; }
+    .dpside button:first-child { border-left: 0; }
+    .dpside button[aria-selected="true"] { background: var(--bg3); border-left-color: var(--stroke); }
+    .dpside button:first-child[aria-selected="true"] { border-left: 0; }
+    .dpside .n { margin-left: 0; }
+    .dpside .dpgap, .dpside button.dpquiet, .dpside .dphint { display: none; }
+  }
+  .tlegend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 11px; color: var(--t3); }
+  .tlegend i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; }
+  .tlegend .lg-cur { background: var(--up); } .tlegend .lg-kept { border: 2px solid var(--up); } .tlegend .lg-gone { border: 2px solid var(--t3); } .tlegend .lg-sp { background: var(--warn); transform: rotate(45deg); }
+  .tl { position: relative; padding: 2px 0 8px; --gut: 54px; }
+  .tl::before { content: ""; position: absolute; left: calc(var(--gut) + 17px); top: 0; bottom: 0; width: 1px; background: var(--stroke); }
+  .tli { display: grid; grid-template-columns: var(--gut) 16px minmax(0, 1fr); gap: 0 10px; align-items: start; padding: 2px 0; }
+  .tli .when { text-align: right; color: var(--t3); font-size: 11px; line-height: 22px; white-space: nowrap; }
+  .tli .node { height: 22px; display: flex; align-items: center; justify-content: center; }
+  .tli .node i { display: block; width: 9px; height: 9px; background: var(--bg); border: 2px solid var(--t3); }
+  .tli.cur .node i { background: var(--up); border-color: var(--up); }
+  .tli.kept .node i { border-color: var(--up); }
+  .tli.spike .node i { border: 0; background: var(--warn); transform: rotate(45deg); }
+  .tli.day { padding: 8px 0 2px; }
+  .tli.day .daylab { font-size: 10px; color: var(--t3); text-transform: uppercase; letter-spacing: .06em; line-height: 18px; }
+  .tli .tbody { min-width: 0; }
+  .tcard { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 1px 8px; background: none; border: 1px solid transparent; color: var(--t1); text-align: left; cursor: pointer; white-space: nowrap; }
+  .tcard:hover { background: var(--bg2); border-color: var(--stroke); }
+  .tcard:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+  .tcard[aria-pressed="true"] { background: rgb(30 38 56); border-color: var(--blue); }
+  .tcard .rel { font-size: 13px; font-weight: 600; }
+  .tcard .to { min-width: 46px; font-size: 12px; color: var(--t2); }
+  .tcard .subj { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--t2); }
+  .tcard .who { font-size: 11px; color: var(--t3); }
+  .tcard .pill { padding: 0 6px; font-size: 11px; }
+  .mark { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 2px 0 4px 8px; padding: 3px 8px; border: 1px dashed var(--stroke); font-size: 12px; color: var(--t2); }
+  .mark .k { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--t3); }
+  .mark.spike { margin: 0 0 0 8px; border-style: solid; border-color: rgb(242 204 96 / .4); background: rgb(242 204 96 / .06); color: var(--t1); }
+  .mark .on-disk { color: var(--up); } .mark .partial, .mark .hot { color: var(--warn); } .mark .gone { color: var(--t3); } .mark .bad { color: var(--down); }
+  @media (max-width: 720px) {
+    .tl { --gut: 40px; }
+    .tcard .who, .tcard .sha, .mark .mw { display: none; }
+  }
   .dpopen { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--t2); }
   .dpopen .line { display: flex; gap: 8px; align-items: baseline; }
   .dpopen b { flex: none; width: 76px; color: var(--t1); font-weight: 500; }
@@ -964,8 +1026,9 @@
   const tm = { data: null, error: null, at: 0, key: '' };
   const mc = { data: null, error: null, at: 0 };
   const MACHINES_EVERY = 5000;
-  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, open: '', picker: '', slots: null, pick: '', go: '', busy: {}, promote: '', choice: '', held: false, drawer: null, grip: null, dsig: '', order: [], shown: null, rows: [] };
+  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, open: '', picker: '', slots: null, pick: '', go: '', busy: {}, promote: '', choice: '', held: false, sub: 'deploys', drawer: null, grip: null, dsig: '', order: [], shown: null, rows: [] };
   const DEPLOYS_SHOWN = 100;
+  const DP_SUBS = ['deploys', 'builds', 'timeline'];
   const DEPLOYS_EVERY = 30000;
   const REPO = 'https://github.com/ZeroNerodaHero/slop-stream-architecture';
   let state = null, stateError = null, pageBuild = null;
@@ -1092,7 +1155,10 @@
       const next = row && rowbox ? `${rowbox}\u0000${row}` : null;
       if (next !== v.open) { v.open = next; v.detail = null; }
     }
-    if (tab === 'deploys') dp.open = /^[ms]\d+$/.test(p.get('row') || '') ? p.get('row') : '';
+    if (tab === 'deploys') {
+      dp.open = /^[ms]\d+$/.test(p.get('row') || '') ? p.get('row') : '';
+      dp.sub = DP_SUBS.includes(p.get('sub')) ? p.get('sub') : 'deploys';
+    }
     syncSearch();
   }
   function writeHash(push) {
@@ -1122,6 +1188,7 @@
         p.set('row', row);
       }
     }
+    if (sel.tab === 'deploys' && dp.sub !== 'deploys') p.set('sub', dp.sub);
     if (sel.tab === 'deploys' && dp.open) p.set('row', dp.open);
     history[push ? 'pushState' : 'replaceState'](null, '', p.toString() ? `#${p}` : location.pathname);
   }
@@ -5356,16 +5423,16 @@
   const keptOf = (d, machines) => machines.map((m) => (m.pages ? m.pages.releases.find((r) => buildMatches(r.build, d)) || null : undefined));
 
   function deployTable(data, machines, counts, shown) {
-    const table = el('table', 'dps');
+    const table = el('table', 'dps dense');
     const thead = el('thead');
     const htr = el('tr');
     const head = (text, cls, tip) => { const th = el('th', cls); th.append(tip ? tipped(text, tip) : text); return th; };
     htr.append(
       head('release'), head('to', null, 'the slot it went to'), head('commit'), head('pr'), head('deployed'), head('by'), head('build', 'dwide', 'frontend build live at that deploy'),
       head('served', null, 'served: its files are still on disk'),
-      ...machines.map((m) => head(m.name, null, `assets of that build on ${m.name}${m.hub ? ' (hub)' : ''}`)),
-      head('reloads', 'num', `stale-chunk reloads, last ${data.eventDays} days`),
-      head('stuck', 'num', `still failing after a reload, last ${data.eventDays} days`),
+      ...machines.map((m) => head(m.name, 'mx', `assets of that build on ${m.name}${m.hub ? ' (hub)' : ''}`)),
+      head('rel', 'num', `old page reloads, last ${data.eventDays} days`),
+      head('stk', 'num', `still failing after a reload, last ${data.eventDays} days`),
       head('subject', 'dsub'),
     );
     thead.append(htr);
@@ -5415,14 +5482,14 @@
       else servedTd.append(el('span', 'dim', 'unknown'));
       if (!d.build && !toSlot) tipOn(servedTd, 'no frontend build recorded');
       const cells = keptOn.map((r, j) => {
-        const td = el('td', 'mono');
+        const td = el('td', 'mono mx');
         if (toSlot) td.append(el('span', 'dim', '—'));
         else if (r === undefined) { td.append(el('span', 'dim', '—')); tipOn(td, `${machines[j].name} reports no pages`); }
         else if (!d.build && !r) td.append(el('span', 'dim', '—'));
-        else if (!r) td.append(el('span', 'gone', 'pruned'));
+        else if (!r) { td.append(el('span', 'gone', '·')); tipOn(td, `pruned from ${machines[j].name}`); }
         else {
           const ok = r.present >= r.listed && r.listed > 0;
-          td.append(el('span', ok ? 'on-disk' : 'partial', ok ? `on disk · ${bytes(r.bytes)}` : `${r.present}/${r.listed} · ${bytes(r.bytes)}`));
+          td.append(el('span', ok ? 'on-disk' : 'partial', ok ? '✓' : `${r.present}/${r.listed}`));
           tipOn(td, `#${r.seq} on ${machines[j].name} · ${r.present} of ${r.listed} files · ${bytes(r.bytes)} · ${ctTime(r.at)}`);
         }
         return td;
@@ -5436,7 +5503,7 @@
         commit,
         pr,
         el('td', 'mono', ctTime(d.at)),
-        el('td', `mono${d.by ? '' : ' dim'}`, d.by || '—'),
+        el('td', 'mono dim', d.by || '—'),
         el('td', `mono dwide${d.build ? '' : ' dim'}`, d.build || '—'),
         servedTd,
         ...cells,
@@ -5553,7 +5620,7 @@
       head('published', 'dwide', 'newest publish on any machine'),
       head('size', 'num dwide', 'largest copy on any machine'),
       ...reporting.map((m) => head(m.name, 'mach', machineTip(m.pages))),
-      head('reloads', 'num dwide', `stale-chunk reloads, last ${data.eventDays} days`),
+      head('reloads', 'num dwide', `old page reloads, last ${data.eventDays} days`),
       head('stuck', 'num dwide', `still failing after a reload, last ${data.eventDays} days`),
       head('', 'act'),
     );
@@ -5591,49 +5658,127 @@
     return blk;
   }
 
-  function eventsTable(data) {
-    const blk = el('div', 'dpblk');
-    const total = (k) => data.events.filter((e) => e.kind === k).reduce((a, e) => a + e.n, 0);
-    const h = el('h2', null, 'stale chunks per hour');
-    h.append(el('span', 'dim', `last ${data.eventDays} days · ${count(total('chunk_reload'))} auto-reloads · ${count(total('chunk_stuck'))} stuck`));
-    blk.append(h);
-    const rows = new Map();
+  const RELOAD_HINT = 'a visitor on an old build reloaded once';
+  const ctClock = (ms) => new Date(ms).toLocaleString('en-US', { timeZone: CHICAGO, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const ctDay = (ms) => new Date(ms).toLocaleString('en-US', { timeZone: CHICAGO, weekday: 'short', month: 'short', day: 'numeric' }).toLowerCase();
+
+  function diskWord(cs) {
+    if (!cs || !cs.length) return null;
+    const short = cs.find((c) => !(c.present >= c.listed && c.listed > 0));
+    if (short) return ['partial', `${short.present}/${short.listed}`, `${short.present} of ${short.listed} files on disk`];
+    return cs.some((c) => c.current) ? ['on-disk', '✓', 'current'] : ['on-disk', 'kept', ''];
+  }
+
+  const reloadHours = (data) => {
+    const hours = new Map();
     for (const e of data.events) {
       const k = `${e.hour}|${e.build}`;
-      const r = rows.get(k) || { hour: e.hour, build: e.build, chunk_reload: 0, chunk_stuck: 0 };
+      const r = hours.get(k) || { hour: e.hour, build: e.build, chunk_reload: 0, chunk_stuck: 0 };
       if (e.kind in r) r[e.kind] += e.n;
-      rows.set(k, r);
+      hours.set(k, r);
     }
-    const tagOf = (build) => (data.tagsOf(build) || [])[0];
-    const table = el('table', 'dps');
-    const thead = el('thead');
-    const htr = el('tr');
-    for (const [t, cls] of [['hour'], ['build'], ['release'], ['reloads', 'num'], ['stuck', 'num']]) htr.append(el('th', cls, t));
-    thead.append(htr);
-    const tbody = el('tbody');
-    table.append(thead, tbody);
-    const sorted = [...rows.values()].sort((a, b) => b.hour.localeCompare(a.hour) || a.build.localeCompare(b.build)).slice(0, 72);
-    if (!sorted.length) {
-      const tr = el('tr');
-      const td = el('td', 'empty', 'no stale-chunk reloads counted');
-      td.colSpan = 5;
-      tr.append(td);
-      tbody.append(tr);
+    return [...hours.values()].filter((r) => r.chunk_reload || r.chunk_stuck);
+  };
+
+  function timelineView(data, reporting, shown) {
+    const blk = el('div', 'dpblk');
+    blk.id = 'dp-timeline';
+    const h = el('h2', null, 'timeline');
+    h.append(el('span', 'dim', 'newest first · times in CT'));
+    const lg = el('div', 'tlegend');
+    for (const [c, t] of [['lg-cur', 'serving'], ['lg-kept', 'on disk'], ['lg-gone', 'gone']]) {
+      const sp = el('span');
+      sp.append(el('i', c), document.createTextNode(t));
+      lg.append(sp);
     }
-    for (const r of sorted) {
-      const tag = tagOf(r.build);
-      const tr = el('tr');
-      tr.append(
-        el('td', 'mono', ctHour(r.hour)),
-        el('td', 'mono', r.build),
-        el('td', `mono${tag ? '' : ' dim'}`, tag || '—'),
-        el('td', `num mono${r.chunk_reload ? ' hot' : ''}`, r.chunk_reload ? count(r.chunk_reload) : '·'),
-        el('td', `num mono${r.chunk_stuck ? ' bad' : ''}`, r.chunk_stuck ? count(r.chunk_stuck) : '·'),
-      );
-      tbody.append(tr);
+    const sp = el('span');
+    sp.append(el('i', 'lg-sp'), tipped('old page reloads', RELOAD_HINT));
+    lg.append(sp);
+    blk.append(h, lg);
+    const disk = new Map(buildRows(reporting).map((r) => [r.build, r.on]));
+    const ms = (iso) => Date.parse(iso) || 0;
+    const seen = new Set();
+    const items = [...shown.map((d) => ({ t: ms(d.at), d })), ...reloadHours(data).map((r) => ({ t: ms(r.hour), r }))].sort((x, y) => y.t - x.t);
+    const tl = el('div', 'tl');
+    if (!items.length) tl.append(el('div', 'empty', data.hasLog ? 'no deploys recorded yet' : 'no deploy log'));
+    let day = null;
+    const top = data.deploys[0] || {};
+    for (const it of items) {
+      const dd = it.t ? ctDay(it.t) : 'no time';
+      if (dd !== day) {
+        day = dd;
+        const row = el('div', 'tli day');
+        row.append(el('span', 'when'), el('span', 'node'), el('span', 'daylab', dd));
+        tl.append(row);
+      }
+      const hhmm = it.t ? ctClock(it.t) : '—';
+      const node = el('span', 'node');
+      node.append(el('i'));
+      const body = el('div', 'tbody');
+      if (it.r) {
+        const r = it.r;
+        const tag = (data.tagsOf(r.build) || [])[0];
+        const m = el('div', 'mark spike');
+        m.append(el('span', 'k', 'old page reloads'), el('span', 'mono hot', `${count(r.chunk_reload)} reload${r.chunk_reload === 1 ? '' : 's'}`), el('span', 'mono', `on ${tag || '—'} · ${r.build}`), el('span', `mono mw ${r.chunk_stuck ? 'bad' : 'dim'}`, `stuck ${count(r.chunk_stuck)}`));
+        tipOn(m, RELOAD_HINT);
+        body.append(m);
+        const row = el('div', 'tli spike');
+        row.append(el('span', 'when mono', hhmm), node, body);
+        tl.append(row);
+        continue;
+      }
+      const d = it.d;
+      const here = d.to === 'main' && d.id === top.id;
+      const on = d.to === 'main' && d.build && !seen.has(d.build) ? disk.get(d.build) : null;
+      if (d.build) seen.add(d.build);
+      const card = button('tcard', null, () => openDeploy(dp.open === d.key ? '' : d.key));
+      card.dataset.key = d.key;
+      card.setAttribute('aria-pressed', String(dp.open === d.key));
+      card.append(el('span', 'rel mono', d.release), el('span', 'to', `→ ${d.to}`), el('span', 'sha mono dim', d.commit ? d.commit.slice(0, 7) : '—'), el('span', 'subj', d.subject || '—'), el('span', 'who', d.by || ''));
+      if (here) card.append(el('span', 'pill ok', 'current'));
+      body.append(card);
+      if (on) {
+        const m = el('div', 'mark');
+        m.append(el('span', 'k', 'build'), el('span', 'mono', d.build));
+        reporting.forEach((mc, i) => {
+          const w = diskWord(on.get(mc.name));
+          const s = el('span', `mono ${w ? w[0] : 'gone'}${i ? ' mw' : ''}`, `${mc.name} ${w ? w[1] : '—'}`);
+          if (w && w[2]) tipOn(s, w[2], mc.name);
+          m.append(s);
+        });
+        const big = Math.max(0, ...[...on.values()].flat().map((r) => r.bytes));
+        m.append(el('span', 'dim mono mw', bytes(big)));
+        body.append(m);
+      }
+      const row = el('div', `tli${here ? ' cur' : on ? ' kept' : ''}`);
+      row.append(el('span', 'when mono', hhmm), node, body);
+      tl.append(row);
     }
-    blk.append(table);
+    blk.append(tl);
     return blk;
+  }
+
+  function setSub(id) {
+    if (dp.sub === id) return;
+    if (dp.choice) closeChoice(false);
+    dp.sub = id;
+    if (id === 'builds' && dp.open) openDeploy('');
+    writeHash();
+    applySub();
+  }
+
+  function applySub() {
+    if (!dp.built) return;
+    for (const v of dp.built.querySelectorAll('.dpview')) {
+      const off = v.dataset.sub !== dp.sub;
+      if (v.hidden !== off) v.hidden = off;
+    }
+    const bar = dp.built.querySelector('.dpmain > .tbar');
+    if (bar && bar.hidden !== (dp.sub !== 'deploys')) bar.hidden = dp.sub !== 'deploys';
+    for (const b of dp.built.querySelectorAll('.dpside button[data-sub]')) {
+      const on = String(b.dataset.sub === dp.sub);
+      if (b.getAttribute('aria-selected') !== on) b.setAttribute('aria-selected', on);
+    }
   }
 
   function slotInfo() {
@@ -5759,7 +5904,7 @@
     stat('by', f.by, 'mono');
     stat('took', f.took, 'mono', 'how long the deploy ran');
     stat('result', f.result, f.result && !['ok', 'done'].includes(f.result) ? 'no' : null);
-    if (f.reloads !== null) stat('reloads', f.reloads ? count(f.reloads) : '0', f.reloads ? 'note' : null, `stale-chunk reloads, last ${data.eventDays} days`);
+    if (f.reloads !== null) stat('reloads', f.reloads ? count(f.reloads) : '0', f.reloads ? 'note' : null, `old page reloads, last ${data.eventDays} days`);
     if (f.stuck !== null) stat('stuck', f.stuck ? count(f.stuck) : '0', f.stuck ? 'no' : null, `still failing after a reload, last ${data.eventDays} days`);
     const body = el('div', 'dr-body');
     body.dataset.scroll = 'deploys-drawer';
@@ -5809,6 +5954,10 @@
   }
 
   function markDeployRows() {
+    for (const c of dp.built ? dp.built.querySelectorAll('.tcard[data-key]') : []) {
+      const on = String(c.dataset.key === dp.open);
+      if (c.getAttribute('aria-pressed') !== on) c.setAttribute('aria-pressed', on);
+    }
     const t = dp.built && dp.built.querySelector('table.dps');
     if (!t) return;
     for (const tr of t.querySelectorAll('tr.pick[data-key]')) {
@@ -5818,7 +5967,10 @@
     }
   }
 
-  const deployRow = (key) => (dp.built ? [...dp.built.querySelectorAll('table.dps tr.pick[data-key]')].find((x) => x.dataset.key === key) || null : null);
+  const deployRow = (key) => {
+    const v = dp.built && dp.built.querySelector('.dpview:not([hidden])');
+    return v ? [...v.querySelectorAll('table.dps tr.pick[data-key], .tcard[data-key]')].find((x) => x.dataset.key === key) || null : null;
+  };
 
   function openDeploy(key) {
     if (key && dp.picker) closePicker(false);
@@ -6549,6 +6701,7 @@
       if (dp.choice) refreshChoice();
       markDeployRows();
       deployDrawer();
+      applySub();
       return dp.built;
     }
     const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.scard') : null;
@@ -6556,7 +6709,7 @@
     const inDrawer = !!dp.drawer && dp.drawer.contains(document.activeElement);
     const navAt = inDrawer && document.activeElement.matches('.dr-nav button') ? document.activeElement.getAttribute('aria-label') : '';
     dp.held = inDrawer;
-    const onRow = document.activeElement && document.activeElement.matches && document.activeElement.matches('table.dps tr.pick[data-key]') ? document.activeElement.dataset.key : '';
+    const onRow = document.activeElement && document.activeElement.matches && document.activeElement.matches('table.dps tr.pick[data-key], .tcard[data-key]') ? document.activeElement.dataset.key : '';
     if (inDrawer || onRow) {
       queueMicrotask(() => {
         dp.held = false;
@@ -6592,9 +6745,6 @@
     if (dp.error) notes.append(el('span', 'note', ` · ${dp.error}`));
     tipOn(notes, notes.textContent);
     bar.append(notes);
-    const pane = el('div', 'pane grow');
-    pane.dataset.scroll = 'deploys';
-    const body = el('div', 'dpane');
     const counts = new Map();
     for (const e of data.events) {
       const c = counts.get(e.build) || { chunk_reload: 0, chunk_stuck: 0 };
@@ -6610,7 +6760,7 @@
     const shown = many && !dp.all ? rows.slice(0, DEPLOYS_SHOWN) : rows;
     const dblk = el('div', 'dpblk');
     const h = el('h2', null, 'deploys');
-    h.append(el('span', 'dim', `${many && !dp.all ? `newest ${shown.length} of ` : ''}${rows.length} recorded${reporting.length ? ` · assets checked on ${reporting.map((m) => m.name).join(', ')}` : ''}`));
+    h.append(el('span', 'dim', `${many && !dp.all ? `newest ${shown.length} of ` : ''}${rows.length} recorded · rel = old page reloads`));
     if (many) {
       const t = button('btn dpall', dp.all ? `show newest ${DEPLOYS_SHOWN}` : `show all ${rows.length}`, () => { dp.all = !dp.all; render(); });
       t.setAttribute('aria-pressed', String(dp.all));
@@ -6620,16 +6770,45 @@
     dp.shown = shown;
     dp.order = shown.map((d) => d.key);
     dblk.append(h, deployTable(data, reporting, counts, shown));
-    body.append(dblk);
-    body.append(guard('builds on disk', () => buildsTable(data, reporting, counts)));
-    body.append(eventsTable(data));
-    pane.append(body);
+    const view = (id, scroll, kid) => {
+      const pane = el('div', 'pane dpview');
+      pane.dataset.sub = id;
+      pane.dataset.scroll = scroll;
+      const body = el('div', 'dpane');
+      body.append(kid);
+      pane.append(body);
+      return pane;
+    };
     const wrap = el('div', 'twrap grow');
-    wrap.append(pane, deployDrawerEl());
-    sec.append(slotStrip(data, info), bar, wrap);
+    wrap.append(
+      view('deploys', 'deploys', dblk),
+      view('builds', 'deploys-builds', guard('builds on disk', () => buildsTable(data, reporting, counts))),
+      view('timeline', 'deploys-timeline', guard('timeline', () => timelineView(data, reporting, shown))),
+      deployDrawerEl(),
+    );
+    const side = el('nav', 'dpside');
+    side.setAttribute('aria-label', 'deploys views');
+    const spikes = reloadHours(data);
+    for (const [id, n] of [['deploys', rows.length], ['builds', reporting.length ? buildRows(reporting).length : null], ['timeline', shown.length + spikes.length]]) {
+      const b = button(null, null, () => setSub(id));
+      b.dataset.sub = id;
+      b.append(el('span', null, id), el('span', 'n mono', n === null ? '' : count(n)));
+      side.append(b);
+    }
+    const total = spikes.reduce((a, r) => a + r.chunk_reload, 0);
+    const rl = button('dpquiet', null, () => setSub('timeline'));
+    rl.append(el('span', null, '◆ old page reloads'), el('span', `n mono${total ? ' hot' : ''}`, count(total)));
+    tipOn(rl, 'shown as yellow marks in the timeline');
+    side.append(el('div', 'dpgap'), rl, el('div', 'dphint', RELOAD_HINT));
+    const main = el('div', 'dpmain grow');
+    main.append(bar, wrap);
+    const split = el('div', 'dpbody grow');
+    split.append(side, main);
+    sec.append(slotStrip(data, info), split);
     dp.built = sec;
-    dp.sig = problems.has('draw builds on disk') ? '' : sig;
+    dp.sig = problems.has('draw builds on disk') || problems.has('draw timeline') ? '' : sig;
     dp.drawn = sig;
+    applySub();
     deployDrawer();
     return sec;
   }
