@@ -14,6 +14,10 @@ if [ ! -d "$releases" ]; then
   fi
 fi
 cp -a "$dist"/. "$tmp"/
+build="$(sed -n 's/.*"build":"\([^"]*\)".*/\1/p' "$dist/version.json" 2>/dev/null | tr -c 'A-Za-z0-9._\n-' '_')"
+if [ -n "$build" ] && printf '%s' "${BUILD_VERSION:-}" | grep -Eqx 'v[1-9][0-9]{0,6}'; then
+  printf '{"build":"%s","version":"%s"}\n' "$build" "$BUILD_VERSION" > "$tmp/version.json"
+fi
 (cd "$tmp" && find . -type f ! -path ./index.html) | while read -r f; do
   mkdir -p "$(dirname "$f")"
   mv -f "$tmp/$f" "$f"
@@ -21,7 +25,6 @@ done
 mv -f "$tmp/index.html" index.html
 last="$(ls "$releases" | sed -n 's/^\([0-9][0-9]*\)-.*/\1/p' | sort -n | tail -1)"
 seq=$(( ${last:-0} + 1 ))
-build="$(sed -n 's/.*"build":"\([^"]*\)".*/\1/p' "$dist/version.json" 2>/dev/null | tr -c 'A-Za-z0-9._\n-' '_')"
 (cd "$dist" && find assets -type f) > "$tmp/current"
 cp "$tmp/current" "$releases/$seq-${build:-release}"
 ls "$releases" | sort -t- -k1,1nr | awk -v keep="$keep_releases" 'NR > keep' | while read -r r; do
