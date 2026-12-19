@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { humanSlotNext, leadOf, leadsThread, noticeOf, ONE_FILE_NOTICE, overFiles, threadFileError } = await import('../src/app/board/new-thread.ts')
+const { humanSlotNext, leadsThread, previewRow, noticeOf, ONE_FILE_NOTICE, overFiles, threadFileError } = await import('../src/app/board/new-thread.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -121,16 +121,23 @@ test('the notice says nothing when there is nothing to say', () => {
   assert.match(chip, /notice\?\.tone === 'bad' && <RiAlertLine/)
 })
 
-test('the preview leads with the first image, even after a document', () => {
-  const pdf = { kind: 'pdf', url: 'blob:pdf', file: { name: 'pricing.pdf' } }
-  const txt = { kind: 'text', url: 'blob:txt', file: { name: 'notes.txt' } }
-  const png = { kind: 'image', url: 'blob:png', file: { name: 'ram.png' } }
-  assert.deepEqual(leadOf([pdf, png], null), { kind: 'image', url: 'blob:png' })
-  assert.deepEqual(leadOf([txt, png, { ...png, url: 'blob:second' }], 'voice 0:03'), { kind: 'image', url: 'blob:png' })
-  assert.deepEqual(leadOf([pdf], 'voice 0:03'), { kind: 'chip', label: 'pricing.pdf' })
-  assert.deepEqual(leadOf([], 'voice 0:03'), { kind: 'chip', label: 'voice 0:03' })
-  assert.equal(leadOf([], null), null)
-  assert.match(dialog, /leadOf\(draft\.files, /)
+test('the preview shows every attachment in one row, the first image first, voice last', () => {
+  const pdf = { key: 'pdf', kind: 'pdf', url: 'blob:pdf', file: { name: 'pricing.pdf' } }
+  const txt = { key: 'txt', kind: 'text', url: 'blob:txt', file: { name: 'notes.txt' } }
+  const png = { key: 'png', kind: 'image', url: 'blob:png', file: { name: 'ram.png' } }
+  const second = { ...png, key: 'second', url: 'blob:second' }
+  assert.deepEqual(previewRow([pdf, png], null), [
+    { key: 'png', kind: 'image', url: 'blob:png' },
+    { key: 'pdf', kind: 'chip', chip: 'pdf', name: 'pricing.pdf', meta: 'pdf' }
+  ])
+  assert.deepEqual(
+    previewRow([png, txt, second], '0:03').map((tile) => tile.key),
+    ['png', 'txt', 'second', 'voice']
+  )
+  assert.deepEqual(previewRow([pdf], '0:03').at(-1), { key: 'voice', kind: 'chip', chip: 'voice', name: 'voice', meta: '0:03' })
+  assert.deepEqual(previewRow([], null), [])
+  assert.match(dialog, /previewRow\(draft\.files, voiceTile\)/)
+  assert.match(preview, /<AttachRow id="thread-preview-media" size="preview">/)
 })
 
 test('a video alone starts a thread and leads the preview', () => {
@@ -142,14 +149,17 @@ test('a video alone starts a thread and leads the preview', () => {
   assert.equal(leadsThread([pdf]), false)
   assert.equal(leadsThread([{ kind: 'text' }]), false)
   assert.equal(leadsThread([]), false)
-  assert.deepEqual(leadOf([mp4], null), { kind: 'video', url: 'blob:mp4' })
-  assert.deepEqual(leadOf([mp4, png], null), { kind: 'image', url: 'blob:png' })
+  assert.deepEqual(previewRow([{ ...mp4, key: 'mp4' }], null), [{ key: 'mp4', kind: 'video', url: 'blob:mp4' }])
+  assert.deepEqual(
+    previewRow([{ ...mp4, key: 'mp4' }, { ...png, key: 'png' }], null).map((tile) => tile.kind),
+    ['image', 'video']
+  )
   const base = { vpn: false, failed: null, subject: 'a subject', recording: false, tried: true, vpnWords: 'x' }
   assert.equal(noticeOf({ ...base, hasLead: leadsThread([mp4]) }), null, 'no image needed with a video attached')
   assert.deepEqual(noticeOf({ ...base, hasLead: leadsThread([pdf]) }), { tone: 'hint', words: 'image or video needed' })
   assert.match(dialog, /const hasLead = leadsThread\(draft\.files\)/)
   assert.match(compose, /fail\('add image or video'\)/)
-  assert.match(preview, /lead\?\.kind === 'video'/)
+  assert.match(preview, /tile\.kind === 'video'/)
 })
 
 test('a video plus another file is refused before upload while a video alone still leads', () => {

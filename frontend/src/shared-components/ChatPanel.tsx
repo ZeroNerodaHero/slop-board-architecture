@@ -27,15 +27,17 @@ import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { FACE_SIZE } from '@/infra/chat-face';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ComposerState, fieldDisabled, groupHoldState, loginState, READY } from '@/infra/composer-state';
-import { type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
+import { type ChatVideo, type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
 import { boxStyle, type PictureSize, type PictureSizes } from '@/infra/picture-size';
 import { type GoneMark, goneNow, useMediaAccess } from '@/infra/media-access';
 import { sealedSensitive } from '@/infra/sealed-urls';
 import { pictureKey } from '@/infra/media-gallery';
+import { usesRow } from '@/infra/media-row';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { ATTACH_ACCEPT, pasteFiles, splitFiles } from '@/shared-components/ChatAttach';
 import { ChatEmbeds } from '@/shared-components/ChatEmbeds';
+import { ChatMediaRow } from '@/shared-components/ChatMediaRow';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { MediaView } from '@/shared-components/MediaView';
 import { ChatLineShape, LineActions, type LineMenuItem, placeOf, quoteWords, ReplyQuote } from '@/shared-components/ChatLine';
@@ -333,6 +335,16 @@ export function ChatImages({ ids, sizes, small = false }: { ids: string[]; sizes
   );
 }
 
+export function ChatMedia({ ids, sizes, video, small = false }: { ids: string[]; sizes?: PictureSizes; video?: ChatVideo | null; small?: boolean }) {
+  if (usesRow(ids, video)) return <ChatMediaRow ids={ids} video={video} sizes={sizes} small={small} />;
+  return (
+    <>
+      <ChatImages ids={ids} sizes={sizes} small={small} />
+      {video && <ChatVideoPlayer video={video} small={small} />}
+    </>
+  );
+}
+
 interface ChatRowProps {
   line: ChatLine;
   room: ChatRoom;
@@ -423,8 +435,7 @@ const ChatRow = memo(function ChatRow({
         line.images.length > 0 || line.video ? (
           <SealedMedia media={line.sealedMedia} ids={line.video ? [...line.images, line.video.id, line.video.poster] : line.images} shaped>
             <MediaGallery line={line}>
-              <ChatImages ids={line.images} sizes={line.sizes} />
-              {line.video && <ChatVideoPlayer video={line.video} />}
+              <ChatMedia ids={line.images} sizes={line.sizes} video={line.video} />
             </MediaGallery>
           </SealedMedia>
         ) : undefined
@@ -1141,6 +1152,7 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
                 input: fileRef,
                 onRemovePicture: (key) => room.removePicture(key),
                 onRetryPicture: (key) => room.attach.retryPicture(key),
+                onMovePicture: (key, to) => room.attach.movePicture(key, to),
                 onRemoveVideo: () => room.removeVideo(),
                 onRetryVideo: () => room.attach.retryVideo()
               }}

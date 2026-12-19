@@ -1,10 +1,12 @@
+import { leadFirst } from '@/app/board/attach-order'
 import { isFileDrag } from '@/infra/file-drop'
 
-export type PreviewLead = { kind: 'image' | 'video'; url: string } | { kind: 'chip'; label: string } | null
+export type PreviewTile = { key: string; kind: 'image'; url: string } | { key: string; kind: 'video'; url: string } | { key: string; kind: 'chip'; chip: string; name: string; meta: string }
 
 export type Notice = { tone: 'bad' | 'hint'; words: string } | null
 
 export interface LeadFile {
+  key: string
   kind: string
   url: string
   file: { name: string }
@@ -26,14 +28,13 @@ export function leadsThread(files: readonly { kind: string }[]): boolean {
   return nonImages.length === 1 && nonImages[0]?.kind === 'video'
 }
 
-export function leadOf(files: readonly LeadFile[], voice: string | null): PreviewLead {
-  const image = files.find((item) => item.kind === 'image')
-  if (image) return { kind: 'image', url: image.url }
-  const video = files.find((item) => item.kind === 'video')
-  if (video) return { kind: 'video', url: video.url }
-  const first = files[0]
-  if (first) return { kind: 'chip', label: first.file.name }
-  return voice ? { kind: 'chip', label: voice } : null
+export function previewRow(files: readonly LeadFile[], voice: string | null): PreviewTile[] {
+  const tiles = leadFirst(files).flatMap((item): PreviewTile[] => {
+    if (item.kind === 'image') return item.url ? [{ key: item.key, kind: 'image', url: item.url }] : []
+    if (item.kind === 'video') return item.url ? [{ key: item.key, kind: 'video', url: item.url }] : []
+    return [{ key: item.key, kind: 'chip', chip: item.kind, name: item.file.name, meta: item.kind }]
+  })
+  return voice ? [...tiles, { key: 'voice', kind: 'chip', chip: 'voice', name: 'voice', meta: voice }] : tiles
 }
 
 export function noticeOf({

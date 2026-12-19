@@ -71,6 +71,7 @@ export interface Post {
   images: PostImage[]
   audio: PostAudio | null
   file: PostFile | null
+  fileAt?: number | null
   reply: ReplyPreview | null
   author?: Author
 }
@@ -134,6 +135,8 @@ export interface WriteBody {
   imageIds: string[]
   audioId?: string
   fileId?: string
+  order?: string[]
+  primary?: string
   replyTo?: number
   asAccount?: boolean
   asName?: string

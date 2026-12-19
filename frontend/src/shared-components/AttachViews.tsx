@@ -22,6 +22,7 @@ import { Button } from '@/shared-components/Button';
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import type { ComposerElement } from '@/shared-components/ChatTextBox';
 import { LiveBars } from '@/shared-components/ChatVoice';
+import { DragHandle, useReorder } from '@/shared-components/Reorderable';
 import { EMOTE_TIP, EmoteCard, EmotePicture } from '@/shared-components/EmoteCard';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { SearchInput } from '@/shared-components/SearchInput';
@@ -38,6 +39,7 @@ export interface AttachImages {
   onRemovePicture: (key: string) => void;
   onReplacePicture?: (key: string, file: File) => void;
   onRetryPicture: (key: string) => void;
+  onMovePicture?: (key: string, to: number) => void;
   onRemoveVideo: () => void;
   onRetryVideo: () => void;
 }
@@ -100,19 +102,23 @@ export function AttachHeader({ id, view, label, onBack, children }: { id: string
   );
 }
 
+type RowPointer = Pick<HTMLAttributes<HTMLDivElement>, 'onPointerMove' | 'onPointerUp' | 'onPointerCancel' | 'onLostPointerCapture'>;
+
 export function AttachRow({
   id,
   rowRef,
   onKeyDown,
+  pointer,
   children
 }: {
   id: string;
   rowRef?: Ref<HTMLDivElement>;
   onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void;
+  pointer?: RowPointer;
   children: ReactNode;
 }) {
   return (
-    <div ref={rowRef} id={`${id}-attach-row`} data-attach-row="" onKeyDown={onKeyDown} className={ROW}>
+    <div {...pointer} ref={rowRef} id={`${id}-attach-row`} data-attach-row="" onKeyDown={onKeyDown} className={ROW}>
       {children}
     </div>
   );
@@ -213,6 +219,30 @@ export function ImageView({ id, images, over }: { id: string; images: AttachImag
   const swap = useRef<string | null>(null);
   const swapInput = useRef<HTMLInputElement | null>(null);
   const browse = () => images.input.current?.click();
+  const movable = !!images.onMovePicture && pictures.length > 1;
+  const byKey = new Map(pictures.map((p) => [p.key, p]));
+  const reorder = useReorder({
+    keys: pictures.map((p) => p.key),
+    name: (key) => `image ${pictures.findIndex((p) => p.key === key) + 1}`,
+    onMove: (key, to) => images.onMovePicture?.(key, to),
+    axis: 'x'
+  });
+  const { ref: listRef, ...listPointer } = reorder.list;
+  const videoTile = video && (
+    <AttachTile id={`${id}-video-preview`} data-video={video.video?.id} data-status={video.status}>
+      <video src={video.previewUrl} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+      {video.status !== 'uploading' && (
+        <span aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <span className="flex h-7 w-7 items-center justify-center rounded-control bg-background/85 text-textPrimary">
+            <RiPlayFill size={16} />
+          </span>
+        </span>
+      )}
+      {video.status === 'uploading' && <Uploading percent={uploadPercent(video.progress)} label="video sent" />}
+      {video.status === 'error' && <Failed onRetry={images.onRetryVideo} />}
+      <Remove label="remove video" onRemove={images.onRemoveVideo} />
+    </AttachTile>
+  );
   const takeDrop = (key: string, e: DragEvent<HTMLDivElement>) => {
     if (!images.onReplacePicture) return;
     e.preventDefault();
@@ -237,72 +267,65 @@ export function ImageView({ id, images, over }: { id: string; images: AttachImag
           }}
         />
       )}
-      <AttachRow id={id}>
-        {video && (
-          <AttachTile id={`${id}-video-preview`} data-video={video.video?.id} data-status={video.status}>
-            <video src={video.previewUrl} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-            {video.status !== 'uploading' && (
-              <span aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                <span className="flex h-7 w-7 items-center justify-center rounded-control bg-background/85 text-textPrimary">
-                  <RiPlayFill size={16} />
-                </span>
-              </span>
-            )}
-            {video.status === 'uploading' && <Uploading percent={uploadPercent(video.progress)} label="video sent" />}
-            {video.status === 'error' && <Failed onRetry={images.onRetryVideo} />}
-            <Remove label="remove video" onRemove={images.onRemoveVideo} />
-          </AttachTile>
-        )}
-        {pictures.map((picture) => (
-          <AttachTile
-            key={picture.key}
-            data-picture={picture.key}
-            data-status={picture.status}
-            className={images.onReplacePicture ? 'group/tile' : undefined}
-            onDragOver={
-              images.onReplacePicture
-                ? (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                  }
-                : undefined
-            }
-            onDrop={images.onReplacePicture ? (e) => takeDrop(picture.key, e) : undefined}
-          >
-            {images.onReplacePicture ? (
-              <button
-                type="button"
-                aria-label="change image"
-                onClick={() => {
-                  swap.current = picture.key;
-                  swapInput.current?.click();
-                }}
-                className="group/swap absolute inset-0 rounded-[inherit] border border-transparent focus-visible:border-primaryBlue focus-visible:outline-none"
-              >
-                <img src={picture.previewUrl} alt="" className="pointer-events-none h-full w-full object-cover" />
-                <span
-                  aria-hidden
-                  className="pointer-events-none absolute inset-0 hidden items-center justify-center rounded-[inherit] bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover/tile:opacity-100 group-focus-visible/swap:opacity-100 [@media(hover:hover)]:flex"
-                >
-                  <RiCameraLine size={16} />
-                </span>
-              </button>
-            ) : (
-              <img src={picture.previewUrl} alt="" className="h-full w-full object-cover" />
-            )}
-            {picture.status === 'uploading' && <Uploading percent={uploadPercent(picture.sent)} label="image sent" />}
-            {picture.status === 'error' && <Failed onRetry={() => images.onRetryPicture(picture.key)} />}
-            <Remove
-              label="remove image"
-              onRemove={() => images.onRemovePicture(picture.key)}
-              className={
+      <AttachRow id={id} rowRef={movable ? listRef : undefined} pointer={movable ? listPointer : undefined}>
+        {!images.onMovePicture && videoTile}
+        {reorder.order
+          .flatMap((key) => byKey.get(key) ?? [])
+          .map((picture, i) => (
+            <AttachTile
+              key={picture.key}
+              {...(movable ? reorder.item(picture.key) : {})}
+              data-picture={picture.key}
+              data-status={picture.status}
+              className={images.onReplacePicture ? 'group/tile' : undefined}
+              onDragOver={
                 images.onReplacePicture
-                  ? 'pointer-events-none opacity-0 transition-opacity duration-100 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/tile:pointer-events-auto group-hover/tile:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'
+                  ? (e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }
                   : undefined
               }
-            />
-          </AttachTile>
-        ))}
+              onDrop={images.onReplacePicture ? (e) => takeDrop(picture.key, e) : undefined}
+            >
+              {images.onReplacePicture ? (
+                <button
+                  type="button"
+                  aria-label="change image"
+                  onClick={() => {
+                    swap.current = picture.key;
+                    swapInput.current?.click();
+                  }}
+                  className="group/swap absolute inset-0 rounded-[inherit] border border-transparent focus-visible:border-primaryBlue focus-visible:outline-none"
+                >
+                  <img src={picture.previewUrl} alt="" className="pointer-events-none h-full w-full object-cover" />
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute inset-0 hidden items-center justify-center rounded-[inherit] bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover/tile:opacity-100 group-focus-visible/swap:opacity-100 [@media(hover:hover)]:flex"
+                  >
+                    <RiCameraLine size={16} />
+                  </span>
+                </button>
+              ) : (
+                <img src={picture.previewUrl} alt="" className="h-full w-full object-cover" />
+              )}
+              {picture.status === 'uploading' && <Uploading percent={uploadPercent(picture.sent)} label="image sent" />}
+              {picture.status === 'error' && <Failed onRetry={() => images.onRetryPicture(picture.key)} />}
+              {movable && (
+                <DragHandle id={`${id}-image-drag-${i}`} {...reorder.handle(picture.key)} className="absolute left-1 top-1 bg-background/85 hover:bg-background" />
+              )}
+              <Remove
+                label="remove image"
+                onRemove={() => images.onRemovePicture(picture.key)}
+                className={
+                  images.onReplacePicture
+                    ? 'pointer-events-none opacity-0 transition-opacity duration-100 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/tile:pointer-events-auto group-hover/tile:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'
+                    : undefined
+                }
+              />
+            </AttachTile>
+          ))}
+        {!!images.onMovePicture && videoTile}
         {pictures.length < max && (
           <Tooltip content="add image">
             <button
@@ -319,6 +342,7 @@ export function ImageView({ id, images, over }: { id: string; images: AttachImag
           </Tooltip>
         )}
       </AttachRow>
+      {movable && reorder.status}
     </div>
   );
 }

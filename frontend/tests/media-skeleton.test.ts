@@ -129,7 +129,7 @@ test('one shared MediaBox draws every chat picture, with a flat skeleton and an 
 
 test('group chat and dms hand the stored sizes to the pictures and hold the box while sealed media opens', () => {
   for (const src of [panel, friend]) {
-    assert.ok(src.includes('<ChatImages ids={line.images} sizes={line.sizes} />'));
+    assert.ok(src.includes('<ChatImages ids={line.images} sizes={line.sizes} />') || src.includes('<ChatMedia ids={line.images} sizes={line.sizes} video={line.video} />'));
     assert.match(src, /ids=\{line\.video \? \[\.\.\.line\.images, line\.video\.id, line\.video\.poster\] : line\.images\} shaped>/);
   }
   assert.ok(sealed.includes("if (state === 'pending' && shaped) return <MediaPending>{children}</MediaPending>;"));

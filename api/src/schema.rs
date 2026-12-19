@@ -6,6 +6,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0002-missing-indexes", include_str!("../migrations/0002-missing-indexes.sql")),
     ("0003-dms-pair-index", include_str!("../migrations/0003-dms-pair-index.sql")),
     ("0004-board-category", include_str!("../migrations/0004-board-category.sql")),
+    ("0005-board-file-position", include_str!("../migrations/0005-board-file-position.sql")),
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
@@ -162,6 +163,8 @@ mod tests {
         assert_eq!(refused(&[("0005-a", "CREATE TABLE a (id bigint);"), ("0006-b", "ALTER TABLE a DROP COLUMN n;")]).as_deref(), Some("0006-b is not additive (alter table a drop column), nothing applied"));
         let category = MIGRATIONS.iter().find(|(n, _)| *n == "0004-board-category").unwrap();
         assert_eq!(refused(&[*category]).as_deref(), Some("0004-board-category is not additive (alter table public.boards add constraint), nothing applied"));
+        let file_position = MIGRATIONS.iter().find(|(n, _)| *n == "0005-board-file-position").unwrap();
+        assert_eq!(refused(&[*file_position]), None);
     }
 
     #[test]

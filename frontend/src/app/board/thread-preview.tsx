@@ -1,7 +1,7 @@
 import { memo } from 'react'
 
-import { PlayMark } from '@/app/board/lead-thumb'
-import type { PreviewLead } from '@/app/board/new-thread'
+import { AttachRow, ChipTile, PreviewPicture, PreviewVideo } from '@/app/board/attach-row'
+import type { PreviewTile } from '@/app/board/new-thread'
 import { lineClass, parseLine, renderInline } from '@/app/board/post-format'
 import { cn } from '@/utils/cn'
 
@@ -33,13 +33,13 @@ export const ThreadPreview = memo(function ThreadPreview({
   boardTitle,
   subject,
   text,
-  lead,
+  tiles,
   name
 }: {
   boardTitle: string
   subject: string
   text: string
-  lead: PreviewLead
+  tiles: readonly PreviewTile[]
   name: string | null
 }) {
   const shownSubject = subject.trim()
@@ -58,23 +58,20 @@ export const ThreadPreview = memo(function ThreadPreview({
         <div className={cn('break-words text-[15px] leading-[1.3]', shownSubject ? 'font-semibold' : 'font-normal text-textTertiary')}>
           {shownSubject || 'subject'}
         </div>
+        {tiles.length > 0 && (
+          <AttachRow id="thread-preview-media" size="preview">
+            {tiles.map((tile) =>
+              tile.kind === 'image' ? (
+                <PreviewPicture key={tile.key} src={tile.url} />
+              ) : tile.kind === 'video' ? (
+                <PreviewVideo key={tile.key} src={tile.url} />
+              ) : (
+                <ChipTile key={tile.key} kind={tile.chip} name={tile.name} meta={tile.meta} />
+              )
+            )}
+          </AttachRow>
+        )}
         <div className="flow-root break-words text-[13px] leading-[1.55] text-textPrimary/90">
-          {lead?.kind === 'image' && (
-            <div className="float-left mb-1.5 mr-3 mt-0.5 h-[132px] w-[132px] overflow-hidden rounded-card border border-secondaryStroke">
-              <img src={lead.url} alt="" className="h-full w-full object-cover" />
-            </div>
-          )}
-          {lead?.kind === 'video' && (
-            <div className="relative float-left mb-1.5 mr-3 mt-0.5 h-[132px] w-[132px] overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary">
-              <video src={lead.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-              <PlayMark mark="md" />
-            </div>
-          )}
-          {lead?.kind === 'chip' && (
-            <div className="float-left mb-1.5 mr-3 mt-0.5 max-w-[132px] truncate rounded-card border border-secondaryStroke px-2 py-1.5 font-code text-[11px] leading-[normal] text-textSecondary">
-              {lead.label}
-            </div>
-          )}
           {text.trim() ? text.trim().split('\n').map((line, i) => <Line key={i} line={line} />) : <span className="text-textTertiary">post goes here</span>}
         </div>
       </div>

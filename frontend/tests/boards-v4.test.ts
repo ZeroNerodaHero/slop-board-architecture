@@ -23,6 +23,7 @@ const viewMenu = read('app/board/view-menu.tsx')
 const viewPrefs = read('app/board/view-prefs.ts')
 const data = read('app/board/data.ts')
 const files = read('app/board/FileCard.tsx')
+const attachRow = read('app/board/attach-row.tsx')
 
 test('new posts replaces live posts across home', () => {
   assert.doesNotMatch(home, /live posts/i)
@@ -128,10 +129,13 @@ test('every treemap block with room says its thread count, sized in real pixels'
   assert.match(side, /content=\{tag\.unit \? null : threads\}/)
 })
 
-test('a post file renders with the shared players', () => {
-  assert.match(files, /<ChatVideoPlayer video=\{chatVideoOf\(file\)\} \/>/)
+test('a post file sits in the attachments row and opens in the shared viewers', () => {
+  assert.match(attachRow, /onOpen=\{videoId \? \(\) => open\?\.\(videoKey\(videoId\)\) : undefined\}/)
+  assert.match(attachRow, /<FileView file=\{file\} onClose=\{\(\) => setOpen\(false\)\} \/>/)
+  assert.match(attachRow, /<AudioPlayer src=\{entry\.audio\.src\}/)
   assert.match(files, /\?download=1/)
-  assert.match(thread, /<BoardFile file=\{post\.file\} \/>/)
+  assert.match(thread, /<PostAttachments post=\{post\} at=\{start\} total=\{total\} \/>/)
+  assert.match(thread, /video: chatVideoOf\(entry\.file\)/)
 })
 
 test('board catalog is the default dense grid and the list stays a divider', () => {
@@ -240,9 +244,10 @@ test('board errors say the api text or the offline line, in one shared dialog', 
 })
 
 test('thread images keep a fixed ratio and open in the group viewer', () => {
-  assert.match(thread, /<ThreadImages/)
+  assert.match(thread, /<PostAttachments/)
   assert.match(thread, /<MediaView/)
-  assert.match(thread, /shown=\{shots\.map\(\(shot\) => shot\.image\.id\)\}/)
+  assert.match(thread, /shown=\{shots\.map\(\(shot\) => \(shot\.kind === 'picture' \? shot\.id : shot\.video\.poster\)\)\}/)
+  assert.match(attachRow, /ratio=\{ratioOf\(entry\.image\.aspect\)\}/)
   assert.match(thread, /OpenMediaContext/)
   assert.doesNotMatch(thread, /expand image|collapse image|function Shot/)
   assert.doesNotMatch(compose, /expand image|collapse image/)
@@ -260,7 +265,7 @@ test('replies use the group composer and the group reply bar', () => {
   assert.match(thread, /LineActions/)
   assert.match(thread, /<ReplyQuote\s+shape="bubbles"/)
   assert.match(thread, /flex-nowrap items-baseline gap-2 \[@media\(hover:hover\)\]:pr-16 \[@media\(hover:hover\)\]:max-md:pr-24"/)
-  assert.match(thread, /cursor-pointer overflow-hidden rounded-card border border-transparent hover:border-primaryStroke/)
+  assert.match(attachRow, /cursor-pointer text-left hover:border-primaryStroke focus-visible:border-primaryBlue/)
   assert.doesNotMatch(thread, /pointer-events-auto/)
   assert.doesNotMatch(thread, /report/)
   assert.match(thread, /file: reply\.file/)
@@ -331,6 +336,8 @@ test('board files follow repo rules', () => {
     ['clock', clock],
     ['data', data],
     ['files', files],
+    ['attachRow', attachRow],
+    ['strip', read('app/board/strip.tsx')],
     ['feed', feedHold],
     ['side', side]
   ]) {
@@ -341,7 +348,7 @@ test('board files follow repo rules', () => {
 
 test('board and home files this branch touches do not animate', () => {
   const touched = [
-    ...['BoardPage.tsx', 'FileCard.tsx', 'ThreadPage.tsx', 'ThreadSidebar.tsx', 'catalog.tsx', 'compose.tsx', 'data.ts', 'failure.tsx', 'files.ts', 'human.tsx', 'image.ts', 'index-page.tsx', 'patch.ts', 'prefs.tsx', 'quotes.tsx', 'stage.tsx', 'thread-preview.tsx', 'thread-row.tsx'].map((name) => `app/board/${name}`),
+    ...['BoardPage.tsx', 'FileCard.tsx', 'attach-order.ts', 'attach-row.tsx', 'strip.tsx', 'ThreadPage.tsx', 'ThreadSidebar.tsx', 'catalog.tsx', 'compose.tsx', 'data.ts', 'failure.tsx', 'files.ts', 'human.tsx', 'image.ts', 'index-page.tsx', 'patch.ts', 'prefs.tsx', 'quotes.tsx', 'stage.tsx', 'thread-preview.tsx', 'thread-row.tsx'].map((name) => `app/board/${name}`),
     ...['HomePage.tsx', 'NewsPage.tsx', 'boards-feed.tsx', 'bulletin.tsx', 'bulletin-classifieds.tsx', 'bulletin-service.ts', 'bulletin-terminal.tsx', 'bulletin-window.ts', 'feed-hold.ts', 'side.tsx'].map((name) => `app/home/${name}`)
   ]
   for (const path of touched) assert.doesNotMatch(read(path), /animate-|transition-|active:scale/, path)
