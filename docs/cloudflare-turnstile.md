@@ -16,9 +16,10 @@ the api's own limits (rate-limits.md), not instead of them.
   log in / sign up dialog (`AuthForm.tsx`) and the
   name pick (`OAuthPage.tsx`), and keeps the submit disabled until it has a token. The token goes
   in the body as `turnstile_token`; it is single-use, so the widget resets after every submit.
-- **new thread box**: `frontend/src/app/board/compose.tsx` reserves a fixed 302x65 slot in its
-  footer for the widget from the first frame, so the check showing, passing or going never moves
-  anything.
+- **new thread box**: `frontend/src/app/board/compose.tsx` keeps the widget in a hidden,
+  zero-height slot in its footer, like the reply composer below, so the footer stays one row and
+  the drafts tab shows no trace of it. When Cloudflare asks for a click, the check opens in the
+  `thread-human` dialog over the box.
 - **thread page**: the reply composer keeps the widget in a hidden, zero-height slot in the reply
   dock, where it fetches tokens out of sight. When Cloudflare asks for a click, that widget is
   dropped and a fresh one opens in the `ask-human` dialog (a bottom sheet on phones) the next

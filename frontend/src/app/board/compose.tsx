@@ -49,7 +49,7 @@ import { Ago } from '@/app/board/clock'
 import { dropDraft, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, setDraftMediaId, subscribeDrafts, takeResume, thumbOf } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
 import { leadFirst, movedIn, orderBody, removedFrom, starred } from '@/app/board/attach-order'
-import { humanSlotNext, leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
+import { leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
 import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
 import { StarButton, TILE_HANDLE, useStrip } from '@/app/board/strip'
@@ -87,7 +87,7 @@ import { Tooltip } from '@/shared-components/Tooltip'
 import { useVoiceRecorder, type RecordedClip, type VoiceRecorder } from '@/shared-components/useVoiceRecorder'
 import { WaveBars } from '@/shared-components/ChatAudioPlayer'
 import { barsOf, clockOf } from '@/infra/chat-audio'
-import { HUMAN_GONE, useHumanTokens } from '@/app/board/human'
+import { HUMAN_GONE, HumanCheck, useHumanTokens } from '@/app/board/human'
 import { cn } from '@/utils/cn'
 import { TAB, TAB_OFF, TAB_ON } from '@/utils/tabs'
 
@@ -957,9 +957,7 @@ export function NewThreadDialog({
   const [shakeAt, setShakeAt] = useState(0)
   const subjectRef = useRef<HTMLInputElement | null>(null)
   const me = useAtomValue(meAtom)
-  const [humanSlot, setHumanSlot] = useState(() => typeof me !== 'string')
-  if (humanSlotNext(humanSlot, me) !== humanSlot) setHumanSlot(true)
-  const human = useHumanTokens('thread-turnstile', true)
+  const human = useHumanTokens('thread-turnstile', true, true)
   const draft = useDraft({
     mode: 'thread',
     board,
@@ -1118,7 +1116,7 @@ export function NewThreadDialog({
       onClick={onClick}
       onCancel={(e) => {
         e.preventDefault()
-        if (!asking) leave()
+        if (!asking && !human.check) leave()
       }}
       onClose={onClose}
       className={cn(
@@ -1245,18 +1243,10 @@ export function NewThreadDialog({
             </div>
             <ThreadPreview boardTitle={boardTitle} subject={subject} text={draft.text} tiles={tiles} name={postName} />
           </div>
-          <div
-            data-tab={tab}
-            className={cn(
-              'flex shrink-0 flex-col items-center gap-2 border-t border-primaryStroke px-4 py-3 max-md:gap-1 max-md:pt-1 lg:grid lg:h-[93px] lg:items-center lg:gap-3.5 lg:py-0 group/foot',
-              humanSlot ? 'lg:grid-cols-[302px_minmax(0,1fr)_auto]' : 'lg:grid-cols-[minmax(0,1fr)_auto]'
-            )}
-          >
-            {humanSlot && (
-              <div id="thread-human-slot" className="h-[65px] w-[302px] max-w-full group-data-[tab=drafts]/foot:max-lg:hidden group-data-[tab=drafts]/foot:lg:invisible overflow-hidden">
-                {human.widget}
-              </div>
-            )}
+          <div className="relative flex shrink-0 flex-col items-center gap-2 border-t border-primaryStroke px-4 py-3 max-md:gap-1 max-md:pt-1 lg:grid lg:h-14 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-3.5 lg:py-0">
+            <div id="thread-human-slot" aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
+              {human.widget}
+            </div>
             <div className="flex h-[30px] w-full min-w-0 items-center justify-center">
               <div
                 id="thread-notice"
@@ -1355,6 +1345,7 @@ export function NewThreadDialog({
             onStay={() => setAsking(null)}
           />
         )}
+        <HumanCheck id="thread-human" human={human} />
         {asking && asking !== 'leave' && <DeleteDraftDialog draft={asking} onDelete={() => remove(asking)} onClose={() => setAsking(null)} />}
         {drop.over && (
           <div

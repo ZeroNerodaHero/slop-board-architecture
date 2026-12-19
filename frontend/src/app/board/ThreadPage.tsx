@@ -7,7 +7,7 @@ import { askedPosts, boardKeys, useAsks, useMine, useThreadPosts, useThreadView 
 import { BoardError, failureOf } from '@/app/board/failure'
 import { rowOf } from '@/app/board/attach-order'
 import { chatVideoOf, PostAttachments, viewable } from '@/app/board/attach-row'
-import { useHumanTokens } from '@/app/board/human'
+import { HumanCheck, useHumanTokens } from '@/app/board/human'
 import { plainSnippet } from '@/app/board/post-format'
 import { AuthorMark, backlinkCounts, PostText } from '@/app/board/quotes'
 import { ThreadBones } from '@/app/board/skeleton'
@@ -22,7 +22,6 @@ import { type MediaItem, mediaKey, type Sender } from '@/infra/media-gallery'
 import { queryClient } from '@/infra/query-client'
 import { Badge } from '@/shared-components/Badge'
 import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
-import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { ACTIONS_HIDDEN, ACTIONS_SHOWN, useLongPress } from '@/shared-components/ChatLineParts'
 import { OpenMediaContext } from '@/shared-components/media-context'
 import { MediaView } from '@/shared-components/MediaView'
@@ -525,13 +524,7 @@ export function ThreadPage({
             }}
           />
         )}
-        {human.check && (
-          <ConfirmDialog key={human.sitting} id="ask-human" title="human check" alone yes="cancel" yesVariant="secondary" onYes={human.dismiss} onNo={human.dismiss}>
-            <div data-human-box="" className="flex h-[65px] w-[300px] max-w-full justify-center overflow-hidden">
-              <div className="w-[300px] shrink-0">{human.check}</div>
-            </div>
-          </ConfirmDialog>
-        )}
+        <HumanCheck id="ask-human" human={human} />
       </OpenMediaContext.Provider>
   )
 }
