@@ -12,6 +12,7 @@ import { About } from '@/shared-components/About';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { PageFrame } from '@/shared-components/PageFrame';
+import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'none' } | { kind: 'failed' };
@@ -39,7 +40,8 @@ function usePage(name: string) {
     setLoad({ kind: 'loading' });
     setTries((n) => n + 1);
   };
-  return { load, retry };
+  const published = (page: AboutPage) => setLoad({ kind: 'page', page });
+  return { load, retry, published };
 }
 
 function Nothing({ name, avatar, children }: { name: string; avatar: number | null; children?: ReactNode }) {
@@ -52,7 +54,21 @@ function Nothing({ name, avatar, children }: { name: string; avatar: number | nu
   );
 }
 
-function Loaded({ name, page, mine, editing, setEditing }: { name: string; page: AboutPage; mine: boolean; editing: boolean; setEditing: (on: boolean) => void }) {
+function Loaded({
+  name,
+  page,
+  mine,
+  editing,
+  setEditing,
+  onPage
+}: {
+  name: string;
+  page: AboutPage;
+  mine: boolean;
+  editing: boolean;
+  setEditing: (on: boolean) => void;
+  onPage: (page: AboutPage) => void;
+}) {
   const [pending, setPending] = useState(false);
   const editRef = useRef<HTMLButtonElement | null>(null);
   const wasEditing = useRef(editing);
@@ -65,34 +81,43 @@ function Loaded({ name, page, mine, editing, setEditing }: { name: string; page:
     <>
       {mine && !editing && (
         <div className="flex justify-end px-3">
-          <Button
-            id="about-edit"
-            ref={editRef}
-            size="sm"
-            className="relative gap-1.5"
-            aria-label={pending ? 'edit about, draft waiting' : 'edit about'}
-            onClick={() => setEditing(true)}
-          >
-            <RiPencilLine size={14} aria-hidden />
-            edit about
-            {pending && <span id="about-edit-draft" aria-hidden className="absolute -right-1 -top-1 size-2.5 rounded-control border-2 border-background bg-amber-400" />}
-          </Button>
+          <Tooltip content={pending ? 'draft not published' : null}>
+            <Button
+              id="about-edit"
+              ref={editRef}
+              size="sm"
+              className="relative gap-1.5"
+              aria-label={pending ? 'edit about, draft waiting' : 'edit about'}
+              onClick={() => setEditing(true)}
+            >
+              <RiPencilLine size={14} aria-hidden />
+              edit about
+              {pending && (
+                <span id="about-edit-draft" aria-hidden className="absolute -right-1 -top-1 size-2.5 rounded-control border-2 border-background bg-amber-400" />
+              )}
+            </Button>
+          </Tooltip>
         </div>
       )}
-      <About name={name} start={page} edit={mine} editing={mine && editing} onEditing={setEditing} onPending={setPending} id={`profile-${name}`} />
+      <About name={name} start={page} edit={mine} editing={mine && editing} onEditing={setEditing} onPending={setPending} onPage={onPage} id={`profile-${name}`} />
     </>
   );
 }
 
 function Body({ name }: { name: string }) {
-  const { load, retry } = usePage(name);
+  const { load, retry, published } = usePage(name);
   const me = useAtomValue(meAtom);
   const mine = me === name;
   const [editing, setEditing] = useState(false);
+  const [wasMine, setWasMine] = useState(mine);
+  if (wasMine !== mine) {
+    setWasMine(mine);
+    if (!mine) setEditing(false);
+  }
   useTabTitle(name);
   return (
     <PageFrame title={name} titleId="profile-title" wide>
-      <div id="profile-page" className={cn('mx-auto flex w-full flex-col gap-4', editing && mine ? 'md:w-4/5' : 'max-w-3xl')}>
+      <div id="profile-page" className={cn('mx-auto flex w-full flex-col gap-4 md:w-4/5', editing && mine && 'overflow-x-clip')}>
         {(load.kind === 'loading' || (load.kind === 'page' && me === undefined)) && (
           <div aria-busy="true" className="flex flex-col gap-2">
             {[0, 1, 2].map((i) => (
@@ -101,7 +126,7 @@ function Body({ name }: { name: string }) {
           </div>
         )}
         {load.kind === 'page' && me !== undefined && (
-          <Loaded key={String(mine)} name={name} page={load.page} mine={mine} editing={editing && mine} setEditing={setEditing} />
+          <Loaded key={String(mine)} name={name} page={load.page} mine={mine} editing={editing && mine} setEditing={setEditing} onPage={published} />
         )}
         {load.kind === 'none' && <Nothing name={name} avatar={null} />}
         {load.kind === 'failed' && (

@@ -37,10 +37,6 @@ export function useLocalWidth(el: HTMLElement | null): number {
   return width;
 }
 
-export function fitOf(width: number, design = PHONE_AT): number {
-  return width > 0 && width < design ? width / design : 1;
-}
-
 export function cellStyle(b: AboutBlock): CSSProperties {
   return { gridColumn: `${b.col} / span ${b.w}`, gridRow: `${b.row} / span ${b.h}` };
 }

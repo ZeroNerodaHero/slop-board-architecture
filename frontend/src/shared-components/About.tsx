@@ -1,7 +1,9 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useAtomValue } from 'jotai';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type AboutPage, shownBlocks } from '@/infra/about-blocks';
 import { api } from '@/infra/api';
+import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
 import { Button } from '@/shared-components/Button';
 import { useAboutBar } from '@/shared-components/about/AboutBar';
 import { type AboutDocValue, useAboutDoc } from '@/shared-components/about/AboutDoc';
@@ -19,6 +21,7 @@ interface AboutProps {
   onPending?: (on: boolean) => void;
   id?: string;
   start?: AboutPage;
+  onPage?: (page: AboutPage) => void;
 }
 
 export function About(props: AboutProps) {
@@ -45,9 +48,11 @@ function AboutDraft({ name, id, doc }: { name: string; id?: string; doc: AboutDo
   );
 }
 
-function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id, start }: AboutProps) {
+function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id, start, onPage }: AboutProps) {
   const box = id ?? `about-${name}`;
-  const [page, setPage] = useState<AboutPage | null>(start ?? null);
+  const [loaded, setPage] = useState<AboutPage | null>(start ?? null);
+  const fresh = useAtomValue(savedSocialsAtom)[name];
+  const page = useMemo(() => (loaded && fresh ? { ...loaded, socials: fresh } : loaded), [loaded, fresh]);
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
   const [draft, setDraft] = useState<AboutPage | null>(null);
@@ -168,7 +173,11 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
               setDraft(null);
               onPending?.(left);
               onEditing?.(false);
-              if (live) setPage({ ...live, changed: undefined });
+              if (live) {
+                const next = { ...live, changed: undefined };
+                setPage(next);
+                onPage?.(next);
+              }
             }}
           />
         </section>

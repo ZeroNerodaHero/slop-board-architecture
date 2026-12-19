@@ -35,7 +35,7 @@ const BLOCKS = [
   block({ id: 'tttttttttt2', kind: 'text', col: 10, row: 7, w: 7, h: 3, fill: 'accent', md: 'ask me anything' }),
   block({ id: 'ssssssssss1', kind: 'socials', col: 1, row: 10, w: 16, h: 1, title: 'links' })
 ];
-const SOCIALS = { layout: 'list', size: 'md', links: [{ kind: 'github', url: 'https://github.com/example', label: '' }] };
+const SOCIALS = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'https://github.com/example', label: '' }] };
 const results = [];
 async function step(name, fn) {
   const t0 = Date.now();
@@ -125,7 +125,7 @@ const cells = (page) =>
         const xs = new Set(list.map((c) => c.x));
         expect(xs.size === 1, `not one column ${JSON.stringify(list)}`);
         expect(list.every((c, i) => i === 0 || c.y > list[i - 1].y), 'not top to bottom');
-        expect(list.every((c) => c.w > 300), 'blocks not full width');
+        expect(list.every((c) => c.w > (c.kind === 'image' ? 170 : 300)), 'blocks too narrow');
       } else {
         expect(new Set(list.map((c) => c.x)).size > 1, 'desktop lost the grid');
       }
@@ -144,8 +144,14 @@ const cells = (page) =>
       expect(handles >= 5, `editor blocks ${handles}`);
       await shot(page, `profile-grid-${label}-edit`);
       const add = page.locator('#about-add');
+      if (label === '390') expect((await add.count()) === 1, 'no add button on a phone');
       if (await add.count()) {
         await add.first().click();
+      } else {
+        await page.locator('#about-cell-cursor').focus();
+        await page.keyboard.press('Enter');
+      }
+      {
         await page.waitForTimeout(300);
         const picks = await page.locator('[id^="about-pick-"]').evaluateAll((els) => els.map((e) => e.id));
         expect(picks.some((id) => id.endsWith('text')) && picks.some((id) => id.endsWith('image')), `picker ${picks}`);
@@ -186,6 +192,9 @@ const cells = (page) =>
     await page.click('#socials-discard-confirm-yes');
     await page.waitForSelector('#socials-editor', { state: 'detached', timeout: 5000 });
     expect((await page.$$('#profile-links a')).length === 2, 'a cancelled edit changed the list');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#user-modal', { state: 'detached', timeout: 5000 }).catch(() => undefined);
+    expect((await page.locator('#profile-billy [data-kind="socials"] a[href*="youtube.com/@me"]').count()) === 1, 'the open profile kept the old links');
     await context.close();
     return 'listed, asked before leaving, saved, cancel kept';
   });

@@ -47,6 +47,7 @@ import {
 import { closeUserModal, pickTab } from '@/infra/atoms/user-modal-atoms';
 import { api, groupWords } from '@/infra/api';
 import { peeksAtom } from '@/infra/atoms/follow-atoms';
+import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
 import { cleanSocials, type Socials as SocialsDoc } from '@/infra/socials';
 import { cleanName, isValidName } from '@/infra/names';
 import { store } from '@/infra/store';
@@ -74,6 +75,7 @@ function Links({ me }: { me: string }) {
   const [tries, setTries] = useState(0);
   const [editing, setEditing] = useState(false);
   const setPeeks = useSetAtom(peeksAtom);
+  const setSaved = useSetAtom(savedSocialsAtom);
   const editRef = useRef<HTMLButtonElement | null>(null);
   const wasEditing = useRef(editing);
   useEffect(() => {
@@ -96,6 +98,7 @@ function Links({ me }: { me: string }) {
   }, [me, tries]);
   const saved = (doc: SocialsDoc) => {
     setLoad({ kind: 'ready', doc });
+    setSaved((all) => ({ ...all, [me]: doc }));
     setPeeks((all) => {
       const had = all[me];
       return had?.card ? { ...all, [me]: { ...had, card: { ...had.card, socials: doc } } } : all;
@@ -103,7 +106,7 @@ function Links({ me }: { me: string }) {
   };
   return (
     <Block title="links">
-      {load.kind === 'loading' && <span aria-busy="true" className="block h-9 w-40 rounded-control bg-backgroundTertiary" />}
+      {load.kind === 'loading' && <span aria-busy="true" className="block h-8 w-24 rounded-control bg-backgroundTertiary" />}
       {load.kind === 'failed' && (
         <div className="flex items-center gap-2">
           <span className="text-sm text-textSecondary">could not load your links</span>
@@ -121,7 +124,7 @@ function Links({ me }: { me: string }) {
       )}
       {load.kind === 'ready' &&
         (editing ? (
-          <SocialsEditor name={me} doc={load.doc} styled onDraft={() => undefined} onSaved={saved} onDone={() => setEditing(false)} />
+          <SocialsEditor name={me} doc={load.doc} styled bare onDraft={() => undefined} onSaved={saved} onDone={() => setEditing(false)} />
         ) : (
           <div className="flex flex-col items-start gap-3">
             {load.doc.links.length > 0 && <Socials id="profile-links" name={me} doc={load.doc} />}
