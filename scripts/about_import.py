@@ -310,6 +310,10 @@ def doc_kinds(doc):
     return [b.get("kind") if isinstance(b.get("kind"), str) else "?" for b in blocks_of(doc)]
 
 
+def has_content(o):
+    return not is_empty_doc(o.get("published")) or not is_empty_doc(o.get("draft")) or not slots_empty(o.get("presets"))
+
+
 def match_accounts(old, new, trust=frozenset(), maps=None):
     maps = maps or {}
     by_name = {u["name"]: u for u in new}
@@ -327,7 +331,14 @@ def match_accounts(old, new, trust=frozenset(), maps=None):
             if not target:
                 conflicts.append((o["name"], f"mapped to {maps[o['name']]}, no account of that name"))
                 continue
-            matched.append((o, target, "mapped"))
+            notes = []
+            if via and target["id"] not in via:
+                notes.append("login says " + ", ".join(sorted(u["name"] for u in via.values())))
+            old_providers = {p: uid for p, uid in o_idents}
+            clash = sorted(p for p, uid in target.get("idents", []) if p in old_providers and old_providers[p] != uid)
+            if clash:
+                notes.append(f"different {', '.join(clash)} login")
+            matched.append((o, target, ", ".join(["mapped"] + notes)))
             continue
         if len(via) > 1:
             conflicts.append((o["name"], "logins point at different accounts"))
@@ -352,9 +363,12 @@ def match_accounts(old, new, trust=frozenset(), maps=None):
             continue
         matched.append((o, named, "name, trusted" if o_idents else "name"))
     targets = {}
-    for m in matched:
-        targets.setdefault(m[1]["id"], []).append(m)
     final = []
+    for m in matched:
+        if has_content(m[0]):
+            targets.setdefault(m[1]["id"], []).append(m)
+        else:
+            final.append(m)
     for group in targets.values():
         if len(group) == 1:
             final.append(group[0])
@@ -460,17 +474,20 @@ def plan(old_accounts, new_users, old_files, live_files, only=None, trust=frozen
             }
         )
     why = dict(result["conflicts"])
+    hows = {o["name"]: how for o, _, how in matched}
     for a, b in sorted(maps.items()):
         if a not in known:
             continue
         if a in why:
             state = why[a]
         elif any(f["old"] == a for f in result["fill"]):
-            state = "fill"
+            state = "fill" + hows.get(a, "mapped")[len("mapped"):]
         elif a in result["done"]:
             state = "already imported"
         elif a in result["built"]:
             state = "already built on the new site, left alone"
+        elif a in result["v1"]:
+            state = "only a pre-grid v1 page, not imported"
         elif only and a not in only and b not in only:
             state = "not in --only"
         else:
@@ -855,6 +872,7 @@ def build_plan(pg, scratch, only, keep_tests, trust, maps):
     p = plan(old, new, old_files, live_files, only=only, trust=trust, maps=maps)
     p["total"] = sum(1 for o in old if o.get("v1") or not is_empty_doc(o.get("published")) or not is_empty_doc(o.get("draft")) or not slots_empty(o.get("presets")))
     p["tests"] = tests if not keep_tests else []
+    p["maps"] = [(a, b, "test account, --keep-tests to include" if a in p["tests"] and state == "no old page of that name" else state) for a, b, state in p["maps"]]
     return p
 
 

@@ -126,7 +126,8 @@ class Matching(unittest.TestCase):
 
     def test_two_old_pages_on_one_account(self):
         users = [new("eve", idents=[("github", "1")])]
-        m, u, c, _ = ai.match_accounts([old("eve"), old("evie", id="x", idents=[("github", "1")])], users)
+        page = doc([block("a")])
+        m, u, c, _ = ai.match_accounts([old("eve", published=page), old("evie", id="x", idents=[("github", "1")], published=page)], users)
         self.assertEqual(m, [])
         self.assertEqual(sorted(x[0] for x in c), ["eve", "evie"])
 
@@ -269,7 +270,22 @@ class Maps(unittest.TestCase):
         users = [new("eve")]
         p = ai.plan([old("eve", published=self.page), old("ghost", id="g", published=self.page)], users, {}, {}, maps={"ghost": "eve"})
         self.assertEqual(p["fill"], [])
-        self.assertIn("would also get the old page of eve", dict(p["maps"] and [(a, s) for a, _, s in p["maps"]])["ghost"])
+        states = {a: state for a, _, state in p["maps"]}
+        self.assertIn("would also get the old page of eve", states["ghost"])
+
+    def test_empty_old_page_does_not_block_a_map(self):
+        p = ai.plan([old("bob", v1=True), old("ghost", id="g", published=self.page)], [new("bob")], {}, {}, maps={"ghost": "bob"})
+        self.assertEqual([f["old"] for f in p["fill"]], ["ghost"])
+        self.assertEqual(p["v1"], ["bob"])
+
+    def test_map_shows_login_evidence(self):
+        users = [new("spooky", id="s", idents=[("github", "3")]), new("ghostly", id="g", idents=[("github", "9")])]
+        p = ai.plan([old("ghost", idents=[("github", "3")], published=self.page)], users, {}, {}, maps={"ghost": "ghostly"})
+        self.assertEqual(p["maps"], [("ghost", "ghostly", "fill, login says spooky, different github login")])
+
+    def test_map_of_a_v1_page(self):
+        p = ai.plan([old("ghost", v1=True)], [new("ghostly")], {}, {}, maps={"ghost": "ghostly"})
+        self.assertEqual(p["maps"], [("ghost", "ghostly", "only a pre-grid v1 page, not imported")])
 
     def test_parse_maps(self):
         self.assertEqual(ai.parse_maps(["Ghost=Ghostly", "a = b"]), {"ghost": "ghostly", "a": "b"})

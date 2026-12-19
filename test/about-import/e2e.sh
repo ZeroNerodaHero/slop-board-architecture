@@ -17,6 +17,7 @@ OLD_FRANK=11111111-0000-0000-0000-000000000006
 OLD_DUMMY=11111111-0000-0000-0000-000000000007
 OLD_V1=11111111-0000-0000-0000-000000000008
 OLD_ALEX=11111111-0000-0000-0000-000000000009
+OLD_LOST=11111111-0000-0000-0000-000000000010
 NEW_EVE=22222222-0000-0000-0000-000000000001
 NEW_CAROL=22222222-0000-0000-0000-000000000002
 NEW_BOB=22222222-0000-0000-0000-000000000003
@@ -24,6 +25,7 @@ NEW_DAVE=22222222-0000-0000-0000-000000000004
 NEW_FRANK=22222222-0000-0000-0000-000000000006
 NEW_V1=22222222-0000-0000-0000-000000000008
 NEW_ALEX=22222222-0000-0000-0000-000000000009
+NEW_FOUND=22222222-0000-0000-0000-000000000010
 
 cleanup() {
   $D rm -f "$TAG-db" "$TAG-old-s3" "$TAG-live-s3" >/dev/null 2>&1 || true
@@ -133,11 +135,12 @@ INSERT INTO streamers (name, id, is_test, about_live, about_draft, about_presets
   ('dummy-1', '$OLD_DUMMY', true, '{"v":3,"cols":16,"blocks":[{"id":"a","kind":"text","col":1,"row":1,"w":4,"h":2,"md":"t"}]}', NULL, NULL, '{"blocks":[]}'),
   ('oldv1', '$OLD_V1', false, NULL, NULL, NULL, '{"blocks":[{"type":"text","id":5,"x":0,"y":0,"z":1,"w":100,"h":40}]}'),
   ('alex', '$OLD_ALEX', false, '{"v":3,"cols":16,"blocks":[{"id":"a","kind":"text","col":1,"row":1,"w":4,"h":2,"md":"old alex"}]}', NULL, NULL, '{"blocks":[]}'),
+  ('lostpic', '$OLD_LOST', false, '{"v":3,"cols":16,"blocks":[{"id":"a","kind":"image","col":1,"row":1,"w":4,"h":3,"file":401}]}', NULL, NULL, '{"blocks":[]}'),
   ('nopage', gen_random_uuid(), false, NULL, NULL, NULL, '{"blocks":[]}');
 INSERT INTO about_files (name, id, kind, mime, bytes) VALUES
   ('eve', 101, 'image', 'image/webp', 9), ('eve', 102, 'video', 'video/mp4', 9), ('eve', 103, 'sound', 'audio/mpeg', 9),
   ('eve', 104, 'image', 'image/png', 9), ('eve', 105, 'image', 'image/webp', 9), ('eve', 999, 'image', 'image/webp', 9),
-  ('caroline', 201, 'image', 'image/jpeg', 9), ('frank', 301, 'image', 'image/webp', 9), ('oldv1', 5, 'text', 'text/plain', 3);
+  ('caroline', 201, 'image', 'image/jpeg', 9), ('frank', 301, 'image', 'image/webp', 9), ('lostpic', 401, 'image', 'image/webp', 9), ('oldv1', 5, 'text', 'text/plain', 3);
 INSERT INTO oauth_identities (user_id, provider, provider_user_id) VALUES
   ('$OLD_EVE', 'github', '1'), ('$OLD_CAROLINE', 'google', '7'), ('$OLD_DAVE', 'github', '4'), ('$OLD_ALEX', 'discord', '9');
 SQL
@@ -157,6 +160,7 @@ s3 "${OLD[@]}" put "about/$OLD_EVE/103.mp3" eve-103 audio/mpeg
 s3 "${OLD[@]}" put "about/$OLD_EVE/104.png" eve-104 image/png
 s3 "${OLD[@]}" put "about/$OLD_CAROLINE/201.jpg" caro-201 image/jpeg
 s3 "${OLD[@]}" put "about/$OLD_FRANK/301.webp" frank-301 image/webp
+s3 "${OLD[@]}" put "about/$OLD_LOST/401.webp" lost-401 image/webp
 [ "$(s3 "${OLD[@]}" get "about/$OLD_EVE/101.webp")" = eve-101 ] || fail "old s3 fixture"
 $D stop "$TAG-old-s3" >/dev/null
 $D run --rm -v "$TAG-old:/data" --entrypoint tar "$WEED_IMAGE" -czf - -C /data . > "$WORK/s3.tar.gz"
@@ -181,6 +185,7 @@ INSERT INTO users (name, id, about_published, about_draft) VALUES
   ('oldv1', '$NEW_V1', NULL, NULL),
   ('alex', '$NEW_ALEX', NULL, NULL),
   ('ghostly', gen_random_uuid(), NULL, NULL),
+  ('found', '$NEW_FOUND', NULL, NULL),
   ('dummy-1', gen_random_uuid(), NULL, NULL);
 INSERT INTO oauth_identities (user_id, provider, provider_user_id) VALUES
   ('$NEW_EVE', 'github', '1'), ('$NEW_CAROL', 'google', '7'), ('$NEW_DAVE', 'github', '5');
@@ -212,7 +217,7 @@ grep -q '  eve (name+login): page, draft, presets, 5 files' <<<"$dry" || fail "e
 grep -q '  caroline -> carol (login): page, 1 files' <<<"$dry" || fail "rename by login"
 grep -q '  frank (name): page, 1 files' <<<"$dry" || fail "frank plan"
 grep -q 'already built on the new site: 1: bob' <<<"$dry" || fail "bob kept"
-grep -q 'no account with that name or login: 1: ghost' <<<"$dry" || fail "ghost listed"
+grep -q 'no account with that name or login: 2: ghost, lostpic' <<<"$dry" || fail "ghost listed"
 grep -q 'dave: same name, different github login' <<<"$dry" || fail "dave unsafe"
 grep -q 'test accounts: 1: dummy-1' <<<"$dry" || fail "test skipped"
 grep -q 'the old account had a login the new one lacks (--trust to include): 1: alex' <<<"$dry" || fail "alex needs trust"
@@ -277,13 +282,17 @@ grep -q '  nope -> eve: no old page of that name' <<<"$mapped" || fail "bad mapp
 grep -q '  ghost -> ghostly (mapped): page, 0 files' <<<"$mapped" || fail "mapped fill line"
 [ "$(psql_in nodentity <<<"SELECT about_published IS NULL FROM users WHERE name = 'ghostly'")" = t ] || fail "dry run mapping wrote"
 leftovers
-mapped="$(run --apply --map ghost=ghostly)"
-grep -q 'filled pages: 1, presets: 0, file rows: 0' <<<"$mapped" || fail "mapped apply"
+mapped="$(run --apply --map ghost=ghostly --map lostpic=found)"
+printf '%s\n' "$mapped"
+grep -q '  lostpic -> found (mapped): page, 1 files' <<<"$mapped" || fail "mapped page with a file"
+grep -q 'filled pages: 2, presets: 0, file rows: 1' <<<"$mapped" || fail "mapped apply"
+[ "$(psql_in nodentity <<<"SELECT name || ' ' || id FROM about_files WHERE id = 401")" = "found 401" ] || fail "mapped file row under the new name"
+[ "$(s3 "${LIVE[@]}" get "about/$NEW_FOUND/401.webp")" = lost-401 ] || fail "mapped file under the new id"
 [ "$(psql_in nodentity <<<"SELECT about_published->'blocks'->0->>'md' FROM users WHERE name = 'ghostly'")" = boo ] || fail "ghostly filled"
 mapped="$(run --apply --map ghost=ghostly --map frank=eve)"
 printf '%s\n' "$mapped"
 grep -q '  ghost -> ghostly: already imported' <<<"$mapped" || fail "mapping second run"
-grep -q '  frank -> eve: eve would also get the old page of eve' <<<"$mapped" || fail "mapping onto a built page"
+grep -q '  frank -> eve: eve would also get the old page of eve' <<<"$mapped" || fail "mapping onto a taken account"
 grep -q 'nothing to fill' <<<"$mapped" || fail "mapping second run writes nothing"
 leftovers
 ok "--map puts an old page on a renamed account, same rules"
