@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -74,6 +74,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/board-files/{id}", get(board_files::show))
         .route("/api/feed", get(feed))
         .route("/api/news", get(news))
+        .route("/api/news/{slug}", get(news_post))
         .route("/api/blog", get(blog))
         .route("/api/me/watches", get(watches))
         .route("/api/me/watches/{board}/{slug}", put(watch_put).delete(watch_delete))
@@ -1771,11 +1772,64 @@ async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>) -> Result<R
     Ok(cached(json!({ "posts": posts, "next": next }), 2))
 }
 
+const NEWS_SLUG_MAX: usize = 80;
+
+fn news_slug(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+        if out.len() >= NEWS_SLUG_MAX {
+            break;
+        }
+    }
+    out.trim_end_matches('-').to_owned()
+}
+
+fn news_free_slug(wanted: &str, taken: &HashSet<String>) -> String {
+    let base = if wanted.is_empty() { "news" } else { wanted };
+    if !taken.contains(base) {
+        return base.to_owned();
+    }
+    (2..).map(|n| format!("{base}-{n}")).find(|s| !taken.contains(s)).unwrap_or_default()
+}
+
+type NewsRow = (Uuid, String, String, String, Option<String>, DateTime<Utc>);
+
+fn news_json(row: NewsRow) -> Value {
+    let slug = news_slug(&row.1);
+    json!({ "id": row.0, "slug": if slug.is_empty() { row.0.to_string() } else { slug }, "title": row.2, "body": row.3, "href": row.4, "publishedAt": ms(row.5) })
+}
+
 async fn news(State(s): State<AppState>) -> Result<Response, ApiError> {
-    let rows: Vec<(Uuid, String, String, String, Option<String>, DateTime<Utc>)> =
-        sqlx::query_as("SELECT id, slug, title, body, href, published_at FROM site_news WHERE published_at IS NOT NULL ORDER BY published_at DESC LIMIT 20").fetch_all(&s.db).await?;
-    let posts: Vec<Value> = rows.into_iter().map(|row| json!({ "id": row.0, "slug": row.1, "title": row.2, "body": row.3, "href": row.4, "publishedAt": ms(row.5) })).collect();
+    let rows: Vec<NewsRow> =
+        sqlx::query_as("SELECT id, slug, title, body, href, published_at FROM site_news WHERE published_at IS NOT NULL ORDER BY published_at DESC LIMIT 200").fetch_all(&s.db).await?;
+    let posts: Vec<Value> = rows.into_iter().map(news_json).collect();
     Ok(cached(json!({ "posts": posts }), 60))
+}
+
+fn news_pick(rows: &[(Uuid, String)], wanted: &str) -> Option<Uuid> {
+    let clean = news_slug(wanted);
+    rows.iter()
+        .find(|(id, slug)| id.to_string() == wanted || slug == wanted || (!clean.is_empty() && news_slug(slug) == clean))
+        .map(|(id, _)| *id)
+}
+
+async fn news_post(State(s): State<AppState>, Path(slug): Path<String>) -> Result<Response, ApiError> {
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, slug FROM site_news WHERE published_at IS NOT NULL ORDER BY published_at DESC").fetch_all(&s.db).await?;
+    let Some(id) = news_pick(&rows, &slug) else {
+        return Err(coded(StatusCode::NOT_FOUND, "no such news", "not_found"));
+    };
+    let row: Option<NewsRow> =
+        sqlx::query_as("SELECT id, slug, title, body, href, published_at FROM site_news WHERE id = $1 AND published_at IS NOT NULL").bind(id).fetch_optional(&s.db).await?;
+    let Some(row) = row else {
+        return Err(coded(StatusCode::NOT_FOUND, "no such news", "not_found"));
+    };
+    Ok(cached(json!({ "post": news_json(row) }), 60))
 }
 
 fn blog_slot() -> &'static Mutex<Option<BlogCache>> {
@@ -2623,20 +2677,22 @@ struct NewsWrite {
 async fn admin_news_create(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<NewsWrite>, JsonRejection>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
     let Json(body) = body?;
-    let slug = body.slug.unwrap_or_default();
     let title = body.title.unwrap_or_default();
-    if slug.trim().is_empty() || title.trim().is_empty() {
+    if title.trim().is_empty() {
         return Err(coded(StatusCode::BAD_REQUEST, "bad news", "bad_news"));
     }
+    let wanted = body.slug.as_deref().map(news_slug).filter(|s| !s.is_empty()).unwrap_or_else(|| news_slug(&title));
     if let Some(href) = body.href.as_deref() {
         if !href_ok(href) {
             return Err(coded(StatusCode::BAD_REQUEST, "bad link", "bad_href"));
         }
     }
+    let taken: HashSet<String> = sqlx::query_scalar::<_, String>("SELECT slug FROM site_news").fetch_all(&s.db).await?.iter().flat_map(|s| [s.clone(), news_slug(s)]).collect();
+    let slug = news_free_slug(&wanted, &taken);
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO site_news (slug, title, body, href, published_at, actor) VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN now() ELSE NULL END, $6) RETURNING id",
     )
-    .bind(slug.trim())
+    .bind(&slug)
     .bind(title.trim())
     .bind(body.body.unwrap_or_default())
     .bind(body.href.as_deref().map(str::trim))
@@ -2646,7 +2702,7 @@ async fn admin_news_create(State(s): State<AppState>, headers: HeaderMap, body: 
     .await
     .map_err(|e| if unique_violation(&e) { coded(StatusCode::CONFLICT, "news exists", "news_exists") } else { e.into() })?;
     audit("news.create", &actor, &format!("id={id}"));
-    Ok(private_json(StatusCode::CREATED, json!({ "id": id }), None))
+    Ok(private_json(StatusCode::CREATED, json!({ "id": id, "slug": slug }), None))
 }
 
 async fn admin_news_patch(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, body: Result<Json<NewsWrite>, JsonRejection>) -> Result<Response, ApiError> {
@@ -3291,6 +3347,31 @@ mod tests {
         assert_eq!((threads.len(), next), (2, None));
         let (threads, next) = card_page("tech", &[], 2);
         assert!(threads.is_empty() && next.is_none());
+    }
+
+    #[test]
+    fn news_slugs_are_url_safe() {
+        assert_eq!(news_slug("testing news"), "testing-news");
+        assert_eq!(news_slug("  Hello, PPL!! v2 "), "hello-ppl-v2");
+        assert_eq!(news_slug("héllo wörld"), "h-llo-w-rld");
+        assert_eq!(news_slug("🎉🎉"), "");
+        assert!(news_slug(&"a".repeat(300)).len() <= NEWS_SLUG_MAX);
+        assert!(news_slug(&"ab ".repeat(100)).bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'));
+        let taken: HashSet<String> = ["testing news", "testing-news", "news"].into_iter().map(String::from).collect();
+        assert_eq!(news_free_slug("testing-news", &taken), "testing-news-2");
+        assert_eq!(news_free_slug("", &taken), "news-2");
+        assert_eq!(news_free_slug("fresh", &taken), "fresh");
+    }
+
+    #[test]
+    fn old_news_slugs_with_spaces_still_open() {
+        let id = Uuid::from_u128(7);
+        let rows = [(id, "testing news".to_owned()), (Uuid::from_u128(8), "other".to_owned())];
+        assert_eq!(news_pick(&rows, "testing-news"), Some(id));
+        assert_eq!(news_pick(&rows, "testing news"), Some(id));
+        assert_eq!(news_pick(&rows, &id.to_string()), Some(id));
+        assert_eq!(news_pick(&rows, "missing"), None);
+        assert_eq!(news_pick(&rows, "---"), None);
     }
 
     #[test]
@@ -3965,6 +4046,20 @@ mod tests {
         assert_eq!(draft["actor"], "admin:pl-editor");
         assert_eq!(admin_news_delete(State(s.clone()), ops(), Path(id)).await.unwrap().status(), StatusCode::NO_CONTENT);
         assert_eq!(admin_news_delete(State(s.clone()), ops(), Path(id)).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+
+        let title = format!("Hello PPL {run}!");
+        let made = body_of(admin_news_create(State(s.clone()), ops(), Ok(Json(NewsWrite { slug: Some("  ".into()), title: Some(title.clone()), body: Some("hi *this* is test".into()), href: None, publish: Some(true) }))).await.unwrap()).await;
+        let clean = format!("hello-ppl-{run}");
+        assert_eq!(made["slug"], json!(clean));
+        let again = body_of(admin_news_create(State(s.clone()), ops(), Ok(Json(NewsWrite { slug: None, title: Some(title), body: None, href: None, publish: None }))).await.unwrap()).await;
+        assert_eq!(again["slug"], json!(format!("{clean}-2")));
+        let open = body_of(news_post(State(s.clone()), Path(clean.clone())).await.unwrap()).await;
+        assert_eq!((open["post"]["slug"].clone(), open["post"]["body"].clone()), (json!(clean), json!("hi *this* is test")));
+        assert_eq!(news_post(State(s.clone()), Path(format!("{clean}-2"))).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+        for made in [made, again] {
+            let id: Uuid = serde_json::from_value(made["id"].clone()).unwrap();
+            admin_news_delete(State(s.clone()), ops(), Path(id)).await.unwrap();
+        }
 
         let all: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position, slug").fetch_all(&db).await.unwrap();
         let bad = admin_board_order(State(s.clone()), ops(), Ok(Json(BoardOrder { slugs: vec![slug.clone(), slug.clone()] }))).await.unwrap_err();
