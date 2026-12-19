@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-pub(crate) const WINDOW_SECS: i64 = 600;
+pub(crate) const WINDOW_SECS: i64 = 120;
 pub(crate) const REPLACE_GRACE_SECS: i64 = 120;
 const GAP_SECS: i64 = 180;
 const GITHUB_FILES_CAP: usize = 300;
@@ -276,109 +276,133 @@ mod tests {
         }
     }
 
+    const W: i64 = WINDOW_SECS;
+
     #[test]
-    fn beta_must_stay_healthy_for_ten_minutes_in_a_row() {
+    fn the_window_is_two_minutes() {
+        assert_eq!((WINDOW_SECS, REPLACE_GRACE_SECS, GAP_SECS), (120, 120, 180));
+    }
+
+    #[test]
+    fn beta_must_stay_healthy_for_the_whole_window() {
         let mut w = Watch::default();
         assert_eq!(w.step(&healthy("v902"), at(0)), waiting("v902", &[("v902", 0)]));
-        for t in (30..600).step_by(30) {
+        for t in (30..W).step_by(30) {
             assert_eq!(w.step(&healthy("v902"), at(t)), waiting("v902", &[("v902", t)]), "at {t}s");
         }
-        assert_eq!(w.step(&healthy("v902"), at(600)), Step::Healthy { on: "v902".into(), ready: Some("v902".into()), pending: vec![] });
+        assert_eq!(w.step(&healthy("v902"), at(W)), Step::Healthy { on: "v902".into(), ready: Some("v902".into()), pending: vec![] });
         let mut w = Watch::default();
         w.step(&healthy("v902"), at(0));
-        w.step(&healthy("v902"), at(300));
+        w.step(&healthy("v902"), at(60));
         let sick = Beta { version: None, trouble: Some("beta health 503".into()), ..Beta::default() };
-        assert_eq!(w.step(&sick, at(330)), Step::Unhealthy("beta health 503".into()));
-        assert_eq!(w.step(&healthy("v902"), at(360)), waiting("v902", &[("v902", 0)]), "one bad check starts the ten minutes again");
-        for t in (390..960).step_by(30) {
+        assert_eq!(w.step(&sick, at(90)), Step::Unhealthy("beta health 503".into()));
+        assert_eq!(w.step(&healthy("v902"), at(120)), waiting("v902", &[("v902", 0)]), "one bad check starts the window again");
+        for t in (150..120 + W).step_by(30) {
             assert_eq!(ready_of(&w.step(&healthy("v902"), at(t))), None, "at {t}s");
         }
-        assert_eq!(ready_of(&w.step(&healthy("v902"), at(960))).as_deref(), Some("v902"));
+        assert_eq!(ready_of(&w.step(&healthy("v902"), at(120 + W))).as_deref(), Some("v902"));
     }
 
     #[test]
     fn a_newer_beta_keeps_the_clock_of_the_build_before_it() {
         let mut w = Watch::default();
-        for t in (0..500).step_by(30) {
+        for t in (0..90).step_by(30) {
             w.step(&healthy("v902"), at(t));
         }
-        assert_eq!(w.step(&healthy("v903"), at(500)), waiting("v903", &[("v902", 500), ("v903", 0)]));
-        assert_eq!(w.step(&healthy("v903"), at(600)), Step::Healthy { on: "v903".into(), ready: Some("v902".into()), pending: vec![("v903".into(), 100)] });
-        for t in (630..1100).step_by(30) {
+        assert_eq!(w.step(&healthy("v903"), at(90)), waiting("v903", &[("v902", 90), ("v903", 0)]));
+        assert_eq!(w.step(&healthy("v903"), at(W)), Step::Healthy { on: "v903".into(), ready: Some("v902".into()), pending: vec![("v903".into(), W - 90)] });
+        for t in (W + 30..90 + W).step_by(30) {
             w.step(&healthy("v903"), at(t));
         }
-        assert_eq!(ready_of(&w.step(&healthy("v903"), at(1100))).as_deref(), Some("v903"));
+        assert_eq!(ready_of(&w.step(&healthy("v903"), at(90 + W))).as_deref(), Some("v903"));
         let mut w = Watch::default();
         w.step(&healthy("v903"), at(0));
-        assert_eq!(w.step(&healthy("v902"), at(300)), waiting("v902", &[("v902", 0)]), "an older beta starts again");
+        assert_eq!(w.step(&healthy("v902"), at(60)), waiting("v902", &[("v902", 0)]), "an older beta starts again");
     }
 
-    #[test]
-    fn beta_replaced_every_four_minutes_for_an_hour_still_promotes() {
+    fn promoted_over(builds_every: i64, down_for: i64, hour: i64) -> (Vec<String>, Watch) {
         let mut w = Watch::default();
-        let mut promoted = vec![];
-        for t in (0..3600).step_by(30) {
-            let v = format!("v{}", 870 + t / 240);
-            if let Some(r) = ready_of(&w.step(&healthy(&v), at(t))) {
+        let mut promoted: Vec<String> = vec![];
+        for t in (0..hour).step_by(30) {
+            let v = format!("v{}", 870 + t / builds_every);
+            let landed = t % builds_every;
+            let beta = if landed < down_for { Beta { trouble: Some("beta health connection refused".into()), replacing: true, ..Beta::default() } } else { Beta { replacing: landed < down_for + REPLACE_GRACE_SECS, ..healthy(&v) } };
+            if let Some(r) = ready_of(&w.step(&beta, at(t))) {
                 if promoted.last() != Some(&r) {
                     promoted.push(r);
                 }
             }
         }
+        (promoted, w)
+    }
+
+    #[test]
+    fn beta_replaced_every_four_minutes_for_an_hour_still_promotes() {
+        let (promoted, w) = promoted_over(240, 0, 3600);
         assert_eq!(promoted.first().map(String::as_str), Some("v870"));
-        assert!(promoted.len() >= 4, "{promoted:?}");
-        assert_eq!(promoted.last().map(String::as_str), Some("v882"));
-        assert!(w.arrivals.len() <= 4, "{:?}", w.arrivals);
+        assert_eq!(promoted.len(), 15, "{promoted:?}");
+        assert_eq!(promoted.last().map(String::as_str), Some("v884"));
+        assert!(w.arrivals.len() <= 2, "{:?}", w.arrivals);
+    }
+
+    #[test]
+    fn a_build_every_ninety_seconds_still_promotes_the_newest_that_passed() {
+        let (promoted, w) = promoted_over(90, 0, 3600);
+        assert_eq!(promoted.first().map(String::as_str), Some("v870"));
+        assert!(promoted.len() >= 30, "{promoted:?}");
+        assert_eq!(promoted.last().map(String::as_str), Some("v908"));
+        assert!(w.arrivals.len() <= 3, "{:?}", w.arrivals);
+        let (promoted, _) = promoted_over(90, 30, 3600);
+        assert!(promoted.len() >= 30, "beta down 30s per deploy: {promoted:?}");
+        assert_eq!(promoted.last().map(String::as_str), Some("v908"));
     }
 
     #[test]
     fn an_unhealthy_beta_still_starts_the_clock_again_across_builds() {
         let mut w = Watch::default();
-        for t in (0..540).step_by(30) {
-            w.step(&healthy(&format!("v{}", 870 + t / 240)), at(t));
+        for t in (0..90).step_by(30) {
+            w.step(&healthy("v870"), at(t));
         }
-        let sick = Beta { trouble: Some("slot-beta-backend is unhealthy".into()), ..healthy("v872") };
-        assert!(matches!(w.step(&sick, at(570)), Step::Unhealthy(_)));
-        assert_eq!(w.step(&healthy("v872"), at(600)), waiting("v872", &[("v872", 0)]));
-        for t in (630..840).step_by(30) {
-            w.step(&healthy("v872"), at(t));
+        let sick = Beta { trouble: Some("slot-beta-backend is unhealthy".into()), ..healthy("v870") };
+        assert!(matches!(w.step(&sick, at(90)), Step::Unhealthy(_)));
+        assert_eq!(w.step(&healthy("v870"), at(120)), waiting("v870", &[("v870", 0)]));
+        w.step(&healthy("v870"), at(150));
+        assert_eq!(w.step(&healthy("v871"), at(180)), waiting("v871", &[("v870", 60), ("v871", 0)]));
+        for t in (210..120 + W).step_by(30) {
+            assert_eq!(ready_of(&w.step(&healthy("v871"), at(t))), None, "at {t}s");
         }
-        assert_eq!(w.step(&healthy("v873"), at(840)), waiting("v873", &[("v872", 240), ("v873", 0)]));
-        for t in (870..1200).step_by(30) {
-            assert_eq!(ready_of(&w.step(&healthy("v873"), at(t))), None, "at {t}s");
-        }
-        assert_eq!(ready_of(&w.step(&healthy("v873"), at(1200))).as_deref(), Some("v872"));
+        assert_eq!(ready_of(&w.step(&healthy("v871"), at(120 + W))).as_deref(), Some("v870"));
     }
 
     #[test]
     fn a_build_replaced_by_beta_follows_main_keeps_its_clock_through_the_deploy() {
         let mut w = Watch::default();
-        for t in (0..570).step_by(30) {
+        for t in (0..W - 30).step_by(30) {
             w.step(&healthy("v883"), at(t));
         }
         let refused = Beta { trouble: Some("beta health connection refused".into()), replacing: true, ..Beta::default() };
-        assert_eq!(w.step(&refused, at(570)), Step::Replacing { why: "beta health connection refused".into(), ready: None, pending: vec![("v883".into(), 570)] });
-        assert_eq!(ready_of(&w.step(&refused, at(600))).as_deref(), Some("v883"));
-        assert_eq!(ready_of(&w.step(&refused, at(630))).as_deref(), Some("v883"));
+        assert_eq!(w.step(&refused, at(W - 30)), Step::Replacing { why: "beta health connection refused".into(), ready: None, pending: vec![("v883".into(), W - 30)] });
+        assert_eq!(ready_of(&w.step(&refused, at(W))).as_deref(), Some("v883"));
+        assert_eq!(ready_of(&w.step(&refused, at(W + 30))).as_deref(), Some("v883"));
         let created = Beta { version: Some("v884".into()), trouble: Some("slot-beta-frontend is created".into()), restarts: 0, replacing: true };
-        assert_eq!(ready_of(&w.step(&created, at(660))).as_deref(), Some("v883"));
+        assert_eq!(ready_of(&w.step(&created, at(W + 60))).as_deref(), Some("v883"));
         let up = Beta { replacing: true, ..healthy("v884") };
-        assert_eq!(w.step(&up, at(690)), Step::Healthy { on: "v884".into(), ready: Some("v883".into()), pending: vec![("v884".into(), 0)] });
-        assert_eq!(ready_of(&w.step(&healthy("v884"), at(720))).as_deref(), Some("v883"));
+        assert_eq!(w.step(&up, at(W + 90)), Step::Healthy { on: "v884".into(), ready: Some("v883".into()), pending: vec![("v884".into(), 0)] });
+        assert_eq!(ready_of(&w.step(&healthy("v884"), at(W + 120))).as_deref(), Some("v883"));
     }
 
     #[test]
     fn an_unhealthy_check_outside_a_deploy_still_starts_the_clock_again() {
         let mut w = Watch::default();
-        for t in (0..570).step_by(30) {
+        for t in (0..W - 30).step_by(30) {
             w.step(&healthy("v883"), at(t));
         }
         let refused = Beta { trouble: Some("beta health connection refused".into()), ..Beta::default() };
-        assert_eq!(w.step(&refused, at(570)), Step::Unhealthy("beta health connection refused".into()));
-        assert_eq!(w.step(&healthy("v883"), at(600)), waiting("v883", &[("v883", 0)]));
+        assert_eq!(w.step(&refused, at(W - 30)), Step::Unhealthy("beta health connection refused".into()));
+        assert_eq!(w.step(&healthy("v883"), at(W)), waiting("v883", &[("v883", 0)]));
         let replacing = Beta { replacing: true, ..refused };
-        w.step(&healthy("v883"), at(630));
-        assert_eq!(w.step(&replacing, at(1000)), Step::Unhealthy("beta health connection refused".into()), "a gap in checks is not covered by a deploy");
+        w.step(&healthy("v883"), at(W + 30));
+        assert_eq!(w.step(&replacing, at(W + 400)), Step::Unhealthy("beta health connection refused".into()), "a gap in checks is not covered by a deploy");
     }
 
     #[test]
@@ -388,7 +412,7 @@ mod tests {
         assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v903") }, at(30)), Step::Unhealthy("a beta container restarted".into()));
         assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v903") }, at(60)), waiting("v903", &[("v903", 0)]));
         assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v904") }, at(90)), waiting("v904", &[("v903", 30), ("v904", 0)]));
-        assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v904") }, at(1000)), waiting("v904", &[("v904", 0)]), "no check for over 3 minutes is not ten healthy minutes");
+        assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v904") }, at(1000)), waiting("v904", &[("v904", 0)]), "no check for over 3 minutes is not a healthy window");
         let unhealthy = Beta { trouble: Some("slot-beta-backend is unhealthy".into()), ..healthy("v904") };
         assert!(matches!(w.step(&unhealthy, at(1030)), Step::Unhealthy(_)));
     }
