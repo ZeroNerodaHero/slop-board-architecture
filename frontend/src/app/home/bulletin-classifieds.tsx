@@ -164,7 +164,7 @@ const Ad = memo(function Ad({ item, place, w, h, phone }: { item: BulletinItem; 
   const gridCount = Math.max(2, Math.min(pics.length, Math.floor((w - pad) / 90)))
   const posterCount = posterH < (w - pad) * 0.55 ? (wide ? 3 : 2) : 1
   const lead = pics[0]
-  const text = textH >= lineH && body.length ? <Lines lines={body} lineH={lineH} className={cn('text-textSecondary', phone ? 'text-xs' : 'text-[11px]')} /> : null
+  const text = textH >= lineH && body.length ? <Lines lines={body} lineH={lineH} className={cn('text-textSecondary', phone ? 'text-xs leading-[16px]' : 'text-[11px] leading-[15px]')} /> : null
   return (
     <Link to={'/board/' + item.board + '/' + item.slug} className={cn(BOX, 'p-1.5')} data-size={place.size}>
       {item.subject ? <span className={cn('line-clamp-2 shrink-0 font-bold leading-4 text-textPrimary', wide && !phone ? 'text-[13px]' : 'text-xs')}>{item.subject}</span> : null}
