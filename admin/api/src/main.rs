@@ -303,6 +303,15 @@ async fn main() {
         blog: blog::Client::from_env(),
         boards: boards::Client::from_env(),
     };
+    let probe = app.boards.clone();
+    tokio::spawn(async move {
+        let said = probe.probe_until_answered(12, std::time::Duration::from_secs(5)).await;
+        if said.starts_with("boards: wired") {
+            log::info!("{said}");
+        } else {
+            log::warn!("{said}");
+        }
+    });
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
     log::info!("admin api on {addr}");
