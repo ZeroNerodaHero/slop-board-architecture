@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 
-import { ago } from '@/utils/since'
+import { ago, agoShort } from '@/utils/since'
 
 const TICK_MS = 30000
 
@@ -39,12 +39,12 @@ export function useNow(stepMs = 30000): number {
   return now
 }
 
-export function Ago({ at, className }: { at: string | number | Date; className?: string }) {
+export function Ago({ at, className, short = false }: { at: string | number | Date; className?: string; short?: boolean }) {
   const now = useSyncExternalStore(subscribeTick, readTick, readTick)
   const iso = new Date(at).toISOString()
   return (
     <time dateTime={iso} className={className}>
-      {ago(iso, now)}
+      {short ? agoShort(iso, now) : ago(iso, now)}
     </time>
   )
 }

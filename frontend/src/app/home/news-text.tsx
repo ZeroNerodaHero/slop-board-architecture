@@ -20,6 +20,15 @@ const INERT = {
   )
 }
 
+const INLINE = {
+  link: (_href: string, label: string, key: string) => (
+    <span key={key} className="text-primaryBlue underline underline-offset-2">
+      {label}
+    </span>
+  ),
+  bare: INERT.bare
+}
+
 const LIVE = {
   link: (href: string, label: string, key: string, host: string | null) => (
     <ExternalLink key={key} href={href} className={POST_LINK}>
@@ -29,14 +38,14 @@ const LIVE = {
   )
 }
 
-export function NewsPreview({ body, className }: { body: string; className?: string }) {
+export function NewsPreview({ body, className, inline = false }: { body: string; className?: string; inline?: boolean }) {
   const lines = useMemo(() => parsePost(body).flat().filter((line) => line.parts.length > 0), [body])
   if (lines.length === 0) return null
   return (
-    <span className={cn('block break-words text-textSecondary', className)}>
+    <span className={cn('block text-textSecondary', !inline && 'break-words', className)}>
       {lines.map((line, i) => (
-        <span key={i} className={cn('block', lineClass(line))}>
-          {renderInline(line.parts, INERT, `${i}.`)}
+        <span key={i} className={cn(inline ? 'mr-[1ch]' : 'block', lineClass(line))}>
+          {renderInline(line.parts, inline ? INLINE : INERT, `${i}.`)}
         </span>
       ))}
     </span>
