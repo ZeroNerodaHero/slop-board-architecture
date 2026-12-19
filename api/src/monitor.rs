@@ -5827,7 +5827,7 @@ mod tests {
         assert!(cb.text().await.unwrap().contains("/api/monitor/github/finish?code=x1&amp;state="));
         let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).send().await.unwrap();
         assert_eq!(res.status(), 400, "no pre cookie, no session");
-        assert!(set_cookies(&res).iter().any(|c| c.starts_with("__Host-stats_pre=;") && c.contains("Max-Age=0")));
+        assert!(!set_cookies(&res).iter().any(|c| c.starts_with("__Host-stats_pre=")), "no pre cookie, nothing to clear");
         assert!(cookie_value(&set_cookies(&res), "__Host-stats_gh").is_none());
 
         let (state, pre) = github_start(&c, &base, None).await;
