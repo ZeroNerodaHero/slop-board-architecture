@@ -401,7 +401,7 @@ struct CardRow {
 
 const CARD_COLS: &str = "t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.archived_at, t.reply_count, t.image_count, t.view_count, t.locked_at IS NOT NULL AS locked,
     t.sunk, t.sticky, t.op_excerpt, t.thumb_image_id,
-    EXISTS (SELECT 1 FROM board_post_files f WHERE f.post_id = op.id AND f.kind = 'video' AND (t.thumb_image_id IS NULL OR f.poster = t.thumb_image_id)) AS lead_video, op.public_id AS op_num, left(op.body, 1500) AS op_text,
+    EXISTS (SELECT 1 FROM board_post_files f WHERE f.post_id = op.id AND f.kind = 'video' AND (t.thumb_image_id IS NULL OR f.poster = t.thumb_image_id)) AS lead_video, op.public_id AS op_num, left(op.body, 8000) AS op_text,
     CASE WHEN op.as_account THEN COALESCE(ou.name, 'deleted') END AS op_name
     FROM board_threads t JOIN board_posts op ON op.thread_id = t.id AND op.is_op LEFT JOIN users ou ON op.as_account AND ou.id = op.author_id";
 

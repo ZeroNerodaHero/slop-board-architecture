@@ -87,11 +87,17 @@ function visualRows(lines: string[], width: number): number {
 
 function buildItem(card: ThreadCard, replies: FeedPost[], color: string): BulletinItem {
   const subject = card.subject.trim()
-  let lines = opLines(card.excerpt, 140)
+  const text = card.opText ?? card.excerpt
+  const glyphs = [...text]
+  let lines = opLines(text, glyphs.length + 1)
+  let head = opLines(glyphs.slice(0, 140).join(''), 140)
   const first = lines[0]
-  if (first && subject && norm(first) === norm(subject)) lines = lines.slice(1)
-  const chars = lines.join(' ').replace(/\s+/g, ' ').trim().length
-  const rows = visualRows(lines, 60)
+  if (first && subject && norm(first) === norm(subject)) {
+    lines = lines.slice(1)
+    head = head.slice(1)
+  }
+  const chars = head.join(' ').replace(/\s+/g, ' ').trim().length
+  const rows = visualRows(head, 60)
   const image = card.thumb
   const tail = replies
     .filter((post) => post.text.trim() || postLead(post).thumb)
