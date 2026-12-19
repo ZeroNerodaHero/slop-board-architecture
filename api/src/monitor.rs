@@ -2439,9 +2439,9 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
     use crate::live_follow::{newer, Beta, Step};
     use crate::slot_ctl::Promoted;
     let mut beta = match api_health(&app.hooks, &app.cfg.live.beta_url).await {
-        Ok(h) => match health_version(&h) {
+        Ok(_) => match app.slots.slot_on(crate::slot_ctl::FOLLOWER) {
             Some(v) => Beta { version: Some(v), ..Beta::default() },
-            None => Beta { trouble: Some("beta health has no version".into()), ..Beta::default() },
+            None => Beta { trouble: Some("no beta deploy on record".into()), ..Beta::default() },
         },
         Err(e) => Beta { trouble: Some(format!("beta health {e}")), ..Beta::default() },
     };
@@ -3809,6 +3809,7 @@ mod tests {
     struct FakeSite {
         beta: String,
         beta_down: bool,
+        beta_health: Option<String>,
         live: String,
         stuck: bool,
         news_down: bool,
@@ -3824,7 +3825,7 @@ mod tests {
             let s = s.clone();
             async move {
                 let f = s.lock().unwrap();
-                if f.beta_down { (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false }))) } else { (StatusCode::OK, Json(json!({ "ok": true, "build_version": f.beta }))) }
+                if f.beta_down { (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false }))) } else { (StatusCode::OK, Json(json!({ "ok": true, "build_version": f.beta_health.as_ref().unwrap_or(&f.beta) }))) }
             }
         };
         let s = site.clone();
@@ -3884,7 +3885,7 @@ mod tests {
         .await
     }
 
-    fn live_app(base: &str, name: &str) -> (App, PathBuf) {
+    fn live_app(fake: &Arc<std::sync::Mutex<FakeSite>>, base: &str, name: &str) -> (App, PathBuf) {
         let dir = std::env::temp_dir().join(format!("monitor-live-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut app = gated(Gate::new("billy", "hunter2"));
@@ -3895,6 +3896,7 @@ mod tests {
         }
         app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), format!("{base}/run"), "runner-token-0123456789abcdef0123".into(), None, quick(false));
         app.slots.set_live_on(true);
+        app.slots.put_on_for_test(crate::slot_ctl::FOLLOWER, &fake.lock().unwrap().beta);
         (app, dir)
     }
 
@@ -3919,7 +3921,7 @@ mod tests {
         let fake = site("v902", "v901");
         fake.lock().unwrap().files = vec![file("api/src/main.rs", "modified"), file("frontend/src/main.tsx", "modified")];
         let base = fake_site(fake.clone()).await;
-        let (app, dir) = live_app(&base, "wait");
+        let (app, dir) = live_app(&fake, &base, "wait");
         let mut watch = crate::live_follow::Watch::default();
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty(), "a fresh beta is not promoted");
@@ -3948,6 +3950,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn beta_health_naming_the_live_version_still_promotes_the_deployed_beta() {
+        let fake = site("v866", "v863");
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "stale-health");
+        fake.lock().unwrap().beta_health = Some("v863".into());
+        let mut watch = ready("v866");
+        live_tick(&app, &mut watch).await;
+        let runs = fake.lock().unwrap().runs.clone();
+        assert_eq!(runs.len(), 1, "{:?}", app.slots.live_status());
+        assert_eq!((runs[0]["op"].as_str(), runs[0]["version"].as_str(), runs[0]["from"].as_str()), (Some("promote"), Some("v866"), Some("v863")));
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("promoted v866 from v863"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn no_beta_deploy_on_record_promotes_nothing() {
+        let fake = site("v902", "v901");
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "no-record");
+        std::fs::remove_file(dir.join("slot-state.json")).unwrap();
+        live_tick(&app, &mut ready("v902")).await;
+        assert!(fake.lock().unwrap().runs.is_empty());
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (no beta deploy on record), its 10 minutes start again"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn admin_and_blog_go_along_only_when_their_folders_changed() {
         for (files, admin, blog) in [
             (vec![file("admin/web/src/app.tsx", "modified")], true, false),
@@ -3957,7 +3986,7 @@ mod tests {
             let fake = site("v902", "v901");
             fake.lock().unwrap().files = files;
             let base = fake_site(fake.clone()).await;
-            let (app, dir) = live_app(&base, &format!("side-{admin}-{blog}"));
+            let (app, dir) = live_app(&fake, &base, &format!("side-{admin}-{blog}"));
             live_tick(&app, &mut ready("v902")).await;
             let runs = fake.lock().unwrap().runs.clone();
             assert_eq!(runs.len(), 1);
@@ -3980,7 +4009,7 @@ mod tests {
             f.sql = "CREATE INDEX a_idx ON a (b);\nALTER TABLE boards DROP COLUMN x;".into();
         }
         let base = fake_site(fake.clone()).await;
-        let (app, dir) = live_app(&base, "held");
+        let (app, dir) = live_app(&fake, &base, "held");
         let mut watch = ready("v902");
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty(), "nothing promoted");
@@ -3998,6 +4027,7 @@ mod tests {
         assert_eq!(app.slots.live_status()["held_version"].as_str(), Some(""), "a promote by hand clears the hold");
         fake.lock().unwrap().files = vec![file("api/migrations/0003-dms-pair-index.sql", "modified")];
         fake.lock().unwrap().beta = "v903".into();
+        app.slots.put_on_for_test(crate::slot_ctl::FOLLOWER, "v903");
         live_tick(&app, &mut ready("v903")).await;
         assert!(fake.lock().unwrap().runs.is_empty(), "an edited old migration holds too");
         assert_eq!(app.slots.live_status()["held_reason"].as_str(), Some("0003-dms-pair-index.sql was modified"));
@@ -4013,7 +4043,7 @@ mod tests {
             f.sql = "CREATE TABLE t (id bigint PRIMARY KEY);\nALTER TABLE boards ADD COLUMN note text;".into();
         }
         let base = fake_site(fake.clone()).await;
-        let (app, dir) = live_app(&base, "additive");
+        let (app, dir) = live_app(&fake, &base, "additive");
         live_tick(&app, &mut ready("v902")).await;
         assert_eq!(fake.lock().unwrap().runs.len(), 1);
         assert_eq!(fake.lock().unwrap().live, "v902");
@@ -4031,7 +4061,7 @@ mod tests {
                 f.news_down = news_down;
             }
             let base = fake_site(fake.clone()).await;
-            let (app, dir) = live_app(&base, &format!("back-{stuck}"));
+            let (app, dir) = live_app(&fake, &base, &format!("back-{stuck}"));
             let mut watch = ready("v902");
             live_tick(&app, &mut watch).await;
             let runs = fake.lock().unwrap().runs.clone();
@@ -4056,7 +4086,7 @@ mod tests {
         let fake = site("v902", "v901");
         fake.lock().unwrap().beta_down = true;
         let base = fake_site(fake.clone()).await;
-        let (app, dir) = live_app(&base, "sick");
+        let (app, dir) = live_app(&fake, &base, "sick");
         let mut watch = ready("v902");
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty());
@@ -4078,7 +4108,7 @@ mod tests {
     async fn a_busy_runner_means_try_again_at_the_next_check() {
         let fake = site("v902", "v901");
         let base = fake_site(fake.clone()).await;
-        let (app, dir) = live_app(&base, "busy");
+        let (app, dir) = live_app(&fake, &base, "busy");
         let held = app.slots.clone();
         let _deploying = held.hold_runs_for_test().await;
         let mut watch = ready("v902");

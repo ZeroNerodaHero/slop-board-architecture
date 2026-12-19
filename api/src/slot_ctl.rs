@@ -888,6 +888,18 @@ impl Ctl {
         live_services(&slots::merge_flags(&self.load().flags), admin, blog)
     }
 
+    pub(crate) fn slot_on(&self, slot: &str) -> Option<String> {
+        self.load().current.get(slot).filter(|c| !c.failed && !c.timed_out && !c.pending).map(|c| c.version.clone()).filter(|v| vnum(v).is_some())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn put_on_for_test(&self, slot: &str, version: &str) {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        disk.current.insert(slot.to_owned(), Current { version: version.to_owned(), by: AUTO.into(), at: chrono::Utc::now().to_rfc3339(), ..Current::default() });
+        self.write_disk(&disk);
+    }
+
     pub(crate) fn live_state(&self) -> Live {
         self.load().live
     }
