@@ -99,7 +99,7 @@ function MobileHomeLink({ caret = false, to, viewTransition }: { caret?: boolean
 const CRUMB =
   'group/crumb flex h-8 w-fit shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary bubble:border-transparent bubble:bg-backgroundTertiary';
 const CRUMB_HOME =
-  "relative flex shrink-0 items-center gap-1.5 rounded-l-control pl-2.5 pr-3 text-lg font-semibold leading-tight text-textSecondary transition-[background-color,color,transform] duration-100 hover:bg-backgroundTertiary hover:text-textPrimary active:scale-[0.97] focus-visible:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue motion-reduce:active:scale-100 bubble:hover:bg-secondaryStroke max-md:w-8 max-md:justify-center max-md:px-0 max-md:after:absolute max-md:after:-inset-1.5 max-md:after:content-['']";
+  "relative flex shrink-0 items-center gap-1.5 rounded-l-control pl-2.5 pr-3 text-lg font-semibold leading-tight text-textSecondary transition-[background-color,color,transform] duration-100 hover:bg-backgroundTertiary hover:text-textPrimary active:scale-[0.97] focus-visible:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue motion-reduce:active:scale-100 bubble:hover:bg-secondaryStroke max-md:w-8 max-md:justify-center max-md:px-0 max-md:after:absolute max-md:after:-inset-x-1.5 max-md:after:-inset-y-[7px] max-md:after:content-['']";
 const CRUMB_DIVIDER = 'my-1.5 w-px shrink-0 bg-primaryStroke transition-opacity duration-100 group-has-[#home:hover]/crumb:opacity-0 bubble:bg-secondaryStroke';
 
 function SectionCrumb({ titleId, title, className }: { titleId?: string; title: ReactNode; className?: string }) {

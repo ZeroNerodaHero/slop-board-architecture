@@ -52,9 +52,11 @@ const CARD_ACTION = cn(
   ICON_TAP
 );
 const BOX = 'shrink-0 gap-1 px-2 py-0.5 font-normal';
+const AUTH_ROW_BUTTON =
+  "h-9 min-w-0 flex-1 max-md:relative max-md:min-h-9 max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-[5px] max-md:after:content-['']";
 const ICON = 14;
 const YOU =
-  'relative inline-flex shrink-0 rounded-avatar border border-transparent transition-colors duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none';
+  "relative inline-flex shrink-0 rounded-avatar border border-transparent transition-colors duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:absolute max-md:after:-inset-[2px] max-md:after:content-['']";
 function Dot() {
   return (
     <span aria-hidden className="mx-1.5 text-textTertiary">
@@ -285,11 +287,11 @@ export function UserPanel() {
   );
   const authButtons = (
     <div id="you-auth" className={cn('flex shrink-0 gap-2 pb-2.5', INSET.left)}>
-      <Button id="signup-link" size="sm" variant="outline" onClick={() => openAuthDialog('signup')} className={cn(BOX, 'h-9 min-w-0 flex-1 max-md:min-h-9')}>
+      <Button id="signup-link" size="sm" variant="outline" onClick={() => openAuthDialog('signup')} className={cn(BOX, AUTH_ROW_BUTTON)}>
         <RiUserAddLine aria-hidden size={ICON} />
         sign up
       </Button>
-      <Button id="login-link" size="sm" onClick={() => openAuthDialog('login')} className={cn(BOX, 'h-9 min-w-0 flex-1 max-md:min-h-9')}>
+      <Button id="login-link" size="sm" onClick={() => openAuthDialog('login')} className={cn(BOX, AUTH_ROW_BUTTON)}>
         <RiLoginBoxLine aria-hidden size={ICON} />
         log in
       </Button>
