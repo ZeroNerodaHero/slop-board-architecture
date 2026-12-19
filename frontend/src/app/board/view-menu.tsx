@@ -63,15 +63,20 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
       const vw = document.documentElement.clientWidth
       const vh = document.documentElement.clientHeight
       const phone = window.matchMedia(MOBILE_QUERY).matches
-      const top = a.bottom + GAP
-      el.style.top = `${top}px`
-      el.style.maxHeight = `${Math.max(0, vh - top - EDGE)}px`
+      el.style.maxHeight = ''
+      const below = vh - a.bottom - GAP - EDGE
+      const above = a.top - GAP - EDGE
+      const up = el.scrollHeight > below && above > below
+      el.style.top = up ? '' : `${a.bottom + GAP}px`
+      el.style.bottom = up ? `${vh - a.top + GAP}px` : ''
+      el.style.maxHeight = `${Math.max(0, up ? above : below)}px`
       if (phone) {
         el.style.left = `${PHONE_INSET}px`
         el.style.right = `${PHONE_INSET}px`
       } else {
         el.style.right = ''
-        el.style.left = `${Math.max(EDGE, Math.min(a.left, vw - el.offsetWidth - EDGE))}px`
+        const left = a.left + el.offsetWidth > vw - EDGE ? a.right - el.offsetWidth : a.left
+        el.style.left = `${Math.max(EDGE, Math.min(left, vw - el.offsetWidth - EDGE))}px`
       }
     }
     place()
