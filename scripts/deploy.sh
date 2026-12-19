@@ -749,7 +749,9 @@ node_pages() {
     return 0
   fi
   say "publishing pages $TAG on $to too, for the html its api serves"
-  if ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "cd $dir && ng() { if [ -O .git ]; then git \"\$@\" || sudo git \"\$@\"; else sudo git \"\$@\"; fi; } && ng fetch -q --tags origin && test -z \"\$(ng status --porcelain --untracked-files=no)\" && ng checkout -q --detach $commit && sudo ./scripts/slop-node --pages $TAG"; then
+  local o=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+  if ssh "${o[@]}" "$to" "cd $dir && bash -s -- $commit" < api/src/checkout-release.sh \
+    && ssh "${o[@]}" "$to" "cd $dir && sudo ./scripts/slop-node --pages $TAG"; then
     return 0
   fi
   warn "$to still has its old pages, so its api serves an old bundle until: ssh $to 'cd $dir && sudo ./scripts/slop-node --pages $TAG'"
