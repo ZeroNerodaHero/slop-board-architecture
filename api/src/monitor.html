@@ -614,6 +614,15 @@
   @media (max-width: 760px) { .slot-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } .spick-head input { font-size: 16px; } }
   .dps tr.pick { cursor: pointer; }
   .dps tr.pick:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+  .dps tr.pick:hover td { background: var(--bg3); }
+  .dps tr.pick.open td { background: rgb(38 52 84); color: var(--t1); }
+  .dpdr:focus { outline: none; }
+  .dpdr .dr-body { display: block; }
+  .dpdr .kv { grid-template-columns: 84px minmax(0, 1fr); gap: 6px 10px; }
+  .dpdr .kv > span { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+  .dpdr .on-disk { color: var(--up); } .dpdr .partial { color: var(--warn); } .dpdr .gone { color: var(--t3); }
+  .dpdr .dsvc.no { color: var(--down); }
+  @media (min-width: 721px) { .dpsec > .twrap > .pane { transition: margin-right .18s ease; } .dpsec > .twrap.dpsplit > .pane { margin-right: min(100%, max(360px, var(--drw, 50%))); } body.resizing .dpsec > .twrap > .pane { transition: none; } }
   .dpopen { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--t2); }
   .dpopen .line { display: flex; gap: 8px; align-items: baseline; }
   .dpopen b { flex: none; width: 76px; color: var(--t1); font-weight: 500; }
@@ -956,7 +965,7 @@
   const tm = { data: null, error: null, at: 0, key: '' };
   const mc = { data: null, error: null, at: 0 };
   const MACHINES_EVERY = 5000;
-  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, open: '', picker: '', slots: null, pick: '', go: '', busy: {}, promote: '', choice: '' };
+  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, open: '', picker: '', slots: null, pick: '', go: '', busy: {}, promote: '', choice: '', held: false, drawer: null, grip: null, dsig: '', order: [], shown: null, rows: [] };
   const DEPLOYS_SHOWN = 100;
   const DEPLOYS_EVERY = 30000;
   const REPO = 'https://github.com/ZeroNerodaHero/slop-stream-architecture';
@@ -1084,6 +1093,7 @@
       const next = row && rowbox ? `${rowbox}\u0000${row}` : null;
       if (next !== v.open) { v.open = next; v.detail = null; }
     }
+    if (tab === 'deploys') dp.open = /^[ms]\d+$/.test(p.get('row') || '') ? p.get('row') : '';
     syncSearch();
   }
   function writeHash(push) {
@@ -1113,6 +1123,7 @@
         p.set('row', row);
       }
     }
+    if (sel.tab === 'deploys' && dp.open) p.set('row', dp.open);
     history[push ? 'pushState' : 'replaceState'](null, '', p.toString() ? `#${p}` : location.pathname);
   }
   const allAllowed = () => sel.tab !== 'host';
@@ -1427,6 +1438,16 @@
     if (e.key === 'Escape') { e.preventDefault(); openRow(v, null); }
     else if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); stepRow(v, 1); }
     else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); stepRow(v, -1); }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (sel.tab !== 'deploys' || !dp.open || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (dp.picker || dp.choice || document.querySelector('dialog[open]')) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    if ($box.contains(t)) return;
+    if (e.key === 'Escape') { e.preventDefault(); openDeploy(''); }
+    else if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); stepDeploy(1); }
+    else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); stepDeploy(-1); }
   });
   let archStep = null;
   document.addEventListener('keydown', (e) => {
@@ -4172,10 +4193,18 @@
     const tbody = el('tbody');
     table.append(thead, tbody);
     pane.append(table);
+    const { drawer, grip } = drawerShell('line details');
+    wrap.append(pane, drawer);
+    sec.append(strip, info, wrap);
+    v.ui = { sec, info, q, notes, fbtn, healthItem, thead, tbody, strip, pane, drawer, grip };
+    applyDrawerWidth();
+  }
+
+  function drawerShell(label) {
     const drawer = el('aside', 'drawer');
     drawer.setAttribute('role', 'dialog');
     drawer.setAttribute('aria-modal', 'false');
-    drawer.setAttribute('aria-label', 'line details');
+    drawer.setAttribute('aria-label', label);
     const grip = el('div', 'grip');
     grip.tabIndex = 0;
     grip.setAttribute('role', 'separator');
@@ -4187,7 +4216,7 @@
       if (e.button !== 0) return;
       e.preventDefault();
       grip.setPointerCapture(e.pointerId);
-      const right = wrap.getBoundingClientRect().right;
+      const right = drawer.parentElement.getBoundingClientRect().right;
       document.body.classList.add('resizing');
       grip.classList.add('drag');
       const move = (ev) => { drawerPx = clampDrawer(right - ev.clientX); applyDrawerWidth(); redrawDrawer(); };
@@ -4214,10 +4243,24 @@
       redrawDrawer();
       if (hintAt === grip) requestAnimationFrame(() => { if (hintAt === grip) showHint(grip); });
     });
-    wrap.append(pane, drawer);
-    sec.append(strip, info, wrap);
-    v.ui = { sec, info, q, notes, fbtn, healthItem, thead, tbody, strip, pane, drawer, grip };
-    applyDrawerWidth();
+    return { drawer, grip };
+  }
+
+  function drawerNav(at, n, noun, step, shut) {
+    const nav = el('div', 'dr-nav');
+    const prev = button('btn fill', '↑', () => step(-1));
+    tipOn(prev, `previous ${noun} (↑ or k)`);
+    prev.setAttribute('aria-label', `previous ${noun}`);
+    prev.disabled = at <= 0 && n > 0 && at !== -1;
+    const next = button('btn fill', '↓', () => step(1));
+    tipOn(next, `next ${noun} (↓ or j)`);
+    next.setAttribute('aria-label', `next ${noun}`);
+    next.disabled = at >= n - 1 && at !== -1;
+    const close = button('btn fill', '✕', shut);
+    close.setAttribute('aria-label', 'close');
+    tipOn(close, 'close (esc)');
+    nav.append(el('span', null, at >= 0 ? `${at + 1} of ${n}` : ''), prev, next, close);
+    return nav;
   }
 
   function clampDrawer(px) {
@@ -4226,7 +4269,8 @@
 
   function applyDrawerWidth() {
     const w = drawerPx === null ? '' : `${clampDrawer(drawerPx)}px`;
-    for (const v of Object.values(views)) if (v.ui && v.ui.drawer.style.width !== w) v.ui.drawer.style.width = w;
+    for (const d of [...Object.values(views).map((v) => v.ui && v.ui.drawer), dp.drawer]) if (d && d.style.width !== w) d.style.width = w;
+    document.documentElement.style.setProperty('--drw', w || '50%');
   }
 
   function saveDrawerWidth() {
@@ -4855,19 +4899,7 @@
       sub.append(el('span', 'dim', tm.data ? `${target}: no calls over ${tm.data.range}` : 'loading'));
     }
     title.append(sub);
-    const nav = el('div', 'dr-nav');
-    const prev = button('btn fill', '↑', () => stepRow(v, -1));
-    tipOn(prev, 'previous line (↑ or k)');
-    prev.setAttribute('aria-label', 'previous line');
-    prev.disabled = at <= 0 && order.length > 0 && at !== -1;
-    const next = button('btn fill', '↓', () => stepRow(v, 1));
-    tipOn(next, 'next line (↓ or j)');
-    next.setAttribute('aria-label', 'next line');
-    next.disabled = at >= order.length - 1 && at !== -1;
-    const close = button('btn fill', '✕', () => openRow(v, null));
-    close.setAttribute('aria-label', 'close');
-    tipOn(close, 'close (esc)');
-    nav.append(el('span', null, at >= 0 ? `${at + 1} of ${order.length}` : ''), prev, next, close);
+    const nav = drawerNav(at, order.length, 'line', (by) => stepRow(v, by), () => openRow(v, null));
     head.append(title, nav);
 
     const stats = el('div', 'dr-stats');
@@ -5195,6 +5227,7 @@
     foot.replaceChildren(bad ? 'github failed, versions as of ' : 'versions as of ', age);
   }
   const buildMatches = (build, d) => !!build && (d.build === build || (!d.build && build.length >= 7 && d.commit.startsWith(build)));
+  const keptOf = (d, machines) => machines.map((m) => (m.pages ? m.pages.releases.find((r) => buildMatches(r.build, d)) || null : undefined));
 
   function deployTable(data, machines, counts, shown) {
     const table = el('table', 'dps');
@@ -5224,7 +5257,7 @@
     const frag = document.createDocumentFragment();
     shown.forEach((d, i) => {
       const here = d.to === 'main' && d.id === (data.deploys[0] || {}).id;
-      const tr = el('tr', here ? 'cur pick' : 'pick');
+      const tr = el('tr', `${here ? 'cur ' : ''}pick${dp.open === d.key ? ' open' : ''}`);
       const commit = el('td', 'mono');
       if (d.commit) {
         const a = el('a', null, d.commit.slice(0, 7));
@@ -5243,7 +5276,7 @@
         pr.append(a);
       } else pr.append(el('span', 'dim', '—'));
       const toSlot = d.to !== 'main';
-      const keptOn = machines.map((m) => (m.pages ? m.pages.releases.find((r) => buildMatches(r.build, d)) || null : undefined));
+      const keptOn = keptOf(d, machines);
       const servedTd = el('td', 'mono');
       const anyKept = keptOn.some((r) => r && r.present > 0);
       const anyReport = keptOn.some((r) => r !== undefined);
@@ -5288,13 +5321,8 @@
       tr.tabIndex = 0;
       tr.dataset.release = d.release;
       tr.dataset.key = d.key;
-      tr.setAttribute('aria-expanded', String(dp.open === d.key));
-      const flipRow = () => {
-        dp.open = dp.open === d.key ? '' : d.key;
-        render();
-        const again = [...document.querySelectorAll('table.dps tr.pick')].find((x) => x.dataset.key === d.key);
-        if (again) again.focus({ preventScroll: true });
-      };
+      tr.setAttribute('aria-selected', String(dp.open === d.key));
+      const flipRow = () => openDeploy(dp.open === d.key ? '' : d.key);
       tr.addEventListener('click', (ev) => {
         if (ev.target.closest('a, button, input, label')) return;
         if (window.getSelection().toString()) { ev.preventDefault(); return; }
@@ -5306,7 +5334,6 @@
         flipRow();
       });
       frag.append(tr);
-      if (dp.open && dp.open === d.key) frag.append(slotDetail(d, 11 + machines.length));
     });
     if (!shown.length && data.deploys.length) {
       const tr = el('tr');
@@ -5518,29 +5545,179 @@
     return { cls: '', text: 'follows main', tip: '' };
   }
 
-  function line(name, value) {
-    const row = el('div', 'line');
-    row.append(el('b', null, name), el('span', null, value || '—'));
-    return row;
+  function deployDrawerEl() {
+    if (dp.drawer) return dp.drawer;
+    const { drawer, grip } = drawerShell('deploy details');
+    drawer.tabIndex = -1;
+    drawer.classList.add('dpdr');
+    dp.drawer = drawer;
+    dp.grip = grip;
+    applyDrawerWidth();
+    return drawer;
   }
 
-  function slotDetail(d, span) {
-    const tr = el('tr');
-    const td = el('td');
-    td.colSpan = span;
-    const box = el('div', 'dpopen');
-    const info = slotInfo();
-    const events = info.events.filter((e) => e.version === d.release);
-    const latest = d.event || events.find((e) => e.op === 'promote' || e.op === 'main') || null;
-    const on = info.slots.filter((s) => s.version && s.version === d.release).map((s) => s.slot);
-    box.append(line('commit', d.commit), line('message', d.subject), line('branch', '—'), line('image', d.release || d.build));
-    box.append(line('slots', on.join(', ')));
-    box.append(line('by', `${(latest && latest.by) || d.by || '—'} ${(latest && latest.at) || d.at ? ctTime((latest && latest.at) || d.at) : ''}`.trim()));
-    box.append(line('duration', latest && latest.duration_ms ? `${Math.max(1, Math.round(latest.duration_ms / 1000))}s` : '—'));
-    box.append(line('services', latest ? `${latest.status || '—'}${latest.services.length ? `: ${latest.services.join(', ')}` : ''}` : '—'));
-    td.append(box);
-    tr.append(td);
-    return tr;
+  function deployEvent(d, info) {
+    if (d.event) return info.events.find((e) => e.id === d.event.id && e.op === d.event.op) || d.event;
+    const t = Date.parse(d.at) || 0;
+    let best = null;
+    for (const e of info.events) {
+      if ((e.op !== 'promote' && e.op !== 'main') || e.version !== d.release) continue;
+      const gap = Math.abs((Date.parse(e.at) || 0) - t);
+      if (gap <= 3600000 && (!best || gap < best.gap)) best = { e, gap };
+    }
+    return best ? best.e : null;
+  }
+
+  function deployFacts(d, data, info, rows) {
+    const e = deployEvent(d, info);
+    const i = rows.findIndex((x) => x.key === d.key);
+    const prev = i < 0 ? null : rows.slice(i + 1).find((x) => x.to === d.to && x.release !== d.release) || null;
+    const machines = data.machines.filter((m) => m.pages);
+    const toSlot = d.to !== 'main';
+    const c = (data.events || []).filter((x) => x.build && x.build === d.build).reduce((a, x) => { if (x.kind in a) a[x.kind] += x.n; return a; }, { chunk_reload: 0, chunk_stuck: 0 });
+    return {
+      key: d.key, release: d.release, to: d.to, commit: d.commit, subject: d.subject, pr: d.pr,
+      image: d.release || d.build, by: (e && e.by) || d.by, at: (e && e.at) || d.at,
+      took: e && e.duration_ms ? `${Math.max(1, Math.round(e.duration_ms / 1000))}s` : '',
+      result: e ? e.status : '', error: e ? e.error : '', services: e ? e.services : [],
+      build: toSlot ? '' : d.build, reloads: toSlot || !d.build ? null : c.chunk_reload, stuck: toSlot || !d.build ? null : c.chunk_stuck,
+      kept: toSlot ? [] : keptOf(d, machines).map((r, j) => [machines[j].name, r ? [r.present, r.listed, r.bytes, r.seq, r.at] : null]),
+      before: prev ? prev.release : '',
+      now: info.slots.filter((s) => s.version && s.version === d.release).map((s) => s.slot),
+    };
+  }
+
+  function deployDrawer() {
+    const dr = dp.drawer;
+    if (!dr) return;
+    const data = dp.data;
+    const at = dp.order.indexOf(dp.open);
+    if (dp.open && data && dp.shown && at < 0) {
+      const was = dr.contains(document.activeElement) || (!dr.isConnected && dp.held);
+      dp.open = '';
+      if (sel.tab === 'deploys') writeHash();
+      if (was) queueMicrotask(() => { const tr = dp.built && dp.built.querySelector('table.dps tr.pick[data-key]'); if (tr) tr.focus({ preventScroll: true }); });
+    }
+    const wrap = dr.parentElement;
+    if (!dp.open || !data || at < 0) {
+      if (hintAt && dr.contains(hintAt)) hideHint();
+      dr.classList.remove('on');
+      if (wrap) wrap.classList.remove('dpsplit');
+      dp.dsig = '';
+      return;
+    }
+    const f = deployFacts(dp.shown[at], data, slotInfo(), dp.rows);
+    const sig = JSON.stringify([f, at, dp.order.length]);
+    if (wrap) wrap.classList.add('dpsplit');
+    if (dp.dsig === sig && dr.classList.contains('on')) return;
+    dp.dsig = sig;
+    const keep = dr.querySelector('.dr-body');
+    const scroll = keep ? keep.scrollTop : 0;
+    const a = document.activeElement;
+    const refocus = dr.contains(a) && a !== dr ? a.getAttribute('aria-label') || '-' : '';
+    const head = el('div', 'dr-head');
+    const title = el('div', 'dr-title');
+    const sub = el('div', 'dr-sub');
+    title.append(el('div', 'dr-name mono', f.release || '—'));
+    sub.append(el('span', null, `to ${f.to}`), el('span', 'dim', ctTime(f.at)));
+    title.append(sub);
+    head.append(title, drawerNav(at, dp.order.length, 'deploy', stepDeploy, () => openDeploy('')));
+    const stats = el('div', 'dr-stats');
+    const stat = (k, val, cls, tip) => {
+      const d = el('div');
+      const b = el('b');
+      b.append(tip ? tipped(k, tip) : document.createTextNode(k));
+      d.append(b, el('span', cls, val || '—'));
+      stats.append(d);
+    };
+    stat('by', f.by, 'mono');
+    stat('took', f.took, 'mono', 'how long the deploy ran');
+    stat('result', f.result, f.result && !['ok', 'done'].includes(f.result) ? 'no' : null);
+    if (f.reloads !== null) stat('reloads', f.reloads ? count(f.reloads) : '0', f.reloads ? 'note' : null, `stale-chunk reloads, last ${data.eventDays} days`);
+    if (f.stuck !== null) stat('stuck', f.stuck ? count(f.stuck) : '0', f.stuck ? 'no' : null, `still failing after a reload, last ${data.eventDays} days`);
+    const body = el('div', 'dr-body');
+    body.dataset.scroll = 'deploys-drawer';
+    const kv = el('div', 'kv');
+    const row = (k, val, tip) => {
+      const b = el('b');
+      b.append(tip ? tipped(k, tip) : document.createTextNode(k));
+      const v = el('span', 'mono');
+      if (val instanceof Node) v.append(val);
+      else if (Array.isArray(val) && val.length) v.append(...val);
+      else v.append(el('span', 'dim', val && !Array.isArray(val) ? val : '—'));
+      kv.append(b, v);
+    };
+    const link = (href, text) => {
+      const a = el('a', null, text);
+      a.href = href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer nofollow';
+      return a;
+    };
+    row('commit', f.commit ? link(`${REPO}/commit/${f.commit}`, f.commit) : '');
+    row('subject', f.subject);
+    row('pr', f.pr ? link(`${REPO}/pull/${f.pr}`, `#${f.pr}`) : '');
+    row('image', f.image, 'image tag the services ran');
+    row('services', f.services.map((n) => el('span', `dsvc${f.result && !['ok', 'done'].includes(f.result) ? ' no' : ''}`, `${n} ${f.result || '—'}`)));
+    if (f.error) row('error', f.error);
+    row('before', f.before, `what ${f.to} ran before, the roll back target`);
+    row('running on', f.now.join(', '), 'slots on this release now');
+    if (f.to === 'main') {
+      row('build', f.build, 'frontend build live at that deploy');
+      for (const [name, r] of f.kept) {
+        const ok = !!r && r[0] >= r[1] && r[1] > 0;
+        const s = !r ? el('span', 'gone', f.build ? 'pruned' : '—') : el('span', ok ? 'on-disk' : 'partial', ok ? `on disk · ${bytes(r[2])}` : `${r[0]}/${r[1]} · ${bytes(r[2])}`);
+        if (r) tipOn(s, `#${r[3]} · ${r[0]} of ${r[1]} files · ${ctTime(r[4])}`);
+        row(name, s);
+      }
+    }
+    body.append(kv);
+    const held = holdHint(dr);
+    dr.replaceChildren(dp.grip, head, stats, body);
+    body.scrollTop = scroll;
+    dr.classList.add('on');
+    keepHint(dr, held);
+    if (refocus) (dr.querySelector(`.dr-nav button[aria-label="${refocus}"]:not([disabled])`) || dr).focus({ preventScroll: true });
+  }
+
+  function markDeployRows() {
+    const t = dp.built && dp.built.querySelector('table.dps');
+    if (!t) return;
+    for (const tr of t.querySelectorAll('tr.pick[data-key]')) {
+      const on = tr.dataset.key === dp.open;
+      if (tr.classList.contains('open') !== on) tr.classList.toggle('open', on);
+      if (tr.getAttribute('aria-selected') !== String(on)) tr.setAttribute('aria-selected', String(on));
+    }
+  }
+
+  const deployRow = (key) => (dp.built ? [...dp.built.querySelectorAll('table.dps tr.pick[data-key]')].find((x) => x.dataset.key === key) || null : null);
+
+  function openDeploy(key) {
+    if (key && dp.picker) closePicker(false);
+    if (key && dp.choice) closeChoice(false);
+    const was = dp.open;
+    if (was === key) return;
+    dp.open = key;
+    writeHash();
+    markDeployRows();
+    deployDrawer();
+    if (key && dp.drawer && dp.drawer.classList.contains('on')) {
+      dp.drawer.focus({ preventScroll: true });
+      const tr = deployRow(key);
+      if (tr) tr.scrollIntoView({ block: 'nearest' });
+    } else if (!key && was) {
+      const tr = deployRow(was);
+      if (tr) tr.focus({ preventScroll: true });
+    }
+  }
+
+  function stepDeploy(by) {
+    const order = dp.order;
+    if (!order.length) return;
+    const i = order.indexOf(dp.open);
+    const j = i < 0 ? (by > 0 ? 0 : order.length - 1) : i + by;
+    if (j < 0 || j >= order.length) return;
+    openDeploy(order[j]);
   }
 
   async function deploySlot(version, slot) {
@@ -6186,7 +6363,7 @@
     const d0 = dp.data;
     const info = slotInfo();
     const sig = d0
-      ? JSON.stringify([d0.version, d0.deploys.length, versionsSig(d0), dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages ? [m.pages.truncated, m.pages.releases] : m.agentBuild]), dp.error, dp.open, info.slots, info.services, info.follow, info.live, info.events.length, SLOT_NAMES.map((n) => slotHealth(n, info)), dp.busy, st.edit])
+      ? JSON.stringify([d0.version, d0.deploys.length, versionsSig(d0), dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages ? [m.pages.truncated, m.pages.releases] : m.agentBuild]), dp.error, info.slots, info.services, info.follow, info.live, info.events.length, SLOT_NAMES.map((n) => slotHealth(n, info)), dp.busy, st.edit])
       : `none|${dp.error || ''}`;
     if (dp.picker && !(pickEl && pickEl.isConnected)) {
       dp.picker = '';
@@ -6237,10 +6414,23 @@
       }
       if (d0) freshBuilds(d0);
       if (dp.choice) refreshChoice();
+      markDeployRows();
+      deployDrawer();
       return dp.built;
     }
     const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.scard') : null;
     if (held) queueMicrotask(() => { if (!dp.picker) focusSlot(held.dataset.slot); });
+    const inDrawer = !!dp.drawer && dp.drawer.contains(document.activeElement);
+    const navAt = inDrawer && document.activeElement.matches('.dr-nav button') ? document.activeElement.getAttribute('aria-label') : '';
+    dp.held = inDrawer;
+    const onRow = document.activeElement && document.activeElement.matches && document.activeElement.matches('table.dps tr.pick[data-key]') ? document.activeElement.dataset.key : '';
+    if (inDrawer || onRow) {
+      queueMicrotask(() => {
+        dp.held = false;
+        if (inDrawer && dp.drawer.classList.contains('on')) (dp.drawer.querySelector(`.dr-nav button[aria-label="${navAt}"]:not([disabled])`) || dp.drawer).focus({ preventScroll: true });
+        else if (onRow) { const tr = deployRow(onRow); if (tr) tr.focus({ preventScroll: true }); }
+      });
+    }
     rowsAt = performance.now();
     const heldRow = document.activeElement && document.activeElement.closest ? document.activeElement.closest('#dp-builds .bdepw') : null;
     if (heldRow) {
@@ -6293,15 +6483,21 @@
       t.setAttribute('aria-pressed', String(dp.all));
       h.append(t);
     }
+    dp.rows = rows;
+    dp.shown = shown;
+    dp.order = shown.map((d) => d.key);
     dblk.append(h, deployTable(data, reporting, counts, shown));
     body.append(dblk);
     body.append(guard('builds on disk', () => buildsTable(data, reporting, counts)));
     body.append(eventsTable(data));
     pane.append(body);
-    sec.append(slotStrip(data, info), bar, pane);
+    const wrap = el('div', 'twrap grow');
+    wrap.append(pane, deployDrawerEl());
+    sec.append(slotStrip(data, info), bar, wrap);
     dp.built = sec;
     dp.sig = problems.has('draw builds on disk') ? '' : sig;
     dp.drawn = sig;
+    deployDrawer();
     return sec;
   }
 
