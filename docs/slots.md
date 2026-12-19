@@ -131,10 +131,17 @@ sudo ssh -F /etc/slots-runner/ssh/config -o UserKnownHostsFile=/etc/slots-runner
 
 That key can still run any command the node user can. A key of its own with a forced command (`command="..."` in the node's `authorized_keys`, limited to `slot-up.sh` and `slop-node --roll`) is the next step.
 
-The runner's settings live in one env file, `/etc/slots-runner/env`, owned by root with mode 600, with `SLOTS_RUNNER_TOKEN`, `SLOTS_RUNNER_BIND` (`10.66.7.1:3099`) and `SLOTS_ROOT` (the absolute path of this checkout), and `SLOTS_RUNNER_FOLLOWS_MAIN=off` when the runner should not follow main. Then, from this checkout:
+The runner's settings live in one env file, `/etc/slots-runner/env`, owned by root with mode 600, with `SLOTS_RUNNER_TOKEN`, `SLOTS_RUNNER_BIND` (`10.66.7.1:3099`) and `SLOTS_ROOT` (the absolute path of this checkout), and `SLOTS_RUNNER_FOLLOWS_MAIN=off` when the runner should not follow main. The docker CLI reads `--env-file` itself, as the user who runs it, so every command below runs under `sudo`; without it the file cannot be read and `docker run` fails. Pull the image and check the file first, so a failure never leaves the box with no runner. From this checkout:
 
 ```
-docker run -d --name slots-runner --restart unless-stopped --network host \
+sudo docker pull "$IMAGES"nodentity-slots-runner:"$TAG"
+sudo grep -cE '^(SLOTS_RUNNER_TOKEN|SLOTS_RUNNER_BIND|SLOTS_ROOT)=' /etc/slots-runner/env
+```
+
+The `grep` prints `3` (a count, never the values). Only then, and only when a runner is already there, `sudo docker rm -f slots-runner`, then:
+
+```
+sudo docker run -d --name slots-runner --restart unless-stopped --network host \
   --log-opt max-size=10m --log-opt max-file=3 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /etc/slots-runner/ssh:/root/.ssh:ro \
@@ -143,7 +150,7 @@ docker run -d --name slots-runner --restart unless-stopped --network host \
   "$IMAGES"nodentity-slots-runner:"$TAG"
 ```
 
-`SLOTS_ROOT` in the file must be the same path as `$PWD`. This is the exact shape the runner recreates itself with (see runner follows main); a runner started any other way is never recreated by it.
+`SLOTS_ROOT` in the file must be the same path as `$PWD`. This is the exact shape the runner recreates itself with (see runner follows main); a runner started any other way is never recreated by it. The runner image has no `USER`, so the runner and its helper run as root and read the root 600 file themselves.
 
 A failed `slot-apply.sh` is still `runner refused` to stats. `docker logs slots-runner` has the plan, the exit status and the last 4000 characters of its stderr, with passwords, tokens, bearer values and the user and password in a url replaced by `***`. The script does not get `SLOTS_RUNNER_TOKEN` or `SLOTS_DEPLOY_TOKEN` in its environment. git trusts only `SLOTS_ROOT`, not every directory.
 
@@ -187,13 +194,7 @@ A runner started with the command above follows main by itself (see runner follo
 
 1. Pull the checkout: `git pull --ff-only` in `SLOTS_ROOT`. Check it: `grep -c ServerAlive scripts/slot-apply.sh scripts/deploy.sh` gives `2` and `1`.
 2. A box set up before the keep-alives also adds `ServerAliveInterval 15` and `ServerAliveCountMax 4` under the node's `Host` in `/etc/slots-runner/ssh/config`.
-3. Remove the runner and start it again from an image built at or after the change:
-
-```
-docker rm -f slots-runner
-```
-
-then the `docker run` above with the new `$TAG`.
+3. With the new `$TAG`, pull the image and check the env file as above, then `sudo docker rm -f slots-runner` and the `sudo docker run` above. Never remove the runner before the pull and the check have passed.
 
 `GET /` on the runner says which build it is: `curl -s http://10.66.7.1:3099/` answers `{"ok":true,"build":"<commit>","version":"<tag>","when_busy":"answers 423","follows_main":{…}}`. A runner from before this change answers that with a 405 and queues plans behind a running one.
 

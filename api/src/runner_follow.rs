@@ -524,6 +524,19 @@ mod tests {
     }
 
     #[test]
+    fn the_runner_and_its_helper_run_as_root_so_they_can_read_the_env_file() {
+        let dockerfile = include_str!("../Dockerfile");
+        let start = dockerfile.find("AS runner").unwrap();
+        let stage = &dockerfile[start..];
+        let stage = &stage[..stage.find("\nFROM ").unwrap_or(stage.len())];
+        assert!(!stage.lines().any(|l| l.trim_start().starts_with("USER")), "the runner stage must stay root");
+        let docs = include_str!("../../docs/slots.md");
+        assert!(docs.contains("sudo docker run -d --name slots-runner"));
+        assert!(!docs.contains("\ndocker run -d --name slots-runner"));
+        assert!(!docs.contains("\ndocker rm -f slots-runner"));
+    }
+
+    #[test]
     fn a_runner_started_another_way_is_left_alone() {
         let binds = r#"["/var/run/docker.sock:/var/run/docker.sock","/srv/slop:/srv/slop","/etc/slots-runner/ssh:/root/.ssh:ro"]"#;
         let good = format!("ghcr.io/o/nodentity-slots-runner:v903|sha256:abc|host|unless-stopped|{binds}");
