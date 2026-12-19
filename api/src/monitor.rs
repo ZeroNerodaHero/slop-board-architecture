@@ -132,6 +132,7 @@ struct Config {
     port: u16,
     push_port: Option<u16>,
     build: String,
+    version: String,
     hub_ip: Option<String>,
     api_source: Vec<String>,
     versions_from: Option<String>,
@@ -1701,11 +1702,11 @@ async fn monitor_health(State(app): State<App>, headers: axum::http::HeaderMap) 
     let (beta, live, stats) = (app.slots.follow_status(), app.slots.live_status(), app.slots.stats_status());
     let sign_ins = json!({ "github": app.github.sign_in_file().0 });
     if crate::slot_ctl::can_view(&app.slots, &headers) {
-        return Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build, "sign_ins": sign_ins, "beta_follows_main": beta, "live_follows_beta": live, "stats_follows_main": stats }));
+        return Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": beta, "live_follows_beta": live, "stats_follows_main": stats }));
     }
     let deploy = &beta["deploy"];
     let beta_last = json!({ "action": deploy["status"], "at": deploy["at"], "version": deploy["version"], "from": "" });
-    Json(json!({ "ok": true, "build": app.cfg.build, "sign_ins": sign_ins, "beta_follows_main": public_follow(&beta, &beta_last), "live_follows_beta": public_follow(&live, &live["last"]), "stats_follows_main": public_follow(&stats, &stats["last"]) }))
+    Json(json!({ "ok": true, "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": public_follow(&beta, &beta_last), "live_follows_beta": public_follow(&live, &live["last"]), "stats_follows_main": public_follow(&stats, &stats["last"]) }))
 }
 
 fn public_follow(full: &Value, last: &Value) -> Value {
@@ -2448,6 +2449,10 @@ fn follow_switch(set: Option<&str>) -> bool {
     }
 }
 
+fn running_version(build_version: Option<&str>, build: Option<&str>) -> String {
+    [build_version, build].into_iter().flatten().map(str::trim).find(|v| crate::live_follow::vnum(v).is_some()).or(build.map(str::trim).filter(|b| !b.is_empty())).unwrap_or("dev").to_owned()
+}
+
 fn stats_switch(set: Option<&str>) -> bool {
     match set.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
         None | Some("") | Some("on") | Some("true") | Some("1") | Some("yes") => true,
@@ -2791,7 +2796,7 @@ fn stats_waits_for(app: &App, latest: &str) -> Option<&'static str> {
 async fn stats_check(app: &App) -> (String, String, bool) {
     use crate::slot_ctl::StatsAsked;
     use crate::stats_follow::Run;
-    let build = app.cfg.build.clone();
+    let build = app.cfg.version.clone();
     let mut last = app.slots.stats_run();
     if last.status == "started" {
         let runner = app.slots.runner_stats().await;
@@ -3198,6 +3203,7 @@ fn config() -> Config {
         port: env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3002),
         push_port: env::var("PUSH_PORT").ok().and_then(|p| p.trim().parse().ok()).filter(|p| *p > 0),
         build: env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into()),
+        version: running_version(env::var("BUILD_VERSION").ok().as_deref(), env::var("BUILD").ok().as_deref()),
         hub_ip,
         api_source: api_source(env::var("API_SOURCE").ok().as_deref(), env::var("DEPLOYS_SOURCE").ok().as_deref()),
         versions_from: versions_from(env::var("VERSIONS_REPO").ok().as_deref()),
@@ -4429,7 +4435,8 @@ mod tests {
         {
             let cfg = Arc::get_mut(&mut app.cfg).unwrap();
             cfg.versions_from = Some(format!("{gh}/repos/o/r"));
-            cfg.build = "v900".into();
+            cfg.build = "3a5b3db".into();
+            cfg.version = "v900".into();
             cfg.stats_follow = true;
         }
         app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), runner, "runner-token-0123456789abcdef0123".into(), None, quick(false));
@@ -4484,6 +4491,14 @@ mod tests {
         assert!(asked.lock().unwrap().is_empty());
         assert_eq!(app.slots.stats_status()["status"].as_str(), Some("held v901 (monitor compose changed), needs a hand deploy"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_running_version_is_the_v_tag_not_the_commit() {
+        assert_eq!(running_version(Some("v903"), Some("3a5b3db")), "v903");
+        assert_eq!(running_version(Some(" "), Some("v903")), "v903");
+        assert_eq!(running_version(None, Some("3a5b3db")), "3a5b3db");
+        assert_eq!(running_version(Some("nope"), None), "dev");
     }
 
     #[test]
@@ -5297,6 +5312,7 @@ mod tests {
                 port: 0,
                 push_port: None,
                 build: "b1".into(),
+                version: "b1".into(),
                 hub_ip: Some("10.66.0.1".into()),
                 api_source: vec![],
                 versions_from,
