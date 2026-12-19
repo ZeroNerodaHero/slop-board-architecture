@@ -96,10 +96,13 @@ umask 077
 docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$src" | while IFS= read -r line; do
   name="${line%%=*}"
   case "$name" in
-    ''|*[!A-Za-z0-9_]*|SLOTS_*|ADMIN_GITHUB_*|STATS_*|CF_*|NODE_*|SLOT|SLOT_*|DATABASE_URL|DEBUG_DATABASE_URL|REDIS_URL|PORT|BUILD) continue ;;
+    ''|*[!A-Za-z0-9_]*|SLOTS_*|ADMIN_GITHUB_*|STATS_*|CF_*|NODE_*|SLOT|SLOT_*|DATABASE_URL|DEBUG_DATABASE_URL|REDIS_URL|PORT|BUILD|BUILD_VERSION) continue ;;
   esac
   printf '%s\n' "$line" >> "$envfile"
 done
+if printf '%s' "$version" | grep -Eq '^v[1-9][0-9]{0,6}$'; then
+  printf 'BUILD_VERSION=%s\n' "$version" >> "$envfile"
+fi
 for k in BOARD_ANON_KEY BOARD_POSTER_KEY; do
   grep -q "^$k=." "$envfile" || { echo "api has no $k" >&2; exit 1; }
 done
