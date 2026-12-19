@@ -5733,7 +5733,7 @@
       const d = it.d;
       const here = d.to === 'main' && d.id === top.id;
       const on = d.to === 'main' && d.build && !seen.has(d.build) ? disk.get(d.build) : null;
-      if (d.build) seen.add(d.build);
+      if (d.to === 'main' && d.build) seen.add(d.build);
       const card = button('tcard', null, () => openDeploy(dp.open === d.key ? '' : d.key));
       card.dataset.key = d.key;
       card.setAttribute('aria-pressed', String(dp.open === d.key));
