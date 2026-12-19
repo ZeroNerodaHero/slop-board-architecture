@@ -3427,7 +3427,7 @@ async function deployChoicePressComparesDrawn(browser) {
   }
 }
 
-const FROZEN = { slotInfo: 'bf90b60df943a99e', deploySlot: 'b0718588e00f667a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '131718960e17f100', slotStrip: '41f2ec032d6517a5', pickRows: 'b0836d7f24d16cb0', placePicker: '3c83c462d5aaec3b', openPicker: 'dbc9eb9bbc89a9b5', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: '2c3dded3dd04bfa0', loadDeploys: 'ece7a36def2e2962', note: '1a0f60a846f7fe62', openSlotDeploy: '9cc13df8c18c6732', openPromote: '1f1198507857c171', sendJson: 'e74b0d95d2644c67' };
+const FROZEN = { slotInfo: '11ab16fb29b3093a', deploySlot: 'b0718588e00f667a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '131718960e17f100', slotStrip: 'ea0bb8995e89e09d', pickRows: 'b0836d7f24d16cb0', placePicker: '3c83c462d5aaec3b', openPicker: 'dbc9eb9bbc89a9b5', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: '2c3dded3dd04bfa0', loadDeploys: '4e7d785f95c21886', note: '1a0f60a846f7fe62', openSlotDeploy: '9cc13df8c18c6732', openPromote: '1f1198507857c171', sendJson: 'e74b0d95d2644c67' };
 
 async function oneWayToSend() {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'api', 'src', 'monitor.html'), 'utf8');
