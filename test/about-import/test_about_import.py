@@ -126,7 +126,8 @@ class Matching(unittest.TestCase):
 
     def test_two_old_pages_on_one_account(self):
         users = [new("eve", idents=[("github", "1")])]
-        m, u, c, _ = ai.match_accounts([old("eve"), old("evie", id="x", idents=[("github", "1")])], users)
+        page = doc([block("a")])
+        m, u, c, _ = ai.match_accounts([old("eve", published=page), old("evie", id="x", idents=[("github", "1")], published=page)], users)
         self.assertEqual(m, [])
         self.assertEqual(sorted(x[0] for x in c), ["eve", "evie"])
 
@@ -231,6 +232,69 @@ class Scratch(unittest.TestCase):
     def test_scratch_names(self):
         self.assertTrue(ai.scratch_name().startswith(ai.SCRATCH_PREFIX))
         self.assertNotEqual(ai.scratch_name(), ai.scratch_name())
+
+
+class Maps(unittest.TestCase):
+    page = doc([block("a", "schedule", days=["mon"])])
+
+    def test_map_puts_a_page_on_another_name(self):
+        p = ai.plan([old("ghost", published=self.page)], [new("ghostly")], {}, {}, maps={"ghost": "ghostly"})
+        self.assertEqual([(f["old"], f["name"], f["how"]) for f in p["fill"]], [("ghost", "ghostly", "mapped")])
+        self.assertEqual(p["maps"], [("ghost", "ghostly", "fill")])
+        self.assertEqual(p["unmatched"], [])
+
+    def test_map_beats_a_login_match(self):
+        users = [new("eve", id="a", idents=[("github", "1")]), new("evie", id="b")]
+        p = ai.plan([old("eve", idents=[("github", "1")], published=self.page)], users, {}, {}, maps={"eve": "evie"})
+        self.assertEqual([f["name"] for f in p["fill"]], ["evie"])
+
+    def test_map_follows_the_empty_rule(self):
+        p = ai.plan([old("ghost", published=self.page)], [new("ghostly", draft=doc([block("z")]))], {}, {}, maps={"ghost": "ghostly"})
+        self.assertEqual(p["fill"], [])
+        self.assertEqual(p["maps"], [("ghost", "ghostly", "already built on the new site, left alone")])
+
+    def test_map_second_run_is_done(self):
+        p = ai.plan([old("ghost", published=self.page)], [new("ghostly", published=ai.convert_doc(self.page))], {}, {}, maps={"ghost": "ghostly"})
+        self.assertEqual(p["maps"], [("ghost", "ghostly", "already imported")])
+
+    def test_map_to_no_account(self):
+        p = ai.plan([old("ghost", published=self.page)], [new("eve")], {}, {}, maps={"ghost": "nobody"})
+        self.assertEqual(p["fill"], [])
+        self.assertEqual(p["maps"], [("ghost", "nobody", "mapped to nobody, no account of that name")])
+
+    def test_map_of_no_old_page(self):
+        p = ai.plan([], [new("eve")], {}, {}, maps={"nope": "eve"})
+        self.assertEqual(p["maps"], [("nope", "eve", "no old page of that name")])
+
+    def test_map_onto_a_taken_account_is_unsafe(self):
+        users = [new("eve")]
+        p = ai.plan([old("eve", published=self.page), old("ghost", id="g", published=self.page)], users, {}, {}, maps={"ghost": "eve"})
+        self.assertEqual(p["fill"], [])
+        states = {a: state for a, _, state in p["maps"]}
+        self.assertIn("would also get the old page of eve", states["ghost"])
+
+    def test_empty_old_page_does_not_block_a_map(self):
+        p = ai.plan([old("bob", v1=True), old("ghost", id="g", published=self.page)], [new("bob")], {}, {}, maps={"ghost": "bob"})
+        self.assertEqual([f["old"] for f in p["fill"]], ["ghost"])
+        self.assertEqual(p["v1"], ["bob"])
+
+    def test_map_shows_login_evidence(self):
+        users = [new("spooky", id="s", idents=[("github", "3")]), new("ghostly", id="g", idents=[("github", "9")])]
+        p = ai.plan([old("ghost", idents=[("github", "3")], published=self.page)], users, {}, {}, maps={"ghost": "ghostly"})
+        self.assertEqual(p["maps"], [("ghost", "ghostly", "fill, login says spooky, different github login")])
+
+    def test_map_of_a_v1_page(self):
+        p = ai.plan([old("ghost", v1=True)], [new("ghostly")], {}, {}, maps={"ghost": "ghostly"})
+        self.assertEqual(p["maps"], [("ghost", "ghostly", "only a pre-grid v1 page, not imported")])
+
+    def test_parse_maps(self):
+        self.assertEqual(ai.parse_maps(["Ghost=Ghostly", "a = b"]), {"ghost": "ghostly", "a": "b"})
+        for bad in (["ghost"], ["=x"], ["x="]):
+            with self.assertRaises(ai.Halt):
+                ai.parse_maps(bad)
+        with self.assertRaises(ai.Halt):
+            ai.parse_maps(["a=b", "a=c"])
+        self.assertEqual(ai.parse_maps(["a=b", "a=b"]), {"a": "b"})
 
 
 if __name__ == "__main__":

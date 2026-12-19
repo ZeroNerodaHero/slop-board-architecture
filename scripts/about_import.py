@@ -310,7 +310,12 @@ def doc_kinds(doc):
     return [b.get("kind") if isinstance(b.get("kind"), str) else "?" for b in blocks_of(doc)]
 
 
-def match_accounts(old, new, trust=frozenset()):
+def has_content(o):
+    return not is_empty_doc(o.get("published")) or not is_empty_doc(o.get("draft")) or not slots_empty(o.get("presets"))
+
+
+def match_accounts(old, new, trust=frozenset(), maps=None):
+    maps = maps or {}
     by_name = {u["name"]: u for u in new}
     by_ident = {}
     for u in new:
@@ -321,6 +326,20 @@ def match_accounts(old, new, trust=frozenset()):
         o_idents = [tuple(i) for i in o.get("idents", [])]
         via = {by_ident[i]["id"]: by_ident[i] for i in o_idents if i in by_ident}
         named = by_name.get(o["name"])
+        if o["name"] in maps:
+            target = by_name.get(maps[o["name"]])
+            if not target:
+                conflicts.append((o["name"], f"mapped to {maps[o['name']]}, no account of that name"))
+                continue
+            notes = []
+            if via and target["id"] not in via:
+                notes.append("login says " + ", ".join(sorted(u["name"] for u in via.values())))
+            old_providers = {p: uid for p, uid in o_idents}
+            clash = sorted(p for p, uid in target.get("idents", []) if p in old_providers and old_providers[p] != uid)
+            if clash:
+                notes.append(f"different {', '.join(clash)} login")
+            matched.append((o, target, ", ".join(["mapped"] + notes)))
+            continue
         if len(via) > 1:
             conflicts.append((o["name"], "logins point at different accounts"))
             continue
@@ -344,21 +363,26 @@ def match_accounts(old, new, trust=frozenset()):
             continue
         matched.append((o, named, "name, trusted" if o_idents else "name"))
     targets = {}
-    for m in matched:
-        targets.setdefault(m[1]["id"], []).append(m)
     final = []
+    for m in matched:
+        if has_content(m[0]):
+            targets.setdefault(m[1]["id"], []).append(m)
+        else:
+            final.append(m)
     for group in targets.values():
         if len(group) == 1:
             final.append(group[0])
             continue
         for o, n, _ in group:
-            conflicts.append((o["name"], f"{n['name']} is also matched by {', '.join(g[0]['name'] for g in group if g[0] is not o)}"))
+            conflicts.append((o["name"], f"{n['name']} would also get the old page of {', '.join(g[0]['name'] for g in group if g[0] is not o)}"))
     final.sort(key=lambda m: m[0]["name"])
     return final, sorted(unmatched), sorted(conflicts), sorted(unsure)
 
 
-def plan(old_accounts, new_users, old_files, live_files, only=None, trust=frozenset()):
-    matched, unmatched, conflicts, unsure = match_accounts(old_accounts, new_users, trust)
+def plan(old_accounts, new_users, old_files, live_files, only=None, trust=frozenset(), maps=None):
+    maps = maps or {}
+    matched, unmatched, conflicts, unsure = match_accounts(old_accounts, new_users, trust, maps)
+    known = {o["name"] for o in old_accounts}
     result = {
         "fill": [],
         "done": [],
@@ -369,6 +393,7 @@ def plan(old_accounts, new_users, old_files, live_files, only=None, trust=frozen
         "conflicts": list(conflicts),
         "kinds_all": {},
         "kinds_fill": {},
+        "maps": [(a, b, "no old page of that name") for a, b in sorted(maps.items()) if a not in known],
     }
     for o in old_accounts:
         for doc in [o.get("published"), o.get("draft")] + (o.get("presets") if isinstance(o.get("presets"), list) else []):
@@ -448,6 +473,27 @@ def plan(old_accounts, new_users, old_files, live_files, only=None, trust=frozen
                 "missing_rows": missing_rows,
             }
         )
+    why = dict(result["conflicts"])
+    hows = {o["name"]: how for o, _, how in matched}
+    for a, b in sorted(maps.items()):
+        if a not in known:
+            continue
+        if a in why:
+            state = why[a]
+        elif any(f["old"] == a for f in result["fill"]):
+            state = "fill" + hows.get(a, "mapped")[len("mapped"):]
+        elif a in result["done"]:
+            state = "already imported"
+        elif a in result["built"]:
+            state = "already built on the new site, left alone"
+        elif a in result["v1"]:
+            state = "only a pre-grid v1 page, not imported"
+        elif only and a not in only and b not in only:
+            state = "not in --only"
+        else:
+            state = "nothing to import"
+        result["maps"].append((a, b, state))
+    result["maps"].sort()
     return result
 
 
@@ -651,6 +697,10 @@ def say(*parts):
 
 def report(p, objects):
     say(f"old pages in the backup: {p['total']}")
+    if p.get("maps"):
+        say(f"mappings: {len(p['maps'])}")
+        for a, b, state in p["maps"]:
+            say(f"  {a} -> {b}: {state}")
     say(f"to fill: {len(p['fill'])}")
     for f in p["fill"]:
         bits = [x for x, on in (("page", f["published"] is not None), ("draft", f["draft"] is not None), ("presets", f["presets"] is not None)) if on]
@@ -740,6 +790,7 @@ def parse_args(argv):
     a.add_argument("--seaweed-image", default="chrislusf/seaweedfs:4.48")
     a.add_argument("--only", help="comma separated names to limit the import to")
     a.add_argument("--keep-tests", action="store_true", help="also import old test streamers")
+    a.add_argument("--map", action="append", default=[], metavar="OLD=NEW", help="put the old page OLD on the current account NEW. repeatable")
     a.add_argument("--trust", help="comma separated old names to match by name even though the old account had a login the new one lacks")
     return a.parse_args(argv)
 
@@ -795,7 +846,20 @@ def stop_old_s3(docker, name, vol):
     docker.run(["volume", "rm", "-f", vol], check=False)
 
 
-def build_plan(pg, scratch, only, keep_tests, trust):
+def parse_maps(raw):
+    maps = {}
+    for item in raw:
+        old, sep, new = item.partition("=")
+        old, new = old.strip().lower(), new.strip().lower()
+        if not sep or not old or not new:
+            raise Halt(f"--map {item!r}: use old=new")
+        if old in maps and maps[old] != new:
+            raise Halt(f"--map {old} is given twice")
+        maps[old] = new
+    return maps
+
+
+def build_plan(pg, scratch, only, keep_tests, trust, maps):
     has_oauth = pg.psql("SELECT to_regclass('public.oauth_identities') IS NOT NULL;", db=scratch).strip() == "t"
     old = pg.json(old_accounts_sql() if has_oauth else old_accounts_sql_no_oauth(), db=scratch) or []
     tests = sorted(o["name"] for o in old if o.get("test"))
@@ -805,9 +869,10 @@ def build_plan(pg, scratch, only, keep_tests, trust):
     names = sorted({o["name"] for o in old} | {u["name"] for u in new})
     old_files = files_by_name(pg.json(FILES_SQL.format(names=names_array([o["name"] for o in old])), db=scratch))
     live_files = files_by_name(pg.json(FILES_SQL.format(names=names_array(names))))
-    p = plan(old, new, old_files, live_files, only=only, trust=trust)
+    p = plan(old, new, old_files, live_files, only=only, trust=trust, maps=maps)
     p["total"] = sum(1 for o in old if o.get("v1") or not is_empty_doc(o.get("published")) or not is_empty_doc(o.get("draft")) or not slots_empty(o.get("presets")))
     p["tests"] = tests if not keep_tests else []
+    p["maps"] = [(a, b, "test account, --keep-tests to include" if a in p["tests"] and state == "no old page of that name" else state) for a, b, state in p["maps"]]
     return p
 
 
@@ -827,6 +892,7 @@ def main(argv=None):
     s3_box = []
     created = []
     trust = frozenset(n.strip().lower() for n in (args.trust or "").split(",") if n.strip())
+    maps = parse_maps(args.map)
 
     def stop(signum, _frame):
         raise Halt(f"stopped by signal {signum}")
@@ -836,7 +902,7 @@ def main(argv=None):
     say(f"scratch database: {scratch}")
     try:
         restore_scratch(docker, pg, args.dump, scratch, created)
-        p = build_plan(pg, scratch, only, args.keep_tests, trust)
+        p = build_plan(pg, scratch, only, args.keep_tests, trust, maps)
         objects = None
         if args.s3_tar and p["fill"]:
             old_s3 = start_old_s3(docker, args, tag, s3_box)
