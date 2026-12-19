@@ -52,6 +52,7 @@ const RELEASE_IMAGES: [&str; 4] = ["nodentity-api", "nodentity-pages", "nodentit
 const BETA_URL: &str = "http://10.66.7.2:14012";
 const LIVE_URL: &str = "https://nodentity.xyz";
 const LIVE_EVERY: Duration = Duration::from_secs(10);
+const STATS_EVERY: Duration = Duration::from_secs(30);
 const NUDGE_EVERY: Duration = Duration::from_secs(10);
 pub(crate) const MAX_FLEET_TARGETS: usize = 20;
 const METRICS_FILE: &str = "metrics.json";
@@ -135,6 +136,7 @@ struct Config {
     api_source: Vec<String>,
     versions_from: Option<String>,
     follow: bool,
+    stats_follow: bool,
     registry: String,
     live: LiveCfg,
 }
@@ -1696,13 +1698,14 @@ async fn icon_large() -> impl IntoResponse {
 }
 
 async fn monitor_health(State(app): State<App>, headers: axum::http::HeaderMap) -> Json<Value> {
-    let (beta, live) = (app.slots.follow_status(), app.slots.live_status());
+    let (beta, live, stats) = (app.slots.follow_status(), app.slots.live_status(), app.slots.stats_status());
+    let sign_ins = json!({ "github": app.github.sign_in_file().0 });
     if crate::slot_ctl::can_view(&app.slots, &headers) {
-        return Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build, "beta_follows_main": beta, "live_follows_beta": live }));
+        return Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build, "sign_ins": sign_ins, "beta_follows_main": beta, "live_follows_beta": live, "stats_follows_main": stats }));
     }
     let deploy = &beta["deploy"];
     let beta_last = json!({ "action": deploy["status"], "at": deploy["at"], "version": deploy["version"], "from": "" });
-    Json(json!({ "ok": true, "build": app.cfg.build, "beta_follows_main": public_follow(&beta, &beta_last), "live_follows_beta": public_follow(&live, &live["last"]) }))
+    Json(json!({ "ok": true, "build": app.cfg.build, "sign_ins": sign_ins, "beta_follows_main": public_follow(&beta, &beta_last), "live_follows_beta": public_follow(&live, &live["last"]), "stats_follows_main": public_follow(&stats, &stats["last"]) }))
 }
 
 fn public_follow(full: &Value, last: &Value) -> Value {
@@ -2087,6 +2090,7 @@ struct VersionCache {
     forced: Option<Instant>,
     next_tries: Option<(String, u32)>,
     compared: Option<(String, String, Instant, Result<Vec<String>, String>)>,
+    stats_compared: Option<(String, String, Instant, Result<crate::stats_follow::Change, String>)>,
     list: Vec<Value>,
     at: Option<DateTime<Utc>>,
     error: String,
@@ -2444,6 +2448,17 @@ fn follow_switch(set: Option<&str>) -> bool {
     }
 }
 
+fn stats_switch(set: Option<&str>) -> bool {
+    match set.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("on") | Some("true") | Some("1") | Some("yes") => true,
+        Some("off") | Some("false") | Some("0") | Some("no") => false,
+        Some(v) => {
+            log::warn!("STATS_FOLLOWS_MAIN={v} is not on or off; stats does not follow main");
+            false
+        }
+    }
+}
+
 fn live_switch(set: Option<&str>) -> bool {
     match set.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
         None | Some("") | Some("on") | Some("true") | Some("1") | Some("yes") => true,
@@ -2737,6 +2752,104 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
             app.slots.audit_live("rollback", &from, "error", &format!("{version}: {error}"));
             (format!("{version} failed its check ({why}) and the rollback to {from} failed ({e})"), version, from, true)
         }
+    }
+}
+
+async fn stats_tick(app: &App) {
+    let (status, version, failed) = stats_check(app).await;
+    app.slots.record_stats_check(&status, &version);
+    if failed {
+        log::error!("stats follows main: {status}");
+    } else {
+        log::info!("stats follows main: {status}");
+    }
+}
+
+async fn stats_change(app: &App, from: &str, to: &str) -> Result<crate::stats_follow::Change, String> {
+    let known = app.versions.lock().await.stats_compared.as_ref().filter(|(f, t, at, got)| f == from && t == to && (got.is_ok() || at.elapsed() < COMPARE_RETRY)).map(|(_, _, _, got)| got.clone());
+    if let Some(got) = known {
+        return got;
+    }
+    let base = app.cfg.versions_from.as_deref().ok_or("VERSIONS_REPO is off")?;
+    let got = github_json(&app.hooks, &format!("{base}/compare/{from}...{to}")).await.map(|c| crate::stats_follow::change_of(&c));
+    app.versions.lock().await.stats_compared = Some((from.to_owned(), to.to_owned(), Instant::now(), got.clone()));
+    got
+}
+
+fn stats_waits_for(app: &App, latest: &str) -> Option<&'static str> {
+    if !app.slots.deploys_idle() {
+        return Some("a deploy in flight");
+    }
+    if app.slots.follow_on() && app.slots.follow_wanted(latest).is_ok() {
+        return Some("beta follows main");
+    }
+    let live = app.slots.live_status();
+    let counting = live["status"].as_str().is_some_and(|s| s.starts_with("promotes ") || s.starts_with("beta deploying"));
+    (app.slots.live_on() && counting).then_some("live follows beta")
+}
+
+async fn stats_check(app: &App) -> (String, String, bool) {
+    use crate::slot_ctl::StatsAsked;
+    use crate::stats_follow::Run;
+    let build = app.cfg.build.clone();
+    let mut last = app.slots.stats_run();
+    if last.status == "started" {
+        let runner = app.slots.runner_stats().await;
+        if let Some(done) = crate::stats_follow::settle(&last, &build, runner.as_ref()) {
+            app.slots.write_stats_run(done.clone());
+            last = done;
+        }
+    }
+    let ended = match last.status.as_str() {
+        "rolled back" | "rollback failed" | "failed" | "cut off" if last.from == build => Some(format!("{} {} ({})", last.status, last.version, last.error)),
+        _ => None,
+    };
+    if app.versions.lock().await.at.is_none() {
+        refresh_versions(app).await;
+    }
+    let Some(latest) = versions(app).await.first().and_then(|v| v["release"].as_str()).map(str::to_owned) else {
+        return ("no version tags yet".into(), String::new(), false);
+    };
+    let want = match crate::stats_follow::pick(&build, &latest, &last) {
+        Ok(want) => want,
+        Err(why) => return (ended.unwrap_or(why), latest, false),
+    };
+    let change = match stats_change(app, &build, &want).await {
+        Ok(c) => c,
+        Err(e) => return (format!("could not compare {build} to {want} ({e}), tries again"), want, false),
+    };
+    let agents = if change.agents { ", agents need a hand deploy" } else { "" };
+    if let Some(why) = &change.unchecked {
+        return (format!("held {want} ({why}), needs a hand deploy{agents}"), want, false);
+    }
+    if !change.monitor {
+        return (format!("current {build}, {want} has no stats change{agents}"), want, false);
+    }
+    if change.compose {
+        return (format!("held {want} (monitor compose changed), needs a hand deploy{agents}"), want, false);
+    }
+    if let Some(what) = stats_waits_for(app, &latest) {
+        return (format!("{want} waits for {what}{agents}"), want, false);
+    }
+    let kept: Vec<&str> = [("github", app.github.sign_in_file().1)].into_iter().filter(|(_, there)| *there).map(|(n, _)| n).collect();
+    app.slots.write_stats_run(Run::new(&want, &build, "started", ""));
+    match crate::slot_ctl::ask_stats(&app.slots, &want, &build, kept).await {
+        StatsAsked::Started => (format!("swapping to {want} from {build}{agents}"), want, false),
+        StatsAsked::Busy => {
+            app.slots.write_stats_run(last);
+            (format!("runner busy, {want} waits{agents}"), want, false)
+        }
+        StatsAsked::Refused(why) => {
+            app.slots.write_stats_run(last);
+            (format!("refused {want} ({why}), tries again"), want, false)
+        }
+    }
+}
+
+async fn stats_loop(app: App) {
+    loop {
+        stats_tick(&app).await;
+        tokio::time::sleep(STATS_EVERY).await;
     }
 }
 
@@ -3089,6 +3202,7 @@ fn config() -> Config {
         api_source: api_source(env::var("API_SOURCE").ok().as_deref(), env::var("DEPLOYS_SOURCE").ok().as_deref()),
         versions_from: versions_from(env::var("VERSIONS_REPO").ok().as_deref()),
         follow: follow_switch(env::var("STATS_BETA_FOLLOWS_MAIN").ok().as_deref()),
+        stats_follow: stats_switch(env::var("STATS_FOLLOWS_MAIN").ok().as_deref()),
         registry: REGISTRY.into(),
         live: LiveCfg {
             on: live_switch(env::var("STATS_LIVE_FOLLOWS_BETA").ok().as_deref()),
@@ -3229,6 +3343,16 @@ pub async fn run() -> anyhow::Result<()> {
             }
             log::info!("live follows beta: a beta version newer than live, healthy for {} minutes at {}, is promoted to {}, checked every {}s", crate::live_follow::WINDOW_SECS / 60, cfg.live.beta_url, cfg.live.live_url, cfg.live.every.as_secs());
             tokio::spawn(live_loop(app.clone()));
+        }
+    }
+    match (cfg.stats_follow, cfg.versions_from.is_some(), app.slots.runner_ready()) {
+        (false, _, _) => log::info!("STATS_FOLLOWS_MAIN is off: stats is redeployed by hand"),
+        (true, false, _) => log::warn!("stats does not follow main: VERSIONS_REPO is off"),
+        (true, _, false) => log::warn!("stats does not follow main: SLOTS_RUNNER_URL or SLOTS_RUNNER_TOKEN is not set"),
+        (true, true, true) => {
+            app.slots.set_stats_on(true);
+            log::info!("stats follows main: a newer v<n> tag that changes the monitor replaces this container when beta and live are idle, checked every {}s", STATS_EVERY.as_secs());
+            tokio::spawn(stats_loop(app.clone()));
         }
     }
     tokio::spawn(versions_loop(app.clone()));
@@ -4273,6 +4397,105 @@ mod tests {
         (app, runs, dir)
     }
 
+    async fn stats_env(name: &str, files: Vec<Value>) -> (App, Arc<std::sync::Mutex<Vec<Value>>>, PathBuf) {
+        let gh = serve(
+            Router::new()
+                .route("/repos/o/r/git/matching-refs/tags/v", get(|| async { Json(json!([{ "ref": "refs/tags/v901", "object": { "sha": "d".repeat(40) } }])) }))
+                .route("/repos/o/r/commits", get(|| async { Json(json!([{ "sha": "d".repeat(40), "commit": { "message": "stats: x (#9)", "committer": { "date": "2026-12-18T15:00:00Z" } } }])) }))
+                .route("/repos/o/r/compare/{spec}", get(move |axum::extract::Path(spec): axum::extract::Path<String>| {
+                    let files = files.clone();
+                    async move {
+                        assert_eq!(spec, "v900...v901");
+                        Json(json!({ "status": "ahead", "files": files }))
+                    }
+                })),
+        )
+        .await;
+        let asked = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let runner = serve(Router::new().route("/stats", post({
+            let asked = asked.clone();
+            move |Json(body): Json<Value>| {
+                let asked = asked.clone();
+                async move {
+                    asked.lock().unwrap().push(body);
+                    (StatusCode::ACCEPTED, Json(json!({ "ok": true, "status": "started" })))
+                }
+            }
+        }).get(|| async { Json(json!({ "version": "v901", "from": "v900", "status": "started" })) })))
+        .await;
+        let dir = std::env::temp_dir().join(format!("monitor-stats-{name}-{}", crate::github_gate::random_hex()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = gated(Gate::new());
+        {
+            let cfg = Arc::get_mut(&mut app.cfg).unwrap();
+            cfg.versions_from = Some(format!("{gh}/repos/o/r"));
+            cfg.build = "v900".into();
+            cfg.stats_follow = true;
+        }
+        app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), runner, "runner-token-0123456789abcdef0123".into(), None, quick(false));
+        app.slots.set_stats_on(true);
+        (app, asked, dir)
+    }
+
+    #[tokio::test]
+    async fn a_new_tag_that_changes_the_monitor_asks_the_runner_to_swap_it() {
+        let (app, asked, dir) = stats_env("monitor", vec![file("api/src/monitor.html", "modified"), file("api/src/agent.rs", "modified")]).await;
+        stats_tick(&app).await;
+        let sent = asked.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{}", app.slots.stats_status());
+        assert_eq!((sent[0]["version"].as_str(), sent[0]["from"].as_str()), (Some("v901"), Some("v900")));
+        let health: Value = reqwest::get(format!("{}/health", serve(router(app.clone())).await)).await.unwrap().json().await.unwrap();
+        let s = &health["stats_follows_main"];
+        assert_eq!((s["on"].as_bool(), s["version"].as_str(), s["status"].as_str()), (Some(true), Some("v901"), Some("swapping to v901 from v900, agents need a hand deploy")));
+        assert_eq!((s["last"]["action"].as_str(), s["last"]["version"].as_str(), s["last"]["from"].as_str()), (Some("started"), Some("v901"), Some("v900")));
+        assert!(health["sign_ins"]["github"].is_string());
+        stats_tick(&app).await;
+        assert_eq!(asked.lock().unwrap().len(), 1, "a swap in flight is not asked for again");
+        assert_eq!(app.slots.stats_status()["status"].as_str(), Some("swapping to v901 from v900"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_new_tag_without_a_monitor_change_leaves_stats_alone() {
+        let (app, asked, dir) = stats_env("site", vec![file("frontend/src/main.tsx", "modified"), file("api/src/chat.rs", "modified")]).await;
+        stats_tick(&app).await;
+        stats_tick(&app).await;
+        assert!(asked.lock().unwrap().is_empty());
+        assert_eq!(app.slots.stats_status()["status"].as_str(), Some("current v900, v901 has no stats change"));
+        assert_eq!(app.slots.stats_run(), crate::stats_follow::Run::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_deploy_in_flight_or_a_compose_change_holds_the_swap() {
+        let (app, asked, dir) = stats_env("busy", vec![file("api/src/monitor.rs", "modified")]).await;
+        let held = app.slots.hold_runs_for_test().await;
+        stats_tick(&app).await;
+        assert_eq!(app.slots.stats_status()["status"].as_str(), Some("v901 waits for a deploy in flight"));
+        drop(held);
+        app.slots.put_on_for_test("beta", "v900");
+        app.slots.set_follow(true);
+        stats_tick(&app).await;
+        assert_eq!(app.slots.stats_status()["status"].as_str(), Some("v901 waits for beta follows main"));
+        assert!(asked.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+        let (app, asked, dir) = stats_env("compose", vec![file("api/src/monitor.rs", "modified"), file("monitor/docker-compose.yml", "modified")]).await;
+        stats_tick(&app).await;
+        assert!(asked.lock().unwrap().is_empty());
+        assert_eq!(app.slots.stats_status()["status"].as_str(), Some("held v901 (monitor compose changed), needs a hand deploy"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stats_follows_main_unless_the_switch_says_off() {
+        for on in [None, Some(""), Some("on"), Some("TRUE"), Some("1")] {
+            assert!(stats_switch(on), "{on:?}");
+        }
+        for off in [Some("off"), Some("no"), Some("0"), Some("maybe")] {
+            assert!(!stats_switch(off), "{off:?}");
+        }
+    }
+
     #[tokio::test]
     async fn beta_gets_a_build_with_additive_migrations_and_live_gets_them_first() {
         let sql = "ALTER TABLE public.boards ADD COLUMN category text DEFAULT ''::text NOT NULL;\nUPDATE public.boards SET category = 'misc' WHERE slug IN ('meta', 'random') AND category = '';";
@@ -5078,6 +5301,7 @@ mod tests {
                 api_source: vec![],
                 versions_from,
                 follow: false,
+                stats_follow: false,
                 registry: REGISTRY.into(),
                 live: LiveCfg::default(),
             }),
