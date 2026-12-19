@@ -9,8 +9,9 @@ const frame = read('shared-components/PageFrame.tsx');
 const panel = read('shared-components/UserPanel.tsx');
 const viewMenu = read('app/board/view-menu.tsx');
 
-test('composer buttons reach 44px past their border on phones', () => {
-  assert.match(input, /export const FIELD_BUTTON =\s+'[^']*max-md:after:z-\[1\] max-md:after:-inset-\[3px\] bubble:max-md:h-8 bubble:max-md:after:-inset-\[7px\]'/);
+test('composer buttons reach 44px tall on phones and meet their neighbours mid-gap', () => {
+  assert.match(input, /export const FIELD_BUTTON =\s+'[^']*max-md:after:-inset-\[3px\] bubble:max-md:h-8 bubble:max-md:after:-inset-x-\[3px\] bubble:max-md:after:-inset-y-\[7px\]'/);
+  assert.doesNotMatch(input, /export const FIELD_BUTTON =\s+'[^']*after:z-/);
 });
 
 test('the home crumb reaches 44px on phones', () => {

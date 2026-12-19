@@ -19,7 +19,7 @@ export const FIELD_TAP = 'max-md:-my-0.5 max-md:py-0.5 bubble:max-md:-my-1.5 bub
 export const FIELD_BOX = 'max-md:relative max-md:isolate max-md:min-h-10 max-md:after:absolute max-md:after:-inset-0.5 max-md:after:-z-10';
 
 export const FIELD_BUTTON =
-  'max-md:relative max-md:h-10 max-md:min-h-0 max-md:after:absolute max-md:after:z-[1] max-md:after:-inset-[3px] bubble:max-md:h-8 bubble:max-md:after:-inset-[7px]';
+  'max-md:relative max-md:h-10 max-md:min-h-0 max-md:after:absolute max-md:after:-inset-[3px] bubble:max-md:h-8 bubble:max-md:after:-inset-x-[3px] bubble:max-md:after:-inset-y-[7px]';
 
 export const COMPOSER_SLOT =
   'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary transition-colors duration-100 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none bubble:hover:bg-backgroundTertiary bubble:focus-visible:border-primaryBlue';
