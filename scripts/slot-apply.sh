@@ -137,7 +137,28 @@ node_ssh() {
   ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "$1"
 }
 
+prefetch() {
+  local images name
+  images="$(read_env IMAGES)"
+  [ -n "$images" ] || return 0
+  images="${images%/}/"
+  printf '%s' "$images" | grep -Eq '^[A-Za-z0-9._:/-]+$' || return 0
+  for name in pages api; do
+    case "$name:$seen" in
+      pages:*" frontend "*|api:*" api "*|api:*" stats "*) ;;
+      *) continue ;;
+    esac
+    docker image inspect "${images}nodentity-${name}:${version}" >/dev/null 2>&1 || docker pull -q "${images}nodentity-${name}:${version}" >/dev/null 2>&1 &
+  done
+  wait
+}
+
 case "$seen" in *" frontend "*) pages=1 ;; *) pages=0 ;; esac
+prefetching=""
+if [ "${#edge[@]}" -gt 0 ]; then
+  prefetch &
+  prefetching=$!
+fi
 pulled=0
 if [ -n "$to" ] && { [ "${#roll[@]}" -gt 0 ] || [ "$pages" = 1 ]; }; then
   if ! node_ssh "cd $(printf '%q' "$dir") && sudo git pull --ff-only -q && sudo ./scripts/slop-node --pull $(printf '%q' "$version")"; then
@@ -146,6 +167,11 @@ if [ -n "$to" ] && { [ "${#roll[@]}" -gt 0 ] || [ "$pages" = 1 ]; }; then
   fi
   pulled=1
 fi
+[ -z "$prefetching" ] || wait "$prefetching" || true
+
+prune_edge() {
+  [ "${#edge[@]}" -eq 0 ] || ./scripts/deploy.sh prune >/dev/null 2>&1 || true
+}
 
 side_steps() {
   local what="$1"
@@ -174,7 +200,7 @@ side_deploy() {
 }
 
 if [ "${#edge[@]}" -gt 0 ]; then
-  ./scripts/deploy.sh --images "$version" "${edge[@]}"
+  DEPLOY_PRUNE=later ./scripts/deploy.sh --images "$version" "${edge[@]}"
 fi
 if [ "$cache" = 1 ]; then
   docker compose up -d --no-deps cache
@@ -187,13 +213,16 @@ if [ "$blog" = 1 ]; then
 fi
 
 if [ "${#roll[@]}" -eq 0 ]; then
+  prune_edge
   exit 0
 fi
 
 if [ -z "$to" ]; then
   echo "no SLOTS_NODE_SSH or NODE_PAGES_SSH, so the node is not rolled from here" >&2
+  prune_edge
   exit 0
 fi
 
 csv="$(IFS=,; echo "${roll[*]}")"
 node_ssh "cd $(printf '%q' "$dir") && sudo ./scripts/slop-node --tag $(printf '%q' "$version") --roll $(printf '%q' "$csv")"
+prune_edge

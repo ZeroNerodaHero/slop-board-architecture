@@ -667,6 +667,10 @@ prune_old_images() {
 }
 
 post_deploy_prune() {
+  if [ "${DEPLOY_PRUNE:-}" = later ]; then
+    note "the image prune runs after the rest of this promote"
+    return 0
+  fi
   if [ "$1" -ne 1 ]; then
     say "skipping the image prune: the health check did not pass, so every image stays for a rollback"
     return 0
@@ -1365,7 +1369,11 @@ pull_targets() {
   local need s; need="$(target_pulls)"
   [ -n "$need" ] || return 0
   say "pulling every image first, so nothing changes unless all are here: $need"
-  for s in $need; do build_one "$s"; done
+  local -a pids=()
+  for s in $need; do build_one "$s" & pids+=("$!"); done
+  local p failed=0
+  for p in "${pids[@]}"; do wait "$p" || failed=1; done
+  [ "$failed" = 0 ] || die "not every image could be pulled (above), nothing changed"
 }
 
 redeploy_targets() {

@@ -105,7 +105,7 @@ lacks "the edge step never ran" "$(cat "$D/log")" "deploy.sh"
 lacks "nor the roll" "$(cat "$D/log")" "--roll"
 reset nodepull
 apply promote main v810 frontend api chat >/dev/null 2>&1 || bad "promote with the images there"
-is_eq "pull, edge, roll in that order" "$(sed -E 's/.*(--pull|--images|--roll).*/\1/' "$D/log" | xargs)" "--pull --images --roll"
+is_eq "pull, edge, roll, then the prune" "$(sed -E 's/.*(--pull|--images|--roll| prune).*/\1/' "$D/log" | xargs)" "--pull --images --roll prune"
 has "the pull names the version" "$(cat "$D/log")" "slop-node --pull v810"
 reset
 apply main main v810 voice >/dev/null 2>&1 || bad "a voice only run"
