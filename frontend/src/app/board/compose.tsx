@@ -2,7 +2,9 @@ import {
   RiAlertLine,
   RiArrowRightLine,
   RiArrowUpLine,
+  RiCheckLine,
   RiCloseLine,
+  RiComputerLine,
   RiDeleteBinLine,
   RiFileLine,
   RiImageLine,
@@ -38,6 +40,9 @@ import { useNavigate } from 'react-router-dom'
 import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, FILE_ACCEPT, PICTURE_ACCEPT, refusalOf } from '@/app/board/files'
+import { Ago } from '@/app/board/clock'
+import { dropDraft, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, subscribeDrafts, takeResume, thumbOf } from '@/app/board/drafts'
+import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
 import { humanSlotNext, leadOf, leadsThread, noticeOf, overFiles } from '@/app/board/new-thread'
 import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
@@ -181,10 +186,42 @@ export const BoardDropZone = forwardRef(function BoardDropZone(
 
 interface Held {
   key: string
-  file: File
+  file: File | { name: string }
   kind: BoardKind
   url: string
   id: string | null
+  thumb?: string | null
+  gone?: boolean
+}
+
+export interface DraftPlace {
+  id: string | null
+  boardTitle: string
+  slug?: string
+  title?: string
+}
+
+const REDO = 're-add expired images'
+const AUTOSAVE_MS = 600
+
+const isFile = (file: Held['file']): file is File => file instanceof File
+
+const live = new Map<string, File>()
+
+function heldOf(media: readonly DraftMedia[]): Held[] {
+  return media.map((item) => {
+    const file = live.get(item.key)
+    if (file) return { key: item.key, file, kind: item.kind, url: URL.createObjectURL(file), id: item.id, thumb: item.thumb }
+    return { key: item.key, file: { name: item.name }, kind: item.kind, url: item.thumb ?? '', id: item.id, thumb: item.thumb, gone: !item.id }
+  })
+}
+
+function mediaOf(files: readonly Held[]): DraftMedia[] {
+  return files.map((item) => ({ key: item.key, kind: item.kind, name: item.file.name, thumb: item.thumb ?? null, id: item.gone ? null : item.id }))
+}
+
+function signOf(subject: string, text: string, files: readonly Held[]): string {
+  return JSON.stringify([subject, text, files.map((item) => [item.key, item.id, !!item.thumb, !!item.gone])])
 }
 
 type Draft = Pick<WriteBody, 'text' | 'imageIds' | 'fileId' | 'audioId'>
@@ -265,6 +302,8 @@ function useDraft({
   seed,
   take,
   keep,
+  place,
+  subject = '',
   onSend
 }: {
   mode: 'thread' | 'reply'
@@ -272,6 +311,8 @@ function useDraft({
   seed?: File | null
   take: TakeToken
   keep?: string
+  place?: DraftPlace | null
+  subject?: string
   onSend: (draft: Draft, postAs: () => Promise<PostAsBody>) => Promise<unknown>
 }) {
   const account = useAccount()
@@ -279,8 +320,19 @@ function useDraft({
   const stored = useSyncExternalStore(subscribePostAs, () => readPostAs(board), () => false)
   const shown = shownOf(me, stored)
   const boardDrop = useContext(BoardAttachContext)
-  const [text, setText] = useState(() => (keep ? takeStranded(keep) : null) ?? '')
-  const [files, setFiles] = useState<Held[]>([])
+  const [opened] = useState(() => (place?.id ? findDraft(place.id) : null))
+  const [text, setText] = useState(() => (keep ? takeStranded(keep) : null) ?? opened?.text ?? '')
+  const [start] = useState(() => {
+    const held = heldOf(opened?.media ?? [])
+    return { held, sign: signOf(opened?.subject ?? '', opened?.text ?? '', held) }
+  })
+  const [files, setFiles] = useState<Held[]>(start.held)
+  const [draftId, setDraftId] = useState<string | null>(opened?.id ?? null)
+  const [savedAt, setSavedAt] = useState<number | null>(opened?.at ?? null)
+  const [savedSign, setSavedSign] = useState(start.sign)
+  const sending = useRef(false)
+  const dropped = useRef(false)
+  const lifting = useRef(new Set<string>())
   const [voice, setVoice] = useState<{ clip: RecordedClip; id: string } | null>(null)
   const [flash, setFlash] = useState<ComposerFlash | null>(null)
   const [busy, setBusy] = useState(false)
@@ -333,9 +385,18 @@ function useDraft({
           }
           return [{ key: crypto.randomUUID(), file, kind, url: URL.createObjectURL(file), id: null }]
         })
-      ).then((lists) => hold(lists.flat(), mode === 'thread' && !refusedAny))
+      ).then((lists) => {
+        hold(lists.flat(), mode === 'thread' && !refusedAny)
+        for (const item of lists.flat()) if (isFile(item.file)) live.set(item.key, item.file)
+        if (!place) return
+        for (const item of lists.flat())
+          if (isFile(item.file))
+            void thumbOf(item.file, item.kind).then((thumb) => {
+              if (thumb) setFiles((prev) => prev.map((one) => (one.key === item.key ? { ...one, thumb } : one)))
+            })
+      })
     },
-    [hold, mode]
+    [hold, mode, place]
   )
 
   useEffect(() => {
@@ -359,8 +420,79 @@ function useDraft({
 
   const ready = !busy && (mode === 'thread' ? files.length > 0 : text.trim().length > 0 || files.length > 0 || !!recorder.clip)
 
+  const sign = signOf(subject, text, files)
+  const blankNow = !subject.trim() && !text.trim() && files.length === 0
+  const saving = !!place && sign !== savedSign && !(blankNow && !draftId)
+
+  const lift = (list: Held[]) => {
+    if (typeof store.get(meAtom) !== 'string') return
+    for (const item of list) {
+      if (item.id || item.gone || !isFile(item.file) || lifting.current.has(item.key)) continue
+      const file = item.file
+      lifting.current.add(item.key)
+      void (item.kind === 'image' ? uploadImage(file) : uploadFile(file))
+        .then(({ id: made }) => setFiles((prev) => prev.map((held) => (held.key === item.key && !held.id ? { ...held, id: made } : held))))
+        .catch(() => undefined)
+        .finally(() => lifting.current.delete(item.key))
+    }
+  }
+
+  const commit = () => {
+    if (!place || sending.current || dropped.current) return
+    setSavedSign(sign)
+    if (blankNow) {
+      if (draftId) dropDraft(draftId)
+      if (mode === 'thread') setDraftId(null)
+      setSavedAt(null)
+      return
+    }
+    const id = draftId ?? place.id ?? crypto.randomUUID()
+    const at = Date.now()
+    saveDraft({ id, mode, board, boardTitle: place.boardTitle, slug: place.slug, title: place.title, subject, text, media: mediaOf(files), at })
+    setDraftId(id)
+    setSavedAt(at)
+    lift(files)
+  }
+
+  const commitRef = useRef(commit)
+  useLayoutEffect(() => {
+    commitRef.current = commit
+  })
+
+  useEffect(() => {
+    if (!saving) return
+    const timer = window.setTimeout(() => commitRef.current(), AUTOSAVE_MS)
+    return () => window.clearTimeout(timer)
+  }, [saving, sign])
+
+  useEffect(
+    () => () => {
+      if (!sending.current) commitRef.current()
+    },
+    []
+  )
+
+  const load = (draft: SavedDraft | null) => {
+    dropped.current = false
+    for (const item of filesRef.current) URL.revokeObjectURL(item.url)
+    const held = heldOf(draft?.media ?? [])
+    setSavedSign(signOf(draft?.subject ?? '', draft?.text ?? '', held))
+    setFiles(held)
+    setText(draft?.text ?? '')
+    setDraftId(draft?.id ?? null)
+    setSavedAt(draft?.at ?? null)
+    setFlash(null)
+  }
+
+  const forget = () => {
+    if (draftId) dropDraft(draftId)
+    load(null)
+    dropped.current = true
+  }
+
   const upload = async (item: Held, fresh: boolean): Promise<string> => {
     if (item.id && !fresh) return item.id
+    if (!isFile(item.file)) throw new Error(REDO)
     const { id: made } = item.kind === 'image' ? await uploadImage(item.file, await take()) : await uploadFile(item.file, await take())
     setFiles((prev) => prev.map((held) => (held.key === item.key ? { ...held, id: made } : held)))
     return made
@@ -392,31 +524,47 @@ function useDraft({
       return
     }
     if (mode === 'reply' && text.trim().length === 0 && files.length === 0 && !clip) return
+    if (files.some((item) => item.gone)) {
+      fail(REDO)
+      return
+    }
     setBusy(true)
+    sending.current = true
     const pressed = shown
     const remembered = files.some((item) => item.id) || (!!clip && voice?.clip === clip)
+    const kept = draftId
     try {
       const later = await send(clip, false, pressed).catch((err: unknown) => {
         if (!remembered || !STALE_UPLOAD.has(errorCodeOf(err) ?? '')) throw err
+        if (files.some((item) => !isFile(item.file))) {
+          setFiles((prev) => prev.map((held) => (isFile(held.file) ? { ...held, id: null } : { ...held, id: null, gone: true })))
+          throw new Error(REDO)
+        }
         setFiles((prev) => prev.map((held) => ({ ...held, id: null })))
         setVoice(null)
         return send(clip, true, pressed)
       })
       if (clip) recorder.discard()
+      if (kept) dropDraft(kept)
       for (const item of files) URL.revokeObjectURL(item.url)
+      setSavedSign(signOf('', '', []))
       setFiles([])
       setVoice(null)
       setText('')
+      setDraftId(null)
+      setSavedAt(null)
       fail(later ? failureOf(later) : null)
     } catch (err) {
       const changed = postAsChanged(err)
       if (changed && !(err instanceof PostAsChanged)) freshMe()
       if (clip) recorder.restore(clip)
-      if (!here.current && keep) strand(keep, text, changed ? CHANGED : failureOf(err))
+      if (err instanceof Error && err.message === REDO) fail(REDO)
+      else if (!here.current && keep) strand(keep, text, changed ? CHANGED : failureOf(err))
       else if (changed) fail(CHANGED)
       else if (mode === 'reply') fail(failureOf(err))
       else if (!isVpn(err)) fail(failureOf(err) ?? HUMAN_GONE.message)
     } finally {
+      sending.current = false
       setBusy(false)
     }
   }
@@ -445,7 +593,7 @@ function useDraft({
     })
   }
 
-  const pictures: PendingPicture[] = files.map((item) => ({ key: item.key, file: item.file, previewUrl: item.url, status: 'ready' }))
+  const pictures: PendingPicture[] = files.flatMap((item) => (isFile(item.file) ? [{ key: item.key, file: item.file, previewUrl: item.url, status: 'ready' as const }] : []))
 
   return {
     account,
@@ -469,6 +617,13 @@ function useDraft({
     paste,
     removeFile,
     clearFiles,
+    blank: blankNow,
+    draftId,
+    savedAt,
+    saving,
+    saveNow: commit,
+    load,
+    forget,
     over: boardDrop?.over ?? false
   }
 }
@@ -485,6 +640,7 @@ function BoardComposer({
   onTray,
   onClearReply,
   keep,
+  place,
   onSend
 }: {
   id: string
@@ -498,10 +654,11 @@ function BoardComposer({
   onTray?: (open: boolean) => void
   onClearReply?: () => void
   keep?: string
+  place?: DraftPlace
   onSend: (draft: Draft, postAs: () => Promise<PostAsBody>) => Promise<unknown>
 }) {
   const { account, me, shown, stored, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, over } =
-    useDraft({ mode, board, seed, take, keep, onSend })
+    useDraft({ mode, board, seed, take, keep, place, onSend })
   const textRef = useRef<ComposerElement | null>(null)
   const trayOpen = files.length > 0
 
@@ -539,13 +696,14 @@ function BoardComposer({
     >
       {files.map((item) => (
         <AttachTile key={item.key}>
-          {item.kind === 'image' ? (
-            <img src={item.url} alt="" className="h-full w-full object-cover" />
-          ) : item.kind === 'video' ? (
+          {item.kind === 'image' && item.url ? (
+            <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
+          ) : item.kind === 'video' && isFile(item.file) ? (
             <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
           ) : (
             <span className="flex h-full w-full items-center justify-center px-1 text-center text-xs text-textSecondary">{item.file.name}</span>
           )}
+          {item.gone && <GoneMark />}
           <Tooltip content="remove">
             <button
               type="button"
@@ -719,6 +877,10 @@ function TileRemove({ onRemove }: { onRemove: () => void }) {
   )
 }
 
+function GoneMark() {
+  return <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-background/85 py-0.5 text-center font-code text-[10px] leading-[normal] text-decrease">re-add</span>
+}
+
 function VoiceClock({ ms }: { ms: number }) {
   return <span className="tabular-nums text-textTertiary">{voiceClock(ms).now}</span>
 }
@@ -751,7 +913,14 @@ export function NewThreadDialog({
   const pressedBackdrop = useRef(false)
   const imageRef = useRef<HTMLInputElement | null>(null)
   const docRef = useRef<HTMLInputElement | null>(null)
-  const [subject, setSubject] = useState('')
+  const [resumeId] = useState(() => takeResume(board))
+  const drafts = useSyncExternalStore(subscribeDrafts, readDrafts, readDrafts)
+  const [tab, setTab] = useState<'new' | 'drafts'>(() => (!initialFile && !resumeId && readDrafts().length > 0 ? 'drafts' : 'new'))
+  const [pickedId, setPickedId] = useState<string | null>(() => readDrafts()[0]?.id ?? null)
+  const [asking, setAsking] = useState<'leave' | SavedDraft | null>(null)
+  const [stashed, setStashed] = useState(false)
+  const [subject, setSubject] = useState(() => (resumeId ? findDraft(resumeId)?.subject : null) ?? '')
+  const place = useMemo(() => ({ id: resumeId, boardTitle }), [resumeId, boardTitle])
   const [vpn, setVpn] = useState(false)
   const [tried, setTried] = useState(false)
   const [shakeAt, setShakeAt] = useState(0)
@@ -765,6 +934,8 @@ export function NewThreadDialog({
     board,
     seed: initialFile,
     take: human.take,
+    place,
+    subject,
     onSend: async (sent, postAs) => {
       const made = await openThread(board, { subject: subject.trim(), ...sent, turnstileToken: await human.take(), ...(await postAs()) })
       void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
@@ -779,7 +950,7 @@ export function NewThreadDialog({
     const dialog = dialogRef.current
     if (!dialog || dialog.open) return
     dialog.showModal()
-    focusOnOpen(dialog, '#thread-subject')
+    focusOnOpen(dialog, dialog.querySelector('#thread-subject') ? '#thread-subject' : '#thread-tab-drafts')
     return () => {
       if (dialog.open) dialog.close()
     }
@@ -791,12 +962,66 @@ export function NewThreadDialog({
   useSheetBack(onClose)
 
   const close = () => dialogRef.current?.close()
+  const onNew = tab === 'new'
+  const leave = () => {
+    if (!onNew || draft.blank || draft.busy) close()
+    else setAsking('leave')
+  }
   const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
     pressedBackdrop.current = e.target === e.currentTarget
   }
   const onClick = (e: MouseEvent<HTMLDialogElement>) => {
-    if (pressedBackdrop.current && e.target === e.currentTarget) close()
+    if (pressedBackdrop.current && e.target === e.currentTarget) leave()
   }
+
+  const picked = drafts.find((item) => item.id === pickedId) ?? null
+  const showTab = (next: 'new' | 'drafts') => {
+    if (next === 'drafts' && !picked) setPickedId(drafts.find((item) => item.id === draft.draftId)?.id ?? drafts[0]?.id ?? null)
+    setTab(next)
+  }
+  const blank = () => {
+    draft.saveNow()
+    draft.load(null)
+    setSubject('')
+    setTried(false)
+    setTab('new')
+  }
+  const resume = (saved: SavedDraft) => {
+    draft.saveNow()
+    if (saved.mode === 'reply' && saved.slug) {
+      onClose()
+      navigate(`/board/${saved.board}/${saved.slug}`)
+      return
+    }
+    if (saved.board !== board) {
+      resumeLater(saved.board, saved.id)
+      navigate(`/board/${saved.board}`)
+      return
+    }
+    draft.load(saved)
+    setSubject(saved.subject)
+    setTried(false)
+    setTab('new')
+  }
+  const remove = (saved: SavedDraft) => {
+    const at = drafts.findIndex((item) => item.id === saved.id)
+    const next = drafts[at + 1] ?? drafts[at - 1] ?? null
+    dropDraft(saved.id)
+    if (saved.id === draft.draftId) {
+      draft.load(null)
+      setSubject('')
+    }
+    if (saved.id === pickedId) setPickedId(next?.id ?? null)
+  }
+  const stash = () => {
+    draft.saveNow()
+    setStashed(true)
+  }
+  useEffect(() => {
+    if (!stashed) return
+    const timer = window.setTimeout(() => setStashed(false), 1300)
+    return () => window.clearTimeout(timer)
+  }, [stashed])
 
   const recorder = draft.recorder
   const postName = draft.shown
@@ -858,31 +1083,62 @@ export function NewThreadDialog({
       aria-labelledby="new-thread-title"
       onPointerDown={onPointerDown}
       onClick={onClick}
+      onCancel={(e) => {
+        e.preventDefault()
+        if (!asking) leave()
+      }}
       onClose={onClose}
       className={cn(
-        'm-auto hidden max-h-[calc(100dvh-2rem)] w-[min(520px,calc(100vw-3rem))] flex-col overflow-y-auto border border-secondaryStroke bg-backgroundSecondary p-0 text-[13px] leading-[1.45] text-textPrimary backdrop:bg-black/60 open:flex md:rounded-panel lg:w-[880px]',
+        'm-auto hidden max-h-[calc(100dvh-2rem)] w-[min(520px,calc(100vw-3rem))] flex-col overflow-y-auto border border-secondaryStroke bg-backgroundSecondary p-0 text-[13px] leading-[1.45] text-textPrimary backdrop:bg-black/60 open:flex md:rounded-panel lg:w-[min(1040px,calc(100vw-3rem))]',
         SHEET_DIALOG
       )}
     >
       <div className="relative flex min-h-0 flex-col rounded-[inherit] [html[data-keyboard]_&]:shrink-0" onPaste={draft.paste} {...drop.handlers}>
-        <SheetGrab onDismiss={close} />
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-primaryStroke pl-4 pr-3">
-          <h2 id="new-thread-title" className="flex items-center gap-2.5 text-sm font-semibold leading-none">
-            <span aria-hidden className="h-4 w-[3px] bg-primaryBlue" />
+        <SheetGrab onDismiss={leave} />
+        <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-primaryStroke pl-5 pr-3 max-md:h-[52px] max-md:pl-4 max-md:pr-1.5">
+          <h2 id="new-thread-title" className="flex min-w-0 items-center gap-2.5 text-sm font-semibold leading-none">
+            <span aria-hidden className="h-4 w-[3px] shrink-0 bg-primaryBlue" />
             new thread
-            <span className="font-code text-xs font-normal text-textTertiary">{`/${boardTitle}/`}</span>
+            <span className="truncate font-code text-xs font-normal text-textTertiary">{onNew ? `/${boardTitle}/` : 'all boards'}</span>
+            <span className={cn('shrink-0 rounded-control border border-secondaryStroke bg-background px-1.5 py-0.5 font-code text-[11px] font-normal leading-[normal] text-caution', !(onNew && draft.draftId) && 'invisible')}>
+              draft
+            </span>
           </h2>
-          <Button id="new-thread-close" size="sm" data-icon14="" aria-label="close" onClick={close} className={cn('h-[30px] w-[30px] shrink-0 p-0', SHEET_CLOSE)}>
-            <RiCloseLine size={14} aria-hidden />
+          <Button id="new-thread-close" size="sm" data-icon14="" aria-label="close" onClick={leave} className={cn('h-9 w-9 shrink-0 p-0', SHEET_CLOSE)}>
+            <RiCloseLine size={16} aria-hidden />
           </Button>
         </div>
+        <div role="tablist" aria-label="new thread" className="flex h-11 shrink-0 gap-1 border-b border-primaryStroke px-3 max-md:h-12">
+          {(['new', 'drafts'] as const).map((name) => (
+            <button
+              key={name}
+              id={`thread-tab-${name}`}
+              type="button"
+              role="tab"
+              aria-selected={tab === name}
+              onClick={() => showTab(name)}
+              className={cn(
+                '-mb-px flex items-center gap-2 rounded-control border-b-2 px-3 font-code text-[13px] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue',
+                tab === name ? 'border-primaryBlue text-textPrimary' : 'border-transparent text-textTertiary hover:text-textSecondary'
+              )}
+            >
+              {name}
+              {name === 'drafts' && (
+                <span className="rounded-control border border-secondaryStroke bg-backgroundTertiary px-1.5 font-code text-[11px] leading-[18px] text-textSecondary tabular-nums">{drafts.length}</span>
+              )}
+            </button>
+          ))}
+        </div>
+        {!onNew && (
+          <DraftsPane drafts={drafts} picked={picked} openId={draft.draftId} onPick={(saved) => setPickedId(saved.id)} onResume={resume} onDelete={setAsking} onBlank={blank} />
+        )}
         <form
           className="flex min-h-0 flex-col [html[data-keyboard]_&]:shrink-0"
           onSubmit={(e: FormEvent) => {
             e.preventDefault()
           }}
         >
-          <div className="min-h-0 overflow-y-auto overscroll-contain [html[data-keyboard]_&]:shrink-0 [html[data-keyboard]_&]:overflow-visible lg:grid lg:h-[420px] lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)]">
+          <div className="min-h-0 overflow-y-auto overscroll-contain [html[data-keyboard]_&]:shrink-0 [html[data-keyboard]_&]:overflow-visible lg:grid lg:h-[460px] lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)] [&[hidden]]:hidden" role="tabpanel" aria-labelledby="thread-tab-new" hidden={!onNew}>
             <div className="flex min-w-0 flex-col gap-2.5 px-4 py-3.5 lg:min-h-0">
               <div>
                 <div className={LABEL}>
@@ -1018,13 +1274,14 @@ export function NewThreadDialog({
             <ThreadPreview boardTitle={boardTitle} subject={subject} text={draft.text} lead={lead} name={postName} />
           </div>
           <div
+            data-tab={tab}
             className={cn(
-              'flex shrink-0 flex-col items-center gap-2 border-t border-primaryStroke px-4 py-3 max-md:gap-1 max-md:pt-1 lg:grid lg:h-[93px] lg:items-center lg:gap-3.5 lg:py-0',
+              'flex shrink-0 flex-col items-center gap-2 border-t border-primaryStroke px-4 py-3 max-md:gap-1 max-md:pt-1 lg:grid lg:h-[93px] lg:items-center lg:gap-3.5 lg:py-0 group/foot',
               humanSlot ? 'lg:grid-cols-[302px_minmax(0,1fr)_auto]' : 'lg:grid-cols-[minmax(0,1fr)_auto]'
             )}
           >
             {humanSlot && (
-              <div id="thread-human-slot" className="h-[65px] w-[302px] max-w-full overflow-hidden">
+              <div id="thread-human-slot" className="h-[65px] w-[302px] max-w-full group-data-[tab=drafts]/foot:max-lg:hidden group-data-[tab=drafts]/foot:lg:invisible overflow-hidden">
                 {human.widget}
               </div>
             )}
@@ -1035,16 +1292,65 @@ export function NewThreadDialog({
                 className={cn(
                   'inline-flex h-[30px] max-w-full items-center gap-2 rounded-control border px-2.5 font-code text-xs',
                   notice?.tone === 'hint' ? 'border-primaryStroke text-textTertiary' : 'border-decrease/[0.45] bg-decrease/[0.08] text-decrease',
-                  !notice && 'invisible'
+                  !notice && 'invisible',
+                  !notice && 'absolute'
                 )}
               >
                 {notice?.tone === 'bad' && <RiAlertLine aria-hidden size={14} className="shrink-0" />}
                 <span className="truncate">{notice?.words}</span>
               </div>
+              <div
+                id="thread-draft-status"
+                className={cn('flex min-w-0 items-center justify-center gap-3.5 whitespace-nowrap font-code text-xs text-textTertiary', notice && 'hidden')}
+              >
+                {onNew && draft.saving && <span>saving...</span>}
+                {onNew && !draft.saving && draft.savedAt !== null && (
+                  <span className="text-increase">
+                    saved <Ago at={draft.savedAt} />
+                  </span>
+                )}
+                {typeof me !== 'string' && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <RiComputerLine aria-hidden size={14} className="shrink-0" />
+                    this device only
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="flex w-full items-center gap-2 lg:w-auto">
-              <Button id="thread-cancel" size="sm" onClick={close} className="h-[30px] flex-1 py-0 text-xs font-normal lg:flex-none">
+            <div className={cn('flex w-full items-center gap-2 lg:w-auto', onNew && 'hidden')}>
+              <Tooltip content="delete draft">
+                <Button id="thread-draft-delete" size="sm" data-icon14="" aria-label="delete draft" disabled={!picked} onClick={() => picked && setAsking(picked)} className={TRASH}>
+                  <RiDeleteBinLine aria-hidden size={14} />
+                </Button>
+              </Tooltip>
+              <Button id="thread-drafts-close" size="sm" onClick={close} className="h-[30px] flex-1 py-0 text-xs font-normal max-md:h-11 lg:flex-none">
+                close
+              </Button>
+              <Button
+                id="thread-resume"
+                size="sm"
+                variant="primary"
+                disabled={!picked}
+                onClick={() => picked && resume(picked)}
+                className="h-[30px] min-w-[124px] flex-1 gap-1.5 py-0 text-xs max-md:h-11 lg:flex-none"
+              >
+                <RiArrowRightLine aria-hidden size={14} />
+                {picked && picked.id === draft.draftId ? 'back to editing' : 'resume'}
+              </Button>
+            </div>
+            <div className={cn('flex w-full items-center gap-2 lg:w-auto', !onNew && 'hidden')}>
+              <Button id="thread-cancel" size="sm" onClick={leave} className="h-[30px] flex-1 py-0 text-xs font-normal lg:flex-none">
                 cancel
+              </Button>
+              <Button id="thread-save" size="sm" disabled={draft.blank} onClick={stash} className="h-[30px] min-w-[92px] flex-1 gap-1.5 py-0 text-xs font-normal lg:flex-none">
+                {stashed ? (
+                  <>
+                    <RiCheckLine aria-hidden size={14} />
+                    saved
+                  </>
+                ) : (
+                  'save draft'
+                )}
               </Button>
               <Button
                 id="thread-send"
@@ -1061,6 +1367,23 @@ export function NewThreadDialog({
             </div>
           </div>
         </form>
+        {asking === 'leave' && (
+          <KeepDraftDialog
+            subject={subject}
+            onDiscard={() => {
+              draft.forget()
+              setAsking(null)
+              close()
+            }}
+            onKeep={() => {
+              draft.saveNow()
+              setAsking(null)
+              close()
+            }}
+            onStay={() => setAsking(null)}
+          />
+        )}
+        {asking && asking !== 'leave' && <DeleteDraftDialog draft={asking} onDelete={() => remove(asking)} onClose={() => setAsking(null)} />}
         {drop.over && (
           <div
             id="new-thread-drop"
@@ -1079,6 +1402,7 @@ export function NewThreadDialog({
 export function ReplyComposer({
   board,
   slug,
+  title,
   reply,
   quoteAt,
   take,
@@ -1089,6 +1413,7 @@ export function ReplyComposer({
 }: {
   board: string
   slug: string
+  title: string
   reply: ReplyTarget | null
   quoteAt?: { id: number; n: number } | null
   take: TakeToken
@@ -1104,6 +1429,7 @@ export function ReplyComposer({
       here.current = false
     }
   }, [])
+  const place = useMemo(() => ({ id: replyDraftId(board, slug), boardTitle: board, slug, title }), [board, slug, title])
   return (
     <BoardComposer
       id="reply"
@@ -1116,6 +1442,7 @@ export function ReplyComposer({
       onTray={onTray}
       onClearReply={onClearReply}
       keep={`${board}:${slug}`}
+      place={place}
       onSend={async (draft, postAs) => {
         const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take(), ...(await postAs()) })
         takePost(board, slug, made.post)

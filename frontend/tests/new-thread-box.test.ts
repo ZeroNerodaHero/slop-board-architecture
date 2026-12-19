@@ -28,7 +28,7 @@ test('the footer reserves the human check and the notice from the first frame', 
 })
 
 test('the split keeps its height so a long post cannot push the footer', () => {
-  assert.match(dialog, /lg:h-\[420px\] lg:grid-cols-2 lg:grid-rows-\[minmax\(0,1fr\)\]/)
+  assert.match(dialog, /lg:h-\[460px\] lg:grid-cols-2 lg:grid-rows-\[minmax\(0,1fr\)\]/)
   assert.match(preview, /min-h-0 flex-1 flex-col gap-2 overflow-y-auto/)
 })
 
@@ -203,7 +203,7 @@ test('on phones the footer band above the buttons is the one-line notice slot', 
 
 test('the fields scroll and the buttons stay pinned when the sheet is short', () => {
   assert.match(dialog, /<form\s+className="flex min-h-0 flex-col \[html\[data-keyboard\]_&\]:shrink-0"/)
-  assert.match(dialog, /<div className="min-h-0 overflow-y-auto overscroll-contain \[html\[data-keyboard\]_&\]:shrink-0 \[html\[data-keyboard\]_&\]:overflow-visible lg:grid lg:h-\[420px\]/)
+  assert.match(dialog, /<div className="min-h-0 overflow-y-auto overscroll-contain \[html\[data-keyboard\]_&\]:shrink-0 \[html\[data-keyboard\]_&\]:overflow-visible lg:grid lg:h-\[460px\]/)
   assert.match(dialog, /'flex shrink-0 flex-col items-center gap-2 border-t border-primaryStroke px-4/)
 })
 
