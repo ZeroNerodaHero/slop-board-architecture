@@ -1110,11 +1110,7 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     let images = chosen_images(body.image_id, body.image_ids)?;
     let audio = chosen_audio(body.audio_id)?;
     let file = chosen_file(body.file_id)?;
-    let video_poster: Option<Uuid> = match file {
-        Some(id) if images.is_empty() => sqlx::query_scalar("SELECT poster FROM board_post_files WHERE id = $1 AND kind = 'video'").bind(id).fetch_optional(&s.db).await?.flatten(),
-        _ => None,
-    };
-    if !leads_thread(images.len(), video_poster.is_some()) {
+    if images.is_empty() && file.is_none() {
         return Err(coded(StatusCode::BAD_REQUEST, "image or video required", "image_required"));
     }
     let text = body.text.unwrap_or_default();
@@ -1133,12 +1129,22 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     let net = crate::net_hash::net_hash(&s.db, &ip).await?;
     let mut tx = s.db.begin().await?;
     sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(board.0).execute(&mut *tx).await?;
+    let video_poster = match file {
+        Some(id) if images.is_empty() => {
+            let held = hold_file(&mut tx, id, &poster.hash).await?;
+            held.poster.filter(|_| held.kind == "video")
+        }
+        _ => None,
+    };
     let held = claim_images(&mut tx, &images, &slug, &poster.hash).await?;
     let voice = match audio {
         Some(id) => Some(claim_audio(&mut tx, id, &slug, &poster.hash).await?),
         None => None,
     };
     let (bump_limit, auto_archive): (i32, bool) = sqlx::query_as("SELECT bump_limit, auto_archive FROM boards WHERE id = $1").bind(board.0).fetch_one(&mut *tx).await?;
+    if !leads_thread(held.len(), video_poster.is_some()) {
+        return Err(coded(StatusCode::BAD_REQUEST, "image or video required", "image_required"));
+    }
     let lead = held.first().map(|image| image.id).or(video_poster);
     let (thread_id, thread_slug) = insert_thread(&mut tx, board.0, subject, poster.account, &poster.hash, bump_limit, auto_archive, &excerpt_of(&text), lead, held.len() as i32).await?;
     let anon = ensure_anon(&mut tx, thread_id, &poster.hash).await?;
@@ -1347,7 +1353,7 @@ async fn claim_audio(tx: &mut Transaction<'_, Postgres>, id: Uuid, channel: &str
     Ok(HeldAudio { id, duration_ms, peaks })
 }
 
-async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, channel: &str, hash: &[u8]) -> Result<HeldFile, ApiError> {
+async fn hold_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, hash: &[u8]) -> Result<HeldFile, ApiError> {
     let row = sqlx::query(&format!("SELECT {FILE_COLS}, f.posted_at, f.claim_poster_hash, f.claim_expires_at FROM board_post_files f WHERE f.id = $1 FOR UPDATE"))
         .bind(id)
         .fetch_optional(&mut **tx)
@@ -1362,7 +1368,11 @@ async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, ch
     if posted.is_some() || exp.is_none_or(|t| t <= Utc::now()) {
         return Err(coded(StatusCode::CONFLICT, "file already used", "file_used"));
     }
-    let file = HeldFile::from_row(&row)?;
+    Ok(HeldFile::from_row(&row)?)
+}
+
+async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, channel: &str, hash: &[u8]) -> Result<HeldFile, ApiError> {
+    let file = hold_file(tx, id, hash).await?;
     let n = sqlx::query(
         "UPDATE board_post_files SET post_id = $2, posted_at = now()
          WHERE id = $1 AND posted_at IS NULL AND post_id IS NULL AND claim_poster_hash = $3 AND claim_expires_at > now() AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = $1)",

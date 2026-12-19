@@ -94,7 +94,7 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
   const rows = visualRows(lines, 60)
   const image = card.thumb
   const tail = replies
-    .filter((post) => post.text.trim() || post.images.length > 0)
+    .filter((post) => post.text.trim() || postLead(post).thumb)
     .slice(0, 6)
     .map((post) => ({ id: post.postId, text: opLines(post.text, 280).join(' '), image: postLead(post).thumb }))
   return {
