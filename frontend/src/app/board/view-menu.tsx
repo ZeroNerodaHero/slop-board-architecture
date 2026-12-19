@@ -6,6 +6,7 @@ import { BoardError, failureOf } from '@/app/board/failure'
 import { useFilters } from '@/app/board/prefs'
 import { type BoardSort, type BoardView, setSort, setView, useViewPrefs } from '@/app/board/view-prefs'
 import { wordOk } from '@/contracts/board-filters'
+import { type Keyboard, watchKeyboard } from '@/infra/keyboard'
 import { MOBILE_QUERY } from '@/infra/mobile'
 import { buttonClassName } from '@/shared-components/Button'
 import { RAIL_BUTTON, RAIL_ICON } from '@/shared-components/FriendsSkeleton'
@@ -57,6 +58,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
   useLayoutEffect(() => {
     const el = pop.current
     if (!open || !el) return
+    let kb: Keyboard | null = null
     const place = () => {
       const a = button.current?.getBoundingClientRect()
       if (!a) return
@@ -64,6 +66,17 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
       const vh = document.documentElement.clientHeight
       const phone = window.matchMedia(MOBILE_QUERY).matches
       el.style.maxHeight = ''
+      if (phone && kb?.keyboard) {
+        const lo = kb.top + EDGE
+        const hi = kb.top + kb.height - EDGE
+        const top = Math.max(lo, Math.min(a.bottom + GAP, hi - el.scrollHeight))
+        el.style.top = `${top}px`
+        el.style.bottom = ''
+        el.style.maxHeight = `${Math.max(0, hi - top)}px`
+        el.style.left = `${PHONE_INSET}px`
+        el.style.right = `${PHONE_INSET}px`
+        return
+      }
       const below = vh - a.bottom - GAP - EDGE
       const above = a.top - GAP - EDGE
       const up = el.scrollHeight > below && above > below
@@ -82,8 +95,16 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
     place()
     const first = el.querySelector<HTMLElement>('[aria-checked="true"]') ?? el.querySelector<HTMLElement>('button')
     first?.focus({ preventScroll: true })
-    window.addEventListener('scroll', place, true)
+    const scrolled = (e: Event) => {
+      if (e.target instanceof Node && el.contains(e.target)) return
+      place()
+    }
+    window.addEventListener('scroll', scrolled, true)
     window.addEventListener('resize', place)
+    const unwatch = watchKeyboard((now) => {
+      kb = now
+      place()
+    })
     const outside = (e: PointerEvent) => {
       if (!(e.target instanceof Node)) return
       if (pop.current?.contains(e.target) || button.current?.contains(e.target)) return
@@ -97,8 +118,9 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('keydown', escape)
     return () => {
-      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('scroll', scrolled, true)
       window.removeEventListener('resize', place)
+      unwatch()
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('keydown', escape)
     }
@@ -156,7 +178,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
             role="dialog"
             aria-label="view options"
             onKeyDown={keys}
-            className="fixed flex w-[300px] flex-col overflow-y-auto rounded-panel border border-secondaryStroke bg-backgroundSecondary p-1.5 text-sm max-md:w-auto"
+            className="fixed flex w-[300px] flex-col overflow-y-auto overscroll-contain rounded-panel border border-secondaryStroke bg-backgroundSecondary p-1.5 text-sm max-md:w-auto [&>*]:shrink-0"
           >
             {!archived && (
               <>
