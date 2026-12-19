@@ -37,6 +37,19 @@ pub(crate) struct Entry {
     close_byte: usize,
 }
 
+#[cfg(test)]
+thread_local! {
+    static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn tick() {
+    WORK.with(|w| w.set(w.get() + 1));
+}
+
+#[cfg(not(test))]
+fn tick() {}
+
 fn invisible(c: char) -> bool {
     matches!(c,
         '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}'
@@ -132,6 +145,7 @@ fn units(text: &str) -> Vec<Unit> {
     let mut gap = 0usize;
     let mut spaced = false;
     for (at, src) in text.char_indices() {
+        tick();
         let end = at + src.len_utf8();
         each_folded(src, &mut |c, kind| match kind {
             Kind::Space => {
@@ -159,12 +173,19 @@ fn units(text: &str) -> Vec<Unit> {
     while from < units.len() {
         let mut to = from + 1;
         while to < units.len() && !units[to].opens {
+            tick();
             to += 1;
         }
-        if let Some(first) = units[from..to].iter().position(|u| !u.ambig) {
+        if let Some(first) = units[from..to].iter().position(|u| {
+            tick();
+            !u.ambig
+        }) {
             units[from + first].opens = true;
         }
-        if let Some(last) = units[from..to].iter().rposition(|u| !u.ambig) {
+        if let Some(last) = units[from..to].iter().rposition(|u| {
+            tick();
+            !u.ambig
+        }) {
             units[from + last].closes = true;
         }
         from = to;
@@ -175,6 +196,7 @@ fn units(text: &str) -> Vec<Unit> {
 pub(crate) fn collapse(text: &str) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::with_capacity(text.len());
     for u in units(text) {
+        tick();
         match out.last_mut() {
             Some(e) if e.c == u.c => {
                 if u.opens && e.first_open.is_none() {
@@ -362,6 +384,7 @@ impl Matcher {
         let mut hay = String::with_capacity(entries.len());
         let mut at: Vec<u32> = Vec::with_capacity(entries.len());
         for (i, e) in entries.iter().enumerate() {
+            tick();
             hay.push(e.c);
             for _ in 0..e.c.len_utf8() {
                 at.push(i as u32);
@@ -371,7 +394,9 @@ impl Matcher {
             let from = at[m.start()] as usize;
             let to = at[m.end() - 1] as usize + 1;
             let span = &entries[from..to];
+            tick();
             for p in &self.groups[m.pattern().as_usize()] {
+                tick();
                 if let Some((start, end)) = accept(span, p) {
                     out.push(Hit { word: p.word.clone(), start, end });
                     if !all {
@@ -452,6 +477,7 @@ pub(crate) fn mask(text: &str, hits: &[Hit]) -> String {
 fn accept(span: &[Entry], p: &Pattern) -> Option<(usize, usize)> {
     let last = span.len() - 1;
     for (k, e) in span.iter().enumerate() {
+        tick();
         let edge = k == 0 || k == last;
         if !edge && e.count < p.runs[k] {
             return None;
@@ -665,19 +691,27 @@ mod tests {
     fn work_grows_with_the_text_not_the_list() {
         let words: Vec<String> = (0..1000).map(|i| format!("zq{i:04}x")).collect();
         let list: Vec<Banned> = words.iter().map(|w| Banned { word: w.clone(), normalized: normalize(w) }).collect();
-        let m = Matcher::new(&list, Settings::default(), 0);
+        let many = Matcher::new(&list, Settings::default(), 0);
+        let one = Matcher::new(&list[500..501], Settings::default(), 0);
         let short: String = "the quick brown fox jumps over a lazy dog. ".repeat(10_000 / 43 + 1).chars().take(10_000).collect();
         let long: String = short.repeat(10);
-        let time = |text: &str| {
-            let start = std::time::Instant::now();
-            for _ in 0..5 {
-                assert!(m.find(text).is_none());
-            }
-            start.elapsed()
+        let work = |m: &Matcher, text: &str| {
+            WORK.with(|w| w.set(0));
+            let found = m.find_all(text).len();
+            (WORK.with(|w| w.get()), found)
         };
-        time(&short);
-        let small = time(&short);
-        let big = time(&long);
-        assert!(big <= small * 40 + std::time::Duration::from_millis(200), "10k {small:?} 100k {big:?}");
+        let (small, none) = work(&many, &short);
+        let (big, _) = work(&many, &long);
+        assert_eq!(none, 0);
+        assert!(small >= short.len(), "{small}");
+        assert!(big <= small * 11, "10k {small} 100k {big}");
+        assert_eq!(work(&one, &long).0, big);
+        let hits: String = "zq0500x ".repeat(1000);
+        let (all, found) = work(&many, &hits);
+        assert_eq!(found, 1000);
+        let (lone, alone) = work(&one, &hits);
+        assert_eq!(alone, found);
+        assert!(all <= lone * 2, "1000 words {all} 1 word {lone}");
+        assert!(all <= hits.len() * 20, "{all}");
     }
 }
