@@ -261,7 +261,7 @@ export function PageFrame({
     const homeInActions = Boolean(title) && mobileEnd === undefined;
     const homeByEnd = Boolean(title) && mobileEnd !== undefined;
     return (
-      <main ref={mainRef} className={cn('mx-auto', bleed ? 'px-0' : fit ? 'px-4' : 'px-4 pb-8', width, fill && 'flex h-full min-h-0 w-full flex-col')}>
+      <main ref={mainRef} className={cn('mx-auto', bleed ? 'px-0' : fit && boardHead ? 'px-4' : 'px-4 pb-8', width, fill && 'flex h-full min-h-0 w-full flex-col')}>
         <div
           ref={(el) => {
             headerRef.current = el;
