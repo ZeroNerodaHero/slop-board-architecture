@@ -98,8 +98,9 @@ Paths are admin's; stats is the same under `/api/monitor/github/...`.
    never stored. An id off the allowlist goes to `/?github=denied` with no session. An allowed one
    gets a GitHub session: 32 random bytes, kept as its sha-256 with
    `{id, login, avatar_url, the password session's hash or nothing}` for 8 hours, and the cookie
-   `__Host-admin_gh` (stats: `__Host-stats_gh`) `Path=/; Max-Age=28800; HttpOnly; Secure;
-   SameSite=Strict`, with no `Domain`. Then `302 /`. A state made without a password session gives a
+   `__Host-admin_gh` `Path=/; Max-Age=28800; HttpOnly; Secure; SameSite=Strict`, with no `Domain`.
+   Stats keeps it 30 days from the last use in `stats-github.json` on its data volume, with
+   `__Host-stats_gh` `Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax` (`metrics.md`). Then `302 /`. A state made without a password session gives a
    standalone session even if a password session shows up by the time it finishes.
 4. `POST /api/github/logout` ends the GitHub session and clears its cookie. The password logout
    (`POST /api/logout`, `POST /api/monitor/logout`) ends both, and is what the header's `log out`

@@ -72,6 +72,7 @@ mod slot_ctl;
 mod slots;
 mod socket;
 mod ssrf;
+mod stats_sessions;
 mod timings;
 mod trending;
 mod turnstile;

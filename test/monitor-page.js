@@ -69,7 +69,7 @@ async function loginGate(browser, MON) {
     await page.waitForSelector('#app .mcard, #app .target', { timeout: 20000 });
     expect(/box=all&tab=host/.test(page.url()), `signing in lost the url: ${page.url()}`);
     const cookie = (await context.cookies(MON)).find((c) => c.name === 'stats_session');
-    expect(cookie && cookie.httpOnly && cookie.sameSite === 'Strict', `the session cookie: ${JSON.stringify(cookie)}`);
+    expect(cookie && cookie.httpOnly && cookie.secure && cookie.sameSite === 'Lax' && cookie.expires > Date.now() / 1000 + 29 * 86400, `the session cookie: ${JSON.stringify(cookie)}`);
     const polls = asked.filter((a) => a === 'GET /api/monitor').length;
     await page.waitForTimeout(6000);
     expect(asked.filter((a) => a === 'GET /api/monitor').length > polls, 'signed in, the page does not poll');

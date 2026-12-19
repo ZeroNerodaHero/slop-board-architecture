@@ -104,8 +104,9 @@ at once).
 ## sessions and invalidation
 
 - admin: `admin_session` → redis `adminsite:session:<sha-256>` = `acct:<id>:<generation>`, 12 h.
-- stats: `stats_session` → the monitor's memory, holding either the env login or
-  `{admin token, username, level, last checked}`, 7 days. The admin token is 32 random bytes; admin
+- stats: `stats_session` → the monitor's `stats-sessions.json`, holding either the env login or
+  `{sealed admin token, username, level}`, 30 days from the last use (`metrics.md`). Admin still
+  ends its side after 7 days, and the next recheck then ends the stats session. The admin token is 32 random bytes; admin
   keeps `adminsite:shared:<sha-256 of it>` = `acct:<id>:<generation>` with `EX` 7 days, never the
   token itself.
 - A session holds while the row is not removed and its generation matches; stats tokens also need

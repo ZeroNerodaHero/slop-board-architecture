@@ -1,0 +1,210 @@
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use hmac::{Hmac, Mac};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+use sha2::Sha256;
+
+pub(crate) const TTL: Duration = Duration::from_secs(30 * 24 * 3600);
+pub(crate) const RENEW_AFTER: Duration = Duration::from_secs(24 * 3600);
+pub(crate) const MAX_SESSIONS: usize = 1000;
+const VERSION: u64 = 1;
+
+pub(crate) struct Clock {
+    at: Instant,
+    unix: u64,
+}
+
+impl Clock {
+    pub(crate) fn new() -> Clock {
+        Clock { at: Instant::now(), unix: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+    }
+
+    pub(crate) fn secs(&self, now: Instant) -> u64 {
+        match now.checked_duration_since(self.at) {
+            Some(d) => self.unix + d.as_secs(),
+            None => self.unix.saturating_sub(self.at.duration_since(now).as_secs()),
+        }
+    }
+}
+
+pub(crate) fn hex(raw: &[u8]) -> String {
+    raw.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub(crate) fn unhex(raw: &str) -> Option<Vec<u8>> {
+    if raw.len() % 2 != 0 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..raw.len()).step_by(2).map(|i| u8::from_str_radix(&raw[i..i + 2], 16).ok()).collect()
+}
+
+pub(crate) fn keyed(token: &str, parts: &[&[u8]]) -> [u8; 32] {
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(token.as_bytes()).expect("hmac takes any key");
+    for p in parts {
+        mac.update(&(p.len() as u64).to_be_bytes());
+        mac.update(p);
+    }
+    mac.finalize().into_bytes().into()
+}
+
+pub(crate) fn seal(token: &str, nonce: &str, secret: &str) -> String {
+    hex(&mask(token, nonce, secret.as_bytes()))
+}
+
+pub(crate) fn open(token: &str, nonce: &str, sealed: &str) -> Option<String> {
+    String::from_utf8(mask(token, nonce, &unhex(sealed)?)).ok()
+}
+
+fn mask(token: &str, nonce: &str, data: &[u8]) -> Vec<u8> {
+    let pad: Vec<u8> = (0..data.len().div_ceil(32)).flat_map(|i| keyed(token, &[b"stats-seal", nonce.as_bytes(), &(i as u64).to_be_bytes()])).collect();
+    data.iter().zip(pad).map(|(d, p)| d ^ p).collect()
+}
+
+pub(crate) fn trim<V>(map: &mut HashMap<[u8; 32], V>, alive: impl Fn(&V) -> bool, age: impl Fn(&V) -> u64) {
+    map.retain(|_, v| alive(v));
+    while map.len() >= MAX_SESSIONS {
+        let Some(oldest) = map.iter().min_by_key(|(_, v)| age(v)).map(|(k, _)| *k) else { break };
+        map.remove(&oldest);
+    }
+}
+
+pub(crate) struct SessionFile {
+    path: PathBuf,
+    write: Mutex<()>,
+}
+
+impl SessionFile {
+    pub(crate) fn new(dir: &Path, name: &str) -> SessionFile {
+        SessionFile { path: dir.join(name), write: Mutex::new(()) }
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn load<T: DeserializeOwned>(&self) -> HashMap<[u8; 32], T> {
+        let raw = match std::fs::read(&self.path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return HashMap::new(),
+            Err(e) => {
+                log::warn!("could not read {}, starting with no sessions: {e}", self.path.display());
+                return HashMap::new();
+            }
+        };
+        let Ok(Value::Object(top)) = serde_json::from_slice::<Value>(&raw) else {
+            log::warn!("{} is damaged, starting with no sessions", self.path.display());
+            return HashMap::new();
+        };
+        if top.get("v").and_then(Value::as_u64) != Some(VERSION) {
+            log::warn!("{} is from another version, starting with no sessions", self.path.display());
+            return HashMap::new();
+        }
+        let Some(Value::Object(rows)) = top.get("sessions") else { return HashMap::new() };
+        let mut out = HashMap::new();
+        let mut bad = 0usize;
+        for (k, v) in rows {
+            match (unhex(k).and_then(|k| <[u8; 32]>::try_from(k).ok()), serde_json::from_value::<T>(v.clone())) {
+                (Some(key), Ok(row)) => {
+                    out.insert(key, row);
+                }
+                _ => bad += 1,
+            }
+        }
+        if bad > 0 {
+            log::warn!("{}: skipped {bad} damaged session(s)", self.path.display());
+        }
+        out
+    }
+
+    pub(crate) fn save<T: Serialize>(&self, snapshot: impl FnOnce() -> HashMap<[u8; 32], T>) {
+        let _held = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        let rows: Map<String, Value> = snapshot().into_iter().filter_map(|(k, v)| Some((hex(&k), serde_json::to_value(v).ok()?))).collect();
+        let body = json!({ "v": VERSION, "sessions": rows });
+        if let Err(e) = self.write_atomic(&serde_json::to_vec(&body).unwrap_or_default()) {
+            log::error!("could not write {}: {e}", self.path.display());
+        }
+    }
+
+    fn write_atomic(&self, body: &[u8]) -> std::io::Result<()> {
+        let dir = self.path.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let name = self.path.file_name().and_then(|n| n.to_str()).unwrap_or("sessions");
+        let tmp = dir.join(format!(".{name}.{}.tmp", rand::random::<u64>()));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        let written = (|| {
+            let mut f = opts.open(&tmp)?;
+            f.write_all(body)?;
+            f.sync_all()?;
+            std::fs::rename(&tmp, &self.path)
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        written
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn scratch() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("stats-sessions-{}", crate::github_gate::random_hex()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sealed_secret_opens_only_with_its_token() {
+        let t = crate::github_gate::random_hex();
+        let secret = crate::github_gate::random_hex();
+        let sealed = seal(&t, "n1", &secret);
+        assert_ne!(sealed, secret);
+        assert!(!sealed.contains(&secret));
+        assert_eq!(open(&t, "n1", &sealed).as_deref(), Some(secret.as_str()));
+        assert_ne!(open(&crate::github_gate::random_hex(), "n1", &sealed).as_deref(), Some(secret.as_str()));
+        assert_ne!(open(&t, "n2", &sealed).as_deref(), Some(secret.as_str()));
+        assert_ne!(seal(&t, "n2", &secret), sealed);
+    }
+
+    #[test]
+    fn the_file_is_written_whole_and_kept_private() {
+        let dir = scratch();
+        let f = SessionFile::new(&dir, "s.json");
+        assert!(f.load::<u64>().is_empty(), "no file starts empty");
+        f.save(|| HashMap::from([([7u8; 32], 5u64)]));
+        assert_eq!(f.load::<u64>(), HashMap::from([([7u8; 32], 5u64)]));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(f.path()).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left.len(), 1, "no temp file left: {left:?}");
+        for junk in [&b"{not json"[..], b"[]", b"{\"v\":99,\"sessions\":{}}", b"", b"\x00\xff"] {
+            std::fs::write(f.path(), junk).unwrap();
+            assert!(f.load::<u64>().is_empty());
+        }
+        std::fs::write(f.path(), format!("{{\"v\":1,\"sessions\":{{\"zz\":1,\"{}\":\"x\",\"{}\":3}}}}", hex(&[1; 32]), hex(&[2; 32]))).unwrap();
+        assert_eq!(f.load::<u64>(), HashMap::from([([2u8; 32], 3u64)]), "one bad row does not lose the rest");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_clock_turns_instants_into_wall_seconds() {
+        let c = Clock::new();
+        let now = Instant::now();
+        assert_eq!(c.secs(now + TTL), c.secs(now) + TTL.as_secs());
+        assert!(c.secs(now) >= c.unix);
+    }
+}
