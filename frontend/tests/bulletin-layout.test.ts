@@ -274,6 +274,12 @@ test('bulletin text fills the card and fades when cut', () => {
   assert.doesNotMatch(src, /clamp=\{/)
 })
 
+test('bulletin ad text line height matches lineH on phone and desktop', () => {
+  const src = read('app/home/bulletin-classifieds.tsx')
+  assert.match(src, /const lineH = phone \? 16 : 15/)
+  assert.match(src, /phone \? 'text-xs leading-\[16px\]' : 'text-\[11px\] leading-\[15px\]'/)
+})
+
 test('the api sends the op text up to the longest post a board allows', () => {
   const api = readFileSync(join(import.meta.dirname, '../../api/src/boards.rs'), 'utf8')
   assert.match(api, /left\(op\.body, 8000\) AS op_text/)
