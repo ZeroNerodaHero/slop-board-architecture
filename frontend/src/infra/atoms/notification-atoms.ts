@@ -141,6 +141,10 @@ function dropRow(id: number): boolean {
   return true;
 }
 
+export function dropFriendAskRows(request: string) {
+  for (const n of store.get(notificationsAtom) ?? []) if (n.kind === 'friend_ask' && n.text === request) dropRow(n.id);
+}
+
 export function dismissNotification(id: number) {
   const me = store.get(meAtom);
   const row = store.get(notificationsAtom)?.find((n) => n.id === id);

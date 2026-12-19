@@ -4,15 +4,17 @@ import { ASKS_KEY } from '@/contracts/ask';
 import { queryClient } from '@/infra/query-client';
 import { store } from '@/infra/store';
 
-export const friendAsksOpenAtom = atom(false);
+export type FriendTab = 'friends' | 'incoming' | 'outgoing';
 
-export function openFriendAsks() {
+export const friendManagerAtom = atom<FriendTab | null>(null);
+
+export function openFriendManager(tab: FriendTab) {
   void queryClient.invalidateQueries({ queryKey: ASKS_KEY });
-  store.set(friendAsksOpenAtom, true);
+  store.set(friendManagerAtom, tab);
 }
 
-export function closeFriendAsks() {
-  store.set(friendAsksOpenAtom, false);
+export function closeFriendManager() {
+  store.set(friendManagerAtom, null);
 }
 
 export function asksChanged() {

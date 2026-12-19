@@ -1,0 +1,179 @@
+import { RiChat3Line, RiCloseLine, RiSendPlaneLine, RiUserAddLine, RiUserHeartLine } from '@remixicon/react';
+import { useAtomValue } from 'jotai';
+import { type ReactNode, useState } from 'react';
+
+import { type AskRequest, incomingAsks, outgoingAsks } from '@/contracts/ask';
+import { ApiError, type Followed } from '@/infra/api';
+import { closeFriendManager, friendManagerAtom, type FriendTab, openFriendManager } from '@/infra/atoms/ask-atoms';
+import { meAtom } from '@/infra/atoms/auth-atoms';
+import { openDm } from '@/infra/atoms/dm-atoms';
+import { followingAtom, unfollow } from '@/infra/atoms/follow-atoms';
+import { acceptRequest, cancelRequest, declineRequest } from '@/infra/friend-asks';
+import { useAsks } from '@/infra/use-asks';
+import { Button } from '@/shared-components/Button';
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { Face } from '@/shared-components/Face';
+import { Who } from '@/shared-components/PersonRow';
+import { Segmented } from '@/shared-components/Segmented';
+import { Tooltip } from '@/shared-components/Tooltip';
+import { cn } from '@/utils/cn';
+
+const ROW = 'flex min-h-12 items-center gap-3 rounded-control px-2 py-1.5';
+const ICON = 'flex h-9 w-9 shrink-0 items-center justify-center rounded-avatar bg-backgroundTertiary text-textSecondary';
+const TOOL =
+  'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary hover:border-primaryStroke hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none';
+
+export function postWords(ask: Pick<AskRequest, 'board' | 'postId'>): string {
+  return `>>${ask.postId} in /${ask.board}/`;
+}
+
+export function FriendManager() {
+  const tab = useAtomValue(friendManagerAtom);
+  if (!tab) return null;
+  return <ManagerBox tab={tab} />;
+}
+
+function ManagerBox({ tab }: { tab: FriendTab }) {
+  const me = useAtomValue(meAtom);
+  const asks = useAsks();
+  const following = useAtomValue(followingAtom);
+  const friends = me ? (following ?? []).filter((f) => f.mutual) : [];
+  const incoming = incomingAsks(asks.data);
+  const outgoing = outgoingAsks(asks.data);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState('');
+
+  const act = (key: string, run: () => Promise<unknown>) => {
+    setBusy(key);
+    setError('');
+    run()
+      .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'could not reach the server'))
+      .finally(() => setBusy(null));
+  };
+
+  const tabs = [
+    { value: 'friends' as const, label: `friends ${friends.length}`, id: 'friend-tab-friends' },
+    { value: 'incoming' as const, label: `incoming ${incoming.length}`, id: 'friend-tab-incoming' },
+    { value: 'outgoing' as const, label: `outgoing ${outgoing.length}`, id: 'friend-tab-outgoing' }
+  ];
+
+  let list: ReactNode;
+  if (tab === 'friends') {
+    list =
+      friends.length === 0 ? (
+        <Empty icon={<RiUserHeartLine aria-hidden size={40} />} words="no friends yet" />
+      ) : (
+        friends.map((f) => <FriendRow key={f.name} person={f} busy={busy === f.name} onRemove={() => act(f.name, () => unfollow(f.name))} />)
+      );
+  } else if (tab === 'incoming') {
+    list =
+      incoming.length === 0 ? (
+        <Empty icon={<RiUserAddLine aria-hidden size={40} />} words="no requests" />
+      ) : (
+        incoming.map((ask) => (
+          <li key={ask.id} id={`friend-in-${ask.id}`} className={ROW}>
+            <span aria-hidden className={ICON}>
+              <RiUserAddLine size={18} />
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col leading-tight">
+              <span className="text-sm">someone</span>
+              <span className="truncate text-xs text-textSecondary">on your post {postWords(ask)}</span>
+            </span>
+            <Button id={`friend-in-${ask.id}-no`} size="sm" variant="secondary" disabled={busy === ask.id} onClick={() => act(ask.id, () => declineRequest(ask.id))}>
+              decline
+            </Button>
+            <Button id={`friend-in-${ask.id}-yes`} size="sm" variant="primary" disabled={busy === ask.id} onClick={() => act(ask.id, () => acceptRequest(ask.id))}>
+              accept
+            </Button>
+          </li>
+        ))
+      );
+  } else {
+    list =
+      outgoing.length === 0 ? (
+        <Empty icon={<RiSendPlaneLine aria-hidden size={40} />} words="nothing sent" />
+      ) : (
+        outgoing.map((ask) => (
+          <li key={ask.id} id={`friend-out-${ask.id}`} className={ROW}>
+            <span aria-hidden className={ICON}>
+              <RiSendPlaneLine size={18} />
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col leading-tight">
+              <span className="text-sm">waiting</span>
+              <span className="truncate text-xs text-textSecondary">to post {postWords(ask)}</span>
+            </span>
+            <Button id={`friend-out-${ask.id}-cancel`} size="sm" variant="secondary" disabled={busy === ask.id} onClick={() => act(ask.id, () => cancelRequest(ask.id))}>
+              cancel
+            </Button>
+          </li>
+        ))
+      );
+  }
+
+  return (
+    <ConfirmDialog
+      id="friend-manager"
+      title="friends"
+      className="md:w-[min(480px,calc(100vw-3rem))]"
+      alone
+      yes="done"
+      yesVariant="secondary"
+      error={error}
+      onYes={closeFriendManager}
+      onNo={closeFriendManager}
+    >
+      <div className="flex w-full flex-col gap-3 self-stretch text-left">
+        <Segmented id="friend-tabs" label="friend lists" options={tabs} value={tab} onChange={openFriendManager} labeled className="w-full" />
+        <ul id={`friend-list-${tab}`} aria-label={tab} className="flex h-80 flex-col gap-1 overflow-y-auto max-md:h-[50dvh]">
+          {list}
+        </ul>
+      </div>
+    </ConfirmDialog>
+  );
+}
+
+function Empty({ icon, words }: { icon: ReactNode; words: string }) {
+  return (
+    <li className="flex flex-1 flex-col items-center justify-center gap-2 text-textTertiary">
+      {icon}
+      <p className="text-sm">{words}</p>
+    </li>
+  );
+}
+
+function FriendRow({ person, busy, onRemove }: { person: Followed; busy: boolean; onRemove: () => void }) {
+  return (
+    <li id={`friend-row-${person.name}`} className={ROW}>
+      <Face name={person.name} version={person.avatar} className="h-9 w-9 text-sm" />
+      <span className="flex min-w-0 flex-1">
+        <Who name={person.name} verified={person.verified} oauthVerified={person.oauth_verified} className="max-w-full text-sm" />
+      </span>
+      <Tooltip content="message">
+        <button
+          id={`friend-row-${person.name}-chat`}
+          type="button"
+          aria-label={`message ${person.name}`}
+          onClick={() => {
+            closeFriendManager();
+            openDm({ id: '', name: person.name, avatar: person.avatar, verified: person.verified, bio: person.bio, presence: person.presence });
+          }}
+          className={TOOL}
+        >
+          <RiChat3Line aria-hidden size={16} />
+        </button>
+      </Tooltip>
+      <Tooltip content="remove friend">
+        <button
+          id={`friend-row-${person.name}-remove`}
+          type="button"
+          aria-label={`remove ${person.name}`}
+          disabled={busy}
+          onClick={onRemove}
+          className={cn(TOOL, 'hover:text-decrease')}
+        >
+          <RiCloseLine aria-hidden size={16} />
+        </button>
+      </Tooltip>
+    </li>
+  );
+}

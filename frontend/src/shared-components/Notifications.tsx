@@ -4,7 +4,11 @@ import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from
 import { Link, useLocation } from 'react-router-dom';
 
 import { type Notification, roomOf } from '@/infra/api';
-import { openFriendAsks } from '@/infra/atoms/ask-atoms';
+import { openFriendManager } from '@/infra/atoms/ask-atoms';
+import { incomingAsks } from '@/contracts/ask';
+import { acceptRequest, declineRequest } from '@/infra/friend-asks';
+import { useAsks } from '@/infra/use-asks';
+import { postWords } from '@/shared-components/FriendManager';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { dmsAtom, openDm } from '@/infra/atoms/dm-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
@@ -26,6 +30,7 @@ import { store } from '@/infra/store';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { SHEET_CLOSE, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { panelClassName } from '@/shared-components/Panel';
 import { Who } from '@/shared-components/PersonRow';
@@ -180,23 +185,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
     );
   }
   if (n.kind === 'friend_ask') {
-    return (
-      <Tooltip content={tip('see the request')}>
-        <button
-          id={`notification-${n.id}`}
-          type="button"
-          data-kind={n.kind}
-          data-fresh={fresh || undefined}
-          onClick={() => {
-            onPick();
-            openFriendAsks();
-          }}
-          className={className}
-        >
-          {inner}
-        </button>
-      </Tooltip>
-    );
+    return <FriendAskRow n={n} fresh={fresh} now={now} className={className} onPick={onPick} />;
   }
   if (n.kind === 'dm') {
     return (
@@ -230,6 +219,54 @@ function Row({ n, fresh, now, onPick }: RowProps) {
         {inner}
       </Link>
     </Tooltip>
+  );
+}
+
+function FriendAskRow({ n, fresh, now, className, onPick }: { n: Notification; fresh: boolean; now: number; className: string; onPick: () => void }) {
+  const asks = useAsks();
+  const ask = incomingAsks(asks.data).find((a) => a.id === n.text);
+  const open = !!ask || asks.isPending;
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState('');
+  const act = (run: (id: string) => Promise<void>) => {
+    setBusy(true);
+    setFailed('');
+    run(n.text)
+      .catch((err: unknown) => setFailed(err instanceof Error ? err.message : 'could not reach the server'))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div id={`notification-${n.id}`} data-kind={n.kind} data-fresh={fresh || undefined} className={cn(className, 'cursor-default')}>
+      <span aria-hidden className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-avatar bg-backgroundTertiary text-textSecondary">
+        <RiUserAddLine size={18} />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-1.5 leading-tight">
+        <button
+          type="button"
+          onClick={() => {
+            onPick();
+            openFriendManager('incoming');
+          }}
+          className="flex min-w-0 flex-col gap-0.5 text-left outline-none focus-visible:text-primaryBlue"
+        >
+          <span className="text-sm">
+            someone <span className="text-textSecondary">{KIND_WORDS.friend_ask}</span>
+          </span>
+          <span className="truncate text-xs text-textTertiary">{ask ? `on your post ${postWords(ask)}` : ago(new Date(n.at).toISOString(), now)}</span>
+        </button>
+        {open && (
+          <span className="flex gap-2">
+            <Button id={`notification-${n.id}-no`} size="sm" variant="secondary" disabled={busy || !ask} onClick={() => act(declineRequest)}>
+              decline
+            </Button>
+            <Button id={`notification-${n.id}-yes`} size="sm" variant="primary" disabled={busy || !ask} onClick={() => act(acceptRequest)}>
+              accept
+            </Button>
+          </span>
+        )}
+        <TextNotice id={`notification-${n.id}-error`} text={failed} onClose={() => setFailed('')} />
+      </span>
+    </div>
   );
 }
 

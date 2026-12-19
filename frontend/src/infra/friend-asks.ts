@@ -1,0 +1,43 @@
+import { acceptAsk, cancelAsk, declineAsk } from '@/contracts/ask';
+import { asksChanged, closeFriendManager } from '@/infra/atoms/ask-atoms';
+import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { openDmWith } from '@/infra/atoms/dm-atoms';
+import { loadFollowing } from '@/infra/atoms/follow-atoms';
+import { closeNotifications, dropFriendAskRows } from '@/infra/atoms/notification-atoms';
+import { store } from '@/infra/store';
+
+export async function acceptRequest(id: string): Promise<void> {
+  if (!store.get(meAtom)) {
+    closeFriendManager();
+    closeNotifications();
+    openAuthDialog('login');
+    return;
+  }
+  try {
+    const { name } = await acceptAsk(id);
+    dropFriendAskRows(id);
+    await loadFollowing();
+    closeFriendManager();
+    closeNotifications();
+    openDmWith(name);
+  } finally {
+    asksChanged();
+  }
+}
+
+export async function declineRequest(id: string): Promise<void> {
+  try {
+    await declineAsk(id);
+    dropFriendAskRows(id);
+  } finally {
+    asksChanged();
+  }
+}
+
+export async function cancelRequest(id: string): Promise<void> {
+  try {
+    await cancelAsk(id);
+  } finally {
+    asksChanged();
+  }
+}

@@ -91,6 +91,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/anon-requests", get(anon_requests))
         .route("/api/anon-requests/{id}/accept", post(anon_accept))
         .route("/api/anon-requests/{id}/decline", post(anon_decline))
+        .route("/api/anon-requests/{id}/cancel", post(anon_cancel))
         .route("/api/anon-chats", get(anon_chats))
         .route("/api/anon-chats/{id}", get(anon_chat))
         .route("/api/anon-chats/{id}/messages", post(anon_message))
@@ -3077,7 +3078,7 @@ async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, 
     .await
     .map_err(|e| if unique_violation(&e) { coded(StatusCode::CONFLICT, "already asked", "already_asked") } else { e.into() })?;
     if let Some(to) = to_user {
-        crate::notify::friend_asked(&s, to).await;
+        crate::notify::friend_asked(&s, to, id).await;
     }
     Ok(private_json(StatusCode::CREATED, json!({ "id": id }), poster.set_cookie))
 }
@@ -3154,6 +3155,7 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    crate::notify::friend_ask_done(&s, id).await;
     if let Some((id, name)) = crate::follows::follow_as(&s.db, me.id, &me.name, from.name.clone()).await? {
         crate::notify::followed(&s, id, &name, &me).await;
     }
@@ -3178,6 +3180,26 @@ async fn anon_decline(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     if n == 0 {
         return Err(coded(StatusCode::NOT_FOUND, "no such ask", "not_found"));
     }
+    crate::notify::friend_ask_done(&s, id).await;
+    Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
+}
+
+async fn anon_cancel(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Me(me): Me) -> Result<Response, ApiError> {
+    let hashes = viewer_hashes(&headers, me.as_ref())?;
+    let n = sqlx::query(
+        "DELETE FROM board_anon_requests
+         WHERE id = $1 AND status = 'pending' AND (from_hash = ANY($2) OR ($3::uuid IS NOT NULL AND from_user = $3))",
+    )
+    .bind(id)
+    .bind(&hashes)
+    .bind(me.map(|m| m.id))
+    .execute(&s.db)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(coded(StatusCode::NOT_FOUND, "no such ask", "not_found"));
+    }
+    crate::notify::friend_ask_done(&s, id).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -4754,21 +4776,38 @@ mod tests {
             .unwrap();
         assert_eq!(incoming(&s, HeaderMap::new(), Some(&target)).await.len(), 1);
 
-        crate::notify::friend_asked(&s, target.id).await;
-        crate::notify::friend_asked(&s, target.id).await;
-        let (told, actor): (i64, Option<Uuid>) = sqlx::query_as("SELECT count(*), max(actor_id::text)::uuid FROM notifications WHERE user_id = $1 AND kind = 'friend_ask' AND read_at IS NULL")
-            .bind(target.id)
-            .fetch_one(&db)
-            .await
-            .unwrap();
-        assert_eq!((told, actor), (1, Some(target.id)));
+        crate::notify::friend_asked(&s, target.id, id).await;
+        let told = |db: sqlx::PgPool| async move {
+            sqlx::query_as::<_, (i64, Option<Uuid>, Option<String>)>("SELECT count(*), max(actor_id::text)::uuid, max(text) FROM notifications WHERE user_id = $1 AND kind = 'friend_ask'")
+                .bind(target.id)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        };
+        assert_eq!(told(db.clone()).await, (1, Some(target.id), Some(id.to_string())));
 
         let (status, body) = code_of(anon_accept(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(asker.clone()))).await.unwrap_err()).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(body["code"], "not_yours");
         assert_eq!(anon_decline(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(target.clone()))).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert_eq!(told(db.clone()).await.0, 0);
         assert!(incoming(&s, HeaderMap::new(), Some(&target)).await.iter().all(|r| r["status"] == "declined"));
         assert!(!crate::follows::friends(&db, asker.id, target.id).await.unwrap());
+
+        let again: Uuid = sqlx::query_scalar("INSERT INTO board_anon_requests (thread_id, to_public_id, from_hash, to_hash, from_user, to_user) VALUES ($1, 2, $2, '\\x0badc0de', $3, $4) RETURNING id")
+            .bind(tid)
+            .bind(&asker_hash)
+            .bind(asker.id)
+            .bind(target.id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        crate::notify::friend_asked(&s, target.id, again).await;
+        assert_eq!(told(db.clone()).await.0, 1);
+        assert_eq!(anon_cancel(State(s.clone()), HeaderMap::new(), Path(again), Me(Some(target.clone()))).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+        assert_eq!(anon_cancel(State(s.clone()), HeaderMap::new(), Path(again), Me(Some(asker.clone()))).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert_eq!(told(db.clone()).await.0, 0);
+        assert!(incoming(&s, HeaderMap::new(), Some(&target)).await.iter().all(|r| r["id"] != again.to_string()));
 
         let (status, body) = code_of(ask(State(s.clone()), HeaderMap::new(), Path(("tech".into(), "x".into(), 1)), Me(None)).await.unwrap_err()).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);

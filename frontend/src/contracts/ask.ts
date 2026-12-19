@@ -31,6 +31,14 @@ export function declineAsk(id: string): Promise<null> {
   return request<null>('POST', `/api/anon-requests/${encodeURIComponent(id)}/decline`)
 }
 
+export function cancelAsk(id: string): Promise<null> {
+  return request<null>('POST', `/api/anon-requests/${encodeURIComponent(id)}/cancel`)
+}
+
+export function outgoingAsks(asks: GetAsksResponse | undefined): AskRequest[] {
+  return (asks?.requests ?? []).filter((item) => !item.incoming && item.status === 'pending')
+}
+
 export function incomingAsks(asks: GetAsksResponse | undefined): AskRequest[] {
   return (asks?.requests ?? []).filter((item) => item.incoming && item.status === 'pending')
 }

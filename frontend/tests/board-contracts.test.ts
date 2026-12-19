@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { acceptAsk, ask, declineAsk, getAsks, incomingAsks } = await import('../src/contracts/ask.ts')
+const { acceptAsk, ask, cancelAsk, declineAsk, getAsks, incomingAsks, outgoingAsks } = await import('../src/contracts/ask.ts')
 const { allows, getFilters, hideWord, NO_FILTERS, readLocalFilters, showWord, subscribeLocalFilters, wordOk, writeLocalFilters } = await import('../src/contracts/board-filters.ts')
 const { uploadAudio, uploadFile, uploadImage } = await import('../src/contracts/board-uploads.ts')
 const { getBoards } = await import('../src/contracts/get-boards.ts')
@@ -211,6 +211,7 @@ test('ask posts a friend request and reads what was asked from the api', async (
   assert.equal(only().url, '/api/anon-requests')
   assert.equal(asks.requests.length, 3)
   assert.deepEqual(incomingAsks(asks).map((item) => item.id), ['2'])
+  assert.deepEqual(outgoingAsks(asks).map((item) => item.id), ['1'])
 
   serve({ chatId: 'c-2', name: 'bob' })
   assert.deepEqual(await acceptAsk('2'), { chatId: 'c-2', name: 'bob' })
@@ -218,6 +219,9 @@ test('ask posts a friend request and reads what was asked from the api', async (
   serve(null, 204)
   await declineAsk('2')
   assert.equal(only().url, '/api/anon-requests/2/decline')
+  serve(null, 204)
+  await cancelAsk('1')
+  assert.equal(only().url, '/api/anon-requests/1/cancel')
 })
 
 const MB = 1024 * 1024
