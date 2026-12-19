@@ -54,3 +54,10 @@ test('the username field moves on to the password', () => {
   const pass = form.match(/<input\s+id="auth-password"[\s\S]*?\/>/)?.[0] ?? '';
   assert.match(pass, /enterKeyHint="go"/);
 });
+
+test('the human check has a fixed slot so the sheet never grows', () => {
+  const form = src('shared-components/AuthForm.tsx');
+  assert.match(form, /const humanSlot = useAtomValue\(turnstileConfigAtom\)\?\.enabled !== false;/);
+  assert.match(form, /\{humanSlot && \(\s*<div id="auth-human-slot" className="relative h-\[65px\] overflow-hidden rounded-\[min\(var\(--r-control\),10px\)\] border/);
+  assert.match(form, /<div className="relative -m-px w-\[calc\(100%\+2px\)\] leading-none">\{human\.widget\}<\/div>/);
+});

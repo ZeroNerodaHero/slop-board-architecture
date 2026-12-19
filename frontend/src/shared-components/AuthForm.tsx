@@ -10,7 +10,7 @@ import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { passwordChecks, passwordOk } from '@/infra/password';
 import { Button } from '@/shared-components/Button';
 import { OAuthButtons } from '@/shared-components/OAuthButtons';
-import { useTurnstile } from '@/shared-components/Turnstile';
+import { turnstileConfigAtom, useTurnstile } from '@/shared-components/Turnstile';
 import { INPUT } from '@/shared-components/input';
 import { NoticeDialog } from '@/shared-components/NoticeDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -38,6 +38,7 @@ export function AuthForm({ onDone }: AuthFormProps) {
   const checker = useRef<ReturnType<typeof checkNames> | null>(null);
   const waiting = useRef<((token: string | undefined) => void) | null>(null);
   const human = useTurnstile('auth-turnstile', 'auth-submit');
+  const humanSlot = useAtomValue(turnstileConfigAtom)?.enabled !== false;
   const intent = intentOf(nameStateOf(name, answer, raced));
   const checks = intent === 'signup' ? passwordChecks(password) : null;
   const unmet = checks !== null && !passwordOk(checks);
@@ -196,8 +197,16 @@ export function AuthForm({ onDone }: AuthFormProps) {
       </div>
       {error && <NoticeDialog id="auth-error" title={intent === 'signup' ? 'not signed up' : 'not logged in'} message={error} onClose={clearAuthError} />}
 
-      <div className="flex flex-col">
-        {human.widget}
+      <div className="flex flex-col gap-3">
+        {humanSlot && (
+          <div id="auth-human-slot" className="relative h-[65px] overflow-hidden rounded-[min(var(--r-control),10px)] border border-primaryStroke bg-background">
+            <div aria-hidden className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-textTertiary">
+              {human.token ? <RiCheckLine size={16} /> : !human.failed && <RiLoader4Line size={16} className="motion-safe:animate-spin" />}
+              {human.token ? 'human check passed' : !human.failed && "checking you're human"}
+            </div>
+            <div className="relative -m-px w-[calc(100%+2px)] leading-none">{human.widget}</div>
+          </div>
+        )}
         {human.failed ? (
           <Button key="retry" id="auth-submit" type="button" variant="primary" data-intent="retry" className={cn(BUTTON, 'w-full')} onClick={human.retry}>
             retry human check
