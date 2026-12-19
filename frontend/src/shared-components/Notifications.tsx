@@ -237,7 +237,10 @@ function NotificationsList() {
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.show();
+    if (dialog && !dialog.open) {
+      dialog.show();
+      dialog.focus({ preventScroll: true });
+    }
     const place = () => {
       const bell = document.getElementById('notifications')?.getBoundingClientRect();
       const room = document.documentElement.clientWidth;
@@ -310,14 +313,15 @@ function NotificationsList() {
       id="notifications-panel"
       data-sheet={mobile ? '' : undefined}
       aria-labelledby="notifications-title"
+      tabIndex={-1}
       onClose={closeNotifications}
       style={mobile ? undefined : style}
       className={panelClassName(
         cn(
-          'fixed m-0 flex max-h-[min(560px,calc(100dvh-5.5rem))] flex-col overflow-hidden p-0 text-base text-textPrimary open:flex',
+          'fixed m-0 flex max-h-[min(560px,calc(100dvh-5.5rem))] flex-col overflow-hidden p-0 text-base text-textPrimary outline-none open:flex',
           mobile && 'z-50',
           !style && !mobile && 'left-auto right-5 top-[4.5rem] w-[min(400px,calc(100vw-2.5rem))]',
-          mobile && 'inset-x-0 bottom-0 top-auto w-full max-w-none max-h-[85dvh] border-x-0 border-b-0 pb-[env(safe-area-inset-bottom)]'
+          mobile && 'inset-x-0 bottom-0 top-auto w-full max-w-none max-h-[85dvh] rounded-b-none border-x-0 border-b-0 pb-[env(safe-area-inset-bottom)]'
         )
       )}
     >
