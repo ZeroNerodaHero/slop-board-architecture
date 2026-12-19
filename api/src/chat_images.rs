@@ -231,6 +231,14 @@ async fn stored_thumb(s: &AppState, id: Uuid, side: u32) -> Option<Vec<u8>> {
     }
 }
 
+pub(crate) async fn card_still(s: &AppState, id: Uuid) -> Option<Vec<u8>> {
+    if let Some(bytes) = stored_thumb(s, id, THUMB_SIDES[1]).await {
+        return Some(bytes);
+    }
+    let mime: String = sqlx::query_scalar("SELECT mime FROM chat_images WHERE id = $1").bind(id).fetch_optional(&s.db).await.ok()??;
+    s3::get(&s.s3, &key_of(id, &mime)).await.ok().flatten()
+}
+
 async fn new_thumb(s: &AppState, id: Uuid, original: &[u8], side: u32) -> Option<Vec<u8>> {
     thumb_plan(original, side)?;
     let key = thumb_key(id, side);

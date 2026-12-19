@@ -65,6 +65,33 @@ const SITE_STAT_SIZE: f32 = 30.0;
 const SITE_STAT_WIDTH: f32 = 420.0;
 const SITE_MAX_STRIPES: usize = 12;
 const SITE_BOARDS: [(&str, i16); 8] = [("meta", 217), ("random", 28), ("tech", 142), ("games", 270), ("auto", 45), ("anime", 330), ("music", 200), ("soc", 152)];
+const BOARD_RENDER: &str = "1";
+const BOARD_BANNER: f32 = 360.0;
+const BOARD_HATCH: f32 = 22.0;
+const BOARD_X: f32 = 40.0;
+const BOARD_NAME_Y: f32 = 30.0;
+const BOARD_NAME_PAD: f32 = 28.0;
+const BOARD_NAME_ROOM: f32 = 960.0;
+const BOARD_NAME_MIN: f32 = 64.0;
+const BOARD_ABOUT_SIZE: f32 = 40.0;
+const BOARD_ABOUT_LINE: f32 = 46.0;
+const BOARD_ABOUT_ROOM: f32 = 900.0;
+const BOARD_ABOUT_LAST: f32 = 292.0;
+const BOARD_STAT_SIZE: f32 = 27.0;
+const BOARD_STAT_ROOM: f32 = 1120.0;
+const BOARD_STAT_CHAR: f32 = 15.2;
+const BOARD_GIRL_OPACITY: f32 = 0.42;
+const BOARD_WASH_OPACITY: f32 = 0.18;
+const BOARD_TILES: usize = 4;
+const BOARD_TILE_Y: f32 = 412.0;
+const BOARD_TILE_W: f32 = 265.0;
+const BOARD_TILE_STEP: f32 = 285.0;
+const BOARD_TILE_H: f32 = 190.0;
+const BOARD_THUMB_H: f32 = 104.0;
+const BOARD_TILE_FILL: &str = "#1a1e26";
+const BOARD_MUTED: &str = "#9aa3b2";
+const BOARD_BURY: f32 = 140.0;
+const BOARD_TILE_HUES: [i16; 3] = [0, 40, 300];
 const LIVE_FOR: Duration = Duration::from_secs(15 * 60);
 const LIVE_RETRY: Duration = Duration::from_secs(60);
 const LIVE_WAIT: Duration = Duration::from_secs(2);
@@ -506,6 +533,81 @@ pub(crate) fn group_head(origin: &str, card: Option<&GroupCard>) -> Head {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct Recent {
+    pub(crate) num: i64,
+    pub(crate) subject: String,
+    pub(crate) replies: i64,
+    pub(crate) thumb: Option<uuid::Uuid>,
+    pub(crate) poster: Option<String>,
+}
+
+impl Recent {
+    fn bury_seed(&self, slug: &str) -> String {
+        self.poster.clone().unwrap_or_else(|| format!("{slug}/{}", self.num))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct BoardCard {
+    pub(crate) slug: String,
+    pub(crate) description: String,
+    pub(crate) category: String,
+    pub(crate) hue: i16,
+    pub(crate) threads: i64,
+    pub(crate) posts: i64,
+    pub(crate) recent: Vec<Recent>,
+}
+
+impl BoardCard {
+    fn name(&self) -> String {
+        format!("/{}/", self.slug)
+    }
+
+    fn format(&self) -> Format {
+        if self.recent.iter().any(|r| r.thumb.is_some()) { Format::Jpeg } else { Format::Png }
+    }
+
+    fn stats(&self) -> String {
+        let category = flat(&self.category);
+        let counts = [counted(self.threads, "thread", "threads"), counted(self.posts, "post", "posts")];
+        std::iter::once(category).filter(|c| !c.is_empty()).chain(counts).collect::<Vec<_>>().join(" · ")
+    }
+
+    fn version(&self) -> String {
+        let recent: Vec<String> = self.recent.iter().map(|r| format!("{}|{}|{}|{:?}|{:?}", r.num, flat(&r.subject), r.replies, r.thumb, r.poster)).collect();
+        fingerprint(&["board", BOARD_RENDER, &self.slug, &flat(&self.description), &self.stats(), &self.hue.to_string(), &recent.join("\u{1e}")])
+    }
+
+    fn summary(&self) -> String {
+        let about = flat(&self.description);
+        let category = flat(&self.category);
+        let lead = [about, category].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>();
+        let tail = match self.recent.first().filter(|_| self.threads > 0) {
+            Some(latest) => format!("{}, {}. Latest: “{}”", counted(self.threads, "thread", "threads"), counted(self.posts, "post", "posts"), flat(&latest.subject)),
+            None => "no threads yet, be the first to post.".to_owned(),
+        };
+        lead.into_iter().chain(std::iter::once(tail)).collect::<Vec<_>>().join(" · ")
+    }
+}
+
+pub(crate) fn board_head(origin: &str, card: Option<&BoardCard>) -> Head {
+    let Some(card) = card else {
+        return site_head(origin);
+    };
+    let title = if card.threads > 0 { format!("{} on {SITE}", card.name()) } else { format!("{} on {SITE} (new board)", card.name()) };
+    Head {
+        title: title.clone(),
+        og_title: title,
+        description: clip(&card.summary(), ABOUT_MAX),
+        url: format!("{origin}/board/{}", card.slug),
+        image: format!("{origin}/api/og/board/{}.{}?v={}", card.slug, card.format().ext(), card.version()),
+        sized: true,
+        theme: Some(css(stripe_rgb(card.hue))),
+        image_only: false,
+    }
+}
+
 fn about_version(p: &Profile) -> String {
     fingerprint(&["about", ABOUT_RENDER, &p.name, &format!("{:?}", p.avatar)])
 }
@@ -533,7 +635,13 @@ pub(crate) fn about_head(origin: &str, p: &Profile, layout: Option<&str>) -> Hea
 pub(crate) enum Route {
     Group(String),
     About(String),
+    Board(String),
     Site,
+}
+
+fn board_slug(raw: &str) -> Option<String> {
+    let slug = raw.to_lowercase();
+    ((1..=32).contains(&slug.len()) && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())).then_some(slug)
 }
 
 pub(crate) fn route_of(path: &str) -> Route {
@@ -556,6 +664,7 @@ pub(crate) fn route_of(path: &str) -> Route {
                 Route::Site
             }
         }
+        (Some("board"), Some(slug), None) => board_slug(slug).map_or(Route::Site, Route::Board),
         _ => Route::Site,
     }
 }
@@ -592,6 +701,35 @@ async fn load_group(db: &PgPool, name: &str) -> Result<Option<GroupCard>, sqlx::
     .fetch_optional(db)
     .await?;
     Ok(row.map(|(name, slug, title, tag, color, text_color, about, members, icon, banner, public, adult)| GroupCard { name, slug, title, tag, color, text_color, about, members, icon, banner, public, adult }))
+}
+
+async fn load_board(db: &PgPool, slug: &str) -> Result<Option<BoardCard>, sqlx::Error> {
+    let row: Option<(uuid::Uuid, String, String, String, i16, i64, i64)> = sqlx::query_as(
+        "SELECT b.id, b.slug, b.description, b.category, b.hue, b.thread_count::bigint,
+                (SELECT count(*) + COALESCE(sum(t.reply_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint
+         FROM boards b WHERE b.slug = $1 AND b.archived_at IS NULL",
+    )
+    .bind(slug)
+    .fetch_optional(db)
+    .await?;
+    let Some((id, slug, description, category, hue, threads, posts)) = row else { return Ok(None) };
+    #[allow(clippy::type_complexity)]
+    let recent: Vec<(i64, String, i64, Option<uuid::Uuid>, Option<String>)> = sqlx::query_as(
+        "SELECT op.public_id, t.subject, t.reply_count::bigint,
+                (SELECT i.id FROM chat_images i WHERE i.id = t.thumb_image_id AND i.posted_kind = 'public' AND NOT i.nsfw AND NOT i.graphic
+                   AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = i.id)),
+                CASE WHEN op.as_account THEN u.name END
+         FROM board_threads t JOIN board_posts op ON op.thread_id = t.id AND op.is_op LEFT JOIN users u ON op.as_account AND u.id = op.author_id
+         WHERE t.board_id = $1 AND t.archived_at IS NULL
+         ORDER BY t.sunk ASC, t.bumped_at DESC, t.id DESC
+         LIMIT $2",
+    )
+    .bind(id)
+    .bind(BOARD_TILES as i64)
+    .fetch_all(db)
+    .await?;
+    let recent = recent.into_iter().map(|(num, subject, replies, thumb, poster)| Recent { num, subject, replies, thumb, poster }).collect();
+    Ok(Some(BoardCard { slug, description, category, hue, threads, posts, recent }))
 }
 
 fn head_out(head: &Head, cache: &'static str) -> Response {
@@ -646,6 +784,13 @@ async fn head_for(s: &AppState, headers: &HeaderMap, path: &str, query: Option<&
             }
         },
         Route::About(name) => about_card(s, &origin, &name).await,
+        Route::Board(slug) => match load_board(&s.db, &slug).await {
+            Ok(card) => head_out(&board_head(&origin, card.as_ref()), HEAD_CACHE),
+            Err(e) => {
+                log::warn!("postgres: board card for {slug}: {e}");
+                head_out(&site_head(&origin), NO_STORE)
+            }
+        },
         Route::Site => head_out(&site_head(&origin), HEAD_CACHE),
     }
 }
@@ -886,8 +1031,8 @@ fn site_stripes(live: Option<&Live>) -> Vec<Stripe> {
     out
 }
 
-fn hatch(w: f32, h: f32) -> String {
-    let period = SITE_HATCH * std::f32::consts::SQRT_2;
+fn hatch(w: f32, h: f32, gap: f32) -> String {
+    let period = gap * std::f32::consts::SQRT_2;
     let mut d = String::new();
     let mut c = 0.0;
     while c - h < w {
@@ -966,11 +1111,212 @@ pub(crate) fn site_svg(live: Option<&Live>) -> String {
          <text x=\"{SITE_ICON_X}\" y=\"522\" font-family=\"Geist\" font-weight=\"500\" font-size=\"{SITE_TAGLINE_SIZE}\" fill=\"{SITE_INK}\" fill-opacity=\"0.92\">{tagline}</text>\
          </svg>",
         band_h = h - SITE_BANNER,
-        hatch = hatch(w, SITE_BANNER),
+        hatch = hatch(w, SITE_BANNER, SITE_HATCH),
         rim_r = SITE_ICON_RADIUS + 4.0,
         stat = stat.unwrap_or_default(),
         tagline = attr(&tagline),
     )
+}
+
+fn board_girl_uri() -> &'static str {
+    static URI: OnceLock<String> = OnceLock::new();
+    URI.get_or_init(|| {
+        let Some(icon) = decode(SITE_ICON) else { return String::new() };
+        let mut img = icon.to_rgba8();
+        img.pixels_mut().for_each(|p| p.0[3] = (f32::from(p.0[3]) * BOARD_GIRL_OPACITY).round() as u8);
+        data_uri(&DynamicImage::ImageRgba8(img), ImageFormat::Png).unwrap_or_default()
+    })
+}
+
+fn lines_of(f: &'static ttf_parser::Face<'static>, text: &str, size: f32, room: f32, max: usize) -> Vec<String> {
+    let text = flat(text);
+    if text.is_empty() || max == 0 {
+        return Vec::new();
+    }
+    let mut lines = about::wrap(f, &text, size, room);
+    if lines.len() > max {
+        let last = lines[max - 1..].join(" ");
+        lines.truncate(max - 1);
+        let cut = ellipsize(f, &format!("{last}…"), size, room);
+        lines.push(if cut.ends_with('…') { cut } else { format!("{}…", cut.trim_end_matches('…')) });
+    }
+    lines
+}
+
+fn bury_uri(seed: &str) -> String {
+    data_uri(&DynamicImage::ImageRgba8(face(seed)), ImageFormat::Png).unwrap_or_default()
+}
+
+pub(crate) struct BoardArt {
+    pub(crate) card: BoardCard,
+    pub(crate) pictures: Vec<Option<Vec<u8>>>,
+    pub(crate) host: String,
+}
+
+fn board_tile(art: &BoardArt, i: usize, recent: &Recent, color: &str) -> String {
+    let card = &art.card;
+    let (x, y, w) = (BOARD_X + i as f32 * BOARD_TILE_STEP, BOARD_TILE_Y, BOARD_TILE_W);
+    let picture = art
+        .pictures
+        .get(i)
+        .and_then(|p| p.as_deref())
+        .and_then(decode)
+        .and_then(|img| data_uri(&img.resize_to_fill(w as u32, BOARD_THUMB_H as u32, FilterType::Triangle), ImageFormat::Jpeg));
+    let top = match picture {
+        Some(uri) => format!(
+            "<image x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{BOARD_THUMB_H}\" preserveAspectRatio=\"xMidYMid slice\" xlink:href=\"{uri}\"/>\
+             <rect x=\"{bx}\" y=\"{by}\" width=\"52\" height=\"26\" fill=\"{SITE_INK}\"/>\
+             <text x=\"{tx}\" y=\"{ty}\" text-anchor=\"middle\" font-family=\"Geist\" font-weight=\"700\" font-size=\"16\" fill=\"{color}\">IMG</text>",
+            bx = x + w - 62.0,
+            by = y + 10.0,
+            tx = x + w - 36.0,
+            ty = y + 29.0,
+        ),
+        None => format!(
+            "<g clip-path=\"url(#tile{i})\">\
+             <rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{BOARD_THUMB_H}\" fill=\"{stripe}\"/>\
+             <path transform=\"translate({x} {y})\" d=\"{hatch}\" fill=\"#000000\" fill-opacity=\"0.10\"/>\
+             <image x=\"{bx}\" y=\"{by}\" width=\"{BOARD_BURY}\" height=\"{BOARD_BURY}\" image-rendering=\"optimizeSpeed\" xlink:href=\"{uri}\"/>\
+             </g>",
+            stripe = css(stripe_rgb((card.hue + BOARD_TILE_HUES[i % BOARD_TILE_HUES.len()]).rem_euclid(360))),
+            hatch = hatch(w, BOARD_THUMB_H, BOARD_HATCH),
+            bx = x + w / 2.0 - BOARD_BURY / 2.0,
+            by = y + 14.0,
+            uri = bury_uri(&recent.bury_seed(&card.slug)),
+        ),
+    };
+    let subject: String = lines_of(font(), &recent.subject, 22.0, w - 28.0, 2)
+        .iter()
+        .enumerate()
+        .map(|(j, line)| {
+            format!(
+                "<text x=\"{tx}\" y=\"{ty}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"22\" fill=\"#ffffff\">{line}</text>",
+                tx = x + 14.0,
+                ty = y + 132.0 + j as f32 * 25.0,
+                line = attr(line),
+            )
+        })
+        .collect();
+    format!(
+        "<clipPath id=\"tile{i}\"><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{BOARD_THUMB_H}\"/></clipPath>\
+         <rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{BOARD_TILE_H}\" fill=\"{BOARD_TILE_FILL}\"/>\
+         {top}{subject}\
+         <text x=\"{tx}\" y=\"{ry}\" font-family=\"Geist\" font-weight=\"500\" font-size=\"18\" fill=\"{color}\">{replies}</text>",
+        tx = x + 14.0,
+        ry = y + 181.0,
+        replies = counted(recent.replies, "reply", "replies"),
+    )
+}
+
+fn board_empty(card: &BoardCard, color: &str) -> String {
+    let (x, y, w) = (BOARD_X, BOARD_TILE_Y, BOARD_STAT_ROOM);
+    let empty = counted(0, "thread", "threads") + " · " + &counted(card.posts, "post", "posts");
+    format!(
+        "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{BOARD_TILE_H}\" fill=\"{BOARD_TILE_FILL}\"/>\
+         <rect x=\"{sx}\" y=\"{sy}\" width=\"{sw}\" height=\"{sh}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"2\" stroke-dasharray=\"12 8\"/>\
+         <image x=\"{bx}\" y=\"{by}\" width=\"{BOARD_BURY}\" height=\"{BOARD_BURY}\" image-rendering=\"optimizeSpeed\" xlink:href=\"{uri}\"/>\
+         <text x=\"230\" y=\"{ny}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"44\" fill=\"#ffffff\">No threads yet</text>\
+         <text x=\"230\" y=\"{fy}\" font-family=\"Geist\" font-weight=\"500\" font-size=\"28\" fill=\"{BOARD_MUTED}\">Start the first one in {name}</text>\
+         <rect x=\"230\" y=\"{py}\" width=\"{pw}\" height=\"34\" fill=\"{color}\"/>\
+         <text x=\"246\" y=\"{pty}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"21\" fill=\"{SITE_INK}\">{empty}</text>",
+        sx = x + 0.5,
+        sy = y + 0.5,
+        sw = w - 1.0,
+        sh = BOARD_TILE_H - 1.0,
+        bx = x + 20.0,
+        by = y + 28.0,
+        uri = bury_uri(&format!("/{}/", card.slug)),
+        ny = y + 84.0,
+        fy = y + 128.0,
+        name = attr(&ellipsize(medium(), &card.name(), 28.0, 520.0)),
+        py = y + 142.0,
+        pw = width_in(font(), &empty, 21.0) + 32.0,
+        pty = y + 166.0,
+        empty = attr(&empty),
+    )
+}
+
+pub(crate) fn board_svg(art: &BoardArt) -> String {
+    let w = WIDTH as f32;
+    let h = HEIGHT as f32;
+    let card = &art.card;
+    let color = css(stripe_rgb(card.hue));
+    let name = card.name();
+    let mut size: f32 = if card.slug.len() > 6 {
+        110.0
+    } else if card.slug.len() > 4 {
+        132.0
+    } else {
+        150.0
+    };
+    let spacing = |size: f32| -size * 0.03;
+    let wide = |text: &str, size: f32| width_in(font(), text, size) + spacing(size) * (text.chars().count().saturating_sub(1)) as f32;
+    let room = BOARD_NAME_ROOM - BOARD_NAME_PAD * 2.0;
+    while size > BOARD_NAME_MIN && wide(&name, size) > room {
+        size -= 4.0;
+    }
+    let shown = if wide(&name, size) > room { ellipsize(font(), &name, size, room) } else { name.clone() };
+    let box_h = (size * 1.1).round();
+    let box_w = (wide(&shown, size) + BOARD_NAME_PAD * 2.0).round();
+    let about_top = BOARD_NAME_Y + box_h + 50.0;
+    let fits = (((BOARD_ABOUT_LAST - about_top) / BOARD_ABOUT_LINE).floor() + 1.0).max(0.0) as usize;
+    let about: String = lines_of(font(), &card.description, BOARD_ABOUT_SIZE, BOARD_ABOUT_ROOM, fits.min(2))
+        .iter()
+        .enumerate()
+        .map(|(i, line)| {
+            format!(
+                "<text x=\"{BOARD_X}\" y=\"{y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{BOARD_ABOUT_SIZE}\" letter-spacing=\"-0.5\" fill=\"{SITE_INK}\">{line}</text>",
+                y = about_top + i as f32 * BOARD_ABOUT_LINE,
+                line = attr(line),
+            )
+        })
+        .collect();
+    let stats = ellipsize(font(), &card.stats(), BOARD_STAT_SIZE, BOARD_STAT_ROOM - 44.0);
+    let tiles: String = if card.recent.is_empty() {
+        board_empty(card, &color)
+    } else {
+        card.recent.iter().take(BOARD_TILES).enumerate().map(|(i, r)| board_tile(art, i, r, &color)).collect()
+    };
+    let host = ellipsize(medium(), &format!("{}/board/{}", art.host, card.slug), 20.0, 600.0);
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\
+         <defs>\
+         <clipPath id=\"banner\"><rect x=\"0\" y=\"0\" width=\"{w}\" height=\"{BOARD_BANNER}\"/></clipPath>\
+         <clipPath id=\"square\"><rect x=\"1048\" y=\"32\" width=\"120\" height=\"120\" rx=\"21\"/></clipPath>\
+         </defs>\
+         <rect width=\"{w}\" height=\"{h}\" fill=\"{SITE_INK}\"/>\
+         <rect width=\"{w}\" height=\"{BOARD_BANNER}\" fill=\"{color}\"/>\
+         <path d=\"{hatch}\" clip-path=\"url(#banner)\" fill=\"#000000\" fill-opacity=\"0.10\"/>\
+         <image x=\"780\" y=\"-40\" width=\"480\" height=\"480\" clip-path=\"url(#banner)\" xlink:href=\"{girl}\"/>\
+         <rect x=\"800\" y=\"0\" width=\"400\" height=\"{BOARD_BANNER}\" fill=\"{wash}\" fill-opacity=\"{BOARD_WASH_OPACITY}\"/>\
+         <rect x=\"1042\" y=\"26\" width=\"132\" height=\"132\" rx=\"26\" fill=\"#ffffff\"/>\
+         <rect x=\"1048\" y=\"32\" width=\"120\" height=\"120\" rx=\"21\" fill=\"{SITE_INK}\"/>\
+         <image x=\"1048\" y=\"32\" width=\"120\" height=\"120\" clip-path=\"url(#square)\" xlink:href=\"{icon}\"/>\
+         <rect x=\"{BOARD_X}\" y=\"{BOARD_NAME_Y}\" width=\"{box_w}\" height=\"{box_h}\" fill=\"{SITE_INK}\"/>\
+         <text x=\"{name_x}\" y=\"{name_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{size}\" letter-spacing=\"{ls}\" fill=\"{color}\">{shown}</text>\
+         {about}\
+         <rect x=\"{BOARD_X}\" y=\"298\" width=\"{stat_w}\" height=\"46\" fill=\"{SITE_INK}\"/>\
+         <text x=\"62\" y=\"331\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{BOARD_STAT_SIZE}\" fill=\"{color}\">{stats_text}</text>\
+         <text x=\"{BOARD_X}\" y=\"394\" font-family=\"Geist\" font-weight=\"700\" font-size=\"20\" letter-spacing=\"1.5\" fill=\"{color}\">RECENT THREADS</text>\
+         <text x=\"1160\" y=\"394\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"500\" font-size=\"20\" fill=\"{BOARD_MUTED}\">{host}</text>\
+         {tiles}\
+         </svg>",
+        hatch = hatch(w, BOARD_BANNER, BOARD_HATCH),
+        girl = board_girl_uri(),
+        wash = css(tint_rgb(card.hue)),
+        icon = site_icon_uri(),
+        name_x = BOARD_X + BOARD_NAME_PAD,
+        name_y = BOARD_NAME_Y + (size * 0.86).round(),
+        ls = spacing(size),
+        shown = attr(&shown),
+        stat_w = (width_in(font(), &stats, BOARD_STAT_SIZE).max(stats.replace(" · ", "  ·  ").chars().count() as f32 * BOARD_STAT_CHAR) + 44.0).min(BOARD_STAT_ROOM).round(),
+        stats_text = attr(&stats),
+        host = attr(&host),
+    )
+}
+
+pub(crate) fn render_board(art: &BoardArt) -> Result<RgbImage, String> {
+    pixels(&board_svg(art))
 }
 
 pub(crate) struct AboutArt {
@@ -1324,6 +1670,40 @@ async fn about_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Pa
     draw(&asked, spot, move || render_about(&art)).await
 }
 
+fn host_of(origin: &str) -> String {
+    origin.split_once("://").map_or(origin, |(_, rest)| rest).trim_end_matches('/').to_owned()
+}
+
+async fn board_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Path<String>, RawQuery(query): RawQuery) -> Response {
+    let Some((slug, format)) = card_file(&file).and_then(|(name, format)| board_slug(&name).map(|slug| (slug, format))) else {
+        return site_image(&s, &asked, None).await;
+    };
+    let card = match load_board(&s.db, &slug).await {
+        Ok(Some(card)) => card,
+        Ok(None) => return site_image(&s, &asked, None).await,
+        Err(e) => {
+            log::warn!("postgres: board card for {slug}: {e}");
+            return stand_in(SITE_STAND);
+        }
+    };
+    let version = card.version();
+    let mut spot = Spot { key: format!("board:{slug}:{version}.{}", format.ext()), stand: format!("board:{slug}"), cache: cache_for(query.as_deref(), &version), format, whole: true };
+    if let Some(hit) = kept_card(&asked, &spot) {
+        return hit;
+    }
+    let pictures = futures_util::future::join_all(card.recent.iter().map(|r| async {
+        match r.thumb {
+            Some(id) => crate::chat_images::card_still(&s, id).await,
+            None => None,
+        }
+    }))
+    .await;
+    spot.whole = card.recent.iter().zip(&pictures).all(|(r, p)| r.thumb.is_some() == p.is_some());
+    let host = host_of(&profile::origin(profile::public_url(), &asked));
+    let art = BoardArt { card, pictures, host };
+    draw(&asked, spot, move || render_board(&art)).await
+}
+
 async fn site_file(State(s): State<AppState>, asked: HeaderMap, RawQuery(query): RawQuery) -> Response {
     site_image(&s, &asked, query.as_deref()).await
 }
@@ -1336,6 +1716,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/og/site.jpg", get(site_file))
         .route("/api/og/groups/{file}", get(group_image))
         .route("/api/og/about/{file}", get(about_image))
+        .route("/api/og/board/{file}", get(board_image))
 }
 
 #[cfg(test)]
@@ -1926,6 +2307,117 @@ mod tests {
         }
     }
 
+    fn ai_board() -> BoardCard {
+        let thread = |num: i64, subject: &str, replies: i64, thumb: Option<uuid::Uuid>| Recent { num, subject: subject.into(), replies, thumb, poster: None };
+        BoardCard {
+            slug: "ai".into(),
+            description: "prompts, models and slop".into(),
+            category: "tech".into(),
+            hue: 110,
+            threads: 214,
+            posts: 3912,
+            recent: vec![
+                thread(901, "new slop ai prompt jsut dropped", 128, Some(uuid::Uuid::from_u128(7))),
+                thread(877, "which model for 4k context rp", 46, None),
+                thread(812, "my agent deleted its own repo", 312, None),
+                thread(790, "local llama on a 3060 thread", 77, None),
+            ],
+        }
+    }
+
+    fn craft_board() -> BoardCard {
+        BoardCard { slug: "craft".into(), description: "knots, weaves and baskets".into(), category: "hobby".into(), hue: 45, threads: 0, posts: 0, recent: Vec::new() }
+    }
+
+    fn board_art(card: BoardCard) -> BoardArt {
+        let pictures = card.recent.iter().map(|r| r.thumb.map(|_| photo(640, 480))).collect();
+        BoardArt { card, pictures, host: "nodentity.xyz".into() }
+    }
+
+    #[test]
+    fn a_busy_board_gets_its_name_counts_and_recent_threads() {
+        let head = board_head("https://nodentity.xyz", Some(&ai_board()));
+        assert_eq!(head.og_title, "/ai/ on nodentity");
+        assert_eq!(head.description, "prompts, models and slop · tech · 214 threads, 3,912 posts. Latest: “new slop ai prompt jsut dropped”");
+        assert_eq!(head.url, "https://nodentity.xyz/board/ai");
+        assert!(head.image.starts_with("https://nodentity.xyz/api/og/board/ai.jpg?v="));
+        assert_eq!(head.theme.as_deref(), Some(css(stripe_rgb(110)).as_str()));
+        let html = head.html();
+        assert!(html.contains(r#"<meta property="og:image:type" content="image/jpeg">"#));
+        assert!(html.contains(r#"<meta property="og:title" content="/ai/ on nodentity">"#));
+        let mut more = ai_board();
+        more.recent[1].replies += 1;
+        assert_ne!(board_head("https://x", Some(&more)).image, board_head("https://x", Some(&ai_board())).image);
+        let svg = board_svg(&board_art(ai_board()));
+        for shown in [">/ai/</text>", ">prompts, models and slop</text>", ">tech · 214 threads · 3,912 posts</text>", ">RECENT THREADS</text>", ">nodentity.xyz/board/ai</text>", ">128 replies</text>", ">IMG</text>"] {
+            assert!(svg.contains(shown), "{shown}");
+        }
+        assert_eq!(svg.matches("height=\"190\" fill=\"#1a1e26\"").count(), 4);
+        assert!(!svg.contains("No threads yet"));
+        let img = render_board(&board_art(ai_board())).unwrap();
+        assert_eq!(img.dimensions(), (WIDTH, HEIGHT));
+        assert_eq!(img.get_pixel(20, 620).0, rgb_of(SITE_INK));
+        assert_eq!(img.get_pixel(1044, 90).0, [255, 255, 255]);
+        let mut odd = ai_board();
+        odd.slug = "w".repeat(32);
+        odd.description = "a very long description that keeps going ".repeat(8);
+        odd.recent[0].subject = "x".repeat(200);
+        let svg = board_svg(&board_art(odd));
+        assert!(svg.matches('…').count() >= 3);
+        assert!(pixels(&svg).is_ok());
+    }
+
+    #[test]
+    fn an_empty_board_says_it_has_no_threads_yet() {
+        let head = board_head("https://x", Some(&craft_board()));
+        assert_eq!(head.og_title, "/craft/ on nodentity (new board)");
+        assert_eq!(head.description, "knots, weaves and baskets · hobby · no threads yet, be the first to post.");
+        assert!(head.image.starts_with("https://x/api/og/board/craft.png?v="));
+        let svg = board_svg(&board_art(craft_board()));
+        for shown in [">/craft/</text>", ">hobby · 0 threads · 0 posts</text>", ">No threads yet</text>", ">Start the first one in /craft/</text>", ">0 threads · 0 posts</text>"] {
+            assert!(svg.contains(shown), "{shown}");
+        }
+        assert!(!svg.contains("replies") && !svg.contains(">IMG<"));
+        assert!(render_board(&board_art(craft_board())).is_ok());
+        let bare = BoardCard { description: String::new(), category: String::new(), ..craft_board() };
+        assert_eq!(board_head("https://x", Some(&bare)).description, "no threads yet, be the first to post.");
+        assert!(board_svg(&board_art(bare)).contains(">0 threads · 0 posts</text>"));
+    }
+
+    #[test]
+    fn a_private_or_hidden_board_leaks_nothing() {
+        assert_eq!(board_head("https://nodentity.xyz", None), site_head("https://nodentity.xyz"));
+        let html = board_head("https://nodentity.xyz", None).html();
+        for leak in ["/ai/", "board/", "prompts", "tech", "214"] {
+            assert!(!html.contains(leak), "{leak} leaked");
+        }
+        assert_eq!(route_of("board/ai"), Route::Board("ai".into()));
+        assert_eq!(route_of("/board/AI/"), Route::Board("ai".into()));
+        assert_eq!(route_of("board/ai/new-slop-n0c1rs"), Route::Site);
+        assert_eq!(route_of("board/a-b"), Route::Site);
+        assert_eq!(route_of("board/%3Cx%3E"), Route::Site);
+        assert_eq!(route_of("board"), Route::Site);
+        assert_eq!(board_slug(&"a".repeat(33)), None);
+    }
+
+    #[test]
+    fn an_anonymous_thread_never_shows_its_posters_bury() {
+        let card = ai_board();
+        let anon = &card.recent[1];
+        assert_eq!(anon.bury_seed("ai"), "ai/877");
+        let svg = board_svg(&board_art(card.clone()));
+        assert!(svg.contains(&bury_uri("ai/877")));
+        let mut named = card.clone();
+        named.recent[1].poster = Some("bob".into());
+        let svg_named = board_svg(&board_art(named));
+        assert!(svg_named.contains(&bury_uri("bob")) && !svg_named.contains(&bury_uri("ai/877")));
+        assert!(!svg.contains(&bury_uri("bob")));
+        let mut fallen = card;
+        fallen.recent[0].thumb = Some(uuid::Uuid::from_u128(9));
+        let art = BoardArt { pictures: vec![Some(b"nope".to_vec()), None, None, None], ..board_art(fallen) };
+        assert!(board_svg(&art).contains(&bury_uri("ai/901")));
+    }
+
     fn sample_live() -> Live {
         Live { threads: 279, boards: SITE_BOARDS.iter().map(|(slug, hue)| Stripe { slug: (*slug).into(), hue: *hue }).collect() }
     }
@@ -2180,6 +2672,8 @@ mod tests {
             ("about-face", Format::Png, render_about(&AboutArt { icon: None, name: "bob".into() }).unwrap()),
             ("about-page", Format::Jpeg, pixels(&about::page_svg(&page)).unwrap()),
             ("about-page-text", Format::Jpeg, pixels(&about::page_svg(&page_art(vec![text_only()], HashMap::new(), None))).unwrap()),
+            ("board", Format::Jpeg, render_board(&board_art(ai_board())).unwrap()),
+            ("board-empty", Format::Png, render_board(&board_art(craft_board())).unwrap()),
         ]
     }
 
