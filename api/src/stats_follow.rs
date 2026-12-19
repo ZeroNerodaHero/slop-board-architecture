@@ -18,6 +18,11 @@ pub(crate) const SIGN_INS: [&str; 1] = ["github"];
 const GITHUB_FILES_CAP: usize = 300;
 const NOTHING_CHANGED: i32 = 3;
 const DEPLOY_LOCKED: i32 = 75;
+const BAD_SETTINGS: [(i32, &str); 3] = [
+    (4, "STATS_GITHUB_CLIENT_ID is empty"),
+    (5, "STATS_GITHUB_CLIENT_SECRET is empty"),
+    (6, "STATS_GITHUB_ALLOWED_IDS is not a comma list of numbers"),
+];
 const AGENT_FILE: &str = "api/src/agent.rs";
 const COMPOSE_FILES: [&str; 2] = ["monitor/docker-compose.yml", "monitor/beside-app.yml"];
 const MONITOR_FILES: [&str; 24] = [
@@ -266,12 +271,17 @@ async fn healthy(runner: &Runner, build: &str, kept: &[String]) -> Result<(), St
     }
 }
 
+fn bad_setting(code: i32) -> Option<&'static str> {
+    BAD_SETTINGS.iter().find(|(c, _)| *c == code).map(|(_, why)| *why)
+}
+
 async fn swap(runner: &Runner, ask: &Ask) -> Run {
     let done = |status: &str, error: &str| Run::new(&ask.version, &ask.from, status, error);
     let why = match script(&runner.root, "swap", &ask.version, &ask.from).await {
         Err(e) => return done("failed", &e),
         Ok(NOTHING_CHANGED) => return done("failed", "stopped before the switch, nothing changed"),
         Ok(DEPLOY_LOCKED) => return done("failed", "another deploy is running"),
+        Ok(code) if bad_setting(code).is_some() => return done("held", bad_setting(code).unwrap_or_default()),
         Ok(0) => match healthy(runner, &ask.version, &ask.sign_ins).await {
             Ok(()) => return done("ok", ""),
             Err(why) => why,
@@ -459,6 +469,20 @@ mod tests {
         assert_eq!(settled(&base).await["status"].as_str(), Some("failed"));
         assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "swap v901 v900 1\n", "nothing changed, nothing to roll back");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_bad_github_setting_holds_the_swap_naming_the_key_with_no_rollback() {
+        for (code, key) in [(4, "STATS_GITHUB_CLIENT_ID"), (5, "STATS_GITHUB_CLIENT_SECRET"), (6, "STATS_GITHUB_ALLOWED_IDS")] {
+            let root = fake_root("settings", code);
+            let base = runner_at(&root, &monitor_health(Arc::new(Mutex::new("v900"))).await).await;
+            assert_eq!(ask_runner(&base).await.0, 202);
+            let done = settled(&base).await;
+            assert_eq!(done["status"].as_str(), Some("held"), "{done}");
+            assert!(done["error"].as_str().unwrap().starts_with(key), "{done}");
+            assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "swap v901 v900 1\n");
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     #[tokio::test]

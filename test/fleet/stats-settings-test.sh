@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PASS=0
+FAIL=0
+D="$(mktemp -d)"
+trap 'rm -rf "${D:?}"' EXIT
+
+ok() { PASS=$((PASS + 1)); printf '  ok   %s\n' "$1"; }
+bad() { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; }
+is_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
+has() { if printf '%s' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1 (no '$3')"; fi; }
+lacks() { if printf '%s' "$2" | grep -qF -- "$3"; then bad "$1 (found '$3')"; else ok "$1"; fi; }
+
+mkdir -p "$D/bin" "$D/repo/scripts" "$D/repo/monitor"
+sed '$d' "$ROOT/scripts/deploy.sh" > "$D/fns.sh"
+grep -q '^main() {' "$D/fns.sh" || { echo "deploy.sh has no main()"; exit 1; }
+cp "$ROOT/scripts/stats-follow.sh" "$D/repo/scripts/stats-follow.sh"
+
+cat > "$D/bin/docker" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_LOG"
+case " $* " in
+  " inspect --format "*) echo sha256:old ;;
+  *" up --dry-run "*) echo "Container monitor Recreate" ;;
+esac
+exit 0
+SH
+chmod +x "$D/bin/docker"
+export FAKE_LOG="$D/docker.log"
+
+ID_OK='STATS_GITHUB_CLIENT_ID=Iv1.secretid-xyz'
+SECRET_OK='STATS_GITHUB_CLIENT_SECRET=topsecret-value-123'
+IDS_OK='STATS_GITHUB_ALLOWED_IDS=19499098,77'
+
+write_env() { printf '%s\n' "IMAGES=ghcr.io/o/" "$@" > "$D/repo/.env"; }
+
+deploy_monitor_run() {
+  : > "$FAKE_LOG"
+  (
+    cd "$D/repo"
+    . "$D/fns.sh"
+    ENV_FILE=.env DOCKER=(docker)
+    wait_monitor() { :; }
+    allow_slots_runner() { :; }
+    deploy_monitor
+  ) 2>&1
+}
+
+follow_run() {
+  : > "$FAKE_LOG"
+  (cd "$D/repo" && DEPLOY_LOCK_HELD=1 PATH="$D/bin:$PATH" scripts/stats-follow.sh swap v901 v900) 2>&1
+}
+
+check() {
+  local name="$1" key="$2" code="$3"
+  shift 3
+  write_env "$@"
+  local out rc
+  out="$(PATH="$D/bin:$PATH" deploy_monitor_run)" && rc=0 || rc=$?
+  is_eq "deploy.sh stats refuses $name" "$rc" 1
+  has "deploy.sh names $key" "$out" "$key"
+  lacks "deploy.sh brings nothing up for $name" "$(cat "$FAKE_LOG")" " up "
+  for v in secretid-xyz topsecret-value-123 19499098 notanid; do lacks "deploy.sh does not print a value ($name)" "$out" "$v"; done
+  out="$(follow_run)" && rc=0 || rc=$?
+  is_eq "stats-follow swap holds $name" "$rc" "$code"
+  has "stats-follow names $key" "$out" "$key"
+  is_eq "stats-follow runs no docker for $name" "$(cat "$FAKE_LOG")" ""
+  for v in secretid-xyz topsecret-value-123 19499098 notanid; do lacks "stats-follow does not print a value ($name)" "$out" "$v"; done
+}
+
+echo "== a bad github setting stops the monitor start and the swap"
+check "a missing client id" STATS_GITHUB_CLIENT_ID 4 "$SECRET_OK" "$IDS_OK"
+check "an empty client id" STATS_GITHUB_CLIENT_ID 4 'STATS_GITHUB_CLIENT_ID=' "$SECRET_OK" "$IDS_OK"
+check "an empty secret" STATS_GITHUB_CLIENT_SECRET 5 "$ID_OK" 'STATS_GITHUB_CLIENT_SECRET=""' "$IDS_OK"
+check "no allowlist" STATS_GITHUB_ALLOWED_IDS 6 "$ID_OK" "$SECRET_OK"
+check "a login in the allowlist" STATS_GITHUB_ALLOWED_IDS 6 "$ID_OK" "$SECRET_OK" 'STATS_GITHUB_ALLOWED_IDS=19499098,notanid'
+check "a trailing comma" STATS_GITHUB_ALLOWED_IDS 6 "$ID_OK" "$SECRET_OK" 'STATS_GITHUB_ALLOWED_IDS=19499098,'
+check "a semicolon list" STATS_GITHUB_ALLOWED_IDS 6 "$ID_OK" "$SECRET_OK" 'STATS_GITHUB_ALLOWED_IDS=19499098;77'
+
+echo "== good settings go ahead"
+write_env "$ID_OK" "$SECRET_OK" "$IDS_OK"
+out="$(PATH="$D/bin:$PATH" deploy_monitor_run)" && rc=0 || rc=$?
+is_eq "deploy.sh stats starts the monitor" "$rc" 0
+has "it brings the monitor up" "$(cat "$FAKE_LOG")" "compose -p monitor"
+write_env "$ID_OK" "$SECRET_OK" 'STATS_GITHUB_ALLOWED_IDS="19499098, 77"'
+out="$(follow_run)" && rc=0 || rc=$?
+is_eq "stats-follow swaps with a spaced, quoted list" "$rc" 0
+has "it brings the new monitor up" "$(cat "$FAKE_LOG")" "up -d --no-deps --no-build monitor"
+write_env 'STATS_GITHUB_ALLOWED_IDS=notanid'
+out="$(cd "$D/repo" && DEPLOY_LOCK_HELD=1 PATH="$D/bin:$PATH" scripts/stats-follow.sh rollback v900 v901 2>&1)" && rc=0 || rc=$?
+is_eq "a rollback is never held" "$rc" 0
+
+echo
+echo "passed $PASS, failed $FAIL"
+[ "$FAIL" -eq 0 ]
