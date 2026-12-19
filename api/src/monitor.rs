@@ -5783,7 +5783,7 @@ mod tests {
         assert!(to.starts_with("https://github.com/login/oauth/authorize?") && to.contains("code_challenge_method=S256"));
         let set = set_cookies(&res);
         let pre_line = set.iter().find(|c| c.starts_with("__Host-stats_pre=")).expect("a pre-login cookie");
-        for part in ["Path=/", "Max-Age=300", "HttpOnly", "Secure", "SameSite=Strict"] {
+        for part in ["Path=/", "Max-Age=600", "HttpOnly", "Secure", "SameSite=Strict"] {
             assert!(pre_line.split("; ").any(|p| p == part), "{pre_line} has no {part}");
         }
         assert!(!pre_line.to_lowercase().contains("domain"));
@@ -5812,12 +5812,12 @@ mod tests {
         let (state, pre) = github_start(&c, &base, None).await;
         let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("__Host-stats_pre={}", crate::github_gate::random_hex())).send().await.unwrap();
         assert_eq!(res.status(), 400, "another browser's pre cookie");
-        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("__Host-stats_pre={pre}")).send().await.unwrap();
-        assert_eq!(res.status(), 400, "the state was spent");
-
-        let (state, pre) = github_start(&c, &base, None).await;
-        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("__Host-stats_pre={pre}")).send().await.unwrap();
+        let finish = format!("{base}/api/monitor/github/finish?code=x1&state={state}");
+        let res = c.get(&finish).header("cookie", format!("__Host-stats_pre={pre}")).send().await.unwrap();
         assert_eq!(res.status(), 302);
+        let again = c.get(&finish).header("cookie", format!("__Host-stats_pre={pre}")).send().await.unwrap();
+        assert_eq!(again.status(), 400, "a replayed callback makes no second session");
+        assert!(cookie_value(&set_cookies(&again), "__Host-stats_gh").is_none());
         assert_eq!(res.headers()["location"], "/");
         let set = set_cookies(&res);
         assert!(set.iter().any(|c| c.starts_with("__Host-stats_pre=;") && c.contains("Max-Age=0")), "{set:?}");
