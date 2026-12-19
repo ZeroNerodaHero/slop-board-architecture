@@ -51,6 +51,7 @@ struct FollowLive {
     on: bool,
     waiting: String,
     live_on: bool,
+    stats_on: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -156,6 +157,10 @@ struct Disk {
     live: Live,
     #[serde(default)]
     live_check: LiveCheck,
+    #[serde(default)]
+    stats: crate::stats_follow::Run,
+    #[serde(default)]
+    stats_check: Check,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -567,7 +572,7 @@ enum RunError {
     Failed(String),
 }
 
-const BUSY: &str = "runner is busy with an earlier run";
+pub(crate) const BUSY: &str = "runner is busy with an earlier run";
 const TIMED_OUT: &str = "timed out, may still finish";
 
 #[allow(clippy::too_many_arguments)]
@@ -976,6 +981,94 @@ impl Ctl {
     }
 }
 
+pub(crate) enum StatsAsked {
+    Busy,
+    Started,
+    Refused(String),
+}
+
+impl Ctl {
+    pub(crate) fn set_stats_on(&self, on: bool) {
+        self.follow.lock().unwrap_or_else(|e| e.into_inner()).stats_on = on;
+    }
+
+    pub(crate) fn stats_on(&self) -> bool {
+        self.follow.lock().unwrap_or_else(|e| e.into_inner()).stats_on
+    }
+
+    pub(crate) fn stats_run(&self) -> crate::stats_follow::Run {
+        self.load().stats
+    }
+
+    pub(crate) fn write_stats_run(&self, run: crate::stats_follow::Run) {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        disk.stats = run;
+        self.write_disk(&disk);
+    }
+
+    pub(crate) fn record_stats_check(&self, status: &str, version: &str) {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        disk.stats_check = Check { status: status.to_owned(), version: version.to_owned(), at: chrono::Utc::now().to_rfc3339() };
+        self.write_disk(&disk);
+    }
+
+    pub(crate) fn stats_status(&self) -> Value {
+        let disk = self.load();
+        let last = disk.stats;
+        json!({
+            "on": self.stats_on(),
+            "status": disk.stats_check.status,
+            "version": disk.stats_check.version,
+            "at": disk.stats_check.at,
+            "failed": matches!(last.status.as_str(), "failed" | "rolled back" | "rollback failed" | "cut off"),
+            "last": { "action": last.status, "version": last.version, "from": last.from, "at": last.at, "error": last.error },
+        })
+    }
+
+    pub(crate) fn deploys_idle(&self) -> bool {
+        let Ok(_turn) = self.runs.clone().try_lock_owned() else { return false };
+        self.running().is_none() && !self.beta_replacing(chrono::Utc::now(), crate::live_follow::REPLACE_GRACE_SECS)
+    }
+
+    fn stats_url(&self) -> String {
+        format!("{}/stats", self.runner_url.trim_end_matches('/'))
+    }
+
+    pub(crate) async fn runner_stats(&self) -> Option<crate::stats_follow::Run> {
+        if !self.runner_ready() {
+            return None;
+        }
+        let res = self.http.get(self.stats_url()).bearer_auth(&self.runner_token).timeout(Duration::from_secs(10)).send().await.ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        res.json().await.ok()
+    }
+}
+
+pub(crate) async fn ask_stats(ctl: &Arc<Ctl>, version: &str, from: &str, sign_ins: Vec<&str>) -> StatsAsked {
+    if !ctl.runner_ready() {
+        return StatsAsked::Refused("runner is not configured".into());
+    }
+    let Ok(_turn) = ctl.runs.clone().try_lock_owned() else { return StatsAsked::Busy };
+    if ctl.running().is_some() {
+        return StatsAsked::Busy;
+    }
+    let body = json!({ "version": version, "from": from, "sign_ins": sign_ins });
+    let res = match ctl.http.post(ctl.stats_url()).bearer_auth(&ctl.runner_token).json(&body).timeout(Duration::from_secs(30)).send().await {
+        Ok(res) => res,
+        Err(_) => return StatsAsked::Refused("runner is unreachable".into()),
+    };
+    match res.status().as_u16() {
+        200 | 202 => StatsAsked::Started,
+        423 => StatsAsked::Busy,
+        404 | 405 => StatsAsked::Refused("the runner is older than stats follows main".into()),
+        _ => StatsAsked::Refused("runner refused".into()),
+    }
+}
+
 #[cfg(test)]
 impl Ctl {
     pub(crate) async fn hold_runs_for_test(&self) -> tokio::sync::OwnedMutexGuard<()> {
@@ -1035,16 +1128,27 @@ pub(crate) async fn serve_runner() -> anyhow::Result<()> {
     if !addr.ip().is_loopback() {
         log::warn!("slots runner is not bound to loopback");
     }
-    let app = runner_router(token, root);
+    let health = std::env::var("STATS_HEALTH_URL").ok().map(|u| u.trim().to_owned()).filter(|u| u.starts_with("http://") || u.starts_with("https://")).unwrap_or_else(|| crate::stats_follow::HEALTH_URL.into());
+    let app = runner_router_with(token, root, health, crate::stats_follow::SWAP_WAIT, crate::stats_follow::HEALTH_EVERY);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     log::info!("slots runner on {addr}");
     axum::serve(listener, app).with_graceful_shutdown(crate::wait_for_signal()).await?;
     Ok(())
 }
 
+#[cfg(test)]
 fn runner_router(token: String, root: PathBuf) -> Router {
-    let state = Arc::new(Runner { token, root, busy: Arc::default() });
-    Router::new().route("/", post(run_plan).get(runner_health)).layer(axum::extract::DefaultBodyLimit::max(BODY)).with_state(state)
+    runner_router_with(token, root, crate::stats_follow::HEALTH_URL.into(), crate::stats_follow::SWAP_WAIT, crate::stats_follow::HEALTH_EVERY)
+}
+
+pub(crate) fn runner_router_with(token: String, root: PathBuf, health_url: String, wait: Duration, every: Duration) -> Router {
+    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default();
+    let state = Arc::new(Runner { token, root, busy: Arc::default(), stats: Arc::default(), health_url, wait, every, http });
+    Router::new()
+        .route("/", post(run_plan).get(runner_health))
+        .route("/stats", post(crate::stats_follow::ask).get(crate::stats_follow::last))
+        .layer(axum::extract::DefaultBodyLimit::max(BODY))
+        .with_state(state)
 }
 
 async fn runner_health() -> Json<Value> {
@@ -1052,19 +1156,28 @@ async fn runner_health() -> Json<Value> {
     Json(json!({ "ok": true, "build": build, "when_busy": "answers 423" }))
 }
 
-struct Runner {
+pub(crate) struct Runner {
     token: String,
-    root: PathBuf,
-    busy: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) root: PathBuf,
+    pub(crate) busy: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) stats: Arc<Mutex<crate::stats_follow::Run>>,
+    pub(crate) health_url: String,
+    pub(crate) wait: Duration,
+    pub(crate) every: Duration,
+    pub(crate) http: reqwest::Client,
+}
+
+impl Runner {
+    pub(crate) fn signed_in(&self, headers: &HeaderMap) -> Result<(), (StatusCode, Json<Value>)> {
+        match bearer(headers) {
+            Some(token) if slots::tokens_match(&token, &self.token) => Ok(()),
+            _ => Err((StatusCode::UNAUTHORIZED, Json(json!({ "error": "sign in first" })))),
+        }
+    }
 }
 
 async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wire): Json<Wire>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let Some(token) = bearer(&headers) else {
-        return Err((StatusCode::UNAUTHORIZED, Json(json!({ "error": "sign in first" }))));
-    };
-    if !slots::tokens_match(&token, &runner.token) {
-        return Err((StatusCode::UNAUTHORIZED, Json(json!({ "error": "sign in first" }))));
-    }
+    runner.signed_in(&headers)?;
     let op = match wire.op.as_str() {
         "slot" => "slot",
         "main" => "main",
@@ -1130,7 +1243,7 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     Ok(Json(json!({ "ok": true, "duration_ms": started.elapsed().as_millis() as u64 })))
 }
 
-fn tail(bytes: &[u8]) -> String {
+pub(crate) fn tail(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
     let text = text.trim();
     let start = text.char_indices().rev().nth(3999).map(|(i, _)| i).unwrap_or(0);

@@ -1,0 +1,497 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::live_follow::vnum;
+use crate::slot_ctl::{Runner, BUSY};
+
+pub(crate) const HEALTH_URL: &str = "http://127.0.0.1:3002/health";
+pub(crate) const SWAP_WAIT: Duration = Duration::from_secs(60);
+pub(crate) const HEALTH_EVERY: Duration = Duration::from_secs(2);
+pub(crate) const SIGN_INS: [&str; 1] = ["github"];
+const GITHUB_FILES_CAP: usize = 300;
+const NOTHING_CHANGED: i32 = 3;
+const DEPLOY_LOCKED: i32 = 75;
+const AGENT_FILE: &str = "api/src/agent.rs";
+const COMPOSE_FILES: [&str; 2] = ["monitor/docker-compose.yml", "monitor/beside-app.yml"];
+const MONITOR_FILES: [&str; 24] = [
+    "api/src/live_follow.rs",
+    "api/src/slot_ctl.rs",
+    "api/src/slots.rs",
+    "api/src/stats_follow.rs",
+    "api/src/github_gate.rs",
+    "api/src/stats_sessions.rs",
+    "api/src/agent.rs",
+    "api/src/architecture.rs",
+    "api/src/architecture.json",
+    "api/src/fault_log.rs",
+    "api/src/fleet.rs",
+    "api/src/machine.rs",
+    "api/src/ratelimit.rs",
+    "api/src/release.rs",
+    "api/src/sensors.rs",
+    "api/src/timings.rs",
+    "api/src/auth.rs",
+    "api/src/main.rs",
+    "api/src/stats-icon-32.png",
+    "api/src/stats-icon-180.png",
+    "api/Cargo.toml",
+    "api/Dockerfile",
+    "Cargo.toml",
+    "Cargo.lock",
+];
+
+pub(crate) fn touches_monitor(path: &str) -> bool {
+    path.starts_with("api/src/monitor") || MONITOR_FILES.contains(&path)
+}
+
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub(crate) struct Change {
+    pub(crate) monitor: bool,
+    pub(crate) compose: bool,
+    pub(crate) agents: bool,
+    pub(crate) unchecked: Option<String>,
+}
+
+pub(crate) fn change_of(compare: &Value) -> Change {
+    let mut c = Change::default();
+    match compare["status"].as_str() {
+        Some("ahead") => {}
+        Some(s) => c.unchecked = Some(format!("the new tag is {s} of the running one")),
+        None => c.unchecked = Some("no compare status".into()),
+    }
+    let files = compare["files"].as_array().cloned().unwrap_or_default();
+    if files.len() >= GITHUB_FILES_CAP {
+        c.unchecked = Some(format!("{} files changed, too many to check", files.len()));
+    }
+    for f in &files {
+        for name in [f["filename"].as_str(), f["previous_filename"].as_str()].into_iter().flatten() {
+            c.monitor |= touches_monitor(name);
+            c.compose |= COMPOSE_FILES.contains(&name);
+            c.agents |= name == AGENT_FILE;
+        }
+    }
+    c
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
+pub(crate) struct Run {
+    #[serde(default)]
+    pub(crate) version: String,
+    #[serde(default)]
+    pub(crate) from: String,
+    #[serde(default)]
+    pub(crate) at: String,
+    #[serde(default)]
+    pub(crate) status: String,
+    #[serde(default)]
+    pub(crate) error: String,
+}
+
+impl Run {
+    pub(crate) fn new(version: &str, from: &str, status: &str, error: &str) -> Run {
+        Run { version: version.into(), from: from.into(), at: chrono::Utc::now().to_rfc3339(), status: status.into(), error: error.into() }
+    }
+}
+
+pub(crate) fn pick(build: &str, latest: &str, last: &Run) -> Result<String, String> {
+    let Some(on) = vnum(build) else { return Err(format!("running {build}, not a v tag")) };
+    let Some(n) = vnum(latest) else { return Err(format!("not a v tag {latest}")) };
+    if on >= n {
+        return Err(format!("current {build}"));
+    }
+    match vnum(&last.version) {
+        Some(tried) if tried > n => Err(format!("already tried {}", last.version)),
+        Some(tried) if tried == n => Err(match last.status.as_str() {
+            "started" => format!("swapping to {latest} from {}", last.from),
+            "ok" => format!("held at {build} by hand"),
+            s => format!("{latest} {s}, waits for a newer tag"),
+        }),
+        _ => Ok(latest.to_owned()),
+    }
+}
+
+pub(crate) fn settle(last: &Run, build: &str, runner: Option<&Run>) -> Option<Run> {
+    if last.status != "started" {
+        return None;
+    }
+    match runner {
+        Some(r) if r.version == last.version && r.from == last.from && r.status != "started" => Some(r.clone()),
+        Some(r) if r.version == last.version && r.from == last.from => None,
+        _ if build == last.version => Some(Run { status: "ok".into(), ..last.clone() }),
+        Some(_) => Some(Run { status: "cut off".into(), error: "the runner has no record of it".into(), ..last.clone() }),
+        None => None,
+    }
+}
+
+pub(crate) fn health_ok(h: &Value, build: &str, kept: &[String]) -> Result<(), String> {
+    if h["ok"].as_bool() != Some(true) {
+        return Err("health is not ok".into());
+    }
+    match h["build"].as_str() {
+        Some(b) if b == build => {}
+        other => return Err(format!("health says build {}", other.unwrap_or("unknown"))),
+    }
+    for name in SIGN_INS {
+        let read = h["sign_ins"][name].as_str().unwrap_or("not shown");
+        if kept.iter().any(|k| k == name) && read != "loaded" {
+            return Err(format!("{name} sign-ins {read}"));
+        }
+        if matches!(read, "damaged" | "unreadable" | "old" | "too big") {
+            return Err(format!("{name} sign-ins {read}"));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Ask {
+    version: String,
+    from: String,
+    #[serde(default)]
+    sign_ins: Vec<String>,
+}
+
+fn deploy_lock(root: &Path) -> Result<Option<std::fs::File>, std::io::Error> {
+    let file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(root.join(".deploy.lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+fn refuse(code: StatusCode, error: &str) -> (StatusCode, Json<Value>) {
+    (code, Json(json!({ "error": error })))
+}
+
+pub(crate) async fn ask(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(ask): Json<Ask>) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    runner.signed_in(&headers)?;
+    if vnum(&ask.version).is_none() || !crate::slots::version_ok(&ask.from) || ask.from == ask.version {
+        return Err(refuse(StatusCode::BAD_REQUEST, "bad version"));
+    }
+    if ask.sign_ins.iter().any(|s| !SIGN_INS.contains(&s.as_str())) {
+        return Err(refuse(StatusCode::BAD_REQUEST, "bad sign-in file"));
+    }
+    let Ok(held) = runner.busy.clone().try_lock_owned() else {
+        return Err(refuse(StatusCode::LOCKED, BUSY));
+    };
+    let lock = match deploy_lock(&runner.root) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => {
+            log::warn!("stats {} waits: another deploy holds .deploy.lock", ask.version);
+            return Err(refuse(StatusCode::LOCKED, BUSY));
+        }
+        Err(e) => {
+            log::warn!("stats {}: could not open .deploy.lock: {e}", ask.version);
+            return Err(refuse(StatusCode::SERVICE_UNAVAILABLE, "runner refused"));
+        }
+    };
+    *runner.stats.lock().unwrap_or_else(|e| e.into_inner()) = Run::new(&ask.version, &ask.from, "started", "");
+    log::info!("stats {} from {}: started", ask.version, ask.from);
+    let runner = runner.clone();
+    tokio::spawn(async move {
+        let done = swap(&runner, &ask).await;
+        drop(lock);
+        drop(held);
+        if done.status == "ok" {
+            log::info!("stats {} from {}: ok", done.version, done.from);
+        } else {
+            log::error!("stats {} from {}: {} ({})", done.version, done.from, done.status, done.error);
+        }
+        *runner.stats.lock().unwrap_or_else(|e| e.into_inner()) = done;
+    });
+    Ok((StatusCode::ACCEPTED, Json(json!({ "ok": true, "status": "started" }))))
+}
+
+pub(crate) async fn last(State(runner): State<Arc<Runner>>, headers: HeaderMap) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    runner.signed_in(&headers)?;
+    let run = runner.stats.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    Ok(Json(serde_json::to_value(run).unwrap_or(Value::Null)))
+}
+
+async fn script(root: &Path, op: &str, version: &str, from: &str) -> Result<i32, String> {
+    let script = root.join("scripts").join("stats-follow.sh");
+    let root: PathBuf = root.to_owned();
+    let label = format!("stats-follow {op} {version} {from}");
+    let args = [op.to_owned(), version.to_owned(), from.to_owned()];
+    let out = tokio::task::spawn_blocking(move || {
+        let safe = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        std::process::Command::new(&script)
+            .args(&args)
+            .env("DEPLOY_LOCK_HELD", "1")
+            .env_remove("SLOTS_RUNNER_TOKEN")
+            .env_remove("SLOTS_DEPLOY_TOKEN")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "safe.directory")
+            .env("GIT_CONFIG_VALUE_0", &safe)
+            .current_dir(&root)
+            .stdin(std::process::Stdio::null())
+            .output()
+    })
+    .await
+    .map_err(|_| "the script did not run".to_owned())?
+    .map_err(|_| "the script did not run".to_owned())?;
+    let code = out.status.code().unwrap_or(-1);
+    if code != 0 {
+        log::warn!("{label} failed ({}): {}", out.status, crate::slot_ctl::tail(&out.stderr));
+    }
+    Ok(code)
+}
+
+async fn healthy(runner: &Runner, build: &str, kept: &[String]) -> Result<(), String> {
+    let deadline = Instant::now() + runner.wait;
+    loop {
+        let why = match runner.http.get(&runner.health_url).timeout(Duration::from_secs(5)).send().await {
+            Ok(res) if res.status().is_success() => match res.json::<Value>().await {
+                Ok(h) => match health_ok(&h, build, kept) {
+                    Ok(()) => return Ok(()),
+                    Err(why) => why,
+                },
+                Err(_) => "health is not json".to_owned(),
+            },
+            Ok(res) => format!("health answered {}", res.status().as_u16()),
+            Err(_) => "health did not answer".to_owned(),
+        };
+        if Instant::now() >= deadline {
+            return Err(format!("{why} after {}s", runner.wait.as_secs()));
+        }
+        tokio::time::sleep(runner.every).await;
+    }
+}
+
+async fn swap(runner: &Runner, ask: &Ask) -> Run {
+    let done = |status: &str, error: &str| Run::new(&ask.version, &ask.from, status, error);
+    let why = match script(&runner.root, "swap", &ask.version, &ask.from).await {
+        Err(e) => return done("failed", &e),
+        Ok(NOTHING_CHANGED) => return done("failed", "stopped before the switch, nothing changed"),
+        Ok(DEPLOY_LOCKED) => return done("failed", "another deploy is running"),
+        Ok(0) => match healthy(runner, &ask.version, &ask.sign_ins).await {
+            Ok(()) => return done("ok", ""),
+            Err(why) => why,
+        },
+        Ok(code) => format!("the switch failed ({code})"),
+    };
+    let back = match script(&runner.root, "rollback", &ask.from, &ask.version).await {
+        Ok(0) => healthy(runner, &ask.from, &ask.sign_ins).await,
+        Ok(code) => Err(format!("exit {code}")),
+        Err(e) => Err(e),
+    };
+    match back {
+        Ok(()) => done("rolled back", &why),
+        Err(e) => done("rollback failed", &format!("{why}; rollback to {} failed: {e}", ask.from)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::routing::get;
+    use axum::Router;
+    use std::sync::Mutex;
+
+    const TOKEN: &str = "runner-token-0123456789abcdef0123";
+
+    fn file(name: &str) -> Value {
+        json!({ "filename": name, "status": "modified" })
+    }
+
+    #[test]
+    fn a_monitor_file_counts_and_a_site_file_does_not() {
+        for path in ["api/src/monitor.rs", "api/src/monitor.html", "api/src/monitor_gate.rs", "api/src/live_follow.rs", "api/src/slot_ctl.rs", "api/src/agent.rs", "Cargo.lock", "api/Dockerfile"] {
+            assert!(change_of(&json!({ "status": "ahead", "files": [file(path)] })).monitor, "{path}");
+        }
+        for path in ["frontend/src/main.tsx", "api/src/chat.rs", "api/migrations/0009-x.sql", "admin/web/src/app.tsx", "docs/slots.md", "monitor/Caddyfile"] {
+            let c = change_of(&json!({ "status": "ahead", "files": [file(path)] }));
+            assert_eq!(c, Change::default(), "{path}");
+        }
+        let moved = change_of(&json!({ "status": "ahead", "files": [{ "filename": "api/src/old.rs", "previous_filename": "api/src/monitor_mod.rs", "status": "renamed" }] }));
+        assert!(moved.monitor);
+        let c = change_of(&json!({ "status": "ahead", "files": [file("api/src/agent.rs"), file("monitor/docker-compose.yml")] }));
+        assert!(c.monitor && c.agents && c.compose && c.unchecked.is_none());
+        assert!(change_of(&json!({ "status": "diverged", "files": [] })).unchecked.is_some());
+        let many: Vec<Value> = (0..300).map(|i| file(&format!("f{i}"))).collect();
+        assert!(change_of(&json!({ "status": "ahead", "files": many })).unchecked.is_some());
+    }
+
+    #[test]
+    fn every_module_the_monitor_names_is_a_monitor_file() {
+        for src in [include_str!("monitor.rs"), include_str!("monitor_gate.rs"), include_str!("monitor_mod.rs"), include_str!("slot_ctl.rs"), include_str!("live_follow.rs")] {
+            for (i, _) in src.match_indices("crate::") {
+                let name: String = src[i + 7..].chars().take_while(|c| c.is_ascii_lowercase() || *c == '_').collect();
+                if name.is_empty() || name == "wait_for_signal" || name == "listen_on" {
+                    continue;
+                }
+                assert!(touches_monitor(&format!("api/src/{name}.rs")), "api/src/{name}.rs");
+            }
+        }
+    }
+
+    fn run(version: &str, status: &str) -> Run {
+        Run { version: version.into(), from: "v900".into(), at: String::new(), status: status.into(), error: String::new() }
+    }
+
+    #[test]
+    fn a_newer_tag_goes_once_and_a_failed_one_waits_for_a_newer_tag() {
+        let none = Run::default();
+        assert_eq!(pick("v900", "v901", &none).as_deref(), Ok("v901"));
+        assert_eq!(pick("v901", "v901", &none), Err("current v901".into()));
+        assert_eq!(pick("dev", "v901", &none), Err("running dev, not a v tag".into()));
+        assert_eq!(pick("v900", "abc1234", &none), Err("not a v tag abc1234".into()));
+        assert_eq!(pick("v900", "v901", &run("v901", "rolled back")), Err("v901 rolled back, waits for a newer tag".into()));
+        assert_eq!(pick("v900", "v901", &run("v901", "started")), Err("swapping to v901 from v900".into()));
+        assert_eq!(pick("v900", "v901", &run("v901", "ok")), Err("held at v900 by hand".into()));
+        assert_eq!(pick("v900", "v902", &run("v901", "rolled back")).as_deref(), Ok("v902"));
+    }
+
+    #[test]
+    fn the_new_monitor_reads_how_its_swap_ended() {
+        let started = run("v901", "started");
+        assert_eq!(settle(&run("v901", "ok"), "v901", None), None);
+        assert_eq!(settle(&started, "v900", Some(&run("v901", "rolled back"))).map(|r| r.status), Some("rolled back".into()));
+        assert_eq!(settle(&started, "v900", Some(&started)), None, "still running");
+        assert_eq!(settle(&started, "v901", None).map(|r| r.status), Some("ok".into()));
+        assert_eq!(settle(&started, "v900", None), None, "no runner answer, ask again");
+        assert_eq!(settle(&started, "v900", Some(&Run::default())).map(|r| r.status), Some("cut off".into()));
+    }
+
+    #[test]
+    fn health_must_be_the_new_build_with_its_sign_ins_loaded() {
+        let kept = vec!["github".to_owned()];
+        let good = json!({ "ok": true, "build": "v901", "sign_ins": { "github": "loaded" } });
+        assert_eq!(health_ok(&good, "v901", &kept), Ok(()));
+        assert!(health_ok(&good, "v900", &kept).is_err(), "the old build still answering is not the new one");
+        assert!(health_ok(&json!({ "ok": true, "build": "v901", "sign_ins": { "github": "none" } }), "v901", &kept).is_err());
+        assert_eq!(health_ok(&json!({ "ok": true, "build": "v901", "sign_ins": { "github": "none" } }), "v901", &[]), Ok(()), "no file before, none after is fine");
+        assert!(health_ok(&json!({ "ok": true, "build": "v901", "sign_ins": { "github": "damaged" } }), "v901", &[]).is_err());
+        assert!(health_ok(&json!({ "ok": false, "build": "v901" }), "v901", &[]).is_err());
+    }
+
+    fn fake_root(name: &str, swap_exit: i32) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("stats-follow-{name}-{}", crate::github_gate::random_hex()));
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        let script = root.join("scripts").join("stats-follow.sh");
+        std::fs::write(&script, format!("#!/bin/sh\necho \"$1 $2 $3 $DEPLOY_LOCK_HELD\" >> \"$(dirname \"$0\")/../ran\"\n[ \"$1\" = swap ] && exit {swap_exit}\nexit 0\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        root
+    }
+
+    async fn listen(app: Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    async fn monitor_health(build: Arc<Mutex<&'static str>>) -> String {
+        listen(Router::new().route("/health", get(move || {
+            let build = *build.lock().unwrap();
+            async move { Json(json!({ "ok": true, "build": build, "sign_ins": { "github": "loaded" } })) }
+        })))
+        .await
+    }
+
+    async fn runner_at(root: &Path, health: &str) -> String {
+        listen(crate::slot_ctl::runner_router_with(TOKEN.into(), root.to_owned(), format!("{health}/health"), Duration::from_millis(600), Duration::from_millis(50))).await
+    }
+
+    async fn ask_runner(base: &str) -> (u16, Value) {
+        let res = reqwest::Client::new().post(format!("{base}/stats")).bearer_auth(TOKEN).json(&json!({ "version": "v901", "from": "v900", "sign_ins": ["github"] })).send().await.unwrap();
+        (res.status().as_u16(), res.json().await.unwrap_or(json!({})))
+    }
+
+    async fn settled(base: &str) -> Value {
+        for _ in 0..100 {
+            let v: Value = reqwest::Client::new().get(format!("{base}/stats")).bearer_auth(TOKEN).send().await.unwrap().json().await.unwrap();
+            if v["status"] != "started" {
+                return v;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the swap never ended");
+    }
+
+    #[tokio::test]
+    async fn a_healthy_new_monitor_is_kept() {
+        let root = fake_root("ok", 0);
+        let build = Arc::new(Mutex::new("v901"));
+        let base = runner_at(&root, &monitor_health(build).await).await;
+        assert_eq!(ask_runner(&base).await.0, 202);
+        let done = settled(&base).await;
+        assert_eq!((done["status"].as_str(), done["version"].as_str(), done["from"].as_str()), (Some("ok"), Some("v901"), Some("v900")));
+        assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "swap v901 v900 1\n", "no rollback");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_bad_health_rolls_back_to_the_old_tag() {
+        let root = fake_root("bad", 0);
+        let build = Arc::new(Mutex::new("v900"));
+        let base = runner_at(&root, &monitor_health(build).await).await;
+        assert_eq!(ask_runner(&base).await.0, 202);
+        let done = settled(&base).await;
+        assert_eq!(done["status"].as_str(), Some("rolled back"), "{done}");
+        assert!(done["error"].as_str().unwrap().contains("health says build v900"), "{done}");
+        assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "swap v901 v900 1\nrollback v900 v901 1\n");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_failed_switch_rolls_back_and_a_stop_before_it_does_not() {
+        let root = fake_root("switch", 1);
+        let base = runner_at(&root, &monitor_health(Arc::new(Mutex::new("v900"))).await).await;
+        assert_eq!(ask_runner(&base).await.0, 202);
+        assert_eq!(settled(&base).await["status"].as_str(), Some("rolled back"));
+        assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap().lines().count(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+        let root = fake_root("before", 3);
+        let base = runner_at(&root, &monitor_health(Arc::new(Mutex::new("v900"))).await).await;
+        assert_eq!(ask_runner(&base).await.0, 202);
+        assert_eq!(settled(&base).await["status"].as_str(), Some("failed"));
+        assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "swap v901 v900 1\n", "nothing changed, nothing to roll back");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_held_deploy_lock_or_a_run_in_flight_answers_423_and_runs_nothing() {
+        let root = fake_root("locked", 0);
+        let base = runner_at(&root, &monitor_health(Arc::new(Mutex::new("v901"))).await).await;
+        let held = deploy_lock(&root).unwrap().expect("the test takes the lock");
+        let (code, body) = ask_runner(&base).await;
+        assert_eq!((code, body["error"].as_str()), (423, Some(BUSY)));
+        assert!(!root.join("ran").exists(), "nothing ran while the lock was held");
+        drop(held);
+        let slow = fake_root("slow", 0);
+        std::fs::write(slow.join("scripts").join("stats-follow.sh"), "#!/bin/sh\necho \"$1\" >> \"$(dirname \"$0\")/../ran\"\nsleep 1\n").unwrap();
+        let base = runner_at(&slow, &monitor_health(Arc::new(Mutex::new("v901"))).await).await;
+        assert_eq!(ask_runner(&base).await.0, 202);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(deploy_lock(&slow).unwrap().is_none(), "the swap holds the shared deploy lock");
+        assert_eq!(ask_runner(&base).await.0, 423, "one swap at a time");
+        assert_eq!(settled(&base).await["status"].as_str(), Some("ok"));
+        assert!(deploy_lock(&slow).unwrap().is_some(), "the lock is let go after");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&slow);
+    }
+
+    #[tokio::test]
+    async fn the_runner_wants_its_token_and_a_v_tag() {
+        let root = fake_root("auth", 0);
+        let base = runner_at(&root, "http://127.0.0.1:9").await;
+        let c = reqwest::Client::new();
+        assert_eq!(c.post(format!("{base}/stats")).json(&json!({ "version": "v901", "from": "v900" })).send().await.unwrap().status(), 401);
+        assert_eq!(c.get(format!("{base}/stats")).send().await.unwrap().status(), 401);
+        for bad in [json!({ "version": "abc1234", "from": "v900" }), json!({ "version": "v901", "from": "v9;id" }), json!({ "version": "v901", "from": "v901" }), json!({ "version": "v901", "from": "v900", "sign_ins": ["../x"] })] {
+            assert_eq!(c.post(format!("{base}/stats")).bearer_auth(TOKEN).json(&bad).send().await.unwrap().status(), 400, "{bad}");
+        }
+        assert!(!root.join("ran").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

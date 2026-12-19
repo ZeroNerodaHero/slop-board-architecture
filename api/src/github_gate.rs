@@ -314,6 +314,10 @@ impl GitHubGate {
         self
     }
 
+    pub(crate) fn sign_in_file(&self) -> (&'static str, bool) {
+        self.file.as_ref().map_or(("off", false), |f| (f.read_as(), f.exists()))
+    }
+
     fn held(&self) -> std::sync::MutexGuard<'_, HashMap<[u8; 32], Grant>> {
         self.grants.lock().unwrap_or_else(|e| e.into_inner())
     }

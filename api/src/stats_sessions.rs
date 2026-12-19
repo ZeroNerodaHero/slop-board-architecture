@@ -69,15 +69,28 @@ pub(crate) fn trim<K: Copy + Eq + std::hash::Hash, V, A: Ord>(map: &mut HashMap<
 pub(crate) struct SessionFile {
     path: PathBuf,
     write: Mutex<()>,
+    read: Mutex<&'static str>,
 }
 
 impl SessionFile {
     pub(crate) fn new(dir: &Path, name: &str) -> SessionFile {
-        SessionFile { path: dir.join(name), write: Mutex::new(()) }
+        SessionFile { path: dir.join(name), write: Mutex::new(()), read: Mutex::new("not read") }
     }
 
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub(crate) fn read_as(&self) -> &'static str {
+        *self.read.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn exists(&self) -> bool {
+        self.path.is_file()
+    }
+
+    fn mark(&self, how: &'static str) {
+        *self.read.lock().unwrap_or_else(|e| e.into_inner()) = how;
     }
 
     fn sweep(&self) {
@@ -96,26 +109,34 @@ impl SessionFile {
         match std::fs::metadata(&self.path) {
             Ok(m) if m.len() > MAX_FILE => {
                 log::warn!("{} is {} bytes, more than {MAX_FILE}, starting with no sessions", self.path.display(), m.len());
+                self.mark("too big");
                 return HashMap::new();
             }
             _ => {}
         }
         let raw = match std::fs::read(&self.path) {
             Ok(raw) => raw,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return HashMap::new(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.mark("none");
+                return HashMap::new();
+            }
             Err(e) => {
                 log::warn!("could not read {}, starting with no sessions: {e}", self.path.display());
+                self.mark("unreadable");
                 return HashMap::new();
             }
         };
         let Ok(Value::Object(top)) = serde_json::from_slice::<Value>(&raw) else {
             log::warn!("{} is damaged, starting with no sessions", self.path.display());
+            self.mark("damaged");
             return HashMap::new();
         };
         if top.get("v").and_then(Value::as_u64) != Some(VERSION) {
             log::warn!("{} is from another version, starting with no sessions", self.path.display());
+            self.mark("old");
             return HashMap::new();
         }
+        self.mark("loaded");
         let Some(Value::Object(rows)) = top.get("sessions") else { return HashMap::new() };
         let mut out = HashMap::new();
         let mut bad = 0usize;
@@ -191,9 +212,12 @@ mod tests {
     fn the_file_is_written_whole_and_kept_private() {
         let dir = scratch();
         let f = SessionFile::new(&dir, "s.json");
+        assert_eq!((f.read_as(), f.exists()), ("not read", false));
         assert!(f.load::<u64>().is_empty(), "no file starts empty");
+        assert_eq!(f.read_as(), "none");
         assert!(f.save(|| HashMap::from([([7u8; 32], 5u64)])));
         assert_eq!(f.load::<u64>(), HashMap::from([([7u8; 32], 5u64)]));
+        assert_eq!((f.read_as(), f.exists()), ("loaded", true));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
