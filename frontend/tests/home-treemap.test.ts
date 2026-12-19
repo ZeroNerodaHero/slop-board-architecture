@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+
+await import('./alias.ts')
+
+const { fit, floor, TAP, wide } = await import('../src/app/home/treemap.ts')
+
+const board = (slug: string, threads: number) => ({ slug, title: slug, hue: 0, slots: 0, threads, posts: 0, images: 0, archived: 0 })
+
+const groups = [
+  { name: 'japanese culture', boards: [board('anime', 72)] },
+  { name: 'video games', boards: [board('games', 48)] },
+  { name: 'interests', boards: [board('tech', 41), board('auto', 14), board('music', 26)] },
+  { name: 'other', boards: [board('soc', 6)] },
+  { name: 'misc', boards: [board('meta', 4), board('random', 68)] }
+]
+
+test('the board map fits its column and every block stays tappable', () => {
+  for (const w of [296, 328, 358, 400, 480, 672]) {
+    const laid = fit(groups, w)
+    assert.ok(laid.h >= floor(w))
+    for (const group of laid.groups) {
+      assert.ok(group.x >= 0 && group.x + group.w <= w + 0.5)
+      assert.ok(group.y >= 0 && group.y + group.h <= laid.h + 0.5)
+      for (const box of group.boards) {
+        assert.ok(box.h >= TAP, `${box.item.slug} at ${w}px is ${box.h}px tall`)
+        assert.ok(box.w >= wide(box.item), `${box.item.slug} at ${w}px is ${box.w}px wide`)
+      }
+    }
+  }
+})
+
+test('the board map keeps the height it had before the boards loaded', () => {
+  for (let w = 280; w <= 800; w += 2) assert.equal(fit(groups, w).h, floor(w), `${w}px`)
+})
+
+test('the board map is 5:3 on wide columns and taller on narrow ones', () => {
+  assert.equal(floor(400), 240)
+  assert.equal(floor(800), 480)
+  assert.ok(floor(330) / 330 > 0.8)
+})
+
+test('the home boards have no old list and no category chips', () => {
+  const side = readFileSync(new URL('../src/app/home/side.tsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(side, /BoardList|<dl className="divide-y|setCat|340px/)
+})
