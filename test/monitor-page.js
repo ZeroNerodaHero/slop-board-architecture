@@ -185,10 +185,10 @@ async function deploysTab(browser, MON) {
       heads: [...t.querySelectorAll('thead th')].map((h) => h.textContent),
       rows: [...t.querySelectorAll('tbody tr')].map((r) => ({ cls: r.className, cells: [...r.children].map((c) => c.textContent), links: [...r.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')]) })),
     })));
-    expect(tables.length === 3, `${tables.length} tables: want deploys, builds on disk and stale chunks`);
-    const [log, builds, chunks] = [tables[0], tables[1], tables[2]];
+    expect(tables.length === 2, `${tables.length} tables: want deploys and builds on disk`);
+    const [log, builds] = [tables[0], tables[1]];
     const col = (t, name) => t.heads.indexOf(name);
-    expect(['release', 'commit', 'pr', 'deployed', 'by', 'build', 'served', 'hub', 'eve', 'reloads', 'stuck'].every((h) => log.heads.includes(h)), `the deploy table heads read ${log.heads.join(', ')}`);
+    expect(['release', 'commit', 'pr', 'deployed', 'by', 'build', 'served', 'hub', 'eve', 'rel', 'stk'].every((h) => log.heads.includes(h)), `the deploy table heads read ${log.heads.join(', ')}`);
     expect(!log.heads.includes('old-box'), 'a machine that reports no pages got a column');
     expect(log.rows.length === 4, `${log.rows.length} deploy rows, want 4 (a null and a row with no release dropped)`);
     const [v680, v679, v678, v677] = log.rows;
@@ -197,8 +197,8 @@ async function deploysTab(browser, MON) {
     expect(JSON.stringify(v680.links) === JSON.stringify([['ccccccc', `${repo}/commit/${SHA('c')}`], ['#750', `${repo}/pull/750`]]), `v680 links ${JSON.stringify(v680.links)}`);
     expect(v680.cells[col(log, 'deployed')] === 'Dec 10, 09:30 CT', `15:30Z shows as ${v680.cells[col(log, 'deployed')]}, want Dec 10, 09:30 CT`);
     expect(v679.cells[col(log, 'deployed')] === 'Jul 3, 22:05 CT', `summer time shows as ${v679.cells[col(log, 'deployed')]}, want Jul 3, 22:05 CT`);
-    expect(v679.cells[col(log, 'served')] === 'served' && /^on disk/.test(v679.cells[col(log, 'hub')]) && v679.cells[col(log, 'eve')] === 'pruned', `v679: ${v679.cells.join(' | ')}`);
-    expect(v679.cells[col(log, 'reloads')] === '7' && v679.cells[col(log, 'stuck')] === '1', `v679 counts ${v679.cells[col(log, 'reloads')]}/${v679.cells[col(log, 'stuck')]}, want 7/1`);
+    expect(v679.cells[col(log, 'served')] === 'served' && v679.cells[col(log, 'hub')] === '✓' && v679.cells[col(log, 'eve')] === '·', `v679: ${v679.cells.join(' | ')}`);
+    expect(v679.cells[col(log, 'rel')] === '7' && v679.cells[col(log, 'stk')] === '1', `v679 counts ${v679.cells[col(log, 'rel')]}/${v679.cells[col(log, 'stk')]}, want 7/1`);
     expect(/^28\/30/.test(v678.cells[col(log, 'hub')]) && v678.cells[col(log, 'by')] === '—' && v678.links.length === 1, `v678: ${v678.cells.join(' | ')}`);
     expect(!v677.links.length && v677.cells[col(log, 'deployed')] === '—' && v677.cells[col(log, 'served')] === '—', `a deploy with a bad commit and time: ${v677.cells.join(' | ')}`);
     const bc = (name) => builds.heads.indexOf(name);
@@ -212,14 +212,24 @@ async function deploysTab(browser, MON) {
     expect(heads.some((h) => /old-box.*no pages reported/.test(h)), `old-box says nothing about its missing pages: ${heads.join(' / ')}`);
     const eveTip = await page.$eval('#dp-builds th.mach .tipped[data-k="eve"]', (t) => t.dataset.tip);
     expect(/2 loose/.test(eveTip), `eve's loose files are not said: ${eveTip}`);
-    expect(chunks.rows.length === 3 && chunks.rows[0].cells.slice(1).join(' ') === 'bbbbbbb v679 5 1', `stale chunk rows: ${chunks.rows.map((r) => r.cells.join(' ')).join(' / ')}`);
-    expect(/CT$/.test(chunks.rows[0].cells[0]), `the hour is ${chunks.rows[0].cells[0]}`);
+    const views = await page.$$eval('.dpside button[data-sub]', (bs) => bs.map((b) => `${b.dataset.sub} ${b.getAttribute('aria-selected')} ${b.querySelector('.n').textContent}`));
+    expect(views.join(', ') === 'deploys true 4, builds false 4, timeline false 6', `the sidebar reads ${views.join(', ')}`);
+    expect(await page.isHidden('#dp-builds') && await page.isHidden('#dp-timeline'), 'builds or timeline show on the deploys view');
+    await page.click('.dpside button[data-sub="timeline"]');
+    expect(/[#&]sub=timeline(&|$)/.test(await page.evaluate(() => location.hash)) && await page.isVisible('#dp-timeline') && await page.isHidden('table.dps >> nth=0'), 'the timeline does not take over the pane and the hash');
+    const marks = await page.$$eval('#dp-timeline .mark.spike', (ms) => ms.map((m) => m.textContent));
+    expect(marks.length === 2 && /^old page reloads5 reloadson v679 · bbbbbbbstuck 1/.test(marks[0]), `old page reload markers: ${marks.join(' / ')}`);
+    const disk = await page.$$eval('#dp-timeline .mark:not(.spike)', (ms) => ms.map((m) => m.textContent));
+    expect(disk.some((t) => /bbbbbbb.*hub kept/.test(t)) && disk.some((t) => /aaaaaaa.*hub 28\/30/.test(t)), `on disk marks: ${disk.join(' / ')}`);
+    await page.click('#dp-timeline .tcard >> nth=1');
+    expect(await page.evaluate(() => document.querySelector('.dpdr').classList.contains('on') && document.querySelector('#dp-timeline .tcard[aria-pressed="true"]') === document.querySelectorAll('#dp-timeline .tcard')[1]), 'a timeline card does not open its deploy');
+    await page.click('.dpside button[data-sub="deploys"]');
     expect(await page.isHidden('#ranges'), 'the range buttons show on the deploys tab');
     await page.setViewportSize({ width: 420, height: 900 });
     const narrow = await page.$eval('table.dps', (t) => [...t.querySelectorAll('thead th')].filter((h) => getComputedStyle(h).display !== 'none').map((h) => h.textContent));
     expect(!narrow.includes('build') && narrow.includes('served') && narrow.includes('hub'), `at 420px the deploy table shows ${narrow.join(', ')}`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return `${log.rows.length} deploys, current marked, commit and pr linked, times in CT across daylight saving, served/pruned/partial per machine, ${builds.rows.length} builds in one table, a machine with no pages says why, stale chunks per hour, narrow drops the build column`;
+    return `${log.rows.length} deploys, current marked, commit and pr linked, times in CT across daylight saving, served/pruned/partial per machine, ${builds.rows.length} builds in one table, a machine with no pages says why, a sidebar of deploys, builds and a timeline with old page reloads, narrow drops the build column`;
   } finally {
     await context.close();
   }
