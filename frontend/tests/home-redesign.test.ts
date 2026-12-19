@@ -90,7 +90,10 @@ test('featured banner: amber chip, the whole card opens the group, join stays th
     banner,
     /<Link id="featured-open" to=\{groupPath\(group\.name\)\} aria-label=\{`open \$\{words\.title\}`\} className="absolute inset-0 outline-none" \/>/
   );
-  assert.match(banner, /join\s*<\/Button>\s*\)\}\s*<span\s+aria-hidden\s+className="box-border flex h-9 w-9 items-center justify-center rounded-control border border-white\/30 bg-black\/80 text-white[^"]*"\s*>\s*<RiArrowRightLine size=\{18\} \/>\s*<\/span>\s*<\/div>/);
+  assert.match(
+    banner,
+    /join\s*<\/Button>\s*\)\}\s*<span\s+aria-hidden\s+className="box-border flex h-9 w-9 items-center justify-center rounded-control border border-white\/30 bg-black\/80 text-white[^"]*"\s*>\s*<RiArrowRightLine size=\{18\} \/>\s*<\/span>\s*<\/div>/
+  );
   assert.doesNotMatch(banner, />\s*open\s*</);
   assert.doesNotMatch(banner, /buttonClassName|active:scale|scale-\[/);
   assert.match(banner, /bg-clip-padding/);
@@ -98,8 +101,8 @@ test('featured banner: amber chip, the whole card opens the group, join stays th
   assert.match(banner, /has-\[>a:focus-visible\]:outline has-/);
   assert.doesNotMatch(banner, /className=\{cn\('[^']*has-\[>a:focus-visible\]:outline /);
   assert.match(banner, /group-has-\[>a:hover\]\/featured:decoration-current/);
-  assert.match(banner, /<div className="pointer-events-none absolute bottom-4 right-4 z-10 flex items-center gap-2 max-md:bottom-3 max-md:right-3">/);
-  assert.match(banner, /className="pointer-events-auto relative z-10 box-border h-9 min-h-0 border px-5 py-0 leading-none max-md:min-h-0"/);
+  assert.match(banner, /<div className="pointer-events-none absolute bottom-\[19px\] right-4 z-10 flex items-center gap-2 max-md:bottom-\[15px\] max-md:right-3">/);
+  assert.match(banner, /className="pointer-events-auto relative z-10 box-border h-9 min-h-0 border px-5 py-0 text-sm leading-none max-md:min-h-0"/);
   assert.match(banner, /group-has-\[>a:focus-visible\]\/featured:opacity-100 max-md:opacity-100 \[@media\(hover:none\)\]:opacity-100"/);
   assert.doesNotMatch(banner, /title=|shadow|ring-/);
 });
@@ -110,11 +113,11 @@ test('featured banner: channel chips sit in the pill row', () => {
   assert.match(explore, /const FEATURED_CHANNELS_PHONE = 2;/);
   assert.doesNotMatch(banner, /channels' : 'channel'|'channel' : 'channels'|aspect-video flex-col/);
   assert.match(banner, /<span id="featured-channels" className="contents">/);
-  assert.match(banner, /!group\.mine && 'max-md:pr-\[84px\]', 'md:pr-36'/);
+  assert.match(banner, /group\.mine \? 'max-md:pr-8' : 'max-md:pr-28', 'md:pr-36'/);
   assert.match(banner, /<span className="max-w-\[160px\] truncate">\{channel\.name\}<\/span>/);
   assert.match(banner, /\+\{more\} more<\/span>/);
   assert.match(banner, /\+\{morePhone\}<\/span>/);
-  assert.match(banner, /i >= FEATURED_CHANNELS_PHONE && 'max-md:hidden'/);
+  assert.match(banner, /cn\(PILL, 'max-w-full', i >= FEATURED_CHANNELS_PHONE && 'max-md:hidden'\)/);
 });
 
 test('the redesign keeps the repo rules', () => {

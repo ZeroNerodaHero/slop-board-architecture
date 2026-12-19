@@ -33,8 +33,7 @@ const SUB_COUNT = 'font-normal text-textTertiary';
 const SORT_ICON: Record<GroupSort, RemixiconComponentType> = { members: RiGroupLine, recent: RiSortDesc, oldest: RiSortAsc };
 const SORT_BUTTON = 'h-8 w-8 shrink-0 p-0 text-textSecondary hover:text-textPrimary max-md:h-10 max-md:w-10';
 const GROUP_ROW = '[&>li]:w-[168px] max-md:[&>li]:w-[136px]';
-const PILL =
-  'relative flex items-center gap-1.5 rounded-control border border-white/10 bg-black/70 px-2 py-0.5 text-sm font-semibold text-white backdrop-blur-sm';
+const PILL = 'relative flex items-center gap-1.5 rounded-control border border-white/10 bg-black/70 px-2 py-0.5 text-sm font-semibold text-white backdrop-blur-sm';
 const SQUARES_GUESS = 6;
 const FEATURED_CHANNELS = 3;
 const FEATURED_CHANNELS_PHONE = 2;
@@ -350,14 +349,14 @@ function FeaturedGroup({ group }: { group: Server }) {
           {words.tag && <span className="shrink-0 text-[22px] font-normal text-white/60">#{words.tag}</span>}
         </h2>
         {group.about && <p className="mt-1.5 line-clamp-2 max-w-xl text-[15px] text-white/80 [overflow-wrap:anywhere]">{group.about}</p>}
-        <div className={cn('mt-3 flex flex-wrap gap-2', !group.mine && 'max-md:pr-[84px]', 'md:pr-36')}>
+        <div className={cn('mt-3 flex flex-wrap gap-2', group.mine ? 'max-md:pr-8' : 'max-md:pr-28', 'md:pr-36')}>
           <span className={cn(PILL, 'tabular-nums')}>
             {compactCount(group.members)} {group.members === 1 ? 'member' : 'members'}
           </span>
           {channels.length > 0 && (
             <span id="featured-channels" className="contents">
               {channels.map((channel, i) => (
-                <span key={channel.name} className={cn(PILL, i >= FEATURED_CHANNELS_PHONE && 'max-md:hidden')}>
+                <span key={channel.name} className={cn(PILL, 'max-w-full', i >= FEATURED_CHANNELS_PHONE && 'max-md:hidden')}>
                   {channel.kind === 'voice' ? <RiVolumeUpLine aria-hidden size={14} className="shrink-0" /> : <RiHashtag aria-hidden size={14} className="shrink-0" />}
                   <span className="max-w-[160px] truncate">{channel.name}</span>
                 </span>
@@ -368,14 +367,14 @@ function FeaturedGroup({ group }: { group: Server }) {
           )}
         </div>
       </div>
-      <div className="pointer-events-none absolute bottom-4 right-4 z-10 flex items-center gap-2 max-md:bottom-3 max-md:right-3">
+      <div className="pointer-events-none absolute bottom-[19px] right-4 z-10 flex items-center gap-2 max-md:bottom-[15px] max-md:right-3">
         {!group.mine && (
           <Button
             id="featured-join"
             variant="primary"
             disabled={busy}
             aria-busy={busy}
-            className="pointer-events-auto relative z-10 box-border h-9 min-h-0 border px-5 py-0 leading-none max-md:min-h-0"
+            className="pointer-events-auto relative z-10 box-border h-9 min-h-0 border px-5 py-0 text-sm leading-none max-md:min-h-0"
             onClick={() => void join()}
           >
             join
