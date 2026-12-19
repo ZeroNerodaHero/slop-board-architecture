@@ -206,7 +206,7 @@ const PostLine = memo(function PostLine({
         />
       </span>
       <div className="min-w-0 flow-root">
-          <div className="flex min-w-0 flex-nowrap items-baseline gap-2 pr-16 max-md:pr-24">
+          <div className="flex min-w-0 flex-nowrap items-baseline gap-2 [@media(hover:hover)]:pr-16 [@media(hover:hover)]:max-md:pr-24">
             <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
               {author ? (
                 <>
