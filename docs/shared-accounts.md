@@ -99,7 +99,11 @@ view tier. Anything else fails closed: an unknown, spent or expired ticket or a 
 refuses the token or answers anything malformed is `503 stats didn't answer` (stats shows it as
 `accounts are unreachable, try again`). Writes count 30 a minute per GitHub id
 (`adminsite:modwrites:gh:<id>`), and the audit line and `added_by`, `revoked_by` or `lifted_by` say
-`gh:<login>` with `github_id`, a name no password account can take. So the owner's GitHub id must be
+`gh:<login>` with `github_id`, a name no password account can take. Admin redeems at most 240
+tickets a minute per client address (`adminsite:modtickets:<ip>`, then `429`), and stats holds at
+most 1000 live tickets (then `429 too many tries, wait a bit`). A password account that also signed
+in with GitHub keeps using its own admin token for reads, and for writes when it has `edit`; only a
+`view` account's writes go by the GitHub ticket. So the owner's GitHub id must be
 in `STATS_GITHUB_ALLOWED_IDS` on the edge and in `ADMIN_GITHUB_ALLOWED_IDS` on eve.
 `POST /api/monitor/mod/allow/me` fills in the client ip stats saw (the first `X-Forwarded-For`
 entry, else the connection), `400 no ip seen` when it has none. Writes count 30 a minute per

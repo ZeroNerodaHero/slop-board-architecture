@@ -35,6 +35,7 @@ pub(crate) const TOO_MANY: &str = "too many changes, wait a bit";
 pub(crate) const TICKET_PREFIX: &str = "stats-gh.";
 pub(crate) const CALL_HEADER: &str = "x-stats-ticket-call";
 const MAX_CALL_BODY: usize = 16 * 1024;
+pub(crate) const TICKETS_PER_MINUTE: i64 = 240;
 const MAX_NOTE: usize = 200;
 const MAX_QUERY: usize = 64;
 const SHOWN: i64 = 200;
@@ -98,6 +99,9 @@ async fn by_ticket(app: &App, headers: &HeaderMap, ticket: &str) -> Result<Calle
         return Err(signed_out());
     }
     let Some(asked) = headers.get(CALL_HEADER).and_then(|v| v.to_str().ok()) else { return Err(signed_out()) };
+    if app.kv.bump(&format!("adminsite:modtickets:{}", crate::auth::client_ip(headers)), 60).await? > TICKETS_PER_MINUTE {
+        return Err(Refusal(StatusCode::TOO_MANY_REQUESTS, TOO_MANY, "retry"));
+    }
     match app.stats_github.redeem(ticket).await {
         Ticket::Held { call, .. } if call != asked => Err(signed_out()),
         Ticket::Held { id, .. } if !app.github.cfg.allows(id) => Err(no_access()),
@@ -715,6 +719,14 @@ mod tests {
 
         let t = ticket(&held, crate::BILLY, "bad login!", call_of("GET", summary, b""));
         assert_eq!(error_of(get(summary, &t).await.unwrap()).await, (503, "stats didn't answer".to_owned()), "a malformed answer is refused");
+
+        for _ in 0..TICKETS_PER_MINUTE {
+            kv.bump("adminsite:modtickets:198.51.100.99", 60).await.unwrap();
+        }
+        let t = ticket(&held, crate::BILLY, "ZeroNerodaHero", call_of("GET", summary, b""));
+        let busy = c.get(format!("{base}{summary}")).bearer_auth(&t).header("x-forwarded-for", "198.51.100.99").send().await.unwrap();
+        assert_eq!(error_of(busy).await, (429, TOO_MANY.to_owned()), "ticket redemptions are limited per address before the monitor is asked");
+        assert!(held.lock().unwrap().values().any(|v| v["call"] == call_of("GET", summary, b"")), "the monitor was never asked");
 
         let mut wrong = app.clone();
         wrong.stats_github = crate::stats_github::Client::new(Some(fake_monitor(ops, held.clone()).await), "pl-wrong-token-0123456789");

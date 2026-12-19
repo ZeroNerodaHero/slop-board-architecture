@@ -1572,10 +1572,11 @@ async fn github_ids(State(app): State<App>, headers: axum::http::HeaderMap) -> R
     Json(json!({ "ids": ids })).into_response()
 }
 
-async fn github_ticket(State(app): State<App>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Response {
-    if pusher(&app.targets(), &headers, None).is_none() {
+async fn github_ticket(State(app): State<App>, req: axum::extract::Request) -> Response {
+    if pusher(&app.targets(), req.headers(), None).is_none() {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "token refused" }))).into_response();
     }
+    let body = axum::body::to_bytes(req.into_body(), 1024).await.unwrap_or_default();
     let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let ticket = v.get("ticket").and_then(Value::as_str).unwrap_or("");
     let cfg = &app.github.cfg;
@@ -5371,6 +5372,10 @@ mod tests {
         assert_eq!(status_with(&c, &format!("{base}/api/monitor/mod"), &eve).await, 401, "admin no longer holds it: signed out");
     }
 
+    fn gh_bound(app: &App, session: &str) -> String {
+        format!("{}={}", crate::github_gate::COOKIE, crate::github_gate::open_for_test(&app.github, Some(session), 19499098, "ZeroNerodaHero"))
+    }
+
     #[tokio::test]
     async fn a_github_sign_in_on_the_list_reads_and_writes_mod_through_a_ticket_admin_redeems() {
         use crate::monitor_mod::NEEDS_ACCOUNT;
@@ -5426,6 +5431,20 @@ mod tests {
         let fay = session_of(&sign_in(&c, &base, "pl-fay", "pl-fay-password-1").await);
         assert_eq!(error_of(post("/api/monitor/mod/allow", &fay, json!({ "entry": "203.0.113.7" })).await.unwrap()).await, (403, crate::monitor_mod::VIEW_ONLY.to_owned()), "a view account is unchanged");
 
+        let fay_token = fay.strip_prefix("stats_session=").unwrap();
+        let fay_gh = format!("{fay}; {}", gh_bound(&app, fay_token));
+        admin.mods.lock().unwrap().clear();
+        assert_eq!(status_with(&c, &format!("{base}/api/monitor/mod"), &fay_gh).await, 200);
+        assert_eq!(post("/api/monitor/mod/allow", &fay_gh, json!({ "entry": "203.0.113.7" })).await.unwrap().status(), 201, "github on top of a view account writes");
+        let by: Vec<Value> = admin.mods.lock().unwrap().iter().map(|m| m["by"].clone()).collect();
+        assert_eq!(by, [json!("pl-fay"), json!("gh:ZeroNerodaHero")], "reads keep the account, the write is the github login's");
+        admin.users.lock().unwrap().insert("pl-eve".into(), ("pl-eve-password-1".into(), "edit"));
+        let eve = session_of(&sign_in(&c, &base, "pl-eve", "pl-eve-password-1").await);
+        let eve_gh = format!("{eve}; {}", gh_bound(&app, eve.strip_prefix("stats_session=").unwrap()));
+        admin.mods.lock().unwrap().clear();
+        assert_eq!(post("/api/monitor/mod/allow", &eve_gh, json!({ "entry": "203.0.113.8" })).await.unwrap().status(), 201);
+        assert_eq!(admin.mods.lock().unwrap()[0]["by"], "pl-eve", "an edit account keeps writing as itself");
+
         *admin.answer.lock().unwrap() = Some(401);
         assert_eq!(error_of(c.get(format!("{base}/api/monitor/mod")).header("cookie", &billy).send().await.unwrap()).await, (503, crate::monitor_gate::UNREACHABLE.to_owned()), "admin refusing a ticket is never a pass");
         *admin.answer.lock().unwrap() = None;
@@ -5451,7 +5470,7 @@ mod tests {
             }
         };
         let call = crate::monitor_mod::call_of("POST", "/api/shared/mod/allow", b"{}");
-        let t = app.tickets.mint(19499098, "ZeroNerodaHero", call.clone(), Instant::now());
+        let t = app.tickets.mint(19499098, "ZeroNerodaHero", call.clone(), Instant::now()).unwrap();
         assert_eq!(redeem(None, &t).await, (401, json!({ "error": "token refused" })));
         assert_eq!(redeem(Some("nope"), &t).await, (401, json!({ "error": "token refused" })), "a wrong token learns nothing and spends nothing");
         let raw = c.post(format!("{base}/github-ticket")).body("not json").send().await.unwrap();
@@ -5459,14 +5478,14 @@ mod tests {
         assert_eq!(redeem(Some("node-token-0123456789"), &t).await, (200, json!({ "id": 19499098, "login": "ZeroNerodaHero", "call": call, "level": "edit" })));
         assert_eq!(redeem(Some("node-token-0123456789"), &t).await, (401, json!({ "error": "signed out" })), "once");
         assert_eq!(redeem(Some("node-token-0123456789"), &crate::github_gate::random_hex()).await.0, 401);
-        let gone = app.tickets.mint(7, "pl-nobody", call.clone(), Instant::now());
+        let gone = app.tickets.mint(7, "pl-nobody", call.clone(), Instant::now()).unwrap();
         assert_eq!(redeem(Some("node-token-0123456789"), &gone).await.0, 401, "an id not on the list now");
 
         let tickets = crate::monitor_mod::Tickets::default();
         let t0 = Instant::now();
-        let t = tickets.mint(1, "pl-a", call.clone(), t0);
+        let t = tickets.mint(1, "pl-a", call.clone(), t0).unwrap();
         assert!(tickets.redeem(&t, t0 + crate::monitor_mod::TICKET_TTL).is_none(), "expired");
-        let t = tickets.mint(1, "pl-a", call.clone(), t0);
+        let t = tickets.mint(1, "pl-a", call.clone(), t0).unwrap();
         assert_eq!(t.len(), 64);
         assert_eq!(tickets.redeem(&t, t0).map(|b| (b.id, b.login, b.call)), Some((1, "pl-a".to_owned(), call)));
     }

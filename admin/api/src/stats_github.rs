@@ -55,7 +55,7 @@ impl Client {
         Client {
             url,
             token: token.trim().to_owned(),
-            http: reqwest::Client::builder().timeout(ASK_TIMEOUT).build().expect("http client"),
+            http: reqwest::Client::builder().timeout(ASK_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build().expect("http client"),
             seen: Arc::new(Mutex::new(Ttl::new(KEEP_FOR, 1))),
             missed: Arc::new(Mutex::new(Ttl::new(MISS_FOR, 1))),
         }

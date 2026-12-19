@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::github_gate::{Editor, GitHubGate};
-use crate::monitor_gate::{client_ip, refuse, token, Gate, Level, Relayed, SIGN_IN_FIRST, UNREACHABLE};
+use crate::monitor_gate::{client_ip, refuse, token, Gate, Level, Relayed, SIGN_IN_FIRST, TOO_MANY, UNREACHABLE};
 
 pub(crate) const NEEDS_ACCOUNT: &str = "needs a stats account";
 pub(crate) const VIEW_ONLY: &str = "view only";
@@ -39,14 +39,15 @@ pub(crate) fn call_of(method: &str, path: &str, body: &[u8]) -> String {
 }
 
 impl Tickets {
-    pub(crate) fn mint(&self, id: u64, login: &str, call: String, now: Instant) -> String {
+    pub(crate) fn mint(&self, id: u64, login: &str, call: String, now: Instant) -> Option<String> {
         let ticket = crate::github_gate::random_hex();
         let mut t = self.0.lock().unwrap_or_else(|e| e.into_inner());
         t.retain(|_, b| b.until > now);
-        if t.len() < MAX_TICKETS {
-            t.insert(Sha256::digest(ticket.as_bytes()).into(), Bound { id, login: login.to_owned(), call, until: now + TICKET_TTL });
+        if t.len() >= MAX_TICKETS {
+            return None;
         }
-        ticket
+        t.insert(Sha256::digest(ticket.as_bytes()).into(), Bound { id, login: login.to_owned(), call, until: now + TICKET_TTL });
+        Some(ticket)
     }
 
     pub(crate) fn redeem(&self, ticket: &str, now: Instant) -> Option<Bound> {
@@ -71,13 +72,16 @@ fn answered(write: bool, who: &str, path: &str, code: StatusCode, v: Value) -> R
 async fn pass(m: &Moderation, headers: &HeaderMap, ip: &str, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>) -> Response {
     let now = Instant::now();
     let write = method == Method::POST;
-    if let Ok(Editor::GitHub { id, login, .. }) = m.github.check(headers, now) {
+    let account = m.gate.account(headers, now);
+    let by_account = account.as_ref().is_some_and(|(_, _, level)| !write || *level == Level::Edit);
+    if let (false, Ok(Editor::GitHub { id, login, .. })) = (by_account, m.github.check(headers, now)) {
         let Some(accounts) = m.gate.accounts() else { return refuse(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE) };
         let who = format!("gh:{login}");
         let to = format!("/api/shared/mod{path}");
         let Ok(sent) = body.as_ref().map(serde_json::to_vec).transpose() else { return refuse(StatusCode::BAD_REQUEST, "want json") };
         let call = call_of(method.as_str(), &to, sent.as_deref().unwrap_or_default());
-        let ticket = format!("{TICKET_PREFIX}{}", m.tickets.mint(id, &login, call, now));
+        let Some(ticket) = m.tickets.mint(id, &login, call, now) else { return refuse(StatusCode::TOO_MANY_REQUESTS, TOO_MANY) };
+        let ticket = format!("{TICKET_PREFIX}{ticket}");
         return match accounts.relay(method, &to, &ticket, query, body, ip).await {
             Relayed::Answer(StatusCode::UNAUTHORIZED, _) => {
                 log::warn!("{who}: admin refused the stats github ticket for mod{path}");
@@ -87,7 +91,7 @@ async fn pass(m: &Moderation, headers: &HeaderMap, ip: &str, method: Method, pat
             Relayed::Down => refuse(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE),
         };
     }
-    let Some((admin, username, level)) = m.gate.account(headers, now) else {
+    let Some((admin, username, level)) = account else {
         return refuse(StatusCode::FORBIDDEN, NEEDS_ACCOUNT);
     };
     if write && level != Level::Edit {
