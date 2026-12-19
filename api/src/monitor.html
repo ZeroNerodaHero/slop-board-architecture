@@ -612,14 +612,14 @@
   .scard .s-foot span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .spick { position: fixed; inset: auto; margin: 0; padding: 0; width: 340px; max-width: calc(100vw - 16px); background: var(--bg2); color: var(--t1); border: 1px solid var(--blue); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; flex-direction: column; }
   .spick:popover-open { display: flex; }
-  .spick-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--stroke); background: var(--bg3); }
+  .spick-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--stroke); background: var(--bg3); }
   .spick-head .spick-title { flex: none; font-size: 11px; color: var(--t2); }
   .spick-head input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--stroke); color: var(--t1); padding: 4px 7px; font: inherit; font-size: 12px; outline: none; }
   .spick-head input:focus { border-color: var(--blue); }
   .spick-foot { flex: none; height: 26px; line-height: 26px; padding: 0 10px; border-top: 1px solid var(--stroke); background: var(--bg3); font-size: 11px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .spick-foot.warn { color: var(--warn); }
   .spick-foot.none { visibility: hidden; }
-  .spick-list { max-height: 235px; overflow-y: auto; }
+  .spick-list { min-height: 0; max-height: 235px; overflow-y: auto; }
   .spick-row { width: 100%; display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding: 7px 10px; background: none; border: 0; border-bottom: 1px solid rgb(42 47 58 / .6); color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .spick-row:hover:not(:disabled), .spick-row:focus-visible { background: var(--bg3); outline: none; }
   .spick-row:disabled { cursor: default; }
@@ -633,6 +633,7 @@
   .spick-row:disabled:not(.cur) .spick-btn:not(.busy) { opacity: .5; }
   .spick-empty { padding: 12px 10px; font-size: 12px; color: var(--t3); text-align: center; }
   @media (max-width: 760px) { .slot-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } .spick-head input { font-size: 16px; } }
+  @media (max-width: 767px) { .spick { left: 0; right: 0; top: auto; bottom: 0; width: 100%; max-width: 100%; max-height: calc(100dvh - 16px); border-width: 1px 0 0; padding-bottom: env(safe-area-inset-bottom); } .spick-list { max-height: 220px; } }
   .dps tr.pick { cursor: pointer; }
   .dps tr.pick:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
   .dps tr.pick:hover td { background: var(--bg3); }
@@ -6181,6 +6182,11 @@
   }
 
   function placePicker(box, pop) {
+    if (window.innerWidth <= 767) {
+      pop.style.left = '';
+      pop.style.top = '';
+      return;
+    }
     const r = box.getBoundingClientRect();
     const w = pop.offsetWidth;
     pop.style.left = `${r.left + w > window.innerWidth - 8 ? Math.max(8, r.right - w) : r.left}px`;
