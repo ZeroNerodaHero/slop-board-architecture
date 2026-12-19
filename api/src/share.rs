@@ -24,6 +24,7 @@ use crate::{valid_name, AppState};
 
 mod about;
 mod bury;
+mod thread;
 
 const GEIST_BOLD: &[u8] = include_bytes!("share/Geist-Bold.ttf");
 const GEIST_SEMIBOLD: &[u8] = include_bytes!("share/Geist-SemiBold.ttf");
@@ -636,6 +637,7 @@ pub(crate) enum Route {
     Group(String),
     About(String),
     Board(String),
+    Thread(String, String),
     Site,
 }
 
@@ -652,6 +654,14 @@ pub(crate) fn route_of(path: &str) -> Route {
             let slug = slug.to_lowercase();
             if valid_name(&slug) {
                 Route::Group(slug)
+            } else {
+                Route::Site
+            }
+        }
+        (Some("board"), Some(board), Some(slug)) if parts.next().is_none() => {
+            let (board, slug) = (board.to_lowercase(), slug.to_lowercase());
+            if thread::valid_board(&board) && thread::valid_slug(&slug) {
+                Route::Thread(board, slug)
             } else {
                 Route::Site
             }
@@ -788,6 +798,13 @@ async fn head_for(s: &AppState, headers: &HeaderMap, path: &str, query: Option<&
             Ok(card) => head_out(&board_head(&origin, card.as_ref()), HEAD_CACHE),
             Err(e) => {
                 log::warn!("postgres: board card for {slug}: {e}");
+                head_out(&site_head(&origin), NO_STORE)
+            }
+        },
+        Route::Thread(board, slug) => match thread::load(&s.db, &board, &slug).await {
+            Ok(card) => head_out(&thread::thread_head(&origin, card.as_ref()), HEAD_CACHE),
+            Err(e) => {
+                log::warn!("postgres: share card for /{board}/{slug}: {e}");
                 head_out(&site_head(&origin), NO_STORE)
             }
         },
@@ -1717,6 +1734,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/og/groups/{file}", get(group_image))
         .route("/api/og/about/{file}", get(about_image))
         .route("/api/og/board/{file}", get(board_image))
+        .route("/api/og/threads/{board}/{file}", get(thread::thread_image))
 }
 
 #[cfg(test)]
@@ -2393,7 +2411,7 @@ mod tests {
         }
         assert_eq!(route_of("board/ai"), Route::Board("ai".into()));
         assert_eq!(route_of("/board/AI/"), Route::Board("ai".into()));
-        assert_eq!(route_of("board/ai/new-slop-n0c1rs"), Route::Site);
+        assert_eq!(route_of("board/ai/new-slop-n0c1rs"), Route::Thread("ai".into(), "new-slop-n0c1rs".into()));
         assert_eq!(route_of("board/a-b"), Route::Site);
         assert_eq!(route_of("board/%3Cx%3E"), Route::Site);
         assert_eq!(route_of("board"), Route::Site);

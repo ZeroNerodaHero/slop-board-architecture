@@ -40,7 +40,7 @@ load, per action), not a measurement.
 | ✅ | `PUT /api/users/{name}/about-file` | Upload an about file | none | **60** (upload) | account / IP | 1 h | low |
 | ✅ | `PUT /api/users/{name}/about-blocks`, `POST /about-blocks/publish` | Save the about draft / publish it | none | **120** (write) | account / IP | 1 min | medium (autosave while editing) |
 | ✅ | `GET /api/og/head/`, `GET /api/og/head/{*rest}` | Preview tags for a shared page's html head | none | **120 / IP** | IP | 1 min | high (shared links, unfurl bots) |
-| ✅ | `GET /api/og/site.png`, `/api/og/groups/{file}`, `/api/og/about/{file}`, `/api/og/board/{file}` | Share card pictures | none | **30 / IP** | IP | 1 min | medium (unfurl bots) |
+| ✅ | `GET /api/og/site.png`, `/api/og/groups/{file}`, `/api/og/about/{file}`, `/api/og/board/{file}`, `/api/og/threads/{board}/{file}` | Share card pictures | none | **30 / IP** | IP | 1 min | medium (unfurl bots) |
 | ✅ | `POST /api/users/{name}/follow`, `/unfollow` | Follow / unfollow | 120 / account | same **+ 120** (write tier) | account | 1 h; 1 min | low (per click) |
 | ✅ | `GET /api/following`, `/api/people` | Sidebar lists | none | **600** | account / IP | 1 min | high (every page load) |
 | ✅ | `GET /api/search` | People search (typed into) | 180 / IP | same **+ 600** | IP; account / IP | 1 min | medium (per keystroke pause) |
