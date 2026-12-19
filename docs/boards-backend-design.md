@@ -205,7 +205,7 @@ Index: `boards_live_idx` on `(position, slug)` where `archived_at` is null.
 | bumped_at | timestamptz not null | |
 | reply_count | integer not null default 0 | replies, not counting the opening post |
 | bump_count | integer not null default 0 | replies that raised `bumped_at` |
-| view_count | integer not null default 0 | `POST .../views`, once per viewer every 6 hours |
+| view_count | integer not null default 0 | `POST .../views`, unique viewers from a Redis HyperLogLog, only ever raised (`thread-views.md`) |
 | sticky | boolean not null default false | |
 | locked_at | timestamptz null | admin lock. replies refused |
 | created_at | timestamptz not null | |
@@ -466,7 +466,7 @@ Auth none. The catalogue. Live threads only, sticky first, then rising threads b
 }
 ```
 
-`opNum` is the opening post's `public_id`. `views` counts `POST /api/boards/:slug/threads/:thread/views` (204), once per viewer (poster hash, else ip digest) every 6 hours. `closed` is true when the thread is locked or archived. Archived threads are not in this list. 404 `no such board` when the slug is missing or the board is archived.
+`opNum` is the opening post's `public_id`. `views` counts `POST /api/boards/:slug/threads/:thread/views` (204), once per viewer (poster hash, else ip digest), counted with a Redis HyperLogLog and never lowered (`thread-views.md`). `closed` is true when the thread is locked or archived. Archived threads are not in this list. 404 `no such board` when the slug is missing or the board is archived.
 
 ### GET /api/board-threads
 
