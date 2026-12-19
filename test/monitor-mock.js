@@ -3334,10 +3334,10 @@ async function deployChoiceMainEdge(browser) {
 
 async function deployChoiceMainPhoneWalk(browser) {
   const out = [];
-  for (const [width, height] of [[390, 844], [375, 548]]) {
+  for (const [width, height] of [[390, 844], [375, 548], [750, 800], [768, 1024], [900, 700]]) {
     FAKE.reset({ me: 'github' });
     FAKE.setDeploys((d0) => { const d = tagged()(d0); return { ...d, machines: d.machines.map((m, i) => (i === 0 ? { ...m, pages: { ...m.pages, releases: [...m.pages.releases, ...Array.from({ length: 16 }, (_, k) => ({ seq: -1 - k, build: `e${k.toString(16)}`.padEnd(7, '0'), published_at: FAKE.at(86400 * (2 + k)), listed: 30, present: 30, bytes: 1000, new_files: 1, new_bytes: 10, current: false }))] } } : m)) }; });
-    const { context, page, errors } = await open(browser, '#tab=deploys', { viewport: { width, height }, hasTouch: true, isMobile: true });
+    const { context, page, errors } = await open(browser, '#tab=deploys', { viewport: { width, height }, hasTouch: true, isMobile: width < 768 });
     try {
       await page.waitForSelector('#dp-builds .bdep:not(:disabled)', { timeout: 20000 });
       await page.waitForFunction(() => !document.querySelector('header.top.wait'), null, { timeout: 5000 });
@@ -3379,8 +3379,10 @@ async function deployChoiceMainPhoneWalk(browser) {
         tried += 1;
         await page.waitForTimeout(120);
         const m = await page.evaluate(() => { const e = document.querySelector('.bchoice:popover-open .fitem[data-slot="main"]'); if (!e) return null; const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, off: e.disabled }; });
-        if (!m) continue;
+        if (!m) { bad.push(`button bottom ${b}: the choice did not open`); continue; }
         opened += 1;
+        const still = await page.evaluate((q) => { const x = document.querySelector(q).getBoundingClientRect(); const p = document.querySelector('.dpsec .pane').getBoundingClientRect(); return x.top >= p.top - 0.5 && x.bottom <= Math.min(p.bottom, innerHeight) + 0.5; }, sel);
+        if (!still) bad.push(`button bottom ${b}: the row left the pane`);
         const pts = [[(m.l + m.r) / 2, (m.t + m.b) / 2], [m.l + 1, m.t + 1], [m.r - 1, m.t + 1], [m.l + 1, m.b - 1], [m.r - 1, m.b - 1]];
         const inside = (q, [x, y]) => x >= q.l && x <= q.r && y >= q.t && y <= q.b;
         for (const pt of pts) {
@@ -3390,7 +3392,7 @@ async function deployChoiceMainPhoneWalk(browser) {
         await page.keyboard.press('Escape');
         await frames(page);
       }
-      expect(tried > 4 && opened > 0, `${width}x${height}: only ${tried} positions tried, ${opened} opened`);
+      expect(tried > 4 && opened === tried, `${width}x${height}: ${opened} of ${tried} positions opened`);
       expect(!bad.length, `${width}x${height}: ${bad.slice(0, 4).join(' | ')}`);
       expect(!errors.length, `page errors: ${errors.join(' | ')}`);
       out.push(`${width}x${height}: ${opened} of ${tried} row positions opened, main never on send or include voice (sheet top ${Math.round(sheet.top)})`);
