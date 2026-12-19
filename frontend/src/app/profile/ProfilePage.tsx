@@ -117,7 +117,7 @@ function Body({ name }: { name: string }) {
   useTabTitle(load.kind === 'gone' ? 'no such user' : name);
   return (
     <PageFrame title={name} titleId="profile-title" wide>
-      <div id="profile-page" className={cn('mx-auto flex w-full flex-col gap-4 md:w-4/5', editing && mine && 'overflow-x-clip')}>
+      <div id="profile-page" className={cn('mx-auto flex w-full flex-col gap-4 md:w-4/5', editing && mine && 'overflow-x-clip max-md:-mx-4 max-md:w-auto max-md:px-4')}>
         {(load.kind === 'loading' || (load.kind === 'page' && me === undefined)) && (
           <div aria-busy="true" className="flex flex-col gap-2">
             {[0, 1, 2].map((i) => (

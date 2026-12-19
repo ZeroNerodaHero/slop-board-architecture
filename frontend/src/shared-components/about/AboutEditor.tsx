@@ -1429,7 +1429,7 @@ export function AboutEditor({
   const publishWord = publishing ? 'publishing…' : finishWord(changed);
   const inBar = bar !== null && !bar.compact;
   const tool = !bar ? TOOL : bar.compact ? cn(TOOL, 'shrink-0 bubble:size-10') : cn(TOOL, 'aspect-square h-auto w-auto shrink-0');
-  const act = inBar ? 'h-auto shrink-0 px-3 py-0 text-xs' : 'px-2.5 py-1 text-xs max-md:min-h-0';
+  const act = inBar ? 'h-auto shrink-0 px-3 py-0 text-xs' : 'px-2.5 py-1 text-xs';
   const zoomWord = zoom ? 'fit to screen' : 'zoom in';
   const lean = bar?.compact ? cn(tool, 'w-9 max-md:w-9 bubble:size-9') : tool;
   const tools = (
