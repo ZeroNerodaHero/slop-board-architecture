@@ -602,7 +602,7 @@ export function ThreadSidebar({
       >
           <div data-side-body>
             <div className="px-2 pt-2">
-              <BoardHead board={board} spin={false} searchId="side" />
+              <BoardHead board={board} spin={false} />
             </div>
             <div data-list-start>
               <div className="sticky top-0 z-30 flex items-center gap-1 bg-backgroundSecondary px-2 pb-3 pt-1">
@@ -786,7 +786,7 @@ export function ThreadListSheet({
       </div>
       <nav ref={navRef} aria-label="threads" className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div data-side-body>
-          <BoardHead board={board} spin={false} searchId="sheet" />
+          <BoardHead board={board} spin={false} />
           <div data-list-start>
             {loading ? (
               <SideBones />

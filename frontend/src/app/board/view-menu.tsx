@@ -142,7 +142,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
           aria-controls={open ? `${id}-menu` : undefined}
           data-on={on || undefined}
           onClick={() => setOpen((was) => !was)}
-          className={cn(buttonClassName('secondary', cn('relative', RAIL_BUTTON, 'max-md:h-11 max-md:w-11')), open && 'border-primaryBlue bg-backgroundTertiary text-textPrimary')}
+          className={cn(buttonClassName('secondary', cn('relative shrink-0', RAIL_BUTTON, 'h-[34px] max-md:h-11 max-md:w-11')), open && 'border-primaryBlue bg-backgroundTertiary text-textPrimary')}
         >
           <RiEqualizer2Line aria-hidden size={RAIL_ICON} />
           {on && <span id={`${id}-on`} aria-hidden className="pointer-events-none absolute right-1.5 top-1 h-[7px] w-[7px] rounded-avatar bg-primaryBlue max-md:right-2.5 max-md:top-2" />}
