@@ -9,13 +9,25 @@ const MIGRATIONS: &[(&str, &str)] = &[
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
+    locked(db, MIGRATIONS, false).await.map(|_| ())
+}
+
+pub(crate) async fn ensure_additive(db: &PgPool) -> anyhow::Result<Vec<&'static str>> {
+    locked(db, MIGRATIONS, true).await
+}
+
+async fn locked<'a>(db: &PgPool, list: &[(&'a str, &'a str)], additive_only: bool) -> anyhow::Result<Vec<&'a str>> {
     let mut conn = db.acquire().await?;
     conn.execute("SELECT pg_advisory_lock(839201)").await?;
-    let applied = apply(&mut conn).await;
+    let applied = apply(&mut conn, list, additive_only).await;
     let unlocked = conn.execute("SELECT pg_advisory_unlock(839201)").await;
-    applied?;
+    let applied = applied?;
     unlocked?;
-    Ok(())
+    Ok(applied)
+}
+
+fn refused(pending: &[(&str, &str)]) -> Option<String> {
+    pending.iter().find_map(|(name, sql)| crate::live_follow::not_additive(sql).map(|what| format!("{name} is not additive ({what}), nothing applied")))
 }
 
 pub(crate) const WAIT_FOR_MIGRATIONS: std::time::Duration = std::time::Duration::from_secs(60);
@@ -51,23 +63,28 @@ pub(crate) async fn wait_for_migrations(db: &PgPool, limit: std::time::Duration)
     }
 }
 
-async fn apply(conn: &mut sqlx::PgConnection) -> anyhow::Result<()> {
+async fn apply<'a>(conn: &mut sqlx::PgConnection, list: &[(&'a str, &'a str)], additive_only: bool) -> anyhow::Result<Vec<&'a str>> {
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz DEFAULT now() NOT NULL)",
     )
     .await?;
     let done: Vec<String> = sqlx::query_scalar("SELECT name FROM schema_migrations").fetch_all(&mut *conn).await?;
-    for (name, sql) in MIGRATIONS {
-        if done.iter().any(|d| d == name) {
-            continue;
+    let pending: Vec<(&str, &str)> = list.iter().copied().filter(|(name, _)| !done.iter().any(|d| d == name)).collect();
+    if additive_only {
+        if let Some(why) = refused(&pending) {
+            anyhow::bail!(why);
         }
+    }
+    let mut applied = vec![];
+    for (name, sql) in pending {
         let mut tx = conn.begin().await?;
-        tx.execute(*sql).await.map_err(|e| anyhow::anyhow!("migration {name}: {e}"))?;
-        sqlx::query("INSERT INTO schema_migrations (name) VALUES ($1)").bind(*name).execute(&mut *tx).await?;
+        tx.execute(sql).await.map_err(|e| anyhow::anyhow!("migration {name}: {e}"))?;
+        sqlx::query("INSERT INTO schema_migrations (name) VALUES ($1)").bind(name).execute(&mut *tx).await?;
         tx.commit().await?;
         log::info!("migration {name} applied");
+        applied.push(name);
     }
-    Ok(())
+    Ok(applied)
 }
 
 #[cfg(test)]
@@ -113,6 +130,38 @@ mod tests {
         assert!(chats.contains("board_anon_members_poster_idx"), "{chats}");
         let sweep = plan(&pool, "SELECT id FROM shield_blobs WHERE posted_at IS NOT NULL AND dm_id IS NULL AND line_id IS NULL ORDER BY posted_at LIMIT 100").await;
         assert!(sweep.contains("shield_blobs_orphan_idx"), "{sweep}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_slot_applies_additive_migrations_into_the_same_table_and_refuses_the_rest() {
+        let pool = crate::auth::tests::test_db().await;
+        assert!(ensure_additive(&pool).await.unwrap().is_empty(), "a migrated database has nothing to apply");
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let (a, b) = (format!("9001-slot-a-{n}"), format!("9002-slot-b-{n}"));
+        let table = format!("slot_mig_{n}");
+        let create = format!("CREATE TABLE {table} (id bigint);");
+        let fill = format!("ALTER TABLE {table} ADD COLUMN n int DEFAULT 0;\nUPDATE {table} SET n = 1;");
+        let drop = format!("ALTER TABLE {table} DROP COLUMN n;");
+        let names = |pool: PgPool| async move { sqlx::query_scalar::<_, String>("SELECT name FROM schema_migrations").fetch_all(&pool).await.unwrap() };
+        let held = locked(&pool, &[(&a, &create), (&b, &drop)], true).await.unwrap_err().to_string();
+        assert!(held.contains("is not additive (alter table"), "{held}");
+        assert!(!names(pool.clone()).await.contains(&a), "a refused set applies none of it");
+        assert_eq!(locked(&pool, &[(&a, &create), (&b, &fill)], true).await.unwrap(), vec![a.as_str(), b.as_str()]);
+        let done = names(pool.clone()).await;
+        assert!(done.contains(&a) && done.contains(&b), "the live api sees them as applied");
+        assert!(locked(&pool, &[(&a, &create), (&b, &fill)], false).await.unwrap().is_empty());
+        sqlx::query("DELETE FROM schema_migrations WHERE name = $1 OR name = $2").bind(&a).bind(&b).execute(&pool).await.unwrap();
+        sqlx::query(&format!("DROP TABLE {table}")).execute(&pool).await.unwrap();
+    }
+
+    #[test]
+    fn only_additive_pending_migrations_are_applied_by_a_slot() {
+        assert_eq!(refused(&[]), None);
+        assert_eq!(refused(&[("0005-a", "CREATE TABLE a (id bigint);"), ("0006-b", "ALTER TABLE a ADD COLUMN n int DEFAULT 0;\nUPDATE a SET n = 1;")]), None);
+        assert_eq!(refused(&[("0005-a", "CREATE TABLE a (id bigint);"), ("0006-b", "ALTER TABLE a DROP COLUMN n;")]).as_deref(), Some("0006-b is not additive (alter table a drop column), nothing applied"));
+        let category = MIGRATIONS.iter().find(|(n, _)| *n == "0004-board-category").unwrap();
+        assert_eq!(refused(&[*category]).as_deref(), Some("0004-board-category is not additive (alter table public.boards add constraint), nothing applied"));
     }
 
     #[test]

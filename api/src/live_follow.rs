@@ -156,32 +156,66 @@ fn words(s: &str, n: usize) -> String {
     s.split_whitespace().take(n).collect::<Vec<_>>().join(" ").to_ascii_lowercase()
 }
 
-fn additive_column(clause: &str) -> bool {
-    let rest = clause.strip_prefix("ADD COLUMN ").or_else(|| clause.strip_prefix("ADD ")).map(str::trim_start);
-    let Some(rest) = rest else { return false };
+fn table_key(name: &str) -> String {
+    let name = name.replace('"', "");
+    name.strip_prefix("PUBLIC.").map(str::to_owned).unwrap_or(name)
+}
+
+fn additive_column(clause: &str) -> Option<String> {
+    let rest = clause.strip_prefix("ADD COLUMN ").or_else(|| clause.strip_prefix("ADD ")).map(str::trim_start)?;
+    let rest = rest.strip_prefix("IF NOT EXISTS ").unwrap_or(rest);
     let first = rest.split_whitespace().next().unwrap_or("");
-    if ["CONSTRAINT", "PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "EXCLUDE"].contains(&first) {
-        return false;
+    if first.is_empty() || ["CONSTRAINT", "PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "EXCLUDE"].contains(&first) {
+        return None;
     }
     let padded = format!(" {rest} ");
     if padded.contains(" PRIMARY KEY ") || padded.contains(" GENERATED ") {
-        return false;
+        return None;
     }
-    padded.contains(" DEFAULT ") || !padded.contains(" NOT NULL ")
+    (padded.contains(" DEFAULT ") || !padded.contains(" NOT NULL ")).then(|| first.replace('"', ""))
 }
 
-fn additive_alter(stmt: &str) -> bool {
+fn additive_alter(stmt: &str, added: &mut Vec<(String, String)>) -> bool {
     let Some(mut rest) = stmt.strip_prefix("ALTER TABLE ") else { return false };
     for skip in ["IF EXISTS ", "ONLY "] {
         if let Some(r) = rest.strip_prefix(skip) {
             rest = r;
         }
     }
-    let Some((_, clauses)) = rest.split_once(' ') else { return false };
-    top_level_commas(clauses).iter().all(|c| additive_column(c))
+    let Some((table, clauses)) = rest.split_once(' ') else { return false };
+    let mut columns = vec![];
+    for clause in top_level_commas(clauses) {
+        match additive_column(&clause) {
+            Some(c) => columns.push((table_key(table), c)),
+            None => return false,
+        }
+    }
+    added.extend(columns);
+    true
+}
+
+fn fills_new_column(stmt: &str, added: &[(String, String)]) -> bool {
+    let Some(rest) = stmt.strip_prefix("UPDATE ") else { return false };
+    let rest = rest.strip_prefix("ONLY ").unwrap_or(rest);
+    let Some((table, set)) = rest.split_once(" SET ") else { return false };
+    let table = table_key(table.trim());
+    if table.contains(' ') {
+        return false;
+    }
+    let mut cut = set.len();
+    for end in [" WHERE ", " FROM ", " RETURNING "] {
+        if let Some(i) = set.find(end) {
+            cut = cut.min(i);
+        }
+    }
+    top_level_commas(&set[..cut]).iter().all(|pair| {
+        let column = pair.split('=').next().unwrap_or("").trim().replace('"', "");
+        added.iter().any(|(t, c)| *t == table && *c == column)
+    })
 }
 
 pub(crate) fn not_additive(sql: &str) -> Option<String> {
+    let mut added = vec![];
     for raw in strip_comments(sql).split(';') {
         let stmt = raw.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_uppercase();
         if stmt.is_empty() {
@@ -190,7 +224,8 @@ pub(crate) fn not_additive(sql: &str) -> Option<String> {
         let ok = stmt.starts_with("CREATE TABLE ")
             || stmt.starts_with("CREATE INDEX ")
             || stmt.starts_with("CREATE UNIQUE INDEX ")
-            || additive_alter(&stmt);
+            || additive_alter(&stmt, &mut added)
+            || fills_new_column(&stmt, &added);
         if !ok {
             return Some(if stmt.starts_with("ALTER TABLE ") { words(&stmt, 5) } else { words(&stmt, 3) });
         }
@@ -313,13 +348,15 @@ mod tests {
     }
 
     #[test]
-    fn only_tables_indexes_and_nullable_or_defaulted_columns_are_additive() {
+    fn only_tables_indexes_new_columns_and_their_fills_are_additive() {
         for ok in [
             "CREATE TABLE a (id bigint PRIMARY KEY, n text NOT NULL);",
             "create index a_n_idx on public.a using btree (n);\n\ncreate unique index b on a (n);",
             "-- note: DROP TABLE x\nALTER TABLE ONLY public.a ADD COLUMN b text;",
             "ALTER TABLE a ADD COLUMN c integer NOT NULL DEFAULT 0, ADD COLUMN d numeric(10,2);",
             "ALTER TABLE IF EXISTS a ADD e timestamptz DEFAULT now();",
+            "ALTER TABLE public.boards ADD COLUMN category text DEFAULT ''::text NOT NULL;\nUPDATE public.boards SET category = 'misc' WHERE slug IN ('meta', 'random') AND category = '';",
+            "ALTER TABLE a ADD COLUMN IF NOT EXISTS n int, ADD COLUMN m text;\nUPDATE ONLY a SET n = 1, \"m\" = 'x' FROM b WHERE b.id = a.id;",
             "",
         ] {
             assert_eq!(not_additive(ok), None, "{ok}");
@@ -331,6 +368,11 @@ mod tests {
             ("ALTER TABLE a ADD CONSTRAINT x UNIQUE (b);", "alter table a add constraint"),
             ("ALTER TABLE a RENAME COLUMN b TO c;", "alter table a rename column"),
             ("CREATE INDEX x ON a (b);\nUPDATE a SET b = 1;", "update a set"),
+            ("ALTER TABLE a ADD COLUMN n int;\nUPDATE a SET n = 1, b = 2;", "update a set"),
+            ("ALTER TABLE a ADD COLUMN n int;\nUPDATE c SET n = 1;", "update c set"),
+            ("UPDATE a SET n = 1;\nALTER TABLE a ADD COLUMN n int;", "update a set"),
+            ("ALTER TABLE a ALTER COLUMN b TYPE bigint;", "alter table a alter column"),
+            ("ALTER TABLE a RENAME TO b;", "alter table a rename to"),
             ("DROP TABLE a;", "drop table a"),
             ("DELETE FROM a;", "delete from a"),
             ("DO $$ BEGIN END $$;", "do $$ begin"),
