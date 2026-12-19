@@ -378,9 +378,10 @@ function useDraft({
   const hold = useCallback((held: Held[], clear: boolean) => {
     if (held.length === 0) return
     setFiles((prev) => {
+      const docs = held.filter((item) => item.kind !== 'image')
       const taken = single && (voiceTaken.current || prev.some((item) => item.kind !== 'image'))
-      const refused = taken && held.some((item) => item.kind !== 'image')
-      const doc = taken ? undefined : held.findLast((item) => item.kind !== 'image')
+      const refused = single && (taken ? docs.length > 0 : docs.length > 1)
+      const doc = taken ? undefined : docs.at(-1)
       const kept = doc ? prev.filter((item) => item.kind === 'image') : prev
       const room = Math.max(0, images - kept.filter((item) => item.kind === 'image').length)
       const pictures = held.filter((item) => item.kind === 'image')

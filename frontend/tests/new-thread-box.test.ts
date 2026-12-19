@@ -289,3 +289,11 @@ test('the new words are lowercase and short', () => {
   }
   assert.ok(read('app/board/quotes.tsx').includes("'a poster put this link here.'"))
 })
+
+test('dropping more than one non-image in a thread keeps one and shows ONE_CLIP', () => {
+  const hold = compose.slice(compose.indexOf('const hold = useCallback'), compose.indexOf('const addFiles = useCallback'))
+  assert.match(hold, /const docs = held\.filter\(\(item\) => item\.kind !== 'image'\)/)
+  assert.match(hold, /const refused = single && \(taken \? docs\.length > 0 : docs\.length > 1\)/)
+  assert.match(hold, /const doc = taken \? undefined : docs\.at\(-1\)/)
+  assert.match(hold, /else if \(refused\) setFlash\(\{ kind: 'error', words: ONE_CLIP, at: Date\.now\(\) \}\)/)
+})
