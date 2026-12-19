@@ -35,7 +35,7 @@ if [ -n "${FAKE_STATE:-}" ]; then
       if [[ " $* " == *" --force-recreate "* ]]; then
         n="${*: -1}"; c="$(cname "$n")"
         if [[ $tag == rollback-* ]]; then echo sha256:old > "$S/$c.image"; rm -f "$S/unhealthy-$n"
-        else echo sha256:new > "$S/$c.image"; [ ! -e "$S/fail-$n" ] || touch "$S/unhealthy-$n"; fi
+        elif [ ! -e "$S/stale-$n" ]; then echo sha256:new > "$S/$c.image"; [ ! -e "$S/fail-$n" ] || touch "$S/unhealthy-$n"; fi
       fi
       exit 0 ;;
     " image inspect "*) echo sha256:new; exit 0 ;;
@@ -45,6 +45,7 @@ if [ -n "${FAKE_STATE:-}" ]; then
         *Config.Labels*) echo "$img h1" ;;
         *Config.Image*) echo "$img ghcr.io/o/nodentity-api:oldtag1" ;;
         *State.Status*) echo "running 0" ;;
+        *"{{.Image}}"*) echo "$img" ;;
       esac
       exit 0 ;;
     " tag "*) exit 0 ;;
@@ -414,6 +415,31 @@ is_eq "TAG is pinned back to the old tag" "$(awk -F= '$1 == "TAG" { print $2 }' 
 is_eq ".roll.json says rolled-back" "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["phase"], d["instance"])' "$T/roll.json")" "rolled-back 2"
 rm -f "$S/fail-api-2" "$S/unhealthy-api-2"
 rnode --tag auto >/dev/null
+
+for c in api-node9 api-node9-2 api-node9-3 chat-node9; do echo sha256:old > "$S/$c.image"; done
+touch "$S/stale-api-3"
+out="$(rnode --roll api,chat 2>&1)" && rc=0 || rc=$?
+refuse "a roll that leaves an instance on the old image does not exit 0" test "$rc" = 0
+check "and says which one" sh -c "printf '%s' \"\$1\" | grep -q 'not everything is on .*: api-3 still runs another image'" _ "$out"
+rm -f "$S/stale-api-3"
+check "the same roll that lands exits 0" rnode --roll api,chat
+
+out="$(env SLOP_NODE_DIR="$R" SLOP_FLEET_PORT="$FPORT" FAKE_STATE="$S" FAKE_LOG="$T/rdocker.log" SLOP_ROLL_FILE="$T/roll.json" SLOP_NODE_HEALTH="http://127.0.0.1:$FPORT/health/{service}/{i}" SLOP_ROLL_TIMES="stop=0,drain_api=0,drain=0,ready=1.5,soak=0,wait=1,retry=0.2,done=1,poll=0.1" python3 -B - "$ROOT/scripts/fleet" 2>&1 <<'PY2'
+import sys
+sys.path.insert(0, sys.argv[1])
+import node
+n = node.Node()
+real = n.restart
+def restart(svc, **kw):
+    if svc == "chat":
+        raise KeyError("Name")
+    return real(svc, **kw)
+n.restart = restart
+n.roll_services(["api", "chat"])
+PY2
+)" && rc=0 || rc=$?
+refuse "a side by side roll whose thread crashes does not exit 0" test "$rc" = 0
+check "and names the service and the error" sh -c "printf '%s' \"\$1\" | grep -q \"chat: KeyError: 'Name'\"" _ "$out"
 
 : > "$T/rdocker.log"
 out="$(SLOP_NODE_DIR="$R" SLOP_FLEET_PORT=1 FAKE_STATE="$S" FAKE_LOG="$T/rdocker.log" SLOP_ROLL_FILE="$T/roll.json" python3 -B "$ROOT/scripts/fleet/node.py" --roll api 2>&1 || true)"

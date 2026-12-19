@@ -2169,6 +2169,95 @@ fn released_gate(app: App) -> crate::slot_ctl::Released {
     })
 }
 
+fn landed_gate(app: App) -> crate::slot_ctl::Landed {
+    Arc::new(move |slot: String, version: String| {
+        let app = app.clone();
+        Box::pin(async move { instances_on(&app, &slot, &version).await })
+    })
+}
+
+fn instance_port(service: &str) -> Option<(u16, &'static str)> {
+    let (base, i) = match service.rsplit_once('-') {
+        Some((base, n)) if !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()) => (base, n.parse::<u16>().ok()?),
+        _ => (service, 1),
+    };
+    let (first, block, path) = match base {
+        "api" => (4000, 4010, "/api/health"),
+        "chat" => (4100, 4020, "/health"),
+        "events" => (4101, 4030, "/health"),
+        _ => return None,
+    };
+    match i {
+        1 => Some((first, path)),
+        2..=8 => Some((block + i, path)),
+        _ => None,
+    }
+}
+
+struct Instance {
+    name: String,
+    client: reqwest::Client,
+    url: String,
+    image_tag: Option<String>,
+}
+
+async fn node_instances(app: &App) -> Vec<Instance> {
+    let m = app.metrics.lock().await;
+    let mut out = vec![];
+    for t in app.targets().iter().filter(|t| t.fleet && !t.off) {
+        let (Some(ip), Some(sample)) = (url_ip(&t.url), m.get(&t.name).and_then(|h| h.latest.as_ref())) else { continue };
+        for c in sample.containers.iter().filter(|c| c.state == "running" && c.project.as_deref().is_none_or(|p| p == "nodentity")) {
+            let Some(service) = c.service.as_deref() else { continue };
+            let Some((port, path)) = instance_port(service) else { continue };
+            let image_tag = c.image.rsplit_once(':').map(|(_, tag)| tag.to_owned()).filter(|tag| crate::live_follow::vnum(tag).is_some());
+            out.push(Instance { name: format!("{} {service}", t.name), client: app.client(t), url: format!("http://{ip}:{port}{path}"), image_tag });
+        }
+    }
+    out
+}
+
+async fn instance_version(i: &Instance) -> String {
+    let Ok(res) = i.client.get(&i.url).send().await else { return "no answer".into() };
+    let body = res.json::<Value>().await.unwrap_or(Value::Null);
+    match body["build_version"].as_str().filter(|v| crate::live_follow::vnum(v).is_some()) {
+        Some(v) => v.to_owned(),
+        None => i.image_tag.clone().unwrap_or_else(|| "no build_version".into()),
+    }
+}
+
+async fn instances_on(app: &App, slot: &str, version: &str) -> Result<(), String> {
+    let mut why = String::new();
+    for i in 0..app.cfg.live.tries.max(1) {
+        if i > 0 {
+            tokio::time::sleep(app.cfg.live.settle).await;
+        }
+        let found = if slot == crate::slot_ctl::FOLLOWER {
+            vec![Instance { name: "beta".into(), client: app.hooks.clone(), url: format!("{}/api/health", app.cfg.live.beta_url.trim_end_matches('/')), image_tag: None }]
+        } else {
+            node_instances(app).await
+        };
+        match all_on(&found, version).await {
+            Ok(()) => return Ok(()),
+            Err(e) => why = e,
+        }
+    }
+    Err(why)
+}
+
+async fn all_on(found: &[Instance], version: &str) -> Result<(), String> {
+    let mut wrong = vec![];
+    for i in found {
+        let on = instance_version(i).await;
+        if on != version {
+            wrong.push(format!("{} on {on}", i.name));
+        }
+    }
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    Err(format!("{} of {} instances not on {version}: {}", wrong.len(), found.len(), wrong.join(", ")))
+}
+
 async fn main_on(app: &App) -> Option<String> {
     let hub = app.cfg.targets.first().map(|t| t.name.clone());
     let pages: Vec<(bool, Value)> = {
@@ -3324,6 +3413,7 @@ pub async fn run() -> anyhow::Result<()> {
         wake: Arc::default(),
     };
     app.slots.set_released(released_gate(app.clone()));
+    app.slots.set_landed(landed_gate(app.clone()));
     tokio::spawn(check_loop(app.clone()));
     tokio::spawn(errors_loop(app.clone()));
     tokio::spawn(metrics_loop(app.clone()));
@@ -4563,6 +4653,8 @@ mod tests {
         compares: usize,
         target: Option<String>,
         beta_broken: Option<&'static str>,
+        node: String,
+        node_sticks: usize,
     }
 
     async fn fake_site(site: Arc<std::sync::Mutex<FakeSite>>) -> String {
@@ -4579,6 +4671,7 @@ mod tests {
             let s = s.clone();
             async move { Json(json!({ "ok": true, "build_version": s.lock().unwrap().live })) }
         };
+        let node = site.clone();
         let s = site.clone();
         let news = move || {
             let s = s.clone();
@@ -4616,6 +4709,11 @@ mod tests {
                 let mut f = s.lock().unwrap();
                 if body["op"] == "promote" && !f.stuck {
                     f.live = body["version"].as_str().unwrap_or("").to_owned();
+                    if f.node_sticks > 0 {
+                        f.node_sticks -= 1;
+                    } else {
+                        f.node = f.live.clone();
+                    }
                 }
                 f.runs.push(body);
                 Json(json!({ "ok": true }))
@@ -4628,6 +4726,10 @@ mod tests {
                 .route("/beta/api/board-threads", get(beta_page("/api/board-threads")))
                 .route("/beta/api/feed", get(beta_page("/api/feed")))
                 .route("/live/api/health", get(live))
+                .route("/node/api/health", get(move || {
+                    let s = node.clone();
+                    async move { Json(json!({ "ok": true, "build_version": s.lock().unwrap().node })) }
+                }))
                 .route("/live/", get(|| async { "<html></html>" }))
                 .route("/live/news", get(news.clone()))
                 .route("/live/api/news", get(news))
@@ -4875,6 +4977,110 @@ mod tests {
         assert_eq!(fake.lock().unwrap().runs.len(), 1);
         assert_eq!(fake.lock().unwrap().live, "v902");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn node_gate(app: &App, base: &str) {
+        let (gate, url) = (app.clone(), format!("{base}/node/api/health"));
+        app.slots.set_landed(Arc::new(move |slot: String, version: String| {
+            let (app, url) = (gate.clone(), url.clone());
+            Box::pin(async move {
+                if slot != "main" {
+                    return Ok(());
+                }
+                all_on(&[Instance { name: "pc1 api-2".into(), client: app.hooks.clone(), url, image_tag: None }], &version).await
+            })
+        }));
+    }
+
+    #[tokio::test]
+    async fn a_node_left_on_the_old_build_rolls_once_more_then_the_promote_fails() {
+        let fake = site("v900", "v897");
+        {
+            let mut f = fake.lock().unwrap();
+            f.files = vec![file("api/src/main.rs", "modified")];
+            f.node = "v897".into();
+            f.node_sticks = 2;
+        }
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "node-stuck");
+        node_gate(&app, &base);
+        let mut watch = ready("v900");
+        live_tick(&app, &mut watch).await;
+        let runs = fake.lock().unwrap().runs.clone();
+        assert_eq!(runs.len(), 2, "one more roll, then no rollback: {runs:?}");
+        assert!(runs.iter().all(|r| r["version"].as_str() == Some("v900") && r["rollback"].as_bool() != Some(true)));
+        let s = app.slots.live_status();
+        let why = "1 of 1 instances not on v900: pc1 api-2 on v897, after a second roll";
+        assert_eq!((s["failed"].as_bool(), s["error"].as_str(), s["last"]["action"].as_str(), s["last"]["version"].as_str()), (Some(true), Some(why), Some("failed"), Some("v900")));
+        live_tick(&app, &mut watch).await;
+        assert_eq!(fake.lock().unwrap().runs.len(), 2, "a failed version waits for a newer beta or a promote");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_node_on_the_promoted_build_passes_and_a_second_roll_that_lands_passes_too() {
+        for (sticks, rolls) in [(0, 1), (1, 2)] {
+            let fake = site("v900", "v897");
+            {
+                let mut f = fake.lock().unwrap();
+                f.files = vec![file("api/src/main.rs", "modified")];
+                f.node = "v897".into();
+                f.node_sticks = sticks;
+            }
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = live_app(&fake, &base, &format!("node-ok-{sticks}"));
+            node_gate(&app, &base);
+            let mut watch = ready("v900");
+            live_tick(&app, &mut watch).await;
+            assert_eq!(fake.lock().unwrap().runs.len(), rolls);
+            let s = app.slots.live_status();
+            assert_eq!((s["failed"].as_bool(), s["last"]["action"].as_str()), (Some(false), Some("promoted")));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn every_app_instance_has_its_own_health_port() {
+        assert_eq!(instance_port("api"), Some((4000, "/api/health")));
+        assert_eq!(instance_port("api-3"), Some((4013, "/api/health")));
+        assert_eq!(instance_port("chat"), Some((4100, "/health")));
+        assert_eq!(instance_port("chat-2"), Some((4022, "/health")));
+        assert_eq!(instance_port("events"), Some((4101, "/health")));
+        assert_eq!(instance_port("events-8"), Some((4038, "/health")));
+        for none in ["api-9", "agent", "backend", "slot-beta-backend", "api-"] {
+            assert_eq!(instance_port(none), None, "{none}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_node_check_asks_every_running_api_chat_and_events_instance() {
+        let app = gated(Gate::new());
+        let node = Target { name: "pc1".into(), url: "http://10.66.0.2:4300".into(), token: None, off: false, fleet: true };
+        *app.targets.write().unwrap() = Arc::new(vec![node]);
+        let c = |service: &str, state: &str, project: &str| Container { name: format!("{service}-pc1"), service: Some(service.into()), project: Some(project.into()), state: state.into(), image: "ghcr.io/o/nodentity-api:v897".into(), ..Default::default() };
+        let s = Sample { containers: vec![c("api", "running", "nodentity"), c("api-2", "running", "nodentity"), c("chat", "running", "nodentity"), c("events", "running", "nodentity"), c("events-2", "exited", "nodentity"), c("agent", "running", "nodentity"), c("api", "running", "slot-beta")], ..Default::default() };
+        app.metrics.lock().await.insert("pc1".into(), History { latest: Some(s), ..Default::default() });
+        let found = node_instances(&app).await;
+        assert!(found.iter().all(|i| i.image_tag.as_deref() == Some("v897")));
+        let got: Vec<(String, String)> = found.into_iter().map(|i| (i.name, i.url)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("pc1 api".to_owned(), "http://10.66.0.2:4000/api/health".to_owned()),
+                ("pc1 api-2".to_owned(), "http://10.66.0.2:4012/api/health".to_owned()),
+                ("pc1 chat".to_owned(), "http://10.66.0.2:4100/health".to_owned()),
+                ("pc1 events".to_owned(), "http://10.66.0.2:4101/health".to_owned()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_instance_without_build_version_is_judged_by_its_image_tag() {
+        let base = serve(Router::new().route("/health", get(|| async { Json(json!({ "ok": true, "build": "30b022d" })) }))).await;
+        let at = |tag: Option<&str>, url: String| Instance { name: "pc1 chat".into(), client: reqwest::Client::new(), url, image_tag: tag.map(str::to_owned) };
+        assert_eq!(all_on(&[at(Some("v900"), format!("{base}/health"))], "v900").await, Ok(()));
+        assert_eq!(all_on(&[at(Some("v897"), format!("{base}/health"))], "v900").await, Err("1 of 1 instances not on v900: pc1 chat on v897".into()));
+        assert_eq!(all_on(&[at(None, format!("{base}/health"))], "v900").await, Err("1 of 1 instances not on v900: pc1 chat on no build_version".into()));
     }
 
     #[tokio::test]

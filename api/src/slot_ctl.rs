@@ -30,6 +30,8 @@ pub(crate) struct Seen {
 
 pub(crate) type Released = Arc<dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Seen> + Send>> + Send + Sync>;
 
+pub(crate) type Landed = Arc<dyn Fn(String, String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>> + Send + Sync>;
+
 #[derive(Clone)]
 pub(crate) struct Ctl {
     dir: PathBuf,
@@ -39,6 +41,7 @@ pub(crate) struct Ctl {
     github: Option<Arc<GitHubGate>>,
     http: reqwest::Client,
     released: Arc<std::sync::OnceLock<Released>>,
+    landed: Arc<std::sync::OnceLock<Landed>>,
     limits: Arc<Mutex<HashMap<String, Vec<i64>>>>,
     disk: Arc<Mutex<()>>,
     runs: Arc<tokio::sync::Mutex<()>>,
@@ -570,6 +573,7 @@ enum RunError {
     Busy,
     TimedOut,
     Failed(String),
+    Landed(String),
 }
 
 pub(crate) const BUSY: &str = "runner is busy with an earlier run";
@@ -606,7 +610,11 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
         ctl.audit(&start);
     }
     let started = Instant::now();
-    match call_runner(&ctl, &plan, &extra).await {
+    let ran = match call_runner(&ctl, &plan, &extra).await {
+        Ok(()) => check_landed(&ctl, &plan, &extra).await,
+        other => other,
+    };
+    match ran {
         Ok(()) => {
             let ms = started.elapsed().as_millis() as u64;
             let event = event_from(0, &plan, &by, &ip, "ok", "", ms);
@@ -648,10 +656,21 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
         Err(fault) => {
             let ms = started.elapsed().as_millis() as u64;
             let timed_out = matches!(fault, RunError::TimedOut);
+            let landed = matches!(fault, RunError::Landed(_));
             let (status, error) = match fault {
-                RunError::Failed(error) => ("error", error),
+                RunError::Failed(error) | RunError::Landed(error) => ("error", error),
                 _ => ("timed out", TIMED_OUT.to_owned()),
             };
+            if landed && plan.op == "promote" && !extra.by_auto {
+                let mut live = ctl.live_state();
+                live.action = "failed".into();
+                live.version = plan.version.clone();
+                live.from = before.as_ref().map(|c| c.version.clone()).filter(|v| vnum(v).is_some()).unwrap_or_default();
+                live.at = chrono::Utc::now().to_rfc3339();
+                live.error = error.clone();
+                live.services = plan.services.clone();
+                ctl.write_live(live);
+            }
             let event = event_from(0, &plan, &by, &ip, status, &error, ms);
             if plan.op == "slot" || plan.op == "promote" {
                 let slot = plan.slot.clone();
@@ -673,6 +692,22 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
             Err((code, Json(json!({ "error": error }))))
         }
     }
+}
+
+async fn check_landed(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunError> {
+    if !matches!((plan.op, plan.slot.as_str()), ("promote", "main") | ("slot", FOLLOWER)) {
+        return Ok(());
+    }
+    let Some(landed) = ctl.landed.get().cloned() else { return Ok(()) };
+    let Err(first) = landed(plan.slot.clone(), plan.version.clone()).await else { return Ok(()) };
+    log::warn!("{} {}: {first}, rolling again", plan.slot, plan.version);
+    match call_runner(ctl, plan, extra).await {
+        Ok(()) => {}
+        Err(RunError::Failed(e)) => return Err(RunError::Landed(format!("{first}; the second roll failed: {e}"))),
+        Err(RunError::Busy) => return Err(RunError::Landed(format!("{first}; the runner was busy for a second roll"))),
+        Err(e) => return Err(e),
+    }
+    landed(plan.slot.clone(), plan.version.clone()).await.map_err(|e| RunError::Landed(format!("{e}, after a second roll")))
 }
 
 async fn call_runner(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunError> {
@@ -706,7 +741,7 @@ async fn call_runner(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunErr
 }
 
 pub(crate) fn ctl(dir: PathBuf, token: String, runner_url: String, runner_token: String, github: Option<Arc<GitHubGate>>, http: reqwest::Client) -> Arc<Ctl> {
-    Arc::new(Ctl { dir, token, runner_url, runner_token, github, http, released: Arc::default(), limits: Arc::default(), disk: Arc::default(), runs: Arc::default(), marks: Arc::default(), follow: Arc::default() })
+    Arc::new(Ctl { dir, token, runner_url, runner_token, github, http, released: Arc::default(), landed: Arc::default(), limits: Arc::default(), disk: Arc::default(), runs: Arc::default(), marks: Arc::default(), follow: Arc::default() })
 }
 
 #[cfg(test)]
@@ -774,6 +809,10 @@ pub(crate) enum Followed {
 impl Ctl {
     pub(crate) fn set_released(&self, released: Released) {
         let _ = self.released.set(released);
+    }
+
+    pub(crate) fn set_landed(&self, landed: Landed) {
+        let _ = self.landed.set(landed);
     }
 
     pub(crate) fn runner_ready(&self) -> bool {
@@ -2404,6 +2443,57 @@ mod tests {
         drop(held);
         code.store(200, std::sync::atomic::Ordering::SeqCst);
         assert!(matches!(follow_main(&c, "v12").await, Followed::Deployed(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn landing(c: &Arc<Ctl>, wrong_for: usize) -> Arc<std::sync::atomic::AtomicUsize> {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n = asked.clone();
+        c.set_landed(Arc::new(move |slot: String, version: String| {
+            let k = n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move { if k < wrong_for { Err(format!("{slot} on v897, not {version}")) } else { Ok(()) } })
+        }));
+        asked
+    }
+
+    #[tokio::test]
+    async fn beta_left_on_the_old_build_is_rolled_once_more_then_the_deploy_fails() {
+        for (wrong_for, runs, ok) in [(0, 1, true), (1, 2, true), (2, 2, false)] {
+            let dir = test_dir(&format!("follow-landed-{wrong_for}"));
+            std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "v10", "by": "token", "at": at_ago(900) } } }).to_string()).unwrap();
+            let (runner, seen) = recording_runner(Arc::new(std::sync::atomic::AtomicU16::new(200)), Duration::ZERO).await;
+            let c = follower(dir.clone(), &runner);
+            let asked = landing(&c, wrong_for);
+            let got = follow_main(&c, "v12").await;
+            assert_eq!(seen.lock().unwrap().len(), runs);
+            assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), runs);
+            if ok {
+                assert!(matches!(got, Followed::Deployed(v) if v == "v12"));
+            } else {
+                assert!(matches!(&got, Followed::Failed(v, e) if v == "v12" && e == "beta on v897, not v12, after a second roll"));
+                let status = c.follow_status();
+                assert_eq!((status["failed"].as_bool(), status["error"].as_str()), (Some(true), Some("beta on v897, not v12, after a second roll")));
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_promote_by_hand_that_leaves_the_node_behind_fails_live_follows_beta() {
+        let dir = test_dir("promote-landed");
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "main": { "version": "v897", "by": "auto", "at": at_ago(900) } } }).to_string()).unwrap();
+        let (runner, seen) = recording_runner(Arc::new(std::sync::atomic::AtomicU16::new(200)), Duration::ZERO).await;
+        let c = follower(dir.clone(), &runner);
+        landing(&c, 2);
+        let plan = Plan { op: "promote", slot: "main".into(), version: "v900".into(), services: vec!["api".into(), "chat".into()] };
+        let turn = c.runs.clone().lock_owned().await;
+        let got = run_and_save(c.clone(), turn, plan, "gh:billy".into(), "1.2.3.4".into(), false, c.mark_now(), Extra::default()).await;
+        assert!(got.is_err());
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        let live = c.live_status();
+        assert_eq!((live["failed"].as_bool(), live["last"]["action"].as_str(), live["last"]["version"].as_str(), live["last"]["from"].as_str()), (Some(true), Some("failed"), Some("v900"), Some("v897")));
+        assert_eq!(live["error"].as_str(), Some("main on v897, not v900, after a second roll"));
+        assert_eq!(state_of(&dir)["current"]["main"]["version"].as_str(), Some("v897"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
