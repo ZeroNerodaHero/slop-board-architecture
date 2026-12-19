@@ -443,6 +443,11 @@
   .fgrp .focc .frow { grid-template-columns: max-content max-content minmax(0, 1fr); border-top: 1px dashed var(--stroke); padding: 2px 0; }
   .fx { display: inline-block; min-width: 26px; padding: 0 5px; border: 1px solid var(--stroke); border-radius: var(--radius-round); font-size: 11px; line-height: 15px; text-align: center; color: var(--t1); background: var(--bg); }
   .g-ok { color: var(--up); } .g-warn { color: var(--warn); } .g-bad { color: var(--down); }
+  .mtab { width: 100%; }
+  .mtab td { border-top: 1px solid var(--stroke); padding-top: 2px; padding-bottom: 2px; }
+  .mtab td.mwho { width: 100%; }
+  .mtab tr.minst td { border-top: 0; }
+  .mtab tr.minst td.mwho { padding-left: 16px; color: var(--t3); }
   .share { position: relative; display: inline-block; width: 40px; height: 6px; background: var(--bg); border: 1px solid var(--stroke); margin-right: 6px; vertical-align: 1px; }
   .share i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--blue); }
   .k-http { color: var(--blue); } .k-ws, .k-session-ws { color: var(--violet); } .k-db { color: var(--up); } .k-redis { color: var(--down); }
@@ -4810,6 +4815,52 @@
     return ` · ${count(n)} kept${late} · times in Chicago`;
   }
 
+  function machinesTile(D, r, noun) {
+    const t = el('div', 'tile wide');
+    const head = el('div', 'head');
+    const got = list(D.machines).filter((m) => m && typeof m === 'object' && m.target && numOr0(m.n) > 0);
+    const boxes = (got.length ? got : [{ target: r.target, n: r.n, mean: r.mean, p99: r.p99, inst: [] }])
+      .map((m) => ({ ...m, n: numOr0(m.n), inst: list(m.inst).filter((i) => i && typeof i === 'object' && i.src && numOr0(i.n) > 0).map((i) => ({ ...i, n: numOr0(i.n) })) }))
+      .sort((a, b) => b.n - a.n || String(a.target).localeCompare(String(b.target)));
+    const total = boxes.reduce((a, m) => a + m.n, 0);
+    head.append(el('span', 'label', 'machines'), el('span', 'value mono', `${count(boxes.length)} ${boxes.length === 1 ? 'machine' : 'machines'} · ${count(total)} ${total === 1 ? noun[0] : noun[1]}`));
+    t.append(head);
+    const lim = limitsOf(r);
+    const table = el('table', 'fgrp mtab');
+    const thead = el('thead');
+    const htr = el('tr');
+    for (const [k, num] of [['machine', false], [noun[1], true], ['share', true], ['avg', true], ['p99', true]]) htr.append(el('th', num ? 'num' : null, k));
+    thead.append(htr);
+    const tbody = el('tbody');
+    const line = (name, m, cls) => {
+      const tr = el('tr', cls);
+      const part = total > 0 ? m.n / total : null;
+      const sh = el('td', 'num mono');
+      const bar = el('span', 'share');
+      const fill = el('i');
+      fill.style.width = `${Math.round((part || 0) * 100)}%`;
+      bar.append(fill);
+      sh.append(bar, document.createTextNode(share(part)));
+      const graded = (v) => {
+        const g = grade(numOrNull(v), lim);
+        return el('td', `num mono${g ? ` g-${g}` : ''}`, ms(numOrNull(v)));
+      };
+      tr.append(el('td', 'mwho mono', name), el('td', 'num mono', count(m.n)), sh, graded(m.mean), graded(m.p99));
+      tbody.append(tr);
+    };
+    const instName = (src) => {
+      const at = /^(.*)-(\d+)$/.exec(src);
+      return at && at[1] ? `${at[1]} #${at[2]}` : `${src} #1`;
+    };
+    for (const m of boxes) {
+      line(m.target, m, null);
+      for (const i of [...m.inst].sort((a, b) => b.n - a.n || String(a.src).localeCompare(String(b.src)))) line(instName(String(i.src)), i, 'minst');
+    }
+    table.append(thead, tbody);
+    t.append(table);
+    return t;
+  }
+
   function faultTile(F, summary, total, line, redraw) {
     const t = el('div', 'tile wide');
     const head = el('div', 'head');
@@ -5000,6 +5051,7 @@
             ? [{ name: '4xx', v: D.e4, color: COLORS.yellow }, { name: '5xx', v: D.e5, color: COLORS.red }, { name: 'all errors', v: D.err, color: COLORS.violet }]
             : [{ name: 'errors', v: D.err, color: COLORS.red }] });
         tile({ label: `time spent per ${per(secs)}`, read: spent, value: spent(r.sum_ms), lines: [{ name: 'time', v: D.sum, color: COLORS.violet }] }, true);
+        body.append(machinesTile(D, r, noun));
       }
       body.append(faultTile(D.faults, S ? `${count(I ? I.err : 0)} dropped ${over}` : `${count(r.err)} ${r.err === 1 ? 'error' : 'errors'}${r.kind === 'http' ? ` · ${count(r.e4)} 4xx` : ''} ${over}`, S ? (I ? I.err : 0) : (r.err || 0) + (r.e4 || 0), v.open, () => timingRender(v)));
     }

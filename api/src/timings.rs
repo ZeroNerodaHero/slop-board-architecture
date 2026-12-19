@@ -1055,6 +1055,53 @@ struct Line {
     src: String,
     dir: String,
     tiers: Vec<VecDeque<(i64, Agg)>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    inst: BTreeMap<String, Vec<VecDeque<(i64, Agg)>>>,
+}
+
+fn fold_into(tiers: &mut Vec<VecDeque<(i64, Agg)>>, at: i64, agg: &Agg) {
+    tiers.resize_with(TIERS.len(), VecDeque::new);
+    for (tier, (_, width, keep)) in tiers.iter_mut().zip(TIERS) {
+        let start = at - at.rem_euclid(width);
+        match tier.back_mut() {
+            Some((t, a)) if *t == start => a.merge(agg),
+            Some((t, _)) if *t > start => {}
+            _ => {
+                tier.push_back((start, agg.clone()));
+                if tier.len() > keep {
+                    tier.pop_front();
+                }
+            }
+        }
+    }
+}
+
+fn trim(tiers: &mut [VecDeque<(i64, Agg)>], at: i64) {
+    for (tier, (_, width, keep)) in tiers.iter_mut().zip(TIERS) {
+        let oldest = at - width * keep as i64;
+        while tier.front().is_some_and(|(t, _)| *t <= oldest) {
+            tier.pop_front();
+        }
+    }
+}
+
+fn over(tiers: &[VecDeque<(i64, Agg)>], tier: usize, from: i64) -> Agg {
+    let width = TIERS[tier].1;
+    let mut total = Agg::default();
+    for (_, a) in tiers.get(tier).into_iter().flatten().filter(|(t, _)| *t + width > from) {
+        total.merge(a);
+    }
+    total
+}
+
+fn brief(a: &Agg) -> serde_json::Map<String, Value> {
+    let mut m = serde_json::Map::new();
+    m.insert("n".into(), json!(a.n));
+    m.insert("err".into(), json!(a.err));
+    m.insert("sum_ms".into(), json!(crate::agent::round(a.sum_us as f64 / 1000.0, 3)));
+    m.insert("mean".into(), json!((a.n > 0).then(|| ms(a.sum_us as f64 / a.n as f64))));
+    m.insert("p99".into(), json!(a.quantile(0.99)));
+    m
 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
@@ -1069,51 +1116,40 @@ pub(crate) struct History {
 impl History {
     pub(crate) fn add(&mut self, at: i64, rows: &[Timing]) {
         self.since.get_or_insert(at);
-        let mut sample: BTreeMap<String, (Line, Agg)> = BTreeMap::new();
+        let replicated: std::collections::BTreeSet<&str> = rows.iter().filter(|r| service_of(&r.src) != r.src).map(|r| service_of(&r.src)).collect();
+        let mut sample: BTreeMap<String, (Line, Agg, BTreeMap<String, Agg>)> = BTreeMap::new();
         for r in rows.iter().filter(|r| r.active()) {
             let src = service_of(&r.src);
             let key = format!("{src}\u{1f}{}", r.local_key());
             let agg = Agg::of(r);
-            match sample.get_mut(&key) {
-                Some((_, a)) => {
-                    let open = a.open + agg.open;
-                    a.merge(&agg);
-                    a.open = open;
-                }
-                None => {
-                    let line = Line { kind: r.kind.clone(), method: r.method.clone(), name: r.name.clone(), src: src.to_owned(), dir: dir_of(&r.kind, &r.dir).to_owned(), tiers: vec![] };
-                    sample.insert(key, (line, agg));
-                }
+            let (_, a, inst) = sample.entry(key).or_insert_with(|| {
+                let line = Line { kind: r.kind.clone(), method: r.method.clone(), name: r.name.clone(), src: src.to_owned(), dir: dir_of(&r.kind, &r.dir).to_owned(), tiers: vec![], inst: BTreeMap::new() };
+                (line, Agg::default(), BTreeMap::new())
+            });
+            let open = a.open + agg.open;
+            a.merge(&agg);
+            a.open = open;
+            if replicated.contains(src) {
+                inst.entry(r.src.clone()).or_default().merge(&agg);
             }
         }
-        for (key, (fresh, agg)) in sample {
+        for (key, (fresh, agg, inst)) in sample {
             if !self.lines.contains_key(&key) && self.lines.len() >= MAX_LINES && !self.evict_stalest(at) {
                 self.dropped += 1;
                 continue;
             }
             let line = self.lines.entry(key).or_insert(fresh);
-            line.tiers.resize_with(TIERS.len(), VecDeque::new);
-            for (tier, (_, width, keep)) in line.tiers.iter_mut().zip(TIERS) {
-                let start = at - at.rem_euclid(width);
-                match tier.back_mut() {
-                    Some((t, a)) if *t == start => a.merge(&agg),
-                    Some((t, _)) if *t > start => {}
-                    _ => {
-                        tier.push_back((start, agg.clone()));
-                        if tier.len() > keep {
-                            tier.pop_front();
-                        }
-                    }
-                }
+            fold_into(&mut line.tiers, at, &agg);
+            for (src, a) in inst {
+                fold_into(line.inst.entry(src).or_default(), at, &a);
             }
         }
         for line in self.lines.values_mut() {
-            for (tier, (_, width, keep)) in line.tiers.iter_mut().zip(TIERS) {
-                let oldest = at - width * keep as i64;
-                while tier.front().is_some_and(|(t, _)| *t <= oldest) {
-                    tier.pop_front();
-                }
+            trim(&mut line.tiers, at);
+            for tiers in line.inst.values_mut() {
+                trim(tiers, at);
             }
+            line.inst.retain(|_, t| t.iter().any(|t| !t.is_empty()));
         }
         self.lines.retain(|_, l| l.tiers.iter().any(|t| !t.is_empty()));
     }
@@ -1199,6 +1235,31 @@ impl History {
             "open": col(&|a| json!(a.open)),
             "hist": total.hist(),
         }))
+    }
+
+    pub(crate) fn split(&self, key: &str, tier: usize, now: i64) -> Option<serde_json::Map<String, Value>> {
+        let line = self.lines.get(key)?;
+        let (_, width, keep) = TIERS[tier];
+        let from = now - width * keep as i64;
+        let total = over(&line.tiers, tier, from);
+        if !total.active() {
+            return None;
+        }
+        let mut out = brief(&total);
+        let inst: Vec<Value> = line
+            .inst
+            .iter()
+            .filter_map(|(src, t)| {
+                let a = over(t, tier, from);
+                a.active().then(|| {
+                    let mut m = brief(&a);
+                    m.insert("src".into(), json!(src));
+                    Value::Object(m)
+                })
+            })
+            .collect();
+        out.insert("inst".into(), json!(inst));
+        Some(out)
     }
 }
 
@@ -1372,6 +1433,24 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!((rows[0]["src"].as_str(), rows[0]["n"].as_u64(), rows[0]["open"].as_u64()), (Some("api"), Some(3), Some(3)));
         assert_eq!((service_of("api-12"), service_of("api"), service_of("chat-x"), service_of("-2")), ("api", "api", "chat-x", "-2"));
+    }
+
+    #[test]
+    fn replicas_keep_their_own_split_and_a_lone_instance_has_none() {
+        let mut h = History::default();
+        let t = |src: &str, name: &str, n: u64| Timing { kind: "postgres".into(), method: "DELETE".into(), name: name.into(), src: src.into(), n, sum_us: n * 1000, max_us: 1000, b: vec![(bucket(1000) as u16, n)], ..Default::default() };
+        h.add(1_000_020, &[t("api", "a", 4), t("api-3", "a", 1), t("events", "b", 2)]);
+        h.add(1_000_080, &[t("api", "a", 1), t("api-2", "a", 2)]);
+        let key = |src: &str, name: &str| format!("{src}\u{1f}postgres\u{1f}DELETE\u{1f}{name}");
+        let a = h.split(&key("api", "a"), 0, 1_000_100).unwrap();
+        assert_eq!(a["n"], json!(8));
+        let inst: Vec<_> = a["inst"].as_array().unwrap().iter().map(|r| (r["src"].as_str().unwrap().to_owned(), r["n"].as_u64().unwrap())).collect();
+        assert_eq!(inst, vec![("api".into(), 5), ("api-2".into(), 2), ("api-3".into(), 1)]);
+        let b = h.split(&key("events", "b"), 0, 1_000_100).unwrap();
+        assert_eq!((b["n"].as_u64(), b["inst"].as_array().map(Vec::len)), (Some(2), Some(0)));
+        assert!(h.split(&key("events", "c"), 0, 1_000_100).is_none());
+        let back: History = serde_json::from_value(json!({ "lines": { key("api", "a"): { "kind": "postgres", "tiers": [] } } })).unwrap();
+        assert!(back.lines.values().all(|l| l.inst.is_empty()));
     }
 
     #[test]

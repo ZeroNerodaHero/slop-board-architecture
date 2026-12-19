@@ -3092,6 +3092,16 @@ async fn timing_series(State(app): State<App>, Query(q): Query<TimingQuery>) -> 
     let found = q.target.as_ref().and_then(|t| m.get(t)).zip(q.key.as_ref()).and_then(|(h, key)| h.timings.detail(key, tier, now));
     match found {
         Some(mut v) => {
+            let key = q.key.as_deref().unwrap_or_default();
+            let machines: Vec<Value> = box_names(&app.targets(), &app.cfg)
+                .iter()
+                .filter_map(|name| {
+                    let mut row = m.get(name)?.timings.split(key, tier, now)?;
+                    row.insert("target".into(), json!(name));
+                    Some(Value::Object(row))
+                })
+                .collect();
+            v["machines"] = json!(machines);
             v["target"] = json!(q.target);
             v["range"] = json!(range);
             v["now"] = json!(Utc::now());
