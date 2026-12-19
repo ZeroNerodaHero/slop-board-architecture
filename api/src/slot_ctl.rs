@@ -652,8 +652,13 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                 let slot = plan.slot.clone();
                 let who = by.clone();
                 let asked = if timed_out { plan.version.clone() } else { String::new() };
+                let version = if timed_out {
+                    String::new()
+                } else {
+                    before.map(|c| c.version).filter(|v| vnum(v).is_some()).unwrap_or_default()
+                };
                 ctl.save(&event, |disk| {
-                    disk.current.insert(slot, Current { version: String::new(), by: who, at: chrono::Utc::now().to_rfc3339(), failed: !timed_out, timed_out, asked, ..Current::default() });
+                    disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), failed: !timed_out, timed_out, asked, ..Current::default() });
                 });
             } else {
                 ctl.audit(&event);
@@ -908,7 +913,7 @@ impl Ctl {
     }
 
     pub(crate) fn slot_on(&self, slot: &str) -> Option<String> {
-        self.load().current.get(slot).filter(|c| !c.failed && !c.timed_out && !c.pending).map(|c| c.version.clone()).filter(|v| vnum(v).is_some())
+        self.load().current.get(slot).filter(|c| !c.timed_out && !c.pending).map(|c| c.version.clone()).filter(|v| vnum(v).is_some())
     }
 
     #[cfg(test)]
@@ -916,6 +921,14 @@ impl Ctl {
         let _held = self.hold();
         let mut disk = self.read_disk();
         disk.current.insert(slot.to_owned(), Current { version: version.to_owned(), by: AUTO.into(), at: chrono::Utc::now().to_rfc3339(), ..Current::default() });
+        self.write_disk(&disk);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn put_failed_for_test(&self, slot: &str, version: &str) {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        disk.current.insert(slot.to_owned(), Current { version: version.to_owned(), by: AUTO.into(), at: chrono::Utc::now().to_rfc3339(), failed: true, ..Current::default() });
         self.write_disk(&disk);
     }
 
@@ -1670,14 +1683,28 @@ mod tests {
         let (status, _) = post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "alpha", "version": "v13" })).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         let state = state_of(&dir);
-        assert_eq!((state["current"]["alpha"]["version"].as_str(), state["current"]["alpha"]["failed"].as_bool()), (Some(""), Some(true)));
+        assert_eq!((state["current"]["alpha"]["version"].as_str(), state["current"]["alpha"]["failed"].as_bool()), (Some("v12"), Some(true)));
         let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
         assert!(audit.lines().any(|l| l.contains("\"status\":\"error\"") && l.contains("\"version\":\"v13\"")));
         fail.store(false, std::sync::atomic::Ordering::SeqCst);
         let (status, body) = post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "alpha", "version": "v12" })).await;
-        assert_eq!(status, StatusCode::OK, "after a failed run nothing is known, so the old version goes through: {body}");
+        assert_eq!(status, StatusCode::OK, "failed keeps already_on false, so the old version goes through: {body}");
         assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 3);
         assert_eq!(state_of(&dir)["current"]["alpha"]["version"], "v12");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_slot_run_with_no_previous_v_tag_stores_empty_version() {
+        let dir = test_dir("failed-no-prev");
+        let fail = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (runner, _) = switch_runner(fail).await;
+        let base = listen(app(dir.clone(), &runner)).await;
+        let token = Some("0123456789abcdef");
+        let (status, _) = post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "alpha", "version": "v13" })).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let state = state_of(&dir);
+        assert_eq!((state["current"]["alpha"]["version"].as_str(), state["current"]["alpha"]["failed"].as_bool()), (Some(""), Some(true)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
