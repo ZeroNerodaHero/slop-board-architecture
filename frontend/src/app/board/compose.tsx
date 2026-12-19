@@ -852,7 +852,7 @@ export function NewThreadDialog({
         SHEET_DIALOG
       )}
     >
-      <div className="relative flex min-h-0 flex-col rounded-[inherit]" onPaste={draft.paste} {...drop.handlers}>
+      <div className="relative flex min-h-0 flex-col rounded-[inherit] [html[data-keyboard]_&]:shrink-0" onPaste={draft.paste} {...drop.handlers}>
         <SheetGrab onDismiss={close} />
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-primaryStroke pl-4 pr-3">
           <h2 id="new-thread-title" className="flex items-center gap-2.5 text-sm font-semibold leading-none">
@@ -865,12 +865,12 @@ export function NewThreadDialog({
           </Button>
         </div>
         <form
-          className="flex min-h-0 flex-col"
+          className="flex min-h-0 flex-col [html[data-keyboard]_&]:shrink-0"
           onSubmit={(e: FormEvent) => {
             e.preventDefault()
           }}
         >
-          <div className="min-h-0 overflow-y-auto overscroll-contain lg:grid lg:h-[420px] lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)]">
+          <div className="min-h-0 overflow-y-auto overscroll-contain [html[data-keyboard]_&]:shrink-0 [html[data-keyboard]_&]:overflow-visible lg:grid lg:h-[420px] lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)]">
             <div className="flex min-w-0 flex-col gap-2.5 px-4 py-3.5 lg:min-h-0">
               <div>
                 <div className={LABEL}>

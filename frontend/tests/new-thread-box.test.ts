@@ -50,7 +50,7 @@ test('voice is cancelled, never sent through stopThen', () => {
 })
 
 test('the box takes drops and pastes on the whole box, not the backdrop', () => {
-  assert.match(dialog, /<dialog[\s\S]*?<div className="relative flex min-h-0 flex-col rounded-\[inherit\]" onPaste=\{draft\.paste\} \{\.\.\.drop\.handlers\}>/)
+  assert.match(dialog, /<dialog[\s\S]*?<div className="relative flex min-h-0 flex-col rounded-\[inherit\] \[html\[data-keyboard\]_&\]:shrink-0" onPaste=\{draft\.paste\} \{\.\.\.drop\.handlers\}>/)
   assert.match(dialog, /drop to attach/)
 })
 
@@ -183,8 +183,8 @@ test('on phones the footer band above the buttons is the one-line notice slot', 
 })
 
 test('the fields scroll and the buttons stay pinned when the sheet is short', () => {
-  assert.match(dialog, /<form\s+className="flex min-h-0 flex-col"/)
-  assert.match(dialog, /<div className="min-h-0 overflow-y-auto overscroll-contain lg:grid lg:h-\[420px\]/)
+  assert.match(dialog, /<form\s+className="flex min-h-0 flex-col \[html\[data-keyboard\]_&\]:shrink-0"/)
+  assert.match(dialog, /<div className="min-h-0 overflow-y-auto overscroll-contain \[html\[data-keyboard\]_&\]:shrink-0 \[html\[data-keyboard\]_&\]:overflow-visible lg:grid lg:h-\[420px\]/)
   assert.match(dialog, /'flex shrink-0 flex-col items-center gap-2 border-t border-primaryStroke px-4/)
 })
 
