@@ -383,11 +383,69 @@ struct CardRow {
     op_excerpt: String,
     thumb_image_id: Option<Uuid>,
     op_num: i64,
+    op_text: String,
+    op_name: Option<String>,
 }
 
 const CARD_COLS: &str = "t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.archived_at, t.reply_count, t.image_count, t.view_count, t.locked_at IS NOT NULL AS locked,
-    t.sunk, t.sticky, t.op_excerpt, t.thumb_image_id, op.public_id AS op_num
-    FROM board_threads t JOIN board_posts op ON op.thread_id = t.id AND op.is_op";
+    t.sunk, t.sticky, t.op_excerpt, t.thumb_image_id, op.public_id AS op_num, left(op.body, 1500) AS op_text,
+    CASE WHEN op.as_account THEN COALESCE(ou.name, 'deleted') END AS op_name
+    FROM board_threads t JOIN board_posts op ON op.thread_id = t.id AND op.is_op LEFT JOIN users ou ON op.as_account AND ou.id = op.author_id";
+
+const LAST_REPLIES: i64 = 3;
+const LAST_TEXT_MAX: i32 = 300;
+
+#[derive(sqlx::FromRow)]
+struct LastRow {
+    thread_id: Uuid,
+    public_id: i64,
+    created_at: DateTime<Utc>,
+    body: String,
+    name: Option<String>,
+    image_id: Option<Uuid>,
+}
+
+fn last_json(row: &LastRow) -> Value {
+    json!({
+        "no": row.public_id, "name": row.name, "at": ms(row.created_at), "text": row.body,
+        "thumb": row.image_id.map(|id| format!("/api/chat-images/{id}")),
+    })
+}
+
+async fn last_replies(db: &sqlx::PgPool, threads: &[Uuid]) -> Result<HashMap<Uuid, Vec<Value>>, ApiError> {
+    if threads.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<LastRow> = sqlx::query_as(
+        "SELECT r.thread_id, r.public_id, r.created_at, left(r.body, $3) AS body,
+                CASE WHEN r.as_account THEN COALESCE(u.name, 'deleted') END AS name,
+                (SELECT i.image_id FROM board_post_images i WHERE i.post_id = r.id ORDER BY i.position LIMIT 1) AS image_id
+         FROM unnest($1::uuid[]) AS t(id)
+         CROSS JOIN LATERAL (
+           SELECT p.id, p.thread_id, p.public_id, p.created_at, p.body, p.as_account, p.author_id
+           FROM board_posts p WHERE p.thread_id = t.id AND NOT p.is_op
+           ORDER BY p.public_id DESC LIMIT $2
+         ) r
+         LEFT JOIN users u ON r.as_account AND u.id = r.author_id
+         ORDER BY r.public_id ASC",
+    )
+    .bind(threads)
+    .bind(LAST_REPLIES)
+    .bind(LAST_TEXT_MAX)
+    .fetch_all(db)
+    .await?;
+    let mut out: HashMap<Uuid, Vec<Value>> = HashMap::new();
+    for row in &rows {
+        out.entry(row.thread_id).or_default().push(last_json(row));
+    }
+    Ok(out)
+}
+
+fn with_last(threads: &mut [Value], ids: &[Uuid], last: &mut HashMap<Uuid, Vec<Value>>) {
+    for (card, id) in threads.iter_mut().zip(ids) {
+        card["last"] = json!(last.remove(id).unwrap_or_default());
+    }
+}
 
 fn card_json(board: &str, row: &CardRow) -> Value {
     let archived = row.archived_at.is_some();
@@ -396,6 +454,7 @@ fn card_json(board: &str, row: &CardRow) -> Value {
         "replies": row.reply_count, "images": row.image_count, "views": row.view_count,
         "archived": archived, "closed": archived || row.locked, "sunk": row.sunk, "sticky": row.sticky, "excerpt": row.op_excerpt,
         "thumb": row.thumb_image_id.map(|id| format!("/api/chat-images/{id}")),
+        "opText": row.op_text, "opName": row.op_name,
     })
 }
 
@@ -404,7 +463,9 @@ async fn catalogue(State(s): State<AppState>, Path(slug): Path<String>, Query(q)
     let limit = clamp(q.limit, CARD_DEFAULT, 50);
     let cursor = q.cursor.as_deref().map(decode_catalogue).transpose()?;
     let rows = active_cards(&s, board.0, cursor, limit + 1).await?;
-    let (threads, next) = card_page(&slug, &rows, limit);
+    let (mut threads, next) = card_page(&slug, &rows, limit);
+    let ids: Vec<Uuid> = rows.iter().take(threads.len()).map(|row| row.id).collect();
+    with_last(&mut threads, &ids, &mut last_replies(&s.db, &ids).await?);
     Ok(cached(json!({ "board": board_json(&board.1), "threads": threads, "next": next }), 5))
 }
 
@@ -435,11 +496,15 @@ async fn first_pages(s: &AppState, limit: i64) -> Result<Value, ApiError> {
     for row in rows {
         by_board.entry(row.board_id).or_default().push(row.card);
     }
+    let shown: Vec<Uuid> = by_board.values().flat_map(|rows| rows.iter().take(limit as usize).map(|row| row.id)).collect();
+    let mut last = last_replies(&s.db, &shown).await?;
     let lists: Vec<Value> = boards
         .into_iter()
         .map(|(id, slug)| {
             let rows = by_board.remove(&id).unwrap_or_default();
-            let (threads, next) = card_page(&slug, &rows, limit);
+            let (mut threads, next) = card_page(&slug, &rows, limit);
+            let ids: Vec<Uuid> = rows.iter().take(threads.len()).map(|row| row.id).collect();
+            with_last(&mut threads, &ids, &mut last);
             json!({ "slug": slug, "threads": threads, "next": next })
         })
         .collect();
@@ -3146,6 +3211,8 @@ mod tests {
             op_excerpt: "hi".into(),
             thumb_image_id: None,
             op_num: 17,
+            op_text: "hi there".into(),
+            op_name: None,
         };
         let card = card_json("tech", &row);
         assert_eq!((card["opNum"].clone(), card["views"].clone()), (json!(17), json!(40)));
@@ -3156,6 +3223,24 @@ mod tests {
         let card = card_json("tech", &row);
         assert_eq!((card["archived"].clone(), card["closed"].clone()), (json!(true), json!(true)));
         assert_eq!(card["bumpedAt"], json!(ms(archived)));
+    }
+
+    #[test]
+    fn a_card_carries_its_starter_and_newest_replies() {
+        let at = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        let mut rows = [card(1, false, false), card(2, false, false)];
+        rows[0].op_name = Some("cockkiller".into());
+        let card = card_json("tech", &rows[0]);
+        assert_eq!((card["opText"].clone(), card["opName"].clone()), (json!("hi"), json!("cockkiller")));
+        assert_eq!(card_json("tech", &rows[1])["opName"], Value::Null);
+        let image = Uuid::from_u128(9);
+        let reply = LastRow { thread_id: rows[0].id, public_id: 40, created_at: at, body: ">>1\nyes".into(), name: None, image_id: Some(image) };
+        let (mut threads, _) = card_page("tech", &rows, 2);
+        let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+        let mut last = HashMap::from([(rows[0].id, vec![last_json(&reply)])]);
+        with_last(&mut threads, &ids, &mut last);
+        assert_eq!(threads[0]["last"], json!([{ "no": 40, "name": null, "at": ms(at), "text": ">>1\nyes", "thumb": format!("/api/chat-images/{image}") }]));
+        assert_eq!(threads[1]["last"], json!([]));
     }
 
     fn card(n: u128, sticky: bool, sunk: bool) -> CardRow {
@@ -3176,6 +3261,8 @@ mod tests {
             op_excerpt: "hi".into(),
             thumb_image_id: None,
             op_num: n as i64,
+            op_text: "hi".into(),
+            op_name: None,
         }
     }
 

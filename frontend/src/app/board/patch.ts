@@ -3,11 +3,12 @@ import type { InfiniteData } from '@tanstack/react-query'
 import type { GetBoardsResponse } from '@/contracts/get-boards'
 import type { GetFeedResponse } from '@/contracts/get-feed'
 import type { GetThreadResponse } from '@/contracts/get-thread'
-import type { BoardThreadState, FeedPost, Post, SiteTotals, Thread, ThreadCard } from '@/contracts/model'
+import type { BoardThreadState, FeedPost, LastReply, Post, SiteTotals, Thread, ThreadCard } from '@/contracts/model'
 
 export type ThreadPages = InfiniteData<GetThreadResponse, number>
 
 const EXCERPT_CHARS = 140
+const LAST_REPLIES = 3
 const NO_CHANGE: SiteTotals = { threads: 0, posts: 0, images: 0, archived: 0 }
 
 function byId(a: Post, b: Post): number {
@@ -84,8 +85,17 @@ function cardOf(post: FeedPost): ThreadCard {
     sticky: false,
     sunk: false,
     excerpt: [...post.text].slice(0, EXCERPT_CHARS).join(''),
-    thumb: post.images[0]?.src ?? null
+    thumb: post.images[0]?.src ?? null,
+    opText: post.text,
+    opName: post.author?.name ?? null,
+    last: []
   }
+}
+
+function lastOf(card: ThreadCard, post: FeedPost): LastReply[] | undefined {
+  if (!card.last) return card.last
+  const reply: LastReply = { no: post.postId, name: post.author?.name ?? null, at: post.at, text: post.text, thumb: post.images[0]?.src ?? null }
+  return [...card.last.filter((item) => item.no !== post.postId), reply].slice(-LAST_REPLIES)
 }
 
 function placed(cards: ThreadCard[], card: ThreadCard): ThreadCard[] {
@@ -103,7 +113,8 @@ export function bumpCards(cards: ThreadCard[] | undefined, post: FeedPost): Thre
     replies: card.replies + 1,
     images: card.images + post.images.length,
     sunk: post.sunk,
-    bumpedAt: card.sunk ? card.bumpedAt : post.at
+    bumpedAt: card.sunk ? card.bumpedAt : post.at,
+    last: lastOf(card, post)
   })
 }
 
@@ -115,7 +126,11 @@ export function stateCards(cards: ThreadCard[] | undefined, state: BoardThreadSt
 }
 
 export function unpostCards(cards: ThreadCard[] | undefined, slug: string, post: Post): ThreadCard[] | undefined {
-  return cards?.map((card) => (card.slug === slug ? { ...card, replies: Math.max(0, card.replies - 1), images: Math.max(0, card.images - post.images.length) } : card))
+  return cards?.map((card) =>
+    card.slug === slug
+      ? { ...card, replies: Math.max(0, card.replies - 1), images: Math.max(0, card.images - post.images.length), last: card.last?.filter((item) => item.no !== post.id) }
+      : card
+  )
 }
 
 function archivedCounts(card: ThreadCard): SiteTotals {

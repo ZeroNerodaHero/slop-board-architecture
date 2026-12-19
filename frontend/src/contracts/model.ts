@@ -91,6 +91,18 @@ export interface ThreadCard {
   sunk: boolean
   excerpt: string
   thumb: string | null
+  closed?: boolean
+  opText?: string
+  opName?: string | null
+  last?: LastReply[]
+}
+
+export interface LastReply {
+  no: number
+  name: string | null
+  at: number
+  text: string
+  thumb: string | null
 }
 
 export interface FeedPost {
@@ -105,6 +117,7 @@ export interface FeedPost {
   at: number
   closed: boolean
   sunk: boolean
+  author?: Author
 }
 
 export interface WriteBody {
