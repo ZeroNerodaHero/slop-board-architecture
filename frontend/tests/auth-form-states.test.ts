@@ -56,8 +56,10 @@ test('the username field moves on to the password', () => {
 });
 
 test('the human check has a fixed slot so the sheet never grows', () => {
-  const form = src('shared-components/AuthForm.tsx');
-  assert.match(form, /const \[humanSlot\] = useState\(humanOn !== false\);/);
-  assert.match(form, /\{humanSlot \? \(\s*<div\s+id="auth-human-slot"[\s\S]*?'relative h-\[65px\] overflow-hidden rounded-\[min\(var\(--r-control\),10px\)\] border'/);
-  assert.match(form, /<div className="relative -m-px w-\[calc\(100%\+2px\)\] leading-none">\{human\.widget\}<\/div>\s*<\/div>\s*\) : \(\s*human\.widget\s*\)\}/);
+  const ts = src('shared-components/Turnstile.tsx');
+  assert.match(ts, /const \[slot\] = useState\(on !== false\);\s*if \(!slot\) return human\.widget;/);
+  assert.match(ts, /'relative h-\[65px\] overflow-hidden rounded-\[min\(var\(--r-control\),10px\)\] border'/);
+  assert.match(ts, /<div className="relative -m-px w-\[calc\(100%\+2px\)\] leading-none">\{human\.widget\}<\/div>/);
+  assert.match(src('shared-components/AuthForm.tsx'), /<HumanSlot id="auth-human-slot" human=\{human\} \/>/);
+  assert.match(src('app/auth/OAuthPage.tsx'), /\{!gone && <HumanSlot id="oauth-human-slot" human=\{human\} \/>\}/);
 });
