@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { humanSlotNext, leadsThread, previewRow, noticeOf, ONE_FILE_NOTICE, overFiles, threadFileError } = await import('../src/app/board/new-thread.ts')
+const { leadsThread, previewRow, noticeOf, ONE_FILE_NOTICE, overFiles, threadFileError } = await import('../src/app/board/new-thread.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -16,11 +16,11 @@ const page = read('app/board/BoardPage.tsx')
 const dialog = compose.slice(compose.indexOf('export function NewThreadDialog'), compose.indexOf('export function ReplyComposer'))
 
 test('the footer reserves the human check and the notice from the first frame', () => {
-  assert.match(dialog, /id="thread-human-slot" className="h-\[65px\] w-\[302px\][^"]*overflow-hidden">\s*\{human\.widget\}/)
+  assert.match(dialog, /id="thread-human-slot" aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">\s*\{human\.widget\}/)
   assert.match(dialog, /id="thread-notice"/)
   assert.match(dialog, /!notice && 'invisible'/)
-  assert.match(dialog, /lg:grid-cols-\[302px_minmax\(0,1fr\)_auto\]/)
-  assert.match(dialog, /lg:h-\[93px\]/)
+  assert.match(dialog, /lg:h-14 lg:grid-cols-\[minmax\(0,1fr\)_auto\]/)
+  assert.doesNotMatch(dialog, /302px|h-\[93px\]/)
   assert.match(dialog, /id="thread-send"/)
   assert.match(dialog, /id="thread-cancel"/)
   assert.doesNotMatch(dialog, /\{notice && /)
@@ -184,15 +184,11 @@ test('a video plus another file is refused before upload while a video alone sti
   assert.ok(publish.indexOf('threadFileError(files)') < publish.indexOf('send(clip'))
 })
 
-test('signed in, the footer has no cloudflare hole, and a sign-out while open brings the check back', () => {
-  assert.match(dialog, /const \[humanSlot, setHumanSlot\] = useState\(\(\) => typeof me !== 'string'\)/)
-  assert.match(dialog, /if \(humanSlotNext\(humanSlot, me\) !== humanSlot\) setHumanSlot\(true\)/)
-  assert.equal(humanSlotNext(false, null), true, 'signed out while open: the widget must mount so a token can come')
-  assert.equal(humanSlotNext(false, 'billy'), false)
-  assert.equal(humanSlotNext(false, undefined), false, 'still loading: no change')
-  assert.equal(humanSlotNext(true, 'billy'), true, 'once shown it stays, so signing in does not move the footer')
-  assert.match(dialog, /\{humanSlot && \(\s*<div id="thread-human-slot"/)
-  assert.match(dialog, /humanSlot \? 'lg:grid-cols-\[302px_minmax\(0,1fr\)_auto\]' : 'lg:grid-cols-\[minmax\(0,1fr\)_auto\]'/)
+test('the human check never takes footer room and opens in a dialog only when cloudflare asks', () => {
+  assert.match(dialog, /const human = useHumanTokens\('thread-turnstile', true, true\)/)
+  assert.match(dialog, /<HumanCheck id="thread-human" human=\{human\} \/>/)
+  assert.match(dialog, /if \(!asking && !human\.check\) leave\(\)/)
+  assert.doesNotMatch(dialog, /humanSlot/)
 })
 
 test('start thread stays pressable, shows a spinner while busy, and marks the missing field on a press', () => {
@@ -218,7 +214,7 @@ test('the remove x and its tooltip say the same word', () => {
 })
 
 test('a send that cannot get a human token ends with words in the notice', () => {
-  assert.match(compose, /import \{ HUMAN_GONE, useHumanTokens \} from '@\/app\/board\/human'/)
+  assert.match(compose, /import \{ HUMAN_GONE, HumanCheck, useHumanTokens \} from '@\/app\/board\/human'/)
   assert.match(compose, /fail\(failureOf\(err\) \?\? HUMAN_GONE\.message\)/)
 })
 
@@ -237,7 +233,7 @@ test('on phones the footer band above the buttons is the one-line notice slot', 
 test('the fields scroll and the buttons stay pinned when the sheet is short', () => {
   assert.match(dialog, /<form\s+className="flex min-h-0 flex-col \[html\[data-keyboard\]_&\]:shrink-0"/)
   assert.match(dialog, /<div className="min-h-0 overflow-y-auto overscroll-contain \[html\[data-keyboard\]_&\]:shrink-0 \[html\[data-keyboard\]_&\]:overflow-visible lg:grid lg:h-\[460px\]/)
-  assert.match(dialog, /'flex shrink-0 flex-col items-center gap-2 border-t border-primaryStroke px-4/)
+  assert.match(dialog, /"relative flex shrink-0 flex-col items-center gap-2 border-t border-primaryStroke px-4/)
 })
 
 test('the greentext hint is gone and ?format sits at the end of the post as row', () => {

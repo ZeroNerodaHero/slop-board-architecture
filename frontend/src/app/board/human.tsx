@@ -1,8 +1,9 @@
 import { useAtomValue } from 'jotai'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { humanQueue } from '@/app/board/human-queue'
 import { meAtom } from '@/infra/atoms/auth-atoms'
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { loadScript, Turnstile, turnstileConfigAtom } from '@/shared-components/Turnstile'
 
 export { HUMAN_BROKEN, HUMAN_FAILED, HUMAN_GONE } from '@/app/board/human-queue'
@@ -84,4 +85,15 @@ export function useHumanTokens(id: string, shown: boolean, quiet = false) {
       }),
     take
   }
+}
+
+export function HumanCheck({ id, human }: { id: string; human: { check: ReactNode; sitting: number; dismiss: () => void } }) {
+  if (!human.check) return null
+  return (
+    <ConfirmDialog key={human.sitting} id={id} title="human check" alone yes="cancel" yesVariant="secondary" onYes={human.dismiss} onNo={human.dismiss}>
+      <div data-human-box="" className="flex h-[65px] w-[300px] max-w-full justify-center overflow-hidden">
+        <div className="w-[300px] shrink-0">{human.check}</div>
+      </div>
+    </ConfirmDialog>
+  )
 }
