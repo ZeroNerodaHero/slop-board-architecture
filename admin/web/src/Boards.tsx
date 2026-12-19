@@ -102,8 +102,10 @@ function BoardList({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void
                   <span className="truncate">{b.title}</span>
                 </a>
                 <span className="whitespace-nowrap tabular-nums text-textSecondary">{plural(b.threads, 'thread')}</span>
-                <span className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap max-md:basis-full md:w-64">
-                  <Chip>{b.category || 'other'}</Chip>
+                <span className="flex h-6 min-w-0 shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap max-md:basis-full md:w-64">
+                  <span className="min-w-0 truncate">
+                    <Chip>{b.category || 'other'}</Chip>
+                  </span>
                   {b.archivedAt !== null && <Chip tone="red">archived</Chip>}
                   {b.strictSfw && <Chip tone="green">sfw</Chip>}
                   {b.siteModsOnly && <Chip tone="blue">mods only</Chip>}

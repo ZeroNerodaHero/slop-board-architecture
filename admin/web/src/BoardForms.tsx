@@ -149,12 +149,12 @@ export function BoardForm({
           </Field>
           {picks.length > 0 && (
             <span role="group" aria-label="pick a category" className="flex flex-wrap gap-2">
-              {picks.map((c) => {
+              {picks.map((c, i) => {
                 const on = tidy(category) === c;
                 return (
                   <Button
                     key={c}
-                    id={`board-category-${c.replace(/[^a-z0-9]+/g, '-')}`}
+                    id={`board-category-${i}`}
                     aria-pressed={on}
                     variant={on ? 'outline' : 'secondary'}
                     onClick={() => setCategory(on ? '' : c)}
