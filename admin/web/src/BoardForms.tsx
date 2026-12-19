@@ -1,9 +1,9 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, type ReactNode, useState } from 'react';
 
-import { addBan, addNews, type BanAsk, type BanScope, type Board, type BoardFields, createBoard, type NewsFields, type NewsItem, patchBoard, patchNews } from './api';
-import { changed, Field, plural, Slot, Toggle, useSubmit } from './board-kit';
+import { addBan, addNews, ApiError, type BanAsk, type BanScope, type Board, type BoardFields, type BoardThread, createBoard, listPosts, type NewsFields, type NewsItem, patchBoard, patchNews } from './api';
+import { changed, clip, Field, hueColor, plural, Slot, Toggle, useSubmit } from './board-kit';
 import { cn } from './cn';
-import { Button, ConfirmDialog, FIELD, Modal, Segmented } from './ui';
+import { Button, ConfirmDialog, FIELD, Modal, Notice, Segmented } from './ui';
 
 const AREA = cn(FIELD, 'h-auto min-h-16 resize-y py-2');
 
@@ -68,26 +68,13 @@ function Footer({ form, busy, yes, ready, danger = false, onClose }: { form: str
   );
 }
 
-export function BoardForm({
-  board,
-  categories,
-  onClose,
-  onSaved,
-  onRefused
-}: {
-  board: Board | null;
-  categories: string[];
-  onClose: () => void;
-  onSaved: () => void;
-  onRefused: () => void;
-}) {
-  const base = board ?? NEW_BOARD;
+export function BoardForm({ categories, onClose, onSaved, onRefused }: { categories: string[]; onClose: () => void; onSaved: () => void; onRefused: () => void }) {
+  const base = NEW_BOARD;
   const [slug, setSlug] = useState('');
   const [text, setText] = useState({ title: base.title, description: base.description, belong: base.belong, dont: base.dont, note: base.note });
   const [nums, setNums] = useState<Record<NumberKey, string>>({ hue: String(base.hue), slots: String(base.slots), bumpLimit: String(base.bumpLimit), postMax: String(base.postMax) });
   const [flags, setFlags] = useState({ strictSfw: base.strictSfw, autoArchive: base.autoArchive, siteModsOnly: base.siteModsOnly });
-  const [category, setCategory] = useState(base.category ?? '');
-  const [trimming, setTrimming] = useState(false);
+  const [category, setCategory] = useState('');
   const { busy, error, run } = useSubmit(onRefused);
 
   const parsed = Object.fromEntries(NUMBERS.map((n) => [n.key, whole(nums[n.key], n.min, n.max)])) as Record<NumberKey, number | null>;
@@ -95,115 +82,83 @@ export function BoardForm({
     text.title.trim() && NUMBERS.every((n) => parsed[n.key] !== null) && tidy(category).length <= CATEGORY_MAX
       ? { ...text, ...(parsed as Record<NumberKey, number>), ...flags, category: tidy(category) }
       : null;
-  const patch = board && fields ? changed<BoardFields>({ ...board, category: board.category ?? '' }, fields) : null;
-  const picks = [...new Set([...categories, ...(board?.category ? [board.category] : [])])];
   const slugOk = /^[a-z0-9]{1,32}$/.test(slug);
-  const ready = Boolean(fields && (board ? patch && Object.keys(patch).length : slugOk));
+  const ready = Boolean(fields && slugOk);
   const hue = parsed.hue ?? base.hue;
-  const extra = board && patch?.slots !== undefined ? board.threads - patch.slots : 0;
-
-  const save = () => {
-    setTrimming(false);
-    if (!ready || busy || !fields) return;
-    run(() => (board ? patchBoard(board.slug, patch ?? {}) : createBoard({ slug, ...fields })), onSaved);
-  };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!ready || busy || !fields) return;
-    if (extra > 0) setTrimming(true);
-    else save();
+    run(() => createBoard({ slug, ...fields }), onSaved);
   };
 
   return (
-    <>
-      <Modal
-        id="board-form"
-        open
-        wide
-        heading={board ? `edit /${board.slug}/` : 'new board'}
-        busy={busy}
-        onClose={onClose}
-        footer={<Footer form="board-form-fields" busy={busy} yes={board ? 'save' : 'create'} ready={ready} onClose={onClose} />}
-      >
-        <form id="board-form-fields" onSubmit={submit} className="flex flex-col gap-3">
-          {!board && (
-            <Field label="slug">
-              <input id="board-slug" value={slug} autoCapitalize="none" spellCheck={false} aria-invalid={slug !== '' && !slugOk} onChange={(e) => setSlug(e.target.value)} className={FIELD} />
-            </Field>
-          )}
-          <Field label="title">
-            <input id="board-title" value={text.title} onChange={(e) => setText({ ...text, title: e.target.value })} className={FIELD} />
+    <Modal id="board-form" open wide heading="new board" busy={busy} onClose={onClose} footer={<Footer form="board-form-fields" busy={busy} yes="create" ready={ready} onClose={onClose} />}>
+      <form id="board-form-fields" onSubmit={submit} className="flex flex-col gap-3">
+        <Field label="slug">
+          <input id="board-slug" value={slug} autoCapitalize="none" spellCheck={false} aria-invalid={slug !== '' && !slugOk} onChange={(e) => setSlug(e.target.value)} className={FIELD} />
+        </Field>
+        <Field label="title">
+          <input id="board-title" value={text.title} onChange={(e) => setText({ ...text, title: e.target.value })} className={FIELD} />
+        </Field>
+        <Field label="category">
+          <input
+            id="board-category"
+            value={category}
+            placeholder="other"
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-invalid={tidy(category).length > CATEGORY_MAX}
+            onChange={(e) => setCategory(e.target.value)}
+            className={FIELD}
+          />
+        </Field>
+        {categories.length > 0 && (
+          <span role="group" aria-label="pick a category" className="flex flex-wrap gap-2">
+            {categories.map((c, i) => {
+              const on = tidy(category) === c;
+              return (
+                <Button
+                  key={c}
+                  id={`board-category-${i}`}
+                  aria-pressed={on}
+                  variant={on ? 'outline' : 'secondary'}
+                  onClick={() => setCategory(on ? '' : c)}
+                >
+                  {c}
+                </Button>
+              );
+            })}
+          </span>
+        )}
+        {TEXTS.map((t) => (
+          <Field key={t.key} label={t.label}>
+            <textarea id={`board-${t.key}`} rows={2} value={text[t.key]} onChange={(e) => setText({ ...text, [t.key]: e.target.value })} className={AREA} />
           </Field>
-          <Field label="category">
-            <input
-              id="board-category"
-              value={category}
-              placeholder="other"
-              autoCapitalize="none"
-              spellCheck={false}
-              aria-invalid={tidy(category).length > CATEGORY_MAX}
-              onChange={(e) => setCategory(e.target.value)}
-              className={FIELD}
-            />
-          </Field>
-          {picks.length > 0 && (
-            <span role="group" aria-label="pick a category" className="flex flex-wrap gap-2">
-              {picks.map((c, i) => {
-                const on = tidy(category) === c;
-                return (
-                  <Button
-                    key={c}
-                    id={`board-category-${i}`}
-                    aria-pressed={on}
-                    variant={on ? 'outline' : 'secondary'}
-                    onClick={() => setCategory(on ? '' : c)}
-                  >
-                    {c}
-                  </Button>
-                );
-              })}
-            </span>
-          )}
-          {TEXTS.map((t) => (
-            <Field key={t.key} label={t.label}>
-              <textarea id={`board-${t.key}`} rows={2} value={text[t.key]} onChange={(e) => setText({ ...text, [t.key]: e.target.value })} className={AREA} />
+        ))}
+        <div className="grid grid-cols-2 gap-3">
+          {NUMBERS.map((n) => (
+            <Field key={n.key} label={n.label}>
+              <span className="flex items-center gap-2">
+                <input
+                  id={`board-${n.key}`}
+                  inputMode="numeric"
+                  value={nums[n.key]}
+                  aria-invalid={parsed[n.key] === null}
+                  onChange={(e) => setNums({ ...nums, [n.key]: e.target.value })}
+                  className={cn(FIELD, 'min-w-0')}
+                />
+                {n.key === 'hue' && <span aria-hidden className="h-11 w-11 shrink-0 rounded-control border border-primaryStroke" style={{ backgroundColor: hueColor(hue) }} />}
+              </span>
             </Field>
           ))}
-          <div className="grid grid-cols-2 gap-3">
-            {NUMBERS.map((n) => (
-              <Field key={n.key} label={n.label}>
-                <span className="flex items-center gap-2">
-                  <input
-                    id={`board-${n.key}`}
-                    inputMode="numeric"
-                    value={nums[n.key]}
-                    aria-invalid={parsed[n.key] === null}
-                    onChange={(e) => setNums({ ...nums, [n.key]: e.target.value })}
-                    className={cn(FIELD, 'min-w-0')}
-                  />
-                  {n.key === 'hue' && <span aria-hidden className="h-11 w-11 shrink-0 rounded-control border border-primaryStroke" style={{ backgroundColor: `hsl(${hue} 70% 50%)` }} />}
-                </span>
-              </Field>
-            ))}
-          </div>
-          {SWITCHES.map((s) => (
-            <Toggle key={s.key} id={`board-${s.key}`} label={s.label} on={flags[s.key]} onPick={(on) => setFlags({ ...flags, [s.key]: on })} />
-          ))}
-          <Slot error={error} />
-        </form>
-      </Modal>
-      <ConfirmDialog
-        id="board-trim"
-        open={trimming}
-        heading={`archive ${plural(extra, 'thread')}?`}
-        yes="archive"
-        danger
-        busy={busy}
-        onYes={save}
-        onNo={() => setTrimming(false)}
-      />
-    </>
+        </div>
+        {SWITCHES.map((s) => (
+          <Toggle key={s.key} id={`board-${s.key}`} label={s.label} on={flags[s.key]} onPick={(on) => setFlags({ ...flags, [s.key]: on })} />
+        ))}
+        <Slot error={error} />
+      </form>
+    </Modal>
   );
 }
 
@@ -329,6 +284,292 @@ export function NewsForm({ item, onClose, onDone, onRefused }: { item: NewsItem 
           <input id="news-link" inputMode="url" autoCapitalize="none" spellCheck={false} value={draft.href} onChange={(e) => setDraft({ ...draft, href: e.target.value })} className={FIELD} />
         </Field>
         <Toggle id="news-publish" label="publish" on={draft.publish} onPick={(publish) => setDraft({ ...draft, publish })} />
+        <Slot error={error} />
+      </form>
+    </Modal>
+  );
+}
+
+export type Edits = Partial<Record<keyof BoardFields, string | boolean>>;
+
+const LIMITS: Record<NumberKey, [number, number]> = Object.fromEntries(NUMBERS.map((n) => [n.key, [n.min, n.max]])) as Record<NumberKey, [number, number]>;
+const TITLE_MAX = 64;
+
+const isNumber = (k: keyof BoardFields): k is NumberKey => k in LIMITS;
+
+const baseOf = (board: Board, k: keyof BoardFields): BoardFields[keyof BoardFields] => (k === 'category' ? (board.category ?? '') : board[k]);
+
+function parse(k: keyof BoardFields, raw: string | boolean): BoardFields[keyof BoardFields] | null {
+  if (typeof raw === 'boolean') return raw;
+  if (isNumber(k)) return whole(raw, ...LIMITS[k]);
+  if (k === 'category') return tidy(raw).length <= CATEGORY_MAX ? tidy(raw) : null;
+  if (k === 'title') return raw.trim() && raw.trim().length <= TITLE_MAX ? raw : null;
+  return raw;
+}
+
+export function sheetState(board: Board, edits: Edits) {
+  const raw = (k: keyof BoardFields): string | boolean => {
+    const base = baseOf(board, k);
+    return k in edits ? (edits[k] as string | boolean) : typeof base === 'boolean' ? base : String(base);
+  };
+  const keys = Object.keys(edits) as (keyof BoardFields)[];
+  const bad = new Set(keys.filter((k) => parse(k, raw(k)) === null));
+  const dirty = new Set(keys.filter((k) => bad.has(k) || parse(k, raw(k)) !== baseOf(board, k)));
+  return { raw, bad, dirty };
+}
+
+const now = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+
+const CELL =
+  'h-9 w-full min-w-0 border border-transparent bg-transparent px-2.5 text-sm text-textPrimary hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none aria-[invalid=true]:text-decrease read-only:text-textTertiary read-only:hover:border-transparent max-md:h-11 max-md:text-base';
+const NUM_CELL = cn(CELL, 'text-right font-code');
+const SHEET_AREA =
+  'block w-full resize-none border border-primaryStroke bg-background px-2.5 py-1.5 text-sm leading-relaxed text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none max-md:text-base';
+const KEY_CELL = 'w-[9.5rem] border-b border-l-2 border-r border-b-primaryStroke border-l-transparent border-r-primaryStroke bg-backgroundSecondary/60 px-2.5 text-left text-sm font-normal text-textSecondary max-md:w-[7.75rem]';
+
+const SHEET_NUMBERS: { key: NumberKey; label: string; unit?: string }[] = [
+  { key: 'slots', label: 'max threads' },
+  { key: 'bumpLimit', label: 'bump limit', unit: 'replies' },
+  { key: 'postMax', label: 'max post length', unit: 'chars' }
+];
+
+function Group({ label }: { label: string }) {
+  return (
+    <tr>
+      <th colSpan={2} scope="colgroup" className="h-6 border-b border-primaryStroke bg-backgroundSecondary px-2.5 text-left text-xs font-normal text-textTertiary">
+        {label}
+      </th>
+    </tr>
+  );
+}
+
+function Row({ id, label, dirty, bad, children }: { id: string; label: string; dirty: boolean; bad: boolean; children: ReactNode }) {
+  return (
+    <tr data-dirty={dirty || undefined} className="[&:last-child>*]:border-b-0">
+      <th scope="row" className={cn(KEY_CELL, dirty && 'border-l-primaryBlue text-textPrimary', bad && 'border-l-decrease')}>
+        <label htmlFor={id}>{label}</label>
+      </th>
+      <td className="border-b border-primaryStroke p-0">{children}</td>
+    </tr>
+  );
+}
+
+function Status({ count, bad, savedAt }: { count: number; bad: boolean; savedAt: string | null }) {
+  const tone = bad ? 'text-decrease' : count ? 'text-primaryBlue' : 'text-textTertiary';
+  const dot = bad ? 'bg-decrease' : count ? 'bg-primaryBlue' : 'bg-increase';
+  return (
+    <span id="sheet-status" aria-live="polite" className={cn('flex w-32 items-center gap-1.5 text-xs', tone)}>
+      <span aria-hidden className={cn('h-2 w-2 shrink-0', dot)} />
+      <span className="truncate">{bad ? 'fix red rows' : count ? `${count} unsaved` : savedAt ? `saved ${savedAt}` : 'saved'}</span>
+    </span>
+  );
+}
+
+export function BoardSheet({
+  board,
+  categories,
+  edits,
+  onEdit,
+  hidden,
+  onSaved,
+  onRefused
+}: {
+  board: Board;
+  categories: string[];
+  edits: Edits;
+  onEdit: (e: Edits) => void;
+  hidden: boolean;
+  onSaved: () => void;
+  onRefused: () => void;
+}) {
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+  const [trimming, setTrimming] = useState(false);
+  const { busy, error, run, clear } = useSubmit(onRefused);
+  const { raw, bad, dirty } = sheetState(board, edits);
+  const set = (k: keyof BoardFields, v: string | boolean) => {
+    const next = { ...edits, [k]: v };
+    const base = baseOf(board, k);
+    if (v === (typeof base === 'boolean' ? base : String(base))) delete next[k];
+    onEdit(next);
+  };
+  const text = (k: keyof BoardFields) => raw(k) as string;
+  const on = (k: keyof BoardFields) => raw(k) as boolean;
+  const hue = parse('hue', raw('hue'));
+  const slots = parse('slots', raw('slots'));
+  const extra = typeof slots === 'number' && dirty.has('slots') ? board.threads - slots : 0;
+  const ready = dirty.size > 0 && bad.size === 0 && !busy;
+
+  const save = () => {
+    setTrimming(false);
+    if (!ready) return;
+    const patch = Object.fromEntries([...dirty].map((k) => [k, parse(k, raw(k))])) as Partial<BoardFields>;
+    run(
+      () => patchBoard(board.slug, patch),
+      () => {
+        onEdit({});
+        setSavedAt(now());
+        onSaved();
+      }
+    );
+  };
+
+  const textRow = (k: 'title', label: string) => (
+    <Row id={`sheet-${k}`} label={label} dirty={dirty.has(k)} bad={bad.has(k)}>
+      <input id={`sheet-${k}`} value={text(k)} maxLength={TITLE_MAX} aria-invalid={bad.has(k)} onChange={(e) => set(k, e.target.value)} className={CELL} />
+    </Row>
+  );
+
+  const label = (k: keyof BoardFields, words: string, extraText?: ReactNode) => (
+    <span className={cn('mb-1 mt-3 flex justify-between text-xs text-textTertiary', dirty.has(k) && 'text-primaryBlue')}>
+      <label htmlFor={`sheet-${k}`}>{words}</label>
+      {extraText}
+    </span>
+  );
+
+  return (
+    <aside id="board-sheet" aria-label="settings" className={cn('flex min-w-0 flex-col bg-backgroundSecondary/55 lg:border-l lg:border-primaryStroke', hidden && 'max-lg:hidden')}>
+      <div className="flex h-12 shrink-0 items-center gap-2 border-primaryStroke px-4 lg:border-b max-lg:sticky max-lg:bottom-0 max-lg:order-last max-lg:h-auto max-lg:border-t max-lg:bg-backgroundSecondary max-lg:pb-[calc(0.5rem+env(safe-area-inset-bottom))] max-lg:pt-2">
+        <h2 className="mr-auto border-l-2 border-primaryBlue pl-2 text-sm font-semibold max-lg:hidden">settings</h2>
+        <span className="max-lg:mr-auto">
+          <Status count={dirty.size} bad={bad.size > 0} savedAt={savedAt} />
+        </span>
+        <Button id="sheet-revert" disabled={!dirty.size || busy} onClick={() => onEdit({})}>
+          revert
+        </Button>
+        <Button id="sheet-save" variant="primary" className="w-16" disabled={!ready} onClick={() => (extra > 0 ? setTrimming(true) : save())}>
+          save
+        </Button>
+      </div>
+      <div className="flex flex-col px-4 pb-4 pt-3">
+        <table className="w-full table-fixed border-separate border-spacing-0 border border-primaryStroke bg-background text-sm">
+          <tbody>
+            <Group label="board" />
+            <Row id="sheet-slug" label="slug" dirty={false} bad={false}>
+              <input id="sheet-slug" value={board.slug} readOnly className={CELL} />
+            </Row>
+            {textRow('title', 'title')}
+            <Row id="sheet-category" label="category" dirty={dirty.has('category')} bad={bad.has('category')}>
+              <input
+                id="sheet-category"
+                list="sheet-category-picks"
+                value={text('category')}
+                placeholder="other"
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-invalid={bad.has('category')}
+                onChange={(e) => set('category', e.target.value)}
+                className={CELL}
+              />
+              <datalist id="sheet-category-picks">
+                {categories.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </Row>
+            <Row id="sheet-hue" label="color" dirty={dirty.has('hue')} bad={bad.has('hue')}>
+              <span className="flex items-center pr-2">
+                <input id="sheet-hue" inputMode="numeric" value={text('hue')} aria-invalid={bad.has('hue')} onChange={(e) => set('hue', e.target.value)} className={NUM_CELL} />
+                <span className="px-2 font-code text-xs text-textTertiary">hue</span>
+                <span aria-hidden className="h-[18px] w-[18px] shrink-0 border border-textPrimary/15" style={{ backgroundColor: hueColor(typeof hue === 'number' ? hue : board.hue) }} />
+              </span>
+            </Row>
+            <Group label="limits" />
+            {SHEET_NUMBERS.map((n) => (
+              <Row key={n.key} id={`sheet-${n.key}`} label={n.label} dirty={dirty.has(n.key)} bad={bad.has(n.key)}>
+                <span className="flex items-center pr-2">
+                  <input id={`sheet-${n.key}`} inputMode="numeric" value={text(n.key)} aria-invalid={bad.has(n.key)} onChange={(e) => set(n.key, e.target.value)} className={NUM_CELL} />
+                  {n.unit && <span className="px-2 font-code text-xs text-textTertiary">{n.unit}</span>}
+                </span>
+              </Row>
+            ))}
+            <Group label="switches" />
+            {SWITCHES.map((sw) => (
+              <Row key={sw.key} id={`sheet-${sw.key}`} label={sw.label} dirty={dirty.has(sw.key)} bad={false}>
+                <span className="flex justify-end px-1 py-0.5">
+                  <Segmented id={`sheet-${sw.key}`} label={sw.label} value={on(sw.key) ? 'on' : 'off'} options={ONOFF} onPick={(v) => set(sw.key, v === 'on')} />
+                </span>
+              </Row>
+            ))}
+          </tbody>
+        </table>
+        {label('description', 'description')}
+        <textarea
+          id="sheet-description"
+          rows={2}
+          value={text('description')}
+          onChange={(e) => set('description', e.target.value)}
+          className={cn(SHEET_AREA, dirty.has('description') && 'border-l-2 border-l-primaryBlue')}
+        />
+        <span className="mb-1 mt-3 text-xs text-textTertiary">rules</span>
+        <div className="grid grid-cols-2">
+          {RULES.map((r, i) => (
+            <label key={r.key} htmlFor={`sheet-${r.key}`} className={cn('border border-b-0 border-primaryStroke bg-backgroundSecondary px-2.5 py-1 text-xs text-textTertiary', i > 0 && 'border-l-0', dirty.has(r.key) && 'text-primaryBlue')}>
+              {r.label}
+            </label>
+          ))}
+          {RULES.map((r, i) => (
+            <textarea
+              key={r.key}
+              id={`sheet-${r.key}`}
+              rows={5}
+              value={text(r.key)}
+              onChange={(e) => set(r.key, e.target.value)}
+              className={cn(SHEET_AREA, i === 0 && 'border-r-0', dirty.has(r.key) && 'border-l-2 border-l-primaryBlue')}
+            />
+          ))}
+        </div>
+        {label('note', 'staff note · not on site')}
+        <textarea id="sheet-note" rows={2} value={text('note')} onChange={(e) => set('note', e.target.value)} className={cn(SHEET_AREA, dirty.has('note') && 'border-l-2 border-l-primaryBlue')} />
+      </div>
+      <ConfirmDialog id="board-trim" open={trimming} heading={`archive ${plural(extra, 'thread')}?`} yes="archive" danger busy={busy} onYes={save} onNo={() => setTrimming(false)} />
+      <Notice id="sheet-fail" open={error !== null} text={error ?? ''} onClose={clear} />
+    </aside>
+  );
+}
+
+const ONOFF = ['off', 'on'] as const;
+
+const RULES = [
+  { key: 'belong', label: 'what belongs' },
+  { key: 'dont', label: "what doesn't" }
+] as const;
+
+const BAN_FOR = ['1d', '7d', '30d', 'never'] as const;
+
+export function ThreadBan({ slug, thread, onClose, onDone, onRefused }: { slug: string; thread: BoardThread; onClose: () => void; onDone: () => void; onRefused: () => void }) {
+  const [reason, setReason] = useState('');
+  const [expiry, setExpiry] = useState<(typeof BAN_FOR)[number]>('7d');
+  const { busy, error, run } = useSubmit(onRefused);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    run(async () => {
+      const first = (await listPosts(slug, thread.slug, 0)).rows[0];
+      if (!first || 'removedBy' in first) throw new ApiError('the first post is gone', 404, null);
+      await addBan({
+        postId: first.id,
+        scope: ['poster'],
+        ...(reason.trim() ? { reason: reason.trim() } : {}),
+        ...(DAYS[expiry] ? { expiresAt: Date.now() + DAYS[expiry] * DAY_MS } : {})
+      });
+    }, onDone);
+  };
+
+  return (
+    <Modal id="thread-ban" open heading={`ban poster of ${thread.slug}?`} busy={busy} onClose={onClose} footer={<Footer form="thread-ban-fields" busy={busy} yes="ban" danger ready onClose={onClose} />}>
+      <form id="thread-ban-fields" onSubmit={submit} className="flex flex-col gap-3">
+        <p className="truncate text-textSecondary">
+          {clip(thread.subject || thread.slug)} · {plural(thread.replies, 'reply', 'replies')}
+        </p>
+        <div className="flex w-full items-center justify-between gap-3">
+          <span className="text-xs font-semibold text-textTertiary">for</span>
+          <Segmented id="thread-ban-for" label="ban for" value={expiry} options={BAN_FOR} onPick={setExpiry} />
+        </div>
+        <label htmlFor="thread-ban-reason" className="sr-only">
+          reason
+        </label>
+        <input id="thread-ban-reason" maxLength={200} placeholder="reason" value={reason} onChange={(e) => setReason(e.target.value)} className={FIELD} />
         <Slot error={error} />
       </form>
     </Modal>
