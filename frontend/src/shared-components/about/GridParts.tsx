@@ -591,7 +591,7 @@ export function Resizer({
             className={cn(
               "relative size-3 touch-none rounded-control border border-primaryBlue bg-backgroundSecondary before:absolute before:content-['']",
               EDGE_CURSOR[edge],
-              big ? 'before:-inset-3.5' : 'before:-inset-1.5',
+              big ? 'before:-inset-4' : 'before:-inset-1.5',
               held && 'bg-primaryBlue'
             )}
           />
