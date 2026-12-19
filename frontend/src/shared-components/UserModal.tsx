@@ -37,7 +37,7 @@ const GATE_FILL = 'flex-1 max-w-[760px] has-[#account-gate]:flex has-[#account-g
 
 const GROUP_LABEL = 'hidden px-3 pb-1 pt-3 text-xs font-semibold text-textTertiary first:pt-0 sm:block';
 const SIDE_TAB = cn(
-  'flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm font-semibold leading-tight transition-colors duration-150',
+  'flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm font-semibold leading-tight transition-colors duration-150 max-sm:min-h-11',
   'rounded-control border-b-2 sm:w-full sm:border-b-0 sm:border-l-2 bubble:border-transparent',
   'focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue'
 );
@@ -236,7 +236,7 @@ function Rail({ tab, tabs, phone }: { tab: UserTab; tabs: readonly UserTab[]; ph
         aria-orientation="vertical"
         aria-label="sections"
         onKeyDown={(e) => roveTabs(e, tabs)}
-        className="flex flex-row gap-1 overflow-x-auto p-2 max-sm:mr-12 sm:flex-col sm:gap-0 sm:overflow-visible"
+        className="flex flex-row gap-1 overflow-x-auto p-2 max-sm:mr-[68px] max-sm:pl-5 sm:flex-col sm:gap-0 sm:overflow-visible"
       >
         {tabs.map((t, i) => {
           const { label, group } = TABS[t];
@@ -279,7 +279,7 @@ function Rail({ tab, tabs, phone }: { tab: UserTab; tabs: readonly UserTab[]; ph
 function Pane({ tab, onClose }: { tab: UserTab; onClose: () => void }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col sm:relative">
-      <div className="absolute right-3 top-3 z-10 max-sm:right-1 max-sm:top-px">
+      <div className="absolute right-3 top-3 z-10 max-sm:right-5 max-sm:top-2">
         <button
           id="user-modal-close"
           type="button"
