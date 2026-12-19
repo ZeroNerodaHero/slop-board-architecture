@@ -1,6 +1,6 @@
 import { RiPencilLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
 import { type AboutPage, shownBlocks } from '@/infra/about-blocks';
@@ -11,14 +11,15 @@ import { useTabTitle } from '@/infra/use-tab-title';
 import { About } from '@/shared-components/About';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
+import { NoSuchUser } from '@/shared-components/NoSuchUser';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
-type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'none' } | { kind: 'failed' };
+type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'gone' } | { kind: 'failed' };
 
 function usePage(name: string) {
-  const [load, setLoad] = useState<Load>(isValidName(name) ? { kind: 'loading' } : { kind: 'none' });
+  const [load, setLoad] = useState<Load>(isValidName(name) ? { kind: 'loading' } : { kind: 'gone' });
   const [tries, setTries] = useState(0);
   useEffect(() => {
     if (!isValidName(name)) return;
@@ -30,7 +31,7 @@ function usePage(name: string) {
       })
       .catch((err: unknown) => {
         if (!live) return;
-        setLoad(isMissingPage(err) ? { kind: 'none' } : { kind: 'failed' });
+        setLoad(isMissingPage(err) ? { kind: 'gone' } : { kind: 'failed' });
       });
     return () => {
       live = false;
@@ -44,12 +45,11 @@ function usePage(name: string) {
   return { load, retry, published };
 }
 
-function Nothing({ name, avatar, children }: { name: string; avatar: number | null; children?: ReactNode }) {
+function Nothing({ name, avatar }: { name: string; avatar: number | null }) {
   return (
     <div className="flex flex-col items-center gap-3 py-16 text-center">
       <Face name={name} version={avatar} className="size-16 rounded-avatar text-2xl" />
       <p className="text-sm text-textSecondary">nothing here yet</p>
-      {children}
     </div>
   );
 }
@@ -114,7 +114,7 @@ function Body({ name }: { name: string }) {
     setWasMine(mine);
     if (!mine) setEditing(false);
   }
-  useTabTitle(name);
+  useTabTitle(load.kind === 'gone' ? 'no such user' : name);
   return (
     <PageFrame title={name} titleId="profile-title" wide>
       <div id="profile-page" className={cn('mx-auto flex w-full flex-col gap-4 md:w-4/5', editing && mine && 'overflow-x-clip')}>
@@ -128,7 +128,7 @@ function Body({ name }: { name: string }) {
         {load.kind === 'page' && me !== undefined && (
           <Loaded key={String(mine)} name={name} page={load.page} mine={mine} editing={editing && mine} setEditing={setEditing} onPage={published} />
         )}
-        {load.kind === 'none' && <Nothing name={name} avatar={null} />}
+        {load.kind === 'gone' && <NoSuchUser id="profile-gone" />}
         {load.kind === 'failed' && (
           <div className="flex flex-col items-center gap-3 py-16 text-center">
             <p className="text-sm text-textSecondary">could not load this page</p>

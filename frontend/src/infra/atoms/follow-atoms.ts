@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
 
-import { api, cleanSearch, type Followed, messageOf, nameMatches, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, type UserCard } from '@/infra/api';
+import { api, cleanSearch, type Followed, isMissingPage, messageOf, nameMatches, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, type UserCard } from '@/infra/api';
 import { loadMe, meAtom } from '@/infra/atoms/auth-atoms';
 import { PRESENCE_RANK } from '@/infra/atoms/presence-atoms';
 import { isValidName } from '@/infra/names';
@@ -37,6 +37,7 @@ export interface Peek {
   at: number;
 }
 export const peeksAtom = atom<Record<string, Peek>>({});
+export const goneNamesAtom = atom<Record<string, true>>({});
 const PEEK_FRESH_MS = 30_000;
 const peeking = new Map<string, Promise<void>>();
 
@@ -74,6 +75,7 @@ export function forgetFollowing() {
   answers.clear();
   setSearchQuery('');
   store.set(peeksAtom, {});
+  store.set(goneNamesAtom, {});
 }
 
 export function loadPeek(name: string): Promise<void> {
@@ -83,8 +85,16 @@ export function loadPeek(name: string): Promise<void> {
   if (!peek) {
     peek = api
       .user(name)
-      .then((card) => store.set(peeksAtom, { ...store.get(peeksAtom), [name]: { card, at: Date.now() } }))
-      .catch(() => {
+      .then((card) => {
+        store.set(peeksAtom, { ...store.get(peeksAtom), [name]: { card, at: Date.now() } });
+        if (store.get(goneNamesAtom)[name]) {
+          const rest = { ...store.get(goneNamesAtom) };
+          delete rest[name];
+          store.set(goneNamesAtom, rest);
+        }
+      })
+      .catch((err: unknown) => {
+        if (isMissingPage(err)) store.set(goneNamesAtom, { ...store.get(goneNamesAtom), [name]: true });
       })
       .finally(() => peeking.delete(name));
     peeking.set(name, peek);

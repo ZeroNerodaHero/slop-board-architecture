@@ -1356,9 +1356,9 @@ mod tests {
         assert_eq!(unlink(&pool, other, Provider::DISCORD).await.unwrap(), Unlink::Yes);
         assert_eq!(unlink(&pool, other, Provider::GOOGLE).await.unwrap(), Unlink::LastWayIn);
         let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(other).fetch_one(&pool).await.unwrap();
-        assert!(crate::profile::load_profile(&pool, &name).await.unwrap().oauth_verified);
-        assert!(!crate::profile::load_profile(&pool, &format!("oa-pw-{run}")).await.unwrap().oauth_verified);
-        assert!(!crate::profile::load_profile(&pool, &format!("oa-nobody-{run}")).await.unwrap().oauth_verified, "no row: no mark");
+        assert!(crate::profile::load_profile(&pool, &name).await.unwrap().expect("an account").oauth_verified);
+        assert!(!crate::profile::load_profile(&pool, &format!("oa-pw-{run}")).await.unwrap().expect("an account").oauth_verified);
+        assert!(crate::profile::load_profile(&pool, &format!("oa-nobody-{run}")).await.unwrap().is_none(), "no row: no profile");
     }
 
     #[tokio::test]
