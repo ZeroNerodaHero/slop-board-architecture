@@ -17,61 +17,179 @@ on:
 
 concurrency:
   group: images
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
   packages: write
 
 jobs:
-  version:
+  plan:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       owner: ${{ steps.meta.outputs.owner }}
-      version: ${{ steps.meta.outputs.version }}
+      base: ${{ steps.meta.outputs.base }}
+      api: ${{ steps.meta.outputs.api }}
+      voice: ${{ steps.meta.outputs.voice }}
+      pages: ${{ steps.meta.outputs.pages }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - id: meta
         run: |
+          set -euo pipefail
           mapfile -t paths < <(tr -d '\r' < image-paths | sed -E 's/[[:space:]]+$//' | grep -Ev '^[[:space:]]*(#|$)')
           [ "${#paths[@]}" -gt 0 ] || { echo "image-paths is empty"; exit 1; }
-          echo "tag=$(git log -1 --format=%h --abbrev=7 -- "${paths[@]}")" >> "$GITHUB_OUTPUT"
-          echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+          tag="$(git log -1 --format=%h --abbrev=7 -- "${paths[@]}")"
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          base="$(git tag --merged HEAD --list 'v[0-9]*' | grep -E '^v[1-9][0-9]*$' | sed 's/^v//' | sort -n | tail -1 || true)"
+          base="${base:+v$base}"
+          common=(.github/workflows/images.yml)
+          rust=("${common[@]}" Cargo.toml Cargo.lock .dockerignore)
+          changed() {
+            [ -n "$base" ] || return 0
+            ! git diff --quiet "$base" HEAD -- "$@"
+          }
+          missing() {
+            [ -n "$base" ] || return 0
+            for image in "$@"; do
+              docker buildx imagetools inspect "ghcr.io/$owner/nodentity-$image:$base" >/dev/null 2>&1 || return 0
+            done
+            return 1
+          }
+          api=false; voice=false; pages=false
+          if changed "${rust[@]}" api || missing api slots-runner; then api=true; fi
+          if changed "${rust[@]}" voice || missing voice; then voice=true; fi
+          if changed "${common[@]}" frontend ':(exclude)frontend/Caddyfile' || missing pages; then pages=true; fi
+          {
+            echo "tag=$tag"
+            echo "owner=$owner"
+            echo "base=$base"
+            echo "api=$api"
+            echo "voice=$voice"
+            echo "pages=$pages"
+          } >> "$GITHUB_OUTPUT"
+          echo "images: nodentity-<x>:$tag, from ${base:-nothing}: api+slots-runner $api, voice $voice, pages $pages"
 
-          here="$(git tag --points-at HEAD --list 'v[0-9]*' | grep -E '^v[0-9]+$' | sed 's/^v//' | sort -n | tail -1 || true)"
-          if [ -n "$here" ]; then
-            version="v$here"
-          else
-            last="$(git tag --list 'v[0-9]*' | grep -E '^v[0-9]+$' | sed 's/^v//' | sort -n | tail -1 || true)"
-            version="v$(( ${last:-0} + 1 ))"
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "images: nodentity-<x>:$(git log -1 --format=%h --abbrev=7 -- "${paths[@]}") = $version"
-
-  image:
-    needs: version
+  rust:
+    needs: plan
+    if: needs.plan.outputs.api == 'true' || needs.plan.outputs.voice == 'true'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: pages
-            context: frontend
-            file: frontend/Dockerfile
-          - name: api
-            context: .
-            file: api/Dockerfile
-          - name: voice
-            context: .
-            file: voice/Dockerfile
-          - name: slots-runner
-            context: .
-            file: api/Dockerfile
-            target: runner
+    outputs:
+      api: ${{ steps.api.outputs.digest }}
+      runner: ${{ steps.runner.outputs.digest }}
+      voice: ${{ steps.voice.outputs.digest }}
+    env:
+      IMAGE: ghcr.io/${{ needs.plan.outputs.owner }}/nodentity
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target
+            ~/.cargo-ci
+          key: rust-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            rust-${{ hashFiles('Cargo.lock') }}-
+            rust-
+
+      - name: compile
+        env:
+          API: ${{ needs.plan.outputs.api }}
+          VOICE: ${{ needs.plan.outputs.voice }}
+        run: |
+          set -euo pipefail
+          pkgs=()
+          [ "$API" = true ] && pkgs+=(-p api)
+          [ "$VOICE" = true ] && pkgs+=(-p voice)
+          mkdir -p ~/.cargo-ci target
+          if [ "$(du -sm target | cut -f1)" -gt 6000 ]; then rm -rf target; mkdir target; fi
+          docker run --rm -v "$PWD:/src" -v "$HOME/.cargo-ci:/usr/local/cargo/registry" -w /src \
+            -e CARGO_INCREMENTAL=1 -e CARGO_TERM_COLOR=never \
+            rust:1-bookworm cargo build --release --locked "${pkgs[@]}"
+          sudo chown -R "$(id -u):$(id -g)" target ~/.cargo-ci
+          out="$RUNNER_TEMP/bin/src/target/release"
+          mkdir -p "$out"
+          [ "$API" = true ] && cp target/release/api "$out/api"
+          [ "$VOICE" = true ] && cp target/release/voice "$out/voice"
+          ls -l "$out"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: api
+        if: needs.plan.outputs.api == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: api/Dockerfile
+          build-contexts: build=${{ runner.temp }}/bin
+          platforms: linux/amd64
+          provenance: false
+          outputs: type=image,name=${{ env.IMAGE }}-api,push-by-digest=true,name-canonical=true,push=true
+          build-args: BUILD=${{ needs.plan.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=api-image
+          cache-to: type=gha,scope=api-image,mode=max
+
+      - id: runner
+        if: needs.plan.outputs.api == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: api/Dockerfile
+          target: runner
+          build-contexts: build=${{ runner.temp }}/bin
+          platforms: linux/amd64
+          provenance: false
+          outputs: type=image,name=${{ env.IMAGE }}-slots-runner,push-by-digest=true,name-canonical=true,push=true
+          build-args: BUILD=${{ needs.plan.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=runner-image
+          cache-to: type=gha,scope=runner-image,mode=max
+
+      - id: voice
+        if: needs.plan.outputs.voice == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: voice/Dockerfile
+          build-contexts: build=${{ runner.temp }}/bin
+          platforms: linux/amd64
+          provenance: false
+          outputs: type=image,name=${{ env.IMAGE }}-voice,push-by-digest=true,name-canonical=true,push=true
+          build-args: BUILD=${{ needs.plan.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=voice-image
+          cache-to: type=gha,scope=voice-image,mode=max
+
+  pages:
+    needs: plan
+    if: needs.plan.outputs.pages == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      pages: ${{ steps.pages.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
 
@@ -83,65 +201,106 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/build-push-action@v6
+      - id: pages
+        uses: docker/build-push-action@v6
         with:
-          context: ${{ matrix.context }}
-          file: ${{ matrix.file }}
-          target: ${{ matrix.target }}
+          context: frontend
+          file: frontend/Dockerfile
           platforms: linux/amd64
-          push: true
-          tags: |
-            ghcr.io/${{ needs.version.outputs.owner }}/nodentity-${{ matrix.name }}:${{ needs.version.outputs.tag }}
-            ghcr.io/${{ needs.version.outputs.owner }}/nodentity-${{ matrix.name }}:${{ needs.version.outputs.version }}
-            ghcr.io/${{ needs.version.outputs.owner }}/nodentity-${{ matrix.name }}:latest
-          build-args: |
-            BUILD=${{ needs.version.outputs.tag }}
-            BUILD_VERSION=${{ needs.version.outputs.version }}
-            CARGO_BUILD_JOBS=4
+          provenance: false
+          outputs: type=image,name=ghcr.io/${{ needs.plan.outputs.owner }}/nodentity-pages,push-by-digest=true,name-canonical=true,push=true
+          build-args: BUILD=${{ needs.plan.outputs.tag }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ needs.version.outputs.version }}
-          cache-from: |
-            type=gha,scope=${{ matrix.name }}
-            type=gha,scope=api
-          cache-to: type=gha,scope=${{ matrix.name }},mode=max
-
-      - run: |
-          echo "pushed ghcr.io/${{ needs.version.outputs.owner }}/nodentity-${{ matrix.name }}:${{ needs.version.outputs.tag }} = ${{ needs.version.outputs.version }}"
-          echo "on the box:  ./scripts/deploy.sh --pull --images     (IMAGES=ghcr.io/${{ needs.version.outputs.owner }}/ in its .env)"
+          cache-from: type=gha,scope=pages
+          cache-to: type=gha,scope=pages,mode=max
 
   release:
-    needs: [version, image]
+    needs: [plan, rust, pages]
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
+    outputs:
+      version: ${{ steps.publish.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
-      - run: |
-          v="${{ needs.version.outputs.version }}"
-          have="$(git ls-remote --tags origin "refs/tags/$v" "refs/tags/$v^{}" | tail -n 1 | cut -f1)"
-          if [ -n "$have" ]; then
-            [ "$have" = "$GITHUB_SHA" ] || { echo "::error::$v is already on $have, not on $GITHUB_SHA"; exit 1; }
-            echo "$v is on this commit already"
-            exit 0
+      - uses: imjasonh/setup-crane@v0.7
+
+      - id: publish
+        env:
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REG: ghcr.io/${{ needs.plan.outputs.owner }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          BASE: ${{ needs.plan.outputs.base }}
+          BUILT_API: ${{ needs.plan.outputs.api }}
+          BUILT_VOICE: ${{ needs.plan.outputs.voice }}
+          BUILT_PAGES: ${{ needs.plan.outputs.pages }}
+          DIGEST_API: ${{ needs.rust.outputs.api }}
+          DIGEST_RUNNER: ${{ needs.rust.outputs.runner }}
+          DIGEST_VOICE: ${{ needs.rust.outputs.voice }}
+          DIGEST_PAGES: ${{ needs.pages.outputs.pages }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$TOKEN" | crane auth login ghcr.io -u "$ACTOR" --password-stdin >/dev/null
+
+          tags="$(git ls-remote --tags origin | sed 's/\^{}$//')"
+          numbers() { cut -f2 | sed 's#^refs/tags/v##' | grep -E '^[1-9][0-9]*$' | sort -n | tail -1 || true; }
+          here="$(printf '%s\n' "$tags" | awk -v s="$GITHUB_SHA" '$1 == s' | numbers)"
+          last="$(printf '%s\n' "$tags" | numbers)"
+          if [ -n "$here" ]; then v="v$here"; else v="v$(( ${last:-0} + 1 ))"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+          source_of() {
+            local image="$1" built="$2" digest="$3"
+            if [ "$built" = true ]; then
+              [ -n "$digest" ] || { echo "::error::nodentity-$image was to be built but has no digest" >&2; return 1; }
+              echo "$REG/nodentity-$image@$digest"
+            else
+              [ -n "$BASE" ] || { echo "::error::nodentity-$image was not built and there is no earlier version" >&2; return 1; }
+              echo "$REG/nodentity-$image:$BASE"
+            fi
+          }
+          images=(api slots-runner voice pages)
+          declare -A src
+          src[api]="$(source_of api "$BUILT_API" "$DIGEST_API")"
+          src[slots-runner]="$(source_of slots-runner "$BUILT_API" "$DIGEST_RUNNER")"
+          src[voice]="$(source_of voice "$BUILT_VOICE" "$DIGEST_VOICE")"
+          src[pages]="$(source_of pages "$BUILT_PAGES" "$DIGEST_PAGES")"
+
+          for image in "${images[@]}"; do
+            one="$REG/nodentity-$image@$(crane digest --platform linux/amd64 "${src[$image]}")"
+            crane mutate "$one" --env "BUILD_VERSION=$v" --label "org.opencontainers.image.version=$v" -t "$REG/nodentity-$image:$v" >/dev/null
+            echo "nodentity-$image:$v from ${src[$image]}"
+          done
+          for image in "${images[@]}"; do
+            crane tag "$REG/nodentity-$image:$v" "$TAG"
+            crane tag "$REG/nodentity-$image:$v" latest
+          done
+
+          if [ -z "$here" ]; then
+            git tag "$v" "$GITHUB_SHA"
+            git push origin "refs/tags/$v"
           fi
-          git tag "$v" "$GITHUB_SHA"
-          git push origin "refs/tags/$v"
-          echo "released $v: nodentity-<x>:$v = nodentity-<x>:${{ needs.version.outputs.tag }}, on $GITHUB_SHA"
+          echo "released $v: nodentity-<x>:$v = nodentity-<x>:$TAG, on $GITHUB_SHA"
           echo "on the box:  ./scripts/deploy.sh --pull     (/api/health then says \"version\": \"$v\")"
 
+      - run: curl -fsS -m 10 -X POST https://stats.nodentity.xyz/hooks/new-build || true
+
   alpha:
-    needs: [version, image, release]
-    if: vars.ALPHA_AUTO_DEPLOY == 'true'
+    needs: [release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && vars.ALPHA_AUTO_DEPLOY == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: deploy alpha
         env:
           URL: ${{ secrets.SLOTS_DEPLOY_URL }}
           TOKEN: ${{ secrets.SLOTS_DEPLOY_TOKEN }}
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.release.outputs.version }}
         run: |
           case "$VERSION" in
             v[0-9]|v[0-9][0-9]|v[0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;

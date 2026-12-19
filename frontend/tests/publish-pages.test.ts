@@ -18,8 +18,8 @@ function build(root: string, name: string, assets: string[]): string {
   return dist;
 }
 
-function publish(srv: string, dist: string, keep?: number): void {
-  const env = { ...process.env, PAGES_SRV: srv, PAGES_DIST: dist, ...(keep ? { PAGES_KEEP_RELEASES: String(keep) } : {}) };
+function publish(srv: string, dist: string, keep?: number, version?: string): void {
+  const env = { ...process.env, PAGES_SRV: srv, PAGES_DIST: dist, BUILD_VERSION: version ?? '', ...(keep ? { PAGES_KEEP_RELEASES: String(keep) } : {}) };
   execFileSync('sh', [script], { env, stdio: 'pipe' });
 }
 
@@ -91,6 +91,24 @@ test('twenty deploys are kept by default', () => {
     assert.equal(assets(srv).length, 20);
     assert.equal(assets(srv).includes('index-b1.js'), false);
     assert.equal(assets(srv).includes('index-b21.js'), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the image version tag lands in version.json beside the build', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pages-'));
+  try {
+    const srv = join(root, 'srv');
+    mkdirSync(srv, { recursive: true });
+    const dist = build(root, 'b1', ['index-b1.js']);
+    publish(srv, dist, undefined, 'v901');
+    assert.equal(readFileSync(join(srv, 'version.json'), 'utf8'), '{"build":"b1","version":"v901"}\n');
+    assert.equal(readFileSync(join(dist, 'version.json'), 'utf8'), '{"build":"b1"}\n');
+    publish(srv, dist, undefined, 'v9"; x');
+    assert.equal(readFileSync(join(srv, 'version.json'), 'utf8'), '{"build":"b1"}\n');
+    publish(srv, dist);
+    assert.equal(readFileSync(join(srv, 'version.json'), 'utf8'), '{"build":"b1"}\n');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
