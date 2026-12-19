@@ -97,6 +97,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/admin/boards", get(admin_boards).post(admin_board_create))
         .route("/api/admin/board-order", put(admin_board_order))
         .route("/api/admin/board-uploads", get(admin_uploads))
+        .route("/api/admin/board-uploads/{id}/take-down", post(admin_upload_take_down))
         .route("/api/admin/boards/{slug}", patch(admin_board_patch))
         .route("/api/admin/boards/{slug}/threads", get(admin_threads))
         .route("/api/admin/boards/{slug}/archive", post(admin_board_archive))
@@ -1204,7 +1205,7 @@ async fn claim_image(tx: &mut Transaction<'_, Postgres>, id: Uuid, channel: &str
     }
     let n = sqlx::query(
         "UPDATE chat_images SET posted_kind = 'public', posted_channel = $2, posted_at = now()
-         WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now()",
+         WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now() AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = $1)",
     )
     .bind(id)
     .bind(channel)
@@ -1243,7 +1244,7 @@ async fn claim_audio(tx: &mut Transaction<'_, Postgres>, id: Uuid, channel: &str
     }
     let n = sqlx::query(
         "UPDATE chat_audio SET posted_kind = 'public', posted_channel = $2, posted_at = now()
-         WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now()",
+         WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now() AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = $1)",
     )
     .bind(id)
     .bind(channel)
@@ -1275,7 +1276,7 @@ async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, ch
     let file = HeldFile::from_row(&row)?;
     let n = sqlx::query(
         "UPDATE board_post_files SET post_id = $2, posted_at = now()
-         WHERE id = $1 AND posted_at IS NULL AND post_id IS NULL AND claim_poster_hash = $3 AND claim_expires_at > now()",
+         WHERE id = $1 AND posted_at IS NULL AND post_id IS NULL AND claim_poster_hash = $3 AND claim_expires_at > now() AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = $1)",
     )
     .bind(id)
     .bind(post)
@@ -2666,8 +2667,9 @@ async fn admin_posts(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
 async fn admin_uploads(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<PageQuery>) -> Result<Response, ApiError> {
     let _actor = actor(&s, &headers).await?;
     let (page, offset) = page_of(&q);
-    let rows: Vec<(Uuid, String, DateTime<Utc>, Option<String>, Option<String>, Option<i64>)> = sqlx::query_as(
-        "SELECT f.id, f.kind, f.created_at, b.slug, t.slug, p.public_id FROM (
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(Uuid, String, DateTime<Utc>, Option<String>, Option<String>, Option<i64>, bool)> = sqlx::query_as(
+        "SELECT f.id, f.kind, f.created_at, b.slug, t.slug, p.public_id, EXISTS (SELECT 1 FROM media_removed r WHERE r.id = f.id) FROM (
              SELECT i.id, 'image' AS kind, i.created_at, (SELECT pi.post_id FROM board_post_images pi WHERE pi.image_id = i.id) AS post_id FROM chat_images i WHERE i.intended_kind = 'board'
              UNION ALL
              SELECT a.id, 'audio', a.created_at, (SELECT bp.id FROM board_posts bp WHERE bp.audio_id = a.id) FROM chat_audio a WHERE a.intended_kind = 'board'
@@ -2684,9 +2686,44 @@ async fn admin_uploads(State(s): State<AppState>, headers: HeaderMap, Query(q): 
     .fetch_all(&s.db)
     .await?;
     let uploads = rows.into_iter().map(|row| json!({
-        "id": row.0, "kind": row.1, "createdAt": ms(row.2), "board": row.3, "thread": row.4, "post": row.5,
+        "id": row.0, "kind": row.1, "createdAt": ms(row.2), "board": row.3, "thread": row.4, "post": row.5, "removed": row.6,
     })).collect();
     Ok(private_json(StatusCode::OK, paged(uploads, page), None))
+}
+
+async fn board_upload(db: &sqlx::PgPool, id: Uuid) -> Result<Option<Vec<(Kind, Uuid)>>, ApiError> {
+    let image: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chat_images WHERE id = $1 AND intended_kind = 'board')").bind(id).fetch_one(db).await?;
+    if image {
+        return Ok(Some(vec![(Kind::Image, id)]));
+    }
+    let audio: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chat_audio WHERE id = $1 AND intended_kind = 'board')").bind(id).fetch_one(db).await?;
+    if audio {
+        return Ok(Some(vec![(Kind::Audio, id)]));
+    }
+    let file: Option<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as("SELECT video_id, poster FROM board_post_files WHERE id = $1").bind(id).fetch_optional(db).await?;
+    Ok(file.map(|(video, poster)| {
+        let mut all = vec![(Kind::File, id)];
+        all.extend(video.map(|v| (Kind::Video, v)));
+        all.extend(poster.map(|p| (Kind::Image, p)));
+        all
+    }))
+}
+
+async fn admin_upload_take_down(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Response, ApiError> {
+    let actor = actor(&s, &headers).await?;
+    let Some(parts) = board_upload(&s.db, id).await? else {
+        return Err(coded(StatusCode::NOT_FOUND, "no such upload", "not_found"));
+    };
+    let mut tx = s.db.begin().await?;
+    for (kind, part) in &parts {
+        media::remember_removed(&mut *tx, *kind, *part, None).await?;
+    }
+    tx.commit().await?;
+    for (kind, part) in parts {
+        media::purge(kind, part);
+    }
+    audit("upload.take_down", &actor, &format!("upload={id}"));
+    Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
 #[derive(Deserialize)]
@@ -3321,6 +3358,27 @@ mod tests {
 
     fn first() -> Query<PageQuery> {
         Query(PageQuery { page: None })
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_upload_take_down_marks_it_removed_and_keeps_the_file() {
+        let s = admin_state().await;
+        let image: Uuid = sqlx::query_scalar("INSERT INTO chat_images (id, mime, intended_kind) VALUES (gen_random_uuid(), 'image/webp', 'board') RETURNING id").fetch_one(&s.db).await.unwrap();
+        assert_eq!(admin_upload_take_down(State(s.clone()), HeaderMap::new(), Path(image)).await.unwrap_err().status(), StatusCode::FORBIDDEN);
+        assert_eq!(admin_upload_take_down(State(s.clone()), ops(), Path(Uuid::from_u128(rand::random()))).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+        for _ in 0..2 {
+            assert_eq!(admin_upload_take_down(State(s.clone()), ops(), Path(image)).await.unwrap().status(), StatusCode::NO_CONTENT);
+        }
+        let removed: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM media_removed WHERE id = $1 AND kind = 'image')").bind(image).fetch_one(&s.db).await.unwrap();
+        let kept: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chat_images WHERE id = $1)").bind(image).fetch_one(&s.db).await.unwrap();
+        assert!(removed && kept);
+        assert_eq!(media::missing(&s.db, Kind::Image, image).await.status(), StatusCode::GONE);
+        let listed = body_of(admin_uploads(State(s.clone()), ops(), first()).await.unwrap()).await;
+        let row = listed["rows"].as_array().into_iter().flatten().find(|u| u["id"] == json!(image)).cloned().unwrap_or(Value::Null);
+        assert_eq!(row["removed"], json!(true), "{listed}");
+        sqlx::query("DELETE FROM media_removed WHERE id = $1").bind(image).execute(&s.db).await.unwrap();
+        sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(image).execute(&s.db).await.unwrap();
     }
 
     #[tokio::test]

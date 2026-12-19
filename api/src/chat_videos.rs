@@ -193,7 +193,7 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
     let row: Option<(String, i32, Option<Uuid>, bool, bool, bool, bool, Option<bool>)> = sqlx::query_as(
         "SELECT v.mime, v.bytes, v.created_by, p.id IS NOT NULL, COALESCE(p.nsfw, false), COALESCE(p.graphic, false), v.posted_kind IS NOT DISTINCT FROM 'group',
                 (SELECT g.adult_content FROM groups g WHERE g.name = v.posted_group)
-         FROM chat_videos v LEFT JOIN chat_images p ON p.id = v.poster WHERE v.id = $1",
+         FROM chat_videos v LEFT JOIN chat_images p ON p.id = v.poster WHERE v.id = $1 AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = v.id)",
     )
     .bind(id)
     .fetch_optional(&s.db)

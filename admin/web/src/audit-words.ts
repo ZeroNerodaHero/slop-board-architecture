@@ -22,7 +22,8 @@ const BOARD_WORDS: [string, RegExp, (slug: string, on: boolean) => string][] = [
   ['delete', /^board-bans\/[^/]+$/, () => 'lifted ban'],
   ['post', /^news$/, () => 'added news'],
   ['patch', /^news\/[^/]+$/, () => 'edited news'],
-  ['delete', /^news\/[^/]+$/, () => 'deleted news']
+  ['delete', /^news\/[^/]+$/, () => 'deleted news'],
+  ['post', /^board-uploads\/[^/]+\/take-down$/, () => 'took down upload']
 ];
 
 function boardWords(a: AuditEntry): string {

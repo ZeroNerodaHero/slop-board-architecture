@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from 'react';
 
-import { type BoardBan, deleteNews, liftBan, listBans, listNews, listUploads, type NewsItem } from './api';
+import { type BoardBan, type BoardUpload, deleteNews, liftBan, listBans, listNews, listUploads, type NewsItem, takeDownUpload } from './api';
 import { exact } from './audit-words';
 import { Bar, byId, clip, FOCUS, List, More, ROW, Thumb, useAsk, usePaged, When } from './board-kit';
 import { BanForm, NewsForm } from './BoardForms';
@@ -77,7 +77,7 @@ export function NewsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
               <span className="truncate font-semibold">{n.title}</span>
               <code className="truncate font-code text-xs text-textTertiary">{n.slug}</code>
             </span>
-            <span className="flex h-6 shrink-0 items-center whitespace-nowrap max-md:basis-full md:w-16">{n.publishedAt === null && <Chip>draft</Chip>}</span>
+            <span className="flex h-6 shrink-0 items-center whitespace-nowrap max-md:basis-full md:w-24">{n.publishedAt === null ? <Chip>draft</Chip> : <Chip tone="green">published</Chip>}</span>
             <When at={n.publishedAt ?? n.createdAt} />
             <span className="text-textSecondary">{n.actor}</span>
             <span className="ml-auto flex gap-2">
@@ -109,8 +109,11 @@ export function NewsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
   );
 }
 
+const uploadName = (u: BoardUpload) => (u.board !== null && u.post !== null ? `${u.kind} in /${u.board}/ >>${u.post}` : `unposted ${u.kind}`);
+
 export function UploadsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void }) {
   const uploads = usePaged('uploads-note', listUploads, byId, onRefused);
+  const { ask, dialog } = useAsk(onRefused, 'upload-ask', uploads.refresh);
   return (
     <>
       <Bar tabs={tabs} />
@@ -123,7 +126,7 @@ export function UploadsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: (
                 {u.kind === 'image' && at ? <Thumb id={u.id} /> : <Chip>{u.kind}</Chip>}
               </span>
               <When at={u.createdAt} />
-              <span className="ml-auto">
+              <span className="ml-auto flex items-center gap-2">
                 {at ? (
                   <a href={at} onClick={linkClick(at)} className={cn('font-code hover:text-primaryBlue', FOCUS)}>
                     /{u.board}/ &gt;&gt;{u.post}
@@ -131,12 +134,20 @@ export function UploadsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: (
                 ) : (
                   <Chip>unposted</Chip>
                 )}
+                {u.removed ? (
+                  <Chip tone="red">taken down</Chip>
+                ) : (
+                  <Button id={`upload-take-down-${u.id}`} variant="outline-danger" onClick={() => ask({ heading: `take down ${uploadName(u)}?`, yes: 'take down', danger: true, run: () => takeDownUpload(u.id) })}>
+                    take down
+                  </Button>
+                )}
               </span>
             </li>
           );
         })}
       </List>
       <More id="uploads-more" more={uploads.more} busy={uploads.busy} onMore={uploads.next} />
+      {dialog}
       {uploads.notice}
     </>
   );
