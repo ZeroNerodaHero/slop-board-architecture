@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -22,6 +22,7 @@ pub(crate) const FOLLOWER: &str = "beta";
 const FOLLOW_BACKOFF: i64 = 6 * 3600;
 const AUTO: &str = "auto";
 const DEPLOY_LOCKED: i32 = 75;
+const CHECKOUT: &str = include_str!("checkout-release.sh");
 
 pub(crate) struct Seen {
     pub(crate) released: Result<(), &'static str>,
@@ -735,7 +736,8 @@ async fn call_runner(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunErr
         return Err(RunError::Busy);
     }
     if !res.status().is_success() {
-        return Err(RunError::Failed("runner refused".into()));
+        let error = res.json::<Value>().await.ok().and_then(|b| b["error"].as_str().map(str::to_owned)).filter(|e| !e.is_empty() && e.len() <= 200).unwrap_or_else(|| "runner refused".into());
+        return Err(RunError::Failed(error));
     }
     Ok(())
 }
@@ -1230,6 +1232,17 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     let Ok(held) = runner.busy.clone().try_lock_owned() else {
         return Err((StatusCode::LOCKED, Json(json!({ "error": BUSY }))));
     };
+    let lock = match deploy_lock(&runner.root) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => {
+            log::warn!("slot-apply {} {} waits: another deploy holds .deploy.lock", plan.op, plan.version);
+            return Err((StatusCode::LOCKED, Json(json!({ "error": BUSY }))));
+        }
+        Err(e) => {
+            log::warn!("slot-apply {} {}: could not open .deploy.lock: {e}", plan.op, plan.version);
+            return Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "runner refused" }))));
+        }
+    };
     let from = Some(wire.from).filter(|f| slots::version_ok(f));
     let rollback = wire.rollback && from.is_some();
     let auto = wire.by == AUTO;
@@ -1243,6 +1256,8 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     let label = format!("{} {} {} {}", op, slot, version, services.join(","));
     let out = tokio::task::spawn_blocking(move || {
         let _held = held;
+        let _lock = lock;
+        checkout_release(&root, &version)?;
         let mut cmd = std::process::Command::new(&script);
         cmd.arg(&op).arg(&slot).arg(&version);
         for service in &services {
@@ -1259,16 +1274,17 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
         if auto {
             cmd.env("SLOP_DEPLOYER", AUTO);
         }
-        cmd.env_remove("SLOTS_RUNNER_TOKEN")
+        cmd.env("DEPLOY_LOCK_HELD", "1")
+            .env_remove("SLOTS_RUNNER_TOKEN")
             .env_remove("SLOTS_DEPLOY_TOKEN")
             .env("GIT_CONFIG_COUNT", "1")
             .env("GIT_CONFIG_KEY_0", "safe.directory")
             .env("GIT_CONFIG_VALUE_0", &safe);
-        cmd.current_dir(&root).stdin(std::process::Stdio::null()).output()
+        cmd.current_dir(&root).stdin(std::process::Stdio::null()).output().map_err(|_| "runner refused".to_owned())
     })
     .await
     .map_err(|_| "runner refused".to_owned())
-    .and_then(|r| r.map_err(|_| "runner refused".to_owned()))
+    .and_then(|r| r)
     .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": e }))))?;
     if out.status.code() == Some(DEPLOY_LOCKED) {
         log::warn!("slot-apply {} found another deploy running", label);
@@ -1280,6 +1296,47 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     }
     log::info!("slot-apply {} ok in {} ms", label, started.elapsed().as_millis());
     Ok(Json(json!({ "ok": true, "duration_ms": started.elapsed().as_millis() as u64 })))
+}
+
+pub(crate) fn deploy_lock(root: &Path) -> Result<Option<std::fs::File>, std::io::Error> {
+    let file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(root.join(".deploy.lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+pub(crate) fn checkout_release(root: &Path, version: &str) -> Result<(), String> {
+    let safe = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(CHECKOUT)
+        .arg("checkout-release")
+        .arg(version)
+        .env_remove("SLOTS_RUNNER_TOKEN")
+        .env_remove("SLOTS_DEPLOY_TOKEN")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "safe.directory")
+        .env("GIT_CONFIG_VALUE_0", &safe)
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|_| format!("the edge checkout could not move to {version}, nothing ran"))?;
+    let said = tail(&out.stderr);
+    if out.status.success() {
+        if !said.is_empty() {
+            log::info!("checkout {version}: {said}");
+        }
+        return Ok(());
+    }
+    log::warn!("checkout {version} failed ({}): {said}", out.status);
+    Err(match out.status.code() {
+        Some(3) => format!("the edge could not fetch {version}, nothing ran"),
+        Some(4) => format!("{version} is not in origin, nothing ran"),
+        Some(5) => "the edge checkout has local changes, nothing ran".to_owned(),
+        _ => format!("the edge checkout could not move to {version}, nothing ran"),
+    })
 }
 
 pub(crate) fn tail(bytes: &[u8]) -> String {
@@ -2581,6 +2638,70 @@ mod tests {
         assert!(lines[2].starts_with("promote main v903 from= rollback= by="), "a bad from is dropped and so is the rollback: {}", lines[2]);
         assert!(!lines[2].contains("someone"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git").args(["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "init.defaultBranch=main"]).args(args).current_dir(dir).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    fn tag_with_script(work: &std::path::Path, tag: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let script = work.join("scripts").join("slot-apply.sh");
+        std::fs::write(&script, format!("#!/bin/sh\necho \"{tag} $3 lock=$DEPLOY_LOCK_HELD\" >> \"$(dirname \"$0\")/../ran\"\n")).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git(work, &["add", "-A"]);
+        git(work, &["commit", "-q", "-m", tag]);
+        git(work, &["tag", tag]);
+        git(work, &["push", "-q", "origin", "main", tag]);
+    }
+
+    #[tokio::test]
+    async fn the_runner_checks_out_the_tag_it_deploys_before_any_script() {
+        let base_dir = test_dir("checkout-runner");
+        let origin = base_dir.join("origin.git");
+        let work = base_dir.join("work");
+        let root = base_dir.join("edge");
+        std::fs::create_dir_all(&origin).unwrap();
+        std::fs::create_dir_all(work.join("scripts")).unwrap();
+        git(&origin, &["init", "-q", "--bare"]);
+        git(&work, &["init", "-q"]);
+        git(&work, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        tag_with_script(&work, "v901");
+        git(&base_dir, &["clone", "-q", origin.to_str().unwrap(), root.to_str().unwrap()]);
+        tag_with_script(&work, "v902");
+        std::fs::write(work.join("main-only"), "x").unwrap();
+        git(&work, &["add", "-A"]);
+        git(&work, &["commit", "-q", "-m", "after v902"]);
+        git(&work, &["push", "-q", "origin", "main"]);
+        let base = listen(runner_router("runner-token-0123456789abcdef0123".into(), root.clone())).await;
+        let send = |body: Value| {
+            let base = base.clone();
+            async move {
+                let res = http().post(&base).bearer_auth("runner-token-0123456789abcdef0123").json(&body).send().await.unwrap();
+                let code = res.status().as_u16();
+                (code, res.json::<Value>().await.unwrap_or(Value::Null)["error"].as_str().unwrap_or_default().to_owned())
+            }
+        };
+        assert_eq!(send(json!({ "op": "promote", "slot": "main", "version": "v902", "services": ["api"], "from": "v901" })).await.0, 200);
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]), git(&work, &["rev-parse", "v902^{commit}"]), "the tag, not main");
+        assert_eq!(send(json!({ "op": "promote", "slot": "main", "version": "v901", "services": ["api"], "from": "v902", "rollback": true })).await.0, 200);
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]), git(&work, &["rev-parse", "v901^{commit}"]), "a rollback checks out the older tag");
+        assert_eq!(send(json!({ "op": "slot", "slot": "beta", "version": "v902", "services": ["api"] })).await.0, 200);
+        std::fs::write(root.join("scripts").join("slot-apply.sh"), "#!/bin/sh\necho edited >> \"$(dirname \"$0\")/../ran\"\n").unwrap();
+        let (code, error) = send(json!({ "op": "promote", "slot": "main", "version": "v901", "services": ["api"] })).await;
+        assert_eq!((code, error.as_str()), (503, "the edge checkout has local changes, nothing ran"));
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]), git(&work, &["rev-parse", "v902^{commit}"]), "a dirty checkout stays where it is");
+        git(&root, &["checkout", "-q", "--", "."]);
+        let (code, error) = send(json!({ "op": "promote", "slot": "main", "version": "v999", "services": ["api"] })).await;
+        assert_eq!((code, error.as_str()), (503, "v999 is not in origin, nothing ran"));
+        let held = deploy_lock(&root).unwrap().expect("the test takes the lock");
+        assert_eq!(send(json!({ "op": "slot", "slot": "beta", "version": "v901", "services": ["api"] })).await.0, 423);
+        drop(held);
+        let ran = std::fs::read_to_string(root.join("ran")).unwrap();
+        assert_eq!(ran, "v902 v902 lock=1\nv901 v901 lock=1\nv902 v902 lock=1\n");
+        let _ = std::fs::remove_dir_all(&base_dir);
     }
 
     #[tokio::test]

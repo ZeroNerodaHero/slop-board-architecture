@@ -98,6 +98,17 @@ exit 0
 SH
 chmod +x "$A/scripts/slot-apply.sh" "$A/scripts/deploy.sh" "$A/bin/ssh"
 printf 'SLOTS_NODE_SSH=node1\nSLOTS_NODE_DIR=STREAM/x\n' > "$A/.env"
+gitq() { git -C "$A" -c user.email=t@example.com -c user.name=t "$@"; }
+gitq init -q
+gitq add scripts
+gitq commit -q -m v809
+gitq tag v809
+echo x > "$A/scripts/marker"
+gitq add scripts
+gitq commit -q -m v810
+gitq tag v810
+C809="$(gitq rev-parse v809)"
+C810="$(gitq rev-parse v810)"
 apply() { (cd "$A" && PATH="$A/bin:$D/bin:$PATH" FAKE_STATE="$D/state" FAKE_LOG="$D/log" ./scripts/slot-apply.sh "$@"); }
 reset
 code=0; out="$(apply promote main v810 frontend api chat 2>&1)" || code=$?
@@ -109,6 +120,14 @@ reset nodepull
 apply promote main v810 frontend api chat >/dev/null 2>&1 || bad "promote with the images there"
 is_eq "pull, edge, roll, then the prune" "$(sed -E 's/.*(--pull|--images|--roll| prune).*/\1/' "$D/log" | xargs)" "--pull --images --roll prune"
 has "the pull names the version" "$(cat "$D/log")" "slop-node --pull v810"
+has "the node checks out the tag's commit first" "$(cat "$D/log")" "sudo git checkout -q --detach $C810 && sudo ./scripts/slop-node --pull v810"
+has "and refuses a node with local changes" "$(cat "$D/log")" "the node checkout has local changes"
+lacks "never whatever main is" "$(cat "$D/log")" "git pull"
+reset nodepull
+code=0; out="$(apply promote main v811 frontend api 2>&1)" || code=$?
+is_eq "a version not in this checkout fails" "$code" 1
+has "and says so" "$out" "v811 is not in this checkout, nothing changed"
+is_eq "and nothing went to the node" "$(grep -c '^ssh' "$D/log")" 0
 reset
 apply main main v810 voice >/dev/null 2>&1 || bad "a voice only run"
 lacks "voice alone needs no node pull" "$(cat "$D/log")" "--pull"
@@ -157,6 +176,12 @@ SLOT_FROM=v810 SLOT_ROLLBACK=1 apply promote main v809 frontend admin-web blog >
 has "a rollback puts admin back on the kept images" "$(cat "$D/log")" "sudo ./scripts/deploy.sh admin rollback v809"
 has "and blog" "$(cat "$D/log")" "./scripts/deploy.sh blog rollback v809"
 lacks "a rollback builds nothing" "$(cat "$D/log")" "admin deploy"
+reset nodepull
+SLOT_FROM=v810 SLOT_ROLLBACK=1 apply promote main v809 frontend api >/dev/null 2>&1 || bad "a rollback with a roll"
+has "a rollback checks out the older tag on the node" "$(cat "$D/log")" "sudo git checkout -q --detach $C809 && sudo ./scripts/slop-node --pull v809"
+reset nodepull
+SLOT_FROM=v809 apply promote main v810 admin-api >/dev/null 2>&1 || bad "admin alone"
+has "admin alone checks out the tag before it builds" "$(cat "$D/log")" "sudo git checkout -q --detach $C810 && sudo ./scripts/deploy.sh admin keep v809"
 reset nodepull
 apply promote main v810 frontend api >/dev/null 2>&1 || bad "a promote without admin"
 lacks "admin and blog only when named" "$(cat "$D/log")" "deploy.sh admin"

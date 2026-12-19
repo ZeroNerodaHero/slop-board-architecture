@@ -741,8 +741,15 @@ node_pages() {
   local to dir
   to="$(env_file_value NODE_PAGES_SSH)"; to="${to:-thinkpad}"
   dir="$(env_file_value NODE_PAGES_DIR)"; dir="${dir:-STREAM/slop-stream-architecture}"
+  local ref="$TAG" commit
+  case "$TAG" in v*) ref="refs/tags/$TAG" ;; esac
+  commit="$(git rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)"
+  if [ -z "$commit" ]; then
+    warn "$TAG is not in this checkout, so $to still has its old pages. git fetch --tags, then: ssh $to 'cd $dir && sudo ./scripts/slop-node --pages $TAG'"
+    return 0
+  fi
   say "publishing pages $TAG on $to too, for the html its api serves"
-  if ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "cd $dir && sudo git pull --ff-only -q && sudo ./scripts/slop-node --pages $TAG"; then
+  if ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "cd $dir && sudo git fetch -q --tags origin && test -z \"\$(sudo git status --porcelain --untracked-files=no)\" && sudo git checkout -q --detach $commit && sudo ./scripts/slop-node --pages $TAG"; then
     return 0
   fi
   warn "$to still has its old pages, so its api serves an old bundle until: ssh $to 'cd $dir && sudo ./scripts/slop-node --pages $TAG'"

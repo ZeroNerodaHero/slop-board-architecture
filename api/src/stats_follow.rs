@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::live_follow::vnum;
-use crate::slot_ctl::{Runner, BUSY};
+use crate::slot_ctl::{deploy_lock, Runner, BUSY};
 
 pub(crate) const HEALTH_URL: &str = "http://127.0.0.1:3002/health";
 pub(crate) const SWAP_WAIT: Duration = Duration::from_secs(60);
@@ -163,14 +163,6 @@ pub(crate) struct Ask {
     sign_ins: Vec<String>,
 }
 
-fn deploy_lock(root: &Path) -> Result<Option<std::fs::File>, std::io::Error> {
-    let file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(root.join(".deploy.lock"))?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-        Err(std::fs::TryLockError::Error(e)) => Err(e),
-    }
-}
 
 fn refuse(code: StatusCode, error: &str) -> (StatusCode, Json<Value>) {
     (code, Json(json!({ "error": error })))
@@ -219,6 +211,12 @@ pub(crate) async fn last(State(runner): State<Arc<Runner>>, headers: HeaderMap) 
     runner.signed_in(&headers)?;
     let run = runner.stats.lock().unwrap_or_else(|e| e.into_inner()).clone();
     Ok(Json(serde_json::to_value(run).unwrap_or(Value::Null)))
+}
+
+async fn checkout(root: &Path, version: &str) -> Result<(), String> {
+    let root = root.to_owned();
+    let version = version.to_owned();
+    tokio::task::spawn_blocking(move || crate::slot_ctl::checkout_release(&root, &version)).await.map_err(|_| "the edge checkout did not move, nothing ran".to_owned())?
 }
 
 async fn script(root: &Path, op: &str, version: &str, from: &str) -> Result<i32, String> {
@@ -277,6 +275,9 @@ fn bad_setting(code: i32) -> Option<&'static str> {
 
 async fn swap(runner: &Runner, ask: &Ask) -> Run {
     let done = |status: &str, error: &str| Run::new(&ask.version, &ask.from, status, error);
+    if let Err(e) = checkout(&runner.root, &ask.version).await {
+        return done("failed", &e);
+    }
     let why = match script(&runner.root, "swap", &ask.version, &ask.from).await {
         Err(e) => return done("failed", &e),
         Ok(NOTHING_CHANGED) => return done("failed", "stopped before the switch, nothing changed"),
@@ -288,6 +289,9 @@ async fn swap(runner: &Runner, ask: &Ask) -> Run {
         },
         Ok(code) => format!("the switch failed ({code})"),
     };
+    if let Err(e) = checkout(&runner.root, &ask.from).await {
+        log::warn!("stats rollback to {} runs the {} scripts: {e}", ask.from, ask.version);
+    }
     let back = match script(&runner.root, "rollback", &ask.from, &ask.version).await {
         Ok(0) => healthy(runner, &ask.from, &ask.sign_ins).await,
         Ok(code) => Err(format!("exit {code}")),
