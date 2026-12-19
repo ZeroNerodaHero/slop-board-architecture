@@ -68,8 +68,8 @@ test('the page hands the box its title and post limit', () => {
 
 test('new thread copy is lowercase and short', () => {
   const words = [
-    'new thread', 'subject', 'post', 'media', 'drop or paste anywhere', 'no media', 'add image', 'add image or video', 'add file', 'record voice',
-    'stop recording', 'clear media', 'remove', 'post as', 'anon', 'preview',
+    'new thread', 'subject', 'post', 'media', 'drop or paste anywhere', 'add media', 'add more', 'image', 'video', 'file', 'voice',
+    'up to ', ' images', 'one file or voice clip', 'stop recording', 'clear media', 'back', 'play', 'pause', 'remove', 'post as', 'anon', 'preview',
     'anonymous', 'just now', 'post goes here', 'subject needed', 'image or video needed', 'stop recording first', 'cancel', 'start thread', 'drop to attach'
   ]
   for (const w of words) {
@@ -215,7 +215,8 @@ test('a send that cannot get a human token ends with words in the notice', () =>
 test('clear media and the voice x clear an old error, like a file x does', () => {
   const clear = compose.slice(compose.indexOf('const clearFiles = () => {'), compose.indexOf('const removeFile = '))
   assert.match(clear, /if \(mode === 'thread'\) setFlash\(null\)/)
-  assert.match(dialog, /<TileRemove\s+onRemove=\{\(\) => \{\s+recorder\.cancel\(\)\s+draft\.setFlash\(null\)\s+\}\}/)
+  assert.match(dialog, /<TileRemove\s+onRemove=\{\(\) => \{\s+recorder\.cancel\(\)\s+onCalm\(\)\s+\}\}/)
+  assert.match(dialog, /onCalm=\{\(\) => draft\.setFlash\(null\)\}/)
 })
 
 test('on phones the footer band above the buttons is the one-line notice slot', () => {

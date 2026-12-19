@@ -183,7 +183,8 @@ test('a post is anonymous or the account, with one toggle', () => {
 test('opening post requires an image or a video while replies do not', () => {
   assert.match(compose, /mode === 'thread' \? files\.length > 0/)
   assert.match(compose, /mode === 'thread' && !leadsThread\(files\)/)
-  assert.match(compose, /MAX_CHAT_IMAGES - kept\.filter\(\(item\) => item\.kind === 'image'\)\.length/)
+  assert.match(compose, /images: THREAD_IMAGES,\s+single: true,/)
+  assert.match(compose, /images - kept\.filter\(\(item\) => item\.kind === 'image'\)\.length/)
   assert.match(compose, /id=\{`\$\{id\}-send`\}/)
   assert.match(compose, /disabled=\{!ready\}/)
 })
