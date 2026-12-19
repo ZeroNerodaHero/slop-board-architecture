@@ -5036,7 +5036,7 @@ mod tests {
         let db = s.db.clone();
         let tid = anon_thread(&db, "frn").await;
         let (asker, target) = two_people(&db, "frn").await;
-        sqlx::query("UPDATE users SET password_hash = 'x' WHERE id = $1").bind(target.id).execute(&db).await.unwrap();
+        sqlx::query("UPDATE users SET password_hash = 'x', notify = '{\"follow\": false}'::jsonb WHERE id = $1").bind(target.id).execute(&db).await.unwrap();
         let asker_hash = poster_from(&HeaderMap::new(), Some(&asker), false).unwrap().unwrap().hash;
         let id: Uuid = sqlx::query_scalar("INSERT INTO board_anon_requests (thread_id, to_public_id, from_hash, to_hash, from_user, to_user) VALUES ($1, 1, $2, '\x0badc0de', $3, $4) RETURNING id")
             .bind(tid)

@@ -189,7 +189,7 @@ async fn friend_ask_row(s: &AppState, to: Uuid, request: Uuid, from: Uuid) -> Re
     let row: Option<(i64, i64)> = sqlx::query_as(
         "INSERT INTO notifications (user_id, kind, actor_id, text)
          SELECT u.id, 'friend_ask', $3, $2 FROM users u
-         WHERE u.id = $1 AND u.password_hash IS NOT NULL AND COALESCE((u.notify->>'follow')::boolean, true)
+         WHERE u.id = $1 AND u.password_hash IS NOT NULL
          RETURNING id, (EXTRACT(EPOCH FROM at) * 1000)::bigint",
     )
     .bind(to)
