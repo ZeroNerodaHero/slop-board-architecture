@@ -74,7 +74,14 @@ import { useVoiceRecorder, type RecordedClip } from '@/shared-components/useVoic
 import { HUMAN_GONE, useHumanTokens } from '@/app/board/human'
 import { cn } from '@/utils/cn'
 
-const REPLY_CHIP = cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, 'w-28 py-0 max-md:w-24')
+const CHIP = {
+  reply: {
+    box: cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, 'py-0 max-md:after:inset-x-0 bubble:max-md:after:inset-x-0'),
+    fit: 'w-auto max-w-28 max-md:max-w-24',
+    wide: 'w-28 max-md:w-24'
+  },
+  thread: { box: 'h-[30px] py-0', fit: 'w-auto max-w-36', wide: 'w-36' }
+}
 const SEND = cn('h-8 w-8 shrink-0 px-0 py-0', FIELD_BUTTON, FIELD_BUTTON_SQUARE)
 const STALE_UPLOAD = new Set(['image', 'audio', 'file'].flatMap((kind) => [`${kind}_missing`, `${kind}_used`, `${kind}_not_yours`]))
 
@@ -210,8 +217,26 @@ function useAccount(): Account | null {
   return { name: me, avatar }
 }
 
-function PostAsChip({ id, board, me, account, shown, className }: { id: string; board: string; me: unknown; account: Account | null; shown: Shown; className?: string }) {
+function PostAsChip({
+  id,
+  board,
+  me,
+  account,
+  shown,
+  stored,
+  size
+}: {
+  id: string
+  board: string
+  me: unknown
+  account: Account | null
+  shown: Shown
+  stored: boolean
+  size: keyof typeof CHIP
+}) {
   const words = chipWords(me, shown)
+  const [wide] = useState(stored)
+  const [tapped, setTapped] = useState(false)
   return (
     <Button
       id={id}
@@ -220,11 +245,15 @@ function PostAsChip({ id, board, me, account, shown, className }: { id: string; 
       aria-pressed={shown !== null}
       aria-label={words.label}
       disabled={!words.can}
-      onClick={() => togglePostAs(board, me, shown)}
+      onClick={() => {
+        setTapped(true)
+        togglePostAs(board, me, shown)
+      }}
       className={cn(
-        'shrink-0 justify-start gap-1.5 px-2 text-xs font-normal text-textSecondary hover:text-textPrimary disabled:cursor-default disabled:text-textTertiary disabled:opacity-100',
-        shown !== null && 'border-primaryBlue text-primaryBlue hover:text-primaryBlue',
-        className
+        CHIP[size].box,
+        'shrink-0 justify-start gap-1.5 border-transparent bg-backgroundTertiary pl-1.5 pr-2.5 text-xs font-normal hover:border-secondaryStroke hover:bg-backgroundTertiary disabled:cursor-default disabled:opacity-100 disabled:hover:border-transparent disabled:hover:bg-backgroundTertiary bubble:border-transparent bubble:bg-backgroundTertiary bubble:hover:border-secondaryStroke',
+        shown === null ? 'text-textSecondary hover:text-textPrimary disabled:text-textTertiary' : 'text-textPrimary hover:text-textPrimary',
+        wide && !tapped ? CHIP[size].wide : CHIP[size].fit
       )}
     >
       {shown !== null && account ? (
@@ -415,6 +444,7 @@ function useDraft({
     account,
     me,
     shown,
+    stored,
     text,
     setText,
     files,
@@ -461,7 +491,7 @@ function BoardComposer({
   onClearReply?: () => void
   onSend: (draft: Draft, asAccount: () => Promise<boolean>) => Promise<unknown>
 }) {
-  const { account, me, shown, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, over } =
+  const { account, me, shown, stored, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, over } =
     useDraft({ mode, board, seed, take, onSend })
   const textRef = useRef<ComposerElement | null>(null)
   const trayOpen = files.length > 0
@@ -588,7 +618,7 @@ function BoardComposer({
         }
         attach={
           <>
-            <PostAsChip id={`${id}-as`} board={board} me={me} account={account} shown={shown} className={REPLY_CHIP} />
+            <PostAsChip id={`${id}-as`} board={board} me={me} account={account} shown={shown} stored={stored} size="reply" />
             <AttachMenu
             id={`${id}-attach`}
             className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
@@ -662,7 +692,6 @@ function BoardComposer({
 const LABEL = 'mb-1 flex h-4 items-center justify-between font-code text-[11px] text-textTertiary'
 const ICON_SM = 'h-[30px] w-[30px] p-0 max-md:h-11 max-md:w-11'
 const FORMAT_BUTTON = 'h-[30px] py-0 text-xs font-normal text-textSecondary hover:text-textPrimary'
-const THREAD_CHIP = 'h-[30px] w-36 py-0'
 const TEXT_TILE = 'flex h-full w-full flex-col items-center justify-center font-code text-[10px] leading-[normal] text-textSecondary'
 
 function TileRemove({ onRemove }: { onRemove: () => void }) {
@@ -972,7 +1001,7 @@ export function NewThreadDialog({
               <div className="flex h-[30px] items-center justify-between max-md:h-11">
                 <div className="flex items-center">
                   <span aria-hidden className="mr-2 font-code text-[11px] text-textTertiary">post as</span>
-                  <PostAsChip id="thread-as" board={board} me={draft.me} account={draft.account} shown={draft.shown} className={THREAD_CHIP} />
+                  <PostAsChip id="thread-as" board={board} me={draft.me} account={draft.account} shown={draft.shown} stored={draft.stored} size="thread" />
                 </div>
                 <FormatButton id="thread-format" className={FORMAT_BUTTON} />
               </div>
