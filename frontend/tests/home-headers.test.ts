@@ -32,7 +32,7 @@ test('the home groups heading pill is the link, with a trailing arrow and a tool
   const arrow = block(home, 'const TITLE_ARROW', ';\n');
   assert.match(arrow, /group-hover\/title:text-textPrimary/);
   assert.doesNotMatch(arrow, /translate|transition-/);
-  assert.match(part, /flex h-16 w-fit items-center gap-2 max-md:static/);
+  assert.match(part, /flex h-12 w-fit bubble:h-14 bubble:pt-2 items-center gap-2 max-md:static/);
 });
 
 test('only the heading pill links out to /groups', () => {
@@ -61,10 +61,10 @@ test('home and the section header share one section title module', () => {
 
 test('home, groups and a group room share one page container and header row', () => {
   assert.match(frame, /const SHELL = 'mx-auto w-full max-w-\[1600px\] px-6 pb-10 max-md:px-4';/);
-  assert.match(frame, /const SHELL_ROW = 'sticky top-\[var\(--banner-h,0px\)\] z-30 flex h-16 items-center gap-4 bg-background py-3';/);
+  assert.match(frame, /const SHELL_ROW = 'sticky top-\[var\(--banner-h,0px\)\] z-30 flex h-12 items-center gap-4 bg-background bubble:h-14 bubble:pt-2';/);
   const row = block(frame, 'function ShellRow(', '\n}\n');
   assert.match(row, /<div className="ml-auto flex shrink-0 items-center gap-2">\s*\{end\}\s*<TopActions \/>/);
-  assert.doesNotMatch(block(frame, '  if (shell) {', '\n  }\n'), /BUBBLE_HEADER|flex-wrap|min-h-16|border-b /);
+  assert.doesNotMatch(block(frame, '  if (shell) {', '\n  }\n'), /BUBBLE_HEADER|flex-wrap|min-h-12|border-b /);
   assert.match(home, /<PageFrame wide shell fit>/);
   const room = read('app/explore/ServerRoom.tsx');
   assert.equal(room.match(/<PageFrame\s+wide\s+fluid\s+shell\b/g)?.length, 2);
@@ -86,18 +86,18 @@ test('the section header is a segmented pill: a back to home segment, a divider 
   const crumb = block(frame, 'function SectionCrumb(', '\n}\n');
   assert.match(crumb, /<nav aria-label="breadcrumb" className=\{cn\(CRUMB, className\)\}>/);
   assert.match(crumb, /<Tooltip content="back to home">\s*<Link id="home" to="\/" aria-label="back to home" className=\{CRUMB_HOME\}>/);
-  assert.match(crumb, /<RiArrowLeftLine aria-hidden size=\{20\}/);
-  assert.match(block(frame, 'const CRUMB_HOME =', 'const CRUMB_DIVIDER'), /gap-1\.5 rounded-l-control pl-3 pr-3\.5 text-xl font-semibold leading-tight text-textSecondary/);
-  assert.match(crumb, /<h1 id=\{titleId\} aria-current="page" className="[^"]*text-xl font-semibold leading-tight"/);
+  assert.match(crumb, /<RiArrowLeftLine aria-hidden size=\{RAIL_ICON\}/);
+  assert.match(block(frame, 'const CRUMB_HOME =', 'const CRUMB_DIVIDER'), /gap-1\.5 rounded-l-control pl-2\.5 pr-3 text-lg font-semibold leading-tight text-textSecondary/);
+  assert.match(crumb, /<h1 id=\{titleId\} aria-current="page" className="[^"]*text-lg font-semibold leading-tight"/);
   assert.match(crumb, /<span className="max-md:hidden">home<\/span>/);
   assert.match(crumb, /<span aria-hidden className=\{CRUMB_DIVIDER\} \/>\s*<h1 id=\{titleId\} aria-current="page"/);
   assert.doesNotMatch(crumb, /SECTION_DOT|rounded-control', |gap-2/);
   assert.doesNotMatch(crumb, /shadow|ring-|title=|SECTION_TITLE|SECTION_LINE|font-normal text-textTertiary">\s*\//);
   const crumbCss = block(frame, 'const CRUMB =', 'function SectionCrumb(');
-  assert.match(crumbCss, /h-\[37px\][^']*rounded-control border border-primaryStroke[^']*bubble:border-transparent bubble:bg-backgroundTertiary/);
+  assert.match(crumbCss, /h-8 w-fit[^']*rounded-control border border-primaryStroke[^']*bubble:border-transparent bubble:bg-backgroundTertiary/);
   assert.match(crumbCss, /rounded-l-control[^"]*hover:bg-backgroundTertiary[^"]*active:scale-\[0\.97\][^"]*focus-visible:outline-primaryBlue[^"]*bubble:hover:bg-secondaryStroke/);
-  assert.match(crumbCss, /max-md:w-\[35px\][^"]*max-md:after:-inset-\[5px\]/);
-  assert.match(crumbCss, /const CRUMB_DIVIDER = 'my-2 w-px[^']*bg-primaryStroke[^']*group-has-\[#home:hover\]\/crumb:opacity-0/);
+  assert.match(crumbCss, /max-md:w-8[^"]*max-md:after:-inset-1\.5/);
+  assert.match(crumbCss, /const CRUMB_DIVIDER = 'my-1\.5 w-px[^']*bg-primaryStroke[^']*group-has-\[#home:hover\]\/crumb:opacity-0/);
   assert.doesNotMatch(crumbCss, /shadow|ring-|cursor-pointer|scale-(?!\[0\.97\]|100)/);
   const mobile = block(frame, '  if (mobile) {', '\n  if (person) {');
   assert.match(mobile, /\{title && !section && !homeInActions && !homeByEnd && <MobileHomeLink \/>\}/);

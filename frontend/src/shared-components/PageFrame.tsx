@@ -7,6 +7,7 @@ import { useBackTarget } from '@/infra/back-trail';
 import { useIsMobile } from '@/infra/mobile';
 import { store } from '@/infra/store';
 import { buttonClassName } from '@/shared-components/Button';
+import { RAIL_BUTTON, RAIL_ICON } from '@/shared-components/FriendsSkeleton';
 import { NotificationsBell } from '@/shared-components/NotificationsBell';
 import { type Section } from '@/shared-components/section';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -36,26 +37,14 @@ interface PageFrameProps {
   children: ReactNode;
 }
 
-export function HomeLink({
-  reload = false,
-  square = false,
-  className,
-  to,
-  viewTransition
-}: {
-  reload?: boolean;
-  square?: boolean;
-  className?: string;
-  to?: string;
-  viewTransition?: boolean;
-}) {
-  if (to) return <HomeAnchor to={to} label="back" square={square} className={className} viewTransition={viewTransition} />;
-  return reload ? <HomeAnchor to="/" label="home" reload square={square} className={className} /> : <BackLink square={square} className={className} />;
+export function HomeLink({ reload = false, className, to, viewTransition }: { reload?: boolean; className?: string; to?: string; viewTransition?: boolean }) {
+  if (to) return <HomeAnchor to={to} label="back" className={className} viewTransition={viewTransition} />;
+  return reload ? <HomeAnchor to="/" label="home" reload className={className} /> : <BackLink className={className} />;
 }
 
-function BackLink({ square, className }: { square: boolean; className?: string }) {
+function BackLink({ className }: { className?: string }) {
   const back = useBackTarget();
-  return <HomeAnchor to={back.to} label={back.label} onClick={back.onClick} square={square} className={className} />;
+  return <HomeAnchor to={back.to} label={back.label} onClick={back.onClick} className={className} />;
 }
 
 function HomeAnchor({
@@ -63,7 +52,6 @@ function HomeAnchor({
   label,
   reload = false,
   onClick,
-  square,
   className,
   viewTransition
 }: {
@@ -71,7 +59,6 @@ function HomeAnchor({
   label: string;
   reload?: boolean;
   onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
-  square: boolean;
   className?: string;
   viewTransition?: boolean;
 }) {
@@ -85,9 +72,9 @@ function HomeAnchor({
       preventScrollReset={viewTransition || undefined}
       reloadDocument={reload || undefined}
       data-prefetch={reload ? 'off' : undefined}
-      className={buttonClassName('secondary', cn('shrink-0 gap-1 text-sm', square ? 'h-10 w-10 p-0' : 'px-3 py-1.5', className))}
+      className={buttonClassName('secondary', cn('shrink-0', RAIL_BUTTON, className))}
     >
-      <RiArrowLeftSLine aria-hidden size={square ? 20 : 18} />
+      <RiArrowLeftSLine aria-hidden size={RAIL_ICON} />
     </Link>
   );
 }
@@ -110,22 +97,22 @@ function MobileHomeLink({ caret = false, to, viewTransition }: { caret?: boolean
 }
 
 const CRUMB =
-  'group/crumb flex h-[37px] w-fit shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary bubble:border-transparent bubble:bg-backgroundTertiary';
+  'group/crumb flex h-8 w-fit shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary bubble:border-transparent bubble:bg-backgroundTertiary';
 const CRUMB_HOME =
-  "relative flex shrink-0 items-center gap-1.5 rounded-l-control pl-3 pr-3.5 text-xl font-semibold leading-tight text-textSecondary transition-[background-color,color,transform] duration-100 hover:bg-backgroundTertiary hover:text-textPrimary active:scale-[0.97] focus-visible:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue motion-reduce:active:scale-100 bubble:hover:bg-secondaryStroke max-md:w-[35px] max-md:justify-center max-md:px-0 max-md:after:absolute max-md:after:-inset-[5px] max-md:after:content-['']";
-const CRUMB_DIVIDER = 'my-2 w-px shrink-0 bg-primaryStroke transition-opacity duration-100 group-has-[#home:hover]/crumb:opacity-0 bubble:bg-secondaryStroke';
+  "relative flex shrink-0 items-center gap-1.5 rounded-l-control pl-2.5 pr-3 text-lg font-semibold leading-tight text-textSecondary transition-[background-color,color,transform] duration-100 hover:bg-backgroundTertiary hover:text-textPrimary active:scale-[0.97] focus-visible:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue motion-reduce:active:scale-100 bubble:hover:bg-secondaryStroke max-md:w-8 max-md:justify-center max-md:px-0 max-md:after:absolute max-md:after:-inset-1.5 max-md:after:content-['']";
+const CRUMB_DIVIDER = 'my-1.5 w-px shrink-0 bg-primaryStroke transition-opacity duration-100 group-has-[#home:hover]/crumb:opacity-0 bubble:bg-secondaryStroke';
 
 function SectionCrumb({ titleId, title, className }: { titleId?: string; title: ReactNode; className?: string }) {
   return (
     <nav aria-label="breadcrumb" className={cn(CRUMB, className)}>
       <Tooltip content="back to home">
         <Link id="home" to="/" aria-label="back to home" className={CRUMB_HOME}>
-          <RiArrowLeftLine aria-hidden size={20} className="shrink-0" />
+          <RiArrowLeftLine aria-hidden size={RAIL_ICON} className="shrink-0" />
           <span className="max-md:hidden">home</span>
         </Link>
       </Tooltip>
       <span aria-hidden className={CRUMB_DIVIDER} />
-      <h1 id={titleId} aria-current="page" className="flex items-center whitespace-nowrap pl-3.5 pr-4 text-xl font-semibold leading-tight">
+      <h1 id={titleId} aria-current="page" className="flex items-center whitespace-nowrap pl-3 pr-3.5 text-lg font-semibold leading-tight">
         {title}
       </h1>
     </nav>
@@ -145,7 +132,9 @@ function TopActions({ bell = true, home = false, backTo, viewTransition }: { bel
 }
 
 const SHELL = 'mx-auto w-full max-w-[1600px] px-6 pb-10 max-md:px-4';
-const SHELL_ROW = 'sticky top-[var(--banner-h,0px)] z-30 flex h-16 items-center gap-4 bg-background py-3';
+const SHELL_ROW = 'sticky top-[var(--banner-h,0px)] z-30 flex h-12 items-center gap-4 bg-background bubble:h-14 bubble:pt-2';
+const TITLE = 'min-w-0 truncate text-lg font-semibold leading-tight';
+const BOARD_TITLE = 'flex h-8 min-w-0 items-center gap-2 text-lg font-semibold leading-[1]';
 const SHELL_LINE =
   'after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-primaryStroke bubble:after:content-none bubble:before:absolute bubble:before:-inset-x-3 bubble:before:bottom-0 bubble:before:top-2 bubble:before:-z-10 bubble:before:rounded-panel bubble:before:bg-backgroundSecondary';
 
@@ -281,7 +270,7 @@ export function PageFrame({
         >
           <header
             className={cn(
-              'flex min-h-[calc(4rem+var(--safe-top,0px))] items-center gap-1 border-b border-primaryStroke bg-background pb-2.5 pt-[calc(0.625rem+var(--safe-top,0px))]',
+              'flex min-h-[calc(3.5rem+var(--safe-top,0px))] items-center gap-1 border-b border-primaryStroke bg-background pb-1.5 pt-[calc(0.375rem+var(--safe-top,0px))]',
               bleed && 'px-4'
             )}
           >
@@ -298,15 +287,15 @@ export function PageFrame({
                 <p className="truncate text-xs leading-4 text-textSecondary">{mobileSub}</p>
               </div>
             ) : headed && boardHead ? (
-              <h1 id={titleId} className="flex h-10 min-w-0 flex-1 items-center gap-2 leading-[1]">
+              <h1 id={titleId} className={cn(BOARD_TITLE, 'flex-1')}>
                 {named}
               </h1>
             ) : headed ? (
-              <h1 id={titleId} className="min-w-0 flex-1 truncate text-xl font-semibold leading-tight">
+              <h1 id={titleId} className={cn(TITLE, 'flex-1')}>
                 {named}
               </h1>
             ) : (
-              <p aria-hidden className="min-w-0 flex-1 truncate text-xl font-semibold leading-tight">
+              <p aria-hidden className={cn(TITLE, 'flex-1')}>
                 {part}
               </p>
             )}
@@ -335,7 +324,7 @@ export function PageFrame({
           ref={headerRef}
           className={cn('sticky top-[var(--banner-h,0px)] z-30 mb-2 flex min-h-14 items-center gap-3 border-b border-primaryStroke bg-background py-2', BUBBLE_HEADER)}
         >
-          <HomeLink square />
+          <HomeLink />
           {mobileStart}
           <div className="min-w-0 flex-1">
             <h1 id={titleId} className="truncate text-base font-medium leading-tight">
@@ -384,19 +373,12 @@ export function PageFrame({
       >
         <ShellRow
           headerRef={headerRef}
-          className={cn(titled ? cn('mb-6', SHELL_LINE) : '-mb-16', fit && 'md:top-0 md:shrink-0')}
+          className={cn(titled ? cn('mb-6', SHELL_LINE) : '-mb-12 bubble:-mb-14', fit && 'md:top-0 md:shrink-0')}
           start={
             title && (
-              <div className="flex min-w-0 items-center gap-4">
+              <div className="flex min-w-0 items-center gap-3">
                 <HomeLink to={backTo} viewTransition={viewTransition} />
-                <h1
-                  id={titleId}
-                  className={
-                    boardHead
-                      ? 'flex h-10 min-w-0 items-center gap-2 leading-[1]'
-                      : 'min-w-0 truncate border-l-4 border-primaryBlue pl-3 text-[1.75rem] font-semibold leading-tight'
-                  }
-                >
+                <h1 id={titleId} className={boardHead ? BOARD_TITLE : TITLE}>
                   {title}
                 </h1>
               </div>
@@ -414,14 +396,14 @@ export function PageFrame({
       <header
         ref={headerRef}
         className={cn(
-          'sticky top-[var(--banner-h,0px)] z-30 flex items-center gap-4 bg-background py-3',
-          titled ? cn('mb-6 min-h-16 flex-wrap border-b border-primaryStroke', BUBBLE_HEADER) : 'h-16 -mb-16'
+          'sticky top-[var(--banner-h,0px)] z-30 flex items-center gap-4 bg-background py-2',
+          titled ? cn('mb-6 min-h-12 border-b border-primaryStroke', BUBBLE_HEADER) : 'h-12 -mb-12'
         )}
       >
         {title && (
-          <div className="flex min-w-0 items-center gap-4">
+          <div className="flex min-w-0 items-center gap-3">
             <HomeLink />
-            <h1 id={titleId} className="min-w-0 border-l-4 border-primaryBlue pl-3 text-[1.75rem] font-semibold leading-tight [overflow-wrap:anywhere]">
+            <h1 id={titleId} className={TITLE}>
               {title}
             </h1>
           </div>

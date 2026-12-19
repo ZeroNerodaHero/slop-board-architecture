@@ -183,13 +183,13 @@ const CORNER = cn(
 
 export const SMALL_SQUARE = cn('relative h-7 w-7 shrink-0 p-0 max-md:min-h-0', REACH)
 
-const NAME = 'inline-flex h-6 items-center font-code text-lg font-bold leading-[1] tracking-tight'
+const NAME = 'inline-flex h-6 items-center font-code text-lg font-semibold leading-[1] tracking-tight'
 
 export function BoardTitle({ board, subject }: { board: Board; subject?: ReactNode }) {
   const color = boardColor(board.hue)
   const name = `/${board.title}/`
   return (
-    <span className="inline-flex h-10 min-w-0 items-center gap-2 leading-[1]">
+    <span className="inline-flex h-8 min-w-0 items-center gap-2 leading-[1]">
       {subject ? (
         <Link
           to={`/board/${board.slug}`}

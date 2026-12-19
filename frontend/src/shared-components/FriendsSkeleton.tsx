@@ -10,6 +10,8 @@ export const INSET: Record<PanelSide, string> = {
 };
 export const RAIL_FACE = 'h-8 w-8 text-sm max-md:h-10 max-md:w-10 max-md:text-lg';
 export const FACE_COLUMN_W = 'w-[calc(2rem+2px)] max-md:w-[calc(2.5rem+2px)]';
+export const RAIL_BUTTON = 'h-8 w-[calc(2rem+2px)] p-0';
+export const RAIL_ICON = 16;
 export const MIN_GAP = 4;
 export const TOP_EXTRA_PX = 4;
 
