@@ -19,7 +19,7 @@ import { compactCount } from '@/utils/count';
 import { SiteNews } from '@/app/home/boards-feed';
 import { Bulletin } from '@/app/home/bulletin';
 import { useHeldFeed } from '@/app/home/feed-hold';
-import { BoardCats, HomeStats } from '@/app/home/side';
+import { BoardCats, BoardLedger } from '@/app/home/side';
 
 
 const TITLE_LINK =
@@ -267,9 +267,7 @@ export function HomePage() {
               className="shrink-0"
             >
               <BoardCats />
-            </Part>
-            <Part id="home-stats" title="stats" line={OFFLINE_LINE} heading="stats" className="shrink-0">
-              <HomeStats />
+              <BoardLedger />
             </Part>
             <div ref={box} className="min-h-0 flex-1 overflow-hidden max-md:overflow-visible">
               <Groups rows={phone ? 6 : groupRows} />

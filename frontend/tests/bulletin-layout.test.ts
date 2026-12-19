@@ -254,7 +254,7 @@ test('a failed board list shows one try again, in the bulletin, and the stats sa
   assert.doesNotMatch(side, /BoardError|ConfirmDialog|Button/)
   assert.match(side, /id="stats-failed" className="absolute inset-0/)
   assert.match(side, /stats did not load/)
-  assert.match(side, /<div className="relative">/)
+  assert.match(side, /id="home-stats" className="relative mt-2\.5 flex h-\[122px\]/)
   assert.match(read('app/home/bulletin-window.ts'), /else void retryBoards\(\)/)
 })
 

@@ -121,11 +121,12 @@ test('the home boards have no old list and no category chips', () => {
   assert.doesNotMatch(side, /BoardList|<dl className="divide-y|setCat|340px/)
 })
 
-test('the posts number steps down, then shortens, until it fits its tile', () => {
+test('the stats sit under the map as a fixed-height ledger whose numbers never cut', () => {
   const side = readFileSync(new URL('../src/app/home/side.tsx', import.meta.url), 'utf8')
-  for (const size of ['text-5xl', 'text-4xl', 'text-3xl', 'text-2xl', 'text-xl']) assert.match(side, new RegExp(`size: '${size}'`))
-  assert.match(side, /\{ size: 'text-xl', short: true \}/)
-  assert.match(side, /setStep\(\(at\) => Math\.min\(at \+ 1, HERO\.length - 1\)\)/)
-  assert.match(side, /compactCount\(hero\.value\)/)
-  assert.doesNotMatch(side, /setTight/)
+  const home = readFileSync(new URL('../src/app/home/HomePage.tsx', import.meta.url), 'utf8')
+  assert.match(home, /<BoardCats \/>\s*<BoardLedger \/>\s*<\/Part>/)
+  assert.doesNotMatch(home, /HomeStats|heading="stats"/)
+  assert.match(side, /h-\[122px\]/)
+  assert.match(side, /whitespace-nowrap text-right font-code text-\[13px\] tabular-nums/)
+  assert.doesNotMatch(side, /HERO|truncate font-code text-xl/)
 })
