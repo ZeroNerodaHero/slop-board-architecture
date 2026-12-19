@@ -92,6 +92,7 @@ export interface ThreadCard {
   sunk: boolean
   excerpt: string
   thumb: string | null
+  video?: boolean
   closed?: boolean
   opText?: string
   opName?: string | null
@@ -114,6 +115,7 @@ export interface FeedPost {
   kind: 'thread' | 'reply'
   text: string
   images: PostImage[]
+  file?: PostFile | null
   reply: ReplyPreview | null
   at: number
   closed: boolean

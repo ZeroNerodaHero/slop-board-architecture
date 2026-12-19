@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+await import('./alias.ts')
+
+const { postLead } = await import('../src/app/board/lead.ts')
+const { bumpCards } = await import('../src/app/board/patch.ts')
+
+const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
+
+type Feed = Parameters<typeof bumpCards>[1]
+
+const video = { kind: 'video' as const, name: 'clip.mp4', size: 10, src: '/api/chat-videos/v', poster: '/api/chat-images/p' }
+const image = { id: 'i', src: '/api/chat-images/i' }
+
+test('a post leads with its first image, else its video poster', () => {
+  assert.deepEqual(postLead({ images: [image], file: video }), { thumb: image.src, video: false })
+  assert.deepEqual(postLead({ images: [], file: video }), { thumb: video.poster, video: true })
+  assert.deepEqual(postLead({ images: [], file: { ...video, poster: undefined } }), { thumb: null, video: true })
+  assert.deepEqual(postLead({ images: [], file: { ...video, kind: 'pdf' } }), { thumb: null, video: false })
+  assert.deepEqual(postLead({ images: [] }), { thumb: null, video: false })
+})
+
+test('a new video thread lands in the catalog with its poster and the video mark', () => {
+  const post: Feed = { postId: 5, board: 'random', slug: 'clip', subject: 'clip', kind: 'thread', text: '', images: [], file: video, reply: null, at: 1, closed: false, sunk: false }
+  const [card] = bumpCards([], post) ?? []
+  assert.equal(card?.thumb, video.poster)
+  assert.equal(card?.video, true)
+})
+
+test('every lead thumb draws a video tile, never a broken image', () => {
+  const lead = read('app/board/lead-thumb.tsx')
+  assert.match(lead, /onError=\{\(\) => setBroken\(shown\)\}/)
+  assert.match(lead, /data-video-tile=""/)
+  assert.match(lead, /\{video && shown && mark && <PlayMark mark=\{mark\} \/>\}/)
+  for (const file of ['app/board/catalog.tsx', 'app/board/thread-row.tsx', 'app/board/ThreadSidebar.tsx', 'app/home/boards-feed.tsx', 'app/home/bulletin-classifieds.tsx', 'app/home/bulletin-terminal.tsx']) {
+    assert.match(read(file), /<LeadThumb /, file)
+  }
+})

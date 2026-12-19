@@ -423,6 +423,7 @@ export interface BoardUpload {
   thread: string | null;
   post: number | null;
   removed: boolean;
+  poster?: string | null;
 }
 
 export type ThreadFlag = 'sticky' | 'lock' | 'sink';

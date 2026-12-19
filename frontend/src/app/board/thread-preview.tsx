@@ -1,5 +1,6 @@
 import { memo } from 'react'
 
+import { PlayMark } from '@/app/board/lead-thumb'
 import type { PreviewLead } from '@/app/board/new-thread'
 import { lineClass, parseLine, renderInline } from '@/app/board/post-format'
 import { cn } from '@/utils/cn'
@@ -61,6 +62,12 @@ export const ThreadPreview = memo(function ThreadPreview({
           {lead?.kind === 'image' && (
             <div className="float-left mb-1.5 mr-3 mt-0.5 h-[132px] w-[132px] overflow-hidden rounded-card border border-secondaryStroke">
               <img src={lead.url} alt="" className="h-full w-full object-cover" />
+            </div>
+          )}
+          {lead?.kind === 'video' && (
+            <div className="relative float-left mb-1.5 mr-3 mt-0.5 h-[132px] w-[132px] overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary">
+              <video src={lead.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+              <PlayMark mark="md" />
             </div>
           )}
           {lead?.kind === 'chip' && (

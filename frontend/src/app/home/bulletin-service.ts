@@ -1,3 +1,4 @@
+import { postLead } from '@/app/board/lead'
 import { plainSnippet } from '@/app/board/post-format'
 import type { FeedPost, ThreadCard } from '@/contracts/model'
 
@@ -20,6 +21,7 @@ export interface BulletinItem {
   replies: number
   views: number
   image: string | null
+  video: boolean
   tail: BulletinReply[]
   rows: number
   chars: number
@@ -94,7 +96,7 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
   const tail = replies
     .filter((post) => post.text.trim() || post.images.length > 0)
     .slice(0, 6)
-    .map((post) => ({ id: post.postId, text: opLines(post.text, 280).join(' '), image: post.images[0]?.src ?? null }))
+    .map((post) => ({ id: post.postId, text: opLines(post.text, 280).join(' '), image: postLead(post).thumb }))
   return {
     id: `${card.board}/${card.slug}`,
     board: card.board,
@@ -106,6 +108,7 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
     replies: card.replies,
     views: card.views,
     image,
+    video: Boolean(card.video),
     tail,
     rows,
     chars,
@@ -136,6 +139,10 @@ export function bodyOf(item: BulletinItem): string[] {
     .filter(Boolean)
     .map((text) => '>> ' + text)
   return own.length >= 3 ? own : [...own, ...replies]
+}
+
+export function leadIsVideo(item: BulletinItem): boolean {
+  return item.video && item.image !== null
 }
 
 export function gallery(item: BulletinItem): string[] {
