@@ -1,4 +1,4 @@
-import { RiChat3Line, RiCloseLine, RiImageLine } from '@remixicon/react'
+import { RiChat3Line, RiCloseLine, RiEyeLine, RiImageLine } from '@remixicon/react'
 import { type MouseEvent, type PointerEvent, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -14,7 +14,7 @@ import { Bone } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { thumbSrc } from '@/infra/thumb'
 import { cn } from '@/utils/cn'
-import { counted } from '@/utils/count'
+import { compactCount, counted } from '@/utils/count'
 
 type ListVariant = 'a' | 'b' | 'c' | 'd' | 'e' | 'f'
 type Band = 'a' | 'e' | 'f2' | 'f3'
@@ -66,25 +66,27 @@ function layoutOf(manual: ListVariant | null, band: Band): { variant: ListVarian
 
 function CardStats({ card, now }: { card: ThreadCard; now: number }) {
   const when = shortAgo(card.bumpedAt, now)
-  const chip = 'pointer-events-auto inline-flex items-center gap-0.5 tabular-nums'
+  const chip = 'pointer-events-auto inline-flex shrink-0 items-center gap-0.5 tabular-nums'
   return (
-    <span className="pointer-events-none absolute right-1 top-1 flex items-center gap-1 rounded-control bg-black/60 px-1.5 py-0.5 font-code text-[10px] leading-none text-white">
+    <span className="pointer-events-none absolute right-1 top-1 flex max-w-[calc(100%-0.5rem)] items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-control bg-black/60 px-1.5 py-0.5 font-code text-[10px] leading-none text-white">
       <Tooltip content="replies">
         <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className={chip}>
           <RiChat3Line aria-hidden size={10} />
-          {card.replies}
+          {compactCount(card.replies)}
         </span>
       </Tooltip>
-      <span aria-hidden>·</span>
       <Tooltip content="images">
         <span role="img" aria-label={counted(card.images, 'image', 'images')} className={chip}>
           <RiImageLine aria-hidden size={10} />
-          {card.images}
+          {compactCount(card.images)}
         </span>
       </Tooltip>
-      <span aria-hidden>·</span>
-      <span className={chip}>{card.views === 1 ? '1 view' : `${card.views} views`}</span>
-      <span aria-hidden>·</span>
+      <Tooltip content="views">
+        <span role="img" aria-label={counted(card.views, 'view', 'views')} className={chip}>
+          <RiEyeLine aria-hidden size={10} />
+          {compactCount(card.views)}
+        </span>
+      </Tooltip>
       <Tooltip content="last reply">
         <time dateTime={new Date(card.bumpedAt).toISOString()} role="img" aria-label={`last reply ${when}`} className={chip}>
           {when}
