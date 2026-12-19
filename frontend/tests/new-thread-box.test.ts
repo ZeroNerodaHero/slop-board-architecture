@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { humanSlotNext, leadOf, leadsThread, noticeOf, overFiles } = await import('../src/app/board/new-thread.ts')
+const { humanSlotNext, leadOf, leadsThread, noticeOf, ONE_FILE_NOTICE, overFiles, threadFileError } = await import('../src/app/board/new-thread.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -150,6 +150,28 @@ test('a video alone starts a thread and leads the preview', () => {
   assert.match(dialog, /const hasLead = leadsThread\(draft\.files\)/)
   assert.match(compose, /fail\('add image or video'\)/)
   assert.match(preview, /lead\?\.kind === 'video'/)
+})
+
+test('a video plus another file is refused before upload while a video alone still leads', () => {
+  const mp4 = { kind: 'video', url: 'blob:mp4', file: { name: 'clip.mp4' } }
+  const pdf = { kind: 'pdf', url: 'blob:pdf', file: { name: 'pricing.pdf' } }
+  const png = { kind: 'image', url: 'blob:png', file: { name: 'ram.png' } }
+  assert.equal(threadFileError([mp4, pdf]), ONE_FILE_NOTICE)
+  assert.equal(threadFileError([pdf, mp4]), ONE_FILE_NOTICE)
+  assert.equal(threadFileError([png, mp4, pdf]), ONE_FILE_NOTICE)
+  assert.equal(leadsThread([mp4, pdf]), false)
+  assert.equal(leadsThread([pdf, mp4]), false)
+  assert.equal(threadFileError([mp4]), null)
+  assert.equal(leadsThread([mp4]), true)
+  assert.equal(threadFileError([png, mp4]), null)
+  assert.equal(leadsThread([png, mp4]), true)
+  assert.equal(threadFileError([png, pdf]), null)
+  assert.equal(leadsThread([png, pdf]), true)
+  assert.equal(ONE_FILE_NOTICE, ONE_FILE_NOTICE.toLowerCase())
+  assert.ok(ONE_FILE_NOTICE.split(' ').length <= 8)
+  const publish = compose.slice(compose.indexOf('const publish = async'), compose.indexOf('const paste = '))
+  assert.match(publish, /const fileError = mode === 'thread' \? threadFileError\(files\) : null/)
+  assert.ok(publish.indexOf('threadFileError(files)') < publish.indexOf('send(clip'))
 })
 
 test('signed in, the footer has no cloudflare hole, and a sign-out while open brings the check back', () => {
