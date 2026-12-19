@@ -5485,13 +5485,30 @@
 
   function slotInfo() {
     const raw = dp.slots;
-    if (!raw || typeof raw !== 'object') return { slots: [], services: [], events: [], follow: followOf(null) };
+    if (!raw || typeof raw !== 'object') return { slots: [], services: [], events: [], follow: followOf(null), live: liveOf(null) };
     return raw;
   }
 
   function followOf(raw) {
     const f = obj(raw);
     return { slot: str(f.slot), on: f.on === true, version: str(obj(f.deploy).version), failed: f.failed === true, error: str(f.error), waiting: str(f.waiting_for_images) };
+  }
+
+  function liveOf(raw) {
+    const f = obj(raw);
+    const last = obj(f.last);
+    return { on: f.on === true, failed: f.failed === true, error: str(f.error), held: str(f.held_version), why: str(f.held_reason), action: str(last.action), version: str(last.version) };
+  }
+
+  function shortTag(text) {
+    return text.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8).join(' ');
+  }
+
+  function liveTag(f) {
+    if (!f.on) return { cls: '', text: '', tip: '' };
+    if (f.held) return { cls: '', text: shortTag(`held ${f.held}: ${f.why}`), tip: '' };
+    if (f.failed && f.version) return { cls: ' down', text: shortTag(`auto ${f.version} ${f.action}`), tip: f.error };
+    return { cls: '', text: 'follows beta', tip: '' };
   }
 
   function followTag(f) {
@@ -5652,8 +5669,9 @@
       box.setAttribute('aria-expanded', 'false');
       const head = el('span', 's-head');
       head.append(el('span', 's-name', s.slot));
-      if (s.slot === info.follow.slot) {
-        const f = followTag(info.follow);
+      const live = info.live || liveOf(null);
+      const f = s.slot === info.follow.slot ? followTag(info.follow) : s.slot === 'main' && live.on ? liveTag(live) : null;
+      if (f) {
         const tag = el('span', `s-follow${f.cls}${f.tip ? ' tipped' : ''}`, f.text);
         if (f.tip) {
           tag.dataset.k = '';
@@ -6084,7 +6102,7 @@
     const d0 = dp.data;
     const info = slotInfo();
     const sig = d0
-      ? JSON.stringify([d0.version, d0.deploys.length, versionsSig(d0), dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages ? [m.pages.truncated, m.pages.releases] : m.agentBuild]), dp.error, dp.open, info.slots, info.services, info.follow, info.events.length, SLOT_NAMES.map((n) => slotHealth(n, info)), dp.busy, st.edit])
+      ? JSON.stringify([d0.version, d0.deploys.length, versionsSig(d0), dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages ? [m.pages.truncated, m.pages.releases] : m.agentBuild]), dp.error, dp.open, info.slots, info.services, info.follow, info.live, info.events.length, SLOT_NAMES.map((n) => slotHealth(n, info)), dp.busy, st.edit])
       : `none|${dp.error || ''}`;
     if (dp.picker && !(pickEl && pickEl.isConnected)) {
       dp.picker = '';
@@ -6967,6 +6985,7 @@
           slots: list(raw.slots).filter((s) => s && s.slot).map((s) => ({ slot: str(s.slot), host: str(s.host), version: str(s.version), by: str(s.by), at: str(s.at), failed: s.failed === true, timedOut: s.timed_out === true, running: s.running === true, lostTrack: s.lost_track === true, asked: str(s.asked) })),
           services: list(raw.services).filter((s) => s && s.service).map((s) => ({ service: str(s.service), ai: s.ai === true, promote: s.promote === true })),
           follow: followOf(raw.follow),
+          live: liveOf(raw.live),
           events: list(raw.events).filter((e) => e && e.op).map((e) => ({
             id: nz(e.id), op: str(e.op), slot: str(e.slot), version: str(e.version),
             services: list(e.services).map(str), by: str(e.by), at: str(e.at), status: str(e.status),

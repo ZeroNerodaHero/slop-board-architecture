@@ -171,6 +171,40 @@ voice_addr() {
   printf '%s' "$v"
 }
 
+keep_images() {
+  local v="$1" id image repo n=0
+  [[ "$v" =~ ^v[1-9][0-9]{0,6}$ ]] || die "usage: keep v<n>   (the live version these images belong to)"
+  for id in $("${DOCKER[@]}" ps -q --filter "label=com.docker.compose.project=$PROJECT"); do
+    image="$("${DOCKER[@]}" inspect -f '{{.Config.Image}}' "$id")"
+    repo="${image%:*}"
+    case "$repo" in nodentity-*) ;; *) continue ;; esac
+    "${DOCKER[@]}" tag "$("${DOCKER[@]}" inspect -f '{{.Image}}' "$id")" "$repo:rollback-$v"
+    say "kept $repo:rollback-$v"
+    n=$((n + 1))
+  done
+  [ "$n" -gt 0 ] || say "no $PROJECT containers running, nothing kept"
+}
+
+has_rollback() {
+  local v="$1" image
+  shift
+  [[ "$v" =~ ^v[1-9][0-9]{0,6}$ ]] || die "usage: rollback v<n>"
+  for image in "$@"; do
+    "${DOCKER[@]}" image inspect "$image:rollback-$v" >/dev/null 2>&1 || die "no $image:rollback-$v kept, nothing changed"
+  done
+}
+
+rollback() {
+  local ip voice
+  has_rollback "$1" nodentity-admin-api nodentity-admin-web
+  ip="$(bind_ip)"
+  voice="$(voice_addr)"
+  say "admin back to the images kept at $1"
+  ADMIN_BIND="$ip" ADMIN_VOICE_ADDR="$voice" ADMIN_TAG="rollback-$1" compose up -d --no-build --remove-orphans
+  wait_healthy "$ip"
+  ADMIN_BIND="$ip" compose ps
+}
+
 deploy() {
   local ip voice
   ip="$(bind_ip)"
@@ -188,9 +222,11 @@ deploy() {
 
 case "${1:-deploy}" in
   deploy) deploy ;;
+  keep) keep_images "${2:-}" ;;
+  rollback) rollback "${2:-}" ;;
   status) ADMIN_BIND="$(bind_ip)" compose ps ;;
   logs) ADMIN_BIND="$(bind_ip)" compose logs --tail "${2:-100}" ;;
   role) ensure_db_password; ensure_role ;;
   add) [ -n "${2:-}" ] || die "usage: ./scripts/deploy.sh admin add <name> [<admin level> <stats level>]"; ADMIN_BIND="$(bind_ip)" compose exec -T admin-api admin-api add "${@:2}" ;;
-  *) die "usage: ./scripts/deploy.sh admin [deploy|status|logs [n]|role|add <name> [<admin level> <stats level>]]" ;;
+  *) die "usage: ./scripts/deploy.sh admin [deploy|keep v<n>|rollback v<n>|status|logs [n]|role|add <name> [<admin level> <stats level>]]" ;;
 esac

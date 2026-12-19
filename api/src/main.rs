@@ -32,6 +32,7 @@ mod group_automod;
 mod group_mod;
 mod groups;
 mod history;
+mod live_follow;
 mod ip_bans;
 mod machine;
 mod media;

@@ -111,6 +111,37 @@ reset
 apply main main v810 voice >/dev/null 2>&1 || bad "a voice only run"
 lacks "voice alone needs no node pull" "$(cat "$D/log")" "--pull"
 
+echo "== slot-apply.sh deploys admin and blog on the node, keeping the live images first"
+reset nodepull
+SLOT_FROM=v809 apply promote main v810 frontend api admin-web admin-api blog >/dev/null 2>&1 || bad "a promote with admin and blog"
+has "admin keeps the live images under the old version" "$(cat "$D/log")" "./scripts/deploy.sh admin keep v809 && ./scripts/deploy.sh admin deploy"
+has "and so does blog" "$(cat "$D/log")" "./scripts/deploy.sh blog keep v809 && ./scripts/deploy.sh blog deploy"
+is_eq "neither runs on the edge" "$(grep -c '^deploy.sh \(admin\|blog\)' "$D/log")" 0
+is_eq "admin and blog go over ssh" "$(grep -c '^ssh .*deploy.sh \(admin\|blog\)' "$D/log")" 2
+reset nodepull
+SLOT_FROM=v810 SLOT_ROLLBACK=1 apply promote main v809 frontend admin-web blog >/dev/null 2>&1 || bad "a rollback with admin and blog"
+has "a rollback puts admin back on the kept images" "$(cat "$D/log")" "./scripts/deploy.sh admin rollback v809"
+has "and blog" "$(cat "$D/log")" "./scripts/deploy.sh blog rollback v809"
+lacks "a rollback builds nothing" "$(cat "$D/log")" "admin deploy"
+reset nodepull
+apply promote main v810 frontend api >/dev/null 2>&1 || bad "a promote without admin"
+lacks "admin and blog only when named" "$(cat "$D/log")" "deploy.sh admin"
+lacks "voice only when named" "$(cat "$D/log")" "voice"
+code=0; SLOT_FROM='v1;rm' apply promote main v810 frontend >/dev/null 2>&1 || code=$?
+is_eq "a from that is not a v tag is refused" "$code" 2
+if command -v flock >/dev/null 2>&1; then
+  reset nodepull
+  exec 8>"$A/.deploy.lock"
+  flock -n 8
+  code=0; apply promote main v810 frontend >/dev/null 2>&1 || code=$?
+  is_eq "a held deploy lock answers busy" "$code" 75
+  is_eq "and nothing ran" "$(wc -l < "$D/log" | tr -d ' ')" 0
+  exec 8>&-
+  apply promote main v810 frontend >/dev/null 2>&1 || bad "the lock is free again"
+else
+  echo "  skip the deploy lock checks: no flock here"
+fi
+
 echo "== slot-up.sh pulls both images before the env file"
 U="$D/up"
 mkdir -p "$U/scripts" "$U/fleet" "$U/env"

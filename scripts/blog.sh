@@ -72,9 +72,32 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO blog;
 SQL
 }
 
+keep_images() {
+  local v="$1" id image repo n=0
+  [[ "$v" =~ ^v[1-9][0-9]{0,6}$ ]] || die "usage: keep v<n>   (the live version these images belong to)"
+  for id in $("${DOCKER[@]}" ps -q --filter "label=com.docker.compose.project=$PROJECT"); do
+    image="$("${DOCKER[@]}" inspect -f '{{.Config.Image}}' "$id")"
+    repo="${image%:*}"
+    case "$repo" in nodentity-*) ;; *) continue ;; esac
+    "${DOCKER[@]}" tag "$("${DOCKER[@]}" inspect -f '{{.Image}}' "$id")" "$repo:rollback-$v"
+    say "kept $repo:rollback-$v"
+    n=$((n + 1))
+  done
+  [ "$n" -gt 0 ] || say "no $PROJECT containers running, nothing kept"
+}
+
+has_rollback() {
+  local v="$1" image
+  shift
+  [[ "$v" =~ ^v[1-9][0-9]{0,6}$ ]] || die "usage: rollback v<n>"
+  for image in "$@"; do
+    "${DOCKER[@]}" image inspect "$image:rollback-$v" >/dev/null 2>&1 || die "no $image:rollback-$v kept, nothing changed"
+  done
+}
+
 cmd="${1:-deploy}"
 case "$cmd" in
-  deploy|status|logs) BLOG_BIND="${BLOG_BIND:-$(bind_ip)}"; export BLOG_BIND ;;
+  deploy|rollback|status|logs) BLOG_BIND="${BLOG_BIND:-$(bind_ip)}"; export BLOG_BIND ;;
 esac
 case "$cmd" in
   deploy)
@@ -87,9 +110,16 @@ case "$cmd" in
     compose ps
     say "set BLOG_API_URL=http://blog-api:4800 and the same BLOG_ADMIN_TOKEN on admin-api"
     ;;
+  keep) keep_images "${2:-}" ;;
+  rollback)
+    has_rollback "${2:-}" nodentity-blog-api nodentity-blog-web
+    say "blog back to the images kept at $2"
+    BLOG_TAG="rollback-$2" compose up -d --no-build
+    compose ps
+    ;;
   status) compose ps ;;
   logs) compose logs --tail="${2:-200}" ;;
   *)
-    die "usage: ./scripts/deploy.sh blog [deploy|status|logs]"
+    die "usage: ./scripts/deploy.sh blog [deploy|keep v<n>|rollback v<n>|status|logs]"
     ;;
 esac

@@ -20,6 +20,18 @@ warn() { printf '\nWARN: %s\n' "$*" >&2; }
 die()  { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
+locks_deploys() {
+  case "${1:-}:${2:-deploy}" in
+    -h:*|--help:*|passwd:*|admin:status|admin:logs|admin:add|blog:status|blog:logs) return 1 ;;
+  esac
+  return 0
+}
+if [ "${BASH_SOURCE[0]}" = "$0" ] && [ -z "${DEPLOY_LOCK_HELD:-}" ] && have flock && locks_deploys "$@"; then
+  exec 9>"$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.deploy.lock"
+  flock -n 9 || die "another deploy is running (.deploy.lock); try again when it ends"
+  export DEPLOY_LOCK_HELD=1
+fi
+
 if [ "${1:-}" = blog ]; then
   shift
   exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/blog.sh" "$@"
