@@ -8,6 +8,8 @@ import { useFilters } from '@/app/board/prefs'
 import { setFeedHover, useFeedHeld, useFeedPosts } from '@/app/home/feed-hold'
 import { allows } from '@/contracts/board-filters'
 import { newsSlot } from '@/app/home/news-slot'
+import { newsPath } from '@/app/home/news-slug'
+import { NewsLinkMark, NewsPreview } from '@/app/home/news-text'
 import { getSiteNews } from '@/contracts/get-site-news'
 import type { FeedPost } from '@/contracts/model'
 import { Button, buttonClassName } from '@/shared-components/Button'
@@ -19,6 +21,8 @@ import { cn } from '@/utils/cn'
 const NEW_ROWS = 3
 const SLOTS = Array.from({ length: NEW_ROWS }, (_, i) => i)
 const NEW_ROW = 'h-[4.75rem] shrink-0 border-b border-primaryStroke last:border-b-0'
+const ROW_LINK =
+  'flex h-full items-center gap-2 overflow-hidden rounded-card px-2 py-2 outline-none hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
 
 function NewPill() {
   const paused = useFeedHeld()
@@ -64,10 +68,7 @@ function NewPosts() {
             const image = post.images[0]
             return (
               <li key={post.postId} className={NEW_ROW}>
-                <Link
-                  to={`/board/${post.board}/${post.slug}#p${post.postId}`}
-                  className="flex h-full items-center gap-2 overflow-hidden rounded-card px-2 py-2 outline-none hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
-                >
+                <Link to={`/board/${post.board}/${post.slug}#p${post.postId}`} className={ROW_LINK}>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-baseline gap-2 text-xs">
                       <span className="font-semibold text-primaryBlue">/{post.board}/</span>
@@ -122,18 +123,25 @@ export function SiteNews() {
             all news
           </Link>
         </h2>
-        <div className="relative mt-1">
-          <ul className="flex flex-col">
+        <div className="relative">
+          <ul id="home-news" className="flex flex-col">
             {SLOTS.map((slot) => {
               const item = headlines[slot]
+              if (!item) return <li key={`slot-${slot}`} aria-hidden className="h-[4.75rem] shrink-0" />
               return (
-                <li key={item?.id ?? `slot-${slot}`} className="flex h-6 items-baseline gap-2">
-                  {item && (
-                    <>
-                      <span className="min-w-0 flex-1 truncate text-sm">{item.title}</span>
-                      <Ago at={item.publishedAt} className="shrink-0 text-xs text-textTertiary" />
-                    </>
-                  )}
+                <li key={item.id} className={NEW_ROW}>
+                  <Link to={newsPath(item)} className={ROW_LINK}>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-2 text-xs">
+                        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-textPrimary">{item.title}</span>
+                        {item.href && <NewsLinkMark href={item.href} />}
+                        <Tooltip content={new Date(item.publishedAt).toLocaleString()}>
+                          <Ago at={item.publishedAt} className="shrink-0 text-textTertiary" />
+                        </Tooltip>
+                      </span>
+                      <NewsPreview body={item.body} className="mt-0.5 line-clamp-2 text-sm leading-[1.125rem]" />
+                    </span>
+                  </Link>
                 </li>
               )
             })}

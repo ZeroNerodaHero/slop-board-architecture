@@ -171,7 +171,7 @@ frontend/                → containers pages (build), frontend (caddy)
   Caddyfile                /api /chat /events /voice, spa fallback, cache headers
   Dockerfile               node build → alpine with dist/ + publish-pages.sh
   vite.config.mts          dev on :42069, proxies /api /chat /events to BACKEND
-  src/router.tsx           /  /news  /board  /board/:board  /board/:board/:slug  /groups  /groups/:server/:channel  /login  /signup  /oauth  /people  /profile/:name  /join/:code  /link  /admin  /fleet  /about-me/:name  *   (CrashPage as the error boundary)
+  src/router.tsx           /  /news  /news/:slug  /board  /board/:board  /board/:board/:slug  /groups  /groups/:server/:channel  /login  /signup  /oauth  /people  /profile/:name  /join/:code  /link  /admin  /fleet  /about-me/:name  *   (CrashPage as the error boundary)
   src/app/                 about-me  admin  auth  board  explore  fleet  home  join  link  people  profile, CrashPage  NotFoundPage
   src/infra/api.ts         fetch wrappers for /api
   src/infra/report.ts      the pages' own failures → POST /api/errors (sendBeacon)

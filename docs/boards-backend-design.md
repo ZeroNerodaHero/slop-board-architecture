@@ -663,11 +663,19 @@ No `you`, no pause, no queue. The client that is paused or scrolled down holds t
 
 ### GET /api/news
 
-Auth none. Published site news, newest first, 20 max.
+Auth none. Published site news, newest first, 200 max. Cache 60 seconds.
 
 ```json
-{ "posts": [ { "slug": "boards-open", "title": "boards are open", "href": null, "at": 1710000000000 } ] }
+{ "posts": [ { "id": "…", "slug": "boards-are-open", "title": "boards are open", "body": "small *markdown*", "href": null, "publishedAt": 1710000000000 } ] }
 ```
+
+`slug` is cleaned at read time: ascii letters and digits lowercased, every other run of characters one `-`, no `-` at either end, 80 at most. A stored slug with spaces (`testing news`) is sent as `testing-news`; the row is not rewritten. A slug that cleans to nothing is sent as the id.
+
+### GET /api/news/:slug
+
+Auth none. One published post, as `{ "post": { … } }` with the fields above. `:slug` matches the id, the stored slug, or the cleaned slug of a stored one, newest first. 404 `no such news` for a draft or no match. Cache 60 seconds.
+
+The site shows a post's body with the boards' small markdown (`post-format.ts`), never as html: on home, three cards with the title, time, link host and two lines; at `/news`, every post with three lines; at `/news/:slug`, the whole body, the date and the link.
 
 ### GET /api/blog
 
@@ -794,7 +802,7 @@ These are on the admin service (`admin/api`), session cookie `admin_session`, le
 | POST | `/api/board-bans` | one of `user`, `posterHash`, `net`, plus `reason`, optional `expiresAt` | the ban. 400 `no_net` (`this post has no network`) when the scope asks for `net` and the post has no net hash; nothing is saved. 400 `reason is too long` over 200 characters |
 | DELETE | `/api/board-bans/:id` | | sets `lifted_at`. 204 |
 | GET | `/api/news` | | drafts and published |
-| POST | `/api/news` | slug, title, body, href, `publish` boolean | the row |
+| POST | `/api/news` | title, body, href, `publish` boolean, optional slug | `{ id, slug }`. the slug is cleaned as in `GET /api/news`, taken from the title when it is empty, `news` when that is empty too, and gets `-2`, `-3`… when it matches a stored slug or a stored slug's cleaned form. the admin form has no slug field and sends the title's |
 | PATCH | `/api/news/:id` | those fields | the row |
 | DELETE | `/api/news/:id` | | deletes the news row. news is not a user |
 

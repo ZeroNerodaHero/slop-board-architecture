@@ -3,6 +3,7 @@ import { type FormEvent, type ReactNode, useState } from 'react';
 import { addBan, addNews, ApiError, type BanAsk, type BanScope, type Board, type BoardFields, type BoardThread, createBoard, listPosts, type NewsFields, type NewsItem, patchBoard, patchNews } from './api';
 import { changed, clip, Field, hueColor, plural, Slot, Toggle, useSubmit } from './board-kit';
 import { cn } from './cn';
+import { newsSlug } from './news-slug';
 import { Button, ConfirmDialog, FIELD, Modal, Notice, Segmented } from './ui';
 
 const AREA = cn(FIELD, 'h-auto min-h-16 resize-y py-2');
@@ -244,18 +245,17 @@ export function BanForm({ postId, onClose, onDone, onRefused }: { postId: number
 
 export function NewsForm({ item, onClose, onDone, onRefused }: { item: NewsItem | null; onClose: () => void; onDone: () => void; onRefused: () => void }) {
   const base: NewsFields = item ? { title: item.title, body: item.body, href: item.href ?? '', publish: item.publishedAt !== null } : { title: '', body: '', href: '', publish: false };
-  const [slug, setSlug] = useState('');
   const [draft, setDraft] = useState(base);
   const { busy, error, run } = useSubmit(onRefused);
 
   const fields: NewsFields = { ...draft, href: draft.href.trim() };
   const patch = item ? changed(base, fields) : null;
-  const ready = Boolean(draft.title.trim() && (item ? patch && Object.keys(patch).length : slug.trim()));
+  const ready = Boolean(draft.title.trim() && (!item || (patch && Object.keys(patch).length)));
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!ready || busy) return;
-    run(() => (item ? patchNews(item.id, patch ?? {}) : addNews({ slug: slug.trim(), ...fields, href: fields.href || null })), onDone);
+    run(() => (item ? patchNews(item.id, patch ?? {}) : addNews({ slug: newsSlug(fields.title), ...fields, href: fields.href || null })), onDone);
   };
 
   return (
@@ -269,11 +269,6 @@ export function NewsForm({ item, onClose, onDone, onRefused }: { item: NewsItem 
       footer={<Footer form="news-form-fields" busy={busy} yes={item ? 'save' : 'create'} ready={ready} onClose={onClose} />}
     >
       <form id="news-form-fields" onSubmit={submit} className="flex flex-col gap-3">
-        {!item && (
-          <Field label="slug">
-            <input id="news-slug" value={slug} autoCapitalize="none" spellCheck={false} onChange={(e) => setSlug(e.target.value)} className={FIELD} />
-          </Field>
-        )}
         <Field label="title">
           <input id="news-title" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} className={FIELD} />
         </Field>

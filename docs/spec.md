@@ -20,7 +20,7 @@ Do not build these.
 | page | url |
 |---|---|
 | home | `/` |
-| news | `/news` |
+| news | `/news`, a post `/news/:slug` |
 | boards | `/board`, a board `/board/:board`, its archive `/board/:board/archive`, a thread `/board/:board/:slug` |
 | groups | `/groups`, a group or a channel `/groups/:server/:channel?` |
 | profile | `/profile/:name` |
@@ -268,7 +268,7 @@ frontend/
   Caddyfile            /api → api (/api/metrics → agent), /chat/* /rt → chat, /events → events, /voice → voice, spa fallback (try_files … /index.html), cache headers. bind-mounted into caddy
   index.html           the shell
   src/main.tsx         QueryClientProvider + RouterProvider; startEvents() once per page load
-  src/router.tsx       / , /news , /board , /board/:board (archive, :slug) , /groups , /groups/:server/:channel? , /login , /signup , /oauth , /people , /profile/:name , /join/:code , /link , /admin , * ; /fleet and /about-me/:name outside the shell
+  src/router.tsx       / , /news (:slug) , /board , /board/:board (archive, :slug) , /groups , /groups/:server/:channel? , /login , /signup , /oauth , /people , /profile/:name , /join/:code , /link , /admin , * ; /fleet and /about-me/:name outside the shell
   src/app/             home, board, explore, profile, about-me, people, auth, admin, fleet, join, link, CrashPage, NotFoundPage, globals.css
   src/infra/           api.ts, events.ts (presence and the pushes over /rt, the verbs), frames.ts (the frames, the ring; pure), report.ts (the pages' own failures → /api/errors), names.ts, socials.ts (where else to find them: the document, the kinds, the rule a link passes, the hosts a kind is at), store.ts, theme.ts (the palette: presets, the derivation from a background and an accent), atoms/
   src/shared-components/  Button, Panel (the box look), Tooltip, PageFrame, UserPanel (who you are, pinned bottom left) + GeneratedAvatar (a picture made from the name) + Face (the picture, else the letter), UserModal + user-modal/ (the tabs), Notifications (`notifications.md`), Socials + SocialsEditor (the links' editor on your own /profile/<name>), ChatPanel, Avatar, ConfirmDialog, Inspector (the messages, floating)
