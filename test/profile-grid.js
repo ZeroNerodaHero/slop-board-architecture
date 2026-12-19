@@ -35,6 +35,17 @@ const BLOCKS = [
   block({ id: 'tttttttttt2', kind: 'text', col: 10, row: 7, w: 7, h: 3, fill: 'accent', md: 'ask me anything' }),
   block({ id: 'ssssssssss1', kind: 'socials', col: 1, row: 10, w: 16, h: 1, title: 'links' })
 ];
+const OLD = [
+  block({ id: 'pppppppppp1', kind: 'panel', col: 1, row: 1, w: 8, h: 5, title: 'my setup', md: 'a desk and a lamp', file: 7, label: 'join', link: 'https://discord.gg/wolf' }),
+  block({ id: 'gggggggggg1', kind: 'gallery', col: 9, row: 1, w: 8, h: 5, items: [{ file: 7, label: 'rig', href: '' }, { file: 0, label: 'cat', href: 'https://example.com/' }] }),
+  block({ id: 'bbbbbbbbbb1', kind: 'buttons', col: 1, row: 6, w: 5, h: 3, items: [{ file: 0, label: 'twitch', href: 'https://twitch.tv/x' }, { file: 0, label: 'shop', href: 'https://example.com/shop' }] }),
+  block({ id: 'cccccccccc1', kind: 'schedule', col: 6, row: 6, w: 6, h: 3, days: ['late', '', 'early', '', '', 'all day', ''] }),
+  block({ id: 'kkkkkkkkkk1', kind: 'stats', col: 12, row: 6, w: 5, h: 3 }),
+  block({ id: 'qqqqqqqqqq1', kind: 'quote', col: 1, row: 9, w: 8, h: 3, md: 'be kind', sub: 'someone' }),
+  block({ id: 'vvvvvvvvvv1', kind: 'clip', col: 9, row: 9, w: 8, h: 5, title: 'a clip', file: 9 }),
+  block({ id: 'oooooooooo1', kind: 'sound', col: 1, row: 12, w: 8, h: 2, title: 'a song', file: 8 }),
+  block({ id: 'dddddddddd1', kind: 'divider', col: 1, row: 14, w: 16, h: 1, title: 'more' })
+];
 const SOCIALS = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'https://github.com/example', label: '' }] };
 const results = [];
 async function step(name, fn) {
@@ -51,7 +62,7 @@ async function step(name, fn) {
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
 };
-async function open(browser, me, viewport, mobile) {
+async function open(browser, me, viewport, mobile, who = 'billy') {
   const host = new URL(BASE).host;
   const context = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
   await context.addInitScript(() => {
@@ -65,17 +76,17 @@ async function open(browser, me, viewport, mobile) {
     const req = route.request();
     const p = new URL(req.url()).pathname;
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-    const page = { blocks: BLOCKS, cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: SOCIALS };
+    const page = { blocks: who === 'olden' ? OLD : BLOCKS, cols: 16, pcols: 3, followers: 3, joined: '2026-11-02T00:00:00Z', avatar: null, socials: SOCIALS };
     if (p === '/api/me') return me ? json({ id: UID, name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true }) : json(null, 401);
-    if (p === '/api/users/billy/about-file/7') return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: PICTURE });
-    if (p === '/api/users/billy/about-blocks' && req.method() === 'GET') return json(page);
-    if (p === '/api/users/billy/about-blocks' && req.method() === 'PUT') {
+    if (/^\/api\/users\/[a-z]+\/about-file\/7$/.test(p)) return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: PICTURE });
+    if (p === `/api/users/${who}/about-blocks` && req.method() === 'GET') return json(page);
+    if (p === `/api/users/${who}/about-blocks` && req.method() === 'PUT') {
       const body = req.postDataJSON();
       saved.push(body);
       return json({ ...page, ...body, changed: true });
     }
-    if (p === '/api/users/billy/about-blocks/draft') return me === 'billy' ? json({ ...page, changed: false }) : json(null, 403);
-    if (p === '/api/users/billy/about-blocks/presets') return json([null, null, null]);
+    if (p === `/api/users/${who}/about-blocks/draft`) return me === who ? json({ ...page, changed: false }) : json(null, 403);
+    if (p === `/api/users/${who}/about-blocks/presets`) return json([null, null, null]);
     if (p === '/api/users/billy' && req.method() === 'GET') return json({ name: 'billy', avatar: null, socials: SOCIALS, joined_at: null });
     if (p === '/api/users/billy/socials' && req.method() === 'PUT') {
       const body = req.postDataJSON();
@@ -90,8 +101,8 @@ async function open(browser, me, viewport, mobile) {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
-  await page.goto(BASE + '/profile/billy', { waitUntil: 'domcontentloaded' });
-  await page.locator('#profile-billy').first().waitFor({ state: 'visible', timeout: 20000 });
+  await page.goto(BASE + `/profile/${who}`, { waitUntil: 'domcontentloaded' });
+  await page.locator(`#profile-${who}`).first().waitFor({ state: 'visible', timeout: 20000 });
   await page.waitForTimeout(600);
   return { context, page, saved };
 }
@@ -164,6 +175,42 @@ const cells = (page) =>
       return `${handles} blocks in editor, ${saved.length} saves`;
     });
   }
+  await step('desktop: every old kind shows read only and survives an owner save', async () => {
+    const view = await open(browser, 'someone', { width: 1280, height: 900 }, false, 'olden');
+    const kinds = await view.page.$$eval('#profile-olden [data-kind]', (els) => els.map((e) => e.dataset.kind));
+    expect(kinds.length === OLD.length, `kinds ${kinds}`);
+    const empty = await view.page.$$eval('#profile-olden [data-kind]', (els) => els.filter((e) => e.getBoundingClientRect().height < 8 || !e.textContent.trim() && !e.querySelector('img, video, [style*="background-image"]')).map((e) => e.dataset.kind));
+    expect(empty.length === 0, `empty ${empty}`);
+    const words = await view.page.locator('#profile-olden').innerText();
+    for (const w of ['MY SETUP', 'join', 'rig', 'twitch', 'shop', 'be kind', 'someone', 'a clip', 'a song', 'MORE', 'FOLLOWERS']) expect(words.includes(w), `missing ${w}`);
+    await view.page.locator('#about-days-cccccccccc1-tab-we').click();
+    expect((await view.page.locator('#about-days-cccccccccc1-panel').innerText()).includes('early'), 'schedule day');
+    await shot(view.page, 'old-kinds-desktop-view');
+    await view.context.close();
+    const phone = await open(browser, 'someone', { width: 390, height: 844 }, true, 'olden');
+    await shot(phone.page, 'old-kinds-390-view');
+    await phone.context.close();
+    const { context, page, saved } = await open(browser, 'olden', { width: 1280, height: 900 }, false, 'olden');
+    await page.locator('#about-edit').click();
+    await page.locator('#about-editor').waitFor({ state: 'visible' });
+    await page.waitForTimeout(600);
+    await shot(page, 'old-kinds-desktop-edit');
+    await page.locator('#about-cell-cursor').focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#about-pick-text').first().click();
+    await page.waitForTimeout(1800);
+    const last = saved.filter((x) => x.blocks).at(-1);
+    expect(last, 'no save');
+    for (const old of OLD) {
+      const got = last.blocks.find((b) => b.id === old.id);
+      expect(got && got.kind === old.kind, `lost ${old.kind}`);
+      for (const k of ['items', 'days', 'label', 'link', 'file', 'md', 'sub', 'title']) {
+        if (old[k] !== undefined) expect(JSON.stringify(got[k]) === JSON.stringify(old[k]), `${old.kind}.${k} changed: ${JSON.stringify(got[k])}`);
+      }
+    }
+    await context.close();
+    return `${kinds.length} old kinds, ${last.blocks.length} blocks saved`;
+  });
   await step('desktop: the owner edits links in settings, profile, links', async () => {
     const { context, page, saved } = await open(browser, 'billy', { width: 1280, height: 900 }, false);
     await page.hover('#user-panel');

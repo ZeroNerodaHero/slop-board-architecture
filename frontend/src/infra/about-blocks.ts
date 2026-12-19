@@ -1,8 +1,20 @@
 import type { Socials } from './socials.ts';
 
-export const BLOCK_KINDS = ['heading', 'text', 'image', 'socials'] as const;
+export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
-export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading');
+export const ADD_KINDS: readonly BlockKind[] = ['text', 'image', 'socials'];
+export const OLD_KINDS: ReadonlySet<BlockKind> = new Set(['panel', 'gallery', 'buttons', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider']);
+export const WEEKDAYS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'] as const;
+
+export function todayIndex(now: Date = new Date()): number {
+  return (now.getDay() + 6) % 7;
+}
+
+export function dayShows(b: Pick<AboutBlock, 'days' | 'md'>, day: number): 'day' | 'md' | 'none' {
+  const days = b.days ?? [];
+  if (days.some((d) => d.trim() !== '')) return days[day]?.trim() ? 'day' : 'none';
+  return b.md.trim() ? 'md' : 'none';
+}
 
 export function pickCols(n: number): number {
   if (n <= 5) return n;
@@ -259,6 +271,17 @@ export interface AboutBlock {
   bg: number;
   html?: string;
   video?: boolean;
+  label?: string;
+  link?: string;
+  socials?: boolean;
+  items?: AboutItem[];
+  days?: string[];
+}
+
+export interface AboutItem {
+  file: number;
+  label: string;
+  href: string;
 }
 
 export interface AboutPage {
@@ -267,6 +290,8 @@ export interface AboutPage {
   pcols?: number;
   avatar: number | null;
   socials: Socials;
+  followers?: number;
+  joined?: string | null;
   changed?: boolean;
 }
 
@@ -282,14 +307,23 @@ export const WANTS: Record<BlockKind, Wants> = {
   heading: { title: true, sub: true, href: true },
   text: { md: true, href: true },
   image: { href: true, file: 'image' },
-  socials: { title: true }
+  socials: { title: true },
+  panel: {},
+  gallery: {},
+  buttons: {},
+  schedule: {},
+  clip: {},
+  sound: {},
+  stats: {},
+  quote: {},
+  divider: {}
 };
 
 export const FONT_WORD: Record<Font, string> = { geist: 'geist', mono: 'geist mono', serif: 'serif', display: 'display' };
 
 export function defaultRows(kind: BlockKind): number {
-  if (kind === 'image') return 3;
-  if (kind === 'socials') return 1;
+  if (kind === 'image' || kind === 'panel' || kind === 'gallery' || kind === 'schedule' || kind === 'clip') return 3;
+  if (kind === 'socials' || kind === 'sound' || kind === 'stats' || kind === 'divider') return 1;
   return 2;
 }
 
@@ -649,7 +683,7 @@ export function fileSrc(name: string, id: number): string {
 }
 
 export function filesOf(blocks: readonly AboutBlock[]): number[] {
-  return blocks.flatMap((b) => [b.file, b.bg]).filter((id) => id > 0);
+  return blocks.flatMap((b) => [b.file, b.bg, ...(b.items ?? []).map((i) => i.file)]).filter((id) => id > 0);
 }
 
 function escapeText(c: string): string {
@@ -945,9 +979,18 @@ export function shownBlocks<T extends AboutBlock>(blocks: readonly T[], socials:
 export function isBlank(b: AboutBlock, socials: number): boolean {
   switch (b.kind) {
     case 'text':
+    case 'quote':
       return !b.md.trim();
     case 'image':
+    case 'clip':
+    case 'sound':
       return b.file === 0;
+    case 'gallery':
+      return (b.items ?? []).length === 0;
+    case 'buttons':
+      return !(b.items ?? []).some((i) => i.label.trim() !== '');
+    case 'panel':
+      return !b.title.trim() && !b.md.trim() && b.file === 0 && !(b.label ?? '').trim();
     case 'socials':
       return socials === 0;
     default:

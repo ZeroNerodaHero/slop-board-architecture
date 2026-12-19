@@ -19,7 +19,7 @@ use crate::chat::clean_text;
 use crate::s3;
 use crate::{ApiError, ApiResult, AppState, Name};
 
-pub(crate) const KINDS: [&str; 4] = ["heading", "text", "image", "socials"];
+pub(crate) const KINDS: [&str; 13] = ["heading", "text", "panel", "image", "gallery", "buttons", "socials", "schedule", "clip", "sound", "stats", "quote", "divider"];
 const PHONES: [&str; 3] = ["full", "half", "hide"];
 const FILLS: [&str; 4] = ["none", "card", "accent", "image"];
 const FONTS: [&str; 4] = ["geist", "mono", "serif", "display"];
@@ -29,6 +29,11 @@ const PAD_MAX: i64 = 48;
 const PAD_DEFAULT: i64 = 12;
 pub(crate) const GRID_PRESETS: [(&str, i64); 3] = [("small", 8), ("normal", 16), ("large", 32)];
 const SCALE_COLS: i64 = 10;
+const SPAN_MIN: i64 = 3;
+const SPAN_MAX: i64 = 12;
+const OLD_COLS: i64 = 12;
+const UNIT_PX: i64 = 66;
+const CHARS_PER_CELL: i64 = 9;
 pub(crate) const NEW_COLS: i64 = GRID_PRESETS[1].1;
 const PHONE_PRESETS: [(&str, i64); 3] = [("small", 1), ("normal", 2), ("large", 3)];
 const PHONE_COLS: i64 = PHONE_PRESETS[1].1;
@@ -36,6 +41,10 @@ const ROWS_MAX: i64 = 100;
 const H_MAX: i64 = 20;
 const TITLE_MAX: usize = 80;
 const SUB_MAX: usize = 160;
+const LABEL_MAX: usize = 40;
+const ITEMS_MAX: usize = 12;
+const DAYS: usize = 7;
+const DAY_MAX: usize = 500;
 const MD_MAX: usize = 10_000;
 const ID_MAX: usize = 16;
 const MAX_DOC: usize = 2 * 1024 * 1024;
@@ -46,9 +55,19 @@ type Slots = Vec<Option<Doc>>;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub(crate) struct Item {
+    pub(crate) file: i64,
+    pub(crate) label: String,
+    pub(crate) href: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct Block {
     pub(crate) id: String,
     pub(crate) kind: String,
+    #[serde(skip_serializing)]
+    pub(crate) span: i64,
     pub(crate) col: i64,
     pub(crate) row: i64,
     pub(crate) w: i64,
@@ -73,12 +92,23 @@ pub(crate) struct Block {
     pub(crate) md: String,
     pub(crate) file: i64,
     pub(crate) bg: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) label: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) link: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) socials: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) items: Vec<Item>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) days: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) video: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Doc {
+    #[serde(default)]
     pub(crate) cols: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pcols: Option<i64>,
@@ -136,27 +166,122 @@ struct Wants {
     sub: bool,
     md: bool,
     href: bool,
-    file: bool,
+    button: bool,
+    items: bool,
+    file: Option<&'static str>,
 }
 
-const NOTHING: Wants = Wants { title: false, sub: false, md: false, href: false, file: false };
+const NOTHING: Wants = Wants { title: false, sub: false, md: false, href: false, button: false, items: false, file: None };
 
 fn wants(kind: &str) -> Wants {
     match kind {
         "heading" => Wants { title: true, sub: true, href: true, ..NOTHING },
         "text" => Wants { md: true, href: true, ..NOTHING },
-        "image" => Wants { title: true, href: true, file: true, ..NOTHING },
-        "socials" => Wants { title: true, ..NOTHING },
+        "panel" => Wants { title: true, md: true, href: true, button: true, file: Some("image"), ..NOTHING },
+        "image" => Wants { title: true, href: true, file: Some("image"), ..NOTHING },
+        "gallery" | "buttons" => Wants { items: true, ..NOTHING },
+        "socials" | "divider" => Wants { title: true, ..NOTHING },
+        "schedule" => Wants { md: true, ..NOTHING },
+        "clip" => Wants { title: true, file: Some("video"), ..NOTHING },
+        "sound" => Wants { title: true, file: Some("sound"), ..NOTHING },
+        "quote" => Wants { md: true, sub: true, ..NOTHING },
         _ => NOTHING,
+    }
+}
+
+fn default_span(kind: &str) -> i64 {
+    match kind {
+        "heading" | "gallery" | "divider" => 12,
+        "buttons" | "socials" | "schedule" | "sound" | "stats" => 4,
+        _ => 6,
     }
 }
 
 pub(crate) fn default_rows(kind: &str) -> i64 {
     match kind {
-        "image" => 3,
-        "socials" => 1,
+        "panel" | "image" | "gallery" | "schedule" | "clip" => 3,
+        "socials" | "sound" | "stats" | "divider" => 1,
         _ => 2,
     }
+}
+
+fn text_rows(b: &Block, w: i64, cols: i64) -> i64 {
+    let per = usize::try_from((w * CHARS_PER_CELL * SCALE_COLS / cols).max(8)).unwrap_or(8);
+    let mut lines = usize::from(b.kind == "panel" && !b.title.trim().is_empty()) + usize::from(b.kind == "schedule");
+    let longest = if b.kind == "schedule" {
+        b.days.iter().map(|d| d.split_whitespace().collect::<Vec<_>>().join(" ").chars().count()).filter(|n| *n > 0).map(|n| n.div_ceil(per)).max()
+    } else {
+        None
+    };
+    if let Some(n) = longest {
+        lines += n;
+    } else {
+        for l in b.md.lines() {
+            let n = l.trim().chars().count();
+            if n > 0 {
+                lines += n.div_ceil(per);
+            }
+        }
+    }
+    let px = i64::try_from(lines).unwrap_or(H_MAX * UNIT_PX) * 20 + 28;
+    let unit = UNIT_PX * SCALE_COLS;
+    (px * cols + unit - 1) / unit
+}
+
+fn rows_for(b: &Block, w: i64, cols: i64) -> i64 {
+    let d = default_rows(&b.kind);
+    if matches!(b.kind.as_str(), "text" | "quote" | "panel" | "schedule") {
+        d.max(text_rows(b, w, cols)).min(h_max(cols))
+    } else {
+        d
+    }
+}
+
+fn to_ten(x: i64) -> i64 {
+    (x * SCALE_COLS * 2 + OLD_COLS) / (OLD_COLS * 2)
+}
+
+fn flow(blocks: &[Block]) -> Vec<Block> {
+    let mut out = Vec::with_capacity(blocks.len());
+    let (mut x, mut row, mut tallest) = (0, 1, 0);
+    for b in blocks {
+        let span = if b.span <= 0 { default_span(&b.kind) } else { b.span.clamp(SPAN_MIN, SPAN_MAX) };
+        if x + span > OLD_COLS {
+            row += tallest;
+            x = 0;
+            tallest = 0;
+        }
+        let start = to_ten(x);
+        let w = (to_ten(x + span) - start).max(1);
+        let h = rows_for(b, w, SCALE_COLS);
+        out.push(Block { col: start + 1, row, w, h, span: 0, ..b.clone() });
+        x += span;
+        tallest = tallest.max(h);
+    }
+    out
+}
+
+fn legacy_shape(blocks: &[Block]) -> bool {
+    !blocks.is_empty() && blocks.iter().all(|b| b.col == 0 && b.row == 0 && b.w == 0 && b.h == 0)
+}
+
+fn scaled(n: i64, to: i64, from: i64) -> i64 {
+    (n * to * 2 + from) / (from * 2)
+}
+
+fn rescaled(blocks: &[Block], from: i64, to: i64) -> Vec<Block> {
+    let mut order: Vec<Block> = blocks.to_vec();
+    order.sort_by_key(|b| (b.row, b.col));
+    order
+        .into_iter()
+        .map(|b| {
+            let w = scaled(b.w, to, from).clamp(1, to);
+            let h = scaled(b.h, to, from).clamp(1, h_max(to));
+            let col = (scaled(b.col - 1, to, from) + 1).clamp(1, to - w + 1);
+            let row = scaled(b.row - 1, to, from) + 1;
+            Block { col, row, w, h, ..b }
+        })
+        .collect()
 }
 
 struct Taken {
@@ -215,7 +340,7 @@ fn settle(blocks: Vec<Block>, cols: i64) -> Vec<Block> {
 fn default_fill(kind: &str) -> &'static str {
     match kind {
         "heading" => "accent",
-        "image" => "none",
+        "image" | "gallery" | "buttons" | "divider" | "clip" => "none",
         _ => "card",
     }
 }
@@ -356,15 +481,48 @@ fn clean(b: &Block, have: &Files, strict: bool) -> Result<Block, ApiError> {
     if w.href {
         out.href = link(&b.href, strict)?;
     }
-    if w.file {
-        let want = if matches!(have.get(&b.file), Some((k, _)) if k == "video") { "video" } else { "image" };
+    if w.button {
+        out.label = line(&b.label, LABEL_MAX);
+        out.link = link(&b.link, strict)?;
+    }
+    if let Some(want) = w.file {
+        let want = if kind == "image" && matches!(have.get(&b.file), Some((k, _)) if k == "video") { "video" } else { want };
         out.file = file(b.file, want, have, strict)?;
-        out.video = want == "video" && out.file > 0;
+        out.video = kind == "image" && want == "video" && out.file > 0;
     }
     if out.fill == "image" {
         out.bg = file(b.bg, "image", have, strict)?;
     }
+    if kind == "stats" {
+        out.socials = b.socials;
+    }
+    if kind == "schedule" {
+        out.days = days(&b.days);
+    }
+    if w.items {
+        if strict && b.items.len() > ITEMS_MAX {
+            return Err(bad(format!("{ITEMS_MAX} items in a block at most")));
+        }
+        for it in b.items.iter().take(ITEMS_MAX) {
+            let file = if kind == "gallery" { file(it.file, "image", have, strict)? } else { 0 };
+            out.items.push(Item { file, label: line(&it.label, LABEL_MAX), href: link(&it.href, strict)? });
+        }
+    }
     Ok(out)
+}
+
+fn day_text(raw: &str) -> String {
+    let unix = raw.replace("\r\n", "\n").replace(['\r', '\t'], " ");
+    clean_text(&unix).chars().take(DAY_MAX).collect::<String>().trim().to_owned()
+}
+
+fn days(raw: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = raw.iter().take(DAYS).map(|d| day_text(d)).collect();
+    if out.iter().all(String::is_empty) {
+        return Vec::new();
+    }
+    out.resize(DAYS, String::new());
+    out
 }
 
 fn good_id(id: &str) -> bool {
@@ -420,9 +578,19 @@ fn doc_cols(doc: &Doc) -> i64 {
     if good_cols(doc.cols) { doc.cols } else { NEW_COLS }
 }
 
+fn laid(doc: &Doc) -> Vec<Block> {
+    if legacy_shape(&doc.blocks) {
+        rescaled(&flow(&doc.blocks), SCALE_COLS, NEW_COLS)
+    } else if good_cols(doc.cols) || doc.blocks.is_empty() {
+        doc.blocks.clone()
+    } else {
+        rescaled(&doc.blocks, SCALE_COLS, NEW_COLS)
+    }
+}
+
 fn read_doc(doc: &Doc, have: &Files) -> Page {
     let cols = doc_cols(doc);
-    Page { cols, pcols: doc_pcols(doc), blocks: normalize(&doc.blocks, have, cols) }
+    Page { cols, pcols: doc_pcols(doc), blocks: normalize(&laid(doc), have, cols) }
 }
 
 fn empty_page() -> Page {
@@ -430,7 +598,7 @@ fn empty_page() -> Page {
 }
 
 fn files_of(blocks: &[Block]) -> impl Iterator<Item = i64> + '_ {
-    blocks.iter().flat_map(|b| [b.file, b.bg]).filter(|id| *id > 0)
+    blocks.iter().flat_map(|b| [b.file, b.bg].into_iter().chain(b.items.iter().map(|i| i.file))).filter(|id| *id > 0)
 }
 
 struct Loaded {
@@ -499,9 +667,12 @@ async fn answer(s: &AppState, name: &str, l: &Loaded, page: &Page) -> Result<Val
 
 pub(crate) fn blank(b: &Block, socials: usize) -> bool {
     match b.kind.as_str() {
-        "text" => b.md.trim().is_empty(),
-        "image" => b.file == 0,
+        "text" | "quote" => b.md.trim().is_empty(),
+        "image" | "clip" | "sound" => b.file == 0,
+        "gallery" => b.items.is_empty(),
+        "buttons" => !b.items.iter().any(|i| !i.label.trim().is_empty()),
         "socials" => socials == 0,
+        "panel" => b.title.trim().is_empty() && b.md.trim().is_empty() && b.file == 0 && b.label.trim().is_empty(),
         _ => false,
     }
 }
@@ -822,6 +993,172 @@ mod tests {
         blocks.iter().map(|b| (b.col, b.row, b.w, b.h)).collect()
     }
 
+    fn old_files() -> Files {
+        let mut have = files();
+        have.insert(8, ("sound".to_owned(), "audio/mpeg".to_owned()));
+        have
+    }
+
+    #[test]
+    fn every_old_kind_keeps_its_fields() {
+        let have = old_files();
+        let mut panel = block("panel");
+        panel.title = "join".into();
+        panel.md = "**hi**".into();
+        panel.file = 7;
+        panel.label = "discord".into();
+        panel.link = "https://discord.gg/wolf".into();
+        let kept = clean(&panel, &have, true).unwrap();
+        assert_eq!((kept.title.as_str(), kept.md.as_str(), kept.file, kept.label.as_str(), kept.link.as_str()), ("join", "**hi**", 7, "discord", "https://discord.gg/wolf"));
+        let mut gallery = block("gallery");
+        gallery.items = vec![Item { file: 7, label: "rig".into(), href: "https://example.com".into() }, Item { file: 9, label: "clip".into(), href: String::new() }];
+        assert_eq!(clean(&gallery, &have, true).unwrap_err().message(), "that file is a different kind");
+        let loose = clean(&gallery, &have, false).unwrap();
+        assert_eq!(loose.items.iter().map(|i| i.file).collect::<Vec<_>>(), vec![7, 0]);
+        let mut buttons = block("buttons");
+        buttons.items = vec![Item { file: 7, label: "twitch".into(), href: "https://twitch.tv/x".into() }];
+        assert_eq!(clean(&buttons, &have, true).unwrap().items[0], Item { file: 0, label: "twitch".into(), href: "https://twitch.tv/x".into() });
+        buttons.items = (0..13).map(|_| Item::default()).collect();
+        assert_eq!(clean(&buttons, &have, true).unwrap_err().message(), "12 items in a block at most");
+        let mut schedule = block("schedule");
+        schedule.days = vec!["  chill\r\nzone\tnight  ".into(), String::new(), "x".repeat(900)];
+        let kept = clean(&schedule, &have, true).unwrap();
+        assert_eq!((kept.days.len(), kept.days[0].as_str(), kept.days[2].chars().count()), (DAYS, "chill\nzone night", DAY_MAX));
+        let mut clip = block("clip");
+        clip.file = 9;
+        assert_eq!((clean(&clip, &have, true).unwrap().file, clean(&clip, &have, true).unwrap().video), (9, false));
+        clip.file = 7;
+        assert_eq!(clean(&clip, &have, true).unwrap_err().message(), "that file is a different kind");
+        let mut sound = block("sound");
+        sound.file = 8;
+        assert_eq!(clean(&sound, &have, true).unwrap().file, 8);
+        let mut stats = block("stats");
+        stats.socials = true;
+        assert!(clean(&stats, &have, true).unwrap().socials);
+        let mut quote = block("quote");
+        quote.md = "be kind".into();
+        quote.sub = "me".into();
+        let kept = clean(&quote, &have, true).unwrap();
+        assert_eq!((kept.md.as_str(), kept.sub.as_str()), ("be kind", "me"));
+        let mut divider = block("divider");
+        divider.title = "more".into();
+        divider.md = "dropped".into();
+        let kept = clean(&divider, &have, true).unwrap();
+        assert_eq!((kept.title.as_str(), kept.md.as_str(), kept.fill.as_str()), ("more", "", "none"));
+        let mut text = block("text");
+        text.items = vec![Item::default()];
+        text.days = vec!["x".into()];
+        text.label = "x".into();
+        let kept = clean(&text, &have, true).unwrap();
+        assert!(kept.items.is_empty() && kept.days.is_empty() && kept.label.is_empty());
+    }
+
+    #[test]
+    fn saving_a_page_of_every_kind_keeps_every_file() {
+        let mut have = old_files();
+        for (id, kind, mime) in [(20, "image", "image/png"), (21, "image", "image/png"), (22, "image", "image/png"), (23, "video", "video/mp4"), (24, "sound", "audio/mpeg"), (25, "image", "image/png"), (26, "image", "image/png")] {
+            have.insert(id, (kind.to_owned(), mime.to_owned()));
+        }
+        let page = json!({ "cols": 16, "blocks": [
+            { "id": "a", "kind": "heading", "title": "wolf", "fill": "image", "bg": 25, "col": 1, "row": 1, "w": 16, "h": 2 },
+            { "id": "b", "kind": "text", "md": "hi", "col": 1, "row": 3, "w": 4, "h": 2 },
+            { "id": "c", "kind": "panel", "title": "p", "file": 20, "fill": "image", "bg": 26, "col": 5, "row": 3, "w": 4, "h": 3 },
+            { "id": "d", "kind": "image", "file": 7, "col": 9, "row": 3, "w": 4, "h": 3 },
+            { "id": "e", "kind": "gallery", "items": [{ "file": 21, "label": "x" }, { "file": 22 }], "col": 13, "row": 3, "w": 4, "h": 3 },
+            { "id": "f", "kind": "buttons", "items": [{ "label": "twitch", "href": "https://twitch.tv/x" }], "col": 1, "row": 6, "w": 4, "h": 2 },
+            { "id": "g", "kind": "socials", "col": 5, "row": 6, "w": 4, "h": 1 },
+            { "id": "h", "kind": "schedule", "days": ["mon", "", "", "", "", "", ""], "col": 9, "row": 6, "w": 4, "h": 3 },
+            { "id": "i", "kind": "clip", "file": 23, "col": 13, "row": 6, "w": 4, "h": 3 },
+            { "id": "j", "kind": "sound", "file": 24, "col": 1, "row": 9, "w": 4, "h": 1 },
+            { "id": "k", "kind": "stats", "socials": true, "col": 5, "row": 9, "w": 4, "h": 1 },
+            { "id": "l", "kind": "quote", "md": "q", "sub": "me", "col": 9, "row": 9, "w": 4, "h": 2 },
+            { "id": "m", "kind": "divider", "title": "more", "col": 13, "row": 9, "w": 4, "h": 1 }
+        ] });
+        let body: DraftBody = serde_json::from_value(page).unwrap();
+        let doc = draft_doc(body, &have).unwrap();
+        assert_eq!(doc.blocks.len(), KINDS.len());
+        let stored: Doc = serde_json::from_value(serde_json::to_value(&doc).unwrap()).unwrap();
+        let mut kept: Vec<i64> = files_of(&stored.blocks).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, vec![7, 20, 21, 22, 23, 24, 25, 26]);
+        let read = read_doc(&stored, &have);
+        assert_eq!(read.blocks.iter().map(|b| b.kind.as_str()).collect::<Vec<_>>(), KINDS.to_vec());
+        let mut again: Vec<i64> = files_of(&read.blocks).collect();
+        again.sort_unstable();
+        assert_eq!(again, kept);
+    }
+
+    #[test]
+    fn a_stored_doc_without_columns_still_keeps_its_files() {
+        let doc: Doc = serde_json::from_value(json!({ "blocks": [{ "id": "a", "kind": "gallery", "items": [{ "file": 21 }] }, { "id": "b", "kind": "sound", "file": 24 }] })).unwrap();
+        let mut kept: Vec<i64> = files_of(&doc.blocks).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, vec![21, 24]);
+    }
+
+    #[test]
+    fn old_blank_blocks_are_left_out_and_gallery_files_are_kept() {
+        assert!(blank(&block("gallery"), 0));
+        assert!(blank(&block("quote"), 0));
+        assert!(blank(&block("sound"), 0));
+        assert!(!blank(&block("stats"), 0));
+        assert!(!blank(&block("divider"), 0));
+        let mut buttons = block("buttons");
+        buttons.items = vec![Item { label: " ".into(), ..Item::default() }];
+        assert!(blank(&buttons, 0));
+        buttons.items[0].label = "twitch".into();
+        assert!(!blank(&buttons, 0));
+        let mut gallery = block("gallery");
+        gallery.items = vec![Item { file: 7, ..Item::default() }, Item { file: 11, ..Item::default() }];
+        gallery.bg = 5;
+        assert_eq!(files_of(&[gallery]).collect::<Vec<_>>(), vec![5, 7, 11]);
+    }
+
+    #[test]
+    fn an_old_wire_block_round_trips_and_new_blocks_stay_lean() {
+        let old: Block = serde_json::from_value(json!({ "id": "g", "kind": "gallery", "col": 1, "row": 1, "w": 4, "h": 3, "items": [{ "file": 7, "label": "rig" }] })).unwrap();
+        let wire = serde_json::to_value(&old).unwrap();
+        assert_eq!(wire["items"][0]["file"], json!(7));
+        let lean = serde_json::to_value(block("text")).unwrap();
+        for key in ["label", "link", "socials", "items", "days", "span"] {
+            assert!(lean.get(key).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_ten_column_page_is_read_at_sixteen() {
+        let have = files();
+        let old: Doc = serde_json::from_value(json!({ "v": 3, "blocks": [
+            { "id": "a", "kind": "text", "md": "hi", "col": 1, "row": 1, "w": 10, "h": 2 },
+            { "id": "b", "kind": "image", "file": 7, "col": 1, "row": 3, "w": 5, "h": 5 },
+            { "id": "c", "kind": "quote", "md": "q", "col": 6, "row": 3, "w": 5, "h": 5 }
+        ] }))
+        .unwrap();
+        let page = read_doc(&old, &have);
+        assert_eq!(page.cols, NEW_COLS);
+        assert_eq!(rects(&page.blocks), vec![(1, 1, 16, 3), (1, 4, 8, 8), (9, 4, 8, 8)]);
+        let ten: Doc = serde_json::from_value(json!({ "cols": 10, "blocks": [{ "id": "a", "kind": "divider", "col": 6, "row": 1, "w": 5, "h": 1 }] })).unwrap();
+        assert_eq!(rects(&read_doc(&ten, &have).blocks), vec![(9, 1, 8, 2)]);
+    }
+
+    #[test]
+    fn a_span_page_flows_then_reads_at_sixteen() {
+        let have = files();
+        let old: Doc = serde_json::from_value(json!({ "v": 2, "blocks": [
+            { "id": "a", "kind": "heading", "title": "wolf" },
+            { "id": "b", "kind": "image", "file": 7, "span": 6 },
+            { "id": "c", "kind": "socials", "span": 6 }
+        ] }))
+        .unwrap();
+        let page = read_doc(&old, &have);
+        assert_eq!(page.cols, NEW_COLS);
+        assert_eq!(page.blocks.iter().map(|b| b.kind.as_str()).collect::<Vec<_>>(), vec!["heading", "image", "socials"]);
+        let r = rects(&page.blocks);
+        assert_eq!((r[0].0, r[0].2), (1, 16));
+        assert_eq!((r[1].0, r[1].2, r[2].0, r[2].2), (1, 8, 9, 8));
+        assert!(r[1].1 > r[0].1 && r[1].1 == r[2].1);
+    }
+
     fn published(blocks: Vec<Block>) -> Published {
         Published { cols: 16, blocks, row: None, have: Files::new(), socials: Vec::new() }
     }
@@ -925,10 +1262,10 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_page_keeps_its_columns_and_needs_them() {
+    fn a_stored_page_keeps_its_columns() {
         let have = files();
         assert_eq!(empty_page().cols, NEW_COLS);
-        assert!(serde_json::from_value::<Doc>(json!({ "blocks": [] })).is_err());
+        assert_eq!(read_doc(&serde_json::from_value::<Doc>(json!({ "blocks": [] })).unwrap(), &have).cols, NEW_COLS);
         let wide: Doc = serde_json::from_value(json!({ "cols": 32, "blocks": [{ "id": "a", "kind": "text", "col": 30, "row": 1, "w": 3, "h": 2 }] })).unwrap();
         let page = read_doc(&wide, &have);
         assert_eq!((page.cols, rects(&page.blocks)), (32, vec![(30, 1, 3, 2)]));
@@ -1206,7 +1543,10 @@ mod tests {
         backed.bg = 99;
         assert_eq!(clean(&backed, &have, true).unwrap_err().message(), "no such file");
         assert_eq!(clean(&backed, &have, false).unwrap().bg, 0);
-        assert_eq!(clean(&block("iframe"), &have, true).unwrap_err().message(), "bad kind. one of heading, text, image, socials");
+        assert_eq!(
+            clean(&block("iframe"), &have, true).unwrap_err().message(),
+            "bad kind. one of heading, text, panel, image, gallery, buttons, socials, schedule, clip, sound, stats, quote, divider"
+        );
     }
 
     #[test]
