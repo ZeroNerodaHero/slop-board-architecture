@@ -64,7 +64,7 @@ function BoardMap({ groups }: { groups: Listed[] }) {
                         <span className={`font-sans font-extrabold tabular-nums tracking-[-0.03em] ${board.threads ? '' : 'opacity-[0.55]'}`} style={{ fontSize: tag.number }}>
                           {tag.count}
                         </span>
-                        {tag.unit && <span className="font-code text-[10px] tracking-[0.02em] text-textTertiary">{tag.unit}</span>}
+                        {tag.unit && <span className="font-code text-[10px] tracking-[0.02em] text-[hsl(var(--h)_14%_66%)]">{tag.unit}</span>}
                       </span>
                     )}
                     <span
