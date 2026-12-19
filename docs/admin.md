@@ -174,6 +174,30 @@ shows the newest 20 lines about the user, the older `group.add` / `group.remove`
 The stats mod tab's writes append `mod.allow.add`, `mod.allow.remove` and `mod.ip_ban.lift` with
 `site: "stats"`.
 
+## boards
+
+The `boards` page (edit level only) has four tabs: `boards` (`new board`, edit, order, archive,
+threads and posts), `news` (write, publish, edit, delete), `bans` (ban, lift) and `uploads` (every
+file posted to the boards, newest first, with a link to its post; it lists, it does not take down).
+
+The browser calls `/api/boards-admin/<tail>` on admin-api, which forwards to
+`${API_URL}/api/admin/<tail>` with `Authorization: Bearer ${OPS_TOKEN}` and `x-admin-actor`
+(`admin/api/src/boards.rs`). The main api lets that bearer in when it equals its own `OPS_TOKEN`
+(`api/src/debug.rs` `is_admin`). Writes go to the admin log as `boards.<method>` before they are sent.
+
+Wiring, in the `.env` that `./scripts/deploy.sh admin` reads:
+
+- `OPS_TOKEN`: the same value as the main api's `OPS_TOKEN`, 16+ characters. Empty or short, every
+  tab says `boards are not wired`.
+- `API_URL`: default `http://api:4000`, the `api` container on `nodentity_default`. Point it at the
+  api admin-api can reach if that container is not on the node.
+
+At start admin-api logs one `boards:` line, and `./scripts/deploy.sh admin` prints it:
+`boards: wired to <url>`, `boards: off, OPS_TOKEN is empty`, `boards: <url> refused OPS_TOKEN`
+(the two tokens differ, or the api was not recreated after a change) or `boards: <url> did not answer`
+(`API_URL` is wrong or not on admin-api's networks). After changing `OPS_TOKEN` recreate both the
+api and admin-api.
+
 ## look
 
 Orange accent on paper and dark (`--primary-color` `255 140 58` dark, `160 62 0` paper, 4.5:1 or
@@ -198,7 +222,7 @@ browser ─ Cloudflare (admin A record, proxied) ─ edge caddy :443 admin.noden
 On the node, from the repo:
 
 ```
-./scripts/deploy.sh admin          # make ADMIN_DB_PASSWORD, ADMIN_RW_DB_PASSWORD if missing, warn when the login or github vars are empty, both roles, build, up, health
+./scripts/deploy.sh admin          # make ADMIN_DB_PASSWORD, ADMIN_RW_DB_PASSWORD if missing, warn when the login, github vars or OPS_TOKEN are empty, both roles, build, up, health, the boards: line
 ./scripts/deploy.sh admin status
 ./scripts/deploy.sh admin logs 200
 ```

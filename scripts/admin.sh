@@ -63,6 +63,19 @@ check_login() {
       break
     fi
   done
+  if [ "$(env_value OPS_TOKEN | tr -d '[:space:]' | wc -c)" -lt 16 ]; then
+    say "warning: the boards page says \"boards are not wired\" until OPS_TOKEN (16+ characters, the api's own) is set in $ENV_FILE (docs/admin.md, \"boards\")"
+  fi
+}
+
+boards_wiring() {
+  local said="" i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    said="$(ADMIN_BIND="$1" compose logs --no-log-prefix admin-api 2>/dev/null | grep -o 'boards: .*' | tail -n1 || true)"
+    [ -n "$said" ] && break
+    sleep 1
+  done
+  note "${said:-boards: admin-api said nothing about the api yet, see ./scripts/deploy.sh admin logs}"
 }
 
 db_password() {
@@ -169,6 +182,7 @@ deploy() {
   say "building and starting admin (compose project $PROJECT) on $ip:$PORT"
   ADMIN_BIND="$ip" ADMIN_VOICE_ADDR="$voice" ADMIN_TAG="$(git rev-parse --short HEAD)" compose up -d --build --remove-orphans
   wait_healthy "$ip"
+  boards_wiring "$ip"
   ADMIN_BIND="$ip" compose ps
 }
 

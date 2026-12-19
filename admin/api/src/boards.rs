@@ -27,6 +27,37 @@ impl Client {
             http: reqwest::Client::builder().timeout(Duration::from_secs(15)).build().expect("http client"),
         }
     }
+
+    pub(crate) fn missing(&self) -> Option<&'static str> {
+        if self.base.is_empty() {
+            Some("API_URL is empty")
+        } else if self.token.is_empty() {
+            Some("OPS_TOKEN is empty")
+        } else if self.token.len() < 16 {
+            Some("OPS_TOKEN is shorter than 16 characters")
+        } else {
+            None
+        }
+    }
+
+    pub(crate) async fn probe(&self) -> String {
+        if let Some(why) = self.missing() {
+            return format!("boards: off, {why}. set OPS_TOKEN in .env to the api's OPS_TOKEN and recreate admin-api (docs/admin.md)");
+        }
+        let res = self.http.get(format!("{}/api/admin/boards", self.base)).bearer_auth(&self.token).header("x-admin-actor", "startup-check").send().await;
+        verdict(&self.base, res.map(|r| r.status()).map_err(|e| e.to_string()))
+    }
+}
+
+fn verdict(base: &str, answer: Result<StatusCode, String>) -> String {
+    match answer {
+        Ok(s) if s.is_success() => format!("boards: wired to {base}"),
+        Ok(s) if s == StatusCode::UNAUTHORIZED || s == StatusCode::FORBIDDEN => {
+            format!("boards: {base} refused OPS_TOKEN ({s}). it must equal OPS_TOKEN on that api, 16+ characters, and the api must be recreated after a change")
+        }
+        Ok(s) => format!("boards: {base} answered {s} on /api/admin/boards. an api older than the board routes, or API_URL points at the wrong service"),
+        Err(e) => format!("boards: {base} did not answer ({e}). API_URL must reach the main api from admin-api's networks"),
+    }
 }
 
 pub(crate) fn path_ok(tail: &str) -> bool {
@@ -46,7 +77,7 @@ fn passed(status: StatusCode) -> Result<StatusCode, Refusal> {
 
 pub(crate) async fn proxy(State(app): State<App>, headers: HeaderMap, Path(tail): Path<String>, req: Request) -> Result<Response, Refusal> {
     let editor = crate::github::editor(&app, &headers).await?;
-    if app.boards.base.is_empty() || app.boards.token.len() < 16 {
+    if app.boards.missing().is_some() {
         return Err(Refusal(StatusCode::SERVICE_UNAVAILABLE, "boards are not wired", "retry"));
     }
     let (parts, body) = req.into_parts();
@@ -130,6 +161,30 @@ mod tests {
         assert!(query_ok(""));
         assert!(!query_ok("page=2#x"));
         assert!(!query_ok("a=%2F"));
+    }
+
+    #[test]
+    fn missing_wiring_names_the_key() {
+        let client = |base: &str, token: &str| Client { base: base.into(), token: token.into(), http: reqwest::Client::new() };
+        assert_eq!(client("", &"t".repeat(32)).missing(), Some("API_URL is empty"));
+        assert_eq!(client("http://api:4000", "").missing(), Some("OPS_TOKEN is empty"));
+        assert_eq!(client("http://api:4000", "short").missing(), Some("OPS_TOKEN is shorter than 16 characters"));
+        assert_eq!(client("http://api:4000", &"t".repeat(16)).missing(), None);
+    }
+
+    #[tokio::test]
+    async fn the_startup_probe_says_which_link_is_broken() {
+        let off = Client { base: "http://api:4000".into(), token: String::new(), http: reqwest::Client::new() }.probe().await;
+        assert!(off.starts_with("boards: off, OPS_TOKEN is empty"), "{off}");
+        let base = "http://api:4000";
+        assert_eq!(verdict(base, Ok(StatusCode::OK)), "boards: wired to http://api:4000");
+        for refused in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
+            assert!(verdict(base, Ok(refused)).contains("refused OPS_TOKEN"));
+        }
+        assert!(verdict(base, Ok(StatusCode::NOT_FOUND)).contains("answered 404"));
+        assert!(verdict(base, Err("connection refused".into())).contains("did not answer (connection refused)"));
+        let down = Client { base: "http://127.0.0.1:1".into(), token: "t".repeat(16), http: reqwest::Client::new() }.probe().await;
+        assert!(down.contains("did not answer"), "{down}");
     }
 
     #[test]
