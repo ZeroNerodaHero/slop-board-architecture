@@ -38,7 +38,8 @@ export function AuthForm({ onDone }: AuthFormProps) {
   const checker = useRef<ReturnType<typeof checkNames> | null>(null);
   const waiting = useRef<((token: string | undefined) => void) | null>(null);
   const human = useTurnstile('auth-turnstile', 'auth-submit');
-  const humanSlot = useAtomValue(turnstileConfigAtom)?.enabled !== false;
+  const humanOn = useAtomValue(turnstileConfigAtom)?.enabled;
+  const [humanSlot] = useState(humanOn !== false);
   const intent = intentOf(nameStateOf(name, answer, raced));
   const checks = intent === 'signup' ? passwordChecks(password) : null;
   const unmet = checks !== null && !passwordOk(checks);
@@ -198,14 +199,24 @@ export function AuthForm({ onDone }: AuthFormProps) {
       {error && <NoticeDialog id="auth-error" title={intent === 'signup' ? 'not signed up' : 'not logged in'} message={error} onClose={clearAuthError} />}
 
       <div className="flex flex-col gap-3">
-        {humanSlot && (
-          <div id="auth-human-slot" className="relative h-[65px] overflow-hidden rounded-[min(var(--r-control),10px)] border border-primaryStroke bg-background">
-            <div aria-hidden className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-textTertiary">
-              {human.token ? <RiCheckLine size={16} /> : !human.failed && <RiLoader4Line size={16} className="motion-safe:animate-spin" />}
-              {human.token ? 'human check passed' : !human.failed && "checking you're human"}
-            </div>
+        {humanSlot ? (
+          <div
+            id="auth-human-slot"
+            className={cn(
+              'relative h-[65px] overflow-hidden rounded-[min(var(--r-control),10px)] border',
+              humanOn ? 'border-primaryStroke bg-background' : 'border-transparent'
+            )}
+          >
+            {humanOn && (
+              <div aria-hidden className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-textTertiary">
+                {human.token ? <RiCheckLine size={16} /> : !human.failed && <RiLoader4Line size={16} className="motion-safe:animate-spin" />}
+                {human.token ? 'human check passed' : !human.failed && "checking you're human"}
+              </div>
+            )}
             <div className="relative -m-px w-[calc(100%+2px)] leading-none">{human.widget}</div>
           </div>
+        ) : (
+          human.widget
         )}
         {human.failed ? (
           <Button key="retry" id="auth-submit" type="button" variant="primary" data-intent="retry" className={cn(BUTTON, 'w-full')} onClick={human.retry}>

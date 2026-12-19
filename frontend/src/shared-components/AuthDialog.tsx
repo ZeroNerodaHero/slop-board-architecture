@@ -1,15 +1,26 @@
 import { RiCloseLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { type AuthMode, authDialogAtom, closeAuthDialog } from '@/infra/atoms/auth-atoms';
 import { AuthForm } from '@/shared-components/AuthForm';
 import { SHEET_CLOSE, SHEET_DIALOG, SheetGrab, focusOnOpen, useSheetBack } from '@/shared-components/MobileSheet';
+import { loadTurnstileConfig, turnstileConfigAtom } from '@/shared-components/Turnstile';
 import { cn } from '@/utils/cn';
 
 export function AuthDialog() {
   const mode = useAtomValue(authDialogAtom);
-  return mode ? <AuthBox mode={mode} /> : null;
+  const human = useAtomValue(turnstileConfigAtom);
+  const [waited, setWaited] = useState(false);
+
+  useEffect(() => {
+    if (!mode) return;
+    void loadTurnstileConfig();
+    const t = window.setTimeout(() => setWaited(true), 1500);
+    return () => window.clearTimeout(t);
+  }, [mode]);
+
+  return mode && (human !== undefined || waited) ? <AuthBox mode={mode} /> : null;
 }
 
 function AuthBox({ mode }: { mode: AuthMode }) {

@@ -30,7 +30,7 @@ export const turnstileConfigAtom = atom<TurnstileConfig | undefined>(undefined);
 
 let configAsked: Promise<void> | null = null;
 
-function loadTurnstileConfig(): Promise<void> {
+export function loadTurnstileConfig(): Promise<void> {
   if (!configAsked) {
     configAsked = api
       .turnstileConfig()

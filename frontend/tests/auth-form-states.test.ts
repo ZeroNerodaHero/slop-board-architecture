@@ -57,7 +57,13 @@ test('the username field moves on to the password', () => {
 
 test('the human check has a fixed slot so the sheet never grows', () => {
   const form = src('shared-components/AuthForm.tsx');
-  assert.match(form, /const humanSlot = useAtomValue\(turnstileConfigAtom\)\?\.enabled !== false;/);
-  assert.match(form, /\{humanSlot && \(\s*<div id="auth-human-slot" className="relative h-\[65px\] overflow-hidden rounded-\[min\(var\(--r-control\),10px\)\] border/);
-  assert.match(form, /<div className="relative -m-px w-\[calc\(100%\+2px\)\] leading-none">\{human\.widget\}<\/div>/);
+  assert.match(form, /const \[humanSlot\] = useState\(humanOn !== false\);/);
+  assert.match(form, /\{humanSlot \? \(\s*<div\s+id="auth-human-slot"[\s\S]*?'relative h-\[65px\] overflow-hidden rounded-\[min\(var\(--r-control\),10px\)\] border'/);
+  assert.match(form, /<div className="relative -m-px w-\[calc\(100%\+2px\)\] leading-none">\{human\.widget\}<\/div>\s*<\/div>\s*\) : \(\s*human\.widget\s*\)\}/);
+});
+
+test('the sign in sheet waits for the human check config before it opens', () => {
+  const dialog = src('shared-components/AuthDialog.tsx');
+  assert.match(dialog, /void loadTurnstileConfig\(\);/);
+  assert.match(dialog, /return mode && \(human !== undefined \|\| waited\) \? <AuthBox mode=\{mode\} \/> : null;/);
 });
