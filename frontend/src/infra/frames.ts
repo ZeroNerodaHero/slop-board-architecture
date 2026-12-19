@@ -1,4 +1,4 @@
-import type { BoardPostEvent, BoardPostRemoved, BoardThreadState, FeedPost } from '../contracts/model.ts';
+import type { BoardCounts, BoardPostEvent, BoardPostRemoved, BoardThreadState, FeedPost } from '../contracts/model.ts';
 
 export type Presence = 'offline' | 'online' | 'dnd';
 export type PresenceChoice = 'online' | 'dnd' | 'invisible';
@@ -135,6 +135,7 @@ export type ServerFrame =
   | ({ type: 'board_post' } & BoardPostEvent)
   | ({ type: 'board_post_removed' } & BoardPostRemoved)
   | ({ type: 'board_thread_state' } & BoardThreadState)
+  | ({ type: 'board_counts' } & BoardCounts)
   | { type: 'error'; error: string };
 
 export type LinkPhase = 'off' | 'connecting' | 'open' | 'closed';

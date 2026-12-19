@@ -64,13 +64,12 @@ test('the home feed is the api feed, held while hovered and fed by board:feed', 
   assert.match(data, /'board_post'/)
   assert.match(data, /'board_post_removed'/)
   assert.match(data, /'board_thread_state'/)
-  assert.doesNotMatch(data.replace(/if \(opened\) for[^\n]*/, '').replace(/if \(!by\) \{\s+void queryClient\.invalidateQueries\(\{ queryKey: boardKeys\.boards \}\)/, ''), /invalidateQueries/)
+  assert.doesNotMatch(data.replace(/if \(opened\) for[^\n]*/, ''), /invalidateQueries/)
   assert.match(data, /bumpCards\(cards, frame\)/)
   assert.match(data, /pruneCards\(cards, slots\)/)
   assert.match(data, /dropAhead\(board, slug, frame\.postId\)/)
-  assert.match(data, /unpostCounts\(post, cardIn\(board, slug\)\)/)
   assert.match(data, /framedSince\(cached, arrivals, since\)/)
-  assert.match(data, /countBoards\(data, board, by\)/)
+  assert.match(data, /applyCounts\(data, heldCounts\)/)
   assert.match(feedHold, /prependFeed\(data, posts, FEED_MAX\)/)
   assert.match(feedHold, /boardKeys\.feed/)
 })
@@ -100,7 +99,7 @@ test('board queries stay put until a frame or a reopen', () => {
 })
 
 test('the board list refetches on focus so a new board shows up', () => {
-  assert.match(data, /queryKey: boardKeys\.boards, queryFn: getBoards, staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true/)
+  assert.match(data, /queryKey: boardKeys\.boards, queryFn: loadBoards, staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true/)
 })
 
 test('archive pages keep loading while the end is in view', () => {

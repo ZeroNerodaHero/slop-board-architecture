@@ -1,8 +1,10 @@
+import { useQuery } from '@tanstack/react-query'
 import { type CSSProperties, type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { useBoards } from '@/app/board/data'
-import { type Box, fit, grouped, label, type Listed, W } from '@/app/home/treemap'
+import { boardsQuery, useBoards } from '@/app/board/data'
+import { type Box, fit, grouped, label, type Listed, type Tile, W } from '@/app/home/treemap'
+import type { GetBoardsResponse } from '@/contracts/get-boards'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { compactCount, counted } from '@/utils/count'
 
@@ -77,8 +79,12 @@ function BoardMap({ groups }: { groups: Listed[] }) {
   )
 }
 
+function tiles(data: GetBoardsResponse): Tile[] {
+  return data.boards.map(({ slug, hue, threads, category }) => ({ slug, hue, threads, category }))
+}
+
 export function BoardCats() {
-  const boards = useBoards().data?.boards
+  const boards = useQuery({ ...boardsQuery, select: tiles }).data
   const groups = useMemo(() => grouped(boards ?? []), [boards])
   return <BoardMap groups={groups} />
 }

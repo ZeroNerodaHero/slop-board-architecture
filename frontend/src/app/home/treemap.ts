@@ -1,19 +1,21 @@
 import type { Board } from '@/contracts/model'
+
+export type Tile = Pick<Board, 'slug' | 'hue' | 'threads' | 'category'>
 import { compactCount, counted } from '@/utils/count'
 
 export type Box = { x: number; y: number; w: number; h: number }
 
 export type Rect<T> = Box & { item: T }
 
-export type Listed = { name: string; boards: Board[] }
+export type Listed = { name: string; boards: Tile[] }
 
-export type Placed = Box & { name: string; boards: Rect<Board>[] }
+export type Placed = Box & { name: string; boards: Rect<Tile>[] }
 
 export const W = 400
 export const UNFILED = 'other'
 
-export function grouped(boards: readonly Board[]): Listed[] {
-  const groups = new Map<string, Board[]>()
+export function grouped(boards: readonly Tile[]): Listed[] {
+  const groups = new Map<string, Tile[]>()
   for (const board of boards) {
     const name = board.category?.trim() || UNFILED
     groups.set(name, [...(groups.get(name) ?? []), board])
@@ -88,7 +90,7 @@ export function squarify<T>(items: T[], value: (item: T) => number, x: number, y
   return out
 }
 
-export function wide(board: Board): number {
+export function wide(board: Tile): number {
   const slug = `/${board.slug}/`.length * COUNT_CH * 11 + 12
   const threads = counted(board.threads, 'thread', 'threads').length * COUNT_CH * 10 + 12
   return Math.max(TAP, slug, threads)

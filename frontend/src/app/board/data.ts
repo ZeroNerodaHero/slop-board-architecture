@@ -2,32 +2,15 @@ import { type UseQueryResult, useInfiniteQuery, useQueries, useQuery } from '@ta
 import { useAtomValue } from 'jotai'
 import { useCallback, useEffect, useRef } from 'react'
 
-import {
-  appendPosts,
-  bumpCards,
-  countBoards,
-  dropFeedPost,
-  dropPost,
-  findPost,
-  framedSince,
-  keepHeld,
-  markThread,
-  postCounts,
-  pruneCards,
-  stateCards,
-  stateCounts,
-  tailOpen,
-  type ThreadPages,
-  unpostCards,
-  unpostCounts
-} from '@/app/board/patch'
+import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
+import { appendPosts, bumpCards, dropFeedPost, dropPost, findPost, framedSince, keepHeld, markThread, pruneCards, stateCards, tailOpen, type ThreadPages, unpostCards } from '@/app/board/patch'
 import { everyThread, freshRound, sharedThreads } from '@/app/board/lists'
 import { getAsks, type GetAsksResponse } from '@/contracts/ask'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
 import type { GetFeedResponse } from '@/contracts/get-feed'
 import { getMine, getThread, viewThread } from '@/contracts/get-thread'
 import { getArchive } from '@/contracts/get-threads'
-import type { Board, FeedPost, Post, SiteTotals, ThreadCard } from '@/contracts/model'
+import type { Board, BoardCounts, FeedPost, Post, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { eventsPhaseAtom, holdTopic, onEvents } from '@/infra/events'
@@ -66,10 +49,32 @@ function failed(query: { error: unknown; isFetching: boolean }): unknown {
 export const FRAMED = { staleTime: Infinity, refetchOnWindowFocus: false } as const
 
 export const BOARDS_FRESH_MS = 60_000
+const COUNTS_MS = 500
+
+const heldCounts = new Map<string, BoardCounts>()
+let countsTimer: ReturnType<typeof setTimeout> | null = null
+
+async function loadBoards(): Promise<GetBoardsResponse> {
+  return applyCounts(await getBoards(), heldCounts)
+}
+
+export const boardsQuery = { queryKey: boardKeys.boards, queryFn: loadBoards, staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true }
 
 export function useBoards() {
-  const query = useQuery({ queryKey: boardKeys.boards, queryFn: getBoards, staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true })
+  const query = useQuery(boardsQuery)
   return { data: query.data, failure: failed(query), retry: query.refetch }
+}
+
+function flushCounts() {
+  countsTimer = null
+  const before = queryClient.getQueryData<GetBoardsResponse>(boardKeys.boards)
+  const after = queryClient.setQueryData<GetBoardsResponse>(boardKeys.boards, (data) => applyCounts(data, heldCounts))
+  for (const board of archivedMoved(before, after)) queryClient.removeQueries({ queryKey: boardKeys.archive(board), type: 'inactive' })
+}
+
+function countsFrame(frame: ServerFrame) {
+  if (frame.type !== 'board_counts') return
+  if (keepNewest(heldCounts, frame) && !countsTimer) countsTimer = setTimeout(flushCounts, COUNTS_MS)
 }
 
 export function useListedBoard(slug: string) {
@@ -242,19 +247,6 @@ export function useAsks() {
   return useQuery({ queryKey: [...boardKeys.asks, me ?? ''], queryFn: getAsks })
 }
 
-function cardIn(board: string, slug: string): ThreadCard | undefined {
-  return queryClient.getQueryData<ThreadCard[]>(boardKeys.threads(board))?.find((card) => card.slug === slug)
-}
-
-function count(board: string, by: SiteTotals | null) {
-  if (!by || by.archived > 0) queryClient.removeQueries({ queryKey: boardKeys.archive(board), type: 'inactive' })
-  if (!by) {
-    void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
-    return
-  }
-  queryClient.setQueryData<GetBoardsResponse>(boardKeys.boards, (data) => countBoards(data, board, by))
-}
-
 function slotsOf(board: string): number | undefined {
   return queryClient.getQueryData<GetBoardsResponse>(boardKeys.boards)?.boards.find((item) => item.slug === board)?.slots
 }
@@ -279,13 +271,10 @@ function onBoardFrames(topics: string[], take: (frame: ServerFrame) => void): ()
 
 function feedFrame(frame: ServerFrame): FeedPost | null {
   if (frame.type !== 'board_feed') return null
-  count(frame.board, postCounts(frame, cardIn(frame.board, frame.slug)))
   const cards = queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), (cards) => bumpCards(cards, frame))
   const slots = slotsOf(frame.board)
   if (frame.kind === 'thread' && cards && slots !== undefined) {
-    const pruned = pruneCards(cards, slots)
-    queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), pruned.cards)
-    count(frame.board, pruned.by)
+    queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), pruneCards(cards, slots))
   }
   return frame
 }
@@ -298,7 +287,6 @@ function removedFrame(frame: ServerFrame): number | null {
 
 function stateFrame(frame: ServerFrame) {
   if (frame.type !== 'board_thread_state') return
-  count(frame.board, stateCounts(frame, cardIn(frame.board, frame.slug)))
   queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), (cards) => stateCards(cards, frame))
   queryClient.setQueryData<ThreadPages>(boardKeys.thread(frame.board, frame.slug), (data) => markThread(data, { archived: frame.archived, closed: frame.closed }))
 }
@@ -313,10 +301,7 @@ function threadFrame(board: string, slug: string, frame: ServerFrame) {
   }
   if (frame.type === 'board_post_removed') {
     const post = findPost(queryClient.getQueryData<ThreadPages>(key), frame.postId)
-    if (post) {
-      count(board, unpostCounts(post, cardIn(board, slug)))
-      queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(board), (cards) => unpostCards(cards, slug, post))
-    }
+    if (post) queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(board), (cards) => unpostCards(cards, slug, post))
     dropAhead(board, slug, frame.postId)
     queryClient.setQueryData<ThreadPages>(key, (data) => dropPost(data, frame.postId))
   }
@@ -333,6 +318,7 @@ export function useFeedEvents(take: (post: FeedPost) => void, drop: (postId: num
         const post = feedFrame(frame)
         if (post) latest.current.take(post)
         stateFrame(frame)
+        countsFrame(frame)
         const removed = removedFrame(frame)
         if (removed !== null) latest.current.drop(removed)
       }),
@@ -347,6 +333,7 @@ export function useFeedFrames() {
         feedFrame(frame)
         removedFrame(frame)
         stateFrame(frame)
+        countsFrame(frame)
       }),
     []
   )
@@ -359,6 +346,7 @@ export function useBoardEvents(board: string, slug: string) {
         feedFrame(frame)
         removedFrame(frame)
         stateFrame(frame)
+        countsFrame(frame)
         threadFrame(board, slug, frame)
       }),
     [board, slug]

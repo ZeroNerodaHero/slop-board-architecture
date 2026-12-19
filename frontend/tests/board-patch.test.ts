@@ -6,19 +6,15 @@ await import('./alias.ts')
 const {
   appendPosts,
   bumpCards,
-  countBoards,
   dropFeedPost,
   dropPost,
   framedSince,
   keepHeld,
   markThread,
-  postCounts,
   prependFeed,
   pruneCards,
   stateCards,
-  stateCounts,
-  unpostCards,
-  unpostCounts
+  unpostCards
 } = await import('../src/app/board/patch.ts')
 
 type ThreadPages = NonNullable<Parameters<typeof appendPosts>[0]>
@@ -26,7 +22,6 @@ type Page = ThreadPages['pages'][number]
 type Post = Page['thread']['posts'][number]
 type Card = NonNullable<Parameters<typeof bumpCards>[0]>[number]
 type Feed = Parameters<typeof bumpCards>[1]
-type Boards = NonNullable<Parameters<typeof countBoards>[0]>
 
 const BOARD = { slug: 'tech', title: 'tech', hue: 142, slots: 150, threads: 2, posts: 10, images: 4, archived: 1 }
 
@@ -61,10 +56,6 @@ function card(slug: string, over: Partial<Card> = {}): Card {
 
 function feed(over: Partial<Feed> = {}): Feed {
   return { postId: 50, board: 'tech', slug: 'a', subject: 'a', kind: 'reply', text: 'hello', images: [], reply: null, at: 500, closed: false, sunk: false, ...over }
-}
-
-function boards(): Boards {
-  return { boards: [BOARD, { ...BOARD, slug: 'anime' }], totals: { threads: 4, posts: 20, images: 8, archived: 2 } }
 }
 
 test('a post frame appends to the open tail once, in id order', () => {
@@ -152,57 +143,15 @@ test('thread state moves, pins or removes the card', () => {
   assert.equal(less[0]!.images, 0)
 })
 
-test('board counts and totals move with each frame', () => {
-  const thread = countBoards(boards(), 'tech', postCounts(feed({ kind: 'thread', images: [{ id: 'i', src: '/i' }] }), undefined)!)!
-  assert.deepEqual(thread.boards[0], { ...BOARD, threads: 3, posts: 11, images: 5 })
-  assert.deepEqual(thread.totals, { threads: 5, posts: 21, images: 9, archived: 2 })
-  assert.deepEqual(thread.boards[1], boards().boards[1])
-
-  const seen = boards()
-  assert.equal(countBoards(seen, 'tech', postCounts(feed({ kind: 'thread' }), card('a'))!), seen)
-
-  const reply = countBoards(boards(), 'tech', postCounts(feed(), card('a'))!)!
-  assert.deepEqual(reply.totals, { threads: 4, posts: 21, images: 8, archived: 2 })
-
-  const archived = countBoards(boards(), 'tech', postCounts(feed({ closed: true }), card('a', { replies: 4, images: 3 }))!)!
-  assert.deepEqual(archived.boards[0], { ...BOARD, threads: 1, posts: 5, images: 1, archived: 2 })
-
-  const state = { board: 'tech', slug: 'a', archived: true, closed: true, sunk: false, sticky: false }
-  assert.deepEqual(countBoards(boards(), 'tech', stateCounts(state, card('a')))!.totals, { threads: 3, posts: 17, images: 7, archived: 3 })
-  assert.equal(countBoards(seen, 'tech', stateCounts(state, undefined)), seen)
-
-  assert.deepEqual(countBoards(boards(), 'tech', unpostCounts(post(9, 2), card('a')))!.totals, { threads: 4, posts: 19, images: 6, archived: 2 })
-  assert.equal(countBoards(seen, 'gone', unpostCounts(post(9), card('a'))), seen)
-  assert.equal(countBoards(undefined, 'tech', unpostCounts(post(9), card('a'))), undefined)
-})
-
-test('a closed reply with no cached card leaves the counts unknown', () => {
-  assert.equal(postCounts(feed({ closed: true }), undefined), null)
-  assert.deepEqual(postCounts(feed({ images: [{ id: 'i', src: '/i' }] }), undefined), { threads: 0, posts: 1, images: 1, archived: 0 })
-})
-
-test('a removed post only lowers the counts while its thread has a live card', () => {
-  const seen = boards()
-  assert.equal(countBoards(seen, 'tech', unpostCounts(post(9, 2), undefined)), seen)
-  assert.equal(countBoards(seen, 'tech', unpostCounts(post(1, 1), card('a'))), seen)
-})
-
 test('a new thread past the slots archives the oldest unpinned cards', () => {
   const cards = [card('pin', { sticky: true, bumpedAt: 1 }), card('new', { bumpedAt: 300 }), card('mid', { bumpedAt: 200 }), card('old', { bumpedAt: 100, replies: 4, images: 3 })]
-  const pruned = pruneCards(cards, 3)
-  assert.deepEqual(pruned.cards.map((item) => item.slug), ['pin', 'new', 'mid'])
-  assert.deepEqual(pruned.by, { threads: -1, posts: -5, images: -3, archived: 1 })
-  const two = pruneCards(cards, 2)
-  assert.deepEqual(two.cards.map((item) => item.slug), ['pin', 'new'])
-  assert.deepEqual(two.by, { threads: -2, posts: -8, images: -4, archived: 2 })
+  assert.deepEqual(pruneCards(cards, 3).map((item) => item.slug), ['pin', 'new', 'mid'])
+  assert.deepEqual(pruneCards(cards, 2).map((item) => item.slug), ['pin', 'new'])
   const sunk = pruneCards([card('a', { bumpedAt: 300, sunk: true }), card('b', { bumpedAt: 100 })], 1)
-  assert.deepEqual(sunk.cards.map((item) => item.slug), ['b'])
-  const fits = pruneCards(cards, 4)
-  assert.equal(fits.cards, cards)
-  const start = boards()
-  assert.equal(countBoards(start, 'tech', fits.by), start)
+  assert.deepEqual(sunk.map((item) => item.slug), ['b'])
+  assert.equal(pruneCards(cards, 4), cards)
   const pinned = [card('p', { sticky: true }), card('q', { sticky: true })]
-  assert.equal(pruneCards(pinned, 1).cards, pinned)
+  assert.equal(pruneCards(pinned, 1), pinned)
 })
 
 test('a reopen refetch keeps only posts that came by frame after it started', () => {
