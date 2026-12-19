@@ -268,7 +268,7 @@ function Table({
                 </td>
                 <td className={TD}>
                   {g.stats === 'unknown' ? (
-                    <Tooltip content="stats can't be reached">
+                    <Tooltip content="stats didn't answer">
                       <span tabIndex={0} className="account-github-stats inline-flex">
                         <Chip>unknown</Chip>
                       </span>

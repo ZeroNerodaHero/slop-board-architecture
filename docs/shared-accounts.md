@@ -65,10 +65,10 @@ A `github` row's `admin` is `edit` when the id is in `ADMIN_GITHUB_ALLOWED_IDS`,
 asks `GET /github-ids` on the monitor's push listener (`STATS_GITHUB_IDS_URL`, empty:
 `http://10.66.7.1:3003/github-ids`; `off` or `none`: never asked) with `Authorization: Bearer
 ${OPS_TOKEN}`, which the monitor takes when it equals a watched machine's token, as `/push` does. The
-answer is `{ids}`, empty while stats github sign-in is off, and kept 60 s. An id there is `edit`
+answer is `{ids}`, empty while stats github sign-in is off, and kept 60 s; a failed ask is not repeated for 15 s. An id there is `edit`
 (github sign-in on stats reads and edits), one not there is `none`, an id only stats allows gets a
 row with `admin: none`, and when the monitor can't be reached or refuses the token every row's
-`stats` is `unknown` (the page says `stats can't be reached`), never a guessed `none`.
+`stats` is `unknown` (its hover says `stats didn't answer`), never a guessed `none`.
 
 `/api/admins*` and the `admins` page are gone; `/accounts` (tab `accounts`, drawn only when
 `manager`) replaced them. The tab is not called `users` because `users` is already the site user

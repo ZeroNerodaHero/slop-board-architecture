@@ -517,8 +517,12 @@ pub(crate) async fn list(State(app): State<App>, headers: HeaderMap) -> Result<R
     let signins = app.audit.github_signins().await?;
     let admins = app.github.admin_ids();
     let stats = app.stats_github.allowed().await;
-    let mut ids = admins.clone();
-    ids.extend(stats.iter().flatten().filter(|id| !admins.contains(id)));
+    let mut ids: Vec<u64> = Vec::new();
+    for id in admins.iter().chain(stats.iter().flatten()) {
+        if !ids.contains(id) {
+            ids.push(*id);
+        }
+    }
     let mut github = Vec::new();
     for id in ids {
         let profile = app.github.profile(id).await;
@@ -1243,7 +1247,7 @@ pub(crate) mod tests {
     async fn the_stats_column_follows_the_stats_allowlist() {
         let (mut app, dir) = test_app();
         let billy = owner(&app).await;
-        let url = stats_monitor(json!([crate::BILLY, 42])).await;
+        let url = stats_monitor(json!([crate::BILLY, 42, 42])).await;
         app.stats_github = crate::stats_github::Client::new(Some(url.clone()), "pl-ops-token-0123456789");
         let (_, listed) = body(list(State(app.clone()), billy.clone()).await.unwrap()).await;
         let levels: Vec<_> = listed["github"].as_array().unwrap().iter().map(|g| (g["id"].clone(), g["admin"].clone(), g["stats"].clone())).collect();

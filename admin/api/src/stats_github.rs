@@ -8,6 +8,7 @@ use crate::cache::Ttl;
 pub(crate) const DEFAULT_URL: &str = "http://10.66.7.1:3003/github-ids";
 const ASK_TIMEOUT: Duration = Duration::from_secs(3);
 const KEEP_FOR: Duration = Duration::from_secs(60);
+const MISS_FOR: Duration = Duration::from_secs(15);
 
 #[derive(Deserialize)]
 struct Answer {
@@ -20,6 +21,7 @@ pub(crate) struct Client {
     token: String,
     http: reqwest::Client,
     seen: Arc<Mutex<Ttl<(), Vec<u64>>>>,
+    missed: Arc<Mutex<Ttl<(), ()>>>,
 }
 
 pub(crate) fn url_from(raw: Option<&str>) -> Option<String> {
@@ -37,6 +39,7 @@ impl Client {
             token: token.trim().to_owned(),
             http: reqwest::Client::builder().timeout(ASK_TIMEOUT).build().expect("http client"),
             seen: Arc::new(Mutex::new(Ttl::new(KEEP_FOR, 1))),
+            missed: Arc::new(Mutex::new(Ttl::new(MISS_FOR, 1))),
         }
     }
 
@@ -45,11 +48,33 @@ impl Client {
     }
 
     pub(crate) async fn allowed(&self) -> Option<Vec<u64>> {
-        if let Some(hit) = self.seen.lock().ok().and_then(|c| c.get(&(), Instant::now())) {
+        let now = Instant::now();
+        if let Some(hit) = self.seen.lock().ok().and_then(|c| c.get(&(), now)) {
             return Some(hit);
         }
+        if self.missed.lock().ok().and_then(|c| c.get(&(), now)).is_some() {
+            return None;
+        }
+        let got = self.ask().await;
+        match &got {
+            Some(ids) => {
+                if let Ok(mut c) = self.seen.lock() {
+                    c.put((), ids.clone(), Instant::now());
+                }
+            }
+            None => {
+                if let Ok(mut c) = self.missed.lock() {
+                    c.put((), (), Instant::now());
+                }
+            }
+        }
+        got
+    }
+
+    async fn ask(&self) -> Option<Vec<u64>> {
         let url = self.url.as_deref()?;
         if self.token.is_empty() {
+            log::warn!("stats github ids: OPS_TOKEN is empty, so the stats column says unknown");
             return None;
         }
         let res = match self.http.get(url).bearer_auth(&self.token).send().await {
@@ -60,14 +85,10 @@ impl Client {
             }
         };
         if !res.status().is_success() {
-            log::warn!("stats github ids: {url} answered {}. it takes the node's OPS_TOKEN", res.status());
+            log::warn!("stats github ids: {url} answered {}. a 401 means OPS_TOKEN is not the node's, a 404 a monitor older than this route", res.status());
             return None;
         }
-        let ids = res.json::<Answer>().await.inspect_err(|e| log::warn!("stats github ids: {e}")).ok()?.ids;
-        if let Ok(mut c) = self.seen.lock() {
-            c.put((), ids.clone(), Instant::now());
-        }
-        Some(ids)
+        Some(res.json::<Answer>().await.inspect_err(|e| log::warn!("stats github ids: {e}")).ok()?.ids)
     }
 }
 
