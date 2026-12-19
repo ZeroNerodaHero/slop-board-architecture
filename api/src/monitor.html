@@ -5954,11 +5954,16 @@
       menu.style.top = `${top}px`;
       return side;
     }
-    if (lifted || !box) return '';
-    const pane = btn.closest('.pane');
-    const lift = Math.ceil(aboveTop + offAbove + mh - box.t) + 1;
-    const room = pane ? r.top - lift - pane.getBoundingClientRect().top : -1;
-    return lift > 0 && aboveTop - lift >= 8 && room >= 0 ? { lift } : '';
+    if (!lifted && box) {
+      const pane = btn.closest('.pane');
+      const lift = Math.ceil(aboveTop + offAbove + mh - box.t) + 1;
+      const room = pane ? r.top - lift - pane.getBoundingClientRect().top : -1;
+      if (lift > 0 && aboveTop - lift >= 8 && room >= 0) return { lift };
+    }
+    const top = Math.max(8, Math.min(aboveTop, innerHeight - 8 - h, box ? box.t - offAbove - mh : Infinity));
+    menu.append(...[...menu.children].reverse());
+    menu.style.top = `${top}px`;
+    return 'above';
   }
 
   function unmarkChoice() {
