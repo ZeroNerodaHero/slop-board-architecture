@@ -96,7 +96,7 @@ test('the section header is a segmented pill: a back to home segment, a divider 
   const crumbCss = block(frame, 'const CRUMB =', 'function SectionCrumb(');
   assert.match(crumbCss, /h-8 w-fit[^']*rounded-control border border-primaryStroke[^']*bubble:border-transparent bubble:bg-backgroundTertiary/);
   assert.match(crumbCss, /rounded-l-control[^"]*hover:bg-backgroundTertiary[^"]*active:scale-\[0\.97\][^"]*focus-visible:outline-primaryBlue[^"]*bubble:hover:bg-secondaryStroke/);
-  assert.match(crumbCss, /max-md:w-8[^"]*max-md:after:-inset-1\.5/);
+  assert.match(crumbCss, /max-md:w-8[^"]*max-md:after:-inset-x-1\.5 max-md:after:-inset-y-\[7px\]/);
   assert.match(crumbCss, /const CRUMB_DIVIDER = 'my-1\.5 w-px[^']*bg-primaryStroke[^']*group-has-\[#home:hover\]\/crumb:opacity-0/);
   assert.doesNotMatch(crumbCss, /shadow|ring-|cursor-pointer|scale-(?!\[0\.97\]|100)/);
   const mobile = block(frame, '  if (mobile) {', '\n  if (person) {');

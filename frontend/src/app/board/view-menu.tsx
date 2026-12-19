@@ -196,7 +196,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
                   aria-checked={prefs.sort === sort}
                   onClick={() => setSort(sort)}
                   className={cn(
-                    'h-8 flex-1 rounded-control border text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:h-10 max-md:text-sm',
+                    "h-8 flex-1 rounded-control border text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:relative max-md:h-10 max-md:text-sm max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-[3px] max-md:after:content-['']",
                     prefs.sort === sort
                       ? 'border-primaryBlue bg-primaryBlue text-background'
                       : 'border-primaryStroke bg-background text-textSecondary hover:border-secondaryStroke hover:text-textPrimary'
