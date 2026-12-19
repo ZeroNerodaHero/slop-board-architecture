@@ -38,6 +38,9 @@ const DEPLOYS_KEEP: usize = 1000;
 const DEPLOYS_FRESH: Duration = Duration::from_secs(30);
 const DEPLOYS_FULL_EVERY: Duration = Duration::from_secs(600);
 const VERSIONS_FRESH: Duration = Duration::from_secs(600);
+const FOLLOW_EVERY: Duration = Duration::from_secs(30);
+const NEXT_TAG_TRIES: u32 = 4;
+const COMPARE_RETRY: Duration = Duration::from_secs(600);
 const VERSIONS_KEEP: usize = 300;
 const VERSIONS_RECHECK: Duration = Duration::from_secs(30);
 const VERSIONS_RETRY: Duration = Duration::from_secs(60);
@@ -2036,6 +2039,8 @@ async fn deploys(State(app): State<App>, q: Result<Query<DeploysQuery>, axum::ex
 #[derive(Default)]
 struct VersionCache {
     forced: Option<Instant>,
+    next_tries: Option<(String, u32)>,
+    compared: Option<(String, String, Instant, Result<Vec<String>, String>)>,
     list: Vec<Value>,
     at: Option<DateTime<Utc>>,
     error: String,
@@ -2226,6 +2231,11 @@ async fn follow_check(app: &App, owner: &str) -> (String, String, bool) {
     if app.versions.lock().await.at.is_none() {
         refresh_versions(app).await;
     }
+    if let Some(next) = next_tag(&versions(app).await) {
+        if image_there(&app.hooks, &app.cfg.registry, owner, FOLLOW_IMAGES[0], &next).await == Ok(true) && next_tag_wanted(app, &next).await {
+            refresh_versions(app).await;
+        }
+    }
     let list = versions(app).await;
     let Some(latest) = list.first().and_then(|v| v["release"].as_str()).map(str::to_owned) else {
         let why = app.versions.lock().await.error.clone();
@@ -2265,15 +2275,43 @@ async fn follow_check(app: &App, owner: &str) -> (String, String, bool) {
     }
 }
 
+fn next_tag(list: &[Value]) -> Option<String> {
+    let n = crate::live_follow::vnum(list.first()?["release"].as_str()?)?;
+    Some(format!("v{}", n + 1))
+}
+
+async fn next_tag_wanted(app: &App, next: &str) -> bool {
+    let mut c = app.versions.lock().await;
+    let tries = match &c.next_tries {
+        Some((v, n)) if v == next => *n,
+        _ => 0,
+    };
+    if tries >= NEXT_TAG_TRIES {
+        return false;
+    }
+    c.next_tries = Some((next.to_owned(), tries + 1));
+    true
+}
+
 async fn follow_migrations(app: &App, want: &str) -> Result<Vec<String>, String> {
-    use crate::live_follow::{newer, short_name};
     let Some(live) = live_version(app).await else {
         return Err(format!("{want} waits, live version unknown"));
     };
-    if !newer(want, &live) {
+    if !crate::live_follow::newer(want, &live) {
         return Ok(vec![]);
     }
-    match migration_diff(app, &live, want, api_migration).await {
+    let known = app.versions.lock().await.compared.as_ref().filter(|(l, w, at, got)| *l == live && *w == want && (got.is_ok() || at.elapsed() < COMPARE_RETRY)).map(|(_, _, _, got)| got.clone());
+    if let Some(got) = known {
+        return got;
+    }
+    let got = follow_compare(app, &live, want).await;
+    app.versions.lock().await.compared = Some((live, want.to_owned(), Instant::now(), got.clone()));
+    got
+}
+
+async fn follow_compare(app: &App, live: &str, want: &str) -> Result<Vec<String>, String> {
+    use crate::live_follow::short_name;
+    match migration_diff(app, live, want, api_migration).await {
         Err(e) => Err(format!("{want} waits, could not compare {live} to {want} ({e})")),
         Ok((_, Some((_, detail)))) => {
             let on = app.slots.slot_on(crate::slot_ctl::FOLLOWER).unwrap_or_else(|| "its build".into());
@@ -2286,7 +2324,7 @@ async fn follow_migrations(app: &App, want: &str) -> Result<Vec<String>, String>
 async fn follow_loop(app: App, owner: String) {
     loop {
         follow_tick(&app, &owner).await;
-        tokio::time::sleep(VERSIONS_FRESH).await;
+        tokio::time::sleep(FOLLOW_EVERY).await;
     }
 }
 
@@ -2502,7 +2540,7 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
         app.slots.write_live(state.clone());
     }
     let version = match step {
-        Step::Unhealthy(why) => return (format!("beta unhealthy ({why}), its 10 minutes start again"), seen, from, false),
+        Step::Unhealthy(why) => return (format!("beta unhealthy ({why}), its {}m start again", crate::live_follow::WINDOW_SECS / 60), seen, from, false),
         Step::Healthy { ready: Some(v), .. } | Step::Replacing { ready: Some(v), .. } if newer(&v, &from) => v,
         Step::Healthy { pending, .. } | Step::Replacing { pending, .. } if pending.iter().any(|(v, _)| newer(v, &from)) => {
             let window = crate::live_follow::WINDOW_SECS;
@@ -3071,7 +3109,7 @@ pub async fn run() -> anyhow::Result<()> {
         (true, _, false) => log::warn!("beta does not follow main: SLOTS_RUNNER_URL or SLOTS_RUNNER_TOKEN is not set"),
         (true, Some(owner), true) => {
             app.slots.set_follow(true);
-            log::info!("beta follows main: every new v<n> tag whose images are in {}/{owner} goes to beta, checked every {}s", cfg.registry, VERSIONS_FRESH.as_secs());
+            log::info!("beta follows main: every new v<n> tag whose images are in {}/{owner} goes to beta, checked every {}s", cfg.registry, FOLLOW_EVERY.as_secs());
             tokio::spawn(follow_loop(app.clone(), owner));
         }
     }
@@ -3791,7 +3829,7 @@ mod tests {
         assert!(runs.lock().unwrap().is_empty(), "pages is not pushed yet, so nothing is deployed");
         assert!(app.slots.follow_status()["status"].as_str().unwrap().starts_with("waiting for images v901"), "the first check loads the tags itself");
         assert_eq!(app.slots.follow_status()["waiting_for_images"].as_str(), Some("v901"));
-        assert!(asked.lock().unwrap().iter().all(|a| a.starts_with("o/") && a.ends_with(":v901")));
+        assert!(asked.lock().unwrap().iter().all(|a| a.starts_with("o/") && (a.ends_with(":v901") || a == "o/nodentity-api:v902")), "{:?}", asked.lock().unwrap());
         pushed.lock().unwrap().push("nodentity-pages".into());
         follow_tick(&app, "o").await;
         let sent = runs.lock().unwrap().clone();
@@ -3828,6 +3866,18 @@ mod tests {
             }
         }))
         .await;
+        let asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let registry = serve(Router::new().fallback({
+            let asked = asked.clone();
+            move |uri: axum::http::Uri| {
+                let asked = asked.clone();
+                async move {
+                    asked.lock().unwrap().push(uri.path().to_owned());
+                    StatusCode::NOT_FOUND
+                }
+            }
+        }))
+        .await;
         let dir = std::env::temp_dir().join(format!("monitor-follow-noop-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -3836,7 +3886,7 @@ mod tests {
         {
             let cfg = Arc::get_mut(&mut app.cfg).unwrap();
             cfg.versions_from = Some(format!("{gh}/repos/o/r"));
-            cfg.registry = elsewhere.clone();
+            cfg.registry = registry.clone();
             cfg.follow = true;
         }
         app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), elsewhere, "runner-token-0123456789abcdef0123".into(), None, quick(false));
@@ -3847,10 +3897,98 @@ mod tests {
         assert_eq!((s["status"].as_str(), s["version"].as_str(), s["on"].as_bool()), (Some("current v848"), Some("v848"), Some(true)));
         let first = s["at"].as_str().unwrap().to_owned();
         assert!(chrono::DateTime::parse_from_rfc3339(&first).is_ok(), "at is {first}");
-        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0, "nothing to do asks neither the registry nor the runner");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0, "nothing to do never asks the runner");
+        assert_eq!(asked.lock().unwrap().clone(), vec!["/token".to_owned()], "only the next tag's image is looked for");
         tokio::time::sleep(Duration::from_millis(5)).await;
         follow_tick(&app, "o").await;
         assert_ne!(app.slots.follow_status()["at"].as_str(), Some(first.as_str()), "every check stamps its time");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_new_tag_is_picked_up_at_the_next_check_once_its_images_are_pushed() {
+        assert!(FOLLOW_EVERY <= Duration::from_secs(60));
+        let tags = Arc::new(std::sync::Mutex::new(vec![900u64]));
+        let tag_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let gh = serve(
+            Router::new()
+                .route("/repos/o/r/git/matching-refs/tags/v", get({
+                    let tags = tags.clone();
+                    let tag_calls = tag_calls.clone();
+                    move || {
+                        let tags = tags.clone();
+                        let tag_calls = tag_calls.clone();
+                        async move {
+                            tag_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            let list: Vec<Value> = tags.lock().unwrap().iter().map(|n| json!({ "ref": format!("refs/tags/v{n}"), "object": { "sha": format!("{:040x}", n) } })).collect();
+                            Json(json!(list))
+                        }
+                    }
+                }))
+                .route("/repos/o/r/commits", get(|| async { Json(json!((900u64..=903).map(|n| json!({ "sha": format!("{:040x}", n), "commit": { "message": format!("v{n} (#{n})"), "committer": { "date": "2026-12-18T15:00:00Z" } } })).collect::<Vec<_>>())) }))
+                .route("/repos/o/r/compare/{spec}", get(|| async { Json(json!({ "status": "ahead", "files": [file("api/src/main.rs", "modified")] })) }))
+                .route("/api/health", get(|| async { Json(json!({ "ok": true, "build_version": "v900" })) }))
+                .route("/token", get(|| async { Json(json!({ "token": "anon" })) }))
+                .route("/v2/{owner}/{image}/manifests/{tag}", get({
+                    let tags = tags.clone();
+                    move |axum::extract::Path((_, _, tag)): axum::extract::Path<(String, String, String)>| {
+                        let tags = tags.clone();
+                        async move {
+                            let pushed = tags.lock().unwrap().iter().any(|n| format!("v{n}") == tag) || tag == "v902" || tag == "v903";
+                            if pushed { StatusCode::OK } else { StatusCode::NOT_FOUND }
+                        }
+                    }
+                })),
+        )
+        .await;
+        let runs = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let runner = serve(Router::new().route("/", post({
+            let runs = runs.clone();
+            move |Json(body): Json<Value>| {
+                let runs = runs.clone();
+                async move {
+                    runs.lock().unwrap().push(body);
+                    Json(json!({ "ok": true }))
+                }
+            }
+        })))
+        .await;
+        let dir = std::env::temp_dir().join(format!("monitor-follow-pickup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "v900", "by": "auto", "at": "2026-12-18T14:00:00+00:00" } } }).to_string()).unwrap();
+        let mut app = gated(Gate::new("billy", "hunter2"));
+        {
+            let cfg = Arc::get_mut(&mut app.cfg).unwrap();
+            cfg.versions_from = Some(format!("{gh}/repos/o/r"));
+            cfg.registry = gh.clone();
+            cfg.follow = true;
+            cfg.live.live_url = gh.clone();
+        }
+        app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), runner, "runner-token-0123456789abcdef0123".into(), None, quick(false));
+        app.slots.set_follow(true);
+        let calls = || tag_calls.load(std::sync::atomic::Ordering::SeqCst);
+        follow_tick(&app, "o").await;
+        follow_tick(&app, "o").await;
+        assert_eq!(app.slots.follow_status()["status"].as_str(), Some("current v900"));
+        assert_eq!(calls(), 1, "no new image, no new tag list");
+        tags.lock().unwrap().push(901);
+        follow_tick(&app, "o").await;
+        assert_eq!(calls(), 2, "images for v901 bring the tag list now, not in 10 minutes");
+        let sent = runs.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{:?}", app.slots.follow_status());
+        assert_eq!((sent[0]["slot"].as_str(), sent[0]["version"].as_str()), (Some("beta"), Some("v901")));
+        assert_eq!(app.slots.follow_status()["status"].as_str(), Some("deployed v901"));
+        for _ in 0..10 {
+            follow_tick(&app, "o").await;
+        }
+        assert_eq!(calls(), 2 + NEXT_TAG_TRIES as usize, "images whose tag never comes ask github a few times, then wait for the 10 minute load");
+        assert_eq!(runs.lock().unwrap().len(), 1);
+        tags.lock().unwrap().push(902);
+        refresh_versions(&app).await;
+        let before = calls();
+        follow_tick(&app, "o").await;
+        assert_eq!(calls(), before + 1, "the next tag gets its own tries");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4063,16 +4201,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn live_waits_for_ten_healthy_minutes_of_beta_then_promotes_that_version() {
+    async fn live_waits_for_two_healthy_minutes_of_beta_then_promotes_that_version() {
         let fake = site("v902", "v901");
         fake.lock().unwrap().files = vec![file("api/src/main.rs", "modified"), file("frontend/src/main.tsx", "modified")];
         let base = fake_site(fake.clone()).await;
         let (app, dir) = live_app(&fake, &base, "wait");
         let mut watch = crate::live_follow::Watch::default();
+        let started = Utc::now();
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty(), "a fresh beta is not promoted");
         let status = app.slots.live_status()["status"].as_str().unwrap_or_default().to_owned();
-        assert!(status.starts_with("promotes v902 at ") && status.ends_with("Z, healthy 0m of 10m"), "{status}");
+        assert!(status.starts_with("promotes v902 at ") && status.ends_with("Z, healthy 0m of 2m"), "{status}");
+        let due = |s: i64| (started + TimeDelta::seconds(s)).format("%H:%MZ").to_string();
+        assert!([due(120), due(180), due(185)].iter().any(|at| status == format!("promotes v902 at {at}, healthy 0m of 2m")), "{status}");
         assert_eq!(fake.lock().unwrap().compares, 0);
         let mut watch = ready("v902");
         live_tick(&app, &mut watch).await;
@@ -4111,7 +4252,7 @@ mod tests {
         live_tick(&app, &mut watch).await;
         assert_eq!(fake.lock().unwrap().runs.len(), 1);
         let status = app.slots.live_status()["status"].as_str().unwrap_or_default().to_owned();
-        assert!(status.starts_with("promotes v877 at ") && status.ends_with("Z, healthy 0m of 10m"), "{status}");
+        assert!(status.starts_with("promotes v877 at ") && status.ends_with("Z, healthy 0m of 2m"), "{status}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4121,7 +4262,7 @@ mod tests {
         fake.lock().unwrap().target = Some("v883".into());
         let base = fake_site(fake.clone()).await;
         let (app, dir) = live_app(&fake, &base, "replacing");
-        let mut watch = crate::live_follow::Watch::healthy_since("v883", Utc::now() - TimeDelta::seconds(570));
+        let mut watch = crate::live_follow::Watch::healthy_since("v883", Utc::now() - TimeDelta::seconds(crate::live_follow::WINDOW_SECS - 30));
         app.slots.set_follow(true);
         assert!(matches!(crate::slot_ctl::follow_main(&app.slots, "v884").await, crate::slot_ctl::Followed::Deployed(_)));
         fake.lock().unwrap().beta = "v884".into();
@@ -4132,7 +4273,7 @@ mod tests {
         assert_eq!(status, "promoted v883 from v882");
         let runs = fake.lock().unwrap().runs.clone();
         assert_eq!((runs[1]["op"].as_str(), runs[1]["version"].as_str()), (Some("promote"), Some("v883")));
-        let mut watch = crate::live_follow::Watch::healthy_since("v884", Utc::now() - TimeDelta::seconds(570));
+        let mut watch = crate::live_follow::Watch::healthy_since("v884", Utc::now() - TimeDelta::seconds(crate::live_follow::WINDOW_SECS - 30));
         let (status, ..) = live_check(&app, &mut watch, Utc::now() + TimeDelta::seconds(crate::live_follow::REPLACE_GRACE_SECS + 5)).await;
         assert!(status.starts_with("beta unhealthy (beta health "), "{status}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -4161,7 +4302,7 @@ mod tests {
         std::fs::remove_file(dir.join("slot-state.json")).unwrap();
         live_tick(&app, &mut ready("v902")).await;
         assert!(fake.lock().unwrap().runs.is_empty());
-        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (no beta deploy on record), its 10 minutes start again"));
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (no beta deploy on record), its 2m start again"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4279,7 +4420,7 @@ mod tests {
         let mut watch = ready("v902");
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty());
-        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (beta health answered 503), its 10 minutes start again"));
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (beta health answered 503), its 2m start again"));
         fake.lock().unwrap().beta_down = false;
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty(), "the window starts again after a bad check");
@@ -4289,7 +4430,7 @@ mod tests {
         app.metrics.lock().await.insert("node".into(), History { latest: Some(s), ..Default::default() });
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty());
-        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (slot-beta-backend is unhealthy), its 10 minutes start again"));
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (slot-beta-backend is unhealthy), its 2m start again"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4304,13 +4445,13 @@ mod tests {
             for _ in 0..3 {
                 live_tick(&app, &mut watch).await;
                 assert!(fake.lock().unwrap().runs.is_empty(), "{path}");
-                assert_eq!(app.slots.live_status()["status"].as_str(), Some(format!("beta unhealthy (beta {path} answered 500), its 10 minutes start again").as_str()));
+                assert_eq!(app.slots.live_status()["status"].as_str(), Some(format!("beta unhealthy (beta {path} answered 500), its 2m start again").as_str()));
             }
             fake.lock().unwrap().beta_broken = None;
             live_tick(&app, &mut watch).await;
-            assert!(fake.lock().unwrap().runs.is_empty(), "{path}: the ten minutes start from the first good check");
+            assert!(fake.lock().unwrap().runs.is_empty(), "{path}: the window starts from the first good check");
             let status = app.slots.live_status()["status"].as_str().unwrap_or_default().to_owned();
-            assert!(status.starts_with("promotes v883 at ") && status.ends_with("Z, healthy 0m of 10m"), "{status}");
+            assert!(status.starts_with("promotes v883 at ") && status.ends_with("Z, healthy 0m of 2m"), "{status}");
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
