@@ -92,6 +92,8 @@ cat > "$A/bin/ssh" <<'SH'
 last="${*: -1}"
 printf 'ssh %s\n' "$last" >> "$FAKE_LOG"
 case "$last" in *"--pull"*) [ -e "$FAKE_STATE/nodepull" ] || exit 1 ;; esac
+case "$last" in *"deploy.sh admin"*) [ -e "$FAKE_STATE/adminfail" ] && exit 1 ;; esac
+case "$last" in *"sudo bash"*|*"sudo sh"*) echo "sudo: a password is required" >&2; exit 1 ;; esac
 exit 0
 SH
 chmod +x "$A/scripts/slot-apply.sh" "$A/scripts/deploy.sh" "$A/bin/ssh"
@@ -114,13 +116,26 @@ lacks "voice alone needs no node pull" "$(cat "$D/log")" "--pull"
 echo "== slot-apply.sh deploys admin and blog on the node, keeping the live images first"
 reset nodepull
 SLOT_FROM=v809 apply promote main v810 frontend api admin-web admin-api blog >/dev/null 2>&1 || bad "a promote with admin and blog"
-has "admin keeps the live images under the old version" "$(cat "$D/log")" "./scripts/deploy.sh admin keep v809 && ./scripts/deploy.sh admin deploy"
-has "and so does blog" "$(cat "$D/log")" "./scripts/deploy.sh blog keep v809 && ./scripts/deploy.sh blog deploy"
+has "admin keeps the live images under the old version" "$(cat "$D/log")" "sudo ./scripts/deploy.sh admin keep v809 && sudo ./scripts/deploy.sh admin deploy"
+has "and so does blog" "$(cat "$D/log")" "sudo ./scripts/deploy.sh blog keep v809 && sudo ./scripts/deploy.sh blog deploy"
+lacks "no sudo bash on the node" "$(cat "$D/log")" "sudo bash"
+is_eq "every sudo is a script or the pull" "$(grep -oE 'sudo [^ ]+' "$D/log" | grep -vcE '^sudo (\./scripts/[a-z.-]+|git)$')" 0
 is_eq "neither runs on the edge" "$(grep -c '^deploy.sh \(admin\|blog\)' "$D/log")" 0
 is_eq "admin and blog go over ssh" "$(grep -c '^ssh .*deploy.sh \(admin\|blog\)' "$D/log")" 2
+is_eq "the roll comes before admin and blog" "$(sed -nE 's/.*(--roll|deploy\.sh admin|deploy\.sh blog).*/\1/p' "$D/log" | xargs)" "--roll deploy.sh admin deploy.sh blog"
+reset nodepull adminfail
+code=0; out="$(SLOT_FROM=v809 apply promote main v810 frontend api chat events admin-web blog 2>&1)" || code=$?
+is_eq "a failed admin fails the promote" "$code" 1
+has "and says the roll is done" "$out" "the main deploy is done but admin did not deploy"
+has "the roll still ran" "$(cat "$D/log")" "--roll api"
+has "blog still ran" "$(cat "$D/log")" "deploy.sh blog deploy"
+has "the prune still ran" "$(cat "$D/log")" "deploy.sh prune"
+reset nodepull
+SLOT_FROM=v809 apply promote main v810 frontend admin-api >/dev/null 2>&1 || bad "admin with nothing to roll"
+has "admin runs with nothing to roll" "$(cat "$D/log")" "sudo ./scripts/deploy.sh admin deploy"
 reset nodepull
 SLOT_FROM=v810 SLOT_ROLLBACK=1 apply promote main v809 frontend admin-web blog >/dev/null 2>&1 || bad "a rollback with admin and blog"
-has "a rollback puts admin back on the kept images" "$(cat "$D/log")" "./scripts/deploy.sh admin rollback v809"
+has "a rollback puts admin back on the kept images" "$(cat "$D/log")" "sudo ./scripts/deploy.sh admin rollback v809"
 has "and blog" "$(cat "$D/log")" "./scripts/deploy.sh blog rollback v809"
 lacks "a rollback builds nothing" "$(cat "$D/log")" "admin deploy"
 reset nodepull
