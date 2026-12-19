@@ -43,7 +43,7 @@ export function Boards({ onRefused }: { onRefused: () => void }) {
 
 function BoardList({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void }) {
   const boards = usePaged('boards-note', allBoards, bySlug, onRefused);
-  const [editing, setEditing] = useState<Board | 'new' | null>(null);
+  const [adding, setAdding] = useState(false);
   const { fail, notice } = useFail(onRefused, 'boards-fail');
   const { ask, dialog } = useAsk(onRefused, 'board-ask', boards.refresh);
   const saving = useRef<{ busy: boolean; queued: string[] | null }>({ busy: false, queued: null });
@@ -85,7 +85,7 @@ function BoardList({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void
   return (
     <>
       <Bar tabs={tabs}>
-        <Button id="board-new" variant="outline" onClick={() => setEditing('new')}>
+        <Button id="board-new" variant="outline" onClick={() => setAdding(true)}>
           new board
         </Button>
       </Bar>
@@ -111,9 +111,6 @@ function BoardList({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void
                   {b.siteModsOnly && <Chip tone="blue">mods only</Chip>}
                 </span>
                 <span className="ml-auto flex gap-2">
-                  <Button id={`board-edit-${slug}`} onClick={() => setEditing(b)}>
-                    edit
-                  </Button>
                   {b.archivedAt === null ? (
                     <Button
                       id={`board-archive-${slug}`}
@@ -135,13 +132,12 @@ function BoardList({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void
         </List>
         {reorder.status}
       </div>
-      {editing && (
+      {adding && (
         <BoardForm
-          board={editing === 'new' ? null : editing}
           categories={categoriesOf(rows)}
-          onClose={() => setEditing(null)}
+          onClose={() => setAdding(false)}
           onSaved={() => {
-            setEditing(null);
+            setAdding(false);
             boards.refresh();
           }}
           onRefused={onRefused}

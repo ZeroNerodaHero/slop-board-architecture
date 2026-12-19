@@ -16,6 +16,8 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n ==
 
 export const clip = (s: string) => `"${s.length > 24 ? `${s.slice(0, 23).trimEnd()}…` : s}"`;
 
+export const hueColor = (h: number) => `hsl(${h} 70% 50%)`;
+
 export const byId = (row: { id: string | number }) => row.id;
 
 export const bySlug = (row: { slug: string }) => row.slug;
@@ -103,6 +105,7 @@ export function changed<T extends object>(base: T, next: T): Partial<T> {
 
 interface Ask {
   heading: string;
+  text?: string;
   yes: string;
   danger?: boolean;
   run: () => Promise<unknown>;
@@ -129,6 +132,7 @@ export function useAsk(onRefused: () => void, id: string, onDone: () => void) {
         id={id}
         open={asking !== null}
         heading={asking?.heading ?? ''}
+        text={asking?.text}
         yes={asking?.yes ?? ''}
         danger={asking?.danger}
         busy={busy}

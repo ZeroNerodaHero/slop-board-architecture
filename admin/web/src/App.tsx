@@ -120,11 +120,9 @@ export function App() {
       ? { label: 'back to search', path: '/users' }
       : route.kind === 'group'
         ? { label: 'back to search', path: '/groups' }
-        : route.kind === 'board' && canEdit
-          ? { label: 'back to boards', path: '/boards' }
-          : route.kind === 'thread' && canEdit
-            ? { label: 'back to threads', path: boardPath(route.slug) }
-            : undefined;
+        : route.kind === 'thread' && canEdit
+          ? { label: 'back to threads', path: boardPath(route.slug) }
+          : undefined;
   const shownKind: Kind = route.kind === 'search' ? route.list : kind;
   const pick = (t: Tab) => {
     if (t === 'users' || t === 'groups') setKind(t);
