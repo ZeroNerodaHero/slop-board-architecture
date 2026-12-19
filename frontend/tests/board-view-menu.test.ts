@@ -59,3 +59,9 @@ test('on a phone the view menu stays above the keyboard', () => {
   assert.match(menu, /el\.style\.maxHeight = `\$\{Math\.max\(0, hi - top\)\}px`/)
   assert.match(menu, /\[&>\*\]:shrink-0/)
 })
+
+test('scrolling inside the view menu does not re-place it', () => {
+  assert.match(menu, /if \(e\.target instanceof Node && el\.contains\(e\.target\)\) return\s*place\(\)/)
+  assert.match(menu, /window\.addEventListener\('scroll', scrolled, true\)/)
+  assert.doesNotMatch(menu, /addEventListener\('scroll', place/)
+})

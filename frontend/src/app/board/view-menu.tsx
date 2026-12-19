@@ -95,7 +95,11 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
     place()
     const first = el.querySelector<HTMLElement>('[aria-checked="true"]') ?? el.querySelector<HTMLElement>('button')
     first?.focus({ preventScroll: true })
-    window.addEventListener('scroll', place, true)
+    const scrolled = (e: Event) => {
+      if (e.target instanceof Node && el.contains(e.target)) return
+      place()
+    }
+    window.addEventListener('scroll', scrolled, true)
     window.addEventListener('resize', place)
     const unwatch = watchKeyboard((now) => {
       kb = now
@@ -114,7 +118,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('keydown', escape)
     return () => {
-      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('scroll', scrolled, true)
       window.removeEventListener('resize', place)
       unwatch()
       document.removeEventListener('pointerdown', outside, true)
