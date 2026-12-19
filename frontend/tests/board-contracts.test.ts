@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { acceptAsk, ask, cancelAsk, declineAsk, getAsks, incomingAsks, outgoingAsks } = await import('../src/contracts/ask.ts')
+const { acceptAsk, ask, cancelAsk, declineAsk, getAsks, incomingAsks, leftWords, outgoingAsks } = await import('../src/contracts/ask.ts')
 const { allows, getFilters, hideWord, NO_FILTERS, readLocalFilters, showWord, subscribeLocalFilters, wordOk, writeLocalFilters } = await import('../src/contracts/board-filters.ts')
 const { uploadAudio, uploadFile, uploadImage } = await import('../src/contracts/board-uploads.ts')
 const { getBoards } = await import('../src/contracts/get-boards.ts')
@@ -222,6 +222,18 @@ test('ask posts a friend request and reads what was asked from the api', async (
   serve(null, 204)
   await cancelAsk('1')
   assert.equal(only().url, '/api/anon-requests/1/cancel')
+})
+
+test('a friend request says how long it has left', () => {
+  const now = 1_000_000_000_000
+  const hour = 3_600_000
+  assert.equal(leftWords(now + 7 * 24 * hour, now), '7d left')
+  assert.equal(leftWords(now + 7 * 24 * hour - 1, now), '6d left')
+  assert.equal(leftWords(now + 24 * hour, now), '1d left')
+  assert.equal(leftWords(now + 24 * hour - 1, now), '23h left')
+  assert.equal(leftWords(now + hour - 1, now), '<1h left')
+  assert.equal(leftWords(now, now), 'expired')
+  assert.equal(leftWords(undefined, now), '')
 })
 
 const MB = 1024 * 1024

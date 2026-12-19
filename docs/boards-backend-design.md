@@ -763,6 +763,8 @@ Auth the target, by cookie or account. 204.
 
 Auth the asker, by cookie or account. Deletes a pending ask. 204. 404 `no such ask`.
 
+A pending ask lives 7 days from `created_at`. After that it is gone at read time: `GET /api/anon-requests` leaves it out (live rows carry `expiresAt`), its `friend_ask` notification is left out of the list, and accept, decline and cancel answer 410 `expired` ("request expired"). An hourly sweep (`boards::sweep_asks`, one box at a time under a redis lease) deletes expired pending rows and their notifications, and asking the same post again clears the old one first.
+
 Each ask to a post with an account is one `friend_ask` notification whose text is the ask id. Accept, decline and cancel delete it and send `notify_removed`, so every tab drops it.
 
 ### GET /api/anon-chats/:id

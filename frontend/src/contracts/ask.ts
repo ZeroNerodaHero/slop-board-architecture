@@ -9,6 +9,7 @@ export interface AskRequest {
   postId: number
   status: 'pending' | 'accepted' | 'declined'
   incoming: boolean
+  expiresAt?: number
   from?: AskFrom | null
 }
 
@@ -36,6 +37,18 @@ export function acceptAsk(id: string): Promise<{ name: string }> {
 
 export function declineAsk(id: string): Promise<null> {
   return request<null>('POST', `/api/anon-requests/${encodeURIComponent(id)}/decline`)
+}
+
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+
+export function leftWords(expiresAt: number | undefined, now: number): string {
+  if (expiresAt === undefined) return ''
+  const left = expiresAt - now
+  if (left <= 0) return 'expired'
+  if (left >= DAY) return `${Math.floor(left / DAY)}d left`
+  if (left >= HOUR) return `${Math.floor(left / HOUR)}h left`
+  return '<1h left'
 }
 
 export function cancelAsk(id: string): Promise<null> {

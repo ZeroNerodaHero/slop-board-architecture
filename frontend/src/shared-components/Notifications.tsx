@@ -235,6 +235,7 @@ function FriendAskRow({ n, fresh, now, className, onPick }: { n: Notification; f
       .catch((err: unknown) => setFailed(err instanceof Error ? err.message : 'could not reach the server'))
       .finally(() => setBusy(false));
   };
+  if (!open) return null;
   return (
     <div id={`notification-${n.id}`} data-kind={n.kind} data-fresh={fresh || undefined} className={cn(className, 'cursor-default')}>
       <span className="mt-0.5 shrink-0">

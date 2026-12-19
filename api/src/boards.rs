@@ -3028,6 +3028,58 @@ async fn admin_news_delete(State(s): State<AppState>, headers: HeaderMap, Path(i
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
+pub(crate) const ASK_DAYS: i64 = 7;
+const ASK_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
+const ASK_SWEEP_LEASE: &str = "board-asks:sweep";
+const ASK_SWEEP_BATCH: i64 = 500;
+
+fn ask_expired() -> ApiError {
+    coded(StatusCode::GONE, "request expired", "expired")
+}
+
+async fn stale_ask(s: &AppState, id: Uuid) -> Result<bool, ApiError> {
+    let stale: Option<bool> = sqlx::query_scalar("SELECT status = 'pending' AND created_at <= now() - make_interval(days => $2::int) FROM board_anon_requests WHERE id = $1")
+        .bind(id)
+        .bind(ASK_DAYS as i32)
+        .fetch_optional(&s.db)
+        .await?;
+    Ok(stale.unwrap_or(false))
+}
+
+pub(crate) async fn sweep_asks_once(s: &AppState) -> Result<usize, ApiError> {
+    let gone: Vec<Uuid> = sqlx::query_scalar(
+        "DELETE FROM board_anon_requests WHERE id IN (
+            SELECT id FROM board_anon_requests WHERE status = 'pending' AND created_at <= now() - make_interval(days => $1::int) LIMIT $2
+         ) RETURNING id",
+    )
+    .bind(ASK_DAYS as i32)
+    .bind(ASK_SWEEP_BATCH)
+    .fetch_all(&s.db)
+    .await?;
+    for id in &gone {
+        crate::notify::friend_ask_done(s, *id).await;
+    }
+    Ok(gone.len())
+}
+
+pub(crate) async fn sweep_asks(s: AppState) {
+    let start = tokio::time::Instant::now() + ASK_SWEEP_EVERY;
+    let mut tick = tokio::time::interval_at(start, ASK_SWEEP_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let got: Result<Option<String>, _> = redis::cmd("SET").arg(ASK_SWEEP_LEASE).arg("1").arg("NX").arg("EX").arg(ASK_SWEEP_EVERY.as_secs() - 60).query_async(&mut s.redis.clone()).await;
+        if !matches!(got, Ok(Some(_))) {
+            continue;
+        }
+        match sweep_asks_once(&s).await {
+            Ok(0) => {}
+            Ok(n) => log::info!("friend asks: {n} expired"),
+            Err(e) => log::warn!("friend asks sweep: {}", e.message()),
+        }
+    }
+}
+
 fn sign_in_first() -> ApiError {
     coded(StatusCode::UNAUTHORIZED, "sign in to add friends", "sign_in")
 }
@@ -3063,6 +3115,17 @@ async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, 
         return Err(coded(StatusCode::BAD_REQUEST, "that is you", "ask_self"));
     }
     banned(&s, poster.account, &poster.hash, &ip).await?;
+    let stale: Vec<Uuid> = sqlx::query_scalar(
+        "DELETE FROM board_anon_requests WHERE to_public_id = $1 AND from_hash = $2 AND status = 'pending' AND created_at <= now() - make_interval(days => $3::int) RETURNING id",
+    )
+    .bind(post_id)
+    .bind(&poster.hash)
+    .bind(ASK_DAYS as i32)
+    .fetch_all(&s.db)
+    .await?;
+    for old in stale {
+        crate::notify::friend_ask_done(&s, old).await;
+    }
     auth::limit(&s, &format!("rl:board:ask:who:{}", hex_of(&poster.hash)), 3600, 10, "slow down").await?;
     auth::limit(&s, &format!("rl:board:ask:ip:{ip}"), 3600, 15, "slow down").await?;
     let id: Uuid = sqlx::query_scalar(
@@ -3089,20 +3152,23 @@ async fn anon_requests(State(s): State<AppState>, headers: HeaderMap, Me(me): Me
     if hashes.is_empty() && me.is_none() {
         return Ok(private_json(StatusCode::OK, json!({ "requests": [], "next": Value::Null }), None));
     }
-    type AskRow = (Uuid, String, String, i64, String, bool, Option<Uuid>, DateTime<Utc>, Option<String>, Option<i64>, Option<bool>);
+    type AskRow = (Uuid, String, String, i64, String, bool, Option<Uuid>, DateTime<Utc>, Option<String>, Option<i64>, Option<bool>, i64);
     let rows: Vec<AskRow> = sqlx::query_as(
         "SELECT r.id, b.slug, t.slug, r.to_public_id, r.status, COALESCE(r.to_hash = ANY($1) OR r.to_user = $2, false), c.id, r.created_at,
-                fu.name, (EXTRACT(EPOCH FROM fu.avatar_at))::bigint, fu.password_hash IS NOT NULL
+                fu.name, (EXTRACT(EPOCH FROM fu.avatar_at))::bigint, fu.password_hash IS NOT NULL,
+                (EXTRACT(EPOCH FROM r.created_at + make_interval(days => $3::int)) * 1000)::bigint
          FROM board_anon_requests r
          JOIN board_threads t ON t.id = r.thread_id
          JOIN boards b ON b.id = t.board_id
          LEFT JOIN board_anon_chats c ON c.request_id = r.id
          LEFT JOIN users fu ON fu.id = r.from_user
-         WHERE r.from_hash = ANY($1) OR r.to_hash = ANY($1) OR ($2::uuid IS NOT NULL AND (r.from_user = $2 OR r.to_user = $2))
+         WHERE (r.from_hash = ANY($1) OR r.to_hash = ANY($1) OR ($2::uuid IS NOT NULL AND (r.from_user = $2 OR r.to_user = $2)))
+           AND (r.status <> 'pending' OR r.created_at > now() - make_interval(days => $3::int))
          ORDER BY r.created_at DESC LIMIT 50",
     )
     .bind(&hashes)
     .bind(me)
+    .bind(ASK_DAYS as i32)
     .fetch_all(&s.db)
     .await?;
     let requests: Vec<Value> = rows.into_iter().map(|row| {
@@ -3111,7 +3177,7 @@ async fn anon_requests(State(s): State<AppState>, headers: HeaderMap, Me(me): Me
             _ => Value::Null,
         };
         json!({
-            "id": row.0, "board": row.1, "slug": row.2, "postId": row.3, "status": row.4, "incoming": row.5, "chatId": row.6, "createdAt": ms(row.7), "from": from,
+            "id": row.0, "board": row.1, "slug": row.2, "postId": row.3, "status": row.4, "incoming": row.5, "chatId": row.6, "createdAt": ms(row.7), "expiresAt": row.11, "from": from,
         })
     }).collect();
     Ok(private_json(StatusCode::OK, json!({ "requests": requests, "next": Value::Null }), None))
@@ -3132,6 +3198,9 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     if status != "pending" {
         return Err(not_pending());
     }
+    if stale_ask(&s, id).await? {
+        return Err(ask_expired());
+    }
     let Some(from_user) = from_user else { return Err(coded(StatusCode::CONFLICT, "they have no account", "no_account")) };
     if from_user == me.id {
         return Err(coded(StatusCode::BAD_REQUEST, "that is you", "ask_self"));
@@ -3144,12 +3213,15 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     let Some(from) = from else { return Err(coded(StatusCode::CONFLICT, "they have no account", "no_account")) };
     let mut tx = s.db.begin().await?;
     let taken: Option<(Vec<u8>, Vec<u8>, Option<Uuid>)> = sqlx::query_as(
-        "UPDATE board_anon_requests SET status = 'accepted' WHERE id = $1 AND status = 'pending' RETURNING from_hash, to_hash, to_user",
+        "UPDATE board_anon_requests SET status = 'accepted'
+         WHERE id = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $2::int)
+         RETURNING from_hash, to_hash, to_user",
     )
     .bind(id)
+    .bind(ASK_DAYS as i32)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((from_hash, to_hash, to_user)) = taken else { return Err(not_pending()) };
+    let Some((from_hash, to_hash, to_user)) = taken else { return Err(if stale_ask(&s, id).await? { ask_expired() } else { not_pending() }) };
     let chat: Uuid = sqlx::query_scalar("INSERT INTO board_anon_chats (request_id) VALUES ($1) RETURNING id")
         .bind(id)
         .fetch_one(&mut *tx)
@@ -3178,16 +3250,17 @@ async fn anon_decline(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     let hashes = viewer_hashes(&headers, me.as_ref())?;
     let n = sqlx::query(
         "UPDATE board_anon_requests SET status = 'declined'
-         WHERE id = $1 AND status = 'pending' AND (to_hash = ANY($2) OR ($3::uuid IS NOT NULL AND to_user = $3))",
+         WHERE id = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $4::int) AND (to_hash = ANY($2) OR ($3::uuid IS NOT NULL AND to_user = $3))",
     )
     .bind(id)
     .bind(&hashes)
     .bind(me.map(|m| m.id))
+    .bind(ASK_DAYS as i32)
     .execute(&s.db)
     .await?
     .rows_affected();
     if n == 0 {
-        return Err(coded(StatusCode::NOT_FOUND, "no such ask", "not_found"));
+        return Err(if stale_ask(&s, id).await? { ask_expired() } else { coded(StatusCode::NOT_FOUND, "no such ask", "not_found") });
     }
     crate::notify::friend_ask_done(&s, id).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
@@ -3197,16 +3270,17 @@ async fn anon_cancel(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     let hashes = viewer_hashes(&headers, me.as_ref())?;
     let n = sqlx::query(
         "DELETE FROM board_anon_requests
-         WHERE id = $1 AND status = 'pending' AND (from_hash = ANY($2) OR ($3::uuid IS NOT NULL AND from_user = $3))",
+         WHERE id = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $4::int) AND (from_hash = ANY($2) OR ($3::uuid IS NOT NULL AND from_user = $3))",
     )
     .bind(id)
     .bind(&hashes)
     .bind(me.map(|m| m.id))
+    .bind(ASK_DAYS as i32)
     .execute(&s.db)
     .await?
     .rows_affected();
     if n == 0 {
-        return Err(coded(StatusCode::NOT_FOUND, "no such ask", "not_found"));
+        return Err(if stale_ask(&s, id).await? { ask_expired() } else { coded(StatusCode::NOT_FOUND, "no such ask", "not_found") });
     }
     crate::notify::friend_ask_done(&s, id).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
@@ -4829,6 +4903,75 @@ mod tests {
 
         sqlx::query("DELETE FROM notifications WHERE user_id = $1").bind(target.id).execute(&db).await.unwrap();
         drop_anon_thread(&db, tid).await;
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![asker.id, target.id]).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_friend_ask_expires_seven_days_after_it_was_sent() {
+        board_keys();
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let tid = anon_thread(&db, "exp").await;
+        let (asker, target) = two_people(&db, "exp").await;
+        sqlx::query("UPDATE users SET password_hash = 'x' WHERE id = $1").bind(target.id).execute(&db).await.unwrap();
+        let asker_hash = poster_from(&HeaderMap::new(), Some(&asker), false).unwrap().unwrap().hash;
+        let target_hash = poster_from(&HeaderMap::new(), Some(&target), false).unwrap().unwrap().hash;
+        let aged = |post: i64, secs: i64| {
+            let (db, asker_hash, target_hash) = (db.clone(), asker_hash.clone(), target_hash.clone());
+            let (asker, target) = (asker.id, target.id);
+            async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO board_anon_requests (thread_id, to_public_id, from_hash, to_hash, from_user, to_user, created_at)
+                     VALUES ($1, $2, $3, $4, $5, $6, now() - make_interval(days => 7) + make_interval(secs => $7)) RETURNING id",
+                )
+                .bind(tid)
+                .bind(post)
+                .bind(&asker_hash)
+                .bind(&target_hash)
+                .bind(asker)
+                .bind(target)
+                .bind(secs as f64)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+            }
+        };
+        let fresh = aged(1, 120).await;
+        let stale = aged(2, -120).await;
+        let stale_too = aged(3, -60).await;
+        crate::notify::friend_asked(&s, target.id, stale, asker.id).await;
+
+        let seen: Vec<String> = incoming(&s, HeaderMap::new(), Some(&target)).await.iter().map(|r| r["id"].as_str().unwrap().to_string()).collect();
+        assert_eq!(seen, vec![fresh.to_string()]);
+        let listed = body_of(anon_requests(State(s.clone()), HeaderMap::new(), Me(Some(asker.clone()))).await.unwrap()).await;
+        let left = listed["requests"][0]["expiresAt"].as_i64().unwrap() - Utc::now().timestamp_millis();
+        assert!((0..180_000).contains(&left), "{left}");
+        assert_eq!(listed["requests"].as_array().unwrap().len(), 1);
+
+        for refused in [
+            anon_accept(State(s.clone()), HeaderMap::new(), Path(stale), Me(Some(target.clone()))).await.unwrap_err(),
+            anon_decline(State(s.clone()), HeaderMap::new(), Path(stale), Me(Some(target.clone()))).await.unwrap_err(),
+            anon_cancel(State(s.clone()), HeaderMap::new(), Path(stale_too), Me(Some(asker.clone()))).await.unwrap_err(),
+        ] {
+            let (status, body) = code_of(refused).await;
+            assert_eq!(status, StatusCode::GONE);
+            assert_eq!(body["error"], "request expired");
+        }
+        assert!(!crate::follows::friends(&db, asker.id, target.id).await.unwrap());
+
+        assert!(sweep_asks_once(&s).await.unwrap() >= 2);
+        let left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM board_anon_requests WHERE thread_id = $1 ORDER BY to_public_id").bind(tid).fetch_all(&db).await.unwrap();
+        assert_eq!(left, vec![fresh]);
+        let told: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE user_id = $1 AND kind = 'friend_ask'").bind(target.id).fetch_one(&db).await.unwrap();
+        assert_eq!(told, 0);
+
+        assert_eq!(anon_accept(State(s.clone()), HeaderMap::new(), Path(fresh), Me(Some(target.clone()))).await.unwrap().status(), StatusCode::OK);
+        assert!(crate::follows::friends(&db, asker.id, target.id).await.unwrap());
+
+        drop_anon_thread(&db, tid).await;
+        sqlx::query("DELETE FROM follows WHERE follower_id = ANY($1)").bind(vec![asker.id, target.id]).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM notifications WHERE user_id = ANY($1)").bind(vec![asker.id, target.id]).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![asker.id, target.id]).execute(&db).await.unwrap();
     }
 

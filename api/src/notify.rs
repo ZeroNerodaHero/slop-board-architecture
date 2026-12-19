@@ -522,11 +522,16 @@ async fn item_rows(db: &PgPool, me: Uuid) -> Result<Vec<ItemRow>, sqlx::Error> {
                 (EXTRACT(EPOCH FROM n.at) * 1000)::bigint, n.read_at IS NOT NULL, n.text, a.id, n.channel, n.sealed
          FROM notifications n JOIN users a ON a.id = n.actor_id
          WHERE n.user_id = $1
+           AND (n.kind <> 'friend_ask' OR EXISTS (
+             SELECT 1 FROM board_anon_requests r
+             WHERE r.id::text = n.text AND r.status = 'pending' AND r.created_at > now() - make_interval(days => $3::int)
+           ))
          ORDER BY n.id DESC
          LIMIT $2",
     )
     .bind(me)
     .bind(KEEP)
+    .bind(crate::boards::ASK_DAYS as i32)
     .fetch_all(db)
     .await
 }

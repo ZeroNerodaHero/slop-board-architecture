@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai';
 import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 
-import { type AskFrom, type AskRequest, incomingAsks, outgoingAsks } from '@/contracts/ask';
+import { type AskFrom, type AskRequest, incomingAsks, leftWords, outgoingAsks } from '@/contracts/ask';
 import { ApiError, type Followed } from '@/infra/api';
 import { closeFriendManager, friendManagerAtom, type FriendTab, openFriendManager } from '@/infra/atoms/ask-atoms';
 import { meAtom } from '@/infra/atoms/auth-atoms';
@@ -28,6 +28,11 @@ export function postWords(ask: Pick<AskRequest, 'board' | 'postId'>): string {
   return `>>${ask.postId} in /${ask.board}/`;
 }
 
+function withLeft(words: string, ask: AskRequest, now: number): string {
+  const left = leftWords(ask.expiresAt, now);
+  return left ? `${words} · ${left}` : words;
+}
+
 export function FriendManager() {
   const tab = useAtomValue(friendManagerAtom);
   if (!tab) return null;
@@ -43,6 +48,7 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
   const outgoing = outgoingAsks(asks.data);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [now] = useState(Date.now);
 
   const act = (key: string, run: () => Promise<unknown>) => {
     setBusy(key);
@@ -76,7 +82,7 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
             <Asker from={ask.from} />
             <span className="flex min-w-0 flex-1 flex-col leading-tight">
               <AskerName from={ask.from} onPick={closeFriendManager} />
-              <span className="truncate text-xs text-textSecondary">on your post {postWords(ask)}</span>
+              <span className="truncate text-xs text-textSecondary">{withLeft(`on your post ${postWords(ask)}`, ask, now)}</span>
             </span>
             <span className="flex shrink-0 gap-2 max-md:basis-full max-md:justify-end">
               <Button id={`friend-in-${ask.id}-no`} size="sm" variant="secondary" disabled={busy === ask.id} onClick={() => act(ask.id, () => declineRequest(ask.id))}>
@@ -101,7 +107,7 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
             </span>
             <span className="flex min-w-0 flex-1 flex-col leading-tight">
               <span className="text-sm">anon</span>
-              <span className="truncate text-xs text-textSecondary">on post {postWords(ask)}</span>
+              <span className="truncate text-xs text-textSecondary">{withLeft(`on post ${postWords(ask)}`, ask, now)}</span>
             </span>
             <Button id={`friend-out-${ask.id}-cancel`} size="sm" variant="secondary" disabled={busy === ask.id} onClick={() => act(ask.id, () => cancelRequest(ask.id))}>
               cancel
