@@ -1667,11 +1667,7 @@ async fn alert(app: &App, text: &str) {
 }
 
 async fn page(State(app): State<App>, headers: axum::http::HeaderMap) -> Response {
-    let now = Instant::now();
-    if app.gate.refresh(&headers, now).await.is_err() {
-        log::warn!("the page was served from a kept account session while admin is unreachable");
-    }
-    let html = if app.github.reader(&headers, now) {
+    let html = if app.github.reader(&headers, Instant::now()) {
         PAGE.to_owned()
     } else {
         login_page(app.github.cfg.ready())
@@ -1761,7 +1757,6 @@ async fn state(State(app): State<App>) -> Json<Value> {
             "metrics_every_secs": app.cfg.metrics_every.as_secs(),
             "down_after": app.cfg.down_after,
             "webhook": app.cfg.webhook.is_some(),
-            "user": app.gate.user(),
         },
         "targets": targets,
         "probes": store.probes.iter().map(probe_view).collect::<Vec<_>>(),
@@ -3144,18 +3139,14 @@ pub async fn run() -> anyhow::Result<()> {
     if !cfg.probes.is_empty() {
         log::info!("probing every {}s, an http answer under 500 counts as up: {}", cfg.check_every.as_secs(), cfg.probes.iter().map(|t| format!("{}={}", t.name, t.url)).collect::<Vec<_>>().join(", "));
     }
-    let gate = Arc::new(Gate::from_env().with_store(&cfg.data_dir));
-    match (gate.is_set(), gate.accounts()) {
-        (_, Some(a)) => log::info!("password sign-in checks the shared accounts at {}{}", a.base(), if gate.is_set() { ", after STATS_USER" } else { "" }),
-        (true, None) => log::info!("ADMIN_ACCOUNTS_URL is off: only STATS_USER signs in with a password"),
-        (false, None) => log::warn!("password sign-in is closed: ADMIN_ACCOUNTS_URL is off and STATS_USER and STATS_PASSWORD are empty"),
+    let gate = Arc::new(Gate::from_env());
+    if let Some(a) = gate.accounts() {
+        log::info!("the mod tab relays to the shared accounts at {}", a.base());
     }
-    let github = Arc::new(GitHubGate::new(crate::github_gate::Config::from_env(), gate.clone()).with_store(&cfg.data_dir));
+    crate::monitor_gate::drop_password_sessions(&cfg.data_dir);
+    let github = Arc::new(GitHubGate::new(crate::github_gate::Config::from_env()).with_store(&cfg.data_dir));
     if !github.cfg.ready() {
-        log::warn!("editing is off until STATS_GITHUB_CLIENT_ID, STATS_GITHUB_CLIENT_SECRET and STATS_GITHUB_ALLOWED_IDS are set");
-    }
-    if env::var("PUBLIC").is_ok_and(|p| p.trim() == "true") {
-        log::warn!("PUBLIC=true is ignored: the page always asks for STATS_USER and STATS_PASSWORD");
+        log::warn!("nobody can sign in until STATS_GITHUB_CLIENT_ID, STATS_GITHUB_CLIENT_SECRET and STATS_GITHUB_ALLOWED_IDS are set");
     }
     if !cfg.api_source.is_empty() {
         log::info!("deploy log and error reports from {} first, then any fleet node's api, then the boxes", cfg.api_source.join(", "));
@@ -3285,12 +3276,8 @@ fn router(app: App) -> Router {
         .route("/api/monitor/mod/blocks", get(crate::monitor_mod::blocks))
         .route_layer(axum::middleware::from_fn_with_state(app.github.clone(), crate::github_gate::require_reader))
         .with_state(Arc::new(crate::monitor_mod::Moderation { gate: app.gate.clone(), github: app.github.clone(), tickets: app.tickets.clone() }));
-    let doors = Router::new()
-        .route("/api/monitor/login", post(crate::monitor_gate::login))
-        .route("/api/monitor/account/password", post(crate::monitor_gate::change_password))
-        .with_state(app.gate.clone());
     let github = Router::new()
-        .route("/api/monitor/logout", post(crate::github_gate::password_logout))
+        .route("/api/monitor/logout", post(crate::github_gate::sign_out))
         .route("/api/monitor/github/start", get(crate::github_gate::start))
         .route("/api/monitor/github/callback", get(crate::github_gate::callback))
         .route("/api/monitor/github/finish", get(crate::github_gate::finish))
@@ -3308,7 +3295,6 @@ fn router(app: App) -> Router {
         .merge(data)
         .with_state(app)
         .merge(moderation)
-        .merge(doors)
         .merge(github)
         .merge(slots)
         .route_layer(axum::middleware::from_fn_with_state(crate::ratelimit::Local::default(), crate::ratelimit::local))
@@ -3659,7 +3645,7 @@ mod tests {
         let base = serve(Router::new().route("/health", get(|| async { (StatusCode::FOUND, [(axum::http::header::LOCATION, "http://169.254.169.254/")], "") }))).await;
         let r = fleet_client().unwrap().get(format!("{base}/health")).send().await.unwrap();
         assert_eq!(r.status(), StatusCode::FOUND);
-        let app = gated(Gate::new("billy", "hunter2"));
+        let app = gated(Gate::new());
         let fleet = Target { fleet: true, ..tgt("pc1", "http://10.66.0.2:4300") };
         let r = app.client(&fleet).get(format!("{base}/health")).send().await.unwrap();
         assert_eq!(r.status(), StatusCode::FOUND);
@@ -3933,7 +3919,7 @@ mod tests {
         .await;
         let dir = std::env::temp_dir().join(format!("monitor-follow-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let mut app = gated(Gate::new("billy", "hunter2"));
+        let mut app = gated(Gate::new());
         {
             let cfg = Arc::get_mut(&mut app.cfg).unwrap();
             cfg.versions_from = Some(format!("{gh}/repos/o/r"));
@@ -4008,7 +3994,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "v848", "by": "token", "at": "2026-12-18T23:20:00+00:00" } } }).to_string()).unwrap();
-        let mut app = gated(Gate::new("billy", "hunter2"));
+        let mut app = gated(Gate::new());
         {
             let cfg = Arc::get_mut(&mut app.cfg).unwrap();
             cfg.versions_from = Some(format!("{gh}/repos/o/r"));
@@ -4099,7 +4085,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "v900", "by": "auto", "at": "2026-12-18T14:00:00+00:00" } } }).to_string()).unwrap();
-        let mut app = gated(Gate::new("billy", "hunter2"));
+        let mut app = gated(Gate::new());
         {
             let cfg = Arc::get_mut(&mut app.cfg).unwrap();
             cfg.versions_from = Some(format!("{gh}/repos/o/r"));
@@ -4211,7 +4197,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "v900", "by": "auto", "at": "2026-12-18T14:00:00+00:00" } } }).to_string()).unwrap();
-        let mut app = gated(Gate::new("billy", "hunter2"));
+        let mut app = gated(Gate::new());
         {
             let cfg = Arc::get_mut(&mut app.cfg).unwrap();
             cfg.versions_from = Some(format!("{gh}/repos/o/r"));
@@ -4274,7 +4260,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "v882", "by": "auto", "at": "2026-12-18T14:00:00+00:00" } } }).to_string()).unwrap();
-        let mut app = gated(Gate::new("billy", "hunter2"));
+        let mut app = gated(Gate::new());
         {
             let cfg = Arc::get_mut(&mut app.cfg).unwrap();
             cfg.versions_from = Some(format!("{gh}/repos/o/r"));
@@ -4420,7 +4406,7 @@ mod tests {
     fn live_app(fake: &Arc<std::sync::Mutex<FakeSite>>, base: &str, name: &str) -> (App, PathBuf) {
         let dir = std::env::temp_dir().join(format!("monitor-live-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let mut app = gated(Gate::new("billy", "hunter2"));
+        let mut app = gated(Gate::new());
         {
             let cfg = Arc::get_mut(&mut app.cfg).unwrap();
             cfg.versions_from = Some(format!("{base}/repos/o/r"));
@@ -4827,7 +4813,7 @@ mod tests {
         let tags = Arc::new(std::sync::Mutex::new(vec!["v805".to_owned(), "v806".to_owned(), "v807".to_owned()]));
         let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let gh = fake_github(tags.clone(), Arc::new(std::sync::atomic::AtomicBool::new(true)), hits.clone()).await;
-        let app = reading_versions(Gate::new("billy", "hunter2"), Some(format!("{gh}/repos/o/r")));
+        let app = reading_versions(Gate::new(), Some(format!("{gh}/repos/o/r")));
         assert!(refresh_versions(&app).await);
         assert_eq!(released(&app, "v807").await, Ok(()));
         assert_eq!(released(&app, "v805").await, Err(crate::slots::NOT_RELEASED));
@@ -4837,7 +4823,7 @@ mod tests {
         assert_eq!(released(&app, "v808").await, Ok(()), "a tag pushed after the last pull is looked up");
         assert_eq!(released(&app, "v809").await, Err(crate::slots::NOT_RELEASED));
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2, "a miss right after a lookup does not ask github again");
-        let off = gated(Gate::new("billy", "hunter2"));
+        let off = gated(Gate::new());
         assert_eq!((released(&off, "v900").await, released(&off, "v805").await), (Ok(()), Err(crate::slots::NOT_RELEASED)));
     }
 
@@ -4846,7 +4832,7 @@ mod tests {
         let tags = Arc::new(std::sync::Mutex::new(vec!["v807".to_owned()]));
         let up = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let gh = fake_github(tags, up.clone(), Arc::default()).await;
-        let app = reading_versions(Gate::new("billy", "hunter2"), Some(format!("{gh}/repos/o/r")));
+        let app = reading_versions(Gate::new(), Some(format!("{gh}/repos/o/r")));
         assert!(refresh_versions(&app).await);
         let good = app.versions.lock().await.at;
         assert!(good.is_some());
@@ -4856,7 +4842,7 @@ mod tests {
         assert_eq!((c.list.len(), c.at, c.error.as_str()), (1, good, "403"));
         drop(c);
         let hang = serve(Router::new().route("/repos/o/r/git/matching-refs/tags/v", get(|| async { tokio::time::sleep(Duration::from_secs(60)).await; "[]" }))).await;
-        let slow = reading_versions(Gate::new("billy", "hunter2"), Some(format!("{hang}/repos/o/r")));
+        let slow = reading_versions(Gate::new(), Some(format!("{hang}/repos/o/r")));
         let started = Instant::now();
         assert!(!refresh_versions(&slow).await);
         assert!(started.elapsed() < Duration::from_secs(15));
@@ -4867,7 +4853,7 @@ mod tests {
     async fn main_is_on_the_version_its_pages_carry_else_the_tag_on_their_commit() {
         let tags = Arc::new(std::sync::Mutex::new(vec!["v807".to_owned()]));
         let gh = fake_github(tags, Arc::new(std::sync::atomic::AtomicBool::new(true)), Arc::default()).await;
-        let app = reading_versions(Gate::new("billy", "hunter2"), Some(format!("{gh}/repos/o/r")));
+        let app = reading_versions(Gate::new(), Some(format!("{gh}/repos/o/r")));
         assert!(refresh_versions(&app).await);
         assert_eq!(main_on(&app).await, None);
         let set = |pages: Value| {
@@ -5015,7 +5001,7 @@ mod tests {
         let rows = json!([{ "id": 12, "machine": "eve-thinkpad-t490", "message": "on eve" }, { "id": 11, "machine": "ovh-edge", "message": "on the hub" }]);
         let edge_url = serve(routed("eve-token", rows.clone())).await;
         let node_url = serve(routed("eve-token", rows.clone())).await;
-        let app = gated(Gate::new("billy", "hunter2"));
+        let app = gated(Gate::new());
         let hub = Target { name: "ovh-edge".into(), url: edge_url.clone(), token: Some("hub-token".into()), off: false, fleet: false };
         let node = Target { name: "eve-thinkpad-t490".into(), url: "http://10.66.0.3:4300".into(), token: Some("eve-token".into()), off: false, fleet: true };
         *app.targets.write().unwrap() = Arc::new(vec![hub.clone(), node.clone()]);
@@ -5106,7 +5092,7 @@ mod tests {
             fleet_http: fleet_client().unwrap(),
             reach: quick(false),
             hooks: quick(false),
-            github: Arc::new(GitHubGate::new(crate::github_gate::Config::from_vars(None, None, None, None), gate.clone())),
+            github: Arc::new(GitHubGate::new(crate::github_gate::Config::from_vars(Some("Iv-fake-client".into()), Some("pl-secret-monitor".into()), Some("19499098".into()), None))),
             gate,
             tickets: Arc::default(),
             deploy_log: Arc::default(),
@@ -5128,93 +5114,118 @@ mod tests {
         "/api/monitor/deploys",
     ];
 
-    async fn sign_in(c: &reqwest::Client, base: &str, user: &str, password: &str) -> reqwest::Response {
-        c.post(format!("{base}/api/monitor/login")).json(&json!({ "user": user, "password": password })).send().await.unwrap()
+    fn reader(app: &App) -> String {
+        format!("{}={}", crate::github_gate::COOKIE, crate::github_gate::open_for_test(&app.github, None, 19499098, "ZeroNerodaHero"))
+    }
+
+    async fn unknown_route(c: &reqwest::Client, base: &str, cookie: &str) -> (u16, String) {
+        let res = c.post(format!("{base}/api/monitor/no-such-route")).header("cookie", cookie).json(&json!({})).send().await.unwrap();
+        (res.status().as_u16(), res.text().await.unwrap())
     }
 
     #[tokio::test]
-    async fn the_page_is_a_login_form_and_every_data_route_is_401_until_signed_in() {
-        let base = serve(router(gated(Gate::new("billy", "hunter2")))).await;
+    async fn the_page_offers_only_github_and_every_data_route_is_401_until_signed_in() {
+        let app = gated(Gate::new());
+        let cookie = reader(&app);
+        let base = serve(router(app)).await;
         let c = quick(false);
 
         let login = c.get(format!("{base}/")).send().await.unwrap();
         assert_eq!(login.status(), 200);
         assert!(login.headers()["cache-control"].to_str().unwrap().contains("no-store"));
         let html = login.text().await.unwrap();
-        assert!(html.contains(r#"id="login""#) && html.contains("/api/monitor/login"));
-        assert!(html.contains(r#"<body data-github="off">"#) && html.contains(r#"id="gh-start""#), "the github button is there, off");
-        for leak in ["prod", "203.0.113.9", "/api/monitor/metrics", "setInterval"] {
-            assert!(!html.contains(leak), "the login page has {leak} in it");
+        assert!(html.contains(r#"id="login""#) && html.contains(r#"<body data-github="on">"#) && html.contains(r#"id="gh-start""#));
+        for gone in ["/api/monitor/login", "type=\"password\"", r#"id="user""#, r#"id="password""#, r#"class="or""#, "prod", "203.0.113.9", "/api/monitor/metrics", "setInterval"] {
+            assert!(!html.contains(gone), "the sign-in page has {gone} in it");
         }
         assert_eq!(c.get(format!("{base}/health")).send().await.unwrap().status(), 200);
 
         for path in DATA {
-            for cookie in [None, Some("stats_session=nope")] {
+            for bad in [None, Some(format!("stats_session={}", crate::github_gate::random_hex()))] {
                 let mut req = c.get(format!("{base}{path}"));
-                if let Some(cookie) = cookie {
-                    req = req.header("cookie", cookie);
+                if let Some(bad) = &bad {
+                    req = req.header("cookie", bad);
                 }
                 let res = req.send().await.unwrap();
-                assert_eq!(res.status(), 401, "{path} with {cookie:?}");
+                assert_eq!(res.status(), 401, "{path} with {bad:?}");
                 assert!(!res.text().await.unwrap().contains("203.0.113.9"));
             }
         }
 
-        assert_eq!(sign_in(&c, &base, "billy", "hunter").await.status(), 401);
-        assert_eq!(sign_in(&c, &base, "billy ", "hunter2").await.status(), 401);
-        let bad = c.post(format!("{base}/api/monitor/login")).body("user=billy&password=hunter2").send().await.unwrap();
-        assert_eq!(bad.status(), 400);
-
-        let ok = sign_in(&c, &base, "billy", "hunter2").await;
-        assert_eq!(ok.status(), 204);
-        let set = ok.headers()["set-cookie"].to_str().unwrap().to_owned();
-        assert!(set.ends_with("; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax"), "{set}");
-        let cookie = set.split(';').next().unwrap().to_owned();
+        let unknown = unknown_route(&c, &base, "").await;
+        assert_eq!(unknown.0, 404);
+        for path in ["/api/monitor/login", "/api/monitor/account/password"] {
+            for body in [json!({ "user": "billy", "password": "hunter2" }), json!({ "old": "a", "new": "b", "confirm": "b" })] {
+                let res = c.post(format!("{base}{path}")).json(&body).send().await.unwrap();
+                assert!(res.headers().get("set-cookie").is_none(), "{path}");
+                assert_eq!((res.status().as_u16(), res.text().await.unwrap()), unknown, "{path} is gone, like any unknown route");
+            }
+            let res = c.post(format!("{base}{path}")).header("cookie", &cookie).json(&json!({ "old": "a", "new": "b", "confirm": "b" })).send().await.unwrap();
+            assert_eq!((res.status().as_u16(), res.text().await.unwrap()), unknown_route(&c, &base, &cookie).await, "{path} signed in");
+        }
 
         let page = c.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap();
         assert!(page.contains("/api/monitor/metrics") && !page.contains(r#"id="login""#), "signed in, / is the dashboard");
+        assert!(!page.contains("/api/monitor/account/password") && !page.contains("change password") && !page.contains(r#"id="pw""#), "no password control in the header");
         let st = c.get(format!("{base}/api/monitor")).header("cookie", &cookie).send().await.unwrap();
         assert_eq!(st.status(), 200);
         let st: Value = st.json().await.unwrap();
         assert_eq!(st["targets"][0]["errors"][0]["ip"], "203.0.113.9", "signed in, the reports are there");
-        assert_eq!(st["monitor"]["user"], "billy");
+        assert!(st["monitor"].get("user").is_none());
         for path in DATA {
             let res = c.get(format!("{base}{path}")).header("cookie", &cookie).send().await.unwrap();
             assert_ne!(res.status(), 401, "{path} signed in");
         }
-        let ms: Value = c.get(format!("{base}/api/monitor/machines")).header("cookie", &cookie).send().await.unwrap().json().await.unwrap();
-        assert_eq!((ms["machines"][0]["name"].as_str(), ms["machines"][0]["role"].as_str(), ms["machines"][0]["ip"].as_str(), ms["machines"][0]["priority"].as_u64()), (Some("prod"), Some("hub"), Some("10.66.0.1"), Some(100)));
-
         let me: Value = c.get(format!("{base}/api/monitor/me")).header("cookie", &cookie).send().await.unwrap().json().await.unwrap();
-        assert_eq!(me, json!({ "github": null, "editing": "unconfigured", "standalone": false, "user": "billy", "level": "view", "account": false }));
-        let start = c.get(format!("{base}/api/monitor/github/start")).header("cookie", &cookie).send().await.unwrap();
-        assert_eq!(start.status(), 403);
-        assert_eq!(start.json::<Value>().await.unwrap()["error"], crate::github_gate::OFF);
-        let start = c.get(format!("{base}/api/monitor/github/start")).send().await.unwrap();
-        assert_eq!(start.status(), 403, "unconfigured, nobody starts");
-        assert!(start.headers().get("set-cookie").is_none());
+        assert_eq!(me, json!({ "github": { "login": "ZeroNerodaHero", "avatar_url": "", "id": 19499098 }, "editing": "on", "standalone": true, "user": null, "level": "edit", "account": false }));
 
         let out = c.post(format!("{base}/api/monitor/logout")).header("cookie", &cookie).send().await.unwrap();
         assert_eq!(out.status(), 204);
         let cleared: Vec<&str> = out.headers().get_all("set-cookie").iter().map(|v| v.to_str().unwrap()).collect();
         assert!(cleared.iter().any(|c| c.starts_with("stats_session=;") && c.contains("Max-Age=0")), "{cleared:?}");
         assert!(cleared.iter().any(|c| c.starts_with("__Host-stats_gh=;") && c.contains("Max-Age=0")), "{cleared:?}");
-        assert_eq!(c.get(format!("{base}/api/monitor")).header("cookie", &cookie).send().await.unwrap().status(), 401);
+        assert_eq!(c.get(format!("{base}/api/monitor")).header("cookie", &cookie).send().await.unwrap().status(), 401, "a replayed cookie is nobody");
         let again = c.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap();
-        assert!(again.contains(r#"id="login""#), "signed out, / is the form again");
+        assert!(again.contains(r#"id="login""#), "signed out, / is the sign-in screen again");
+    }
+
+    #[tokio::test]
+    async fn github_switched_off_says_so_and_lets_nobody_in() {
+        let mut app = gated(Gate::new());
+        let cookie = reader(&app);
+        app.github = Arc::new(GitHubGate::new(crate::github_gate::Config::from_vars(None, None, None, None)));
+        let base = serve(router(app)).await;
+        let c = quick(false);
+        let html = c.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap();
+        assert!(html.contains(r#"<body data-github="off">"#) && html.contains("github sign-in is not set up"));
+        assert!(!html.contains("type=\"password\"") && !html.contains("/api/monitor/login"));
+        let start = c.get(format!("{base}/api/monitor/github/start")).send().await.unwrap();
+        assert_eq!(start.status(), 403);
+        assert_eq!(start.json::<Value>().await.unwrap()["error"], crate::github_gate::OFF);
+        for path in DATA {
+            assert_eq!(c.get(format!("{base}{path}")).header("cookie", &cookie).send().await.unwrap().status(), 401, "{path}");
+        }
+        assert_eq!(c.post(format!("{base}/api/monitor/login")).json(&json!({ "user": "billy", "password": "hunter2" })).send().await.unwrap().status(), 404);
+    }
+
+    #[test]
+    fn nothing_reads_the_old_password_settings() {
+        for (name, src) in [("monitor.rs", include_str!("monitor.rs")), ("monitor_gate.rs", include_str!("monitor_gate.rs")), ("github_gate.rs", include_str!("github_gate.rs"))] {
+            for key in ["STATS_USER", "STATS_PASSWORD", "PUBLIC"] {
+                assert!(!src.contains(&format!("var(\"{key}\")")), "{name} still reads {key}");
+            }
+        }
     }
 
     #[tokio::test]
     async fn a_cross_site_change_with_a_good_cookie_is_refused_and_the_stats_page_is_not() {
-        let app = gated(Gate::new("billy", "hunter2"));
-        let gate = app.gate.clone();
+        let app = gated(Gate::new());
+        let cookie = reader(&app);
+        let github = app.github.clone();
         let base = serve(router(app)).await;
-        let host = base.trim_start_matches("http://").to_owned();
         let c = reqwest::Client::new();
-        let token = gate.open(Instant::now());
-        let cookie = format!("stats_session={token}");
         for (origin, site) in [("https://evil.example", None), ("http://evil.example", Some("cross-site")), (base.as_str(), Some("same-site")), ("null", None)] {
-            for path in ["/api/monitor/logout", "/api/monitor/github/logout", "/api/monitor/account/password", "/api/monitor/slots/deploy", "/api/monitor/slots/promote", "/api/monitor/slots/flags", "/api/monitor/mod/allow", "/api/monitor/mod/allow/me", "/api/monitor/mod/allow/1/remove", "/api/monitor/mod/ip-bans/1/lift", "/api/monitor/login"] {
+            for path in ["/api/monitor/logout", "/api/monitor/github/logout", "/api/monitor/slots/deploy", "/api/monitor/slots/promote", "/api/monitor/slots/flags", "/api/monitor/mod/allow", "/api/monitor/mod/allow/me", "/api/monitor/mod/allow/1/remove", "/api/monitor/mod/ip-bans/1/lift"] {
                 let mut req = c.post(format!("{base}{path}")).header("cookie", &cookie).header("origin", origin).json(&json!({}));
                 if let Some(site) = site {
                     req = req.header("sec-fetch-site", site);
@@ -5224,26 +5235,34 @@ mod tests {
                 assert_eq!(res.json::<Value>().await.unwrap()["error"], crate::monitor_gate::CROSS_SITE);
             }
         }
-        assert!(gate.valid(&token, Instant::now()), "the refused sign-out did nothing");
+        let mut h = axum::http::HeaderMap::new();
+        h.insert(axum::http::header::COOKIE, cookie.parse().unwrap());
+        assert!(github.reader(&h, Instant::now()), "the refused sign-outs did nothing");
         let out = c.post(format!("{base}/api/monitor/logout")).header("cookie", &cookie).header("origin", &base).header("sec-fetch-site", "same-origin").send().await.unwrap();
         assert_eq!(out.status(), 204);
-        assert!(!gate.valid(&token, Instant::now()));
+        assert!(!github.reader(&h, Instant::now()));
         assert_eq!(c.get(format!("{base}/api/monitor")).header("cookie", &cookie).send().await.unwrap().status(), 401, "a replayed cookie is nobody");
-        let ok = c.post(format!("{base}/api/monitor/login")).header("origin", format!("http://{host}")).json(&json!({ "user": "billy", "password": "hunter2" })).send().await.unwrap();
-        assert_eq!(ok.status(), 204, "the page's own sign-in");
     }
 
     #[tokio::test]
     async fn the_deploy_token_still_deploys_without_an_origin_and_is_never_a_session() {
         let dir = std::env::temp_dir().join(format!("monitor-slots-token-{}", crate::github_gate::random_hex()));
         let token = format!("pl-deploy-{}", crate::github_gate::random_hex());
-        let mut app = gated(Gate::new("billy", "hunter2"));
-        app.slots = crate::slot_ctl::ctl(dir.clone(), token.clone(), String::new(), String::new(), None, quick(false));
+        let mut app = gated(Gate::new());
+        let runner = format!("pl-runner-{}", crate::github_gate::random_hex());
+        app.slots = crate::slot_ctl::ctl(dir.clone(), token.clone(), "http://127.0.0.1:9".into(), runner.clone(), None, quick(false));
         let base = serve(router(app)).await;
         let c = reqwest::Client::new();
         let body = json!({ "slot": "beta", "version": "v1" });
         let wrong = c.post(format!("{base}/api/monitor/slots/deploy")).bearer_auth("pl-wrong").json(&body).send().await.unwrap();
         assert_eq!(wrong.status(), 401);
+        for (path, t) in ["/", "/api/monitor", "/api/monitor/me", "/api/monitor/mod"].into_iter().flat_map(|p| [(p, token.clone()), (p, runner.clone())]) {
+            let res = c.get(format!("{base}{path}")).bearer_auth(&t).send().await.unwrap();
+            assert!(res.headers().get("set-cookie").is_none());
+            let st = res.status().as_u16();
+            let body = res.text().await.unwrap();
+            assert!(st == 401 || body.contains(r#"id="login""#), "{path}: a machine token reads nothing");
+        }
         for origin in [None, Some("https://github.com")] {
             let mut req = c.post(format!("{base}/api/monitor/slots/deploy")).bearer_auth(&token).json(&body);
             if let Some(o) = origin {
@@ -5260,69 +5279,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_revoked_account_is_ended_on_any_route_even_the_slots_view() {
-        use crate::monitor_gate::tests::{mock_admin, Admin};
-        let admin = Admin::with(&[("pl-ann", "pl-ann-password-1", "view")]);
-        let accounts = mock_admin(admin.clone()).await;
-        let mut gate = Gate::new("", "").with_accounts(Some(&accounts));
-        gate.recheck = Duration::ZERO;
-        let mut app = gated(gate);
-        let dir = std::env::temp_dir().join(format!("monitor-slots-view-{}", crate::github_gate::random_hex()));
-        app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), String::new(), String::new(), Some(app.github.clone()), quick(false));
-        let gate = app.gate.clone();
-        let base = serve(router(app)).await;
-        let c = reqwest::Client::new();
-        let res = c.post(format!("{base}/api/monitor/login")).json(&json!({ "user": "pl-ann", "password": "pl-ann-password-1" })).send().await.unwrap();
-        assert_eq!(res.status(), 204);
-        let cookie = res.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned();
-        let token = cookie.trim_start_matches("stats_session=").to_owned();
-        assert_eq!(c.get(format!("{base}/api/monitor/slots")).header("cookie", &cookie).send().await.unwrap().status(), 200);
-        admin.level("pl-ann", "none");
-        gate.age(&token, Duration::from_secs(24 * 3600));
-        let res = c.get(format!("{base}/api/monitor/slots")).header("cookie", &cookie).send().await.unwrap();
-        assert_eq!(res.status(), 401);
-        assert!(res.headers().get("set-cookie").is_none(), "never renewed once admin said no");
-        assert!(!gate.valid(&token, Instant::now()));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[tokio::test]
     async fn the_poll_gets_a_new_cookie_at_most_once_a_day() {
-        let app = gated(Gate::new("billy", "hunter2"));
-        let gate = app.gate.clone();
+        let app = gated(Gate::new());
+        let cookie = reader(&app);
+        let token = cookie.split_once('=').unwrap().1.to_owned();
+        let github = app.github.clone();
         let base = serve(router(app)).await;
         let c = reqwest::Client::new();
-        let token = gate.open(Instant::now());
-        let cookie = format!("stats_session={token}");
         let poll = || async { c.get(format!("{base}/api/monitor/me")).header("cookie", &cookie).send().await.unwrap() };
         for _ in 0..3 {
             let res = poll().await;
             assert_eq!(res.status(), 200);
             assert!(res.headers().get("set-cookie").is_none(), "a fresh session gets no new cookie");
         }
-        gate.age(&token, Duration::from_secs(24 * 3600));
+        github.age(&token, Duration::from_secs(24 * 3600));
         let res = poll().await;
         let set: Vec<String> = res.headers().get_all("set-cookie").iter().map(|v| v.to_str().unwrap().to_owned()).collect();
-        assert_eq!(set, [format!("stats_session={token}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax")]);
+        assert_eq!(set, [format!("__Host-stats_gh={token}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax")]);
         assert!(poll().await.headers().get("set-cookie").is_none(), "renewed once, then quiet again");
-        let stale = format!("stats_session={}", crate::github_gate::random_hex());
+        let stale = format!("__Host-stats_gh={}", crate::github_gate::random_hex());
         let res = c.get(format!("{base}/api/monitor/me")).header("cookie", &stale).send().await.unwrap();
         assert_eq!(res.status(), 401);
         assert!(res.headers().get("set-cookie").is_none(), "an unknown cookie is never renewed");
-    }
-
-    #[tokio::test]
-    async fn ten_wrong_passwords_lock_the_door_for_that_address() {
-        let base = serve(router(gated(Gate::new("billy", "hunter2")))).await;
-        let c = quick(false);
-        for _ in 0..crate::monitor_gate::FAILS_ALLOWED {
-            assert_eq!(sign_in(&c, &base, "billy", "guess").await.status(), 401);
-        }
-        let locked = sign_in(&c, &base, "billy", "hunter2").await;
-        assert_eq!(locked.status(), 429, "the right password is refused too while locked");
-        assert!(locked.headers().contains_key("retry-after"));
-        let other = c.post(format!("{base}/api/monitor/login")).header("x-forwarded-for", "198.51.100.7").json(&json!({ "user": "billy", "password": "hunter2" })).send().await.unwrap();
-        assert_eq!(other.status(), 204, "another address still gets in");
     }
 
     async fn github_mock(id: u64, login: &'static str) -> String {
@@ -5336,7 +5314,7 @@ mod tests {
         let mut cfg = crate::github_gate::Config::from_vars(Some("Iv-fake-client".into()), Some(format!("pl-secret-{}", crate::github_gate::random_hex())), Some(allowed.into()), None);
         cfg.token_url = format!("{mock}/login/oauth/access_token");
         cfg.api_url = mock.to_owned();
-        app.github = Arc::new(GitHubGate::new(cfg, app.gate.clone()));
+        app.github = Arc::new(GitHubGate::new(cfg));
         app
     }
 
@@ -5359,7 +5337,7 @@ mod tests {
         assert!(to.starts_with("https://github.com/login/oauth/authorize?") && to.contains("code_challenge_method=S256"));
         let set = set_cookies(&res);
         let pre_line = set.iter().find(|c| c.starts_with("__Host-stats_pre=")).expect("a pre-login cookie");
-        for part in ["Path=/", "Max-Age=600", "HttpOnly", "Secure", "SameSite=Strict"] {
+        for part in ["Path=/", "Max-Age=300", "HttpOnly", "Secure", "SameSite=Strict"] {
             assert!(pre_line.split("; ").any(|p| p == part), "{pre_line} has no {part}");
         }
         assert!(!pre_line.to_lowercase().contains("domain"));
@@ -5370,7 +5348,7 @@ mod tests {
     #[tokio::test]
     async fn github_signs_in_from_the_login_screen_without_a_password() {
         let mock = github_mock(19499098, "ZeroNerodaHero").await;
-        let base = serve(router(with_github(gated(Gate::new("billy", "hunter2")), &mock, "19499098"))).await;
+        let base = serve(router(with_github(gated(Gate::new()), &mock, "19499098"))).await;
         let c = quick(false);
         let html = c.get(format!("{base}/")).send().await.unwrap().text().await.unwrap();
         assert!(html.contains(r#"<body data-github="on">"#) && html.contains(r#"body[data-github="off"] #gh-start"#) && html.contains("/api/monitor/github/start"));
@@ -5418,34 +5396,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_github_state_made_with_a_password_session_needs_that_session_to_finish() {
-        let mock = github_mock(19499098, "ZeroNerodaHero").await;
-        let base = serve(router(with_github(gated(Gate::new("billy", "hunter2")), &mock, "19499098"))).await;
-        let c = quick(false);
-        let ok = sign_in(&c, &base, "billy", "hunter2").await;
-        let pw = set_cookies(&ok)[0].split(';').next().unwrap().to_owned();
-        let (state, pre) = github_start(&c, &base, Some(&pw)).await;
-        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("__Host-stats_pre={pre}")).send().await.unwrap();
-        assert_eq!(res.status(), 400, "without the password session it began with");
-        let other = set_cookies(&sign_in(&c, &base, "billy", "hunter2").await)[0].split(';').next().unwrap().to_owned();
-        let (state, pre) = github_start(&c, &base, Some(&pw)).await;
-        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("{other}; __Host-stats_pre={pre}")).send().await.unwrap();
-        assert_eq!(res.status(), 400, "nor under another one");
-        let (state, pre) = github_start(&c, &base, Some(&pw)).await;
-        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("{pw}; __Host-stats_pre={pre}")).send().await.unwrap();
-        assert_eq!(res.status(), 302);
-        let gh = format!("__Host-stats_gh={}", cookie_value(&set_cookies(&res), "__Host-stats_gh").unwrap());
-        let me: Value = c.get(format!("{base}/api/monitor/me")).header("cookie", format!("{pw}; {gh}")).send().await.unwrap().json().await.unwrap();
-        assert_eq!((me["editing"].as_str(), me["standalone"].as_bool()), (Some("on"), Some(false)));
-        assert_eq!(c.get(format!("{base}/api/monitor")).header("cookie", &gh).send().await.unwrap().status(), 401, "a bound session alone reads nothing");
-        let me: Value = c.get(format!("{base}/api/monitor/me")).header("cookie", &pw).send().await.unwrap().json().await.unwrap();
-        assert_eq!((me["editing"].as_str(), me["github"].is_null()), (Some("off"), true), "a password session alone is read-only");
-    }
-
-    #[tokio::test]
     async fn a_github_account_off_the_list_gets_no_session_and_lands_on_denied() {
         let mock = github_mock(42, "someone").await;
-        let base = serve(router(with_github(gated(Gate::new("billy", "hunter2")), &mock, "19499098"))).await;
+        let base = serve(router(with_github(gated(Gate::new()), &mock, "19499098"))).await;
         let c = quick(false);
         let (state, pre) = github_start(&c, &base, None).await;
         let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("__Host-stats_pre={pre}")).send().await.unwrap();
@@ -5457,18 +5410,6 @@ mod tests {
         }
     }
 
-    async fn with_admin(users: &[(&str, &str, &'static str)]) -> (String, crate::monitor_gate::tests::Admin) {
-        let admin = crate::monitor_gate::tests::Admin::with(users);
-        let url = crate::monitor_gate::tests::mock_admin(admin.clone()).await;
-        let mut gate = Gate::new("billy", "hunter2").with_accounts(Some(&url));
-        gate.recheck = Duration::ZERO;
-        (serve(router(gated(gate))).await, admin)
-    }
-
-    fn session_of(res: &reqwest::Response) -> String {
-        set_cookies(res).iter().find(|c| c.starts_with("stats_session=")).unwrap().split(';').next().unwrap().to_owned()
-    }
-
     async fn error_of(res: reqwest::Response) -> (u16, String) {
         let status = res.status().as_u16();
         (status, res.json::<Value>().await.unwrap()["error"].as_str().unwrap_or("").to_owned())
@@ -5478,127 +5419,8 @@ mod tests {
         c.get(url).header("cookie", cookie).send().await.unwrap().status().as_u16()
     }
 
-    #[tokio::test]
-    async fn a_shared_account_signs_in_through_admin_and_follows_it() {
-        use std::sync::atomic::Ordering;
-        use crate::monitor_gate::{NO_ACCESS, TOO_MANY, UNREACHABLE, WRONG};
-        let (base, admin) = with_admin(&[("pl-amy", "pl-amy-password-1", "edit"), ("pl-bo", "pl-bo-password-1", "none")]).await;
-        let c = quick(false);
-        let state = format!("{base}/api/monitor");
-
-        assert_eq!(sign_in(&c, &base, "billy", "hunter2").await.status(), 204, "the env pair still works");
-        assert_eq!(admin.asks.load(Ordering::SeqCst), 0, "and is checked here, never at admin");
-
-        let ok = c.post(format!("{base}/api/monitor/login")).header("x-forwarded-for", "198.51.100.20").json(&json!({ "user": "pl-amy", "password": "pl-amy-password-1" })).send().await.unwrap();
-        assert_eq!(ok.status(), 204);
-        assert_eq!(admin.forwarded.lock().unwrap().as_slice(), ["198.51.100.20"], "the client's address goes to admin for its limits");
-        let amy = session_of(&ok);
-        let page = c.get(format!("{base}/")).header("cookie", &amy).send().await.unwrap().text().await.unwrap();
-        assert!(page.contains("/api/monitor/metrics") && !page.contains(r#"id="login""#));
-        for path in DATA {
-            assert_ne!(status_with(&c, &format!("{base}{path}"), &amy).await, 401, "{path}");
-        }
-        let me: Value = c.get(format!("{base}/api/monitor/me")).header("cookie", &amy).send().await.unwrap().json().await.unwrap();
-        assert_eq!((me["user"].clone(), me["level"].clone(), me["account"].clone(), me["editing"].clone()), (json!("pl-amy"), json!("edit"), json!(true), json!("on")));
-
-        assert_eq!(error_of(sign_in(&c, &base, "pl-amy", "pl-wrong").await).await, (401, WRONG.to_owned()));
-        assert_eq!(error_of(sign_in(&c, &base, "pl-bo", "pl-bo-password-1").await).await, (403, NO_ACCESS.to_owned()));
-        *admin.answer.lock().unwrap() = Some(429);
-        assert_eq!(error_of(sign_in(&c, &base, "pl-amy", "pl-amy-password-1").await).await, (429, TOO_MANY.to_owned()));
-        *admin.answer.lock().unwrap() = Some(502);
-        assert_eq!(error_of(sign_in(&c, &base, "pl-amy", "pl-amy-password-1").await).await, (503, UNREACHABLE.to_owned()));
-        let down = c.get(&state).header("cookie", &amy).send().await.unwrap();
-        assert_eq!(error_of(down).await, (503, UNREACHABLE.to_owned()), "admin down: that request fails");
-        *admin.answer.lock().unwrap() = None;
-        assert_eq!(status_with(&c, &state, &amy).await, 200, "and the session was kept");
-
-        admin.level("pl-amy", "view");
-        let me: Value = c.get(format!("{base}/api/monitor/me")).header("cookie", &amy).send().await.unwrap().json().await.unwrap();
-        assert_eq!((me["level"].clone(), me["editing"].clone()), (json!("view"), json!("unconfigured")));
-        admin.level("pl-amy", "none");
-        assert_eq!(status_with(&c, &state, &amy).await, 401, "a recheck that admin refuses ends the stats session");
-        assert!(c.get(format!("{base}/")).header("cookie", &amy).send().await.unwrap().text().await.unwrap().contains(r#"id="login""#));
-
-        admin.level("pl-amy", "view");
-        admin.tokens.lock().unwrap().clear();
-        let amy = session_of(&sign_in(&c, &base, "pl-amy", "pl-amy-password-1").await);
-        assert_eq!(admin.tokens.lock().unwrap().len(), 1);
-        let out = c.post(format!("{base}/api/monitor/logout")).header("cookie", &amy).send().await.unwrap();
-        assert_eq!(out.status(), 204);
-        assert_eq!(admin.logouts.load(Ordering::SeqCst), 1, "sign out ends the admin token too");
-        assert!(admin.tokens.lock().unwrap().is_empty());
-        assert_eq!(status_with(&c, &state, &amy).await, 401);
-    }
-
     const MOD_READS: [&str; 4] = ["/api/monitor/mod", "/api/monitor/mod/allow", "/api/monitor/mod/ip-bans?q=pl", "/api/monitor/mod/blocks?kind=vpn&since=24h"];
     const MOD_WRITES: [&str; 4] = ["/api/monitor/mod/allow", "/api/monitor/mod/allow/me", "/api/monitor/mod/allow/3/remove", "/api/monitor/mod/ip-bans/4/lift"];
-
-    #[tokio::test]
-    async fn the_mod_routes_go_to_admin_with_the_shared_token_and_its_level() {
-        use crate::monitor_mod::{NEEDS_ACCOUNT, VIEW_ONLY};
-        let (base, admin) = with_admin(&[("pl-eve", "pl-eve-password-1", "edit"), ("pl-fay", "pl-fay-password-1", "view")]).await;
-        let c = quick(false);
-        let post = |path: &str, cookie: &str, body: Value| c.post(format!("{base}{path}")).header("cookie", cookie).header("x-forwarded-for", "198.51.100.30").json(&body).send();
-
-        for path in MOD_READS {
-            assert_eq!(c.get(format!("{base}{path}")).send().await.unwrap().status(), 401, "{path} signed out");
-        }
-        for path in MOD_WRITES {
-            assert_eq!(c.post(format!("{base}{path}")).send().await.unwrap().status(), 401, "{path} signed out");
-        }
-        let env = session_of(&sign_in(&c, &base, "billy", "hunter2").await);
-        for path in MOD_READS {
-            assert_eq!(error_of(c.get(format!("{base}{path}")).header("cookie", &env).send().await.unwrap()).await, (403, NEEDS_ACCOUNT.to_owned()), "{path}: the env login has no admin token");
-        }
-        assert!(admin.mods.lock().unwrap().is_empty());
-
-        let fay = session_of(&sign_in(&c, &base, "pl-fay", "pl-fay-password-1").await);
-        for path in MOD_READS {
-            assert_eq!(status_with(&c, &format!("{base}{path}"), &fay).await, 200, "{path}: view reads");
-        }
-        let summary: Value = c.get(format!("{base}/api/monitor/mod")).header("cookie", &fay).send().await.unwrap().json().await.unwrap();
-        assert_eq!((summary["level"].clone(), summary["username"].clone()), (json!("view"), json!("pl-fay")));
-        let asked = admin.mods.lock().unwrap().clone();
-        let paths: Vec<String> = asked.iter().map(|m| format!("{} {} {}", m["method"].as_str().unwrap(), m["path"].as_str().unwrap(), m["query"].as_str().unwrap_or(""))).collect();
-        assert_eq!(paths[..4], ["GET summary ", "GET allow ", "GET ip-bans q=pl", "GET blocks kind=vpn&since=24h"]);
-        assert!(asked.iter().all(|m| m["by"] == "pl-fay"), "admin knew who asked from the token");
-        for path in MOD_WRITES {
-            assert_eq!(error_of(post(path, &fay, json!({ "entry": "203.0.113.7" })).await.unwrap()).await, (403, VIEW_ONLY.to_owned()), "{path}: view can't write");
-        }
-        assert_eq!(admin.mods.lock().unwrap().len(), asked.len(), "refused here, admin never asked");
-
-        let eve = session_of(&sign_in(&c, &base, "pl-eve", "pl-eve-password-1").await);
-        admin.mods.lock().unwrap().clear();
-        let res = post("/api/monitor/mod/allow", &eve, json!({ "entry": "203.0.113.0/24", "note": "office", "added_by": "someone else" })).await.unwrap();
-        assert_eq!(res.status(), 201);
-        let res = post("/api/monitor/mod/allow/me", &eve, json!({ "note": "home", "cidr": "10.0.0.0/8" })).await.unwrap();
-        assert_eq!(res.status(), 201);
-        assert_eq!(res.json::<Value>().await.unwrap()["cidr"], "198.51.100.30", "allow my ip takes the address stats saw, not the body's");
-        assert_eq!(post("/api/monitor/mod/allow/3/remove", &eve, Value::Null).await.unwrap().status(), 200);
-        assert_eq!(post("/api/monitor/mod/ip-bans/4/lift", &eve, Value::Null).await.unwrap().status(), 200);
-        let sent = admin.mods.lock().unwrap().clone();
-        assert_eq!(sent[0]["body"], json!({ "entry": "203.0.113.0/24", "note": "office" }), "only the known fields go on");
-        assert_eq!(sent[1]["body"], json!({ "cidr": "198.51.100.30", "note": "home" }));
-        assert_eq!(sent.iter().map(|m| m["path"].as_str().unwrap()).collect::<Vec<_>>(), ["allow", "allow", "allow/3/remove", "ip-bans/4/lift"]);
-        assert!(sent.iter().all(|m| m["ip"] == "198.51.100.30" && m["by"] == "pl-eve"), "the client's address goes on for the audit line");
-
-        let res = post("/api/monitor/mod/allow", &eve, json!({ "entry": "taken" })).await.unwrap();
-        assert_eq!(res.status(), 409);
-        assert_eq!(res.json::<Value>().await.unwrap(), json!({ "error": "already allowed" }), "admin's refusal comes through, trimmed to its error");
-        assert_eq!(error_of(post("/api/monitor/mod/ip-bans/404/lift", &eve, Value::Null).await.unwrap()).await, (404, "not found".to_owned()));
-        assert_eq!(c.post(format!("{base}/api/monitor/mod/allow")).header("cookie", &eve).body("not json").send().await.unwrap().status(), 400);
-        assert_eq!(c.post(format!("{base}/api/monitor/mod/allow/me")).header("cookie", &eve).body("{}").send().await.unwrap().status(), 400, "no address seen: nothing to allow");
-
-        *admin.answer.lock().unwrap() = Some(502);
-        let down = c.get(format!("{base}/api/monitor/mod")).header("cookie", &eve).send().await.unwrap();
-        assert_eq!(error_of(down).await, (503, crate::monitor_gate::UNREACHABLE.to_owned()));
-        *admin.answer.lock().unwrap() = None;
-
-        admin.level("pl-eve", "view");
-        assert_eq!(error_of(post("/api/monitor/mod/allow/3/remove", &eve, Value::Null).await.unwrap()).await, (403, VIEW_ONLY.to_owned()), "a level drop lands on the recheck");
-        admin.tokens.lock().unwrap().clear();
-        assert_eq!(status_with(&c, &format!("{base}/api/monitor/mod"), &eve).await, 401, "admin no longer holds it: signed out");
-    }
 
     fn gh_bound(app: &App, session: &str) -> String {
         format!("{}={}", crate::github_gate::COOKIE, crate::github_gate::open_for_test(&app.github, Some(session), 19499098, "ZeroNerodaHero"))
@@ -5606,12 +5428,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_github_sign_in_on_the_list_reads_and_writes_mod_through_a_ticket_admin_redeems() {
-        use crate::monitor_mod::NEEDS_ACCOUNT;
         let admin = crate::monitor_gate::tests::Admin::with(&[("pl-fay", "pl-fay-password-1", "view")]);
         let url = crate::monitor_gate::tests::mock_admin(admin.clone()).await;
-        let mut gate = Gate::new("billy", "hunter2").with_accounts(Some(&url));
-        gate.recheck = Duration::ZERO;
-        let app = with_github(gated(gate), "http://127.0.0.1:9", "19499098, 42");
+        let app = with_github(gated(Gate::new().with_accounts(Some(&url))), "http://127.0.0.1:9", "19499098, 42");
         let node = Target { name: "eve".into(), url: "http://10.66.7.2:4300".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true };
         *app.targets.write().unwrap() = Arc::new(vec![node]);
         *admin.stats.lock().unwrap() = Some((serve(push_router(app.clone())).await, "node-token-0123456789".into()));
@@ -5654,24 +5473,9 @@ mod tests {
         }
         assert!(admin.mods.lock().unwrap().is_empty(), "admin never asked for them");
 
-        let env = session_of(&sign_in(&c, &base, "billy", "hunter2").await);
-        assert_eq!(error_of(c.get(format!("{base}/api/monitor/mod")).header("cookie", &env).send().await.unwrap()).await, (403, NEEDS_ACCOUNT.to_owned()), "the env login is unchanged");
-        let fay = session_of(&sign_in(&c, &base, "pl-fay", "pl-fay-password-1").await);
-        assert_eq!(error_of(post("/api/monitor/mod/allow", &fay, json!({ "entry": "203.0.113.7" })).await.unwrap()).await, (403, crate::monitor_mod::VIEW_ONLY.to_owned()), "a view account is unchanged");
-
-        let fay_token = fay.strip_prefix("stats_session=").unwrap();
-        let fay_gh = format!("{fay}; {}", gh_bound(&app, fay_token));
-        admin.mods.lock().unwrap().clear();
-        assert_eq!(status_with(&c, &format!("{base}/api/monitor/mod"), &fay_gh).await, 200);
-        assert_eq!(post("/api/monitor/mod/allow", &fay_gh, json!({ "entry": "203.0.113.7" })).await.unwrap().status(), 201, "github on top of a view account writes");
-        let by: Vec<Value> = admin.mods.lock().unwrap().iter().map(|m| m["by"].clone()).collect();
-        assert_eq!(by, [json!("pl-fay"), json!("gh:ZeroNerodaHero")], "reads keep the account, the write is the github login's");
-        admin.users.lock().unwrap().insert("pl-eve".into(), ("pl-eve-password-1".into(), "edit"));
-        let eve = session_of(&sign_in(&c, &base, "pl-eve", "pl-eve-password-1").await);
-        let eve_gh = format!("{eve}; {}", gh_bound(&app, eve.strip_prefix("stats_session=").unwrap()));
-        admin.mods.lock().unwrap().clear();
-        assert_eq!(post("/api/monitor/mod/allow", &eve_gh, json!({ "entry": "203.0.113.8" })).await.unwrap().status(), 201);
-        assert_eq!(admin.mods.lock().unwrap()[0]["by"], "pl-eve", "an edit account keeps writing as itself");
+        for gone in [format!("stats_session={}", crate::github_gate::random_hex()), gh_bound(&app, &crate::github_gate::random_hex())] {
+            assert_eq!(status_with(&c, &format!("{base}/api/monitor/mod"), &gone).await, 401, "no password or bound session reads mod");
+        }
 
         *admin.answer.lock().unwrap() = Some(401);
         assert_eq!(error_of(c.get(format!("{base}/api/monitor/mod")).header("cookie", &billy).send().await.unwrap()).await, (503, crate::monitor_gate::UNREACHABLE.to_owned()), "admin refusing a ticket is never a pass");
@@ -5681,7 +5485,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_mod_ticket_is_told_once_only_to_a_known_machine_and_only_for_an_id_still_on_the_list() {
-        let app = with_github(gated(Gate::new("billy", "hunter2")), "http://127.0.0.1:9", "19499098");
+        let app = with_github(gated(Gate::new()), "http://127.0.0.1:9", "19499098");
         let node = Target { name: "eve".into(), url: "http://10.66.7.2:4300".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true };
         *app.targets.write().unwrap() = Arc::new(vec![node]);
         let base = serve(push_router(app.clone())).await;
@@ -5716,52 +5520,6 @@ mod tests {
         let t = tickets.mint(1, "pl-a", call.clone(), t0).unwrap();
         assert_eq!(t.len(), 64);
         assert_eq!(tickets.redeem(&t, t0).map(|b| (b.id, b.login, b.call)), Some((1, "pl-a".to_owned(), call)));
-    }
-
-    #[tokio::test]
-    async fn shared_accounts_off_or_unreachable() {
-        let base = serve(router(gated(Gate::new("billy", "hunter2").with_accounts(None)))).await;
-        let c = quick(false);
-        assert_eq!(error_of(sign_in(&c, &base, "pl-amy", "pl-amy-password-1").await).await, (401, crate::monitor_gate::WRONG.to_owned()), "off: only the env pair");
-        assert_eq!(sign_in(&c, &base, "billy", "hunter2").await.status(), 204);
-        let res = c.post(format!("{base}/api/monitor/account/password")).header("cookie", session_of(&sign_in(&c, &base, "billy", "hunter2").await)).json(&json!({ "old": "a", "new": "b", "confirm": "b" })).send().await.unwrap();
-        assert_eq!(error_of(res).await, (403, crate::monitor_gate::SHARED_LOGIN.to_owned()), "the env login has no password to change");
-
-        let base = serve(router(gated(Gate::new("billy", "hunter2").with_accounts(Some("http://127.0.0.1:1"))))).await;
-        assert_eq!(error_of(sign_in(&c, &base, "pl-amy", "pl-amy-password-1").await).await, (503, crate::monitor_gate::UNREACHABLE.to_owned()));
-        assert_eq!(sign_in(&c, &base, "billy", "hunter2").await.status(), 204, "the env pair needs no admin");
-        for _ in 0..crate::monitor_gate::FAILS_ALLOWED {
-            sign_in(&c, &base, "pl-amy", "pl-amy-password-1").await;
-        }
-        assert_eq!(sign_in(&c, &base, "pl-amy", "pl-amy-password-1").await.status(), 503, "admin being down is not a wrong password");
-    }
-
-    #[tokio::test]
-    async fn a_stats_password_change_swaps_the_admin_token_and_ends_the_others_here() {
-        let (base, admin) = with_admin(&[("pl-cy", "pl-cy-password-1", "view"), ("pl-dee", "pl-dee-password-1", "view")]).await;
-        let c = quick(false);
-        let state = format!("{base}/api/monitor");
-        let change = |cookie: String, old: &str, new: &str, confirm: &str| {
-            let req = c.post(format!("{base}/api/monitor/account/password")).header("cookie", cookie).json(&json!({ "old": old, "new": new, "confirm": confirm }));
-            async move { req.send().await.unwrap() }
-        };
-        let here = session_of(&sign_in(&c, &base, "pl-cy", "pl-cy-password-1").await);
-        let there = session_of(&sign_in(&c, &base, "pl-cy", "pl-cy-password-1").await);
-        let dee = session_of(&sign_in(&c, &base, "pl-dee", "pl-dee-password-1").await);
-
-        assert_eq!(error_of(change(here.clone(), "pl-wrong", "pl-cy-password-2", "pl-cy-password-2").await).await, (401, "wrong password".to_owned()));
-        assert_eq!(status_with(&c, &state, &here).await, 200, "a wrong old password keeps the session");
-        assert_eq!(error_of(change(here.clone(), "pl-cy-password-1", "pl-cy-password-2", "pl-cy-password-3").await).await, (400, "new passwords don't match".to_owned()));
-        let res = change(here.clone(), "pl-cy-password-1", "pl-cy-password-2", "pl-cy-password-2").await;
-        assert_eq!(res.status(), 204);
-        assert_eq!(status_with(&c, &state, &here).await, 200, "this session goes on with the fresh admin token");
-        assert_eq!(status_with(&c, &state, &there).await, 401, "the other stats session of that user ends at once");
-        assert_eq!(status_with(&c, &state, &dee).await, 200, "someone else's does not");
-        assert_eq!(sign_in(&c, &base, "pl-cy", "pl-cy-password-2").await.status(), 204);
-        assert_eq!(error_of(change(String::new(), "a", "b", "b").await).await.0, 401);
-        admin.tokens.lock().unwrap().clear();
-        assert_eq!(error_of(change(here.clone(), "pl-cy-password-2", "pl-cy-password-3", "pl-cy-password-3").await).await, (401, crate::monitor_gate::SIGN_IN_FIRST.to_owned()), "admin no longer holds it");
-        assert_eq!(status_with(&c, &state, &here).await, 401);
     }
 
     #[test]
@@ -5922,7 +5680,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_pushing_agent_is_known_by_its_token_and_its_link_is_charted() {
-        let app = gated(Gate::new("billy", "hunter2"));
+        let app = gated(Gate::new());
         let node = Target { name: "thinkpad".into(), url: "http://10.66.7.2:4300".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true };
         *app.targets.write().unwrap() = Arc::new(vec![node]);
         let base = serve(push_router(app.clone())).await;
@@ -5954,7 +5712,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_stats_github_allowlist_is_told_only_to_a_known_machine() {
-        let mut app = gated(Gate::new("billy", "hunter2"));
+        let mut app = gated(Gate::new());
+        app.github = Arc::new(GitHubGate::new(crate::github_gate::Config::from_vars(None, None, None, None)));
         let node = Target { name: "thinkpad".into(), url: "http://10.66.7.2:4300".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true };
         *app.targets.write().unwrap() = Arc::new(vec![node]);
         let base = serve(push_router(app.clone())).await;
@@ -5964,10 +5723,17 @@ mod tests {
         let off: Value = c.get(format!("{base}/github-ids")).bearer_auth("node-token-0123456789").send().await.unwrap().json().await.unwrap();
         assert_eq!(off, json!({ "ids": [] }), "github sign-in off lets nobody in");
         let cfg = crate::github_gate::Config::from_vars(Some("Iv-fake-client".into()), Some("pl-secret".into()), Some("19499098, 42".into()), None);
-        app.github = Arc::new(GitHubGate::new(cfg, app.gate.clone()));
+        app.github = Arc::new(GitHubGate::new(cfg));
         let base = serve(push_router(app.clone())).await;
         let on: Value = c.get(format!("{base}/github-ids")).bearer_auth("node-token-0123456789").send().await.unwrap().json().await.unwrap();
         assert_eq!(on, json!({ "ids": [19499098, 42] }));
+        let main = serve(router(app)).await;
+        for path in ["/", "/api/monitor", "/api/monitor/me"] {
+            let res = c.get(format!("{main}{path}")).bearer_auth("node-token-0123456789").send().await.unwrap();
+            assert!(res.headers().get("set-cookie").is_none());
+            let st = res.status().as_u16();
+            assert!(st == 401 || res.text().await.unwrap().contains(r#"id="login""#), "{path}: a machine token is not a browser sign-in");
+        }
     }
 
     #[test]
@@ -6086,7 +5852,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_fleet_node_shows_its_reports_from_the_hub_and_never_a_404() {
-        let app = gated(Gate::new("billy", "hunter2"));
+        let app = gated(Gate::new());
         let node = Target { name: "eve-thinkpad-t490".into(), url: "http://10.66.0.3:4300".into(), token: Some("node-token".into()), off: false, fleet: true };
         let hub = app.cfg.targets[0].clone();
         *app.targets.write().unwrap() = Arc::new(vec![hub.clone(), node.clone()]);

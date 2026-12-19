@@ -1,6 +1,6 @@
 # metrics
 
-cpu, memory, disk and network for every container and every box, and the latency and error count of every api route, sql statement, redis command and s3 and voice call, in our own code, on a page at https://stats.nodentity.xyz, behind its own sign-in (`STATS_USER`, `STATS_PASSWORD`). built: the agent, the endpoint timings, the monitor's history, the page, the stats site, the deploy target. not built yet: alerts on the numbers, `/admin`'s "this box now" panel (end of this page).
+cpu, memory, disk and network for every container and every box, and the latency and error count of every api route, sql statement, redis command and s3 and voice call, in our own code, on a page at https://stats.nodentity.xyz, behind github sign-in (`STATS_GITHUB_*`). built: the agent, the endpoint timings, the monitor's history, the page, the stats site, the deploy target. not built yet: alerts on the numbers, `/admin`'s "this box now" panel (end of this page).
 
 ## the shape
 
@@ -173,7 +173,7 @@ the edges in the map are the ones the code makes today. a new service, or one th
 one screen high on every tab: the page itself never scrolls, only a long table or list scrolls in its own pane, with its header row stuck on top. checked at 1280x800, 1440x900 and 1512x982.
 
 - the icon: the site's face on the site's red (`rgb(248 81 73)`, `--decrease`) instead of its teal, the purple and the blue between them kept (the blue as the halfway of red and purple). the monitor serves it itself, so the tab has it without the main site: `api/src/stats-icon-32.png` at `/favicon.ico` and `/icon-32.png` (the tab), `api/src/stats-icon-180.png` at `/icon.png` (the apple touch icon and the header's left end, before "stats"). both are made from `frontend/public/icon-512.png` by swapping the three colours and scaling down; a new site icon wants them made again.
-- one slim bar on top: the tabs **host**, **containers**, **endpoints**, **calls**, **deploys**, **mod** and **settings** on the left, lowercase like every word on the page (arrow keys move between them), and on the right the site now, the box, the range (1h, 24h, 7d; not on the architecture, which is live), the search, a status dot, the account and sign out. above 720 px the box, the range and the search keep their place on every tab, blank where a tab has none, so nothing beside them moves on a tab switch; the bar is drawn once `/api/monitor/me` has answered (or after 1.5 s), so the account never pushes the rest in after load. the account is `edit with github` for a read-only session, the GitHub avatar (its `@login` in the hint) once signed in, and for a password account the first letter of its name (the name in the hint) and `change password`.
+- one slim bar on top: the tabs **host**, **containers**, **endpoints**, **calls**, **deploys**, **mod** and **settings** on the left, lowercase like every word on the page (arrow keys move between them), and on the right the site now, the box, the range (1h, 24h, 7d; not on the architecture, which is live), the search, a status dot, the account and sign out. above 720 px the box, the range and the search keep their place on every tab, blank where a tab has none, so nothing beside them moves on a tab switch; the bar is drawn once `/api/monitor/me` has answered (or after 1.5 s), so the account never pushes the rest in after load. the account is the GitHub avatar (its `@login` in the hint). there is no password and no `change password`.
   - the site now: `● 42 online · 7 voice` in one rounded pill 140 px wide (cut text has the page's hint), 11 px, a 1 px stroke on a background a step lighter than the bar, as high as the range buttons beside it. the shown box's `site` counts (above), added up over the boxes on "all". online is `browsers`, voice the people seated (the calls in its hover). hover each for what it counts and where from. the round dot: green the counts are fresh (a sample under 3 intervals plus 15 s old); orange on "all" when some box sends none, its hover names which; grey "no counts" when the box's agent sends none (one from before this, `./scripts/deploy.sh stats` there) or has sent nothing lately; red the box is down. a count nothing answered is left out.
   - the box, only when the monitor watches more than one: small grey text after the counts, a dropdown drawn by the page (not the browser's), each box with its up/down dot in the list. "all machines" first where adding up makes sense: endpoints and calls. not on the host tab, where the row of machines picks, and not on the containers tab, whose machines, table and architecture views always show every machine. with one box there is nothing to pick and nothing shows; the counts' hover still says which box they are from.
   - the search: on the container table, every word must match. endpoints and calls have theirs in the bar under the cards instead. `/` focuses whichever the tab shows, escape clears it.
@@ -324,7 +324,7 @@ where it comes from:
 dns: a proxied cloudflare cname to `nodentity.xyz`, ssl mode full. the request reaches test-machine's caddy like every other, and caddy's `https://stats.nodentity.xyz` block (`frontend/Caddyfile`) takes it:
 
 - **behind the monitor's own sign-in.** caddy passes everything to the monitor (`reverse_proxy stats:3002`, no `basic_auth`, so one prompt only), and the monitor decides (`api/src/monitor_gate.rs`). below.
-- **`Cache-Control: private, no-store` on every answer**, the 401s and 503s included; the monitor's own header is dropped so there is one. cloudflare's cache rules respect the origin's header (`docs/cloudflare-cache-rules.md`), so nothing behind the password is kept at the edge. also `X-Robots-Tag: noindex`, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`.
+- **`Cache-Control: private, no-store` on every answer**, the 401s and 503s included; the monitor's own header is dropped so there is one. cloudflare's cache rules respect the origin's header (`docs/cloudflare-cache-rules.md`), so nothing behind the sign-in is kept at the edge. also `X-Robots-Tag: noindex`, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`.
 - **the cert** is the one every other route uses, `/certs/cert.pem` from the `certs` container: self-signed, `CN=nodentity <PUBLIC_IP>`. the `*.nodentity.xyz` let's encrypt cert a browser sees is cloudflare's edge cert, not the origin's; there is no acme on the box (`auto_https off`), and none is needed: "full" accepts a self-signed origin. to make it strict later, put a cloudflare origin ca cert for `nodentity.xyz, *.nodentity.xyz` in the certs volume and switch the zone to full (strict); that covers the stats host with no change here.
 
 ### who can reach what
@@ -339,36 +339,29 @@ on another box the `https://stats.nodentity.xyz` block exists too but dns does n
 
 ### sign in
 
-the monitor answers `/` with a sign-in form until the browser has a session, and with the dashboard after. the form is a page of its own (`api/src/monitor-login.html`): no dashboard script, no box names, no numbers in it, and it asks for nothing but `POST /api/monitor/login`. so no polling and no data until signed in.
+github only. the monitor answers `/` with a sign-in screen until the browser has a session, and with the dashboard after. the screen is a page of its own (`api/src/monitor-login.html`): one `sign in with github` button, no user or password field, no dashboard script, no box names, no numbers, and it asks for nothing. github sign-in not set up: the same button, greyed, and `github sign-in is not set up` under it; nobody gets in.
 
-- **every data route wants the session.** `GET /api/monitor`, `/api/monitor/metrics`, `/api/monitor/timings`, `/api/monitor/timings/series`, `/api/monitor/timings/errors`, `/api/monitor/architecture` and `/api/monitor/machines` answer `401 {"error":"sign in first"}` without a valid `stats_session` cookie. open without one: `/` (the form), `POST /api/monitor/login`, `POST /api/monitor/logout`, the icons, and `GET /health` (`{ ok, up_secs, targets, probes, build }`, for the healthcheck).
-- **the login**: `STATS_USER` and `STATS_PASSWORD` in `.env`, handed to the monitor by `monitor/docker-compose.yml`. there is no default: unset or empty, sign-in is closed and every try is `401`, which the monitor's log, `deploy.sh stats` and its summary all call out. never put the real one in the repo. a password with a `$` goes in single quotes (`STATS_PASSWORD='a$b'`), or compose reads the `$` as a variable; `deploy.sh` refuses one without.
-- **the check**: `POST /api/monitor/login` with json `{ "user": "...", "password": "..." }`. the user and the password are both compared as sha-256 digests, byte for byte without stopping early, so the time taken says nothing about how close a guess was. `204` and the cookie when right, `401 {"error":"wrong user or password"}` when not, `400` for anything but that json.
-- **the session**: 32 random bytes from the os, as 64 hex characters, new at every sign-in, in `stats_session=<token>; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax`, with no `Domain`: 30 days, out of reach of the page's script, sent only over https (and to `localhost`, which browsers treat as secure, for `ssh -L`). it slides: the first answer a day or more after the last renewal sends the cookie again with another 30 days, so the 5 s poll does not; 30 days without use ends it.
-- **kept across restarts**: the monitor keeps the sessions in `stats-sessions.json` (and GitHub sessions in `stats-github.json`) on its data volume (`DATA_DIR`, `/data`), mode `0600`, written whole to a temp file and renamed, 1000 at most (the oldest go first), expired ones dropped. the file holds the token's sha-256 and never the token. for the env login it holds an hmac of the user and password keyed by the token, so a new `STATS_PASSWORD` (or user) ends every env-login session at its next request; for an account it holds the admin token sealed with a key derived from the session token, so the file alone opens nothing. a missing, damaged or other-version file starts empty. an older monitor ignores these files, so a rollback is safe; it just signs everyone out once.
-- **every request checks again**: the env login must still be set and match; an account session ends when accounts are turned off, and admin is asked again every 30 s (a restart asks again before trusting the saved level); a GitHub session needs github sign-in set up and its id still in `STATS_GITHUB_ALLOWED_IDS`.
+- **every data route wants the session.** `GET /api/monitor`, `/api/monitor/metrics`, `/api/monitor/timings`, `/api/monitor/timings/series`, `/api/monitor/timings/errors`, `/api/monitor/architecture`, `/api/monitor/machines`, `/api/monitor/deploys`, `/api/monitor/me` and the mod routes answer `401 {"error":"sign in first"}` without a valid `__Host-stats_gh` cookie. open without one: `/` (the sign-in screen), the github sign-in routes, `POST /api/monitor/logout`, the icons, and `GET /health` (`{ ok, up_secs, targets, probes, build }`, for the healthcheck).
+- **no password sign-in.** `POST /api/monitor/login` and `POST /api/monitor/account/password` are gone and answer like any unknown route. `STATS_USER`, `STATS_PASSWORD` and `PUBLIC` are not read; the monitor starts the same with or without them. at start it deletes `stats-sessions.json`, the password sessions an older build kept, so none of them works again.
+- **who gets in**: an id in `STATS_GITHUB_ALLOWED_IDS`, through the flow in `github-edit.md`. a new id needs a redeploy with the new list.
+- **the session**: 32 random bytes from the os, as 64 hex characters, new at every sign-in, in `__Host-stats_gh=<token>; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax`, with no `Domain`: 30 days, out of reach of the page's script, sent only over https (and to `localhost`, which browsers treat as secure, for `ssh -L`). it slides: the first answer a day or more after the last renewal sends the cookie again with another 30 days, so the 5 s poll does not; 30 days without use ends it.
+- **kept across restarts**: in `stats-github.json` on the monitor's data volume (`DATA_DIR`, `/data`), mode `0600`, written whole to a temp file, renamed and the folder synced, tried 3 times. at most 1000 sessions (the oldest go first) and 2 MB; a bigger, missing, damaged or other-version file starts empty. the file holds the token's sha-256, never the token, and each record carries an hmac over the hash, the id, the login and the times, keyed from `STATS_GITHUB_CLIENT_SECRET`: a record planted or changed by hand is dropped, and a new client secret ends every session. an end more than 30 days ahead is cut to 30 days at start; times further ahead than that end the session.
+- **every request checks again**: github sign-in must be set up and the id still in `STATS_GITHUB_ALLOWED_IDS`. a session that fails is deleted, so it does not come back when the id is put back.
 - **from the stats page only**: every request that changes something (`POST`, `PUT`, `PATCH`, `DELETE`) is refused `403` when its `Sec-Fetch-Site` is not `same-origin` or its `Origin` is not the host it was sent to (`https://`, or `http://` on loopback). a request with no cookie and an `Authorization` header (the deploy token) is not checked. a request with neither header is not a browser and is let through.
-- **sign out**: the button at the right of the header, `POST /api/monitor/logout`: the session and any GitHub edit session are forgotten on the server and both cookies cleared.
-- **read-only unless signed in with github**: the password session only reads. the header shows an `edit with github` button, or the GitHub avatar (its `@login` in the hint) once signed in, from `GET /api/monitor/me` (`{"github": {...} | null, "editing": "on" | "off" | "unconfigured"}`). there are no editing routes yet; a future one goes behind `github_gate::require_editor` (`github-edit.md`).
-- **an expired session**: the next poll's 401 reloads the page, which is the form again; signing in puts the browser back on the same tab, since the url's `#` part is kept.
-- **wrong passwords**: 10 from one address in 10 minutes and that address gets `429` with `Retry-After` for the rest of the 10 minutes, the right password too. a right one clears its count. the address is the one caddy resolved from cloudflare's `CF-Connecting-IP`. on top, the monitor's per-ip limit (120 requests a minute) covers every route.
+- **machines, not sign-ins**: the build workflow's `Authorization: Bearer` `SLOTS_DEPLOY_TOKEN` on `/api/monitor/slots*`, the agents' `Authorization: Bearer` `OPS_TOKEN`/`OPS_TOKENS` on the push port's `/push`, and admin's read of `/github-ids` with the same token, the runner's `SLOTS_RUNNER_TOKEN` (the monitor sends it; beta follows main and live follows beta go through it), and the mod relay to `ADMIN_ACCOUNTS_URL`. none of them opens or reads a browser session.
+- **sign out**: the button at the right of the header, `POST /api/monitor/logout`: the session is deleted on the server and the cookie cleared. a failed write keeps the sign-out in memory and logs it; the next good write carries it.
+- **an expired session**: the next poll's 401 reloads the page, which is the sign-in screen again; signing in puts the browser back on the same tab, since the url's `#` part is kept.
+- **pending sign-ins**: 5 at most per address, 1000 in all, each good for 5 minutes. on top, the monitor's per-ip limit (120 requests a minute) covers every route.
 
 ### set the login
 
-in `.env` on test-machine (or `monitor/.env` on a monitor box of its own):
-
-```
-STATS_USER=billy
-STATS_PASSWORD='<a long random one, openssl rand -base64 24>'
-```
-
-then `./scripts/deploy.sh --pull stats` (or `./scripts/deploy.sh stats` with the code already there). the monitor is recreated with the new login, which signs everyone out, then caddy and the agent are brought up to date. the page answers again within a few seconds.
+in `.env` on test-machine (or `monitor/.env` on a monitor box of its own): `STATS_GITHUB_CLIENT_ID`, `STATS_GITHUB_CLIENT_SECRET` and `STATS_GITHUB_ALLOWED_IDS` (`github-edit.md`). then `./scripts/deploy.sh --pull stats` (or `./scripts/deploy.sh stats` with the code already there). the page answers again within a few seconds; a changed client secret signs everyone out.
 
 ### add a vm
 
 a config change on two boxes, no code:
 
-1. on the new box: the stack as usual (`git clone`, `./scripts/deploy.sh`), with an `OPS_TOKEN` in its `.env` (`openssl rand -hex 32`, 16 characters at least). its `agent` comes up with everything else and answers at `https://<its ip>/api/metrics` with that token. it needs no `STATS_USER` or `STATS_PASSWORD`: only the box that runs the monitor reads them.
+1. on the new box: the stack as usual (`git clone`, `./scripts/deploy.sh`), with an `OPS_TOKEN` in its `.env` (`openssl rand -hex 32`, 16 characters at least). its `agent` comes up with everything else and answers at `https://<its ip>/api/metrics` with that token. it needs no `STATS_GITHUB_*`: only the box that runs the monitor reads them.
 2. on test-machine, in `.env`, list every box, this one included, and the new box's token:
 
    ```
@@ -443,8 +436,9 @@ it runs on test-machine for now. to move it to a small box that rarely changes (
    STATS_TARGETS=test-machine=https://<test-machine's internal ip>,vm2=https://<vm2's internal ip>
    STATS_TOKENS=test-machine=<its OPS_TOKEN>,vm2=<its OPS_TOKEN>
    STATS_ALERT_WEBHOOK=<the webhook, if any>
-   STATS_USER=<the user>
-   STATS_PASSWORD='<the password>'
+   STATS_GITHUB_CLIENT_ID=<the oauth app's id>
+   STATS_GITHUB_CLIENT_SECRET=<its secret>
+   STATS_GITHUB_ALLOWED_IDS=<numeric github ids>
    MONITOR_IMAGE=ghcr.io/<owner>/nodentity-api:<tag>
    ```
 
@@ -463,10 +457,8 @@ in the root `.env` (`.env.example` has them all, empty):
 
 | variable | what it is |
 |---|---|
-| `STATS_USER` | the stats page's user. empty: sign-in is closed |
-| `STATS_PASSWORD` | its password, in single quotes when it has a `$`. empty: sign-in is closed, which deploy and the monitor's log warn about |
-| `STATS_GITHUB_CLIENT_ID`, `STATS_GITHUB_CLIENT_SECRET` | the stats GitHub OAuth app (`github-edit.md`). empty: read-only |
-| `STATS_GITHUB_ALLOWED_IDS` | numeric GitHub user ids that may edit, comma separated. Billy's is `19499098`. empty: read-only |
+| `STATS_GITHUB_CLIENT_ID`, `STATS_GITHUB_CLIENT_SECRET` | the stats GitHub OAuth app (`github-edit.md`); the secret also keys the session file's hmac. empty: nobody signs in |
+| `STATS_GITHUB_ALLOWED_IDS` | numeric GitHub user ids that may sign in, comma separated. Billy's is `19499098`. empty: nobody signs in |
 | `STATS_GITHUB_CALLBACK_URL` | empty: `https://stats.nodentity.xyz/api/monitor/github/callback` |
 | `STATS_TARGETS` | the boxes to watch, `name=url` comma separated. empty: this box alone, `<ENV_NAME>=https://frontend`. a url may be an agent alone (`http://10.128.0.3:4300`): its `/health` is the check |
 | `STATS_TARGETS_URL` | not in `.env.example`. a fleet hub's `http://10.66.0.1:4400/stats-targets`: its paired machines are added to `STATS_TARGETS`, re-read every 30 s, at most 20, a static name wins over a fleet one, only `http://<ip in STATS_FLEET_NET>:4300` urls, the last list is kept while fleet is down, a machine leaves after 3 lists without it, and an `offline-expected` or never-online machine is grey, not down (docs/fleet.md, 6) |

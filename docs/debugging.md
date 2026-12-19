@@ -17,7 +17,7 @@ built: the health answer, the error reports, the debug database, `/admin`, the m
 flowchart LR
   subgraph prod["test-machine"]
     pfe[pages] -->|"POST /api/errors<br/>same origin · sendBeacon"| papi[api]
-    pstats["monitor · api monitor · own compose project<br/>stats.nodentity.xyz · password"] -->|"health · errors · metrics"| papi
+    pstats["monitor · api monitor · own compose project<br/>stats.nodentity.xyz · github sign-in"] -->|"health · errors · metrics"| papi
     pstats -->|"/api/metrics"| pagent["agent<br/>docker + /proc"]
     papi --> pdb[(nodentity db)]
     papi --> pdbg[(debug db)]
@@ -157,7 +157,7 @@ cp .env.example .env
 docker compose --profile tls pull && docker compose --profile tls up -d --no-build
 ```
 
-with `STATS_TARGETS=prod=https://1.2.3.4,dev=https://5.6.7.8`, `STATS_TOKENS=prod=…,dev=…`, `STATS_ALERT_WEBHOOK=…`, `MONITOR_IMAGE`, `STATS_USER` and `STATS_PASSWORD` in that `.env`. the page is then `https://<its name>` through its caddy, or `ssh -L 3002:127.0.0.1:3002` and http://localhost:3002 without the `tls` profile. moving it off test-machine, step by step: `docs/metrics.md`, "the monitor on a box of its own".
+with `STATS_TARGETS=prod=https://1.2.3.4,dev=https://5.6.7.8`, `STATS_TOKENS=prod=…,dev=…`, `STATS_ALERT_WEBHOOK=…`, `MONITOR_IMAGE` and `STATS_GITHUB_*` in that `.env`. the page is then `https://<its name>` through its caddy, or `ssh -L 3002:127.0.0.1:3002` and http://localhost:3002 without the `tls` profile. moving it off test-machine, step by step: `docs/metrics.md`, "the monitor on a box of its own".
 
 - **stop it**: `docker compose -p monitor stop` (on test-machine, from the repo). `docker compose -p monitor down` removes the containers and keeps the history volume. never with `-v` unless the history should go.
 - **logs**: `docker logs -f monitor`. a box going down is a `warn` line with the reason; the monitor itself carries on.
@@ -183,7 +183,7 @@ per box in `STATS_TARGETS`:
 
 https://stats.nodentity.xyz is the monitor beside the stack on test-machine: compose project `monitor`, on the app's `stats` network (`nodentity_stats`) that only caddy shares, its port on loopback only. caddy's `https://stats.nodentity.xyz` block proxies all of it with `Cache-Control: private, no-store` on every answer, and the monitor asks for its own sign-in: a form at `/` until the browser holds a session, a 401 from every `/api/monitor*` data route without one. it watches `STATS_TARGETS` (empty: this box alone, as `https://frontend`) with `STATS_TOKENS` or this box's `OPS_TOKEN`, and posts down and up to `STATS_ALERT_WEBHOOK`. every box runs an `agent` for its numbers, reached at `/api/metrics` with that box's `OPS_TOKEN`.
 
-- **the login**: `STATS_USER=<name>` and `STATS_PASSWORD='<password>'` in `.env`, then `./scripts/deploy.sh stats`. unset or empty, sign-in is closed, and the monitor's log says so at start. a session lasts 30 days from its last use, kept on the monitor's data volume, so a restart or redeploy keeps everyone signed in; a new `STATS_PASSWORD` signs out everyone on the env login. 10 wrong passwords from one address lock it out for 10 minutes (`docs/metrics.md`, "sign in").
+- **the login**: github only, `STATS_GITHUB_CLIENT_ID`, `STATS_GITHUB_CLIENT_SECRET` and `STATS_GITHUB_ALLOWED_IDS` in `.env`, then `./scripts/deploy.sh stats`. any of them empty, nobody signs in, and the monitor's log says so at start. a session lasts 30 days from its last use, kept on the monitor's data volume, so a restart or redeploy keeps everyone signed in; a new client secret signs everyone out (`docs/metrics.md`, "sign in").
 - **another vm**: deploy the stack on it with an `OPS_TOKEN` in its `.env`; on test-machine add it to `STATS_TARGETS` (`test-machine=https://frontend,vm2=https://<its ip>`) and its token to `STATS_TOKENS` (`vm2=<token>`); `./scripts/deploy.sh stats`.
 - the stats site cannot report test-machine itself down: it is on it. it does report the app on it down (caddy, api, database), since app deploys and outages leave it running. `monitor/` on a box of its own also sees the box die.
 - the page goes through the app's caddy, so it is away for the seconds caddy is recreated, unless `STATS_HTTPS_PORT` and a cloudflare origin rule send it to the monitor's own caddy (`docs/metrics.md`, "the page while the app's caddy restarts").

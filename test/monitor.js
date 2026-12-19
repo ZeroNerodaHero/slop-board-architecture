@@ -15,8 +15,6 @@ const ENV = {
   STATS_TARGETS: 'local=https://frontend,dead=https://127.0.0.1:9',
   STATS_TOKENS: OPS_TOKEN ? `local=${OPS_TOKEN}` : '',
   STATS_ALERT_WEBHOOK: '',
-  STATS_USER: process.env.STATS_USER,
-  STATS_PASSWORD: process.env.STATS_PASSWORD,
   CHECK_EVERY_SECS: '2',
   ERRORS_EVERY_SECS: '3',
   METRICS_EVERY_SECS: '2',
@@ -75,7 +73,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
     const until = Date.now() + 20000;
     let cookie = '';
     while (!cookie && Date.now() < until) {
-      try { cookie = await signIn(api, MON, ENV.STATS_USER, ENV.STATS_PASSWORD); } catch { await sleep(500); }
+      try { cookie = await signIn(api, MON); } catch { await sleep(500); }
     }
     expect(cookie, 'could not sign in to the monitor');
     await api.dispose();

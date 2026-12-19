@@ -1,5 +1,10 @@
 # shared accounts (admin and stats)
 
+Stats no longer signs in with a password: no shared account, no `STATS_USER` login, no stats
+password change (`metrics.md`, "sign in"). Admin's `/api/shared/login` and `/api/shared/password`
+are gone. What follows about stats password sessions describes the code before that; the stats
+level column and `/api/shared/session`, `/logout` and `/mod/*` stay for the mod tab.
+
 One account works on both admin.nodentity.xyz and stats.nodentity.xyz, with its own level on
 each. Billy (the GitHub owner) manages them from admin's `accounts` page. Every password user can
 change their own password from either site.
@@ -47,9 +52,7 @@ rechecks an account session with admin at most every 30 s, so a change there lan
 | `POST /api/accounts/{id}/password {password?}` | manager | reset, the same typed-or-made rule. new generation: every session of that user on both sites ends |
 | `POST /api/accounts/{id}/remove` | manager | `revoked_at`/`revoked_by`, new generation. rows are never deleted |
 | `POST /api/account/password {old, new, confirm}` | the account itself | change own password |
-| `POST /api/shared/login {username, password}` | anyone (stats) | `{token, username, level}` |
 | `POST /api/shared/session {token}` | anyone (stats) | `{username, level}` or `401` |
-| `POST /api/shared/password {token, old, new, confirm}` | the token's holder | `{token, username, level}`, a fresh token |
 | `POST /api/shared/logout {token}` | anyone | `204` |
 | `GET /api/shared/mod/summary`, `/allow`, `/ip-bans`, `/blocks` | `Authorization: Bearer <token>`, stats `view` or `edit` | the stats mod tab's reads (`ip-bans-and-vpn.md`, "the stats mod tab") |
 | `POST /api/shared/mod/allow`, `/allow/{id}/remove`, `/ip-bans/{id}/lift` | `Authorization: Bearer <token>`, stats `edit` | its writes; `view` is `403 view only` |

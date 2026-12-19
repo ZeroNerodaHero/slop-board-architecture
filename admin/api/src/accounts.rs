@@ -76,14 +76,12 @@ impl Level {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Site {
     Admin,
-    Stats,
 }
 
 impl Site {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Site::Admin => "admin",
-            Site::Stats => "stats",
         }
     }
 }

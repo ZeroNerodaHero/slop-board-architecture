@@ -4,17 +4,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use hmac::{Hmac, Mac};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use sha2::Sha256;
 
 pub(crate) const TTL: Duration = Duration::from_secs(30 * 24 * 3600);
 pub(crate) const RENEW_AFTER: Duration = Duration::from_secs(24 * 3600);
 pub(crate) const MAX_SESSIONS: usize = 1000;
 const VERSION: u64 = 1;
 const EARLIEST: u64 = 1_767_225_600;
+pub(crate) const MAX_FILE: u64 = 2 * 1024 * 1024;
+const TRIES: usize = 3;
 
 pub(crate) struct Clock {
     at: Instant,
@@ -53,33 +53,16 @@ pub(crate) fn unhex(raw: &str) -> Option<Vec<u8>> {
     (0..raw.len()).step_by(2).map(|i| u8::from_str_radix(&raw[i..i + 2], 16).ok()).collect()
 }
 
-pub(crate) fn keyed(token: &str, parts: &[&[u8]]) -> [u8; 32] {
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(token.as_bytes()).expect("hmac takes any key");
-    for p in parts {
-        mac.update(&(p.len() as u64).to_be_bytes());
-        mac.update(p);
-    }
-    mac.finalize().into_bytes().into()
-}
-
-pub(crate) fn seal(token: &str, nonce: &str, secret: &str) -> String {
-    hex(&mask(token, nonce, secret.as_bytes()))
-}
-
-pub(crate) fn open(token: &str, nonce: &str, sealed: &str) -> Option<String> {
-    String::from_utf8(mask(token, nonce, &unhex(sealed)?)).ok()
-}
-
-fn mask(token: &str, nonce: &str, data: &[u8]) -> Vec<u8> {
-    let pad: Vec<u8> = (0..data.len().div_ceil(32)).flat_map(|i| keyed(token, &[b"stats-seal", nonce.as_bytes(), &(i as u64).to_be_bytes()])).collect();
-    data.iter().zip(pad).map(|(d, p)| d ^ p).collect()
-}
-
-pub(crate) fn trim<V>(map: &mut HashMap<[u8; 32], V>, alive: impl Fn(&V) -> bool, age: impl Fn(&V) -> u64) {
+pub(crate) fn trim<K: Copy + Eq + std::hash::Hash, V, A: Ord>(map: &mut HashMap<K, V>, cap: usize, alive: impl Fn(&V) -> bool, age: impl Fn(&V) -> A) {
     map.retain(|_, v| alive(v));
-    while map.len() >= MAX_SESSIONS {
-        let Some(oldest) = map.iter().min_by_key(|(_, v)| age(v)).map(|(k, _)| *k) else { break };
-        map.remove(&oldest);
+    if map.len() < cap {
+        return;
+    }
+    let extra = map.len() + 1 - cap;
+    let mut ages: Vec<(A, K)> = map.iter().map(|(k, v)| (age(v), *k)).collect();
+    ages.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    for (_, k) in ages.into_iter().take(extra) {
+        map.remove(&k);
     }
 }
 
@@ -110,6 +93,13 @@ impl SessionFile {
 
     pub(crate) fn load<T: DeserializeOwned>(&self) -> HashMap<[u8; 32], T> {
         self.sweep();
+        match std::fs::metadata(&self.path) {
+            Ok(m) if m.len() > MAX_FILE => {
+                log::warn!("{} is {} bytes, more than {MAX_FILE}, starting with no sessions", self.path.display(), m.len());
+                return HashMap::new();
+            }
+            _ => {}
+        }
         let raw = match std::fs::read(&self.path) {
             Ok(raw) => raw,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return HashMap::new(),
@@ -129,7 +119,7 @@ impl SessionFile {
         let Some(Value::Object(rows)) = top.get("sessions") else { return HashMap::new() };
         let mut out = HashMap::new();
         let mut bad = 0usize;
-        for (k, v) in rows {
+        for (k, v) in rows.iter().take(MAX_SESSIONS) {
             match (unhex(k).and_then(|k| <[u8; 32]>::try_from(k).ok()), serde_json::from_value::<T>(v.clone())) {
                 (Some(key), Ok(row)) => {
                     out.insert(key, row);
@@ -143,13 +133,21 @@ impl SessionFile {
         out
     }
 
-    pub(crate) fn save<T: Serialize>(&self, snapshot: impl FnOnce() -> HashMap<[u8; 32], T>) {
+    pub(crate) fn save<T: Serialize>(&self, snapshot: impl FnOnce() -> HashMap<[u8; 32], T>) -> bool {
         let _held = self.write.lock().unwrap_or_else(|e| e.into_inner());
         let rows: Map<String, Value> = snapshot().into_iter().filter_map(|(k, v)| Some((hex(&k), serde_json::to_value(v).ok()?))).collect();
-        let body = json!({ "v": VERSION, "sessions": rows });
-        if let Err(e) = self.write_atomic(&serde_json::to_vec(&body).unwrap_or_default()) {
-            log::error!("could not write {}: {e}", self.path.display());
+        let body = serde_json::to_vec(&json!({ "v": VERSION, "sessions": rows })).unwrap_or_default();
+        let mut last = None;
+        for _ in 0..TRIES {
+            match self.write_atomic(&body) {
+                Ok(()) => return true,
+                Err(e) => last = Some(e),
+            }
         }
+        if let Some(e) = last {
+            log::error!("could not write {} after {TRIES} tries: {e}; a sign-out since the last good write holds only until a restart", self.path.display());
+        }
+        false
     }
 
     fn write_atomic(&self, body: &[u8]) -> std::io::Result<()> {
@@ -190,24 +188,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_sealed_secret_opens_only_with_its_token() {
-        let t = crate::github_gate::random_hex();
-        let secret = crate::github_gate::random_hex();
-        let sealed = seal(&t, "n1", &secret);
-        assert_ne!(sealed, secret);
-        assert!(!sealed.contains(&secret));
-        assert_eq!(open(&t, "n1", &sealed).as_deref(), Some(secret.as_str()));
-        assert_ne!(open(&crate::github_gate::random_hex(), "n1", &sealed).as_deref(), Some(secret.as_str()));
-        assert_ne!(open(&t, "n2", &sealed).as_deref(), Some(secret.as_str()));
-        assert_ne!(seal(&t, "n2", &secret), sealed);
-    }
-
-    #[test]
     fn the_file_is_written_whole_and_kept_private() {
         let dir = scratch();
         let f = SessionFile::new(&dir, "s.json");
         assert!(f.load::<u64>().is_empty(), "no file starts empty");
-        f.save(|| HashMap::from([([7u8; 32], 5u64)]));
+        assert!(f.save(|| HashMap::from([([7u8; 32], 5u64)])));
         assert_eq!(f.load::<u64>(), HashMap::from([([7u8; 32], 5u64)]));
         #[cfg(unix)]
         {
@@ -228,6 +213,25 @@ mod tests {
         }
         std::fs::write(f.path(), format!("{{\"v\":1,\"sessions\":{{\"zz\":1,\"{}\":\"x\",\"{}\":3}}}}", hex(&[1; 32]), hex(&[2; 32]))).unwrap();
         assert_eq!(f.load::<u64>(), HashMap::from([([2u8; 32], 3u64)]), "one bad row does not lose the rest");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_huge_file_is_not_read_and_trimming_is_one_pass() {
+        let dir = scratch();
+        let f = SessionFile::new(&dir, "s.json");
+        let big = vec![b' '; (MAX_FILE + 1) as usize];
+        std::fs::write(f.path(), big).unwrap();
+        assert!(f.load::<u64>().is_empty());
+        let rows: Map<String, Value> = (0..5000u32).map(|i| (hex(&[(i % 251) as u8; 32]).replacen("00", &format!("{:04x}", i), 1), json!(i))).collect();
+        std::fs::write(f.path(), serde_json::to_vec(&json!({ "v": 1, "sessions": rows })).unwrap()).unwrap();
+        assert!(f.load::<u64>().len() <= MAX_SESSIONS);
+        let mut m: HashMap<u32, u32> = (0..200_000).map(|i| (i, i)).collect();
+        let t = Instant::now();
+        trim(&mut m, MAX_SESSIONS, |_| true, |v| *v);
+        assert!(t.elapsed() < Duration::from_secs(5));
+        assert_eq!(m.len(), MAX_SESSIONS - 1);
+        assert!(m.contains_key(&199_999) && !m.contains_key(&0), "the oldest go first");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
