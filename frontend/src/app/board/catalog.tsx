@@ -3,9 +3,9 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 import { Link } from 'react-router-dom'
 
 import { boardColor, useThreads } from '@/app/board/data'
+import { LeadThumb } from '@/app/board/lead-thumb'
 import { greenLine, matchesQuery, plainSnippet } from '@/app/board/post-format'
 import { TOP_VIEW } from '@/infra/page-snap'
-import { thumbSrc } from '@/infra/thumb'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { buttonClassName } from '@/shared-components/Button'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -102,10 +102,8 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
       preventScrollReset
       className="group block rounded-card text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
     >
-      <span className="mb-1 flex h-[150px] w-full items-center justify-center overflow-hidden bg-backgroundTertiary">
-        {card.thumb && (
-          <img src={thumbSrc(card.thumb, 320)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover group-hover:brightness-110" />
-        )}
+      <span className="relative mb-1 flex h-[150px] w-full items-center justify-center overflow-hidden bg-backgroundTertiary">
+        <LeadThumb src={card.thumb} video={card.video} side={320} className="group-hover:brightness-110" />
       </span>
       <span className="flex items-center gap-2 font-code text-xs tabular-nums text-textTertiary">
         <Tooltip content="replies">

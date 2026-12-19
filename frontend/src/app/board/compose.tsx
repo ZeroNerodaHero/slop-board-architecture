@@ -38,7 +38,7 @@ import { useNavigate } from 'react-router-dom'
 import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, FILE_ACCEPT, PICTURE_ACCEPT, refusalOf } from '@/app/board/files'
-import { humanSlotNext, leadOf, noticeOf, overFiles } from '@/app/board/new-thread'
+import { humanSlotNext, leadOf, leadsThread, noticeOf, overFiles } from '@/app/board/new-thread'
 import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
 import { ThreadPreview } from '@/app/board/thread-preview'
@@ -387,8 +387,8 @@ function useDraft({
 
   const publish = async (clip: RecordedClip | null) => {
     if (busy) return
-    if (mode === 'thread' && !files.some((item) => item.kind === 'image')) {
-      fail('add image')
+    if (mode === 'thread' && !leadsThread(files)) {
+      fail('add image or video')
       return
     }
     if (mode === 'reply' && text.trim().length === 0 && files.length === 0 && !clip) return
@@ -802,18 +802,18 @@ export function NewThreadDialog({
   const postName = draft.shown
   const voiceOn = recorder.phase === 'recording' || recorder.phase === 'stopped'
   const hasMedia = draft.files.length > 0 || voiceOn
-  const hasImage = draft.files.some((item) => item.kind === 'image')
+  const hasLead = leadsThread(draft.files)
   const taking = recorder.phase === 'asking' || recorder.phase === 'recording'
   const noSubject = !subject.trim()
   const badSubject = tried && noSubject
-  const badImage = tried && !hasImage
+  const badLead = tried && !hasLead
   const voiceLead = voiceOn && draft.files.length === 0 ? `voice ${voiceClock(recorder.elapsedMs).now}` : null
   const lead = useMemo(() => leadOf(draft.files, voiceLead), [draft.files, voiceLead])
   const notice = noticeOf({
     vpn,
     failed: draft.flash ? clampWords(draft.flash.words) : null,
     subject,
-    hasImage,
+    hasLead,
     recording: taking,
     tried,
     vpnWords: VPN_SHORT
@@ -832,7 +832,7 @@ export function NewThreadDialog({
 
   const start = () => {
     if (draft.busy) return
-    if (noSubject || !hasImage || taking) {
+    if (noSubject || !hasLead || taking) {
       setTried(true)
       setShakeAt(Date.now())
       if (noSubject) subjectRef.current?.focus()
@@ -943,11 +943,11 @@ export function NewThreadDialog({
                     id="thread-tray"
                     role="group"
                     aria-label="media"
-                    aria-invalid={badImage || undefined}
-                    data-shake={badImage ? shakeAt : undefined}
+                    aria-invalid={badLead || undefined}
+                    data-shake={badLead ? shakeAt : undefined}
                     className={cn(
                       'flex h-16 min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto rounded-card border border-dashed border-secondaryStroke px-1.5 [scrollbar-width:none] md:flex-1 [&::-webkit-scrollbar]:hidden',
-                      badImage && ['border-decrease', SHAKE]
+                      badLead && ['border-decrease', SHAKE]
                     )}
                   >
                     {!hasMedia && <span className="flex-1 text-center font-code text-[11px] text-textTertiary">no media</span>}

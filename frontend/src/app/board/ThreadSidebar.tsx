@@ -6,13 +6,13 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { BoardHead, BoardSearch, BoardSearchBox, CatalogGrid, NoThreads, OpText, opLines } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
+import { LeadThumb } from '@/app/board/lead-thumb'
 import { HideWordsButton } from '@/app/board/prefs'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { ICON_BUTTON } from '@/shared-components/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
 import { Bone } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
-import { thumbSrc } from '@/infra/thumb'
 import { cn } from '@/utils/cn'
 import { counted, shortCount } from '@/utils/count'
 
@@ -209,9 +209,9 @@ function ThreadRow({
             active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
           ),
           <>
-            {card.thumb && (
+            {(card.thumb || card.video) && (
               <span className="relative block aspect-[8/5] w-full overflow-hidden bg-background">
-                <img src={thumbSrc(card.thumb, 320)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                <LeadThumb src={card.thumb} video={card.video} side={320} />
                 <CardStats card={card} now={now} />
               </span>
             )}
@@ -232,9 +232,9 @@ function ThreadRow({
             active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
           ),
           <>
-            {card.thumb ? (
+            {card.thumb || card.video ? (
               <span className="relative block aspect-square w-full overflow-hidden rounded-card bg-background">
-                <img src={thumbSrc(card.thumb, 320)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                <LeadThumb src={card.thumb} video={card.video} side={320} />
                 <CardStats card={card} now={now} />
               </span>
             ) : (
@@ -261,7 +261,7 @@ function ThreadRow({
           ),
           <>
             <span className="h-5 w-5 shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-background">
-              {card.thumb && <img src={thumbSrc(card.thumb, 160)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />}
+              <LeadThumb src={card.thumb} video={card.video} side={160} mark={null} />
             </span>
             {title('min-w-0 flex-1 truncate text-xs font-normal text-textPrimary')}
             {card.replies > 0 && count}

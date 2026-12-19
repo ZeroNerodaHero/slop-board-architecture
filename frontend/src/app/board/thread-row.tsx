@@ -2,6 +2,7 @@ import { RiArrowRightLine, RiChat3Line, RiImageLine, RiLockLine, RiPushpinLine }
 import { Fragment, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 
+import { LeadThumb } from '@/app/board/lead-thumb'
 import { lineClass, parsePost, renderInline } from '@/app/board/post-format'
 import type { LastReply, ThreadCard } from '@/contracts/model'
 import { thumbSrc } from '@/infra/thumb'
@@ -79,7 +80,13 @@ function No({ n }: { n: number }) {
   )
 }
 
-function Thumb({ src, size, onOpen }: { src: string | null; size: string; onOpen: (src: string) => void }) {
+function Thumb({ src, video = false, size, onOpen }: { src: string | null; video?: boolean; size: string; onOpen: (src: string) => void }) {
+  if (video)
+    return (
+      <span aria-hidden className={cn(THUMB, size, 'pointer-events-none')}>
+        <LeadThumb src={src} video side={160} mark="sm" />
+      </span>
+    )
   if (!src)
     return (
       <span aria-hidden className={cn(THUMB, size, 'text-textTertiary hover:border-primaryStroke')}>
@@ -134,7 +141,7 @@ export function ThreadRow({ card, color, onOpen }: { card: ThreadCard; color: st
           className="absolute inset-0 rounded-[inherit] outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
         />
         <div className="flex items-start gap-2.5">
-          <Thumb src={card.thumb} size="h-[84px] w-[84px] max-md:h-16 max-md:w-16" onOpen={onOpen} />
+          <Thumb src={card.thumb} video={card.video} size="h-[84px] w-[84px] max-md:h-16 max-md:w-16" onOpen={onOpen} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-x-2 text-[13px] leading-[18px] max-md:gap-x-1.5">
               {card.subject && <span className="font-bold [overflow-wrap:anywhere]" style={{ color }}>{card.subject}</span>}

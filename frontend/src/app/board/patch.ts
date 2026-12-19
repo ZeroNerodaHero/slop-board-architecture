@@ -1,5 +1,6 @@
 import type { InfiniteData } from '@tanstack/react-query'
 
+import { postLead } from '@/app/board/lead'
 import type { GetBoardsResponse } from '@/contracts/get-boards'
 import type { GetFeedResponse } from '@/contracts/get-feed'
 import type { GetThreadResponse } from '@/contracts/get-thread'
@@ -85,7 +86,7 @@ function cardOf(post: FeedPost): ThreadCard {
     sticky: false,
     sunk: false,
     excerpt: [...post.text].slice(0, EXCERPT_CHARS).join(''),
-    thumb: post.images[0]?.src ?? null,
+    ...postLead(post),
     opText: post.text,
     opName: post.author?.name ?? null,
     last: []

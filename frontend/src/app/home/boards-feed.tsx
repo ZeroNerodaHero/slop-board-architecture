@@ -3,6 +3,8 @@ import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 
 import { Ago } from '@/app/board/clock'
+import { postLead } from '@/app/board/lead'
+import { LeadThumb } from '@/app/board/lead-thumb'
 import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { setFeedHover, useFeedHeld, useFeedPosts } from '@/app/home/feed-hold'
@@ -15,7 +17,6 @@ import type { FeedPost } from '@/contracts/model'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
-import { thumbSrc } from '@/infra/thumb'
 import { cn } from '@/utils/cn'
 
 const NEW_ROWS = 3
@@ -65,7 +66,7 @@ function NewPosts() {
             const post = shown[slot]
             if (!post) return <li key={`slot-${slot}`} aria-hidden className={NEW_ROW} />
             const quote = quoteOf(post)
-            const image = post.images[0]
+            const lead = postLead(post)
             return (
               <li key={post.postId} className={NEW_ROW}>
                 <Link to={`/board/${post.board}/${post.slug}#p${post.postId}`} className={ROW_LINK}>
@@ -80,9 +81,9 @@ function NewPosts() {
                     {quote && <span className="mt-1 block truncate text-xs text-textTertiary">{quote}</span>}
                     <span className={cn('mt-0.5 text-sm text-textPrimary', quote ? 'line-clamp-1' : 'line-clamp-2')}>{plainSnippet(post.text, 280)}</span>
                   </span>
-                  {image && (
+                  {(lead.thumb || lead.video) && (
                     <span className="relative h-12 w-16 shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background">
-                      <img src={thumbSrc(image.src, 160)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                      <LeadThumb src={lead.thumb} video={lead.video} side={160} mark="sm" />
                     </span>
                   )}
                 </Link>
