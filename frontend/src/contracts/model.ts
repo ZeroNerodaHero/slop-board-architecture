@@ -129,6 +129,7 @@ export interface WriteBody {
   fileId?: string
   replyTo?: number
   asAccount?: boolean
+  asName?: string
   turnstileToken?: string
 }
 

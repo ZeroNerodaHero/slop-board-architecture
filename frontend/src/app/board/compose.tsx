@@ -48,10 +48,11 @@ import { openThread } from '@/contracts/open-thread'
 import { postReply } from '@/contracts/post-reply'
 import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
 import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms'
-import { asAccountAt, chipWords, PostAsChanged, readPostAs, type Shown, shownOf, subscribePostAs, togglePostAs } from '@/app/board/post-as'
+import { asAccountAt, chipWords, PostAsChanged, postAsChanged, type PostAsBody, readPostAs, type Shown, shownOf, strand, subscribePostAs, takeStranded, togglePostAs } from '@/app/board/post-as'
+import { chipClassName, type ChipSize } from '@/app/board/post-as-chip'
 import { store } from '@/infra/store'
 import { trimBlankLines } from '@/infra/code-text'
-import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms'
+import { identityChanged, myAvatarVersionAtom } from '@/infra/atoms/profile-atoms'
 import { queryClient } from '@/infra/query-client'
 import { MAX_CHAT_IMAGES, type PendingPicture } from '@/infra/chat-attach'
 import { AttachMenu } from '@/shared-components/AttachMenu'
@@ -74,14 +75,8 @@ import { useVoiceRecorder, type RecordedClip } from '@/shared-components/useVoic
 import { HUMAN_GONE, useHumanTokens } from '@/app/board/human'
 import { cn } from '@/utils/cn'
 
-const CHIP = {
-  reply: {
-    box: cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, 'py-0 max-md:after:inset-x-0 bubble:max-md:after:inset-x-0'),
-    fit: 'w-auto max-w-28 max-md:max-w-24',
-    wide: 'w-28 max-md:w-24'
-  },
-  thread: { box: 'h-[30px] py-0', fit: 'w-auto max-w-36', wide: 'w-36' }
-}
+const CHANGED = new PostAsChanged().message
+const freshMe = () => void reloadMe().then(identityChanged)
 const SEND = cn('h-8 w-8 shrink-0 px-0 py-0', FIELD_BUTTON, FIELD_BUTTON_SQUARE)
 const STALE_UPLOAD = new Set(['image', 'audio', 'file'].flatMap((kind) => [`${kind}_missing`, `${kind}_used`, `${kind}_not_yours`]))
 
@@ -232,7 +227,7 @@ function PostAsChip({
   account: Account | null
   shown: Shown
   stored: boolean
-  size: keyof typeof CHIP
+  size: ChipSize
 }) {
   const words = chipWords(me, shown)
   const [wide] = useState(stored)
@@ -249,19 +244,17 @@ function PostAsChip({
         setTapped(true)
         togglePostAs(board, me, shown)
       }}
-      className={cn(
-        CHIP[size].box,
-        'shrink-0 justify-start gap-1.5 border-transparent bg-backgroundTertiary pl-1.5 pr-2.5 text-xs font-normal hover:border-secondaryStroke hover:bg-backgroundTertiary disabled:cursor-default disabled:opacity-100 disabled:hover:border-transparent disabled:hover:bg-backgroundTertiary bubble:border-transparent bubble:bg-backgroundTertiary bubble:hover:border-secondaryStroke',
-        shown === null ? 'text-textSecondary hover:text-textPrimary disabled:text-textTertiary' : 'text-textPrimary hover:text-textPrimary',
-        wide && !tapped ? CHIP[size].wide : CHIP[size].fit
-      )}
+      className={chipClassName(size, !words.can ? 'off' : shown === null ? 'anon' : 'account', wide && !tapped)}
     >
       {shown !== null && account ? (
         <Face name={account.name} version={account.avatar} className="h-5 w-5 shrink-0 rounded-avatar text-[9px]" />
       ) : (
         <RiUserLine aria-hidden size={16} className="shrink-0" />
       )}
-      <span className="min-w-0 truncate">{words.text}</span>
+      <span className="flex min-w-0">
+        <span className="min-w-0 truncate">{words.text}</span>
+        {words.you && <span className="shrink-0 whitespace-pre"> (you)</span>}
+      </span>
     </Button>
   )
 }
@@ -271,20 +264,22 @@ function useDraft({
   board,
   seed,
   take,
+  keep,
   onSend
 }: {
   mode: 'thread' | 'reply'
   board: string
   seed?: File | null
   take: TakeToken
-  onSend: (draft: Draft, asAccount: () => Promise<boolean>) => Promise<unknown>
+  keep?: string
+  onSend: (draft: Draft, postAs: () => Promise<PostAsBody>) => Promise<unknown>
 }) {
   const account = useAccount()
   const me = useAtomValue(meAtom)
   const stored = useSyncExternalStore(subscribePostAs, () => readPostAs(board), () => false)
   const shown = shownOf(me, stored)
   const boardDrop = useContext(BoardAttachContext)
-  const [text, setText] = useState('')
+  const [text, setText] = useState(() => (keep ? takeStranded(keep) : null) ?? '')
   const [files, setFiles] = useState<Held[]>([])
   const [voice, setVoice] = useState<{ clip: RecordedClip; id: string } | null>(null)
   const [flash, setFlash] = useState<ComposerFlash | null>(null)
@@ -294,11 +289,19 @@ function useDraft({
   const fail = (words: string | null) => setFlash(words ? { kind: 'error', words, at: Date.now() } : null)
   const recorder = useVoiceRecorder((words) => fail(words))
   const seeded = useRef(false)
+  const here = useRef(true)
   const left = MAX_CHAT_CHARS - chars(trimBlankLines(text))
 
   useEffect(() => {
     filesRef.current = files
   }, [files])
+
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+    }
+  }, [])
 
   const hold = useCallback((held: Held[], clear: boolean) => {
     if (held.length === 0) return
@@ -379,7 +382,7 @@ function useDraft({
       else fileId = made
     }
     const audioId = clip ? await uploadClip(clip, fresh) : undefined
-    return onSend({ text: text.trim(), imageIds, fileId, audioId }, () => asAccountAt({ board, pressed, me: () => store.get(meAtom), onStale: () => void reloadMe() }))
+    return onSend({ text: text.trim(), imageIds, fileId, audioId }, () => asAccountAt({ board, pressed, me: () => store.get(meAtom), onStale: freshMe }))
   }
 
   const publish = async (clip: RecordedClip | null) => {
@@ -406,7 +409,11 @@ function useDraft({
       setText('')
       fail(later ? failureOf(later) : null)
     } catch (err) {
-      if (err instanceof PostAsChanged) fail(err.message)
+      const changed = postAsChanged(err)
+      if (changed && !(err instanceof PostAsChanged)) freshMe()
+      if (clip) recorder.restore(clip)
+      if (!here.current && keep) strand(keep, text, changed ? CHANGED : failureOf(err))
+      else if (changed) fail(CHANGED)
       else if (mode === 'reply') fail(failureOf(err))
       else if (!isVpn(err)) fail(failureOf(err) ?? HUMAN_GONE.message)
     } finally {
@@ -477,6 +484,7 @@ function BoardComposer({
   trayBelow,
   onTray,
   onClearReply,
+  keep,
   onSend
 }: {
   id: string
@@ -489,10 +497,11 @@ function BoardComposer({
   trayBelow?: boolean
   onTray?: (open: boolean) => void
   onClearReply?: () => void
-  onSend: (draft: Draft, asAccount: () => Promise<boolean>) => Promise<unknown>
+  keep?: string
+  onSend: (draft: Draft, postAs: () => Promise<PostAsBody>) => Promise<unknown>
 }) {
   const { account, me, shown, stored, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, over } =
-    useDraft({ mode, board, seed, take, onSend })
+    useDraft({ mode, board, seed, take, keep, onSend })
   const textRef = useRef<ComposerElement | null>(null)
   const trayOpen = files.length > 0
 
@@ -756,8 +765,8 @@ export function NewThreadDialog({
     board,
     seed: initialFile,
     take: human.take,
-    onSend: async (sent, asAccount) => {
-      const made = await openThread(board, { subject: subject.trim(), ...sent, turnstileToken: await human.take(), asAccount: await asAccount() })
+    onSend: async (sent, postAs) => {
+      const made = await openThread(board, { subject: subject.trim(), ...sent, turnstileToken: await human.take(), ...(await postAs()) })
       void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
       void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
       onClose()
@@ -1106,8 +1115,9 @@ export function ReplyComposer({
       trayBelow={trayBelow}
       onTray={onTray}
       onClearReply={onClearReply}
-      onSend={async (draft, asAccount) => {
-        const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take(), asAccount: await asAccount() })
+      keep={`${board}:${slug}`}
+      onSend={async (draft, postAs) => {
+        const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take(), ...(await postAs()) })
         takePost(board, slug, made.post)
         void queryClient.invalidateQueries({ queryKey: boardKeys.mine(board, slug) })
         return here.current ? onSent() : null

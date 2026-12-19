@@ -289,7 +289,7 @@ pub(crate) async fn is_claimed(db: &PgPool, name: &str) -> Result<bool, sqlx::Er
 }
 
 pub(crate) async fn name_free(db: &PgPool, name: &str) -> Result<bool, sqlx::Error> {
-    if !crate::valid_name(name) {
+    if crate::new_name_ok(name).is_err() {
         return Ok(false);
     }
     Ok(!is_claimed(db, name).await?)
@@ -424,9 +424,7 @@ pub(crate) async fn limit_signup(s: &AppState, headers: &HeaderMap) -> Result<()
 async fn signup(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<Credentials>, JsonRejection>) -> Result<Response, ApiError> {
     let Json(body) = body?;
     let name = body.name.trim().to_lowercase();
-    if !valid_name(&name) {
-        return Err(ApiError::bad_name());
-    }
+    crate::new_name_ok(&name)?;
     let password = clean_new_password(&body.password)?;
     crate::turnstile::verify(&s, body.turnstile_token.as_deref(), &client_ip(&headers)).await?;
     limit_signup(&s, &headers).await?;
@@ -638,9 +636,7 @@ async fn change_name(
     let me = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
     let new = body.name.trim().to_lowercase();
-    if !valid_name(&new) {
-        return Err(ApiError::bad_name());
-    }
+    crate::new_name_ok(&new)?;
     if new == me.name {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "that is your name"));
     }
