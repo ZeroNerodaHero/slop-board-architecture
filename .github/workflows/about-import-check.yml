@@ -1,0 +1,33 @@
+name: about-import-check
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/about_import.py'
+      - 'test/about-import/**'
+      - 'api/migrations/0001-baseline.sql'
+      - '.github/workflows/about-import-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/about_import.py'
+      - 'test/about-import/**'
+      - 'api/migrations/0001-baseline.sql'
+      - '.github/workflows/about-import-check.yml'
+
+concurrency:
+  group: about-import-check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: python3 -I test/about-import/test_about_import.py
+
+      - run: bash test/about-import/e2e.sh
