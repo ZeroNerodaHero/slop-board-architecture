@@ -1,5 +1,5 @@
 import type { Board } from '@/contracts/model'
-import { counted } from '@/utils/count'
+import { compactCount, counted } from '@/utils/count'
 
 export type Box = { x: number; y: number; w: number; h: number }
 
@@ -82,6 +82,44 @@ export function wide(board: Board): number {
   const slug = `/${board.slug}/`.length * COUNT_CH * 11 + 12
   const threads = counted(board.threads, 'thread', 'threads').length * COUNT_CH * 10 + 12
   return Math.max(TAP, slug, threads)
+}
+
+export type Label = { short: boolean; pad: number; slug: number; number: number; count: string; unit: string | null }
+
+const PAD = 12
+const DIGIT = 0.64
+const GAP = 6
+const SLUG_SIZES = [13, 12, 11]
+const NUMBER_SIZES = [40, 30, 24, 22, 20, 18, 16]
+
+export function label(w: number, h: number, slug: string, threads: number): Label {
+  const chars = slug.length + 2
+  const slugSize = SLUG_SIZES.find((size) => chars * COUNT_CH * size + PAD * 2 <= w) ?? SLUG_SIZES[SLUG_SIZES.length - 1]!
+  const slugWidth = chars * COUNT_CH * slugSize
+  const pad = Math.max(6, Math.min(PAD, Math.floor((w - slugWidth) / 2)))
+  const count = threads < 1000 ? String(threads) : compactCount(threads)
+  const word = threads === 1 ? 'thread' : 'threads'
+  const numberWidth = (size: number) => count.length * DIGIT * size
+  const unitWidth = word.length * COUNT_CH * 10
+  const base = { pad, slug: slugSize, count }
+  if (h >= 60) {
+    const narrow = w < 110
+    const area = w * h
+    const top = narrow ? 24 : area > 20000 ? 40 : area > 13000 ? 30 : 22
+    for (const unit of narrow ? [false] : [true, false]) {
+      for (const size of NUMBER_SIZES.filter((size) => size <= top)) {
+        const tall = 10 + size + (unit ? 14 : 0) + GAP + slugSize + 11
+        const wide = Math.max(numberWidth(size), unit ? unitWidth : 0) + PAD * 2
+        if (tall <= h && wide <= w) return { ...base, short: false, number: size, unit: unit ? word : null }
+      }
+    }
+  }
+  for (const unit of [true, false]) {
+    for (const size of [20, 16]) {
+      if (slugWidth + pad + GAP + (unit ? unitWidth + 5 : 0) + numberWidth(size) + PAD <= w) return { ...base, short: true, number: size, unit: unit ? word : null }
+    }
+  }
+  return { ...base, short: true, number: 0, unit: null }
 }
 
 export function floor(w: number): number {

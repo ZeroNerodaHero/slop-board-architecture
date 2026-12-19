@@ -4,7 +4,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { fit, floor, TAP, wide } = await import('../src/app/home/treemap.ts')
+const { COUNT_CH, fit, floor, label, TAP, wide } = await import('../src/app/home/treemap.ts')
 
 const board = (slug: string, threads: number) => ({ slug, title: slug, hue: 0, slots: 0, threads, posts: 0, images: 0, archived: 0 })
 
@@ -29,6 +29,33 @@ test('the board map fits its column and every block stays tappable', () => {
       }
     }
   }
+})
+
+test('every block label fits inside its block', () => {
+  for (const w of [296, 328, 358, 400, 480, 672]) {
+    for (const group of fit(groups, w).groups) {
+      for (const box of group.boards) {
+        const tag = label(box.w, box.h, box.item.slug, box.item.threads)
+        const slug = (box.item.slug.length + 2) * COUNT_CH * tag.slug
+        assert.ok(tag.pad >= 6 && tag.pad <= 12)
+        assert.ok(tag.pad + slug <= box.w, `${box.item.slug} at ${w}px`)
+        assert.ok(tag.number > 0, `${box.item.slug} at ${w}px has no count`)
+        if (!tag.short) assert.ok(10 + tag.number + (tag.unit ? 14 : 0) + 6 + tag.slug + 11 <= box.h, `${box.item.slug} at ${w}px`)
+      }
+    }
+  }
+})
+
+test('the count is the big number top right, short blocks go one line', () => {
+  assert.deepEqual(label(185, 96, 'tech', 1), { short: false, pad: 12, slug: 13, number: 30, count: '1', unit: 'thread' })
+  assert.equal(label(185, 148, 'music', 27).number, 40)
+  assert.equal(label(120, 80, 'soc', 9).number, 22)
+  assert.equal(label(90, 182, 'random', 64).unit, null)
+  assert.equal(label(90, 182, 'random', 64).number, 24)
+  const short = label(178, 47, 'auto', 0)
+  assert.equal(short.short, true)
+  assert.equal(short.unit, 'threads')
+  assert.equal(label(185, 148, 'tech', 12345).count, '12.3k')
 })
 
 test('the board map keeps the height it had before the boards loaded', () => {

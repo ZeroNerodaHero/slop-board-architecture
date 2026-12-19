@@ -117,9 +117,9 @@ test('home stats show the api totals with one word labels', () => {
 test('every treemap block with room says its thread count, sized in real pixels', () => {
   assert.match(side, /const width = useWidth\(map\) \|\| W/)
   assert.match(side, /fit\(groups, width\)/)
-  assert.match(side, /const roomy = box\.h >= TAP && box\.w >= threads\.length \* COUNT_CH \* \(small \? 10 : 10\.5\) \+ 12/)
-  assert.match(side, /\{roomy && <span/)
-  assert.match(side, /content=\{roomy \? null : threads\}/)
+  assert.match(side, /const tag = label\(box\.w, box\.h, board\.slug, board\.threads\)/)
+  assert.match(side, /\{tag\.number > 0 && \(/)
+  assert.match(side, /content=\{tag\.unit \? null : threads\}/)
 })
 
 test('a post file renders with the shared players', () => {

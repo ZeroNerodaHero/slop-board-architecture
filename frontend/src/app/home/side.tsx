@@ -2,7 +2,7 @@ import { type CSSProperties, type RefObject, useLayoutEffect, useMemo, useRef, u
 import { Link } from 'react-router-dom'
 
 import { useBoards } from '@/app/board/data'
-import { type Box, COUNT_CH, fit, type Listed, TAP, W } from '@/app/home/treemap'
+import { type Box, fit, label, type Listed, W } from '@/app/home/treemap'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { compactCount, counted } from '@/utils/count'
 
@@ -15,7 +15,7 @@ const GROUPS: { name: string; slugs: string[] }[] = [
 ]
 
 const BLOCK =
-  'absolute flex flex-col justify-end overflow-hidden rounded-card border border-backgroundSecondary bg-[hsl(var(--h)_38%_20%)] font-code text-[hsl(var(--h)_55%_62%)] outline-none hover:border-[hsl(var(--h)_55%_62%)] hover:bg-[hsl(var(--h)_44%_27%)] focus-visible:border-[hsl(var(--h)_55%_62%)] focus-visible:bg-[hsl(var(--h)_44%_27%)]'
+  'absolute block overflow-hidden rounded-card border border-backgroundSecondary bg-[hsl(var(--h)_38%_20%)] font-code text-[hsl(var(--h)_55%_62%)] outline-none hover:border-[hsl(var(--h)_55%_62%)] hover:bg-[hsl(var(--h)_44%_27%)] focus-visible:border-[hsl(var(--h)_55%_62%)] focus-visible:bg-[hsl(var(--h)_44%_27%)]'
 
 function useWidth(ref: RefObject<HTMLElement | null>): number {
   const [width, setWidth] = useState(0)
@@ -46,20 +46,34 @@ function BoardMap({ groups }: { groups: Listed[] }) {
           <span className="h-3.5 shrink-0 truncate px-1 font-code text-[9.5px] leading-[14px] text-textTertiary">{group.name}</span>
           <div className="relative min-h-0 flex-1">
             {group.boards.map(({ item: board, ...box }) => {
-              const tiny = box.w < 58 || box.h < 36
-              const small = !tiny && (box.w < 78 || box.h < 44)
               const threads = counted(board.threads, 'thread', 'threads')
-              const roomy = box.h >= TAP && box.w >= threads.length * COUNT_CH * (small ? 10 : 10.5) + 12
+              const tag = label(box.w, box.h, board.slug, board.threads)
               return (
-                <Tooltip key={board.slug} content={roomy ? null : threads}>
+                <Tooltip key={board.slug} content={tag.unit ? null : threads}>
                   <Link
                     to={`/board/${board.slug}`}
                     aria-label={`/${board.slug}/ ${threads}`}
-                    className={`${BLOCK} ${tiny ? 'px-[3px] py-0.5' : 'px-[5px] py-1'}`}
+                    className={BLOCK}
                     style={{ ...place(box), '--h': board.hue } as CSSProperties}
                   >
-                    <span className={`truncate ${tiny ? 'text-[10px] leading-3' : small ? 'text-[11px] leading-[13px]' : 'text-[13px] leading-4'}`}>/{board.slug}/</span>
-                    {roomy && <span className={`truncate leading-[13px] text-textSecondary ${small ? 'text-[10px]' : 'text-[10.5px]'}`}>{threads}</span>}
+                    {tag.number > 0 && (
+                      <span
+                        aria-hidden
+                        className={`absolute right-3 flex text-right leading-none ${tag.short ? 'top-1/2 -translate-y-1/2 flex-row-reverse items-baseline gap-[5px]' : 'top-2.5 flex-col items-end gap-1'}`}
+                      >
+                        <span className={`font-sans font-extrabold tabular-nums tracking-[-0.03em] ${board.threads ? '' : 'opacity-[0.55]'}`} style={{ fontSize: tag.number }}>
+                          {tag.count}
+                        </span>
+                        {tag.unit && <span className="font-code text-[10px] tracking-[0.02em] text-textTertiary">{tag.unit}</span>}
+                      </span>
+                    )}
+                    <span
+                      aria-hidden
+                      className={`absolute whitespace-nowrap font-code font-normal leading-none ${tag.short ? 'top-1/2 -translate-y-1/2' : 'bottom-[11px]'}`}
+                      style={{ left: tag.pad, fontSize: tag.slug }}
+                    >
+                      /{board.slug}/
+                    </span>
                   </Link>
                 </Tooltip>
               )
