@@ -1,17 +1,30 @@
-import { type ReactNode, useRef, useState } from 'react';
+import { type MouseEvent, type ReactNode, useRef, useState } from 'react';
 
 import { archiveBoard, type Board, listBoards, restoreBoard, setBoardOrder } from './api';
 import { Bar, bySlug, FOCUS, List, plural, ROW, useAsk, useFail, usePaged } from './board-kit';
 import { BoardForm } from './BoardForms';
 import { BansView, NewsView, UploadsView } from './BoardViews';
 import { cn } from './cn';
-import { boardPath, linkClick } from './nav';
+import { boardPath, go, linkClick } from './nav';
 import { DragHandle, movedTo, useReorder } from './Reorderable';
 import { Button, Chip, Segmented } from './ui';
 
 const VIEWS = ['boards', 'news', 'bans', 'uploads'] as const;
 
 type View = (typeof VIEWS)[number];
+
+export function openRow(path: string) {
+  return (e: MouseEvent<HTMLElement>) => {
+    if (e.defaultPrevented || e.button !== 0 || !(e.target instanceof Element) || e.target.closest('a, button, input, label, [role="dialog"]')) return;
+    if (window.getSelection()?.toString()) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey) window.open(path, '_blank', 'noopener');
+    else go(path);
+  };
+}
+
+export function categoriesOf(boards: readonly Board[]): string[] {
+  return [...new Set(boards.map((b) => b.category).filter(Boolean))];
+}
 
 const allBoards = () => listBoards().then((r) => ({ rows: r.boards, page: 0, more: false }));
 
@@ -82,7 +95,7 @@ function BoardList({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void
             const b = boardOf.get(slug);
             if (!b) return null;
             return (
-              <li key={slug} {...reorder.item(slug)} className={ROW}>
+              <li key={slug} {...reorder.item(slug)} onClick={openRow(boardPath(slug))} className={cn(ROW, 'cursor-pointer hover:bg-backgroundSecondary')}>
                 <DragHandle id={`board-drag-${slug}`} {...reorder.handle(slug)} />
                 <a href={boardPath(slug)} onClick={linkClick(boardPath(slug))} className={cn('flex min-w-0 items-baseline gap-2 font-semibold hover:text-primaryBlue', FOCUS)}>
                   <code className="font-code text-textSecondary">/{slug}/</code>
@@ -90,6 +103,7 @@ function BoardList({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void
                 </a>
                 <span className="whitespace-nowrap tabular-nums text-textSecondary">{plural(b.threads, 'thread')}</span>
                 <span className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap max-md:basis-full md:w-64">
+                  <Chip>{b.category || 'other'}</Chip>
                   {b.archivedAt !== null && <Chip tone="red">archived</Chip>}
                   {b.strictSfw && <Chip tone="green">sfw</Chip>}
                   {b.siteModsOnly && <Chip tone="blue">mods only</Chip>}
@@ -122,6 +136,7 @@ function BoardList({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void
       {editing && (
         <BoardForm
           board={editing === 'new' ? null : editing}
+          categories={categoriesOf(rows)}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
