@@ -30,7 +30,8 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState
+  useState,
+  useSyncExternalStore
 } from 'react'
 import { useNavigate } from 'react-router-dom'
 
@@ -46,7 +47,9 @@ import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
 import { postReply } from '@/contracts/post-reply'
 import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
-import { meAtom } from '@/infra/atoms/auth-atoms'
+import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms'
+import { asAccountAt, chipWords, PostAsChanged, readPostAs, type Shown, shownOf, subscribePostAs, togglePostAs } from '@/app/board/post-as'
+import { store } from '@/infra/store'
 import { trimBlankLines } from '@/infra/code-text'
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms'
 import { queryClient } from '@/infra/query-client'
@@ -71,6 +74,7 @@ import { useVoiceRecorder, type RecordedClip } from '@/shared-components/useVoic
 import { HUMAN_GONE, useHumanTokens } from '@/app/board/human'
 import { cn } from '@/utils/cn'
 
+const REPLY_CHIP = cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, 'w-28 py-0 max-md:w-24')
 const SEND = cn('h-8 w-8 shrink-0 px-0 py-0', FIELD_BUTTON, FIELD_BUTTON_SQUARE)
 const STALE_UPLOAD = new Set(['image', 'audio', 'file'].flatMap((kind) => [`${kind}_missing`, `${kind}_used`, `${kind}_not_yours`]))
 
@@ -181,7 +185,7 @@ interface Held {
   id: string | null
 }
 
-type Draft = Pick<WriteBody, 'text' | 'imageIds' | 'fileId' | 'audioId' | 'asAccount'>
+type Draft = Pick<WriteBody, 'text' | 'imageIds' | 'fileId' | 'audioId'>
 
 type TakeToken = () => Promise<string | undefined>
 
@@ -206,60 +210,30 @@ function useAccount(): Account | null {
   return { name: me, avatar }
 }
 
-const POST_AS = 'board.postAs.'
-
-function readPostAs(board: string): boolean {
-  try {
-    return localStorage.getItem(POST_AS + board) === 'account'
-  } catch {
-    return false
-  }
-}
-
-function writePostAs(board: string, account: boolean) {
-  try {
-    localStorage.setItem(POST_AS + board, account ? 'account' : 'anon')
-  } catch {
-    return
-  }
-}
-
-function PostAs({
-  id,
-  board,
-  account,
-  on,
-  setOn
-}: {
-  id: string
-  board: string
-  account: Account | null
-  on: boolean
-  setOn: (next: boolean) => void
-}) {
-  if (!account) return null
-  const tip = `post as ${account.name}`
+function PostAsChip({ id, board, me, account, shown, className }: { id: string; board: string; me: unknown; account: Account | null; shown: Shown; className?: string }) {
+  const words = chipWords(me, shown)
   return (
-    <Tooltip content={tip}>
-      <button
-        id={id}
-        type="button"
-        aria-pressed={on}
-        aria-label={tip}
-        onClick={() => {
-          const next = !on
-          setOn(next)
-          writePostAs(board, next)
-        }}
-        className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE, 'rounded-avatar')}
-      >
-        {on ? (
-          <Face name={account.name} version={account.avatar} className="h-5 w-5 rounded-avatar text-[9px]" />
-        ) : (
-          <RiUserLine aria-hidden size={18} className="text-decrease" />
-        )}
-      </button>
-    </Tooltip>
+    <Button
+      id={id}
+      size="sm"
+      data-post-as={shown === null ? 'anon' : 'account'}
+      aria-pressed={shown !== null}
+      aria-label={words.label}
+      disabled={!words.can}
+      onClick={() => togglePostAs(board, me, shown)}
+      className={cn(
+        'shrink-0 justify-start gap-1.5 px-2 text-xs font-normal text-textSecondary hover:text-textPrimary disabled:cursor-default disabled:text-textTertiary disabled:opacity-100',
+        shown !== null && 'border-primaryBlue text-primaryBlue hover:text-primaryBlue',
+        className
+      )}
+    >
+      {shown !== null && account ? (
+        <Face name={account.name} version={account.avatar} className="h-5 w-5 shrink-0 rounded-avatar text-[9px]" />
+      ) : (
+        <RiUserLine aria-hidden size={16} className="shrink-0" />
+      )}
+      <span className="min-w-0 truncate">{words.text}</span>
+    </Button>
   )
 }
 
@@ -274,11 +248,13 @@ function useDraft({
   board: string
   seed?: File | null
   take: TakeToken
-  onSend: (draft: Draft) => Promise<unknown>
+  onSend: (draft: Draft, asAccount: () => Promise<boolean>) => Promise<unknown>
 }) {
   const account = useAccount()
+  const me = useAtomValue(meAtom)
+  const stored = useSyncExternalStore(subscribePostAs, () => readPostAs(board), () => false)
+  const shown = shownOf(me, stored)
   const boardDrop = useContext(BoardAttachContext)
-  const [asAccount, setAsAccount] = useState(() => readPostAs(board))
   const [text, setText] = useState('')
   const [files, setFiles] = useState<Held[]>([])
   const [voice, setVoice] = useState<{ clip: RecordedClip; id: string } | null>(null)
@@ -365,7 +341,7 @@ function useDraft({
     return made
   }
 
-  const send = async (clip: RecordedClip | null, fresh: boolean) => {
+  const send = async (clip: RecordedClip | null, fresh: boolean, pressed: Shown) => {
     const imageIds: string[] = []
     let fileId: string | undefined
     for (const item of files) {
@@ -374,7 +350,7 @@ function useDraft({
       else fileId = made
     }
     const audioId = clip ? await uploadClip(clip, fresh) : undefined
-    return onSend({ text: text.trim(), imageIds, fileId, audioId, asAccount: !!account && asAccount })
+    return onSend({ text: text.trim(), imageIds, fileId, audioId }, () => asAccountAt({ board, pressed, me: () => store.get(meAtom), onStale: () => void reloadMe() }))
   }
 
   const publish = async (clip: RecordedClip | null) => {
@@ -385,13 +361,14 @@ function useDraft({
     }
     if (mode === 'reply' && text.trim().length === 0 && files.length === 0 && !clip) return
     setBusy(true)
+    const pressed = shown
     const remembered = files.some((item) => item.id) || (!!clip && voice?.clip === clip)
     try {
-      const later = await send(clip, false).catch((err: unknown) => {
+      const later = await send(clip, false, pressed).catch((err: unknown) => {
         if (!remembered || !STALE_UPLOAD.has(errorCodeOf(err) ?? '')) throw err
         setFiles((prev) => prev.map((held) => ({ ...held, id: null })))
         setVoice(null)
-        return send(clip, true)
+        return send(clip, true, pressed)
       })
       if (clip) recorder.discard()
       for (const item of files) URL.revokeObjectURL(item.url)
@@ -400,7 +377,8 @@ function useDraft({
       setText('')
       fail(later ? failureOf(later) : null)
     } catch (err) {
-      if (mode === 'reply') fail(failureOf(err))
+      if (err instanceof PostAsChanged) fail(err.message)
+      else if (mode === 'reply') fail(failureOf(err))
       else if (!isVpn(err)) fail(failureOf(err) ?? HUMAN_GONE.message)
     } finally {
       setBusy(false)
@@ -435,8 +413,8 @@ function useDraft({
 
   return {
     account,
-    asAccount,
-    setAsAccount,
+    me,
+    shown,
     text,
     setText,
     files,
@@ -481,9 +459,9 @@ function BoardComposer({
   trayBelow?: boolean
   onTray?: (open: boolean) => void
   onClearReply?: () => void
-  onSend: (draft: Draft) => Promise<unknown>
+  onSend: (draft: Draft, asAccount: () => Promise<boolean>) => Promise<unknown>
 }) {
-  const { account, asAccount, setAsAccount, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, over } =
+  const { account, me, shown, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, over } =
     useDraft({ mode, board, seed, take, onSend })
   const textRef = useRef<ComposerElement | null>(null)
   const trayOpen = files.length > 0
@@ -610,7 +588,7 @@ function BoardComposer({
         }
         attach={
           <>
-            <PostAs id={`${id}-as`} board={board} account={account} on={asAccount} setOn={setAsAccount} />
+            <PostAsChip id={`${id}-as`} board={board} me={me} account={account} shown={shown} className={REPLY_CHIP} />
             <AttachMenu
             id={`${id}-attach`}
             className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
@@ -683,11 +661,8 @@ function BoardComposer({
 
 const LABEL = 'mb-1 flex h-4 items-center justify-between font-code text-[11px] text-textTertiary'
 const ICON_SM = 'h-[30px] w-[30px] p-0 max-md:h-11 max-md:w-11'
-const SEGMENT = 'h-[30px] py-0 text-xs font-normal text-textSecondary hover:border-primaryStroke hover:text-textPrimary'
 const FORMAT_BUTTON = 'h-[30px] py-0 text-xs font-normal text-textSecondary hover:text-textPrimary'
-const SEGMENT_ON = 'bg-backgroundTertiary text-primaryBlue'
-const SEGMENT_OFF =
-  'aria-disabled:cursor-not-allowed aria-disabled:text-textTertiary aria-disabled:hover:border-primaryStroke aria-disabled:hover:bg-backgroundSecondary aria-disabled:hover:text-textTertiary'
+const THREAD_CHIP = 'h-[30px] w-36 py-0'
 const TEXT_TILE = 'flex h-full w-full flex-col items-center justify-center font-code text-[10px] leading-[normal] text-textSecondary'
 
 function TileRemove({ onRemove }: { onRemove: () => void }) {
@@ -752,8 +727,8 @@ export function NewThreadDialog({
     board,
     seed: initialFile,
     take: human.take,
-    onSend: async (sent) => {
-      const made = await openThread(board, { subject: subject.trim(), ...sent, turnstileToken: await human.take() })
+    onSend: async (sent, asAccount) => {
+      const made = await openThread(board, { subject: subject.trim(), ...sent, turnstileToken: await human.take(), asAccount: await asAccount() })
       void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
       void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
       onClose()
@@ -786,8 +761,7 @@ export function NewThreadDialog({
   }
 
   const recorder = draft.recorder
-  const postName = draft.account && draft.asAccount ? draft.account.name : null
-  const asAcct = postName !== null
+  const postName = draft.shown
   const voiceOn = recorder.phase === 'recording' || recorder.phase === 'stopped'
   const hasMedia = draft.files.length > 0 || voiceOn
   const hasImage = draft.files.some((item) => item.kind === 'image')
@@ -997,37 +971,8 @@ export function NewThreadDialog({
               </div>
               <div className="flex h-[30px] items-center justify-between max-md:h-11">
                 <div className="flex items-center">
-                  <span className="mr-2 font-code text-[11px] text-textTertiary">post as</span>
-                  <div role="group" aria-label="post as" className="flex bubble:gap-1">
-                    <Button
-                      id="thread-as-anon"
-                      size="sm"
-                      aria-pressed={!asAcct}
-                      onClick={() => {
-                        draft.setAsAccount(false)
-                        writePostAs(board, false)
-                      }}
-                      className={cn(SEGMENT, !asAcct && SEGMENT_ON)}
-                    >
-                      anon
-                    </Button>
-                    <Tooltip content={draft.account ? null : 'sign in first'}>
-                      <Button
-                        id="thread-as-account"
-                        size="sm"
-                        aria-pressed={asAcct}
-                        aria-disabled={draft.account ? undefined : 'true'}
-                        onClick={() => {
-                          if (!draft.account) return
-                          draft.setAsAccount(true)
-                          writePostAs(board, true)
-                        }}
-                        className={cn(SEGMENT, '-ml-px bubble:ml-0', asAcct && SEGMENT_ON, SEGMENT_OFF)}
-                      >
-                        account
-                      </Button>
-                    </Tooltip>
-                  </div>
+                  <span aria-hidden className="mr-2 font-code text-[11px] text-textTertiary">post as</span>
+                  <PostAsChip id="thread-as" board={board} me={draft.me} account={draft.account} shown={draft.shown} className={THREAD_CHIP} />
                 </div>
                 <FormatButton id="thread-format" className={FORMAT_BUTTON} />
               </div>
@@ -1132,8 +1077,8 @@ export function ReplyComposer({
       trayBelow={trayBelow}
       onTray={onTray}
       onClearReply={onClearReply}
-      onSend={async (draft) => {
-        const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take() })
+      onSend={async (draft, asAccount) => {
+        const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take(), asAccount: await asAccount() })
         takePost(board, slug, made.post)
         void queryClient.invalidateQueries({ queryKey: boardKeys.mine(board, slug) })
         return here.current ? onSent() : null

@@ -69,7 +69,7 @@ test('the page hands the box its title and post limit', () => {
 test('new thread copy is lowercase and short', () => {
   const words = [
     'new thread', 'subject', 'post', 'media', 'drop or paste anywhere', 'no media', 'add image', 'add file', 'record voice',
-    'stop recording', 'clear media', 'remove', 'post as', 'anon', 'account', 'sign in first', 'preview',
+    'stop recording', 'clear media', 'remove', 'post as', 'anon', 'preview',
     'anonymous', 'just now', 'post goes here', 'subject needed', 'image needed', 'stop recording first', 'cancel', 'start thread', 'drop to attach'
   ]
   for (const w of words) {
@@ -184,7 +184,7 @@ test('on phones the footer band above the buttons is the one-line notice slot', 
 
 test('the greentext hint is gone and ?format sits at the end of the post as row', () => {
   assert.doesNotMatch(compose, /is greentext/)
-  assert.match(dialog, /<\/Tooltip>\s*<\/div>\s*<\/div>\s*<FormatButton id="thread-format" className=\{FORMAT_BUTTON\} \/>\s*<\/div>/)
+  assert.match(dialog, /<PostAsChip id="thread-as"[^\n]*\/>\s*<\/div>\s*<FormatButton id="thread-format" className=\{FORMAT_BUTTON\} \/>\s*<\/div>/)
   assert.match(compose, /const FORMAT_BUTTON = 'h-\[30px\] py-0 text-xs/)
   const help = read('app/board/format-help.tsx')
   assert.match(help, /<Button id=\{id\} size="sm" variant="secondary"[\s\S]*?>\s*\?format\s*<\/Button>/)

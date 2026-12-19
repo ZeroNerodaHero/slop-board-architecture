@@ -171,10 +171,8 @@ test('hide words opens a ConfirmDialog and saves to the account or this browser'
 
 test('a post is anonymous or the account, with one toggle', () => {
   assert.doesNotMatch(compose, /Checkbox|type="checkbox"/)
-  assert.match(compose, /const tip = `post as \$\{account\.name\}`/)
   assert.match(compose, /aria-pressed/)
-  assert.match(compose, /if \(!account\) return null/)
-  assert.match(compose, /localStorage/)
+  assert.match(compose, /PostAsChip/)
 })
 
 test('opening post requires an image while replies do not', () => {
@@ -194,7 +192,7 @@ test('a post uploads its files first, then sends their ids with a fresh human to
   assert.match(compose, /STALE_UPLOAD\.has\(errorCodeOf\(err\) \?\? ''\)/)
   assert.match(compose, /`\$\{kind\}_missing`, `\$\{kind\}_used`, `\$\{kind\}_not_yours`/)
   assert.doesNotMatch(compose, /err\.status/)
-  assert.match(compose, /return send\(clip, true\)/)
+  assert.match(compose, /return send\(clip, true, pressed\)/)
   assert.match(compose, /turnstileToken: await human\.take\(\)/)
   assert.match(compose, /turnstileToken: await take\(\)/)
   assert.match(compose, /fail\(failureOf\(err\)\)/)
