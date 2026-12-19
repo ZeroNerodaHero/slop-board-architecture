@@ -4164,6 +4164,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_beta_record_with_previous_version_still_promotes_it() {
+        let fake = site("v866", "v863");
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "failed-beta-keeps-version");
+        app.slots.put_failed_for_test(crate::slot_ctl::FOLLOWER, "v866");
+        fake.lock().unwrap().beta_health = Some("v863".into());
+        let mut watch = ready("v866");
+        live_tick(&app, &mut watch).await;
+        let runs = fake.lock().unwrap().runs.clone();
+        assert_eq!(runs.len(), 1, "{:?}", app.slots.live_status());
+        assert_eq!((runs[0]["op"].as_str(), runs[0]["version"].as_str(), runs[0]["from"].as_str()), (Some("promote"), Some("v866"), Some("v863")));
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("promoted v866 from v863"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn no_beta_deploy_on_record_promotes_nothing() {
         let fake = site("v902", "v901");
         let base = fake_site(fake.clone()).await;
