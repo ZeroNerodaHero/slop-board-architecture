@@ -195,6 +195,8 @@ pub(crate) async fn ask(State(runner): State<Arc<Runner>>, headers: HeaderMap, J
     let runner = runner.clone();
     tokio::spawn(async move {
         let done = swap(&runner, &ask).await;
+        let root = runner.root.clone();
+        let _ = tokio::task::spawn_blocking(move || crate::slot_ctl::give_back(&root)).await;
         drop(lock);
         drop(held);
         if done.status == "ok" {

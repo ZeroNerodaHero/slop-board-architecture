@@ -170,7 +170,7 @@ node_checkout() {
     echo "$version is not in this checkout, nothing changed" >&2
     return 1
   fi
-  printf 'sudo git fetch -q --tags origin && { test -z "$(sudo git status --porcelain --untracked-files=no)" || { echo "the node checkout has local changes" >&2; false; }; } && sudo git checkout -q --detach %s && ' "$commit"
+  printf 'ng() { if [ -O .git ]; then git "$@" || sudo git "$@"; else sudo git "$@"; fi; } && ng fetch -q --tags origin && { test -z "$(ng status --porcelain --untracked-files=no)" || { echo "the node checkout has local changes" >&2; false; }; } && ng checkout -q --detach %s && ' "$commit"
 }
 
 case "$seen" in *" frontend "*) pages=1 ;; *) pages=0 ;; esac

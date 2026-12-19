@@ -1280,7 +1280,9 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
             .env("GIT_CONFIG_COUNT", "1")
             .env("GIT_CONFIG_KEY_0", "safe.directory")
             .env("GIT_CONFIG_VALUE_0", &safe);
-        cmd.current_dir(&root).stdin(std::process::Stdio::null()).output().map_err(|_| "runner refused".to_owned())
+        let out = cmd.current_dir(&root).stdin(std::process::Stdio::null()).output().map_err(|_| "runner refused".to_owned());
+        give_back(&root);
+        out
     })
     .await
     .map_err(|_| "runner refused".to_owned())
@@ -1307,13 +1309,13 @@ pub(crate) fn deploy_lock(root: &Path) -> Result<Option<std::fs::File>, std::io:
     }
 }
 
-pub(crate) fn checkout_release(root: &Path, version: &str) -> Result<(), String> {
+fn checkout_script(root: &Path, arg: &str) -> std::io::Result<std::process::Output> {
     let safe = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
-    let out = std::process::Command::new("bash")
+    std::process::Command::new("bash")
         .arg("-c")
         .arg(CHECKOUT)
         .arg("checkout-release")
-        .arg(version)
+        .arg(arg)
         .env_remove("SLOTS_RUNNER_TOKEN")
         .env_remove("SLOTS_DEPLOY_TOKEN")
         .env("GIT_CONFIG_COUNT", "1")
@@ -1322,7 +1324,16 @@ pub(crate) fn checkout_release(root: &Path, version: &str) -> Result<(), String>
         .current_dir(root)
         .stdin(std::process::Stdio::null())
         .output()
-        .map_err(|_| format!("the edge checkout could not move to {version}, nothing ran"))?;
+}
+
+pub(crate) fn give_back(root: &Path) {
+    if let Err(e) = checkout_script(root, "--give-back") {
+        log::warn!("could not give .git back to the owner of the checkout: {e}");
+    }
+}
+
+pub(crate) fn checkout_release(root: &Path, version: &str) -> Result<(), String> {
+    let out = checkout_script(root, version).map_err(|_| format!("the edge checkout could not move to {version}, nothing ran"))?;
     let said = tail(&out.stderr);
     if out.status.success() {
         if !said.is_empty() {
