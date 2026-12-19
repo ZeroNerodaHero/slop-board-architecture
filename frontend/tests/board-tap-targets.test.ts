@@ -13,14 +13,25 @@ const viewMenu = read('app/board/view-menu.tsx')
 
 const between = (src: string, from: string, to: string) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)))
 
-test('banner search and archive keep a 28px look with a 44px reach on phones', () => {
+test('banner archive keeps a 28px look with a 44px reach on phones, search left the banner', () => {
   assert.match(catalog, /const REACH = "max-md:after:absolute max-md:after:-inset-\[9px\] max-md:after:content-\[''\]"/)
   const corner = between(catalog, 'const CORNER', 'export const SMALL_SQUARE')
   assert.match(corner, /'relative flex h-7 w-7 /)
   assert.match(corner, /REACH\n\)/)
-  assert.match(catalog, /className=\{ghost \? CORNER : buttonClassName\('secondary', SMALL_SQUARE, 'sm'\)\}/)
   assert.match(catalog, /aria-label="archive" className=\{CORNER\}/)
-  assert.match(catalog, /bottom-2 flex items-center justify-end gap-1 max-md:inset-x-3 max-md:bottom-3 max-md:gap-5/)
+  const head = catalog.slice(catalog.indexOf('export function BoardHead'))
+  assert.doesNotMatch(head, /BoardSearch|searchId/)
+  assert.match(head, /absolute bottom-2 right-2 flex max-md:bottom-3 max-md:right-3/)
+})
+
+test('the board row is search, view, new thread, all one height', () => {
+  assert.match(catalog, /export const ROW_HEIGHT = 'h-\[34px\] max-md:h-11'/)
+  const box = between(catalog, 'export function BoardSearchBox', 'export function BoardHead')
+  assert.match(box, /'relative min-w-0 flex-1', ROW_HEIGHT/)
+  assert.match(box, /placeholder="search"/)
+  assert.match(page, /<BoardSearchBox board=\{slug\} \/>\n\s*\{tools\}\n\s*<Button\n\s*id="board-new-thread"/)
+  assert.match(page, /'w-\[102px\] shrink-0 whitespace-nowrap px-0 py-0', ROW_HEIGHT/)
+  assert.match(viewMenu, /'h-\[34px\] max-md:h-11 max-md:w-11'/)
 })
 
 test('hide words is a 28px circle on phones, not a tall pill', () => {
@@ -31,7 +42,7 @@ test('hide words is a 28px circle on phones, not a tall pill', () => {
 
 test('the view menu is 44px on phones, its rows and sort too', () => {
   assert.match(segmented, /reach = false/)
-  assert.match(viewMenu, /RAIL_BUTTON, 'max-md:h-11 max-md:w-11'/)
+  assert.match(viewMenu, /RAIL_BUTTON, 'h-\[34px\] max-md:h-11 max-md:w-11'/)
   assert.match(viewMenu, /max-md:h-11 max-md:text-base'/)
   assert.match(viewMenu, /max-md:h-10 max-md:text-sm/)
   assert.match(page, /id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-2\.5 max-md:py-2\.5"/)
@@ -46,6 +57,6 @@ test('thread page quote number reaches only inside its own post on phones', () =
 
 test('board title reaches 44px on phones', () => {
   assert.match(catalog, /const REACH_TALL = "max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-2\.5 max-md:after:content-\[''\]"/)
-  const title = between(catalog, 'export function BoardTitle', 'export function BoardSearch')
+  const title = between(catalog, 'export function BoardTitle', 'export function BoardSearch(')
   assert.match(title, /'relative shrink-0 rounded-control [^']*', REACH_TALL\)/)
 })

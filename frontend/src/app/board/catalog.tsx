@@ -1,4 +1,4 @@
-import { RiArchiveLine, RiChat3Line, RiImageLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
+import { RiArchiveLine, RiChat3Line, RiCloseLine, RiImageLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -208,7 +208,7 @@ export function BoardTitle({ board, subject }: { board: Board; subject?: ReactNo
   )
 }
 
-export function BoardSearch({ board, id, ghost = false }: { board: string; id: string; ghost?: boolean }) {
+export function BoardSearch({ board, id }: { board: string; id: string }) {
   const query = useBoardQuery(board)
   const [searching, setSearching] = useState(false)
   const field = useRef<HTMLInputElement>(null)
@@ -233,10 +233,7 @@ export function BoardSearch({ board, id, ghost = false }: { board: string; id: s
           onKeyDown={(e) => {
             if (e.key === 'Escape') close()
           }}
-          className={cn(
-            'h-7 min-w-0 rounded-control border border-transparent px-2 text-xs text-textPrimary outline-none placeholder:text-textTertiary focus-visible:border-primaryBlue max-md:text-base',
-            ghost ? 'flex-1 bg-backgroundSecondary/80' : 'w-28 shrink bg-background'
-          )}
+          className="h-7 w-28 min-w-0 shrink rounded-control border border-transparent bg-background px-2 text-xs text-textPrimary outline-none placeholder:text-textTertiary focus-visible:border-primaryBlue max-md:text-base"
         />
       )}
       <Tooltip content="search">
@@ -248,25 +245,69 @@ export function BoardSearch({ board, id, ghost = false }: { board: string; id: s
             if (searching) close()
             else setSearching(true)
           }}
-          className={ghost ? CORNER : buttonClassName('secondary', SMALL_SQUARE, 'sm')}
+          className={buttonClassName('secondary', SMALL_SQUARE, 'sm')}
         >
-          <RiSearchLine aria-hidden size={ghost ? 16 : 14} />
+          <RiSearchLine aria-hidden size={14} />
         </button>
       </Tooltip>
     </>
   )
 }
 
+export const ROW_HEIGHT = 'h-[34px] max-md:h-11'
+
+export function BoardSearchBox({ board, id = 'board-search' }: { board: string; id?: string }) {
+  const query = useBoardQuery(board)
+  const field = useRef<HTMLInputElement>(null)
+  return (
+    <div id={`${id}-box`} className={cn('relative min-w-0 flex-1', ROW_HEIGHT)}>
+      <RiSearchLine aria-hidden size={16} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-textTertiary" />
+      <input
+        ref={field}
+        id={id}
+        type="search"
+        value={query}
+        placeholder="search"
+        aria-label="search threads"
+        autoComplete="off"
+        enterKeyHint="search"
+        onChange={(e) => setBoardQuery(board, e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && query) {
+            e.preventDefault()
+            setBoardQuery(board, '')
+          }
+        }}
+        className="h-full w-full min-w-0 appearance-none rounded-control border border-primaryStroke bg-backgroundSecondary pl-8 pr-8 text-sm text-textPrimary outline-none placeholder:text-textTertiary hover:border-secondaryStroke focus:border-primaryBlue max-md:pr-11 max-md:text-base [&::-webkit-search-cancel-button]:hidden"
+      />
+      {query && (
+        <Tooltip content="clear">
+          <button
+            id={`${id}-clear`}
+            type="button"
+            aria-label="clear"
+            onClick={() => {
+              setBoardQuery(board, '')
+              field.current?.focus()
+            }}
+            className="absolute inset-y-0 right-0 flex w-8 items-center justify-center rounded-control border border-transparent text-textTertiary outline-none hover:text-textPrimary focus-visible:border-primaryBlue max-md:w-11"
+          >
+            <RiCloseLine aria-hidden size={14} />
+          </button>
+        </Tooltip>
+      )}
+    </div>
+  )
+}
+
 export function BoardHead({
   board,
   archived,
-  spin = true,
-  searchId = 'page'
+  spin = true
 }: {
   board: Board
   archived?: boolean
   spin?: boolean
-  searchId?: string
 }) {
   const { cards } = useThreads(board.slug)
   const chosen = useBoardBanner(
@@ -280,16 +321,15 @@ export function BoardHead({
     <section className={cn(TOP_VIEW, 'mb-6')}>
       <div className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
         {chosen && <img src={chosen} alt="" fetchPriority="high" decoding="async" className="h-full w-full object-cover" />}
-        <div className="absolute inset-x-2 bottom-2 flex items-center justify-end gap-1 max-md:inset-x-3 max-md:bottom-3 max-md:gap-5">
-          <BoardSearch board={board.slug} id={searchId} ghost />
-          {!archived && (
+        {!archived && (
+          <div className="absolute bottom-2 right-2 flex max-md:bottom-3 max-md:right-3">
             <Tooltip content="archive">
               <Link to={`/board/${board.slug}/archive`} aria-label="archive" className={CORNER}>
                 <RiArchiveLine aria-hidden size={16} />
               </Link>
             </Tooltip>
-          )}
-        </div>
+          </div>
+        )}
       </div>
       <div className="mt-3 min-w-0">
         <h2 className="text-base font-semibold leading-tight" style={{ color }}>

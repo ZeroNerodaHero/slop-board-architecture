@@ -29,8 +29,9 @@ function TitleBone() {
 function ToolbarBones() {
   return (
     <div id="board-skeleton-toolbar" className="flex items-center gap-2 bg-background pb-2 max-md:gap-2.5 max-md:py-2.5">
-      <Bone className="ml-auto h-8 w-[calc(2rem+2px)] shrink-0 rounded-control max-md:h-11 max-md:w-11" />
-      <Bone className="h-[34px] w-[101px] shrink-0 max-md:h-11" />
+      <Bone className="h-[34px] min-w-0 flex-1 rounded-control max-md:h-11" />
+      <Bone className="h-[34px] w-[34px] shrink-0 rounded-control max-md:h-11 max-md:w-11" />
+      <Bone className="h-[34px] w-[102px] shrink-0 max-md:h-11" />
     </div>
   )
 }

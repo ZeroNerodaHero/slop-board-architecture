@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { BoardHead, NoThreads, threadMatches, useBoardQuery } from '@/app/board/catalog'
+import { BoardHead, BoardSearchBox, NoThreads, ROW_HEIGHT, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { NewThreadDialog } from '@/app/board/compose'
 import { boardColor, useArchive, useThreads } from '@/app/board/data'
@@ -149,21 +149,20 @@ export function BoardColumn({
       {!open && <BoardHead board={board} archived={archivedPage} />}
       {!open && (
         <div ref={toolbar} id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-2.5 max-md:py-2.5">
-          <div className="ml-auto flex shrink-0 items-center gap-2 max-md:gap-2.5">
-            {tools}
-            <Button
-              id="board-new-thread"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setSeedFile(null)
-                setComposerOpen(true)
-              }}
-              className={cn('shrink-0', drop.over && 'border-primaryBlue text-primaryBlue')}
-            >
-              {drop.over ? 'drop file' : 'new thread'}
-            </Button>
-          </div>
+          <BoardSearchBox board={slug} />
+          {tools}
+          <Button
+            id="board-new-thread"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setSeedFile(null)
+              setComposerOpen(true)
+            }}
+            className={cn('w-[102px] shrink-0 whitespace-nowrap px-0 py-0', ROW_HEIGHT, drop.over && 'border-primaryBlue text-primaryBlue')}
+          >
+            {drop.over ? 'drop file' : 'new thread'}
+          </Button>
         </div>
       )}
       {listView ? <BoardList slug={slug} cards={shown} color={color} total={threads.failure ? null : threads.cards.length} /> : <div className={cn(open && 'flex min-h-0 flex-1 flex-col')}>{children}</div>}
