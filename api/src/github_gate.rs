@@ -10,6 +10,8 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -23,8 +25,8 @@ pub(crate) const COOKIE: &str = "__Host-stats_gh";
 pub(crate) const PRE_COOKIE: &str = "__Host-stats_pre";
 pub(crate) const SESSION_TTL: Duration = stats_sessions::TTL;
 pub(crate) const FILE: &str = "stats-github.json";
-pub(crate) const STATE_TTL: Duration = Duration::from_secs(300);
-const PENDING_PER_ADDRESS: usize = 5;
+pub(crate) const STATE_TTL: Duration = Duration::from_secs(600);
+const SKEW: u64 = 60;
 pub(crate) const CALLBACK: &str = "https://stats.nodentity.xyz/api/monitor/github/callback";
 pub(crate) const FINISH: &str = "/api/monitor/github/finish";
 const AUTHORIZE_URL: &str = "https://github.com/login/oauth/authorize";
@@ -32,7 +34,6 @@ const TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 const API_URL: &str = "https://api.github.com";
 const USER_AGENT: &str = "stats.nodentity.xyz";
 const MAX_PARAM: usize = 512;
-const MAX_ENTRIES: usize = 1000;
 pub(crate) const OFF: &str = "editing is off: github sign-in is not set up";
 pub(crate) const NEEDED: &str = "sign in with github to edit";
 pub(crate) const NOT_ALLOWED: &str = "that github account can't edit";
@@ -40,6 +41,11 @@ pub(crate) const EXPIRED: &str = "sign-in expired, try again";
 const MISMATCH: &str = "sign-in was for another session, try again";
 const GITHUB_FAILED: &str = "github sign-in failed, try again";
 const SIGN_IN_FIRST: &str = "sign in first";
+const OPEN_IN_A_TAB: &str = "open sign-in in a tab";
+const PRE_AAD: &[u8] = b"stats-gh-pre";
+const NONCE_LEN: usize = 24;
+const PRE_PLAIN: usize = 72;
+const PRE_LEN: usize = 150;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Config {
@@ -88,10 +94,26 @@ impl Config {
 }
 
 struct Pending {
-    verifier: String,
-    ip: String,
-    pre: [u8; 32],
-    created: Instant,
+    state: [u8; 32],
+    verifier: [u8; 32],
+    issued: u64,
+}
+
+impl Pending {
+    fn fresh(issued: u64) -> Pending {
+        let mut p = Pending { state: [0; 32], verifier: [0; 32], issued };
+        rand::rngs::OsRng.fill_bytes(&mut p.state);
+        rand::rngs::OsRng.fill_bytes(&mut p.verifier);
+        p
+    }
+
+    fn state(&self) -> String {
+        stats_sessions::hex(&self.state)
+    }
+
+    fn verifier(&self) -> String {
+        URL_SAFE_NO_PAD.encode(self.verifier)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,12 +157,13 @@ pub(crate) enum Finished {
 
 pub(crate) struct GitHubGate {
     pub(crate) cfg: Config,
-    pending: Mutex<HashMap<[u8; 32], Pending>>,
+    spent: Mutex<HashMap<[u8; 32], Instant>>,
     grants: Mutex<HashMap<[u8; 32], Grant>>,
     http: reqwest::Client,
     file: Option<SessionFile>,
     clock: Clock,
     key: [u8; 32],
+    pre_key: [u8; 32],
 }
 
 fn digest(s: &str) -> [u8; 32] {
@@ -157,18 +180,8 @@ pub(crate) fn random_hex() -> String {
     raw.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub(crate) fn verifier() -> String {
-    let mut raw = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut raw);
-    URL_SAFE_NO_PAD.encode(raw)
-}
-
 pub(crate) fn challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
-}
-
-fn good_verifier(v: &str) -> bool {
-    (43..=128).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
 }
 
 fn is_token(t: &str) -> bool {
@@ -202,14 +215,18 @@ pub(crate) fn pre_cookie(token: Option<&str>) -> HeaderValue {
 }
 
 fn grant_token(headers: &HeaderMap) -> Option<String> {
-    read_cookie(headers, COOKIE)
+    read_cookie(headers, COOKIE, is_token)
 }
 
 fn pre_token(headers: &HeaderMap) -> Option<String> {
-    read_cookie(headers, PRE_COOKIE)
+    read_cookie(headers, PRE_COOKIE, is_sealed)
 }
 
-fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+fn is_sealed(t: &str) -> bool {
+    t.len() == PRE_LEN && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn read_cookie(headers: &HeaderMap, name: &str, valid: fn(&str) -> bool) -> Option<String> {
     let prefix = format!("{name}=");
     headers
         .get_all(header::COOKIE)
@@ -217,7 +234,7 @@ fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
         .filter_map(|v| v.to_str().ok())
         .flat_map(|line| line.split(';'))
         .filter_map(|kv| kv.trim().strip_prefix(prefix.as_str()))
-        .find(|t| is_token(t))
+        .find(|t| valid(t))
         .map(str::to_owned)
 }
 
@@ -245,17 +262,6 @@ fn mac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     m.finalize().into_bytes().into()
 }
 
-fn address_key(ip: &str) -> String {
-    match ip.parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V6(v6)) if v6.to_ipv4_mapped().is_none() => {
-            let s = v6.segments();
-            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
-        }
-        Ok(std::net::IpAddr::V6(v6)) => v6.to_ipv4_mapped().map(|v4| v4.to_string()).unwrap_or_default(),
-        _ => ip.to_owned(),
-    }
-}
-
 fn proof_of(key: &[u8; 32], hash: &[u8; 32], g: &Grant) -> String {
     let session = g.session.map(|s| s.to_vec()).unwrap_or_default();
     stats_sessions::hex(&mac(key, &[b"stats-gh-grant", hash, &g.id.to_be_bytes(), g.login.as_bytes(), g.avatar_url.as_bytes(), &session, &g.until.to_be_bytes(), &g.renewed.to_be_bytes()]))
@@ -279,7 +285,40 @@ impl GitHubGate {
     pub(crate) fn new(cfg: Config) -> GitHubGate {
         let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).build().expect("an http client");
         let key = mac(cfg.client_secret.as_bytes(), &[b"stats-gh-grant-key"]);
-        GitHubGate { cfg, pending: Mutex::default(), grants: Mutex::default(), http, file: None, clock: Clock::new(), key }
+        let pre_key = mac(cfg.client_secret.as_bytes(), &[b"stats-gh-pre-key"]);
+        GitHubGate { cfg, spent: Mutex::default(), grants: Mutex::default(), http, file: None, clock: Clock::new(), key, pre_key }
+    }
+
+    fn seal(&self, p: &Pending) -> String {
+        let mut plain = Vec::with_capacity(PRE_PLAIN);
+        plain.extend_from_slice(&p.state);
+        plain.extend_from_slice(&p.verifier);
+        plain.extend_from_slice(&p.issued.to_be_bytes());
+        let mut nonce = [0u8; NONCE_LEN];
+        rand::rngs::OsRng.fill_bytes(&mut nonce);
+        let sealed = XChaCha20Poly1305::new((&self.pre_key).into()).encrypt(XNonce::from_slice(&nonce), Payload { msg: &plain, aad: PRE_AAD }).expect("sealing a short cookie");
+        let mut out = nonce.to_vec();
+        out.extend_from_slice(&sealed);
+        URL_SAFE_NO_PAD.encode(out)
+    }
+
+    fn open(&self, token: &str) -> Option<Pending> {
+        let raw = URL_SAFE_NO_PAD.decode(token).ok()?;
+        if raw.len() <= NONCE_LEN {
+            return None;
+        }
+        let (nonce, sealed) = raw.split_at(NONCE_LEN);
+        let plain = XChaCha20Poly1305::new((&self.pre_key).into()).decrypt(XNonce::from_slice(nonce), Payload { msg: sealed, aad: PRE_AAD }).ok()?;
+        if plain.len() != PRE_PLAIN {
+            return None;
+        }
+        Some(Pending { state: plain[..32].try_into().ok()?, verifier: plain[32..64].try_into().ok()?, issued: u64::from_be_bytes(plain[64..].try_into().ok()?) })
+    }
+
+    fn spent_guard(&self, now: Instant) -> std::sync::MutexGuard<'_, HashMap<[u8; 32], Instant>> {
+        let mut s = self.spent.lock().unwrap_or_else(|e| e.into_inner());
+        s.retain(|_, at| now.saturating_duration_since(*at) < STATE_TTL);
+        s
     }
 
     fn sign(&self, hash: &[u8; 32], g: &mut Grant) {
@@ -357,30 +396,14 @@ impl GitHubGate {
         }
     }
 
-    pub(crate) fn begin(&self, ip: &str, now: Instant) -> Result<(String, String), Refused> {
+    pub(crate) fn begin(&self, now: Instant) -> Result<(String, String), Refused> {
         if !self.cfg.ready() {
             return Err((StatusCode::FORBIDDEN, OFF));
         }
-        let state = random_hex();
-        let verifier = verifier();
-        let challenge = challenge(&verifier);
-        let pre = random_hex();
-        let ip = address_key(ip);
-        let ip = ip.as_str();
-        {
-            let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            p.retain(|_, v| now.saturating_duration_since(v.created) < STATE_TTL);
-            let mine: Vec<([u8; 32], Instant)> = p.iter().filter(|(_, v)| v.ip == ip).map(|(k, v)| (*k, v.created)).collect();
-            if mine.len() >= PENDING_PER_ADDRESS {
-                let mut mine = mine;
-                mine.sort_unstable_by_key(|(_, c)| *c);
-                for (k, _) in mine.iter().take(mine.len() + 1 - PENDING_PER_ADDRESS) {
-                    p.remove(k);
-                }
-            }
-            stats_sessions::trim(&mut p, MAX_ENTRIES, |_| true, |v| v.created);
-            p.insert(digest(&state), Pending { verifier, ip: ip.to_owned(), pre: digest(&pre), created: now });
-        }
+        let pending = Pending::fresh(self.clock.secs(now));
+        let state = pending.state();
+        let challenge = challenge(&pending.verifier());
+        let pre = self.seal(&pending);
         let to = format!(
             "{}?client_id={}&redirect_uri={}&state={}&code_challenge={}&code_challenge_method=S256&scope=&allow_signup=false",
             self.cfg.authorize_url,
@@ -399,27 +422,27 @@ impl GitHubGate {
         if code.is_empty() || state.is_empty() || code.len() > MAX_PARAM || state.len() > MAX_PARAM {
             return Err((StatusCode::BAD_REQUEST, EXPIRED));
         }
-        let Some(pending) = self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&digest(state)) else {
+        let Some(pending) = pre.and_then(|p| self.open(p)) else {
             return Err((StatusCode::BAD_REQUEST, EXPIRED));
         };
-        if now.saturating_duration_since(pending.created) >= STATE_TTL {
+        let at = self.clock.secs(now);
+        if pending.issued > at + SKEW || at.saturating_sub(pending.issued) >= STATE_TTL.as_secs() {
             return Err((StatusCode::BAD_REQUEST, EXPIRED));
         }
-        let Some(pre) = pre else {
-            return Err((StatusCode::BAD_REQUEST, EXPIRED));
-        };
-        if !same(&pending.pre, &digest(pre)) {
+        if !same(pending.state().as_bytes(), state.as_bytes()) {
             return Err((StatusCode::BAD_REQUEST, MISMATCH));
         }
-        if !good_verifier(&pending.verifier) {
+        let once = pending.state;
+        if self.spent_guard(now).contains_key(&once) {
             return Err((StatusCode::BAD_REQUEST, EXPIRED));
         }
+        let verifier = pending.verifier();
         let form = [
             ("client_id", self.cfg.client_id.as_str()),
             ("client_secret", self.cfg.client_secret.as_str()),
             ("code", code),
             ("redirect_uri", self.cfg.callback.as_str()),
-            ("code_verifier", pending.verifier.as_str()),
+            ("code_verifier", verifier.as_str()),
         ];
         let answer: TokenAnswer = self
             .http
@@ -452,7 +475,9 @@ impl GitHubGate {
         if !self.cfg.allows(user.id) {
             return Ok(Finished::Denied { id: user.id, login: user.login });
         }
-        let at = self.clock.secs(now);
+        if self.spent_guard(now).insert(once, now).is_some() {
+            return Err((StatusCode::BAD_REQUEST, EXPIRED));
+        }
         let mut grant = Grant { id: user.id, login: user.login, avatar_url: user.avatar_url.unwrap_or_default(), session: None, until: at + SESSION_TTL.as_secs(), renewed: at, proof: String::new() };
         let token = random_hex();
         let hash = digest(&token);
@@ -591,8 +616,16 @@ fn found(to: &str) -> Response {
     res
 }
 
+fn page_navigation(headers: &HeaderMap) -> bool {
+    let is = |name: &str, want: &str| headers.get(name).is_none_or(|v| v.to_str().is_ok_and(|v| v.eq_ignore_ascii_case(want)));
+    is("sec-fetch-dest", "document") && is("sec-fetch-mode", "navigate")
+}
+
 pub(crate) async fn start(State(gh): State<Arc<GitHubGate>>, headers: HeaderMap) -> Response {
-    match gh.begin(&crate::auth::client_ip(&headers), Instant::now()) {
+    if !page_navigation(&headers) {
+        return refuse(StatusCode::FORBIDDEN, OPEN_IN_A_TAB);
+    }
+    match gh.begin(Instant::now()) {
         Ok((to, pre)) => {
             let mut res = found(&to);
             res.headers_mut().append(header::SET_COOKIE, pre_cookie(Some(&pre)));
@@ -696,6 +729,10 @@ mod tests {
 
     const BILLY: u64 = 19499098;
 
+    fn good_verifier(v: &str) -> bool {
+        (43..=128).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+    }
+
     fn config(allowed: &str) -> Config {
         Config::from_vars(Some("Iv-fake-client".into()), Some("pl-secret-github-gate-tests".into()), Some(allowed.into()), None)
     }
@@ -773,7 +810,7 @@ mod tests {
     }
 
     fn begin(gh: &GitHubGate, now: Instant) -> (String, String, String) {
-        let (url, pre) = gh.begin("198.51.100.1", now).unwrap();
+        let (url, pre) = gh.begin(now).unwrap();
         let q = query(&url);
         (q["state"].clone(), pre, q["code_challenge"].clone())
     }
@@ -785,24 +822,18 @@ mod tests {
     }
 
     #[test]
-    fn the_pre_cookie_is_host_only_http_only_secure_strict_and_short() {
-        let c = pre_cookie(Some("ab"));
-        let c = c.to_str().unwrap();
-        assert!(c.starts_with("__Host-stats_pre=ab;"));
-        for part in ["Path=/", "HttpOnly", "Secure", "SameSite=Strict", "Max-Age=300"] {
-            assert!(c.split("; ").any(|p| p == part), "{c} has no {part}");
-        }
-        assert!(!c.to_lowercase().contains("domain"));
-        assert!(pre_cookie(None).to_str().unwrap().contains("Max-Age=0"));
+    fn the_pre_cookie_is_host_only_http_only_secure_strict_and_ten_minutes() {
+        assert_eq!(pre_cookie(Some("ab")).to_str().unwrap(), "__Host-stats_pre=ab; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Strict");
+        assert_eq!(pre_cookie(None).to_str().unwrap(), "__Host-stats_pre=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict");
     }
 
     #[tokio::test]
     async fn the_verifier_reaches_github_and_matches_the_challenge() {
         let (gh, seen) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
         let now = Instant::now();
-        let (url, pre) = gh.begin("198.51.100.1", now).unwrap();
+        let (url, pre) = gh.begin(now).unwrap();
         assert!(url.starts_with("https://github.com/login/oauth/authorize?"));
-        assert!(is_token(&pre));
+        assert!(is_sealed(&pre));
         let q = query(&url);
         assert_eq!((q["client_id"].as_str(), q["code_challenge_method"].as_str(), q["scope"].as_str(), q["allow_signup"].as_str()), ("Iv-fake-client", "S256", "", "false"));
         assert_eq!(q["redirect_uri"], pct(CALLBACK));
@@ -842,29 +873,94 @@ mod tests {
     async fn states_are_bound_to_the_pre_login_cookie() {
         let (gh, seen) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
         let now = Instant::now();
-        let (state, _, _) = begin(&gh, now);
-        assert_eq!(gh.finish(None, "c", &state, now).await.unwrap_err(), (StatusCode::BAD_REQUEST, EXPIRED), "no pre cookie");
         let (state, pre, _) = begin(&gh, now);
-        assert_eq!(gh.finish(Some(&random_hex()), "c", &state, now).await.unwrap_err(), (StatusCode::BAD_REQUEST, MISMATCH), "another browser's");
-        assert_eq!(gh.finish(Some(&pre), "c", &state, now).await.unwrap_err().1, EXPIRED, "and the state is spent");
-        let (_, pre_a, _) = begin(&gh, now);
-        let (state_b, _, _) = begin(&gh, now);
-        assert_eq!(gh.finish(Some(&pre_a), "c", &state_b, now).await.unwrap_err().1, MISMATCH);
+        assert_eq!(gh.finish(None, "c", &state, now).await.unwrap_err(), (StatusCode::BAD_REQUEST, EXPIRED), "no pre cookie");
+        assert_eq!(gh.finish(Some(&random_hex()), "c", &state, now).await.unwrap_err(), (StatusCode::BAD_REQUEST, EXPIRED), "another browser's");
+        let (_, pre_b, _) = begin(&gh, now);
+        assert_eq!(gh.finish(Some(&pre_b), "c", &state, now).await.unwrap_err(), (StatusCode::BAD_REQUEST, MISMATCH), "a state that is not this cookie's");
+        assert_eq!(gh.finish(Some(&pre), "c", &random_hex(), now).await.unwrap_err(), (StatusCode::BAD_REQUEST, MISMATCH));
         assert!(seen.form.lock().unwrap().is_empty());
+        assert!(matches!(gh.finish(Some(&pre), "c", &state, now).await.unwrap(), Finished::Signed { .. }), "failed tries do not spend the real one");
     }
 
     #[tokio::test]
-    async fn an_empty_verifier_is_refused_before_github_is_asked() {
+    async fn a_tampered_expired_or_future_pre_cookie_is_refused_before_github_is_asked() {
         let (gh, seen) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
         let now = Instant::now();
-        let pre = random_hex();
-        for v in ["", "short"] {
-            let state = random_hex();
-            gh.pending.lock().unwrap().insert(digest(&state), Pending { verifier: v.into(), ip: "198.51.100.1".into(), pre: digest(&pre), created: now });
-            assert_eq!(gh.finish(Some(&pre), "c", &state, now).await.unwrap_err().0, StatusCode::BAD_REQUEST);
+        let (state, pre, _) = begin(&gh, now);
+        let mut raw = URL_SAFE_NO_PAD.decode(&pre).unwrap();
+        for at in [0, NONCE_LEN, NONCE_LEN + 40, raw.len() - 1] {
+            raw[at] ^= 1;
+            assert_eq!(gh.finish(Some(&URL_SAFE_NO_PAD.encode(&raw)), "c", &state, now).await.unwrap_err(), (StatusCode::BAD_REQUEST, EXPIRED), "byte {at} flipped");
+            raw[at] ^= 1;
         }
+        assert_eq!(gh.finish(Some(&pre[..pre.len() - 4]), "c", &state, now).await.unwrap_err().1, EXPIRED, "cut short");
+        assert_eq!(gh.finish(Some(&pre), "c", &state, now + STATE_TTL).await.unwrap_err().1, EXPIRED, "ten minutes on");
+        let (ahead, ahead_pre, _) = begin(&gh, now + Duration::from_secs(SKEW + 5));
+        assert_eq!(gh.finish(Some(&ahead_pre), "c", &ahead, now).await.unwrap_err().1, EXPIRED, "issued in the future");
+        let rotated = GitHubGate::new(Config::from_vars(Some("Iv-fake-client".into()), Some("pl-secret-rotated".into()), Some("19499098".into()), None));
+        assert_eq!(rotated.finish(Some(&pre), "c", &state, now).await.unwrap_err().1, EXPIRED, "another secret cannot open it");
         assert!(seen.form.lock().unwrap().is_empty());
         assert_eq!(seen.users.load(Ordering::SeqCst), 0);
+        assert!(gh.finish(Some(&pre), "c", &state, now + STATE_TTL - Duration::from_secs(2)).await.is_ok(), "the real one still works");
+    }
+
+    #[tokio::test]
+    async fn nothing_in_the_pre_cookie_is_readable_without_the_key() {
+        let (gh, seen) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
+        let now = Instant::now();
+        let (url, pre) = gh.begin(now).unwrap();
+        let state = query(&url)["state"].clone();
+        assert!(is_sealed(&pre), "{} chars", pre.len());
+        assert!(gh.finish(Some(&pre), "c", &state, now).await.is_ok());
+        let verifier = seen.form.lock().unwrap()[0]["code_verifier"].clone();
+        let raw = URL_SAFE_NO_PAD.decode(&pre).unwrap();
+        let hidden = [stats_sessions::unhex(&state).unwrap(), URL_SAFE_NO_PAD.decode(&verifier).unwrap(), gh.clock.secs(now).to_be_bytes().to_vec()];
+        for secret in &hidden {
+            assert!(!raw.windows(secret.len()).any(|w| w == secret.as_slice()));
+        }
+        assert!(!pre.contains(&state) && !pre.contains(&verifier));
+        assert!(!url.contains(&verifier), "the verifier never travels in a url");
+        let p = Pending::fresh(7);
+        assert_ne!(gh.seal(&p), gh.seal(&p), "a fresh nonce each time");
+    }
+
+    #[tokio::test]
+    async fn a_replayed_callback_makes_no_second_session() {
+        let (gh, _) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
+        let now = Instant::now();
+        let (state, pre, _) = begin(&gh, now);
+        assert!(matches!(gh.finish(Some(&pre), "c", &state, now).await.unwrap(), Finished::Signed { .. }));
+        for later in [0, 1, 300, 599] {
+            assert_eq!(gh.finish(Some(&pre), "c", &state, now + Duration::from_secs(later)).await.unwrap_err(), (StatusCode::BAD_REQUEST, EXPIRED));
+        }
+        assert_eq!(gh.held().len(), 1);
+        let (gh2, _) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
+        let gh2 = Arc::new(gh2);
+        let (state, pre, _) = begin(&gh2, now);
+        let runs: Vec<_> = (0..8).map(|_| {
+            let (gh2, pre, state) = (gh2.clone(), pre.clone(), state.clone());
+            tokio::spawn(async move { gh2.finish(Some(&pre), "c", &state, now).await.is_ok() })
+        }).collect();
+        let mut won = 0;
+        for r in runs {
+            won += usize::from(r.await.unwrap());
+        }
+        assert_eq!((won, gh2.held().len()), (1, 1), "racing replays still make one session");
+    }
+
+    #[tokio::test]
+    async fn spent_states_are_forgotten_only_by_their_own_age() {
+        let (gh, _) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
+        let now = Instant::now();
+        let (state, pre, _) = begin(&gh, now);
+        assert!(gh.finish(Some(&pre), "c", &state, now).await.is_ok());
+        for _ in 0..2000 {
+            let (u, _) = gh.begin(now).unwrap();
+            assert!(gh.finish(None, "c", &query(&u)["state"], now).await.is_err());
+        }
+        assert_eq!(gh.spent_guard(now).len(), 1);
+        assert!(gh.spent_guard(now + STATE_TTL).is_empty());
     }
 
     #[tokio::test]
@@ -1052,35 +1148,60 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    #[test]
-    fn one_ipv6_network_counts_as_one_address() {
-        let gh = GitHubGate::new(config("19499098"));
-        let now = Instant::now();
-        for i in 0..50 {
-            gh.begin(&format!("2001:db8:1:2::{i:x}"), now).unwrap();
+    fn from(ip: &str, fetch: Option<(&str, &str)>) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", HeaderValue::from_str(ip).unwrap());
+        if let Some((dest, mode)) = fetch {
+            h.insert("sec-fetch-dest", HeaderValue::from_str(dest).unwrap());
+            h.insert("sec-fetch-mode", HeaderValue::from_str(mode).unwrap());
         }
-        gh.begin("2001:db8:1:3::1", now).unwrap();
-        let p = gh.pending.lock().unwrap();
-        assert_eq!(p.values().filter(|v| v.ip == "2001:db8:1:2::/64").count(), PENDING_PER_ADDRESS);
-        assert_eq!(p.len(), PENDING_PER_ADDRESS + 1);
-        assert_eq!(address_key("::ffff:203.0.113.5"), "203.0.113.5");
-        assert_eq!(address_key("203.0.113.5"), "203.0.113.5");
+        h
     }
 
-    #[test]
-    fn one_address_cannot_fill_the_pending_sign_ins() {
-        let gh = GitHubGate::new(config("19499098"));
+    async fn start_from(gh: &Arc<GitHubGate>, ip: &str, fetch: Option<(&str, &str)>) -> Response {
+        start(State(gh.clone()), from(ip, fetch)).await
+    }
+
+    fn started(res: &Response) -> (String, String) {
+        assert_eq!(res.status(), StatusCode::FOUND);
+        let to = res.headers()[header::LOCATION].to_str().unwrap().to_owned();
+        let line = res.headers()[header::SET_COOKIE].to_str().unwrap();
+        let pre = line.strip_prefix(&format!("{PRE_COOKIE}=")).unwrap().split(';').next().unwrap().to_owned();
+        assert_eq!(pre_cookie(Some(&pre)).to_str().unwrap(), line);
+        (query(&to)["state"].clone(), pre)
+    }
+
+    #[tokio::test]
+    async fn starts_from_the_owner_s_address_or_anywhere_cannot_stop_his_sign_in() {
+        let (gh, _) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
+        let gh = Arc::new(gh);
         let now = Instant::now();
-        let (_, owner_pre) = gh.begin("203.0.113.1", now).unwrap();
-        for _ in 0..50 {
-            gh.begin("198.51.100.66", now).unwrap();
+        let (state, pre) = started(&start_from(&gh, "2001:db8:1:2::1", Some(("document", "navigate"))).await);
+        for i in 0..200 {
+            started(&start_from(&gh, &format!("2001:db8:1:2::{:x}", i + 2), None).await);
+            started(&start_from(&gh, "2001:db8:1:2::1", None).await);
         }
-        let p = gh.pending.lock().unwrap();
-        assert_eq!(p.values().filter(|v| v.ip == "198.51.100.66").count(), PENDING_PER_ADDRESS);
-        assert!(p.values().any(|v| v.pre == digest(&owner_pre)), "the owner's sign-in is still there");
-        drop(p);
-        gh.begin("198.51.100.67", now + STATE_TTL).unwrap();
-        assert_eq!(gh.pending.lock().unwrap().len(), 1, "old ones expire after {}s", STATE_TTL.as_secs());
+        for i in 0..1000 {
+            started(&start_from(&gh, &format!("198.51.{}.{}", i / 250, i % 250 + 1), None).await);
+        }
+        assert!(gh.spent_guard(now).is_empty(), "a start keeps nothing on the server");
+        assert!(matches!(gh.finish(Some(&pre), "c", &state, now).await.unwrap(), Finished::Signed { .. }));
+    }
+
+    #[tokio::test]
+    async fn only_a_page_navigation_starts_a_sign_in() {
+        let gh = Arc::new(GitHubGate::new(config("19499098")));
+        for fetch in [("image", "no-cors"), ("script", "no-cors"), ("empty", "cors"), ("empty", "no-cors"), ("iframe", "navigate"), ("frame", "navigate"), ("document", "no-cors"), ("style", "no-cors")] {
+            let res = start_from(&gh, "203.0.113.1", Some(fetch)).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{fetch:?}");
+            assert!(res.headers().get(header::SET_COOKIE).is_none() && res.headers().get(header::LOCATION).is_none(), "{fetch:?}");
+        }
+        let mut only_dest = HeaderMap::new();
+        only_dest.insert("sec-fetch-dest", HeaderValue::from_static("image"));
+        let res = start(State(gh.clone()), only_dest).await;
+        assert!(res.status() == StatusCode::FORBIDDEN && res.headers().get(header::SET_COOKIE).is_none());
+        started(&start_from(&gh, "203.0.113.1", Some(("document", "navigate"))).await);
+        started(&start_from(&gh, "203.0.113.1", None).await);
     }
 
     #[tokio::test]
@@ -1126,6 +1247,6 @@ mod tests {
         let res = c.post(format!("{base}/api/monitor/thing")).header(header::COOKIE, format!("{COOKIE}={alone}")).send().await.unwrap();
         assert_eq!(res.status().as_u16(), 401, "unconfigured means no github sessions at all");
         assert!(!off.reader(&standalone_headers(&alone), Instant::now()));
-        assert!(off.begin("198.51.100.1", Instant::now()).is_err());
+        assert!(off.begin(Instant::now()).is_err());
     }
 }
