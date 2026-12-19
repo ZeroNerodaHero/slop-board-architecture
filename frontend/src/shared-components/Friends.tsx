@@ -645,7 +645,7 @@ function AsksRow({ side, open }: { side: PanelSide; open: boolean }) {
             <RiUserAddLine size={18} />
             <UnreadBadge count={waiting} id="friends-asks-count" />
           </span>
-          {open && <span className={cn('min-w-0 flex-1 truncate text-sm', mirrored && 'text-right')}>friend requests</span>}
+          {open && <span className={cn('min-w-0 flex-1 truncate text-left text-sm', mirrored && 'text-right')}>friend requests</span>}
         </button>
       </Tooltip>
     </div>
