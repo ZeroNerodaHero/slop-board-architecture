@@ -1,5 +1,5 @@
-import { RiDeleteBinLine, RiExternalLinkLine, RiForbidLine, RiLockLine, RiLockUnlockLine, RiPushpinLine, RiUnpinLine } from '@remixicon/react';
-import { useCallback, useEffect, useState } from 'react';
+import { RiArrowLeftSLine, RiDeleteBinLine, RiExternalLinkLine, RiForbidLine, RiLockLine, RiLockUnlockLine, RiPushpinLine, RiUnpinLine } from '@remixicon/react';
+import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError, type Board, type BoardThread, closeThread, flagThread, listBoards, listThreads, MAIN_SITE, restoreThread, type ThreadFlag } from './api';
 import { ago, exact } from './audit-words';
@@ -26,6 +26,93 @@ function useWide() {
     return () => m.removeEventListener('change', sync);
   }, []);
   return wide;
+}
+
+const WIDTH_KEY = 'admin.board-sheet.width';
+const COLLAPSED_KEY = 'admin.board-sheet.collapsed';
+const WIDTH_MIN = 320;
+const WIDTH_MAX = 800;
+const WIDTH_START = 400;
+const THREADS_MIN = 480;
+const STEP = 16;
+
+const clampWidth = (w: number) => Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, w)));
+
+function savedWidth(): number {
+  const w = Number(localStorage.getItem(WIDTH_KEY));
+  return Number.isFinite(w) && w > 0 ? clampWidth(w) : WIDTH_START;
+}
+
+function useSheetLayout() {
+  const [width, setWidth] = useState(savedWidth);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1');
+  useEffect(() => localStorage.setItem(WIDTH_KEY, String(width)), [width]);
+  useEffect(() => localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0'), [collapsed]);
+  return { width, setWidth, collapsed, setCollapsed };
+}
+
+function SheetHandle({ width, onWidth, room }: { width: number; onWidth: (w: number) => void; room: () => number }) {
+  const [drag, setDrag] = useState<{ x: number; w: number } | null>(null);
+  const fit = (w: number) => Math.max(WIDTH_MIN, Math.min(clampWidth(w), room() - THREADS_MIN));
+  const down = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag({ x: e.clientX, w: width });
+  };
+  const move = (e: PointerEvent<HTMLDivElement>) => {
+    if (drag) onWidth(fit(drag.w + drag.x - e.clientX));
+  };
+  const key = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? STEP * 4 : STEP;
+    const next =
+      e.key === 'ArrowLeft' ? width + step : e.key === 'ArrowRight' ? width - step : e.key === 'Home' ? WIDTH_MIN : e.key === 'End' ? WIDTH_MAX : null;
+    if (next === null) return;
+    e.preventDefault();
+    onWidth(fit(next));
+  };
+  return (
+    <Tooltip content={drag ? null : 'drag to resize'}>
+      <div
+        id="sheet-resize"
+        role="separator"
+        tabIndex={0}
+        aria-label="resize settings"
+        aria-orientation="vertical"
+        aria-controls="board-sheet"
+        aria-valuemin={WIDTH_MIN}
+        aria-valuemax={WIDTH_MAX}
+        aria-valuenow={width}
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={() => setDrag(null)}
+        onPointerCancel={() => setDrag(null)}
+        onKeyDown={key}
+        className={cn(
+          'absolute -left-1 bottom-0 top-0 w-2 cursor-col-resize touch-none select-none hover:bg-primaryBlue/40 focus-visible:bg-primaryBlue focus-visible:outline-none',
+          drag && 'bg-primaryBlue'
+        )}
+      />
+    </Tooltip>
+  );
+}
+
+function SheetBar({ unsaved, onOpen }: { unsaved: number; onOpen: () => void }) {
+  return (
+    <button
+      id="sheet-expand"
+      type="button"
+      aria-expanded={false}
+      aria-controls="board-sheet"
+      onClick={onOpen}
+      className="relative flex w-10 flex-1 flex-col items-center gap-2 border-l border-primaryStroke bg-backgroundSecondary/55 pt-3.5 text-sm font-semibold text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue"
+    >
+      <RiArrowLeftSLine aria-hidden size={16} />
+      <span className="[writing-mode:vertical-rl]">settings</span>
+      <span aria-hidden className={cn('h-1.5 w-1.5', unsaved > 0 && 'bg-primaryBlue')} />
+      {unsaved > 0 && <span className="sr-only">{unsaved} unsaved</span>}
+    </button>
+  );
 }
 
 function useBoard(slug: string, onRefused: () => void) {
@@ -173,6 +260,8 @@ export function BoardThreads({ slug, onRefused }: { slug: string; onRefused: () 
   const [filter, setFilter] = useState('');
   const [pane, setPane] = useState<Pane>('threads');
   const [edits, setEdits] = useState<Edits>({});
+  const sheet = useSheetLayout();
+  const grid = useRef<HTMLDivElement>(null);
   const { fail, notice } = useFail(onRefused, 'thread-fail');
   const refreshAll = () => {
     threads.refresh();
@@ -315,7 +404,11 @@ export function BoardThreads({ slug, onRefused }: { slug: string; onRefused: () 
           </button>
         ))}
       </div>
-      <div className="grid lg:grid-cols-[minmax(0,1fr)_25rem]">
+      <div
+        ref={grid}
+        className="grid"
+        style={wide ? { gridTemplateColumns: sheet.collapsed ? 'minmax(0,1fr) auto' : `minmax(0,1fr) max(${WIDTH_MIN}px, min(${sheet.width}px, calc(100% - ${THREADS_MIN}px)))` } : undefined}
+      >
         <section id="threads-page" aria-label="threads" className={cn('flex min-w-0 flex-col px-5 pt-3.5 max-lg:px-3.5', pane !== 'threads' && 'max-lg:hidden')}>
           <div className="mb-2 flex min-h-[1.875rem] items-center gap-2.5">
             <h2 className="border-l-2 border-primaryBlue pl-2 text-sm font-semibold max-lg:hidden">threads</h2>
@@ -340,7 +433,21 @@ export function BoardThreads({ slug, onRefused }: { slug: string; onRefused: () 
             </Button>
           </footer>
         </section>
-        <BoardSheet board={b} categories={board.categories} edits={edits} onEdit={setEdits} hidden={pane !== 'settings'} onSaved={board.refresh} onRefused={onRefused} />
+        <div className="relative flex min-w-0 flex-col max-lg:contents">
+          {wide && !sheet.collapsed && <SheetHandle width={sheet.width} onWidth={sheet.setWidth} room={() => grid.current?.clientWidth ?? WIDTH_MAX + THREADS_MIN} />}
+          {wide && sheet.collapsed && <SheetBar unsaved={unsaved} onOpen={() => sheet.setCollapsed(false)} />}
+          <BoardSheet
+            board={b}
+            categories={board.categories}
+            edits={edits}
+            onEdit={setEdits}
+            hidden={pane !== 'settings'}
+            collapsed={wide && sheet.collapsed}
+            onCollapse={() => sheet.setCollapsed(true)}
+            onSaved={board.refresh}
+            onRefused={onRefused}
+          />
+        </div>
       </div>
       {banning && <ThreadBan slug={slug} thread={banning} onClose={() => setBanning(null)} onDone={() => setBanning(null)} onRefused={onRefused} />}
       {dialog}

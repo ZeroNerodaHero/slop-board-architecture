@@ -1,3 +1,4 @@
+import { RiArrowRightSLine } from '@remixicon/react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 
 import { addBan, addNews, ApiError, type BanAsk, type BanScope, type Board, type BoardFields, type BoardThread, createBoard, listPosts, type NewsFields, type NewsItem, patchBoard, patchNews } from './api';
@@ -366,6 +367,8 @@ export function BoardSheet({
   edits,
   onEdit,
   hidden,
+  collapsed,
+  onCollapse,
   onSaved,
   onRefused
 }: {
@@ -374,6 +377,8 @@ export function BoardSheet({
   edits: Edits;
   onEdit: (e: Edits) => void;
   hidden: boolean;
+  collapsed: boolean;
+  onCollapse: () => void;
   onSaved: () => void;
   onRefused: () => void;
 }) {
@@ -422,9 +427,21 @@ export function BoardSheet({
   );
 
   return (
-    <aside id="board-sheet" aria-label="settings" className={cn('flex min-w-0 flex-col bg-backgroundSecondary/55 lg:border-l lg:border-primaryStroke', hidden && 'max-lg:hidden')}>
+    <aside id="board-sheet" aria-label="settings" className={cn('flex min-w-0 flex-1 flex-col bg-backgroundSecondary/55 lg:border-l lg:border-primaryStroke', hidden && 'max-lg:hidden', collapsed && 'lg:hidden')}>
       <div className="flex h-12 shrink-0 items-center gap-2 border-primaryStroke px-4 lg:border-b max-lg:sticky max-lg:bottom-0 max-lg:order-last max-lg:h-auto max-lg:border-t max-lg:bg-backgroundSecondary max-lg:pb-[calc(0.5rem+env(safe-area-inset-bottom))] max-lg:pt-2">
-        <h2 className="mr-auto border-l-2 border-primaryBlue pl-2 text-sm font-semibold max-lg:hidden">settings</h2>
+        <h2 className="mr-auto border-l-2 border-primaryBlue pl-2 text-sm font-semibold max-lg:hidden">
+          <button
+            id="sheet-collapse"
+            type="button"
+            aria-expanded={!collapsed}
+            aria-controls="board-sheet"
+            onClick={onCollapse}
+            className="-my-1 flex items-center gap-0.5 rounded-control py-1 pr-1 hover:text-primaryBlue focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+          >
+            settings
+            <RiArrowRightSLine aria-hidden size={16} />
+          </button>
+        </h2>
         <span className="max-lg:mr-auto">
           <Status count={dirty.size} bad={bad.size > 0} savedAt={savedAt} />
         </span>
