@@ -912,6 +912,8 @@ pub(crate) mod tests {
         pub(crate) answer: Arc<Mutex<Option<u16>>>,
         pub(crate) logouts: Arc<AtomicUsize>,
         pub(crate) mods: Arc<Mutex<Vec<Value>>>,
+        pub(crate) stats: Arc<Mutex<Option<(String, String)>>>,
+        pub(crate) github_ids: Arc<Mutex<Vec<u64>>>,
     }
 
     impl Admin {
@@ -934,6 +936,23 @@ pub(crate) mod tests {
             let name = self.tokens.lock().unwrap().get(token).cloned()?;
             let level = self.users.lock().unwrap().get(&name)?.1;
             (level != "none").then_some((name, level))
+        }
+
+        async fn by_ticket(&self, ticket: &str, call: &str) -> Result<(String, &'static str), StatusCode> {
+            let Some((url, token)) = self.stats.lock().unwrap().clone() else { return Err(StatusCode::UNAUTHORIZED) };
+            let res = reqwest::Client::new().post(format!("{url}/github-ticket")).bearer_auth(token).json(&json!({ "ticket": ticket })).send().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+            if !res.status().is_success() {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+            let v: Value = res.json().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+            if v["call"] != call {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+            let id = v["id"].as_u64().ok_or(StatusCode::BAD_GATEWAY)?;
+            if !self.github_ids.lock().unwrap().contains(&id) {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            Ok((format!("gh:{}", v["login"].as_str().unwrap_or("")), "edit"))
         }
 
         fn mint(&self, name: &str) -> String {
@@ -1024,8 +1043,13 @@ pub(crate) mod tests {
                             return r;
                         }
                         let bearer = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
-                        let Some((name, level)) = e.holder(bearer) else {
-                            return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "signed out", "need": "login" }))).into_response();
+                        let held = match bearer.strip_prefix(crate::monitor_mod::TICKET_PREFIX) {
+                            Some(ticket) => e.by_ticket(ticket, &crate::monitor_mod::call_of(method.as_str(), &format!("/api/shared/mod/{rest}"), &body)).await,
+                            None => e.holder(bearer).ok_or(StatusCode::UNAUTHORIZED),
+                        };
+                        let (name, level) = match held {
+                            Ok(h) => h,
+                            Err(code) => return (code, Json(json!({ "error": if code == StatusCode::FORBIDDEN { "no access to this site" } else { "signed out" }, "need": "login" }))).into_response(),
                         };
                         let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                         let ip = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();

@@ -1,19 +1,22 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use sqlx::Row as _;
 use uuid::Uuid;
 
-use crate::accounts::{Level, Row};
+use crate::accounts::Level;
 use crate::audit::line;
 use crate::cap::unlogged;
 use crate::shared::{holder, no_access, signed_out};
+use crate::stats_github::Ticket;
 use crate::{private, App, Refusal};
 
 pub(crate) const CHANNEL: &str = "mod:allow";
@@ -29,6 +32,10 @@ pub(crate) const ALREADY: &str = "already allowed";
 pub(crate) const NOT_FOUND: &str = "not found";
 pub(crate) const LIFTED: &str = "already lifted";
 pub(crate) const TOO_MANY: &str = "too many changes, wait a bit";
+pub(crate) const TICKET_PREFIX: &str = "stats-gh.";
+pub(crate) const CALL_HEADER: &str = "x-stats-ticket-call";
+const MAX_CALL_BODY: usize = 16 * 1024;
+pub(crate) const TICKETS_PER_MINUTE: i64 = 240;
 const MAX_NOTE: usize = 200;
 const MAX_QUERY: usize = 64;
 const SHOWN: i64 = 200;
@@ -50,14 +57,78 @@ pub(crate) fn writes_key(id: Uuid) -> String {
     format!("adminsite:modwrites:{id}")
 }
 
-async fn caller(app: &App, headers: &HeaderMap, write: bool) -> Result<Row, Refusal> {
-    let Some(token) = bearer(headers) else { return Err(signed_out()) };
-    let row = holder(app, token).await?;
-    allowed(row.stats, write)?;
-    if write && app.kv.bump(&writes_key(row.id), 60).await? > WRITES_PER_MINUTE {
+pub(crate) fn github_writes_key(id: u64) -> String {
+    format!("adminsite:modwrites:gh:{id}")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mark {
+    Account(Uuid),
+    GitHub(u64),
+}
+
+#[derive(Debug)]
+pub(crate) struct Caller {
+    pub(crate) username: String,
+    pub(crate) stats: Level,
+    pub(crate) mark: Mark,
+}
+
+pub(crate) fn call_of(method: &str, path: &str, body: &[u8]) -> String {
+    format!("{method} {path} {:x}", Sha256::digest(body))
+}
+
+pub(crate) async fn bind_call(req: Request, next: Next) -> Response {
+    let (mut parts, body) = req.into_parts();
+    parts.headers.remove(CALL_HEADER);
+    if !bearer(&parts.headers).is_some_and(|t| t.starts_with(TICKET_PREFIX)) {
+        return next.run(Request::from_parts(parts, body)).await;
+    }
+    let Ok(raw) = axum::body::to_bytes(body, MAX_CALL_BODY).await else {
+        return Refusal(StatusCode::PAYLOAD_TOO_LARGE, "too big", "body").into_response();
+    };
+    let Ok(call) = HeaderValue::from_str(&call_of(parts.method.as_str(), parts.uri.path(), &raw)) else {
+        return signed_out().into_response();
+    };
+    parts.headers.insert(CALL_HEADER, call);
+    next.run(Request::from_parts(parts, axum::body::Body::from(raw))).await
+}
+
+async fn by_ticket(app: &App, headers: &HeaderMap, ticket: &str) -> Result<Caller, Refusal> {
+    if ticket.len() != 64 || !ticket.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(signed_out());
+    }
+    let Some(asked) = headers.get(CALL_HEADER).and_then(|v| v.to_str().ok()) else { return Err(signed_out()) };
+    if app.kv.bump(&format!("adminsite:modtickets:{}", crate::auth::client_ip(headers)), 60).await? > TICKETS_PER_MINUTE {
         return Err(Refusal(StatusCode::TOO_MANY_REQUESTS, TOO_MANY, "retry"));
     }
-    Ok(row)
+    match app.stats_github.redeem(ticket).await {
+        Ticket::Held { call, .. } if call != asked => Err(signed_out()),
+        Ticket::Held { id, .. } if !app.github.cfg.allows(id) => Err(no_access()),
+        Ticket::Held { id, login, .. } => Ok(Caller { username: format!("gh:{login}"), stats: Level::Edit, mark: Mark::GitHub(id) }),
+        Ticket::Refused => Err(signed_out()),
+        Ticket::Down => Err(Refusal(StatusCode::SERVICE_UNAVAILABLE, "stats didn't answer", "retry")),
+    }
+}
+
+async fn caller(app: &App, headers: &HeaderMap, write: bool) -> Result<Caller, Refusal> {
+    let Some(token) = bearer(headers) else { return Err(signed_out()) };
+    let who = match token.strip_prefix(TICKET_PREFIX) {
+        Some(ticket) => by_ticket(app, headers, ticket).await?,
+        None => {
+            let row = holder(app, token).await?;
+            Caller { username: row.username, stats: row.stats, mark: Mark::Account(row.id) }
+        }
+    };
+    allowed(who.stats, write)?;
+    let key = match who.mark {
+        Mark::Account(id) => writes_key(id),
+        Mark::GitHub(id) => github_writes_key(id),
+    };
+    if write && app.kv.bump(&key, 60).await? > WRITES_PER_MINUTE {
+        return Err(Refusal(StatusCode::TOO_MANY_REQUESTS, TOO_MANY, "retry"));
+    }
+    Ok(who)
 }
 
 fn masked4(a: Ipv4Addr, bits: u8) -> Ipv4Addr {
@@ -198,9 +269,12 @@ async fn publish(app: &App, what: &'static str) {
     });
 }
 
-fn stamp(entry: &mut Value, row: &Row) {
+fn stamp(entry: &mut Value, row: &Caller) {
     entry["site"] = json!("stats");
-    entry["account_id"] = json!(row.id);
+    match row.mark {
+        Mark::Account(id) => entry["account_id"] = json!(id),
+        Mark::GitHub(id) => entry["github_id"] = json!(id),
+    }
 }
 
 pub(crate) async fn summary(State(app): State<App>, headers: HeaderMap) -> Result<Response, Refusal> {
@@ -553,6 +627,131 @@ mod tests {
         let err = ip_ban_lift(State(app.clone()), bearing(&editor), Path(7)).await.unwrap_err();
         assert_eq!(err.0, StatusCode::TOO_MANY_REQUESTS, "one budget for every write");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    type Held = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Value>>>;
+
+    async fn fake_monitor(token: &'static str, held: Held) -> String {
+        let route = move |h: HeaderMap, body: axum::body::Bytes| {
+            let held = held.clone();
+            async move {
+                if h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) != Some(&format!("Bearer {token}")) {
+                    return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "token refused" }))).into_response();
+                }
+                let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                match held.lock().unwrap().remove(v["ticket"].as_str().unwrap_or("")) {
+                    Some(answer) => Json(answer).into_response(),
+                    None => (StatusCode::UNAUTHORIZED, Json(json!({ "error": "signed out" }))).into_response(),
+                }
+            }
+        };
+        let monitor = axum::Router::new().route("/github-ticket", axum::routing::post(route));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, monitor).await.unwrap() });
+        format!("http://{addr}/github-ids")
+    }
+
+    async fn served(app: App) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = crate::router(app);
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    fn ticket(held: &Held, id: u64, login: &str, call: String) -> String {
+        let t = crate::github::random_hex();
+        held.lock().unwrap().insert(t.clone(), json!({ "id": id, "login": login, "call": call, "level": "edit" }));
+        format!("{TICKET_PREFIX}{t}")
+    }
+
+    async fn error_of(res: reqwest::Response) -> (u16, String) {
+        let status = res.status().as_u16();
+        (status, res.json::<Value>().await.unwrap()["error"].as_str().unwrap_or("").to_owned())
+    }
+
+    #[tokio::test]
+    async fn a_stats_github_ticket_is_redeemed_with_the_ops_token_bound_to_its_call_and_checked_against_admins_list() {
+        let (mut app, dir) = test_app();
+        let held: Held = Default::default();
+        let ops = "pl-ops-token-0123456789";
+        app.stats_github = crate::stats_github::Client::new(Some(fake_monitor(ops, held.clone()).await), ops);
+        let kv = app.kv.clone();
+        let base = served(app.clone()).await;
+        let c = reqwest::Client::new();
+        let summary = "/api/shared/mod/summary";
+        let allow = "/api/shared/mod/allow";
+        let entry = serde_json::to_vec(&json!({ "entry": "203.0.113.9", "note": "office" })).unwrap();
+        let get = |path: &str, bearer: &str| c.get(format!("{base}{path}")).bearer_auth(bearer).send();
+        let post = |path: &str, bearer: &str, body: Vec<u8>| c.post(format!("{base}{path}")).bearer_auth(bearer).header("content-type", "application/json").body(body).send();
+        let past_the_gate = (503, "database is busy".to_owned());
+
+        let t = ticket(&held, crate::BILLY, "ZeroNerodaHero", call_of("GET", summary, b""));
+        assert_eq!(error_of(get(summary, &t).await.unwrap()).await, past_the_gate, "an id on admin's own list reads");
+        assert_eq!(error_of(get(summary, &t).await.unwrap()).await, (401, "signed out".to_owned()), "a ticket is spent once");
+
+        let t = ticket(&held, crate::BILLY, "ZeroNerodaHero", call_of("POST", allow, &entry));
+        assert_eq!(error_of(post(allow, &t, entry.clone()).await.unwrap()).await, past_the_gate, "and writes");
+        assert_eq!(kv.bump(&github_writes_key(crate::BILLY), 60).await.unwrap(), 2, "the write counted against the github id's own budget");
+
+        let t = ticket(&held, crate::BILLY, "ZeroNerodaHero", call_of("GET", summary, b""));
+        assert_eq!(error_of(post(allow, &t, entry.clone()).await.unwrap()).await, (401, "signed out".to_owned()), "a read's ticket can't write");
+        let t = ticket(&held, crate::BILLY, "ZeroNerodaHero", call_of("POST", allow, &entry));
+        let other = serde_json::to_vec(&json!({ "entry": "198.51.100.0/24" })).unwrap();
+        assert_eq!(error_of(post(allow, &t, other.clone()).await.unwrap()).await, (401, "signed out".to_owned()), "another body");
+        let t = ticket(&held, crate::BILLY, "ZeroNerodaHero", call_of("POST", "/api/shared/mod/allow/3/remove", b""));
+        assert_eq!(error_of(post("/api/shared/mod/ip-bans/3/lift", &t, vec![]).await.unwrap()).await, (401, "signed out".to_owned()), "another path");
+        let t = ticket(&held, crate::BILLY, "ZeroNerodaHero", call_of("POST", allow, &entry));
+        let forged = c.post(format!("{base}{allow}")).bearer_auth(&t).header(CALL_HEADER, call_of("POST", allow, &entry)).header("content-type", "application/json").body(other).send().await.unwrap();
+        assert_eq!(error_of(forged).await, (401, "signed out".to_owned()), "a call header from outside is replaced");
+
+        let t = ticket(&held, 42, "pl-stranger", call_of("GET", summary, b""));
+        assert_eq!(error_of(get(summary, &t).await.unwrap()).await, (403, crate::accounts::NO_ACCESS.to_owned()), "an id stats vouches for but admin's list lacks");
+        let t = ticket(&held, 42, "pl-stranger", call_of("POST", allow, &entry));
+        assert_eq!(error_of(post(allow, &t, entry.clone()).await.unwrap()).await.0, 403);
+
+        let unknown = format!("{TICKET_PREFIX}{}", crate::github::random_hex());
+        assert_eq!(error_of(get(summary, &unknown).await.unwrap()).await, (401, "signed out".to_owned()), "a ticket the monitor never made");
+        assert_eq!(error_of(get(summary, &format!("{TICKET_PREFIX}abc")).await.unwrap()).await, (401, "signed out".to_owned()));
+        assert_eq!(error_of(c.get(format!("{base}{summary}")).send().await.unwrap()).await, (401, "signed out".to_owned()), "no bearer");
+        assert_eq!(error_of(get(summary, &crate::github::random_hex()).await.unwrap()).await, (401, "signed out".to_owned()), "an admin token admin does not hold");
+
+        let t = ticket(&held, crate::BILLY, "bad login!", call_of("GET", summary, b""));
+        assert_eq!(error_of(get(summary, &t).await.unwrap()).await, (503, "stats didn't answer".to_owned()), "a malformed answer is refused");
+
+        for _ in 0..TICKETS_PER_MINUTE {
+            kv.bump("adminsite:modtickets:198.51.100.99", 60).await.unwrap();
+        }
+        let t = ticket(&held, crate::BILLY, "ZeroNerodaHero", call_of("GET", summary, b""));
+        let busy = c.get(format!("{base}{summary}")).bearer_auth(&t).header("x-forwarded-for", "198.51.100.99").send().await.unwrap();
+        assert_eq!(error_of(busy).await, (429, TOO_MANY.to_owned()), "ticket redemptions are limited per address before the monitor is asked");
+        assert!(held.lock().unwrap().values().any(|v| v["call"] == call_of("GET", summary, b"")), "the monitor was never asked");
+
+        let mut wrong = app.clone();
+        wrong.stats_github = crate::stats_github::Client::new(Some(fake_monitor(ops, held.clone()).await), "pl-wrong-token-0123456789");
+        let wrong_base = served(wrong).await;
+        let t = ticket(&held, crate::BILLY, "ZeroNerodaHero", call_of("POST", allow, &entry));
+        let res = c.post(format!("{wrong_base}{allow}")).bearer_auth(&t).header("content-type", "application/json").body(entry.clone()).send().await.unwrap();
+        assert_eq!(error_of(res).await, (503, "stats didn't answer".to_owned()), "the monitor refused admin's token: nothing passes");
+
+        let mut down = app.clone();
+        down.stats_github = crate::stats_github::Client::new(Some("http://127.0.0.1:1/github-ids".into()), ops);
+        let down_base = served(down).await;
+        let t = ticket(&held, crate::BILLY, "ZeroNerodaHero", call_of("GET", summary, b""));
+        assert_eq!(error_of(c.get(format!("{down_base}{summary}")).bearer_auth(&t).send().await.unwrap()).await, (503, "stats didn't answer".to_owned()), "monitor down: refused");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_github_write_is_stamped_with_its_id_and_never_an_account() {
+        let gh = Caller { username: "gh:ZeroNerodaHero".into(), stats: Level::Edit, mark: Mark::GitHub(crate::BILLY) };
+        let mut entry = line(&gh.username, &HeaderMap::new(), "mod.allow.add");
+        stamp(&mut entry, &gh);
+        assert_eq!((entry["actor"].clone(), entry["github_id"].clone(), entry["site"].clone()), (json!("gh:ZeroNerodaHero"), json!(crate::BILLY), json!("stats")));
+        assert!(entry.get("account_id").is_none());
+        assert!(crate::accounts::clean_name("gh:zeroneroda").is_err(), "no password account can be named like a github actor");
+        assert_ne!(github_writes_key(1), writes_key(Uuid::from_u128(1)));
     }
 
     #[test]

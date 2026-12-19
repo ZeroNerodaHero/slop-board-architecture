@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -9,39 +9,104 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use reqwest::Method;
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 
-use crate::monitor_gate::{client_ip, refuse, token, Gate, Level, Relayed, SIGN_IN_FIRST, UNREACHABLE};
+use crate::github_gate::{Editor, GitHubGate};
+use crate::monitor_gate::{client_ip, refuse, token, Gate, Level, Relayed, SIGN_IN_FIRST, TOO_MANY, UNREACHABLE};
 
 pub(crate) const NEEDS_ACCOUNT: &str = "needs a stats account";
 pub(crate) const VIEW_ONLY: &str = "view only";
 pub(crate) const NO_IP: &str = "no ip seen";
+pub(crate) const TICKET_PREFIX: &str = "stats-gh.";
+pub(crate) const TICKET_TTL: Duration = Duration::from_secs(30);
+const MAX_TICKETS: usize = 1000;
 const MAX_BODY: usize = 4096;
 const MAX_FIELD: usize = 256;
 
-async fn pass(gate: &Gate, headers: &HeaderMap, ip: &str, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>) -> Response {
+#[derive(Default)]
+pub(crate) struct Tickets(Mutex<HashMap<[u8; 32], Bound>>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Bound {
+    pub(crate) id: u64,
+    pub(crate) login: String,
+    pub(crate) call: String,
+    until: Instant,
+}
+
+pub(crate) fn call_of(method: &str, path: &str, body: &[u8]) -> String {
+    format!("{method} {path} {:x}", Sha256::digest(body))
+}
+
+impl Tickets {
+    pub(crate) fn mint(&self, id: u64, login: &str, call: String, now: Instant) -> Option<String> {
+        let ticket = crate::github_gate::random_hex();
+        let mut t = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        t.retain(|_, b| b.until > now);
+        if t.len() >= MAX_TICKETS {
+            return None;
+        }
+        t.insert(Sha256::digest(ticket.as_bytes()).into(), Bound { id, login: login.to_owned(), call, until: now + TICKET_TTL });
+        Some(ticket)
+    }
+
+    pub(crate) fn redeem(&self, ticket: &str, now: Instant) -> Option<Bound> {
+        let key: [u8; 32] = Sha256::digest(ticket.as_bytes()).into();
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(&key).filter(|b| b.until > now)
+    }
+}
+
+pub(crate) struct Moderation {
+    pub(crate) gate: Arc<Gate>,
+    pub(crate) github: Arc<GitHubGate>,
+    pub(crate) tickets: Arc<Tickets>,
+}
+
+fn answered(write: bool, who: &str, path: &str, code: StatusCode, v: Value) -> Response {
+    if write && code.is_success() {
+        log::info!("{who} changed mod{path} from stats");
+    }
+    (code, Json(v)).into_response()
+}
+
+async fn pass(m: &Moderation, headers: &HeaderMap, ip: &str, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>) -> Response {
     let now = Instant::now();
     let write = method == Method::POST;
-    let Some((admin, username, level)) = gate.account(headers, now) else {
+    let account = m.gate.account(headers, now);
+    let by_account = account.as_ref().is_some_and(|(_, _, level)| !write || *level == Level::Edit);
+    if let (false, Ok(Editor::GitHub { id, login, .. })) = (by_account, m.github.check(headers, now)) {
+        let Some(accounts) = m.gate.accounts() else { return refuse(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE) };
+        let who = format!("gh:{login}");
+        let to = format!("/api/shared/mod{path}");
+        let Ok(sent) = body.as_ref().map(serde_json::to_vec).transpose() else { return refuse(StatusCode::BAD_REQUEST, "want json") };
+        let call = call_of(method.as_str(), &to, sent.as_deref().unwrap_or_default());
+        let Some(ticket) = m.tickets.mint(id, &login, call, now) else { return refuse(StatusCode::TOO_MANY_REQUESTS, TOO_MANY) };
+        let ticket = format!("{TICKET_PREFIX}{ticket}");
+        return match accounts.relay(method, &to, &ticket, query, body, ip).await {
+            Relayed::Answer(StatusCode::UNAUTHORIZED, _) => {
+                log::warn!("{who}: admin refused the stats github ticket for mod{path}");
+                refuse(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE)
+            }
+            Relayed::Answer(code, v) => answered(write, &who, path, code, v),
+            Relayed::Down => refuse(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE),
+        };
+    }
+    let Some((admin, username, level)) = account else {
         return refuse(StatusCode::FORBIDDEN, NEEDS_ACCOUNT);
     };
     if write && level != Level::Edit {
         return refuse(StatusCode::FORBIDDEN, VIEW_ONLY);
     }
-    let Some(accounts) = gate.accounts() else { return refuse(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE) };
+    let Some(accounts) = m.gate.accounts() else { return refuse(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE) };
     match accounts.relay(method, &format!("/api/shared/mod{path}"), &admin, query, body, ip).await {
         Relayed::Answer(StatusCode::UNAUTHORIZED, _) => {
             if let Some(mine) = token(headers) {
-                gate.close(&mine);
+                m.gate.close(&mine);
             }
             log::info!("{username}: admin no longer holds this stats session");
             refuse(StatusCode::UNAUTHORIZED, SIGN_IN_FIRST)
         }
-        Relayed::Answer(code, v) => {
-            if write && code.is_success() {
-                log::info!("{username} changed mod{path} from stats");
-            }
-            (code, Json(v)).into_response()
-        }
+        Relayed::Answer(code, v) => answered(write, &username, path, code, v),
         Relayed::Down => refuse(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE),
     }
 }
@@ -77,57 +142,57 @@ pub(crate) fn seen_ip(ip: &str) -> Option<String> {
     ip.parse::<IpAddr>().ok().map(|a| a.to_string())
 }
 
-pub(crate) async fn summary(State(gate): State<Arc<Gate>>, req: Request) -> Response {
+pub(crate) async fn summary(State(m): State<Arc<Moderation>>, req: Request) -> Response {
     let ip = client_ip(&req);
-    pass(&gate, req.headers(), &ip, Method::GET, "/summary", &[], None).await
+    pass(&m, req.headers(), &ip, Method::GET, "/summary", &[], None).await
 }
 
-pub(crate) async fn allow_list(State(gate): State<Arc<Gate>>, req: Request) -> Response {
+pub(crate) async fn allow_list(State(m): State<Arc<Moderation>>, req: Request) -> Response {
     let ip = client_ip(&req);
-    pass(&gate, req.headers(), &ip, Method::GET, "/allow", &[], None).await
+    pass(&m, req.headers(), &ip, Method::GET, "/allow", &[], None).await
 }
 
-pub(crate) async fn allow_add(State(gate): State<Arc<Gate>>, req: Request) -> Response {
+pub(crate) async fn allow_add(State(m): State<Arc<Moderation>>, req: Request) -> Response {
     let ip = client_ip(&req);
     let headers = req.headers().clone();
-    let m = match form(req).await {
+    let fields = match form(req).await {
         Ok(m) => m,
         Err(res) => return res,
     };
-    pass(&gate, &headers, &ip, Method::POST, "/allow", &[], Some(picked(&m, &["entry", "cidr", "user", "note"]))).await
+    pass(&m, &headers, &ip, Method::POST, "/allow", &[], Some(picked(&fields, &["entry", "cidr", "user", "note"]))).await
 }
 
-pub(crate) async fn allow_me(State(gate): State<Arc<Gate>>, req: Request) -> Response {
+pub(crate) async fn allow_me(State(m): State<Arc<Moderation>>, req: Request) -> Response {
     let ip = client_ip(&req);
     let headers = req.headers().clone();
-    let m = match form(req).await {
+    let fields = match form(req).await {
         Ok(m) => m,
         Err(res) => return res,
     };
     let Some(mine) = seen_ip(&ip) else { return refuse(StatusCode::BAD_REQUEST, NO_IP) };
-    let mut body = picked(&m, &["note"]);
+    let mut body = picked(&fields, &["note"]);
     body["cidr"] = json!(mine);
-    pass(&gate, &headers, &ip, Method::POST, "/allow", &[], Some(body)).await
+    pass(&m, &headers, &ip, Method::POST, "/allow", &[], Some(body)).await
 }
 
-pub(crate) async fn allow_remove(State(gate): State<Arc<Gate>>, Path(id): Path<i64>, req: Request) -> Response {
+pub(crate) async fn allow_remove(State(m): State<Arc<Moderation>>, Path(id): Path<i64>, req: Request) -> Response {
     let ip = client_ip(&req);
-    pass(&gate, req.headers(), &ip, Method::POST, &format!("/allow/{id}/remove"), &[], None).await
+    pass(&m, req.headers(), &ip, Method::POST, &format!("/allow/{id}/remove"), &[], None).await
 }
 
-pub(crate) async fn ip_bans(State(gate): State<Arc<Gate>>, Query(q): Query<HashMap<String, String>>, req: Request) -> Response {
+pub(crate) async fn ip_bans(State(m): State<Arc<Moderation>>, Query(q): Query<HashMap<String, String>>, req: Request) -> Response {
     let ip = client_ip(&req);
-    pass(&gate, req.headers(), &ip, Method::GET, "/ip-bans", &kept(&q, &["q"]), None).await
+    pass(&m, req.headers(), &ip, Method::GET, "/ip-bans", &kept(&q, &["q"]), None).await
 }
 
-pub(crate) async fn ip_ban_lift(State(gate): State<Arc<Gate>>, Path(id): Path<i64>, req: Request) -> Response {
+pub(crate) async fn ip_ban_lift(State(m): State<Arc<Moderation>>, Path(id): Path<i64>, req: Request) -> Response {
     let ip = client_ip(&req);
-    pass(&gate, req.headers(), &ip, Method::POST, &format!("/ip-bans/{id}/lift"), &[], None).await
+    pass(&m, req.headers(), &ip, Method::POST, &format!("/ip-bans/{id}/lift"), &[], None).await
 }
 
-pub(crate) async fn blocks(State(gate): State<Arc<Gate>>, Query(q): Query<HashMap<String, String>>, req: Request) -> Response {
+pub(crate) async fn blocks(State(m): State<Arc<Moderation>>, Query(q): Query<HashMap<String, String>>, req: Request) -> Response {
     let ip = client_ip(&req);
-    pass(&gate, req.headers(), &ip, Method::GET, "/blocks", &kept(&q, &["kind", "since"]), None).await
+    pass(&m, req.headers(), &ip, Method::GET, "/blocks", &kept(&q, &["kind", "since"]), None).await
 }
 
 #[cfg(test)]
