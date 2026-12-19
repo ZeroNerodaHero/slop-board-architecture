@@ -19,6 +19,15 @@ export function ago(iso: string, now: number): string {
   return `${days} ${days === 1 ? 'day' : 'days'} ago`;
 }
 
+export function agoShort(iso: string, now: number): string {
+  const mins = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000));
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
+
 const LONG_MONTH = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 
 export function monthOf(iso: string): string {

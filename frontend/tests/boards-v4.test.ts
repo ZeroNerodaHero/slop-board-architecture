@@ -349,7 +349,24 @@ test('board files follow repo rules', () => {
 test('board and home files this branch touches do not animate', () => {
   const touched = [
     ...['BoardPage.tsx', 'FileCard.tsx', 'attach-order.ts', 'attach-row.tsx', 'strip.tsx', 'ThreadPage.tsx', 'ThreadSidebar.tsx', 'catalog.tsx', 'compose.tsx', 'data.ts', 'failure.tsx', 'files.ts', 'human.tsx', 'image.ts', 'index-page.tsx', 'patch.ts', 'prefs.tsx', 'quotes.tsx', 'stage.tsx', 'thread-preview.tsx', 'thread-row.tsx'].map((name) => `app/board/${name}`),
-    ...['HomePage.tsx', 'NewsPage.tsx', 'boards-feed.tsx', 'bulletin.tsx', 'bulletin-classifieds.tsx', 'bulletin-service.ts', 'bulletin-terminal.tsx', 'bulletin-window.ts', 'feed-hold.ts', 'side.tsx'].map((name) => `app/home/${name}`)
+    ...['HomePage.tsx', 'NewsPage.tsx', 'bulletin.tsx', 'bulletin-classifieds.tsx', 'bulletin-service.ts', 'bulletin-terminal.tsx', 'bulletin-window.ts', 'feed-hold.ts', 'side.tsx'].map((name) => `app/home/${name}`)
   ]
   for (const path of touched) assert.doesNotMatch(read(path), /animate-|transition-|active:scale/, path)
+  const feedMotion = feed.match(/animate-[\w-]+|transition-[\w-]+|active:scale/g)
+  assert.deepEqual(feedMotion, ['animate-feed-in'])
+  assert.match(feed, /arrived\.has\(post\.postId\) && 'motion-safe:animate-feed-in'/)
+})
+
+test('home news and new posts are dense table rows with slots kept from first paint', () => {
+  assert.match(feed, /const NEW_ROWS = 14\n/)
+  assert.match(feed, /const NEWS_ROWS = 12\n/)
+  assert.match(feed, /const PHONE_NEW_ROWS = 8\n/)
+  assert.match(feed, /const PHONE_NEWS_ROWS = 4\n/)
+  assert.match(feed, /const ROW = 'h-6 shrink-0 odd:bg-backgroundSecondary max-md:h-8'/)
+  assert.match(feed, /NEW_SLOTS\.map\(\(slot\) =>/)
+  assert.match(feed, /NEWS_SLOTS\.map\(\(slot\) =>/)
+  assert.match(feed, /<li key=\{`slot-\$\{slot\}`\} aria-hidden className=\{cn\(EMPTY_ROW, phone\)\} \/>/)
+  assert.match(feed, /<Ago short at=\{post\.at\} \/>/)
+  assert.match(feed, /<Ago short at=\{item\.publishedAt\} \/>/)
+  assert.doesNotMatch(feed, /h-\[4\.75rem\]/)
 })
