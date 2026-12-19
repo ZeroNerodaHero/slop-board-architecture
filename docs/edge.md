@@ -115,6 +115,12 @@ api answers the `<title>`, description, Open Graph and Twitter tags:
   the card is the centred one: `#0f1115`, a black fade from 0 to 55% over the
   bottom 40%, the profile picture (else the generated face) as a 280 px circle at y 280 with a 6 px ring, and the name
   in Geist Bold 64 px centred 56 px above the foot.
+- `/board/<slug>`: `/<slug>/ on nodentity` (`/<slug>/ on nodentity (new board)` with no threads), the
+  description, category, thread and post counts and the latest subject (`Latest: “…”`) cut to 150,
+  theme-color in the board colour, and `/api/og/board/<slug>.<png|jpg>?v=<hash>` (jpg when a recent
+  thread has a picture, png otherwise). The hash covers `BOARD_RENDER`, the board's words, hue, counts
+  and its 4 recent threads. An archived or missing board gets the site card word for word. Thread pages
+  (`/board/<slug>/<thread>`) still get the site card.
 - anything else: the site card: `nodentity`, the description, theme-color `#4f8bff` and
   `/api/og/site.jpg?v=<hash>`. The hash covers `SITE_RENDER` and the live numbers drawn on it.
 
@@ -146,7 +152,17 @@ name, the exact member count and the about; a join or leave changes the url, and
 well under a second. `GROUP_RENDER` is in the group `?v=` hash; bump it when
 the group card changes so Discord refetches.
 
-Images (`/api/og/site.<png|jpg>`, `/api/og/groups/<name>.<png|jpg>`, `/api/og/about/<name>.<png|jpg>`):
+Board cards (`board_svg`): the board colour with the site hatch and the site girl at 42% on the right
+under a 18% wash of the board tint, the site icon top right, `/<slug>/` on an ink box (150, 132 or 110 px
+by length, shrunk then cut to fit), the description, and an ink box with the category and counts. Below
+on ink: `RECENT THREADS`, the board url, and up to 4 tiles of the newest bumped threads (sunk last): the
+thread's lead picture (only a public picture that is not nsfw, graphic or removed) with an `IMG` tag, or
+a bury on hatched stripes. A bury on an anonymous thread is seeded by `<slug>/<thread number>`, never the
+poster; only a thread posted under an account shows that account's bury. With no threads the strip is
+one dashed box: the board's bury (seed `/<slug>/`), `No threads yet` and the counts. `BOARD_RENDER` is in
+the `?v=` hash; bump it when the board card changes.
+
+Images (`/api/og/site.<png|jpg>`, `/api/og/groups/<name>.<png|jpg>`, `/api/og/about/<name>.<png|jpg>`, `/api/og/board/<slug>.<png|jpg>`):
 
 - the extension picks the format, and the card is always sent in it, so `Content-Type` and the head's
   `og:image:type` agree. png is written at the best compression with adaptive filters; jpeg starts at
