@@ -1,10 +1,10 @@
-import { RiCheckLine, RiCloseLine, RiEqualizer2Line, RiImageLine, RiLayoutGridLine, RiListUnordered } from '@remixicon/react'
+import { RiCheckLine, RiCloseLine, RiEqualizer2Line, RiLayoutGridLine, RiListUnordered } from '@remixicon/react'
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { BoardError, failureOf } from '@/app/board/failure'
 import { useFilters } from '@/app/board/prefs'
-import { type BoardSort, type BoardView, setNoImages, setSort, setView, useViewPrefs } from '@/app/board/view-prefs'
+import { type BoardSort, type BoardView, setSort, setView, useViewPrefs } from '@/app/board/view-prefs'
 import { wordOk } from '@/contracts/board-filters'
 import { MOBILE_QUERY } from '@/infra/mobile'
 import { buttonClassName } from '@/shared-components/Button'
@@ -39,7 +39,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
   const button = useRef<HTMLButtonElement | null>(null)
   const pop = useRef<HTMLDivElement | null>(null)
   useStackedWindow(pop, 'board-view', open)
-  const on = filters.words.length > 0 || prefs.noImages || prefs.sort !== 'bump'
+  const on = filters.words.length > 0 || prefs.sort !== 'bump'
   const next = word.trim().toLowerCase()
   const bad = next !== '' && !wordOk(next)
 
@@ -126,7 +126,6 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
 
   const reset = () => {
     setSort('bump')
-    setNoImages(false)
     filters.words.forEach((item) => void run(item, false))
   }
 
@@ -208,25 +207,6 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
             </div>
             <div className={LINE} />
             <p className={HEAD}>filter</p>
-            <button
-              id={`${id}-no-images`}
-              type="button"
-              role="switch"
-              aria-checked={prefs.noImages}
-              onClick={() => setNoImages(!prefs.noImages)}
-              className={ROW}
-            >
-              <RiImageLine aria-hidden size={16} className="shrink-0 text-textSecondary" />
-              hide images
-              <span aria-hidden className={cn('relative ml-auto h-[18px] w-[30px] shrink-0 rounded-control', prefs.noImages ? 'bg-primaryBlue' : 'bg-secondaryStroke')}>
-                <span
-                  className={cn(
-                    'absolute left-0.5 top-0.5 h-3.5 w-3.5 rounded-control transition-transform duration-150',
-                    prefs.noImages ? 'translate-x-3 bg-background' : 'bg-textSecondary'
-                  )}
-                />
-              </span>
-            </button>
             <form
               className="px-1.5 pb-1.5 pt-1"
               onSubmit={(e) => {

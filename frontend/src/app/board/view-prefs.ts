@@ -8,14 +8,12 @@ export type BoardSort = 'bump' | 'new' | 'replies'
 export interface ViewPrefs {
   view: BoardView
   sort: BoardSort
-  noImages: boolean
 }
 
 export const VIEW_KEY = 'boards:view'
 export const SORT_KEY = 'boards:sort'
-export const IMAGES_KEY = 'boards:no-images'
 
-export const DEFAULT_PREFS: ViewPrefs = { view: 'catalog', sort: 'bump', noImages: false }
+export const DEFAULT_PREFS: ViewPrefs = { view: 'catalog', sort: 'bump' }
 
 const listeners = new Set<() => void>()
 let raw = ''
@@ -41,17 +39,17 @@ function write(key: string, value: string | null) {
 export function readViewPrefs(): ViewPrefs {
   const view = read(VIEW_KEY)
   const sort = read(SORT_KEY)
-  const images = read(IMAGES_KEY)
-  const key = `${view}|${sort}|${images}`
+  const key = `${view}|${sort}`
   if (key === raw) return snap
   raw = key
   snap = {
     view: view === 'list' ? 'list' : 'catalog',
-    sort: sort === 'new' || sort === 'replies' ? sort : 'bump',
-    noImages: images === '1'
+    sort: sort === 'new' || sort === 'replies' ? sort : 'bump'
   }
   return snap
 }
+
+write('boards:no-images', null)
 
 function emit() {
   listeners.forEach((fn) => fn())
@@ -60,7 +58,7 @@ function emit() {
 function subscribe(fn: () => void) {
   listeners.add(fn)
   const storage = (e: StorageEvent) => {
-    if (e.key === VIEW_KEY || e.key === SORT_KEY || e.key === IMAGES_KEY) fn()
+    if (e.key === VIEW_KEY || e.key === SORT_KEY) fn()
   }
   window.addEventListener('storage', storage)
   return () => {
@@ -79,11 +77,6 @@ export function setSort(sort: BoardSort) {
   emit()
 }
 
-export function setNoImages(on: boolean) {
-  write(IMAGES_KEY, on ? '1' : null)
-  emit()
-}
-
 export function useViewPrefs(): ViewPrefs {
   return useSyncExternalStore(subscribe, readViewPrefs, () => DEFAULT_PREFS)
 }
@@ -94,8 +87,7 @@ const ORDER: Record<Exclude<BoardSort, 'bump'>, (a: ThreadCard, b: ThreadCard) =
 }
 
 export function arrange(cards: ThreadCard[], prefs: ViewPrefs): ThreadCard[] {
-  const shown = prefs.noImages ? cards.map((card) => (card.thumb ? { ...card, thumb: null } : card)) : cards
-  if (prefs.sort === 'bump') return shown
+  if (prefs.sort === 'bump') return cards
   const by = ORDER[prefs.sort]
-  return [...shown].sort((a, b) => Number(b.sticky) - Number(a.sticky) || by(a, b))
+  return [...cards].sort((a, b) => Number(b.sticky) - Number(a.sticky) || by(a, b))
 }
