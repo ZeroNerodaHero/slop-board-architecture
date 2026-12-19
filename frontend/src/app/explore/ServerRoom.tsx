@@ -99,6 +99,7 @@ import { roomMembersOpenAtom } from '@/infra/atoms/settings-atoms';
 import { usePinnedPage } from '@/infra/keyboard';
 import { PHONE_SHELL, useIsMobile } from '@/infra/mobile';
 import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap';
+import { usesRow } from '@/infra/media-row';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
 import { cleanInk } from '@/infra/group-ink';
@@ -125,7 +126,7 @@ import { BuryWall } from '@/shared-components/bury-wall';
 import { GroupModHost, lineModItems, useCardMod } from '@/shared-components/GroupMod';
 import { PAGE_DIALOG, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, focusOnOpen, useSheetBack } from '@/shared-components/MobileSheet';
 import { BAR_BUTTON, when } from '@/shared-components/ChatLine';
-import { ChatImages, ChatPanel } from '@/shared-components/ChatPanel';
+import { ChatImages, ChatMedia, ChatPanel } from '@/shared-components/ChatPanel';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { TextNotice } from '@/shared-components/NoticeDialog';
@@ -417,15 +418,23 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
                         </button>
                       </Tooltip>
                       <MediaGallery line={{ from: pin.from, at: pin.at, images: pictures, video: pin.video }}>
-                        {pictures.length > 0 && (
-                          <div data-pin-pictures={pin.id} className="relative z-10">
-                            <ChatImages ids={pictures} sizes={pin.sizes} small />
+                        {usesRow(pictures, pin.video) ? (
+                          <div data-pin-pictures={pin.id} data-pin-video={pin.video ? pin.id : undefined} className="relative z-10">
+                            <ChatMedia ids={pictures} sizes={pin.sizes} video={pin.video} small />
                           </div>
-                        )}
-                        {pin.video && (
-                          <div data-pin-video={pin.id} className="relative z-10">
-                            <ChatVideoPlayer video={pin.video} small />
-                          </div>
+                        ) : (
+                          <>
+                            {pictures.length > 0 && (
+                              <div data-pin-pictures={pin.id} className="relative z-10">
+                                <ChatImages ids={pictures} sizes={pin.sizes} small />
+                              </div>
+                            )}
+                            {pin.video && (
+                              <div data-pin-video={pin.id} className="relative z-10">
+                                <ChatVideoPlayer video={pin.video} small />
+                              </div>
+                            )}
+                          </>
                         )}
                       </MediaGallery>
                       {pin.audio && (

@@ -48,9 +48,11 @@ import { BOARD_ACCEPT, boardKind, type BoardKind, DOC_ACCEPT, fileSize, PICTURE_
 import { Ago } from '@/app/board/clock'
 import { dropDraft, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, setDraftMediaId, subscribeDrafts, takeResume, thumbOf } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
-import { humanSlotNext, leadOf, leadsThread, noticeOf, ONE_CLIP, overFiles, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
+import { leadFirst, movedIn, orderBody, removedFrom, starred } from '@/app/board/attach-order'
+import { humanSlotNext, leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
 import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
+import { StarButton, TILE_HANDLE, useStrip } from '@/app/board/strip'
 import { ThreadPreview } from '@/app/board/thread-preview'
 import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
 import type { WriteBody } from '@/contracts/model'
@@ -80,6 +82,7 @@ import { clampWords, type ComposerFlash, READY } from '@/infra/composer-state'
 import { voiceClock } from '@/infra/attach-menu'
 import { isVpn, takeVpn, VPN_SHORT } from '@/infra/vpn'
 import { BusySpinner, shake, SHAKE } from '@/shared-components/Motion'
+import { DragHandle } from '@/shared-components/Reorderable'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { useVoiceRecorder, type RecordedClip, type VoiceRecorder } from '@/shared-components/useVoiceRecorder'
 import { WaveBars } from '@/shared-components/ChatAudioPlayer'
@@ -217,7 +220,7 @@ const isFile = (file: Held['file']): file is File => file instanceof File
 const live = new Map<string, File>()
 
 function heldOf(media: readonly DraftMedia[]): Held[] {
-  return media.map((item) => {
+  return leadFirst(media).map((item) => {
     const file = live.get(item.key)
     if (file) return { key: item.key, file, kind: item.kind, url: URL.createObjectURL(file), id: item.id, thumb: item.thumb }
     return { key: item.key, file: { name: item.name }, kind: item.kind, url: item.thumb ?? '', id: item.id, thumb: item.thumb, gone: !item.id }
@@ -232,7 +235,7 @@ function signOf(subject: string, text: string, files: readonly Held[]): string {
   return JSON.stringify([subject, text, files.map((item) => [item.key, item.id, !!item.thumb, !!item.gone])])
 }
 
-type Draft = Pick<WriteBody, 'text' | 'imageIds' | 'fileId' | 'audioId'>
+type Draft = Pick<WriteBody, 'text' | 'imageIds' | 'fileId' | 'audioId' | 'order' | 'primary'>
 
 type TakeToken = () => Promise<string | undefined>
 
@@ -386,7 +389,7 @@ function useDraft({
       if (pictures.length > room) setFlash({ kind: 'error', words: `${images} pictures at most`, at: Date.now() })
       else if (refused) setFlash({ kind: 'error', words: ONE_CLIP, at: Date.now() })
       else if (clear) setFlash(null)
-      return [...kept, ...fits]
+      return leadFirst([...kept, ...fits])
     })
   }, [images, single])
 
@@ -531,15 +534,10 @@ function useDraft({
   }
 
   const send = async (clip: RecordedClip | null, fresh: boolean, pressed: Shown) => {
-    const imageIds: string[] = []
-    let fileId: string | undefined
-    for (const item of files) {
-      const made = await upload(item, fresh)
-      if (item.kind === 'image') imageIds.push(made)
-      else fileId = made
-    }
+    const made: { kind: string; id: string }[] = []
+    for (const item of files) made.push({ kind: item.kind, id: await upload(item, fresh) })
     const audioId = clip ? await uploadClip(clip, fresh) : undefined
-    return onSend({ text: text.trim(), imageIds, fileId, audioId }, () => asAccountAt({ board, pressed, me: () => store.get(meAtom), onStale: freshMe }))
+    return onSend({ text: text.trim(), ...orderBody(made), audioId }, () => asAccountAt({ board, pressed, me: () => store.get(meAtom), onStale: freshMe }))
   }
 
   const publish = async (clip: RecordedClip | null) => {
@@ -619,9 +617,13 @@ function useDraft({
     setFiles((prev) => {
       const gone = prev.find((item) => item.key === key)
       if (gone) URL.revokeObjectURL(gone.url)
-      return prev.filter((item) => item.key !== key)
+      return removedFrom(prev, key)
     })
   }
+
+  const starFile = (key: string) => setFiles((prev) => starred(prev, key))
+
+  const moveFile = (key: string, to: number) => setFiles((prev) => movedIn(prev, key, to))
 
   const pictures: PendingPicture[] = files.flatMap((item) => (isFile(item.file) ? [{ key: item.key, file: item.file, previewUrl: item.url, status: 'ready' as const }] : []))
 
@@ -646,6 +648,8 @@ function useDraft({
     addFiles,
     paste,
     removeFile,
+    starFile,
+    moveFile,
     clearFiles,
     blank: blankNow,
     draftId,
@@ -687,10 +691,11 @@ function BoardComposer({
   place?: DraftPlace
   onSend: (draft: Draft, postAs: () => Promise<PostAsBody>) => Promise<unknown>
 }) {
-  const { account, me, shown, stored, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, over } =
+  const { account, me, shown, stored, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, starFile, moveFile, over } =
     useDraft({ mode, board, seed, take, keep, place, onSend })
   const textRef = useRef<ComposerElement | null>(null)
   const trayOpen = files.length > 0
+  const strip = useStrip(files, moveFile)
 
   useEffect(() => {
     onTray?.(trayOpen)
@@ -722,30 +727,38 @@ function BoardComposer({
     <div
       id={`${id}-tray`}
       data-tray={trayBelow ? 'below' : 'above'}
-      className="pointer-events-auto flex max-w-full gap-2 overflow-x-auto rounded-panel border border-primaryStroke bg-backgroundSecondary p-2"
+      {...strip.list}
+      className="pointer-events-auto relative flex max-w-full gap-2 overflow-x-auto rounded-panel border border-primaryStroke bg-backgroundSecondary p-2"
     >
-      {files.map((item) => (
-        <AttachTile key={item.key}>
-          {item.kind === 'image' && item.url ? (
-            <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
-          ) : item.kind === 'video' && isFile(item.file) ? (
-            <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-          ) : (
-            <span className="flex h-full w-full items-center justify-center px-1 text-center text-xs text-textSecondary">{item.file.name}</span>
-          )}
-          {item.gone && <GoneMark />}
-          <Tooltip content="remove">
-            <button
-              type="button"
-              aria-label="remove"
-              className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-control bg-background/85 text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
-              onClick={() => removeFile(item.key)}
-            >
-              <RiCloseLine aria-hidden size={14} />
-            </button>
-          </Tooltip>
-        </AttachTile>
-      ))}
+      {strip.order.flatMap((key) => {
+        const item = files.find((one) => one.key === key)
+        if (!item) return []
+        return (
+          <AttachTile key={item.key} {...strip.item(item.key)} data-media={item.kind} data-primary={strip.primary === item.key || undefined}>
+            {item.kind === 'image' && item.url ? (
+              <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
+            ) : item.kind === 'video' && isFile(item.file) ? (
+              <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+            ) : (
+              <span className="flex h-full w-full items-center justify-center px-1 text-center text-xs text-textSecondary">{item.file.name}</span>
+            )}
+            {item.gone && <GoneMark />}
+            {item.kind === 'image' && <StarButton id={`${id}-star-${item.key}`} primary={strip.primary === item.key} onStar={() => starFile(item.key)} />}
+            {strip.movable(item.key) && <DragHandle id={`${id}-drag-${item.key}`} {...strip.handle(item.key)} className={TILE_HANDLE} />}
+            <Tooltip content="remove">
+              <button
+                type="button"
+                aria-label="remove"
+                className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-control bg-background/85 text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+                onClick={() => removeFile(item.key)}
+              >
+                <RiCloseLine aria-hidden size={14} />
+              </button>
+            </Tooltip>
+          </AttachTile>
+        )
+      })}
+      {strip.status}
     </div>
   )
 
@@ -1052,8 +1065,8 @@ export function NewThreadDialog({
   const noSubject = !subject.trim()
   const badSubject = tried && noSubject
   const badLead = tried && !hasLead
-  const voiceLead = voiceOn && draft.files.length === 0 ? `voice ${voiceClock(recorder.elapsedMs).now}` : null
-  const lead = useMemo(() => leadOf(draft.files, voiceLead), [draft.files, voiceLead])
+  const voiceTile = voiceOn ? voiceClock(recorder.elapsedMs).now : null
+  const tiles = useMemo(() => previewRow(draft.files, voiceTile), [draft.files, voiceTile])
   const notice = noticeOf({
     vpn,
     failed: draft.flash ? clampWords(draft.flash.words) : null,
@@ -1216,6 +1229,8 @@ export function NewThreadDialog({
                 shakeAt={shakeAt}
                 onAdd={draft.addFiles}
                 onRemove={draft.removeFile}
+                onStar={draft.starFile}
+                onMove={draft.moveFile}
                 onClear={draft.clearFiles}
                 onRefuse={draft.fail}
                 onCalm={() => draft.setFlash(null)}
@@ -1228,7 +1243,7 @@ export function NewThreadDialog({
                 <FormatButton id="thread-format" className={FORMAT_BUTTON} />
               </div>
             </div>
-            <ThreadPreview boardTitle={boardTitle} subject={subject} text={draft.text} lead={lead} name={postName} />
+            <ThreadPreview boardTitle={boardTitle} subject={subject} text={draft.text} tiles={tiles} name={postName} />
           </div>
           <div
             data-tab={tab}
@@ -1430,6 +1445,8 @@ function ThreadMedia({
   shakeAt,
   onAdd,
   onRemove,
+  onStar,
+  onMove,
   onClear,
   onRefuse,
   onCalm
@@ -1441,6 +1458,8 @@ function ThreadMedia({
   shakeAt: number
   onAdd: TakeFiles
   onRemove: (key: string) => void
+  onStar: (key: string) => void
+  onMove: (key: string, to: number) => void
   onClear: () => void
   onRefuse: (words: string) => void
   onCalm: () => void
@@ -1449,6 +1468,7 @@ function ThreadMedia({
   const videoRef = useRef<HTMLInputElement | null>(null)
   const docRef = useRef<HTMLInputElement | null>(null)
   const [addingAt, setAddingAt] = useState<string | null>(null)
+  const strip = useStrip(files, onMove)
   const images = files.filter((item) => item.kind === 'image').length
   const doc = files.find((item) => item.kind !== 'image')
   const filled = files.length > 0 || voiceOn
@@ -1559,10 +1579,19 @@ function ThreadMedia({
             )}
           </div>
         ) : (
-          <div className="flex w-full items-center gap-2 overflow-x-auto overflow-y-hidden [scrollbar-width:thin]">
-            {files.map((item) =>
-              item.kind === 'image' || item.kind === 'video' ? (
-                <div key={item.key} data-media={item.kind} className={MEDIA_THUMB}>
+          <div {...strip.list} className="flex w-full items-center gap-2 overflow-x-auto overflow-y-hidden [scrollbar-width:thin]">
+            {strip.order.flatMap((key) => {
+              const item = files.find((one) => one.key === key)
+              if (!item) return []
+              const tools = (
+                <>
+                  {item.kind === 'image' && <StarButton id={`thread-star-${item.key}`} primary={strip.primary === item.key} onStar={() => onStar(item.key)} />}
+                  {strip.movable(item.key) && <DragHandle id={`thread-drag-${item.key}`} {...strip.handle(item.key)} className={TILE_HANDLE} />}
+                  <TileRemove onRemove={() => onRemove(item.key)} />
+                </>
+              )
+              return item.kind === 'image' || item.kind === 'video' ? (
+                <div key={item.key} {...strip.item(item.key)} data-media={item.kind} data-primary={strip.primary === item.key || undefined} className={cn(MEDIA_THUMB, strip.primary === item.key && 'border-primaryBlue')}>
                   {item.kind === 'image' ? (
                     <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
                   ) : (
@@ -1574,10 +1603,10 @@ function ThreadMedia({
                     </>
                   )}
                   {item.gone && <GoneMark />}
-                  <TileRemove onRemove={() => onRemove(item.key)} />
+                  {tools}
                 </div>
               ) : (
-                <div key={item.key} data-media={item.kind} className={MEDIA_CHIP}>
+                <div key={item.key} {...strip.item(item.key)} data-media={item.kind} className={cn(MEDIA_CHIP, strip.movable(item.key) && 'pl-8 max-md:pl-8')}>
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary">
                     <RiFileLine aria-hidden size={16} />
                   </span>
@@ -1586,10 +1615,10 @@ function ThreadMedia({
                     <span className="truncate font-code text-[11px] leading-3 text-textSecondary">{isFile(item.file) ? fileSize(item.file.size) : item.kind}</span>
                   </span>
                   {item.gone && <GoneMark />}
-                  <TileRemove onRemove={() => onRemove(item.key)} />
+                  {tools}
                 </div>
               )
-            )}
+            })}
             {voiceOn && recorder.clip && (
               <VoiceChip clip={recorder.clip}>
                 <TileRemove
@@ -1615,6 +1644,7 @@ function ThreadMedia({
             )}
           </div>
         )}
+        {strip.status}
       </div>
     </div>
   )
