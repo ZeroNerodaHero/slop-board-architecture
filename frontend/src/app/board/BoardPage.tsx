@@ -1,7 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { BoardHead, BoardSearchBox, NoThreads, ROW_HEIGHT, threadMatches, useBoardQuery } from '@/app/board/catalog'
-import { useNow } from '@/app/board/clock'
 import { NewThreadDialog } from '@/app/board/compose'
 import { boardColor, useArchive, useThreads } from '@/app/board/data'
 import { BoardError } from '@/app/board/failure'
@@ -15,29 +14,23 @@ import { allows } from '@/contracts/board-filters'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { Button } from '@/shared-components/Button'
 import { useFileDrop } from '@/shared-components/FileDrop'
+import { MediaView } from '@/shared-components/MediaView'
 import { cn } from '@/utils/cn'
 
 const MORE_PX = 600
 
-function BoardList({ slug, cards, color, total }: { slug: string; cards: ThreadCard[]; color: string; total: number | null }) {
-  const now = useNow()
+function BoardList({ cards, color, total }: { cards: ThreadCard[]; color: string; total: number | null }) {
+  const [shot, setShot] = useState<string | null>(null)
   if (cards.length === 0) return <NoThreads id="board-list-empty" total={total} className="mt-1" />
   return (
-    <ul id="board-list" className="min-h-0 flex-1 overflow-y-auto">
-      {cards.map((card) => (
-        <ThreadRow
-          key={card.slug}
-          href={`/board/${slug}/${card.slug}`}
-          at={card.bumpedAt}
-          now={now}
-          subject={card.subject}
-          body={card.excerpt}
-          thumb={card.thumb}
-          replies={card.replies}
-          color={color}
-        />
-      ))}
-    </ul>
+    <>
+      <ul id="board-list" className="flex min-h-0 flex-1 flex-col gap-2 pb-6 max-md:gap-1.5">
+        {cards.map((card) => (
+          <ThreadRow key={card.slug} card={card} color={color} onOpen={setShot} />
+        ))}
+      </ul>
+      {shot && <MediaView items={[{ kind: 'picture', id: shot }]} at={0} onClose={() => setShot(null)} />}
+    </>
   )
 }
 
@@ -165,7 +158,7 @@ export function BoardColumn({
           </Button>
         </div>
       )}
-      {listView ? <BoardList slug={slug} cards={shown} color={color} total={threads.failure ? null : threads.cards.length} /> : <div className={cn(open && 'flex min-h-0 flex-1 flex-col')}>{children}</div>}
+      {listView ? <BoardList cards={shown} color={color} total={threads.failure ? null : threads.cards.length} /> : <div className={cn(open && 'flex min-h-0 flex-1 flex-col')}>{children}</div>}
       </div>
       </div>
       {refused && <BoardError id="board-drop-refused" words={refused} onClose={() => setRefused(null)} />}
