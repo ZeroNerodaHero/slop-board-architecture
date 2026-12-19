@@ -269,23 +269,133 @@ fn scaled(n: i64, to: i64, from: i64) -> i64 {
     (n * to * 2 + from) / (from * 2)
 }
 
+fn fit_h(taken: &Taken, col: i64, row: i64, w: i64, want_h: i64, max_r: i64) -> Option<i64> {
+    let mut probe = Block { col, row, w, h: 1, ..Block::default() };
+    if !taken.free(&probe) {
+        return None;
+    }
+    let cap = want_h.min(max_r - row + 1);
+    let mut best = 1;
+    for hh in 2..=cap {
+        probe.row = row + hh - 1;
+        if taken.free(&probe) {
+            best = hh;
+        } else {
+            break;
+        }
+    }
+    Some(best)
+}
+
+fn place(r: &mut Block, out: &mut [Block], taken: &mut Taken, to: i64) -> bool {
+    let max_r = rows_max(to);
+    let start = r.row;
+    if start + r.h - 1 <= max_r {
+        for rr in start..=max_r - r.h + 1 {
+            r.row = rr;
+            if taken.free(r) {
+                return true;
+            }
+        }
+    }
+    for rr in start..=max_r {
+        if let Some(hh) = fit_h(taken, r.col, rr, r.w, r.h, max_r) {
+            r.row = rr;
+            r.h = hh;
+            return true;
+        }
+    }
+    let blockers: Vec<usize> = out
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.row + p.h - 1 == max_r && p.col < r.col + r.w && r.col < p.col + p.w)
+        .map(|(i, _)| i)
+        .collect();
+    if !blockers.is_empty() && blockers.iter().all(|&i| out[i].h > 1) {
+        for i in blockers {
+            taken.release(&out[i]);
+            out[i].h -= 1;
+            taken.take(&out[i]);
+        }
+        r.row = max_r;
+        r.h = 1;
+        return true;
+    }
+    for rr in (1..start).rev() {
+        if let Some(hh) = fit_h(taken, r.col, rr, r.w, r.h, max_r) {
+            r.row = rr;
+            r.h = hh;
+            return true;
+        }
+    }
+    for rr in (start..=max_r).chain((1..start).rev()) {
+        for cc in 1..=to {
+            let mut probe = Block { col: cc, row: rr, w: 1, h: 1, ..Block::default() };
+            if taken.free(&probe) {
+                let cap_w = r.w.min(to - cc + 1);
+                let mut best_w = 1;
+                for ww in 2..=cap_w {
+                    probe.col = cc + ww - 1;
+                    if taken.free(&probe) {
+                        best_w = ww;
+                    } else {
+                        break;
+                    }
+                }
+                let best_h = fit_h(taken, cc, rr, best_w, r.h, max_r).unwrap_or(1);
+                r.col = cc;
+                r.row = rr;
+                r.w = best_w;
+                r.h = best_h;
+                return true;
+            }
+        }
+    }
+    if let Some(i) = out.iter().enumerate().filter(|(_, p)| p.h > 1).max_by_key(|(_, p)| p.h).map(|(i, _)| i) {
+        taken.release(&out[i]);
+        out[i].h -= 1;
+        let freed_row = out[i].row + out[i].h;
+        let freed_col = out[i].col;
+        let freed_w = r.w.min(out[i].w);
+        taken.take(&out[i]);
+        r.col = freed_col;
+        r.row = freed_row;
+        r.w = freed_w;
+        r.h = 1;
+        return true;
+    }
+    if let Some(i) = out.iter().enumerate().filter(|(_, p)| p.w > 1).max_by_key(|(_, p)| p.w).map(|(i, _)| i) {
+        taken.release(&out[i]);
+        out[i].w -= 1;
+        let freed_col = out[i].col + out[i].w;
+        let freed_row = out[i].row;
+        taken.take(&out[i]);
+        r.col = freed_col;
+        r.row = freed_row;
+        r.w = 1;
+        r.h = 1;
+        return true;
+    }
+    false
+}
+
 fn rescaled(blocks: &[Block], from: i64, to: i64) -> Vec<Block> {
     let mut order: Vec<Block> = blocks.to_vec();
     order.sort_by_key(|b| (b.row, b.col));
     let mut taken = Taken::new(to);
     let mut out = Vec::with_capacity(order.len());
+    let max_r = rows_max(to);
+    let max_h = h_max(to);
     for b in order {
         let w = scaled(b.w, to, from).clamp(1, to);
-        let h = scaled(b.h, to, from).clamp(1, h_max(to));
+        let h = scaled(b.h, to, from).clamp(1, max_h);
         let col = (scaled(b.col - 1, to, from) + 1).clamp(1, to - w + 1);
-        let mut r = Block { col, row: (scaled(b.row - 1, to, from) + 1).max(1), w, h, ..b };
-        while r.row + r.h - 1 <= rows_max(to) && !taken.free(&r) {
-            r.row += 1;
-        }
-        if r.row + r.h - 1 <= rows_max(to) {
+        let row = (scaled(b.row - 1, to, from) + 1).clamp(1, max_r);
+        let mut r = Block { col, row, w, h, ..b };
+        if place(&mut r, &mut out, &mut taken, to) {
             taken.take(&r);
+            out.push(r);
         }
-        out.push(r);
     }
     out
 }
@@ -312,6 +422,12 @@ impl Taken {
     fn take(&mut self, b: &Block) {
         for i in self.at(b) {
             self.cells[i] = true;
+        }
+    }
+
+    fn release(&mut self, b: &Block) {
+        for i in self.at(b) {
+            self.cells[i] = false;
         }
     }
 }
@@ -1170,6 +1286,37 @@ mod tests {
         assert_eq!(rects(&page.blocks), vec![(1, 1, 16, 3), (1, 4, 8, 8), (9, 4, 8, 8)]);
         let ten: Doc = serde_json::from_value(json!({ "cols": 10, "blocks": [{ "id": "a", "kind": "divider", "col": 6, "row": 1, "w": 5, "h": 1 }] })).unwrap();
         assert_eq!(rects(&read_doc(&ten, &have).blocks), vec![(9, 1, 8, 2)]);
+    }
+
+    #[test]
+    fn rescaling_a_ten_column_page_keeps_every_block() {
+        let have = files();
+        let old: Doc = serde_json::from_value(json!({ "blocks": [
+            { "id": "img", "kind": "image", "file": 7, "col": 2, "row": 2, "w": 6, "h": 5 },
+            { "id": "head", "kind": "heading", "title": "hi", "col": 3, "row": 27, "w": 5, "h": 5 },
+            { "id": "gal", "kind": "gallery", "items": [{ "file": 7 }], "col": 4, "row": 36, "w": 6, "h": 20 },
+            { "id": "clip", "kind": "clip", "file": 9, "col": 5, "row": 62, "w": 5, "h": 20 },
+            { "id": "txt", "kind": "text", "md": "hi", "col": 2, "row": 66, "w": 3, "h": 20 },
+            { "id": "pan", "kind": "panel", "file": 7, "col": 2, "row": 97, "w": 1, "h": 3 }
+        ] }))
+        .unwrap();
+        let page = read_doc(&old, &have);
+        assert_eq!(page.cols, NEW_COLS);
+        let ids: Vec<&str> = page.blocks.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, vec!["img", "head", "gal", "clip", "txt", "pan"]);
+        for b in &page.blocks {
+            assert!(on_grid(b, page.cols), "off grid: {:?}", (b.id.as_str(), b.col, b.row, b.w, b.h));
+        }
+        for (i, a) in page.blocks.iter().enumerate() {
+            for b in &page.blocks[i + 1..] {
+                assert!(
+                    a.row + a.h <= b.row || b.row + b.h <= a.row || a.col + a.w <= b.col || b.col + b.w <= a.col,
+                    "overlap: {:?} vs {:?}",
+                    (a.id.as_str(), a.col, a.row, a.w, a.h),
+                    (b.id.as_str(), b.col, b.row, b.w, b.h)
+                );
+            }
+        }
     }
 
     #[test]
