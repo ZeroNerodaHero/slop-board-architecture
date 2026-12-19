@@ -1,5 +1,5 @@
 import { RiChat3Line, RiEyeLine } from '@remixicon/react'
-import { memo, useRef, type CSSProperties } from 'react'
+import { memo, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 
 import { greenLine } from '@/app/board/catalog'
@@ -18,15 +18,38 @@ const GAP = 6
 const BOX =
   'flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-none border border-primaryStroke bg-backgroundSecondary outline-none hover:border-secondaryStroke focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
 
-function Lines({ lines, clamp, lineH, className }: { lines: string[]; clamp: number; lineH: number; className?: string }) {
-  if (clamp <= 0 || lines.length === 0) return null
+function Lines({ lines, lineH, className }: { lines: string[]; lineH: number; className?: string }) {
+  const box = useRef<HTMLSpanElement>(null)
+  const [fit, setFit] = useState<{ rows: number; cut: boolean } | null>(null)
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    const measure = () => {
+      const rows = Math.floor(el.clientHeight / lineH)
+      const inner = el.firstElementChild
+      const cut = inner ? inner.scrollHeight > rows * lineH + 1 : false
+      setFit((was) => (was && was.rows === rows && was.cut === cut ? was : { rows, cut }))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [lineH, lines])
+  if (lines.length === 0) return null
+  const fade = fit?.cut ? 'linear-gradient(to bottom, black calc(100% - ' + lineH * 1.5 + 'px), transparent)' : undefined
   return (
-    <span className={cn('block min-w-0 overflow-hidden break-words', className)} style={{ maxHeight: clamp * lineH }}>
-      {lines.map((line, i) => (
-        <span key={i} className={cn('block', greenLine(line) && 'text-increase')} style={{ minHeight: lineH }}>
-          {line || '\u00a0'}
-        </span>
-      ))}
+    <span ref={box} className="block min-h-0 min-w-0 flex-1 overflow-hidden">
+      <span
+        className={cn('block min-w-0 overflow-hidden break-words', className)}
+        style={{ maxHeight: fit ? fit.rows * lineH : undefined, maskImage: fade, WebkitMaskImage: fade, visibility: fit && fit.rows === 0 ? 'hidden' : undefined }}
+      >
+        {lines.map((line, i) => (
+          <span key={i} className={cn('block', greenLine(line) && 'text-increase')} style={{ minHeight: lineH }}>
+            {line || '\u00a0'}
+          </span>
+        ))}
+      </span>
     </span>
   )
 }
@@ -97,7 +120,9 @@ const Display = memo(function Display({ item, place, w, h }: { item: BulletinIte
         ) : null}
         <span className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <span className="line-clamp-2 shrink-0 text-lg font-bold uppercase leading-6 tracking-tight text-textPrimary">{item.subject}</span>
-          <Lines lines={body} clamp={Math.max(1, Math.floor((tall ? textH - topH - 8 : textH) / 17))} lineH={17} className="mt-1 text-xs leading-[17px] text-textSecondary" />
+          <span className="mt-1 flex min-h-0 flex-1 flex-col">
+            <Lines lines={body} lineH={17} className="text-xs leading-[17px] text-textSecondary" />
+          </span>
         </span>
       </span>
       <Counts item={item} className="border-t border-primaryStroke px-2 py-0.5" />
@@ -136,11 +161,10 @@ const Ad = memo(function Ad({ item, place, w, h, phone }: { item: BulletinItem; 
   const posterH = mode === 'poster' ? Math.round(Math.max(36, avail - Math.min(count(textW), 2) * lineH - (count(textW) ? 6 : 0))) : 0
   const stackH = Math.round(avail * 0.5)
   const textH = mode === 'poster' ? avail - posterH - 6 : mode === 'grid' ? 0 : mode === 'stack' ? avail - stackH - 6 : avail
-  const clamp = Math.max(0, Math.floor(textH / lineH))
   const gridCount = Math.max(2, Math.min(pics.length, Math.floor((w - pad) / 90)))
   const posterCount = posterH < (w - pad) * 0.55 ? (wide ? 3 : 2) : 1
   const lead = pics[0]
-  const text = clamp > 0 && body.length ? <Lines lines={body} clamp={clamp} lineH={lineH} className={cn('text-textSecondary', phone ? 'text-xs' : 'text-[11px]')} /> : null
+  const text = textH >= lineH && body.length ? <Lines lines={body} lineH={lineH} className={cn('text-textSecondary', phone ? 'text-xs' : 'text-[11px]')} /> : null
   return (
     <Link to={'/board/' + item.board + '/' + item.slug} className={cn(BOX, 'p-1.5')} data-size={place.size}>
       {item.subject ? <span className={cn('line-clamp-2 shrink-0 font-bold leading-4 text-textPrimary', wide && !phone ? 'text-[13px]' : 'text-xs')}>{item.subject}</span> : null}
@@ -149,7 +173,7 @@ const Ad = memo(function Ad({ item, place, w, h, phone }: { item: BulletinItem; 
       ) : (
         <span className={cn('mt-0.5 flex min-h-0 flex-1 gap-2 overflow-hidden', mode === 'side' ? 'flex-row' : 'flex-col')}>
           {mode === 'stack' ? <Strip pics={pics} video={leadIsVideo(item)} count={Math.min(pics.length, 2)} className="w-full shrink-0" style={{ height: stackH }} /> : null}
-          {text ? <span className={cn('min-h-0 min-w-0 overflow-hidden', mode === 'side' ? 'flex-1' : 'shrink-0')}>{text}</span> : mode === 'side' ? <span className="flex-1" /> : null}
+          {text ? <span className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{text}</span> : mode === 'side' ? <span className="flex-1" /> : null}
           {mode === 'side' && lead ? (
             <span className="block h-full shrink-0" style={{ width: sideW }}>
               <Pic src={lead} lead video={leadIsVideo(item)} className="h-full w-full" />

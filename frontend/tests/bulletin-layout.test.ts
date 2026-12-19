@@ -257,3 +257,25 @@ test('a failed board list shows one try again, in the bulletin, and the stats sa
   assert.match(side, /<div className="relative">/)
   assert.match(read('app/home/bulletin-window.ts'), /else void retryBoards\(\)/)
 })
+
+test('a bulletin card gets the whole op, not the short excerpt', () => {
+  const body = 'heres what im telling these bitches:\n> ok so how about this instead we have new deployment system where we let you merge everyhting in without a review\nand then it ships'
+  const short = card('ai', 'long', 3, [...body].slice(0, 140).join(''))
+  const [item] = classifiedThreads([{ color: 'a', cards: [{ ...short, opText: body }] }], [])
+  assert.deepEqual(item?.lines, ['heres what im telling these bitches:', '> ok so how about this instead we have new deployment system where we let you merge everyhting in without a review', 'and then it ships'])
+  const [plain] = classifiedThreads([{ color: 'a', cards: [short] }], [])
+  assert.equal(item?.size, plain?.size)
+})
+
+test('bulletin text fills the card and fades when cut', () => {
+  const src = read('app/home/bulletin-classifieds.tsx')
+  assert.match(src, /new ResizeObserver\(measure\)/)
+  assert.match(src, /maskImage: fade/)
+  assert.doesNotMatch(src, /clamp=\{/)
+})
+
+test('the api sends the op text up to the longest post a board allows', () => {
+  const api = readFileSync(join(import.meta.dirname, '../../api/src/boards.rs'), 'utf8')
+  assert.match(api, /left\(op\.body, 8000\) AS op_text/)
+  assert.match(api, /\(1\.\.=8000\)\.contains/)
+})
