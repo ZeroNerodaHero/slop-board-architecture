@@ -3334,13 +3334,14 @@ async function deployChoiceMainEdge(browser) {
 
 async function deployChoiceMainPhoneWalk(browser) {
   const out = [];
-  for (const [width, height] of [[390, 844], [375, 548], [750, 800], [768, 1024], [900, 700]]) {
+  for (const [width, height, high] of [[390, 844], [375, 548], [500, 548], [500, 667], [750, 800], [768, 1024], [900, 700], [375, 548, true], [500, 548, true], [500, 667, true]]) {
     FAKE.reset({ me: 'github' });
     FAKE.setDeploys((d0) => { const d = tagged()(d0); return { ...d, machines: d.machines.map((m, i) => (i === 0 ? { ...m, pages: { ...m.pages, releases: [...m.pages.releases, ...Array.from({ length: 16 }, (_, k) => ({ seq: -1 - k, build: `e${k.toString(16)}`.padEnd(7, '0'), published_at: FAKE.at(86400 * (2 + k)), listed: 30, present: 30, bytes: 1000, new_files: 1, new_bytes: 10, current: false }))] } } : m)) }; });
     const { context, page, errors } = await open(browser, '#tab=deploys', { viewport: { width, height }, hasTouch: true, isMobile: width < 768 });
     try {
       await page.waitForSelector('#dp-builds .bdep:not(:disabled)', { timeout: 20000 });
       await page.waitForFunction(() => !document.querySelector('header.top.wait'), null, { timeout: 5000 });
+      if (high) await page.addStyleTag({ content: '.dpsec .slot-strip { display: none !important; }' });
       await page.waitForTimeout(700);
       const sel = '#dp-builds tr[data-build="ccccccc"] .bdep';
       const openAt = async (top) => {
@@ -3392,10 +3393,10 @@ async function deployChoiceMainPhoneWalk(browser) {
         await page.keyboard.press('Escape');
         await frames(page);
       }
-      expect(tried > 4 && opened === tried, `${width}x${height}: ${opened} of ${tried} positions opened`);
-      expect(!bad.length, `${width}x${height}: ${bad.slice(0, 4).join(' | ')}`);
+      expect(tried > 4 && opened === tried, `${width}x${height}${high ? ' high' : ''}: ${opened} of ${tried} positions opened`);
+      expect(!bad.length, `${width}x${height}${high ? ' high' : ''}: ${bad.slice(0, 4).join(' | ')}`);
       expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-      out.push(`${width}x${height}: ${opened} of ${tried} row positions opened, main never on send or include voice (sheet top ${Math.round(sheet.top)})`);
+      out.push(`${width}x${height}${high ? ' with the pane high' : ''}: ${opened} of ${tried} row positions opened, main never on send or include voice (sheet top ${Math.round(sheet.top)})`);
     } finally {
       await context.close();
     }
