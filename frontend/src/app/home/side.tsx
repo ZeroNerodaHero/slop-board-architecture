@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { useBoards } from '@/app/board/data'
 import { type Box, COUNT_CH, fit, type Listed, TAP, W } from '@/app/home/treemap'
 import { Tooltip } from '@/shared-components/Tooltip'
-import { counted } from '@/utils/count'
+import { compactCount, counted } from '@/utils/count'
 
 const GROUPS: { name: string; slugs: string[] }[] = [
   { name: 'japanese culture', slugs: ['anime'] },
@@ -90,12 +90,22 @@ function count(value: number | undefined): string {
   return value === undefined ? ' ' : value.toLocaleString('en-US')
 }
 
+const HERO = [
+  { size: 'text-5xl', short: false },
+  { size: 'text-4xl', short: false },
+  { size: 'text-3xl', short: false },
+  { size: 'text-2xl', short: false },
+  { size: 'text-2xl', short: true },
+  { size: 'text-xl', short: true }
+]
+
 export function HomeStats() {
   const listed = useBoards()
   const data = listed.data
   const failed = !data && !!listed.failure
   const heroRef = useRef<HTMLElement>(null)
-  const [tight, setTight] = useState(false)
+  const fitted = useRef(0)
+  const [step, setStep] = useState(0)
   const hero = { label: 'posts', value: data?.totals.posts }
   const rest = [
     { label: 'boards', value: data?.boards.length },
@@ -106,26 +116,33 @@ export function HomeStats() {
   const [seen, setSeen] = useState(hero.value)
   if (seen !== hero.value) {
     setSeen(hero.value)
-    if (tight) setTight(false)
+    if (step) setStep(0)
   }
   useLayoutEffect(() => {
     const el = heroRef.current
-    if (!el || tight) return
+    if (!el) return
     const measure = () => {
-      if (el.scrollWidth > el.clientWidth + 1) setTight(true)
+      if (fitted.current && fitted.current !== el.clientWidth) {
+        fitted.current = el.clientWidth
+        setStep(0)
+        return
+      }
+      fitted.current = el.clientWidth
+      if (el.scrollWidth > el.clientWidth + 1) setStep((at) => Math.min(at + 1, HERO.length - 1))
     }
     measure()
     const watch = new ResizeObserver(measure)
     watch.observe(el)
     return () => watch.disconnect()
-  }, [hero.value, tight])
+  }, [hero.value, step])
+  const shown = HERO[step] ?? HERO[0]!
   return (
     <div className="relative">
       <dl className="grid grid-cols-3 grid-rows-2 gap-2">
         <div className="col-span-1 row-span-2 flex min-w-0 flex-col justify-between rounded-card border border-secondaryStroke bg-backgroundTertiary px-3 py-2.5">
           <dt className="truncate font-code text-xs text-textSecondary">{hero.label}</dt>
-          <dd ref={heroRef} className={`min-w-0 max-w-full overflow-hidden font-code leading-none tabular-nums text-textPrimary ${tight ? 'text-4xl' : 'text-5xl'}`}>
-            {count(hero.value)}
+          <dd ref={heroRef} className={`min-w-0 max-w-full overflow-hidden font-code leading-none tabular-nums text-textPrimary ${shown.size}`}>
+            {shown.short && hero.value !== undefined ? compactCount(hero.value) : count(hero.value)}
           </dd>
         </div>
         {rest.map((stat) => (
