@@ -1065,6 +1065,7 @@ export function NewThreadDialog({
   const badLead = tried && !hasLead
   const voiceTile = voiceOn ? voiceClock(recorder.elapsedMs).now : null
   const tiles = useMemo(() => previewRow(draft.files, voiceTile), [draft.files, voiceTile])
+  const localOnly = typeof me !== 'string'
   const notice = noticeOf({
     vpn,
     failed: draft.flash ? clampWords(draft.flash.words) : null,
@@ -1243,17 +1244,31 @@ export function NewThreadDialog({
             </div>
             <ThreadPreview boardTitle={boardTitle} subject={subject} text={draft.text} tiles={tiles} name={postName} />
           </div>
-          <div className="relative flex shrink-0 flex-col items-center gap-2 border-t border-primaryStroke px-4 py-3 max-md:gap-1 max-md:pt-1 lg:grid lg:h-14 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-3.5 lg:py-0">
+          <div
+            className={cn(
+              'relative flex shrink-0 flex-col items-center gap-2 border-t border-primaryStroke px-4 py-3',
+              localOnly && 'max-md:gap-1 max-md:pt-1',
+              'lg:grid lg:h-14 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-3.5 lg:py-0'
+            )}
+          >
             <div id="thread-human-slot" aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
               {human.widget}
             </div>
-            <div className="flex h-[30px] w-full min-w-0 items-center justify-center">
+            <div
+              className={cn(
+                'flex h-[30px] w-full min-w-0 items-center justify-center',
+                !localOnly && 'max-lg:pointer-events-none max-lg:absolute max-lg:inset-x-0 max-lg:top-0 max-lg:h-6 max-lg:-translate-y-1/2 max-lg:px-4'
+              )}
+            >
               <div
                 id="thread-notice"
                 role="status"
                 className={cn(
-                  'inline-flex h-[30px] max-w-full items-center gap-2 rounded-control border px-2.5 font-code text-xs',
-                  notice?.tone === 'hint' ? 'border-primaryStroke text-textTertiary' : 'border-decrease/[0.45] bg-decrease/[0.08] text-decrease',
+                  'inline-flex h-[30px] max-w-full items-center gap-2 rounded-control border bg-backgroundSecondary px-2.5 font-code text-xs',
+                  !localOnly && 'max-lg:h-6',
+                  notice?.tone === 'hint'
+                    ? 'border-primaryStroke text-textTertiary'
+                    : 'border-decrease/[0.45] bg-[linear-gradient(rgb(var(--decrease)/0.08),rgb(var(--decrease)/0.08))] text-decrease',
                   !notice && 'invisible',
                   !notice && 'absolute'
                 )}
@@ -1263,7 +1278,11 @@ export function NewThreadDialog({
               </div>
               <div
                 id="thread-draft-status"
-                className={cn('flex min-w-0 items-center justify-center gap-3.5 whitespace-nowrap font-code text-xs text-textTertiary', notice && 'hidden')}
+                className={cn(
+                  'flex min-w-0 items-center justify-center gap-3.5 whitespace-nowrap font-code text-xs text-textTertiary',
+                  !localOnly && 'max-lg:h-6 max-lg:rounded-control max-lg:border max-lg:border-primaryStroke max-lg:bg-backgroundSecondary max-lg:px-2.5 max-lg:empty:hidden',
+                  notice && 'hidden'
+                )}
               >
                 {onNew && draft.saving && <span>saving...</span>}
                 {onNew && !draft.saving && draft.savedAt !== null && (
@@ -1271,7 +1290,7 @@ export function NewThreadDialog({
                     saved <Ago at={draft.savedAt} />
                   </span>
                 )}
-                {typeof me !== 'string' && (
+                {localOnly && (
                   <span className="inline-flex items-center gap-1.5">
                     <RiComputerLine aria-hidden size={14} className="shrink-0" />
                     this device only
