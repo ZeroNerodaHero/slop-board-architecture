@@ -86,6 +86,7 @@ import { WaveBars } from '@/shared-components/ChatAudioPlayer'
 import { barsOf, clockOf } from '@/infra/chat-audio'
 import { HUMAN_GONE, useHumanTokens } from '@/app/board/human'
 import { cn } from '@/utils/cn'
+import { TAB, TAB_OFF, TAB_ON } from '@/utils/tabs'
 
 const CHANGED = new PostAsChanged().message
 const freshMe = () => void reloadMe().then(identityChanged)
@@ -1127,7 +1128,7 @@ export function NewThreadDialog({
             <RiCloseLine size={16} aria-hidden />
           </Button>
         </div>
-        <div role="tablist" aria-label="new thread" className="flex h-11 shrink-0 gap-1 border-b border-primaryStroke px-3 max-md:h-12">
+        <div role="tablist" aria-label="new thread" className="flex h-11 shrink-0 items-end gap-1 border-b border-primaryStroke px-3 max-md:h-12">
           {(['new', 'drafts'] as const).map((name) => (
             <button
               key={name}
@@ -1137,8 +1138,9 @@ export function NewThreadDialog({
               aria-selected={tab === name}
               onClick={() => showTab(name)}
               className={cn(
-                '-mb-px flex items-center gap-2 rounded-control border-b-2 px-3 font-code text-[13px] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue',
-                tab === name ? 'border-primaryBlue text-textPrimary' : 'border-transparent text-textTertiary hover:text-textSecondary'
+                TAB,
+                'flex h-8 items-center gap-2 border-b py-0 font-code text-[13px] font-normal focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue max-md:h-11 bubble:mb-0 bubble:self-center',
+                tab === name ? TAB_ON : TAB_OFF
               )}
             >
               {name}
