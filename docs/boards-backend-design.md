@@ -759,6 +759,12 @@ Auth the target, signed in. Makes the two accounts friends (each follows the oth
 
 Auth the target, by cookie or account. 204.
 
+### POST /api/anon-requests/:id/cancel
+
+Auth the asker, by cookie or account. Deletes a pending ask. 204. 404 `no such ask`.
+
+Each ask to a post with an account is one `friend_ask` notification whose text is the ask id. Accept, decline and cancel delete it and send `notify_removed`, so every tab drops it.
+
 ### GET /api/anon-chats/:id
 
 Auth a member.
