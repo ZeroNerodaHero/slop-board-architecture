@@ -1,11 +1,13 @@
+import { RiCheckLine, RiLoader4Line } from '@remixicon/react';
 import { atom, useAtomValue } from 'jotai';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { api } from '@/infra/api';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
 import { store } from '@/infra/store';
 import { schemeOf } from '@/infra/theme';
 import { NoticeDialog } from '@/shared-components/NoticeDialog';
+import { cn } from '@/utils/cn';
 
 interface TurnstileConfig {
   enabled: boolean;
@@ -218,4 +220,29 @@ export function useTurnstile(id: string, buttonId: string) {
       />
     )
   };
+}
+
+interface HumanSlotProps {
+  id: string;
+  human: { token?: string; failed: boolean; widget: ReactNode };
+}
+
+export function HumanSlot({ id, human }: HumanSlotProps) {
+  const on = useAtomValue(turnstileConfigAtom)?.enabled;
+  const [slot] = useState(on !== false);
+  if (!slot) return human.widget;
+  return (
+    <div
+      id={id}
+      className={cn('relative h-[65px] overflow-hidden rounded-[min(var(--r-control),10px)] border', on ? 'border-primaryStroke bg-background' : 'border-transparent')}
+    >
+      {on && (
+        <div aria-hidden className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-textTertiary">
+          {human.token ? <RiCheckLine size={16} /> : !human.failed && <RiLoader4Line size={16} className="motion-safe:animate-spin" />}
+          {human.token ? 'human check passed' : !human.failed && "checking you're human"}
+        </div>
+      )}
+      <div className="relative -m-px w-[calc(100%+2px)] leading-none">{human.widget}</div>
+    </div>
+  );
 }

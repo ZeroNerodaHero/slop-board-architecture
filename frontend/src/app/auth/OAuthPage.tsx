@@ -18,7 +18,7 @@ import { Button } from '@/shared-components/Button';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { useTurnstile } from '@/shared-components/Turnstile';
+import { HumanSlot, useTurnstile } from '@/shared-components/Turnstile';
 import { INPUT } from '@/shared-components/input';
 import { BUTTON, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
@@ -332,8 +332,8 @@ function PickName() {
             {state === 'taken' && 'taken'}
           </span>
         </div>
-        <div className="mt-3 flex w-full flex-col">
-          {!gone && human.widget}
+        <div className="mt-3 flex w-full flex-col gap-3">
+          {!gone && <HumanSlot id="oauth-human-slot" human={human} />}
           {gone ? (
             <Button
               id="oauth-restart"
