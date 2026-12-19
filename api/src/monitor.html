@@ -5918,45 +5918,48 @@
     return changed;
   }
 
-  const SHEET = matchMedia('(max-width: 767px)');
-
-  function sheetTop() {
+  function promoteBox() {
     const d = document.getElementById('slot-promote');
-    if (!SHEET.matches || !d) return innerHeight;
+    if (!d) return null;
     const c = d.cloneNode(true);
-    c.style.cssText = 'display: block; position: fixed; visibility: hidden; left: 0; bottom: 0; pointer-events: none';
+    c.style.cssText = 'display: block; position: fixed; inset: 0; visibility: hidden; pointer-events: none';
     document.body.append(c);
-    const h = c.offsetHeight;
+    const q = c.getBoundingClientRect();
     c.remove();
-    return innerHeight - h;
+    return { l: q.left - 8, t: q.top - 8, r: q.right + 8, b: q.bottom + 8 };
   }
 
   function placeChoice(btn, menu, lifted) {
     const r = btn.getBoundingClientRect();
     const w = menu.offsetWidth, h = menu.offsetHeight;
     const main = menu.querySelector('.fitem[data-slot="main"]');
-    const mainB = main.offsetHeight + 4;
-    const floor = Math.min(innerHeight - 8, sheetTop() - 8);
-    const fitsBelow = r.bottom + 4 + h <= innerHeight - 8, fitsAbove = r.top - 4 - h >= 8;
-    menu.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - 8 - w))}px`;
-    const above = () => {
-      menu.append(...[...menu.children].reverse());
-      menu.style.top = `${r.top - 4 - h}px`;
-      return 'above';
-    };
-    if (fitsBelow && r.bottom + 4 + h <= floor) {
-      menu.style.top = `${r.bottom + 4}px`;
-      return 'below';
+    const mh = main.offsetHeight, offBelow = main.offsetTop, offAbove = h - main.offsetTop - mh;
+    const box = promoteBox();
+    const left = Math.max(8, Math.min(r.right - w, innerWidth - 8 - w));
+    const meets = (t, b) => !!box && left < box.r && box.l < left + w && t < box.b && box.t < b;
+    const fits = (top) => top >= 8 && top + h <= innerHeight - 8;
+    const belowTop = r.bottom + 4, aboveTop = r.top - 4 - h;
+    const tries = [
+      ['below', belowTop, true], ['above', aboveTop, true],
+      ['below', belowTop, false], ['above', aboveTop, false],
+    ];
+    for (let t = aboveTop - 4; t >= 8; t -= 4) tries.push(['above', t, false]);
+    for (let t = belowTop + 4; t + h <= innerHeight - 8; t += 4) tries.push(['below', t, false]);
+    menu.style.left = `${left}px`;
+    for (const [side, top, all] of tries) {
+      if (!fits(top)) continue;
+      const off = side === 'below' ? offBelow : offAbove;
+      if (all ? meets(top, top + h) : meets(top + off, top + off + mh)) continue;
+      if (side === 'above') menu.append(...[...menu.children].reverse());
+      menu.style.top = `${top}px`;
+      return side;
     }
-    if (fitsAbove && r.top - 4 <= floor) return above();
-    if (fitsAbove && r.top - 4 - h + mainB <= floor) return above();
+    if (lifted || !box) return '';
     const pane = btn.closest('.pane');
-    const lift = r.top - 4 - h + mainB - floor;
+    const lift = Math.ceil(aboveTop + offAbove + mh - box.t) + 1;
     const room = pane ? r.top - lift - pane.getBoundingClientRect().top : -1;
-    return !lifted && lift > 0 && floor - mainB >= 8 && room >= 0 ? { lift } : '';
+    return lift > 0 && aboveTop - lift >= 8 && room >= 0 ? { lift } : '';
   }
-
-
 
   function unmarkChoice() {
     const tr = choiceRow;
