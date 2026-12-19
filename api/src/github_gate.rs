@@ -245,6 +245,17 @@ fn mac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     m.finalize().into_bytes().into()
 }
 
+fn address_key(ip: &str) -> String {
+    match ip.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(v6)) if v6.to_ipv4_mapped().is_none() => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        Ok(std::net::IpAddr::V6(v6)) => v6.to_ipv4_mapped().map(|v4| v4.to_string()).unwrap_or_default(),
+        _ => ip.to_owned(),
+    }
+}
+
 fn proof_of(key: &[u8; 32], hash: &[u8; 32], g: &Grant) -> String {
     let session = g.session.map(|s| s.to_vec()).unwrap_or_default();
     stats_sessions::hex(&mac(key, &[b"stats-gh-grant", hash, &g.id.to_be_bytes(), g.login.as_bytes(), g.avatar_url.as_bytes(), &session, &g.until.to_be_bytes(), &g.renewed.to_be_bytes()]))
@@ -350,6 +361,8 @@ impl GitHubGate {
         let verifier = verifier();
         let challenge = challenge(&verifier);
         let pre = random_hex();
+        let ip = address_key(ip);
+        let ip = ip.as_str();
         {
             let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             p.retain(|_, v| now.saturating_duration_since(v.created) < STATE_TTL);
@@ -1033,6 +1046,21 @@ mod tests {
         assert!(GitHubGate::new(config("19499098")).with_store(&dir).reader(&standalone_headers(&other), Instant::now()));
         assert!(!GitHubGate::new(config("19499098")).with_store(&dir).reader(&h, Instant::now()), "the next good write carries the sign-out");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn one_ipv6_network_counts_as_one_address() {
+        let gh = GitHubGate::new(config("19499098"));
+        let now = Instant::now();
+        for i in 0..50 {
+            gh.begin(&format!("2001:db8:1:2::{i:x}"), now).unwrap();
+        }
+        gh.begin("2001:db8:1:3::1", now).unwrap();
+        let p = gh.pending.lock().unwrap();
+        assert_eq!(p.values().filter(|v| v.ip == "2001:db8:1:2::/64").count(), PENDING_PER_ADDRESS);
+        assert_eq!(p.len(), PENDING_PER_ADDRESS + 1);
+        assert_eq!(address_key("::ffff:203.0.113.5"), "203.0.113.5");
+        assert_eq!(address_key("203.0.113.5"), "203.0.113.5");
     }
 
     #[test]
