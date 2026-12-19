@@ -134,9 +134,9 @@ pub(crate) fn health_ok(h: &Value, build: &str, kept: &[String]) -> Result<(), S
     if h["ok"].as_bool() != Some(true) {
         return Err("health is not ok".into());
     }
-    match h["build"].as_str() {
-        Some(b) if b == build => {}
-        other => return Err(format!("health says build {}", other.unwrap_or("unknown"))),
+    let shown = [h["version"].as_str(), h["build"].as_str()];
+    if !shown.contains(&Some(build)) {
+        return Err(format!("health says build {}", shown.into_iter().flatten().next().unwrap_or("unknown")));
     }
     for name in SIGN_INS {
         let read = h["sign_ins"][name].as_str().unwrap_or("not shown");
@@ -371,6 +371,8 @@ mod tests {
         assert_eq!(health_ok(&json!({ "ok": true, "build": "v901", "sign_ins": { "github": "none" } }), "v901", &[]), Ok(()), "no file before, none after is fine");
         assert!(health_ok(&json!({ "ok": true, "build": "v901", "sign_ins": { "github": "damaged" } }), "v901", &[]).is_err());
         assert!(health_ok(&json!({ "ok": false, "build": "v901" }), "v901", &[]).is_err());
+        assert_eq!(health_ok(&json!({ "ok": true, "build": "3a5b3db", "version": "v901" }), "v901", &[]), Ok(()), "the v tag counts when build is the commit");
+        assert!(health_ok(&json!({ "ok": true, "build": "3a5b3db", "version": "v900" }), "v901", &[]).is_err());
     }
 
     fn fake_root(name: &str, swap_exit: i32) -> PathBuf {
