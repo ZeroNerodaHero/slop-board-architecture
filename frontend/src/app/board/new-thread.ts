@@ -19,7 +19,7 @@ export function threadFileError(files: readonly { kind: string }[]): string | nu
 export function leadsThread(files: readonly { kind: string }[]): boolean {
   if (files.some((item) => item.kind === 'image')) return true
   const nonImages = files.filter((item) => item.kind !== 'image')
-  return nonImages.length === 1 && nonImages[0].kind === 'video'
+  return nonImages.length === 1 && nonImages[0]?.kind === 'video'
 }
 
 export function leadOf(files: readonly LeadFile[], voice: string | null): PreviewLead {
