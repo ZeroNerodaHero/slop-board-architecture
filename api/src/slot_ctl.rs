@@ -1397,7 +1397,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_promote_of_what_main_runs_is_refused_unless_the_last_run_failed() {
-        let dir = test_dir("same");
+        let dir = test_dir("same-main");
         let (runner, hit) = counting_runner(Duration::ZERO).await;
         let on: Released = Arc::new(|_: String| Box::pin(async { Seen { released: Ok(()), main_on: Some("v812".into()) } }));
         let (base, cookie) = owner_app_with(dir.clone(), &runner, Some(on)).await;
@@ -1761,6 +1761,11 @@ mod tests {
     }
 
     fn test_dir(name: &str) -> PathBuf {
+        static TAKEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        let mut taken = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!taken.iter().any(|t| t == name), "two tests share the dir {name}");
+        taken.push(name.to_owned());
+        drop(taken);
         let dir = std::env::temp_dir().join(format!("slots-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::create_dir_all(&dir);
@@ -1769,7 +1774,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_slot_already_on_that_version_is_refused_unless_the_caller_asks_to_redeploy() {
-        let dir = test_dir("same");
+        let dir = test_dir("same-slot");
         let (runner, hit) = counting_runner(Duration::ZERO).await;
         let base = listen(app(dir.clone(), &runner)).await;
         let token = Some("0123456789abcdef");
