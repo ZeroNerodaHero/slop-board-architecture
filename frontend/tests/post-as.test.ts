@@ -350,7 +350,7 @@ test('a stopped send keeps the voice clip, and a gone box keeps its text and sti
   assert.match(caught, /if \(!here\.current && keep\) strand\(keep, text, changed \? CHANGED : failureOf\(err\)\)/)
   assert.match(caught, /else if \(changed\) fail\(CHANGED\)/)
   assert.match(compose, /keep=\{`\$\{board\}:\$\{slug\}`\}/)
-  assert.match(compose, /useState\(\(\) => \(keep \? takeStranded\(keep\) : null\) \?\? ''\)/)
+  assert.match(compose, /useState\(\(\) => \(keep \? takeStranded\(keep\) : null\) \?\? opened\?\.text \?\? ''\)/)
   const recorder = readFileSync(new URL('../src/shared-components/useVoiceRecorder.ts', import.meta.url), 'utf8')
   assert.match(recorder, /if \(take\.current \|\| clipRef\.current\) return;\n      keepClip\(\{ \.\.\.back, url: URL\.createObjectURL\(back\.blob\) \}\);\n      setPhase\('stopped'\);/)
   const router = readFileSync(new URL('../src/router.tsx', import.meta.url), 'utf8')

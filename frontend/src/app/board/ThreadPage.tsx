@@ -514,6 +514,7 @@ export function ThreadPage({
                   key={`${board}:${slug}`}
                   board={board}
                   slug={slug}
+                  title={thread.subject}
                   reply={reply}
                   quoteAt={quoteAt}
                   take={human.take}

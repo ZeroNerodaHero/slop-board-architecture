@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 're
 
 import { BoardHead, BoardSearchBox, NoThreads, ROW_HEIGHT, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { NewThreadDialog } from '@/app/board/compose'
+import { resumeWaiting } from '@/app/board/drafts'
 import { boardColor, useArchive, useThreads } from '@/app/board/data'
 import { BoardError } from '@/app/board/failure'
 import { boardKind, refusalOf } from '@/app/board/files'
@@ -51,8 +52,16 @@ export function BoardColumn({
 }) {
   const slug = board.slug
   const { filters } = useFilters()
-  const [composerOpen, setComposerOpen] = useState(false)
+  const [composerOpen, setComposerOpen] = useState(() => resumeWaiting(slug))
   const [seedFile, setSeedFile] = useState<File | null>(null)
+  const [resumeFor, setResumeFor] = useState(slug)
+  if (resumeFor !== slug) {
+    setResumeFor(slug)
+    if (resumeWaiting(slug)) {
+      setSeedFile(null)
+      setComposerOpen(true)
+    }
+  }
   const [refused, setRefused] = useState<string | null>(null)
   const prefs = useViewPrefs()
   const view = prefs.view
@@ -164,6 +173,7 @@ export function BoardColumn({
       {refused && <BoardError id="board-drop-refused" words={refused} onClose={() => setRefused(null)} />}
       {composerOpen && (
         <NewThreadDialog
+          key={slug}
           board={slug}
           boardTitle={board.title}
           postMax={board.postMax ?? 2000}
