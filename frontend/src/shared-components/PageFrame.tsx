@@ -30,6 +30,7 @@ interface PageFrameProps {
   person?: boolean;
   section?: Section;
   titleEnd?: ReactNode;
+  titleNext?: ReactNode;
   fit?: boolean;
   boardHead?: boolean;
   backTo?: string;
@@ -227,6 +228,7 @@ export function PageFrame({
   person = false,
   section,
   titleEnd,
+  titleNext,
   fit = false,
   boardHead = false,
   backTo,
@@ -285,6 +287,13 @@ export function PageFrame({
                   {named}
                 </h1>
                 <p className="truncate text-xs leading-4 text-textSecondary">{mobileSub}</p>
+              </div>
+            ) : headed && boardHead && titleNext ? (
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <h1 id={titleId} className={BOARD_TITLE}>
+                  {named}
+                </h1>
+                {titleNext}
               </div>
             ) : headed && boardHead ? (
               <h1 id={titleId} className={cn(BOARD_TITLE, 'flex-1')}>
@@ -381,6 +390,7 @@ export function PageFrame({
                 <h1 id={titleId} className={boardHead ? BOARD_TITLE : TITLE}>
                   {title}
                 </h1>
+                {titleNext && <div className="-ml-1 flex shrink-0 items-center">{titleNext}</div>}
               </div>
             )
           }

@@ -11,6 +11,8 @@ import { useFilters } from '@/app/board/prefs'
 import { BoardSkeleton, STAGE } from '@/app/board/skeleton'
 import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
+import { ViewMenu } from '@/app/board/view-menu'
+import { arrange, useViewPrefs } from '@/app/board/view-prefs'
 import { allows } from '@/contracts/board-filters'
 import { useIsMobile } from '@/infra/mobile'
 import { useTabTitle } from '@/infra/use-tab-title'
@@ -25,6 +27,7 @@ export function BoardStage() {
   const [listOpen, setListOpen] = useState(false)
   const listed = useListedBoard(slug)
   const { filters, ready } = useFilters()
+  const prefs = useViewPrefs()
   const query = useBoardQuery(slug)
   const active = useThreads(slug)
   const archived = useArchive(slug, archive)
@@ -96,8 +99,11 @@ export function BoardStage() {
   }
   const listLoading = !ready || !active.settled
   const total = listFailure ? null : (archive ? archived.cards : active.cards).length
-  const cards = (ready ? (archive ? archived.cards : active.cards) : []).filter(
-    (card) => (card.slug === thread || allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`)) && threadMatches(query, card, thread)
+  const cards = arrange(
+    (ready ? (archive ? archived.cards : active.cards) : []).filter(
+      (card) => (card.slug === thread || allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`)) && threadMatches(query, card, thread)
+    ),
+    prefs
   )
   return (
     <PageFrame
@@ -107,6 +113,7 @@ export function BoardStage() {
       boardHead
       titleId={titleId}
       title={title}
+      titleNext={open ? undefined : <ViewMenu archived={archive} shown={cards.length} total={total} />}
     >
       <div className={STAGE}>
         <BoardColumn board={board} archivedPage={archive} open={open && !mobile} tuck={open && mobile}>
