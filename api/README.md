@@ -11,6 +11,7 @@ api monitor      # watch other boxes; no postgres or redis
 api fleet        # paired machines: signed registration, health, caddy upstreams, the /fleet page (docs/fleet.md)
 api fleet-totp <name>  # print the fleet login's 2fa setup link for an ADMIN_NAMES account
 api node-ctl     # on a node: signed start/stop/restart and shell for its containers
+api slots-runner # the slots deploy runner on SLOTS_RUNNER_BIND (127.0.0.1:3099); the nodentity-slots-runner image
 api passwd <name>
 api release <version> [commit]
 ```
