@@ -21,6 +21,7 @@ const BODY: usize = 4096;
 pub(crate) const FOLLOWER: &str = "beta";
 const FOLLOW_BACKOFF: i64 = 6 * 3600;
 const AUTO: &str = "auto";
+const DEPLOY_LOCKED: i32 = 75;
 
 pub(crate) struct Seen {
     pub(crate) released: Result<(), &'static str>,
@@ -49,6 +50,46 @@ pub(crate) struct Ctl {
 struct FollowLive {
     on: bool,
     waiting: String,
+    live_on: bool,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
+pub(crate) struct Live {
+    #[serde(default)]
+    pub(crate) action: String,
+    #[serde(default)]
+    pub(crate) version: String,
+    #[serde(default)]
+    pub(crate) from: String,
+    #[serde(default)]
+    pub(crate) at: String,
+    #[serde(default)]
+    pub(crate) error: String,
+    #[serde(default)]
+    pub(crate) services: Vec<String>,
+    #[serde(default)]
+    pub(crate) held_version: String,
+    #[serde(default)]
+    pub(crate) held_reason: String,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
+struct LiveCheck {
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    at: String,
+}
+
+#[derive(Clone, Default)]
+struct Extra {
+    from: String,
+    rollback: bool,
+    by_auto: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -105,6 +146,10 @@ struct Disk {
     follow: Follow,
     #[serde(default)]
     check: Check,
+    #[serde(default)]
+    live: Live,
+    #[serde(default)]
+    live_check: LiveCheck,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -167,6 +212,12 @@ struct Wire {
     slot: String,
     version: String,
     services: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    from: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    rollback: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    by: String,
 }
 
 enum Caller {
@@ -388,11 +439,12 @@ async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Va
             "running": cur.is_some_and(|c| c.pending) && running.as_deref() == Some(slot),
             "lost_track": cur.is_some_and(|c| c.pending) && running.as_deref() != Some(slot),
             "follows_main": slot == FOLLOWER && ctl.follow_on(),
+            "follows_beta": slot == "main" && ctl.live_on(),
         }));
     }
     let mut events = ctl.events();
     events.reverse();
-    Ok(Json(json!({ "slots": slots, "services": services, "events": events, "follow": ctl.follow_status() })))
+    Ok(Json(json!({ "slots": slots, "services": services, "events": events, "follow": ctl.follow_status(), "live": ctl.live_status() })))
 }
 
 async fn deploy(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Json<DeployBody>, axum::extract::rejection::JsonRejection>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
@@ -491,7 +543,7 @@ async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, rede
         }
     }
     let turn = ctl.runs.clone().lock_owned().await;
-    let run = tokio::spawn(run_and_save(ctl.clone(), turn, plan, by, ip, redeploy, arrived));
+    let run = tokio::spawn(run_and_save(ctl.clone(), turn, plan, by, ip, redeploy, arrived, Extra::default()));
     run.await.unwrap_or_else(|_| Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "the run stopped" })))))
 }
 
@@ -512,7 +564,8 @@ enum RunError {
 const BUSY: &str = "runner is busy with an earlier run";
 const TIMED_OUT: &str = "timed out, may still finish";
 
-async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, plan: Plan, by: String, ip: String, redeploy: bool, arrived: u64) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+#[allow(clippy::too_many_arguments)]
+async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, plan: Plan, by: String, ip: String, redeploy: bool, arrived: u64, extra: Extra) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _turn = turn;
     if already_on(ctl.load().current.get(&plan.slot), &plan, redeploy, ctl.promoted_since(&plan, arrived)) {
         let why = format!("{} is already on {}", plan.slot, plan.version);
@@ -537,7 +590,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
         ctl.audit(&start);
     }
     let started = Instant::now();
-    match call_runner(&ctl, &plan).await {
+    match call_runner(&ctl, &plan, &extra).await {
         Ok(()) => {
             let ms = started.elapsed().as_millis() as u64;
             let event = event_from(0, &plan, &by, &ip, "ok", "", ms);
@@ -601,11 +654,19 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
     }
 }
 
-async fn call_runner(ctl: &Ctl, plan: &Plan) -> Result<(), RunError> {
+async fn call_runner(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunError> {
     if ctl.runner_url.is_empty() || ctl.runner_token.len() < 32 {
         return Err(RunError::Failed("runner is not configured".into()));
     }
-    let wire = Wire { op: plan.op.into(), slot: plan.slot.clone(), version: plan.version.clone(), services: plan.services.clone() };
+    let wire = Wire {
+        op: plan.op.into(),
+        slot: plan.slot.clone(),
+        version: plan.version.clone(),
+        services: plan.services.clone(),
+        from: extra.from.clone(),
+        rollback: extra.rollback,
+        by: if extra.by_auto { AUTO.into() } else { String::new() },
+    };
     let res = ctl
         .http
         .post(ctl.runner_url.trim_end_matches('/'))
@@ -775,7 +836,7 @@ pub(crate) async fn follow_main(ctl: &Arc<Ctl>, latest: &str) -> Followed {
     let at = chrono::Utc::now().to_rfc3339();
     ctl.write_follow(Follow { version: version.clone(), at: at.clone(), status: "started".into(), error: String::new() });
     let arrived = ctl.mark_now();
-    let done = run_and_save(ctl.clone(), turn, plan, AUTO.into(), "stats".into(), false, arrived).await;
+    let done = run_and_save(ctl.clone(), turn, plan, AUTO.into(), "stats".into(), false, arrived, Extra { by_auto: true, ..Extra::default() }).await;
     let (status, error, out) = match done {
         Ok(_) => ("ok", String::new(), Followed::Deployed(version.clone())),
         Err((code, _)) if code == StatusCode::LOCKED => {
@@ -791,6 +852,122 @@ pub(crate) async fn follow_main(ctl: &Arc<Ctl>, latest: &str) -> Followed {
     };
     ctl.write_follow(Follow { version, at, status: status.into(), error });
     out
+}
+
+pub(crate) enum Promoted {
+    Busy,
+    Done,
+    TimedOut,
+    Refused(String),
+    Failed(String),
+}
+
+pub(crate) const LIVE_SKIPPED: [&str; 4] = ["voice", "admin-web", "admin-api", "blog"];
+
+pub(crate) fn live_services(flags: &std::collections::BTreeMap<String, Flag>, admin: bool, blog: bool) -> Vec<String> {
+    let mut out: Vec<String> = slots::SERVICES.iter().map(|(n, _, _)| *n).filter(|n| !LIVE_SKIPPED.contains(n) && flags.get(*n).is_some_and(|f| f.promote)).map(str::to_owned).collect();
+    if admin {
+        out.extend(["admin-web".to_owned(), "admin-api".to_owned()]);
+    }
+    if blog {
+        out.push("blog".into());
+    }
+    out
+}
+
+impl Ctl {
+    pub(crate) fn set_live_on(&self, on: bool) {
+        self.follow.lock().unwrap_or_else(|e| e.into_inner()).live_on = on;
+    }
+
+    pub(crate) fn live_on(&self) -> bool {
+        self.follow.lock().unwrap_or_else(|e| e.into_inner()).live_on
+    }
+
+    pub(crate) fn live_plan(&self, admin: bool, blog: bool) -> Vec<String> {
+        live_services(&slots::merge_flags(&self.load().flags), admin, blog)
+    }
+
+    pub(crate) fn live_state(&self) -> Live {
+        self.load().live
+    }
+
+    pub(crate) fn write_live(&self, live: Live) {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        disk.live = live;
+        self.write_disk(&disk);
+    }
+
+    pub(crate) fn record_live_check(&self, status: &str, version: &str, from: &str) {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        disk.live_check = LiveCheck { status: status.to_owned(), version: version.to_owned(), from: from.to_owned(), at: chrono::Utc::now().to_rfc3339() };
+        self.write_disk(&disk);
+    }
+
+    pub(crate) fn audit_live(&self, op: &'static str, version: &str, status: &str, error: &str) {
+        let plan = Plan { op, slot: "main".into(), version: version.to_owned(), services: vec![] };
+        self.audit(&event_from(0, &plan, AUTO, "stats", status, error, 0));
+    }
+
+    pub(crate) fn live_status(&self) -> Value {
+        let on = self.live_on();
+        let disk = self.load();
+        let last = disk.live;
+        let failed = matches!(last.action.as_str(), "failed" | "timed out" | "rolled back" | "rollback failed");
+        json!({
+            "slot": "main",
+            "on": on,
+            "status": disk.live_check.status,
+            "version": disk.live_check.version,
+            "from": disk.live_check.from,
+            "at": disk.live_check.at,
+            "error": if failed { last.error.clone() } else { String::new() },
+            "failed": failed,
+            "held_version": last.held_version,
+            "held_reason": last.held_reason,
+            "last": { "action": last.action, "version": last.version, "from": last.from, "at": last.at, "error": last.error, "services": last.services },
+        })
+    }
+}
+
+#[cfg(test)]
+impl Ctl {
+    pub(crate) async fn hold_runs_for_test(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.runs.clone().lock_owned().await
+    }
+}
+
+pub(crate) async fn run_live(ctl: &Arc<Ctl>, version: &str, from: &str, admin: bool, blog: bool, rollback: bool) -> Promoted {
+    if !ctl.runner_ready() {
+        return Promoted::Refused("runner is not configured".into());
+    }
+    let Ok(turn) = ctl.runs.clone().try_lock_owned() else { return Promoted::Busy };
+    if ctl.running().is_some() {
+        return Promoted::Busy;
+    }
+    let disk = ctl.load();
+    let plan = Plan { op: "promote", slot: "main".into(), version: version.to_owned(), services: live_services(&slots::merge_flags(&disk.flags), admin, blog) };
+    if !slots::validate_exec(&plan) {
+        return Promoted::Refused(format!("{version} is not a version the runner takes"));
+    }
+    if !rollback {
+        if let Some(released) = ctl.released.get() {
+            if let Err(why) = released(plan.version.clone()).await.released {
+                return Promoted::Refused(why.to_owned());
+            }
+        }
+    }
+    let arrived = ctl.mark_now();
+    let extra = Extra { from: if slots::version_ok(from) { from.to_owned() } else { String::new() }, rollback, by_auto: true };
+    match run_and_save(ctl.clone(), turn, plan, AUTO.into(), "stats".into(), false, arrived, extra).await {
+        Ok(_) => Promoted::Done,
+        Err((code, _)) if code == StatusCode::LOCKED => Promoted::Busy,
+        Err((code, _)) if code == StatusCode::CONFLICT => Promoted::Done,
+        Err((code, _)) if code == StatusCode::GATEWAY_TIMEOUT => Promoted::TimedOut,
+        Err((_, Json(body))) => Promoted::Failed(body["error"].as_str().unwrap_or("runner refused").to_owned()),
+    }
 }
 
 pub(crate) fn routes(ctl: Arc<Ctl>) -> Router {
@@ -857,6 +1034,9 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     let Ok(held) = runner.busy.clone().try_lock_owned() else {
         return Err((StatusCode::LOCKED, Json(json!({ "error": BUSY }))));
     };
+    let from = Some(wire.from).filter(|f| slots::version_ok(f));
+    let rollback = wire.rollback && from.is_some();
+    let auto = wire.by == AUTO;
     let script = runner.root.join("scripts").join("slot-apply.sh");
     let started = Instant::now();
     let root = runner.root.clone();
@@ -873,6 +1053,16 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
             cmd.arg(service);
         }
         let safe = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        cmd.env_remove("SLOT_FROM").env_remove("SLOT_ROLLBACK");
+        if let Some(from) = &from {
+            cmd.env("SLOT_FROM", from);
+        }
+        if rollback {
+            cmd.env("SLOT_ROLLBACK", "1");
+        }
+        if auto {
+            cmd.env("SLOP_DEPLOYER", AUTO);
+        }
         cmd.env_remove("SLOTS_RUNNER_TOKEN")
             .env_remove("SLOTS_DEPLOY_TOKEN")
             .env("GIT_CONFIG_COUNT", "1")
@@ -884,6 +1074,10 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     .map_err(|_| "runner refused".to_owned())
     .and_then(|r| r.map_err(|_| "runner refused".to_owned()))
     .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": e }))))?;
+    if out.status.code() == Some(DEPLOY_LOCKED) {
+        log::warn!("slot-apply {} found another deploy running", label);
+        return Err((StatusCode::LOCKED, Json(json!({ "error": BUSY }))));
+    }
     if !out.status.success() {
         log::warn!("slot-apply {} failed ({}): {}", label, out.status, tail(&out.stderr));
         return Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "runner refused" }))));
@@ -2053,6 +2247,102 @@ mod tests {
         assert!(matches!(follow_main(&c, "v12").await, Followed::Idle));
         assert!(seen.lock().unwrap().is_empty());
         assert_eq!(c.follow_status()["on"].as_bool(), Some(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn live_never_takes_voice_and_takes_admin_and_blog_only_when_they_changed() {
+        let mut flags = slots::merge_flags(&std::collections::BTreeMap::new());
+        for name in ["voice", "admin-web", "admin-api", "blog"] {
+            flags.get_mut(name).unwrap().promote = true;
+        }
+        let plain = live_services(&flags, false, false);
+        assert!(plain.contains(&"api".to_owned()) && plain.contains(&"frontend".to_owned()));
+        for never in ["voice", "admin-web", "admin-api", "blog"] {
+            assert!(!plain.iter().any(|s| s == never), "{never} without a change");
+        }
+        let admin = live_services(&flags, true, false);
+        assert!(admin.contains(&"admin-web".to_owned()) && admin.contains(&"admin-api".to_owned()) && !admin.contains(&"blog".to_owned()));
+        let both = live_services(&flags, true, true);
+        assert!(both.contains(&"blog".to_owned()) && !both.contains(&"voice".to_owned()));
+        assert!(slots::validate_exec(&Plan { op: "promote", slot: "main".into(), version: "v900".into(), services: both }));
+    }
+
+    #[tokio::test]
+    async fn an_auto_promote_sends_the_live_version_and_who_and_never_voice() {
+        let dir = test_dir("live-run");
+        std::fs::write(dir.join("slot-state.json"), json!({ "flags": { "voice": { "ai": true, "promote": true } } }).to_string()).unwrap();
+        let code = Arc::new(std::sync::atomic::AtomicU16::new(200));
+        let (runner, seen) = recording_runner(code.clone(), Duration::ZERO).await;
+        let c = follower(dir.clone(), &runner);
+        assert!(matches!(run_live(&c, "v902", "v901", true, false, false).await, Promoted::Done));
+        let sent = seen.lock().unwrap().clone();
+        assert_eq!((sent[0]["op"].as_str(), sent[0]["slot"].as_str(), sent[0]["version"].as_str(), sent[0]["from"].as_str(), sent[0]["by"].as_str()), (Some("promote"), Some("main"), Some("v902"), Some("v901"), Some("auto")));
+        assert_eq!(sent[0].get("rollback"), None);
+        let services: Vec<&str> = sent[0]["services"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(services.contains(&"admin-web") && !services.contains(&"blog") && !services.contains(&"voice"), "{services:?}");
+        let state = state_of(&dir);
+        assert_eq!((state["current"]["main"]["version"].as_str(), state["current"]["main"]["by"].as_str()), (Some("v902"), Some("auto")));
+        assert!(matches!(run_live(&c, "v901", "v902", true, false, true).await, Promoted::Done));
+        assert_eq!(seen.lock().unwrap()[1]["rollback"].as_bool(), Some(true));
+        code.store(423, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(run_live(&c, "v903", "v901", false, false, false).await, Promoted::Busy));
+        let held = c.runs.clone().lock_owned().await;
+        assert!(matches!(run_live(&c, "v903", "v901", false, false, false).await, Promoted::Busy), "a beta deploy in flight means wait, never queue");
+        drop(held);
+        assert_eq!(seen.lock().unwrap().len(), 3);
+        code.store(503, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(run_live(&c, "v903", "v901", false, false, false).await, Promoted::Failed(e) if e == "runner refused"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_runner_hands_the_script_the_live_version_and_a_held_lock_is_busy() {
+        let root = test_dir("live-runner");
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        let script = root.join("scripts").join("slot-apply.sh");
+        std::fs::write(&script, "#!/bin/sh\necho \"$1 $2 $3 from=$SLOT_FROM rollback=$SLOT_ROLLBACK by=$SLOP_DEPLOYER\" >> \"$(dirname \"$0\")/../ran\"\n[ -e \"$(dirname \"$0\")/../locked\" ] && exit 75\nexit 0\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let base = listen(runner_router("runner-token-0123456789abcdef0123".into(), root.clone())).await;
+        let send = |body: Value| {
+            let base = base.clone();
+            async move { http().post(&base).bearer_auth("runner-token-0123456789abcdef0123").json(&body).send().await.unwrap().status().as_u16() }
+        };
+        assert_eq!(send(json!({ "op": "promote", "slot": "main", "version": "v902", "services": ["api"], "from": "v901", "by": "auto" })).await, 200);
+        assert_eq!(send(json!({ "op": "promote", "slot": "main", "version": "v901", "services": ["api"], "from": "v902", "rollback": true, "by": "auto" })).await, 200);
+        assert_eq!(send(json!({ "op": "promote", "slot": "main", "version": "v903", "services": ["api"], "from": "v1;rm -rf /", "rollback": true, "by": "someone" })).await, 200);
+        std::fs::write(root.join("locked"), "").unwrap();
+        assert_eq!(send(json!({ "op": "promote", "slot": "main", "version": "v904", "services": ["api"] })).await, 423);
+        let ran = std::fs::read_to_string(root.join("ran")).unwrap();
+        let lines: Vec<&str> = ran.lines().collect();
+        assert_eq!(lines[0], "promote main v902 from=v901 rollback= by=auto");
+        assert_eq!(lines[1], "promote main v901 from=v902 rollback=1 by=auto");
+        assert!(lines[2].starts_with("promote main v903 from= rollback= by="), "a bad from is dropped and so is the rollback: {}", lines[2]);
+        assert!(!lines[2].contains("someone"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn the_live_status_says_what_happened_and_the_view_carries_it() {
+        let dir = test_dir("live-view");
+        let c = follower(dir.clone(), "http://127.0.0.1:9");
+        c.set_live_on(true);
+        c.record_live_check("held v902 (api/migrations/0004-x.sql: alter table a drop column) until someone promotes it", "v902", "v901");
+        c.write_live(Live { action: "held".into(), version: "v902".into(), from: "v901".into(), held_version: "v902".into(), held_reason: "0004-x.sql not additive".into(), ..Live::default() });
+        c.audit_live("hold", "v902", "held", "api/migrations/0004-x.sql: alter table a drop column");
+        let s = c.live_status();
+        assert_eq!((s["on"].as_bool(), s["version"].as_str(), s["from"].as_str(), s["held_reason"].as_str(), s["failed"].as_bool()), (Some(true), Some("v902"), Some("v901"), Some("0004-x.sql not additive"), Some(false)));
+        let base = listen(routes(c.clone())).await;
+        let view = view_of(&base).await;
+        assert_eq!(view["live"]["held_version"].as_str(), Some("v902"));
+        assert_eq!(slot_view(&view, "main")["follows_beta"].as_bool(), Some(true));
+        assert_eq!(slot_view(&view, "beta")["follows_beta"].as_bool(), Some(false));
+        let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
+        assert!(audit.lines().any(|l| l.contains("\"op\":\"hold\"") && l.contains("\"by\":\"auto\"") && l.contains("\"version\":\"v902\"")));
+        c.write_live(Live { action: "rolled back".into(), version: "v902".into(), from: "v901".into(), error: "live health says v901".into(), ..Live::default() });
+        let s = c.live_status();
+        assert_eq!((s["failed"].as_bool(), s["error"].as_str(), s["last"]["action"].as_str()), (Some(true), Some("live health says v901"), Some("rolled back")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

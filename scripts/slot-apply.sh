@@ -34,6 +34,26 @@ done
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
+from="${SLOT_FROM:-}"
+if [ -n "$from" ] && ! printf '%s' "$from" | grep -Eq '^v[1-9][0-9]{0,6}$'; then
+  echo "bad from version" >&2
+  exit 2
+fi
+rollback="${SLOT_ROLLBACK:-}"
+if [ "$rollback" = 1 ] && ! printf '%s' "$version" | grep -Eq '^v[1-9][0-9]{0,6}$'; then
+  echo "a rollback needs a v tag" >&2
+  exit 2
+fi
+
+if [ "$op" != slot ] && [ -z "${DEPLOY_LOCK_HELD:-}" ] && command -v flock >/dev/null 2>&1; then
+  exec 9>"$root/.deploy.lock"
+  if ! flock -n 9; then
+    echo "another deploy is running" >&2
+    exit 75
+  fi
+  export DEPLOY_LOCK_HELD=1
+fi
+
 read_env() {
   local key="$1"
   [ -f .env ] || return 0
@@ -118,12 +138,40 @@ node_ssh() {
 }
 
 case "$seen" in *" frontend "*) pages=1 ;; *) pages=0 ;; esac
+pulled=0
 if [ -n "$to" ] && { [ "${#roll[@]}" -gt 0 ] || [ "$pages" = 1 ]; }; then
   if ! node_ssh "cd $(printf '%q' "$dir") && sudo git pull --ff-only -q && sudo ./scripts/slop-node --pull $(printf '%q' "$version")"; then
     echo "the node could not pull $version, nothing changed" >&2
     exit 1
   fi
+  pulled=1
 fi
+
+side_steps() {
+  local what="$1"
+  if [ "$rollback" = 1 ]; then
+    printf './scripts/deploy.sh %s rollback %q' "$what" "$version"
+  elif [ -n "$from" ]; then
+    printf './scripts/deploy.sh %s keep %q && ./scripts/deploy.sh %s deploy' "$what" "$from" "$what"
+  else
+    printf './scripts/deploy.sh %s deploy' "$what"
+  fi
+}
+
+side_deploy() {
+  local what="$1" steps
+  steps="$(side_steps "$what")"
+  if [ -n "$to" ]; then
+    local pull=""
+    if [ "$pulled" = 0 ] && [ "$rollback" != 1 ]; then
+      pull="sudo git pull --ff-only -q && "
+      pulled=1
+    fi
+    node_ssh "cd $(printf '%q' "$dir") && ${pull}sudo bash -c '$steps'"
+  else
+    bash -c "$steps"
+  fi
+}
 
 if [ "${#edge[@]}" -gt 0 ]; then
   ./scripts/deploy.sh --images "$version" "${edge[@]}"
@@ -132,10 +180,10 @@ if [ "$cache" = 1 ]; then
   docker compose up -d --no-deps cache
 fi
 if [ "$admin" = 1 ]; then
-  ./scripts/deploy.sh admin
+  side_deploy admin
 fi
 if [ "$blog" = 1 ]; then
-  ./scripts/deploy.sh blog
+  side_deploy blog
 fi
 
 if [ "${#roll[@]}" -eq 0 ]; then

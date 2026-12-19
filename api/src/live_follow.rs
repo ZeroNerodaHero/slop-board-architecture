@@ -1,0 +1,288 @@
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+
+pub(crate) const WINDOW_SECS: i64 = 600;
+const GAP_SECS: i64 = 180;
+const GITHUB_FILES_CAP: usize = 300;
+
+#[derive(Default, Clone, Debug)]
+pub(crate) struct Watch {
+    version: String,
+    since: Option<DateTime<Utc>>,
+    last: Option<DateTime<Utc>>,
+    restarts: u64,
+    pub(crate) compared: Option<(String, String, Diff)>,
+}
+
+#[derive(Default, Clone, Debug)]
+pub(crate) struct Beta {
+    pub(crate) version: Option<String>,
+    pub(crate) trouble: Option<String>,
+    pub(crate) restarts: u64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Unhealthy(String),
+    Waiting(String, i64),
+    Ready(String),
+}
+
+impl Watch {
+    #[cfg(test)]
+    pub(crate) fn healthy_since(version: &str, since: DateTime<Utc>) -> Watch {
+        Watch { version: version.to_owned(), since: Some(since), last: Some(Utc::now()), ..Watch::default() }
+    }
+
+    pub(crate) fn step(&mut self, beta: &Beta, now: DateTime<Utc>) -> Step {
+        let gap = self.last.is_some_and(|t| (now - t).num_seconds() > GAP_SECS);
+        self.last = Some(now);
+        let Some(version) = beta.version.clone() else {
+            self.since = None;
+            return Step::Unhealthy(beta.trouble.clone().unwrap_or_else(|| "no version".into()));
+        };
+        if let Some(why) = &beta.trouble {
+            self.version = version;
+            self.since = None;
+            return Step::Unhealthy(why.clone());
+        }
+        if self.version != version || self.since.is_none() || gap {
+            self.version = version.clone();
+            self.since = Some(now);
+            self.restarts = beta.restarts;
+        } else if beta.restarts > self.restarts {
+            self.since = None;
+            self.restarts = beta.restarts;
+            return Step::Unhealthy("a beta container restarted".into());
+        } else {
+            self.restarts = beta.restarts;
+        }
+        let held = self.since.map(|s| (now - s).num_seconds()).unwrap_or(0);
+        if held >= WINDOW_SECS { Step::Ready(version) } else { Step::Waiting(version, held) }
+    }
+}
+
+pub(crate) fn vnum(v: &str) -> Option<u64> {
+    if !crate::slots::version_ok(v) {
+        return None;
+    }
+    v.strip_prefix('v')?.parse().ok()
+}
+
+pub(crate) fn newer(beta: &str, live: &str) -> bool {
+    match (vnum(beta), vnum(live)) {
+        (Some(b), Some(l)) => b > l,
+        _ => false,
+    }
+}
+
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub(crate) struct Diff {
+    pub(crate) admin: bool,
+    pub(crate) blog: bool,
+    pub(crate) migrations: Vec<(String, String)>,
+    pub(crate) unchecked: Option<String>,
+}
+
+fn is_migration(path: &str) -> bool {
+    path.contains("migrations/") && path.ends_with(".sql")
+}
+
+pub(crate) fn diff_of(compare: &Value) -> Diff {
+    let mut d = Diff::default();
+    match compare["status"].as_str() {
+        Some("ahead") => {}
+        Some(s) => d.unchecked = Some(format!("beta is {s} of live")),
+        None => d.unchecked = Some("no compare status".into()),
+    }
+    let files = compare["files"].as_array().cloned().unwrap_or_default();
+    if files.len() >= GITHUB_FILES_CAP {
+        d.unchecked = Some(format!("{} files changed, too many to check", files.len()));
+    }
+    for f in &files {
+        let names = [f["filename"].as_str(), f["previous_filename"].as_str()];
+        for name in names.into_iter().flatten() {
+            d.admin |= name.starts_with("admin/");
+            d.blog |= name.starts_with("blog/");
+        }
+        let Some(name) = f["filename"].as_str() else { continue };
+        if names.into_iter().flatten().any(is_migration) {
+            d.migrations.push((name.to_owned(), f["status"].as_str().unwrap_or("").to_owned()));
+        }
+    }
+    d
+}
+
+pub(crate) fn path_ok(path: &str) -> bool {
+    !path.is_empty() && !path.contains("..") && path.bytes().all(|c| c.is_ascii_alphanumeric() || b"._/-".contains(&c))
+}
+
+fn strip_comments(sql: &str) -> String {
+    sql.lines().map(|l| l.split("--").next().unwrap_or("")).collect::<Vec<_>>().join("\n")
+}
+
+fn top_level_commas(s: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    let mut quoted = false;
+    for c in s.chars() {
+        match c {
+            '\'' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted => depth -= 1,
+            ',' if !quoted && depth == 0 => {
+                out.push(std::mem::take(&mut cur));
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(c);
+    }
+    out.push(cur);
+    out.into_iter().map(|c| c.trim().to_owned()).collect()
+}
+
+fn words(s: &str, n: usize) -> String {
+    s.split_whitespace().take(n).collect::<Vec<_>>().join(" ").to_ascii_lowercase()
+}
+
+fn additive_column(clause: &str) -> bool {
+    let rest = clause.strip_prefix("ADD COLUMN ").or_else(|| clause.strip_prefix("ADD ")).map(str::trim_start);
+    let Some(rest) = rest else { return false };
+    let first = rest.split_whitespace().next().unwrap_or("");
+    if ["CONSTRAINT", "PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "EXCLUDE"].contains(&first) {
+        return false;
+    }
+    let padded = format!(" {rest} ");
+    if padded.contains(" PRIMARY KEY ") || padded.contains(" GENERATED ") {
+        return false;
+    }
+    padded.contains(" DEFAULT ") || !padded.contains(" NOT NULL ")
+}
+
+fn additive_alter(stmt: &str) -> bool {
+    let Some(mut rest) = stmt.strip_prefix("ALTER TABLE ") else { return false };
+    for skip in ["IF EXISTS ", "ONLY "] {
+        if let Some(r) = rest.strip_prefix(skip) {
+            rest = r;
+        }
+    }
+    let Some((_, clauses)) = rest.split_once(' ') else { return false };
+    top_level_commas(clauses).iter().all(|c| additive_column(c))
+}
+
+pub(crate) fn not_additive(sql: &str) -> Option<String> {
+    for raw in strip_comments(sql).split(';') {
+        let stmt = raw.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_uppercase();
+        if stmt.is_empty() {
+            continue;
+        }
+        let ok = stmt.starts_with("CREATE TABLE ")
+            || stmt.starts_with("CREATE INDEX ")
+            || stmt.starts_with("CREATE UNIQUE INDEX ")
+            || additive_alter(&stmt);
+        if !ok {
+            return Some(if stmt.starts_with("ALTER TABLE ") { words(&stmt, 5) } else { words(&stmt, 3) });
+        }
+    }
+    None
+}
+
+pub(crate) fn short_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn at(secs: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(1_800_000_000 + secs, 0).unwrap()
+    }
+
+    fn healthy(v: &str) -> Beta {
+        Beta { version: Some(v.into()), trouble: None, restarts: 0 }
+    }
+
+    #[test]
+    fn beta_must_stay_healthy_for_ten_minutes_in_a_row() {
+        let mut w = Watch::default();
+        assert_eq!(w.step(&healthy("v902"), at(0)), Step::Waiting("v902".into(), 0));
+        for t in (30..600).step_by(30) {
+            assert_eq!(w.step(&healthy("v902"), at(t)), Step::Waiting("v902".into(), t), "at {t}s");
+        }
+        assert_eq!(w.step(&healthy("v902"), at(600)), Step::Ready("v902".into()));
+        let mut w = Watch::default();
+        w.step(&healthy("v902"), at(0));
+        w.step(&healthy("v902"), at(300));
+        let sick = Beta { version: None, trouble: Some("beta health 503".into()), restarts: 0 };
+        assert_eq!(w.step(&sick, at(330)), Step::Unhealthy("beta health 503".into()));
+        assert_eq!(w.step(&healthy("v902"), at(360)), Step::Waiting("v902".into(), 0), "one bad check starts the ten minutes again");
+        for t in (390..960).step_by(30) {
+            assert!(matches!(w.step(&healthy("v902"), at(t)), Step::Waiting(_, _)), "at {t}s");
+        }
+        assert_eq!(w.step(&healthy("v902"), at(960)), Step::Ready("v902".into()));
+    }
+
+    #[test]
+    fn a_new_beta_version_a_restart_or_a_gap_in_checks_starts_the_window_again() {
+        let mut w = Watch::default();
+        w.step(&healthy("v902"), at(0));
+        assert_eq!(w.step(&healthy("v903"), at(500)), Step::Waiting("v903".into(), 0));
+        assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v903") }, at(530)), Step::Unhealthy("a beta container restarted".into()));
+        assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v903") }, at(560)), Step::Waiting("v903".into(), 0));
+        assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v903") }, at(1000)), Step::Waiting("v903".into(), 0), "no check for over 3 minutes is not ten healthy minutes");
+        let unhealthy = Beta { trouble: Some("slot-beta-backend is unhealthy".into()), ..healthy("v903") };
+        assert!(matches!(w.step(&unhealthy, at(1030)), Step::Unhealthy(_)));
+    }
+
+    #[test]
+    fn only_tables_indexes_and_nullable_or_defaulted_columns_are_additive() {
+        for ok in [
+            "CREATE TABLE a (id bigint PRIMARY KEY, n text NOT NULL);",
+            "create index a_n_idx on public.a using btree (n);\n\ncreate unique index b on a (n);",
+            "-- note: DROP TABLE x\nALTER TABLE ONLY public.a ADD COLUMN b text;",
+            "ALTER TABLE a ADD COLUMN c integer NOT NULL DEFAULT 0, ADD COLUMN d numeric(10,2);",
+            "ALTER TABLE IF EXISTS a ADD e timestamptz DEFAULT now();",
+            "",
+        ] {
+            assert_eq!(not_additive(ok), None, "{ok}");
+        }
+        for (bad, why) in [
+            ("ALTER TABLE a DROP COLUMN b;", "alter table a drop column"),
+            ("ALTER TABLE a ADD COLUMN b text NOT NULL;", "alter table a add column"),
+            ("ALTER TABLE a ADD COLUMN b text, DROP COLUMN c;", "alter table a add column"),
+            ("ALTER TABLE a ADD CONSTRAINT x UNIQUE (b);", "alter table a add constraint"),
+            ("ALTER TABLE a RENAME COLUMN b TO c;", "alter table a rename column"),
+            ("CREATE INDEX x ON a (b);\nUPDATE a SET b = 1;", "update a set"),
+            ("DROP TABLE a;", "drop table a"),
+            ("DELETE FROM a;", "delete from a"),
+            ("DO $$ BEGIN END $$;", "do $$ begin"),
+            ("TRUNCATE a;", "truncate a"),
+        ] {
+            assert_eq!(not_additive(bad).as_deref(), Some(why), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_compare_says_what_changed() {
+        let c = json!({ "status": "ahead", "files": [
+            { "filename": "api/src/main.rs", "status": "modified" },
+            { "filename": "admin/web/src/app.tsx", "status": "modified" },
+            { "filename": "api/migrations/0004-x.sql", "status": "added" },
+            { "filename": "blog/api/migrations/0003-y.sql", "status": "renamed", "previous_filename": "blog/api/migrations/0003-z.sql" },
+        ] });
+        let d = diff_of(&c);
+        assert!(d.admin && d.blog && d.unchecked.is_none());
+        assert_eq!(d.migrations, vec![("api/migrations/0004-x.sql".to_owned(), "added".to_owned()), ("blog/api/migrations/0003-y.sql".to_owned(), "renamed".to_owned())]);
+        let plain = diff_of(&json!({ "status": "ahead", "files": [{ "filename": "frontend/src/main.tsx", "status": "modified" }] }));
+        assert_eq!(plain, Diff::default());
+        assert!(diff_of(&json!({ "status": "behind", "files": [] })).unchecked.is_some());
+        let many: Vec<Value> = (0..300).map(|i| json!({ "filename": format!("f{i}"), "status": "added" })).collect();
+        assert!(diff_of(&json!({ "status": "ahead", "files": many })).unchecked.is_some());
+        assert!(newer("v903", "v902") && !newer("v902", "v902") && !newer("abcdef1", "v1"));
+        assert!(path_ok("api/migrations/0004-x.sql") && !path_ok("../x") && !path_ok("a b"));
+    }
+}

@@ -5,6 +5,7 @@ frontend/dist/
 
 .env
 .deployed
+.deploy.lock
 .models
 
 .seeded-users

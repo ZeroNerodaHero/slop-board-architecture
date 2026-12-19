@@ -891,6 +891,44 @@ async function betaSaysItFollowsMain(browser) {
   return `beta's tag reads ${seen.join(' / ')} and holds the head height; no other box has one`;
 }
 
+async function mainSaysItFollowsBeta(browser) {
+  const seen = [];
+  const off = { on: false, failed: false, error: '', held_version: '', held_reason: '', last: { action: '', version: '' } };
+  const cases = [
+    [{ on: true }, 'follows beta', false, ''],
+    [{ on: true, held_version: 'v701', held_reason: '0004-drop-x.sql not additive' }, 'held v701: 0004-drop-x.sql not additive', false, ''],
+    [{ on: true, failed: true, error: 'live health says v700', last: { action: 'rolled back', version: 'v701' } }, 'auto v701 rolled back', true, 'live health says v700'],
+    [{ on: true, failed: true, error: 'runner refused', last: { action: 'failed', version: 'v701' } }, 'auto v701 failed', true, 'runner refused'],
+    [{ on: false }, null, false, ''],
+  ];
+  for (const [change, want, red, tip] of cases) {
+    FAKE.setLive({ ...off, ...change });
+    const { context, page, errors } = await open(browser, '#tab=deploys');
+    try {
+      await page.waitForSelector('.scard[data-slot="beta"] .s-follow', { state: 'attached', timeout: 20000 });
+      await frames(page);
+      const r = await page.evaluate(() => {
+        const card = (n) => document.querySelector(`.scard[data-slot="${n}"]`);
+        const tag = card('main').querySelector('.s-follow');
+        const h = (n) => Math.round(card(n).querySelector('.s-head').getBoundingClientRect().height);
+        return { text: tag ? tag.textContent : null, red: !!tag && tag.classList.contains('down'), tip: tag ? tag.dataset.tip || '' : '', others: ['alpha', 'charlie'].filter((n) => card(n).querySelector('.s-follow')), main: h('main'), alpha: h('alpha') };
+      });
+      expect(r.text === want, `main says "${r.text}", want "${want}"`);
+      expect(r.red === red, `main tag red ${r.red}, want ${red}`);
+      expect(r.tip === tip, `main tag tips "${r.tip}", want "${tip}"`);
+      expect(!r.others.length, `${r.others.join(', ')} also carry a tag`);
+      expect(r.main === r.alpha, `main head is ${r.main}px, alpha ${r.alpha}px`);
+      expect(!want || (want.split(' ').length <= 8 && want === want.toLowerCase()), `"${want}" is over 8 words or not lowercase`);
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+      seen.push(want || 'off');
+    } finally {
+      await context.close();
+    }
+  }
+  FAKE.setLive(off);
+  return `main's tag reads ${seen.join(' / ')} and holds the head height`;
+}
+
 async function emptyLogStillLists(browser) {
   const { context, page, errors } = await open(browser, '#tab=deploys');
   try {
@@ -3129,6 +3167,7 @@ const NEW = [
   { name: 'buildsOneTable', fn: buildsOneTable, setup: { disk: 'mixed' } },
   { name: 'buildsEdgeStates', fn: buildsEdgeStates },
   { name: 'betaSaysItFollowsMain', fn: betaSaysItFollowsMain },
+  { name: 'mainSaysItFollowsBeta', fn: mainSaysItFollowsBeta },
   { name: 'pickerFollowsTheList', fn: pickerFollowsTheList },
   { name: 'deployRowsOpenAlone', fn: deployRowsOpenAlone, setup: { noLog: true } },
   { name: 'deployChoiceOpensTheConfirm', fn: deployChoiceOpensTheConfirm },
