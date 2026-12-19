@@ -21,6 +21,7 @@ g "$D/work" init -q
 g "$D/work" remote add origin "$D/origin.git"
 release() {
   printf 'echo %s\n' "$1" > "$D/work/scripts/slot-apply.sh"
+  echo same > "$D/work/scripts/other.sh"
   g "$D/work" add -A
   g "$D/work" commit -q -m "$1"
   g "$D/work" tag "$1"
@@ -71,6 +72,31 @@ g "$D/edge" add scripts/slot-apply.sh
 code=0; sync v901 >/dev/null 2>&1 || code=$?
 is_eq "a staged change is refused too" "$code" 5
 g "$D/edge" reset -q --hard
+
+echo "== a checkout cut off halfway is put back, not called local changes"
+printf 'echo v901\n' > "$D/edge/scripts/slot-apply.sh"
+out="$(sync v901 2>&1)" || bad "half written toward v901 ($out)"
+has "says it put them back" "$out" "put back 1 files an interrupted checkout left half written"
+is_eq "HEAD is v901" "$(head_of)" "$(commit_of v901)"
+sync v900 >/dev/null 2>&1 || bad "back to v900"
+printf 'echo v901\n' > "$D/edge/scripts/slot-apply.sh"
+g "$D/edge" add scripts/slot-apply.sh
+out="$(sync v900 2>&1)" || bad "half written and staged, same tag ($out)"
+is_eq "HEAD stays v900" "$(head_of)" "$(commit_of v900)"
+is_eq "the file is v900's again" "$(cat "$D/edge/scripts/slot-apply.sh")" "echo v900"
+is_eq "nothing left staged or changed" "$(g "$D/edge" status --porcelain --untracked-files=no)" ""
+printf 'echo v901\n' > "$D/edge/scripts/slot-apply.sh"
+echo edited > "$D/edge/scripts/other.sh"
+code=0; out="$(sync v901 2>&1)" || code=$?
+is_eq "a real edit next to it is still refused" "$code" 5
+has "says why" "$out" "the checkout has local changes"
+is_eq "the edit is kept" "$(cat "$D/edge/scripts/other.sh")" "edited"
+is_eq "and the half written file too" "$(cat "$D/edge/scripts/slot-apply.sh")" "echo v901"
+g "$D/edge" checkout -q -- .
+rm "$D/edge/scripts/other.sh"
+code=0; sync v901 >/dev/null 2>&1 || code=$?
+is_eq "a deleted file no tag lacks is refused" "$code" 5
+g "$D/edge" checkout -q -- .
 
 echo "== a tag origin does not have is refused"
 code=0; out="$(sync v999 2>&1)" || code=$?

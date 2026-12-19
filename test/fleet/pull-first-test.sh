@@ -81,8 +81,9 @@ is_eq "partial_deploy pulls before it writes" "$order" "pull_targets setup_image
 
 echo "== slot-apply.sh pulls on the node before the edge step"
 A="$D/apply"
-mkdir -p "$A/scripts" "$A/bin"
+mkdir -p "$A/scripts" "$A/bin" "$A/api/src"
 cp "$ROOT/scripts/slot-apply.sh" "$A/scripts/slot-apply.sh"
+cp "$ROOT/api/src/checkout-release.sh" "$A/api/src/checkout-release.sh"
 cat > "$A/scripts/deploy.sh" <<'SH'
 #!/usr/bin/env bash
 printf 'deploy.sh %s\n' "$*" >> "$FAKE_LOG"
@@ -91,6 +92,11 @@ cat > "$A/bin/ssh" <<'SH'
 #!/usr/bin/env bash
 last="${*: -1}"
 printf 'ssh %s\n' "$last" >> "$FAKE_LOG"
+case "$last" in *"bash -s"*) cat > "$FAKE_STATE/stdin" ;; esac
+if [ -n "${FAKE_NODE_HOME:-}" ]; then
+  touch "$FAKE_STATE/stdin"
+  cd "$FAKE_NODE_HOME" && exec bash -c "$last" < "$FAKE_STATE/stdin"
+fi
 case "$last" in *"--pull"*) [ -e "$FAKE_STATE/nodepull" ] || exit 1 ;; esac
 case "$last" in *"deploy.sh admin"*) [ -e "$FAKE_STATE/adminfail" ] && exit 1 ;; esac
 case "$last" in *"sudo bash"*|*"sudo sh"*) echo "sudo: a password is required" >&2; exit 1 ;; esac
@@ -100,7 +106,7 @@ chmod +x "$A/scripts/slot-apply.sh" "$A/scripts/deploy.sh" "$A/bin/ssh"
 printf 'SLOTS_NODE_SSH=node1\nSLOTS_NODE_DIR=STREAM/x\n' > "$A/.env"
 gitq() { git -C "$A" -c user.email=t@example.com -c user.name=t "$@"; }
 gitq init -q
-gitq add scripts
+gitq add scripts api
 gitq commit -q -m v809
 gitq tag v809
 echo x > "$A/scripts/marker"
@@ -118,10 +124,11 @@ lacks "the edge step never ran" "$(cat "$D/log")" "deploy.sh"
 lacks "nor the roll" "$(cat "$D/log")" "--roll"
 reset nodepull
 apply promote main v810 frontend api chat >/dev/null 2>&1 || bad "promote with the images there"
-is_eq "pull, edge, roll, then the prune" "$(sed -E 's/.*(--pull|--images|--roll| prune).*/\1/' "$D/log" | xargs)" "--pull --images --roll prune"
+is_eq "checkout, pull, edge, roll, then the prune" "$(sed -E 's/.*(bash -s|--pull|--images|--roll| prune).*/\1/' "$D/log" | xargs)" "bash -s --pull --images --roll prune"
 has "the pull names the version" "$(cat "$D/log")" "slop-node --pull v810"
-has "the node checks out the tag's commit first" "$(cat "$D/log")" "ng checkout -q --detach $C810 && sudo ./scripts/slop-node --pull v810"
-has "and refuses a node with local changes" "$(cat "$D/log")" "the node checkout has local changes"
+has "the node checks out the tag's commit first" "$(cat "$D/log")" "ssh cd STREAM/x && bash -s -- $C810"
+is_eq "with the release checkout script" "$(cat "$D/state/stdin")" "$(cat "$ROOT/api/src/checkout-release.sh")"
+lacks "no git on the node outside it" "$(grep -v 'bash -s' "$D/log")" "git "
 lacks "never whatever main is" "$(cat "$D/log")" "git pull"
 reset nodepull
 code=0; out="$(apply promote main v811 frontend api 2>&1)" || code=$?
@@ -178,36 +185,68 @@ has "and blog" "$(cat "$D/log")" "./scripts/deploy.sh blog rollback v809"
 lacks "a rollback builds nothing" "$(cat "$D/log")" "admin deploy"
 reset nodepull
 SLOT_FROM=v810 SLOT_ROLLBACK=1 apply promote main v809 frontend api >/dev/null 2>&1 || bad "a rollback with a roll"
-has "a rollback checks out the older tag on the node" "$(cat "$D/log")" "ng checkout -q --detach $C809 && sudo ./scripts/slop-node --pull v809"
+is_eq "a rollback checks out the older tag on the node first" "$(grep -m2 '^ssh' "$D/log" | sed 's/^ssh cd STREAM\/x && //' | paste -sd '|' -)" "bash -s -- $C809|sudo ./scripts/slop-node --pull v809"
 reset nodepull
 SLOT_FROM=v809 apply promote main v810 admin-api >/dev/null 2>&1 || bad "admin alone"
-has "admin alone checks out the tag before it builds" "$(cat "$D/log")" "ng checkout -q --detach $C810 && sudo ./scripts/deploy.sh admin keep v809"
+is_eq "admin alone checks out the tag before it builds" "$(grep -m2 '^ssh' "$D/log" | sed 's/^ssh cd STREAM\/x && //' | paste -sd '|' -)" "bash -s -- $C810|sudo ./scripts/deploy.sh admin keep v809 && sudo ./scripts/deploy.sh admin deploy"
 
-echo "== the node runs git as itself when it owns the checkout"
+echo "== the node runs git as itself, never under sudo"
 git clone -q --bare "$A" "$D/origin.git"
-git clone -q "$D/origin.git" "$D/node"
-git -C "$D/node" checkout -q --detach v809
+mkdir -p "$D/nodehome/STREAM"
+git clone -q "$D/origin.git" "$D/nodehome/STREAM/x"
+N="$D/nodehome/STREAM/x"
+git -C "$N" checkout -q --detach v809
 mkdir -p "$D/sudobin"
 cat > "$D/sudobin/sudo" <<'SH'
 #!/usr/bin/env bash
 printf 'sudo %s\n' "$*" >> "$FAKE_SUDO_LOG"
-[ "$1" = git ] && exec "$@"
 exit 0
 SH
 chmod +x "$D/sudobin/sudo"
+nodeapply() { (cd "$A" && PATH="$A/bin:$D/sudobin:$D/bin:$PATH" FAKE_STATE="$D/state" FAKE_LOG="$D/log" FAKE_NODE_HOME="$D/nodehome" FAKE_SUDO_LOG="$D/sudo.log" ./scripts/slot-apply.sh "$@"); }
 reset nodepull
-apply promote main v810 frontend api >/dev/null 2>&1 || bad "a promote for the node run"
-remote="$(grep -m1 'slop-node --pull v810' "$D/log" | sed 's/^ssh cd [^ ]* && //')"
 : > "$D/sudo.log"
-(cd "$D/node" && PATH="$D/sudobin:$PATH" FAKE_SUDO_LOG="$D/sudo.log" bash -c "$remote") || bad "the node command runs"
-is_eq "the node is on v810" "$(git -C "$D/node" rev-parse HEAD)" "$C810"
-is_eq "no sudo git for a checkout it owns" "$(grep -c '^sudo git' "$D/sudo.log")" 0
+nodeapply promote main v810 frontend api >/dev/null 2>&1 || bad "a promote for the node run"
+is_eq "the node is on v810" "$(git -C "$N" rev-parse HEAD)" "$C810"
+is_eq "no sudo git" "$(grep -c '^sudo git' "$D/sudo.log")" 0
 has "slop-node still runs under sudo" "$(cat "$D/sudo.log")" "sudo ./scripts/slop-node --pull v810"
-is_eq "nothing in .git is root's" "$(find "$D/node/.git" -uid 0 | wc -l | tr -d ' ')" 0
-echo edited > "$D/node/scripts/marker"
-code=0; out="$(cd "$D/node" && PATH="$D/sudobin:$PATH" FAKE_SUDO_LOG="$D/sudo.log" bash -c "$remote" 2>&1)" || code=$?
+rm "$N/scripts/marker"
+reset nodepull
+out="$(nodeapply promote main v809 frontend api 2>&1)" || bad "a half written node ($out)"
+has "a half written checkout is put back" "$out" "put back 1 files an interrupted checkout left half written"
+is_eq "and the node is on v809" "$(git -C "$N" rev-parse HEAD)" "$C809"
+git -C "$N" checkout -q --detach v809
+echo edited > "$N/scripts/slot-apply.sh"
+reset nodepull
+: > "$D/sudo.log"
+code=0; out="$(nodeapply promote main v810 frontend api 2>&1)" || code=$?
 is_eq "a node with local changes is refused" "$code" 1
-has "and says so" "$out" "the node checkout has local changes"
+has "and says so" "$out" "the checkout has local changes"
+has "and that nothing changed" "$out" "the node could not pull v810, nothing changed"
+is_eq "the edit is kept" "$(cat "$N/scripts/slot-apply.sh")" "edited"
+is_eq "and nothing ran under sudo" "$(wc -l < "$D/sudo.log" | tr -d ' ')" 0
+git -C "$N" checkout -q -- .
+git -C "$N" checkout -q --detach v809
+reset
+: > "$D/sudo.log"
+pages() {
+  (
+    cd "$A"
+    export PATH="$A/bin:$D/sudobin:$D/bin:$PATH" FAKE_STATE="$D/state" FAKE_LOG="$D/log" FAKE_NODE_HOME="$D/nodehome" FAKE_SUDO_LOG="$D/sudo.log"
+    set +eu
+    . "$D/fns.sh"
+    set -euo pipefail
+    is_edge() { true; }
+    ENV_FILE=.env BUILD_MODE=0 TAG=v810
+    printf 'NODE_PAGES_SSH=node1\nNODE_PAGES_DIR=STREAM/x\n' > .env
+    node_pages
+  )
+}
+out="$(pages 2>&1)" || bad "deploy.sh node pages ($out)"
+is_eq "deploy.sh moves the node's pages checkout to the tag" "$(git -C "$N" rev-parse HEAD)" "$C810"
+is_eq "with no sudo git" "$(grep -c '^sudo git' "$D/sudo.log")" 0
+has "then publishes the pages" "$(cat "$D/sudo.log")" "sudo ./scripts/slop-node --pages v810"
+printf 'SLOTS_NODE_SSH=node1\nSLOTS_NODE_DIR=STREAM/x\n' > "$A/.env"
 reset nodepull
 apply promote main v810 frontend api >/dev/null 2>&1 || bad "a promote without admin"
 lacks "admin and blog only when named" "$(cat "$D/log")" "deploy.sh admin"

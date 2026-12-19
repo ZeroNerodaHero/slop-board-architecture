@@ -170,7 +170,7 @@ node_checkout() {
     echo "$version is not in this checkout, nothing changed" >&2
     return 1
   fi
-  printf 'ng() { if [ -O .git ]; then git "$@" || sudo git "$@"; else sudo git "$@"; fi; } && ng fetch -q --tags origin && { test -z "$(ng status --porcelain --untracked-files=no)" || { echo "the node checkout has local changes" >&2; false; }; } && ng checkout -q --detach %s && ' "$commit"
+  node_ssh "cd $(printf '%q' "$dir") && bash -s -- $commit" < "$root/api/src/checkout-release.sh"
 }
 
 case "$seen" in *" frontend "*) pages=1 ;; *) pages=0 ;; esac
@@ -184,7 +184,7 @@ if [ "${#edge[@]}" -gt 0 ]; then
 fi
 pulled=0
 if [ -n "$to" ] && { [ "${#roll[@]}" -gt 0 ] || [ "$pages" = 1 ]; }; then
-  if ! checkout="$(node_checkout)" || ! node_ssh "cd $(printf '%q' "$dir") && ${checkout}sudo ./scripts/slop-node --pull $(printf '%q' "$version")"; then
+  if ! node_checkout || ! node_ssh "cd $(printf '%q' "$dir") && sudo ./scripts/slop-node --pull $(printf '%q' "$version")"; then
     echo "the node could not pull $version, nothing changed" >&2
     exit 1
   fi
@@ -210,12 +210,11 @@ side_steps() {
 side_deploy() {
   local what="$1"
   if [ -n "$to" ]; then
-    local pull=""
     if [ "$pulled" = 0 ] && [ "$rollback" != 1 ]; then
-      pull="$(node_checkout)" || return 1
+      node_checkout || return 1
       pulled=1
     fi
-    node_ssh "cd $(printf '%q' "$dir") && ${pull}$(side_steps "$what" "sudo ")"
+    node_ssh "cd $(printf '%q' "$dir") && $(side_steps "$what" "sudo ")"
   else
     bash -c "$(side_steps "$what" "")"
   fi
