@@ -139,7 +139,7 @@
   @media (max-width: 1100px) {
     .site { width: auto; padding: 0 10px 0 9px; }
     .site .sword, .site .sw { display: none; }
-    #signout, #pw-open { display: none; }
+    #signout { display: none; }
     header.top #box[hidden], header.top #ranges[hidden], header.top #q[hidden] { display: none !important; }
     .acct { display: inline-flex; }
   }
@@ -7745,7 +7745,6 @@
       b.addEventListener('click', () => { $acctMenu.hidePopover(); run(); });
       items.push(b);
     };
-    if (document.getElementById('pw-open')) item('change password', openPassword);
     item('sign out', () => $signout.click());
     $acctMenu.replaceChildren(...items);
     const r = $acct.getBoundingClientRect();
