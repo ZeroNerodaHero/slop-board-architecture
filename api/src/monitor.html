@@ -1265,6 +1265,7 @@
     queueTouch();
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open'] });
   addEventListener('resize', queueTouch);
+  document.addEventListener('transitionend', queueTouch);
   TOUCH.addEventListener('change', queueTouch);
   const attr = (k, v) => `[${k}="${CSS.escape(v)}"]`;
   function rowKey(e) {
@@ -1297,12 +1298,18 @@
     if (!a || a === document.body || !root.contains(a)) return null;
     const row = rowKey(a);
     if (!row) return null;
-    return a.matches(row) ? row : `${row} ${a.tagName.toLowerCase()}${a.classList[0] ? `.${CSS.escape(a.classList[0])}` : ''}`;
+    if (a.matches(row)) return [row];
+    const sel = `${row} ${a.tagName.toLowerCase()}${a.classList[0] ? `.${CSS.escape(a.classList[0])}` : ''}`;
+    return a.dataset.k ? [`${sel}${attr('data-k', a.dataset.k)}`, sel] : [sel];
   }
+  let refocusing = false;
   function keepFocus(root, held) {
     if (!held || (document.activeElement && document.activeElement !== document.body && document.activeElement.isConnected)) return;
-    const e = root.matches(held) ? root : root.querySelector(held);
-    if (e) e.focus({ preventScroll: true });
+    const e = held.map((s) => (root.matches(s) ? root : root.querySelector(s))).find(Boolean);
+    if (!e) return;
+    refocusing = true;
+    e.focus({ preventScroll: true });
+    refocusing = false;
   }
   const ageText = (a, now) => {
     const s = agoSecs(now, a.dataset.at);
@@ -1375,7 +1382,7 @@
     } else if (b && isCtl(b)) hideHint();
   }, true);
   document.addEventListener('pointerover', (e) => {
-    if (e.pointerType === 'touch') return;
+    if (e.pointerType === 'touch' || document.body.classList.contains('resizing')) return;
     const b = tipAt(e.target);
     if (b) showHint(b);
   });
@@ -1386,7 +1393,7 @@
   });
   document.addEventListener('focusin', (e) => {
     const b = tipAt(e.target);
-    if (!b) return;
+    if (!b || refocusing) return;
     if (!isCtl(b)) showHint(b);
     else if (pointerKind !== 'touch' && performance.now() - tabAt < 400 && b.matches(':focus-visible')) showHint(b);
   });
@@ -1996,7 +2003,7 @@
     g.setAttribute('aria-valuemax', String(SIDE_MAX));
     tipOn(g, 'drag to resize, double-click to reset');
     g.addEventListener('pointerdown', (e) => {
-      if (hintAt === g) hideHint();
+      hideHint();
       if (e.button !== 0 || !g.parentElement) return;
       e.preventDefault();
       const right = g.parentElement.getBoundingClientRect().right;
@@ -4176,7 +4183,7 @@
     grip.setAttribute('aria-label', 'panel width');
     tipOn(grip, 'drag to resize, double-click for half');
     grip.addEventListener('pointerdown', (e) => {
-      if (hintAt === grip) hideHint();
+      hideHint();
       if (e.button !== 0) return;
       e.preventDefault();
       grip.setPointerCapture(e.pointerId);
@@ -6882,7 +6889,8 @@
     const key = `${box}|${sel.range}`;
     const c = seriesCache.get(box) || {};
     if (!force && c.key === key && Date.now() - c.at < RANGES[sel.range].every) return false;
-    seriesCache.set(box, { ...c, key, at: Date.now() });
+    const started = Date.now();
+    seriesCache.set(box, { ...c, key, at: started });
     try {
       const s = await getJson(`/api/monitor/metrics?target=${encodeURIComponent(box)}&range=${sel.range}`);
       const cur = seriesCache.get(box);
@@ -6898,7 +6906,7 @@
       const cur = seriesCache.get(box);
       cur.at = 0;
       cur.error = `could not load the graphs: ${e.message}`;
-      cur.failedAt = Date.now();
+      cur.failedAt = started;
       problems.set(`series ${box}`, `${box}: ${cur.error}`);
     }
     return true;
@@ -7099,7 +7107,10 @@
   const ME_WAIT = 1500;
   let drawn = false, meArrived = null;
   const meDone = new Promise((ok) => { meArrived = ok; });
-  const headerReady = () => document.querySelector('header.top').classList.remove('wait');
+  const headerReady = () => {
+    document.querySelector('header.top').classList.remove('wait');
+    queueTouch();
+  };
   async function loadState() {
     let next;
     try {
