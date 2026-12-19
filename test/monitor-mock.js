@@ -3294,6 +3294,8 @@ async function deployChoiceMainEdge(browser) {
     FAKE.setSlots(busy(['alpha']));
     await polls(page, '/api/monitor/slots', 1, 40000);
     await choiceOpen(page, 'ccccccc');
+    const states = choiceText(await choiceRead(page));
+    expect(/^alpha v806 deploying \(off\) \/ beta v806 current \(off\) \/ charlie v806 deploy \/ main v806 promote$/.test(states), `the row reads ${states}, want only charlie open: alpha running, beta already on v698 whose commit is ccccccc`);
     expect((await focused(page)) === 'charlie', `with one slot open, focus starts on ${await focused(page)}`);
     for (const k of ['ArrowDown', 'ArrowUp', 'ArrowDown']) await page.keyboard.press(k);
     expect((await focused(page)) === 'charlie', `Down, Up, Down lands on ${await focused(page)}`);
@@ -3313,6 +3315,8 @@ async function deployChoiceMainEdge(browser) {
     FAKE.setSlots(busy(['alpha', 'charlie']));
     await polls(page, '/api/monitor/slots', 1, 40000);
     await choiceOpen(page, 'ccccccc');
+    const none = choiceText(await choiceRead(page));
+    expect(/^alpha v806 deploying \(off\) \/ beta v806 current \(off\) \/ charlie v806 deploying \(off\) \/ main v806 promote$/.test(none), `the row reads ${none}, want no slot open`);
     expect((await focused(page)) === 'menu', `with no slot open, focus starts on ${await focused(page)}`);
     for (let k = 0; k < 6; k += 1) await page.keyboard.down('ArrowDown');
     await page.keyboard.up('ArrowDown');
