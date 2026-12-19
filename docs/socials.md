@@ -1,6 +1,6 @@
 # socials
 
-built. where else to find them: on their page, `/profile/<name>` (`ProfilePage.tsx`), under the about page (`about.md`), their links as icons: tiktok, youtube, twitch, kick, discord, instagram, x, threads, bluesky, facebook, snapchat, reddit, github, spotify, soundcloud, patreon, telegram, steam, and a globe for any other site. the owner picks the layout (a row that wraps, or a grid of squares) and the size (small, medium, large), and puts words of their own on a link if the platform's name is not what they want. the links show once: in a `socials` block when the about page has one, else under it. one jsonb column on `users`, written only by the logged-in owner; the api checks every field at the door, the page checks again before it draws. on your own page, `edit links` (`add links` with none) opens the editor in the links' place; `save links` keeps the draft and closes it, `cancel` drops it. `api/src/profile.rs`, `frontend/src/infra/socials.ts`, `shared-components/Socials.tsx`, `shared-components/SocialsEditor.tsx`, `app/profile/ProfilePage.tsx`, `test/socials.js`.
+built. where to find them: a `socials` block on their about grid at `/profile/<name>` (`about.md`), and the `socials` tab of the profile popup (`ProfilePopup.tsx`), their links as icons: tiktok, youtube, twitch, kick, discord, instagram, x, threads, bluesky, facebook, snapchat, reddit, github, spotify, soundcloud, patreon, telegram, steam, and a globe for any other site. the owner picks the layout (a row that wraps, or a grid of squares) and the size (small, medium, large), and puts words of their own on a link if the platform's name is not what they want. the profile page has no links section of its own: they show where the owner put a `socials` block. one jsonb column on `users`, written only by the logged-in owner; the api checks every field at the door, the page checks again before it draws. the owner edits them in settings, profile, `links` (`ProfileTab.tsx`): `edit links` (`add links` with none) opens the editor in the list's place; `save links` keeps the draft and closes it, `cancel` drops it. `api/src/profile.rs`, `frontend/src/infra/socials.ts`, `shared-components/Socials.tsx`, `shared-components/SocialsEditor.tsx`, `shared-components/user-modal/ProfileTab.tsx`, `test/socials.js`.
 
 ```mermaid
 flowchart LR
@@ -58,9 +58,9 @@ the people, the search, the following list and the chats do not carry it (`follo
 
 ## pages
 
-**the page.** `/profile/<name>` reads `GET /api/users/<name>/about-blocks`, which carries `socials`. under the about page, `#socials` (`Socials.tsx`) with `data-layout` and `data-size` on the box. a `socials` block in the about page draws them there instead and the list is left out, so the links show once. a row: a chip per link, the icon and the word side by side, in a line that wraps, the host in a tooltip. a grid: `repeat(auto-fill, minmax(…))` of squares, the icon over the word over the host. three sizes: the icon at 16, 28 or 40, the chip's padding and type with it. the word is the label, else the kind. no links and no about page: the empty face, `nothing here yet`.
+**the page (retired).** `/profile/<name>` used to read `GET /api/users/<name>/about-blocks`, which carries `socials`. under the about page, `#socials` (`Socials.tsx`) with `data-layout` and `data-size` on the box. a `socials` block in the about page draws them there instead and the list is left out, so the links show once. a row: a chip per link, the icon and the word side by side, in a line that wraps, the host in a tooltip. a grid: `repeat(auto-fill, minmax(…))` of squares, the icon over the word over the host. three sizes: the icon at 16, 28 or 40, the chip's padding and type with it. the word is the label, else the kind. no links and no about page: the empty face, `nothing here yet`.
 
-**the editor.** only on your own page, logged in as that name. `#socials-edit` reads `edit links`, or `add links` with none, and opens `#socials-editor` (`SocialsEditor.tsx`) in the links' place, seeded from what the page shows; the draft is the editor's own, so nothing outlives it. while a `socials` block draws the links, it follows the draft and the layout and size cards are left out, since the block draws its own way. top to bottom: the rows (`#socials-list`, a left drag handle that also moves by keyboard, the kind's icon, the url box, the label box, ×), the kinds to add (`#socials-add-<kind>`, `n of 20` under them), the layout cards and the size cards.
+**the editor.** in settings, profile, `links` (`#profile-links` lists them), logged in as that name. `#socials-edit` reads `edit links`, or `add links` with none, and opens `#socials-editor` (`SocialsEditor.tsx`) in the list's place, seeded from the saved links; the draft is the editor's own, so nothing outlives it. top to bottom: the rows (`#socials-list`, a left drag handle that also moves by keyboard, the kind's icon, the url box, the label box, ×), the kinds to add (`#socials-add-<kind>`, `n of 20` under them), the layout cards and the size cards.
 
 **the save model.** one document, one button: `save links` (`#socials-save`, or ctrl/cmd+s while the draft differs) checks every row first (`not saved: link 3 is not a url`, in a notice, the editor stays), puts the whole document, and closes the editor on the kept one, which the page shows at once; a second press while one is on its way does nothing, and a draft changed meanwhile stays open. `cancel` (`#socials-cancel`) closes it, asking `discard changes?` first when the draft differs (`ConfirmDialog`), and the next `edit links` starts again from the page.
 
@@ -76,13 +76,13 @@ no new query: the column rides the profile read and the about page read that alr
 2. the login puts a document: 200, the document as kept (an empty label left off the wire), and the profile read carries it, byte for byte.
 3. bad input, 400 each with its word, the kept document untouched.
 4. not yours: nobody 401, another login 403 `that is not your name`, neither changed it.
-5. a viewer on `/profile/<name>`: `#socials` with `data-layout` and `data-size`, the hrefs, `data-kind`, `target="_blank"`, `rel` with all three words, the words; no `#socials-edit`; not one request left this origin.
-6. a link out asks first: a click, a cmd/ctrl click and a middle click each open `#leave-site`, and no tab opens.
-7. the owner: `edit links` opens the editor on the saved links; a github row, moved up by keyboard, grid and large, `save links`: 200, the editor closes, the page and the profile read both have it.
-8. `cancel` asks `discard changes?` and drops the draft: the next `edit links` opens on the saved links.
-9. a row that is not a url: not saved, a notice, the editor stays, the document untouched.
-10. the viewer reloads: three links, grid/large.
-11. the owner empties it with `{ links: [] }`: 200, the defaults, and the viewer sees no links.
+5. a viewer on `/profile/<name>`: no `#socials`, `#socials-edit` or `#about-edit`, the links still in the profile read, and not one request left this origin.
+6. the owner: `/profile/<name>` has `#about-edit` and no links section; settings, profile lists `#profile-links` with `data-layout` and `data-size`, the hrefs, `data-kind`, `target="_blank"`, `rel` with all three words, the words.
+7. a link out asks first: a click, a cmd/ctrl click and a middle click each open `#leave-site`, and no tab opens.
+8. the owner in settings: `edit links` opens the editor on the saved links; a github row, moved up by keyboard, grid and large, `save links`: 200, the editor closes, the list and the profile read both have it.
+9. `cancel` asks `discard changes?` and drops the draft: the next `edit links` opens on the saved links.
+10. a row that is not a url: not saved, a notice, the editor stays, the document untouched.
+11. the owner empties it with `{ links: [] }`: 200, the defaults, and the profile read has no links.
 
 ## not this
 

@@ -8,7 +8,7 @@ import {
   RiTimeLine,
   RiUserSmileLine
 } from '@remixicon/react';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -45,7 +45,9 @@ import {
   whyNotEditAtom
 } from '@/infra/atoms/profile-atoms';
 import { closeUserModal, pickTab } from '@/infra/atoms/user-modal-atoms';
-import { groupWords } from '@/infra/api';
+import { api, groupWords } from '@/infra/api';
+import { peeksAtom } from '@/infra/atoms/follow-atoms';
+import { cleanSocials, type Socials as SocialsDoc } from '@/infra/socials';
 import { cleanName, isValidName } from '@/infra/names';
 import { store } from '@/infra/store';
 import { AvatarDialog } from '@/shared-components/AvatarDialog';
@@ -57,11 +59,80 @@ import { OAuthMark } from '@/shared-components/OAuthMark';
 import { INPUT } from '@/shared-components/input';
 import { Block, OptionCard, PasswordInput, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { SaveTip } from '@/shared-components/SaveTip';
+import { Socials } from '@/shared-components/Socials';
+import { SocialsEditor } from '@/shared-components/SocialsEditor';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
 
 const NAME_MAX = 32;
+
+type LinksLoad = { kind: 'loading' } | { kind: 'ready'; doc: SocialsDoc } | { kind: 'failed' };
+
+function Links({ me }: { me: string }) {
+  const [load, setLoad] = useState<LinksLoad>({ kind: 'loading' });
+  const [tries, setTries] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const setPeeks = useSetAtom(peeksAtom);
+  const editRef = useRef<HTMLButtonElement | null>(null);
+  const wasEditing = useRef(editing);
+  useEffect(() => {
+    if (wasEditing.current && !editing) editRef.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
+  useEffect(() => {
+    let live = true;
+    api
+      .user(me)
+      .then((card) => {
+        if (live) setLoad({ kind: 'ready', doc: cleanSocials(card.socials) });
+      })
+      .catch(() => {
+        if (live) setLoad({ kind: 'failed' });
+      });
+    return () => {
+      live = false;
+    };
+  }, [me, tries]);
+  const saved = (doc: SocialsDoc) => {
+    setLoad({ kind: 'ready', doc });
+    setPeeks((all) => {
+      const had = all[me];
+      return had?.card ? { ...all, [me]: { ...had, card: { ...had.card, socials: doc } } } : all;
+    });
+  };
+  return (
+    <Block title="links">
+      {load.kind === 'loading' && <span aria-busy="true" className="block h-9 w-40 rounded-control bg-backgroundTertiary" />}
+      {load.kind === 'failed' && (
+        <div className="flex items-center gap-2">
+          <span className="text-sm text-textSecondary">could not load your links</span>
+          <Button
+            id="profile-links-retry"
+            size="sm"
+            onClick={() => {
+              setLoad({ kind: 'loading' });
+              setTries((n) => n + 1);
+            }}
+          >
+            try again
+          </Button>
+        </div>
+      )}
+      {load.kind === 'ready' &&
+        (editing ? (
+          <SocialsEditor name={me} doc={load.doc} styled onDraft={() => undefined} onSaved={saved} onDone={() => setEditing(false)} />
+        ) : (
+          <div className="flex flex-col items-start gap-3">
+            {load.doc.links.length > 0 && <Socials id="profile-links" name={me} doc={load.doc} />}
+            <Button id="socials-edit" ref={editRef} size="sm" variant="outline" onClick={() => setEditing(true)}>
+              {load.doc.links.length > 0 ? 'edit links' : 'add links'}
+            </Button>
+          </div>
+        ))}
+    </Block>
+  );
+}
 
 function Rename({ me }: { me: string }) {
   const busy = useAtomValue(renameBusyAtom);
@@ -454,7 +525,12 @@ export function ProfileTab() {
             </p>
             {named && (
               <div className="mt-1 flex gap-1.5">
-                <Link id="profile-your-page" to={`/profile/${name}`} onClick={closeUserModal} className={buttonClassName('secondary', 'gap-1.5 whitespace-nowrap', 'sm')}>
+                <Link
+                  id="profile-your-page"
+                  to={`/profile/${name}`}
+                  onClick={closeUserModal}
+                  className={buttonClassName('secondary', 'gap-1.5 whitespace-nowrap', 'sm')}
+                >
                   <RiUserLine aria-hidden size={14} />
                   profile
                 </Link>
@@ -508,6 +584,8 @@ export function ProfileTab() {
         </fieldset>
         <Status id="presence-note" text={presenceNote} quiet />
       </Block>
+
+      {me && <Links key={me} me={me} />}
 
       {me ? (
         <Rename key={me} me={me} />

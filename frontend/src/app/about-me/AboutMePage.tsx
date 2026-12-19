@@ -2,7 +2,7 @@ import { RiArrowLeftSLine } from '@remixicon/react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
-import { type AboutPage, isBlank } from '@/infra/about-blocks';
+import { type AboutPage, shownBlocks } from '@/infra/about-blocks';
 import { api, isMissingPage } from '@/infra/api';
 import { cleanName, isValidName } from '@/infra/names';
 import { useTabTitle } from '@/infra/use-tab-title';
@@ -24,7 +24,7 @@ function useLivePage(name: string): [Load, () => void] {
       .aboutBlocks(name)
       .then((page) => {
         if (!live) return;
-        const shown = page.blocks.filter((b) => !isBlank(b, page.socials.links.length));
+        const shown = shownBlocks(page.blocks, page.socials.links.length);
         setLoad(shown.length > 0 ? { kind: 'page', page } : { kind: 'none', avatar: page.avatar });
       })
       .catch((err: unknown) => {

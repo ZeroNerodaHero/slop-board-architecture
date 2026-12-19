@@ -754,7 +754,7 @@ profile popup. `data-layout` and `data-size` are for the tests.
 
 ## `frontend/src/shared-components/SocialsEditor.tsx`
 
-`export function SocialsEditor`: The links' editor (docs/socials.md), on my own `/profile/<name>` in the links' place: the
+`export function SocialsEditor`: The links' editor (docs/socials.md), in settings, profile, `links` (`ProfileTab.tsx`) in the list's place: the
 rows (a left drag handle that moves by keyboard too, the url, the label, ×), a square per kind
 to add one (its row appears with the url box focused), the layout and size cards, `save links`
 and `cancel`. The draft is its own state, seeded from the page each time it opens and handed
