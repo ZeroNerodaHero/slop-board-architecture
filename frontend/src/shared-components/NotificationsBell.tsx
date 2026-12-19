@@ -3,6 +3,7 @@ import { useAtomValue } from 'jotai';
 
 import { notificationsOpenAtom, toggleNotifications, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
 import { buttonClassName } from '@/shared-components/Button';
+import { RAIL_BUTTON, RAIL_ICON } from '@/shared-components/FriendsSkeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -23,9 +24,9 @@ export function NotificationsBell() {
         aria-controls={open ? 'notifications-panel' : undefined}
         data-unread={unread || undefined}
         onClick={toggleNotifications}
-        className={cn(buttonClassName('secondary', 'relative p-1.5 bubble:p-[7px] max-md:h-11 max-md:w-11 max-md:p-0'), open && 'border-primaryBlue text-primaryBlue')}
+        className={cn(buttonClassName('secondary', cn('relative', RAIL_BUTTON, 'max-md:h-11 max-md:w-11')), open && 'border-primaryBlue text-primaryBlue')}
       >
-        <RiNotification3Line aria-hidden size={20} />
+        <RiNotification3Line aria-hidden size={RAIL_ICON} />
         {unread > 0 && (
           <span id="notifications-unread" aria-hidden className={COUNT}>
             {unread > 99 ? '99+' : unread}

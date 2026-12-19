@@ -20,8 +20,8 @@ function listView(): boolean {
 
 function TitleBone() {
   return (
-    <span className="inline-flex h-10 items-center">
-      <Bone className="h-6 w-36 max-md:w-28" />
+    <span className="inline-flex h-8 items-center">
+      <Bone className="h-5 w-36 max-md:w-28" />
     </span>
   )
 }

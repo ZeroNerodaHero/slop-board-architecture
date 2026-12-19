@@ -54,7 +54,7 @@ function Part({
 }) {
   return (
     <section id={id} aria-labelledby={`${id}-title`} data-title={title} className={className}>
-      <h2 className="sticky top-0 z-30 flex h-16 w-fit items-center gap-2 max-md:static">
+      <h2 className="sticky top-0 z-30 flex h-12 w-fit bubble:h-14 bubble:pt-2 items-center gap-2 max-md:static">
         {titleControl ? (
           titleControl
         ) : to && label ? (
