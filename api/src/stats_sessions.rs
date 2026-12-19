@@ -14,6 +14,7 @@ pub(crate) const TTL: Duration = Duration::from_secs(30 * 24 * 3600);
 pub(crate) const RENEW_AFTER: Duration = Duration::from_secs(24 * 3600);
 pub(crate) const MAX_SESSIONS: usize = 1000;
 const VERSION: u64 = 1;
+const EARLIEST: u64 = 1_767_225_600;
 
 pub(crate) struct Clock {
     at: Instant,
@@ -23,6 +24,14 @@ pub(crate) struct Clock {
 impl Clock {
     pub(crate) fn new() -> Clock {
         Clock { at: Instant::now(), unix: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+    }
+
+    pub(crate) fn plausible(&self) -> bool {
+        let ok = self.unix >= EARLIEST;
+        if !ok {
+            log::warn!("the clock reads before 2026, so saved sign-ins are not trusted");
+        }
+        ok
     }
 
     pub(crate) fn secs(&self, now: Instant) -> u64 {
@@ -88,7 +97,19 @@ impl SessionFile {
         &self.path
     }
 
+    fn sweep(&self) {
+        let (Some(dir), Some(name)) = (self.path.parent(), self.path.file_name().and_then(|n| n.to_str())) else { return };
+        let prefix = format!(".{name}.");
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let n = entry.file_name();
+            if n.to_str().is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".tmp")) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+
     pub(crate) fn load<T: DeserializeOwned>(&self) -> HashMap<[u8; 32], T> {
+        self.sweep();
         let raw = match std::fs::read(&self.path) {
             Ok(raw) => raw,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return HashMap::new(),
@@ -144,7 +165,11 @@ impl SessionFile {
             let mut f = opts.open(&tmp)?;
             f.write_all(body)?;
             f.sync_all()?;
-            std::fs::rename(&tmp, &self.path)
+            std::fs::rename(&tmp, &self.path)?;
+            if let Ok(d) = std::fs::File::open(dir) {
+                let _ = d.sync_all();
+            }
+            Ok(())
         })();
         if written.is_err() {
             let _ = std::fs::remove_file(&tmp);
@@ -191,6 +216,12 @@ mod tests {
         }
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left.len(), 1, "no temp file left: {left:?}");
+        std::fs::write(dir.join(".s.json.123.tmp"), b"x").unwrap();
+        std::fs::write(dir.join(".other.json.1.tmp"), b"x").unwrap();
+        f.load::<u64>();
+        assert!(!dir.join(".s.json.123.tmp").exists(), "a crash's temp file is swept on start");
+        assert!(dir.join(".other.json.1.tmp").exists());
+        std::fs::remove_file(dir.join(".other.json.1.tmp")).unwrap();
         for junk in [&b"{not json"[..], b"[]", b"{\"v\":99,\"sessions\":{}}", b"", b"\x00\xff"] {
             std::fs::write(f.path(), junk).unwrap();
             assert!(f.load::<u64>().is_empty());
@@ -206,5 +237,7 @@ mod tests {
         let now = Instant::now();
         assert_eq!(c.secs(now + TTL), c.secs(now) + TTL.as_secs());
         assert!(c.secs(now) >= c.unix);
+        assert!(c.plausible());
+        assert!(!Clock { at: now, unix: 1_000_000 }.plausible(), "a clock reset to 1970 trusts no saved sign-in");
     }
 }

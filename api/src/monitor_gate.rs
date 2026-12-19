@@ -247,7 +247,7 @@ impl Gate {
 
     pub(crate) fn with_store(mut self, dir: &Path) -> Gate {
         let file = SessionFile::new(dir, FILE);
-        let mut sessions: HashMap<[u8; 32], Held> = file.load();
+        let mut sessions: HashMap<[u8; 32], Held> = if self.clock.plausible() { file.load() } else { HashMap::new() };
         let now = self.clock.secs(Instant::now());
         stats_sessions::trim(&mut sessions, |h| h.until > now, |h| h.until);
         log::info!("{} stats sign-in(s) kept from {}", sessions.len(), file.path().display());
@@ -353,8 +353,10 @@ impl Gate {
     }
 
     pub(crate) fn renew(&self, token: &str, now: Instant) -> bool {
-        if self.who(token, now).is_none() {
-            return false;
+        match self.who(token, now) {
+            None => return false,
+            Some(Who::Account { checked, .. }) if !checked.is_some_and(|c| now.saturating_duration_since(c) < self.recheck) => return false,
+            Some(_) => {}
         }
         let at = self.clock.secs(now);
         let renewed = match self.held().get_mut(&digest(token)) {
@@ -797,6 +799,17 @@ pub(crate) mod tests {
         std::fs::write(dir.join(FILE), b"\x00\x01").unwrap();
         assert!(!Gate::new("pl-u", "pl-p").with_store(&dir).valid(&a, Instant::now()));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_account_session_renews_only_right_after_admin_vouched_for_it() {
+        let g = Gate::new("", "").with_accounts(Some("http://127.0.0.1:9"));
+        let t0 = Instant::now();
+        let a = g.open_account(crate::github_gate::random_hex(), "pl-ann".into(), Level::View, t0);
+        let day = Duration::from_secs(24 * 3600);
+        assert!(!g.renew(&a, t0 + day), "a day since admin was asked");
+        g.held().get_mut(&digest(&a)).unwrap().checked = Some(t0 + day);
+        assert!(g.renew(&a, t0 + day + Duration::from_secs(1)));
     }
 
     #[test]

@@ -4998,6 +4998,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_revoked_account_is_ended_on_any_route_even_the_slots_view() {
+        use crate::monitor_gate::tests::{mock_admin, Admin};
+        let admin = Admin::with(&[("pl-ann", "pl-ann-password-1", "view")]);
+        let accounts = mock_admin(admin.clone()).await;
+        let mut gate = Gate::new("", "").with_accounts(Some(&accounts));
+        gate.recheck = Duration::ZERO;
+        let mut app = gated(gate);
+        let dir = std::env::temp_dir().join(format!("monitor-slots-view-{}", crate::github_gate::random_hex()));
+        app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), String::new(), String::new(), Some(app.github.clone()), quick(false));
+        let gate = app.gate.clone();
+        let base = serve(router(app)).await;
+        let c = reqwest::Client::new();
+        let res = c.post(format!("{base}/api/monitor/login")).json(&json!({ "user": "pl-ann", "password": "pl-ann-password-1" })).send().await.unwrap();
+        assert_eq!(res.status(), 204);
+        let cookie = res.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned();
+        let token = cookie.trim_start_matches("stats_session=").to_owned();
+        assert_eq!(c.get(format!("{base}/api/monitor/slots")).header("cookie", &cookie).send().await.unwrap().status(), 200);
+        admin.level("pl-ann", "none");
+        gate.age(&token, Duration::from_secs(24 * 3600));
+        let res = c.get(format!("{base}/api/monitor/slots")).header("cookie", &cookie).send().await.unwrap();
+        assert_eq!(res.status(), 401);
+        assert!(res.headers().get("set-cookie").is_none(), "never renewed once admin said no");
+        assert!(!gate.valid(&token, Instant::now()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn the_poll_gets_a_new_cookie_at_most_once_a_day() {
         let app = gated(Gate::new("billy", "hunter2"));
         let gate = app.gate.clone();

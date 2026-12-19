@@ -264,7 +264,7 @@ impl GitHubGate {
 
     pub(crate) fn with_store(mut self, dir: &Path) -> GitHubGate {
         let file = SessionFile::new(dir, FILE);
-        let mut grants: HashMap<[u8; 32], Grant> = file.load();
+        let mut grants: HashMap<[u8; 32], Grant> = if self.clock.plausible() { file.load() } else { HashMap::new() };
         let now = self.clock.secs(Instant::now());
         stats_sessions::trim(&mut grants, |g| g.until > now, |g| g.until);
         log::info!("{} stats github sign-in(s) kept from {}", grants.len(), file.path().display());
@@ -524,7 +524,11 @@ fn sets(res: &Response, name: &str) -> bool {
 
 pub(crate) async fn keep_signed_in(State(gh): State<Arc<GitHubGate>>, req: Request, next: Next) -> Response {
     let headers = req.headers().clone();
+    let checked = gh.gate.refresh(&headers, Instant::now()).await.is_ok();
     let mut res = next.run(req).await;
+    if !checked || !(res.status().is_success() || res.status().is_redirection()) {
+        return res;
+    }
     let now = Instant::now();
     if let Some(t) = monitor_gate::token(&headers) {
         if !sets(&res, monitor_gate::COOKIE) && gh.gate.renew(&t, now) {
