@@ -401,7 +401,7 @@ fn event_from(id: u64, plan: &Plan, by: &str, ip: &str, status: &str, error: &st
     }
 }
 
-fn can_view(ctl: &Ctl, headers: &HeaderMap) -> bool {
+pub(crate) fn can_view(ctl: &Ctl, headers: &HeaderMap) -> bool {
     if ctl.github.as_ref().is_some_and(|g| g.reader(headers, Instant::now())) {
         return true;
     }

@@ -39,11 +39,20 @@ if [ -n "$images" ] && ! printf '%s' "$images" | grep -Eq '^[A-Za-z0-9._:/-]+$';
   exit 1
 fi
 
+pulls=()
 for name in pages api; do
   ref="${images}nodentity-${name}:${version}"
   docker image inspect "$ref" >/dev/null 2>&1 && continue
-  if [ -z "$images" ] || ! docker pull -q "$ref" >/dev/null; then
+  if [ -z "$images" ]; then
     echo "could not pull $ref, nothing changed" >&2
+    exit 1
+  fi
+  docker pull -q "$ref" >/dev/null &
+  pulls+=("$!=$ref")
+done
+for p in ${pulls[@]+"${pulls[@]}"}; do
+  if ! wait "${p%%=*}"; then
+    echo "could not pull ${p#*=}, nothing changed" >&2
     exit 1
   fi
 done
