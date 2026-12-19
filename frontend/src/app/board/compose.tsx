@@ -1036,7 +1036,7 @@ export function NewThreadDialog({
           </div>
           <div
             className={cn(
-              'flex flex-col items-center gap-2 border-t border-primaryStroke px-2.5 py-3 max-md:gap-1 max-md:pt-1 lg:grid lg:h-[93px] lg:items-center lg:gap-3.5 lg:px-4 lg:py-0',
+              'flex flex-col items-center gap-2 border-t border-primaryStroke px-4 py-3 max-md:gap-1 max-md:pt-1 lg:grid lg:h-[93px] lg:items-center lg:gap-3.5 lg:py-0',
               humanSlot ? 'lg:grid-cols-[302px_minmax(0,1fr)_auto]' : 'lg:grid-cols-[minmax(0,1fr)_auto]'
             )}
           >
