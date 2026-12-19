@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 pub(crate) const WINDOW_SECS: i64 = 600;
+pub(crate) const REPLACE_GRACE_SECS: i64 = 120;
 const GAP_SECS: i64 = 180;
 const GITHUB_FILES_CAP: usize = 300;
 
@@ -18,12 +19,14 @@ pub(crate) struct Beta {
     pub(crate) version: Option<String>,
     pub(crate) trouble: Option<String>,
     pub(crate) restarts: u64,
+    pub(crate) replacing: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Step {
     Unhealthy(String),
     Healthy { on: String, ready: Option<String>, pending: Vec<(String, i64)> },
+    Replacing { why: String, ready: Option<String>, pending: Vec<(String, i64)> },
 }
 
 impl Watch {
@@ -35,14 +38,21 @@ impl Watch {
     pub(crate) fn step(&mut self, beta: &Beta, now: DateTime<Utc>) -> Step {
         let gap = self.last.is_some_and(|t| (now - t).num_seconds() > GAP_SECS);
         self.last = Some(now);
-        let Some(version) = beta.version.clone() else {
-            self.arrivals.clear();
-            return Step::Unhealthy(beta.trouble.clone().unwrap_or_else(|| "no version".into()));
+        let trouble = match (&beta.version, &beta.trouble) {
+            (_, Some(why)) => Some(why.clone()),
+            (None, None) => Some("no version".into()),
+            (Some(_), None) => None,
         };
-        if let Some(why) = &beta.trouble {
+        if let Some(why) = trouble {
+            if beta.replacing && !gap {
+                self.restarts = beta.restarts;
+                let (ready, pending) = self.clock(now);
+                return Step::Replacing { why, ready, pending };
+            }
             self.arrivals.clear();
-            return Step::Unhealthy(why.clone());
+            return Step::Unhealthy(why);
         }
+        let version = beta.version.clone().unwrap_or_default();
         let current = self.arrivals.last().map(|(v, _)| v.clone());
         if gap || current.is_none() {
             self.arrivals = vec![(version.clone(), now)];
@@ -53,13 +63,18 @@ impl Watch {
             }
             self.arrivals.push((version.clone(), now));
             self.restarts = beta.restarts;
-        } else if beta.restarts > self.restarts {
+        } else if beta.restarts > self.restarts && !beta.replacing {
             self.arrivals.clear();
             self.restarts = beta.restarts;
             return Step::Unhealthy("a beta container restarted".into());
         } else {
             self.restarts = beta.restarts;
         }
+        let (ready, pending) = self.clock(now);
+        Step::Healthy { on: version, ready, pending }
+    }
+
+    fn clock(&mut self, now: DateTime<Utc>) -> (Option<String>, Vec<(String, i64)>) {
         let passed = self.arrivals.iter().rposition(|(_, t)| (now - *t).num_seconds() >= WINDOW_SECS);
         if let Some(i) = passed {
             self.arrivals.drain(..i);
@@ -67,7 +82,7 @@ impl Watch {
         let ready = passed.map(|_| self.arrivals[0].0.clone());
         let skip = usize::from(ready.is_some());
         let pending = self.arrivals.iter().skip(skip).map(|(v, t)| (v.clone(), (now - *t).num_seconds())).collect();
-        Step::Healthy { on: version, ready, pending }
+        (ready, pending)
     }
 }
 
@@ -247,7 +262,7 @@ mod tests {
     }
 
     fn healthy(v: &str) -> Beta {
-        Beta { version: Some(v.into()), trouble: None, restarts: 0 }
+        Beta { version: Some(v.into()), trouble: None, restarts: 0, replacing: false }
     }
 
     fn waiting(on: &str, pending: &[(&str, i64)]) -> Step {
@@ -256,7 +271,7 @@ mod tests {
 
     fn ready_of(step: &Step) -> Option<String> {
         match step {
-            Step::Healthy { ready, .. } => ready.clone(),
+            Step::Healthy { ready, .. } | Step::Replacing { ready, .. } => ready.clone(),
             Step::Unhealthy(_) => None,
         }
     }
@@ -272,7 +287,7 @@ mod tests {
         let mut w = Watch::default();
         w.step(&healthy("v902"), at(0));
         w.step(&healthy("v902"), at(300));
-        let sick = Beta { version: None, trouble: Some("beta health 503".into()), restarts: 0 };
+        let sick = Beta { version: None, trouble: Some("beta health 503".into()), ..Beta::default() };
         assert_eq!(w.step(&sick, at(330)), Step::Unhealthy("beta health 503".into()));
         assert_eq!(w.step(&healthy("v902"), at(360)), waiting("v902", &[("v902", 0)]), "one bad check starts the ten minutes again");
         for t in (390..960).step_by(30) {
@@ -333,6 +348,37 @@ mod tests {
             assert_eq!(ready_of(&w.step(&healthy("v873"), at(t))), None, "at {t}s");
         }
         assert_eq!(ready_of(&w.step(&healthy("v873"), at(1200))).as_deref(), Some("v872"));
+    }
+
+    #[test]
+    fn a_build_replaced_by_beta_follows_main_keeps_its_clock_through_the_deploy() {
+        let mut w = Watch::default();
+        for t in (0..570).step_by(30) {
+            w.step(&healthy("v883"), at(t));
+        }
+        let refused = Beta { trouble: Some("beta health connection refused".into()), replacing: true, ..Beta::default() };
+        assert_eq!(w.step(&refused, at(570)), Step::Replacing { why: "beta health connection refused".into(), ready: None, pending: vec![("v883".into(), 570)] });
+        assert_eq!(ready_of(&w.step(&refused, at(600))).as_deref(), Some("v883"));
+        assert_eq!(ready_of(&w.step(&refused, at(630))).as_deref(), Some("v883"));
+        let created = Beta { version: Some("v884".into()), trouble: Some("slot-beta-frontend is created".into()), restarts: 0, replacing: true };
+        assert_eq!(ready_of(&w.step(&created, at(660))).as_deref(), Some("v883"));
+        let up = Beta { replacing: true, ..healthy("v884") };
+        assert_eq!(w.step(&up, at(690)), Step::Healthy { on: "v884".into(), ready: Some("v883".into()), pending: vec![("v884".into(), 0)] });
+        assert_eq!(ready_of(&w.step(&healthy("v884"), at(720))).as_deref(), Some("v883"));
+    }
+
+    #[test]
+    fn an_unhealthy_check_outside_a_deploy_still_starts_the_clock_again() {
+        let mut w = Watch::default();
+        for t in (0..570).step_by(30) {
+            w.step(&healthy("v883"), at(t));
+        }
+        let refused = Beta { trouble: Some("beta health connection refused".into()), ..Beta::default() };
+        assert_eq!(w.step(&refused, at(570)), Step::Unhealthy("beta health connection refused".into()));
+        assert_eq!(w.step(&healthy("v883"), at(600)), waiting("v883", &[("v883", 0)]));
+        let replacing = Beta { replacing: true, ..refused };
+        w.step(&healthy("v883"), at(630));
+        assert_eq!(w.step(&replacing, at(1000)), Step::Unhealthy("beta health connection refused".into()), "a gap in checks is not covered by a deploy");
     }
 
     #[test]
