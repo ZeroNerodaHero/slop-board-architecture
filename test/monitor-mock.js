@@ -1548,11 +1548,11 @@ async function copyIsShortAndLowercase(browser) {
   return `every fixed string on ${got.length} views is 8 words or fewer and lowercase`;
 }
 
-const BOX_GROUPS = '.views, .seg, .fmenu, .links, .card, th, .azoom, .scard-wrap, .spick, .setsw, .setnav, .agrp';
+const BOX_GROUPS = '.views, .seg, .fmenu, .links, .card, th, .azoom, .scard-wrap, .spick, .setopts, .setnav, .agrp';
 async function buttonsAreBoxed(browser) {
   FAKE.reset({ me: 'readonly' });
   const got = await eachView(browser, (page, name) => page.evaluate(([groups, view]) => {
-    const loose = [...document.querySelectorAll('button')].filter((b) => !b.classList.contains('btn') && !b.closest(groups) && !b.matches('.setsw, .setitem')).map((b) => `${b.className || b.textContent}`);
+    const loose = [...document.querySelectorAll('button')].filter((b) => !b.classList.contains('btn') && !b.closest(groups) && !b.matches('.setopt, .setitem')).map((b) => `${b.className || b.textContent}`);
     const rest = [];
     const want = view === 'calls' ? ['#box > button'] : view === 'machines' ? ['.fcard .btn.name'] : view === 'endpoints' ? ['button.grp-head', '.card .c-line button'] : view === 'arch' ? ['.np-head .npx'] : [];
     for (const s of want) {
@@ -1957,7 +1957,7 @@ const TOUCH_STATES = [
   ['mod', '#tab=mod', '#mod-allow tbody tr', null],
   ['settings', '#tab=settings', '.setcard', null],
   ['deploys', '#tab=deploys', '.scard[data-slot="alpha"]', null],
-  ['settings editing', '#tab=settings', '.setcard [role="switch"]:not(:disabled)', null, 'github'],
+  ['settings editing', '#tab=settings', '.setcard .setopt:not(:disabled)', null, 'github'],
 ];
 
 async function touchTargetsKeepApart(browser) {

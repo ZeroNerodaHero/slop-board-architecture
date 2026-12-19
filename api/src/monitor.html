@@ -653,15 +653,13 @@
   .setcards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
   .setcard { background: var(--bg2); border: 1px solid var(--stroke); padding: 10px 11px; display: flex; flex-direction: column; gap: 8px; }
   .setname { font-weight: 700; font-size: 13px; }
-  .setrow { display: flex; align-items: center; justify-content: space-between; padding-top: 6px; border-top: 1px solid rgb(42 47 58 / .55); font-size: 11.5px; color: var(--t2); }
-  .setsw { position: relative; width: 32px; height: 18px; flex: none; padding: 0; background: var(--bg); border: 1px solid var(--stroke); border-radius: var(--radius-round); transition: background .14s, border-color .14s; }
-  .setsw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: var(--radius-round); background: var(--t3); transition: transform .14s, background .14s; }
-  .setsw.ai[aria-checked="true"] { background: rgb(79 139 255 / .25); border-color: var(--blue); }
-  .setsw.ai[aria-checked="true"]::after { transform: translateX(14px); background: var(--blue); }
-  .setsw.main[aria-checked="true"] { background: rgb(63 185 80 / .24); border-color: var(--up); }
-  .setsw.main[aria-checked="true"]::after { transform: translateX(14px); background: var(--up); }
-  .setsw[aria-busy="true"] { opacity: .6; }
-  .setsw:disabled { opacity: .5; cursor: not-allowed; }
+  .setopts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding-top: 8px; border-top: 1px solid rgb(42 47 58 / .55); }
+  .setopt { min-width: 0; height: 32px; padding: 0 8px; background: transparent; border: 1px solid transparent; color: var(--t3); font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .14s, border-color .14s, color .14s; }
+  .setopt:hover:not(:disabled) { color: var(--t1); }
+  .setopt.ai[aria-pressed="true"] { background: rgb(79 139 255 / .16); border-color: var(--blue); color: var(--t1); }
+  .setopt.main[aria-pressed="true"] { background: rgb(63 185 80 / .15); border-color: var(--up); color: var(--t1); }
+  .setopt[aria-busy="true"] { opacity: .6; }
+  .setopt:disabled { opacity: .5; cursor: not-allowed; }
   @media (max-width: 980px) { .setcards { grid-template-columns: repeat(2, 1fr); } }
   @media (max-width: 720px) { .views { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; } .setv { grid-template-columns: 1fr; } .setnav { display: none; } .setkeys, .setcards { grid-template-columns: 1fr; } }
   #slot-deploy, #slot-promote { width: min(24rem, calc(100vw - 2rem)); background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; box-sizing: border-box; }
@@ -6723,7 +6721,7 @@
     ui.reset.dataset.key = 'reset';
     head.append(el('h2', 'settitle', 'deploy permissions'), ui.reset);
     const keys = el('div', 'setkeys');
-    for (const [cls, label] of [['ai', 'ai can deploy'], ['main', 'follows main promote']]) {
+    for (const [cls, label] of [['ai', 'ai can deploy'], ['main', 'follows main']]) {
       const k = el('div', 'setkey');
       ui.keys[cls] = el('span', 'setn');
       k.append(el('i', cls), el('span', null, `${label} `), ui.keys[cls]);
@@ -6745,16 +6743,17 @@
     for (const name of shown) {
       const card = el('div', 'setcard');
       card.append(el('div', 'setname mono', name));
-      for (const [key, cls, label] of [['ai', 'ai', 'ai can deploy'], ['promote', 'main', 'follows main promote']]) {
-        const line = el('div', 'setrow');
-        const sw = button(`setsw ${cls}`, null, () => flip(name, key));
+      const opts = el('div', 'setopts');
+      opts.setAttribute('role', 'group');
+      opts.setAttribute('aria-label', `${name} deploy permissions`);
+      for (const [key, cls, label] of [['ai', 'ai', 'ai can deploy'], ['promote', 'main', 'follows main']]) {
+        const sw = button(`setopt ${cls}`, label, () => flip(name, key));
         sw.dataset.key = `${name}|${key}`;
-        sw.setAttribute('role', 'switch');
-        sw.setAttribute('aria-label', `${name} ${label}`);
+        sw.setAttribute('aria-pressed', 'false');
         ui.sws.push({ sw, name, key });
-        line.append(el('span', null, label), sw);
-        card.append(line);
+        opts.append(sw);
       }
+      card.append(opts);
       cards.append(card);
     }
     body.append(head, keys, filters, shown.length ? cards : el('p', 'dim', 'no services'));
@@ -6779,7 +6778,7 @@
     const by = new Map(rows.map((s) => [s.service, s]));
     for (const { sw, name, key } of ui.sws) {
       const s = by.get(name);
-      sw.setAttribute('aria-checked', String(!!(s && s[key])));
+      sw.setAttribute('aria-pressed', String(!!(s && s[key])));
       sw.disabled = !st.edit;
       if (st.saving.has(name)) sw.setAttribute('aria-busy', 'true');
       else sw.removeAttribute('aria-busy');
