@@ -515,16 +515,20 @@ pub(crate) async fn list(State(app): State<App>, headers: HeaderMap) -> Result<R
     let rows: Vec<Value> = app.accounts.all().await?.iter().map(Row::shown).collect();
     let shared: Vec<Value> = app.login.is_set().then(|| json!({ "username": app.login.user, "site": "admin", "admin": Level::View, "stats": Level::None })).into_iter().collect();
     let signins = app.audit.github_signins().await?;
+    let admins = app.github.admin_ids();
+    let stats = app.stats_github.allowed().await;
+    let mut ids = admins.clone();
+    ids.extend(stats.iter().flatten().filter(|id| !admins.contains(id)));
     let mut github = Vec::new();
-    for id in app.github.admin_ids() {
+    for id in ids {
         let profile = app.github.profile(id).await;
         let seen = signins.get(&id);
         github.push(json!({
             "id": id,
             "login": profile.login.or_else(|| seen.and_then(|s| s.login.clone())),
             "avatar_url": profile.avatar_url,
-            "admin": Level::Edit,
-            "stats": Level::None,
+            "admin": if admins.contains(&id) { Level::Edit } else { Level::None },
+            "stats": stats.as_ref().map_or(json!("unknown"), |s| json!(if s.contains(&id) { Level::Edit } else { Level::None })),
             "last_login_at": seen.map(|s| s.at.clone()),
         }));
     }
@@ -1195,7 +1199,7 @@ pub(crate) mod tests {
         let (app, dir) = test_app();
         let billy = owner(&app).await;
         let (_, listed) = body(list(State(app.clone()), billy.clone()).await.unwrap()).await;
-        assert_eq!(listed["github"], json!([{ "id": crate::BILLY, "login": null, "avatar_url": null, "admin": "edit", "stats": "none", "last_login_at": null }]), "a failed lookup still lists the id");
+        assert_eq!(listed["github"], json!([{ "id": crate::BILLY, "login": null, "avatar_url": null, "admin": "edit", "stats": "unknown", "last_login_at": null }]), "a failed lookup still lists the id, and stats out of reach is unknown");
 
         let signin = |at: &str, id: u64, login: &str| json!({ "at": at, "actor": format!("gh:{login}"), "ip": "10.9.9.1", "action": "github.signin", "github": login, "github_id": id });
         app.audit.write(&signin("2026-12-13T09:00:00+00:00", crate::BILLY, "ZeroNerodaHero")).await.unwrap();
@@ -1211,9 +1215,49 @@ pub(crate) mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             listed["github"],
-            json!([{ "id": crate::BILLY, "login": "ZeroNerodaHero", "avatar_url": "https://avatars.githubusercontent.com/u/19499098?v=4", "admin": "edit", "stats": "none", "last_login_at": "2026-12-14T09:00:00+00:00" }])
+            json!([{ "id": crate::BILLY, "login": "ZeroNerodaHero", "avatar_url": "https://avatars.githubusercontent.com/u/19499098?v=4", "admin": "edit", "stats": "unknown", "last_login_at": "2026-12-14T09:00:00+00:00" }])
         );
         assert!(listed["rows"].as_array().unwrap().is_empty(), "github admins are not password rows");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    async fn stats_monitor(ids: Value) -> String {
+        let token = "pl-ops-token-0123456789";
+        let route = move |h: HeaderMap| {
+            let ids = ids.clone();
+            async move {
+                match h.get("authorization").and_then(|v| v.to_str().ok()) {
+                    Some(t) if t == format!("Bearer {token}") => Json(json!({ "ids": ids })).into_response(),
+                    _ => StatusCode::UNAUTHORIZED.into_response(),
+                }
+            }
+        };
+        let monitor = axum::Router::new().route("/github-ids", axum::routing::get(route));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, monitor).await.unwrap() });
+        format!("http://{addr}/github-ids")
+    }
+
+    #[tokio::test]
+    async fn the_stats_column_follows_the_stats_allowlist() {
+        let (mut app, dir) = test_app();
+        let billy = owner(&app).await;
+        let url = stats_monitor(json!([crate::BILLY, 42])).await;
+        app.stats_github = crate::stats_github::Client::new(Some(url.clone()), "pl-ops-token-0123456789");
+        let (_, listed) = body(list(State(app.clone()), billy.clone()).await.unwrap()).await;
+        let levels: Vec<_> = listed["github"].as_array().unwrap().iter().map(|g| (g["id"].clone(), g["admin"].clone(), g["stats"].clone())).collect();
+        assert_eq!(levels, [(json!(crate::BILLY), json!("edit"), json!("edit")), (json!(42), json!("none"), json!("edit"))], "a stats-only id gets a row of its own");
+
+        let url = stats_monitor(json!([42])).await;
+        app.stats_github = crate::stats_github::Client::new(Some(url), "pl-ops-token-0123456789");
+        let (_, listed) = body(list(State(app.clone()), billy.clone()).await.unwrap()).await;
+        assert_eq!(listed["github"][0]["stats"], "none");
+
+        app.stats_github = crate::stats_github::Client::new(Some(stats_monitor(json!([crate::BILLY])).await), "pl-wrong-token-0123456789");
+        let (_, listed) = body(list(State(app.clone()), billy).await.unwrap()).await;
+        assert_eq!(listed["github"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["github"][0]["stats"], "unknown", "a refused token is unknown, never none");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

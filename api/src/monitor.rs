@@ -1559,9 +1559,19 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
     Json(json!({ "received_at": received, "replied_at": Utc::now(), "acked": acked })).into_response()
 }
 
+async fn github_ids(State(app): State<App>, headers: axum::http::HeaderMap) -> Response {
+    if pusher(&app.targets(), &headers, None).is_none() {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "token refused" }))).into_response();
+    }
+    let cfg = &app.github.cfg;
+    let ids: Vec<u64> = if cfg.ready() { cfg.allowed.clone() } else { Vec::new() };
+    Json(json!({ "ids": ids })).into_response()
+}
+
 fn push_router(app: App) -> Router {
     Router::new()
         .route("/push", post(push))
+        .route("/github-ids", get(github_ids))
         .layer(axum::extract::DefaultBodyLimit::max(PUSH_MAX_BYTES))
         .with_state(app)
         .layer(axum::middleware::map_response(crate::agent::no_store))
@@ -5313,6 +5323,24 @@ mod tests {
         let series = h.series(0);
         assert_eq!(series["host"]["net_ms"].as_array().and_then(|a| a.last()).and_then(Value::as_f64), Some(18.0));
         assert_eq!(series["host"]["server_ms"].as_array().and_then(|a| a.last()).and_then(Value::as_f64), Some(2.5));
+    }
+
+    #[tokio::test]
+    async fn the_stats_github_allowlist_is_told_only_to_a_known_machine() {
+        let mut app = gated(Gate::new("billy", "hunter2"));
+        let node = Target { name: "thinkpad".into(), url: "http://10.66.7.2:4300".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true };
+        *app.targets.write().unwrap() = Arc::new(vec![node]);
+        let base = serve(push_router(app.clone())).await;
+        let c = quick(false);
+        assert_eq!(c.get(format!("{base}/github-ids")).send().await.unwrap().status(), 401);
+        assert_eq!(c.get(format!("{base}/github-ids")).bearer_auth("nope").send().await.unwrap().status(), 401);
+        let off: Value = c.get(format!("{base}/github-ids")).bearer_auth("node-token-0123456789").send().await.unwrap().json().await.unwrap();
+        assert_eq!(off, json!({ "ids": [] }), "github sign-in off lets nobody in");
+        let cfg = crate::github_gate::Config::from_vars(Some("Iv-fake-client".into()), Some("pl-secret".into()), Some("19499098, 42".into()), None);
+        app.github = Arc::new(GitHubGate::new(cfg, app.gate.clone()));
+        let base = serve(push_router(app.clone())).await;
+        let on: Value = c.get(format!("{base}/github-ids")).bearer_auth("node-token-0123456789").send().await.unwrap().json().await.unwrap();
+        assert_eq!(on, json!({ "ids": [19499098, 42] }));
     }
 
     #[test]

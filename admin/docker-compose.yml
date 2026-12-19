@@ -35,6 +35,7 @@ services:
       BLOG_ADMIN_TOKEN: ${BLOG_ADMIN_TOKEN:-}
       API_URL: ${API_URL:-http://api:4000}
       OPS_TOKEN: ${OPS_TOKEN:-}
+      STATS_GITHUB_IDS_URL: ${STATS_GITHUB_IDS_URL:-}
       PORT: "4700"
       RUST_LOG: info
     volumes:
