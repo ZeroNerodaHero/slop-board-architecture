@@ -73,6 +73,16 @@ test('the board stage draws its frame while it loads', () => {
   assert.match(stage, /<div className=\{STAGE\}>/)
 })
 
+test('the phone board stage shrinks to the space above the keyboard', () => {
+  assert.match(skeleton, /max-md:h-\[calc\(var\(--vvh,100dvh\)-var\(--banner-h,0px\)-var\(--title-row,3\.5rem\)-1rem\)\]/)
+  assert.doesNotMatch(skeleton, /max-md:h-\[calc\(100dvh-/)
+})
+
+test('the phone board page fits the screen without scrolling the page', () => {
+  assert.match(read('shared-components/PageFrame.tsx'), /bleed \? 'px-0' : fit && boardHead \? 'px-4' : 'px-4 pb-8'/)
+  assert.doesNotMatch(read('app/home/HomePage.tsx'), /<PageFrame[^>]*boardHead/)
+})
+
 test('a loading thread shows bones, not a blank pane', () => {
   assert.match(thread, /<ThreadBones \/>/)
   assert.doesNotMatch(thread, /onClose=\{\(\) => void retry\(\)\} \/> : null/)
