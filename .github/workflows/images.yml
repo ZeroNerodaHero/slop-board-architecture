@@ -13,6 +13,8 @@ on:
       - .dockerignore
       - .github/workflows/images.yml
       - image-paths
+      - admin/**
+      - blog/**
   workflow_dispatch:
 
 concurrency:
