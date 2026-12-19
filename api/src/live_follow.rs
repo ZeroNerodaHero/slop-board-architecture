@@ -7,8 +7,7 @@ const GITHUB_FILES_CAP: usize = 300;
 
 #[derive(Default, Clone, Debug)]
 pub(crate) struct Watch {
-    version: String,
-    since: Option<DateTime<Utc>>,
+    arrivals: Vec<(String, DateTime<Utc>)>,
     last: Option<DateTime<Utc>>,
     restarts: u64,
     pub(crate) compared: Option<(String, String, Diff)>,
@@ -24,41 +23,51 @@ pub(crate) struct Beta {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Step {
     Unhealthy(String),
-    Waiting(String, i64),
-    Ready(String),
+    Healthy { on: String, ready: Option<String>, pending: Vec<(String, i64)> },
 }
 
 impl Watch {
     #[cfg(test)]
     pub(crate) fn healthy_since(version: &str, since: DateTime<Utc>) -> Watch {
-        Watch { version: version.to_owned(), since: Some(since), last: Some(Utc::now()), ..Watch::default() }
+        Watch { arrivals: vec![(version.to_owned(), since)], last: Some(Utc::now()), ..Watch::default() }
     }
 
     pub(crate) fn step(&mut self, beta: &Beta, now: DateTime<Utc>) -> Step {
         let gap = self.last.is_some_and(|t| (now - t).num_seconds() > GAP_SECS);
         self.last = Some(now);
         let Some(version) = beta.version.clone() else {
-            self.since = None;
+            self.arrivals.clear();
             return Step::Unhealthy(beta.trouble.clone().unwrap_or_else(|| "no version".into()));
         };
         if let Some(why) = &beta.trouble {
-            self.version = version;
-            self.since = None;
+            self.arrivals.clear();
             return Step::Unhealthy(why.clone());
         }
-        if self.version != version || self.since.is_none() || gap {
-            self.version = version.clone();
-            self.since = Some(now);
+        let current = self.arrivals.last().map(|(v, _)| v.clone());
+        if gap || current.is_none() {
+            self.arrivals = vec![(version.clone(), now)];
+            self.restarts = beta.restarts;
+        } else if current.as_deref() != Some(version.as_str()) {
+            if !current.as_deref().is_some_and(|c| newer(&version, c)) {
+                self.arrivals.clear();
+            }
+            self.arrivals.push((version.clone(), now));
             self.restarts = beta.restarts;
         } else if beta.restarts > self.restarts {
-            self.since = None;
+            self.arrivals.clear();
             self.restarts = beta.restarts;
             return Step::Unhealthy("a beta container restarted".into());
         } else {
             self.restarts = beta.restarts;
         }
-        let held = self.since.map(|s| (now - s).num_seconds()).unwrap_or(0);
-        if held >= WINDOW_SECS { Step::Ready(version) } else { Step::Waiting(version, held) }
+        let passed = self.arrivals.iter().rposition(|(_, t)| (now - *t).num_seconds() >= WINDOW_SECS);
+        if let Some(i) = passed {
+            self.arrivals.drain(..i);
+        }
+        let ready = passed.map(|_| self.arrivals[0].0.clone());
+        let skip = usize::from(ready.is_some());
+        let pending = self.arrivals.iter().skip(skip).map(|(v, t)| (v.clone(), (now - *t).num_seconds())).collect();
+        Step::Healthy { on: version, ready, pending }
     }
 }
 
@@ -206,35 +215,100 @@ mod tests {
         Beta { version: Some(v.into()), trouble: None, restarts: 0 }
     }
 
+    fn waiting(on: &str, pending: &[(&str, i64)]) -> Step {
+        Step::Healthy { on: on.into(), ready: None, pending: pending.iter().map(|(v, s)| ((*v).to_owned(), *s)).collect() }
+    }
+
+    fn ready_of(step: &Step) -> Option<String> {
+        match step {
+            Step::Healthy { ready, .. } => ready.clone(),
+            Step::Unhealthy(_) => None,
+        }
+    }
+
     #[test]
     fn beta_must_stay_healthy_for_ten_minutes_in_a_row() {
         let mut w = Watch::default();
-        assert_eq!(w.step(&healthy("v902"), at(0)), Step::Waiting("v902".into(), 0));
+        assert_eq!(w.step(&healthy("v902"), at(0)), waiting("v902", &[("v902", 0)]));
         for t in (30..600).step_by(30) {
-            assert_eq!(w.step(&healthy("v902"), at(t)), Step::Waiting("v902".into(), t), "at {t}s");
+            assert_eq!(w.step(&healthy("v902"), at(t)), waiting("v902", &[("v902", t)]), "at {t}s");
         }
-        assert_eq!(w.step(&healthy("v902"), at(600)), Step::Ready("v902".into()));
+        assert_eq!(w.step(&healthy("v902"), at(600)), Step::Healthy { on: "v902".into(), ready: Some("v902".into()), pending: vec![] });
         let mut w = Watch::default();
         w.step(&healthy("v902"), at(0));
         w.step(&healthy("v902"), at(300));
         let sick = Beta { version: None, trouble: Some("beta health 503".into()), restarts: 0 };
         assert_eq!(w.step(&sick, at(330)), Step::Unhealthy("beta health 503".into()));
-        assert_eq!(w.step(&healthy("v902"), at(360)), Step::Waiting("v902".into(), 0), "one bad check starts the ten minutes again");
+        assert_eq!(w.step(&healthy("v902"), at(360)), waiting("v902", &[("v902", 0)]), "one bad check starts the ten minutes again");
         for t in (390..960).step_by(30) {
-            assert!(matches!(w.step(&healthy("v902"), at(t)), Step::Waiting(_, _)), "at {t}s");
+            assert_eq!(ready_of(&w.step(&healthy("v902"), at(t))), None, "at {t}s");
         }
-        assert_eq!(w.step(&healthy("v902"), at(960)), Step::Ready("v902".into()));
+        assert_eq!(ready_of(&w.step(&healthy("v902"), at(960))).as_deref(), Some("v902"));
     }
 
     #[test]
-    fn a_new_beta_version_a_restart_or_a_gap_in_checks_starts_the_window_again() {
+    fn a_newer_beta_keeps_the_clock_of_the_build_before_it() {
         let mut w = Watch::default();
-        w.step(&healthy("v902"), at(0));
-        assert_eq!(w.step(&healthy("v903"), at(500)), Step::Waiting("v903".into(), 0));
-        assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v903") }, at(530)), Step::Unhealthy("a beta container restarted".into()));
-        assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v903") }, at(560)), Step::Waiting("v903".into(), 0));
-        assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v903") }, at(1000)), Step::Waiting("v903".into(), 0), "no check for over 3 minutes is not ten healthy minutes");
-        let unhealthy = Beta { trouble: Some("slot-beta-backend is unhealthy".into()), ..healthy("v903") };
+        for t in (0..500).step_by(30) {
+            w.step(&healthy("v902"), at(t));
+        }
+        assert_eq!(w.step(&healthy("v903"), at(500)), waiting("v903", &[("v902", 500), ("v903", 0)]));
+        assert_eq!(w.step(&healthy("v903"), at(600)), Step::Healthy { on: "v903".into(), ready: Some("v902".into()), pending: vec![("v903".into(), 100)] });
+        for t in (630..1100).step_by(30) {
+            w.step(&healthy("v903"), at(t));
+        }
+        assert_eq!(ready_of(&w.step(&healthy("v903"), at(1100))).as_deref(), Some("v903"));
+        let mut w = Watch::default();
+        w.step(&healthy("v903"), at(0));
+        assert_eq!(w.step(&healthy("v902"), at(300)), waiting("v902", &[("v902", 0)]), "an older beta starts again");
+    }
+
+    #[test]
+    fn beta_replaced_every_four_minutes_for_an_hour_still_promotes() {
+        let mut w = Watch::default();
+        let mut promoted = vec![];
+        for t in (0..3600).step_by(30) {
+            let v = format!("v{}", 870 + t / 240);
+            if let Some(r) = ready_of(&w.step(&healthy(&v), at(t))) {
+                if promoted.last() != Some(&r) {
+                    promoted.push(r);
+                }
+            }
+        }
+        assert_eq!(promoted.first().map(String::as_str), Some("v870"));
+        assert!(promoted.len() >= 4, "{promoted:?}");
+        assert_eq!(promoted.last().map(String::as_str), Some("v882"));
+        assert!(w.arrivals.len() <= 4, "{:?}", w.arrivals);
+    }
+
+    #[test]
+    fn an_unhealthy_beta_still_starts_the_clock_again_across_builds() {
+        let mut w = Watch::default();
+        for t in (0..540).step_by(30) {
+            w.step(&healthy(&format!("v{}", 870 + t / 240)), at(t));
+        }
+        let sick = Beta { trouble: Some("slot-beta-backend is unhealthy".into()), ..healthy("v872") };
+        assert!(matches!(w.step(&sick, at(570)), Step::Unhealthy(_)));
+        assert_eq!(w.step(&healthy("v872"), at(600)), waiting("v872", &[("v872", 0)]));
+        for t in (630..840).step_by(30) {
+            w.step(&healthy("v872"), at(t));
+        }
+        assert_eq!(w.step(&healthy("v873"), at(840)), waiting("v873", &[("v872", 240), ("v873", 0)]));
+        for t in (870..1200).step_by(30) {
+            assert_eq!(ready_of(&w.step(&healthy("v873"), at(t))), None, "at {t}s");
+        }
+        assert_eq!(ready_of(&w.step(&healthy("v873"), at(1200))).as_deref(), Some("v872"));
+    }
+
+    #[test]
+    fn a_restart_or_a_gap_in_checks_starts_the_window_again() {
+        let mut w = Watch::default();
+        w.step(&healthy("v903"), at(0));
+        assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v903") }, at(30)), Step::Unhealthy("a beta container restarted".into()));
+        assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v903") }, at(60)), waiting("v903", &[("v903", 0)]));
+        assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v904") }, at(90)), waiting("v904", &[("v903", 30), ("v904", 0)]));
+        assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v904") }, at(1000)), waiting("v904", &[("v904", 0)]), "no check for over 3 minutes is not ten healthy minutes");
+        let unhealthy = Beta { trouble: Some("slot-beta-backend is unhealthy".into()), ..healthy("v904") };
         assert!(matches!(w.step(&unhealthy, at(1030)), Step::Unhealthy(_)));
     }
 
