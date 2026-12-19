@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { useBoards } from '@/app/board/data'
 import { type Box, fit, grouped, label, type Listed, W } from '@/app/home/treemap'
 import { Tooltip } from '@/shared-components/Tooltip'
-import { compactCount, counted } from '@/utils/count'
+import { counted } from '@/utils/count'
 
 const BLOCK =
   'absolute block overflow-hidden rounded-card border border-backgroundSecondary bg-[hsl(var(--h)_38%_20%)] font-code text-[hsl(var(--h)_55%_62%)] outline-none hover:border-[hsl(var(--h)_55%_62%)] hover:bg-[hsl(var(--h)_44%_27%)] focus-visible:border-[hsl(var(--h)_55%_62%)] focus-visible:bg-[hsl(var(--h)_44%_27%)]'
@@ -83,74 +83,35 @@ export function BoardCats() {
   return <BoardMap groups={groups} />
 }
 
-function count(value: number | undefined): string {
-  return value === undefined ? ' ' : value.toLocaleString('en-US')
-}
-
-const HERO = [
-  { size: 'text-5xl', short: false },
-  { size: 'text-4xl', short: false },
-  { size: 'text-3xl', short: false },
-  { size: 'text-2xl', short: false },
-  { size: 'text-2xl', short: true },
-  { size: 'text-xl', short: true }
-]
-
-export function HomeStats() {
+export function BoardLedger() {
   const listed = useBoards()
   const data = listed.data
   const failed = !data && !!listed.failure
-  const heroRef = useRef<HTMLElement>(null)
-  const fitted = useRef(0)
-  const [step, setStep] = useState(0)
-  const hero = { label: 'posts', value: data?.totals.posts }
-  const rest = [
+  const rows = [
+    { label: 'posts', value: data?.totals.posts },
     { label: 'boards', value: data?.boards.length },
     { label: 'threads', value: data?.totals.threads },
     { label: 'images', value: data?.totals.images },
     { label: 'archived', value: data?.totals.archived }
   ]
-  const [seen, setSeen] = useState(hero.value)
-  if (seen !== hero.value) {
-    setSeen(hero.value)
-    if (step) setStep(0)
-  }
-  useLayoutEffect(() => {
-    const el = heroRef.current
-    if (!el) return
-    const measure = () => {
-      if (fitted.current && fitted.current !== el.clientWidth) {
-        fitted.current = el.clientWidth
-        setStep(0)
-        return
-      }
-      fitted.current = el.clientWidth
-      if (el.scrollWidth > el.clientWidth + 1) setStep((at) => Math.min(at + 1, HERO.length - 1))
-    }
-    measure()
-    const watch = new ResizeObserver(measure)
-    watch.observe(el)
-    return () => watch.disconnect()
-  }, [hero.value, step])
-  const shown = HERO[step] ?? HERO[0]!
   return (
-    <div className="relative">
-      <dl className="grid grid-cols-3 grid-rows-2 gap-2">
-        <div className="col-span-1 row-span-2 flex min-w-0 flex-col justify-between rounded-card border border-secondaryStroke bg-backgroundTertiary px-3 py-2.5">
-          <dt className="truncate font-code text-xs text-textSecondary">{hero.label}</dt>
-          <dd ref={heroRef} className={`min-w-0 max-w-full overflow-hidden font-code leading-none tabular-nums text-textPrimary ${shown.size}`}>
-            {shown.short && hero.value !== undefined ? compactCount(hero.value) : count(hero.value)}
-          </dd>
-        </div>
-        {rest.map((stat) => (
-          <div key={stat.label} className="flex min-w-0 flex-col gap-1 rounded-card border border-primaryStroke bg-backgroundSecondary px-3 py-2">
-            <dt className="truncate font-code text-xs text-textTertiary">{stat.label}</dt>
-            <dd className="min-w-0 truncate font-code text-xl leading-none tabular-nums text-textPrimary">{count(stat.value)}</dd>
-          </div>
-        ))}
-      </dl>
+    <div id="home-stats" className="relative mt-2.5 flex h-[122px] justify-end border-t border-primaryStroke pt-1.5">
+      <table aria-label="site stats" className="h-[110px] w-[210px] max-w-full border-collapse">
+        <tbody>
+          {rows.map((row, at) => (
+            <tr key={row.label} className="h-[22px] border-b border-backgroundSecondary last:border-b-0 hover:[&>th]:text-textPrimary">
+              <th scope="row" className="text-left text-xs font-normal text-textSecondary">
+                {row.label}
+              </th>
+              <td className={`whitespace-nowrap text-right font-code text-[13px] tabular-nums text-textPrimary ${at ? '' : 'font-bold'}`}>
+                {row.value === undefined ? ' ' : row.value.toLocaleString('en-US')}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
       {failed && (
-        <p id="stats-failed" className="absolute inset-0 flex items-center justify-center rounded-card bg-backgroundSecondary text-center text-textSecondary">
+        <p id="stats-failed" className="absolute inset-0 flex items-center justify-center bg-background text-center text-sm text-textSecondary">
           stats did not load
         </p>
       )}
