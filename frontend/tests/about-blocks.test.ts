@@ -9,6 +9,9 @@ import {
   ADD_KINDS,
   PICK_COLS,
   PICK_GRID,
+  OLD_KINDS,
+  dayShows,
+  filesOf,
   shownBlocks,
   isVideo,
   pickCols,
@@ -431,9 +434,36 @@ test('new blocks start at the same physical height at every density', () => {
   assert.equal(startRows('socials', GRID_PRESETS.small), 1);
 });
 
-test('the kinds are heading, text, image and socials, and the picker offers all but heading', () => {
-  assert.deepEqual(BLOCK_KINDS, ['heading', 'text', 'image', 'socials']);
+test('every old kind reads back, and the picker offers text, image and socials', () => {
+  assert.deepEqual(BLOCK_KINDS, ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider']);
   assert.deepEqual(ADD_KINDS, ['text', 'image', 'socials']);
+  assert.deepEqual([...OLD_KINDS].sort(), ['buttons', 'clip', 'divider', 'gallery', 'panel', 'quote', 'schedule', 'sound', 'stats']);
+  const rs = fs.readFileSync(path.join(import.meta.dirname, '../../api/src/about_blocks.rs'), 'utf8');
+  const line = rs.split('\n').find((l) => l.startsWith('pub(crate) const KINDS'));
+  assert.deepEqual(JSON.parse(line!.slice(line!.indexOf('= [') + 2, line!.lastIndexOf(']') + 1)), [...BLOCK_KINDS]);
+});
+
+test('old blocks keep their gallery files and read blank the old way', () => {
+  const gallery = blankBlock('gallery', { items: [{ file: 4, label: 'a', href: '' }, { file: 0, label: 'b', href: '' }], bg: 2 });
+  assert.deepEqual(filesOf([gallery, blankBlock('sound', { file: 9 }), blankBlock('clip', { file: 8 })]), [0, 2, 4, 9, 8].filter((n) => n > 0));
+  assert.equal(isBlank(blankBlock('gallery'), 0), true);
+  assert.equal(isBlank(gallery, 0), false);
+  assert.equal(isBlank(blankBlock('buttons', { items: [{ file: 0, label: ' ', href: '' }] }), 0), true);
+  assert.equal(isBlank(blankBlock('quote', { md: 'q' }), 0), false);
+  assert.equal(isBlank(blankBlock('stats'), 0), false);
+  assert.equal(isBlank(blankBlock('panel', { label: 'go' }), 0), false);
+  assert.equal(dayShows({ md: 'all week', days: [] }, 2), 'md');
+  assert.equal(dayShows({ md: 'all week', days: ['mon', '', '', '', '', '', ''] }, 0), 'day');
+  assert.equal(dayShows({ md: 'all week', days: ['mon', '', '', '', '', '', ''] }, 1), 'none');
+});
+
+test('every kind has a renderer and an icon', () => {
+  const view = aboutSrc('BlockView.tsx');
+  const parts = aboutSrc('GridParts.tsx');
+  for (const kind of BLOCK_KINDS) {
+    assert.match(view, new RegExp(`case '${kind}':`), kind);
+    assert.match(parts, new RegExp(`\\b${kind}: <Ri`), kind);
+  }
 });
 
 test('shown blocks skip empty blocks and links with no links', () => {

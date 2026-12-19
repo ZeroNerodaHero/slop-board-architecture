@@ -1,4 +1,19 @@
-import { RiAddLine, RiGroupLine, RiHeading, RiMultiImageLine, RiText } from '@remixicon/react';
+import {
+  RiAddLine,
+  RiBarChartLine,
+  RiCalendarLine,
+  RiDoubleQuotesL,
+  RiExternalLinkLine,
+  RiGalleryLine,
+  RiGroupLine,
+  RiHeading,
+  RiLayoutTopLine,
+  RiMultiImageLine,
+  RiMusic2Line,
+  RiSeparator,
+  RiText,
+  RiVideoLine
+} from '@remixicon/react';
 import {
   type CSSProperties,
   type FocusEvent,
@@ -23,7 +38,16 @@ export const KIND_ICON: Record<BlockKind, ReactNode> = {
   heading: <RiHeading size={14} aria-hidden />,
   text: <RiText size={14} aria-hidden />,
   image: <RiMultiImageLine size={14} aria-hidden />,
-  socials: <RiGroupLine size={14} aria-hidden />
+  socials: <RiGroupLine size={14} aria-hidden />,
+  panel: <RiLayoutTopLine size={14} aria-hidden />,
+  gallery: <RiGalleryLine size={14} aria-hidden />,
+  buttons: <RiExternalLinkLine size={14} aria-hidden />,
+  schedule: <RiCalendarLine size={14} aria-hidden />,
+  clip: <RiVideoLine size={14} aria-hidden />,
+  sound: <RiMusic2Line size={14} aria-hidden />,
+  stats: <RiBarChartLine size={14} aria-hidden />,
+  quote: <RiDoubleQuotesL size={14} aria-hidden />,
+  divider: <RiSeparator size={14} aria-hidden />
 };
 
 const MARGIN = 8;
