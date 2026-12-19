@@ -5,6 +5,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0001-baseline", include_str!("../migrations/0001-baseline.sql")),
     ("0002-missing-indexes", include_str!("../migrations/0002-missing-indexes.sql")),
     ("0003-dms-pair-index", include_str!("../migrations/0003-dms-pair-index.sql")),
+    ("0004-board-category", include_str!("../migrations/0004-board-category.sql")),
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {

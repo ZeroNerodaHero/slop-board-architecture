@@ -4,7 +4,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { COUNT_CH, fit, floor, label, TAP, wide } = await import('../src/app/home/treemap.ts')
+const { COUNT_CH, fit, floor, grouped, label, TAP, wide } = await import('../src/app/home/treemap.ts')
 
 const board = (slug: string, threads: number) => ({ slug, title: slug, hue: 0, slots: 0, threads, posts: 0, images: 0, archived: 0 })
 
@@ -66,6 +66,54 @@ test('the board map is 5:3 on wide columns and taller on narrow ones', () => {
   assert.equal(floor(400), 240)
   assert.equal(floor(800), 480)
   assert.ok(floor(330) / 330 > 0.8)
+})
+
+const live = [
+  { ...board('meta', 0), category: 'misc' },
+  { ...board('random', 2), category: 'misc' },
+  { ...board('tech', 0), category: 'interests' },
+  { ...board('games', 0), category: 'video games' },
+  { ...board('auto', 0), category: 'interests' },
+  { ...board('anime', 0), category: 'japanese culture' },
+  { ...board('music', 0), category: 'interests' },
+  { ...board('soc', 0), category: 'other' }
+]
+
+const placed = (boards: typeof live, w: number) =>
+  new Map(fit(grouped(boards), w).groups.flatMap((group) => group.boards.map((box) => [box.item.slug, { group: group.name, box }] as const)))
+
+test('a new board with no category shows on the map under other', () => {
+  const boards = [...live, board('ai', 0)]
+  assert.deepEqual(grouped(boards).find((group) => group.name === 'other')?.boards.map((b) => b.slug), ['soc', 'ai'])
+  for (let w = 280; w <= 800; w += 2) {
+    const where = placed(boards, w)
+    assert.equal(where.size, boards.length, `${w}px`)
+    assert.equal(where.get('ai')?.group, 'other', `${w}px`)
+    const box = where.get('ai')!.box
+    assert.ok(box.w > 0 && box.h > 0, `${w}px`)
+  }
+  assert.equal(grouped([{ ...board('ai', 0), category: '  ' }])[0]?.name, 'other')
+})
+
+test('a board given a category shows in that group', () => {
+  for (const [category, mates] of [['interests', ['tech', 'auto', 'music', 'ai']], ['ai shit', ['ai']]] as const) {
+    const boards = [...live, { ...board('ai', 3), category }]
+    assert.deepEqual(grouped(boards).find((group) => group.name === category)?.boards.map((b) => b.slug), mates)
+    for (const w of [296, 358, 390, 480, 672]) {
+      const where = placed(boards, w)
+      assert.equal(where.size, boards.length, `${w}px`)
+      assert.equal(where.get('ai')?.group, category, `${w}px`)
+    }
+  }
+})
+
+test('the map groups boards by their category, not a list in code', () => {
+  assert.deepEqual(
+    grouped(live).map((group) => group.name),
+    ['misc', 'interests', 'video games', 'japanese culture', 'other']
+  )
+  const side = readFileSync(new URL('../src/app/home/side.tsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(side, /GROUPS|slugs: \[/)
 })
 
 test('the home boards have no old list and no category chips', () => {

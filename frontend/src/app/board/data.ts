@@ -65,8 +65,10 @@ function failed(query: { error: unknown; isFetching: boolean }): unknown {
 
 export const FRAMED = { staleTime: Infinity, refetchOnWindowFocus: false } as const
 
+export const BOARDS_FRESH_MS = 60_000
+
 export function useBoards() {
-  const query = useQuery({ queryKey: boardKeys.boards, queryFn: getBoards, ...FRAMED })
+  const query = useQuery({ queryKey: boardKeys.boards, queryFn: getBoards, staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true })
   return { data: query.data, failure: failed(query), retry: query.refetch }
 }
 

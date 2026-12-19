@@ -95,7 +95,11 @@ test('list failures show the board error with a retry', () => {
 
 test('board queries stay put until a frame or a reopen', () => {
   assert.match(data, /FRAMED = \{ staleTime: Infinity, refetchOnWindowFocus: false \}/)
-  assert.equal(data.match(/\.\.\.FRAMED/g)?.length, 4)
+  assert.equal(data.match(/\.\.\.FRAMED/g)?.length, 3)
+})
+
+test('the board list refetches on focus so a new board shows up', () => {
+  assert.match(data, /queryKey: boardKeys\.boards, queryFn: getBoards, staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true/)
 })
 
 test('archive pages keep loading while the end is in view', () => {
