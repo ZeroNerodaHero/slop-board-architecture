@@ -312,7 +312,7 @@ function startFake(opts = {}) {
       { id: 3, cidr: '203.0.113.7/32', user_id: null, user: null, note: 'office', added_by: 'pl-amy', added_at: at(3600) },
       { id: 4, cidr: null, user_id: '00000000-0000-0000-0000-000000000005', user: 'pl-bob', note: '', added_by: 'pl-amy', added_at: at(7200) },
     ].slice(0, f.modAllow);
-    if (pathname === '/api/monitor/mod') return { allow: f.modAllow, ip_bans: 1, blocks: [{ kind: 'vpn', provider: 'pl-provider', day: 3, week: 9 }], level: 'edit', username: 'pl-amy' };
+    if (pathname === '/api/monitor/mod') return { allow: f.modAllow, ip_bans: 1, blocks: [{ kind: 'vpn', provider: 'pl-provider', day: 3, week: 9 }], level: 'edit', username: f.me === 'github' ? 'gh:pl-gh' : 'pl-amy' };
     if (pathname === '/api/monitor/mod/allow') return { rows: allow };
     if (pathname === '/api/monitor/mod/ip-bans') return { rows: [{ id: 11, group: 'pl-group', user_id: '00000000-0000-0000-0000-000000000006', user: 'pl-cy', net: 'a1b2c3d4', banned_at: at(600), expires_at: at(-86400), lifted_at: null, lifted_by: null, status: 'live' }, { id: 12, group: 'pl-other', user_id: '00000000-0000-0000-0000-000000000007', user: 'pl-dee', net: 'e5f6a7b8', banned_at: at(9000), expires_at: at(-80000), lifted_at: at(100), lifted_by: 'pl-amy', status: 'lifted' }].slice(0, f.modBans).filter((b) => !q.get('q') || b.group.includes(q.get('q'))), q: q.get('q') || null };
     if (pathname === '/api/monitor/mod/blocks') return { rows: [{ id: 21, at: at(60), kind: 'vpn', provider: 'pl-provider', route: 'signup', group: null, net: '0f0f0f0f', user_id: null, user: null }].filter((b) => !q.get('kind') || b.kind === q.get('kind')) };

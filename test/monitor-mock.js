@@ -3093,6 +3093,27 @@ async function deployChoiceTabSwitch(browser) {
   }
 }
 
+async function modTabGithub(browser) {
+  FAKE.reset({ me: 'github' });
+  const { context, page, errors } = await open(browser, '#tab=mod');
+  try {
+    await page.waitForSelector('#mod-allow tbody tr', { timeout: 20000 });
+    const text = await page.textContent('#mod');
+    expect(!text.includes('needs a stats account'), 'a github sign-in still reads needs a stats account');
+    const before = FAKE.posts.length;
+    await page.fill('#mod-entry', '198.51.100.0/24');
+    await page.fill('#mod-note', 'office');
+    await page.click('#mod-add-go');
+    await page.waitForFunction(() => document.getElementById('mod-entry').value === '', null, { timeout: 5000 });
+    const sent = FAKE.posts.slice(before).find((p) => p.path === '/api/monitor/mod/allow');
+    expect(sent && sent.keys.join(',') === 'entry,note', `the add sent ${JSON.stringify(sent)}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'github sign-in: mod tab loads, an add posts';
+  } finally {
+    await context.close();
+  }
+}
+
 async function modTablesUntouched(browser) {
   const { context, page, errors } = await open(browser, '#tab=mod', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   try {
@@ -3818,6 +3839,7 @@ const NEW = [
   { name: 'deployChoiceRefusesAround', fn: deployChoiceRefusesAround },
   { name: 'deployChoiceInView', fn: deployChoiceInView },
   { name: 'modTablesUntouched', fn: modTablesUntouched },
+  { name: 'modTabGithub', fn: modTabGithub, writes: ['/api/monitor/mod/allow'] },
   { name: 'buildsTwoHundred', fn: buildsTwoHundred },
   { name: 'oneWayToSend', fn: oneWayToSend },
   { name: 'deployFlowStaysOnTheFake', fn: deployFlowStaysOnTheFake, writes: ['/api/monitor/slots/deploy'] },

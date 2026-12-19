@@ -15,6 +15,24 @@ struct Answer {
     ids: Vec<u64>,
 }
 
+#[derive(Deserialize)]
+struct Holder {
+    id: u64,
+    login: String,
+    call: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Ticket {
+    Held { id: u64, login: String, call: String },
+    Refused,
+    Down,
+}
+
+pub(crate) fn github_login(raw: &str) -> bool {
+    (1..=39).contains(&raw.len()) && raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
 #[derive(Clone)]
 pub(crate) struct Client {
     url: Option<String>,
@@ -69,6 +87,32 @@ impl Client {
             }
         }
         got
+    }
+
+    pub(crate) async fn redeem(&self, ticket: &str) -> Ticket {
+        let Some(url) = self.url.as_deref().and_then(|u| u.strip_suffix("/github-ids")).map(|b| format!("{b}/github-ticket")) else { return Ticket::Down };
+        if self.token.is_empty() {
+            log::warn!("stats github ticket: OPS_TOKEN is empty, so stats github sign-ins can't use mod");
+            return Ticket::Down;
+        }
+        let res = match self.http.post(&url).bearer_auth(&self.token).json(&serde_json::json!({ "ticket": ticket })).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                log::warn!("stats github ticket: {url} did not answer ({e})");
+                return Ticket::Down;
+            }
+        };
+        match res.status().as_u16() {
+            200 => match res.json::<Holder>().await {
+                Ok(h) if github_login(&h.login) => Ticket::Held { id: h.id, login: h.login, call: h.call },
+                _ => Ticket::Down,
+            },
+            401 if res.json::<serde_json::Value>().await.ok().and_then(|v| v.get("error")?.as_str().map(str::to_owned)).as_deref() == Some("signed out") => Ticket::Refused,
+            code => {
+                log::warn!("stats github ticket: {url} answered {code}. a 401 means OPS_TOKEN is not the node's, a 404 a monitor older than this route");
+                Ticket::Down
+            }
+        }
     }
 
     async fn ask(&self) -> Option<Vec<u64>> {

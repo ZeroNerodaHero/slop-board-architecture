@@ -169,6 +169,7 @@ struct App {
     hooks: reqwest::Client,
     gate: Arc<Gate>,
     github: Arc<GitHubGate>,
+    tickets: Arc<crate::monitor_mod::Tickets>,
     deploy_log: Arc<Mutex<DeployCache>>,
     versions: Arc<Mutex<VersionCache>>,
     slots: Arc<crate::slot_ctl::Ctl>,
@@ -1571,10 +1572,24 @@ async fn github_ids(State(app): State<App>, headers: axum::http::HeaderMap) -> R
     Json(json!({ "ids": ids })).into_response()
 }
 
+async fn github_ticket(State(app): State<App>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Response {
+    if pusher(&app.targets(), &headers, None).is_none() {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "token refused" }))).into_response();
+    }
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let ticket = v.get("ticket").and_then(Value::as_str).unwrap_or("");
+    let cfg = &app.github.cfg;
+    match app.tickets.redeem(ticket, Instant::now()) {
+        Some(b) if cfg.ready() && cfg.allows(b.id) => Json(json!({ "id": b.id, "login": b.login, "call": b.call, "level": "edit" })).into_response(),
+        _ => (StatusCode::UNAUTHORIZED, Json(json!({ "error": "signed out" }))).into_response(),
+    }
+}
+
 fn push_router(app: App) -> Router {
     Router::new()
         .route("/push", post(push))
         .route("/github-ids", get(github_ids))
+        .route("/github-ticket", post(github_ticket))
         .layer(axum::extract::DefaultBodyLimit::max(PUSH_MAX_BYTES))
         .with_state(app)
         .layer(axum::middleware::map_response(crate::agent::no_store))
@@ -3095,6 +3110,7 @@ pub async fn run() -> anyhow::Result<()> {
         reach: reqwest::Client::builder().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
         hooks: reqwest::Client::builder().timeout(PROBE_TIMEOUT).build()?,
         gate,
+        tickets: Arc::default(),
         github,
         deploy_log: Arc::default(),
         versions: Arc::default(),
@@ -3179,7 +3195,7 @@ fn router(app: App) -> Router {
         .route("/api/monitor/mod/ip-bans/{id}/lift", post(crate::monitor_mod::ip_ban_lift))
         .route("/api/monitor/mod/blocks", get(crate::monitor_mod::blocks))
         .route_layer(axum::middleware::from_fn_with_state(app.github.clone(), crate::github_gate::require_reader))
-        .with_state(app.gate.clone());
+        .with_state(Arc::new(crate::monitor_mod::Moderation { gate: app.gate.clone(), github: app.github.clone(), tickets: app.tickets.clone() }));
     let doors = Router::new()
         .route("/api/monitor/login", post(crate::monitor_gate::login))
         .route("/api/monitor/account/password", post(crate::monitor_gate::change_password))
@@ -4864,6 +4880,7 @@ mod tests {
             hooks: quick(false),
             github: Arc::new(GitHubGate::new(crate::github_gate::Config::from_vars(None, None, None, None), gate.clone())),
             gate,
+            tickets: Arc::default(),
             deploy_log: Arc::default(),
             versions: Arc::default(),
             slots: crate::slot_ctl::ctl(std::env::temp_dir().join(format!("monitor-slots-{}", std::process::id())), String::new(), String::new(), String::new(), None, quick(false)),
@@ -5352,6 +5369,106 @@ mod tests {
         assert_eq!(error_of(post("/api/monitor/mod/allow/3/remove", &eve, Value::Null).await.unwrap()).await, (403, VIEW_ONLY.to_owned()), "a level drop lands on the recheck");
         admin.tokens.lock().unwrap().clear();
         assert_eq!(status_with(&c, &format!("{base}/api/monitor/mod"), &eve).await, 401, "admin no longer holds it: signed out");
+    }
+
+    #[tokio::test]
+    async fn a_github_sign_in_on_the_list_reads_and_writes_mod_through_a_ticket_admin_redeems() {
+        use crate::monitor_mod::NEEDS_ACCOUNT;
+        let admin = crate::monitor_gate::tests::Admin::with(&[("pl-fay", "pl-fay-password-1", "view")]);
+        let url = crate::monitor_gate::tests::mock_admin(admin.clone()).await;
+        let mut gate = Gate::new("billy", "hunter2").with_accounts(Some(&url));
+        gate.recheck = Duration::ZERO;
+        let app = with_github(gated(gate), "http://127.0.0.1:9", "19499098, 42");
+        let node = Target { name: "eve".into(), url: "http://10.66.7.2:4300".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true };
+        *app.targets.write().unwrap() = Arc::new(vec![node]);
+        *admin.stats.lock().unwrap() = Some((serve(push_router(app.clone())).await, "node-token-0123456789".into()));
+        admin.github_ids.lock().unwrap().push(19499098);
+        let base = serve(router(app.clone())).await;
+        let c = quick(false);
+        let gh = |id: u64, login: &str| format!("{}={}", crate::github_gate::COOKIE, crate::github_gate::open_for_test(&app.github, None, id, login));
+        let post = |path: &str, cookie: &str, body: Value| c.post(format!("{base}{path}")).header("cookie", cookie).header("x-forwarded-for", "198.51.100.30").json(&body).send();
+
+        let billy = gh(19499098, "ZeroNerodaHero");
+        for path in MOD_READS {
+            assert_eq!(status_with(&c, &format!("{base}{path}"), &billy).await, 200, "{path}: a github sign-in on the list reads");
+        }
+        let summary: Value = c.get(format!("{base}/api/monitor/mod")).header("cookie", &billy).send().await.unwrap().json().await.unwrap();
+        assert_eq!((summary["level"].clone(), summary["username"].clone()), (json!("edit"), json!("gh:ZeroNerodaHero")));
+        admin.mods.lock().unwrap().clear();
+        let res = post("/api/monitor/mod/allow", &billy, json!({ "entry": "203.0.113.0/24", "note": "office", "added_by": "someone else" })).await.unwrap();
+        assert_eq!(res.status(), 201);
+        assert_eq!(res.json::<Value>().await.unwrap()["added_by"], "gh:ZeroNerodaHero", "admin records the github login, never a password user's name");
+        let res = post("/api/monitor/mod/allow/me", &billy, json!({ "note": "home" })).await.unwrap();
+        assert_eq!(res.json::<Value>().await.unwrap()["cidr"], "198.51.100.30");
+        assert_eq!(post("/api/monitor/mod/allow/3/remove", &billy, Value::Null).await.unwrap().status(), 200);
+        assert_eq!(post("/api/monitor/mod/ip-bans/4/lift", &billy, Value::Null).await.unwrap().status(), 200);
+        let sent = admin.mods.lock().unwrap().clone();
+        assert_eq!(sent[0]["body"], json!({ "entry": "203.0.113.0/24", "note": "office" }));
+        assert!(sent.iter().all(|m| m["by"] == "gh:ZeroNerodaHero" && m["ip"] == "198.51.100.30"));
+
+        let listed_here_only = gh(42, "pl-stranger");
+        assert_eq!(error_of(c.get(format!("{base}/api/monitor/mod")).header("cookie", &listed_here_only).send().await.unwrap()).await, (403, "no access to this site".to_owned()), "admin checks its own list too");
+        assert_eq!(post("/api/monitor/mod/allow", &listed_here_only, json!({ "entry": "203.0.113.7" })).await.unwrap().status(), 403);
+
+        admin.mods.lock().unwrap().clear();
+        let off_list = gh(7, "pl-nobody");
+        for path in MOD_READS {
+            assert_eq!(status_with(&c, &format!("{base}{path}"), &off_list).await, 401, "{path}: a github id off the list");
+        }
+        for path in MOD_WRITES {
+            assert_eq!(post(path, &off_list, json!({ "entry": "203.0.113.7" })).await.unwrap().status(), 401, "{path}: a github id off the list");
+            assert_eq!(c.post(format!("{base}{path}")).json(&json!({ "entry": "203.0.113.7" })).send().await.unwrap().status(), 401, "{path}: signed out");
+        }
+        assert!(admin.mods.lock().unwrap().is_empty(), "admin never asked for them");
+
+        let env = session_of(&sign_in(&c, &base, "billy", "hunter2").await);
+        assert_eq!(error_of(c.get(format!("{base}/api/monitor/mod")).header("cookie", &env).send().await.unwrap()).await, (403, NEEDS_ACCOUNT.to_owned()), "the env login is unchanged");
+        let fay = session_of(&sign_in(&c, &base, "pl-fay", "pl-fay-password-1").await);
+        assert_eq!(error_of(post("/api/monitor/mod/allow", &fay, json!({ "entry": "203.0.113.7" })).await.unwrap()).await, (403, crate::monitor_mod::VIEW_ONLY.to_owned()), "a view account is unchanged");
+
+        *admin.answer.lock().unwrap() = Some(401);
+        assert_eq!(error_of(c.get(format!("{base}/api/monitor/mod")).header("cookie", &billy).send().await.unwrap()).await, (503, crate::monitor_gate::UNREACHABLE.to_owned()), "admin refusing a ticket is never a pass");
+        *admin.answer.lock().unwrap() = None;
+        assert_eq!(status_with(&c, &format!("{base}/api/monitor/mod"), &billy).await, 200);
+    }
+
+    #[tokio::test]
+    async fn a_mod_ticket_is_told_once_only_to_a_known_machine_and_only_for_an_id_still_on_the_list() {
+        let app = with_github(gated(Gate::new("billy", "hunter2")), "http://127.0.0.1:9", "19499098");
+        let node = Target { name: "eve".into(), url: "http://10.66.7.2:4300".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true };
+        *app.targets.write().unwrap() = Arc::new(vec![node]);
+        let base = serve(push_router(app.clone())).await;
+        let c = quick(false);
+        let redeem = |token: Option<&str>, ticket: &str| {
+            let req = c.post(format!("{base}/github-ticket")).json(&json!({ "ticket": ticket }));
+            let req = match token {
+                Some(t) => req.bearer_auth(t),
+                None => req,
+            };
+            async move {
+                let res = req.send().await.unwrap();
+                (res.status().as_u16(), res.json::<Value>().await.unwrap_or(Value::Null))
+            }
+        };
+        let call = crate::monitor_mod::call_of("POST", "/api/shared/mod/allow", b"{}");
+        let t = app.tickets.mint(19499098, "ZeroNerodaHero", call.clone(), Instant::now());
+        assert_eq!(redeem(None, &t).await, (401, json!({ "error": "token refused" })));
+        assert_eq!(redeem(Some("nope"), &t).await, (401, json!({ "error": "token refused" })), "a wrong token learns nothing and spends nothing");
+        let raw = c.post(format!("{base}/github-ticket")).body("not json").send().await.unwrap();
+        assert_eq!(raw.status(), 401);
+        assert_eq!(redeem(Some("node-token-0123456789"), &t).await, (200, json!({ "id": 19499098, "login": "ZeroNerodaHero", "call": call, "level": "edit" })));
+        assert_eq!(redeem(Some("node-token-0123456789"), &t).await, (401, json!({ "error": "signed out" })), "once");
+        assert_eq!(redeem(Some("node-token-0123456789"), &crate::github_gate::random_hex()).await.0, 401);
+        let gone = app.tickets.mint(7, "pl-nobody", call.clone(), Instant::now());
+        assert_eq!(redeem(Some("node-token-0123456789"), &gone).await.0, 401, "an id not on the list now");
+
+        let tickets = crate::monitor_mod::Tickets::default();
+        let t0 = Instant::now();
+        let t = tickets.mint(1, "pl-a", call.clone(), t0);
+        assert!(tickets.redeem(&t, t0 + crate::monitor_mod::TICKET_TTL).is_none(), "expired");
+        let t = tickets.mint(1, "pl-a", call.clone(), t0);
+        assert_eq!(t.len(), 64);
+        assert_eq!(tickets.redeem(&t, t0).map(|b| (b.id, b.login, b.call)), Some((1, "pl-a".to_owned(), call)));
     }
 
     #[tokio::test]

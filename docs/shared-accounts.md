@@ -83,7 +83,24 @@ account's admin token in its session already, so it sends that token as a bearer
 `view` reads, `edit` writes. Stats checks the level it last saw before asking (so a `view` write
 never leaves the edge) and passes admin's `2xx` bodies through; admin's `400`, `401`, `403`, `404`,
 `409` and `429` come back with only their `error`, anything else is `503 accounts are unreachable,
-try again`. The env login and GitHub sign-in have no admin token: `403 needs a stats account`.
+try again`. The env login has no admin token: `403 needs a stats account`.
+
+A GitHub sign-in on `STATS_GITHUB_ALLOWED_IDS` has no admin token either, so for it stats mints a
+one-time ticket (32 random bytes, kept hashed for 30 s with the GitHub id and login from the
+server-side grant and the call it is for: method, path and the sha-256 of the body) and sends
+`Authorization: Bearer stats-gh.<ticket>`. Admin redeems it with `POST /github-ticket {ticket}` on
+the monitor's push listener (the `STATS_GITHUB_IDS_URL` host, `OPS_TOKEN` as the bearer, the same
+pair as `/github-ids`). The monitor answers `{id, login, call, level}` once, only for a watched
+machine's token and only while the id is still on its list, else `401`. Admin then refuses the call
+unless the method, path and body digest it received match `call` and the id is on its own
+`ADMIN_GITHUB_ALLOWED_IDS`, on every read and write. An id on both lists is `edit`; there is no
+view tier. Anything else fails closed: an unknown, spent or expired ticket or a wrong call is
+`401`, an id off admin's list `403 no access to this site`, and a monitor that can't be reached,
+refuses the token or answers anything malformed is `503 stats didn't answer` (stats shows it as
+`accounts are unreachable, try again`). Writes count 30 a minute per GitHub id
+(`adminsite:modwrites:gh:<id>`), and the audit line and `added_by`, `revoked_by` or `lifted_by` say
+`gh:<login>` with `github_id`, a name no password account can take. So the owner's GitHub id must be
+in `STATS_GITHUB_ALLOWED_IDS` on the edge and in `ADMIN_GITHUB_ALLOWED_IDS` on eve.
 `POST /api/monitor/mod/allow/me` fills in the client ip stats saw (the first `X-Forwarded-For`
 entry, else the connection), `400 no ip seen` when it has none. Writes count 30 a minute per
 account on admin, write an audit line with `site: stats`, and publish `mod:allow` on eve's redis.
