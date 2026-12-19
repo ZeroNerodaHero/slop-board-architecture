@@ -304,7 +304,7 @@ async fn main() {
     };
     let probe = app.boards.clone();
     tokio::spawn(async move {
-        let said = probe.probe().await;
+        let said = probe.probe_until_answered(12, std::time::Duration::from_secs(5)).await;
         if said.starts_with("boards: wired") {
             log::info!("{said}");
         } else {

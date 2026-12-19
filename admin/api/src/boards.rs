@@ -42,10 +42,23 @@ impl Client {
 
     pub(crate) async fn probe(&self) -> String {
         if let Some(why) = self.missing() {
-            return format!("boards: off, {why}. set OPS_TOKEN in .env to the api's OPS_TOKEN and recreate admin-api (docs/admin.md)");
+            let fix = if why.starts_with("API_URL") { "set API_URL in .env to the main api" } else { "set OPS_TOKEN in .env to the api's OPS_TOKEN" };
+            return format!("boards: off, {why}. {fix} and recreate admin-api (docs/admin.md)");
         }
         let res = self.http.get(format!("{}/api/admin/boards", self.base)).bearer_auth(&self.token).header("x-admin-actor", "startup-check").send().await;
         verdict(&self.base, res.map(|r| r.status()).map_err(|e| e.to_string()))
+    }
+
+    pub(crate) async fn probe_until_answered(&self, tries: u32, gap: Duration) -> String {
+        let mut said = self.probe().await;
+        for _ in 1..tries {
+            if !said.contains("did not answer") {
+                break;
+            }
+            tokio::time::sleep(gap).await;
+            said = self.probe().await;
+        }
+        said
     }
 }
 
@@ -183,8 +196,28 @@ mod tests {
         }
         assert!(verdict(base, Ok(StatusCode::NOT_FOUND)).contains("answered 404"));
         assert!(verdict(base, Err("connection refused".into())).contains("did not answer (connection refused)"));
-        let down = Client { base: "http://127.0.0.1:1".into(), token: "t".repeat(16), http: reqwest::Client::new() }.probe().await;
+        let down = Client { base: "http://127.0.0.1:1".into(), token: "t".repeat(16), http: reqwest::Client::new() }.probe_until_answered(2, Duration::from_millis(10)).await;
         assert!(down.contains("did not answer"), "{down}");
+        let no_url = Client { base: String::new(), token: "t".repeat(16), http: reqwest::Client::new() }.probe().await;
+        assert!(no_url.contains("set API_URL"), "{no_url}");
+    }
+
+    #[tokio::test]
+    async fn the_probe_sends_the_token_to_the_admin_boards_route() {
+        use axum::routing::get;
+        let api = axum::Router::new().route(
+            "/api/admin/boards",
+            get(|h: HeaderMap| async move {
+                let right = h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) == Some("Bearer right-token-0123456789");
+                if right { StatusCode::OK } else { StatusCode::UNAUTHORIZED }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+        let client = |token: &str| Client { base: base.clone(), token: token.into(), http: reqwest::Client::new() };
+        assert_eq!(client("right-token-0123456789").probe_until_answered(3, Duration::from_millis(10)).await, format!("boards: wired to {base}"));
+        assert!(client("wrong-token-0123456789").probe().await.contains("refused OPS_TOKEN (401"));
     }
 
     #[test]

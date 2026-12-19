@@ -193,9 +193,11 @@ Wiring, in the `.env` that `./scripts/deploy.sh admin` reads:
   api admin-api can reach if that container is not on the node.
 
 At start admin-api logs one `boards:` line, and `./scripts/deploy.sh admin` prints it:
-`boards: wired to <url>`, `boards: off, OPS_TOKEN is empty`, `boards: <url> refused OPS_TOKEN`
-(the two tokens differ, or the api was not recreated after a change) or `boards: <url> did not answer`
-(`API_URL` is wrong or not on admin-api's networks). After changing `OPS_TOKEN` recreate both the
+`boards: wired to <url>`; `boards: off, ...` (`API_URL` empty, `OPS_TOKEN` empty or shorter than
+16 characters); `boards: <url> refused OPS_TOKEN` (the two tokens differ, or the api was not
+recreated after a change); `boards: <url> answered <status>` (an older api, or `API_URL` names the
+wrong service); `boards: <url> did not answer` (`API_URL` is wrong or not on admin-api's networks,
+asked again every 5 s for a minute in case the api is still starting). After changing `OPS_TOKEN` recreate both the
 api and admin-api.
 
 ## look
