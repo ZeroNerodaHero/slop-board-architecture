@@ -4021,6 +4021,7 @@
       if (!frame) frame = requestAnimationFrame(apply);
     };
     const fitView = () => {
+      glide = null;
       if (!L) return;
       const [cw, ch] = room();
       const k = Math.min(ARCH_MAX, Math.max(ZMIN, Math.min((cw - 2) / L.W, (ch - 2) / L.H)));
@@ -4037,7 +4038,22 @@
       v.user = true;
       schedule();
     };
-    const middle = (f) => { const [cw, ch] = room(); zoomAt(f, cw / 2, ch / 2); };
+    let glide = null, glideFrame = 0;
+    const glideStep = () => {
+      glideFrame = 0;
+      if (!glide) return;
+      const r = glide.k / archView.s;
+      const f = Math.abs(Math.log(r)) < 0.003 ? r : Math.exp(Math.log(r) * 0.35);
+      const was = archView.s;
+      zoomAt(f, glide.px, glide.py);
+      if (f === r || archView.s === was) glide = null; else glideFrame = requestAnimationFrame(glideStep);
+    };
+    const glideAt = (f, px, py) => {
+      const k = Math.min(ZMAX, Math.max(ZMIN, (glide ? glide.k : archView.s) * f));
+      glide = { k, px, py };
+      if (!glideFrame) glideFrame = requestAnimationFrame(glideStep);
+    };
+    const middle = (f) => { glide = null; const [cw, ch] = room(); zoomAt(f, cw / 2, ch / 2); };
     const inWrap = (e) => {
       const r = wrap.getBoundingClientRect();
       return [e.clientX - r.left - wrap.clientLeft, e.clientY - r.top - wrap.clientTop];
@@ -4049,13 +4065,54 @@
       zbtn('1:1', 'actual size', () => middle(1 / archView.s)),
       readout
     );
-    let drag = null, dragged = false;
+    let drag = null, dragged = false, pinch = null;
+    const touches = new Map();
+    const grab = (id, x, y, on) => { drag = { id, x, y, vx: archView.x, vy: archView.y, on }; };
+    const pinchOf = () => {
+      const [[ax, ay], [bx, by]] = [...touches.values()];
+      const r = wrap.getBoundingClientRect();
+      return { d: Math.max(1, Math.hypot(bx - ax, by - ay)), mx: (ax + bx) / 2 - r.left - wrap.clientLeft, my: (ay + by) / 2 - r.top - wrap.clientTop };
+    };
+    wrap.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
     wrap.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.azoom')) return;
+      if (e.pointerType === 'touch') {
+        touches.set(e.pointerId, [e.clientX, e.clientY]);
+        if (touches.size > 1) {
+          drag = null;
+          glide = null;
+          if (touches.size === 2) {
+            const p = pinchOf();
+            pinch = { ...p, s: archView.s, vx: archView.x, vy: archView.y };
+            dragged = true;
+            wrap.classList.add('panning');
+          }
+          return;
+        }
+      }
+      if (drag || (e.button !== 0 && e.button !== 1)) return;
       dragged = false;
-      if (e.button !== 0 || e.target.closest('.azoom')) return;
-      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: archView.x, vy: archView.y, on: false };
+      glide = null;
+      grab(e.pointerId, e.clientX, e.clientY, false);
+      if (e.button === 1) {
+        drag.on = true;
+        wrap.setPointerCapture(e.pointerId);
+        wrap.classList.add('panning');
+      }
     });
     wrap.addEventListener('pointermove', (e) => {
+      if (touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pinch) {
+        if (touches.size !== 2 || !touches.has(e.pointerId)) return;
+        const p = pinchOf();
+        const k = Math.min(ZMAX, Math.max(ZMIN, pinch.s * p.d / pinch.d));
+        archView.x = pinch.vx + pinch.mx / pinch.s - p.mx / k;
+        archView.y = pinch.vy + pinch.my / pinch.s - p.my / k;
+        archView.s = k;
+        archView.user = true;
+        schedule();
+        return;
+      }
       if (!drag || e.pointerId !== drag.id) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (!drag.on) {
@@ -4071,6 +4128,14 @@
       schedule();
     });
     const drop = (e) => {
+      touches.delete(e.pointerId);
+      if (pinch) {
+        if (touches.size >= 2) return;
+        pinch = null;
+        const [rest] = [...touches];
+        if (rest) grab(rest[0], rest[1][0], rest[1][1], true); else wrap.classList.remove('panning');
+        return;
+      }
       if (!drag || e.pointerId !== drag.id) return;
       if (drag.on) wrap.classList.remove('panning');
       drag = null;
@@ -4083,13 +4148,27 @@
       e.stopPropagation();
       e.preventDefault();
     }, true);
+    let wheelKind = null, wheelAt = -1e9;
+    const wheelOf = (e, dx, dy) => {
+      if (e.ctrlKey) return 'pinch';
+      if (wheelKind && e.timeStamp - wheelAt < 150) return wheelKind;
+      if (e.deltaMode !== 0) return 'mouse';
+      if (dx) return 'pad';
+      const w = e.wheelDeltaY;
+      if (w) return Math.abs(w + 3 * e.deltaY) <= 3 ? 'pad' : 'mouse';
+      return Number.isInteger(dy) && Math.abs(dy) >= 50 ? 'mouse' : 'pad';
+    };
     wrap.addEventListener('wheel', (e) => {
       e.preventDefault();
       const [px, py] = inWrap(e);
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? wrap.clientHeight : 1;
       const dx = e.deltaX * unit, dy = e.deltaY * unit;
-      const notched = e.deltaMode !== 0 || (!dx && Number.isInteger(dy) && Math.abs(dy) >= 50);
-      if (e.ctrlKey || notched) return zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), px, py);
+      const kind = wheelOf(e, dx, dy);
+      if (kind !== 'pinch') wheelKind = kind;
+      wheelAt = e.timeStamp;
+      if (kind === 'pinch') { glide = null; return zoomAt(Math.exp(-dy * 0.01), px, py); }
+      if (kind === 'mouse') return glideAt(Math.exp(-Math.max(-300, Math.min(300, dy || dx)) * 0.0015), px, py);
+      glide = null;
       archView.x += (e.shiftKey && !dx ? dy : dx) / archView.s;
       archView.y += (e.shiftKey && !dx ? 0 : dy) / archView.s;
       archView.user = true;
