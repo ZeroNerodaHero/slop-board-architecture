@@ -547,6 +547,18 @@ async fn main() {
 
     let db = connect_postgres(&database_url).await;
 
+    if env::args().nth(1).as_deref() == Some("migrate-additive") {
+        match schema::ensure_additive(&db).await {
+            Ok(applied) if applied.is_empty() => log::info!("live has every migration this build knows"),
+            Ok(applied) => log::info!("applied {} to live", applied.join(", ")),
+            Err(e) => {
+                log::error!("{e}");
+                std::process::exit(3);
+            }
+        }
+        return;
+    }
+
     if matches!(env::args().nth(1).as_deref(), Some("chat" | "events")) {
         schema::wait_for_migrations(&db, schema::WAIT_FOR_MIGRATIONS).await;
     }

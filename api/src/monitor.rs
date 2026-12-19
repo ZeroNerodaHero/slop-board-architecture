@@ -2249,14 +2249,37 @@ async fn follow_check(app: &App, owner: &str) -> (String, String, bool) {
             return (format!("registry did not answer for {want} ({e})"), want, false);
         }
     }
+    let migrations = match follow_migrations(app, &want).await {
+        Ok(m) => m,
+        Err(why) => return (why, want, false),
+    };
     use crate::slot_ctl::Followed;
     match crate::slot_ctl::follow_main(&app.slots, &want).await {
         Followed::Idle => (format!("nothing sent for {want}"), want, false),
         Followed::Busy => (format!("runner busy, {want} waits"), want, false),
         Followed::Unreleased(v, why) => (format!("refused {v} ({why})"), v, false),
-        Followed::Deployed(v) => (format!("deployed {v}"), v, false),
+        Followed::Deployed(v) if migrations.is_empty() => (format!("deployed {v}"), v, false),
+        Followed::Deployed(v) => (format!("deployed {v} after live got {}", migrations.join(", ")), v, false),
         Followed::TimedOut(v) => (format!("timed out {v}, may still finish, not tried again for 6 hours"), v, false),
         Followed::Failed(v, e) => (format!("failed {v} ({e}), beta left as it is, retried after 6 hours or at a newer tag"), v, true),
+    }
+}
+
+async fn follow_migrations(app: &App, want: &str) -> Result<Vec<String>, String> {
+    use crate::live_follow::{newer, short_name};
+    let Some(live) = live_version(app).await else {
+        return Err(format!("{want} waits, live version unknown"));
+    };
+    if !newer(want, &live) {
+        return Ok(vec![]);
+    }
+    match migration_diff(app, &live, want, api_migration).await {
+        Err(e) => Err(format!("{want} waits, could not compare {live} to {want} ({e})")),
+        Ok((_, Some((_, detail)))) => {
+            let on = app.slots.slot_on(crate::slot_ctl::FOLLOWER).unwrap_or_else(|| "its build".into());
+            Err(format!("held {want} ({detail}), beta stays on {on}"))
+        }
+        Ok((diff, None)) => Ok(diff.migrations.iter().filter(|(p, _)| api_migration(p)).map(|(p, _)| short_name(p).to_owned()).collect()),
     }
 }
 
@@ -2352,13 +2375,21 @@ async fn github_raw(client: &reqwest::Client, url: &str) -> Result<String, Strin
 }
 
 async fn live_diff(app: &App, from: &str, to: &str) -> Result<(crate::live_follow::Diff, Option<(String, String)>), String> {
+    migration_diff(app, from, to, |_| true).await
+}
+
+fn api_migration(path: &str) -> bool {
+    path.starts_with("api/migrations/")
+}
+
+async fn migration_diff(app: &App, from: &str, to: &str, counts: fn(&str) -> bool) -> Result<(crate::live_follow::Diff, Option<(String, String)>), String> {
     use crate::live_follow::{not_additive, path_ok, short_name};
     let base = app.cfg.versions_from.as_deref().ok_or("VERSIONS_REPO is off")?;
     let diff = crate::live_follow::diff_of(&github_json(&app.hooks, &format!("{base}/compare/{from}...{to}")).await?);
     if let Some(why) = &diff.unchecked {
         return Ok((crate::live_follow::Diff { unchecked: diff.unchecked.clone(), ..Default::default() }, Some((why.clone(), why.clone()))));
     }
-    for (path, status) in diff.migrations.clone() {
+    for (path, status) in diff.migrations.clone().into_iter().filter(|(p, _)| counts(p)) {
         let name = short_name(&path).to_owned();
         if status != "added" || !path_ok(&path) {
             return Ok((diff, Some((format!("{name} was {status}"), format!("{path} was {status}, only new migration files are additive")))));
@@ -2412,6 +2443,13 @@ async fn live_smoke(client: &reqwest::Client, base: &str) -> Result<(), String> 
     Ok(())
 }
 
+async fn beta_pages(client: &reqwest::Client, base: &str) -> Result<(), String> {
+    for path in ["/api/boards", "/api/board-threads", "/api/feed"] {
+        live_get(client, base, path).await?;
+    }
+    Ok(())
+}
+
 async fn live_tick(app: &App, watch: &mut crate::live_follow::Watch) {
     let (status, version, from, failed) = live_check(app, watch, Utc::now()).await;
     app.slots.record_live_check(&status, &version, &from);
@@ -2439,9 +2477,10 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
     use crate::live_follow::{newer, Beta, Step};
     use crate::slot_ctl::Promoted;
     let mut beta = match api_health(&app.hooks, &app.cfg.live.beta_url).await {
-        Ok(_) => match app.slots.slot_on(crate::slot_ctl::FOLLOWER) {
-            Some(v) => Beta { version: Some(v), ..Beta::default() },
-            None => Beta { trouble: Some("no beta deploy on record".into()), ..Beta::default() },
+        Ok(_) => match (beta_pages(&app.hooks, &app.cfg.live.beta_url).await, app.slots.slot_on(crate::slot_ctl::FOLLOWER)) {
+            (Err(e), _) => Beta { trouble: Some(format!("beta {e}")), ..Beta::default() },
+            (Ok(()), Some(v)) => Beta { version: Some(v), ..Beta::default() },
+            (Ok(()), None) => Beta { trouble: Some("no beta deploy on record".into()), ..Beta::default() },
         },
         Err(e) => Beta { trouble: Some(format!("beta health {e}")), ..Beta::default() },
     };
@@ -3700,7 +3739,9 @@ mod tests {
         let gh = serve(
             Router::new()
                 .route("/repos/o/r/git/matching-refs/tags/v", get(|| async { Json(json!([{ "ref": "refs/tags/v900", "object": { "sha": "a".repeat(40) } }, { "ref": "refs/tags/v901", "object": { "sha": "b".repeat(40) } }])) }))
-                .route("/repos/o/r/commits", get(|| async { Json(json!([{ "sha": "a".repeat(40), "commit": { "message": "x (#1)", "committer": { "date": "2026-12-18T15:00:00Z" } } }, { "sha": "b".repeat(40), "commit": { "message": "y (#2)", "committer": { "date": "2026-12-18T16:00:00Z" } } }])) })),
+                .route("/repos/o/r/commits", get(|| async { Json(json!([{ "sha": "a".repeat(40), "commit": { "message": "x (#1)", "committer": { "date": "2026-12-18T15:00:00Z" } } }, { "sha": "b".repeat(40), "commit": { "message": "y (#2)", "committer": { "date": "2026-12-18T16:00:00Z" } } }])) }))
+                .route("/repos/o/r/compare/{spec}", get(|| async { Json(json!({ "status": "ahead", "files": [file("api/src/main.rs", "modified")] })) }))
+                .route("/api/health", get(|| async { Json(json!({ "ok": true, "build_version": "v900" })) })),
         )
         .await;
         let pushed = Arc::new(std::sync::Mutex::new(vec!["nodentity-api".to_owned()]));
@@ -3742,6 +3783,7 @@ mod tests {
             cfg.versions_from = Some(format!("{gh}/repos/o/r"));
             cfg.registry = registry.clone();
             cfg.follow = true;
+            cfg.live.live_url = gh.clone();
         }
         app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), runner, "runner-token-0123456789abcdef0123".into(), None, quick(false));
         app.slots.set_follow(true);
@@ -3813,6 +3855,91 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    async fn follow_env(name: &str, files: Vec<Value>, sql: &'static str) -> (App, Arc<std::sync::Mutex<Vec<Value>>>, PathBuf) {
+        let gh = serve(
+            Router::new()
+                .route("/repos/o/r/git/matching-refs/tags/v", get(|| async { Json(json!([{ "ref": "refs/tags/v883", "object": { "sha": "d".repeat(40) } }])) }))
+                .route("/repos/o/r/commits", get(|| async { Json(json!([{ "sha": "d".repeat(40), "commit": { "message": "boards: categories (#9)", "committer": { "date": "2026-12-18T15:00:00Z" } } }])) }))
+                .route("/repos/o/r/compare/{spec}", get(move |axum::extract::Path(spec): axum::extract::Path<String>| {
+                    let files = files.clone();
+                    async move {
+                        assert_eq!(spec, "v882...v883");
+                        Json(json!({ "status": "ahead", "files": files }))
+                    }
+                }))
+                .route("/repos/o/r/contents/{*path}", get(move || async move { sql }))
+                .route("/token", get(|| async { Json(json!({ "token": "anon" })) }))
+                .route("/v2/{owner}/{image}/manifests/{tag}", get(|| async { StatusCode::OK }))
+                .route("/live/api/health", get(|| async { Json(json!({ "ok": true, "build_version": "v882" })) })),
+        )
+        .await;
+        let runs = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let runner = serve(Router::new().route("/", post({
+            let runs = runs.clone();
+            move |Json(body): Json<Value>| {
+                let runs = runs.clone();
+                async move {
+                    runs.lock().unwrap().push(body);
+                    Json(json!({ "ok": true }))
+                }
+            }
+        })))
+        .await;
+        let dir = std::env::temp_dir().join(format!("monitor-follow-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "v882", "by": "auto", "at": "2026-12-18T14:00:00+00:00" } } }).to_string()).unwrap();
+        let mut app = gated(Gate::new("billy", "hunter2"));
+        {
+            let cfg = Arc::get_mut(&mut app.cfg).unwrap();
+            cfg.versions_from = Some(format!("{gh}/repos/o/r"));
+            cfg.registry = gh.clone();
+            cfg.follow = true;
+            cfg.live.live_url = format!("{gh}/live");
+        }
+        app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), runner, "runner-token-0123456789abcdef0123".into(), None, quick(false));
+        app.slots.set_follow(true);
+        (app, runs, dir)
+    }
+
+    #[tokio::test]
+    async fn beta_gets_a_build_with_additive_migrations_and_live_gets_them_first() {
+        let sql = "ALTER TABLE public.boards ADD COLUMN category text DEFAULT ''::text NOT NULL;\nUPDATE public.boards SET category = 'misc' WHERE slug IN ('meta', 'random') AND category = '';";
+        let files = vec![file("api/src/boards.rs", "modified"), file("api/migrations/0005-board-category.sql", "added")];
+        let (app, runs, dir) = follow_env("additive", files, sql).await;
+        follow_tick(&app, "o").await;
+        let sent = runs.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{:?}", app.slots.follow_status());
+        assert_eq!((sent[0]["op"].as_str(), sent[0]["slot"].as_str(), sent[0]["version"].as_str()), (Some("slot"), Some("beta"), Some("v883")));
+        let health: Value = reqwest::get(format!("{}/health", serve(router(app.clone())).await)).await.unwrap().json().await.unwrap();
+        assert_eq!(health["beta_follows_main"]["status"].as_str(), Some("deployed v883 after live got 0005-board-category.sql"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_migration_that_is_not_additive_holds_beta_on_its_build() {
+        for (sql, why) in [
+            ("ALTER TABLE boards DROP COLUMN x;", "api/migrations/0005-x.sql: alter table boards drop column"),
+            ("ALTER TABLE boards RENAME COLUMN x TO y;", "api/migrations/0005-x.sql: alter table boards rename column"),
+            ("DELETE FROM boards;", "api/migrations/0005-x.sql: delete from boards"),
+        ] {
+            let (app, runs, dir) = follow_env("held", vec![file("api/migrations/0005-x.sql", "added")], sql).await;
+            for _ in 0..2 {
+                follow_tick(&app, "o").await;
+                assert!(runs.lock().unwrap().is_empty(), "{sql}");
+                let s = app.slots.follow_status();
+                assert_eq!((s["status"].as_str(), s["version"].as_str(), s["failed"].as_bool()), (Some(format!("held v883 ({why}), beta stays on v882").as_str()), Some("v883"), Some(false)));
+            }
+            assert_eq!(app.slots.slot_on(crate::slot_ctl::FOLLOWER).as_deref(), Some("v882"));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        let (app, runs, dir) = follow_env("blog-only", vec![file("blog/api/migrations/0003-y.sql", "added")], "DROP TABLE posts;").await;
+        follow_tick(&app, "o").await;
+        assert_eq!(runs.lock().unwrap().len(), 1, "a blog migration never reaches the live api database");
+        assert_eq!(app.slots.follow_status()["status"].as_str(), Some("deployed v883"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[derive(Default)]
     struct FakeSite {
         beta: String,
@@ -3826,6 +3953,7 @@ mod tests {
         runs: Vec<Value>,
         compares: usize,
         target: Option<String>,
+        beta_broken: Option<&'static str>,
     }
 
     async fn fake_site(site: Arc<std::sync::Mutex<FakeSite>>) -> String {
@@ -3846,6 +3974,13 @@ mod tests {
         let news = move || {
             let s = s.clone();
             async move { if s.lock().unwrap().news_down { StatusCode::INTERNAL_SERVER_ERROR } else { StatusCode::OK } }
+        };
+        let beta_page = |path: &'static str| {
+            let s = site.clone();
+            move || {
+                let s = s.clone();
+                async move { if s.lock().unwrap().beta_broken == Some(path) { StatusCode::INTERNAL_SERVER_ERROR.into_response() } else { Json(json!({})).into_response() } }
+            }
         };
         let s = site.clone();
         let compare = move |axum::extract::Path(spec): axum::extract::Path<String>| {
@@ -3880,6 +4015,9 @@ mod tests {
         serve(
             Router::new()
                 .route("/beta/api/health", get(beta))
+                .route("/beta/api/boards", get(beta_page("/api/boards")))
+                .route("/beta/api/board-threads", get(beta_page("/api/board-threads")))
+                .route("/beta/api/feed", get(beta_page("/api/feed")))
                 .route("/live/api/health", get(live))
                 .route("/live/", get(|| async { "<html></html>" }))
                 .route("/live/news", get(news.clone()))
@@ -4131,6 +4269,28 @@ mod tests {
         assert!(fake.lock().unwrap().runs.is_empty());
         assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (slot-beta-backend is unhealthy), its 10 minutes start again"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_beta_whose_board_pages_fail_never_promotes_and_starts_its_clock_again() {
+        for path in ["/api/boards", "/api/board-threads", "/api/feed"] {
+            let fake = site("v883", "v882");
+            fake.lock().unwrap().beta_broken = Some(path);
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = live_app(&fake, &base, &format!("pages-{}", path.replace('/', "-")));
+            let mut watch = ready("v883");
+            for _ in 0..3 {
+                live_tick(&app, &mut watch).await;
+                assert!(fake.lock().unwrap().runs.is_empty(), "{path}");
+                assert_eq!(app.slots.live_status()["status"].as_str(), Some(format!("beta unhealthy (beta {path} answered 500), its 10 minutes start again").as_str()));
+            }
+            fake.lock().unwrap().beta_broken = None;
+            live_tick(&app, &mut watch).await;
+            assert!(fake.lock().unwrap().runs.is_empty(), "{path}: the ten minutes start from the first good check");
+            let status = app.slots.live_status()["status"].as_str().unwrap_or_default().to_owned();
+            assert!(status.starts_with("promotes v883 at ") && status.ends_with("Z, healthy 0m of 10m"), "{status}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[tokio::test]

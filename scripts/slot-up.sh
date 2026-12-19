@@ -121,6 +121,17 @@ if [ "$live_db" != nodentity ]; then
   exit 1
 fi
 
+api_ref="${images}nodentity-api:${version}"
+if [ "$(docker image inspect -f '{{index .Config.Labels "xyz.nodentity.migrate-additive"}}' "$api_ref" 2>/dev/null)" = 1 ]; then
+  migrator="slot-${slot}-migrate"
+  docker rm -f "$migrator" >/dev/null 2>&1 || true
+  if ! DATABASE_URL="$dburl" timeout 300 docker run --rm --name "$migrator" --network "$net" -e DATABASE_URL "$api_ref" migrate-additive; then
+    docker rm -f "$migrator" >/dev/null 2>&1 || true
+    echo "live migrations for $version not applied, nothing changed" >&2
+    exit 1
+  fi
+fi
+
 case "$redisurl" in
   */0) redisurl="${redisurl%/0}/${dbn}" ;;
   */) redisurl="${redisurl}${dbn}" ;;

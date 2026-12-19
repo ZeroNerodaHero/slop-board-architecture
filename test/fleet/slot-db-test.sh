@@ -25,6 +25,14 @@ case "$1" in
       *Config.Env*) printf 'DATABASE_URL=%s\nREDIS_URL=redis://redis:6379/0\nBUILD=livebuild\nBUILD_VERSION=v11\nBOARD_ANON_KEY=x\nBOARD_POSTER_KEY=y\n' "$FAKE_DB_URL" ;;
     esac ;;
   exec) echo exec >> "$FAKE_OUT.exec" ;;
+  image)
+    case "${4:-}" in
+      *Labels*) echo "${FAKE_LABEL:-}" ;;
+    esac ;;
+  rm) ;;
+  run)
+    printf 'db=%s args=%s\n' "$([ "${DATABASE_URL:-}" = "$FAKE_DB_URL" ] && echo live || echo other)" "$*" >> "$FAKE_OUT.migrate"
+    exit "${FAKE_MIGRATE_EXIT:-0}" ;;
   compose)
     printf 'SLOT_DATABASE_URL=%s\n' "${SLOT_DATABASE_URL:-}" > "$FAKE_OUT"
     printf 'SLOT_MIGRATE=%s\n' "${SLOT_MIGRATE:-}" >> "$FAKE_OUT"
@@ -36,11 +44,17 @@ case "$1" in
 esac
 SH
 chmod +x "$D/bin/docker"
+cat > "$D/bin/timeout" <<'SH'
+#!/usr/bin/env bash
+shift
+exec "$@"
+SH
+chmod +x "$D/bin/timeout"
 
 live="postgres://nodentity:pw@database:5432/nodentity"
 
 up() {
-  rm -f "$D/out" "$D/out.exec"
+  rm -f "$D/out" "$D/out.exec" "$D/out.migrate"
   (cd "$ROOT" && PATH="$D/bin:$PATH" FAKE_OUT="$D/out" FAKE_DB_URL="$2" SLOT_BIND=127.0.0.1 SLOT_ENV_DIR="$D/env" \
     ./scripts/slot-up.sh "$1" v12) >/dev/null 2>&1
 }
@@ -58,6 +72,20 @@ for slot in alpha beta charlie; do
   up "$slot" "postgres://nodentity:pw@database:5432/nodentity_beta" && st=0 || st=$?
   is "$slot refuses a database other than the live one" "$([ "$st" -ne 0 ] && [ ! -e "$D/out" ] && echo refused)" refused
 done
+
+echo "a build that can migrate applies live migrations first"
+export FAKE_LABEL=1
+up beta "$live" && st=0 || st=$?
+is "beta comes up after its migrations" "$st" 0
+is "the migrator gets the live database" "$(sed -n 's/^db=\([a-z]*\) .*/\1/p' "$D/out.migrate")" live
+is "the migrator runs only additive migrations" "$(grep -c 'nodentity-api:v12 migrate-additive$' "$D/out.migrate")" 1
+is "the migrator runs on the api network" "$(grep -c -- '--network nodentity_default' "$D/out.migrate")" 1
+export FAKE_MIGRATE_EXIT=3
+up beta "$live" && st=0 || st=$?
+is "a refused migration holds beta where it is" "$([ "$st" -ne 0 ] && [ ! -e "$D/out" ] && echo held)" held
+unset FAKE_MIGRATE_EXIT FAKE_LABEL
+up beta "$live" && st=0 || st=$?
+is "an older build without the migrator comes up as before" "$st:$([ -e "$D/out.migrate" ] && echo ran || echo skipped)" 0:skipped
 
 echo "the scripts name no other database"
 is "no nodentity_beta" "$(grep -c nodentity_beta "$ROOT/scripts/slot-up.sh" "$ROOT/scripts/slot-apply.sh" "$ROOT/fleet/slots.yml" | grep -vc ':0$')" 0
