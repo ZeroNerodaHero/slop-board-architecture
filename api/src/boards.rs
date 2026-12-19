@@ -1205,7 +1205,7 @@ async fn claim_image(tx: &mut Transaction<'_, Postgres>, id: Uuid, channel: &str
     }
     let n = sqlx::query(
         "UPDATE chat_images SET posted_kind = 'public', posted_channel = $2, posted_at = now()
-         WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now()",
+         WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now() AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = $1)",
     )
     .bind(id)
     .bind(channel)
@@ -1244,7 +1244,7 @@ async fn claim_audio(tx: &mut Transaction<'_, Postgres>, id: Uuid, channel: &str
     }
     let n = sqlx::query(
         "UPDATE chat_audio SET posted_kind = 'public', posted_channel = $2, posted_at = now()
-         WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now()",
+         WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now() AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = $1)",
     )
     .bind(id)
     .bind(channel)
@@ -1276,7 +1276,7 @@ async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, ch
     let file = HeldFile::from_row(&row)?;
     let n = sqlx::query(
         "UPDATE board_post_files SET post_id = $2, posted_at = now()
-         WHERE id = $1 AND posted_at IS NULL AND post_id IS NULL AND claim_poster_hash = $3 AND claim_expires_at > now()",
+         WHERE id = $1 AND posted_at IS NULL AND post_id IS NULL AND claim_poster_hash = $3 AND claim_expires_at > now() AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = $1)",
     )
     .bind(id)
     .bind(post)

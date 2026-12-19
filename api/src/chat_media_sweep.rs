@@ -136,6 +136,7 @@ pub(crate) async fn claim(tx: &mut Transaction<'_, Postgres>, older_than_secs: i
     let files: Vec<(Uuid, Option<String>, Option<Uuid>)> = sqlx::query_as(
         "SELECT id, s3_key, video_id FROM board_post_files
          WHERE posted_at IS NULL AND post_id IS NULL AND created_at < now() - interval '30 minutes'
+           AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = board_post_files.id)
          ORDER BY created_at LIMIT $1 FOR UPDATE SKIP LOCKED",
     )
     .bind(batch)
@@ -149,6 +150,7 @@ pub(crate) async fn claim(tx: &mut Transaction<'_, Postgres>, older_than_secs: i
              OR (((intended_kind = 'board' AND created_at < now() - interval '30 minutes')
                   OR (intended_kind IS DISTINCT FROM 'board' AND created_at < now() - make_interval(secs => $1)))
                  AND NOT EXISTS (SELECT 1 FROM board_post_files f WHERE f.video_id = chat_videos.id)))
+           AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = chat_videos.id AND chat_videos.intended_kind = 'board')
          ORDER BY id = ANY($3) DESC, created_at LIMIT $2 FOR UPDATE SKIP LOCKED",
     )
     .bind(older_than_secs as f64)
@@ -163,6 +165,7 @@ pub(crate) async fn claim(tx: &mut Transaction<'_, Postgres>, older_than_secs: i
          WHERE i.posted_at IS NULL
            AND (i.id = ANY($1) OR (i.intended_kind = 'board' AND i.created_at < now() - interval '30 minutes') OR (i.intended_kind IS DISTINCT FROM 'board' AND i.created_at < now() - make_interval(secs => $3)))
            AND NOT EXISTS (SELECT 1 FROM chat_videos v WHERE v.poster = i.id AND v.id <> ALL($2))
+           AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = i.id AND i.intended_kind = 'board')
          ORDER BY i.id = ANY($1) DESC, i.created_at LIMIT $4 FOR UPDATE OF i SKIP LOCKED",
     )
     .bind(&posters)
@@ -176,6 +179,7 @@ pub(crate) async fn claim(tx: &mut Transaction<'_, Postgres>, older_than_secs: i
          WHERE posted_at IS NULL
            AND ((intended_kind = 'board' AND created_at < now() - interval '30 minutes')
              OR (intended_kind IS DISTINCT FROM 'board' AND created_at < now() - make_interval(secs => $1)))
+           AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = chat_audio.id AND chat_audio.intended_kind = 'board')
          ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED",
     )
     .bind(older_than_secs as f64)
@@ -418,6 +422,25 @@ mod tests {
             assert!(!s3.deleted(kept), "{kept}");
         }
         clean(&pool, &[], &videos, &images, &voice).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_board_upload_taken_down_is_never_swept() {
+        let _one = ONE_AT_A_TIME.lock().await;
+        let pool = crate::auth::tests::test_db().await;
+        let removed_image = image(&pool, OLD, false).await;
+        let removed_voice = audio(&pool, OLD, false).await;
+        for (table, id, kind) in [("chat_images", removed_image, "image"), ("chat_audio", removed_voice, "audio")] {
+            sqlx::query(&format!("UPDATE {table} SET intended_kind = 'board' WHERE id = $1")).bind(id).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO media_removed (id, kind) VALUES ($1, $2)").bind(id).bind(kind).execute(&pool).await.unwrap();
+        }
+        let s3 = FakeS3::new(&[removed_image, removed_voice]);
+        sweep_once(&pool, UNPOSTED_SECS, |key| s3.delete(key)).await.expect("a sweep");
+        assert!(there(&pool, "chat_images", removed_image).await && there(&pool, "chat_audio", removed_voice).await);
+        assert!(!s3.deleted(removed_image) && !s3.deleted(removed_voice));
+        sqlx::query("DELETE FROM media_removed WHERE id = ANY($1)").bind(vec![removed_image, removed_voice]).execute(&pool).await.unwrap();
+        clean(&pool, &[], &[], &[removed_image], &[removed_voice]).await;
     }
 
     #[tokio::test]
