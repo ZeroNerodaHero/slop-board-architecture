@@ -48,6 +48,7 @@ const VERSIONS_TIMEOUT: Duration = Duration::from_secs(8);
 const VERSIONS_REPO: &str = "ZeroNerodaHero/slop-board-architecture";
 const REGISTRY: &str = "https://ghcr.io";
 const FOLLOW_IMAGES: [&str; 2] = ["nodentity-api", "nodentity-pages"];
+const RELEASE_IMAGES: [&str; 4] = ["nodentity-api", "nodentity-pages", "nodentity-voice", "nodentity-slots-runner"];
 const BETA_URL: &str = "http://10.66.7.2:14012";
 const LIVE_URL: &str = "https://nodentity.xyz";
 const LIVE_EVERY: Duration = Duration::from_secs(30);
@@ -2237,12 +2238,21 @@ async fn follow_tick(app: &App, owner: &str) {
     }
 }
 
+async fn release_images_there(client: &reqwest::Client, registry: &str, owner: &str, tag: &str) -> bool {
+    for image in RELEASE_IMAGES {
+        if image_there(client, registry, owner, image, tag).await != Ok(true) {
+            return false;
+        }
+    }
+    true
+}
+
 async fn follow_check(app: &App, owner: &str) -> (String, String, bool) {
     if app.versions.lock().await.at.is_none() {
         refresh_versions(app).await;
     }
     if let Some(next) = next_tag(&versions(app).await) {
-        if image_there(&app.hooks, &app.cfg.registry, owner, FOLLOW_IMAGES[0], &next).await == Ok(true) && next_tag_wanted(app, &next).await {
+        if release_images_there(&app.hooks, &app.cfg.registry, owner, &next).await && next_tag_wanted(app, &next).await {
             refresh_versions(app).await;
         }
     }
@@ -4002,6 +4012,87 @@ mod tests {
         let before = calls();
         follow_tick(&app, "o").await;
         assert_eq!(calls(), before + 1, "the next tag gets its own tries");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_new_tag_waits_for_all_release_images_before_reloading_tags() {
+        let tags = Arc::new(std::sync::Mutex::new(vec![900u64]));
+        let pushed = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let tag_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let gh = serve(
+            Router::new()
+                .route("/repos/o/r/git/matching-refs/tags/v", get({
+                    let tags = tags.clone();
+                    let tag_calls = tag_calls.clone();
+                    move || {
+                        let tags = tags.clone();
+                        let tag_calls = tag_calls.clone();
+                        async move {
+                            tag_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            let list: Vec<Value> = tags.lock().unwrap().iter().map(|n| json!({ "ref": format!("refs/tags/v{n}"), "object": { "sha": format!("{:040x}", n) } })).collect();
+                            Json(json!(list))
+                        }
+                    }
+                }))
+                .route("/repos/o/r/commits", get(|| async { Json(json!((900u64..=901).map(|n| json!({ "sha": format!("{:040x}", n), "commit": { "message": format!("v{n} (#{n})"), "committer": { "date": "2026-12-18T15:00:00Z" } } })).collect::<Vec<_>>())) }))
+                .route("/repos/o/r/compare/{spec}", get(|| async { Json(json!({ "status": "ahead", "files": [file("api/src/main.rs", "modified")] })) }))
+                .route("/api/health", get(|| async { Json(json!({ "ok": true, "build_version": "v900" })) }))
+                .route("/token", get(|| async { Json(json!({ "token": "anon" })) }))
+                .route("/v2/{owner}/{image}/manifests/{tag}", get({
+                    let pushed = pushed.clone();
+                    move |axum::extract::Path((_, image, tag)): axum::extract::Path<(String, String, String)>| {
+                        let pushed = pushed.clone();
+                        async move {
+                            let ok = tag == "v900" || (tag == "v901" && pushed.lock().unwrap().iter().any(|i| i == &image));
+                            if ok { StatusCode::OK } else { StatusCode::NOT_FOUND }
+                        }
+                    }
+                })),
+        )
+        .await;
+        let runs = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let runner = serve(Router::new().route("/", post({
+            let runs = runs.clone();
+            move |Json(body): Json<Value>| {
+                let runs = runs.clone();
+                async move {
+                    runs.lock().unwrap().push(body);
+                    Json(json!({ "ok": true }))
+                }
+            }
+        })))
+        .await;
+        let dir = std::env::temp_dir().join(format!("monitor-follow-all-images-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "v900", "by": "auto", "at": "2026-12-18T14:00:00+00:00" } } }).to_string()).unwrap();
+        let mut app = gated(Gate::new("billy", "hunter2"));
+        {
+            let cfg = Arc::get_mut(&mut app.cfg).unwrap();
+            cfg.versions_from = Some(format!("{gh}/repos/o/r"));
+            cfg.registry = gh.clone();
+            cfg.follow = true;
+            cfg.live.live_url = gh.clone();
+        }
+        app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), runner, "runner-token-0123456789abcdef0123".into(), None, quick(false));
+        app.slots.set_follow(true);
+        let calls = || tag_calls.load(std::sync::atomic::Ordering::SeqCst);
+        follow_tick(&app, "o").await;
+        assert_eq!(calls(), 1);
+        pushed.lock().unwrap().push("nodentity-api".into());
+        for _ in 0..NEXT_TAG_TRIES + 2 {
+            follow_tick(&app, "o").await;
+        }
+        assert_eq!(calls(), 1, "api alone does not reload tags or spend next_tries");
+        pushed.lock().unwrap().extend(["nodentity-pages".into(), "nodentity-voice".into()]);
+        follow_tick(&app, "o").await;
+        assert_eq!(calls(), 1, "missing slots runner image still does not reload tags");
+        pushed.lock().unwrap().push("nodentity-slots-runner".into());
+        tags.lock().unwrap().push(901);
+        follow_tick(&app, "o").await;
+        assert_eq!(calls(), 2, "all four images present reloads the tag list");
+        assert_eq!(app.slots.follow_status()["status"].as_str(), Some("deployed v901"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
