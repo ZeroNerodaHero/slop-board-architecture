@@ -10,6 +10,7 @@ the database starts from one migration, `api/migrations/0001-baseline.sql`, appl
 
 - `overview.md` — the short one. what the site is, its pages, what runs, how to deploy, test, and work on it. read this first.
 - `boards-backend-design.md` — the boards backend: the schema, poster identity, images and voice notes, the public and admin routes, the review outcomes and open risks.
+- `thread-views.md` — thread view counting: the Redis HyperLogLog per thread, the Postgres floor, and old and new code side by side.
 - `spec.md` — the long one. every port, route, env, timeout and rule, for a person or an llm building on it.
 - `chat.md` — the text chat: why redis streams and a websocket, the protocol, the limits, the panel.
 - `rt.md` — built, server side. one always-on websocket per browser for chat and events topics (`/rt` in the chat process): full-set `sub` frames with a rising `rev`, the caps, `say` and `react` with an ack, ticket auth for a login without a reconnect.

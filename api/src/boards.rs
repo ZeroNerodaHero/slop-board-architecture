@@ -675,7 +675,40 @@ async fn mine(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)
     Ok(private_json(StatusCode::OK, json!({ "postIds": ids }), None))
 }
 
-const VIEW_SECS: u64 = 6 * 60 * 60;
+const VIEW_SECS: u64 = 30 * 24 * 60 * 60;
+
+const VIEW_COUNT: &str = r"
+local base = redis.call('GET', KEYS[2])
+if not base or redis.call('EXISTS', KEYS[1]) == 0 then
+  redis.call('DEL', KEYS[1])
+  base = ARGV[2]
+  redis.call('SET', KEYS[2], base)
+end
+local seen = redis.call('PFCOUNT', KEYS[1])
+if tonumber(base) + seen < tonumber(ARGV[2]) then
+  base = tonumber(ARGV[2]) - seen
+  redis.call('SET', KEYS[2], base)
+end
+local added = redis.call('PFADD', KEYS[1], ARGV[1])
+redis.call('EXPIRE', KEYS[1], ARGV[3])
+redis.call('EXPIRE', KEYS[2], ARGV[3])
+return {added, tonumber(base) + redis.call('PFCOUNT', KEYS[1])}
+";
+
+fn view_keys(thread: Uuid) -> (String, String) {
+    (format!("board:views:{{{thread}}}"), format!("board:views:{{{thread}}}:base"))
+}
+
+async fn count_view(s: &AppState, thread: Uuid, shown: i32, viewer: &str) -> Result<Option<i32>, ApiError> {
+    let (hll, base) = view_keys(thread);
+    let (added, total): (i64, i64) = redis::cmd("EVAL").arg(VIEW_COUNT).arg(2).arg(&hll).arg(&base).arg(viewer).arg(shown).arg(VIEW_SECS).query_async(&mut s.redis.clone()).await?;
+    if added == 0 {
+        return Ok(None);
+    }
+    let total = i32::try_from(total).unwrap_or(i32::MAX);
+    sqlx::query("UPDATE board_threads SET view_count = $2 WHERE id = $1 AND view_count < $2").bind(thread).bind(total).execute(&s.db).await?;
+    Ok(Some(total))
+}
 
 async fn view(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>, Me(me): Me) -> Result<Response, ApiError> {
     let found = find_thread(&s, &slug, &thread).await?;
@@ -683,11 +716,7 @@ async fn view(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)
         Some(poster) => poster.hash,
         None => poster_digest(&key_env("BOARD_POSTER_KEY")?, "ip", &auth::client_ip(&headers)),
     };
-    let key = format!("board:view:{}:{}", found.id, hex_of(&viewer));
-    let fresh: Option<String> = redis::cmd("SET").arg(&key).arg("1").arg("NX").arg("EX").arg(VIEW_SECS).query_async(&mut s.redis.clone()).await?;
-    if fresh.is_some() {
-        sqlx::query("UPDATE board_threads SET view_count = view_count + 1 WHERE id = $1").bind(found.id).execute(&s.db).await?;
-    }
+    count_view(&s, found.id, found.views, &hex_of(&viewer)).await?;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -700,6 +729,7 @@ struct FoundThread {
     created: DateTime<Utc>,
     replies: i32,
     images: i32,
+    views: i32,
     archived: bool,
     locked: bool,
     sunk: bool,
@@ -710,8 +740,8 @@ struct FoundThread {
 }
 
 async fn find_thread(s: &AppState, board: &str, slug: &str) -> Result<FoundThread, ApiError> {
-    let thread = sqlx::query_as::<_, (Uuid, String, String, DateTime<Utc>, DateTime<Utc>, i32, i32, bool, bool, bool, bool, i32, bool)>(
-        "SELECT t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.reply_count, t.image_count, t.archived_at IS NOT NULL, t.locked_at IS NOT NULL, t.sunk, t.sticky, b.post_max, b.archived_at IS NOT NULL
+    let thread = sqlx::query_as::<_, (Uuid, String, String, DateTime<Utc>, DateTime<Utc>, i32, i32, bool, bool, bool, bool, i32, bool, i32)>(
+        "SELECT t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.reply_count, t.image_count, t.archived_at IS NOT NULL, t.locked_at IS NOT NULL, t.sunk, t.sticky, b.post_max, b.archived_at IS NOT NULL, t.view_count
          FROM board_threads t JOIN boards b ON b.id = t.board_id
          WHERE b.slug = $1 AND t.slug = $2",
     )
@@ -729,6 +759,7 @@ async fn find_thread(s: &AppState, board: &str, slug: &str) -> Result<FoundThrea
         created: row.4,
         replies: row.5,
         images: row.6,
+        views: row.13,
         archived: row.7,
         locked: row.8,
         sunk: row.9,
@@ -4746,5 +4777,120 @@ mod tests {
 
         sqlx::query("DELETE FROM diary_entries WHERE user_id = $1").bind(who).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&db).await.unwrap();
+    }
+
+    async fn viewed_thread(db: &sqlx::PgPool, tag: &str, views: i32) -> (Uuid, Uuid) {
+        let slug = format!("{tag}{}", std::process::id());
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 10, 10, 100, 86) RETURNING id").bind(&slug).fetch_one(db).await.unwrap();
+        let tid = card_thread(db, board, "seen", false, false, 1.0).await;
+        sqlx::query("UPDATE board_threads SET view_count = $2 WHERE id = $1").bind(tid).bind(views).execute(db).await.unwrap();
+        (board, tid)
+    }
+
+    async fn views_of(db: &sqlx::PgPool, tid: Uuid) -> i32 {
+        sqlx::query_scalar("SELECT view_count FROM board_threads WHERE id = $1").bind(tid).fetch_one(db).await.unwrap()
+    }
+
+    async fn look(s: &AppState, tid: Uuid, viewer: &str) -> i32 {
+        let before = views_of(&s.db, tid).await;
+        count_view(s, tid, before, viewer).await.unwrap();
+        let after = views_of(&s.db, tid).await;
+        assert!(after >= before, "views went from {before} to {after}");
+        after
+    }
+
+    async fn forget_views(s: &AppState, tid: Uuid, keys: &[&str]) {
+        let _: i64 = redis::cmd("DEL").arg(keys).query_async(&mut s.redis.clone()).await.unwrap();
+        let (hll, base) = view_keys(tid);
+        let left: i64 = redis::cmd("EXISTS").arg(&hll).arg(&base).query_async(&mut s.redis.clone()).await.unwrap();
+        assert!(keys.len() < 2 || left == 0);
+    }
+
+    async fn drop_viewed(s: &AppState, board: Uuid, tid: Uuid) {
+        let (hll, base) = view_keys(tid);
+        forget_views(s, tid, &[&hll, &base]).await;
+        drop_boards(&s.db, &[board]).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_view_counts_each_viewer_once() {
+        let s = admin_state().await;
+        let (board, tid) = viewed_thread(&s.db, "vwonce", 0).await;
+        assert_eq!(look(&s, tid, "aa01").await, 1);
+        assert_eq!(look(&s, tid, "aa01").await, 1, "a refresh is not a new view");
+        assert_eq!(count_view(&s, tid, 1, "aa01").await.unwrap(), None);
+        assert_eq!(look(&s, tid, "aa02").await, 2);
+        assert_eq!(look(&s, tid, "aa01").await, 2);
+        assert_eq!(look(&s, tid, "aa03").await, 3);
+        drop_viewed(&s, board, tid).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_view_counts_on_from_the_old_total() {
+        let s = admin_state().await;
+        let (board, tid) = viewed_thread(&s.db, "vwseed", 40).await;
+        assert_eq!(look(&s, tid, "bb01").await, 41);
+        assert_eq!(look(&s, tid, "bb01").await, 41);
+        assert_eq!(look(&s, tid, "bb02").await, 42);
+        let (_, base) = view_keys(tid);
+        let seeded: i64 = redis::cmd("GET").arg(&base).query_async(&mut s.redis.clone()).await.unwrap();
+        assert_eq!(seeded, 40);
+        drop_viewed(&s, board, tid).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_view_count_never_drops_when_redis_forgets() {
+        let s = admin_state().await;
+        let (board, tid) = viewed_thread(&s.db, "vwlost", 5).await;
+        let (hll, base) = view_keys(tid);
+        for v in ["cc01", "cc02", "cc03"] {
+            look(&s, tid, v).await;
+        }
+        assert_eq!(views_of(&s.db, tid).await, 8);
+        forget_views(&s, tid, &[&hll, &base]).await;
+        let after = look(&s, tid, "cc01").await;
+        assert!((8..=9).contains(&after), "{after}");
+        assert_eq!(look(&s, tid, "cc01").await, after);
+        assert_eq!(look(&s, tid, "cc04").await, after + 1);
+        let now = views_of(&s.db, tid).await;
+        forget_views(&s, tid, &[&hll]).await;
+        let after = look(&s, tid, "cc02").await;
+        assert!((now..=now + 1).contains(&after), "{after}");
+        assert_eq!(look(&s, tid, "cc02").await, after);
+        assert_eq!(look(&s, tid, "cc05").await, after + 1);
+        let now = views_of(&s.db, tid).await;
+        forget_views(&s, tid, &[&base]).await;
+        let after = look(&s, tid, "cc03").await;
+        assert!((now..=now + 1).contains(&after), "{after}");
+        assert_eq!(look(&s, tid, "cc06").await, after + 1);
+        drop_viewed(&s, board, tid).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_view_count_survives_old_code_bumping_alongside() {
+        let s = admin_state().await;
+        let (board, tid) = viewed_thread(&s.db, "vwold", 10).await;
+        let bump = |n: i32| {
+            let db = s.db.clone();
+            async move {
+                for _ in 0..n {
+                    sqlx::query("UPDATE board_threads SET view_count = view_count + 1 WHERE id = $1").bind(tid).execute(&db).await.unwrap();
+                }
+                views_of(&db, tid).await
+            }
+        };
+        assert_eq!(look(&s, tid, "dd01").await, 11);
+        assert_eq!(bump(3).await, 14);
+        assert_eq!(look(&s, tid, "dd01").await, 14);
+        assert_eq!(look(&s, tid, "dd02").await, 15, "a new viewer after old bumps still counts");
+        assert_eq!(bump(1).await, 16);
+        assert_eq!(look(&s, tid, "dd03").await, 17);
+        assert_eq!(look(&s, tid, "dd02").await, 17);
+        assert_eq!(look(&s, tid, "dd04").await, 18);
+        drop_viewed(&s, board, tid).await;
     }
 }
