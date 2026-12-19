@@ -178,7 +178,14 @@ The stats mod tab's writes append `mod.allow.add`, `mod.allow.remove` and `mod.i
 
 The `boards` page (edit level only) has four tabs: `boards` (`new board`, edit, order, archive,
 threads and posts), `news` (write, publish, edit, delete), `bans` (ban, lift) and `uploads` (every
-file posted to the boards, newest first, with a link to its post; it lists, it does not take down).
+file posted to the boards, newest first, with a link to its post, and `take down` behind a confirm
+that names the post).
+
+`take down` is `POST /api/admin/board-uploads/<id>/take-down` on the main api. It is soft: it adds
+the upload to `media_removed` (and a board video's clip and poster with it), purges its paths from
+the edge cache, and keeps the row and the stored file. A removed upload answers 410 `removed` on
+`/api/chat-images`, `/api/chat-audio`, `/api/board-files` and `/api/chat-videos`, and its row says
+`taken down`. Asking again is a 204 that changes nothing.
 
 The browser calls `/api/boards-admin/<tail>` on admin-api, which forwards to
 `${API_URL}/api/admin/<tail>` with `Authorization: Bearer ${OPS_TOKEN}` and `x-admin-actor`

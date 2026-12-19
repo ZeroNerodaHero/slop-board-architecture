@@ -421,6 +421,7 @@ export interface BoardUpload {
   board: string | null;
   thread: string | null;
   post: number | null;
+  removed: boolean;
 }
 
 export type ThreadFlag = 'sticky' | 'lock' | 'sink';
@@ -450,4 +451,5 @@ export const addNews = (n: Omit<NewsFields, 'href'> & { slug: string; href: stri
 export const patchNews = (id: string, n: Partial<NewsFields>) => boardWrite('PATCH', `news/${encodeURIComponent(id)}`, n);
 export const deleteNews = (id: string) => boardWrite('DELETE', `news/${encodeURIComponent(id)}`);
 export const listUploads = (page: number) => boards<Page<BoardUpload>>(`board-uploads?page=${page}`);
+export const takeDownUpload = (id: string) => boardWrite('POST', `board-uploads/${encodeURIComponent(id)}/take-down`);
 export const boardImageUrl = (id: string) => `${MAIN_SITE}/api/chat-images/${encodeURIComponent(id)}?show=1`;

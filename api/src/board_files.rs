@@ -466,7 +466,7 @@ pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): 
     };
     #[allow(clippy::type_complexity)]
     let row: Option<(String, String, String, i32, Option<String>, Option<Uuid>, Option<Uuid>, Option<Uuid>, Option<Vec<u8>>, bool)> = sqlx::query_as(
-        "SELECT kind, mime, name, bytes, s3_key, video_id, poster, created_by, claim_poster_hash, posted_at IS NOT NULL FROM board_post_files WHERE id = $1",
+        "SELECT f.kind, f.mime, f.name, f.bytes, f.s3_key, f.video_id, f.poster, f.created_by, f.claim_poster_hash, f.posted_at IS NOT NULL FROM board_post_files f WHERE f.id = $1 AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = f.id)",
     )
     .bind(id)
     .fetch_optional(&s.db)
