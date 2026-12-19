@@ -184,7 +184,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
               <>
                 <p className={HEAD}>view</p>
                 <div role="radiogroup" aria-label="view">
-                  {VIEWS.map((option, i) => (
+                  {VIEWS.map((option) => (
                     <button
                       key={option.value}
                       id={`${id}-${option.value}`}
@@ -197,9 +197,6 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
                       <RiCheckLine aria-hidden size={16} className={cn('shrink-0 text-primaryBlue', prefs.view !== option.value && 'invisible')} />
                       <span className="flex shrink-0 text-textSecondary">{option.icon}</span>
                       {option.value}
-                      <span aria-hidden className="ml-auto font-code text-[11px] text-textTertiary max-md:hidden">
-                        {i + 1}
-                      </span>
                     </button>
                   ))}
                 </div>
@@ -248,23 +245,25 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
                 onChange={(e) => setWord(e.target.value)}
                 className={cn(INPUT, 'h-8 text-sm max-md:h-11', bad && 'border-decrease focus:border-decrease')}
               />
-              <ul id={`${id}-words`} className="mt-1.5 flex h-14 flex-wrap content-start gap-1 overflow-y-auto">
-                {filters.words.map((item) => (
-                  <li key={item} className="inline-flex h-6 items-center gap-0.5 rounded-control border border-primaryStroke py-0 pl-2.5 pr-0.5 text-xs text-textSecondary">
-                    {item}
-                    <Tooltip content="remove">
-                      <button
-                        type="button"
-                        aria-label={`remove ${item}`}
-                        onClick={() => void run(item, false)}
-                        className="relative flex h-5 w-5 items-center justify-center rounded-control border border-transparent text-textTertiary hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:absolute max-md:after:-inset-3 max-md:after:content-['']"
-                      >
-                        <RiCloseLine aria-hidden size={12} />
-                      </button>
-                    </Tooltip>
-                  </li>
-                ))}
-              </ul>
+              {filters.words.length > 0 && (
+                <ul id={`${id}-words`} className="mt-1.5 flex max-h-14 flex-wrap content-start gap-1 overflow-y-auto">
+                  {filters.words.map((item) => (
+                    <li key={item} className="inline-flex h-6 items-center gap-0.5 rounded-control border border-primaryStroke py-0 pl-2.5 pr-0.5 text-xs text-textSecondary">
+                      {item}
+                      <Tooltip content="remove">
+                        <button
+                          type="button"
+                          aria-label={`remove ${item}`}
+                          onClick={() => void run(item, false)}
+                          className="relative flex h-5 w-5 items-center justify-center rounded-control border border-transparent text-textTertiary hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:absolute max-md:after:-inset-3 max-md:after:content-['']"
+                        >
+                          <RiCloseLine aria-hidden size={12} />
+                        </button>
+                      </Tooltip>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </form>
             <div className="flex items-center justify-between px-2.5 pb-1 text-xs text-textTertiary">
               <span id={`${id}-count`} className="tabular-nums">
