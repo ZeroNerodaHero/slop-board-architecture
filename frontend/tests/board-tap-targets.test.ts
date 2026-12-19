@@ -9,6 +9,7 @@ const prefs = read('app/board/prefs.tsx')
 const page = read('app/board/BoardPage.tsx')
 const thread = read('app/board/ThreadPage.tsx')
 const segmented = read('shared-components/Segmented.tsx')
+const viewMenu = read('app/board/view-menu.tsx')
 
 const between = (src: string, from: string, to: string) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)))
 
@@ -28,10 +29,11 @@ test('hide words is a 28px circle on phones, not a tall pill', () => {
   assert.doesNotMatch(prefs, /'relative h-7 w-7 p-0'/)
 })
 
-test('catalog and list reach 44px tall on phones only on the board page', () => {
+test('the view menu is 44px on phones, its rows and sort too', () => {
   assert.match(segmented, /reach = false/)
-  assert.match(segmented, /reach && "max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-2\.5 max-md:after:content-\[''\]"/)
-  assert.match(page, /<Segmented id="board-view"[^>]* reach /)
+  assert.match(viewMenu, /RAIL_BUTTON, 'max-md:h-11 max-md:w-11'/)
+  assert.match(viewMenu, /max-md:h-11 max-md:text-base'/)
+  assert.match(viewMenu, /max-md:h-10 max-md:text-sm/)
   assert.match(page, /id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-2\.5 max-md:py-2\.5"/)
 })
 

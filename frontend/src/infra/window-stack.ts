@@ -12,7 +12,8 @@ export const STACK_IDS = [
   'shield-toast',
   'about-block',
   'about-preview',
-  'shield-optin'
+  'shield-optin',
+  'board-view'
 ] as const;
 export type StackId = (typeof STACK_IDS)[number];
 

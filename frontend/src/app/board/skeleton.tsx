@@ -26,11 +26,13 @@ function TitleBone() {
   )
 }
 
-function ToolbarBones({ archive }: { archive: boolean }) {
+function ViewBone() {
+  return <Bone className="h-8 w-[calc(2rem+2px)] shrink-0 rounded-control max-md:h-11 max-md:w-11" />
+}
+
+function ToolbarBones() {
   return (
     <div id="board-skeleton-toolbar" className="flex items-center gap-2 bg-background pb-2 max-md:gap-1">
-      {!archive && <Bone className="h-7 w-[147px] shrink-0" />}
-      <Bone className="h-7 w-7 shrink-0" />
       <Bone className="ml-auto h-[34px] w-[101px] shrink-0 max-md:h-11" />
     </div>
   )
@@ -102,7 +104,7 @@ export function BoardSkeleton({
   mobile: boolean
 }) {
   return (
-    <PageFrame wide shell fit boardHead titleId={titleId} title={title ?? <TitleBone />}>
+    <PageFrame wide shell fit boardHead titleId={titleId} title={title ?? <TitleBone />} titleNext={open ? undefined : <ViewBone />}>
       <div className={STAGE}>
         {open ? (
           <>
@@ -124,7 +126,7 @@ export function BoardSkeleton({
           </>
         ) : (
           <Skeleton className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <ToolbarBones archive={archive} />
+            <ToolbarBones />
             {!archive && listView() ? <RowBones /> : <TileBones />}
           </Skeleton>
         )}

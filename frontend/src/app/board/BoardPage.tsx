@@ -8,31 +8,16 @@ import { BoardError } from '@/app/board/failure'
 import { boardKind, refusalOf } from '@/app/board/files'
 import { imageLoads } from '@/app/board/image'
 import { plainSnippet } from '@/app/board/post-format'
-import { HideWordsButton, useFilters } from '@/app/board/prefs'
+import { useFilters } from '@/app/board/prefs'
 import { ThreadRow } from '@/app/board/thread-row'
+import { arrange, useViewPrefs } from '@/app/board/view-prefs'
 import { allows } from '@/contracts/board-filters'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { Button } from '@/shared-components/Button'
 import { useFileDrop } from '@/shared-components/FileDrop'
-import { Segmented } from '@/shared-components/Segmented'
 import { cn } from '@/utils/cn'
 
-const VIEW_KEY = 'boards:view'
 const MORE_PX = 600
-type BoardView = 'catalog' | 'list'
-
-const VIEWS = [
-  { value: 'catalog', label: 'catalog', id: 'board-view-catalog' },
-  { value: 'list', label: 'list', id: 'board-view-list' }
-] as const
-
-function readView(): BoardView {
-  try {
-    return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'catalog'
-  } catch {
-    return 'catalog'
-  }
-}
 
 function BoardList({ slug, cards, color, total }: { slug: string; cards: ThreadCard[]; color: string; total: number | null }) {
   const now = useNow()
@@ -74,7 +59,8 @@ export function BoardColumn({
   const [composerOpen, setComposerOpen] = useState(false)
   const [seedFile, setSeedFile] = useState<File | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
-  const [view, setView] = useState<BoardView>(readView)
+  const prefs = useViewPrefs()
+  const view = prefs.view
   const query = useBoardQuery(slug)
   const threads = useThreads(slug)
   const archive = useArchive(slug, archivedPage)
@@ -98,7 +84,7 @@ export function BoardColumn({
 
   const active = threads.cards.filter((card) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`))
   const archived = archive.cards.filter((card) => allows(filters, card.subject))
-  const shown = (archivedPage ? archived : active).filter((card) => threadMatches(query, card))
+  const shown = arrange((archivedPage ? archived : active).filter((card) => threadMatches(query, card)), prefs)
   const scroller = useRef<HTMLDivElement>(null)
   const toolbar = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
@@ -140,14 +126,6 @@ export function BoardColumn({
   }
   useEffect(loadNext, [archive.pages, archive.more])
   const color = boardColor(board.hue)
-  const pick = (next: BoardView) => {
-    setView(next)
-    try {
-      localStorage.setItem(VIEW_KEY, next)
-    } catch {
-      return
-    }
-  }
   const listView = view === 'list' && !archivedPage && !open
 
   return (
@@ -169,8 +147,6 @@ export function BoardColumn({
       {!open && <BoardHead board={board} archived={archivedPage} />}
       {!open && (
         <div ref={toolbar} id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-2.5 max-md:py-2.5">
-          {!archivedPage && <Segmented id="board-view" label="view" options={VIEWS} value={view} onChange={pick} reach className="shrink-0 text-sm" />}
-          <HideWordsButton />
           <Button
             id="board-new-thread"
             size="sm"

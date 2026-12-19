@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { arrange, DEFAULT_PREFS } from '../src/app/board/view-prefs.ts'
+import { STACK_IDS } from '../src/infra/window-stack.ts'
+
+const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
+const menu = read('app/board/view-menu.tsx')
+const stage = read('app/board/stage.tsx')
+const frame = read('shared-components/PageFrame.tsx')
+
+const card = (slug: string, createdAt: number, replies: number, sticky = false) => ({
+  slug,
+  board: 'random',
+  subject: slug,
+  opNum: 1,
+  createdAt,
+  bumpedAt: 0,
+  replies,
+  images: 0,
+  views: 0,
+  sticky,
+  sunk: false,
+  excerpt: '',
+  thumb: 'a.jpg'
+})
+
+const cards = [card('a', 1, 5), card('b', 3, 1), card('pin', 0, 0, true), card('c', 2, 9)]
+
+test('bump keeps the board order, new and replies sort with pins first', () => {
+  assert.equal(arrange(cards, DEFAULT_PREFS), cards)
+  assert.deepEqual(arrange(cards, { ...DEFAULT_PREFS, sort: 'new' }).map((c) => c.slug), ['pin', 'b', 'c', 'a'])
+  assert.deepEqual(arrange(cards, { ...DEFAULT_PREFS, sort: 'replies' }).map((c) => c.slug), ['pin', 'c', 'a', 'b'])
+})
+
+test('hide images drops every thumb', () => {
+  assert.ok(arrange(cards, { ...DEFAULT_PREFS, noImages: true }).every((c) => c.thumb === null))
+})
+
+test('the view menu sits by the title in the window stack', () => {
+  assert.ok(STACK_IDS.includes('board-view'))
+  assert.match(menu, /useStackedWindow\(pop, 'board-view', open\)/)
+  assert.doesNotMatch(menu, /z-\[|zIndex/)
+  assert.match(menu, /<Tooltip content=\{open \? null : 'view options'\}>/)
+  assert.match(menu, /const on = filters\.words\.length > 0 \|\| prefs\.noImages \|\| prefs\.sort !== 'bump'/)
+  assert.match(stage, /titleNext=\{open \? undefined : <ViewMenu /)
+  assert.match(frame, /\{titleNext\}/)
+})

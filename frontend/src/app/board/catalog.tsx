@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 
 import { boardColor, useThreads } from '@/app/board/data'
 import { greenLine, matchesQuery, plainSnippet } from '@/app/board/post-format'
+import { useViewPrefs } from '@/app/board/view-prefs'
 import { TOP_VIEW } from '@/infra/page-snap'
 import { thumbSrc } from '@/infra/thumb'
 import type { Board, ThreadCard } from '@/contracts/model'
@@ -82,19 +83,20 @@ export function NoThreads({ id, total, className }: { id: string; total: number 
 }
 
 export function CatalogGrid({ id, cards, color, total }: { id: string; cards: ThreadCard[]; color: string; total: number | null }) {
+  const { noImages } = useViewPrefs()
   if (cards.length === 0) return <NoThreads id={`${id}-empty`} total={total} />
   return (
     <ul id={id} className="grid grid-cols-2 gap-x-1 gap-y-3 min-[420px]:grid-cols-3 lg:grid-cols-6">
       {cards.map((card) => (
         <li key={card.slug} className="min-w-0">
-          <CatalogTile card={card} color={color} />
+          <CatalogTile card={card} color={color} pictures={!noImages} />
         </li>
       ))}
     </ul>
   )
 }
 
-function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
+function CatalogTile({ card, color, pictures }: { card: ThreadCard; color: string; pictures: boolean }) {
   const lines = opLines(card.excerpt)
   return (
     <Link
@@ -102,12 +104,14 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
       preventScrollReset
       className="group block rounded-card text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
     >
-      <span className="flex h-[150px] w-full items-center justify-center overflow-hidden bg-backgroundTertiary">
-        {card.thumb && (
-          <img src={thumbSrc(card.thumb, 320)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover group-hover:brightness-110" />
-        )}
-      </span>
-      <span className="mt-1 flex items-center gap-2 font-code text-xs tabular-nums text-textTertiary">
+      {pictures && (
+        <span className="mb-1 flex h-[150px] w-full items-center justify-center overflow-hidden bg-backgroundTertiary">
+          {card.thumb && (
+            <img src={thumbSrc(card.thumb, 320)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover group-hover:brightness-110" />
+          )}
+        </span>
+      )}
+      <span className="flex items-center gap-2 font-code text-xs tabular-nums text-textTertiary">
         <Tooltip content="replies">
           <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex items-center gap-0.5">
             <RiChat3Line aria-hidden size={12} />
