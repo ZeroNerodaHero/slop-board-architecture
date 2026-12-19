@@ -136,10 +136,13 @@
   .acct svg { display: block; width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2; }
   .acct[aria-expanded="true"] { color: var(--t1); border-color: var(--t3); }
   .acctm { position: fixed; inset: auto; margin: 0; min-width: 170px; color: var(--t1); }
+  .acctm .tipped { display: block; text-decoration: none; }
+  .acctm .fitem:disabled { color: var(--t3); cursor: default; }
+  .acctm .fitem:disabled:hover { background: none; }
   @media (max-width: 1100px) {
     .site { width: auto; padding: 0 10px 0 9px; }
     .site .sword, .site .sw { display: none; }
-    #signout { display: none; }
+    #signout, #gh:has(#gh-start) { display: none; }
     header.top #box[hidden], header.top #ranges[hidden], header.top #q[hidden] { display: none !important; }
     .acct { display: inline-flex; }
   }
@@ -8055,6 +8058,24 @@
       b.addEventListener('click', () => { $acctMenu.hidePopover(); run(); });
       items.push(b);
     };
+    const gh = document.getElementById('gh-start');
+    if (gh) {
+      if (gh.disabled) {
+        const b = el('button', 'fitem', 'edit with github');
+        b.type = 'button';
+        b.setAttribute('role', 'menuitem');
+        b.disabled = true;
+        const wrap = el('span', 'tipped');
+        wrap.tabIndex = 0;
+        wrap.dataset.k = '';
+        wrap.dataset.tip = 'github sign-in is not set up';
+        wrap.setAttribute('aria-describedby', 'hint');
+        wrap.append(b);
+        items.push(wrap);
+      } else {
+        item('edit with github', () => location.assign('/api/monitor/github/start'));
+      }
+    }
     item('sign out', () => $signout.click());
     $acctMenu.replaceChildren(...items);
     const r = $acct.getBoundingClientRect();
@@ -8064,7 +8085,7 @@
   $acctMenu.addEventListener('toggle', (e) => {
     const open = e.newState === 'open';
     $acct.setAttribute('aria-expanded', String(open));
-    if (open) $acctMenu.querySelector('.fitem').focus();
+    if (open) ($acctMenu.querySelector('.fitem:not(:disabled)') || $acctMenu.querySelector('.fitem')).focus();
   });
   $signout.addEventListener('click', async () => {
     $signout.disabled = true;
