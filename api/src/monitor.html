@@ -385,6 +385,7 @@
   .grip:focus-visible { outline: none; }
   body.resizing { cursor: col-resize; user-select: none; }
   body.resizing .drawer { transition: none; }
+  @media (max-width: 720px) { .drawer { position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: auto !important; min-width: 0; height: min(80dvh, calc(100dvh - 48px)); border-left: 0; border-top: 1px solid rgb(64 70 84); padding-bottom: env(safe-area-inset-bottom); transform: translateY(100%); } .drawer > .grip { display: none; } }
   .dr-head { flex: none; display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--stroke); }
   .dr-title { flex: 1 1 auto; min-width: 0; }
   .dr-name { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; user-select: text; }
@@ -618,6 +619,9 @@
   .dps tr.pick.open td { background: rgb(38 52 84); color: var(--t1); }
   .dpdr:focus { outline: none; }
   .dpdr .dr-body { display: block; }
+  .dpdr .dr-stats { display: flex; flex-wrap: wrap; }
+  .dpdr .dr-stats > div { flex: 1 1 0; }
+  @media (max-width: 720px) { .dpdr .dr-stats > div { flex: 1 1 30%; } }
   .dpdr .kv { grid-template-columns: 84px minmax(0, 1fr); gap: 6px 10px; }
   .dpdr .kv > span { display: flex; flex-wrap: wrap; gap: 2px 12px; }
   .dpdr .on-disk { color: var(--up); } .dpdr .partial { color: var(--warn); } .dpdr .gone { color: var(--t3); }
@@ -5654,7 +5658,9 @@
       a.rel = 'noopener noreferrer nofollow';
       return a;
     };
-    row('commit', f.commit ? link(`${REPO}/commit/${f.commit}`, f.commit) : '');
+    const sha = f.commit ? link(`${REPO}/commit/${f.commit}`, f.commit.slice(0, 7)) : '';
+    if (sha) tipOn(sha, f.commit);
+    row('commit', sha);
     row('subject', f.subject);
     row('pr', f.pr ? link(`${REPO}/pull/${f.pr}`, `#${f.pr}`) : '');
     row('image', f.image, 'image tag the services ran');

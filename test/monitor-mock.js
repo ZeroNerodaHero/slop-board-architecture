@@ -1112,7 +1112,8 @@ async function deployDrawerWalk(browser) {
     await frames(page, 2);
     let s = await deployPanel(page);
     expect(s.on && s.name === 'v699' && s.count === '2 of 12' && s.focus === 'drawer', `v699: ${JSON.stringify(s)}`);
-    for (const want of ['b'.repeat(40), '#901', 'change 699 (#901)', 'beforev698', 'buildbbbbbbb', 'pl-amy', 'to main']) expect(s.text.includes(want), `the v699 panel lacks ${want}: ${s.text}`);
+    expect(await page.evaluate(() => [...document.querySelectorAll('.dpdr .kv a')].some((a) => a.textContent === 'bbbbbbb' && a.dataset.tip === 'b'.repeat(40))), 'the commit is not a short link with the full hash in its hint');
+    for (const want of ['commitbbbbbbb', '#901', 'change 699 (#901)', 'beforev698', 'buildbbbbbbb', 'pl-amy', 'to main']) expect(s.text.includes(want), `the v699 panel lacks ${want}: ${s.text}`);
     expect(s.hash.includes('row=m699'), `hash ${s.hash}`);
     await page.keyboard.press('ArrowDown');
     s = await deployPanel(page);
@@ -1225,8 +1226,19 @@ async function deployDrawerPhone(browser) {
     await page.waitForTimeout(300);
     let s = await deployPanel(page);
     expect(s.on && s.name === 'v699', `tap: ${JSON.stringify(s).slice(0, 200)}`);
-    const box = await page.evaluate(() => { const r = document.querySelector('.dpdr').getBoundingClientRect(); const c = document.querySelector('.dpdr button[aria-label="close"]').getBoundingClientRect(); return { l: r.left, r: r.right, cr: c.right, cb: c.bottom }; });
-    expect(box.l >= 0 && box.r <= 390 && box.cr <= 390 && box.cb <= 844, `the panel spills off the phone: ${JSON.stringify(box)}`);
+    const box = await page.evaluate(() => {
+      const r = document.querySelector('.dpdr').getBoundingClientRect();
+      const c = document.querySelector('.dpdr button[aria-label="close"]').getBoundingClientRect();
+      const st = document.querySelector('.dpdr .dr-stats');
+      const rows = new Map();
+      for (const t of st.children) { const b = t.getBoundingClientRect(); rows.set(Math.round(b.top), (rows.get(Math.round(b.top)) || 0) + b.width); }
+      const w = st.getBoundingClientRect().width;
+      const a = [...document.querySelectorAll('.dpdr .kv a')].find((x) => x.href.includes('/commit/'));
+      return { l: Math.round(r.left), r: Math.round(r.right), b: Math.round(r.bottom), cr: c.right, blank: Math.max(0, ...[...rows.values()].map((x) => Math.round(w - x - 4))), sha: a.textContent, tip: a.dataset.tip || '' };
+    });
+    expect(box.l === 0 && box.r === 390 && box.b === 844 && box.cr <= 390, `the panel is not a full-width sheet: ${JSON.stringify(box)}`);
+    expect(box.blank === 0, `the tiles leave ${box.blank} px blank`);
+    expect(box.sha === 'bbbbbbb' && box.tip === 'b'.repeat(40), `commit shows ${box.sha}, hint ${box.tip}`);
     expect(await stripRects(page) === strip, 'the panel moved the slot boxes on a phone');
     await page.tap('.dpdr button[aria-label="next deploy"]');
     s = await deployPanel(page);
@@ -1236,7 +1248,15 @@ async function deployDrawerPhone(browser) {
     s = await deployPanel(page);
     expect(!s.on && s.focus === 'm698', `close on a phone: ${JSON.stringify(s).slice(0, 200)}`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return 'at 390x844 a tap opens the panel inside the screen, steps, closes back to the row, the slot boxes hold';
+    await page.goto(`${FAKE.url}/#tab=endpoints`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('table.eps tr.ep', { timeout: 20000 });
+    await page.tap('table.eps tr.ep >> nth=1');
+    await page.waitForSelector('.drawer.on', { timeout: 10000 });
+    await page.waitForTimeout(300);
+    const ep = await page.evaluate(() => { const r = document.querySelector('.drawer.on').getBoundingClientRect(); return [r.left, r.right, r.bottom].map(Math.round).join(','); });
+    expect(ep === '0,390,844', `the endpoints drawer on a phone spans ${ep}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'at 390x844 a tap opens a full-width sheet with no blank tile and a short commit, steps, closes back to the row, the slot boxes hold; endpoints gets the same sheet';
   } finally {
     await context.close();
   }
