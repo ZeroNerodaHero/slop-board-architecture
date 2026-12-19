@@ -1,8 +1,10 @@
+import { RiArrowRightSLine } from '@remixicon/react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 
 import { addBan, addNews, ApiError, type BanAsk, type BanScope, type Board, type BoardFields, type BoardThread, createBoard, listPosts, type NewsFields, type NewsItem, patchBoard, patchNews } from './api';
-import { changed, clip, Field, hueColor, plural, Slot, Toggle, useSubmit } from './board-kit';
+import { changed, clip, Field, plural, Slot, Toggle, useSubmit } from './board-kit';
 import { cn } from './cn';
+import { HuePick } from './HuePick';
 import { newsSlug } from './news-slug';
 import { Button, ConfirmDialog, FIELD, Modal, Notice, Segmented } from './ui';
 
@@ -140,7 +142,9 @@ export function BoardForm({ categories, onClose, onSaved, onRefused }: { categor
         <div className="grid grid-cols-2 gap-3">
           {NUMBERS.map((n) => (
             <Field key={n.key} label={n.label}>
-              <span className="flex items-center gap-2">
+              {n.key === 'hue' ? (
+                <HuePick id="board-hue" value={hue} text={nums.hue} bad={parsed.hue === null} onChange={(v) => setNums({ ...nums, hue: v })} className={cn(FIELD, 'justify-end')} />
+              ) : (
                 <input
                   id={`board-${n.key}`}
                   inputMode="numeric"
@@ -149,8 +153,7 @@ export function BoardForm({ categories, onClose, onSaved, onRefused }: { categor
                   onChange={(e) => setNums({ ...nums, [n.key]: e.target.value })}
                   className={cn(FIELD, 'min-w-0')}
                 />
-                {n.key === 'hue' && <span aria-hidden className="h-11 w-11 shrink-0 rounded-control border border-primaryStroke" style={{ backgroundColor: hueColor(hue) }} />}
-              </span>
+              )}
             </Field>
           ))}
         </div>
@@ -366,6 +369,8 @@ export function BoardSheet({
   edits,
   onEdit,
   hidden,
+  collapsed,
+  onCollapse,
   onSaved,
   onRefused
 }: {
@@ -374,6 +379,8 @@ export function BoardSheet({
   edits: Edits;
   onEdit: (e: Edits) => void;
   hidden: boolean;
+  collapsed: boolean;
+  onCollapse: () => void;
   onSaved: () => void;
   onRefused: () => void;
 }) {
@@ -422,9 +429,21 @@ export function BoardSheet({
   );
 
   return (
-    <aside id="board-sheet" aria-label="settings" className={cn('flex min-w-0 flex-col bg-backgroundSecondary/55 lg:border-l lg:border-primaryStroke', hidden && 'max-lg:hidden')}>
+    <aside id="board-sheet" aria-label="settings" className={cn('flex min-w-0 flex-1 flex-col bg-backgroundSecondary/55 lg:border-l lg:border-primaryStroke', hidden && 'max-lg:hidden', collapsed && 'lg:hidden')}>
       <div className="flex h-12 shrink-0 items-center gap-2 border-primaryStroke px-4 lg:border-b max-lg:sticky max-lg:bottom-0 max-lg:order-last max-lg:h-auto max-lg:border-t max-lg:bg-backgroundSecondary max-lg:pb-[calc(0.5rem+env(safe-area-inset-bottom))] max-lg:pt-2">
-        <h2 className="mr-auto border-l-2 border-primaryBlue pl-2 text-sm font-semibold max-lg:hidden">settings</h2>
+        <h2 className="mr-auto border-l-2 border-primaryBlue pl-2 text-sm font-semibold max-lg:hidden">
+          <button
+            id="sheet-collapse"
+            type="button"
+            aria-expanded={!collapsed}
+            aria-controls="board-sheet"
+            onClick={onCollapse}
+            className="-my-1 flex items-center gap-0.5 rounded-control py-1 pr-1 hover:text-primaryBlue focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+          >
+            settings
+            <RiArrowRightSLine aria-hidden size={16} />
+          </button>
+        </h2>
         <span className="max-lg:mr-auto">
           <Status count={dirty.size} bad={bad.size > 0} savedAt={savedAt} />
         </span>
@@ -462,11 +481,7 @@ export function BoardSheet({
               </datalist>
             </Row>
             <Row id="sheet-hue" label="color" dirty={dirty.has('hue')} bad={bad.has('hue')}>
-              <span className="flex items-center pr-2">
-                <input id="sheet-hue" inputMode="numeric" value={text('hue')} aria-invalid={bad.has('hue')} onChange={(e) => set('hue', e.target.value)} className={NUM_CELL} />
-                <span className="px-2 font-code text-xs text-textTertiary">hue</span>
-                <span aria-hidden className="h-[18px] w-[18px] shrink-0 border border-textPrimary/15" style={{ backgroundColor: hueColor(typeof hue === 'number' ? hue : board.hue) }} />
-              </span>
+              <HuePick id="sheet-hue" value={typeof hue === 'number' ? hue : board.hue} text={text('hue')} bad={bad.has('hue')} onChange={(v) => set('hue', v)} className="ml-auto h-8 px-2" />
             </Row>
             <Group label="limits" />
             {SHEET_NUMBERS.map((n) => (

@@ -12,8 +12,6 @@ const MAX_BYTES: Record<BoardKind, number> = {
 const MAX_VIDEO_MS = 2 * 60 * 1000
 const MAX_PDF_PAGES = 50
 
-export const PREVIEW_LINES = 8
-
 const TOO_BIG: Record<BoardKind, string> = {
   image: 'picture too big. 10 mb at most',
   video: 'video too big. 25 mb at most',
@@ -71,26 +69,6 @@ const PDF_FONTS = '/pdfjs-fonts/'
 
 function openPdf(lib: typeof import('pdfjs-dist'), src: string) {
   return lib.getDocument({ url: src, standardFontDataUrl: PDF_FONTS }).promise
-}
-
-export async function paintPdf(src: string, pageNo: number, canvas: HTMLCanvasElement, width: number): Promise<void> {
-  const lib = await pdfjs()
-  const doc = await openPdf(lib, src)
-  try {
-    const page = await doc.getPage(pageNo)
-    const base = page.getViewport({ scale: 1 })
-    const view = page.getViewport({ scale: Math.max(0.2, width / base.width) })
-    canvas.width = Math.ceil(view.width)
-    canvas.height = Math.ceil(view.height)
-    const ctx = canvas.getContext('2d')
-    if (ctx) {
-      ctx.fillStyle = '#ffffff'
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
-    }
-    await page.render({ canvas, viewport: view }).promise
-  } finally {
-    await doc.destroy()
-  }
 }
 
 export async function paintPdfDoc(src: string, host: HTMLElement): Promise<number> {

@@ -241,7 +241,13 @@ function startFake(opts = {}) {
     const end = Math.floor(f.base / 1000 / bucket) * bucket;
     const t = Array.from({ length: n }, (_, k) => end - (n - 1 - k) * bucket);
     const col = (a, b, p) => t.map((_, k) => wave(k, a, b, p));
-    return { t, bucket_secs: bucket, n: col(5, 40, 5), e4: col(0, 1, 9), e5: col(0, 0, 9), err: col(0, 0, 9), sum: col(50, 400, 6), p50: col(2, 6, 7), p95: col(5, 20, 8), p99: col(8, 40, 9), max: col(10, 80, 10), msgs: col(0, 0, 3), bytes: col(0, 0, 3), open: col(0, 0, 3) };
+    return { t, bucket_secs: bucket, n: col(5, 40, 5), e4: col(0, 1, 9), e5: col(0, 0, 9), err: col(0, 0, 9), sum: col(50, 400, 6), p50: col(2, 6, 7), p95: col(5, 20, 8), p99: col(8, 40, 9), max: col(10, 80, 10), msgs: col(0, 0, 3), bytes: col(0, 0, 3), open: col(0, 0, 3), machines: timingMachines() };
+  }
+
+  function timingMachines() {
+    const box = (target, n, inst) => ({ target, n, err: 0, sum_ms: n * 4, mean: 4, p99: 30, inst: inst.map(([src, k]) => ({ src, n: k, err: 0, sum_ms: k * 4, mean: 4, p99: 30 })) });
+    if (f.one) return [box('hub', 900, [])];
+    return [box('eve-thinkpad-t490', 1200, f.replicas ? [['api', 600], ['api-2', 400], ['api-3', 200]] : []), box('hub', 300, [])];
   }
 
   function timingErrors(range) {

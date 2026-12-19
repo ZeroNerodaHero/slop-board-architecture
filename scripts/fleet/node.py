@@ -51,7 +51,7 @@ FORCE_GRACE = "7"
 
 
 def roll_times():
-    t = {"stop": float(DRAIN_SECS), "drain_api": 10.0, "drain": 3.0, "ready": 90.0, "soak": 5.0, "wait": 120.0, "retry": 5.0, "done": 60.0, "poll": 1.0}
+    t = {"stop": float(DRAIN_SECS), "drain_api": 3.0, "drain": 3.0, "ready": 90.0, "soak": 3.0, "wait": 120.0, "retry": 5.0, "done": 60.0, "poll": 1.0}
     for part in os.environ.get("SLOP_ROLL_TIMES", "").split(","):
         k, _, v = part.partition("=")
         try:
@@ -760,6 +760,7 @@ class Node:
         if len(names) < 2 or self.dry:
             for svc in names:
                 self.restart(svc, force=force)
+            self.check_rolled(names)
             return
         self.write_replicas()
         failed = {}
@@ -769,6 +770,8 @@ class Node:
                 self.restart(svc, force=force, written=True)
             except SystemExit as e:
                 failed[svc] = e.code
+            except Exception as e:
+                failed[svc] = f"{type(e).__name__}: {e}"
 
         threads = [threading.Thread(target=one, args=(svc,)) for svc in names]
         for t in threads:
@@ -777,6 +780,25 @@ class Node:
             t.join()
         if failed:
             sys.exit("\n".join(f"{svc}: {why}" for svc, why in failed.items()))
+        self.check_rolled(names)
+
+    def check_rolled(self, services):
+        if self.dry:
+            return
+        want = self.image_id(self.image())
+        ps = self.container_rows()
+        stale = []
+        for svc in services:
+            for i in range(1, self.count(svc) + 1):
+                name = replicas.instance_name(svc, i)
+                row = ps.get(name) or {}
+                container = row.get("Name") or self.container_name(svc, i)
+                if row.get("State") != "running":
+                    stale.append(f"{name} is {row.get('State') or 'not there'}")
+                elif not want or self.inspect(container, "{{.Image}}") != want:
+                    stale.append(f"{name} still runs another image")
+        if stale:
+            sys.exit(f"roll finished but not everything is on {self.tag}: {', '.join(stale)}. sudo ./scripts/slop-node --tag {self.tag} --roll {','.join(services)}")
 
     def ask_replicas(self):
         try:

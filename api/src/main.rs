@@ -490,7 +490,10 @@ pub(crate) fn build_name() -> String {
 
 pub(crate) async fn ready_health(mut redis: timings::Redis) -> Response {
     let redis_ok = tokio::time::timeout(OPTIONAL_PROBE, redis::cmd("PING").query_async::<String>(&mut redis)).await.is_ok_and(|r| r.is_ok());
-    let (status, body) = socket::readiness(redis_ok, socket::draining(), &build_name());
+    let (status, mut body) = socket::readiness(redis_ok, socket::draining(), &build_name());
+    if !release::image_version().is_empty() {
+        body["build_version"] = json!(release::image_version());
+    }
     (status, Json(body)).into_response()
 }
 

@@ -68,6 +68,18 @@ node_target() {
   [ -n "$dir" ] || dir="STREAM/slop-stream-architecture"
 }
 
+prefetch() {
+  local images name
+  images="$(read_env IMAGES)"
+  [ -n "$images" ] || return 0
+  images="${images%/}/"
+  printf '%s' "$images" | grep -Eq '^[A-Za-z0-9._:/-]+$' || return 0
+  for name in "$@"; do
+    docker image inspect "${images}nodentity-${name}:${version}" >/dev/null 2>&1 || docker pull -q "${images}nodentity-${name}:${version}" >/dev/null 2>&1 &
+  done
+  wait
+}
+
 if [ "$op" = slot ]; then
   [ "$slot" != main ] || { echo "bad slot" >&2; exit 2; }
   node_target
@@ -82,6 +94,7 @@ if [ "$op" = slot ]; then
     echo "bad node dir" >&2
     exit 2
   fi
+  prefetch pages api </dev/null >/dev/null 2>&1 &
   exec ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "cd $(printf '%q' "$dir") && sudo ./scripts/slot-up.sh $(printf '%q' "$slot") $(printf '%q' "$version")"
 fi
 
@@ -137,31 +150,41 @@ node_ssh() {
   ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "$1"
 }
 
-prefetch() {
-  local images name
-  images="$(read_env IMAGES)"
-  [ -n "$images" ] || return 0
-  images="${images%/}/"
-  printf '%s' "$images" | grep -Eq '^[A-Za-z0-9._:/-]+$' || return 0
-  for name in pages api; do
-    case "$name:$seen" in
-      pages:*" frontend "*|api:*" api "*|api:*" stats "*) ;;
-      *) continue ;;
+release_commit() {
+  local ref="$version" c
+  case "$version" in v*) ref="refs/tags/$version" ;; esac
+  c="$(git rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)"
+  if [ -z "$c" ]; then
+    case "$version" in
+      v*) GIT_TERMINAL_PROMPT=0 git fetch -q origin "+$ref:$ref" >/dev/null 2>&1 || true ;;
+      *) GIT_TERMINAL_PROMPT=0 git fetch -q --tags origin >/dev/null 2>&1 || true ;;
     esac
-    docker image inspect "${images}nodentity-${name}:${version}" >/dev/null 2>&1 || docker pull -q "${images}nodentity-${name}:${version}" >/dev/null 2>&1 &
-  done
-  wait
+    c="$(git rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)"
+  fi
+  printf '%s' "$c"
+}
+
+node_checkout() {
+  [ -n "${commit:-}" ] || commit="$(release_commit)"
+  if [ -z "$commit" ]; then
+    echo "$version is not in this checkout, nothing changed" >&2
+    return 1
+  fi
+  printf 'sudo git fetch -q --tags origin && { test -z "$(sudo git status --porcelain --untracked-files=no)" || { echo "the node checkout has local changes" >&2; false; }; } && sudo git checkout -q --detach %s && ' "$commit"
 }
 
 case "$seen" in *" frontend "*) pages=1 ;; *) pages=0 ;; esac
 prefetching=""
 if [ "${#edge[@]}" -gt 0 ]; then
-  prefetch &
+  want=()
+  case "$seen" in *" frontend "*) want+=(pages) ;; esac
+  case "$seen" in *" api "*|*" stats "*) want+=(api) ;; esac
+  prefetch ${want[@]+"${want[@]}"} &
   prefetching=$!
 fi
 pulled=0
 if [ -n "$to" ] && { [ "${#roll[@]}" -gt 0 ] || [ "$pages" = 1 ]; }; then
-  if ! node_ssh "cd $(printf '%q' "$dir") && sudo git pull --ff-only -q && sudo ./scripts/slop-node --pull $(printf '%q' "$version")"; then
+  if ! checkout="$(node_checkout)" || ! node_ssh "cd $(printf '%q' "$dir") && ${checkout}sudo ./scripts/slop-node --pull $(printf '%q' "$version")"; then
     echo "the node could not pull $version, nothing changed" >&2
     exit 1
   fi
@@ -189,7 +212,7 @@ side_deploy() {
   if [ -n "$to" ]; then
     local pull=""
     if [ "$pulled" = 0 ] && [ "$rollback" != 1 ]; then
-      pull="sudo git pull --ff-only -q && "
+      pull="$(node_checkout)" || return 1
       pulled=1
     fi
     node_ssh "cd $(printf '%q' "$dir") && ${pull}$(side_steps "$what" "sudo ")"

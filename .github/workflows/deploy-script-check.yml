@@ -6,6 +6,8 @@ on:
       - 'scripts/deploy.sh'
       - 'scripts/slot-apply.sh'
       - 'scripts/slot-up.sh'
+      - 'api/src/checkout-release.sh'
+      - 'test/fleet/checkout-release-test.sh'
       - 'test/fleet/release-record-test.sh'
       - 'test/fleet/pull-first-test.sh'
       - '.github/workflows/deploy-script-check.yml'
@@ -15,6 +17,8 @@ on:
       - 'scripts/deploy.sh'
       - 'scripts/slot-apply.sh'
       - 'scripts/slot-up.sh'
+      - 'api/src/checkout-release.sh'
+      - 'test/fleet/checkout-release-test.sh'
       - 'test/fleet/release-record-test.sh'
       - 'test/fleet/pull-first-test.sh'
       - '.github/workflows/deploy-script-check.yml'
@@ -32,8 +36,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - run: for f in scripts/deploy.sh scripts/slot-apply.sh scripts/slot-up.sh; do bash -n "$f"; done
+      - run: for f in scripts/deploy.sh scripts/slot-apply.sh scripts/slot-up.sh api/src/checkout-release.sh; do bash -n "$f"; done
 
       - run: bash test/fleet/release-record-test.sh
 
       - run: bash test/fleet/pull-first-test.sh
+
+      - run: bash test/fleet/checkout-release-test.sh

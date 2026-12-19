@@ -132,6 +132,7 @@ struct Config {
     port: u16,
     push_port: Option<u16>,
     build: String,
+    version: String,
     hub_ip: Option<String>,
     api_source: Vec<String>,
     versions_from: Option<String>,
@@ -1701,11 +1702,11 @@ async fn monitor_health(State(app): State<App>, headers: axum::http::HeaderMap) 
     let (beta, live, stats) = (app.slots.follow_status(), app.slots.live_status(), app.slots.stats_status());
     let sign_ins = json!({ "github": app.github.sign_in_file().0 });
     if crate::slot_ctl::can_view(&app.slots, &headers) {
-        return Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build, "sign_ins": sign_ins, "beta_follows_main": beta, "live_follows_beta": live, "stats_follows_main": stats }));
+        return Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": beta, "live_follows_beta": live, "stats_follows_main": stats }));
     }
     let deploy = &beta["deploy"];
     let beta_last = json!({ "action": deploy["status"], "at": deploy["at"], "version": deploy["version"], "from": "" });
-    Json(json!({ "ok": true, "build": app.cfg.build, "sign_ins": sign_ins, "beta_follows_main": public_follow(&beta, &beta_last), "live_follows_beta": public_follow(&live, &live["last"]), "stats_follows_main": public_follow(&stats, &stats["last"]) }))
+    Json(json!({ "ok": true, "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": public_follow(&beta, &beta_last), "live_follows_beta": public_follow(&live, &live["last"]), "stats_follows_main": public_follow(&stats, &stats["last"]) }))
 }
 
 fn public_follow(full: &Value, last: &Value) -> Value {
@@ -2168,6 +2169,95 @@ fn released_gate(app: App) -> crate::slot_ctl::Released {
     })
 }
 
+fn landed_gate(app: App) -> crate::slot_ctl::Landed {
+    Arc::new(move |slot: String, version: String| {
+        let app = app.clone();
+        Box::pin(async move { instances_on(&app, &slot, &version).await })
+    })
+}
+
+fn instance_port(service: &str) -> Option<(u16, &'static str)> {
+    let (base, i) = match service.rsplit_once('-') {
+        Some((base, n)) if !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()) => (base, n.parse::<u16>().ok()?),
+        _ => (service, 1),
+    };
+    let (first, block, path) = match base {
+        "api" => (4000, 4010, "/api/health"),
+        "chat" => (4100, 4020, "/health"),
+        "events" => (4101, 4030, "/health"),
+        _ => return None,
+    };
+    match i {
+        1 => Some((first, path)),
+        2..=8 => Some((block + i, path)),
+        _ => None,
+    }
+}
+
+struct Instance {
+    name: String,
+    client: reqwest::Client,
+    url: String,
+    image_tag: Option<String>,
+}
+
+async fn node_instances(app: &App) -> Vec<Instance> {
+    let m = app.metrics.lock().await;
+    let mut out = vec![];
+    for t in app.targets().iter().filter(|t| t.fleet && !t.off) {
+        let (Some(ip), Some(sample)) = (url_ip(&t.url), m.get(&t.name).and_then(|h| h.latest.as_ref())) else { continue };
+        for c in sample.containers.iter().filter(|c| c.state == "running" && c.project.as_deref().is_none_or(|p| p == "nodentity")) {
+            let Some(service) = c.service.as_deref() else { continue };
+            let Some((port, path)) = instance_port(service) else { continue };
+            let image_tag = c.image.rsplit_once(':').map(|(_, tag)| tag.to_owned()).filter(|tag| crate::live_follow::vnum(tag).is_some());
+            out.push(Instance { name: format!("{} {service}", t.name), client: app.client(t), url: format!("http://{ip}:{port}{path}"), image_tag });
+        }
+    }
+    out
+}
+
+async fn instance_version(i: &Instance) -> String {
+    let Ok(res) = i.client.get(&i.url).send().await else { return "no answer".into() };
+    let body = res.json::<Value>().await.unwrap_or(Value::Null);
+    match body["build_version"].as_str().filter(|v| crate::live_follow::vnum(v).is_some()) {
+        Some(v) => v.to_owned(),
+        None => i.image_tag.clone().unwrap_or_else(|| "no build_version".into()),
+    }
+}
+
+async fn instances_on(app: &App, slot: &str, version: &str) -> Result<(), String> {
+    let mut why = String::new();
+    for i in 0..app.cfg.live.tries.max(1) {
+        if i > 0 {
+            tokio::time::sleep(app.cfg.live.settle).await;
+        }
+        let found = if slot == crate::slot_ctl::FOLLOWER {
+            vec![Instance { name: "beta".into(), client: app.hooks.clone(), url: format!("{}/api/health", app.cfg.live.beta_url.trim_end_matches('/')), image_tag: None }]
+        } else {
+            node_instances(app).await
+        };
+        match all_on(&found, version).await {
+            Ok(()) => return Ok(()),
+            Err(e) => why = e,
+        }
+    }
+    Err(why)
+}
+
+async fn all_on(found: &[Instance], version: &str) -> Result<(), String> {
+    let mut wrong = vec![];
+    for i in found {
+        let on = instance_version(i).await;
+        if on != version {
+            wrong.push(format!("{} on {on}", i.name));
+        }
+    }
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    Err(format!("{} of {} instances not on {version}: {}", wrong.len(), found.len(), wrong.join(", ")))
+}
+
 async fn main_on(app: &App) -> Option<String> {
     let hub = app.cfg.targets.first().map(|t| t.name.clone());
     let pages: Vec<(bool, Value)> = {
@@ -2446,6 +2536,10 @@ fn follow_switch(set: Option<&str>) -> bool {
             false
         }
     }
+}
+
+fn running_version(build_version: Option<&str>, build: Option<&str>) -> String {
+    [build_version, build].into_iter().flatten().map(str::trim).find(|v| crate::live_follow::vnum(v).is_some()).or(build.map(str::trim).filter(|b| !b.is_empty())).unwrap_or("dev").to_owned()
 }
 
 fn stats_switch(set: Option<&str>) -> bool {
@@ -2791,7 +2885,7 @@ fn stats_waits_for(app: &App, latest: &str) -> Option<&'static str> {
 async fn stats_check(app: &App) -> (String, String, bool) {
     use crate::slot_ctl::StatsAsked;
     use crate::stats_follow::Run;
-    let build = app.cfg.build.clone();
+    let build = app.cfg.version.clone();
     let mut last = app.slots.stats_run();
     if last.status == "started" {
         let runner = app.slots.runner_stats().await;
@@ -2802,6 +2896,7 @@ async fn stats_check(app: &App) -> (String, String, bool) {
     }
     let ended = match last.status.as_str() {
         "rolled back" | "rollback failed" | "failed" | "cut off" if last.from == build => Some(format!("{} {} ({})", last.status, last.version, last.error)),
+        "held" if last.from == build => Some(format!("held {} ({}), needs a hand deploy", last.version, last.error)),
         _ => None,
     };
     if app.versions.lock().await.at.is_none() {
@@ -2998,6 +3093,16 @@ async fn timing_series(State(app): State<App>, Query(q): Query<TimingQuery>) -> 
     let found = q.target.as_ref().and_then(|t| m.get(t)).zip(q.key.as_ref()).and_then(|(h, key)| h.timings.detail(key, tier, now));
     match found {
         Some(mut v) => {
+            let key = q.key.as_deref().unwrap_or_default();
+            let machines: Vec<Value> = box_names(&app.targets(), &app.cfg)
+                .iter()
+                .filter_map(|name| {
+                    let mut row = m.get(name)?.timings.split(key, tier, now)?;
+                    row.insert("target".into(), json!(name));
+                    Some(Value::Object(row))
+                })
+                .collect();
+            v["machines"] = json!(machines);
             v["target"] = json!(q.target);
             v["range"] = json!(range);
             v["now"] = json!(Utc::now());
@@ -3198,6 +3303,7 @@ fn config() -> Config {
         port: env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3002),
         push_port: env::var("PUSH_PORT").ok().and_then(|p| p.trim().parse().ok()).filter(|p| *p > 0),
         build: env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into()),
+        version: running_version(env::var("BUILD_VERSION").ok().as_deref(), env::var("BUILD").ok().as_deref()),
         hub_ip,
         api_source: api_source(env::var("API_SOURCE").ok().as_deref(), env::var("DEPLOYS_SOURCE").ok().as_deref()),
         versions_from: versions_from(env::var("VERSIONS_REPO").ok().as_deref()),
@@ -3318,6 +3424,7 @@ pub async fn run() -> anyhow::Result<()> {
         wake: Arc::default(),
     };
     app.slots.set_released(released_gate(app.clone()));
+    app.slots.set_landed(landed_gate(app.clone()));
     tokio::spawn(check_loop(app.clone()));
     tokio::spawn(errors_loop(app.clone()));
     tokio::spawn(metrics_loop(app.clone()));
@@ -3341,7 +3448,7 @@ pub async fn run() -> anyhow::Result<()> {
             if cfg.versions_from.is_none() {
                 log::warn!("live follows beta, but VERSIONS_REPO is off, so no migration can be checked and every version is held");
             }
-            log::info!("live follows beta: a beta version newer than live, healthy for {} minutes at {}, is promoted to {}, checked every {}s", crate::live_follow::WINDOW_SECS / 60, cfg.live.beta_url, cfg.live.live_url, cfg.live.every.as_secs());
+            log::info!("live follows beta: a beta version newer than live, healthy for {}s at {}, is promoted to {}, checked every {}s", crate::live_follow::WINDOW_SECS, cfg.live.beta_url, cfg.live.live_url, cfg.live.every.as_secs());
             tokio::spawn(live_loop(app.clone()));
         }
     }
@@ -4429,7 +4536,8 @@ mod tests {
         {
             let cfg = Arc::get_mut(&mut app.cfg).unwrap();
             cfg.versions_from = Some(format!("{gh}/repos/o/r"));
-            cfg.build = "v900".into();
+            cfg.build = "3a5b3db".into();
+            cfg.version = "v900".into();
             cfg.stats_follow = true;
         }
         app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), runner, "runner-token-0123456789abcdef0123".into(), None, quick(false));
@@ -4484,6 +4592,24 @@ mod tests {
         assert!(asked.lock().unwrap().is_empty());
         assert_eq!(app.slots.stats_status()["status"].as_str(), Some("held v901 (monitor compose changed), needs a hand deploy"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_swap_held_by_a_bad_github_setting_says_which_and_is_not_asked_again() {
+        let (app, asked, dir) = stats_env("settings", vec![file("api/src/monitor.rs", "modified")]).await;
+        app.slots.write_stats_run(crate::stats_follow::Run::new("v901", "v900", "held", "STATS_GITHUB_ALLOWED_IDS is not a comma list of numbers"));
+        stats_tick(&app).await;
+        assert!(asked.lock().unwrap().is_empty());
+        assert_eq!(app.slots.stats_status()["status"].as_str(), Some("held v901 (STATS_GITHUB_ALLOWED_IDS is not a comma list of numbers), needs a hand deploy"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_running_version_is_the_v_tag_not_the_commit() {
+        assert_eq!(running_version(Some("v903"), Some("3a5b3db")), "v903");
+        assert_eq!(running_version(Some(" "), Some("v903")), "v903");
+        assert_eq!(running_version(None, Some("3a5b3db")), "3a5b3db");
+        assert_eq!(running_version(Some("nope"), None), "dev");
     }
 
     #[test]
@@ -4548,6 +4674,8 @@ mod tests {
         compares: usize,
         target: Option<String>,
         beta_broken: Option<&'static str>,
+        node: String,
+        node_sticks: usize,
     }
 
     async fn fake_site(site: Arc<std::sync::Mutex<FakeSite>>) -> String {
@@ -4564,6 +4692,7 @@ mod tests {
             let s = s.clone();
             async move { Json(json!({ "ok": true, "build_version": s.lock().unwrap().live })) }
         };
+        let node = site.clone();
         let s = site.clone();
         let news = move || {
             let s = s.clone();
@@ -4601,6 +4730,11 @@ mod tests {
                 let mut f = s.lock().unwrap();
                 if body["op"] == "promote" && !f.stuck {
                     f.live = body["version"].as_str().unwrap_or("").to_owned();
+                    if f.node_sticks > 0 {
+                        f.node_sticks -= 1;
+                    } else {
+                        f.node = f.live.clone();
+                    }
                 }
                 f.runs.push(body);
                 Json(json!({ "ok": true }))
@@ -4613,6 +4747,10 @@ mod tests {
                 .route("/beta/api/board-threads", get(beta_page("/api/board-threads")))
                 .route("/beta/api/feed", get(beta_page("/api/feed")))
                 .route("/live/api/health", get(live))
+                .route("/node/api/health", get(move || {
+                    let s = node.clone();
+                    async move { Json(json!({ "ok": true, "build_version": s.lock().unwrap().node })) }
+                }))
                 .route("/live/", get(|| async { "<html></html>" }))
                 .route("/live/news", get(news.clone()))
                 .route("/live/api/news", get(news))
@@ -4658,7 +4796,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn live_waits_for_two_healthy_minutes_of_beta_then_promotes_that_version() {
+    async fn live_waits_for_one_healthy_minute_of_beta_then_promotes_that_version() {
         let fake = site("v902", "v901");
         fake.lock().unwrap().files = vec![file("api/src/main.rs", "modified"), file("frontend/src/main.tsx", "modified")];
         let base = fake_site(fake.clone()).await;
@@ -4668,9 +4806,9 @@ mod tests {
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty(), "a fresh beta is not promoted");
         let status = app.slots.live_status()["status"].as_str().unwrap_or_default().to_owned();
-        assert!(status.starts_with("promotes v902 at ") && status.ends_with("Z, healthy 0m of 2m"), "{status}");
+        assert!(status.starts_with("promotes v902 at ") && status.ends_with("Z, healthy 0m of 1m"), "{status}");
         let due = |s: i64| (started + TimeDelta::seconds(s)).format("%H:%MZ").to_string();
-        assert!([due(120), due(180), due(185)].iter().any(|at| status == format!("promotes v902 at {at}, healthy 0m of 2m")), "{status}");
+        assert!([due(60), due(120), due(125)].iter().any(|at| status == format!("promotes v902 at {at}, healthy 0m of 1m")), "{status}");
         assert_eq!(fake.lock().unwrap().compares, 0);
         let mut watch = ready("v902");
         live_tick(&app, &mut watch).await;
@@ -4718,7 +4856,7 @@ mod tests {
         live_tick(&app, &mut watch).await;
         assert_eq!(fake.lock().unwrap().runs.len(), 1);
         let status = app.slots.live_status()["status"].as_str().unwrap_or_default().to_owned();
-        assert!(status.starts_with("promotes v877 at ") && status.ends_with("Z, healthy 0m of 2m"), "{status}");
+        assert!(status.starts_with("promotes v877 at ") && status.ends_with("Z, healthy 0m of 1m"), "{status}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4784,7 +4922,7 @@ mod tests {
         std::fs::remove_file(dir.join("slot-state.json")).unwrap();
         live_tick(&app, &mut ready("v902")).await;
         assert!(fake.lock().unwrap().runs.is_empty());
-        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (no beta deploy on record), its 2m start again"));
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (no beta deploy on record), its 1m start again"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4862,6 +5000,110 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn node_gate(app: &App, base: &str) {
+        let (gate, url) = (app.clone(), format!("{base}/node/api/health"));
+        app.slots.set_landed(Arc::new(move |slot: String, version: String| {
+            let (app, url) = (gate.clone(), url.clone());
+            Box::pin(async move {
+                if slot != "main" {
+                    return Ok(());
+                }
+                all_on(&[Instance { name: "pc1 api-2".into(), client: app.hooks.clone(), url, image_tag: None }], &version).await
+            })
+        }));
+    }
+
+    #[tokio::test]
+    async fn a_node_left_on_the_old_build_rolls_once_more_then_the_promote_fails() {
+        let fake = site("v900", "v897");
+        {
+            let mut f = fake.lock().unwrap();
+            f.files = vec![file("api/src/main.rs", "modified")];
+            f.node = "v897".into();
+            f.node_sticks = 2;
+        }
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "node-stuck");
+        node_gate(&app, &base);
+        let mut watch = ready("v900");
+        live_tick(&app, &mut watch).await;
+        let runs = fake.lock().unwrap().runs.clone();
+        assert_eq!(runs.len(), 2, "one more roll, then no rollback: {runs:?}");
+        assert!(runs.iter().all(|r| r["version"].as_str() == Some("v900") && r["rollback"].as_bool() != Some(true)));
+        let s = app.slots.live_status();
+        let why = "1 of 1 instances not on v900: pc1 api-2 on v897, after a second roll";
+        assert_eq!((s["failed"].as_bool(), s["error"].as_str(), s["last"]["action"].as_str(), s["last"]["version"].as_str()), (Some(true), Some(why), Some("failed"), Some("v900")));
+        live_tick(&app, &mut watch).await;
+        assert_eq!(fake.lock().unwrap().runs.len(), 2, "a failed version waits for a newer beta or a promote");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_node_on_the_promoted_build_passes_and_a_second_roll_that_lands_passes_too() {
+        for (sticks, rolls) in [(0, 1), (1, 2)] {
+            let fake = site("v900", "v897");
+            {
+                let mut f = fake.lock().unwrap();
+                f.files = vec![file("api/src/main.rs", "modified")];
+                f.node = "v897".into();
+                f.node_sticks = sticks;
+            }
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = live_app(&fake, &base, &format!("node-ok-{sticks}"));
+            node_gate(&app, &base);
+            let mut watch = ready("v900");
+            live_tick(&app, &mut watch).await;
+            assert_eq!(fake.lock().unwrap().runs.len(), rolls);
+            let s = app.slots.live_status();
+            assert_eq!((s["failed"].as_bool(), s["last"]["action"].as_str()), (Some(false), Some("promoted")));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn every_app_instance_has_its_own_health_port() {
+        assert_eq!(instance_port("api"), Some((4000, "/api/health")));
+        assert_eq!(instance_port("api-3"), Some((4013, "/api/health")));
+        assert_eq!(instance_port("chat"), Some((4100, "/health")));
+        assert_eq!(instance_port("chat-2"), Some((4022, "/health")));
+        assert_eq!(instance_port("events"), Some((4101, "/health")));
+        assert_eq!(instance_port("events-8"), Some((4038, "/health")));
+        for none in ["api-9", "agent", "backend", "slot-beta-backend", "api-"] {
+            assert_eq!(instance_port(none), None, "{none}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_node_check_asks_every_running_api_chat_and_events_instance() {
+        let app = gated(Gate::new());
+        let node = Target { name: "pc1".into(), url: "http://10.66.0.2:4300".into(), token: None, off: false, fleet: true };
+        *app.targets.write().unwrap() = Arc::new(vec![node]);
+        let c = |service: &str, state: &str, project: &str| Container { name: format!("{service}-pc1"), service: Some(service.into()), project: Some(project.into()), state: state.into(), image: "ghcr.io/o/nodentity-api:v897".into(), ..Default::default() };
+        let s = Sample { containers: vec![c("api", "running", "nodentity"), c("api-2", "running", "nodentity"), c("chat", "running", "nodentity"), c("events", "running", "nodentity"), c("events-2", "exited", "nodentity"), c("agent", "running", "nodentity"), c("api", "running", "slot-beta")], ..Default::default() };
+        app.metrics.lock().await.insert("pc1".into(), History { latest: Some(s), ..Default::default() });
+        let found = node_instances(&app).await;
+        assert!(found.iter().all(|i| i.image_tag.as_deref() == Some("v897")));
+        let got: Vec<(String, String)> = found.into_iter().map(|i| (i.name, i.url)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("pc1 api".to_owned(), "http://10.66.0.2:4000/api/health".to_owned()),
+                ("pc1 api-2".to_owned(), "http://10.66.0.2:4012/api/health".to_owned()),
+                ("pc1 chat".to_owned(), "http://10.66.0.2:4100/health".to_owned()),
+                ("pc1 events".to_owned(), "http://10.66.0.2:4101/health".to_owned()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_instance_without_build_version_is_judged_by_its_image_tag() {
+        let base = serve(Router::new().route("/health", get(|| async { Json(json!({ "ok": true, "build": "30b022d" })) }))).await;
+        let at = |tag: Option<&str>, url: String| Instance { name: "pc1 chat".into(), client: reqwest::Client::new(), url, image_tag: tag.map(str::to_owned) };
+        assert_eq!(all_on(&[at(Some("v900"), format!("{base}/health"))], "v900").await, Ok(()));
+        assert_eq!(all_on(&[at(Some("v897"), format!("{base}/health"))], "v900").await, Err("1 of 1 instances not on v900: pc1 chat on v897".into()));
+        assert_eq!(all_on(&[at(None, format!("{base}/health"))], "v900").await, Err("1 of 1 instances not on v900: pc1 chat on no build_version".into()));
+    }
+
     #[tokio::test]
     async fn a_failed_check_after_the_promote_rolls_live_back_through_the_same_path() {
         for (stuck, news_down, why) in [(true, false, "live health says v901"), (false, true, "/news answered 500")] {
@@ -4902,7 +5144,7 @@ mod tests {
         let mut watch = ready("v902");
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty());
-        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (beta health answered 503), its 2m start again"));
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (beta health answered 503), its 1m start again"));
         fake.lock().unwrap().beta_down = false;
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty(), "the window starts again after a bad check");
@@ -4912,7 +5154,7 @@ mod tests {
         app.metrics.lock().await.insert("node".into(), History { latest: Some(s), ..Default::default() });
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty());
-        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (slot-beta-backend is unhealthy), its 2m start again"));
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (slot-beta-backend is unhealthy), its 1m start again"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4927,13 +5169,13 @@ mod tests {
             for _ in 0..3 {
                 live_tick(&app, &mut watch).await;
                 assert!(fake.lock().unwrap().runs.is_empty(), "{path}");
-                assert_eq!(app.slots.live_status()["status"].as_str(), Some(format!("beta unhealthy (beta {path} answered 500), its 2m start again").as_str()));
+                assert_eq!(app.slots.live_status()["status"].as_str(), Some(format!("beta unhealthy (beta {path} answered 500), its 1m start again").as_str()));
             }
             fake.lock().unwrap().beta_broken = None;
             live_tick(&app, &mut watch).await;
             assert!(fake.lock().unwrap().runs.is_empty(), "{path}: the window starts from the first good check");
             let status = app.slots.live_status()["status"].as_str().unwrap_or_default().to_owned();
-            assert!(status.starts_with("promotes v883 at ") && status.ends_with("Z, healthy 0m of 2m"), "{status}");
+            assert!(status.starts_with("promotes v883 at ") && status.ends_with("Z, healthy 0m of 1m"), "{status}");
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
@@ -5297,6 +5539,7 @@ mod tests {
                 port: 0,
                 push_port: None,
                 build: "b1".into(),
+                version: "b1".into(),
                 hub_ip: Some("10.66.0.1".into()),
                 api_source: vec![],
                 versions_from,
@@ -5561,7 +5804,7 @@ mod tests {
         assert!(to.starts_with("https://github.com/login/oauth/authorize?") && to.contains("code_challenge_method=S256"));
         let set = set_cookies(&res);
         let pre_line = set.iter().find(|c| c.starts_with("__Host-stats_pre=")).expect("a pre-login cookie");
-        for part in ["Path=/", "Max-Age=300", "HttpOnly", "Secure", "SameSite=Strict"] {
+        for part in ["Path=/", "Max-Age=600", "HttpOnly", "Secure", "SameSite=Strict"] {
             assert!(pre_line.split("; ").any(|p| p == part), "{pre_line} has no {part}");
         }
         assert!(!pre_line.to_lowercase().contains("domain"));
@@ -5584,18 +5827,18 @@ mod tests {
         assert!(cb.text().await.unwrap().contains("/api/monitor/github/finish?code=x1&amp;state="));
         let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).send().await.unwrap();
         assert_eq!(res.status(), 400, "no pre cookie, no session");
-        assert!(set_cookies(&res).iter().any(|c| c.starts_with("__Host-stats_pre=;") && c.contains("Max-Age=0")));
+        assert!(!set_cookies(&res).iter().any(|c| c.starts_with("__Host-stats_pre=")), "no pre cookie, nothing to clear");
         assert!(cookie_value(&set_cookies(&res), "__Host-stats_gh").is_none());
 
         let (state, pre) = github_start(&c, &base, None).await;
         let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("__Host-stats_pre={}", crate::github_gate::random_hex())).send().await.unwrap();
         assert_eq!(res.status(), 400, "another browser's pre cookie");
-        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("__Host-stats_pre={pre}")).send().await.unwrap();
-        assert_eq!(res.status(), 400, "the state was spent");
-
-        let (state, pre) = github_start(&c, &base, None).await;
-        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("__Host-stats_pre={pre}")).send().await.unwrap();
+        let finish = format!("{base}/api/monitor/github/finish?code=x1&state={state}");
+        let res = c.get(&finish).header("cookie", format!("__Host-stats_pre={pre}")).send().await.unwrap();
         assert_eq!(res.status(), 302);
+        let again = c.get(&finish).header("cookie", format!("__Host-stats_pre={pre}")).send().await.unwrap();
+        assert_eq!(again.status(), 400, "a replayed callback makes no second session");
+        assert!(cookie_value(&set_cookies(&again), "__Host-stats_gh").is_none());
         assert_eq!(res.headers()["location"], "/");
         let set = set_cookies(&res);
         assert!(set.iter().any(|c| c.starts_with("__Host-stats_pre=;") && c.contains("Max-Age=0")), "{set:?}");

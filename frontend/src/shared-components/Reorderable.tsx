@@ -19,8 +19,8 @@ function settle<K>(draft: readonly K[], keys: readonly K[]): K[] {
 }
 
 interface Box {
-  top: number;
-  bottom: number;
+  start: number;
+  end: number;
 }
 
 export const HOLD_SLOP_PX = 8;
@@ -50,9 +50,10 @@ export interface ReorderOptions<K extends string> {
   keyedByIndex?: boolean;
   onPickUp?: (key: K) => void;
   hold?: number;
+  axis?: 'x' | 'y';
 }
 
-export function useReorder<K extends string>({ keys, name, onMove, live = false, keyedByIndex = false, onPickUp, hold = 0 }: ReorderOptions<K>) {
+export function useReorder<K extends string>({ keys, name, onMove, live = false, keyedByIndex = false, onPickUp, hold = 0, axis = 'y' }: ReorderOptions<K>) {
   const [draft, setDraft] = useState<K[] | null>(null);
   const [held, setHeld] = useState<K | null>(null);
   const [byPointer, setByPointer] = useState(false);
@@ -143,13 +144,15 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     latest.current.onPickUp?.(key);
   };
 
+  const along = (e: { clientX: number; clientY: number }) => (axis === 'x' ? e.clientX : e.clientY);
+
   const begin = (key: K, pointerId: number, y: number) => {
     const el = listEl.current;
     if (!el || grab.current) return;
     const boxes = new Map<K, Box>();
     for (const row of Array.from(el.querySelectorAll<HTMLElement>(':scope > [data-reorder-item]'))) {
       const r = row.getBoundingClientRect();
-      boxes.set(row.dataset.reorderItem as K, { top: r.top, bottom: r.bottom });
+      boxes.set(row.dataset.reorderItem as K, axis === 'x' ? { start: r.left, end: r.right } : { start: r.top, end: r.bottom });
     }
     if (!boxes.has(key)) return;
     try {
@@ -169,6 +172,7 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     if (hold > 0 && e.pointerType === 'touch') {
       stopWait();
       const { pointerId, clientX: x, clientY: y } = e;
+      const at = along(e);
       wait.current = {
         key,
         pointerId,
@@ -176,13 +180,13 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
         y,
         timer: setTimeout(() => {
           wait.current = null;
-          beginRef.current(key, pointerId, y);
+          beginRef.current(key, pointerId, at);
         }, hold)
       };
       return;
     }
     e.preventDefault();
-    begin(key, e.pointerId, e.clientY);
+    begin(key, e.pointerId, along(e));
   };
 
   const onPointerMove = (e: PointerEvent<HTMLElement>) => {
@@ -192,14 +196,14 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     if (!g || e.pointerId !== g.pointerId) return;
     const own = g.boxes.get(g.key);
     if (!own) return;
-    const mid = (own.top + own.bottom) / 2 + e.clientY - g.y;
+    const mid = (own.start + own.end) / 2 + along(e) - g.y;
     const from = g.start.indexOf(g.key);
     let to = from;
     g.start.forEach((key, i) => {
       const box = g.boxes.get(key);
       if (!box || i === from) return;
-      if (i < from && mid < box.bottom) to -= 1;
-      if (i > from && mid > box.top) to += 1;
+      if (i < from && mid < box.end) to -= 1;
+      if (i > from && mid > box.start) to += 1;
     });
     step(g, movedTo(g.start, g.key, to));
   };
@@ -220,9 +224,10 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
       return;
     }
     if (!g || g.pointerId !== null || g.key !== key) return;
-    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    const [back, ahead] = axis === 'x' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
+    if (e.key === back || e.key === ahead) {
       e.preventDefault();
-      const to = g.now.indexOf(key) + (e.key === 'ArrowUp' ? -1 : 1);
+      const to = g.now.indexOf(key) + (e.key === back ? -1 : 1);
       if (to < 0 || to >= g.now.length) return;
       refocus.current = { key, at: to };
       step(g, movedTo(g.now, key, to));
@@ -260,6 +265,7 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
       label: name(key),
       held: held === key,
       hold: hold > 0,
+      axis,
       handleRef: (el: HTMLButtonElement | null) => {
         if (el) handles.current.set(key, el);
         else handles.current.delete(key);
@@ -281,6 +287,7 @@ export interface DragHandleProps {
   label: string;
   held: boolean;
   hold?: boolean;
+  axis?: 'x' | 'y';
   handleRef: (el: HTMLButtonElement | null) => void;
   onPointerDown: (e: PointerEvent<HTMLButtonElement>) => void;
   onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => void;
@@ -290,7 +297,7 @@ export interface DragHandleProps {
 
 const noMenu = (e: MouseEvent<HTMLButtonElement>) => e.preventDefault();
 
-export function DragHandle({ id, label, held, hold = false, handleRef, onPointerDown, onKeyDown, onBlur, className }: DragHandleProps) {
+export function DragHandle({ id, label, held, hold = false, axis = 'y', handleRef, onPointerDown, onKeyDown, onBlur, className }: DragHandleProps) {
   return (
     <Tooltip content={held ? null : 'drag to move'}>
       <button
@@ -300,7 +307,7 @@ export function DragHandle({ id, label, held, hold = false, handleRef, onPointer
         aria-label={`move ${label}`}
         aria-roledescription="drag handle"
         aria-pressed={held || undefined}
-        aria-keyshortcuts="Space ArrowUp ArrowDown Escape"
+        aria-keyshortcuts={axis === 'x' ? 'Space ArrowLeft ArrowRight Escape' : 'Space ArrowUp ArrowDown Escape'}
         onPointerDown={onPointerDown}
         onKeyDown={onKeyDown}
         onBlur={onBlur}

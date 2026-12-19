@@ -98,6 +98,17 @@ exit 0
 SH
 chmod +x "$A/scripts/slot-apply.sh" "$A/scripts/deploy.sh" "$A/bin/ssh"
 printf 'SLOTS_NODE_SSH=node1\nSLOTS_NODE_DIR=STREAM/x\n' > "$A/.env"
+gitq() { git -C "$A" -c user.email=t@example.com -c user.name=t "$@"; }
+gitq init -q
+gitq add scripts
+gitq commit -q -m v809
+gitq tag v809
+echo x > "$A/scripts/marker"
+gitq add scripts
+gitq commit -q -m v810
+gitq tag v810
+C809="$(gitq rev-parse v809)"
+C810="$(gitq rev-parse v810)"
 apply() { (cd "$A" && PATH="$A/bin:$D/bin:$PATH" FAKE_STATE="$D/state" FAKE_LOG="$D/log" ./scripts/slot-apply.sh "$@"); }
 reset
 code=0; out="$(apply promote main v810 frontend api chat 2>&1)" || code=$?
@@ -109,9 +120,36 @@ reset nodepull
 apply promote main v810 frontend api chat >/dev/null 2>&1 || bad "promote with the images there"
 is_eq "pull, edge, roll, then the prune" "$(sed -E 's/.*(--pull|--images|--roll| prune).*/\1/' "$D/log" | xargs)" "--pull --images --roll prune"
 has "the pull names the version" "$(cat "$D/log")" "slop-node --pull v810"
+has "the node checks out the tag's commit first" "$(cat "$D/log")" "sudo git checkout -q --detach $C810 && sudo ./scripts/slop-node --pull v810"
+has "and refuses a node with local changes" "$(cat "$D/log")" "the node checkout has local changes"
+lacks "never whatever main is" "$(cat "$D/log")" "git pull"
+reset nodepull
+code=0; out="$(apply promote main v811 frontend api 2>&1)" || code=$?
+is_eq "a version not in this checkout fails" "$code" 1
+has "and says so" "$out" "v811 is not in this checkout, nothing changed"
+is_eq "and nothing went to the node" "$(grep -c '^ssh' "$D/log")" 0
 reset
 apply main main v810 voice >/dev/null 2>&1 || bad "a voice only run"
 lacks "voice alone needs no node pull" "$(cat "$D/log")" "--pull"
+
+echo "== a slot deploy pulls the live images on the edge too, without waiting on them"
+printf 'SLOTS_NODE_SSH=node1\nSLOTS_NODE_DIR=STREAM/x\nIMAGES=ghcr.io/o\n' > "$A/.env"
+reset nodepull
+apply slot beta v810 frontend api >/dev/null 2>&1 || bad "a beta deploy"
+has "beta goes up on the node" "$(cat "$D/log")" "slot-up.sh beta v810"
+for _ in $(seq 1 50); do
+  grep -q 'pull -q ghcr.io/o/nodentity-api:v810' "$D/log" && grep -q 'pull -q ghcr.io/o/nodentity-pages:v810' "$D/log" && break
+  sleep 0.1
+done
+has "the edge pulls api while beta runs" "$(cat "$D/log")" "pull -q ghcr.io/o/nodentity-api:v810"
+has "and pages" "$(cat "$D/log")" "pull -q ghcr.io/o/nodentity-pages:v810"
+reset nodepull nopull-api nopull-pages
+apply slot beta v810 frontend api >/dev/null 2>&1 || bad "an edge pull that fails leaves the beta deploy alone"
+for _ in $(seq 1 50); do [ "$(grep -c 'pull -q' "$D/log")" -ge 2 ] && break; sleep 0.1; done
+reset nodepull have-ghcr.io_o_nodentity-api_v810 have-ghcr.io_o_nodentity-pages_v810
+apply promote main v810 frontend api >/dev/null 2>&1 || bad "a promote after the beta pull"
+lacks "the promote finds them there and pulls nothing on the edge" "$(cat "$D/log")" "pull -q"
+printf 'SLOTS_NODE_SSH=node1\nSLOTS_NODE_DIR=STREAM/x\n' > "$A/.env"
 
 echo "== slot-apply.sh deploys admin and blog on the node, keeping the live images first"
 reset nodepull
@@ -138,6 +176,12 @@ SLOT_FROM=v810 SLOT_ROLLBACK=1 apply promote main v809 frontend admin-web blog >
 has "a rollback puts admin back on the kept images" "$(cat "$D/log")" "sudo ./scripts/deploy.sh admin rollback v809"
 has "and blog" "$(cat "$D/log")" "./scripts/deploy.sh blog rollback v809"
 lacks "a rollback builds nothing" "$(cat "$D/log")" "admin deploy"
+reset nodepull
+SLOT_FROM=v810 SLOT_ROLLBACK=1 apply promote main v809 frontend api >/dev/null 2>&1 || bad "a rollback with a roll"
+has "a rollback checks out the older tag on the node" "$(cat "$D/log")" "sudo git checkout -q --detach $C809 && sudo ./scripts/slop-node --pull v809"
+reset nodepull
+SLOT_FROM=v809 apply promote main v810 admin-api >/dev/null 2>&1 || bad "admin alone"
+has "admin alone checks out the tag before it builds" "$(cat "$D/log")" "sudo git checkout -q --detach $C810 && sudo ./scripts/deploy.sh admin keep v809"
 reset nodepull
 apply promote main v810 frontend api >/dev/null 2>&1 || bad "a promote without admin"
 lacks "admin and blog only when named" "$(cat "$D/log")" "deploy.sh admin"
@@ -175,6 +219,7 @@ lacks "a local image is not pulled again" "$(cat "$D/log")" "pull -q ghcr.io/o/n
 has "the missing one is" "$(cat "$D/log")" "pull -q ghcr.io/o/nodentity-api:v810"
 is_eq "then the env file" "$(ls "$U/env")" "alpha.env"
 has "then compose up" "$(cat "$D/log")" "compose -p slot-alpha"
+lacks "unchanged slot containers are not recreated" "$(cat "$D/log")" "--force-recreate"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

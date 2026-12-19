@@ -6,8 +6,9 @@ import { Navigate, useLocation, useParams } from 'react-router-dom'
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { askedPosts, boardKeys, useAsks, useMine, useThreadPosts, useThreadView } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
-import { BoardFile } from '@/app/board/FileCard'
-import { useHumanTokens } from '@/app/board/human'
+import { rowOf } from '@/app/board/attach-order'
+import { chatVideoOf, PostAttachments, viewable } from '@/app/board/attach-row'
+import { HumanCheck, useHumanTokens } from '@/app/board/human'
 import { plainSnippet } from '@/app/board/post-format'
 import { AuthorMark, backlinkCounts, PostText } from '@/app/board/quotes'
 import { ThreadBones } from '@/app/board/skeleton'
@@ -18,17 +19,12 @@ import { ApiError } from '@/infra/api'
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
-import { pictureSrc } from '@/infra/chat-video'
-import { pictureKey, type Sender } from '@/infra/media-gallery'
-import { boxStyle } from '@/infra/picture-size'
+import { type MediaItem, mediaKey, type Sender } from '@/infra/media-gallery'
 import { queryClient } from '@/infra/query-client'
 import { Badge } from '@/shared-components/Badge'
-import { AudioPlayer } from '@/shared-components/ChatAudioPlayer'
 import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
-import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { ACTIONS_HIDDEN, ACTIONS_SHOWN, useLongPress } from '@/shared-components/ChatLineParts'
-import { MediaBox } from '@/shared-components/MediaBox'
-import { OpenMediaContext, useOpenMedia } from '@/shared-components/media-context'
+import { OpenMediaContext } from '@/shared-components/media-context'
 import { MediaView } from '@/shared-components/MediaView'
 import { OAuthMark } from '@/shared-components/OAuthMark'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -38,30 +34,9 @@ import { ProfileLink } from '@/shared-components/ProfileLink'
 import { cn } from '@/utils/cn'
 
 const PEEK_MS = 200
-const THUMB_MAX = [360, 150] as const
 const MORE_PX = 400
 const TRAY_ROOM = 220
 const RESERVE_PX = 132
-
-function ThreadImages({ post, at, total }: { post: Post; at: number; total: number }) {
-  const open = useOpenMedia()
-  return (
-    <span className="mt-1 flex max-w-full flex-wrap items-start gap-1">
-      {post.images.map((image, i) => (
-        <button
-          key={image.id}
-          type="button"
-          aria-label={`open image ${at + i + 1} of ${total}`}
-          className="block max-w-full bg-backgroundTertiary cursor-pointer overflow-hidden rounded-card border border-transparent hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none"
-          style={boxStyle({ size: image.aspect ? [Math.round(image.aspect * 1000), 1000] : undefined, max: THUMB_MAX })}
-          onClick={() => open?.(pictureKey(image.id))}
-        >
-          <MediaBox src={pictureSrc(image.id)} fit="contain" className="h-full w-full" />
-        </button>
-      ))}
-    </span>
-  )
-}
 
 function labelOf(post: { author?: Author }): string {
   return post.author?.name ?? 'anonymous'
@@ -240,20 +215,14 @@ const PostLine = memo(function PostLine({
               />
             </div>
           )}
-          {post.images.length > 0 && (
-            <div className="mb-2">
-              <ThreadImages post={post} at={start} total={total} />
+          {(post.images.length > 0 || post.file || post.audio) && (
+            <div className="mb-2 mt-1">
+              <PostAttachments post={post} at={start} total={total} />
             </div>
           )}
           {post.text && (
             <div className="mt-1 flex max-w-[65ch] flex-col gap-[0.5lh] text-sm leading-relaxed text-textPrimary">
               <PostText text={post.text} known={known} onJump={onJump} />
-            </div>
-          )}
-          {post.file && <BoardFile file={post.file} />}
-          {post.audio && (
-            <div className="mt-3">
-              <AudioPlayer src={post.audio.src} durationMs={post.audio.durationMs} peaks={post.audio.peaks} label="voice message" />
             </div>
           )}
       </div>
@@ -325,7 +294,7 @@ export function ThreadPage({
     let sum = 0
     for (const post of threadPosts ?? []) {
       out.push(sum)
-      sum += post.images.length
+      sum += viewable(post)
     }
     return out
   }, [threadPosts])
@@ -460,15 +429,17 @@ export function ThreadPage({
     )
   }
   const thread = found
-  const shots = thread.posts.flatMap((post) =>
-    post.images.map((image) => ({
-      image,
-      sender: { from: labelOf(post), avatar: post.author?.avatar ?? null, at: post.at } satisfies Sender
-    }))
-  )
+  const shots = thread.posts.flatMap((post) => {
+    const sender = { from: labelOf(post), avatar: post.author?.avatar ?? null, at: post.at } satisfies Sender
+    return rowOf(post).flatMap((entry): MediaItem[] => {
+      if (entry.kind === 'image') return [{ kind: 'picture', id: entry.image.id, sender }]
+      if (entry.kind === 'file' && entry.file.kind === 'video' && entry.file.videoId) return [{ kind: 'video', video: chatVideoOf(entry.file), sender }]
+      return []
+    })
+  })
   const closeShot = () => setAt(null)
   const openMedia = (key: string) => {
-    const index = shots.findIndex((shot) => pictureKey(shot.image.id) === key)
+    const index = shots.findIndex((shot) => mediaKey(shot) === key)
     if (index < 0) return false
     setAt(index)
     return true
@@ -542,9 +513,9 @@ export function ThreadPage({
         {listOpen && <ThreadListSheet board={spec} active={cards} total={total} currentSlug={slug} loading={loading} onClose={() => onList(false)} />}
         {at !== null && (
           <MediaView
-            items={shots.map((shot) => ({ kind: 'picture' as const, id: shot.image.id, sender: shot.sender }))}
+            items={shots}
             at={at}
-            shown={shots.map((shot) => shot.image.id)}
+            shown={shots.map((shot) => (shot.kind === 'picture' ? shot.id : shot.video.poster))}
             onStep={shots.length > 1 ? (by) => setAt((cur) => (cur === null ? cur : (cur + by + shots.length) % shots.length)) : undefined}
             onClose={closeShot}
           />
@@ -582,13 +553,7 @@ export function ThreadPage({
             }}
           />
         )}
-        {human.check && (
-          <ConfirmDialog key={human.sitting} id="ask-human" title="human check" alone yes="cancel" yesVariant="secondary" onYes={human.dismiss} onNo={human.dismiss}>
-            <div data-human-box="" className="flex h-[65px] w-[300px] max-w-full justify-center overflow-hidden">
-              <div className="w-[300px] shrink-0">{human.check}</div>
-            </div>
-          </ConfirmDialog>
-        )}
+        <HumanCheck id="ask-human" human={human} />
       </OpenMediaContext.Provider>
   )
 }

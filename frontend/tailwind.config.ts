@@ -83,6 +83,10 @@ export default {
         },
         'attach-in': {
           from: { opacity: '0', transform: 'translateY(4px)' }
+        },
+        'feed-in': {
+          '0%': { opacity: '0', transform: 'translateY(-100%)', backgroundColor: 'rgb(var(--increase) / 0.14)' },
+          '25%': { opacity: '1', transform: 'none', backgroundColor: 'rgb(var(--increase) / 0.14)' }
         }
       },
       animation: {
@@ -93,7 +97,8 @@ export default {
         'update-breathe': 'update-breathe 1.6s ease-in-out infinite',
         'update-sheen': 'update-sheen 1.8s ease-in-out infinite',
         'update-status': `update-status 260ms ${EASE_OUT}`,
-        'attach-in': `attach-in 120ms ${EASE_OUT}`
+        'attach-in': `attach-in 120ms ${EASE_OUT}`,
+        'feed-in': `feed-in 900ms ${EASE_OUT}`
       }
     }
   },

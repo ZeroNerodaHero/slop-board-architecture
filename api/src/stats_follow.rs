@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::live_follow::vnum;
-use crate::slot_ctl::{Runner, BUSY};
+use crate::slot_ctl::{deploy_lock, Runner, BUSY};
 
 pub(crate) const HEALTH_URL: &str = "http://127.0.0.1:3002/health";
 pub(crate) const SWAP_WAIT: Duration = Duration::from_secs(60);
@@ -18,6 +18,11 @@ pub(crate) const SIGN_INS: [&str; 1] = ["github"];
 const GITHUB_FILES_CAP: usize = 300;
 const NOTHING_CHANGED: i32 = 3;
 const DEPLOY_LOCKED: i32 = 75;
+const BAD_SETTINGS: [(i32, &str); 3] = [
+    (4, "STATS_GITHUB_CLIENT_ID is empty"),
+    (5, "STATS_GITHUB_CLIENT_SECRET is empty"),
+    (6, "STATS_GITHUB_ALLOWED_IDS is not a comma list of numbers"),
+];
 const AGENT_FILE: &str = "api/src/agent.rs";
 const COMPOSE_FILES: [&str; 2] = ["monitor/docker-compose.yml", "monitor/beside-app.yml"];
 const MONITOR_FILES: [&str; 24] = [
@@ -134,9 +139,9 @@ pub(crate) fn health_ok(h: &Value, build: &str, kept: &[String]) -> Result<(), S
     if h["ok"].as_bool() != Some(true) {
         return Err("health is not ok".into());
     }
-    match h["build"].as_str() {
-        Some(b) if b == build => {}
-        other => return Err(format!("health says build {}", other.unwrap_or("unknown"))),
+    let shown = [h["version"].as_str(), h["build"].as_str()];
+    if !shown.contains(&Some(build)) {
+        return Err(format!("health says build {}", shown.into_iter().flatten().next().unwrap_or("unknown")));
     }
     for name in SIGN_INS {
         let read = h["sign_ins"][name].as_str().unwrap_or("not shown");
@@ -158,14 +163,6 @@ pub(crate) struct Ask {
     sign_ins: Vec<String>,
 }
 
-fn deploy_lock(root: &Path) -> Result<Option<std::fs::File>, std::io::Error> {
-    let file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(root.join(".deploy.lock"))?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-        Err(std::fs::TryLockError::Error(e)) => Err(e),
-    }
-}
 
 fn refuse(code: StatusCode, error: &str) -> (StatusCode, Json<Value>) {
     (code, Json(json!({ "error": error })))
@@ -214,6 +211,12 @@ pub(crate) async fn last(State(runner): State<Arc<Runner>>, headers: HeaderMap) 
     runner.signed_in(&headers)?;
     let run = runner.stats.lock().unwrap_or_else(|e| e.into_inner()).clone();
     Ok(Json(serde_json::to_value(run).unwrap_or(Value::Null)))
+}
+
+async fn checkout(root: &Path, version: &str) -> Result<(), String> {
+    let root = root.to_owned();
+    let version = version.to_owned();
+    tokio::task::spawn_blocking(move || crate::slot_ctl::checkout_release(&root, &version)).await.map_err(|_| "the edge checkout did not move, nothing ran".to_owned())?
 }
 
 async fn script(root: &Path, op: &str, version: &str, from: &str) -> Result<i32, String> {
@@ -266,18 +269,29 @@ async fn healthy(runner: &Runner, build: &str, kept: &[String]) -> Result<(), St
     }
 }
 
+fn bad_setting(code: i32) -> Option<&'static str> {
+    BAD_SETTINGS.iter().find(|(c, _)| *c == code).map(|(_, why)| *why)
+}
+
 async fn swap(runner: &Runner, ask: &Ask) -> Run {
     let done = |status: &str, error: &str| Run::new(&ask.version, &ask.from, status, error);
+    if let Err(e) = checkout(&runner.root, &ask.version).await {
+        return done("failed", &e);
+    }
     let why = match script(&runner.root, "swap", &ask.version, &ask.from).await {
         Err(e) => return done("failed", &e),
         Ok(NOTHING_CHANGED) => return done("failed", "stopped before the switch, nothing changed"),
         Ok(DEPLOY_LOCKED) => return done("failed", "another deploy is running"),
+        Ok(code) if bad_setting(code).is_some() => return done("held", bad_setting(code).unwrap_or_default()),
         Ok(0) => match healthy(runner, &ask.version, &ask.sign_ins).await {
             Ok(()) => return done("ok", ""),
             Err(why) => why,
         },
         Ok(code) => format!("the switch failed ({code})"),
     };
+    if let Err(e) = checkout(&runner.root, &ask.from).await {
+        log::warn!("stats rollback to {} runs the {} scripts: {e}", ask.from, ask.version);
+    }
     let back = match script(&runner.root, "rollback", &ask.from, &ask.version).await {
         Ok(0) => healthy(runner, &ask.from, &ask.sign_ins).await,
         Ok(code) => Err(format!("exit {code}")),
@@ -371,6 +385,8 @@ mod tests {
         assert_eq!(health_ok(&json!({ "ok": true, "build": "v901", "sign_ins": { "github": "none" } }), "v901", &[]), Ok(()), "no file before, none after is fine");
         assert!(health_ok(&json!({ "ok": true, "build": "v901", "sign_ins": { "github": "damaged" } }), "v901", &[]).is_err());
         assert!(health_ok(&json!({ "ok": false, "build": "v901" }), "v901", &[]).is_err());
+        assert_eq!(health_ok(&json!({ "ok": true, "build": "3a5b3db", "version": "v901" }), "v901", &[]), Ok(()), "the v tag counts when build is the commit");
+        assert!(health_ok(&json!({ "ok": true, "build": "3a5b3db", "version": "v900" }), "v901", &[]).is_err());
     }
 
     fn fake_root(name: &str, swap_exit: i32) -> PathBuf {
@@ -457,6 +473,20 @@ mod tests {
         assert_eq!(settled(&base).await["status"].as_str(), Some("failed"));
         assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "swap v901 v900 1\n", "nothing changed, nothing to roll back");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_bad_github_setting_holds_the_swap_naming_the_key_with_no_rollback() {
+        for (code, key) in [(4, "STATS_GITHUB_CLIENT_ID"), (5, "STATS_GITHUB_CLIENT_SECRET"), (6, "STATS_GITHUB_ALLOWED_IDS")] {
+            let root = fake_root("settings", code);
+            let base = runner_at(&root, &monitor_health(Arc::new(Mutex::new("v900"))).await).await;
+            assert_eq!(ask_runner(&base).await.0, 202);
+            let done = settled(&base).await;
+            assert_eq!(done["status"].as_str(), Some("held"), "{done}");
+            assert!(done["error"].as_str().unwrap().starts_with(key), "{done}");
+            assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "swap v901 v900 1\n");
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     #[tokio::test]

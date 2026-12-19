@@ -4,6 +4,7 @@ import { api, messageOf } from '@/infra/api';
 import { type ChatAudio, markPlayed, MAX_AUDIO_BYTES, peaksOf } from '@/infra/chat-audio';
 import { type ChatVideo, readVideo, videoOf } from '@/infra/chat-video';
 import { isHeic } from '@/infra/heic';
+import { moveKeyed } from '@/infra/media-row';
 import { compressChatImage } from '@/infra/picture';
 import { measurePicture, type PictureSize, type PictureSizes, sizeOf } from '@/infra/picture-size';
 import { store } from '@/infra/store';
@@ -154,6 +155,12 @@ export class Attachments {
       this.picturesAtom,
       now.filter((p) => p.key !== key)
     );
+  }
+
+  movePicture(key: string, to: number) {
+    const now = this.pictures();
+    const next = moveKeyed(now, key, to);
+    if (next.some((p, i) => p !== now[i])) store.set(this.picturesAtom, next);
   }
 
   retryPicture(key: string) {

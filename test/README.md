@@ -33,6 +33,8 @@ the default suite is listed in `scripts/test.sh`: auth, groups, follows, dms, no
 
 `fleet/dbpass-test.sh` runs `deploy.sh`'s database password step: a new password on first boot and an existing one kept.
 
+`fleet/stats-settings-test.sh` runs `deploy.sh stats` and `stats-follow.sh swap` against a fake docker with a missing or bad `STATS_GITHUB_*` setting: both stop before any docker change, name the key and print no value; good settings go ahead and a rollback is never held. No docker needed.
+
 `fleet/release-record-test.sh` runs `deploy.sh`'s release record against a fake docker: an edge `frontend api` deploy checks only `frontend`, `fleet` and `agent`, the row goes through `fleet` on the edge and `api` on a hub with the tag's commit, a duplicate adds nothing, a failed or hung record is loud and leaves the deploy good, and `deploy.sh release v<n>` records alone. No docker needed.
 
 `profile-grid.js` is not in the default suite and needs no server stack: it loads `/profile/billy` from a vite dev server of `frontend/` (`BASE_URL`, default http://localhost:5173) with a mocked api and a page of a heading, a picture, two text blocks and a links block. on desktop and at 390px it checks that a visitor sees the grid read only (the links block with its link) and no edit controls, that 390px stacks the blocks in one full-width column top to bottom while desktop keeps the grid, that the owner's `edit about` opens the editor with every block, offers text and image, and saves a draft after adding one, and that the owner edits links in settings, profile, links (the list asks before leaving, a save puts the document, a cancelled edit keeps the list). `SHOTS=<dir>` saves a screenshot of each view and edit.

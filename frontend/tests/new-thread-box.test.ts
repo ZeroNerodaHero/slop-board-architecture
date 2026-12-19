@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { humanSlotNext, leadOf, leadsThread, noticeOf, ONE_FILE_NOTICE, overFiles, threadFileError } = await import('../src/app/board/new-thread.ts')
+const { leadsThread, previewRow, noticeOf, ONE_FILE_NOTICE, overFiles, threadFileError } = await import('../src/app/board/new-thread.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -16,11 +16,11 @@ const page = read('app/board/BoardPage.tsx')
 const dialog = compose.slice(compose.indexOf('export function NewThreadDialog'), compose.indexOf('export function ReplyComposer'))
 
 test('the footer reserves the human check and the notice from the first frame', () => {
-  assert.match(dialog, /id="thread-human-slot" className="h-\[65px\] w-\[302px\][^"]*overflow-hidden">\s*\{human\.widget\}/)
+  assert.match(dialog, /id="thread-human-slot" aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">\s*\{human\.widget\}/)
   assert.match(dialog, /id="thread-notice"/)
   assert.match(dialog, /!notice && 'invisible'/)
-  assert.match(dialog, /lg:grid-cols-\[302px_minmax\(0,1fr\)_auto\]/)
-  assert.match(dialog, /lg:h-\[93px\]/)
+  assert.match(dialog, /lg:h-14 lg:grid-cols-\[minmax\(0,1fr\)_auto\]/)
+  assert.doesNotMatch(dialog, /302px|h-\[93px\]/)
   assert.match(dialog, /id="thread-send"/)
   assert.match(dialog, /id="thread-cancel"/)
   assert.doesNotMatch(dialog, /\{notice && /)
@@ -121,16 +121,23 @@ test('the notice says nothing when there is nothing to say', () => {
   assert.match(chip, /notice\?\.tone === 'bad' && <RiAlertLine/)
 })
 
-test('the preview leads with the first image, even after a document', () => {
-  const pdf = { kind: 'pdf', url: 'blob:pdf', file: { name: 'pricing.pdf' } }
-  const txt = { kind: 'text', url: 'blob:txt', file: { name: 'notes.txt' } }
-  const png = { kind: 'image', url: 'blob:png', file: { name: 'ram.png' } }
-  assert.deepEqual(leadOf([pdf, png], null), { kind: 'image', url: 'blob:png' })
-  assert.deepEqual(leadOf([txt, png, { ...png, url: 'blob:second' }], 'voice 0:03'), { kind: 'image', url: 'blob:png' })
-  assert.deepEqual(leadOf([pdf], 'voice 0:03'), { kind: 'chip', label: 'pricing.pdf' })
-  assert.deepEqual(leadOf([], 'voice 0:03'), { kind: 'chip', label: 'voice 0:03' })
-  assert.equal(leadOf([], null), null)
-  assert.match(dialog, /leadOf\(draft\.files, /)
+test('the preview shows every attachment in one row, the first image first, voice last', () => {
+  const pdf = { key: 'pdf', kind: 'pdf', url: 'blob:pdf', file: { name: 'pricing.pdf' } }
+  const txt = { key: 'txt', kind: 'text', url: 'blob:txt', file: { name: 'notes.txt' } }
+  const png = { key: 'png', kind: 'image', url: 'blob:png', file: { name: 'ram.png' } }
+  const second = { ...png, key: 'second', url: 'blob:second' }
+  assert.deepEqual(previewRow([pdf, png], null), [
+    { key: 'png', kind: 'image', url: 'blob:png' },
+    { key: 'pdf', kind: 'chip', chip: 'pdf', name: 'pricing.pdf', meta: 'pdf' }
+  ])
+  assert.deepEqual(
+    previewRow([png, txt, second], '0:03').map((tile) => tile.key),
+    ['png', 'txt', 'second', 'voice']
+  )
+  assert.deepEqual(previewRow([pdf], '0:03').at(-1), { key: 'voice', kind: 'chip', chip: 'voice', name: 'voice', meta: '0:03' })
+  assert.deepEqual(previewRow([], null), [])
+  assert.match(dialog, /previewRow\(draft\.files, voiceTile\)/)
+  assert.match(preview, /<AttachRow id="thread-preview-media" size="preview">/)
 })
 
 test('a video alone starts a thread and leads the preview', () => {
@@ -142,14 +149,17 @@ test('a video alone starts a thread and leads the preview', () => {
   assert.equal(leadsThread([pdf]), false)
   assert.equal(leadsThread([{ kind: 'text' }]), false)
   assert.equal(leadsThread([]), false)
-  assert.deepEqual(leadOf([mp4], null), { kind: 'video', url: 'blob:mp4' })
-  assert.deepEqual(leadOf([mp4, png], null), { kind: 'image', url: 'blob:png' })
+  assert.deepEqual(previewRow([{ ...mp4, key: 'mp4' }], null), [{ key: 'mp4', kind: 'video', url: 'blob:mp4' }])
+  assert.deepEqual(
+    previewRow([{ ...mp4, key: 'mp4' }, { ...png, key: 'png' }], null).map((tile) => tile.kind),
+    ['image', 'video']
+  )
   const base = { vpn: false, failed: null, subject: 'a subject', recording: false, tried: true, vpnWords: 'x' }
   assert.equal(noticeOf({ ...base, hasLead: leadsThread([mp4]) }), null, 'no image needed with a video attached')
   assert.deepEqual(noticeOf({ ...base, hasLead: leadsThread([pdf]) }), { tone: 'hint', words: 'image or video needed' })
   assert.match(dialog, /const hasLead = leadsThread\(draft\.files\)/)
   assert.match(compose, /fail\('add image or video'\)/)
-  assert.match(preview, /lead\?\.kind === 'video'/)
+  assert.match(preview, /tile\.kind === 'video'/)
 })
 
 test('a video plus another file is refused before upload while a video alone still leads', () => {
@@ -174,15 +184,11 @@ test('a video plus another file is refused before upload while a video alone sti
   assert.ok(publish.indexOf('threadFileError(files)') < publish.indexOf('send(clip'))
 })
 
-test('signed in, the footer has no cloudflare hole, and a sign-out while open brings the check back', () => {
-  assert.match(dialog, /const \[humanSlot, setHumanSlot\] = useState\(\(\) => typeof me !== 'string'\)/)
-  assert.match(dialog, /if \(humanSlotNext\(humanSlot, me\) !== humanSlot\) setHumanSlot\(true\)/)
-  assert.equal(humanSlotNext(false, null), true, 'signed out while open: the widget must mount so a token can come')
-  assert.equal(humanSlotNext(false, 'billy'), false)
-  assert.equal(humanSlotNext(false, undefined), false, 'still loading: no change')
-  assert.equal(humanSlotNext(true, 'billy'), true, 'once shown it stays, so signing in does not move the footer')
-  assert.match(dialog, /\{humanSlot && \(\s*<div id="thread-human-slot"/)
-  assert.match(dialog, /humanSlot \? 'lg:grid-cols-\[302px_minmax\(0,1fr\)_auto\]' : 'lg:grid-cols-\[minmax\(0,1fr\)_auto\]'/)
+test('the human check never takes footer room and opens in a dialog only when cloudflare asks', () => {
+  assert.match(dialog, /const human = useHumanTokens\('thread-turnstile', true, true\)/)
+  assert.match(dialog, /<HumanCheck id="thread-human" human=\{human\} \/>/)
+  assert.match(dialog, /if \(!asking && !human\.check\) leave\(\)/)
+  assert.doesNotMatch(dialog, /humanSlot/)
 })
 
 test('start thread stays pressable, shows a spinner while busy, and marks the missing field on a press', () => {
@@ -208,7 +214,7 @@ test('the remove x and its tooltip say the same word', () => {
 })
 
 test('a send that cannot get a human token ends with words in the notice', () => {
-  assert.match(compose, /import \{ HUMAN_GONE, useHumanTokens \} from '@\/app\/board\/human'/)
+  assert.match(compose, /import \{ HUMAN_GONE, HumanCheck, useHumanTokens \} from '@\/app\/board\/human'/)
   assert.match(compose, /fail\(failureOf\(err\) \?\? HUMAN_GONE\.message\)/)
 })
 
@@ -219,15 +225,18 @@ test('clear media and the voice x clear an old error, like a file x does', () =>
   assert.match(dialog, /onCalm=\{\(\) => draft\.setFlash\(null\)\}/)
 })
 
-test('on phones the footer band above the buttons is the one-line notice slot', () => {
-  assert.match(dialog, /px-4 py-3 max-md:gap-1 max-md:pt-1 lg:grid/)
-  assert.match(dialog, /<div className="flex h-\[30px\] w-full min-w-0 items-center justify-center">\s*<div\s+id="thread-notice"/)
+test('on phones the status line takes a row only when it always has words, and floats above the buttons otherwise', () => {
+  assert.match(dialog, /const localOnly = typeof me !== 'string'/)
+  assert.match(dialog, /localOnly && 'max-md:gap-1 max-md:pt-1'/)
+  assert.match(dialog, /'flex h-\[30px\] w-full min-w-0 items-center justify-center',\s+!localOnly && 'max-lg:pointer-events-none max-lg:absolute max-lg:inset-x-0 max-lg:top-0 max-lg:h-6 max-lg:-translate-y-1\/2[^']*'\s+\)\}\s+>\s*<div\s+id="thread-notice"/)
+  assert.match(dialog, /!localOnly && 'max-lg:h-6 max-lg:rounded-control max-lg:border max-lg:border-primaryStroke max-lg:bg-backgroundSecondary max-lg:px-2.5 max-lg:empty:hidden'/)
+  assert.match(dialog, /\{localOnly && \(\s+<span className="inline-flex items-center gap-1.5">/)
 })
 
 test('the fields scroll and the buttons stay pinned when the sheet is short', () => {
   assert.match(dialog, /<form\s+className="flex min-h-0 flex-col \[html\[data-keyboard\]_&\]:shrink-0"/)
   assert.match(dialog, /<div className="min-h-0 overflow-y-auto overscroll-contain \[html\[data-keyboard\]_&\]:shrink-0 \[html\[data-keyboard\]_&\]:overflow-visible lg:grid lg:h-\[460px\]/)
-  assert.match(dialog, /'flex shrink-0 flex-col items-center gap-2 border-t border-primaryStroke px-4/)
+  assert.match(dialog, /'relative flex shrink-0 flex-col items-center gap-2 border-t border-primaryStroke px-4 py-3'/)
 })
 
 test('the greentext hint is gone and ?format sits at the end of the post as row', () => {
