@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { dropDraft, findDraft, isBlank, mediaWords, readDrafts, replyDraftId, resumeLater, resumeWaiting, saveDraft, takeResume } = await import('../src/app/board/drafts.ts')
+const { dropDraft, findDraft, isBlank, mediaWords, readDrafts, replyDraftId, resumeLater, resumeWaiting, saveDraft, setDraftMediaId, takeResume } = await import('../src/app/board/drafts.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -47,6 +47,33 @@ test('a draft from another board opens the box on that board once', () => {
   assert.equal(takeResume('music'), null)
 })
 
+test('setDraftMediaId patches one media key and ignores missing drafts or keys', () => {
+  const first = { key: 'k1', kind: 'image' as const, name: 'a.jpg', thumb: 'data:image/jpeg;base64,a', id: null }
+  const second = { key: 'k2', kind: 'pdf' as const, name: 'b.pdf', thumb: null, id: null }
+  saveDraft({ ...base, id: 'm1', subject: 'uploads', media: [first, second], at: 10 })
+
+  setDraftMediaId('m1', 'k1', 'img-123')
+  const updated = findDraft('m1')
+  assert.deepEqual(updated?.media, [
+    { ...first, id: 'img-123' },
+    second
+  ])
+
+  const before = readDrafts()
+  setDraftMediaId('missing-draft', 'k1', 'img-999')
+  assert.deepEqual(readDrafts(), before)
+
+  setDraftMediaId('m1', 'missing-key', 'img-999')
+  assert.deepEqual(findDraft('m1')?.media, [
+    { ...first, id: 'img-123' },
+    second
+  ])
+
+  dropDraft('m1')
+  setDraftMediaId('m1', 'k2', 'file-456')
+  assert.equal(findDraft('m1'), null)
+})
+
 test('the box has a drafts tab, a trash icon and no sync words', () => {
   const compose = read('app/board/compose.tsx')
   const pane = read('app/board/drafts-pane.tsx')
@@ -59,4 +86,5 @@ test('the box has a drafts tab, a trash icon and no sync words', () => {
   assert.doesNotMatch(compose + pane, /synced|sync to/)
   assert.match(compose, /setTimeout\(\(\) => commitRef\.current\(\), AUTOSAVE_MS\)/)
   assert.match(compose, /place=\{place\}/)
+  assert.match(compose, /setDraftMediaId\(savedId, item\.key, made\)/)
 })

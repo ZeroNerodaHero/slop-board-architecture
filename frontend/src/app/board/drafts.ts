@@ -80,6 +80,17 @@ export function dropDraft(id: string) {
   write(readDrafts().filter((item) => item.id !== id))
 }
 
+export function setDraftMediaId(draftId: string, key: string, mediaId: string) {
+  const draft = findDraft(draftId)
+  if (!draft) return
+  const item = draft.media.find((one) => one.key === key)
+  if (!item || item.id === mediaId) return
+  saveDraft({
+    ...draft,
+    media: draft.media.map((one) => (one.key === key ? { ...one, id: mediaId } : one))
+  })
+}
+
 export function replyDraftId(board: string, slug: string): string {
   return `reply:${board}:${slug}`
 }
