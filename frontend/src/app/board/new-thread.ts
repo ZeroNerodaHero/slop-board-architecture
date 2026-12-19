@@ -10,8 +10,16 @@ export interface LeadFile {
   file: { name: string }
 }
 
+export const ONE_FILE_NOTICE = 'only one file can go with the images'
+
+export function threadFileError(files: readonly { kind: string }[]): string | null {
+  return files.filter((item) => item.kind !== 'image').length > 1 ? ONE_FILE_NOTICE : null
+}
+
 export function leadsThread(files: readonly { kind: string }[]): boolean {
-  return files.some((item) => item.kind === 'image' || item.kind === 'video')
+  if (files.some((item) => item.kind === 'image')) return true
+  const nonImages = files.filter((item) => item.kind !== 'image')
+  return nonImages.length === 1 && nonImages[0].kind === 'video'
 }
 
 export function leadOf(files: readonly LeadFile[], voice: string | null): PreviewLead {

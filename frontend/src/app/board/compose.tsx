@@ -43,7 +43,7 @@ import { BOARD_ACCEPT, boardKind, type BoardKind, FILE_ACCEPT, PICTURE_ACCEPT, r
 import { Ago } from '@/app/board/clock'
 import { dropDraft, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, subscribeDrafts, takeResume, thumbOf } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
-import { humanSlotNext, leadOf, leadsThread, noticeOf, overFiles } from '@/app/board/new-thread'
+import { humanSlotNext, leadOf, leadsThread, noticeOf, overFiles, threadFileError } from '@/app/board/new-thread'
 import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
 import { ThreadPreview } from '@/app/board/thread-preview'
@@ -519,6 +519,11 @@ function useDraft({
 
   const publish = async (clip: RecordedClip | null) => {
     if (busy) return
+    const fileError = mode === 'thread' ? threadFileError(files) : null
+    if (fileError) {
+      fail(fileError)
+      return
+    }
     if (mode === 'thread' && !leadsThread(files)) {
       fail('add image or video')
       return
@@ -1027,6 +1032,7 @@ export function NewThreadDialog({
   const postName = draft.shown
   const voiceOn = recorder.phase === 'recording' || recorder.phase === 'stopped'
   const hasMedia = draft.files.length > 0 || voiceOn
+  const fileError = threadFileError(draft.files)
   const hasLead = leadsThread(draft.files)
   const taking = recorder.phase === 'asking' || recorder.phase === 'recording'
   const noSubject = !subject.trim()
@@ -1057,6 +1063,12 @@ export function NewThreadDialog({
 
   const start = () => {
     if (draft.busy) return
+    if (fileError) {
+      draft.fail(fileError)
+      setTried(true)
+      setShakeAt(Date.now())
+      return
+    }
     if (noSubject || !hasLead || taking) {
       setTried(true)
       setShakeAt(Date.now())
