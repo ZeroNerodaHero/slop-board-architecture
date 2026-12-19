@@ -158,8 +158,8 @@ export function SwipeDrawer({ side, open, onOpenChange, label, id, className, ch
       <div
         aria-hidden
         onClick={() => onOpenChange(false)}
-        className={cn('absolute inset-0 touch-none bg-black', drag === null && cn('transition-opacity', SLIDE))}
-        style={{ opacity: fraction * DIM }}
+        className={cn('absolute inset-0 touch-none', drag === null && cn('transition-colors', SLIDE))}
+        style={{ backgroundColor: `rgb(0 0 0 / ${fraction * DIM})` }}
       />
       <div
         ref={panel}

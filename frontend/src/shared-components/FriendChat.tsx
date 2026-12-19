@@ -571,8 +571,8 @@ function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; lab
       <div
         aria-hidden
         onClick={sheet.leave}
-        className={cn('absolute inset-0 touch-none bg-black', drag === null && cn('transition-opacity', SHEET_SLIDE))}
-        style={{ opacity: shown * SHEET_DIM }}
+        className={cn('absolute inset-0 touch-none', drag === null && cn('transition-colors', SHEET_SLIDE))}
+        style={{ backgroundColor: `rgb(0 0 0 / ${shown * SHEET_DIM})` }}
       />
       <section
         id="friend-chat"
