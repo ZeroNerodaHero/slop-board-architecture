@@ -357,6 +357,22 @@
   .dps .pill { padding: 0 6px; font-size: 11px; }
   .dps .on-disk { color: var(--up); } .dps .partial { color: var(--warn); } .dps .gone { color: var(--t3); }
   .dps .hot { color: var(--warn); } .dps .bad { color: var(--down); }
+  #dp-builds td.act, #dp-builds th.act { width: 1%; text-align: right; padding-right: 0; padding-left: 8px; position: sticky; right: 0; background: var(--bg); }
+  #dp-builds tr.cur td.act { background: rgb(30 38 56); }
+  #dp-builds tr.bopen td { background: var(--bg3); }
+  .bchoice .bchead { padding: 5px 10px; font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
+  #dp-builds td { vertical-align: middle; }
+  .bdepw { display: inline-flex; }
+  .btn.bdep::after { content: none; }
+  .bchoice { position: fixed; inset: auto; margin: 0; width: 280px; max-width: calc(100vw - 16px); padding: 2px 0; color: var(--t1); }
+  .bchoice:focus-visible { outline: none; }
+  .bchoice .bslot { flex: none; width: 60px; }
+  .bchoice .bver { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .bchoice .fitem:disabled { cursor: default; }
+  .bchoice .fitem:disabled:hover { background: none; }
+  .bchoice .fitem:disabled .bslot { color: var(--t3); }
+  .bchoice .bsep { height: 1px; margin: 6px 0; background: var(--stroke); }
+  @media (max-width: 720px) { .btn.bdep { min-width: 44px; min-height: 44px; } .bchoice .fitem { min-height: 44px; } .bchoice .bsep { margin: 10px 0; } }
   @media (max-width: 900px) { .dps .dsub, .dps .dwide { display: none; } .dps td, .dps th { padding-right: 6px; } }
   .drawer { position: absolute; top: 0; right: 0; bottom: 0; width: 50%; min-width: min(360px, 100%); max-width: 100%; z-index: var(--z-drawer); display: flex; flex-direction: column; background: var(--bg2); border-left: 1px solid rgb(64 70 84); transform: translateX(100%); visibility: hidden; transition: transform .18s ease, visibility 0s linear .18s; }
   .drawer.on { transform: none; visibility: visible; transition: transform .18s ease; }
@@ -939,7 +955,7 @@
   const tm = { data: null, error: null, at: 0, key: '' };
   const mc = { data: null, error: null, at: 0 };
   const MACHINES_EVERY = 5000;
-  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, open: '', picker: '', slots: null, pick: '', go: '', busy: {}, promote: '' };
+  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, open: '', picker: '', slots: null, pick: '', go: '', busy: {}, promote: '', choice: '' };
   const DEPLOYS_SHOWN = 100;
   const DEPLOYS_EVERY = 30000;
   const REPO = 'https://github.com/ZeroNerodaHero/slop-stream-architecture';
@@ -5335,18 +5351,21 @@
       td.append(el('span', 'dim', '—'));
       return td;
     }
-    const s = cs.find((c) => c.current) || cs[0];
-    const ok = s.present >= s.listed && s.listed > 0;
-    if (s.current) {
+    const whole = (c) => c.present >= c.listed && c.listed > 0;
+    const cur = cs.some((c) => c.current);
+    const short = cs.find((c) => !whole(c));
+    const s = short || cs.find((c) => c.current) || cs[0];
+    if (cur) {
       td.append(el('span', 'pill ok', 'current'));
-      if (!ok) td.append(el('span', 'partial', ` ${count(s.present)}/${count(s.listed)}`));
-    } else if (ok) {
+      if (short) td.append(el('span', 'partial', ` ${short.present}/${short.listed}`));
+    } else if (!short) {
       td.append(el('span', 'on-disk', 'kept'));
     } else {
-      td.append(el('span', 'partial', `partial ${count(s.present)}/${count(s.listed)}`));
+      td.append(el('span', 'partial', `partial ${short.present}/${short.listed}`));
     }
     if (cs.length > 1) td.append(el('span', 'dim', ` ×${cs.length}`));
-    tipOn(td, `${count(s.present)} of ${count(s.listed)} files · ${bytes(s.bytes)}${cs.map((c) => ` · #${c.seq} ${ctTime(c.at)}${c.newFiles > 0 ? ` (${count(c.newFiles)} new)` : ''}`).join('')}`, m.name);
+    const each = cs.slice(0, 3).map((c) => ` · #${c.seq} ${ctTime(c.at)}${whole(c) ? '' : ` ${c.present}/${c.listed}`}${c.newFiles > 0 ? ` (${count(c.newFiles)} new)` : ''}`).join('');
+    tipOn(td, `${cs.length > 1 ? `held ${cs.length === 2 ? 'twice' : `${cs.length} times`} · ` : ''}${s.present} of ${s.listed} files · ${bytes(s.bytes)}${each}${cs.length > 3 ? ` · and ${cs.length - 3} more` : ''}`, m.name);
     return td;
   }
 
@@ -5375,6 +5394,7 @@
       ...reporting.map((m) => head(m.name, 'mach', machineTip(m.pages))),
       head('reloads', 'num dwide', `stale-chunk reloads, last ${data.eventDays} days`),
       head('stuck', 'num dwide', `still failing after a reload, last ${data.eventDays} days`),
+      head('', 'act'),
     );
     thead.append(htr);
     const tbody = el('tbody');
@@ -5383,7 +5403,7 @@
     if (!rows.length) {
       const tr = el('tr');
       const td = el('td', 'empty', 'no kept builds listed yet');
-      td.colSpan = 6 + reporting.length;
+      td.colSpan = 7 + reporting.length;
       tr.append(td);
       tbody.append(tr);
     }
@@ -5402,6 +5422,7 @@
         ...reporting.map((m) => machineCell(m, on.get(m.name))),
         el('td', `num mono dwide${c.chunk_reload ? ' hot' : ''}`, c.chunk_reload ? count(c.chunk_reload) : '·'),
         el('td', `num mono dwide${c.chunk_stuck ? ' bad' : ''}`, c.chunk_stuck ? count(c.chunk_stuck) : '·'),
+        deployCell(build),
       );
       tbody.append(tr);
     }
@@ -5783,6 +5804,250 @@
     if (box && pickEl) placePicker(box, pickEl);
   });
 
+  const BUILD_HEX = /^[0-9a-f]{7,40}$/;
+  const PREVIEW_SLOTS = ['alpha', 'beta', 'charlie'];
+  let choiceEl = null;
+  let choiceRow = null;
+  let choiceAt = 0;
+  let rowsAt = 0;
+
+  const carriedVersion = (build, data) => [...new Set(data.machines.filter((m) => m.pages && m.pages.version && m.pages.current === build).map((m) => m.pages.version))];
+
+  const rowVersion = (build, data) => {
+    const offered = [...new Set(sendable(data).map((d) => d.release))].filter((r) => /^v[1-9]\d{0,6}$/.test(r));
+    const carried = carriedVersion(build, data);
+    if (carried.length) {
+      const ok = carried.length === 1 && offered.includes(carried[0]);
+      return ok ? { version: carried[0], why: '' } : { version: '', why: carried.length > 1 ? 'several versions for this build' : 'no version for this build' };
+    }
+    const hits = [...new Set(sendable(data).filter((d) => !!build && d.commit.startsWith(build)).map((d) => d.release))];
+    if (hits.length === 1 && offered.includes(hits[0])) return { version: hits[0], why: '' };
+    return { version: '', why: hits.length > 1 ? 'several versions for this build' : 'no version for this build' };
+  };
+
+  const buildBlocked = (build) => (!BUILD_HEX.test(build) ? 'no image for this build' : !st.edit ? 'edit with github to deploy' : !slotInfo().slots.length ? 'slot states not loaded' : '');
+
+  function choiceEntries(build) {
+    const data = dp.data;
+    const info = slotInfo();
+    const rows = slotRows(data, info);
+    const { version, why } = rowVersion(build, data);
+    return [...PREVIEW_SLOTS.map((slot) => {
+      const s = rows.find((r) => r.slot === slot);
+      const w = slotStatus(s, info);
+      const e = { slot, version, word: '', g: '', ok: false };
+      if (dp.busy[slot] || w.word === 'deploying') return { ...e, word: 'deploying', g: 'busy' };
+      if (!version) return { ...e, word: why };
+      const on = !!s.version && !!s.commit && (s.commit.startsWith(build) || build.startsWith(s.commit));
+      if (runsAlready(slot, version) || on) return { ...e, word: 'current', g: 'up' };
+      if (['lost track', 'timed out', 'failed'].includes(w.word)) return { ...e, word: w.word, g: w.g, ok: true };
+      return { ...e, word: 'deploy', g: 'go', ok: true };
+    }), { slot: 'main', version: '', word: 'promote from the main box', g: '', ok: false }];
+  }
+
+  const choiceWrap = (build) => [...document.querySelectorAll('#dp-builds .bdepw')].find((w) => w.dataset.build === build) || null;
+  const choiceItems = () => (choiceEl ? [...choiceEl.querySelectorAll('.fitem')] : []);
+
+  function patchChoice(build) {
+    let changed = false;
+    const entries = choiceEntries(build);
+    for (const b of choiceItems()) {
+      const e = entries.find((x) => x.slot === b.dataset.slot);
+      const ver = b.querySelector('.bver');
+      const word = b.querySelector('.bword');
+      const cls = `tint bword${e.g ? ` ${e.g}` : ''}`;
+      if (b.disabled !== !e.ok || b.dataset.version !== e.version || ver.textContent !== e.version || word.textContent !== e.word || word.className !== cls) {
+        changed = true;
+        b.disabled = !e.ok;
+        b.dataset.version = e.version;
+        ver.textContent = e.version;
+        word.textContent = e.word;
+        word.className = cls;
+      }
+    }
+    if (choiceEl && document.activeElement && document.activeElement.disabled && choiceEl.contains(document.activeElement)) choiceEl.focus({ preventScroll: true });
+    return changed;
+  }
+
+  function placeChoice(btn, menu) {
+    const r = btn.getBoundingClientRect();
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - 8 - w))}px`;
+    if (r.bottom + 4 + h <= innerHeight - 8) {
+      menu.style.top = `${r.bottom + 4}px`;
+      return 'below';
+    }
+    if (r.top - 4 - h >= 8) {
+      menu.append(...[...menu.children].reverse());
+      menu.style.top = `${r.top - 4 - h}px`;
+      return 'above';
+    }
+    return '';
+  }
+
+  function unmarkChoice() {
+    const tr = choiceRow;
+    choiceRow = null;
+    if (!tr) return null;
+    tr.classList.remove('bopen');
+    const btn = tr.querySelector('.bdep');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+    return tr.isConnected ? btn : null;
+  }
+
+  function closeChoice(refocus) {
+    const build = dp.choice;
+    if (!build) return;
+    dp.choice = '';
+    if (choiceEl) {
+      if (choiceEl.matches(':popover-open')) choiceEl.hidePopover();
+      choiceEl.remove();
+      choiceEl = null;
+    }
+    const btn = unmarkChoice();
+    if (btn && refocus) btn.focus({ preventScroll: true });
+    setTimeout(render, 0);
+  }
+
+
+  function stepChoice(e) {
+    const on = choiceItems().filter((b) => !b.disabled);
+    const at = on.indexOf(document.activeElement);
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? on.length - 1 : e.key === 'ArrowDown' ? (at < 0 ? 0 : Math.min(on.length - 1, at + 1)) : (at < 0 ? on.length - 1 : Math.max(0, at - 1));
+    if (on[to]) on[to].focus({ preventScroll: true });
+  }
+
+  function pressChoice(e, b) {
+    if (e.detail > 1 || performance.now() - choiceAt < 500) return;
+    if (document.querySelector('dialog[open]')) return;
+    const build = dp.choice;
+    if (!build || !choiceEl || !dp.data) return;
+    if (!choiceWrap(build) || buildBlocked(build)) {
+      closeChoice(true);
+      return;
+    }
+    const slot = PREVIEW_SLOTS.find((x) => x === b.dataset.slot);
+    const now = slot ? choiceEntries(build).find((x) => x.slot === slot) : null;
+    if (!now || !now.ok || !now.version || now.version !== b.dataset.version) {
+      patchChoice(build);
+      choiceAt = performance.now();
+      return;
+    }
+    closeChoice(false);
+    pickVersion(slot, now.version);
+  }
+
+  function openChoice(e, build) {
+    if (e.detail > 1) return;
+    if (document.querySelector('dialog[open]') || dp.picker) return;
+    if (performance.now() - rowsAt < 500) return;
+    const wrap = choiceWrap(build);
+    const btn = wrap && wrap.querySelector('.bdep');
+    if (!btn || btn.disabled) return;
+    const was = dp.choice;
+    if (was) closeChoice(false);
+    if (was === build || !dp.data || !dp.built || buildBlocked(build)) return;
+    const tr = wrap.closest('tr');
+    const menu = el('div', 'fmenu bchoice');
+    menu.popover = 'manual';
+    menu.tabIndex = -1;
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', `deploy ${build}`);
+    const name = el('div', 'bchead mono dim', [...tr.cells].slice(0, 3).map((c) => c.textContent).join(' · '));
+    name.setAttribute('role', 'presentation');
+    menu.append(name);
+    for (const slot of [...PREVIEW_SLOTS, 'main']) {
+      if (slot === 'main') {
+        const rule = el('div', 'bsep');
+        rule.setAttribute('role', 'separator');
+        menu.append(rule);
+      }
+      const b = button('fitem', null, (ev) => pressChoice(ev, b));
+      b.setAttribute('role', 'menuitem');
+      b.dataset.slot = slot;
+      b.append(el('span', 'bslot', slot), el('span', 'bver mono dim'), el('span', 'tint bword'));
+      menu.append(b);
+    }
+    menu.addEventListener('keydown', (ev) => {
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) {
+        ev.preventDefault();
+        stepChoice(ev);
+      } else if ((ev.key === 'Enter' || ev.key === ' ') && ev.repeat) {
+        ev.preventDefault();
+      } else if (ev.key === 'Tab') {
+        closeChoice(true);
+      }
+    });
+    choiceEl = menu;
+    dp.choice = build;
+    patchChoice(build);
+    dp.built.append(menu);
+    menu.showPopover();
+    const side = placeChoice(btn, menu);
+    if (!side) {
+      menu.hidePopover();
+      menu.remove();
+      choiceEl = null;
+      dp.choice = '';
+      return;
+    }
+    choiceRow = tr;
+    tr.classList.add('bopen');
+    btn.setAttribute('aria-expanded', 'true');
+    choiceAt = performance.now();
+    const open = choiceItems().filter((b) => b.dataset.slot !== 'main' && !b.disabled);
+    const first = side === 'below' ? open[0] : open[open.length - 1];
+    (first || menu).focus({ preventScroll: true });
+  }
+
+  function refreshChoice() {
+    const build = dp.choice;
+    if (!build || !dp.data) return;
+    const held = dp.data.machines.some((m) => m.pages && m.pages.releases.some((r) => r.build === build));
+    if (!held || buildBlocked(build) || !choiceWrap(build) || document.querySelector('dialog[open]')) {
+      closeChoice(false);
+      return;
+    }
+    if (patchChoice(build)) choiceAt = performance.now();
+  }
+
+  function deployCell(build) {
+    const td = el('td', 'act');
+    const wrap = el('span', 'bdepw');
+    wrap.dataset.build = build;
+    const b = button('btn sm bdep', 'deploy', (e) => openChoice(e, build));
+    b.append(el('span', 'dim', '▾'));
+    b.setAttribute('aria-label', `deploy ${build}`);
+    b.setAttribute('aria-haspopup', 'menu');
+    b.setAttribute('aria-expanded', 'false');
+    b.addEventListener('keydown', (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); });
+    const why = buildBlocked(build);
+    if (why) {
+      b.disabled = true;
+      tipOn(wrap, why);
+      wrap.tabIndex = 0;
+      wrap.setAttribute('aria-describedby', 'hint');
+    }
+    wrap.append(b);
+    td.append(wrap);
+    return td;
+  }
+
+  document.addEventListener('click', (e) => {
+    if (dp.choice && !(e.target.closest && e.target.closest('.bdepw, .bchoice'))) closeChoice(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && dp.choice && !document.querySelector('dialog[open]')) {
+      e.preventDefault();
+      closeChoice(true);
+    }
+  });
+  document.addEventListener('scroll', (e) => {
+    if (dp.choice && !(choiceEl && e.target instanceof Node && choiceEl.contains(e.target))) closeChoice(false);
+  }, true);
+  window.addEventListener('resize', () => { if (dp.choice) closeChoice(false); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && dp.choice) closeChoice(false); });
+
   function freshBuilds(data) {
     const blk = dp.built && dp.built.querySelector('#dp-builds');
     if (!blk) return;
@@ -5807,7 +6072,14 @@
       pickEl = null;
       dp.built = null;
     }
-    if (dp.built && dp.picker && dp.drawn !== sig && d0) {
+    if (dp.choice && !(choiceEl && choiceEl.isConnected && choiceEl.matches(':popover-open'))) {
+      dp.choice = '';
+      unmarkChoice();
+      if (choiceEl) choiceEl.remove();
+      choiceEl = null;
+      dp.built = null;
+    }
+    if (dp.built && (dp.picker || dp.choice) && dp.drawn !== sig && d0) {
       dp.drawn = sig;
       const strip = dp.built.querySelector('.slot-strip');
       const fresh = slotStrip(d0, info);
@@ -5836,17 +6108,29 @@
         pickEl.refresh();
       }
     }
-    if (dp.built && ((dp.sig === sig && dp.drawn === sig) || dp.picker)) {
+    if (dp.built && ((dp.sig === sig && dp.drawn === sig) || dp.picker || dp.choice)) {
       const now = srvNow();
       for (const a of dp.built.querySelectorAll('.s-age[data-at]')) {
         const word = roughAgo(a.dataset.at, now);
         if (a.textContent !== word) a.textContent = word;
       }
       if (d0) freshBuilds(d0);
+      if (dp.choice) refreshChoice();
       return dp.built;
     }
     const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.scard') : null;
     if (held) queueMicrotask(() => { if (!dp.picker) focusSlot(held.dataset.slot); });
+    rowsAt = performance.now();
+    const heldRow = document.activeElement && document.activeElement.closest ? document.activeElement.closest('#dp-builds .bdepw') : null;
+    if (heldRow) {
+      const build = heldRow.dataset.build;
+      queueMicrotask(() => {
+        if (dp.choice) return;
+        const w = choiceWrap(build);
+        const b = w && w.querySelector('.bdep');
+        if (b) (b.disabled ? w : b).focus({ preventScroll: true });
+      });
+    }
     const sec = el('section', 'grow dpsec');
     const bar = el('div', 'tbar');
     const data = dp.data;
