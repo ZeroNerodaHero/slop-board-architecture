@@ -2339,7 +2339,7 @@ const tagged = (extra = []) => (d) => ({ ...d, versions: [...d.versions, ...[['v
 
 async function choicePage(browser, setup, opts) {
   FAKE.reset(setup);
-  if (!setup.untagged) FAKE.setDeploys(tagged());
+  if (!setup.untagged) FAKE.setDeploys(tagged(setup.extraTags || []));
   const o = await open(browser, '#tab=deploys', opts || { viewport: { width: 1280, height: 1400 } });
   await o.page.waitForSelector('#dp-builds .bdep', { timeout: 20000 });
   await o.page.waitForFunction(() => !document.querySelector('header.top.wait'), null, { timeout: 5000 });
@@ -2944,7 +2944,18 @@ async function deployChoiceRefusesAround(browser) {
       document.getElementById('note').close();
       return out;
     }));
-    expect(!r.main && !r.alpha && r.alphaOff && !r.underDialog, `presses around the rules: ${JSON.stringify(r)}`);
+    await page.keyboard.press('Escape');
+    await choiceOpen(page, 'ccccccc');
+    await page.waitForTimeout(550);
+    Object.assign(r, await page.evaluate(() => {
+      document.getElementById('note-text').textContent = 'test';
+      document.getElementById('note').showModal();
+      document.querySelector('.bchoice .fitem[data-slot="main"]').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      const out = { mainUnderDialog: document.getElementById('slot-promote').open };
+      document.getElementById('note').close();
+      return out;
+    }));
+    expect(!r.main && !r.alpha && r.alphaOff && !r.underDialog && !r.mainUnderDialog, `presses around the rules: ${JSON.stringify(r)}`);
     await page.keyboard.press('Escape');
     await frames(page);
     await page.evaluate(() => { document.getElementById('note-text').textContent = 'test'; document.getElementById('note').showModal(); });
@@ -2954,7 +2965,7 @@ async function deployChoiceRefusesAround(browser) {
     expect(!opened, 'the choice opened under a dialog');
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
     expect(!FAKE.posts.some((p) => p.test === 'deployChoiceRefusesAround'), 'the test posted');
-    return 'main and a current entry with disabled removed open nothing, an entry and a row button do nothing under a dialog';
+    return 'main and a current entry with disabled removed open nothing, a slot entry, main and a row button do nothing under a dialog';
   } finally {
     await context.close();
   }
@@ -3040,6 +3051,9 @@ async function deployChoiceMainStates(browser) {
   r = await read({}, 'aaaaaaa', mainSlot({ version: 'v690' }));
   expect(/current \(off\)$/.test(r.line), `the build live on every machine: ${r.line}`);
   out.push('current when main runs it or the build is live everywhere');
+  r = await read({ extraTags: [['v850', '9']] }, 'bbbbbbb', mainSlot({ version: '9999999' }));
+  expect(r.line === 'v850 → v699 roll back', `main on a hash that names v850, row v699: ${r.line}`);
+  out.push('roll back read from the release main shows, even when main is on a hash');
   r = await read({ disk: 'mixed' }, '1a2b3c4');
   expect(/no version for this build \(off\)$/.test(r.line), `no version: ${r.line}`);
   r = await read({ disk: 'mixed' }, 'ddddddd');
@@ -3050,8 +3064,27 @@ async function deployChoiceMainStates(browser) {
   for (const [k, word] of [['timed_out', 'timed out'], ['lost_track', 'lost track'], ['failed', 'failed']]) {
     r = await read({}, 'ccccccc', mainSlot({ [k]: true }));
     expect(r.line.endsWith(` ${word}`), `main ${k}: ${r.line}`);
+    r = await read({}, 'aaaaaaa', mainSlot({ [k]: true }));
+    expect(r.line.endsWith('current (off)'), `main ${k} on the build live everywhere: ${r.line}`);
   }
-  out.push('deploying when the server runs one, failed states stay pressable');
+  out.push('deploying when the server runs one, failed states stay pressable, but current wins on the live build');
+  r = await read({}, 'ccccccc', mainSlot({ version: 'v853+abc1234' }));
+  expect(r.line === 'v853+abc1234 → v806 roll back', `a hand-deploy name: ${r.line}`);
+  r = await read({}, 'ccccccc', mainSlot({ version: '1234567' }));
+  expect(/ → v806 replace$/.test(r.line), `main on a hash with no tag: ${r.line}`);
+  const tint = await (async () => {
+    const o = await choicePage(browser, { me: 'github' });
+    try {
+      FAKE.setSlots(mainSlot({ version: '1234567' }));
+      await polls(o.page, '/api/monitor/slots', 1, 40000);
+      await choiceOpen(o.page, 'ccccccc');
+      return await o.page.$eval('.bchoice .fitem[data-slot="main"] .bword', (w) => w.className);
+    } finally {
+      await o.context.close();
+    }
+  })();
+  expect(/\bwarn\b/.test(tint), `replace is drawn ${tint}`);
+  out.push('roll back reads hand-deploy names, replace in warn when main has no number');
   const held = await choicePage(browser, { me: 'github' });
   try {
     const { page } = held;
@@ -3072,8 +3105,10 @@ async function deployChoiceMainStates(browser) {
     await choiceOpen(page, 'ccccccc');
     const es = await choiceRead(page);
     expect(/deploying \(off\)$/.test(mainLine(es)) && promotes.length === 1 && parked.length >= 1, `while this page's promote finishes: ${mainLine(es)}, ${promotes.length} answered in the browser, ${parked.length} reloads held`);
+    expect(!FAKE.posts.some((p) => /\/slots\/promote$/.test(p.path)), 'a promote post reached the fake');
+    expect(!aborted.some((a) => /promote/.test(a)), 'a promote request left for another host');
     await page.keyboard.press('Escape');
-    out.push('deploying while this page holds a promote');
+    out.push('deploying while this page holds a promote, whose one post was answered by the in-browser stub and never reached the fake');
   } finally {
     await held.context.close();
   }
@@ -3187,7 +3222,8 @@ async function deployChoiceMainPhone(browser) {
       await page.waitForSelector('#slot-promote[open]', { timeout: 5000 });
       const t0 = await page.evaluate(() => performance.now());
       expect((await page.textContent('#slot-promote-title')) === 'promote v806', `${width}x${height}: main opened ${await page.textContent('#slot-promote-title')}`);
-      const under = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? (e.id || e.className || e.tagName) : ''; }, [g.x, g.y]);
+      const under = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? (e.id || (e.tagName === 'LABEL' || e.closest('label') ? 'LABEL' : e.className || e.tagName)) : ''; }, [g.x, g.y]);
+      expect(!['slot-promote-go', 'slot-promote-voice', 'slot-promote-no'].includes(under) && under !== 'LABEL', `${width}x${height}: the tap on main lies on ${under} of the sheet`);
       await since(page, t0, 600);
       await page.touchscreen.tap(g.x, g.y);
       await since(page, t0, 1200);
@@ -3205,6 +3241,190 @@ async function deployChoiceMainPhone(browser) {
   }
   expect(!FAKE.posts.some((p) => /\/slots\/(deploy|promote)$/.test(p.path) && p.test === 'deployChoiceMainPhone'), 'the phone test posted');
   return out.join('; ');
+}
+
+async function deployChoiceMainHeldArrow(browser) {
+  const out = [];
+  const focused = (page) => page.evaluate(() => document.activeElement.dataset.slot || (document.activeElement.classList.contains('bchoice') ? 'menu' : ''));
+  const hold = async (page, key, n) => {
+    for (let k = 0; k < n; k += 1) await page.keyboard.down(key);
+    await page.keyboard.up(key);
+  };
+  let o = await choicePage(browser, { me: 'github' });
+  try {
+    const { page } = o;
+    await choiceOpen(page, 'ccccccc');
+    await hold(page, 'ArrowDown', 8);
+    expect((await focused(page)) === 'charlie', `held ArrowDown below lands on ${await focused(page)}, want charlie`);
+    await page.keyboard.press('ArrowDown');
+    expect((await focused(page)) === 'charlie', `one press after the hold lands on ${await focused(page)}`);
+    await page.keyboard.press('ArrowDown');
+    expect((await focused(page)) === 'main', `two separate presses land on ${await focused(page)}, want main`);
+    out.push('opened below, a held ArrowDown stops at charlie and two presses reach main');
+  } finally {
+    await o.context.close();
+  }
+  o = await choicePage(browser, { me: 'github' }, { viewport: { width: 1280, height: 800 } });
+  try {
+    const { page } = o;
+    await page.$eval('.dpsec .pane', (p) => { p.scrollTop = p.scrollHeight; });
+    await frames(page);
+    await choiceOpen(page, 'ccccccc');
+    const above = await page.evaluate(() => document.querySelector('.bchoice').firstElementChild.dataset.slot === 'main');
+    expect(above, 'the choice did not open above');
+    await hold(page, 'ArrowUp', 8);
+    expect((await focused(page)) === 'charlie', `held ArrowUp above lands on ${await focused(page)}, want charlie`);
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    expect((await focused(page)) === 'main', `two separate presses above land on ${await focused(page)}, want main`);
+    out.push('opened above, a held ArrowUp stops at charlie and two presses reach main');
+  } finally {
+    await o.context.close();
+  }
+  return out.join(', ');
+}
+
+async function deployChoiceMainEdge(browser) {
+  const out = [];
+  const focused = (page) => page.evaluate(() => document.activeElement.dataset.slot || (document.activeElement.classList.contains('bchoice') ? 'menu' : ''));
+  const busy = (names) => (s) => ({ ...s, slots: s.slots.map((x) => (names.includes(x.slot) ? { ...x, version: '', running: true, asked: 'v690', at: FAKE.at(30) } : x)) });
+  let o = await choicePage(browser, { me: 'github' });
+  try {
+    const { page } = o;
+    FAKE.setSlots(busy(['alpha']));
+    await polls(page, '/api/monitor/slots', 1, 40000);
+    await choiceOpen(page, 'ccccccc');
+    expect((await focused(page)) === 'charlie', `with one slot open, focus starts on ${await focused(page)}`);
+    for (const k of ['ArrowDown', 'ArrowUp', 'ArrowDown']) await page.keyboard.press(k);
+    expect((await focused(page)) === 'charlie', `Down, Up, Down lands on ${await focused(page)}`);
+    await page.keyboard.press('ArrowDown');
+    expect((await focused(page)) === 'main', `a second Down right after lands on ${await focused(page)}`);
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(1600);
+    await page.keyboard.press('ArrowDown');
+    expect((await focused(page)) === 'charlie', `a second Down after 1.6 s lands on ${await focused(page)}`);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowDown');
+    expect((await focused(page)) === 'charlie', `an arm cleared by Home still crossed: ${await focused(page)}`);
+    out.push('with one slot open, Down Up Down, a late second Down and an arm cleared by another key all stay on charlie');
+    await page.keyboard.press('Escape');
+    FAKE.setSlots(busy(['alpha', 'charlie']));
+    await polls(page, '/api/monitor/slots', 1, 40000);
+    await choiceOpen(page, 'ccccccc');
+    expect((await focused(page)) === 'menu', `with no slot open, focus starts on ${await focused(page)}`);
+    for (let k = 0; k < 6; k += 1) await page.keyboard.down('ArrowDown');
+    await page.keyboard.up('ArrowDown');
+    expect((await focused(page)) === 'menu', `a held Down from the menu lands on ${await focused(page)}`);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    expect((await focused(page)) === 'main', `two presses from the menu land on ${await focused(page)}`);
+    out.push('from the menu a held Down never reaches main, two presses do');
+    await page.keyboard.press('Escape');
+  } finally {
+    await o.context.close();
+  }
+  return out.join(', ');
+}
+
+async function deployChoiceMainPhoneWalk(browser) {
+  const out = [];
+  for (const [width, height] of [[390, 844], [375, 548]]) {
+    FAKE.reset({ me: 'github' });
+    FAKE.setDeploys((d0) => { const d = tagged()(d0); return { ...d, machines: d.machines.map((m, i) => (i === 0 ? { ...m, pages: { ...m.pages, releases: [...m.pages.releases, ...Array.from({ length: 16 }, (_, k) => ({ seq: -1 - k, build: `e${k.toString(16)}`.padEnd(7, '0'), published_at: FAKE.at(86400 * (2 + k)), listed: 30, present: 30, bytes: 1000, new_files: 1, new_bytes: 10, current: false }))] } } : m)) }; });
+    const { context, page, errors } = await open(browser, '#tab=deploys', { viewport: { width, height }, hasTouch: true, isMobile: true });
+    try {
+      await page.waitForSelector('#dp-builds .bdep:not(:disabled)', { timeout: 20000 });
+      await page.waitForFunction(() => !document.querySelector('header.top.wait'), null, { timeout: 5000 });
+      await page.waitForTimeout(700);
+      const sel = '#dp-builds tr[data-build="ccccccc"] .bdep';
+      const openAt = async (top) => {
+        await page.evaluate(([s, t]) => {
+          const pane = document.querySelector('.dpsec .pane');
+          pane.scrollTop += document.querySelector(s).getBoundingClientRect().top - t;
+        }, [sel, top]);
+        await frames(page, 3);
+        return page.evaluate((s) => {
+          const pane = document.querySelector('.dpsec .pane');
+          const b = document.querySelector(s);
+          const r = b.getBoundingClientRect(), pr = pane.getBoundingClientRect();
+          if (r.top < pr.top || r.bottom > Math.min(pr.bottom, innerHeight)) return null;
+          b.click();
+          return Math.round(r.bottom);
+        }, sel);
+      };
+      const sheet = await (async () => {
+        const at = await openAt(await page.$eval('.dpsec .pane', (x) => x.getBoundingClientRect().top + 8));
+        await page.waitForSelector('.bchoice:popover-open', { timeout: 5000 });
+        await page.waitForTimeout(550);
+        await page.evaluate(() => document.querySelector('.bchoice .fitem[data-slot="main"]').click());
+        await page.waitForSelector('#slot-promote[open]', { timeout: 5000 });
+        const box = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; };
+        const got = await page.evaluate(() => { const R = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; }; return { go: R(document.getElementById('slot-promote-go')), label: R(document.querySelector('#slot-promote label')), top: document.getElementById('slot-promote').getBoundingClientRect().top }; });
+        await page.click('#slot-promote-no');
+        await page.waitForFunction(() => !document.getElementById('slot-promote').open, null, { timeout: 5000 });
+        return { ...got, at, box };
+      })();
+      const bad = [];
+      let tried = 0, opened = 0;
+      for (let top = 0; top <= height; top += 16) {
+        await page.waitForTimeout(80);
+        const b = await openAt(top);
+        if (b === null) continue;
+        tried += 1;
+        await page.waitForTimeout(120);
+        const m = await page.evaluate(() => { const e = document.querySelector('.bchoice:popover-open .fitem[data-slot="main"]'); if (!e) return null; const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, off: e.disabled }; });
+        if (!m) continue;
+        opened += 1;
+        const pts = [[(m.l + m.r) / 2, (m.t + m.b) / 2], [m.l + 1, m.t + 1], [m.r - 1, m.t + 1], [m.l + 1, m.b - 1], [m.r - 1, m.b - 1]];
+        const inside = (q, [x, y]) => x >= q.l && x <= q.r && y >= q.t && y <= q.b;
+        for (const pt of pts) {
+          if (inside(sheet.go, pt)) { bad.push(`button bottom ${b}: main ${pt.map(Math.round)} on send`); break; }
+          if (inside(sheet.label, pt)) { bad.push(`button bottom ${b}: main ${pt.map(Math.round)} on include voice`); break; }
+        }
+        await page.keyboard.press('Escape');
+        await frames(page);
+      }
+      expect(tried > 4 && opened > 0, `${width}x${height}: only ${tried} positions tried, ${opened} opened`);
+      expect(!bad.length, `${width}x${height}: ${bad.slice(0, 4).join(' | ')}`);
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+      out.push(`${width}x${height}: ${opened} of ${tried} row positions opened, main never on send or include voice (sheet top ${Math.round(sheet.top)})`);
+    } finally {
+      await context.close();
+    }
+  }
+  expect(!FAKE.posts.some((p) => /\/slots\/(deploy|promote)$/.test(p.path) && p.test === 'deployChoiceMainPhoneWalk'), 'the walk posted');
+  return out.join('; ');
+}
+
+async function deployChoicePressComparesDrawn(browser) {
+  const { context, page, errors } = await choicePage(browser, { me: 'github' });
+  try {
+    const out = [];
+    for (const [slot, field, fake] of [['main', '.bver', 'v845 → v806'], ['main', '.bword', 'promote '], ['alpha', '.bver', 'v698 → v806'], ['charlie', '.bword', 'deploy ']]) {
+      await choiceOpen(page, 'ccccccc');
+      await page.waitForTimeout(550);
+      const r = await page.evaluate(([sl, f, v]) => {
+        const b = document.querySelector(`.bchoice .fitem[data-slot="${sl}"]`);
+        const was = b.querySelector(f).textContent;
+        b.querySelector(f).textContent = v;
+        b.click();
+        const opened = [...document.querySelectorAll('dialog[open]')].map((d) => d.id).join(',');
+        const back = b.querySelector(f).textContent;
+        b.click();
+        return { opened, again: [...document.querySelectorAll('dialog[open]')].map((d) => d.id).join(','), restored: back === was };
+      }, [slot, field, fake]);
+      expect(!r.opened && !r.again && r.restored, `${slot} ${field} drawn as "${fake}": ${JSON.stringify(r)}`);
+      await page.keyboard.press('Escape');
+      out.push(`${slot} ${field}`);
+    }
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    expect(!FAKE.posts.some((p) => p.test === 'deployChoicePressComparesDrawn'), 'the test posted');
+    return `a press refuses, redraws and re-arms when the drawn ${out.join(', ')} differ from live`;
+  } finally {
+    await context.close();
+  }
 }
 
 const FROZEN = { slotInfo: 'bf90b60df943a99e', deploySlot: 'b0718588e00f667a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '131718960e17f100', slotStrip: '41f2ec032d6517a5', pickRows: 'b0836d7f24d16cb0', placePicker: '3c83c462d5aaec3b', openPicker: 'dbc9eb9bbc89a9b5', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: '2c3dded3dd04bfa0', loadDeploys: 'ece7a36def2e2962', note: '1a0f60a846f7fe62', openSlotDeploy: '9cc13df8c18c6732', openPromote: '1f1198507857c171', sendJson: 'e74b0d95d2644c67' };
@@ -3382,6 +3602,10 @@ const NEW = [
   { name: 'deployChoiceTabSwitch', fn: deployChoiceTabSwitch },
   { name: 'deployChoiceMainStates', fn: deployChoiceMainStates },
   { name: 'deployChoiceMainKeys', fn: deployChoiceMainKeys },
+  { name: 'deployChoiceMainHeldArrow', fn: deployChoiceMainHeldArrow },
+  { name: 'deployChoiceMainEdge', fn: deployChoiceMainEdge },
+  { name: 'deployChoicePressComparesDrawn', fn: deployChoicePressComparesDrawn },
+  { name: 'deployChoiceMainPhoneWalk', fn: deployChoiceMainPhoneWalk },
   { name: 'deployChoiceMainPhone', fn: deployChoiceMainPhone },
   { name: 'deployChoiceRefusesAround', fn: deployChoiceRefusesAround },
   { name: 'deployChoiceInView', fn: deployChoiceInView },

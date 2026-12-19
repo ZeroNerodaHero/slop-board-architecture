@@ -5833,7 +5833,7 @@
   const BUILD_HEX = /^[0-9a-f]{7,40}$/;
   const PREVIEW_SLOTS = ['alpha', 'beta', 'charlie'];
   const CHOICE_SLOTS = [...PREVIEW_SLOTS, 'main'];
-  let choiceEdge = '';
+  let choiceEdge = null;
   let choiceEl = null;
   let choiceRow = null;
   let choiceAt = 0;
@@ -5876,7 +5876,7 @@
     }), mainEntry(build, version, why, main, info, runs)];
   }
 
-  const vnum = (v) => (/^v[1-9]\d{0,6}$/.test(v || '') ? Number(v.slice(1)) : 0);
+  const vnum = (v) => { const m = /^v([1-9]\d{0,6})(?:\+[0-9a-z]+)?$/.exec(v || ''); return m ? Number(m[1]) : 0; };
 
   function mainEntry(build, version, why, s, info, runs) {
     const now = s ? runs(s) : '—';
@@ -5885,11 +5885,12 @@
     const w = slotStatus(s, info);
     if (dp.busy.main || w.word === 'deploying') return { ...e, word: 'deploying', g: 'busy' };
     if (!version) return { ...e, word: why };
-    if (['lost track', 'timed out', 'failed'].includes(w.word)) return { ...e, word: w.word, g: w.g, ok: true };
     const on = !!s.version && !!s.commit && (s.commit.startsWith(build) || build.startsWith(s.commit));
-    if (runsAlready('main', version) || on || liveEverywhere(build, dp.data)) return { ...e, shown: now, word: 'current', g: 'up' };
-    const back = !!vnum(s.version) && vnum(version) < vnum(s.version);
-    return { ...e, word: back ? 'roll back' : 'promote', g: back ? 'warn' : 'go', ok: true };
+    if (liveEverywhere(build, dp.data) || runsAlready('main', version) || on) return { ...e, shown: now, word: 'current', g: 'up' };
+    if (['lost track', 'timed out', 'failed'].includes(w.word)) return { ...e, word: w.word, g: w.g, ok: true };
+    const from = vnum(now), to = vnum(version);
+    if (!from || !to || from === to) return { ...e, word: 'replace', g: 'warn', ok: true };
+    return { ...e, word: to < from ? 'roll back' : 'promote', g: to < from ? 'warn' : 'go', ok: true };
   }
 
   const choiceWrap = (build) => [...document.querySelectorAll('#dp-builds .bdepw')].find((w) => w.dataset.build === build) || null;
@@ -5912,25 +5913,50 @@
         word.className = cls;
       }
     }
+    if (changed) choiceEdge = null;
     if (choiceEl && document.activeElement && document.activeElement.disabled && choiceEl.contains(document.activeElement)) choiceEl.focus({ preventScroll: true });
     return changed;
   }
 
-  function placeChoice(btn, menu) {
+  const SHEET = matchMedia('(max-width: 767px)');
+
+  function sheetTop() {
+    const d = document.getElementById('slot-promote');
+    if (!SHEET.matches || !d) return innerHeight;
+    const c = d.cloneNode(true);
+    c.style.cssText = 'display: block; position: fixed; visibility: hidden; left: 0; bottom: 0; pointer-events: none';
+    document.body.append(c);
+    const h = c.offsetHeight;
+    c.remove();
+    return innerHeight - h;
+  }
+
+  function placeChoice(btn, menu, lifted) {
     const r = btn.getBoundingClientRect();
     const w = menu.offsetWidth, h = menu.offsetHeight;
+    const main = menu.querySelector('.fitem[data-slot="main"]');
+    const mainB = main.offsetHeight + 4;
+    const floor = Math.min(innerHeight - 8, sheetTop() - 8);
+    const fitsBelow = r.bottom + 4 + h <= innerHeight - 8, fitsAbove = r.top - 4 - h >= 8;
     menu.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - 8 - w))}px`;
-    if (r.bottom + 4 + h <= innerHeight - 8) {
-      menu.style.top = `${r.bottom + 4}px`;
-      return 'below';
-    }
-    if (r.top - 4 - h >= 8) {
+    const above = () => {
       menu.append(...[...menu.children].reverse());
       menu.style.top = `${r.top - 4 - h}px`;
       return 'above';
+    };
+    if (fitsBelow && r.bottom + 4 + h <= floor) {
+      menu.style.top = `${r.bottom + 4}px`;
+      return 'below';
     }
-    return '';
+    if (fitsAbove && r.top - 4 <= floor) return above();
+    if (fitsAbove && r.top - 4 - h + mainB <= floor) return above();
+    const pane = btn.closest('.pane');
+    const lift = r.top - 4 - h + mainB - floor;
+    const room = pane ? r.top - lift - pane.getBoundingClientRect().top : -1;
+    return !lifted && lift > 0 && floor - mainB >= 8 && room >= 0 ? { lift } : '';
   }
+
+
 
   function unmarkChoice() {
     const tr = choiceRow;
@@ -5964,32 +5990,30 @@
     const at = document.activeElement;
     const toward = items.indexOf(items.find((b) => b.dataset.slot === 'main')) === 0 ? 'ArrowUp' : 'ArrowDown';
     const go = (b) => { if (b) b.focus({ preventScroll: true }); };
+    const armed = choiceEdge;
+    choiceEdge = null;
     if (e.key === 'Home' || e.key === 'End') {
-      choiceEdge = '';
       go(e.key === 'Home' ? slots[0] : slots[slots.length - 1]);
       return;
     }
     if (main && at === main) {
-      choiceEdge = '';
       if (e.key !== toward) go(toward === 'ArrowDown' ? slots[slots.length - 1] : slots[0]);
       return;
     }
     const i = slots.indexOf(at);
     const next = i < 0 ? (e.key === 'ArrowDown' ? slots[0] : slots[slots.length - 1]) : slots[i + (e.key === 'ArrowDown' ? 1 : -1)];
     if (next) {
-      choiceEdge = '';
       go(next);
       return;
     }
-    if (e.key !== toward || !main) return;
-    const edge = `${e.key}|${i < 0 ? 'menu' : at.dataset.slot}`;
-    if (choiceEdge === edge) {
-      choiceEdge = '';
-      go(main);
-    } else {
-      choiceEdge = edge;
+    if (e.key !== toward || !main || e.repeat) {
+      if (e.repeat && armed && armed.key === e.key && armed.on === at) choiceEdge = armed;
+      return;
     }
+    if (armed && armed.key === e.key && armed.on === at && performance.now() - armed.t < 1500) go(main);
+    else choiceEdge = { key: e.key, on: at, t: performance.now() };
   }
+
 
 
   const heldBuild = (build) => !!dp.data && dp.data.machines.some((m) => m.pages && m.pages.releases.some((r) => r.build === build));
@@ -6004,9 +6028,13 @@
       return;
     }
     const slot = CHOICE_SLOTS.find((x) => x === b.dataset.slot);
+    if (patchChoice(build)) {
+      choiceAt = performance.now();
+      return;
+    }
     const now = slot ? choiceEntries(build).find((x) => x.slot === slot) : null;
     if (!now || !now.ok || !now.version || now.version !== b.dataset.version) {
-      patchChoice(build);
+      choiceEdge = null;
       choiceAt = performance.now();
       return;
     }
@@ -6052,7 +6080,9 @@
       b.append(el('span', 'bslot', slot), el('span', 'bver mono dim'), el('span', 'tint bword'));
       menu.append(b);
     }
+    menu.addEventListener('focusin', (ev) => { if (choiceEdge && choiceEdge.on !== ev.target) choiceEdge = null; });
     menu.addEventListener('keydown', (ev) => {
+      if (choiceEdge && ev.key !== choiceEdge.key) choiceEdge = null;
       if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) {
         ev.preventDefault();
         stepChoice(ev);
@@ -6063,17 +6093,21 @@
       }
     });
     choiceEl = menu;
-    choiceEdge = '';
+    choiceEdge = null;
     dp.choice = build;
     patchChoice(build);
     dp.built.append(menu);
     menu.showPopover();
-    const side = placeChoice(btn, menu);
-    if (!side) {
+    const side = placeChoice(btn, menu, !!e.lifted);
+    if (!side || typeof side === 'object') {
       menu.hidePopover();
       menu.remove();
       choiceEl = null;
       dp.choice = '';
+      if (side && pane) {
+        pane.scrollTop += side.lift;
+        requestAnimationFrame(() => requestAnimationFrame(() => { if (!dp.choice && !document.querySelector('dialog[open]') && !dp.picker) openChoice({ detail: 0, lifted: true }, build); }));
+      }
       return;
     }
     choiceRow = tr;
