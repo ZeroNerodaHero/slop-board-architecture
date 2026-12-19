@@ -35,6 +35,8 @@ jobs:
 
       - run: npm ci --ignore-scripts
 
+      - run: npx tsc --noEmit
+
       - run: node --test --experimental-strip-types tests/shield-vectors.test.ts tests/shield-envelope.test.ts
 
       - run: npm test
