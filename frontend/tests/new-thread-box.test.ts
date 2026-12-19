@@ -178,7 +178,7 @@ test('clear media and the voice x clear an old error, like a file x does', () =>
 })
 
 test('on phones the footer band above the buttons is the one-line notice slot', () => {
-  assert.match(dialog, /px-2\.5 py-3 max-md:gap-1 max-md:pt-1 lg:grid/)
+  assert.match(dialog, /px-4 py-3 max-md:gap-1 max-md:pt-1 lg:grid/)
   assert.match(dialog, /<div className="flex h-\[30px\] w-full min-w-0 items-center justify-center">\s*<div\s+id="thread-notice"/)
 })
 
