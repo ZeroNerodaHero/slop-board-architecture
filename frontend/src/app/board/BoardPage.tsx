@@ -46,12 +46,14 @@ export function BoardColumn({
   archivedPage,
   open,
   tuck = false,
+  tools,
   children
 }: {
   board: Board
   archivedPage: boolean
   open: boolean
   tuck?: boolean
+  tools?: ReactNode
   children: ReactNode
 }) {
   const slug = board.slug
@@ -147,18 +149,21 @@ export function BoardColumn({
       {!open && <BoardHead board={board} archived={archivedPage} />}
       {!open && (
         <div ref={toolbar} id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-2.5 max-md:py-2.5">
-          <Button
-            id="board-new-thread"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setSeedFile(null)
-              setComposerOpen(true)
-            }}
-            className={cn('ml-auto shrink-0', drop.over && 'border-primaryBlue text-primaryBlue')}
-          >
-            {drop.over ? 'drop file' : 'new thread'}
-          </Button>
+          <div className="ml-auto flex shrink-0 items-center gap-2 max-md:gap-2.5">
+            {tools}
+            <Button
+              id="board-new-thread"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setSeedFile(null)
+                setComposerOpen(true)
+              }}
+              className={cn('shrink-0', drop.over && 'border-primaryBlue text-primaryBlue')}
+            >
+              {drop.over ? 'drop file' : 'new thread'}
+            </Button>
+          </div>
         </div>
       )}
       {listView ? <BoardList slug={slug} cards={shown} color={color} total={threads.failure ? null : threads.cards.length} /> : <div className={cn(open && 'flex min-h-0 flex-1 flex-col')}>{children}</div>}

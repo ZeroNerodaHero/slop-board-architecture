@@ -113,10 +113,15 @@ export function BoardStage() {
       boardHead
       titleId={titleId}
       title={title}
-      titleNext={open ? undefined : <ViewMenu archived={archive} shown={cards.length} total={total} />}
     >
       <div className={STAGE}>
-        <BoardColumn board={board} archivedPage={archive} open={open && !mobile} tuck={open && mobile}>
+        <BoardColumn
+          board={board}
+          archivedPage={archive}
+          open={open && !mobile}
+          tuck={open && mobile}
+          tools={open ? undefined : <ViewMenu archived={archive} shown={cards.length} total={total} />}
+        >
           <ThreadSidebar
             board={board}
             active={cards}
