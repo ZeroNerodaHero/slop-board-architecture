@@ -97,6 +97,20 @@ rm "$D/edge/scripts/other.sh"
 code=0; sync v901 >/dev/null 2>&1 || code=$?
 is_eq "a deleted file no tag lacks is refused" "$code" 5
 g "$D/edge" checkout -q -- .
+echo added > "$D/work/scripts/added.sh"
+g "$D/work" add scripts/added.sh
+g "$D/work" commit -q -m "add scripts/added.sh"
+g "$D/work" tag v902
+g "$D/work" push -q origin main v902
+sync v902 >/dev/null 2>&1 || bad "v902"
+rm "$D/edge/scripts/added.sh"
+code=0; out="$(sync v902 2>&1)" || code=$?
+is_eq "a deleted file an older tag lacks is refused" "$code" 5
+is_eq "the deletion is kept" "$( [ -e "$D/edge/scripts/added.sh" ] && echo present || echo missing )" "missing"
+is_eq "HEAD did not move on deleted file" "$(head_of)" "$(commit_of v902)"
+out="$(sync v900 2>&1)" || bad "missing file target also lacks ($out)"
+has "missing file target also lacks is put back" "$out" "put back 1 files an interrupted checkout left half written"
+is_eq "HEAD moved to target lacking the file" "$(head_of)" "$(commit_of v900)"
 
 echo "== a tag origin does not have is refused"
 code=0; out="$(sync v999 2>&1)" || code=$?

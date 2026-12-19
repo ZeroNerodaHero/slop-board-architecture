@@ -59,10 +59,12 @@ changed_paths() {
 }
 
 written_by_git() {
-  local p="$1" have="" c
-  if [ -e "$p" ] || [ -L "$p" ]; then
-    have="$(git hash-object -- "$p" 2>/dev/null)" || return 1
+  local p="$1" have c
+  if [ ! -e "$p" ] && [ ! -L "$p" ]; then
+    [ -z "$(git rev-parse -q --verify "$want:$p" 2>/dev/null || true)" ] && return 0
+    return 1
   fi
+  have="$(git hash-object -- "$p" 2>/dev/null)" || return 1
   for c in "$want" $(git for-each-ref --sort=-creatordate --count=30 --format='%(objectname)' refs/tags); do
     [ "$(git rev-parse -q --verify "$c:$p" 2>/dev/null || true)" = "$have" ] && return 0
   done
