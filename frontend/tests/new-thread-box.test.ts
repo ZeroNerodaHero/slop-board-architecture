@@ -225,15 +225,18 @@ test('clear media and the voice x clear an old error, like a file x does', () =>
   assert.match(dialog, /onCalm=\{\(\) => draft\.setFlash\(null\)\}/)
 })
 
-test('on phones the footer band above the buttons is the one-line notice slot', () => {
-  assert.match(dialog, /px-4 py-3 max-md:gap-1 max-md:pt-1 lg:grid/)
-  assert.match(dialog, /<div className="flex h-\[30px\] w-full min-w-0 items-center justify-center">\s*<div\s+id="thread-notice"/)
+test('on phones the status line takes a row only when it always has words, and floats above the buttons otherwise', () => {
+  assert.match(dialog, /const localOnly = typeof me !== 'string'/)
+  assert.match(dialog, /localOnly && 'max-md:gap-1 max-md:pt-1'/)
+  assert.match(dialog, /'flex h-\[30px\] w-full min-w-0 items-center justify-center',\s+!localOnly && 'max-lg:pointer-events-none max-lg:absolute max-lg:inset-x-0 max-lg:top-0 max-lg:h-6 max-lg:-translate-y-1\/2[^']*'\s+\)\}\s+>\s*<div\s+id="thread-notice"/)
+  assert.match(dialog, /!localOnly && 'max-lg:h-6 max-lg:rounded-control max-lg:border max-lg:border-primaryStroke max-lg:bg-backgroundSecondary max-lg:px-2.5 max-lg:empty:hidden'/)
+  assert.match(dialog, /\{localOnly && \(\s+<span className="inline-flex items-center gap-1.5">/)
 })
 
 test('the fields scroll and the buttons stay pinned when the sheet is short', () => {
   assert.match(dialog, /<form\s+className="flex min-h-0 flex-col \[html\[data-keyboard\]_&\]:shrink-0"/)
   assert.match(dialog, /<div className="min-h-0 overflow-y-auto overscroll-contain \[html\[data-keyboard\]_&\]:shrink-0 \[html\[data-keyboard\]_&\]:overflow-visible lg:grid lg:h-\[460px\]/)
-  assert.match(dialog, /"relative flex shrink-0 flex-col items-center gap-2 border-t border-primaryStroke px-4/)
+  assert.match(dialog, /'relative flex shrink-0 flex-col items-center gap-2 border-t border-primaryStroke px-4 py-3'/)
 })
 
 test('the greentext hint is gone and ?format sits at the end of the post as row', () => {
