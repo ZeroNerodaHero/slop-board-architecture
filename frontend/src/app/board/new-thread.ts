@@ -10,6 +10,10 @@ export interface LeadFile {
   file: { name: string }
 }
 
+export const THREAD_IMAGES = 4
+
+export const ONE_CLIP = 'one file or voice clip'
+
 export const ONE_FILE_NOTICE = 'only one file can go with the images'
 
 export function threadFileError(files: readonly { kind: string }[]): string | null {

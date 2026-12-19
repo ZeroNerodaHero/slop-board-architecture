@@ -25,7 +25,11 @@ const PICTURE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
 
 export const PICTURE_ACCEPT = PICTURE_TYPES.join(',')
 
-export const FILE_ACCEPT = 'video/*,.txt,text/plain,.pdf,application/pdf'
+export const VIDEO_ACCEPT = 'video/*'
+
+export const DOC_ACCEPT = '.txt,text/plain,.pdf,application/pdf'
+
+export const FILE_ACCEPT = `${VIDEO_ACCEPT},${DOC_ACCEPT}`
 
 export const BOARD_ACCEPT = `${PICTURE_ACCEPT},${FILE_ACCEPT}`
 

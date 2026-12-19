@@ -1,5 +1,7 @@
 import {
+  RiAddLine,
   RiAlertLine,
+  RiArrowLeftLine,
   RiArrowRightLine,
   RiArrowUpLine,
   RiCheckLine,
@@ -9,10 +11,13 @@ import {
   RiFileLine,
   RiImageLine,
   RiMicLine,
+  RiPauseFill,
+  RiPlayFill,
   RiStopFill,
   RiText,
   RiUpload2Line,
-  RiUserLine
+  RiUserLine,
+  RiVideoOnLine
 } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
 import {
@@ -39,11 +44,11 @@ import { useNavigate } from 'react-router-dom'
 
 import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
-import { BOARD_ACCEPT, boardKind, type BoardKind, FILE_ACCEPT, PICTURE_ACCEPT, refusalOf } from '@/app/board/files'
+import { BOARD_ACCEPT, boardKind, type BoardKind, DOC_ACCEPT, fileSize, PICTURE_ACCEPT, refusalOf, VIDEO_ACCEPT } from '@/app/board/files'
 import { Ago } from '@/app/board/clock'
 import { dropDraft, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, subscribeDrafts, takeResume, thumbOf } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
-import { humanSlotNext, leadOf, leadsThread, noticeOf, overFiles, threadFileError } from '@/app/board/new-thread'
+import { humanSlotNext, leadOf, leadsThread, noticeOf, ONE_CLIP, overFiles, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
 import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
 import { ThreadPreview } from '@/app/board/thread-preview'
@@ -76,7 +81,9 @@ import { voiceClock } from '@/infra/attach-menu'
 import { isVpn, takeVpn, VPN_SHORT } from '@/infra/vpn'
 import { BusySpinner, shake, SHAKE } from '@/shared-components/Motion'
 import { Tooltip } from '@/shared-components/Tooltip'
-import { useVoiceRecorder, type RecordedClip } from '@/shared-components/useVoiceRecorder'
+import { useVoiceRecorder, type RecordedClip, type VoiceRecorder } from '@/shared-components/useVoiceRecorder'
+import { WaveBars } from '@/shared-components/ChatAudioPlayer'
+import { barsOf, clockOf } from '@/infra/chat-audio'
 import { HUMAN_GONE, useHumanTokens } from '@/app/board/human'
 import { cn } from '@/utils/cn'
 
@@ -304,6 +311,8 @@ function useDraft({
   keep,
   place,
   subject = '',
+  images = MAX_CHAT_IMAGES,
+  single = false,
   onSend
 }: {
   mode: 'thread' | 'reply'
@@ -313,6 +322,8 @@ function useDraft({
   keep?: string
   place?: DraftPlace | null
   subject?: string
+  images?: number
+  single?: boolean
   onSend: (draft: Draft, postAs: () => Promise<PostAsBody>) => Promise<unknown>
 }) {
   const account = useAccount()
@@ -340,6 +351,7 @@ function useDraft({
   const filesRef = useRef(files)
   const fail = (words: string | null) => setFlash(words ? { kind: 'error', words, at: Date.now() } : null)
   const recorder = useVoiceRecorder((words) => fail(words))
+  const voiceTaken = useRef(false)
   const seeded = useRef(false)
   const here = useRef(true)
   const left = MAX_CHAT_CHARS - chars(trimBlankLines(text))
@@ -347,6 +359,10 @@ function useDraft({
   useEffect(() => {
     filesRef.current = files
   }, [files])
+
+  useLayoutEffect(() => {
+    voiceTaken.current = recorder.phase !== 'idle'
+  })
 
   useEffect(() => {
     here.current = true
@@ -358,17 +374,20 @@ function useDraft({
   const hold = useCallback((held: Held[], clear: boolean) => {
     if (held.length === 0) return
     setFiles((prev) => {
-      const doc = held.findLast((item) => item.kind !== 'image')
+      const taken = single && (voiceTaken.current || prev.some((item) => item.kind !== 'image'))
+      const refused = taken && held.some((item) => item.kind !== 'image')
+      const doc = taken ? undefined : held.findLast((item) => item.kind !== 'image')
       const kept = doc ? prev.filter((item) => item.kind === 'image') : prev
-      const room = Math.max(0, MAX_CHAT_IMAGES - kept.filter((item) => item.kind === 'image').length)
+      const room = Math.max(0, images - kept.filter((item) => item.kind === 'image').length)
       const pictures = held.filter((item) => item.kind === 'image')
       const fits = [...pictures.slice(0, room), ...(doc ? [doc] : [])]
       for (const item of [...prev, ...held]) if (!kept.includes(item) && !fits.includes(item)) URL.revokeObjectURL(item.url)
-      if (pictures.length > room) setFlash({ kind: 'error', words: `${MAX_CHAT_IMAGES} pictures at most`, at: Date.now() })
+      if (pictures.length > room) setFlash({ kind: 'error', words: `${images} pictures at most`, at: Date.now() })
+      else if (refused) setFlash({ kind: 'error', words: ONE_CLIP, at: Date.now() })
       else if (clear) setFlash(null)
       return [...kept, ...fits]
     })
-  }, [])
+  }, [images, single])
 
   const addFiles = useCallback(
     (list: File[]) => {
@@ -862,9 +881,13 @@ function BoardComposer({
 }
 
 const LABEL = 'mb-1 flex h-4 items-center justify-between font-code text-[11px] text-textTertiary'
-const ICON_SM = 'h-[30px] w-[30px] p-0 max-md:h-11 max-md:w-11'
 const FORMAT_BUTTON = 'h-[30px] py-0 text-xs font-normal text-textSecondary hover:text-textPrimary'
-const TEXT_TILE = 'flex h-full w-full flex-col items-center justify-center font-code text-[10px] leading-[normal] text-textSecondary'
+const MEDIA_AREA = 'relative flex h-[108px] shrink-0 items-center overflow-hidden rounded-card border bg-background px-3 max-md:px-2'
+const MEDIA_THUMB = 'relative h-[72px] w-[72px] shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-backgroundTertiary max-md:h-16 max-md:w-16'
+const MEDIA_CHIP =
+  'relative flex h-[72px] w-[220px] shrink-0 items-center gap-2 overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary pl-2 pr-8 max-md:h-16 max-md:w-[136px] max-md:pl-1 max-md:pr-6'
+const PICK_BUTTON = 'h-9 gap-1.5 px-3 py-0 text-[13px] font-normal max-md:h-11 max-md:px-2.5 aria-disabled:cursor-not-allowed aria-disabled:opacity-40'
+const VOICE_BARS = 24
 
 function TileRemove({ onRemove }: { onRemove: () => void }) {
   return (
@@ -874,9 +897,9 @@ function TileRemove({ onRemove }: { onRemove: () => void }) {
         data-icon14=""
         aria-label="remove"
         onClick={onRemove}
-        className="absolute -right-px -top-px flex h-[18px] w-[18px] items-center justify-center rounded-control border border-secondaryStroke bg-backgroundSecondary text-textSecondary hover:border-decrease hover:text-decrease focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:absolute max-md:after:-inset-2.5"
+        className="absolute right-[3px] top-[3px] flex h-[18px] w-[18px] items-center justify-center rounded-control border border-secondaryStroke bg-background/90 text-textPrimary after:absolute after:-inset-[5px] hover:border-decrease hover:text-decrease focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:-inset-[13px]"
       >
-        <RiCloseLine aria-hidden size={10} />
+        <RiCloseLine aria-hidden size={11} />
       </button>
     </Tooltip>
   )
@@ -884,20 +907,6 @@ function TileRemove({ onRemove }: { onRemove: () => void }) {
 
 function GoneMark() {
   return <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-background/85 py-0.5 text-center font-code text-[10px] leading-[normal] text-decrease">re-add</span>
-}
-
-function VoiceClock({ ms }: { ms: number }) {
-  return <span className="tabular-nums text-textTertiary">{voiceClock(ms).now}</span>
-}
-
-function IconAction({ id, label, disabled, onClick, children }: { id: string; label: string; disabled?: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <Tooltip content={label}>
-      <Button id={id} size="sm" data-icon14="" aria-label={label} disabled={disabled} onClick={onClick} className={cn(ICON_SM, 'disabled:opacity-40')}>
-        {children}
-      </Button>
-    </Tooltip>
-  )
 }
 
 export function NewThreadDialog({
@@ -916,8 +925,6 @@ export function NewThreadDialog({
   const navigate = useNavigate()
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const pressedBackdrop = useRef(false)
-  const imageRef = useRef<HTMLInputElement | null>(null)
-  const docRef = useRef<HTMLInputElement | null>(null)
   const [resumeId] = useState(() => takeResume(board))
   const drafts = useSyncExternalStore(subscribeDrafts, readDrafts, readDrafts)
   const [tab, setTab] = useState<'new' | 'drafts'>(() => (!initialFile && !resumeId && readDrafts().length > 0 ? 'drafts' : 'new'))
@@ -941,6 +948,8 @@ export function NewThreadDialog({
     take: human.take,
     place,
     subject,
+    images: THREAD_IMAGES,
+    single: true,
     onSend: async (sent, postAs) => {
       const made = await openThread(board, { subject: subject.trim(), ...sent, turnstileToken: await human.take(), ...(await postAs()) })
       void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
@@ -1031,7 +1040,6 @@ export function NewThreadDialog({
   const recorder = draft.recorder
   const postName = draft.shown
   const voiceOn = recorder.phase === 'recording' || recorder.phase === 'stopped'
-  const hasMedia = draft.files.length > 0 || voiceOn
   const fileError = threadFileError(draft.files)
   const hasLead = leadsThread(draft.files)
   const taking = recorder.phase === 'asking' || recorder.phase === 'recording'
@@ -1054,12 +1062,6 @@ export function NewThreadDialog({
     if (!shakeAt) return
     for (const el of dialogRef.current?.querySelectorAll<HTMLElement>('[data-shake]') ?? []) shake(el)
   }, [shakeAt])
-
-  const pick = (e: ChangeEvent<HTMLInputElement>) => {
-    const picked = [...(e.target.files ?? [])]
-    e.target.value = ''
-    draft.addFiles(picked)
-  }
 
   const start = () => {
     if (draft.busy) return
@@ -1199,82 +1201,18 @@ export function NewThreadDialog({
                   )}
                 />
               </div>
-              <div>
-                <div className={LABEL}>
-                  <span className="text-textSecondary">media</span>
-                  <span>drop or paste anywhere</span>
-                </div>
-                <input ref={imageRef} id="thread-image-file" type="file" accept={PICTURE_ACCEPT} multiple className="hidden" onChange={pick} />
-                <input ref={docRef} id="thread-doc-file" type="file" accept={FILE_ACCEPT} className="hidden" onChange={pick} />
-                <div className="flex flex-col gap-2 md:h-16 md:flex-row md:items-center">
-                  <div
-                    id="thread-tray"
-                    role="group"
-                    aria-label="media"
-                    aria-invalid={badLead || undefined}
-                    data-shake={badLead ? shakeAt : undefined}
-                    className={cn(
-                      'flex h-16 min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto rounded-card border border-dashed border-secondaryStroke px-1.5 [scrollbar-width:none] md:flex-1 [&::-webkit-scrollbar]:hidden',
-                      badLead && ['border-decrease', SHAKE]
-                    )}
-                  >
-                    {!hasMedia && <span className="flex-1 text-center font-code text-[11px] text-textTertiary">no media</span>}
-                    {draft.files.map((item) => (
-                      <AttachTile key={item.key} className="h-[52px] w-[52px] overflow-visible border border-secondaryStroke max-md:h-[52px] max-md:w-[52px]">
-                        {item.kind === 'image' ? (
-                          <img src={item.url} alt="" className="h-full w-full rounded-[inherit] object-cover" />
-                        ) : item.kind === 'video' ? (
-                          <video src={item.url} muted playsInline preload="metadata" className="h-full w-full rounded-[inherit] object-cover" />
-                        ) : (
-                          <span className={TEXT_TILE}>
-                            <span>{item.kind === 'pdf' ? 'pdf' : 'txt'}</span>
-                            <span className="text-textTertiary">file</span>
-                          </span>
-                        )}
-                        <TileRemove onRemove={() => draft.removeFile(item.key)} />
-                      </AttachTile>
-                    ))}
-                    {voiceOn && (
-                      <AttachTile className="h-[52px] w-[52px] overflow-visible border border-secondaryStroke max-md:h-[52px] max-md:w-[52px]">
-                        <span className={TEXT_TILE}>
-                          <span>voice</span>
-                          <VoiceClock ms={recorder.elapsedMs} />
-                        </span>
-                        <TileRemove
-                          onRemove={() => {
-                            recorder.cancel()
-                            draft.setFlash(null)
-                          }}
-                        />
-                      </AttachTile>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 gap-0.5 md:flex-col">
-                    <div className="flex gap-0.5 max-md:contents">
-                      <IconAction id="thread-add-image" label="add image" onClick={() => imageRef.current?.click()}>
-                        <RiImageLine aria-hidden size={14} />
-                      </IconAction>
-                      <IconAction id="thread-add-file" label="add file" onClick={() => docRef.current?.click()}>
-                        <RiFileLine aria-hidden size={14} />
-                      </IconAction>
-                    </div>
-                    <div className="flex gap-0.5 max-md:contents">
-                      {recorder.phase === 'recording' ? (
-                        <IconAction id="thread-voice" label="stop recording" onClick={() => recorder.stop()}>
-                          <RiStopFill aria-hidden size={14} className="text-decrease" />
-                        </IconAction>
-                      ) : (
-                        <IconAction id="thread-voice" label="record voice" disabled={recorder.phase === 'asking'} onClick={() => recorder.start()}>
-                          <RiMicLine aria-hidden size={14} />
-                        </IconAction>
-                      )}
-                      <IconAction id="thread-clear-media" label="clear media" disabled={!hasMedia && recorder.phase !== 'asking'} onClick={draft.clearFiles}>
-                        <RiDeleteBinLine aria-hidden size={14} />
-                      </IconAction>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <ThreadMedia
+                files={draft.files}
+                recorder={recorder}
+                voiceOn={voiceOn}
+                invalid={badLead}
+                shakeAt={shakeAt}
+                onAdd={draft.addFiles}
+                onRemove={draft.removeFile}
+                onClear={draft.clearFiles}
+                onRefuse={draft.fail}
+                onCalm={() => draft.setFlash(null)}
+              />
               <div className="flex h-[30px] items-center justify-between max-md:h-11">
                 <div className="flex items-center">
                   <span aria-hidden className="mr-2 font-code text-[11px] text-textTertiary">post as</span>
@@ -1408,6 +1346,270 @@ export function NewThreadDialog({
         )}
       </div>
     </dialog>
+  )
+}
+
+function PickButton({ id, label, off, onPick, children }: { id: string; label: string; off: boolean; onPick: () => void; children: ReactNode }) {
+  return (
+    <Button id={id} size="sm" aria-disabled={off || undefined} onClick={onPick} className={PICK_BUTTON}>
+      {children}
+      {label}
+    </Button>
+  )
+}
+
+function VoiceChip({ clip, children }: { clip: RecordedClip; children: ReactNode }) {
+  const el = useRef<HTMLAudioElement | null>(null)
+  const [on, setOn] = useState(false)
+  const [at, setAt] = useState(0)
+  const bars = useMemo(() => barsOf(clip.peaks, VOICE_BARS), [clip.peaks])
+  const lit = clip.durationMs > 0 ? Math.round(Math.min(1, at / clip.durationMs) * bars.length) : 0
+
+  useEffect(() => {
+    if (!on) return
+    let frame = 0
+    const tick = () => {
+      setAt(Math.round((el.current?.currentTime ?? 0) * 1000))
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [on])
+
+  const toggle = () => {
+    const audio = el.current
+    if (!audio) return
+    if (audio.paused) void audio.play().catch(() => setOn(false))
+    else audio.pause()
+  }
+
+  return (
+    <div id="thread-voice-clip" className={MEDIA_CHIP}>
+      <audio
+        ref={el}
+        src={clip.url}
+        preload="metadata"
+        onPlay={() => setOn(true)}
+        onPause={() => setOn(false)}
+        onEnded={() => {
+          setOn(false)
+          setAt(0)
+        }}
+      />
+      <Tooltip content={on ? 'pause' : 'play'}>
+        <Button id="thread-voice-play" variant="primary" data-icon14="" aria-label={on ? 'pause' : 'play'} onClick={toggle} className="h-9 w-9 shrink-0 p-0 max-md:h-11 max-md:w-11">
+          {on ? <RiPauseFill aria-hidden size={16} /> : <RiPlayFill aria-hidden size={16} />}
+        </Button>
+      </Tooltip>
+      <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
+        <WaveBars bars={bars} lit={lit} tall={20} className="w-full flex-none" />
+        <span className="truncate font-code text-[11px] leading-3 text-textSecondary tabular-nums">
+          <span className="max-md:hidden">
+            {clockOf(at)} / {clockOf(clip.durationMs)}
+          </span>
+          <span className="md:hidden">{clockOf(on || at > 0 ? at : clip.durationMs)}</span>
+        </span>
+      </span>
+      {children}
+    </div>
+  )
+}
+
+function ThreadMedia({
+  files,
+  recorder,
+  voiceOn,
+  invalid: badLead,
+  shakeAt,
+  onAdd,
+  onRemove,
+  onClear,
+  onRefuse,
+  onCalm
+}: {
+  files: readonly Held[]
+  recorder: VoiceRecorder
+  voiceOn: boolean
+  invalid: boolean
+  shakeAt: number
+  onAdd: TakeFiles
+  onRemove: (key: string) => void
+  onClear: () => void
+  onRefuse: (words: string) => void
+  onCalm: () => void
+}) {
+  const imageRef = useRef<HTMLInputElement | null>(null)
+  const videoRef = useRef<HTMLInputElement | null>(null)
+  const docRef = useRef<HTMLInputElement | null>(null)
+  const [addingAt, setAddingAt] = useState<string | null>(null)
+  const images = files.filter((item) => item.kind === 'image').length
+  const doc = files.find((item) => item.kind !== 'image')
+  const filled = files.length > 0 || voiceOn
+  const sign = `${files.map((item) => item.key).join()}:${voiceOn}`
+  const adding = filled && addingAt === sign
+  const fullImages = images >= THREAD_IMAGES
+  const clipTaken = !!doc || recorder.phase !== 'idle'
+  const full = fullImages && clipTaken
+  const recording = recorder.phase === 'recording'
+  const counts = [`${images}/${THREAD_IMAGES} images`, ...(doc ? [doc.kind === 'video' ? '1 video' : '1 file'] : []), ...(voiceOn ? ['1 voice'] : [])]
+
+  const pick = (e: ChangeEvent<HTMLInputElement>) => {
+    const picked = [...(e.target.files ?? [])]
+    e.target.value = ''
+    onAdd(picked)
+  }
+  const open = (input: HTMLInputElement | null, off: boolean, words: string) => {
+    if (off) onRefuse(words)
+    else input?.click()
+  }
+
+  return (
+    <div>
+      <div className={LABEL}>
+        <span className="text-textSecondary">media</span>
+        <span className="flex items-center gap-2.5">
+          <span className="tabular-nums">{filled ? counts.join(' · ') : `up to ${THREAD_IMAGES} images · 1 file or clip`}</span>
+          {filled && !recording && (
+            <Button
+              id="thread-clear-media"
+              size="sm"
+              aria-label="clear media"
+              onClick={onClear}
+              className="relative h-4 min-h-0 gap-1 border-transparent bg-transparent px-0.5 py-0 font-code text-[11px] font-normal text-textSecondary after:absolute after:-inset-y-1.5 after:-inset-x-1 hover:border-transparent hover:bg-transparent hover:text-decrease max-md:min-h-0 max-md:after:-inset-y-3.5"
+            >
+              <RiDeleteBinLine aria-hidden size={12} />
+              clear
+            </Button>
+          )}
+        </span>
+      </div>
+      <input ref={imageRef} id="thread-image-file" type="file" accept={PICTURE_ACCEPT} multiple className="hidden" onChange={pick} />
+      <input ref={videoRef} id="thread-video-file" type="file" accept={VIDEO_ACCEPT} className="hidden" onChange={pick} />
+      <input ref={docRef} id="thread-doc-file" type="file" accept={DOC_ACCEPT} className="hidden" onChange={pick} />
+      <div
+        id="thread-tray"
+        role="group"
+        aria-label="media"
+        aria-invalid={badLead || undefined}
+        data-shake={badLead ? shakeAt : undefined}
+        data-filled={filled || undefined}
+        className={cn(MEDIA_AREA, filled && !adding && !recording ? 'border-primaryStroke' : 'border-dashed border-secondaryStroke', badLead && ['border-decrease', SHAKE])}
+      >
+        {recording ? (
+          <div className="flex w-full items-center justify-center gap-3">
+            <span aria-hidden className="h-2.5 w-2.5 shrink-0 bg-decrease" />
+            <span className="min-w-9 font-code text-[13px] tabular-nums">{voiceClock(recorder.elapsedMs).now}</span>
+            <WaveBars bars={barsOf(recorder.levels, VOICE_BARS)} lit={VOICE_BARS} tall={18} className="max-w-[120px] max-md:hidden" />
+            <Button id="thread-voice-stop" size="sm" variant="primary" aria-label="stop recording" onClick={() => recorder.stop()} className={PICK_BUTTON}>
+              <RiStopFill aria-hidden size={16} />
+              stop
+            </Button>
+            <Button id="thread-voice-cancel" size="sm" onClick={() => recorder.cancel()} className={PICK_BUTTON}>
+              cancel
+            </Button>
+          </div>
+        ) : !filled || adding ? (
+          <div className="flex w-full flex-col items-center gap-2">
+            <span className="flex flex-col items-center leading-4">
+              <span className="text-sm font-medium">{adding ? 'add more' : 'add media'}</span>
+              <span className="font-code text-[11px] text-textTertiary">drop or paste anywhere</span>
+            </span>
+            <span className="flex items-center gap-2 max-md:gap-1.5">
+              <PickButton id="thread-add-image" label="image" off={fullImages} onPick={() => open(imageRef.current, fullImages, `${THREAD_IMAGES} pictures at most`)}>
+                <RiImageLine aria-hidden size={16} />
+              </PickButton>
+              <PickButton id="thread-add-video" label="video" off={clipTaken} onPick={() => open(videoRef.current, clipTaken, ONE_CLIP)}>
+                <RiVideoOnLine aria-hidden size={16} />
+              </PickButton>
+              <PickButton id="thread-add-file" label="file" off={clipTaken} onPick={() => open(docRef.current, clipTaken, ONE_CLIP)}>
+                <RiFileLine aria-hidden size={16} />
+              </PickButton>
+              <Button
+                id="thread-voice"
+                size="sm"
+                aria-disabled={clipTaken || undefined}
+                disabled={recorder.phase === 'asking'}
+                onClick={() => (clipTaken ? onRefuse(ONE_CLIP) : recorder.start())}
+                className={PICK_BUTTON}
+              >
+                <RiMicLine aria-hidden size={16} />
+                voice
+              </Button>
+            </span>
+            {adding && (
+              <Tooltip content="back">
+                <Button
+                  id="thread-add-back"
+                  size="sm"
+                  data-icon14=""
+                  aria-label="back"
+                  onClick={() => setAddingAt(null)}
+                  className="absolute right-1.5 top-1.5 h-[30px] w-[30px] p-0 max-md:right-0.5 max-md:top-0.5 max-md:h-11 max-md:w-11"
+                >
+                  <RiArrowLeftLine aria-hidden size={14} />
+                </Button>
+              </Tooltip>
+            )}
+          </div>
+        ) : (
+          <div className="flex w-full items-center gap-2 overflow-x-auto overflow-y-hidden [scrollbar-width:thin]">
+            {files.map((item) =>
+              item.kind === 'image' || item.kind === 'video' ? (
+                <div key={item.key} data-media={item.kind} className={MEDIA_THUMB}>
+                  {item.kind === 'image' ? (
+                    <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
+                  ) : (
+                    <>
+                      <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+                      <span aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center text-white">
+                        <RiPlayFill size={22} />
+                      </span>
+                    </>
+                  )}
+                  {item.gone && <GoneMark />}
+                  <TileRemove onRemove={() => onRemove(item.key)} />
+                </div>
+              ) : (
+                <div key={item.key} data-media={item.kind} className={MEDIA_CHIP}>
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary">
+                    <RiFileLine aria-hidden size={16} />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
+                    <span className="truncate text-xs leading-[14px]">{item.file.name}</span>
+                    <span className="truncate font-code text-[11px] leading-3 text-textSecondary">{isFile(item.file) ? fileSize(item.file.size) : item.kind}</span>
+                  </span>
+                  {item.gone && <GoneMark />}
+                  <TileRemove onRemove={() => onRemove(item.key)} />
+                </div>
+              )
+            )}
+            {voiceOn && recorder.clip && (
+              <VoiceChip clip={recorder.clip}>
+                <TileRemove
+                  onRemove={() => {
+                    recorder.cancel()
+                    onCalm()
+                  }}
+                />
+              </VoiceChip>
+            )}
+            {!full && (
+              <Tooltip content="add media">
+                <button
+                  id="thread-add-more"
+                  type="button"
+                  aria-label="add media"
+                  onClick={() => setAddingAt(sign)}
+                  className="flex h-[72px] w-11 shrink-0 items-center justify-center rounded-card border border-dashed border-secondaryStroke text-textSecondary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none max-md:h-16"
+                >
+                  <RiAddLine aria-hidden size={16} />
+                </button>
+              </Tooltip>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 
