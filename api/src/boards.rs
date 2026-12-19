@@ -1973,10 +1973,12 @@ async fn require_account(me: Option<Account>) -> Result<Account, ApiError> {
 
 async fn watches(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError> {
     let me = require_account(me).await?;
-    let rows: Vec<(String, String, String, i64, i64, i64, DateTime<Utc>, bool, bool, bool, Option<Uuid>)> = sqlx::query_as(
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(String, String, String, i64, i64, i64, DateTime<Utc>, bool, bool, bool, Option<Uuid>, bool)> = sqlx::query_as(
         "SELECT b.slug, t.slug, t.subject,
                 (SELECT count(*) FROM board_posts p WHERE p.thread_id = t.id AND p.public_id > w.seen_public_id),
-                t.last_public_id, w.seen_public_id, t.bumped_at, t.archived_at IS NOT NULL, t.locked_at IS NOT NULL, t.sunk, t.thumb_image_id
+                t.last_public_id, w.seen_public_id, t.bumped_at, t.archived_at IS NOT NULL, t.locked_at IS NOT NULL, t.sunk, t.thumb_image_id,
+                EXISTS (SELECT 1 FROM board_posts op JOIN board_post_files f ON f.post_id = op.id WHERE op.thread_id = t.id AND op.is_op AND f.kind = 'video' AND (t.thumb_image_id IS NULL OR f.poster = t.thumb_image_id))
          FROM board_watches w
          JOIN board_threads t ON t.id = w.thread_id
          JOIN boards b ON b.id = t.board_id
@@ -1990,7 +1992,7 @@ async fn watches(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiE
     let watches: Vec<Value> = rows.into_iter().map(|row| json!({
         "board": row.0, "slug": row.1, "subject": row.2, "unread": row.3, "lastPostId": row.4, "seenPostId": row.5,
         "bumpedAt": ms(row.6), "archived": row.7, "closed": row.7 || row.8, "sunk": row.9,
-        "thumb": row.10.map(|id| format!("/api/chat-images/{id}")),
+        "thumb": row.10.map(|id| format!("/api/chat-images/{id}")), "video": row.11,
     })).collect();
     Ok(private_json(StatusCode::OK, json!({ "watches": watches }), None))
 }
@@ -4427,6 +4429,17 @@ mod tests {
         assert_eq!(by("both")["video"], json!(false));
         assert_ne!(by("both")["thumb"], json!(format!("/api/chat-images/{}", both_poster.unwrap())));
         assert_eq!(by("plain")["video"], json!(false));
+        let name = format!("vw{}", std::process::id());
+        let who = crate::auth::tests::row(&db, &name, None).await;
+        let me = crate::auth::Account { id: who, name };
+        for t in ["with-poster", "both"] {
+            watch_put(State(s.clone()), Path((slug.clone(), t.into())), Me(Some(me.clone())), None).await.unwrap();
+        }
+        let watched = body_of(watches(State(s.clone()), Me(Some(me))).await.unwrap()).await;
+        let watch = |t: &str| watched["watches"].as_array().unwrap().iter().find(|w| w["slug"] == json!(t)).cloned().unwrap();
+        assert_eq!((watch("with-poster")["thumb"].clone(), watch("with-poster")["video"].clone()), (json!(format!("/api/chat-images/{}", poster.unwrap())), json!(true)));
+        assert_eq!(watch("both")["video"], json!(false));
+        sqlx::query("DELETE FROM board_watches WHERE user_id = $1").bind(who).execute(&db).await.unwrap();
         let videos: Vec<Uuid> = sqlx::query_scalar("DELETE FROM board_post_files WHERE post_id = ANY($1) RETURNING video_id").bind(vec![with_poster, no_poster, both]).fetch_all(&db).await.unwrap();
         sqlx::query("DELETE FROM chat_videos WHERE id = ANY($1)").bind(&videos).execute(&db).await.unwrap();
         let posters: Vec<Uuid> = [poster, both_poster].into_iter().flatten().collect();

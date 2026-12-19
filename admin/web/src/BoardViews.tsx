@@ -123,7 +123,7 @@ export function UploadsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: (
           return (
             <li key={u.id} className={ROW}>
               <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center">
-                {u.kind === 'image' && at ? <Thumb id={u.id} /> : u.kind === 'video' && at && u.poster ? <Thumb id={u.poster} /> : <Chip>{u.kind}</Chip>}
+                {u.kind === 'image' && at ? <Thumb id={u.id} removed={u.removed} /> : u.kind === 'video' && at && u.poster ? <Thumb id={u.poster} removed={u.removed} video /> : <Chip>{u.kind}</Chip>}
               </span>
               <When at={u.createdAt} />
               <span className="ml-auto flex items-center gap-2">
