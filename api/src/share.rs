@@ -562,14 +562,14 @@ pub(crate) fn route_of(path: &str) -> Route {
 
 async fn about_card(s: &AppState, origin: &str, name: &str) -> Response {
     match profile::load_profile(&s.db, name).await {
-        Ok(p) if p.verified => match crate::about_blocks::published(s, name).await {
+        Ok(Some(p)) => match crate::about_blocks::published(s, name).await {
             Ok(page) => head_out(&about_head(origin, &p, page.layout().as_deref()), HEAD_CACHE),
             Err(e) => {
                 log::warn!("about card layout for {name}: {e:?}");
                 head_out(&about_head(origin, &p, None), NO_STORE)
             }
         },
-        Ok(_) => head_out(&site_head(origin), HEAD_CACHE),
+        Ok(None) => head_out(&site_head(origin), HEAD_CACHE),
         Err(e) => {
             log::warn!("postgres: about card for {name}: {e}");
             head_out(&site_head(origin), NO_STORE)
@@ -1280,8 +1280,8 @@ async fn group_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Pa
 async fn about_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Path<String>, RawQuery(query): RawQuery) -> Response {
     let Some((name, format)) = card_file(&file) else { return site_image(&s, &asked, None).await };
     let p = match profile::load_profile(&s.db, &name).await {
-        Ok(p) if p.verified => p,
-        Ok(_) => return site_image(&s, &asked, None).await,
+        Ok(Some(p)) => p,
+        Ok(None) => return site_image(&s, &asked, None).await,
         Err(e) => {
             log::warn!("postgres: about card for {name}: {e}");
             return stand_in(SITE_STAND);
@@ -2050,6 +2050,28 @@ mod tests {
         let whole = draw(&HeaderMap::new(), spot("about:partial-test:v2.png", "about:partial-test:Some(2)", false), || Err("not drawn".into())).await;
         assert_eq!(whole.headers()[header::CACHE_CONTROL], CURRENT_CACHE);
         assert_eq!(axum::body::to_bytes(whole.into_body(), usize::MAX).await.unwrap().as_ref(), [7]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_name_without_an_account_gets_the_site_card() {
+        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let real = format!("nsc-real-{run}");
+        let bare = format!("nsc-bare-{run}");
+        let id = crate::auth::tests::row(&s.db, &real, Some("h")).await;
+        let bare_id = crate::auth::tests::row(&s.db, &bare, None).await;
+        let origin = "https://example.test";
+        let body = |res: Response| async move { String::from_utf8(axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap() };
+        for name in [format!("nsc-nobody-{run}"), bare.clone()] {
+            let head = body(about_card(&s, origin, &name).await).await;
+            assert!(head.starts_with(&format!("<title>{SITE}</title>")) && !head.contains(&name), "{name}: {head}");
+            let image = about_image(State(s.clone()), HeaderMap::new(), Path(format!("{name}.png")), RawQuery(None)).await;
+            let file = image.headers().get(header::ETAG).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+            assert!(!file.contains(&name), "{name}: {file}");
+        }
+        assert!(body(about_card(&s, origin, &real).await).await.contains(&format!("{real} · about")));
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![id, bare_id]).execute(&s.db).await.unwrap();
     }
 
     #[tokio::test]

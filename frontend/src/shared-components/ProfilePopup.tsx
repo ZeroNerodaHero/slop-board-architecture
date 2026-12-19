@@ -4,7 +4,7 @@ import { lazy, type RefObject, Suspense, useEffect, useLayoutEffect, useMemo, us
 import { Link, useLocation } from 'react-router-dom';
 
 import { openDm } from '@/infra/atoms/dm-atoms';
-import { followingAtom, loadPeek, peeksAtom } from '@/infra/atoms/follow-atoms';
+import { followingAtom, goneNamesAtom, loadPeek, peeksAtom } from '@/infra/atoms/follow-atoms';
 import { presencesAtom } from '@/infra/atoms/presence-atoms';
 import { myNameAtom } from '@/infra/atoms/profile-atoms';
 import { closeProfilePopup, profilePopupAtom, type ProfilePopupTarget } from '@/infra/atoms/profile-popup-atoms';
@@ -17,6 +17,7 @@ import { Badge } from '@/shared-components/Badge';
 import { buttonClassName } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { FollowButton } from '@/shared-components/FollowButton';
+import { NoSuchUser } from '@/shared-components/NoSuchUser';
 import { SHEET_CLOSE, SHEET_DIALOG, SHEET_TALL, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { Who, Word } from '@/shared-components/PersonRow';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
@@ -43,17 +44,18 @@ export function ProfilePopup() {
 export function useProfileCard(name: string) {
   const [failed, setFailed] = useState(false);
   const card = useAtomValue(peeksAtom)[name]?.card;
+  const gone = useAtomValue(goneNamesAtom)[name] === true;
   const heard = useAtomValue(presencesAtom).get(name);
   const [trusted, setTrusted] = useState(() => wantsPresence(name));
 
   useEffect(() => {
     if (failed) return;
-    let gone = false;
+    let left = false;
     void loadPeek(name).then(() => {
-      if (!gone && !store.get(peeksAtom)[name]) setFailed(true);
+      if (!left && !store.get(peeksAtom)[name] && !store.get(goneNamesAtom)[name]) setFailed(true);
     });
     return () => {
-      gone = true;
+      left = true;
     };
   }, [name, failed]);
 
@@ -67,7 +69,7 @@ export function useProfileCard(name: string) {
   );
 
   const presence = (trusted ? heard : undefined) ?? card?.presence;
-  return { card, presence, failed, retry: () => setFailed(false) };
+  return { card, presence, failed, gone, retry: () => setFailed(false) };
 }
 
 export type ProfilePeek = ReturnType<typeof useProfileCard>;
@@ -161,6 +163,38 @@ export function ProfileCard({
   const avatar = card ? card.avatar : target.avatar;
   const socials = useMemo(() => cleanSocials(card?.socials), [card?.socials]);
   const page = `/profile/${encodeURIComponent(name)}`;
+  const closeButton = (
+    <button
+      ref={closeRef}
+      id="profile-popup-close"
+      type="button"
+      aria-label="close"
+      aria-keyshortcuts="Escape"
+      onClick={close}
+      className={cn(
+        'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
+        SHEET_CLOSE
+      )}
+    >
+      <RiCloseLine aria-hidden size={20} />
+    </button>
+  );
+
+  if (peek.gone) {
+    return (
+      <>
+        <header className="flex shrink-0 items-start justify-between gap-4 px-5 pt-5 max-md:pt-0">
+          <h2 id="profile-popup-title" className="min-w-0 truncate text-xl leading-tight">
+            {name}
+          </h2>
+          {closeButton}
+        </header>
+        <div id="profile-popup-body" className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5">
+          <NoSuchUser id="profile-popup-gone" onHome={close} />
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
@@ -187,20 +221,7 @@ export function ProfileCard({
             </p>
           )}
         </div>
-        <button
-          ref={closeRef}
-          id="profile-popup-close"
-          type="button"
-          aria-label="close"
-          aria-keyshortcuts="Escape"
-          onClick={close}
-          className={cn(
-            'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
-            SHEET_CLOSE
-          )}
-        >
-          <RiCloseLine aria-hidden size={20} />
-        </button>
+        {closeButton}
       </header>
 
       <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-primaryStroke px-5 py-3 bubble:border-b-0 bubble:pb-4 max-md:grid max-md:auto-cols-fr max-md:grid-flow-col max-md:items-stretch max-md:gap-x-2">

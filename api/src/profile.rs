@@ -45,7 +45,7 @@ pub(crate) struct Profile {
 
 type ProfileRow = (String, Option<i64>, bool, Option<DateTime<Utc>>, Value, bool);
 
-pub(crate) async fn load_profile(db: &PgPool, name: &str) -> Result<Profile, sqlx::Error> {
+pub(crate) async fn load_profile(db: &PgPool, name: &str) -> Result<Option<Profile>, sqlx::Error> {
     let row: Option<ProfileRow> = sqlx::query_as(concat!(
         "SELECT bio, (EXTRACT(EPOCH FROM avatar_at))::bigint, password_hash IS NOT NULL,
                 CASE WHEN password_hash IS NOT NULL THEN created_at END, socials, ",
@@ -55,11 +55,12 @@ pub(crate) async fn load_profile(db: &PgPool, name: &str) -> Result<Profile, sql
     .bind(name)
     .fetch_optional(db)
     .await?;
-    let row = row.unwrap_or_else(|| (String::new(), None, false, None, Value::Null, false));
-    let (bio, avatar, verified, joined, socials, oauth_verified) = row;
+    let Some((bio, avatar, verified, joined, socials, oauth_verified)) = row.filter(|r| r.2) else {
+        return Ok(None);
+    };
     let socials = serde_json::from_value(socials).unwrap_or_default();
     let oauth_verified = oauth_verified && verified;
-    Ok(Profile { name: name.to_owned(), bio, avatar, verified, oauth_verified, joined, socials })
+    Ok(Some(Profile { name: name.to_owned(), bio, avatar, verified, oauth_verified, joined, socials }))
 }
 
 fn avatar_key(id: Uuid) -> String {
@@ -571,7 +572,7 @@ mod tests {
     async fn generated_keeps_the_upload_and_custom_brings_it_back() {
         let pool = crate::auth::tests::test_db().await;
         let name = format!("keep-{}-{}", std::process::id(), OsRng.next_u32());
-        let id = crate::auth::tests::row(&pool, &name, None).await;
+        let id = crate::auth::tests::row(&pool, &name, Some("h")).await;
         assert_eq!(use_avatar(&pool, &name, AvatarUse::Custom).await.err().map(|e| e.0), Some(StatusCode::CONFLICT));
         assert_eq!(use_avatar(&pool, &name, AvatarUse::Generated).await.unwrap(), AvatarInUse { avatar: None, custom_avatar: None, avatar_generated: false });
 
@@ -581,12 +582,12 @@ mod tests {
         let generated = AvatarInUse { avatar: None, custom_avatar: Some(v), avatar_generated: true };
         assert_eq!(use_avatar(&pool, &name, AvatarUse::Generated).await.unwrap(), generated);
         assert_eq!(use_avatar(&pool, &name, AvatarUse::Generated).await.unwrap(), generated, "twice is the same as once");
-        assert_eq!(load_profile(&pool, &name).await.unwrap().avatar, None, "the public profile shows the generated face");
+        assert_eq!(load_profile(&pool, &name).await.unwrap().expect("an account").avatar, None, "the public profile shows the generated face");
         let public: Option<i64> = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM avatar_at))::bigint FROM users WHERE id = $1").bind(id).fetch_one(&pool).await.unwrap();
         assert_eq!(public, None, "every read of avatar_at sends no picture");
 
         assert_eq!(use_avatar(&pool, &name, AvatarUse::Custom).await.unwrap(), AvatarInUse { avatar: Some(v), custom_avatar: Some(v), avatar_generated: false });
-        assert_eq!(load_profile(&pool, &name).await.unwrap().avatar, Some(v));
+        assert_eq!(load_profile(&pool, &name).await.unwrap().expect("an account").avatar, Some(v));
 
         use_avatar(&pool, &name, AvatarUse::Generated).await.unwrap();
         let fresh = stamp_avatar(&pool, id).await.unwrap();

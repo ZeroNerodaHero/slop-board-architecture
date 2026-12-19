@@ -8,14 +8,15 @@ import { cleanName, isValidName } from '@/infra/names';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
+import { NoSuchUser } from '@/shared-components/NoSuchUser';
 import { PageView } from '@/shared-components/about/PageView';
 
-type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'none'; avatar: number | null } | { kind: 'failed' };
+type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'none'; avatar: number | null } | { kind: 'gone' } | { kind: 'failed' };
 
 const GLOW = { backgroundImage: 'radial-gradient(120% 55% at 50% 0%, rgb(var(--primary-color) / 0.16), transparent 70%)' };
 
 function useLivePage(name: string): [Load, () => void] {
-  const [load, setLoad] = useState<Load>(isValidName(name) ? { kind: 'loading' } : { kind: 'none', avatar: null });
+  const [load, setLoad] = useState<Load>(isValidName(name) ? { kind: 'loading' } : { kind: 'gone' });
   const [tries, setTries] = useState(0);
   useEffect(() => {
     if (!isValidName(name)) return;
@@ -29,7 +30,7 @@ function useLivePage(name: string): [Load, () => void] {
       })
       .catch((err: unknown) => {
         if (!live) return;
-        setLoad(isMissingPage(err) ? { kind: 'none', avatar: null } : { kind: 'failed' });
+        setLoad(isMissingPage(err) ? { kind: 'gone' } : { kind: 'failed' });
       });
     return () => {
       live = false;
@@ -44,7 +45,7 @@ function useLivePage(name: string): [Load, () => void] {
 
 function Body({ name }: { name: string }) {
   const [load, retry] = useLivePage(name);
-  useTabTitle(`${name} · about`);
+  useTabTitle(load.kind === 'gone' ? 'no such user' : `${name} · about`);
   return (
     <div id="about-page" className="min-h-dvh bg-background" style={GLOW}>
       <main className="mx-auto flex w-full flex-col gap-4 px-2 md:w-4/5 md:px-0 pb-[calc(2.5rem+env(safe-area-inset-bottom))] pt-[calc(1rem+env(safe-area-inset-top))]">
@@ -85,6 +86,7 @@ function Body({ name }: { name: string }) {
             <p className="text-sm text-textSecondary">nothing here yet</p>
           </div>
         )}
+        {load.kind === 'gone' && <NoSuchUser id="about-page-gone" />}
         {load.kind === 'failed' && (
           <div id="about-page-failed" className="flex flex-col items-center gap-3 py-16 text-center">
             <p className="text-sm text-textSecondary">could not load this page</p>

@@ -734,6 +734,9 @@ async fn get_published(State(s): State<AppState>, Name(name): Name) -> ApiResult
     let mut conn = s.db.acquire().await?;
     let l = load(&mut conn, &name).await?;
     drop(conn);
+    if l.joined.is_none() {
+        return Err(ApiError::no_such_user());
+    }
     let (_, published) = pages(&l);
     Ok(Json(answer(&s, &name, &l, &published).await?))
 }
@@ -980,6 +983,27 @@ async fn drop_objects(s: &AppState, name: &str, row: uuid::Uuid, stale: Stale) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_name_without_an_account_has_no_about_page() {
+        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let real = format!("nsa-real-{run}");
+        let bare = format!("nsa-bare-{run}");
+        let id = crate::auth::tests::row(&s.db, &real, Some("h")).await;
+        let bare_id = crate::auth::tests::row(&s.db, &bare, None).await;
+        for name in [format!("nsa-nobody-{run}"), bare.clone()] {
+            let err = get_published(State(s.clone()), Name(name.clone())).await.err().expect("no account");
+            assert_eq!((err.status(), err.1.as_str()), (StatusCode::NOT_FOUND, "no such user"), "{name}");
+        }
+        let Json(page) = get_published(State(s.clone()), Name(real.clone())).await.expect("an account");
+        let mut keys: Vec<&str> = page.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["avatar", "blocks", "cols", "followers", "joined", "pcols", "socials"]);
+        assert!(page["joined"].is_string());
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![id, bare_id]).execute(&s.db).await.unwrap();
+    }
 
     fn files() -> Files {
         let mut have = HashMap::new();

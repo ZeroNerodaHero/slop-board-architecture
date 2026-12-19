@@ -156,6 +156,9 @@ impl ApiError {
     pub(crate) fn bad_name() -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad name. use a-z 0-9 _ - (1 to 32)")
     }
+    pub(crate) fn no_such_user() -> Self {
+        Self::new(StatusCode::NOT_FOUND, "no such user")
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -313,16 +316,18 @@ async fn put_user(
 
 type UserReads = (profile::Profile, follows::Stats, Option<groups::Badge>);
 
-async fn user_reads(db: &PgPool, name: &str, viewer: Option<uuid::Uuid>) -> Result<UserReads, ApiError> {
-    let p = profile::load_profile(db, name).await?;
+async fn user_reads(db: &PgPool, name: &str, viewer: Option<uuid::Uuid>) -> Result<Option<UserReads>, ApiError> {
+    let Some(p) = profile::load_profile(db, name).await? else {
+        return Ok(None);
+    };
     let follows = follows::stats(db, name, viewer).await?;
-    let badge = if p.verified { groups::badge_of(db, name).await? } else { None };
-    Ok((p, follows, badge))
+    let badge = groups::badge_of(db, name).await?;
+    Ok(Some((p, follows, badge)))
 }
 
 async fn get_user(State(s): State<AppState>, Name(name): Name, me: Me, headers: axum::http::HeaderMap) -> ApiResult {
     let viewer = me.0.as_ref().map(|a| a.id);
-    let (p, follows, badge) = match replica::reads(&s, &headers).await {
+    let found = match replica::reads(&s, &headers).await {
         Some(r) => match user_reads(&r.pool, &name, viewer).await {
             Ok(v) => v,
             Err(_) => {
@@ -331,6 +336,9 @@ async fn get_user(State(s): State<AppState>, Name(name): Name, me: Me, headers: 
             }
         },
         None => user_reads(&s.db, &name, viewer).await?,
+    };
+    let Some((p, follows, badge)) = found else {
+        return Err(ApiError::no_such_user());
     };
     let presence = presence::presence(&s, &name).await?;
     Ok(Json(json!({
@@ -725,6 +733,30 @@ mod tests {
         assert_eq!(wrong.status(), StatusCode::FORBIDDEN);
         let long = put_user(State(s), Name("billy".into()), Me(None), Ok(Json(BioBody { bio: "x".repeat(MAX_BIO_CHARS + 1) }))).await.err().expect("refused");
         assert_eq!(long.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn only_a_name_with_an_account_has_a_profile() {
+        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let real = format!("nsu-real-{run}");
+        let bare = format!("nsu-bare-{run}");
+        let id = crate::auth::tests::row(&s.db, &real, Some("h")).await;
+        let bare_id = crate::auth::tests::row(&s.db, &bare, None).await;
+        let ask = |name: &str| get_user(State(s.clone()), Name(name.to_owned()), Me(None), axum::http::HeaderMap::new());
+        for name in [format!("nsu-nobody-{run}"), bare.clone(), "online".to_owned()] {
+            let err = ask(&name).await.err().expect("no account");
+            assert_eq!((err.status(), err.1.as_str()), (StatusCode::NOT_FOUND, "no such user"), "{name}");
+        }
+        let Json(card) = ask(&real).await.expect("an account");
+        let mut keys: Vec<&str> = card.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["avatar", "badge", "bio", "followers", "following", "follows_you", "joined_at", "name", "oauth_verified", "presence", "socials", "verified"]);
+        assert_eq!(card["name"], real.as_str());
+        assert_eq!(card["verified"], true);
+        assert!(card["joined_at"].is_string());
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![id, bare_id]).execute(&s.db).await.unwrap();
     }
 
     #[test]
