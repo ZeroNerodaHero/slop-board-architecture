@@ -45,3 +45,12 @@ test('the home boards have no old list and no category chips', () => {
   const side = readFileSync(new URL('../src/app/home/side.tsx', import.meta.url), 'utf8')
   assert.doesNotMatch(side, /BoardList|<dl className="divide-y|setCat|340px/)
 })
+
+test('the posts number steps down, then shortens, until it fits its tile', () => {
+  const side = readFileSync(new URL('../src/app/home/side.tsx', import.meta.url), 'utf8')
+  for (const size of ['text-5xl', 'text-4xl', 'text-3xl', 'text-2xl', 'text-xl']) assert.match(side, new RegExp(`size: '${size}'`))
+  assert.match(side, /\{ size: 'text-xl', short: true \}/)
+  assert.match(side, /setStep\(\(at\) => Math\.min\(at \+ 1, HERO\.length - 1\)\)/)
+  assert.match(side, /compactCount\(hero\.value\)/)
+  assert.doesNotMatch(side, /setTight/)
+})
