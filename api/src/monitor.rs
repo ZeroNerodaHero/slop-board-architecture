@@ -2486,6 +2486,7 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
     };
     let (trouble, restarts) = beta_containers(app).await;
     beta.restarts = restarts;
+    beta.replacing = app.slots.beta_replacing(now, crate::live_follow::REPLACE_GRACE_SECS);
     if beta.trouble.is_none() {
         beta.trouble = trouble;
     }
@@ -2502,17 +2503,15 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
     }
     let version = match step {
         Step::Unhealthy(why) => return (format!("beta unhealthy ({why}), its 10 minutes start again"), seen, from, false),
-        Step::Healthy { ready: Some(v), .. } if newer(&v, &from) => v,
-        Step::Healthy { on, pending, .. } => {
+        Step::Healthy { ready: Some(v), .. } | Step::Replacing { ready: Some(v), .. } if newer(&v, &from) => v,
+        Step::Healthy { pending, .. } | Step::Replacing { pending, .. } if pending.iter().any(|(v, _)| newer(v, &from)) => {
             let window = crate::live_follow::WINDOW_SECS;
-            return match pending.into_iter().find(|(v, _)| newer(v, &from)) {
-                Some((v, secs)) => {
-                    let at = (now + TimeDelta::seconds(window - secs + 59)).format("%H:%MZ");
-                    (format!("promotes {v} at {at}, healthy {}m of {}m", secs / 60, window / 60), v, from, false)
-                }
-                None => (format!("current {from}, beta {on} is not newer"), on, from, false),
-            };
+            let (v, secs) = pending.into_iter().find(|(v, _)| newer(v, &from)).unwrap_or_default();
+            let at = (now + TimeDelta::seconds(window - secs + 59)).format("%H:%MZ");
+            return (format!("promotes {v} at {at}, healthy {}m of {}m", secs / 60, window / 60), v, from, false);
         }
+        Step::Healthy { on, .. } => return (format!("current {from}, beta {on} is not newer"), on, from, false),
+        Step::Replacing { why, .. } => return (format!("beta deploying ({why}), current {from}"), seen, from, false),
     };
     if state.held_version == version {
         return (format!("held {version} ({}) until someone promotes it", state.held_reason), version, from, false);
@@ -4113,6 +4112,29 @@ mod tests {
         assert_eq!(fake.lock().unwrap().runs.len(), 1);
         let status = app.slots.live_status()["status"].as_str().unwrap_or_default().to_owned();
         assert!(status.starts_with("promotes v877 at ") && status.ends_with("Z, healthy 0m of 10m"), "{status}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn beta_down_while_beta_follows_main_replaces_it_keeps_the_old_build_s_clock() {
+        let fake = site("v883", "v882");
+        fake.lock().unwrap().target = Some("v883".into());
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "replacing");
+        let mut watch = crate::live_follow::Watch::healthy_since("v883", Utc::now() - TimeDelta::seconds(570));
+        app.slots.set_follow(true);
+        assert!(matches!(crate::slot_ctl::follow_main(&app.slots, "v884").await, crate::slot_ctl::Followed::Deployed(_)));
+        fake.lock().unwrap().beta = "v884".into();
+        fake.lock().unwrap().beta_down = true;
+        live_check(&app, &mut watch, Utc::now()).await;
+        assert_eq!(fake.lock().unwrap().runs.len(), 1, "only the beta deploy ran");
+        let (status, ..) = live_check(&app, &mut watch, Utc::now() + TimeDelta::seconds(45)).await;
+        assert_eq!(status, "promoted v883 from v882");
+        let runs = fake.lock().unwrap().runs.clone();
+        assert_eq!((runs[1]["op"].as_str(), runs[1]["version"].as_str()), (Some("promote"), Some("v883")));
+        let mut watch = crate::live_follow::Watch::healthy_since("v884", Utc::now() - TimeDelta::seconds(570));
+        let (status, ..) = live_check(&app, &mut watch, Utc::now() + TimeDelta::seconds(crate::live_follow::REPLACE_GRACE_SECS + 5)).await;
+        assert!(status.starts_with("beta unhealthy (beta health "), "{status}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

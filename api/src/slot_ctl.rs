@@ -109,13 +109,19 @@ struct Marks {
     count: u64,
     promoted: HashMap<String, (String, Vec<(Vec<String>, u64)>)>,
     running: Option<String>,
+    replacing: Option<(chrono::DateTime<chrono::Utc>, Option<chrono::DateTime<chrono::Utc>>)>,
 }
 
 struct Running(Arc<Ctl>);
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.0.marks.lock().unwrap_or_else(|e| e.into_inner()).running = None;
+        let mut marks = self.0.marks.lock().unwrap_or_else(|e| e.into_inner());
+        if marks.running.take().as_deref() == Some(FOLLOWER) {
+            if let Some((_, end)) = marks.replacing.as_mut() {
+                *end = Some(chrono::Utc::now());
+            }
+        }
     }
 }
 
@@ -575,7 +581,12 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
     let kept = plan.op == "slot" || plan.op == "promote";
     let before = ctl.load().current.get(&plan.slot).cloned();
     let _running = kept.then(|| {
-        ctl.marks.lock().unwrap_or_else(|e| e.into_inner()).running = Some(plan.slot.clone());
+        let mut marks = ctl.marks.lock().unwrap_or_else(|e| e.into_inner());
+        marks.running = Some(plan.slot.clone());
+        if plan.slot == FOLLOWER {
+            marks.replacing = Some((chrono::Utc::now(), None));
+        }
+        drop(marks);
         Running(ctl.clone())
     });
     let start = event_from(0, &plan, &by, &ip, "started", "", 0);
@@ -886,6 +897,14 @@ impl Ctl {
 
     pub(crate) fn live_plan(&self, admin: bool, blog: bool) -> Vec<String> {
         live_services(&slots::merge_flags(&self.load().flags), admin, blog)
+    }
+
+    pub(crate) fn beta_replacing(&self, now: chrono::DateTime<chrono::Utc>, grace_secs: i64) -> bool {
+        match self.marks.lock().unwrap_or_else(|e| e.into_inner()).replacing {
+            Some((_, None)) => true,
+            Some((_, Some(end))) => (now - end).num_seconds() <= grace_secs,
+            None => false,
+        }
     }
 
     pub(crate) fn slot_on(&self, slot: &str) -> Option<String> {
