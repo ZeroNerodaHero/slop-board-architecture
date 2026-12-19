@@ -415,34 +415,47 @@ impl GitHubGate {
         Ok((to, pre))
     }
 
+    #[cfg(test)]
     pub(crate) async fn finish(&self, pre: Option<&str>, code: &str, state: &str, now: Instant) -> Result<Finished, Refused> {
+        self.settle(pre, code, state, now).await.0
+    }
+
+    async fn settle(&self, pre: Option<&str>, code: &str, state: &str, now: Instant) -> (Result<Finished, Refused>, bool) {
+        let kept = |r: Refused| (Err(r), false);
+        let ended = |r: Refused| (Err(r), true);
         if !self.cfg.ready() {
-            return Err((StatusCode::FORBIDDEN, OFF));
+            return kept((StatusCode::FORBIDDEN, OFF));
         }
         if code.is_empty() || state.is_empty() || code.len() > MAX_PARAM || state.len() > MAX_PARAM {
-            return Err((StatusCode::BAD_REQUEST, EXPIRED));
+            return kept((StatusCode::BAD_REQUEST, EXPIRED));
         }
-        let Some(pending) = pre.and_then(|p| self.open(p)) else {
-            return Err((StatusCode::BAD_REQUEST, EXPIRED));
+        let Some(pre) = pre else {
+            return kept((StatusCode::BAD_REQUEST, EXPIRED));
+        };
+        let Some(pending) = self.open(pre) else {
+            return ended((StatusCode::BAD_REQUEST, EXPIRED));
         };
         let at = self.clock.secs(now);
         if pending.issued > at + SKEW || at.saturating_sub(pending.issued) >= STATE_TTL.as_secs() {
-            return Err((StatusCode::BAD_REQUEST, EXPIRED));
+            return ended((StatusCode::BAD_REQUEST, EXPIRED));
         }
         if !same(pending.state().as_bytes(), state.as_bytes()) {
-            return Err((StatusCode::BAD_REQUEST, MISMATCH));
+            return kept((StatusCode::BAD_REQUEST, MISMATCH));
         }
-        let once = pending.state;
-        if self.spent_guard(now).contains_key(&once) {
-            return Err((StatusCode::BAD_REQUEST, EXPIRED));
+        if self.spent_guard(now).contains_key(&pending.state) {
+            return ended((StatusCode::BAD_REQUEST, EXPIRED));
         }
-        let verifier = pending.verifier();
+        (self.exchange(code, pending.state, &pending.verifier(), now).await, true)
+    }
+
+    async fn exchange(&self, code: &str, once: [u8; 32], verifier: &str, now: Instant) -> Result<Finished, Refused> {
+        let at = self.clock.secs(now);
         let form = [
             ("client_id", self.cfg.client_id.as_str()),
             ("client_secret", self.cfg.client_secret.as_str()),
             ("code", code),
             ("redirect_uri", self.cfg.callback.as_str()),
-            ("code_verifier", verifier.as_str()),
+            ("code_verifier", verifier),
         ];
         let answer: TokenAnswer = self
             .http
@@ -618,7 +631,8 @@ fn found(to: &str) -> Response {
 
 fn page_navigation(headers: &HeaderMap) -> bool {
     let is = |name: &str, want: &str| headers.get(name).is_none_or(|v| v.to_str().is_ok_and(|v| v.eq_ignore_ascii_case(want)));
-    is("sec-fetch-dest", "document") && is("sec-fetch-mode", "navigate")
+    let site = headers.get("sec-fetch-site").is_none_or(|v| v.to_str().is_ok_and(|v| v.eq_ignore_ascii_case("same-origin") || v.eq_ignore_ascii_case("none")));
+    is("sec-fetch-dest", "document") && is("sec-fetch-mode", "navigate") && site
 }
 
 pub(crate) async fn start(State(gh): State<Arc<GitHubGate>>, headers: HeaderMap) -> Response {
@@ -663,7 +677,8 @@ pub(crate) async fn callback(Query(back): Query<Back>) -> Response {
 pub(crate) async fn finish(State(gh): State<Arc<GitHubGate>>, headers: HeaderMap, Query(back): Query<Back>) -> Response {
     let now = Instant::now();
     let pre = pre_token(&headers);
-    let mut res = match gh.finish(pre.as_deref(), back.code.as_deref().unwrap_or(""), back.state.as_deref().unwrap_or(""), now).await {
+    let (done, ended) = gh.settle(pre.as_deref(), back.code.as_deref().unwrap_or(""), back.state.as_deref().unwrap_or(""), now).await;
+    let mut res = match done {
         Ok(Finished::Denied { id, login }) => {
             log::warn!("stats github sign-in refused for {login} ({id}), not in STATS_GITHUB_ALLOWED_IDS");
             found("/?github=denied")
@@ -676,7 +691,9 @@ pub(crate) async fn finish(State(gh): State<Arc<GitHubGate>>, headers: HeaderMap
         }
         Err(refused) => answer(refused),
     };
-    res.headers_mut().append(header::SET_COOKIE, pre_cookie(None));
+    if ended {
+        res.headers_mut().append(header::SET_COOKIE, pre_cookie(None));
+    }
     res
 }
 
@@ -1202,6 +1219,100 @@ mod tests {
         assert!(res.status() == StatusCode::FORBIDDEN && res.headers().get(header::SET_COOKIE).is_none());
         started(&start_from(&gh, "203.0.113.1", Some(("document", "navigate"))).await);
         started(&start_from(&gh, "203.0.113.1", None).await);
+    }
+
+    #[tokio::test]
+    async fn another_site_cannot_start_a_sign_in() {
+        let gh = Arc::new(GitHubGate::new(config("19499098")));
+        for site in ["cross-site", "same-site", "Cross-Site", ""] {
+            let mut h = from("203.0.113.1", Some(("document", "navigate")));
+            h.insert("sec-fetch-site", HeaderValue::from_str(site).unwrap());
+            let res = start(State(gh.clone()), h).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{site}");
+            assert!(res.headers().get(header::SET_COOKIE).is_none() && res.headers().get(header::LOCATION).is_none(), "{site}");
+        }
+        for site in ["same-origin", "none"] {
+            let mut h = from("203.0.113.1", Some(("document", "navigate")));
+            h.insert("sec-fetch-site", HeaderValue::from_str(site).unwrap());
+            started(&start(State(gh.clone()), h).await);
+        }
+        let mut only_site = HeaderMap::new();
+        only_site.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
+        assert_eq!(start(State(gh.clone()), only_site).await.status(), StatusCode::FORBIDDEN);
+    }
+
+    async fn finish_with(gh: &Arc<GitHubGate>, pre: Option<&str>, code: Option<&str>, state: Option<&str>) -> Response {
+        let mut h = HeaderMap::new();
+        if let Some(pre) = pre {
+            h.insert(header::COOKIE, HeaderValue::from_str(&format!("{PRE_COOKIE}={pre}")).unwrap());
+        }
+        finish(State(gh.clone()), h, Query(Back { code: code.map(str::to_owned), state: state.map(str::to_owned) })).await
+    }
+
+    fn clears_pre(res: &Response) -> bool {
+        res.headers().get_all(header::SET_COOKIE).iter().any(|v| v == pre_cookie(None))
+    }
+
+    async fn error_of(res: Response) -> (StatusCode, String) {
+        let code = res.status();
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 4096).await.unwrap()).unwrap();
+        (code, body["error"].as_str().unwrap_or_default().to_owned())
+    }
+
+    #[tokio::test]
+    async fn a_stray_finish_leaves_a_started_sign_in_alone() {
+        let (gh, seen) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
+        let gh = Arc::new(gh);
+        let (state, pre) = started(&start_from(&gh, "203.0.113.1", Some(("document", "navigate"))).await);
+        for (code, st) in [(None, None), (Some("c"), None), (None, Some(state.as_str())), (Some(""), Some(""))] {
+            let res = finish_with(&gh, Some(&pre), code, st).await;
+            assert!(!clears_pre(&res), "{code:?} {st:?}");
+            assert_eq!(error_of(res).await, (StatusCode::BAD_REQUEST, EXPIRED.to_owned()));
+        }
+        let made_up = random_hex();
+        let bounced = bounce(FINISH, Some("c"), Some(&made_up));
+        assert!(bounced.headers().get(header::SET_COOKIE).is_none());
+        let res = finish_with(&gh, Some(&pre), Some("c"), Some(&made_up)).await;
+        assert!(!clears_pre(&res));
+        assert_eq!(error_of(res).await, (StatusCode::BAD_REQUEST, MISMATCH.to_owned()));
+        let res = finish_with(&gh, None, Some("c"), Some(&state)).await;
+        assert!(res.headers().get(header::SET_COOKIE).is_none(), "no cookie, nothing to clear");
+        assert!(seen.form.lock().unwrap().is_empty());
+        let res = finish_with(&gh, Some(&pre), Some("c"), Some(&state)).await;
+        assert_eq!(res.status(), StatusCode::FOUND);
+        assert!(clears_pre(&res), "a finished sign-in clears its cookie");
+        assert!(res.headers().get_all(header::SET_COOKIE).iter().any(|v| v.as_bytes().starts_with(format!("{COOKIE}=").as_bytes())));
+        let res = finish_with(&gh, Some(&pre), Some("c"), Some(&state)).await;
+        assert!(clears_pre(&res) && res.status() == StatusCode::BAD_REQUEST, "a spent one is cleared");
+    }
+
+    #[tokio::test]
+    async fn an_ended_sign_in_clears_its_cookie() {
+        let (gh, _) = mocked("19499098", 42, "someone").await;
+        let gh = Arc::new(gh);
+        let (state, pre) = started(&start_from(&gh, "203.0.113.1", None).await);
+        let res = finish_with(&gh, Some(&pre), Some("c"), Some(&state)).await;
+        assert_eq!(res.headers()[header::LOCATION], "/?github=denied");
+        assert!(clears_pre(&res), "refused after github answered");
+
+        let mut cfg = config("19499098");
+        cfg.token_url = "http://127.0.0.1:9/login/oauth/access_token".into();
+        let down = Arc::new(GitHubGate::new(cfg));
+        let (state, pre) = started(&start_from(&down, "203.0.113.1", None).await);
+        let res = finish_with(&down, Some(&pre), Some("c"), Some(&state)).await;
+        assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+        assert!(clears_pre(&res), "github was asked and failed");
+
+        let (state, pre) = started(&start_from(&gh, "203.0.113.1", None).await);
+        let mut raw = URL_SAFE_NO_PAD.decode(&pre).unwrap();
+        raw[NONCE_LEN + 3] ^= 1;
+        let res = finish_with(&gh, Some(&URL_SAFE_NO_PAD.encode(&raw)), Some("c"), Some(&state)).await;
+        assert!(clears_pre(&res), "a cookie that does not open");
+
+        let old = gh.seal(&Pending::fresh(gh.clock.secs(Instant::now()) - STATE_TTL.as_secs() - 1));
+        let res = finish_with(&gh, Some(&old), Some("c"), Some(&random_hex())).await;
+        assert!(clears_pre(&res), "an expired cookie");
+        assert_eq!(error_of(res).await, (StatusCode::BAD_REQUEST, EXPIRED.to_owned()));
     }
 
     #[tokio::test]
