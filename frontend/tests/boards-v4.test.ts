@@ -99,7 +99,7 @@ test('board queries stay put until a frame or a reopen', () => {
 })
 
 test('the board list refetches on focus so a new board shows up', () => {
-  assert.match(data, /queryKey: boardKeys\.boards, queryFn: loadBoards, staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true/)
+  assert.match(data, /queryKey: boardKeys\.boards, queryFn: \(\) => loadBoards\(\), staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true/)
 })
 
 test('archive pages keep loading while the end is in view', () => {

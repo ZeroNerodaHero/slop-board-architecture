@@ -7,6 +7,6 @@ export interface GetBoardsResponse {
   at: number
 }
 
-export function getBoards(): Promise<GetBoardsResponse> {
-  return request<GetBoardsResponse>('GET', '/api/boards')
+export function getBoards(changed?: number): Promise<GetBoardsResponse> {
+  return request<GetBoardsResponse>('GET', changed === undefined ? '/api/boards' : `/api/boards?changed=${changed}`)
 }
