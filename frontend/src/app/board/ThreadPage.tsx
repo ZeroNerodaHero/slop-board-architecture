@@ -1,3 +1,4 @@
+import { RiUserAddLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useLocation, useParams } from 'react-router-dom'
@@ -288,6 +289,7 @@ export function ThreadPage({
   const [at, setAt] = useState<number | null>(null)
   const [reply, setReply] = useState<ReplyTarget | null>(null)
   const [askFailed, setAskFailed] = useState<string | null>(null)
+  const [askSure, setAskSure] = useState<((sure: boolean) => void) | null>(null)
   const [moreFailed, setMoreFailed] = useState<string | null>(null)
   const follow = useRef(false)
   const meName = typeof me === 'string' ? me : null
@@ -335,6 +337,8 @@ export function ThreadPage({
         openAuthDialog('login')
         throw new Error('sign in')
       }
+      const sure = await new Promise<boolean>((answer) => setAskSure(() => answer))
+      if (!sure) throw new Error('not sent')
       try {
         await ask(board, slug, id)
       } catch (err) {
@@ -546,6 +550,27 @@ export function ThreadPage({
           />
         )}
         {askFailed && <BoardError id="ask-failed" words={askFailed} onClose={() => setAskFailed(null)} />}
+        {askSure && (
+          <ConfirmDialog
+            id="ask-confirm"
+            title="add friend?"
+            heroIcon={RiUserAddLine}
+            message="the poster will see your name"
+            stayOpen
+            footer="split"
+            yes="send request"
+            yesVariant="primary"
+            no="cancel"
+            onYes={() => {
+              askSure(true)
+              setAskSure(null)
+            }}
+            onNo={() => {
+              askSure(false)
+              setAskSure(null)
+            }}
+          />
+        )}
         {moreFailed && (
           <BoardError
             id="more-failed"

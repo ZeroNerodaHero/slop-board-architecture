@@ -8,7 +8,7 @@ import { openFriendManager } from '@/infra/atoms/ask-atoms';
 import { incomingAsks } from '@/contracts/ask';
 import { acceptRequest, declineRequest } from '@/infra/friend-asks';
 import { useAsks } from '@/infra/use-asks';
-import { postWords } from '@/shared-components/FriendManager';
+import { Asker, AskerName, postWords } from '@/shared-components/FriendManager';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { dmsAtom, openDm } from '@/infra/atoms/dm-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
@@ -237,23 +237,24 @@ function FriendAskRow({ n, fresh, now, className, onPick }: { n: Notification; f
   };
   return (
     <div id={`notification-${n.id}`} data-kind={n.kind} data-fresh={fresh || undefined} className={cn(className, 'cursor-default')}>
-      <span aria-hidden className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-avatar bg-backgroundTertiary text-textSecondary">
-        <RiUserAddLine size={18} />
+      <span className="mt-0.5 shrink-0">
+        <Asker from={{ name: n.name, avatar: n.avatar, verified: n.verified }} />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-1.5 leading-tight">
-        <button
-          type="button"
-          onClick={() => {
-            onPick();
-            openFriendManager('incoming');
-          }}
-          className="flex min-w-0 flex-col gap-0.5 text-left outline-none focus-visible:text-primaryBlue"
-        >
-          <span className="text-sm">
-            someone <span className="text-textSecondary">{KIND_WORDS.friend_ask}</span>
-          </span>
-          <span className="truncate text-xs text-textTertiary">{ask ? `on your post ${postWords(ask)}` : ago(new Date(n.at).toISOString(), now)}</span>
-        </button>
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-sm">
+          <AskerName from={{ name: n.name, avatar: n.avatar, verified: n.verified }} onPick={onPick} />
+          <button
+            type="button"
+            onClick={() => {
+              onPick();
+              openFriendManager('incoming');
+            }}
+            className="text-textSecondary outline-none hover:text-textPrimary focus-visible:text-primaryBlue"
+          >
+            {KIND_WORDS.friend_ask}
+          </button>
+        </span>
+        <span className="truncate text-xs text-textTertiary">{ask ? `on your post ${postWords(ask)}` : ago(new Date(n.at).toISOString(), now)}</span>
         {open && (
           <span className="flex gap-2">
             <Button id={`notification-${n.id}-no`} size="sm" variant="secondary" disabled={busy || !ask} onClick={() => act(declineRequest)}>

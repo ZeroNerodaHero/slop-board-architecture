@@ -9,6 +9,13 @@ export interface AskRequest {
   postId: number
   status: 'pending' | 'accepted' | 'declined'
   incoming: boolean
+  from?: AskFrom | null
+}
+
+export interface AskFrom {
+  name: string
+  avatar: number | null
+  verified: boolean
 }
 
 export interface GetAsksResponse {

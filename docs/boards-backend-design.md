@@ -739,9 +739,9 @@ Auth account. Replaces the whole set. Words are trimmed, lowercased, 1 to 32 cha
 
 ### POST /api/boards/:slug/threads/:threadSlug/posts/:postId/ask
 
-Auth an account: the "add friend" on a post. Rate 10 per hour per poster hash. Asks the author of that post to be friends. 201 `{ "id" }`. 400 `that is you` (also when the post is your own account's). 401 `sign_in` when logged out. 403 `banned`. 404 `no such post`. 409 `already asked`. When the post has an account, that account gets a `friend_ask` notification with no actor shown.
+Auth an account: the "add friend" on a post. Rate 10 per hour per poster hash. Asks the author of that post to be friends. 201 `{ "id" }`. 400 `that is you` (also when the post is your own account's). 401 `sign_in` when logged out. 403 `banned`. 404 `no such post`. 409 `already asked`. When the post has an account, that account gets a `friend_ask` notification whose actor is the asker.
 
-The target sees an ask when its poster hash is the post's, or its account wrote the post. A logged-out target sees asks with the same cookie. A logged-in target sees asks for their account, for their cookie, and for any post their account wrote, so a post made before signing in still finds them. Neither side learns the other's name before an accept.
+The target sees an ask when its poster hash is the post's, or its account wrote the post. A logged-out target sees asks with the same cookie. A logged-in target sees asks for their account, for their cookie, and for any post their account wrote, so a post made before signing in still finds them. Asking shows the asker: the target's `GET /api/anon-requests` row has `from` (name, avatar, verified) and the `friend_ask` notification's actor is the asker. The asker never learns the target's account before an accept; their rows have `from: null`.
 
 ### GET /api/anon-requests
 

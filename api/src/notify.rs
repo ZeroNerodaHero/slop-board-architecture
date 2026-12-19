@@ -176,28 +176,30 @@ async fn follow_row(s: &AppState, followed: Uuid, followed_name: &str, follower:
     Ok(())
 }
 
-pub(crate) async fn friend_asked(s: &AppState, to: Uuid, request: Uuid) {
-    if let Err(e) = friend_ask_row(s, to, request).await {
+pub(crate) async fn friend_asked(s: &AppState, to: Uuid, request: Uuid, from: Uuid) {
+    if let Err(e) = friend_ask_row(s, to, request, from).await {
         log::warn!("notify: friend ask to {to}: {}", e.message());
     }
 }
 
-async fn friend_ask_row(s: &AppState, to: Uuid, request: Uuid) -> Result<(), ApiError> {
-    let Some(actor) = actor_by_id(&s.db, to).await? else { return Ok(()) };
+async fn friend_ask_row(s: &AppState, to: Uuid, request: Uuid, from: Uuid) -> Result<(), ApiError> {
+    let Some(actor) = actor_by_id(&s.db, from).await? else { return Ok(()) };
+    let Some(target) = actor_by_id(&s.db, to).await? else { return Ok(()) };
     let text = request.to_string();
     let row: Option<(i64, i64)> = sqlx::query_as(
         "INSERT INTO notifications (user_id, kind, actor_id, text)
-         SELECT u.id, 'friend_ask', u.id, $2 FROM users u
+         SELECT u.id, 'friend_ask', $3, $2 FROM users u
          WHERE u.id = $1 AND u.password_hash IS NOT NULL AND COALESCE((u.notify->>'follow')::boolean, true)
          RETURNING id, (EXTRACT(EPOCH FROM at) * 1000)::bigint",
     )
     .bind(to)
     .bind(&text)
+    .bind(from)
     .fetch_optional(&s.db)
     .await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
     clip(&s.db, &[to]).await?;
-    let made = Made { to: HashMap::from([(actor.name.clone(), id)]), at_ms, text, channel: None, sealed: false };
+    let made = Made { to: HashMap::from([(target.name, id)]), at_ms, text, channel: None, sealed: false };
     tell(&s.redis, Kind::FriendAsk, &actor, &made).await;
     Ok(())
 }

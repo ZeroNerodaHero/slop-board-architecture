@@ -1,8 +1,9 @@
 import { RiChat3Line, RiCloseLine, RiSendPlaneLine, RiUserAddLine, RiUserHeartLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type ReactNode, useState } from 'react';
+import { Link } from 'react-router-dom';
 
-import { type AskRequest, incomingAsks, outgoingAsks } from '@/contracts/ask';
+import { type AskFrom, type AskRequest, incomingAsks, outgoingAsks } from '@/contracts/ask';
 import { ApiError, type Followed } from '@/infra/api';
 import { closeFriendManager, friendManagerAtom, type FriendTab, openFriendManager } from '@/infra/atoms/ask-atoms';
 import { meAtom } from '@/infra/atoms/auth-atoms';
@@ -71,20 +72,20 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
         <Empty icon={<RiUserAddLine aria-hidden size={40} />} words="no requests" />
       ) : (
         incoming.map((ask) => (
-          <li key={ask.id} id={`friend-in-${ask.id}`} className={ROW}>
-            <span aria-hidden className={ICON}>
-              <RiUserAddLine size={18} />
-            </span>
+          <li key={ask.id} id={`friend-in-${ask.id}`} className={cn(ROW, 'flex-wrap')}>
+            <Asker from={ask.from} />
             <span className="flex min-w-0 flex-1 flex-col leading-tight">
-              <span className="text-sm">someone</span>
+              <AskerName from={ask.from} onPick={closeFriendManager} />
               <span className="truncate text-xs text-textSecondary">on your post {postWords(ask)}</span>
             </span>
-            <Button id={`friend-in-${ask.id}-no`} size="sm" variant="secondary" disabled={busy === ask.id} onClick={() => act(ask.id, () => declineRequest(ask.id))}>
-              decline
-            </Button>
-            <Button id={`friend-in-${ask.id}-yes`} size="sm" variant="primary" disabled={busy === ask.id} onClick={() => act(ask.id, () => acceptRequest(ask.id))}>
-              accept
-            </Button>
+            <span className="flex shrink-0 gap-2 max-md:basis-full max-md:justify-end">
+              <Button id={`friend-in-${ask.id}-no`} size="sm" variant="secondary" disabled={busy === ask.id} onClick={() => act(ask.id, () => declineRequest(ask.id))}>
+                decline
+              </Button>
+              <Button id={`friend-in-${ask.id}-yes`} size="sm" variant="primary" disabled={busy === ask.id} onClick={() => act(ask.id, () => acceptRequest(ask.id))}>
+                accept
+              </Button>
+            </span>
           </li>
         ))
       );
@@ -99,8 +100,8 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
               <RiSendPlaneLine size={18} />
             </span>
             <span className="flex min-w-0 flex-1 flex-col leading-tight">
-              <span className="text-sm">waiting</span>
-              <span className="truncate text-xs text-textSecondary">to post {postWords(ask)}</span>
+              <span className="text-sm">anon</span>
+              <span className="truncate text-xs text-textSecondary">on post {postWords(ask)}</span>
             </span>
             <Button id={`friend-out-${ask.id}-cancel`} size="sm" variant="secondary" disabled={busy === ask.id} onClick={() => act(ask.id, () => cancelRequest(ask.id))}>
               cancel
@@ -129,6 +130,28 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
         </ul>
       </div>
     </ConfirmDialog>
+  );
+}
+
+export function Asker({ from }: { from?: AskFrom | null }) {
+  if (from) return <Face name={from.name} version={from.avatar} className="h-9 w-9 shrink-0 text-sm" />;
+  return (
+    <span aria-hidden className={ICON}>
+      <RiUserAddLine size={18} />
+    </span>
+  );
+}
+
+export function AskerName({ from, onPick }: { from?: AskFrom | null; onPick: () => void }) {
+  if (!from) return <span className="text-sm">someone</span>;
+  return (
+    <Link
+      to={`/profile/${encodeURIComponent(from.name)}`}
+      onClick={onPick}
+      className="flex min-w-0 text-sm hover:underline focus-visible:text-primaryBlue focus-visible:outline-none"
+    >
+      <Who name={from.name} verified={from.verified} className="max-w-full" />
+    </Link>
   );
 }
 

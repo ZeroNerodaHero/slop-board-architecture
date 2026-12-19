@@ -3078,7 +3078,7 @@ async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, 
     .await
     .map_err(|e| if unique_violation(&e) { coded(StatusCode::CONFLICT, "already asked", "already_asked") } else { e.into() })?;
     if let Some(to) = to_user {
-        crate::notify::friend_asked(&s, to, id).await;
+        crate::notify::friend_asked(&s, to, id, account.id).await;
     }
     Ok(private_json(StatusCode::CREATED, json!({ "id": id }), poster.set_cookie))
 }
@@ -3089,12 +3089,15 @@ async fn anon_requests(State(s): State<AppState>, headers: HeaderMap, Me(me): Me
     if hashes.is_empty() && me.is_none() {
         return Ok(private_json(StatusCode::OK, json!({ "requests": [], "next": Value::Null }), None));
     }
-    let rows: Vec<(Uuid, String, String, i64, String, bool, Option<Uuid>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT r.id, b.slug, t.slug, r.to_public_id, r.status, COALESCE(r.to_hash = ANY($1) OR r.to_user = $2, false), c.id, r.created_at
+    type AskRow = (Uuid, String, String, i64, String, bool, Option<Uuid>, DateTime<Utc>, Option<String>, Option<i64>, Option<bool>);
+    let rows: Vec<AskRow> = sqlx::query_as(
+        "SELECT r.id, b.slug, t.slug, r.to_public_id, r.status, COALESCE(r.to_hash = ANY($1) OR r.to_user = $2, false), c.id, r.created_at,
+                fu.name, (EXTRACT(EPOCH FROM fu.avatar_at))::bigint, fu.password_hash IS NOT NULL
          FROM board_anon_requests r
          JOIN board_threads t ON t.id = r.thread_id
          JOIN boards b ON b.id = t.board_id
          LEFT JOIN board_anon_chats c ON c.request_id = r.id
+         LEFT JOIN users fu ON fu.id = r.from_user
          WHERE r.from_hash = ANY($1) OR r.to_hash = ANY($1) OR ($2::uuid IS NOT NULL AND (r.from_user = $2 OR r.to_user = $2))
          ORDER BY r.created_at DESC LIMIT 50",
     )
@@ -3102,9 +3105,15 @@ async fn anon_requests(State(s): State<AppState>, headers: HeaderMap, Me(me): Me
     .bind(me)
     .fetch_all(&s.db)
     .await?;
-    let requests: Vec<Value> = rows.into_iter().map(|row| json!({
-        "id": row.0, "board": row.1, "slug": row.2, "postId": row.3, "status": row.4, "incoming": row.5, "chatId": row.6, "createdAt": ms(row.7),
-    })).collect();
+    let requests: Vec<Value> = rows.into_iter().map(|row| {
+        let from = match (row.5, row.8) {
+            (true, Some(name)) => json!({ "name": name, "avatar": row.9, "verified": row.10.unwrap_or(false) }),
+            _ => Value::Null,
+        };
+        json!({
+            "id": row.0, "board": row.1, "slug": row.2, "postId": row.3, "status": row.4, "incoming": row.5, "chatId": row.6, "createdAt": ms(row.7), "from": from,
+        })
+    }).collect();
     Ok(private_json(StatusCode::OK, json!({ "requests": requests, "next": Value::Null }), None))
 }
 
@@ -4740,8 +4749,13 @@ mod tests {
         let seen = incoming(&s, poster_cookie(token), Some(&target)).await;
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0]["status"], "pending");
-        assert!(seen[0].get("name").is_none());
+        assert_eq!(seen[0]["from"]["name"], asker.name.as_str());
         assert!(incoming(&s, HeaderMap::new(), Some(&asker)).await.is_empty());
+        let sent = body_of(anon_requests(State(s.clone()), HeaderMap::new(), Me(Some(asker.clone()))).await.unwrap()).await;
+        let sent = &sent["requests"][0];
+        assert_eq!(sent["incoming"], false);
+        assert!(sent["from"].is_null());
+        assert!(!sent.to_string().contains(&target.name));
 
         let (status, body) = code_of(anon_accept(State(s.clone()), poster_cookie(token), Path(id), Me(None)).await.unwrap_err()).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -4776,7 +4790,7 @@ mod tests {
             .unwrap();
         assert_eq!(incoming(&s, HeaderMap::new(), Some(&target)).await.len(), 1);
 
-        crate::notify::friend_asked(&s, target.id, id).await;
+        crate::notify::friend_asked(&s, target.id, id, asker.id).await;
         let told = |db: sqlx::PgPool| async move {
             sqlx::query_as::<_, (i64, Option<Uuid>, Option<String>)>("SELECT count(*), max(actor_id::text)::uuid, max(text) FROM notifications WHERE user_id = $1 AND kind = 'friend_ask'")
                 .bind(target.id)
@@ -4784,7 +4798,7 @@ mod tests {
                 .await
                 .unwrap()
         };
-        assert_eq!(told(db.clone()).await, (1, Some(target.id), Some(id.to_string())));
+        assert_eq!(told(db.clone()).await, (1, Some(asker.id), Some(id.to_string())));
 
         let (status, body) = code_of(anon_accept(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(asker.clone()))).await.unwrap_err()).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
@@ -4802,7 +4816,7 @@ mod tests {
             .fetch_one(&db)
             .await
             .unwrap();
-        crate::notify::friend_asked(&s, target.id, again).await;
+        crate::notify::friend_asked(&s, target.id, again, asker.id).await;
         assert_eq!(told(db.clone()).await.0, 1);
         assert_eq!(anon_cancel(State(s.clone()), HeaderMap::new(), Path(again), Me(Some(target.clone()))).await.unwrap_err().status(), StatusCode::NOT_FOUND);
         assert_eq!(anon_cancel(State(s.clone()), HeaderMap::new(), Path(again), Me(Some(asker.clone()))).await.unwrap().status(), StatusCode::NO_CONTENT);
