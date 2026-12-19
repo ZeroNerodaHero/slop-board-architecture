@@ -99,7 +99,7 @@ The anon id shown in a thread is 16 hex characters from `HMAC-SHA256(BOARD_ANON_
 
 `you` is not on a public read. `GET .../mine` returns the post ids for the current poster and nothing else. A write response is private and is the only place a client learns which new post is theirs, besides its own `POST`.
 
-`asAccount` is optional on a new thread and on a reply. Omitted or false stores `as_account = false`. The post still keeps `author_id` when the writer is logged in, and the public JSON stays `{ anon }` with no `author` key. `asAccount: true` while signed out is `401` `{ "error": "log in", "code": "login_required" }`. A logged-in `asAccount: true` stores `as_account = true` and the public post adds `author`.
+`asAccount` is optional on a new thread and on a reply. Omitted or false stores `as_account = false`. The post still keeps `author_id` when the writer is logged in, and the public JSON stays `{ anon }` with no `author` key. `asAccount: true` while signed out is `401` `{ "error": "log in", "code": "login_required" }`. A logged-in `asAccount: true` stores `as_account = true` and the public post adds `author`. `asName` is optional and counts only with `asAccount: true`: it is the account name the page showed. When it is present and is not the session's name, the write is `409` `{ "error": "who you post as changed", "code": "post_as_changed" }` and nothing is posted. When it is absent the write behaves as before, so older pages keep working. The page always sends it with `asAccount: true`. No column stores it.
 
 `author` is the same object for every viewer. It is built from the live `users` row the way a chat line reads a face, plus the primary group badge from `groups::badges_by_name`:
 
@@ -606,7 +606,7 @@ Auth poster. No Turnstile. Rate 6 per minute per account, 10 per minute per IP.
 { "text": "same laptop", "imageIds": [], "audioId": null, "replyTo": 24011, "asAccount": false }
 ```
 
-201 is the new `Post`. An account post adds `author`. An anon post does not. 400 `post is empty`, `post is too long`, `comments closed`. 401 `log in` when `asAccount` is true and the writer is signed out. 403 `banned`. 404 `no such thread`.
+201 is the new `Post`. An account post adds `author`. An anon post does not. 400 `post is empty`, `post is too long`, `comments closed`. 401 `log in` when `asAccount` is true and the writer is signed out. 403 `banned`. 404 `no such thread`. 409 `who you post as changed` (`post_as_changed`) when `asName` is not the session's account.
 
 A reply bumps `bumped_at` and `bump_count` while `bump_count < bump_limit` and the thread is not sunk. The reply that reaches the limit is the last bump. On a board with `auto_archive`, that reply also archives the thread with reason `end` and later replies get `comments closed`. On `/meta/`, the thread stays in the catalogue, `sunk` becomes true, and further replies do not bump.
 

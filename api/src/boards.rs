@@ -267,6 +267,14 @@ fn ban_reason(raw: Option<String>) -> Result<String, ApiError> {
     Ok(reason)
 }
 
+fn posting_as(as_account: bool, as_name: Option<&str>, me: Option<&str>) -> Result<bool, ApiError> {
+    let show = shown_account(as_account, me.is_some()).map_err(|status| coded(status, "log in", "login_required"))?;
+    if show && as_name.is_some_and(|name| Some(name.trim().to_lowercase().as_str()) != me) {
+        return Err(coded(StatusCode::CONFLICT, "who you post as changed", "post_as_changed"));
+    }
+    Ok(show)
+}
+
 fn shown_account(as_account: bool, logged_in: bool) -> Result<bool, StatusCode> {
     if !as_account {
         return Ok(false);
@@ -1077,13 +1085,15 @@ struct WriteBody {
     reply_to: Option<i64>,
     #[serde(default)]
     as_account: bool,
+    #[serde(default)]
+    as_name: Option<String>,
     continues: Option<String>,
     #[serde(default)]
     turnstile_token: Option<String>,
 }
 
 async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, Me(me): Me, Json(body): Json<WriteBody>) -> Result<Response, ApiError> {
-    let show = shown_account(body.as_account, me.is_some()).map_err(|status| coded(status, "log in", "login_required"))?;
+    let show = posting_as(body.as_account, body.as_name.as_deref(), me.as_ref().map(|me| me.name.as_str()))?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
         gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
@@ -1147,7 +1157,7 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
 }
 
 async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>, Me(me): Me, Json(body): Json<WriteBody>) -> Result<Response, ApiError> {
-    let show = shown_account(body.as_account, me.is_some()).map_err(|status| coded(status, "log in", "login_required"))?;
+    let show = posting_as(body.as_account, body.as_name.as_deref(), me.as_ref().map(|me| me.name.as_str()))?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
         gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
@@ -3385,6 +3395,20 @@ mod tests {
     }
 
     #[test]
+    fn an_account_post_names_who_it_is_from() {
+        let changed = |r: Result<bool, ApiError>| r.err().map(|e| (e.0, e.1, e.3));
+        assert_eq!(posting_as(true, Some("beta-user"), Some("beta-user")).ok(), Some(true));
+        assert_eq!(posting_as(true, Some(" Beta-User "), Some("beta-user")).ok(), Some(true));
+        assert_eq!(changed(posting_as(true, Some("beta-user"), Some("other-user"))), Some((StatusCode::CONFLICT, "who you post as changed".to_owned(), Some("post_as_changed"))));
+        assert_eq!(posting_as(true, None, Some("other-user")).ok(), Some(true));
+        assert_eq!(posting_as(false, None, Some("beta-user")).ok(), Some(false));
+        assert_eq!(posting_as(false, Some("beta-user"), Some("other-user")).ok(), Some(false));
+        assert_eq!(posting_as(false, Some("beta-user"), None).ok(), Some(false));
+        assert_eq!(changed(posting_as(true, Some("beta-user"), None)), Some((StatusCode::UNAUTHORIZED, "log in".to_owned(), Some("login_required"))));
+        assert_eq!(changed(posting_as(true, None, None)), Some((StatusCode::UNAUTHORIZED, "log in".to_owned(), Some("login_required"))));
+    }
+
+    #[test]
     fn an_account_post_needs_a_login() {
         assert_eq!(shown_account(true, false), Err(StatusCode::UNAUTHORIZED));
         assert_eq!(shown_account(false, false), Ok(false));
@@ -3538,7 +3562,7 @@ mod tests {
     }
 
     fn words(text: &str) -> Json<WriteBody> {
-        Json(WriteBody { subject: None, text: Some(text.into()), image_id: None, image_ids: Vec::new(), audio_id: None, file_id: None, reply_to: None, as_account: false, continues: None, turnstile_token: None })
+        Json(WriteBody { subject: None, text: Some(text.into()), image_id: None, image_ids: Vec::new(), audio_id: None, file_id: None, reply_to: None, as_account: false, as_name: None, continues: None, turnstile_token: None })
     }
 
     async fn code_of(err: ApiError) -> (StatusCode, Value) {

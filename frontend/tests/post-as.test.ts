@@ -5,16 +5,19 @@ import { test } from 'node:test'
 await import('./alias.ts')
 
 const kept = new Map<string, string>()
-globalThis.localStorage = {
+const working = {
   getItem: (key: string) => kept.get(key) ?? null,
   setItem: (key: string, value: string) => void kept.set(key, value),
   removeItem: (key: string) => void kept.delete(key),
   clear: () => kept.clear()
 } as Storage
+globalThis.localStorage = working
 const win = new EventTarget()
 Object.assign(globalThis, { window: win })
 
-const { asAccountAt, chipWords, PostAsChanged, readPostAs, shownAt, subscribePostAs, togglePostAs, writePostAs } = await import('../src/app/board/post-as.ts')
+const { asAccountAt, chipText, chipWords, clearStrandedNotice, PostAsChanged, postAsChanged, readPostAs, shownAt, strand, strandedNotice, subscribePostAs, subscribeStranded, takeStranded, togglePostAs, writePostAs } =
+  await import('../src/app/board/post-as.ts')
+const { chipClassName } = await import('../src/app/board/post-as-chip.ts')
 const { postReply } = await import('../src/contracts/post-reply.ts')
 const { openThread } = await import('../src/contracts/open-thread.ts')
 
@@ -63,7 +66,7 @@ async function reply(board: string, pressed: string | null, wait: () => Promise<
     text: 'hi',
     imageIds: [],
     turnstileToken: await wait().then(() => 'tok'),
-    asAccount: await asAccountAt({ board, pressed, me: () => me })
+    ...(await asAccountAt({ board, pressed, me: () => me }))
   })
 }
 
@@ -73,7 +76,7 @@ async function thread(board: string, pressed: string | null, wait: () => Promise
     text: 'hi',
     imageIds: ['i'],
     turnstileToken: await wait().then(() => 'tok'),
-    asAccount: await asAccountAt({ board, pressed, me: () => me })
+    ...(await asAccountAt({ board, pressed, me: () => me }))
   })
 }
 
@@ -96,7 +99,7 @@ test('a new visitor posts as anon, and the chip says anon', async () => {
   signIn('beta-user')
   assert.equal(readPostAs('tech'), false)
   assert.equal(chip('tech').text, 'anon')
-  assert.equal(chip('tech').label, 'posting as anon, switch to beta-user')
+  assert.equal(chip('tech').label, 'posting anonymously, switch to your account beta-user')
   await reply('tech', pressedOf('tech'))
   assert.equal(lastBody().asAccount, false)
 })
@@ -106,7 +109,7 @@ test('one tap shows the name and sends as the account', async () => {
   signIn('beta-user')
   togglePostAs('tech', me, pressedOf('tech'))
   assert.equal(chip('tech').text, 'beta-user')
-  assert.equal(chip('tech').label, 'posting as beta-user, switch to anon')
+  assert.equal(chip('tech').label, 'posting as your account beta-user, switch to anonymous')
   assert.equal(kept.get('board.postAs.tech'), 'account')
   await reply('tech', pressedOf('tech'))
   assert.equal(lastBody().asAccount, true)
@@ -123,7 +126,7 @@ test('signed out, the chip reads anon and cannot be pressed', async () => {
   writePostAs('tech', true)
   for (const who of [null, undefined]) {
     signIn(who)
-    assert.deepEqual(chip('tech'), { text: 'anon', label: 'posting as anon', can: false })
+    assert.deepEqual(chip('tech'), { text: 'anon', you: false, label: 'posting anonymously', can: false })
     togglePostAs('tech', me, pressedOf('tech'))
     assert.equal(kept.get('board.postAs.tech'), 'account')
     calls.length = 0
@@ -327,18 +330,31 @@ test('a double tap before send sends what the chip shows', async () => {
 
 const compose = readFileSync(new URL('../src/app/board/compose.tsx', import.meta.url), 'utf8')
 
-test('the composers take asAccount only from the check, last, after the token', () => {
-  assert.equal(compose.match(/asAccount: await asAccount\(\)/g)?.length, 2)
-  assert.equal(compose.match(/asAccount:/g)?.length, 4)
-  assert.equal(compose.match(/asAccount: \(\) => Promise<boolean>/g)?.length, 2)
-  assert.match(compose, /postReply\(board, slug, \{ \.\.\.draft, replyTo: reply\?\.id, turnstileToken: await take\(\), asAccount: await asAccount\(\) \}\)/)
-  assert.match(compose, /openThread\(board, \{ subject: subject\.trim\(\), \.\.\.sent, turnstileToken: await human\.take\(\), asAccount: await asAccount\(\) \}\)/)
-  assert.match(compose, /asAccountAt\(\{ board, pressed, me: \(\) => store\.get\(meAtom\)/)
+test('the composers take asAccount and asName only from the check, last, after the token', () => {
+  assert.equal(compose.match(/\.\.\.\(await postAs\(\)\)/g)?.length, 2)
+  assert.doesNotMatch(compose, /asAccount:|asName:/)
+  assert.match(compose, /postReply\(board, slug, \{ \.\.\.draft, replyTo: reply\?\.id, turnstileToken: await take\(\), \.\.\.\(await postAs\(\)\) \}\)/)
+  assert.match(compose, /openThread\(board, \{ subject: subject\.trim\(\), \.\.\.sent, turnstileToken: await human\.take\(\), \.\.\.\(await postAs\(\)\) \}\)/)
+  assert.match(compose, /asAccountAt\(\{ board, pressed, me: \(\) => store\.get\(meAtom\), onStale: freshMe \}\)/)
+  assert.match(compose, /const freshMe = \(\) => void reloadMe\(\)\.then\(identityChanged\)/)
   assert.match(compose, /const pressed = shown\n/)
   assert.match(compose, /send\(clip, false, pressed\)/)
   assert.match(compose, /send\(clip, true, pressed\)/)
-  assert.match(compose, /if \(err instanceof PostAsChanged\) fail\(err\.message\)/)
   assert.doesNotMatch(compose, /localStorage|useState\(\(\) => readPostAs/)
+})
+
+test('a stopped send keeps the voice clip, and a gone box keeps its text and still says why', () => {
+  const caught = /\} catch \(err\) \{\n      const changed = postAsChanged\(err\)[\s\S]*?\n    \} finally/.exec(compose)?.[0] ?? ''
+  assert.match(caught, /if \(changed && !\(err instanceof PostAsChanged\)\) freshMe\(\)/)
+  assert.match(caught, /if \(clip\) recorder\.restore\(clip\)/)
+  assert.match(caught, /if \(!here\.current && keep\) strand\(keep, text, changed \? CHANGED : failureOf\(err\)\)/)
+  assert.match(caught, /else if \(changed\) fail\(CHANGED\)/)
+  assert.match(compose, /keep=\{`\$\{board\}:\$\{slug\}`\}/)
+  assert.match(compose, /useState\(\(\) => \(keep \? takeStranded\(keep\) : null\) \?\? ''\)/)
+  const recorder = readFileSync(new URL('../src/shared-components/useVoiceRecorder.ts', import.meta.url), 'utf8')
+  assert.match(recorder, /if \(take\.current \|\| clipRef\.current\) return;\n      keepClip\(\{ \.\.\.back, url: URL\.createObjectURL\(back\.blob\) \}\);\n      setPhase\('stopped'\);/)
+  const router = readFileSync(new URL('../src/router.tsx', import.meta.url), 'utf8')
+  assert.match(router, /<StrandedNoticeWhenUsed \/>/)
 })
 
 test('both boxes draw the same chip, with no tooltip', () => {
@@ -352,4 +368,127 @@ test('both boxes draw the same chip, with no tooltip', () => {
   assert.match(chipFn, /disabled=\{!words\.can\}/)
   assert.match(chipFn, /truncate/)
   assert.doesNotMatch(chipFn, /Tooltip/)
+})
+
+test('the chip draws the state classes last, so both boxes show the account the same way', () => {
+  for (const size of ['reply', 'thread'] as const) {
+    for (const wide of [false, true]) {
+      const account = chipClassName(size, 'account', wide).split(' ')
+      const anon = chipClassName(size, 'anon', wide).split(' ')
+      const off = chipClassName(size, 'off', wide).split(' ')
+      assert.ok(account.includes('text-textPrimary'), size)
+      assert.ok(!account.includes('text-textSecondary'), size)
+      assert.ok(anon.includes('text-textSecondary'), size)
+      assert.ok(!anon.includes('text-textPrimary'), size)
+      assert.ok(off.includes('text-textTertiary'), size)
+      for (const list of [account, anon, off]) {
+        assert.ok(list.includes('justify-start') && !list.includes('justify-center'), size)
+        assert.ok(list.includes('bg-backgroundTertiary') && list.includes('bubble:bg-backgroundTertiary'), size)
+        assert.ok(!list.includes('bubble:bg-transparent') && !list.includes('border-primaryStroke'), size)
+      }
+    }
+  }
+  assert.match(compose, /className=\{chipClassName\(size, !words\.can \? 'off' : shown === null \? 'anon' : 'account', wide && !tapped\)\}/)
+})
+
+test('an account named anon or anonymous never reads as the bare anon', async () => {
+  for (const name of ['anon', 'anonymous']) {
+    fresh()
+    signIn(name)
+    const off = chip('tech')
+    togglePostAs('tech', me, pressedOf('tech'))
+    const on = chip('tech')
+    assert.equal(chipText(off), 'anon')
+    assert.equal(chipText(on), `${name} (you)`)
+    assert.notEqual(chipText(on), chipText(off))
+    assert.equal(off.label, `posting anonymously, switch to your account ${name}`)
+    assert.equal(on.label, `posting as your account ${name}, switch to anonymous`)
+    assert.notEqual(on.label, off.label)
+    await reply('tech', pressedOf('tech'))
+    assert.deepEqual(lastBody(), { text: 'hi', imageIds: [], turnstileToken: 'tok', asAccount: true, asName: name })
+  }
+  const chipFn = /function PostAsChip[\s\S]*?\n}\n/.exec(compose)?.[0] ?? ''
+  assert.match(chipFn, /\{words\.you && <span className="shrink-0 whitespace-pre"> \(you\)<\/span>\}/)
+  for (const name of ['beta-user', 'anon_', 'an0n']) {
+    signIn(name)
+    assert.equal(chipWords(name, name).you, false, name)
+  }
+})
+
+test('the post names the account it was meant for, and anon posts name nobody', async () => {
+  fresh()
+  signIn('beta-user')
+  await reply('tech', pressedOf('tech'))
+  assert.deepEqual(lastBody(), { text: 'hi', imageIds: [], turnstileToken: 'tok', asAccount: false })
+  togglePostAs('tech', me, pressedOf('tech'))
+  calls.length = 0
+  await thread('tech', pressedOf('tech'))
+  assert.equal(lastBody().asAccount, true)
+  assert.equal(lastBody().asName, 'beta-user')
+})
+
+test('the api refusing a changed account reads as who you post as changed', async () => {
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'who you post as changed', code: 'post_as_changed' }), { status: 409 })) as typeof fetch
+  try {
+    await assert.rejects(postReply('tech', 'slug', { text: 'hi', imageIds: [], asAccount: true, asName: 'beta-user' }), (err: unknown) => postAsChanged(err) && !(err instanceof PostAsChanged))
+  } finally {
+    globalThis.fetch = realFetch
+  }
+  assert.equal(postAsChanged(new PostAsChanged()), true)
+  assert.equal(postAsChanged(new Error('offline')), false)
+})
+
+test('with storage unusable the chip still toggles for the session', async () => {
+  fresh()
+  signIn('beta-user')
+  globalThis.localStorage = {
+    ...working,
+    getItem: () => {
+      throw new Error('denied')
+    },
+    setItem: () => {
+      throw new Error('quota')
+    }
+  } as Storage
+  try {
+    assert.equal(chip('tech').text, 'anon')
+    togglePostAs('tech', me, pressedOf('tech'))
+    assert.equal(chip('tech').text, 'beta-user')
+    await reply('tech', pressedOf('tech'))
+    assert.equal(lastBody().asAccount, true)
+    togglePostAs('tech', me, pressedOf('tech'))
+    assert.equal(chip('tech').text, 'anon')
+    Object.assign(globalThis, { localStorage: null })
+    togglePostAs('tech', me, pressedOf('tech'))
+    assert.equal(chip('tech').text, 'beta-user')
+  } finally {
+    globalThis.localStorage = working
+  }
+  writePostAs('tech', false)
+  assert.equal(kept.get('board.postAs.tech'), 'anon')
+  kept.set('board.postAs.tech', 'account')
+  assert.equal(chip('tech').text, 'beta-user')
+})
+
+test('a reply stopped after its box closed waits for that thread and says why', () => {
+  let told = 0
+  const off = subscribeStranded(() => told++)
+  strand('tech:fan', 'my words', 'who you post as changed')
+  assert.equal(told, 1)
+  assert.deepEqual(strandedNotice(), { title: 'who you post as changed', kept: true })
+  assert.equal(takeStranded('tech:other'), null)
+  assert.equal(takeStranded('tech:fan'), 'my words')
+  assert.equal(takeStranded('tech:fan'), null)
+  clearStrandedNotice()
+  assert.equal(strandedNotice(), null)
+  strand('tech:fan', '  ', 'who you post as changed')
+  assert.deepEqual(strandedNotice(), { title: 'who you post as changed', kept: false })
+  assert.equal(takeStranded('tech:fan'), null)
+  clearStrandedNotice()
+  strand('tech:fan', 'kept quietly', null)
+  assert.equal(strandedNotice(), null)
+  assert.equal(takeStranded('tech:fan'), 'kept quietly')
+  off()
+  assert.equal(told, 5)
 })

@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::auth::{self, Account, Me};
 use crate::timings::Redis;
-use crate::{unique_violation, valid_name, ApiError, ApiResult, AppState};
+use crate::{unique_violation, ApiError, ApiResult, AppState};
 
 const STATE_SECS: u64 = 600;
 const SIGNUP_SECS: u64 = 900;
@@ -938,9 +938,7 @@ async fn signup_finish(State(s): State<AppState>, headers: HeaderMap, body: Resu
     };
     let p = Provider::from_slug(&n.provider).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "nothing to finish. start the login again"))?;
     let name = body.name.trim().to_lowercase();
-    if !valid_name(&name) {
-        return Err(ApiError::bad_name());
-    }
+    crate::new_name_ok(&name)?;
     crate::turnstile::verify(&s, body.turnstile_token.as_deref(), &auth::client_ip(&headers)).await?;
     auth::limit_signup(&s, &headers).await?;
     if auth::is_held(&s.db, &name, None).await? {
@@ -1274,7 +1272,7 @@ mod tests {
         assert_eq!(suggest_name(&"x".repeat(50)).len(), 32);
         for raw in ["Billy", "a.b c", "--__--", "Zoë"] {
             let s = suggest_name(raw);
-            assert!(s.is_empty() || valid_name(&s), "{raw} -> {s}");
+            assert!(s.is_empty() || crate::valid_name(&s), "{raw} -> {s}");
         }
     }
 

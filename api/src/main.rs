@@ -157,6 +157,9 @@ impl ApiError {
     pub(crate) fn bad_name() -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad name. use a-z 0-9 _ - (1 to 32)")
     }
+    pub(crate) fn kept_name() -> Self {
+        Self::new(StatusCode::BAD_REQUEST, "that name is kept for anonymous posts")
+    }
     pub(crate) fn no_such_user() -> Self {
         Self::new(StatusCode::NOT_FOUND, "no such user")
     }
@@ -213,6 +216,18 @@ pub(crate) fn valid_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+const KEPT_NAMES: [&str; 2] = ["anon", "anonymous"];
+
+pub(crate) fn new_name_ok(name: &str) -> Result<(), ApiError> {
+    if !valid_name(name) {
+        return Err(ApiError::bad_name());
+    }
+    if KEPT_NAMES.contains(&name) {
+        return Err(ApiError::kept_name());
+    }
+    Ok(())
 }
 
 pub(crate) struct Name(pub(crate) String);
@@ -716,6 +731,21 @@ pub(crate) async fn test_state(db: PgPool, shield: shield::Config) -> AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_name_cannot_be_anon_or_anonymous() {
+        for kept in ["anon", "anonymous"] {
+            let err = new_name_ok(kept).expect_err(kept);
+            assert_eq!(err.0, StatusCode::BAD_REQUEST, "{kept}");
+            assert_eq!(err.1, "that name is kept for anonymous posts", "{kept}");
+            assert!(valid_name(kept), "{kept} still names an existing account");
+        }
+        for fine in ["anon_", "an0n", "anonymous1", "beta-user"] {
+            assert!(new_name_ok(fine).is_ok(), "{fine}");
+        }
+        let bad = new_name_ok("Bad Name").expect_err("not a name");
+        assert_eq!(bad.1, ApiError::bad_name().1);
+    }
 
     async fn broken<T: serde::de::DeserializeOwned>() -> JsonRejection {
         use axum::extract::FromRequest;

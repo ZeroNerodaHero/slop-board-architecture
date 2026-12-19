@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useSyncExternalStore } from 'react';
 import { Navigate, Outlet, createBrowserRouter, useLocation, useParams } from 'react-router-dom';
 
 import { CrashPage } from '@/app/CrashPage';
@@ -27,6 +27,7 @@ import { UpdateBanner } from '@/shared-components/UpdateBanner';
 import { UserPanel } from '@/shared-components/UserPanel';
 import { VpnDialog } from '@/shared-components/VpnDialog';
 import { WhenUsed } from '@/shared-components/WhenUsed';
+import { strandedNotice, subscribeStranded } from '@/app/board/post-as';
 import { cn } from '@/utils/cn';
 
 const FriendChat = lazy(() => import('@/shared-components/FriendChat').then((m) => ({ default: m.FriendChat })));
@@ -42,6 +43,7 @@ const CallRing = lazy(() => import('@/shared-components/CallRing').then((m) => (
 const ShieldUnlockSheet = lazy(() => import('@/shared-components/shield/ShieldUnlockSheet').then((m) => ({ default: m.ShieldUnlockSheet })));
 const ShieldSetupModal = lazy(() => import('@/shared-components/shield/ShieldSetupModal').then((m) => ({ default: m.ShieldSetupModal })));
 const ShieldToast = lazy(() => import('@/shared-components/shield/ShieldToast').then((m) => ({ default: m.ShieldToast })));
+const StrandedNotice = lazy(() => import('@/app/board/stranded-notice').then((m) => ({ default: m.StrandedNotice })));
 const CropDialog = lazy(() => import('@/shared-components/CropDialog').then((m) => ({ default: m.CropDialog })));
 
 function FriendChatWhenUsed() {
@@ -116,6 +118,15 @@ function CropDialogWhenUsed() {
   );
 }
 
+function StrandedNoticeWhenUsed() {
+  const words = useSyncExternalStore(subscribeStranded, strandedNotice, () => null);
+  return (
+    <WhenUsed on={words !== null}>
+      <StrandedNotice />
+    </WhenUsed>
+  );
+}
+
 function VoicePipWhenUsed() {
   const call = useAtomValue(voiceCallAtom);
   const dm = useAtomValue(dmCallAtom);
@@ -179,6 +190,7 @@ function Shell() {
         <AuthDialogWhenUsed />
         <ProfilePopupWhenUsed />
         <CropDialogWhenUsed />
+        <StrandedNoticeWhenUsed />
         <VoicePipWhenUsed />
         <CallRingWhenUsed />
         <ShieldUnlockWhenUsed />

@@ -44,7 +44,7 @@ Every page has who you are, in the bottom left corner (`#user-panel`): your pict
 - **sidebar** — this browser's (`follows.md`). "where it sits": `#panel-side-left`, `#panel-side-right` (`settings.panelSide`). "its lists": `#sidebar-lists`, a row `#sidebar-list-<list>` each, `#sidebar-list-<list>-drag` and `#sidebar-list-<list>-on` (`settings.sidebarLists`); the last switch on is disabled.
 - **advanced** — this browser's. the messages inspector (`status.md`), a checkbox (`#inspector`) and `#inspector-open-settings`, which opens the floating panel (`#inspector-panel`: `#inspector-filter`, `#inspector-pause`, `#inspector-clear`, `#inspector-copy`, `#inspector-count`, `#inspector-frames`, `#inspector-close`, `#inspector-resize-se`).
 
-Name rules: lowercase `a-z 0-9 _ -`, 1 to 32 chars. The page lowercases input; the api trims and lowercases too, then rejects what is left if it does not match (400).
+Name rules: lowercase `a-z 0-9 _ -`, 1 to 32 chars. The page lowercases input; the api trims and lowercases too, then rejects what is left if it does not match (400). A new name (sign up, rename, finishing an oauth sign-up) also cannot be `anon` or `anonymous` (400 `that name is kept for anonymous posts`), so an account can never read like an anonymous post. Existing accounts with those names still log in.
 
 ## processes
 

@@ -23,6 +23,7 @@ export interface VoiceRecorder {
   stopThen: (done: (clip: RecordedClip) => void) => void;
   cancel: () => void;
   discard: () => void;
+  restore: (clip: RecordedClip) => void;
 }
 
 const TICK_MS = 100;
@@ -265,5 +266,15 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
     []
   );
 
-  return { phase, elapsedMs, levels, clip, start, stop, stopThen, cancel, discard };
+  const restore = useCallback(
+    (back: RecordedClip) => {
+      if (take.current || clipRef.current) return;
+      keepClip({ ...back, url: URL.createObjectURL(back.blob) });
+      setPhase('stopped');
+      setElapsedMs(back.durationMs);
+    },
+    [keepClip]
+  );
+
+  return { phase, elapsedMs, levels, clip, start, stop, stopThen, cancel, discard, restore };
 }
