@@ -2896,6 +2896,7 @@ async fn stats_check(app: &App) -> (String, String, bool) {
     }
     let ended = match last.status.as_str() {
         "rolled back" | "rollback failed" | "failed" | "cut off" if last.from == build => Some(format!("{} {} ({})", last.status, last.version, last.error)),
+        "held" if last.from == build => Some(format!("held {} ({}), needs a hand deploy", last.version, last.error)),
         _ => None,
     };
     if app.versions.lock().await.at.is_none() {
@@ -4580,6 +4581,16 @@ mod tests {
         stats_tick(&app).await;
         assert!(asked.lock().unwrap().is_empty());
         assert_eq!(app.slots.stats_status()["status"].as_str(), Some("held v901 (monitor compose changed), needs a hand deploy"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_swap_held_by_a_bad_github_setting_says_which_and_is_not_asked_again() {
+        let (app, asked, dir) = stats_env("settings", vec![file("api/src/monitor.rs", "modified")]).await;
+        app.slots.write_stats_run(crate::stats_follow::Run::new("v901", "v900", "held", "STATS_GITHUB_ALLOWED_IDS is not a comma list of numbers"));
+        stats_tick(&app).await;
+        assert!(asked.lock().unwrap().is_empty());
+        assert_eq!(app.slots.stats_status()["status"].as_str(), Some("held v901 (STATS_GITHUB_ALLOWED_IDS is not a comma list of numbers), needs a hand deploy"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

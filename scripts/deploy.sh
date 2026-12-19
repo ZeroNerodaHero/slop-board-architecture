@@ -1237,6 +1237,21 @@ STATS_HOST="stats.nodentity.xyz"
 
 stats_closed() { [ -z "$(env_file_value STATS_GITHUB_CLIENT_ID)" ] || [ -z "$(env_file_value STATS_GITHUB_CLIENT_SECRET)" ] || [ -z "$(env_file_value STATS_GITHUB_ALLOWED_IDS)" ]; }
 
+stats_github_bad() {
+  local k
+  for k in STATS_GITHUB_CLIENT_ID STATS_GITHUB_CLIENT_SECRET; do
+    [ -n "$(env_file_value "$k")" ] || { echo "$k is empty"; return 0; }
+  done
+  env_file_value STATS_GITHUB_ALLOWED_IDS | grep -Eqx '[0-9]+(,[0-9]+)*' && return 1
+  echo "STATS_GITHUB_ALLOWED_IDS is not a comma list of numbers"
+}
+
+refuse_bad_stats() {
+  local why
+  why="$(stats_github_bad)" || return 0
+  die "the monitor is not started: $why in $ENV_FILE. https://$STATS_HOST signs in with github only, so a bad setting locks everyone out and drops every sign-in (docs/github-edit.md)"
+}
+
 stats_sign_in() {
   if stats_closed; then echo "sign-in closed until STATS_GITHUB_* are set"
   else echo "github sign-in"
@@ -1286,6 +1301,7 @@ wait_monitor() {
 }
 
 deploy_monitor() {
+  refuse_bad_stats
   "${DOCKER[@]}" network inspect "$APP_STATS_NETWORK" >/dev/null 2>&1 \
     || die "no docker network $APP_STATS_NETWORK, which caddy reaches the monitor over: the app stack has never been up on this box. ./scripts/deploy.sh first"
   local port; port="$(env_file_value STATS_HTTPS_PORT)"
@@ -1838,6 +1854,7 @@ partial_deploy() {
   refresh_env
   ensure_db_password
   check_stats_env
+  case " ${TARGETS[*]-} " in *" stats "*) refuse_bad_stats ;; esac
   pull_targets
   if [ "$IMAGES_MODE" = 1 ]; then setup_images_mode; else setup_build_mode; fi
   use_replicas

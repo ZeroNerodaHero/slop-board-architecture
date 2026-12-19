@@ -31,6 +31,12 @@ read_env() {
   sed -n "s/^[[:space:]]*$1=//p" .env | tail -n 1 | tr -d "\"' \t\r"
 }
 
+if [ "$op" = swap ]; then
+  [ -n "$(read_env STATS_GITHUB_CLIENT_ID)" ] || { echo "held: STATS_GITHUB_CLIENT_ID is empty" >&2; exit 4; }
+  [ -n "$(read_env STATS_GITHUB_CLIENT_SECRET)" ] || { echo "held: STATS_GITHUB_CLIENT_SECRET is empty" >&2; exit 5; }
+  read_env STATS_GITHUB_ALLOWED_IDS | grep -Eqx '[0-9]+(,[0-9]+)*' || { echo "held: STATS_GITHUB_ALLOWED_IDS is not a comma list of numbers" >&2; exit 6; }
+fi
+
 images="$(read_env IMAGES)"
 if [ -z "$images" ]; then
   owner="$(git remote get-url origin 2>/dev/null | sed -n 's#^.*github\.com[:/]\([^/]*\)/.*$#\1#p' | tr '[:upper:]' '[:lower:]')"
