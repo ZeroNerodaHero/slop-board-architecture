@@ -12,6 +12,7 @@ run these from the repo root.
 | `node.sh`, `slop-node` | on a paired machine: the node manager (tunnel, containers, health, logs, start/stop/restart, the hub's view), or flags (`--services`, `--start`, `--status`, `--tag`, `--stop-all`). runs `fleet/node.py` with `fleet/node.yml` |
 | `slop-stats` | read-only local view of this machine (containers, cpu, ffmpeg, tunnel, hub, local api and agent, log errors) that works with the hub down. `--once` prints one snapshot. `v` in `slop-node` opens it too. runs `fleet/stats.py`. `docs/local-stats.md` |
 | `manage.sh` | read-only terminal ui for postgres and redis (`--db`, `--redis`, `--to`). runs `manage.py` |
+| `about_import.py` | bring old about pages from a pre-cutover backup into accounts that have none yet. `--dry-run` writes nothing, `--apply` fills only empty pages and copies only missing files. the old dump goes into a scratch database that is dropped at the end. `docs/about-import.md` |
 
 `manage.py` is not invoked on its own. it writes nothing: every sql query is in a transaction that is rolled back.
 
