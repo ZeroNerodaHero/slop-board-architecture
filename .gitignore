@@ -6,6 +6,8 @@ frontend/dist/
 .env
 .deployed
 .deploy.lock
+.runner-follow.json
+.runner-follow.json.tmp
 .models
 
 .seeded-users

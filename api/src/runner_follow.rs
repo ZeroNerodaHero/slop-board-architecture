@@ -1,0 +1,680 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::live_follow::vnum;
+use crate::slot_ctl::{Runner, FOLLOWER};
+
+pub(crate) const NAME: &str = "slots-runner";
+pub(crate) const HELPER: &str = "slots-runner-follow";
+pub(crate) const RECORD: &str = ".runner-follow.json";
+pub(crate) const SSH_DIR: &str = "/etc/slots-runner/ssh";
+pub(crate) const SOCKET: &str = "/var/run/docker.sock";
+pub(crate) const WAIT: Duration = Duration::from_secs(60);
+pub(crate) const EVERY: Duration = Duration::from_secs(2);
+const LOCK_WAIT: Duration = Duration::from_secs(15);
+const RUNNER_FILES: [&str; 17] = [
+    "api/src/main.rs",
+    "api/src/slot_ctl.rs",
+    "api/src/slots.rs",
+    "api/src/stats_follow.rs",
+    "api/src/runner_follow.rs",
+    "api/src/checkout-release.sh",
+    "api/src/live_follow.rs",
+    "api/src/github_gate.rs",
+    "api/src/auth.rs",
+    "api/src/release.rs",
+    "api/src/ratelimit.rs",
+    "api/src/stats_sessions.rs",
+    "api/src/unix_http.rs",
+    "api/Cargo.toml",
+    "api/Dockerfile",
+    "Cargo.toml",
+    "Cargo.lock",
+];
+
+pub(crate) fn touches_runner(path: &str) -> bool {
+    RUNNER_FILES.contains(&path)
+}
+
+pub(crate) fn switch(set: Option<&str>) -> bool {
+    match set.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("on") | Some("true") | Some("1") | Some("yes") => true,
+        Some("off") | Some("false") | Some("0") | Some("no") => false,
+        Some(v) => {
+            log::warn!("SLOTS_RUNNER_FOLLOWS_MAIN={v} is not on or off; the runner does not follow main");
+            false
+        }
+    }
+}
+
+pub(crate) fn own_version(build_version: Option<&str>, build: Option<&str>) -> String {
+    [build_version, build].into_iter().flatten().map(str::trim).find(|v| vnum(v).is_some()).or(build.map(str::trim).filter(|b| !b.is_empty())).unwrap_or("dev").to_owned()
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
+pub(crate) struct Last {
+    #[serde(default)]
+    pub(crate) action: String,
+    #[serde(default)]
+    pub(crate) version: String,
+    #[serde(default)]
+    pub(crate) from: String,
+    #[serde(default)]
+    pub(crate) at: String,
+    #[serde(default)]
+    pub(crate) error: String,
+}
+
+impl Last {
+    pub(crate) fn new(action: &str, version: &str, from: &str, error: &str) -> Last {
+        Last { action: action.into(), version: version.into(), from: from.into(), at: chrono::Utc::now().to_rfc3339(), error: error.into() }
+    }
+}
+
+pub(crate) fn read_last(root: &Path) -> Last {
+    std::fs::read(root.join(RECORD)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub(crate) fn write_last(root: &Path, last: &Last) {
+    let tmp = root.join(format!("{RECORD}.tmp"));
+    let body = serde_json::to_vec(last).unwrap_or_default();
+    if let Err(e) = std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, root.join(RECORD))) {
+        log::warn!("could not write {RECORD}: {e}");
+    }
+}
+
+pub(crate) struct Follow {
+    pub(crate) on: bool,
+    pub(crate) own: String,
+    pub(crate) env_file: String,
+    pub(crate) bind: String,
+    pub(crate) docker: PathBuf,
+    pub(crate) wait: Duration,
+    pub(crate) status: Mutex<String>,
+}
+
+impl Follow {
+    pub(crate) fn from_env(bind: &str) -> Follow {
+        let own = own_version(std::env::var("BUILD_VERSION").ok().as_deref(), std::env::var("BUILD").ok().as_deref());
+        Follow {
+            on: switch(std::env::var("SLOTS_RUNNER_FOLLOWS_MAIN").ok().as_deref()),
+            own,
+            env_file: std::env::var("SLOTS_RUNNER_ENV_FILE").unwrap_or_default().trim().to_owned(),
+            bind: bind.to_owned(),
+            docker: PathBuf::from("docker"),
+            wait: WAIT,
+            status: Mutex::new(String::new()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn off() -> Follow {
+        Follow { on: false, own: "dev".into(), env_file: String::new(), bind: String::new(), docker: PathBuf::from("docker"), wait: WAIT, status: Mutex::new(String::new()) }
+    }
+
+    fn set_status(&self, status: String) {
+        log::info!("runner follows main: {status}");
+        *self.status.lock().unwrap_or_else(|e| e.into_inner()) = status;
+    }
+
+    pub(crate) fn view(&self, root: &Path, with_error: bool) -> Value {
+        let last = read_last(root);
+        let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if status.is_empty() {
+            status = if self.on { format!("running {}", self.own) } else { "off".into() };
+        }
+        let mut out = json!({
+            "on": self.on,
+            "status": status,
+            "version": self.own,
+            "last": { "action": last.action, "version": last.version, "from": last.from, "at": last.at },
+        });
+        if with_error {
+            out["last"]["error"] = json!(last.error);
+        }
+        out
+    }
+
+    pub(crate) fn consider(&self, root: &Path, op: &str, slot: &str, version: &str, rollback: bool) -> Option<String> {
+        if rollback || !(op == "promote" || (op == "slot" && slot == FOLLOWER)) {
+            return None;
+        }
+        let picked = pick(self.on, &self.env_file, root, &self.own, version, &read_last(root)).and_then(|()| match changed(root, &self.own, version) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(format!("current {}, {version} has no runner change", self.own)),
+            Err(e) => Err(format!("could not compare {} to {version} ({e}), waits for a newer tag", self.own)),
+        });
+        match picked {
+            Ok(()) => {
+                self.set_status(format!("replacing {} with {version}", self.own));
+                write_last(root, &Last::new("started", version, &self.own, ""));
+                Some(version.to_owned())
+            }
+            Err(why) => {
+                self.set_status(why);
+                None
+            }
+        }
+    }
+}
+
+pub(crate) fn pick(on: bool, env_file: &str, root: &Path, own: &str, version: &str, last: &Last) -> Result<(), String> {
+    if !on {
+        return Err("off".into());
+    }
+    if !path_ok(env_file) {
+        return Err("SLOTS_RUNNER_ENV_FILE is not an absolute path, needs a hand recreate".into());
+    }
+    if !root.to_str().is_some_and(path_ok) {
+        return Err("SLOTS_ROOT is not an absolute path, needs a hand recreate".into());
+    }
+    let Some(on) = vnum(own) else { return Err(format!("running {own}, not a v tag")) };
+    let Some(n) = vnum(version) else { return Err(format!("not a v tag {version}")) };
+    if on >= n {
+        return Err(format!("current {own}"));
+    }
+    if last.version == version && !matches!(last.action.as_str(), "ok" | "started") {
+        return Err(format!("{version} {}, waits for a newer tag", last.action));
+    }
+    Ok(())
+}
+
+fn path_ok(p: &str) -> bool {
+    p.starts_with('/') && !p.contains(['\n', ',', ':', '=']) && !p.split('/').any(|part| part == "..")
+}
+
+fn image_ok(image: &str) -> bool {
+    !image.is_empty() && image.len() <= 300 && image.chars().all(|c| c.is_ascii_alphanumeric() || "./:_@-".contains(c))
+}
+
+fn git_safe(cmd: &mut Command, root: &Path) {
+    let safe = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
+    cmd.env_remove("SLOTS_RUNNER_TOKEN").env_remove("SLOTS_DEPLOY_TOKEN").env("GIT_CONFIG_COUNT", "1").env("GIT_CONFIG_KEY_0", "safe.directory").env("GIT_CONFIG_VALUE_0", &safe);
+}
+
+pub(crate) fn changed(root: &Path, from: &str, to: &str) -> Result<bool, String> {
+    let mut cmd = Command::new("git");
+    cmd.args(["diff", "--name-only", "--no-renames", &format!("refs/tags/{from}"), &format!("refs/tags/{to}"), "--"]);
+    git_safe(&mut cmd, root);
+    let out = cmd.current_dir(root).stdin(Stdio::null()).output().map_err(|_| "git did not run".to_owned())?;
+    if !out.status.success() {
+        return Err("git diff failed".into());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).lines().any(|l| touches_runner(l.trim())))
+}
+
+pub(crate) fn run_args(image: &str, root: &str, env_file: &str) -> Vec<String> {
+    let mut args: Vec<String> = ["run", "-d", "--name", NAME, "--restart", "unless-stopped", "--network", "host", "--log-opt", "max-size=10m", "--log-opt", "max-file=3"].map(String::from).to_vec();
+    args.extend(["-v".into(), format!("{SOCKET}:{SOCKET}")]);
+    args.extend(["-v".into(), format!("{SSH_DIR}:/root/.ssh:ro")]);
+    args.extend(["-v".into(), format!("{root}:{root}"), "-w".into(), root.into()]);
+    args.extend(["--env-file".into(), env_file.into(), "-e".into(), format!("SLOTS_RUNNER_ENV_FILE={env_file}")]);
+    args.push(image.into());
+    args
+}
+
+fn want_binds(root: &str) -> Vec<String> {
+    let mut b = vec![format!("{SOCKET}:{SOCKET}"), format!("{SSH_DIR}:/root/.ssh:ro"), format!("{root}:{root}")];
+    b.sort();
+    b
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Seen {
+    pub(crate) image: String,
+    pub(crate) id: String,
+}
+
+pub(crate) fn shape(line: &str, root: &str) -> Result<Seen, String> {
+    let mut parts = line.trim().splitn(5, '|');
+    let (image, id, network, restart, binds) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or("null"));
+    if network != "host" {
+        return Err(format!("{NAME} runs on network {network}, not host"));
+    }
+    if restart != "unless-stopped" {
+        return Err(format!("{NAME} restarts {restart}, not unless-stopped"));
+    }
+    let mut got: Vec<String> = serde_json::from_str::<Option<Vec<String>>>(binds).ok().flatten().unwrap_or_default();
+    got.sort();
+    if got != want_binds(root) {
+        return Err(format!("{NAME} has other binds than docs/slots.md"));
+    }
+    if !image_ok(image) || !image_ok(id) {
+        return Err(format!("{NAME} has an image name the runner does not take"));
+    }
+    Ok(Seen { image: image.into(), id: id.into() })
+}
+
+pub(crate) fn image_at(image: &str, version: &str) -> String {
+    let bare = image.split('@').next().unwrap_or(image);
+    let repo = match (bare.rfind(':'), bare.rfind('/')) {
+        (Some(c), Some(s)) if c > s => &bare[..c],
+        (Some(c), None) => &bare[..c],
+        _ => bare,
+    };
+    format!("{repo}:{version}")
+}
+
+fn docker(bin: &Path, args: &[String]) -> Result<String, String> {
+    let out = Command::new(bin)
+        .args(args)
+        .env_remove("SLOTS_RUNNER_TOKEN")
+        .env_remove("SLOTS_DEPLOY_TOKEN")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|_| format!("docker {} did not run", args.first().map(String::as_str).unwrap_or("")))?;
+    if !out.status.success() {
+        let said = crate::slot_ctl::tail(&out.stderr);
+        log::warn!("docker {} failed ({}): {said}", args.first().map(String::as_str).unwrap_or(""), out.status);
+        return Err(format!("docker {} failed", args.first().map(String::as_str).unwrap_or("")));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+fn launch(f: &Follow, root: &Path, version: &str) -> Result<(), String> {
+    let root_s = root.to_str().unwrap_or_default();
+    let inspect = docker(&f.docker, &["inspect".into(), "-f".into(), "{{.Config.Image}}|{{.Image}}|{{.HostConfig.NetworkMode}}|{{.HostConfig.RestartPolicy.Name}}|{{json .HostConfig.Binds}}".into(), NAME.into()])?;
+    let seen = shape(&inspect, root_s)?;
+    let new_image = image_at(&seen.image, version);
+    docker(&f.docker, &["pull".into(), "-q".into(), new_image.clone()]).map_err(|_| format!("could not pull {new_image}"))?;
+    let mut args: Vec<String> = ["run", "-d", "--rm", "--name", HELPER, "--network", "host", "--log-opt", "max-size=10m", "--log-opt", "max-file=3"].map(String::from).to_vec();
+    args.extend(["-v".into(), format!("{SOCKET}:{SOCKET}")]);
+    args.extend(["-v".into(), format!("{root_s}:{root_s}")]);
+    args.extend(["-v".into(), format!("{}:{}:ro", f.env_file, f.env_file)]);
+    args.extend(["--entrypoint".into(), "/usr/local/bin/api".into(), new_image.clone(), "runner-follow".into()]);
+    args.extend([new_image, seen.id, version.into(), f.own.clone(), root_s.into(), f.env_file.clone(), f.bind.clone()]);
+    docker(&f.docker, &args).map(|_| ())
+}
+
+pub(crate) async fn replace(runner: Arc<Runner>, version: String, held: tokio::sync::OwnedMutexGuard<()>, lock: std::fs::File) {
+    let f = runner.follow.clone();
+    let root = runner.root.clone();
+    let launched = {
+        let (f, root, version) = (f.clone(), root.clone(), version.clone());
+        tokio::task::spawn_blocking(move || launch(&f, &root, &version)).await.unwrap_or_else(|_| Err("the helper did not start".into()))
+    };
+    match launched {
+        Err(e) => {
+            f.set_status(format!("failed {version} ({e}), waits for a newer tag"));
+            write_last(&root, &Last::new("failed", &version, &f.own, &e));
+        }
+        Ok(()) => {
+            log::info!("runner follows main: {HELPER} replaces {NAME} with {version}");
+            let deadline = Instant::now() + f.wait + Duration::from_secs(30);
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let last = read_last(&root);
+                if last.version != version || last.action != "started" {
+                    f.set_status(format!("{} {version}: {}", last.action, last.error));
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    let e = "the helper did not replace the runner";
+                    f.set_status(format!("failed {version} ({e}), waits for a newer tag"));
+                    write_last(&root, &Last::new("failed", &version, &f.own, e));
+                    break;
+                }
+            }
+        }
+    }
+    drop(lock);
+    drop(held);
+}
+
+pub(crate) async fn last(State(runner): State<Arc<Runner>>, headers: HeaderMap) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    runner.signed_in(&headers)?;
+    Ok(Json(runner.follow.view(&runner.root, true)))
+}
+
+pub(crate) struct Swap {
+    pub(crate) docker: PathBuf,
+    pub(crate) new_image: String,
+    pub(crate) old_image: String,
+    pub(crate) version: String,
+    pub(crate) from: String,
+    pub(crate) root: PathBuf,
+    pub(crate) env_file: String,
+    pub(crate) url: String,
+    pub(crate) wait: Duration,
+    pub(crate) every: Duration,
+}
+
+fn env_file_ready(path: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|_| format!("{path} cannot be read"))?;
+    let has = |key: &str| text.lines().any(|l| l.trim_start().strip_prefix(key).is_some_and(|rest| rest.starts_with('=')));
+    for key in ["SLOTS_RUNNER_TOKEN", "SLOTS_RUNNER_BIND", "SLOTS_ROOT"] {
+        if !has(key) {
+            return Err(format!("{path} has no {key}"));
+        }
+    }
+    Ok(())
+}
+
+fn take_lock_soon(root: &Path) -> std::sync::mpsc::Receiver<std::fs::File> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = root.join(".deploy.lock");
+    std::thread::spawn(move || {
+        let Ok(file) = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(&path) else { return };
+        if file.lock().is_ok() {
+            let _ = tx.send(file);
+        }
+    });
+    rx
+}
+
+async fn up(s: &Swap, image: &str, build: &str) -> Result<(), String> {
+    let _ = docker(&s.docker, &["rm".into(), "-f".into(), NAME.into()]);
+    docker(&s.docker, &run_args(image, s.root.to_str().unwrap_or_default(), &s.env_file))?;
+    answers(s, build).await
+}
+
+async fn answers(s: &Swap, build: &str) -> Result<(), String> {
+    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default();
+    let deadline = Instant::now() + s.wait;
+    loop {
+        let why = match http.get(&s.url).timeout(Duration::from_secs(5)).send().await {
+            Ok(res) if res.status().is_success() => match res.json::<Value>().await {
+                Ok(h) => match crate::stats_follow::health_ok(&h, build, &[]) {
+                    Ok(()) => return Ok(()),
+                    Err(why) => why,
+                },
+                Err(_) => "GET / is not json".to_owned(),
+            },
+            Ok(res) => format!("GET / answered {}", res.status().as_u16()),
+            Err(_) => "GET / did not answer".to_owned(),
+        };
+        if Instant::now() >= deadline {
+            return Err(format!("{why} after {}s", s.wait.as_secs()));
+        }
+        tokio::time::sleep(s.every).await;
+    }
+}
+
+pub(crate) async fn swap(s: &Swap) -> Last {
+    let done = |action: &str, error: &str| Last::new(action, &s.version, &s.from, error);
+    if let Err(e) = env_file_ready(&s.env_file) {
+        return done("failed", &format!("{e}, nothing changed"));
+    }
+    let lock = take_lock_soon(&s.root);
+    let first = up(s, &s.new_image, &s.version).await;
+    let held = tokio::task::spawn_blocking(move || lock.recv_timeout(LOCK_WAIT).ok()).await.ok().flatten();
+    if held.is_none() {
+        log::warn!("runner follows main: .deploy.lock was not free within {}s, went on without it", LOCK_WAIT.as_secs());
+    }
+    let why = match first {
+        Ok(()) => return done("ok", ""),
+        Err(why) => why,
+    };
+    match up(s, &s.old_image, &s.from).await {
+        Ok(()) => done("rolled back", &why),
+        Err(e) => done("rollback failed", &format!("{why}; back to {} failed: {e}", s.from)),
+    }
+}
+
+pub(crate) async fn helper() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let [new_image, old_image, version, from, root, env_file, bind] = args.as_slice() else {
+        anyhow::bail!("runner-follow wants: new image, old image, version, from, root, env file, bind");
+    };
+    if !image_ok(new_image) || !image_ok(old_image) || vnum(version).is_none() || vnum(from).is_none() || !path_ok(root) || !path_ok(env_file) || bind.parse::<std::net::SocketAddr>().is_err() {
+        anyhow::bail!("runner-follow: bad arguments");
+    }
+    let s = Swap {
+        docker: PathBuf::from("docker"),
+        new_image: new_image.clone(),
+        old_image: old_image.clone(),
+        version: version.clone(),
+        from: from.clone(),
+        root: PathBuf::from(root),
+        env_file: env_file.clone(),
+        url: format!("http://{bind}/"),
+        wait: WAIT,
+        every: EVERY,
+    };
+    log::info!("runner follows main: replacing {NAME} {from} with {version}");
+    let done = swap(&s).await;
+    if done.action == "ok" {
+        log::info!("runner follows main: {NAME} is on {version}");
+    } else {
+        log::error!("runner follows main: {} {version} ({})", done.action, done.error);
+    }
+    write_last(&s.root, &done);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::routing::get;
+    use axum::Router;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("runner-follow-{name}-{}", crate::github_gate::random_hex()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn every_module_the_runner_names_is_a_runner_file() {
+        for src in [include_str!("slot_ctl.rs"), include_str!("stats_follow.rs"), include_str!("runner_follow.rs"), include_str!("slots.rs"), include_str!("live_follow.rs")] {
+            for (i, _) in src.match_indices("crate::") {
+                let name: String = src[i + 7..].chars().take_while(|c| c.is_ascii_lowercase() || *c == '_').collect();
+                if name.is_empty() || name == "wait_for_signal" || name == "listen_on" {
+                    continue;
+                }
+                assert!(touches_runner(&format!("api/src/{name}.rs")), "api/src/{name}.rs");
+            }
+        }
+        for path in ["api/src/checkout-release.sh", "api/src/slot_ctl.rs", "Cargo.lock", "api/Dockerfile"] {
+            assert!(touches_runner(path), "{path}");
+        }
+        for path in ["api/src/chat.rs", "frontend/src/main.tsx", "scripts/slot-apply.sh", "docs/slots.md"] {
+            assert!(!touches_runner(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_newer_tag_goes_once_and_a_failed_one_waits_for_a_newer_tag() {
+        let root = Path::new("/srv/slop");
+        let env = "/etc/slots-runner/env";
+        let none = Last::default();
+        assert_eq!(pick(true, env, root, "v903", "v906", &none), Ok(()));
+        assert_eq!(pick(false, env, root, "v903", "v906", &none), Err("off".into()));
+        assert!(pick(true, "", root, "v903", "v906", &none).unwrap_err().starts_with("SLOTS_RUNNER_ENV_FILE"));
+        assert!(pick(true, env, Path::new("."), "v903", "v906", &none).unwrap_err().starts_with("SLOTS_ROOT"));
+        assert_eq!(pick(true, env, root, "v906", "v906", &none), Err("current v906".into()));
+        assert_eq!(pick(true, env, root, "v907", "v906", &none), Err("current v907".into()));
+        assert_eq!(pick(true, env, root, "dev", "v906", &none), Err("running dev, not a v tag".into()));
+        let rolled = Last::new("rolled back", "v906", "v903", "x");
+        assert_eq!(pick(true, env, root, "v903", "v906", &rolled), Err("v906 rolled back, waits for a newer tag".into()));
+        assert_eq!(pick(true, env, root, "v903", "v907", &rolled), Ok(()));
+    }
+
+    #[test]
+    fn the_switch_is_on_unless_set_off() {
+        assert!(switch(None) && switch(Some("")) && switch(Some("on")));
+        assert!(!switch(Some("off")) && !switch(Some("0")) && !switch(Some("maybe")));
+        assert_eq!(own_version(Some("v903"), Some("3a5b3db")), "v903");
+        assert_eq!(own_version(None, Some("v903")), "v903");
+        assert_eq!(own_version(Some(""), None), "dev");
+    }
+
+    #[test]
+    fn the_runner_comes_back_the_docs_way() {
+        let args = run_args("ghcr.io/o/nodentity-slots-runner:v906", "/srv/slop", "/etc/slots-runner/env").join(" ");
+        assert_eq!(
+            args,
+            "run -d --name slots-runner --restart unless-stopped --network host --log-opt max-size=10m --log-opt max-file=3 -v /var/run/docker.sock:/var/run/docker.sock -v /etc/slots-runner/ssh:/root/.ssh:ro -v /srv/slop:/srv/slop -w /srv/slop --env-file /etc/slots-runner/env -e SLOTS_RUNNER_ENV_FILE=/etc/slots-runner/env ghcr.io/o/nodentity-slots-runner:v906"
+        );
+        let docs = include_str!("../../docs/slots.md");
+        for part in ["--name slots-runner", "--restart unless-stopped", "--network host", "--log-opt max-size=10m --log-opt max-file=3", "-v /var/run/docker.sock:/var/run/docker.sock", "-v /etc/slots-runner/ssh:/root/.ssh:ro", "--env-file /etc/slots-runner/env", "-e SLOTS_RUNNER_ENV_FILE=/etc/slots-runner/env"] {
+            assert!(docs.contains(part), "docs/slots.md lacks {part}");
+        }
+        assert_eq!(image_at("ghcr.io/o/nodentity-slots-runner:v903", "v906"), "ghcr.io/o/nodentity-slots-runner:v906");
+        assert_eq!(image_at("localhost:5000/nodentity-slots-runner", "v906"), "localhost:5000/nodentity-slots-runner:v906");
+        assert_eq!(image_at("ghcr.io/o/nodentity-slots-runner:v903@sha256:ab", "v906"), "ghcr.io/o/nodentity-slots-runner:v906");
+    }
+
+    #[test]
+    fn a_runner_started_another_way_is_left_alone() {
+        let binds = r#"["/var/run/docker.sock:/var/run/docker.sock","/srv/slop:/srv/slop","/etc/slots-runner/ssh:/root/.ssh:ro"]"#;
+        let good = format!("ghcr.io/o/nodentity-slots-runner:v903|sha256:abc|host|unless-stopped|{binds}");
+        assert_eq!(shape(&good, "/srv/slop"), Ok(Seen { image: "ghcr.io/o/nodentity-slots-runner:v903".into(), id: "sha256:abc".into() }));
+        assert!(shape(&good, "/srv/other").is_err());
+        assert!(shape(&good.replace("|host|", "|bridge|"), "/srv/slop").is_err());
+        assert!(shape(&good.replace("unless-stopped", "always"), "/srv/slop").is_err());
+        assert!(shape(&good.replace(",\"/srv/slop:/srv/slop\"", ""), "/srv/slop").is_err());
+    }
+
+    fn fake_docker(dir: &Path, inspect: &str) -> PathBuf {
+        let script = dir.join("docker");
+        std::fs::write(&script, format!("#!/bin/sh\necho \"$*\" >> \"{}\"\n[ \"$1\" = inspect ] && echo '{inspect}'\n[ -n \"$FAIL_PULL\" ] && [ \"$1\" = pull ] && exit 1\nexit 0\n", dir.join("calls").display())).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = Command::new("git").args(args).current_dir(dir).env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@example.invalid").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@example.invalid").output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn tagged(root: &Path) {
+        git(root, &["init", "-q"]);
+        std::fs::create_dir_all(root.join("api/src")).unwrap();
+        std::fs::write(root.join("api/src/chat.rs"), "a").unwrap();
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "a"]);
+        git(root, &["tag", "v903"]);
+        std::fs::write(root.join("api/src/chat.rs"), "b").unwrap();
+        git(root, &["commit", "-qam", "b"]);
+        git(root, &["tag", "v904"]);
+        std::fs::write(root.join("api/src/checkout-release.sh"), "c").unwrap();
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "c"]);
+        git(root, &["tag", "v906"]);
+    }
+
+    fn follow(docker: PathBuf) -> Follow {
+        Follow { on: true, own: "v903".into(), env_file: "/etc/slots-runner/env".into(), bind: "10.66.7.1:3099".into(), docker, wait: Duration::from_millis(300), status: Mutex::new(String::new()) }
+    }
+
+    #[test]
+    fn only_a_beta_deploy_or_promote_with_a_runner_change_replaces_the_runner() {
+        let root = dir("consider");
+        tagged(&root);
+        let f = follow(PathBuf::from("docker"));
+        assert_eq!(f.consider(&root, "slot", "alpha", "v906", false), None);
+        assert_eq!(f.consider(&root, "main", "main", "v906", false), None);
+        assert_eq!(f.consider(&root, "promote", "main", "v906", true), None, "a rollback never moves the runner");
+        assert_eq!(f.consider(&root, "slot", "beta", "v904", false), None);
+        assert_eq!(f.view(&root, false)["status"], "current v903, v904 has no runner change");
+        assert_eq!(f.consider(&root, "promote", "main", "v906", false).as_deref(), Some("v906"));
+        let last = read_last(&root);
+        assert_eq!((last.action.as_str(), last.version.as_str(), last.from.as_str()), ("started", "v906", "v903"));
+        assert_eq!(f.view(&root, false)["last"]["action"], "started");
+        assert!(f.view(&root, false)["last"].get("error").is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn the_runner_pulls_the_new_image_and_starts_the_helper_with_the_docs_shape() {
+        let root = dir("launch");
+        let r = root.to_str().unwrap().to_owned();
+        let inspect = format!("ghcr.io/o/nodentity-slots-runner:v903|sha256:abc|host|unless-stopped|[\"/var/run/docker.sock:/var/run/docker.sock\",\"{r}:{r}\",\"/etc/slots-runner/ssh:/root/.ssh:ro\"]");
+        let f = follow(fake_docker(&root, &inspect));
+        launch(&f, &root, "v906").unwrap();
+        let calls = std::fs::read_to_string(root.join("calls")).unwrap();
+        let lines: Vec<&str> = calls.lines().collect();
+        assert!(lines[0].starts_with("inspect "), "{calls}");
+        assert_eq!(lines[1], "pull -q ghcr.io/o/nodentity-slots-runner:v906");
+        assert_eq!(lines[2], format!("run -d --rm --name slots-runner-follow --network host --log-opt max-size=10m --log-opt max-file=3 -v /var/run/docker.sock:/var/run/docker.sock -v {r}:{r} -v /etc/slots-runner/env:/etc/slots-runner/env:ro --entrypoint /usr/local/bin/api ghcr.io/o/nodentity-slots-runner:v906 runner-follow ghcr.io/o/nodentity-slots-runner:v906 sha256:abc v906 v903 {r} /etc/slots-runner/env 10.66.7.1:3099"));
+        let _ = std::fs::remove_dir_all(&root);
+        let other = dir("launch-other");
+        let f = follow(fake_docker(&other, "img:v903|sha256:abc|bridge|unless-stopped|[]"));
+        assert!(launch(&f, &other, "v906").unwrap_err().contains("network bridge"));
+        assert_eq!(std::fs::read_to_string(other.join("calls")).unwrap().lines().count(), 1, "nothing pulled or started");
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    async fn runner_answers(build: Arc<Mutex<&'static str>>) -> String {
+        let app = Router::new().route("/", get(move || {
+            let build = *build.lock().unwrap();
+            async move { Json(json!({ "ok": true, "build": "3a5b3db", "version": build })) }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}/")
+    }
+
+    fn swap_for(root: &Path, url: String) -> Swap {
+        let env_file = root.join("env");
+        std::fs::write(&env_file, "SLOTS_RUNNER_TOKEN=x\nSLOTS_RUNNER_BIND=10.66.7.1:3099\nSLOTS_ROOT=/srv/slop\n").unwrap();
+        Swap {
+            docker: fake_docker(root, ""),
+            new_image: "img:v906".into(),
+            old_image: "sha256:abc".into(),
+            version: "v906".into(),
+            from: "v903".into(),
+            root: root.to_owned(),
+            env_file: env_file.to_str().unwrap().to_owned(),
+            url,
+            wait: Duration::from_millis(400),
+            every: Duration::from_millis(50),
+        }
+    }
+
+    fn runs(root: &Path) -> Vec<String> {
+        std::fs::read_to_string(root.join("calls")).unwrap_or_default().lines().map(|l| l.split(' ').next_back().unwrap_or("").to_owned()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_new_runner_that_answers_with_its_build_is_kept() {
+        let root = dir("swap-ok");
+        let s = swap_for(&root, runner_answers(Arc::new(Mutex::new("v906"))).await);
+        let done = swap(&s).await;
+        assert_eq!((done.action.as_str(), done.version.as_str(), done.from.as_str()), ("ok", "v906", "v903"), "{done:?}");
+        assert_eq!(runs(&root), vec!["slots-runner", "img:v906"], "removed, then started from the new tag");
+        assert!(crate::slot_ctl::deploy_lock(&root).unwrap().is_some(), "the lock is let go after");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_new_runner_that_never_answers_with_its_build_is_rolled_back() {
+        let root = dir("swap-bad");
+        let s = swap_for(&root, runner_answers(Arc::new(Mutex::new("v903"))).await);
+        let done = swap(&s).await;
+        assert_eq!(done.action, "rolled back", "{done:?}");
+        assert!(done.error.contains("health says build"), "{done:?}");
+        assert_eq!(runs(&root), vec!["slots-runner", "img:v906", "slots-runner", "sha256:abc"]);
+        let _ = std::fs::remove_dir_all(&root);
+        let root = dir("swap-dead");
+        let s = swap_for(&root, "http://127.0.0.1:9/".into());
+        let done = swap(&s).await;
+        assert_eq!(done.action, "rollback failed", "{done:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn an_env_file_without_the_runner_keys_changes_nothing() {
+        let root = dir("swap-env");
+        let mut s = swap_for(&root, "http://127.0.0.1:9/".into());
+        std::fs::write(&s.env_file, "OTHER=1\n").unwrap();
+        let done = swap(&s).await;
+        assert_eq!(done.action, "failed");
+        assert!(done.error.contains("SLOTS_RUNNER_TOKEN") && done.error.ends_with("nothing changed"), "{done:?}");
+        assert!(!root.join("calls").exists(), "docker never ran");
+        s.env_file = root.join("missing").to_str().unwrap().to_owned();
+        assert!(swap(&s).await.error.contains("cannot be read"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

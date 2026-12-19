@@ -56,6 +56,7 @@ struct FollowLive {
     waiting: String,
     live_on: bool,
     stats_on: bool,
+    runner_seen: Option<(Instant, Value)>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -115,6 +116,7 @@ struct Marks {
     promoted: HashMap<String, (String, Vec<(Vec<String>, u64)>)>,
     running: Option<String>,
     replacing: Option<(chrono::DateTime<chrono::Utc>, Option<chrono::DateTime<chrono::Utc>>)>,
+    runner_swap: Option<Instant>,
 }
 
 struct Running(Arc<Ctl>);
@@ -715,6 +717,7 @@ async fn call_runner(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunErr
     if ctl.runner_url.is_empty() || ctl.runner_token.len() < 32 {
         return Err(RunError::Failed("runner is not configured".into()));
     }
+    ctl.wait_runner_swap().await;
     let wire = Wire {
         op: plan.op.into(),
         slot: plan.slot.clone(),
@@ -739,7 +742,67 @@ async fn call_runner(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunErr
         let error = res.json::<Value>().await.ok().and_then(|b| b["error"].as_str().map(str::to_owned)).filter(|e| !e.is_empty() && e.len() <= 200).unwrap_or_else(|| "runner refused".into());
         return Err(RunError::Failed(error));
     }
+    let body = res.json::<Value>().await.unwrap_or_default();
+    if let Some(next) = body["runner_follows"].as_str() {
+        log::info!("runner follows main: the runner replaces itself with {next}, the next run waits for it");
+        ctl.marks.lock().unwrap_or_else(|e| e.into_inner()).runner_swap = Some(Instant::now() + RUNNER_SWAP_WAIT);
+        ctl.follow.lock().unwrap_or_else(|e| e.into_inner()).runner_seen = None;
+    }
     Ok(())
+}
+
+const RUNNER_SWAP_WAIT: Duration = Duration::from_secs(150);
+const RUNNER_SEEN_FOR: Duration = Duration::from_secs(15);
+const RUNNER_SWAP_EVERY: Duration = Duration::from_millis(500);
+
+impl Ctl {
+    fn runner_swapping(&self) -> bool {
+        self.marks.lock().unwrap_or_else(|e| e.into_inner()).runner_swap.is_some_and(|until| Instant::now() < until)
+    }
+
+    async fn wait_runner_swap(&self) {
+        while self.runner_swapping() {
+            if let Some(seen) = self.ask_runner_follow().await {
+                if seen["last"]["action"] != "started" {
+                    break;
+                }
+            }
+            tokio::time::sleep(RUNNER_SWAP_EVERY).await;
+        }
+        self.marks.lock().unwrap_or_else(|e| e.into_inner()).runner_swap = None;
+    }
+
+    async fn ask_runner_follow(&self) -> Option<Value> {
+        let url = format!("{}/follow", self.runner_url.trim_end_matches('/'));
+        let res = self.http.get(url).bearer_auth(&self.runner_token).timeout(Duration::from_secs(3)).send().await.ok()?;
+        match res.status().as_u16() {
+            200 => res.json::<Value>().await.ok(),
+            404 | 405 => Some(json!({ "on": false, "status": "the runner is older than runner follows main", "version": "", "last": {} })),
+            _ => None,
+        }
+    }
+
+    pub(crate) async fn runner_follow_status(&self) -> Value {
+        if !self.runner_ready() {
+            return json!({ "on": false, "status": "runner is not configured", "version": "", "last": {} });
+        }
+        let cached = self.follow.lock().unwrap_or_else(|e| e.into_inner()).runner_seen.clone();
+        if let Some((at, seen)) = &cached {
+            if at.elapsed() < RUNNER_SEEN_FOR {
+                return seen.clone();
+            }
+        }
+        let seen = match self.ask_runner_follow().await {
+            Some(seen) => seen,
+            None => {
+                let mut kept = cached.map(|(_, v)| v).unwrap_or_else(|| json!({ "on": null, "version": "", "last": {} }));
+                kept["status"] = json!("the runner did not answer");
+                kept
+            }
+        };
+        self.follow.lock().unwrap_or_else(|e| e.into_inner()).runner_seen = Some((Instant::now(), seen.clone()));
+        seen
+    }
 }
 
 pub(crate) fn ctl(dir: PathBuf, token: String, runner_url: String, runner_token: String, github: Option<Arc<GitHubGate>>, http: reqwest::Client) -> Arc<Ctl> {
@@ -1070,7 +1133,7 @@ impl Ctl {
 
     pub(crate) fn deploys_idle(&self) -> bool {
         let Ok(_turn) = self.runs.clone().try_lock_owned() else { return false };
-        self.running().is_none() && !self.beta_replacing(chrono::Utc::now(), crate::live_follow::REPLACE_GRACE_SECS)
+        self.running().is_none() && !self.runner_swapping() && !self.beta_replacing(chrono::Utc::now(), crate::live_follow::REPLACE_GRACE_SECS)
     }
 
     fn stats_url(&self) -> String {
@@ -1170,7 +1233,13 @@ pub(crate) async fn serve_runner() -> anyhow::Result<()> {
         log::warn!("slots runner is not bound to loopback");
     }
     let health = std::env::var("STATS_HEALTH_URL").ok().map(|u| u.trim().to_owned()).filter(|u| u.starts_with("http://") || u.starts_with("https://")).unwrap_or_else(|| crate::stats_follow::HEALTH_URL.into());
-    let app = runner_router_with(token, root, health, crate::stats_follow::SWAP_WAIT, crate::stats_follow::HEALTH_EVERY);
+    let follow = crate::runner_follow::Follow::from_env(&bind);
+    match (follow.on, follow.env_file.is_empty()) {
+        (false, _) => log::info!("SLOTS_RUNNER_FOLLOWS_MAIN is off: the runner is recreated by hand"),
+        (true, true) => log::warn!("the runner does not follow main: SLOTS_RUNNER_ENV_FILE is not set"),
+        (true, false) => log::info!("runner follows main: a beta deploy or promote of a newer tag that changes the runner replaces {} from {}", crate::runner_follow::NAME, follow.own),
+    }
+    let app = runner_app(token, root, health, crate::stats_follow::SWAP_WAIT, crate::stats_follow::HEALTH_EVERY, follow);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     log::info!("slots runner on {addr}");
     axum::serve(listener, app).with_graceful_shutdown(crate::wait_for_signal()).await?;
@@ -1182,19 +1251,26 @@ fn runner_router(token: String, root: PathBuf) -> Router {
     runner_router_with(token, root, crate::stats_follow::HEALTH_URL.into(), crate::stats_follow::SWAP_WAIT, crate::stats_follow::HEALTH_EVERY)
 }
 
+#[cfg(test)]
 pub(crate) fn runner_router_with(token: String, root: PathBuf, health_url: String, wait: Duration, every: Duration) -> Router {
+    runner_app(token, root, health_url, wait, every, crate::runner_follow::Follow::off())
+}
+
+pub(crate) fn runner_app(token: String, root: PathBuf, health_url: String, wait: Duration, every: Duration, follow: crate::runner_follow::Follow) -> Router {
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default();
-    let state = Arc::new(Runner { token, root, busy: Arc::default(), stats: Arc::default(), health_url, wait, every, http });
+    let state = Arc::new(Runner { token, root, busy: Arc::default(), stats: Arc::default(), health_url, wait, every, http, follow: Arc::new(follow) });
     Router::new()
         .route("/", post(run_plan).get(runner_health))
         .route("/stats", post(crate::stats_follow::ask).get(crate::stats_follow::last))
+        .route("/follow", get(crate::runner_follow::last))
         .layer(axum::extract::DefaultBodyLimit::max(BODY))
         .with_state(state)
 }
 
-async fn runner_health() -> Json<Value> {
+async fn runner_health(State(runner): State<Arc<Runner>>) -> Json<Value> {
     let build = std::env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into());
-    Json(json!({ "ok": true, "build": build, "when_busy": "answers 423" }))
+    let version = std::env::var("BUILD_VERSION").ok().map(|v| v.trim().to_owned()).unwrap_or_default();
+    Json(json!({ "ok": true, "build": build, "version": version, "when_busy": "answers 423", "follows_main": runner.follow.view(&runner.root, false) }))
 }
 
 pub(crate) struct Runner {
@@ -1206,6 +1282,7 @@ pub(crate) struct Runner {
     pub(crate) wait: Duration,
     pub(crate) every: Duration,
     pub(crate) http: reqwest::Client,
+    pub(crate) follow: Arc<crate::runner_follow::Follow>,
 }
 
 impl Runner {
@@ -1254,9 +1331,8 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     let version = plan.version.clone();
     let services = plan.services.clone();
     let label = format!("{} {} {} {}", op, slot, version, services.join(","));
-    let out = tokio::task::spawn_blocking(move || {
-        let _held = held;
-        let _lock = lock;
+    let follow = runner.follow.clone();
+    let (out, next, held, lock) = tokio::task::spawn_blocking(move || {
         checkout_release(&root, &version)?;
         let mut cmd = std::process::Command::new(&script);
         cmd.arg(&op).arg(&slot).arg(&version);
@@ -1282,7 +1358,9 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
             .env("GIT_CONFIG_VALUE_0", &safe);
         let out = cmd.current_dir(&root).stdin(std::process::Stdio::null()).output().map_err(|_| "runner refused".to_owned());
         give_back(&root);
-        out
+        let out = out?;
+        let next = if out.status.success() { follow.consider(&root, &op, &slot, &version, rollback) } else { None };
+        Ok((out, next, held, lock))
     })
     .await
     .map_err(|_| "runner refused".to_owned())
@@ -1297,7 +1375,18 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
         return Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "runner refused" }))));
     }
     log::info!("slot-apply {} ok in {} ms", label, started.elapsed().as_millis());
-    Ok(Json(json!({ "ok": true, "duration_ms": started.elapsed().as_millis() as u64 })))
+    let mut body = json!({ "ok": true, "duration_ms": started.elapsed().as_millis() as u64 });
+    match next {
+        Some(next) => {
+            body["runner_follows"] = json!(next);
+            tokio::spawn(crate::runner_follow::replace(runner.clone(), next, held, lock));
+        }
+        None => {
+            drop(lock);
+            drop(held);
+        }
+    }
+    Ok(Json(body))
 }
 
 pub(crate) fn deploy_lock(root: &Path) -> Result<Option<std::fs::File>, std::io::Error> {
@@ -2435,6 +2524,43 @@ mod tests {
             }
         }));
         (listen(runner).await, seen)
+    }
+
+    #[tokio::test]
+    async fn a_runner_replacing_itself_holds_the_next_run_until_it_says_how_it_ended() {
+        let dir = test_dir("runner-swap");
+        let posts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let asks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (p, a) = (posts.clone(), asks.clone());
+        let runner = Router::new()
+            .route("/", post(move || {
+                let p = p.clone();
+                async move {
+                    p.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Json(json!({ "ok": true, "runner_follows": "v906" }))
+                }
+            }))
+            .route("/follow", get(move || {
+                let a = a.clone();
+                async move {
+                    let n = a.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let action = if n < 3 { "started" } else { "ok" };
+                    Json(json!({ "on": true, "status": "x", "version": "v906", "last": { "action": action, "version": "v906", "from": "v903", "at": "", "error": "" } }))
+                }
+            }));
+        let c = follower(dir.clone(), &listen(runner).await);
+        assert!(matches!(follow_main(&c, "v906").await, Followed::Deployed(_)));
+        assert!(c.runner_swapping() && !c.deploys_idle(), "nothing else goes while the runner replaces itself");
+        assert_eq!(asks.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let plan = Plan { op: "slot", slot: "alpha".into(), version: "v906".into(), services: vec![] };
+        assert!(call_runner(&c, &plan, &Extra::default()).await.is_ok());
+        assert!(asks.load(std::sync::atomic::Ordering::SeqCst) >= 4, "the second run waited for the runner to say ok");
+        assert_eq!(posts.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let seen = c.runner_follow_status().await;
+        assert_eq!((seen["on"].as_bool(), seen["last"]["action"].as_str()), (Some(true), Some("ok")));
+        let old = follower(dir.clone(), &listen(Router::new().route("/", post(|| async { Json(json!({ "ok": true })) }))).await);
+        assert_eq!(old.runner_follow_status().await["status"], "the runner is older than runner follows main");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn follower(dir: PathBuf, runner: &str) -> Arc<Ctl> {

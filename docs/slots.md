@@ -131,18 +131,19 @@ sudo ssh -F /etc/slots-runner/ssh/config -o UserKnownHostsFile=/etc/slots-runner
 
 That key can still run any command the node user can. A key of its own with a forced command (`command="..."` in the node's `authorized_keys`, limited to `slot-up.sh` and `slop-node --roll`) is the next step.
 
-Then, from this checkout:
+The runner's settings live in one env file, `/etc/slots-runner/env`, owned by root with mode 600, with `SLOTS_RUNNER_TOKEN`, `SLOTS_RUNNER_BIND` (`10.66.7.1:3099`) and `SLOTS_ROOT` (the absolute path of this checkout), and `SLOTS_RUNNER_FOLLOWS_MAIN=off` when the runner should not follow main. Then, from this checkout:
 
 ```
-SLOTS_RUNNER_TOKEN=… SLOTS_RUNNER_BIND=10.66.7.1:3099 SLOTS_ROOT=$PWD \
-  docker run -d --name slots-runner --restart unless-stopped --network host \
+docker run -d --name slots-runner --restart unless-stopped --network host \
   --log-opt max-size=10m --log-opt max-file=3 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /etc/slots-runner/ssh:/root/.ssh:ro \
   -v "$PWD:$PWD" -w "$PWD" \
-  -e SLOTS_RUNNER_TOKEN -e SLOTS_RUNNER_BIND -e SLOTS_ROOT \
+  --env-file /etc/slots-runner/env -e SLOTS_RUNNER_ENV_FILE=/etc/slots-runner/env \
   "$IMAGES"nodentity-slots-runner:"$TAG"
 ```
+
+`SLOTS_ROOT` in the file must be the same path as `$PWD`. This is the exact shape the runner recreates itself with (see runner follows main); a runner started any other way is never recreated by it.
 
 A failed `slot-apply.sh` is still `runner refused` to stats. `docker logs slots-runner` has the plan, the exit status and the last 4000 characters of its stderr, with passwords, tokens, bearer values and the user and password in a url replaced by `***`. The script does not get `SLOTS_RUNNER_TOKEN` or `SLOTS_DEPLOY_TOKEN` in its environment. git trusts only `SLOTS_ROOT`, not every directory.
 
@@ -162,9 +163,27 @@ Every run takes `.deploy.lock` in the runner (busy, 423, when it is held), then,
 
 `SLOTS_ROOT` stays on a detached HEAD after a run, so `deploy.sh --pull` by hand there says it has no upstream: `git checkout main` first. The node's checkout follows the same commit, so a hand `git pull` there also needs `git checkout main` first. A `SLOTS_ROOT` that is not a git checkout is left as it is.
 
+## runner follows main
+
+The runner replaces itself with a newer `v<n>` tag when that tag changes the runner. It is on unless `SLOTS_RUNNER_FOLLOWS_MAIN=off` is in its env file, and it needs `SLOTS_RUNNER_ENV_FILE` (the command above sets it).
+
+After a beta deploy or a promote that ends ok (never a rollback, another slot, or a failed run), still holding the run and `.deploy.lock`, the runner compares its own tag (`BUILD_VERSION`, else `BUILD` when that is a `v<n>` tag) with the one it just deployed, in `SLOTS_ROOT` with `git diff --name-only`. The runner changed when that touches `api/src/main.rs`, `slot_ctl.rs`, `slots.rs`, `stats_follow.rs`, `runner_follow.rs`, `checkout-release.sh`, any other module the runner calls (`RUNNER_FILES` in `api/src/runner_follow.rs`, which a test keeps in step with the code), `api/Cargo.toml`, `api/Dockerfile`, `Cargo.toml` or `Cargo.lock`. Anything else leaves it where it is. A tag that failed or was rolled back is not tried again; a newer one is.
+
+When it changed, the runner answers the run with `"runner_follows": "<tag>"`, then:
+
+1. checks with `docker inspect slots-runner` that it was started the way above: network `host`, restart `unless-stopped`, and exactly the three binds (the docker socket, `/etc/slots-runner/ssh`, `SLOTS_ROOT`). Anything else stops here, nothing changed.
+2. pulls `nodentity-slots-runner:<tag>` from the registry its own image came from.
+3. starts a helper, `slots-runner-follow`, from that image (`--rm`, host network, the docker socket, `SLOTS_ROOT` and the env file read-only).
+
+The helper checks that the env file has `SLOTS_RUNNER_TOKEN`, `SLOTS_RUNNER_BIND` and `SLOTS_ROOT` (keys only, never values), runs `docker rm -f slots-runner`, takes `.deploy.lock` as the old runner lets it go, and starts `slots-runner` from the new tag with the command above. It must answer `GET /` with `ok` and the new tag within 60 seconds; otherwise the helper removes it and starts `slots-runner` again from the old image, and the run ends `rolled back` (or `rollback failed`). Then it lets go of the lock and exits. The result is in `.runner-follow.json` in `SLOTS_ROOT`, which every runner reads.
+
+The monitor does not send another run, ask for a stats swap, or count the runner idle until the runner says how the swap ended (2 minutes 30 at most), so nothing queues behind it.
+
+Bots read it at `https://stats.nodentity.xyz/health`, under `runner_follows_main`: `on`, `status` (`current v927, v928 has no runner change`, `replacing v927 with v928`, `v928 rolled back, waits for a newer tag`, `off`), `version` (the runner's own tag) and `last` with `action` (`started`, `ok`, `failed`, `rolled back`, `rollback failed`), `version`, `from` and `at`. Signed in, `last` also has `error`. The runner has the same at `GET /follow` with `SLOTS_RUNNER_TOKEN`, and without `error` under `follows_main` in `GET /`. The runner log has one `runner follows main: <status>` line per check.
+
 ## updating the runner
 
-Nothing in this repo recreates `slots-runner`: it is started once by hand from a fixed image tag, so a stats deploy does not update it. The runner's binary comes from its image, and the scripts it runs come from the checkout on the edge at `SLOTS_ROOT`. A runner built with the checkout step moves that checkout to each tag itself; an older one never pulls it. After a change to the runner (this one, which makes the runner answer busy instead of queueing and adds the ssh keep-alives, among them), do all of this between runs, when no deploy is going, since a removed runner kills the script it is running:
+A runner started with the command above follows main by itself (see runner follows main). One from before that, or started another way, is never recreated by this repo: it was started once by hand from a fixed image tag, so a stats deploy does not update it. The runner's binary comes from its image, and the scripts it runs come from the checkout on the edge at `SLOTS_ROOT`. A runner built with the checkout step moves that checkout to each tag itself; an older one never pulls it. After a change to the runner (this one, which makes the runner answer busy instead of queueing and adds the ssh keep-alives, among them), do all of this between runs, when no deploy is going, since a removed runner kills the script it is running:
 
 1. Pull the checkout: `git pull --ff-only` in `SLOTS_ROOT`. Check it: `grep -c ServerAlive scripts/slot-apply.sh scripts/deploy.sh` gives `2` and `1`.
 2. A box set up before the keep-alives also adds `ServerAliveInterval 15` and `ServerAliveCountMax 4` under the node's `Host` in `/etc/slots-runner/ssh/config`.
@@ -176,7 +195,7 @@ docker rm -f slots-runner
 
 then the `docker run` above with the new `$TAG`.
 
-`GET /` on the runner says which build it is: `curl -s http://10.66.7.1:3099/` answers `{"ok":true,"build":"<tag>","when_busy":"answers 423"}`. A runner from before this change answers that with a 405 and queues plans behind a running one.
+`GET /` on the runner says which build it is: `curl -s http://10.66.7.1:3099/` answers `{"ok":true,"build":"<commit>","version":"<tag>","when_busy":"answers 423","follows_main":{…}}`. A runner from before this change answers that with a 405 and queues plans behind a running one.
 
 Mixed versions:
 
@@ -200,7 +219,7 @@ On the edge, from this checkout, after the images exist:
 
 1. Put `SLOTS_DEPLOY_TOKEN`, `SLOTS_RUNNER_URL` and `SLOTS_RUNNER_TOKEN` in `.env`. Put the same deploy token and `https://stats.nodentity.xyz/api/monitor/slots/deploy` in the github secrets `SLOTS_DEPLOY_TOKEN` and `SLOTS_DEPLOY_URL`, and set the repository variable `ALPHA_AUTO_DEPLOY` to `true`, when alpha should follow main.
 2. Set `SLOTS_NODE_SSH` if `NODE_PAGES_SSH` is not already the data node.
-3. Start the runner with the command above. Leave it running.
+3. Write `/etc/slots-runner/env` and start the runner with the command above. Leave it running.
 4. `./scripts/deploy.sh stats` so the monitor picks up the `.env` and ufw lets it reach the runner.
 5. `./scripts/deploy.sh --images <tag> api` so caddy and `slot-gate` come from this checkout. `ADMIN_GITHUB_CLIENT_ID` and `ADMIN_GITHUB_ALLOWED_IDS` have to be in the edge `.env` for the gate.
 6. Add the CNAME above. Do not turn it on before the wildcard 404 is on the edge.

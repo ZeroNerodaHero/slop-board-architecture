@@ -1700,13 +1700,14 @@ async fn icon_large() -> impl IntoResponse {
 
 async fn monitor_health(State(app): State<App>, headers: axum::http::HeaderMap) -> Json<Value> {
     let (beta, live, stats) = (app.slots.follow_status(), app.slots.live_status(), app.slots.stats_status());
+    let runner = app.slots.runner_follow_status().await;
     let sign_ins = json!({ "github": app.github.sign_in_file().0 });
     if crate::slot_ctl::can_view(&app.slots, &headers) {
-        return Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": beta, "live_follows_beta": live, "stats_follows_main": stats }));
+        return Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": beta, "live_follows_beta": live, "stats_follows_main": stats, "runner_follows_main": runner }));
     }
     let deploy = &beta["deploy"];
     let beta_last = json!({ "action": deploy["status"], "at": deploy["at"], "version": deploy["version"], "from": "" });
-    Json(json!({ "ok": true, "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": public_follow(&beta, &beta_last), "live_follows_beta": public_follow(&live, &live["last"]), "stats_follows_main": public_follow(&stats, &stats["last"]) }))
+    Json(json!({ "ok": true, "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": public_follow(&beta, &beta_last), "live_follows_beta": public_follow(&live, &live["last"]), "stats_follows_main": public_follow(&stats, &stats["last"]), "runner_follows_main": public_follow(&runner, &runner["last"]) }))
 }
 
 fn public_follow(full: &Value, last: &Value) -> Value {
