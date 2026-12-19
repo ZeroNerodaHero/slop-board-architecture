@@ -293,8 +293,8 @@ export function PinSheet({
         aria-hidden
         id="pin-sheet-scrim"
         onClick={() => onOpenChange(false)}
-        className={cn('absolute inset-0 touch-none bg-black', drag === null && cn('transition-opacity', SLIDE))}
-        style={{ opacity: dim }}
+        className={cn('absolute inset-0 touch-none', drag === null && cn('transition-colors', SLIDE))}
+        style={{ backgroundColor: `rgb(0 0 0 / ${dim})` }}
       />
       <div
         ref={panel}
