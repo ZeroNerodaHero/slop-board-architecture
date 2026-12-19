@@ -19,7 +19,7 @@ RUN touch voice/src/main.rs \
 
 FROM debian:bookworm-slim
 RUN useradd -r -u 10001 -s /usr/sbin/nologin app
-COPY --from=build /src/target/release/voice /usr/local/bin/voice
+COPY --link --from=build /src/target/release/voice /usr/local/bin/voice
 ARG BUILD=dev
 ENV BUILD=${BUILD}
 USER app

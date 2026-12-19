@@ -26,7 +26,7 @@ permissions:
   packages: write
 
 jobs:
-  plan:
+  rust:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
@@ -35,18 +35,25 @@ jobs:
       api: ${{ steps.meta.outputs.api }}
       voice: ${{ steps.meta.outputs.voice }}
       pages: ${{ steps.meta.outputs.pages }}
+      digest_api: ${{ steps.images.outputs.api }}
+      digest_runner: ${{ steps.images.outputs.runner }}
+      digest_voice: ${{ steps.images.outputs.voice }}
     steps:
-      - uses: actions/checkout@v4
+      - &checkout
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          filter: blob:none
 
-      - uses: docker/login-action@v3
+      - &login
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - id: meta
+      - &meta
+        id: meta
         run: |
           set -euo pipefail
           mapfile -t paths < <(tr -d '\r' < image-paths | sed -E 's/[[:space:]]+$//' | grep -Ev '^[[:space:]]*(#|$)')
@@ -72,6 +79,8 @@ jobs:
           if changed "${rust[@]}" api || missing api slots-runner; then api=true; fi
           if changed "${rust[@]}" voice || missing voice; then voice=true; fi
           if changed "${common[@]}" frontend ':(exclude)frontend/Caddyfile' || missing pages; then pages=true; fi
+          cargo=false
+          if [ "$api" = true ] || [ "$voice" = true ]; then cargo=true; fi
           {
             echo "tag=$tag"
             echo "owner=$owner"
@@ -79,23 +88,22 @@ jobs:
             echo "api=$api"
             echo "voice=$voice"
             echo "pages=$pages"
+            echo "cargo=$cargo"
           } >> "$GITHUB_OUTPUT"
           echo "images: nodentity-<x>:$tag, from ${base:-nothing}: api+slots-runner $api, voice $voice, pages $pages"
 
-  rust:
-    needs: plan
-    if: needs.plan.outputs.api == 'true' || needs.plan.outputs.voice == 'true'
-    runs-on: ubuntu-latest
-    outputs:
-      api: ${{ steps.api.outputs.digest }}
-      runner: ${{ steps.runner.outputs.digest }}
-      voice: ${{ steps.voice.outputs.digest }}
-    env:
-      IMAGE: ghcr.io/${{ needs.plan.outputs.owner }}/nodentity
-    steps:
-      - uses: actions/checkout@v4
+      - name: warm
+        if: steps.meta.outputs.cargo == 'true'
+        run: |
+          set -euo pipefail
+          nohup docker pull -q rust:1-bookworm > "$RUNNER_TEMP/pull.log" 2>&1 < /dev/null &
+          nohup bash -c 'docker buildx create --name ci --driver docker-container --bootstrap > "$1/buildx.log" 2>&1; echo $? > "$1/buildx.rc"' _ "$RUNNER_TEMP" > /dev/null 2>&1 < /dev/null &
 
-      - uses: actions/cache/restore@v4
+      - if: steps.meta.outputs.cargo == 'true'
+        uses: crazy-max/ghaction-github-runtime@v3
+
+      - if: steps.meta.outputs.cargo == 'true'
+        uses: actions/cache/restore@v4
         with:
           path: |
             target
@@ -107,19 +115,22 @@ jobs:
 
       - id: compile
         name: compile
+        if: steps.meta.outputs.cargo == 'true'
         env:
-          API: ${{ needs.plan.outputs.api }}
-          VOICE: ${{ needs.plan.outputs.voice }}
+          API: ${{ steps.meta.outputs.api }}
+          VOICE: ${{ steps.meta.outputs.voice }}
         run: |
           set -euo pipefail
           pkgs=()
-          [ "$API" = true ] && pkgs+=(-p api)
-          [ "$VOICE" = true ] && pkgs+=(-p voice)
+          [ "$API" = true ] && pkgs+=(api)
+          [ "$VOICE" = true ] && pkgs+=(voice)
           mkdir -p ~/.cargo-ci target
           if [ "$(du -sm target | cut -f1)" -gt 6000 ]; then rm -rf target; mkdir target; fi
-          docker run --rm -v "$PWD:/src" -v "$HOME/.cargo-ci:/usr/local/cargo/registry" -w /src \
-            -e CARGO_INCREMENTAL=1 -e CARGO_TERM_COLOR=never \
-            rust:1-bookworm cargo build --release --locked "${pkgs[@]}"
+          for pkg in "${pkgs[@]}"; do
+            docker run --rm -v "$PWD:/src" -v "$HOME/.cargo-ci:/usr/local/cargo/registry" -w /src \
+              -e CARGO_INCREMENTAL=1 -e CARGO_TERM_COLOR=never \
+              rust:1-bookworm cargo build --release --locked -p "$pkg"
+          done
           out="$RUNNER_TEMP/bin/src/target/release"
           mkdir -p "$out"
           [ "$API" = true ] && cp target/release/api "$out/api"
@@ -127,7 +138,51 @@ jobs:
           ls -l "$out"
 
       - if: always() && steps.compile.outcome != 'skipped'
-        run: sudo chown -R "$(id -u):$(id -g)" target ~/.cargo-ci
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" target ~/.cargo-ci
+          for pkg in api voice; do
+            ls -dt target/release/incremental/"$pkg"-* 2>/dev/null | tail -n +2 | xargs -r rm -rf
+          done
+          du -sh target ~/.cargo-ci
+
+      - name: start images
+        if: steps.meta.outputs.cargo == 'true'
+        env:
+          API: ${{ steps.meta.outputs.api }}
+          VOICE: ${{ steps.meta.outputs.voice }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          IMAGE: ghcr.io/${{ steps.meta.outputs.owner }}/nodentity
+          SOURCE: https://github.com/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/images.sh" <<'EOF'
+          set -uo pipefail
+          for _ in $(seq 120); do [ -e "$RUNNER_TEMP/buildx.rc" ] && break; sleep 1; done
+          cat "$RUNNER_TEMP/buildx.log"
+          [ "$(cat "$RUNNER_TEMP/buildx.rc" 2>/dev/null)" = 0 ] || { echo "buildx builder did not start"; exit 1; }
+          build() {
+            local name="$1" scope="$2" file="$3"; shift 3
+            docker buildx build --builder ci --platform linux/amd64 --provenance=false \
+              --file "$file" --build-context "build=$RUNNER_TEMP/bin" --build-arg "BUILD=$TAG" \
+              --label "org.opencontainers.image.source=$SOURCE" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --cache-from "type=gha,scope=$scope" --cache-to "type=gha,scope=$scope,mode=max" \
+              --output "type=image,name=$IMAGE-$name,push-by-digest=true,name-canonical=true,push=true" \
+              --metadata-file "$RUNNER_TEMP/$name.json" "$@" . > "$RUNNER_TEMP/$name.log" 2>&1
+          }
+          pids=()
+          if [ "$API" = true ]; then
+            build api api-image api/Dockerfile & pids+=($!)
+            build slots-runner runner-image api/Dockerfile --target runner & pids+=($!)
+          fi
+          if [ "$VOICE" = true ]; then
+            build voice voice-image voice/Dockerfile & pids+=($!)
+          fi
+          rc=0
+          for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+          exit "$rc"
+          EOF
+          nohup bash -c 'bash "$1/images.sh"; echo $? > "$1/images.rc"' _ "$RUNNER_TEMP" > "$RUNNER_TEMP/images.out" 2>&1 < /dev/null &
 
       - if: always() && steps.compile.outcome != 'skipped'
         uses: actions/cache/save@v4
@@ -137,92 +192,48 @@ jobs:
             ~/.cargo-ci
           key: rust-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
 
-      - uses: docker/setup-buildx-action@v3
-
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - id: api
-        if: needs.plan.outputs.api == 'true'
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: api/Dockerfile
-          build-contexts: build=${{ runner.temp }}/bin
-          platforms: linux/amd64
-          provenance: false
-          outputs: type=image,name=${{ env.IMAGE }}-api,push-by-digest=true,name-canonical=true,push=true
-          build-args: BUILD=${{ needs.plan.outputs.tag }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=api-image
-          cache-to: type=gha,scope=api-image,mode=max
-
-      - id: runner
-        if: needs.plan.outputs.api == 'true'
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: api/Dockerfile
-          target: runner
-          build-contexts: build=${{ runner.temp }}/bin
-          platforms: linux/amd64
-          provenance: false
-          outputs: type=image,name=${{ env.IMAGE }}-slots-runner,push-by-digest=true,name-canonical=true,push=true
-          build-args: BUILD=${{ needs.plan.outputs.tag }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=runner-image
-          cache-to: type=gha,scope=runner-image,mode=max
-
-      - id: voice
-        if: needs.plan.outputs.voice == 'true'
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: voice/Dockerfile
-          build-contexts: build=${{ runner.temp }}/bin
-          platforms: linux/amd64
-          provenance: false
-          outputs: type=image,name=${{ env.IMAGE }}-voice,push-by-digest=true,name-canonical=true,push=true
-          build-args: BUILD=${{ needs.plan.outputs.tag }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=voice-image
-          cache-to: type=gha,scope=voice-image,mode=max
+      - id: images
+        name: images
+        if: steps.meta.outputs.cargo == 'true'
+        run: |
+          set -euo pipefail
+          for _ in $(seq 600); do [ -e "$RUNNER_TEMP/images.rc" ] && break; sleep 1; done
+          cat "$RUNNER_TEMP/images.out"
+          for name in api slots-runner voice; do
+            [ -e "$RUNNER_TEMP/$name.log" ] || continue
+            echo "::group::$name"; cat "$RUNNER_TEMP/$name.log"; echo "::endgroup::"
+          done
+          [ "$(cat "$RUNNER_TEMP/images.rc" 2>/dev/null)" = 0 ] || { echo "::error::an image failed to build or push"; exit 1; }
+          digest() { [ -e "$RUNNER_TEMP/$1.json" ] && jq -r '."containerimage.digest" // empty' "$RUNNER_TEMP/$1.json" || true; }
+          {
+            echo "api=$(digest api)"
+            echo "runner=$(digest slots-runner)"
+            echo "voice=$(digest voice)"
+          } >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
 
   pages:
-    needs: plan
-    if: needs.plan.outputs.pages == 'true'
     runs-on: ubuntu-latest
     outputs:
       pages: ${{ steps.pages.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - *checkout
+      - *login
+      - *meta
 
-      - uses: docker/setup-buildx-action@v3
-
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - if: steps.meta.outputs.pages == 'true'
+        uses: docker/setup-buildx-action@v3
 
       - id: pages
+        if: steps.meta.outputs.pages == 'true'
         uses: docker/build-push-action@v6
         with:
           context: frontend
           file: frontend/Dockerfile
           platforms: linux/amd64
           provenance: false
-          outputs: type=image,name=ghcr.io/${{ needs.plan.outputs.owner }}/nodentity-pages,push-by-digest=true,name-canonical=true,push=true
-          build-args: BUILD=${{ needs.plan.outputs.tag }}
+          outputs: type=image,name=ghcr.io/${{ steps.meta.outputs.owner }}/nodentity-pages,push-by-digest=true,name-canonical=true,push=true
+          build-args: BUILD=${{ steps.meta.outputs.tag }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -230,7 +241,7 @@ jobs:
           cache-to: type=gha,scope=pages,mode=max
 
   release:
-    needs: [plan, rust, pages]
+    needs: [rust, pages]
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     permissions:
@@ -247,15 +258,15 @@ jobs:
         env:
           ACTOR: ${{ github.actor }}
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REG: ghcr.io/${{ needs.plan.outputs.owner }}
-          TAG: ${{ needs.plan.outputs.tag }}
-          BASE: ${{ needs.plan.outputs.base }}
-          BUILT_API: ${{ needs.plan.outputs.api }}
-          BUILT_VOICE: ${{ needs.plan.outputs.voice }}
-          BUILT_PAGES: ${{ needs.plan.outputs.pages }}
-          DIGEST_API: ${{ needs.rust.outputs.api }}
-          DIGEST_RUNNER: ${{ needs.rust.outputs.runner }}
-          DIGEST_VOICE: ${{ needs.rust.outputs.voice }}
+          REG: ghcr.io/${{ needs.rust.outputs.owner }}
+          TAG: ${{ needs.rust.outputs.tag }}
+          BASE: ${{ needs.rust.outputs.base }}
+          BUILT_API: ${{ needs.rust.outputs.api }}
+          BUILT_VOICE: ${{ needs.rust.outputs.voice }}
+          BUILT_PAGES: ${{ needs.rust.outputs.pages }}
+          DIGEST_API: ${{ needs.rust.outputs.digest_api }}
+          DIGEST_RUNNER: ${{ needs.rust.outputs.digest_runner }}
+          DIGEST_VOICE: ${{ needs.rust.outputs.digest_voice }}
           DIGEST_PAGES: ${{ needs.pages.outputs.pages }}
         run: |
           set -euo pipefail
@@ -285,15 +296,21 @@ jobs:
           src[voice]="$(source_of voice "$BUILT_VOICE" "$DIGEST_VOICE")"
           src[pages]="$(source_of pages "$BUILT_PAGES" "$DIGEST_PAGES")"
 
-          for image in "${images[@]}"; do
+          stamp() {
+            local image="$1" one
             one="$REG/nodentity-$image@$(crane digest --platform linux/amd64 "${src[$image]}")"
             crane mutate "$one" --env "BUILD_VERSION=$v" --label "org.opencontainers.image.version=$v" -t "$REG/nodentity-$image:$v" >/dev/null
             echo "nodentity-$image:$v from ${src[$image]}"
-          done
-          for image in "${images[@]}"; do
-            crane tag "$REG/nodentity-$image:$v" "$TAG"
-            crane tag "$REG/nodentity-$image:$v" latest
-          done
+          }
+          all() {
+            local pids=() rc=0 pid
+            for image in "${images[@]}"; do "$@" "$image" & pids+=($!); done
+            for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+            return "$rc"
+          }
+          retag() { crane tag "$REG/nodentity-$1:$v" "$TAG" && crane tag "$REG/nodentity-$1:$v" latest; }
+          all stamp
+          all retag
 
           if [ -z "$here" ]; then
             git tag "$v" "$GITHUB_SHA"
@@ -304,16 +321,12 @@ jobs:
 
       - run: curl -fsS -m 10 -X POST https://stats.nodentity.xyz/hooks/new-build || true
 
-  alpha:
-    needs: [release]
-    if: ${{ !cancelled() && needs.release.result == 'success' && vars.ALPHA_AUTO_DEPLOY == 'true' }}
-    runs-on: ubuntu-latest
-    steps:
       - name: deploy alpha
+        if: vars.ALPHA_AUTO_DEPLOY == 'true'
         env:
           URL: ${{ secrets.SLOTS_DEPLOY_URL }}
           TOKEN: ${{ secrets.SLOTS_DEPLOY_TOKEN }}
-          VERSION: ${{ needs.release.outputs.version }}
+          VERSION: ${{ steps.publish.outputs.version }}
         run: |
           case "$VERSION" in
             v[0-9]|v[0-9][0-9]|v[0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;

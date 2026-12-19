@@ -28,7 +28,7 @@ RUN apt-get update \
  && apt-get update \
  && apt-get install -y --no-install-recommends docker-ce-cli docker-compose-plugin docker-buildx-plugin \
  && rm -rf /var/lib/apt/lists/*
-COPY --from=build /src/target/release/api /usr/local/bin/api
+COPY --link --from=build /src/target/release/api /usr/local/bin/api
 ARG BUILD=dev
 ENV BUILD=${BUILD}
 ARG BUILD_VERSION=
@@ -43,7 +43,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg poppler-utils \
  && rm -rf /var/lib/apt/lists/*
 RUN useradd -r -u 10001 -s /usr/sbin/nologin app && mkdir /data && chown app:app /data
-COPY --from=build /src/target/release/api /usr/local/bin/api
+COPY --link --from=build /src/target/release/api /usr/local/bin/api
 ARG BUILD=dev
 ENV BUILD=${BUILD}
 ARG BUILD_VERSION=

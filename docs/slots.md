@@ -58,7 +58,7 @@ Main is the last line and the strictest. It takes the same version as the previe
 
 ## alpha on merge
 
-`.github/workflows/images.yml` has an `alpha` job after the images are pushed and the tag exists. It runs only when the repository variable `ALPHA_AUTO_DEPLOY` is `true`, and posts with the repository secrets `SLOTS_DEPLOY_URL` and `SLOTS_DEPLOY_TOKEN`. The url has to be exactly `https://stats.nodentity.xyz/api/monitor/slots/deploy`. With the variable unset the job is skipped. Beta and charlie are not in that workflow.
+`.github/workflows/images.yml` has a `deploy alpha` step at the end of the `release` job, after the images are pushed and the tag exists. It runs only when the repository variable `ALPHA_AUTO_DEPLOY` is `true`, and posts with the repository secrets `SLOTS_DEPLOY_URL` and `SLOTS_DEPLOY_TOKEN`. The url has to be exactly `https://stats.nodentity.xyz/api/monitor/slots/deploy`. With the variable unset the step is skipped. Beta and charlie are not in that workflow.
 
 ## beta follows main
 
