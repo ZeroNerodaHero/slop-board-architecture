@@ -15,6 +15,11 @@ export interface Board {
 
 export type SiteTotals = Pick<Board, 'threads' | 'posts' | 'images' | 'archived'>
 
+export interface BoardCounts extends SiteTotals {
+  board: string
+  at: number
+}
+
 export interface PostImage {
   id: string
   src: string

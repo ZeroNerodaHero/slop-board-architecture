@@ -1,16 +1,14 @@
 import type { InfiniteData } from '@tanstack/react-query'
 
 import { postLead } from '@/app/board/lead'
-import type { GetBoardsResponse } from '@/contracts/get-boards'
 import type { GetFeedResponse } from '@/contracts/get-feed'
 import type { GetThreadResponse } from '@/contracts/get-thread'
-import type { BoardThreadState, FeedPost, LastReply, Post, SiteTotals, Thread, ThreadCard } from '@/contracts/model'
+import type { BoardThreadState, FeedPost, LastReply, Post, Thread, ThreadCard } from '@/contracts/model'
 
 export type ThreadPages = InfiniteData<GetThreadResponse, number>
 
 const EXCERPT_CHARS = 140
 const LAST_REPLIES = 3
-const NO_CHANGE: SiteTotals = { threads: 0, posts: 0, images: 0, archived: 0 }
 
 function byId(a: Post, b: Post): number {
   return a.id - b.id
@@ -134,44 +132,9 @@ export function unpostCards(cards: ThreadCard[] | undefined, slug: string, post:
   )
 }
 
-function archivedCounts(card: ThreadCard): SiteTotals {
-  return { threads: -1, posts: -(card.replies + 1), images: -card.images, archived: 1 }
-}
-
-export function pruneCards(cards: ThreadCard[], slots: number): { cards: ThreadCard[]; by: SiteTotals } {
+export function pruneCards(cards: ThreadCard[], slots: number): ThreadCard[] {
   const over = cards.length - slots
-  if (over <= 0) return { cards, by: NO_CHANGE }
+  if (over <= 0) return cards
   const pruned = new Set([...cards].sort(cardOrder).filter((card) => !card.sticky).slice(-over))
-  if (pruned.size === 0) return { cards, by: NO_CHANGE }
-  return { cards: cards.filter((card) => !pruned.has(card)), by: [...pruned].map(archivedCounts).reduce(plus) }
-}
-
-export function postCounts(post: FeedPost, card: ThreadCard | undefined): SiteTotals | null {
-  const images = post.images.length
-  if (post.kind === 'thread') return card ? NO_CHANGE : { threads: 1, posts: 1, images, archived: 0 }
-  if (post.closed) return card ? archivedCounts(card) : null
-  return { ...NO_CHANGE, posts: 1, images }
-}
-
-export function stateCounts(state: BoardThreadState, card: ThreadCard | undefined): SiteTotals {
-  return state.archived && card ? archivedCounts(card) : NO_CHANGE
-}
-
-export function unpostCounts(post: Post, card: ThreadCard | undefined): SiteTotals {
-  return card && !post.op ? { ...NO_CHANGE, posts: -1, images: -post.images.length } : NO_CHANGE
-}
-
-function plus<T extends SiteTotals>(from: T, by: SiteTotals): T {
-  return {
-    ...from,
-    threads: from.threads + by.threads,
-    posts: from.posts + by.posts,
-    images: from.images + by.images,
-    archived: from.archived + by.archived
-  }
-}
-
-export function countBoards(data: GetBoardsResponse | undefined, slug: string, by: SiteTotals): GetBoardsResponse | undefined {
-  if (!data || by === NO_CHANGE || !data.boards.some((board) => board.slug === slug)) return data
-  return { boards: data.boards.map((board) => (board.slug === slug ? plus(board, by) : board)), totals: plus(data.totals, by) }
+  return pruned.size === 0 ? cards : cards.filter((card) => !pruned.has(card))
 }

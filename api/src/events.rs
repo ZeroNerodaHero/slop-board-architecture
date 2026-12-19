@@ -310,6 +310,11 @@ enum Out {
         #[serde(flatten)]
         data: serde_json::Map<String, Value>,
     },
+    #[serde(rename = "board_counts")]
+    BoardCounts {
+        #[serde(flatten)]
+        data: serde_json::Map<String, Value>,
+    },
 }
 
 impl Registry {
@@ -932,7 +937,7 @@ impl Gateway {
                 let to: Vec<&str> = to.iter().map(String::as_str).collect();
                 self.tell(&to, Out::Group { group: name.clone(), what, data }).await;
             }
-            "board_feed" | "board_post" | "board_post_removed" | "board_thread_state" => {
+            "board_feed" | "board_post" | "board_post_removed" | "board_thread_state" | "board_counts" => {
                 let Some(raw) = entry.get::<String>("data") else { return };
                 let Ok(Value::Object(data)) = serde_json::from_str::<Value>(&raw) else { return };
                 let board = entry.get::<String>("board").unwrap_or_else(|| name.clone());
@@ -941,6 +946,7 @@ impl Gateway {
                     "board_feed" => Out::BoardFeed { data },
                     "board_post" => Out::BoardPost { data },
                     "board_post_removed" => Out::BoardPostRemoved { data },
+                    "board_counts" => Out::BoardCounts { data },
                     _ => Out::BoardThreadState { data },
                 };
                 for topic in board_topics(&kind, &board, &slug) {
@@ -1166,7 +1172,7 @@ async fn recheck(g: Gateway) {
 fn board_topics(kind: &str, board: &str, slug: &str) -> Vec<String> {
     let thread = format!("board:{board}:{slug}");
     match kind {
-        "board_feed" => vec!["board:feed".to_owned()],
+        "board_feed" | "board_counts" => vec!["board:feed".to_owned()],
         "board_post_removed" | "board_thread_state" => vec!["board:feed".to_owned(), thread],
         _ => vec![thread],
     }
@@ -1192,6 +1198,7 @@ mod tests {
     #[test]
     fn board_events_route_to_the_feed_and_the_thread() {
         assert_eq!(board_topics("board_feed", "b", "t"), vec!["board:feed"]);
+        assert_eq!(board_topics("board_counts", "b", ""), vec!["board:feed"]);
         assert_eq!(board_topics("board_post_removed", "b", "t"), vec!["board:feed", "board:b:t"]);
         assert_eq!(board_topics("board_post", "b", "t"), vec!["board:b:t"]);
         assert_eq!(board_topics("board_thread_state", "b", "t"), vec!["board:feed", "board:b:t"]);
@@ -1216,6 +1223,29 @@ mod tests {
         }
         let got: Vec<bool> = heard.iter_mut().map(|rx| rx.try_recv().is_ok()).collect();
         assert_eq!(got, [true, true, false]);
+    }
+
+    #[test]
+    fn a_counts_frame_reaches_feed_watchers_only_and_keeps_its_numbers() {
+        let registry = Registry::default();
+        let mut heard = Vec::new();
+        for (id, topic) in [(1, "board:feed"), (2, "board:b:t")] {
+            let (tx, rx) = mpsc::channel(OUT_QUEUE);
+            registry.insert(id, tx, Arc::new(Notify::new()), None, None);
+            watch_raw(&registry, id, topic);
+            heard.push(rx);
+        }
+        let Value::Object(data) = serde_json::json!({ "board": "b", "threads": 3, "posts": 40, "images": 12, "archived": 7, "at": 1000 }) else { unreachable!() };
+        let out = Out::BoardCounts { data };
+        assert_eq!(
+            serde_json::to_value(&out).unwrap(),
+            serde_json::json!({ "type": "board_counts", "board": "b", "threads": 3, "posts": 40, "images": 12, "archived": 7, "at": 1000 })
+        );
+        for topic in board_topics("board_counts", "b", "") {
+            registry.tell_topic(&topic, out.clone(), None);
+        }
+        let got: Vec<bool> = heard.iter_mut().map(|rx| rx.try_recv().is_ok()).collect();
+        assert_eq!(got, [true, false]);
     }
 
     #[test]

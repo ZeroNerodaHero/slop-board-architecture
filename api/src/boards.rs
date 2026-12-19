@@ -363,9 +363,27 @@ const BOARD_COLS: &str = "b.slug, b.name AS title, b.description, b.belong, b.do
     (SELECT COALESCE(sum(t.image_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint AS images,
     (SELECT count(*) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NOT NULL) AS archived";
 
+const COUNTED_AT: &str = "(extract(epoch FROM statement_timestamp()) * 1000)::bigint AS counted_at";
+
 async fn list_boards(State(s): State<AppState>) -> Result<Response, ApiError> {
-    let rows: Vec<BoardRow> = sqlx::query_as(&format!("SELECT {BOARD_COLS} FROM boards b WHERE b.archived_at IS NULL ORDER BY b.position, b.slug")).fetch_all(&s.db).await?;
-    Ok(cached(json!({ "boards": rows.iter().map(board_json).collect::<Vec<_>>(), "totals": site_totals(&rows) }), 30))
+    let found = sqlx::query(&format!("SELECT {BOARD_COLS}, {COUNTED_AT} FROM boards b WHERE b.archived_at IS NULL ORDER BY b.position, b.slug")).fetch_all(&s.db).await?;
+    let at: i64 = match found.first() {
+        Some(row) => row.try_get("counted_at")?,
+        None => 0,
+    };
+    let rows = found.iter().map(BoardRow::from_row).collect::<Result<Vec<_>, _>>()?;
+    Ok(cached(json!({ "boards": rows.iter().map(board_json).collect::<Vec<_>>(), "totals": site_totals(&rows), "at": at }), 30))
+}
+
+fn counts_json(row: &BoardRow, at: i64) -> Value {
+    json!({ "board": row.slug, "threads": row.threads, "posts": row.posts, "images": row.images, "archived": row.archived, "at": at })
+}
+
+async fn publish_counts(s: &AppState, board: &str) {
+    let found = sqlx::query(&format!("SELECT {BOARD_COLS}, {COUNTED_AT} FROM boards b WHERE b.slug = $1 AND b.archived_at IS NULL")).bind(board).fetch_optional(&s.db).await;
+    let Ok(Some(row)) = found else { return };
+    let (Ok(counted), Ok(at)) = (BoardRow::from_row(&row), row.try_get::<i64, _>("counted_at")) else { return };
+    publish(s, "board_counts", board, "", counts_json(&counted, at)).await;
 }
 
 #[derive(Deserialize)]
@@ -1167,6 +1185,7 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     idem_store(&s, &poster.hash, "thread", idem.as_deref(), &made).await;
     publish(&s, "board_feed", &slug, &thread_slug, feed_event(public_id, &slug, &thread_slug, subject, "thread", &text, &held, voice.as_ref(), attached.as_ref(), None, None, false, false, author.as_ref())).await;
     publish(&s, "board_post", &slug, &thread_slug, json!({ "board": slug, "slug": thread_slug, "post": post, "closed": false, "sunk": false })).await;
+    publish_counts(&s, &slug).await;
     Ok(private_json(StatusCode::CREATED, made, poster.set_cookie))
 }
 
@@ -1260,6 +1279,7 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     if bumped.0 || bumped.1 {
         publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": bumped.0, "closed": bumped.0, "sunk": bumped.1, "sticky": found.sticky })).await;
     }
+    publish_counts(&s, &slug).await;
     Ok(private_json(StatusCode::CREATED, made, poster.set_cookie))
 }
 
@@ -2387,6 +2407,7 @@ async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
     }
     audit("post.delete", &actor, &format!("post={post_id}"));
     publish(&s, "board_post_removed", &slug, &thread, json!({ "board": slug, "slug": thread, "postId": post_id })).await;
+    publish_counts(&s, &slug).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2610,6 +2631,7 @@ async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(s
         let displaced = prune(&mut tx, id).await?;
         tx.commit().await?;
         publish_pruned(&s, &slug, &displaced, None).await;
+        publish_counts(&s, &slug).await;
     }
     audit("board.patch", &actor, &format!("slug={slug}"));
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
@@ -2646,6 +2668,7 @@ async fn admin_thread_close(State(s): State<AppState>, headers: HeaderMap, Path(
     let (actor, found) = set_thread(&s, &headers, &slug, &thread, "UPDATE board_threads SET archived_at = COALESCE(archived_at, clock_timestamp()), archive_reason = COALESCE(archive_reason, 'admin'), locked_at = COALESCE(locked_at, clock_timestamp()) WHERE id = $1").await?;
     audit("thread.close", &actor, &format!("slug={slug}/{thread}"));
     publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": true, "closed": true, "sunk": found.sunk, "sticky": found.sticky })).await;
+    publish_counts(&s, &slug).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2661,6 +2684,7 @@ async fn admin_thread_restore(State(s): State<AppState>, headers: HeaderMap, Pat
     audit("thread.restore", &actor, &format!("slug={slug}/{thread}"));
     publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": archived, "closed": archived || found.board_archived, "sunk": found.sunk, "sticky": found.sticky })).await;
     publish_pruned(&s, &slug, &displaced, Some(&found.slug)).await;
+    publish_counts(&s, &slug).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -3289,6 +3313,14 @@ mod tests {
     }
 
     #[test]
+    fn a_counts_frame_carries_one_boards_numbers_and_when_they_were_counted() {
+        let mut row = board(3, 40, 12, 7);
+        row.slug = "tech".into();
+        assert_eq!(counts_json(&row, 1234), json!({ "board": "tech", "threads": 3, "posts": 40, "images": 12, "archived": 7, "at": 1234 }));
+        assert!(COUNTED_AT.contains("statement_timestamp()"));
+    }
+
+    #[test]
     fn posts_and_images_count_active_threads_and_archived_counts_the_rest() {
         let active = "WHERE t.board_id = b.id AND t.archived_at IS NULL";
         let gone = "WHERE t.board_id = b.id AND t.archived_at IS NOT NULL";
@@ -3814,19 +3846,23 @@ mod tests {
             let reply: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut r, crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
             reply.ids.first().map(|e| e.id.clone()).unwrap_or_else(|| "0".into())
         };
-        let states = |mut r: crate::timings::Redis, since: String, board: String| async move {
+        let heard = |mut r: crate::timings::Redis, since: String, board: String, kind: &'static str| async move {
             let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut r, crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
             after
                 .ids
                 .iter()
-                .filter(|e| e.get::<String>("type").as_deref() == Some("board_thread_state") && e.get::<String>("board").as_deref() == Some(board.as_str()))
+                .filter(|e| e.get::<String>("type").as_deref() == Some(kind) && e.get::<String>("board").as_deref() == Some(board.as_str()))
                 .map(|e| serde_json::from_str::<Value>(&e.get::<String>("data").unwrap()).unwrap())
                 .collect::<Vec<Value>>()
         };
 
         let since = latest(r.clone()).await;
         assert_eq!(admin_thread_restore(State(s.clone()), ops(), Path((slug.clone(), "back".into()))).await.unwrap().status(), StatusCode::NO_CONTENT);
-        let told = states(r.clone(), since, slug.clone()).await;
+        let told = heard(r.clone(), since.clone(), slug.clone(), "board_thread_state").await;
+        let counted = heard(r.clone(), since, slug.clone(), "board_counts").await;
+        assert_eq!(counted.len(), 1);
+        assert_eq!((counted[0]["board"].clone(), counted[0]["threads"].clone(), counted[0]["posts"].clone(), counted[0]["images"].clone(), counted[0]["archived"].clone()), (json!(slug), json!(2), json!(2), json!(0), json!(1)));
+        assert!(counted[0]["at"].as_i64().unwrap() > 0);
         let gone: Vec<&Value> = told.iter().filter(|e| e["slug"] == "old").collect();
         assert_eq!(gone.len(), 1);
         assert_eq!(*gone[0], json!({ "board": slug, "slug": "old", "archived": true, "closed": true, "sunk": false, "sticky": false }));
@@ -3852,7 +3888,8 @@ mod tests {
         sqlx::query("UPDATE boards SET archived_at = now() WHERE id = $1").bind(board).execute(&db).await.unwrap();
         let since = latest(r.clone()).await;
         assert_eq!(admin_thread_restore(State(s.clone()), ops(), Path((slug.clone(), "mid".into()))).await.unwrap().status(), StatusCode::NO_CONTENT);
-        let told = states(r.clone(), since, slug.clone()).await;
+        let told = heard(r.clone(), since.clone(), slug.clone(), "board_thread_state").await;
+        assert!(heard(r.clone(), since, slug.clone(), "board_counts").await.is_empty(), "an archived board is off the list, so it sends no counts");
         let mid: Vec<&Value> = told.iter().filter(|e| e["slug"] == "mid").collect();
         assert_eq!(mid.len(), 1);
         assert_eq!((mid[0]["archived"].clone(), mid[0]["closed"].clone()), (json!(false), json!(true)));
