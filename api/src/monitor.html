@@ -357,9 +357,10 @@
   .dps .pill { padding: 0 6px; font-size: 11px; }
   .dps .on-disk { color: var(--up); } .dps .partial { color: var(--warn); } .dps .gone { color: var(--t3); }
   .dps .hot { color: var(--warn); } .dps .bad { color: var(--down); }
+  #dp-builds { max-width: 100%; overflow-x: auto; }
   #dp-builds td.act, #dp-builds th.act { width: 1%; text-align: right; padding-right: 0; padding-left: 8px; position: sticky; right: 0; background: var(--bg); }
   #dp-builds tr.cur td.act { background: rgb(30 38 56); }
-  #dp-builds tr.bopen td { background: var(--bg3); }
+  #dp-builds tr.bopen td, #dp-builds tr.bopen td.act { background: var(--bg3); }
   .bchoice .bchead { padding: 5px 10px; font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
   #dp-builds td { vertical-align: middle; }
   .bdepw { display: inline-flex; }
@@ -5920,12 +5921,14 @@
     if (on[to]) on[to].focus({ preventScroll: true });
   }
 
+  const heldBuild = (build) => !!dp.data && dp.data.machines.some((m) => m.pages && m.pages.releases.some((r) => r.build === build));
+
   function pressChoice(e, b) {
     if (e.detail > 1 || performance.now() - choiceAt < 500) return;
     if (document.querySelector('dialog[open]')) return;
     const build = dp.choice;
     if (!build || !choiceEl || !dp.data) return;
-    if (!choiceWrap(build) || buildBlocked(build)) {
+    if (!choiceWrap(build) || !heldBuild(build) || buildBlocked(build)) {
       closeChoice(true);
       return;
     }
@@ -5950,6 +5953,13 @@
     const was = dp.choice;
     if (was) closeChoice(false);
     if (was === build || !dp.data || !dp.built || buildBlocked(build)) return;
+    const pane = btn.closest('.pane');
+    const pr = pane ? pane.getBoundingClientRect() : { top: 0, left: 0, right: innerWidth, bottom: innerHeight };
+    const br = btn.getBoundingClientRect();
+    if (br.top < Math.max(0, pr.top) - 0.5 || br.bottom > Math.min(innerHeight, pr.bottom) + 0.5 || br.left < Math.max(0, pr.left) - 0.5 || br.right > Math.min(innerWidth, pr.right) + 0.5) {
+      btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      return;
+    }
     const tr = wrap.closest('tr');
     const menu = el('div', 'fmenu bchoice');
     menu.popover = 'manual';
@@ -6006,8 +6016,7 @@
   function refreshChoice() {
     const build = dp.choice;
     if (!build || !dp.data) return;
-    const held = dp.data.machines.some((m) => m.pages && m.pages.releases.some((r) => r.build === build));
-    if (!held || buildBlocked(build) || !choiceWrap(build) || document.querySelector('dialog[open]')) {
+    if (!heldBuild(build) || buildBlocked(build) || !choiceWrap(build) || document.querySelector('dialog[open]')) {
       closeChoice(false);
       return;
     }
