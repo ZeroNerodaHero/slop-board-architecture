@@ -121,8 +121,9 @@ export function installMobileKeyboard() {
       fullWidth = window.innerWidth;
     }
     const height = Math.round(vv ? vv.height : window.innerHeight);
-    const up = full - height > KEYBOARD_GAP;
-    const rest = !up && !(focused && typedIn(document.activeElement));
+    const typing = !!focused && typedIn(document.activeElement);
+    const up = typing && full - height > KEYBOARD_GAP;
+    const rest = !typing;
     const top = rest ? 0 : Math.min(Math.max(0, Math.round(vv ? vv.offsetTop : 0)), Math.max(0, full - height));
     const shown = rest ? window.innerHeight : height;
     const bottom = Math.max(0, Math.round(full - height - top));
