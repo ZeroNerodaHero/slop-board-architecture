@@ -357,14 +357,15 @@
   .dps .pill { padding: 0 6px; font-size: 11px; }
   .dps .on-disk { color: var(--up); } .dps .partial { color: var(--warn); } .dps .gone { color: var(--t3); }
   .dps .hot { color: var(--warn); } .dps .bad { color: var(--down); }
+  #dp-builds { max-width: 100%; overflow-x: auto; }
   #dp-builds td.act, #dp-builds th.act { width: 1%; text-align: right; padding-right: 0; padding-left: 8px; position: sticky; right: 0; background: var(--bg); }
   #dp-builds tr.cur td.act { background: rgb(30 38 56); }
-  #dp-builds tr.bopen td { background: var(--bg3); }
+  #dp-builds tr.bopen td, #dp-builds tr.bopen td.act { background: var(--bg3); }
   .bchoice .bchead { padding: 5px 10px; font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
   #dp-builds td { vertical-align: middle; }
   .bdepw { display: inline-flex; }
   .btn.bdep::after { content: none; }
-  .bchoice { position: fixed; inset: auto; margin: 0; width: 280px; max-width: calc(100vw - 16px); padding: 2px 0; color: var(--t1); }
+  .bchoice { position: fixed; inset: auto; margin: 0; width: 310px; max-width: calc(100vw - 16px); padding: 2px 0; color: var(--t1); }
   .bchoice:focus-visible { outline: none; }
   .bchoice .bslot { flex: none; width: 60px; }
   .bchoice .bver { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -5832,17 +5833,20 @@
     const info = slotInfo();
     const rows = slotRows(data, info);
     const { version, why } = rowVersion(build, data);
+    const runs = (s) => (s.version ? (s.bare ? 'unknown' : s.release) : s.unknown ? 'unknown' : s.known ? 'not deployed' : '—');
+    const main = rows.find((r) => r.slot === 'main');
     return [...PREVIEW_SLOTS.map((slot) => {
       const s = rows.find((r) => r.slot === slot);
       const w = slotStatus(s, info);
-      const e = { slot, version, word: '', g: '', ok: false };
+      const now = runs(s);
+      const e = { slot, version, shown: version ? `${now} → ${version}` : now, word: '', g: '', ok: false };
       if (dp.busy[slot] || w.word === 'deploying') return { ...e, word: 'deploying', g: 'busy' };
       if (!version) return { ...e, word: why };
       const on = !!s.version && !!s.commit && (s.commit.startsWith(build) || build.startsWith(s.commit));
-      if (runsAlready(slot, version) || on) return { ...e, word: 'current', g: 'up' };
+      if (runsAlready(slot, version) || on) return { ...e, shown: now, word: 'current', g: 'up' };
       if (['lost track', 'timed out', 'failed'].includes(w.word)) return { ...e, word: w.word, g: w.g, ok: true };
       return { ...e, word: 'deploy', g: 'go', ok: true };
-    }), { slot: 'main', version: '', word: 'promote from the main box', g: '', ok: false }];
+    }), { slot: 'main', version: '', shown: main ? runs(main) : '—', word: 'promote from the main box', g: '', ok: false }];
   }
 
   const choiceWrap = (build) => [...document.querySelectorAll('#dp-builds .bdepw')].find((w) => w.dataset.build === build) || null;
@@ -5856,11 +5860,11 @@
       const ver = b.querySelector('.bver');
       const word = b.querySelector('.bword');
       const cls = `tint bword${e.g ? ` ${e.g}` : ''}`;
-      if (b.disabled !== !e.ok || b.dataset.version !== e.version || ver.textContent !== e.version || word.textContent !== e.word || word.className !== cls) {
+      if (b.disabled !== !e.ok || b.dataset.version !== e.version || ver.textContent !== e.shown || word.textContent !== e.word || word.className !== cls) {
         changed = true;
         b.disabled = !e.ok;
         b.dataset.version = e.version;
-        ver.textContent = e.version;
+        ver.textContent = e.shown;
         word.textContent = e.word;
         word.className = cls;
       }
@@ -5917,12 +5921,14 @@
     if (on[to]) on[to].focus({ preventScroll: true });
   }
 
+  const heldBuild = (build) => !!dp.data && dp.data.machines.some((m) => m.pages && m.pages.releases.some((r) => r.build === build));
+
   function pressChoice(e, b) {
     if (e.detail > 1 || performance.now() - choiceAt < 500) return;
     if (document.querySelector('dialog[open]')) return;
     const build = dp.choice;
     if (!build || !choiceEl || !dp.data) return;
-    if (!choiceWrap(build) || buildBlocked(build)) {
+    if (!choiceWrap(build) || !heldBuild(build) || buildBlocked(build)) {
       closeChoice(true);
       return;
     }
@@ -5947,6 +5953,13 @@
     const was = dp.choice;
     if (was) closeChoice(false);
     if (was === build || !dp.data || !dp.built || buildBlocked(build)) return;
+    const pane = btn.closest('.pane');
+    const pr = pane ? pane.getBoundingClientRect() : { top: 0, left: 0, right: innerWidth, bottom: innerHeight };
+    const br = btn.getBoundingClientRect();
+    if (br.top < Math.max(0, pr.top) - 0.5 || br.bottom > Math.min(innerHeight, pr.bottom) + 0.5 || br.left < Math.max(0, pr.left) - 0.5 || br.right > Math.min(innerWidth, pr.right) + 0.5) {
+      btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      return;
+    }
     const tr = wrap.closest('tr');
     const menu = el('div', 'fmenu bchoice');
     menu.popover = 'manual';
@@ -6003,8 +6016,7 @@
   function refreshChoice() {
     const build = dp.choice;
     if (!build || !dp.data) return;
-    const held = dp.data.machines.some((m) => m.pages && m.pages.releases.some((r) => r.build === build));
-    if (!held || buildBlocked(build) || !choiceWrap(build) || document.querySelector('dialog[open]')) {
+    if (!heldBuild(build) || buildBlocked(build) || !choiceWrap(build) || document.querySelector('dialog[open]')) {
       closeChoice(false);
       return;
     }

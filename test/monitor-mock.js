@@ -1716,7 +1716,7 @@ const TOUCH_STATES = [
   ['deploys picker', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.click('.scard[data-slot="alpha"]'); await p.waitForSelector('.spick:popover-open'); }],
   ['deploy confirm', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('slot-deploy-title').textContent = 'deploy v695 to alpha'; document.getElementById('slot-deploy').showModal(); }); }],
   ['promote confirm', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('slot-promote-title').textContent = 'promote v695'; document.getElementById('slot-promote').showModal(); }); }],
-  ['builds choice', '#tab=deploys', '#dp-builds .bdep:not(:disabled)', async (p) => { await p.waitForTimeout(600); await p.evaluate(() => document.querySelector('#dp-builds tr[data-build="bbbbbbb"] .bdep').click()); await p.waitForSelector('.bchoice:popover-open'); }, 'github'],
+  ['builds choice', '#tab=deploys', '#dp-builds .bdep:not(:disabled)', async (p) => { await p.waitForTimeout(600); const tap = () => p.evaluate(() => document.querySelector('#dp-builds tr[data-build="bbbbbbb"] .bdep').click()); await tap(); await p.waitForSelector('.bchoice:popover-open'); }, 'github', (d) => ({ ...d, log: { ...d.log, deploys: d.log.deploys.slice(0, 2), count: 2 } })],
   ['builds table', '#tab=deploys', '#dp-builds .bdep', null],
   ['note', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('note-text').textContent = 'alpha is already on v699'; document.getElementById('note').showModal(); }); }],
   ['mod', '#tab=mod', '#mod-allow tbody tr', null],
@@ -1727,8 +1727,9 @@ async function touchTargetsKeepApart(browser) {
   FAKE.reset({ me: 'readonly' });
   const bad = [];
   for (const width of [390, 720]) {
-    for (const [name, hash, ready, then, me] of TOUCH_STATES) {
+    for (const [name, hash, ready, then, me, deploys] of TOUCH_STATES) {
       FAKE.setMe(me || 'readonly');
+      FAKE.setDeploys(deploys || null);
       const { context, page } = await open(browser, hash, { viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
       try {
         await page.waitForSelector(ready, { timeout: 20000 });
@@ -2286,7 +2287,7 @@ async function noteOverConfirmHolds(browser) {
 }
 
 const rowBtn = (b) => `#dp-builds tr[data-build="${b}"] .bdep`;
-const choiceRead = (page) => page.evaluate(() => [...document.querySelectorAll('.bchoice .fitem')].map((b) => ({ slot: b.dataset.slot, ver: b.querySelector('.bver').textContent, word: b.querySelector('.bword').textContent, off: b.disabled, focus: document.activeElement === b })));
+const choiceRead = (page) => page.evaluate(() => [...document.querySelectorAll('.bchoice .fitem')].map((b) => ({ slot: b.dataset.slot, ver: b.dataset.version, shown: b.querySelector('.bver').textContent, word: b.querySelector('.bword').textContent, off: b.disabled, focus: document.activeElement === b })));
 const choiceText = (es) => es.map((e) => `${e.slot} ${e.ver || '-'} ${e.word}${e.off ? ' (off)' : ''}`).join(' / ');
 async function choiceOpen(page, build) {
   await page.waitForTimeout(600);
@@ -2316,6 +2317,8 @@ async function deployChoiceOpensTheConfirm(browser) {
     await choiceOpen(page, 'bbbbbbb');
     let es = await choiceRead(page);
     expect(choiceText(es) === 'alpha v699 current (off) / beta v699 deploy / charlie v699 deploy / main - promote from the main box (off)', `the choice reads ${choiceText(es)}`);
+    const shown = es.map((e) => e.shown).join(' / ');
+    expect(shown === 'v699 / v698 → v699 / v697 → v699 / v700', `the entries show ${shown}, want what each slot runs and what it would get`);
     const naming = await page.$eval('.bchoice .bchead', (h) => h.textContent);
     expect(/^bbbbbbb · v699 · /.test(naming) && (await page.$eval('#dp-builds tr[data-build="bbbbbbb"]', (r) => r.classList.contains('bopen'))), `the choice names ${naming}`);
     expect(es.find((e) => e.focus) && es.find((e) => e.focus).slot === 'beta', `focus is on ${(es.find((e) => e.focus) || {}).slot || 'nothing'}`);
@@ -2413,7 +2416,7 @@ async function deployChoiceDisabledStates(browser) {
   expect(es[1].word === 'deploying' && es[1].off, `beta running reads ${choiceText(es)}`);
   for (const [k, word] of [['timed_out', 'timed out'], ['lost_track', 'lost track'], ['failed', 'failed']]) {
     es = await slotsAs(on({ version: '', [k]: true }), 'aaaaaaa');
-    expect(es[1].word === word && !es[1].off, `beta ${k} reads ${choiceText(es)}`);
+    expect(es[1].word === word && !es[1].off && es[1].shown === 'unknown → v700', `beta ${k} reads ${choiceText(es)} showing ${es[1].shown}`);
   }
   out.push('a slot on the hash is current, a running slot is deploying, failed states stay pressable');
   FAKE.reset({ me: 'github' });
@@ -2830,6 +2833,104 @@ async function modTablesUntouched(browser) {
   }
 }
 
+async function deployChoiceRefusesAround(browser) {
+  const { context, page, errors } = await choicePage(browser, { me: 'github' });
+  try {
+    await choiceOpen(page, 'bbbbbbb');
+    await page.waitForTimeout(550);
+    const r = await page.evaluate(() => {
+      const out = {};
+      const press = (slot) => document.querySelector(`.bchoice .fitem[data-slot="${slot}"]`).dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      const main = document.querySelector('.bchoice .fitem[data-slot="main"]');
+      main.disabled = false;
+      press('main');
+      out.main = !!document.querySelector('dialog[open]');
+      return out;
+    });
+    await page.waitForTimeout(550);
+    Object.assign(r, await page.evaluate(() => {
+      const out = {};
+      const alpha = document.querySelector('.bchoice .fitem[data-slot="alpha"]');
+      alpha.disabled = false;
+      alpha.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      out.alpha = !!document.querySelector('dialog[open]');
+      out.alphaOff = alpha.disabled;
+      return out;
+    }));
+    await page.waitForTimeout(550);
+    Object.assign(r, await page.evaluate(() => {
+      document.getElementById('note-text').textContent = 'test';
+      document.getElementById('note').showModal();
+      document.querySelector('.bchoice .fitem[data-slot="beta"]').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      const out = { underDialog: document.getElementById('slot-deploy').open };
+      document.getElementById('note').close();
+      return out;
+    }));
+    expect(!r.main && !r.alpha && r.alphaOff && !r.underDialog, `presses around the rules: ${JSON.stringify(r)}`);
+    await page.keyboard.press('Escape');
+    await frames(page);
+    await page.evaluate(() => { document.getElementById('note-text').textContent = 'test'; document.getElementById('note').showModal(); });
+    await page.evaluate(() => document.querySelector('#dp-builds tr[data-build="aaaaaaa"] .bdep').click());
+    const opened = !!(await page.$('.bchoice'));
+    await page.evaluate(() => document.getElementById('note').close());
+    expect(!opened, 'the choice opened under a dialog');
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    expect(!FAKE.posts.some((p) => p.test === 'deployChoiceRefusesAround'), 'the test posted');
+    return 'main and a current entry with disabled removed open nothing, an entry and a row button do nothing under a dialog';
+  } finally {
+    await context.close();
+  }
+}
+
+async function deployChoiceInView(browser) {
+  const out = [];
+  const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+  let o = await choicePage(browser, { me: 'github', disk: 'mixed' }, phone);
+  try {
+    const { page } = o;
+    const pinned = async () => page.evaluate(() => {
+      const pr = document.querySelector('#dp-builds').getBoundingClientRect();
+      return [...document.querySelectorAll('#dp-builds .bdep')].every((b) => { const r = b.getBoundingClientRect(); return r.left >= pr.left - 0.5 && r.right <= pr.right + 0.5; });
+    });
+    const wide = await page.$eval('#dp-builds', (p) => p.scrollWidth > p.clientWidth && p.getBoundingClientRect().right <= innerWidth);
+    expect(wide, 'three machines do not make the builds table scroll sideways inside the screen at 390 px');
+    expect(await pinned(), 'a row button is off the pane at scroll left 0');
+    await page.$eval('#dp-builds', (p) => { p.scrollLeft = p.scrollWidth; });
+    await frames(page);
+    expect(await pinned(), 'a row button is off the table at the far right');
+    await page.$eval('#dp-builds', (p) => { p.scrollLeft = 0; });
+    out.push('the deploy column stays on screen at scroll left 0 and at the far right');
+  } finally {
+    await o.context.close();
+  }
+  o = await choicePage(browser, { me: 'github' }, { viewport: { width: 1280, height: 800 } });
+  try {
+    const { page } = o;
+    const gap = await page.evaluate(() => { const pane = document.querySelector('.dpsec .pane'); const b = document.querySelector('#dp-builds tr[data-build="ccccccc"] .bdep'); pane.scrollTop = 0; return pane.getBoundingClientRect().bottom - b.getBoundingClientRect().bottom; });
+    await page.setViewportSize({ width: 1280, height: Math.round(800 - gap - 10) });
+    await frames(page, 3);
+    await page.waitForTimeout(600);
+    const before = await page.evaluate(() => { const pane = document.querySelector('.dpsec .pane'); const b = document.querySelector('#dp-builds tr[data-build="ccccccc"] .bdep'); return b.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom; });
+    const cut = gap;
+    expect(before > 0, `the button is not cut by the pane (${before} px, ${cut})`);
+    await page.evaluate(() => document.querySelector('#dp-builds tr[data-build="ccccccc"] .bdep').click());
+    await frames(page);
+    const r = await page.evaluate(() => { const pane = document.querySelector('.dpsec .pane'); const b = document.querySelector('#dp-builds tr[data-build="ccccccc"] .bdep'); return [!!document.querySelector('.bchoice'), b.getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom + 0.5]; });
+    expect(!r[0] && r[1], `a cut button: ${JSON.stringify(r)}, want no choice and the button scrolled into view`);
+    await choiceOpen(page, 'ccccccc');
+    expect(!!(await page.$('.bchoice:popover-open')), 'the choice did not open once the button was in view');
+    await page.keyboard.press('Escape');
+    out.push('a button cut by the pane scrolls into view instead of opening');
+    await choiceOpen(page, 'aaaaaaa');
+    const bg = await page.evaluate(() => { const tr = document.querySelector('#dp-builds tr[data-build="aaaaaaa"]'); return [getComputedStyle(tr.querySelector('td.act')).backgroundColor, getComputedStyle(tr.cells[0]).backgroundColor]; });
+    expect(bg[0] === bg[1], `the open highlighted row's action cell is ${bg[0]}, its other cells ${bg[1]}`);
+    out.push('an open highlighted row is one colour');
+  } finally {
+    await o.context.close();
+  }
+  return out.join(', ');
+}
+
 const FROZEN = { slotInfo: 'bf90b60df943a99e', deploySlot: 'b0718588e00f667a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '131718960e17f100', slotStrip: '41f2ec032d6517a5', pickRows: 'b0836d7f24d16cb0', placePicker: '3c83c462d5aaec3b', openPicker: 'dbc9eb9bbc89a9b5', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: '2c3dded3dd04bfa0', loadDeploys: 'ece7a36def2e2962', note: '1a0f60a846f7fe62', openSlotDeploy: '9cc13df8c18c6732', openPromote: '1f1198507857c171', sendJson: 'e74b0d95d2644c67' };
 
 async function oneWayToSend() {
@@ -2837,6 +2938,10 @@ async function oneWayToSend() {
   const n = (s) => src.split(s).length - 1;
   const want = [["sendJson('/api/monitor/slots/deploy'", 1], ["sendJson('/api/monitor/slots/promote'", 1], ['openSlotDeploy(', 2], ['openPromote(', 2], ['deploySlot(', 2], ['redeploy:', 0], ["redeploy'", 0], ['redeploy"', 0], ['pickVersion(', 3], ["pickVersion('main'", 0]];
   const bad = want.filter(([s, k]) => n(s) !== k).map(([s, k]) => `${s} ${n(s)} times, want ${k}`);
+  const words = src.split("main's version unknown, may redeploy it").join('');
+  if (/redeploy/i.test(words)) bad.push('redeploy appears outside the confirm wording');
+  const page = src.slice(src.indexOf('const PREVIEW_SLOTS'), src.indexOf('function deployCell('));
+  for (const k of ['openSlotDeploy(', 'openPromote(', 'deploySlot(', 'sendJson(', 'fetch(', 'showModal(', 'requestSubmit', '.submit(', 'dispatchEvent', 'armedAt', 'dp.busy[slot] =', 'dp.picker =', 'closePicker(', 'openPicker(', 'togglePicker(']) if (page.includes(k)) bad.push(`the choice code calls ${k}`);
   for (const [name, h] of Object.entries(FROZEN)) {
     const m = new RegExp(`\\n  (async )?function ${name}\\(`).exec(src);
     const body = m ? src.slice(m.index + 1, src.indexOf('\n  }\n', m.index) + 4) : '';
@@ -2885,6 +2990,8 @@ const NEW = [
   { name: 'deployChoiceCarriedVersion', fn: deployChoiceCarriedVersion },
   { name: 'deployChoiceSendableOnly', fn: deployChoiceSendableOnly },
   { name: 'deployChoiceTabSwitch', fn: deployChoiceTabSwitch },
+  { name: 'deployChoiceRefusesAround', fn: deployChoiceRefusesAround },
+  { name: 'deployChoiceInView', fn: deployChoiceInView },
   { name: 'modTablesUntouched', fn: modTablesUntouched },
   { name: 'buildsTwoHundred', fn: buildsTwoHundred },
   { name: 'oneWayToSend', fn: oneWayToSend },
