@@ -67,6 +67,7 @@ mod reactions;
 mod replica;
 mod release;
 mod rt;
+mod runner_follow;
 mod s3;
 mod slot_ctl;
 mod slots;
@@ -532,6 +533,11 @@ async fn main() {
 
     if env::args().nth(1).as_deref() == Some("slot-gate") {
         slot_ctl::serve_gate().await.expect("slot-gate");
+        return;
+    }
+
+    if env::args().nth(1).as_deref() == Some("runner-follow") {
+        runner_follow::helper().await.expect("runner-follow");
         return;
     }
 
