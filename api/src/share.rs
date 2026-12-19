@@ -1342,8 +1342,11 @@ pub(crate) fn routes() -> Router<AppState> {
 mod tests {
     use super::*;
 
+    static CARDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[tokio::test]
     async fn a_card_the_browser_already_has_answers_not_modified() {
+        let _cards = CARDS.lock().await;
         let first = site_card(&HeaderMap::new(), None, None).await;
         assert_eq!(first.status(), StatusCode::OK);
         assert_eq!(first.headers()[header::CACHE_CONTROL], IMAGE_CACHE);
@@ -1987,6 +1990,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_current_version_is_cached_for_a_year() {
+        let _cards = CARDS.lock().await;
         let live = Some(sample_live());
         let v = site_version(live.as_ref());
         let fresh = site_card(&HeaderMap::new(), live.clone(), Some(&format!("v={v}"))).await;
@@ -2016,6 +2020,7 @@ mod tests {
 
     #[test]
     fn a_busy_card_falls_back_to_its_last_good_copy_then_the_site() {
+        let _cards = CARDS.blocking_lock();
         keep("group:fallback-test:v1".into(), "group:fallback-test:None:None".into(), card_of(vec![1, 2, 3]));
         let res = stand_in("group:fallback-test:None:None");
         assert_eq!(res.status(), StatusCode::OK);
@@ -2033,6 +2038,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_card_missing_a_picture_is_short_lived_and_never_kept() {
+        let _cards = CARDS.lock().await;
         let res = draw(&HeaderMap::new(), spot("about:partial-test:v1.png", "about:partial-test:Some(1)", false), || render_about(&AboutArt { icon: None, name: "bob".into() })).await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers()[header::CACHE_CONTROL], STAND_IN_CACHE);
@@ -2073,6 +2079,7 @@ mod tests {
 
     #[test]
     fn kept_cards_are_bounded() {
+        let _cards = CARDS.blocking_lock();
         keep("site:pinned-test".into(), SITE_STAND.into(), card_of(vec![4]));
         for i in 0..(KEPT_CARDS + 10) {
             keep(format!("test:{i}"), format!("stand:{i}"), card_of(vec![1]));
