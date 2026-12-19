@@ -137,7 +137,7 @@ export interface GitHubAdmin {
   login: string | null;
   avatar_url: string | null;
   admin: Level;
-  stats: Level;
+  stats: Level | 'unknown';
   last_login_at: string | null;
 }
 

@@ -41,7 +41,7 @@ rechecks an account session with admin at most every 30 s, so a change there lan
 
 | route | who | what |
 |---|---|---|
-| `GET /api/accounts` | manager | rows (`id, username, admin, stats, created_at, created_by, password_set_at, last_login_at, revoked_at, revoked_by`), `shared` (the env login as a fixed row), `me` (the manager's own bound account id or null) |
+| `GET /api/accounts` | manager | rows (`id, username, admin, stats, created_at, created_by, password_set_at, last_login_at, revoked_at, revoked_by`), `shared` (the env login as a fixed row), `github` (the admin and stats GitHub allowlists, one row per id, see below), `me` (the manager's own bound account id or null) |
 | `POST /api/accounts {username, password?, admin?, stats?}` | manager | `password` typed (12 to 256 characters) or empty for a 32-byte one shown once; levels default `view`/`view`. answers `{id, username, password: <made one> \| null, admin, stats}` |
 | `PUT /api/accounts/{id}/levels {admin, stats}` | manager | sets both |
 | `POST /api/accounts/{id}/password {password?}` | manager | reset, the same typed-or-made rule. new generation: every session of that user on both sites ends |
@@ -59,6 +59,16 @@ Refusals on the account routes are `409`: `that name is taken` (the env username
 `that user is removed`, `already revoked`, `you can't remove yourself` (only when the GitHub
 session is bound to that very account). The old "can't revoke the last admin" rule is gone: the
 GitHub owner can always sign in and add an account back, so the table may be empty.
+
+A `github` row's `admin` is `edit` when the id is in `ADMIN_GITHUB_ALLOWED_IDS`, else `none`. Its
+`stats` comes from the stats monitor, which keeps `STATS_GITHUB_ALLOWED_IDS` on the edge: admin-api
+asks `GET /github-ids` on the monitor's push listener (`STATS_GITHUB_IDS_URL`, empty:
+`http://10.66.7.1:3003/github-ids`; `off` or `none`: never asked) with `Authorization: Bearer
+${OPS_TOKEN}`, which the monitor takes when it equals a watched machine's token, as `/push` does. The
+answer is `{ids}`, empty while stats github sign-in is off, and kept 60 s; a failed ask is not repeated for 15 s. An id there is `edit`
+(github sign-in on stats reads and edits), one not there is `none`, an id only stats allows gets a
+row with `admin: none`, and when the monitor can't be reached or refuses the token every row's
+`stats` is `unknown` (its hover says `stats didn't answer`), never a guessed `none`.
 
 `/api/admins*` and the `admins` page are gone; `/accounts` (tab `accounts`, drawn only when
 `manager`) replaced them. The tab is not called `users` because `users` is already the site user

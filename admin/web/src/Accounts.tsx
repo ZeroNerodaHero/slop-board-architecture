@@ -267,7 +267,15 @@ function Table({
                   <Chip>{g.admin}</Chip>
                 </td>
                 <td className={TD}>
-                  <Chip>{g.stats}</Chip>
+                  {g.stats === 'unknown' ? (
+                    <Tooltip content="stats didn't answer">
+                      <span tabIndex={0} className="account-github-stats inline-flex">
+                        <Chip>unknown</Chip>
+                      </span>
+                    </Tooltip>
+                  ) : (
+                    <Chip>{g.stats}</Chip>
+                  )}
                 </td>
                 <td className={cn(TD, 'text-textTertiary max-md:hidden')}>from .env</td>
                 <td className={cn(TD, 'whitespace-nowrap text-textSecondary max-md:hidden')}>{g.last_login_at ? <When at={g.last_login_at} /> : <span className="text-textTertiary">never</span>}</td>

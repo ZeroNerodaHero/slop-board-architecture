@@ -12,6 +12,7 @@ mod overview;
 mod search;
 mod shared;
 mod site;
+mod stats_github;
 mod user;
 
 use std::env;
@@ -47,6 +48,7 @@ pub(crate) struct App {
     pub(crate) github: github::GitHub,
     pub(crate) blog: blog::Client,
     pub(crate) boards: boards::Client,
+    pub(crate) stats_github: stats_github::Client,
 }
 
 #[derive(Debug)]
@@ -302,6 +304,7 @@ async fn main() {
         github,
         blog: blog::Client::from_env(),
         boards: boards::Client::from_env(),
+        stats_github: stats_github::Client::from_env(),
     };
     let probe = app.boards.clone();
     tokio::spawn(async move {
@@ -400,6 +403,7 @@ pub(crate) fn test_app() -> (App, PathBuf) {
         github,
         blog: blog::Client::from_env(),
         boards: boards::Client::from_env(),
+        stats_github: stats_github::Client::new(None, ""),
     };
     (app, dir)
 }
