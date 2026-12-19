@@ -74,10 +74,12 @@ SQL
 
 cmd="${1:-deploy}"
 case "$cmd" in
+  deploy|status|logs) BLOG_BIND="${BLOG_BIND:-$(bind_ip)}"; export BLOG_BIND ;;
+esac
+case "$cmd" in
   deploy)
     ensure_secret BLOG_DB_PASSWORD
     ensure_secret BLOG_ADMIN_TOKEN
-    export BLOG_BIND="${BLOG_BIND:-$(bind_ip)}"
     ensure_db
     say "build and up blog on ${BLOG_BIND}:${PORT}"
     compose build
