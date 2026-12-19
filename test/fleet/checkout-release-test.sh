@@ -98,5 +98,28 @@ code=0; out="$(cd "$D/plain" && bash "$SCRIPT" v900 2>&1)" || code=$?
 is_eq "not a checkout leaves it alone" "$code" 0
 has "and says so" "$out" "not a git checkout"
 
+echo "== run as root, .git and the checked-out files stay the owner's"
+if [ "$(id -u)" != 0 ] && sudo -n true 2>/dev/null; then
+  git clone -q "$D/origin.git" "$D/owned"
+  g "$D/owned" checkout -q --detach v900
+  me="$(id -u)"
+  sudo -n git -C "$D/owned" -c safe.directory='*' fetch -q --tags --force origin
+  sudo -n git -C "$D/owned" -c safe.directory='*' update-ref refs/heads/root-made HEAD
+  before="$(sudo -n find "$D/owned/.git" -uid 0 | wc -l | tr -d ' ')"
+  [ "$before" -gt 0 ] && ok "a root fetch left $before root files" || bad "the setup left no root files"
+  rootsync() { (cd "$D/owned" && sudo -n env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$D/owned" bash "$SCRIPT" "$@"); }
+  rootsync "$(commit_of v901 | cut -c1-12)" >/dev/null 2>&1 || bad "root sync"
+  is_eq "HEAD moved" "$(g "$D/owned" rev-parse HEAD)" "$(commit_of v901)"
+  is_eq "no root files left in .git" "$(find "$D/owned/.git" -uid 0 | wc -l | tr -d ' ')" 0
+  is_eq "no root files in the worktree" "$(find "$D/owned" -path "$D/owned/.git" -prune -o -uid 0 -print | wc -l | tr -d ' ')" 0
+  is_eq "the changed script is the owner's" "$(ls -n "$D/owned/scripts/slot-apply.sh" | awk '{print $3}')" "$me"
+  sudo -n git -C "$D/owned" -c safe.directory='*' update-ref refs/heads/root-again HEAD
+  (cd "$D/owned" && sudo -n bash "$SCRIPT" --give-back) || bad "give back"
+  is_eq "--give-back hands back what a script left" "$(find "$D/owned/.git" -uid 0 | wc -l | tr -d ' ')" 0
+  g "$D/owned" fetch -q origin && ok "a plain fetch as the owner works after" || bad "a plain fetch as the owner fails after"
+else
+  echo "  skip: needs passwordless sudo and a user that is not root"
+fi
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

@@ -120,7 +120,7 @@ reset nodepull
 apply promote main v810 frontend api chat >/dev/null 2>&1 || bad "promote with the images there"
 is_eq "pull, edge, roll, then the prune" "$(sed -E 's/.*(--pull|--images|--roll| prune).*/\1/' "$D/log" | xargs)" "--pull --images --roll prune"
 has "the pull names the version" "$(cat "$D/log")" "slop-node --pull v810"
-has "the node checks out the tag's commit first" "$(cat "$D/log")" "sudo git checkout -q --detach $C810 && sudo ./scripts/slop-node --pull v810"
+has "the node checks out the tag's commit first" "$(cat "$D/log")" "ng checkout -q --detach $C810 && sudo ./scripts/slop-node --pull v810"
 has "and refuses a node with local changes" "$(cat "$D/log")" "the node checkout has local changes"
 lacks "never whatever main is" "$(cat "$D/log")" "git pull"
 reset nodepull
@@ -178,10 +178,36 @@ has "and blog" "$(cat "$D/log")" "./scripts/deploy.sh blog rollback v809"
 lacks "a rollback builds nothing" "$(cat "$D/log")" "admin deploy"
 reset nodepull
 SLOT_FROM=v810 SLOT_ROLLBACK=1 apply promote main v809 frontend api >/dev/null 2>&1 || bad "a rollback with a roll"
-has "a rollback checks out the older tag on the node" "$(cat "$D/log")" "sudo git checkout -q --detach $C809 && sudo ./scripts/slop-node --pull v809"
+has "a rollback checks out the older tag on the node" "$(cat "$D/log")" "ng checkout -q --detach $C809 && sudo ./scripts/slop-node --pull v809"
 reset nodepull
 SLOT_FROM=v809 apply promote main v810 admin-api >/dev/null 2>&1 || bad "admin alone"
-has "admin alone checks out the tag before it builds" "$(cat "$D/log")" "sudo git checkout -q --detach $C810 && sudo ./scripts/deploy.sh admin keep v809"
+has "admin alone checks out the tag before it builds" "$(cat "$D/log")" "ng checkout -q --detach $C810 && sudo ./scripts/deploy.sh admin keep v809"
+
+echo "== the node runs git as itself when it owns the checkout"
+git clone -q --bare "$A" "$D/origin.git"
+git clone -q "$D/origin.git" "$D/node"
+git -C "$D/node" checkout -q --detach v809
+mkdir -p "$D/sudobin"
+cat > "$D/sudobin/sudo" <<'SH'
+#!/usr/bin/env bash
+printf 'sudo %s\n' "$*" >> "$FAKE_SUDO_LOG"
+[ "$1" = git ] && exec "$@"
+exit 0
+SH
+chmod +x "$D/sudobin/sudo"
+reset nodepull
+apply promote main v810 frontend api >/dev/null 2>&1 || bad "a promote for the node run"
+remote="$(grep -m1 'slop-node --pull v810' "$D/log" | sed 's/^ssh cd [^ ]* && //')"
+: > "$D/sudo.log"
+(cd "$D/node" && PATH="$D/sudobin:$PATH" FAKE_SUDO_LOG="$D/sudo.log" bash -c "$remote") || bad "the node command runs"
+is_eq "the node is on v810" "$(git -C "$D/node" rev-parse HEAD)" "$C810"
+is_eq "no sudo git for a checkout it owns" "$(grep -c '^sudo git' "$D/sudo.log")" 0
+has "slop-node still runs under sudo" "$(cat "$D/sudo.log")" "sudo ./scripts/slop-node --pull v810"
+is_eq "nothing in .git is root's" "$(find "$D/node/.git" -uid 0 | wc -l | tr -d ' ')" 0
+echo edited > "$D/node/scripts/marker"
+code=0; out="$(cd "$D/node" && PATH="$D/sudobin:$PATH" FAKE_SUDO_LOG="$D/sudo.log" bash -c "$remote" 2>&1)" || code=$?
+is_eq "a node with local changes is refused" "$code" 1
+has "and says so" "$out" "the node checkout has local changes"
 reset nodepull
 apply promote main v810 frontend api >/dev/null 2>&1 || bad "a promote without admin"
 lacks "admin and blog only when named" "$(cat "$D/log")" "deploy.sh admin"
