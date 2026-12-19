@@ -174,29 +174,48 @@ prune_edge() {
 }
 
 side_steps() {
-  local what="$1"
+  local what="$1" run="$2"
   if [ "$rollback" = 1 ]; then
-    printf './scripts/deploy.sh %s rollback %q' "$what" "$version"
+    printf '%s./scripts/deploy.sh %s rollback %q' "$run" "$what" "$version"
   elif [ -n "$from" ]; then
-    printf './scripts/deploy.sh %s keep %q && ./scripts/deploy.sh %s deploy' "$what" "$from" "$what"
+    printf '%s./scripts/deploy.sh %s keep %q && %s./scripts/deploy.sh %s deploy' "$run" "$what" "$from" "$run" "$what"
   else
-    printf './scripts/deploy.sh %s deploy' "$what"
+    printf '%s./scripts/deploy.sh %s deploy' "$run" "$what"
   fi
 }
 
 side_deploy() {
-  local what="$1" steps
-  steps="$(side_steps "$what")"
+  local what="$1"
   if [ -n "$to" ]; then
     local pull=""
     if [ "$pulled" = 0 ] && [ "$rollback" != 1 ]; then
       pull="sudo git pull --ff-only -q && "
       pulled=1
     fi
-    node_ssh "cd $(printf '%q' "$dir") && ${pull}sudo bash -c '$steps'"
+    node_ssh "cd $(printf '%q' "$dir") && ${pull}$(side_steps "$what" "sudo ")"
   else
-    bash -c "$steps"
+    bash -c "$(side_steps "$what" "")"
   fi
+}
+
+side_failed=()
+sides() {
+  if [ "$admin" = 1 ]; then
+    side_deploy admin || side_failed+=(admin)
+  fi
+  if [ "$blog" = 1 ]; then
+    side_deploy blog || side_failed+=(blog)
+  fi
+}
+
+finish() {
+  sides
+  prune_edge
+  if [ "${#side_failed[@]}" -gt 0 ]; then
+    echo "the main deploy is done but ${side_failed[*]} did not deploy" >&2
+    exit 1
+  fi
+  exit 0
 }
 
 if [ "${#edge[@]}" -gt 0 ]; then
@@ -205,24 +224,16 @@ fi
 if [ "$cache" = 1 ]; then
   docker compose up -d --no-deps cache
 fi
-if [ "$admin" = 1 ]; then
-  side_deploy admin
-fi
-if [ "$blog" = 1 ]; then
-  side_deploy blog
-fi
 
 if [ "${#roll[@]}" -eq 0 ]; then
-  prune_edge
-  exit 0
+  finish
 fi
 
 if [ -z "$to" ]; then
   echo "no SLOTS_NODE_SSH or NODE_PAGES_SSH, so the node is not rolled from here" >&2
-  prune_edge
-  exit 0
+  finish
 fi
 
 csv="$(IFS=,; echo "${roll[*]}")"
 node_ssh "cd $(printf '%q' "$dir") && sudo ./scripts/slop-node --tag $(printf '%q' "$version") --roll $(printf '%q' "$csv")"
-prune_edge
+finish
