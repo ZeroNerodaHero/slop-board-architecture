@@ -14,7 +14,7 @@ import { Bone } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { thumbSrc } from '@/infra/thumb'
 import { cn } from '@/utils/cn'
-import { compactCount, counted } from '@/utils/count'
+import { counted, shortCount } from '@/utils/count'
 
 type ListVariant = 'a' | 'b' | 'c' | 'd' | 'e' | 'f'
 type Band = 'a' | 'e' | 'f2' | 'f3'
@@ -66,32 +66,56 @@ function layoutOf(manual: ListVariant | null, band: Band): { variant: ListVarian
 
 function CardStats({ card, now }: { card: ThreadCard; now: number }) {
   const when = shortAgo(card.bumpedAt, now)
+  const pill = useRef<HTMLSpanElement>(null)
+  const [width, setWidth] = useState(0)
+  const [fit, setFit] = useState({ key: '', drop: 0 })
+  const key = `${width}|${card.replies}|${card.images}|${card.views}|${when}`
+  const drop = fit.key === key ? fit.drop : 0
+  useLayoutEffect(() => {
+    const el = pill.current?.parentElement
+    if (!el) return
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  useLayoutEffect(() => {
+    const el = pill.current
+    const shrink = () => setFit({ key, drop: drop + 1 })
+    if (el && drop < 2 && el.scrollWidth > el.clientWidth) shrink()
+  })
   const chip = 'pointer-events-auto inline-flex shrink-0 items-center gap-0.5 tabular-nums'
   return (
-    <span className="pointer-events-none absolute right-1 top-1 flex max-w-[calc(100%-0.5rem)] items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-control bg-black/60 px-1.5 py-0.5 font-code text-[10px] leading-none text-white">
+    <span
+      ref={pill}
+      className="pointer-events-none absolute right-1 top-1 flex max-w-[calc(100%-0.5rem)] items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-control bg-black/60 px-1.5 py-0.5 font-code text-[10px] leading-none text-white"
+    >
       <Tooltip content="replies">
         <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className={chip}>
           <RiChat3Line aria-hidden size={10} />
-          {compactCount(card.replies)}
+          {shortCount(card.replies)}
         </span>
       </Tooltip>
-      <Tooltip content="images">
-        <span role="img" aria-label={counted(card.images, 'image', 'images')} className={chip}>
-          <RiImageLine aria-hidden size={10} />
-          {compactCount(card.images)}
-        </span>
-      </Tooltip>
+      {drop < 1 && (
+        <Tooltip content="images">
+          <span role="img" aria-label={counted(card.images, 'image', 'images')} className={chip}>
+            <RiImageLine aria-hidden size={10} />
+            {shortCount(card.images)}
+          </span>
+        </Tooltip>
+      )}
       <Tooltip content="views">
         <span role="img" aria-label={counted(card.views, 'view', 'views')} className={chip}>
           <RiEyeLine aria-hidden size={10} />
-          {compactCount(card.views)}
+          {shortCount(card.views)}
         </span>
       </Tooltip>
-      <Tooltip content="last reply">
-        <time dateTime={new Date(card.bumpedAt).toISOString()} role="img" aria-label={`last reply ${when}`} className={chip}>
-          {when}
-        </time>
-      </Tooltip>
+      {drop < 2 && (
+        <Tooltip content="last reply">
+          <time dateTime={new Date(card.bumpedAt).toISOString()} role="img" aria-label={`last reply ${when}`} className={chip}>
+            {when}
+          </time>
+        </Tooltip>
+      )}
     </span>
   )
 }
