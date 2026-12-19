@@ -1,4 +1,4 @@
-import { RiArticleLine, RiDashboardLine, RiGroupLine, RiUserLine } from '@remixicon/react';
+import { RiArticleLine, RiDashboardLine, RiDiscussLine, RiGroupLine, RiUserLine } from '@remixicon/react';
 import type { ReactNode } from 'react';
 
 import { AccountsIcon } from './Accounts';
@@ -13,7 +13,7 @@ const TABS: { tab: Tab; Icon?: typeof RiUserLine }[] = [
   { tab: 'users', Icon: RiUserLine },
   { tab: 'groups', Icon: RiGroupLine },
   { tab: 'blog', Icon: RiArticleLine },
-  { tab: 'boards' },
+  { tab: 'boards', Icon: RiDiscussLine },
   { tab: 'accounts', Icon: AccountsIcon }
 ];
 

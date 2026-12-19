@@ -342,6 +342,7 @@ export interface BoardFields {
   strictSfw: boolean;
   autoArchive: boolean;
   siteModsOnly: boolean;
+  category: string;
 }
 
 export interface Board extends BoardFields {

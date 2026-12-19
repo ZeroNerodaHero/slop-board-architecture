@@ -19,8 +19,13 @@ const NEW_BOARD: BoardFields = {
   postMax: 2000,
   strictSfw: false,
   autoArchive: true,
-  siteModsOnly: false
+  siteModsOnly: false,
+  category: ''
 };
+
+const CATEGORY_MAX = 32;
+
+const tidy = (raw: string) => raw.trim().split(/\s+/).filter(Boolean).join(' ').toLowerCase();
 
 const TEXTS = [
   { key: 'description', label: 'description' },
@@ -63,19 +68,35 @@ function Footer({ form, busy, yes, ready, danger = false, onClose }: { form: str
   );
 }
 
-export function BoardForm({ board, onClose, onSaved, onRefused }: { board: Board | null; onClose: () => void; onSaved: () => void; onRefused: () => void }) {
+export function BoardForm({
+  board,
+  categories,
+  onClose,
+  onSaved,
+  onRefused
+}: {
+  board: Board | null;
+  categories: string[];
+  onClose: () => void;
+  onSaved: () => void;
+  onRefused: () => void;
+}) {
   const base = board ?? NEW_BOARD;
   const [slug, setSlug] = useState('');
   const [text, setText] = useState({ title: base.title, description: base.description, belong: base.belong, dont: base.dont, note: base.note });
   const [nums, setNums] = useState<Record<NumberKey, string>>({ hue: String(base.hue), slots: String(base.slots), bumpLimit: String(base.bumpLimit), postMax: String(base.postMax) });
   const [flags, setFlags] = useState({ strictSfw: base.strictSfw, autoArchive: base.autoArchive, siteModsOnly: base.siteModsOnly });
+  const [category, setCategory] = useState(base.category ?? '');
   const [trimming, setTrimming] = useState(false);
   const { busy, error, run } = useSubmit(onRefused);
 
   const parsed = Object.fromEntries(NUMBERS.map((n) => [n.key, whole(nums[n.key], n.min, n.max)])) as Record<NumberKey, number | null>;
   const fields: BoardFields | null =
-    text.title.trim() && NUMBERS.every((n) => parsed[n.key] !== null) ? { ...text, ...(parsed as Record<NumberKey, number>), ...flags } : null;
-  const patch = board && fields ? changed<BoardFields>(board, fields) : null;
+    text.title.trim() && NUMBERS.every((n) => parsed[n.key] !== null) && tidy(category).length <= CATEGORY_MAX
+      ? { ...text, ...(parsed as Record<NumberKey, number>), ...flags, category: tidy(category) }
+      : null;
+  const patch = board && fields ? changed<BoardFields>({ ...board, category: board.category ?? '' }, fields) : null;
+  const picks = [...new Set([...categories, ...(board?.category ? [board.category] : [])])];
   const slugOk = /^[a-z0-9]{1,32}$/.test(slug);
   const ready = Boolean(fields && (board ? patch && Object.keys(patch).length : slugOk));
   const hue = parsed.hue ?? base.hue;
@@ -114,6 +135,36 @@ export function BoardForm({ board, onClose, onSaved, onRefused }: { board: Board
           <Field label="title">
             <input id="board-title" value={text.title} onChange={(e) => setText({ ...text, title: e.target.value })} className={FIELD} />
           </Field>
+          <Field label="category">
+            <input
+              id="board-category"
+              value={category}
+              placeholder="other"
+              autoCapitalize="none"
+              spellCheck={false}
+              aria-invalid={tidy(category).length > CATEGORY_MAX}
+              onChange={(e) => setCategory(e.target.value)}
+              className={FIELD}
+            />
+          </Field>
+          {picks.length > 0 && (
+            <span role="group" aria-label="pick a category" className="flex flex-wrap gap-2">
+              {picks.map((c, i) => {
+                const on = tidy(category) === c;
+                return (
+                  <Button
+                    key={c}
+                    id={`board-category-${i}`}
+                    aria-pressed={on}
+                    variant={on ? 'outline' : 'secondary'}
+                    onClick={() => setCategory(on ? '' : c)}
+                  >
+                    {c}
+                  </Button>
+                );
+              })}
+            </span>
+          )}
           {TEXTS.map((t) => (
             <Field key={t.key} label={t.label}>
               <textarea id={`board-${t.key}`} rows={2} value={text[t.key]} onChange={(e) => setText({ ...text, [t.key]: e.target.value })} className={AREA} />
