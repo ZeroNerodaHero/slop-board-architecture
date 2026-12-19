@@ -28,10 +28,11 @@
   [hidden] { display: none !important; }
   button { font: inherit; color: inherit; cursor: pointer; }
   button:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
-  header.top { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0 7px; min-height: 40px; padding: 0 12px; border-bottom: 1px solid var(--stroke); background: var(--bg2); }
+  header.top { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: 0 7px; min-height: 40px; padding: 0 12px; border-bottom: 1px solid var(--stroke); background: var(--bg2); }
   .brand { flex: none; display: flex; align-items: center; gap: 7px; font-weight: 600; line-height: 1; }
   .brand img { display: block; width: 20px; height: 20px; border-radius: var(--radius); }
-  .views { display: flex; align-self: stretch; }
+  .views { display: flex; align-self: stretch; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .views::-webkit-scrollbar { display: none; }
   .views button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 0 8px; color: var(--t2); font-weight: 500; white-space: nowrap; }
   .views button:hover { color: var(--t1); }
   .views button[aria-selected="true"] { color: var(--t1); border-bottom-color: var(--blue); }
@@ -137,7 +138,18 @@
   .site { display: flex; align-items: center; gap: 6px; box-sizing: border-box; height: 27px; padding: 0 11px 0 9px; border: 1px solid var(--stroke); border-radius: var(--radius-round); background: var(--bg3); font-size: 11px; color: var(--t3); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .site:empty { display: none; }
   .site { flex: none; width: 140px; overflow: hidden; justify-content: safe center; }
-  header.top.wait > :not(.brand):not(.views):not(.spacer):not(#signout) { visibility: hidden; }
+  header.top.wait > :not(.brand):not(.views):not(.spacer):not(#signout):not(#acct) { visibility: hidden; }
+  .acct { display: none; }
+  .acct svg { display: block; width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2; }
+  .acct[aria-expanded="true"] { color: var(--t1); border-color: var(--t3); }
+  .acctm { position: fixed; inset: auto; margin: 0; min-width: 170px; color: var(--t1); }
+  @media (max-width: 1100px) {
+    .site { width: auto; padding: 0 10px 0 9px; }
+    .site .sword, .site .sw { display: none; }
+    #signout, #pw-open { display: none; }
+    header.top #box[hidden], header.top #ranges[hidden], header.top #q[hidden] { display: none !important; }
+    .acct { display: inline-flex; }
+  }
   #box { flex: none; display: flex; justify-content: flex-end; width: 88px; }
   #ranges button { padding: 3px 8px; }
   #box > button { max-width: 100%; overflow: hidden; }
@@ -217,7 +229,7 @@
   .host > .grip { left: auto; right: calc(var(--side-w, 360px) - 0.5px); }
   .host .hcharts { container: hcharts / inline-size; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; }
   .host .charts { --cols: 6; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-auto-rows: max-content; align-content: start; gap: 6px; min-width: 0; }
-  @media (max-width: 720px) { header.top { height: auto; min-height: 40px; flex-wrap: wrap; row-gap: 6px; padding: 6px 12px; } .views button { min-height: 28px; } #q { flex: 0 1 110px; width: 110px; min-width: 0; } }
+  @media (max-width: 720px) { header.top { height: auto; min-height: 40px; flex-wrap: wrap; row-gap: 6px; padding: 6px 12px 0; } .views { order: 9; flex: 1 0 100%; } .bword { display: none; } header.top { column-gap: 5px; } header.top #ranges button { padding: 3px 6px; } header.top .site { padding: 0 8px 0 7px; } .views button { min-height: 32px; } #q { flex: 0 1 110px; width: 110px; min-width: 0; } }
   @media (max-width: 720px) { .host { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); } .host > .grip { display: none; } }
   .machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; align-content: start; }
   .mrow { flex: none; display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
@@ -630,7 +642,6 @@
   .dpopen { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--t2); }
   .dpopen .line { display: flex; gap: 8px; align-items: baseline; }
   .dpopen b { flex: none; width: 76px; color: var(--t1); font-weight: 500; }
-  #view-settings::before { content: "⚙" / ""; margin-right: 6px; }
   .setv { flex: 1 1 auto; min-height: 0; margin: -10px -12px; display: grid; grid-template-columns: 220px 1fr; }
   .setnav { background: var(--bg2); border-right: 1px solid var(--stroke); padding: 12px 8px; display: flex; flex-direction: column; gap: 3px; min-height: 0; }
   .sethd { font-size: 11px; letter-spacing: .04em; color: var(--t3); padding: 4px 10px 6px; font-weight: 700; }
@@ -735,7 +746,7 @@
 <body>
 <div id="app">
   <header class="top wait">
-    <span class="brand"><img src="/icon.png" alt="" width="20" height="20">stats</span>
+    <span class="brand"><img src="/icon.png" alt="" width="20" height="20"><span class="bword">stats</span></span>
     <nav id="views" class="views" role="tablist" aria-label="what to show"></nav>
     <span class="spacer"></span>
     <div id="site" class="site" role="group" aria-label="the site right now"></div>
@@ -746,7 +757,9 @@
     <span id="gh" class="gh"></span>
     <span id="me" class="me"></span>
     <button id="signout" type="button" class="btn">sign out</button>
+    <button id="acct" type="button" class="btn icon acct" aria-label="account" aria-haspopup="menu" aria-expanded="false" popovertarget="acct-menu"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 3l4 4 4-4"/></svg></button>
   </header>
+  <div id="acct-menu" class="fmenu acctm" popover role="menu" aria-label="account"></div>
   <dialog id="gh-denied" aria-labelledby="gh-denied-text"><button id="gh-denied-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="gh-denied-text">that github account can't edit</p><div><button id="gh-denied-ok" type="button" class="btn">ok</button></div></dialog>
   <dialog id="pw" aria-labelledby="pw-title">
     <button id="pw-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
@@ -5076,7 +5089,7 @@
       const v = c.sum[r.k];
       const b = tipped('', `${r.tip(c.sum)} · ${c.where}`);
       b.dataset.k = `${count(v)} ${r.word}`;
-      b.replaceChildren(el('b', null, count(v)), document.createTextNode(` ${r.word}`));
+      b.replaceChildren(el('b', null, count(v)), el('span', 'sword', ` ${r.word}`));
       parts.push(b);
     });
     if (!shownCounts.length) {
@@ -7781,6 +7794,30 @@
     document.getElementById('gh-denied-ok').focus();
   }
 
+  const $acct = document.getElementById('acct');
+  const $acctMenu = document.getElementById('acct-menu');
+  $acctMenu.addEventListener('beforetoggle', (e) => {
+    if (e.newState !== 'open') return;
+    const items = [];
+    const item = (label, run) => {
+      const b = el('button', 'fitem', label);
+      b.type = 'button';
+      b.setAttribute('role', 'menuitem');
+      b.addEventListener('click', () => { $acctMenu.hidePopover(); run(); });
+      items.push(b);
+    };
+    if (document.getElementById('pw-open')) item('change password', openPassword);
+    item('sign out', () => $signout.click());
+    $acctMenu.replaceChildren(...items);
+    const r = $acct.getBoundingClientRect();
+    $acctMenu.style.top = `${r.bottom + 4}px`;
+    $acctMenu.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+  });
+  $acctMenu.addEventListener('toggle', (e) => {
+    const open = e.newState === 'open';
+    $acct.setAttribute('aria-expanded', String(open));
+    if (open) $acctMenu.querySelector('.fitem').focus();
+  });
   $signout.addEventListener('click', async () => {
     $signout.disabled = true;
     try { await fetch('/api/monitor/logout', { method: 'POST', cache: 'no-store', credentials: 'same-origin' }); } catch (e) { $signout.disabled = false; }
