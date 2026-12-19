@@ -183,8 +183,13 @@ const cells = (page) =>
     expect(empty.length === 0, `empty ${empty}`);
     const words = await view.page.locator('#profile-olden').innerText();
     for (const w of ['MY SETUP', 'join', 'rig', 'twitch', 'shop', 'be kind', 'someone', 'a clip', 'a song', 'MORE', 'FOLLOWERS']) expect(words.includes(w), `missing ${w}`);
-    await view.page.locator('#about-days-cccccccccc1-tab-we').click();
-    expect((await view.page.locator('#about-days-cccccccccc1-panel').innerText()).includes('early'), 'schedule day');
+    const sched = view.page.locator('#profile-olden-cccccccccc1');
+    await sched.getByRole('radio', { name: 'we' }).click();
+    expect((await sched.innerText()).includes('early'), 'schedule day');
+    await view.page.keyboard.press('ArrowRight');
+    await view.page.keyboard.press('ArrowRight');
+    await view.page.keyboard.press('ArrowRight');
+    expect((await sched.innerText()).includes('all day'), 'schedule by keyboard');
     await shot(view.page, 'old-kinds-desktop-view');
     await view.context.close();
     const phone = await open(browser, 'someone', { width: 390, height: 844 }, true, 'olden');

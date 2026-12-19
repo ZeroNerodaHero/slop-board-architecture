@@ -1,5 +1,5 @@
 import { RiExternalLinkLine, RiGroupLine, RiImageLine, RiMusic2Line, RiVideoLine } from '@remixicon/react';
-import { type CSSProperties, type ReactNode, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useId, useRef, useState } from 'react';
 
 import {
   ACCENTS,
@@ -22,6 +22,7 @@ import { hostOf } from '@/infra/socials';
 import { buttonClassName } from '@/shared-components/Button';
 import { ExternalLink } from '@/shared-components/ExternalLink';
 import { Face } from '@/shared-components/Face';
+import { Segmented } from '@/shared-components/Segmented';
 import { SOCIAL_ICON } from '@/shared-components/Socials';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -449,7 +450,7 @@ function LinkOut({ href, align }: { href: string; align: AboutBlock['align'] }) 
   if (!href) return null;
   return (
     <div className={cn('flex', JUSTIFY[align])}>
-      <ExternalLink data-link href={href} from={FROM} className="inline-flex items-center gap-1 text-xs font-semibold text-primaryBlue hover:underline">
+      <ExternalLink data-link href={href} from={FROM} className={buttonClassName('secondary', 'gap-1.5 px-3 py-1 text-xs', 'sm')}>
         <RiExternalLinkLine size={12} aria-hidden />
         {shortLink(href)}
       </ExternalLink>
@@ -457,7 +458,7 @@ function LinkOut({ href, align }: { href: string; align: AboutBlock['align'] }) 
   );
 }
 
-function Panel({ b, name }: { b: AboutBlock; name: string }) {
+function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
   const header = b.fill === 'accent' || b.fill === 'image' || b.file > 0;
   const headStyle: CSSProperties =
     b.file > 0
@@ -480,10 +481,10 @@ function Panel({ b, name }: { b: AboutBlock; name: string }) {
       )}
       <div className={cn('flex flex-1 flex-col gap-2', b.fill === 'none' ? 'pt-2' : 'p-3')}>
         <HtmlView html={htmlOf(b)} />
-        <LinkOut href={b.href} align={b.align} />
+        {!edit && <LinkOut href={b.href} align={b.align} />}
         {label && (
           <div className={cn('flex', JUSTIFY[b.align])}>
-            {b.link ? (
+            {b.link && !edit ? (
               <ExternalLink data-link href={b.link} from={FROM} style={tintedButton(b, false)} className={buttonClassName('outline', 'gap-1.5 px-3 py-1 text-xs', 'sm')}>
                 <RiExternalLinkLine size={12} aria-hidden />
                 {label}
@@ -573,41 +574,24 @@ function Buttons({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
   );
 }
 
-const DAY_CHIP =
-  'relative min-w-0 flex-1 basis-0 cursor-pointer overflow-hidden whitespace-nowrap rounded-control border px-0 py-0.5 text-center text-[length:clamp(6px,4.5cqi,11px)] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primaryBlue';
+const DAY_OPTIONS = WEEKDAYS.map((d) => ({ value: d, label: d }));
 
-function Schedule({ b, name }: { b: AboutBlock; name: string }) {
+function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
   const [day, setDay] = useState(todayIndex);
-  const id = `about-days-${b.id}`;
+  const id = `about-days-${useId().replace(/:/g, '')}`;
   const shows = dayShows(b, day);
   return (
     <Shell b={b} name={name}>
-      <div role="tablist" aria-label="days" className="flex shrink-0 flex-nowrap gap-1 p-[3px] [container-type:inline-size]">
-        {WEEKDAYS.map((d, i) => (
-          <button
-            key={d}
-            id={`${id}-tab-${d}`}
-            type="button"
-            role="tab"
-            aria-selected={i === day}
-            aria-controls={`${id}-panel`}
-            tabIndex={i === day ? 0 : -1}
-            onClick={(e) => {
-              e.stopPropagation();
-              setDay(i);
-            }}
-            className={cn(DAY_CHIP, i === day ? 'border-primaryBlue bg-primaryBlue text-background' : 'border-primaryStroke text-textTertiary hover:border-primaryBlue')}
-          >
-            {d}
-          </button>
-        ))}
-      </div>
-      <div
-        id={`${id}-panel`}
-        role="tabpanel"
-        aria-labelledby={`${id}-tab-${WEEKDAYS[day] ?? 'mo'}`}
-        className="relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary [overflow-wrap:anywhere]"
-      >
+      <Segmented
+        id={id}
+        label="day"
+        options={DAY_OPTIONS}
+        value={WEEKDAYS[day] ?? 'mo'}
+        onChange={(d) => setDay(Math.max(0, WEEKDAYS.indexOf(d)))}
+        disabled={edit}
+        className="w-full shrink-0 [&>*]:flex-1"
+      />
+      <div id={`${id}-panel`} aria-live="polite" className="relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary [overflow-wrap:anywhere]">
         {shows === 'day' ? (
           <p className="whitespace-pre-line">{b.days?.[day]}</p>
         ) : shows === 'md' ? (
@@ -662,7 +646,7 @@ function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: bo
         <Tooltip content={broken ? 'cannot play this sound' : playing ? 'pause' : 'play'}>
           <button
             type="button"
-            aria-label={playing ? 'pause' : 'play'}
+            aria-label={broken ? 'cannot play this sound' : playing ? 'pause' : 'play'}
             disabled={broken || still}
             onClick={(e) => {
               e.stopPropagation();
@@ -750,14 +734,14 @@ function Quote({ b, name }: { b: AboutBlock; name: string }) {
 function Divider({ b }: { b: AboutBlock }) {
   const line = b.edge ? { backgroundColor: b.edge } : undefined;
   return (
-    <div role="separator" className="flex items-center gap-3 py-1">
-      <span style={line} className="h-px flex-1 bg-primaryStroke" />
+    <div className="flex items-center gap-3 py-1">
+      <span role="separator" style={line} className="h-px flex-1 bg-primaryStroke" />
       {b.title && (
         <span style={b.ink ? { color: b.ink } : undefined} className="text-[11px] font-semibold uppercase tracking-wider text-textTertiary">
           {b.title}
         </span>
       )}
-      <span style={line} className="h-px flex-1 bg-primaryStroke" />
+      <span aria-hidden style={line} className="h-px flex-1 bg-primaryStroke" />
     </div>
   );
 }
@@ -787,13 +771,13 @@ export function BlockView({
     case 'socials':
       return <SocialsBlock b={b} name={name} meta={meta} edit={edit} ink={ink} />;
     case 'panel':
-      return <Panel b={b} name={name} />;
+      return <Panel b={b} name={name} edit={edit} />;
     case 'gallery':
       return <Gallery b={b} name={name} edit={edit} />;
     case 'buttons':
       return <Buttons b={b} name={name} edit={edit} />;
     case 'schedule':
-      return <Schedule b={b} name={name} />;
+      return <Schedule b={b} name={name} edit={edit} />;
     case 'clip':
       return <Clip b={b} name={name} edit={edit} still={still} />;
     case 'sound':

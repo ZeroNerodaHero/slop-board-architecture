@@ -308,15 +308,15 @@ export const WANTS: Record<BlockKind, Wants> = {
   text: { md: true, href: true },
   image: { href: true, file: 'image' },
   socials: { title: true },
-  panel: {},
+  panel: { title: true },
   gallery: {},
   buttons: {},
   schedule: {},
-  clip: {},
-  sound: {},
+  clip: { title: true },
+  sound: { title: true },
   stats: {},
   quote: {},
-  divider: {}
+  divider: { title: true }
 };
 
 export const FONT_WORD: Record<Font, string> = { geist: 'geist', mono: 'geist mono', serif: 'serif', display: 'display' };

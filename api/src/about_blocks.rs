@@ -272,16 +272,22 @@ fn scaled(n: i64, to: i64, from: i64) -> i64 {
 fn rescaled(blocks: &[Block], from: i64, to: i64) -> Vec<Block> {
     let mut order: Vec<Block> = blocks.to_vec();
     order.sort_by_key(|b| (b.row, b.col));
-    order
-        .into_iter()
-        .map(|b| {
-            let w = scaled(b.w, to, from).clamp(1, to);
-            let h = scaled(b.h, to, from).clamp(1, h_max(to));
-            let col = (scaled(b.col - 1, to, from) + 1).clamp(1, to - w + 1);
-            let row = scaled(b.row - 1, to, from) + 1;
-            Block { col, row, w, h, ..b }
-        })
-        .collect()
+    let mut taken = Taken::new(to);
+    let mut out = Vec::with_capacity(order.len());
+    for b in order {
+        let w = scaled(b.w, to, from).clamp(1, to);
+        let h = scaled(b.h, to, from).clamp(1, h_max(to));
+        let col = (scaled(b.col - 1, to, from) + 1).clamp(1, to - w + 1);
+        let mut r = Block { col, row: (scaled(b.row - 1, to, from) + 1).max(1), w, h, ..b };
+        while r.row + r.h - 1 <= rows_max(to) && !taken.free(&r) {
+            r.row += 1;
+        }
+        if r.row + r.h - 1 <= rows_max(to) {
+            taken.take(&r);
+        }
+        out.push(r);
+    }
+    out
 }
 
 struct Taken {
@@ -579,12 +585,13 @@ fn doc_cols(doc: &Doc) -> i64 {
 }
 
 fn laid(doc: &Doc) -> Vec<Block> {
+    let cols = doc_cols(doc);
     if legacy_shape(&doc.blocks) {
-        rescaled(&flow(&doc.blocks), SCALE_COLS, NEW_COLS)
+        rescaled(&flow(&doc.blocks), SCALE_COLS, cols)
     } else if good_cols(doc.cols) || doc.blocks.is_empty() {
         doc.blocks.clone()
     } else {
-        rescaled(&doc.blocks, SCALE_COLS, NEW_COLS)
+        rescaled(&doc.blocks, SCALE_COLS, cols)
     }
 }
 
@@ -1139,6 +1146,24 @@ mod tests {
         assert_eq!(rects(&page.blocks), vec![(1, 1, 16, 3), (1, 4, 8, 8), (9, 4, 8, 8)]);
         let ten: Doc = serde_json::from_value(json!({ "cols": 10, "blocks": [{ "id": "a", "kind": "divider", "col": 6, "row": 1, "w": 5, "h": 1 }] })).unwrap();
         assert_eq!(rects(&read_doc(&ten, &have).blocks), vec![(9, 1, 8, 2)]);
+    }
+
+    #[test]
+    fn rounding_in_a_rescale_never_stacks_blocks() {
+        let have = files();
+        let old: Doc = serde_json::from_value(json!({ "blocks": [
+            { "id": "a", "kind": "divider", "col": 2, "row": 1, "w": 1, "h": 1 },
+            { "id": "b", "kind": "divider", "col": 3, "row": 1, "w": 1, "h": 1 }
+        ] }))
+        .unwrap();
+        let page = read_doc(&old, &have);
+        assert_eq!(page.blocks.len(), 2);
+        let (a, b) = (&page.blocks[0], &page.blocks[1]);
+        assert!(b.row < 4, "pushed to the bottom: {:?}", rects(&page.blocks));
+        assert!(a.row + a.h <= b.row || b.row + b.h <= a.row || a.col + a.w <= b.col || b.col + b.w <= a.col);
+        let small: Doc = serde_json::from_value(json!({ "cols": 8, "blocks": [{ "id": "a", "kind": "heading", "title": "x" }] })).unwrap();
+        let page = read_doc(&small, &have);
+        assert_eq!((page.cols, page.blocks[0].w), (8, 8));
     }
 
     #[test]
