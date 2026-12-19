@@ -3027,11 +3027,30 @@ async fn admin_news_delete(State(s): State<AppState>, headers: HeaderMap, Path(i
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
-async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, post_id)): Path<(String, String, i64)>, Me(me): Me, Json(body): Json<WriteBody>) -> Result<Response, ApiError> {
-    let ip = auth::client_ip(&headers);
-    if me.is_none() {
-        gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
+fn sign_in_first() -> ApiError {
+    coded(StatusCode::UNAUTHORIZED, "sign in to add friends", "sign_in")
+}
+
+pub(crate) fn viewer_hashes(headers: &HeaderMap, me: Option<&Account>) -> Result<Vec<Vec<u8>>, ApiError> {
+    let mut hashes = Vec::new();
+    if let Some(poster) = poster_from(headers, me, false)? {
+        hashes.push(poster.hash);
     }
+    if me.is_some() {
+        if let Some(poster) = poster_from(headers, None, false)? {
+            hashes.push(poster.hash);
+        }
+    }
+    Ok(hashes)
+}
+
+fn asked_of(hashes: &[Vec<u8>], me: Option<Uuid>, to_hash: &[u8], to_user: Option<Uuid>) -> bool {
+    hashes.iter().any(|h| h.as_slice() == to_hash) || (me.is_some() && to_user == me)
+}
+
+async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, post_id)): Path<(String, String, i64)>, Me(me): Me) -> Result<Response, ApiError> {
+    let ip = auth::client_ip(&headers);
+    let Some(account) = me.as_ref() else { return Err(sign_in_first()) };
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let found = find_thread(&s, &slug, &thread).await?;
     if found.board_archived {
@@ -3039,7 +3058,7 @@ async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, 
     }
     let target: Option<(Vec<u8>, Option<Uuid>)> = sqlx::query_as("SELECT poster_hash, author_id FROM board_posts WHERE thread_id = $1 AND public_id = $2").bind(found.id).bind(post_id).fetch_optional(&s.db).await?;
     let Some((to_hash, to_user)) = target else { return Err(coded(StatusCode::NOT_FOUND, "no such post", "not_found")) };
-    if to_hash == poster.hash {
+    if to_hash == poster.hash || to_user == Some(account.id) {
         return Err(coded(StatusCode::BAD_REQUEST, "that is you", "ask_self"));
     }
     banned(&s, poster.account, &poster.hash, &ip).await?;
@@ -3057,22 +3076,29 @@ async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, 
     .fetch_one(&s.db)
     .await
     .map_err(|e| if unique_violation(&e) { coded(StatusCode::CONFLICT, "already asked", "already_asked") } else { e.into() })?;
+    if let Some(to) = to_user {
+        crate::notify::friend_asked(&s, to).await;
+    }
     Ok(private_json(StatusCode::CREATED, json!({ "id": id }), poster.set_cookie))
 }
 
 async fn anon_requests(State(s): State<AppState>, headers: HeaderMap, Me(me): Me) -> Result<Response, ApiError> {
-    let poster = poster_from(&headers, me.as_ref(), false)?;
-    let Some(poster) = poster else { return Ok(private_json(StatusCode::OK, json!({ "requests": [], "next": Value::Null }), None)) };
+    let hashes = viewer_hashes(&headers, me.as_ref())?;
+    let me = me.map(|m| m.id);
+    if hashes.is_empty() && me.is_none() {
+        return Ok(private_json(StatusCode::OK, json!({ "requests": [], "next": Value::Null }), None));
+    }
     let rows: Vec<(Uuid, String, String, i64, String, bool, Option<Uuid>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT r.id, b.slug, t.slug, r.to_public_id, r.status, (r.to_hash = $1), c.id, r.created_at
+        "SELECT r.id, b.slug, t.slug, r.to_public_id, r.status, COALESCE(r.to_hash = ANY($1) OR r.to_user = $2, false), c.id, r.created_at
          FROM board_anon_requests r
          JOIN board_threads t ON t.id = r.thread_id
          JOIN boards b ON b.id = t.board_id
          LEFT JOIN board_anon_chats c ON c.request_id = r.id
-         WHERE r.from_hash = $1 OR r.to_hash = $1
+         WHERE r.from_hash = ANY($1) OR r.to_hash = ANY($1) OR ($2::uuid IS NOT NULL AND (r.from_user = $2 OR r.to_user = $2))
          ORDER BY r.created_at DESC LIMIT 50",
     )
-    .bind(&poster.hash)
+    .bind(&hashes)
+    .bind(me)
     .fetch_all(&s.db)
     .await?;
     let requests: Vec<Value> = rows.into_iter().map(|row| json!({
@@ -3083,26 +3109,37 @@ async fn anon_requests(State(s): State<AppState>, headers: HeaderMap, Me(me): Me
 
 async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Me(me): Me) -> Result<Response, ApiError> {
     let ip = auth::client_ip(&headers);
-    let poster = poster_from(&headers, me.as_ref(), false)?.ok_or_else(|| coded(StatusCode::FORBIDDEN, "not your ask", "not_yours"))?;
-    banned(&s, poster.account, &poster.hash, &ip).await?;
-    let row: Option<(Vec<u8>, String)> = sqlx::query_as("SELECT to_hash, status FROM board_anon_requests WHERE id = $1").bind(id).fetch_optional(&s.db).await?;
-    let Some((to_hash, status)) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such ask", "not_found")) };
-    if to_hash != poster.hash {
+    let hashes = viewer_hashes(&headers, me.as_ref())?;
+    let row: Option<(Vec<u8>, Option<Uuid>, Option<Uuid>, String)> =
+        sqlx::query_as("SELECT to_hash, to_user, from_user, status FROM board_anon_requests WHERE id = $1").bind(id).fetch_optional(&s.db).await?;
+    let Some((to_hash, to_user, from_user, status)) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such ask", "not_found")) };
+    if !asked_of(&hashes, me.as_ref().map(|m| m.id), &to_hash, to_user) {
         return Err(coded(StatusCode::FORBIDDEN, "not your ask", "not_yours"));
     }
+    let Some(me) = me else { return Err(coded(StatusCode::UNAUTHORIZED, "sign in to accept", "sign_in")) };
+    banned(&s, Some(me.id), &to_hash, &ip).await?;
     let not_pending = || coded(StatusCode::CONFLICT, "not pending", "not_pending");
     if status != "pending" {
         return Err(not_pending());
     }
+    let Some(from_user) = from_user else { return Err(coded(StatusCode::CONFLICT, "they have no account", "no_account")) };
+    if from_user == me.id {
+        return Err(coded(StatusCode::BAD_REQUEST, "that is you", "ask_self"));
+    }
+    let from: Option<Account> = sqlx::query_as::<_, (Uuid, String)>("SELECT id, name FROM users WHERE id = $1")
+        .bind(from_user)
+        .fetch_optional(&s.db)
+        .await?
+        .map(|(id, name)| Account { id, name });
+    let Some(from) = from else { return Err(coded(StatusCode::CONFLICT, "they have no account", "no_account")) };
     let mut tx = s.db.begin().await?;
-    let taken: Option<(Vec<u8>, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
-        "UPDATE board_anon_requests SET status = 'accepted' WHERE id = $1 AND status = 'pending' AND to_hash = $2 RETURNING from_hash, from_user, to_user",
+    let taken: Option<(Vec<u8>, Vec<u8>, Option<Uuid>)> = sqlx::query_as(
+        "UPDATE board_anon_requests SET status = 'accepted' WHERE id = $1 AND status = 'pending' RETURNING from_hash, to_hash, to_user",
     )
     .bind(id)
-    .bind(&poster.hash)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((from_hash, from_user, to_user)) = taken else { return Err(not_pending()) };
+    let Some((from_hash, to_hash, to_user)) = taken else { return Err(not_pending()) };
     let chat: Uuid = sqlx::query_scalar("INSERT INTO board_anon_chats (request_id) VALUES ($1) RETURNING id")
         .bind(id)
         .fetch_one(&mut *tx)
@@ -3111,18 +3148,33 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     sqlx::query("INSERT INTO board_anon_members (chat_id, poster_hash, user_id) VALUES ($1, $2, $3), ($1, $4, $5)")
         .bind(chat)
         .bind(&from_hash)
-        .bind(from_user)
+        .bind(from.id)
         .bind(&to_hash)
-        .bind(to_user)
+        .bind(to_user.or(Some(me.id)))
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(private_json(StatusCode::OK, json!({ "chatId": chat }), None))
+    if let Some((id, name)) = crate::follows::follow_as(&s.db, me.id, &me.name, from.name.clone()).await? {
+        crate::notify::followed(&s, id, &name, &me).await;
+    }
+    if let Some((id, name)) = crate::follows::follow_as(&s.db, from.id, &from.name, me.name.clone()).await? {
+        crate::notify::followed(&s, id, &name, &from).await;
+    }
+    Ok(private_json(StatusCode::OK, json!({ "chatId": chat, "name": from.name }), None))
 }
 
 async fn anon_decline(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Me(me): Me) -> Result<Response, ApiError> {
-    let poster = poster_from(&headers, me.as_ref(), false)?.ok_or_else(|| coded(StatusCode::FORBIDDEN, "not your ask", "not_yours"))?;
-    let n = sqlx::query("UPDATE board_anon_requests SET status = 'declined' WHERE id = $1 AND status = 'pending' AND to_hash = $2").bind(id).bind(&poster.hash).execute(&s.db).await?.rows_affected();
+    let hashes = viewer_hashes(&headers, me.as_ref())?;
+    let n = sqlx::query(
+        "UPDATE board_anon_requests SET status = 'declined'
+         WHERE id = $1 AND status = 'pending' AND (to_hash = ANY($2) OR ($3::uuid IS NOT NULL AND to_user = $3))",
+    )
+    .bind(id)
+    .bind(&hashes)
+    .bind(me.map(|m| m.id))
+    .execute(&s.db)
+    .await?
+    .rows_affected();
     if n == 0 {
         return Err(coded(StatusCode::NOT_FOUND, "no such ask", "not_found"));
     }
@@ -3834,7 +3886,7 @@ mod tests {
         let (status, body) = code_of(refused).await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(body["code"], "comments_closed");
-        let asked = ask(State(s.clone()), HeaderMap::new(), Path((slug.clone(), thread.clone(), post)), Me(Some(me)), words("hello")).await.unwrap_err();
+        let asked = ask(State(s.clone()), HeaderMap::new(), Path((slug.clone(), thread.clone(), post)), Me(Some(me))).await.unwrap_err();
         let (status, body) = code_of(asked).await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(body["code"], "comments_closed");
@@ -4625,6 +4677,104 @@ mod tests {
         let missing = anon_accept(State(s.clone()), HeaderMap::new(), Path(fresh_id()), Me(Some(target.clone()))).await.unwrap_err();
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
+        drop_anon_thread(&db, tid).await;
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![asker.id, target.id]).execute(&db).await.unwrap();
+    }
+
+    fn poster_cookie(token: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, HeaderValue::from_str(&format!("board_poster={token}")).unwrap());
+        h
+    }
+
+    async fn incoming(s: &AppState, headers: HeaderMap, me: Option<&Account>) -> Vec<Value> {
+        let listed = body_of(anon_requests(State(s.clone()), headers, Me(me.cloned())).await.unwrap()).await;
+        listed["requests"].as_array().unwrap().iter().filter(|r| r["incoming"] == true).cloned().collect()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_signed_out_post_gets_its_friend_ask_after_signing_in() {
+        board_keys();
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let tid = anon_thread(&db, "fri").await;
+        let (asker, target) = two_people(&db, "fri").await;
+        let (token, _) = mint_cookie();
+        let token = token.as_str();
+        let cookie_hash = poster_from(&poster_cookie(token), None, false).unwrap().unwrap().hash;
+        let asker_hash = poster_from(&HeaderMap::new(), Some(&asker), false).unwrap().unwrap().hash;
+        let id: Uuid = sqlx::query_scalar("INSERT INTO board_anon_requests (thread_id, to_public_id, from_hash, to_hash, from_user, to_user) VALUES ($1, 1, $2, $3, $4, NULL) RETURNING id")
+            .bind(tid)
+            .bind(&asker_hash)
+            .bind(&cookie_hash)
+            .bind(asker.id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+
+        assert!(incoming(&s, HeaderMap::new(), Some(&target)).await.is_empty());
+        assert_eq!(incoming(&s, poster_cookie(token), None).await.len(), 1);
+        let seen = incoming(&s, poster_cookie(token), Some(&target)).await;
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0]["status"], "pending");
+        assert!(seen[0].get("name").is_none());
+        assert!(incoming(&s, HeaderMap::new(), Some(&asker)).await.is_empty());
+
+        let (status, body) = code_of(anon_accept(State(s.clone()), poster_cookie(token), Path(id), Me(None)).await.unwrap_err()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["code"], "sign_in");
+        assert!(!crate::follows::friends(&db, asker.id, target.id).await.unwrap());
+
+        let made = body_of(anon_accept(State(s.clone()), poster_cookie(token), Path(id), Me(Some(target.clone()))).await.unwrap()).await;
+        assert_eq!(made["name"], asker.name.as_str());
+        assert!(crate::follows::friends(&db, asker.id, target.id).await.unwrap());
+
+        drop_anon_thread(&db, tid).await;
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![asker.id, target.id]).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_friend_ask_reaches_the_account_that_posted_and_tells_it() {
+        board_keys();
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let tid = anon_thread(&db, "frn").await;
+        let (asker, target) = two_people(&db, "frn").await;
+        sqlx::query("UPDATE users SET password_hash = 'x' WHERE id = $1").bind(target.id).execute(&db).await.unwrap();
+        let asker_hash = poster_from(&HeaderMap::new(), Some(&asker), false).unwrap().unwrap().hash;
+        let id: Uuid = sqlx::query_scalar("INSERT INTO board_anon_requests (thread_id, to_public_id, from_hash, to_hash, from_user, to_user) VALUES ($1, 1, $2, '\x0badc0de', $3, $4) RETURNING id")
+            .bind(tid)
+            .bind(&asker_hash)
+            .bind(asker.id)
+            .bind(target.id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(incoming(&s, HeaderMap::new(), Some(&target)).await.len(), 1);
+
+        crate::notify::friend_asked(&s, target.id).await;
+        crate::notify::friend_asked(&s, target.id).await;
+        let (told, actor): (i64, Option<Uuid>) = sqlx::query_as("SELECT count(*), max(actor_id::text)::uuid FROM notifications WHERE user_id = $1 AND kind = 'friend_ask' AND read_at IS NULL")
+            .bind(target.id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!((told, actor), (1, Some(target.id)));
+
+        let (status, body) = code_of(anon_accept(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(asker.clone()))).await.unwrap_err()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["code"], "not_yours");
+        assert_eq!(anon_decline(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(target.clone()))).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert!(incoming(&s, HeaderMap::new(), Some(&target)).await.iter().all(|r| r["status"] == "declined"));
+        assert!(!crate::follows::friends(&db, asker.id, target.id).await.unwrap());
+
+        let (status, body) = code_of(ask(State(s.clone()), HeaderMap::new(), Path(("tech".into(), "x".into(), 1)), Me(None)).await.unwrap_err()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["code"], "sign_in");
+
+        sqlx::query("DELETE FROM notifications WHERE user_id = $1").bind(target.id).execute(&db).await.unwrap();
         drop_anon_thread(&db, tid).await;
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![asker.id, target.id]).execute(&db).await.unwrap();
     }

@@ -2,7 +2,7 @@ import type { BoardCounts, BoardPostEvent, BoardPostRemoved, BoardThreadState, F
 
 export type Presence = 'offline' | 'online' | 'dnd';
 export type PresenceChoice = 'online' | 'dnd' | 'invisible';
-export type NotificationKind = 'follow' | 'dm' | 'chat' | 'mention' | 'shield';
+export type NotificationKind = 'follow' | 'dm' | 'chat' | 'mention' | 'shield' | 'friend_ask';
 
 export function groupTopic(name: string): string {
   return `group:${name}`;

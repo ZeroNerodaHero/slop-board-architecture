@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { ask, getAsks } = await import('../src/contracts/ask.ts')
+const { acceptAsk, ask, declineAsk, getAsks, incomingAsks } = await import('../src/contracts/ask.ts')
 const { allows, getFilters, hideWord, NO_FILTERS, readLocalFilters, showWord, subscribeLocalFilters, wordOk, writeLocalFilters } = await import('../src/contracts/board-filters.ts')
 const { uploadAudio, uploadFile, uploadImage } = await import('../src/contracts/board-uploads.ts')
 const { getBoards } = await import('../src/contracts/get-boards.ts')
@@ -193,13 +193,10 @@ test('logged out filters stay in this browser', () => {
   assert.equal(allows(readLocalFilters(), 'fine'), true)
 })
 
-test('ask posts the token and reads what was asked from the api', async () => {
+test('ask posts a friend request and reads what was asked from the api', async () => {
   serve({ id: 'r-1' })
-  assert.deepEqual(await ask('tech', 'fan', 24011, 'tok'), { id: 'r-1' })
-  assert.deepEqual(only(), { method: 'POST', url: '/api/boards/tech/threads/fan/posts/24011/ask', headers: { 'content-type': 'application/json' }, body: { turnstileToken: 'tok' } })
-  serve({ id: 'r-2' })
-  await ask('tech', 'fan', 24012)
-  assert.deepEqual(only().body, {})
+  assert.deepEqual(await ask('tech', 'fan', 24011), { id: 'r-1' })
+  assert.deepEqual(only(), { method: 'POST', url: '/api/boards/tech/threads/fan/posts/24011/ask', headers: {}, body: undefined })
 
   serve({ error: 'already asked', code: 'already_asked' }, 409)
   await assert.rejects(ask('tech', 'fan', 24011), (err: unknown) => err instanceof ApiError && err.status === 409)
@@ -213,6 +210,14 @@ test('ask posts the token and reads what was asked from the api', async () => {
   const asks = await getAsks()
   assert.equal(only().url, '/api/anon-requests')
   assert.equal(asks.requests.length, 3)
+  assert.deepEqual(incomingAsks(asks).map((item) => item.id), ['2'])
+
+  serve({ chatId: 'c-2', name: 'bob' })
+  assert.deepEqual(await acceptAsk('2'), { chatId: 'c-2', name: 'bob' })
+  assert.equal(only().url, '/api/anon-requests/2/accept')
+  serve(null, 204)
+  await declineAsk('2')
+  assert.equal(only().url, '/api/anon-requests/2/decline')
 })
 
 const MB = 1024 * 1024

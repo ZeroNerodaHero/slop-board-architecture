@@ -3,7 +3,9 @@ import { useAtom, useAtomValue } from 'jotai';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { incomingAsks } from '@/contracts/ask';
 import { type Followed, groupMatches, groupWords, type Server } from '@/infra/api';
+import { openFriendAsks } from '@/infra/atoms/ask-atoms';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { dmsAtom, openDm } from '@/infra/atoms/dm-atoms';
 import { followNoteAtom, followingAtom, followingFailedAtom, loadFollowing, searchQueryAtom, searchResultsAtom, setSearchQuery, unfollow } from '@/infra/atoms/follow-atoms';
@@ -24,6 +26,7 @@ import {
 } from '@/infra/atoms/settings-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { useIsMobile } from '@/infra/mobile';
+import { useAsks } from '@/infra/use-asks';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
@@ -619,6 +622,36 @@ function Results({ side, open, onPick, gap }: ListProps & { gap: number }) {
   );
 }
 
+function AsksRow({ side, open }: { side: PanelSide; open: boolean }) {
+  const waiting = incomingAsks(useAsks().data).length;
+  if (waiting === 0) return null;
+  const mirrored = side === 'right';
+  return (
+    <div className={cn('shrink-0 py-2', INSET[side])}>
+      <Tooltip content={open ? null : `friend requests ${waiting}`}>
+        <button
+          id="friends-asks"
+          type="button"
+          aria-label={`friend requests ${waiting}`}
+          onClick={openFriendAsks}
+          className={cn(
+            'flex w-full items-center gap-2 rounded-control border border-transparent text-textSecondary outline-none hover:border-primaryStroke hover:text-textPrimary focus-visible:border-primaryBlue',
+            ROW_TAP,
+            ROW_H,
+            mirrored && 'flex-row-reverse'
+          )}
+        >
+          <span aria-hidden className={cn('relative flex shrink-0 justify-center', FACE_COLUMN_W)}>
+            <RiUserAddLine size={18} />
+            <UnreadBadge count={waiting} id="friends-asks-count" />
+          </span>
+          {open && <span className={cn('min-w-0 flex-1 truncate text-sm', mirrored && 'text-right')}>friend requests</span>}
+        </button>
+      </Tooltip>
+    </div>
+  );
+}
+
 interface FriendsProps {
   open: boolean;
   side: PanelSide;
@@ -761,6 +794,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
           <Lists side={side} open={open} onPick={onPick} stack={blocks} rows={rows} face={sizes.face} head={sizes.head} spacing={spacing} shares={shares} folds={folds} />
         )}
       </div>
+      <AsksRow side={side} open={open} />
       <TextNotice id="friends-note" text={note} onClose={() => setNote('')} />
     </div>
   );

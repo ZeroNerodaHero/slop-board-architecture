@@ -1,6 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
+import { asksChanged } from '@/infra/atoms/ask-atoms';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom } from '@/infra/atoms/chat-atoms';
 import { dmActiveAtom, dmOpenAtom } from '@/infra/atoms/dm-atoms';
@@ -246,6 +247,7 @@ function arrived(frame: {
   sealed?: boolean;
 }) {
   if (!store.get(meAtom)) return;
+  if (frame.kind === 'friend_ask') asksChanged();
   const list = store.get(notificationsAtom);
   const row = rowOf(frame);
   if (inRoom(row) && row.read) {

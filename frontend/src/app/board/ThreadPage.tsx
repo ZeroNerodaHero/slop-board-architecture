@@ -14,7 +14,7 @@ import { ThreadListSheet } from '@/app/board/ThreadSidebar'
 import { ask } from '@/contracts/ask'
 import type { Author, Board, Post, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
-import { meAtom } from '@/infra/atoms/auth-atoms'
+import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
 import { pictureSrc } from '@/infra/chat-video'
@@ -331,8 +331,12 @@ export function ThreadPage({
   const onAsk = useCallback((id: number) => askLatest.current(id), [])
   useLayoutEffect(() => {
     askLatest.current = async (id: number) => {
+      if (!me) {
+        openAuthDialog('login')
+        throw new Error('sign in')
+      }
       try {
-        await ask(board, slug, id, await human.take())
+        await ask(board, slug, id)
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 409)) {
           setAskFailed(failureOf(err))

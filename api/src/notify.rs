@@ -32,6 +32,7 @@ pub(crate) enum Kind {
     Chat,
     Mention,
     Shield,
+    FriendAsk,
 }
 
 impl Kind {
@@ -42,6 +43,7 @@ impl Kind {
             Kind::Chat => "chat",
             Kind::Mention => "mention",
             Kind::Shield => "shield",
+            Kind::FriendAsk => "friend_ask",
         }
     }
 }
@@ -171,6 +173,33 @@ async fn follow_row(s: &AppState, followed: Uuid, followed_name: &str, follower:
     clip(&s.db, &[followed]).await?;
     let made = Made { to: HashMap::from([(followed_name.to_owned(), id)]), at_ms, text: String::new(), channel: None, sealed: false };
     tell(&s.redis, Kind::Follow, &actor, &made).await;
+    Ok(())
+}
+
+pub(crate) async fn friend_asked(s: &AppState, to: Uuid) {
+    if let Err(e) = friend_ask_row(s, to).await {
+        log::warn!("notify: friend ask to {to}: {}", e.message());
+    }
+}
+
+async fn friend_ask_row(s: &AppState, to: Uuid) -> Result<(), ApiError> {
+    let Some(actor) = actor_by_id(&s.db, to).await? else { return Ok(()) };
+    let row: Option<(i64, i64)> = sqlx::query_as(
+        "WITH gone AS (
+            DELETE FROM notifications WHERE user_id = $1 AND kind = 'friend_ask' AND read_at IS NULL
+         )
+         INSERT INTO notifications (user_id, kind, actor_id)
+         SELECT u.id, 'friend_ask', u.id FROM users u
+         WHERE u.id = $1 AND u.password_hash IS NOT NULL AND COALESCE((u.notify->>'follow')::boolean, true)
+         RETURNING id, (EXTRACT(EPOCH FROM at) * 1000)::bigint",
+    )
+    .bind(to)
+    .fetch_optional(&s.db)
+    .await?;
+    let Some((id, at_ms)) = row else { return Ok(()) };
+    clip(&s.db, &[to]).await?;
+    let made = Made { to: HashMap::from([(actor.name.clone(), id)]), at_ms, text: String::new(), channel: None, sealed: false };
+    tell(&s.redis, Kind::FriendAsk, &actor, &made).await;
     Ok(())
 }
 
