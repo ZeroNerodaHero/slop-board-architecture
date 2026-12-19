@@ -41,7 +41,7 @@ import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, FILE_ACCEPT, PICTURE_ACCEPT, refusalOf } from '@/app/board/files'
 import { Ago } from '@/app/board/clock'
-import { dropDraft, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, subscribeDrafts, takeResume, thumbOf } from '@/app/board/drafts'
+import { dropDraft, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, setDraftMediaId, subscribeDrafts, takeResume, thumbOf } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
 import { humanSlotNext, leadOf, leadsThread, noticeOf, overFiles, threadFileError } from '@/app/board/new-thread'
 import { plainPost } from '@/app/board/post-format'
@@ -424,14 +424,19 @@ function useDraft({
   const blankNow = !subject.trim() && !text.trim() && files.length === 0
   const saving = !!place && sign !== savedSign && !(blankNow && !draftId)
 
-  const lift = (list: Held[]) => {
+  const lift = (savedId: string, list: Held[]) => {
     if (typeof store.get(meAtom) !== 'string') return
+    const saved = findDraft(savedId)
     for (const item of list) {
       if (item.id || item.gone || !isFile(item.file) || lifting.current.has(item.key)) continue
+      if (saved?.media.find((one) => one.key === item.key)?.id) continue
       const file = item.file
       lifting.current.add(item.key)
       void (item.kind === 'image' ? uploadImage(file) : uploadFile(file))
-        .then(({ id: made }) => setFiles((prev) => prev.map((held) => (held.key === item.key && !held.id ? { ...held, id: made } : held))))
+        .then(({ id: made }) => {
+          setDraftMediaId(savedId, item.key, made)
+          if (here.current) setFiles((prev) => prev.map((held) => (held.key === item.key && !held.id ? { ...held, id: made } : held)))
+        })
         .catch(() => undefined)
         .finally(() => lifting.current.delete(item.key))
     }
@@ -451,7 +456,7 @@ function useDraft({
     saveDraft({ id, mode, board, boardTitle: place.boardTitle, slug: place.slug, title: place.title, subject, text, media: mediaOf(files), at })
     setDraftId(id)
     setSavedAt(at)
-    lift(files)
+    lift(id, files)
   }
 
   const commitRef = useRef(commit)
