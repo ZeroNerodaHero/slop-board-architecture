@@ -3,7 +3,7 @@ import { type MouseEvent, type PointerEvent, type ReactNode, useCallback, useLay
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
-import { BoardHead, BoardSearch, CatalogGrid, NoThreads, OpText, opLines } from '@/app/board/catalog'
+import { BoardHead, BoardSearch, BoardSearchBox, CatalogGrid, NoThreads, OpText, opLines } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { HideWordsButton } from '@/app/board/prefs'
@@ -788,6 +788,9 @@ export function ThreadListSheet({
         <div data-side-body>
           <BoardHead board={board} spin={false} />
           <div data-list-start>
+            <div className="sticky top-0 z-30 flex bg-backgroundSecondary pb-2">
+              <BoardSearchBox board={board.slug} id="thread-list-sheet-search" />
+            </div>
             {loading ? (
               <SideBones />
             ) : (

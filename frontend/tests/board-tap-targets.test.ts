@@ -10,6 +10,7 @@ const page = read('app/board/BoardPage.tsx')
 const thread = read('app/board/ThreadPage.tsx')
 const segmented = read('shared-components/Segmented.tsx')
 const viewMenu = read('app/board/view-menu.tsx')
+const sidebar = read('app/board/ThreadSidebar.tsx')
 
 const between = (src: string, from: string, to: string) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)))
 
@@ -32,6 +33,11 @@ test('the board row is search, view, new thread, all one height', () => {
   assert.match(page, /<BoardSearchBox board=\{slug\} \/>\n\s*\{tools\}\n\s*<Button\n\s*id="board-new-thread"/)
   assert.match(page, /'w-\[102px\] shrink-0 whitespace-nowrap px-0 py-0', ROW_HEIGHT/)
   assert.match(viewMenu, /'h-\[34px\] max-md:h-11 max-md:w-11'/)
+})
+
+test('the phone thread list sheet has the row search at the top of its list', () => {
+  const sheet = sidebar.slice(sidebar.indexOf('id="thread-list-sheet"'))
+  assert.match(sheet, /<div data-list-start>\n\s*<div className="sticky top-0 z-30 flex bg-backgroundSecondary pb-2">\n\s*<BoardSearchBox board=\{board\.slug\} id="thread-list-sheet-search" \/>/)
 })
 
 test('hide words is a 28px circle on phones, not a tall pill', () => {
