@@ -1721,6 +1721,8 @@ const TOUCH_STATES = [
   ['note', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('note-text').textContent = 'alpha is already on v699'; document.getElementById('note').showModal(); }); }],
   ['mod', '#tab=mod', '#mod-allow tbody tr', null],
   ['settings', '#tab=settings', '.setcard', null],
+  ['deploys', '#tab=deploys', '.scard[data-slot="alpha"]', null],
+  ['settings editing', '#tab=settings', '.setcard [role="switch"]:not(:disabled)', null, 'github'],
 ];
 
 async function touchTargetsKeepApart(browser) {
@@ -1739,7 +1741,7 @@ async function touchTargetsKeepApart(browser) {
         await frames(page, 3);
         const found = await page.evaluate(() => {
           const out = [];
-          const CTL = 'button, a[href], input, select, textarea, [role="button"], [tabindex]:not([tabindex="-1"])';
+          const CTL = 'button, a[href], input, select, textarea, label, [role="button"], [tabindex]:not([tabindex="-1"])';
           const top = [...document.querySelectorAll('dialog[open], .spick:popover-open')].pop() || document;
           const visible = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 2 && r.height > 2 && cs.visibility !== 'hidden' && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
           const layers = [...document.querySelectorAll('.fmenu:not([hidden]), .drawer.on, .picker ul:not([hidden])')].map((o) => ({ o, r: o.getBoundingClientRect() }));
@@ -2539,6 +2541,42 @@ async function deployChoiceKeyboard(browser) {
   }
 }
 
+const VIEW_ACCOUNT = { account: true, user: 'pl-view', level: 'view', github: null, editing: 'off', standalone: false };
+
+const tapsTaken = (page, scope) => page.evaluate((sel) => {
+  const CTL = 'button, a[href], input, select, textarea, label, [role="button"], [tabindex]:not([tabindex="-1"])';
+  const own = (e) => e && e.closest && e.closest(CTL);
+  const name = (e) => `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''} "${(e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 18)}"`;
+  const out = [];
+  for (const e of document.querySelector(sel).querySelectorAll(CTL)) {
+    if (e.disabled || e.matches('svg *')) continue;
+    const r = e.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || getComputedStyle(e).visibility === 'hidden') continue;
+    probe: for (const fx of [0.2, 0.5, 0.8]) for (const fy of [0.05, 0.5, 0.95]) {
+      const hit = own(document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy));
+      if (hit && hit !== e && !e.contains(hit) && !hit.contains(e)) { out.push(`${name(hit)} takes a click inside ${name(e)}`); break probe; }
+    }
+  }
+  return [...new Set(out)];
+}, scope);
+
+async function staleTouchAfterFailedLoad(browser) {
+  const context = await old.signedIn(browser, FAKE.url, { viewport: { width: 320, height: 700 } });
+  try {
+    const page = await context.newPage();
+    await page.route((u) => u.pathname === '/api/monitor/me', (r) => r.fulfill({ json: VIEW_ACCOUNT }));
+    await page.route((u) => u.pathname === '/api/monitor', async (r) => { await new Promise((ok) => setTimeout(ok, 1200)); await r.fulfill({ status: 500, json: { error: 'down' } }); });
+    await page.goto(`${FAKE.url}/#tab=host`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => !document.querySelector('header.top.wait') && document.getElementById('gh-start'), null, { timeout: 20000 });
+    await frames(page, 4);
+    const bad = await tapsTaken(page, 'header.top');
+    expect(!bad.length, `320 px, view account, first load failed: ${bad.join(' | ')}`);
+    return '320 px with a view account and a failed first load: every header button takes its own clicks';
+  } finally {
+    await context.close();
+  }
+}
+
 async function deployChoiceHoldsStill(browser) {
   const { context, page, errors } = await choicePage(browser, { me: 'github' });
   try {
@@ -2954,6 +2992,119 @@ async function oneWayToSend() {
   return `${want.map(([s, k]) => `${s} ×${k}`).join(', ')}, ${Object.keys(FROZEN).length} deploy, picker and confirm functions unchanged`;
 }
 
+async function drawerMeasuredAfterSlide(browser) {
+  const { context, page } = await open(browser, '#tab=endpoints', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  try {
+    await page.waitForSelector('table.eps tr.ep', { timeout: 20000 });
+    await page.waitForFunction(() => !document.querySelector('header.top.wait'), null, { timeout: 5000 });
+    await page.waitForTimeout(250);
+    await page.evaluate(() => document.querySelector('table.eps tr.ep').click());
+    await page.waitForSelector('.drawer.on .dr-nav', { timeout: 10000 });
+    await page.waitForTimeout(600);
+    const read = () => page.evaluate(() => [...document.querySelectorAll('.drawer.on .btn.hit')].map((b) => { const cs = getComputedStyle(b); return `${b.getAttribute('aria-label') || b.textContent.trim().slice(0, 10)} ${['--hl', '--hr', '--ht', '--hb'].map((k) => cs.getPropertyValue(k)).join(' ')}`; }).join(' | '));
+    const settled = await read();
+    await page.evaluate(() => new Promise((ok) => { const fresh = document.createElement('i'); document.body.append(fresh); requestAnimationFrame(() => requestAnimationFrame(() => { fresh.remove(); ok(); })); }));
+    await frames(page, 3);
+    const again = await read();
+    expect(settled === again, `the drawer's areas after the slide (${settled}) differ from a fresh measure (${again})`);
+    return 'the drawer areas after the slide match a fresh measure';
+  } finally {
+    await context.close();
+  }
+}
+
+async function gripDragDropsHint(browser) {
+  const { context, page, errors } = await open(browser, '#tab=host&box=hub');
+  try {
+    await page.waitForSelector('.host > .grip', { timeout: 20000 });
+    await page.waitForFunction(() => !document.querySelector('header.top.wait'), null, { timeout: 5000 });
+    await frames(page, 2);
+    const g = await page.evaluate(() => { const r = document.querySelector('.host > .grip').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await page.mouse.move(g.x, g.y);
+    await page.waitForSelector('#hint:not([hidden])', { timeout: 5000 });
+    await page.mouse.down();
+    await page.mouse.move(g.x + 300, g.y);
+    await frames(page, 2);
+    const stop = await page.evaluate(() => { const r = document.querySelector('.host > .grip').getBoundingClientRect(); return r.left + r.width / 2; });
+    await page.mouse.move(stop, g.y, { steps: 4 });
+    await frames(page, 2);
+    for (let i = 1; i <= 34; i += 1) {
+      await page.mouse.move(stop - i * 3, g.y);
+      await frames(page, 1);
+    }
+    await frames(page, 2);
+    const mid = await page.evaluate(() => {
+      const h = document.getElementById('hint');
+      const r = document.querySelector('.host > .grip').getBoundingClientRect();
+      const b = h.getBoundingClientRect();
+      return { shown: !h.hidden, off: Math.round(Math.abs((b.left + b.width / 2) - (r.left + r.width / 2))) };
+    });
+    await page.mouse.up();
+    expect(!mid.shown || mid.off <= 2, `a hint is shown ${mid.off} px from the grip during a mouse drag`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `a fast then slow mouse drag of the sidebar grip shows no hint (${mid.shown ? `${mid.off} px off` : 'hidden'})`;
+  } finally {
+    await context.close();
+  }
+}
+
+async function escapedHintStaysShut(browser) {
+  const { context, page, errors } = await open(browser, '#tab=containers');
+  try {
+    await page.waitForSelector('.fcard[data-box="hub"] span.tipped', { timeout: 20000 });
+    await polls(page, '/api/monitor/machines', 1);
+    const words = await page.evaluate(() => [...document.querySelectorAll('.fcard[data-box="hub"] span.tipped')].map((w) => w.textContent));
+    expect(words.length > 1, `the hub card has ${words.length} dotted words`);
+    await page.evaluate(() => document.querySelectorAll('.fcard[data-box="hub"] span.tipped')[1].focus());
+    await page.waitForSelector('#hint:not([hidden])', { timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await frames(page, 2);
+    expect(await page.evaluate(() => document.getElementById('hint').hidden), 'Escape did not close the hint');
+    await page.evaluate(() => { window.__oldCard = document.querySelector('.fcard[data-box="hub"]'); });
+    FAKE.newSample('machines', { container: 'hub/api', cpu: 77.7 });
+    await polls(page, '/api/monitor/machines', 1);
+    const r = await page.evaluate(() => ({ rebuilt: !window.__oldCard.isConnected, hidden: document.getElementById('hint').hidden, on: document.activeElement ? document.activeElement.textContent : '' }));
+    expect(r.rebuilt, 'the card was not rebuilt by the new sample');
+    expect(r.hidden, `the hint closed with Escape came back after a new sample (focus on "${r.on}")`);
+    expect(r.on === words[1], `focus moved from "${words[1]}" to "${r.on}"`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `a hint closed with Escape stays shut through a rebuilt card, focus kept on "${words[1]}"`;
+  } finally {
+    await context.close();
+  }
+}
+
+async function staleAfterLateFailure(browser) {
+  FAKE.reset({ clock: 'live', baseNow: true, liveRuns: true });
+  const { context, page, errors } = await open(browser, '#tab=containers&view=table');
+  try {
+    await page.waitForSelector(httpDot, { timeout: 20000 });
+    let sent = null, failed = null;
+    const inFlight = new Promise((ok) => { sent = ok; });
+    const over = new Promise((ok) => { failed = ok; });
+    await page.route((u) => u.pathname === '/api/monitor/metrics', async (r) => {
+      sent();
+      await new Promise((ok) => setTimeout(ok, 55000));
+      await r.abort();
+      failed();
+    });
+    await inFlight;
+    await page.click('#views button[data-id="endpoints"]');
+    await over;
+    await page.unroute((u) => u.pathname === '/api/monitor/metrics');
+    await page.waitForTimeout(300);
+    const back = await page.evaluate((sel) => {
+      document.querySelector('#views button[data-id="containers"]').click();
+      return [...document.querySelector(sel).querySelectorAll('.hd')[1].classList].find((k) => k.startsWith('h-'));
+    }, httpDot);
+    expect(back === 'h-ok', `a healthy check read ${back} on return after a fetch that hung and failed while away`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'a fetch that hangs 55 s and fails after leaving does not flash stale on return';
+  } finally {
+    await context.close();
+  }
+}
+
 const NEW = [
   { name: 'hostHoldsStill', fn: hostHoldsStill },
   { name: 'errorRowsByKeyboard', fn: errorRowsByKeyboard },
@@ -3009,6 +3160,11 @@ const NEW = [
   { name: 'repeatTapCannotSend', fn: repeatTapCannotSend, setup: { moreVersions: true } },
   { name: 'voiceSkipsDoubleTap', fn: voiceSkipsDoubleTap },
   { name: 'noteOverConfirmHolds', fn: noteOverConfirmHolds },
+  { name: 'staleTouchAfterFailedLoad', fn: staleTouchAfterFailedLoad },
+  { name: 'drawerMeasuredAfterSlide', fn: drawerMeasuredAfterSlide },
+  { name: 'gripDragDropsHint', fn: gripDragDropsHint },
+  { name: 'escapedHintStaysShut', fn: escapedHintStaysShut },
+  { name: 'staleAfterLateFailure', fn: staleAfterLateFailure },
 ];
 
 async function main() {
