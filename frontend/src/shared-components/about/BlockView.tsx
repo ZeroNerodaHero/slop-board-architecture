@@ -304,7 +304,7 @@ function Picture({ b, name, edit, still }: { b: AboutBlock; name: string; edit: 
 function Chips({ name, meta }: { name: string; meta: PageMeta }) {
   if (meta.socials.links.length === 0) return null;
   return (
-    <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+    <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0 max-md:gap-[18px]">
       {meta.socials.links.map((link, i) => {
         const Icon = SOCIAL_ICON[link.kind];
         const word = link.label || link.kind;
@@ -316,7 +316,7 @@ function Chips({ name, meta }: { name: string; meta: PageMeta }) {
                 href={link.url}
                 from={`${name} put this link here, not this site.`}
                 aria-label={`${word}, ${host}`}
-                className="flex size-7 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary"
+                className="relative flex size-7 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary max-md:after:absolute max-md:after:-inset-[9px] max-md:after:content-['']"
               >
                 <Icon size={14} aria-hidden />
               </ExternalLink>

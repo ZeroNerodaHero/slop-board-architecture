@@ -46,6 +46,7 @@ import { groupPath } from '@/infra/group-slugs';
 const PEEK_MS = 200;
 const ICON_BUTTON =
   'shrink-0 rounded-control border border-transparent p-0.5 bubble:p-px text-textTertiary hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none';
+const ROW_ICON_REACH = "max-md:relative max-md:after:absolute max-md:after:-inset-3 max-md:after:content-['']";
 const NOTE = 'px-3 py-3 text-sm text-textSecondary';
 const COLUMN = 'px-[calc(0.75rem-1px)] max-md:px-[calc(1.25rem-1px)]';
 
@@ -56,11 +57,13 @@ const ROW_TAP_PX = 2;
 const ROW_TAP = 'max-md:py-px';
 const ROW_H = 'relative h-[calc(2rem+2px)] max-md:h-[calc(2.5rem+4px)]';
 const HEAD_PX = 16;
+const MOBILE_HEAD_PX = 36;
 const LINE_PX = 1;
 
 interface Sizes {
   face: number;
   search: number;
+  head: number;
 }
 
 function rootPx(): number {
@@ -70,7 +73,7 @@ function rootPx(): number {
 
 function sizesOf(rem: number, mobile: boolean): Sizes {
   const faceRem = mobile ? MOBILE_FACE_REM : FACE_REM;
-  return { face: faceRem * rem + ROW_BORDER_PX + (mobile ? ROW_TAP_PX : 0), search: faceRem * rem };
+  return { face: faceRem * rem + ROW_BORDER_PX + (mobile ? ROW_TAP_PX : 0), search: faceRem * rem, head: mobile ? MOBILE_HEAD_PX : HEAD_PX };
 }
 
 const SCROLL = 'overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden';
@@ -100,10 +103,10 @@ function gapNames(lists: number): GapName[] {
   return names;
 }
 
-function measure(room: number, lists: number, faces: boolean, { face, search }: Sizes): Fit {
+function measure(room: number, lists: number, faces: boolean, { face, search, head }: Sizes): Fit {
   const names = gapNames(lists);
   if (room <= 0 || !faces) return { rows: 0, gap: MIN_GAP, left: 0, names };
-  const blocks = TOP_EXTRA_PX + search + lists * HEAD_PX + Math.max(0, lists - 1) * LINE_PX;
+  const blocks = TOP_EXTRA_PX + search + lists * head + Math.max(0, lists - 1) * LINE_PX;
   const rows = Math.floor((room - blocks - names.length * MIN_GAP) / (face + MIN_GAP));
   if (rows < 1) return { rows: 1, gap: MIN_GAP, left: 0, names };
   const spare = room - blocks - rows * face;
@@ -217,7 +220,13 @@ function Row({ id, person, side, open, onPick, children }: RowProps) {
 function Unfollow({ id, name }: { id: string; name: string }) {
   return (
     <Tooltip content="unfollow">
-      <button id={id} type="button" aria-label={`stop following ${name}`} onClick={() => void unfollow(name)} className={cn(ICON_BUTTON, 'hover:text-decrease')}>
+      <button
+        id={id}
+        type="button"
+        aria-label={`stop following ${name}`}
+        onClick={() => void unfollow(name)}
+        className={cn(ICON_BUTTON, ROW_ICON_REACH, 'hover:text-decrease max-md:ml-[18px] max-md:mr-[3px]')}
+      >
         <RiCloseLine aria-hidden size={16} />
       </button>
     </Tooltip>
@@ -233,7 +242,7 @@ function Chat({ id, person }: { id: string; person: Person }) {
         type="button"
         aria-label={unread > 0 ? `chat with ${person.name}, ${unread} new` : `chat with ${person.name}`}
         onClick={() => openDm({ id: '', name: person.name, avatar: person.avatar, verified: person.verified, bio: person.bio, presence: person.presence })}
-        className={cn(ICON_BUTTON, 'relative hover:text-textPrimary')}
+        className={cn(ICON_BUTTON, ROW_ICON_REACH, 'relative hover:text-textPrimary max-md:ml-[7px]')}
       >
         <RiChat3Line aria-hidden size={16} />
         {unread > 0 && (
@@ -259,7 +268,7 @@ const CARET_ROOM: Record<PanelSide, string> = {
   left: '-ml-[9px] pl-[9px] max-md:-ml-[5px] max-md:pl-[5px]',
   right: '-mr-[9px] pr-[9px] max-md:-mr-[5px] max-md:pr-[5px]'
 };
-const FOLD = 'relative flex min-w-0 flex-1 items-center gap-2 outline-none transition-colors duration-150 hover:text-textPrimary focus-visible:text-primaryBlue';
+const FOLD = "relative flex min-w-0 flex-1 items-center gap-2 max-md:self-stretch max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-1 max-md:after:content-[''] outline-none transition-colors duration-150 hover:text-textPrimary focus-visible:text-primaryBlue";
 
 interface HeadProps {
   icon: typeof RiUserHeartLine;
@@ -270,11 +279,12 @@ interface HeadProps {
   open: boolean;
   side: PanelSide;
   below: number;
+  height: number;
   folded: boolean;
   action?: ReactNode;
 }
 
-function Head({ icon: Icon, word, count, listId, kind, open, side, below, folded, action }: HeadProps) {
+function Head({ icon: Icon, word, count, listId, kind, open, side, below, height, folded, action }: HeadProps) {
   const mirrored = side === 'right';
   const icon = (
     <span aria-hidden className={cn('flex shrink-0 justify-center', FACE_COLUMN_W)}>
@@ -284,7 +294,7 @@ function Head({ icon: Icon, word, count, listId, kind, open, side, below, folded
   return (
     <div
       className={cn('flex shrink-0 items-center gap-2 text-textTertiary transition-[margin-bottom]', SLIDE, mirrored && 'flex-row-reverse', INSET[side])}
-      style={{ height: HEAD_PX, marginBottom: below }}
+      style={{ height, marginBottom: below }}
     >
       {open ? (
         <>
@@ -300,7 +310,7 @@ function Head({ icon: Icon, word, count, listId, kind, open, side, below, folded
               <RiArrowDownSLine
                 aria-hidden
                 size={16}
-                className={cn('absolute top-0 transition-transform', SLIDE, folded && '-rotate-90', mirrored ? 'right-0' : 'left-0')}
+                className={cn('absolute inset-y-0 my-auto transition-transform', SLIDE, folded && '-rotate-90', mirrored ? 'right-0' : 'left-0')}
               />
               {icon}
               <span className={cn('min-w-0 flex-1 truncate text-xs font-semibold leading-none', mirrored && 'text-right')}>
@@ -489,12 +499,13 @@ interface ListsProps extends ListProps {
   stack: Block[];
   rows: number[];
   face: number;
+  head: number;
   spacing: Spacing;
   shares: SidebarShares;
   folds: SidebarFolds;
 }
 
-function Lists({ side, open, onPick, stack, rows, face, spacing, shares, folds }: ListsProps) {
+function Lists({ side, open, onPick, stack, rows, face, head, spacing, shares, folds }: ListsProps) {
   const { gaps } = spacing;
   const all = rows.reduce((sum, r) => sum + r, 0);
   const laid = stack.map((block, i) => {
@@ -541,7 +552,7 @@ function Lists({ side, open, onPick, stack, rows, face, spacing, shares, folds }
                 side={side}
               />
             )}
-            <Head icon={icon} word={word} count={held} listId={id} kind={block.kind} open={open} side={side} below={gaps[`head-${i}`] ?? MIN_GAP} folded={folded} />
+            <Head icon={icon} word={word} count={held} listId={id} kind={block.kind} open={open} side={side} below={gaps[`head-${i}`] ?? MIN_GAP} height={head} folded={folded} />
             <ul id={id} aria-label={word} inert={folded ? true : undefined} className={LIST} style={{ height: count * pitch, gap }}>
               {block.kind === 'groups'
                 ? block.servers.map((server) => (
@@ -747,7 +758,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
         ) : words ? (
           open && words
         ) : (
-          <Lists side={side} open={open} onPick={onPick} stack={blocks} rows={rows} face={sizes.face} spacing={spacing} shares={shares} folds={folds} />
+          <Lists side={side} open={open} onPick={onPick} stack={blocks} rows={rows} face={sizes.face} head={sizes.head} spacing={spacing} shares={shares} folds={folds} />
         )}
       </div>
       <TextNotice id="friends-note" text={note} onClose={() => setNote('')} />
