@@ -105,7 +105,8 @@ test('every board:feed hook hears counts frames, batched into one write', () => 
   }
   assert.match(data, /if \(frame\.type !== 'board_counts'\) return/)
   assert.match(data, /if \(keepNewest\(heldCounts, frame\) && !countsTimer\) countsTimer = setTimeout\(flushCounts, COUNTS_MS\)/)
-  assert.match(data, /return applyCounts\(await getBoards\(\), heldCounts\)/)
+  assert.match(data, /return applyCounts\(await getBoards\(changed\), heldCounts\)/)
+  assert.match(data, /if \(frame\.type === 'board_list'\) \{\n    void queryClient\.fetchQuery\(\{ \.\.\.boardsQuery, queryFn: \(\) => loadBoards\(frame\.at\), staleTime: 0 \}\)/)
   assert.match(data, /if \(opened\) for \(const queryKey of \[boardKeys\.boards/)
   assert.doesNotMatch(data, /countBoards|postCounts|stateCounts|unpostCounts/)
 })
@@ -113,4 +114,11 @@ test('every board:feed hook hears counts frames, batched into one write', () => 
 test('the treemap reads only the fields it draws', () => {
   assert.match(side, /useQuery\(\{ \.\.\.boardsQuery, select: tiles \}\)/)
   assert.match(side, /data\.boards\.map\(\(\{ slug, hue, threads, category \}\) => \(\{ slug, hue, threads, category \}\)\)/)
+})
+
+test('a board list change refetches past the edge cache, and the home stats read the counted totals', () => {
+  const contract = read('contracts/get-boards.ts')
+  assert.match(contract, /changed === undefined \? '\/api\/boards' : `\/api\/boards\?changed=\$\{changed\}`/)
+  assert.match(side, /value: data\?\.totals\.posts/)
+  for (const key of ['boards.length', 'totals.threads', 'totals.images', 'totals.archived']) assert.ok(side.includes(`value: data?.${key}`), key)
 })

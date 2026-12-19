@@ -54,11 +54,11 @@ const COUNTS_MS = 500
 const heldCounts = new Map<string, BoardCounts>()
 let countsTimer: ReturnType<typeof setTimeout> | null = null
 
-async function loadBoards(): Promise<GetBoardsResponse> {
-  return applyCounts(await getBoards(), heldCounts)
+async function loadBoards(changed?: number): Promise<GetBoardsResponse> {
+  return applyCounts(await getBoards(changed), heldCounts)
 }
 
-export const boardsQuery = { queryKey: boardKeys.boards, queryFn: loadBoards, staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true }
+export const boardsQuery = { queryKey: boardKeys.boards, queryFn: () => loadBoards(), staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true }
 
 export function useBoards() {
   const query = useQuery(boardsQuery)
@@ -73,6 +73,10 @@ function flushCounts() {
 }
 
 function countsFrame(frame: ServerFrame) {
+  if (frame.type === 'board_list') {
+    void queryClient.fetchQuery({ ...boardsQuery, queryFn: () => loadBoards(frame.at), staleTime: 0 }).catch(() => undefined)
+    return
+  }
   if (frame.type !== 'board_counts') return
   if (keepNewest(heldCounts, frame) && !countsTimer) countsTimer = setTimeout(flushCounts, COUNTS_MS)
 }

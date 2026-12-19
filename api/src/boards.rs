@@ -379,6 +379,14 @@ fn counts_json(row: &BoardRow, at: i64) -> Value {
     json!({ "board": row.slug, "threads": row.threads, "posts": row.posts, "images": row.images, "archived": row.archived, "at": at })
 }
 
+fn list_json(at: i64) -> Value {
+    json!({ "at": at })
+}
+
+async fn publish_list(s: &AppState) {
+    publish(s, "board_list", "", "", list_json(Utc::now().timestamp_millis())).await;
+}
+
 async fn publish_counts(s: &AppState, board: &str) {
     let found = sqlx::query(&format!("SELECT {BOARD_COLS}, {COUNTED_AT} FROM boards b WHERE b.slug = $1 AND b.archived_at IS NULL")).bind(board).fetch_optional(&s.db).await;
     let Ok(Some(row)) = found else { return };
@@ -2585,6 +2593,7 @@ async fn admin_board_create(State(s): State<AppState>, headers: HeaderMap, body:
     .await
     .map_err(board_write_err)?;
     audit("board.create", &actor, &format!("slug={slug}"));
+    publish_list(&s).await;
     Ok(private_json(StatusCode::CREATED, json!({ "slug": slug }), None))
 }
 
@@ -2634,6 +2643,7 @@ async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(s
         publish_counts(&s, &slug).await;
     }
     audit("board.patch", &actor, &format!("slug={slug}"));
+    publish_list(&s).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2644,6 +2654,7 @@ async fn admin_board_archive(State(s): State<AppState>, headers: HeaderMap, Path
         return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found"));
     }
     audit("board.archive", &actor, &format!("slug={slug}"));
+    publish_list(&s).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2654,6 +2665,7 @@ async fn admin_board_restore(State(s): State<AppState>, headers: HeaderMap, Path
         return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found"));
     }
     audit("board.restore", &actor, &format!("slug={slug}"));
+    publish_list(&s).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2954,6 +2966,7 @@ async fn admin_board_order(State(s): State<AppState>, headers: HeaderMap, body: 
     }
     tx.commit().await?;
     audit("board.order", &actor, &format!("slugs={}", body.slugs.join(",")));
+    publish_list(&s).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -3310,6 +3323,11 @@ mod tests {
         assert_eq!(site_totals(&[]), json!({ "threads": 0, "posts": 0, "images": 0, "archived": 0 }));
         let one = board_json(&boards[0]);
         assert_eq!((one["threads"].clone(), one["posts"].clone(), one["images"].clone(), one["archived"].clone()), (json!(3), json!(40), json!(12), json!(7)));
+    }
+
+    #[test]
+    fn a_list_frame_only_says_when_the_list_changed() {
+        assert_eq!(list_json(42), json!({ "at": 42 }));
     }
 
     #[test]
@@ -3957,9 +3975,15 @@ mod tests {
 
         assert_eq!(admin_board_archive(State(s.clone()), ops(), Path(missing.clone())).await.unwrap_err().status(), StatusCode::NOT_FOUND);
         assert_eq!(admin_board_restore(State(s.clone()), ops(), Path(missing.clone())).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+        let mut r = s.redis.clone();
+        let before: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut r, crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+        let since = before.ids.first().map(|e| e.id.clone()).unwrap_or_else(|| "0".into());
         assert_eq!(admin_board_archive(State(s.clone()), ops(), Path(slug.clone())).await.unwrap().status(), StatusCode::NO_CONTENT);
         assert_eq!(admin_board_archive(State(s.clone()), ops(), Path(slug.clone())).await.unwrap().status(), StatusCode::NO_CONTENT);
         assert_eq!(admin_board_restore(State(s.clone()), ops(), Path(slug.clone())).await.unwrap().status(), StatusCode::NO_CONTENT);
+        let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut r, crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+        let lists = after.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some("board_list")).count();
+        assert!(lists >= 3, "each archive and restore tells board:feed the list changed, got {lists}");
 
         assert_eq!(admin_unban(State(s.clone()), ops(), Path(Uuid::nil())).await.unwrap_err().status(), StatusCode::NOT_FOUND);
         let ban: Uuid = sqlx::query_scalar("INSERT INTO board_bans (poster_hash, reason, actor) VALUES ($1, 'x', 'ops') RETURNING id").bind(format!("chk{run}").into_bytes()).fetch_one(&db).await.unwrap();

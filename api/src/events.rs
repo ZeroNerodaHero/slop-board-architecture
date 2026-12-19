@@ -315,6 +315,11 @@ enum Out {
         #[serde(flatten)]
         data: serde_json::Map<String, Value>,
     },
+    #[serde(rename = "board_list")]
+    BoardList {
+        #[serde(flatten)]
+        data: serde_json::Map<String, Value>,
+    },
 }
 
 impl Registry {
@@ -937,7 +942,7 @@ impl Gateway {
                 let to: Vec<&str> = to.iter().map(String::as_str).collect();
                 self.tell(&to, Out::Group { group: name.clone(), what, data }).await;
             }
-            "board_feed" | "board_post" | "board_post_removed" | "board_thread_state" | "board_counts" => {
+            "board_feed" | "board_post" | "board_post_removed" | "board_thread_state" | "board_counts" | "board_list" => {
                 let Some(raw) = entry.get::<String>("data") else { return };
                 let Ok(Value::Object(data)) = serde_json::from_str::<Value>(&raw) else { return };
                 let board = entry.get::<String>("board").unwrap_or_else(|| name.clone());
@@ -947,6 +952,7 @@ impl Gateway {
                     "board_post" => Out::BoardPost { data },
                     "board_post_removed" => Out::BoardPostRemoved { data },
                     "board_counts" => Out::BoardCounts { data },
+                    "board_list" => Out::BoardList { data },
                     _ => Out::BoardThreadState { data },
                 };
                 for topic in board_topics(&kind, &board, &slug) {
@@ -1172,7 +1178,7 @@ async fn recheck(g: Gateway) {
 fn board_topics(kind: &str, board: &str, slug: &str) -> Vec<String> {
     let thread = format!("board:{board}:{slug}");
     match kind {
-        "board_feed" | "board_counts" => vec!["board:feed".to_owned()],
+        "board_feed" | "board_counts" | "board_list" => vec!["board:feed".to_owned()],
         "board_post_removed" | "board_thread_state" => vec!["board:feed".to_owned(), thread],
         _ => vec![thread],
     }
@@ -1199,6 +1205,7 @@ mod tests {
     fn board_events_route_to_the_feed_and_the_thread() {
         assert_eq!(board_topics("board_feed", "b", "t"), vec!["board:feed"]);
         assert_eq!(board_topics("board_counts", "b", ""), vec!["board:feed"]);
+        assert_eq!(board_topics("board_list", "", ""), vec!["board:feed"]);
         assert_eq!(board_topics("board_post_removed", "b", "t"), vec!["board:feed", "board:b:t"]);
         assert_eq!(board_topics("board_post", "b", "t"), vec!["board:b:t"]);
         assert_eq!(board_topics("board_thread_state", "b", "t"), vec!["board:feed", "board:b:t"]);

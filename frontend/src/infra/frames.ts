@@ -136,6 +136,7 @@ export type ServerFrame =
   | ({ type: 'board_post_removed' } & BoardPostRemoved)
   | ({ type: 'board_thread_state' } & BoardThreadState)
   | ({ type: 'board_counts' } & BoardCounts)
+  | { type: 'board_list'; at: number }
   | { type: 'error'; error: string };
 
 export type LinkPhase = 'off' | 'connecting' | 'open' | 'closed';
