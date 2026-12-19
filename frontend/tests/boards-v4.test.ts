@@ -255,7 +255,7 @@ test('replies use the group composer and the group reply bar', () => {
   assert.match(thread, /last:border-b-0/)
   assert.match(thread, /LineActions/)
   assert.match(thread, /<ReplyQuote\s+shape="bubbles"/)
-  assert.match(thread, /pr-16 max-md:pr-24/)
+  assert.match(thread, /flex-nowrap items-baseline gap-2 \[@media\(hover:hover\)\]:pr-16 \[@media\(hover:hover\)\]:max-md:pr-24"/)
   assert.match(thread, /cursor-pointer overflow-hidden rounded-card border border-transparent hover:border-primaryStroke/)
   assert.doesNotMatch(thread, /pointer-events-auto/)
   assert.doesNotMatch(thread, /report/)
