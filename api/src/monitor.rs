@@ -2463,9 +2463,17 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
     }
     let version = match step {
         Step::Unhealthy(why) => return (format!("beta unhealthy ({why}), its 10 minutes start again"), seen, from, false),
-        Step::Waiting(v, _) | Step::Ready(v) if !newer(&v, &from) => return (format!("current {from}, beta {v} is not newer"), v, from, false),
-        Step::Waiting(v, secs) => return (format!("{v} healthy on beta {}m of {}m", secs / 60, crate::live_follow::WINDOW_SECS / 60), v, from, false),
-        Step::Ready(v) => v,
+        Step::Healthy { ready: Some(v), .. } if newer(&v, &from) => v,
+        Step::Healthy { on, pending, .. } => {
+            let window = crate::live_follow::WINDOW_SECS;
+            return match pending.into_iter().find(|(v, _)| newer(v, &from)) {
+                Some((v, secs)) => {
+                    let at = (now + TimeDelta::seconds(window - secs + 59)).format("%H:%MZ");
+                    (format!("promotes {v} at {at}, healthy {}m of {}m", secs / 60, window / 60), v, from, false)
+                }
+                None => (format!("current {from}, beta {on} is not newer"), on, from, false),
+            };
+        }
     };
     if state.held_version == version {
         return (format!("held {version} ({}) until someone promotes it", state.held_reason), version, from, false);
@@ -3817,6 +3825,7 @@ mod tests {
         sql: String,
         runs: Vec<Value>,
         compares: usize,
+        target: Option<String>,
     }
 
     async fn fake_site(site: Arc<std::sync::Mutex<FakeSite>>) -> String {
@@ -3844,7 +3853,7 @@ mod tests {
             async move {
                 let mut f = s.lock().unwrap();
                 f.compares += 1;
-                assert_eq!(spec, format!("{}...{}", f.live, f.beta));
+                assert_eq!(spec, format!("{}...{}", f.live, f.target.as_ref().unwrap_or(&f.beta)));
                 Json(json!({ "status": "ahead", "files": f.files }))
             }
         };
@@ -3925,7 +3934,8 @@ mod tests {
         let mut watch = crate::live_follow::Watch::default();
         live_tick(&app, &mut watch).await;
         assert!(fake.lock().unwrap().runs.is_empty(), "a fresh beta is not promoted");
-        assert_eq!(app.slots.live_status()["status"].as_str(), Some("v902 healthy on beta 0m of 10m"));
+        let status = app.slots.live_status()["status"].as_str().unwrap_or_default().to_owned();
+        assert!(status.starts_with("promotes v902 at ") && status.ends_with("Z, healthy 0m of 10m"), "{status}");
         assert_eq!(fake.lock().unwrap().compares, 0);
         let mut watch = ready("v902");
         live_tick(&app, &mut watch).await;
@@ -3946,6 +3956,25 @@ mod tests {
         live_tick(&app, &mut watch).await;
         assert_eq!(fake.lock().unwrap().runs.len(), 1);
         assert_eq!(app.slots.live_status()["status"].as_str(), Some("current v902, beta v902 is not newer"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_build_that_passed_on_beta_goes_live_after_beta_moved_on() {
+        let fake = site("v877", "v868");
+        fake.lock().unwrap().target = Some("v874".into());
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "moved-on");
+        let mut watch = ready("v874");
+        live_tick(&app, &mut watch).await;
+        let runs = fake.lock().unwrap().runs.clone();
+        assert_eq!(runs.len(), 1, "{:?}", app.slots.live_status());
+        assert_eq!((runs[0]["version"].as_str(), runs[0]["from"].as_str()), (Some("v874"), Some("v868")));
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("promoted v874 from v868"));
+        live_tick(&app, &mut watch).await;
+        assert_eq!(fake.lock().unwrap().runs.len(), 1);
+        let status = app.slots.live_status()["status"].as_str().unwrap_or_default().to_owned();
+        assert!(status.starts_with("promotes v877 at ") && status.ends_with("Z, healthy 0m of 10m"), "{status}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
