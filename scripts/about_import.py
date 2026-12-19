@@ -8,6 +8,7 @@ import math
 import os
 import secrets
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -309,13 +310,13 @@ def doc_kinds(doc):
     return [b.get("kind") if isinstance(b.get("kind"), str) else "?" for b in blocks_of(doc)]
 
 
-def match_accounts(old, new):
+def match_accounts(old, new, trust=frozenset()):
     by_name = {u["name"]: u for u in new}
     by_ident = {}
     for u in new:
         for ident in u.get("idents", []):
             by_ident[tuple(ident)] = u
-    matched, unmatched, conflicts = [], [], []
+    matched, unmatched, conflicts, unsure = [], [], [], []
     for o in old:
         o_idents = [tuple(i) for i in o.get("idents", [])]
         via = {by_ident[i]["id"]: by_ident[i] for i in o_idents if i in by_ident}
@@ -338,7 +339,10 @@ def match_accounts(old, new):
         if clash:
             conflicts.append((o["name"], f"same name, different {', '.join(clash)} login"))
             continue
-        matched.append((o, named, "name"))
+        if o_idents and o["name"] not in trust:
+            unsure.append(o["name"])
+            continue
+        matched.append((o, named, "name, trusted" if o_idents else "name"))
     targets = {}
     for m in matched:
         targets.setdefault(m[1]["id"], []).append(m)
@@ -350,17 +354,18 @@ def match_accounts(old, new):
         for o, n, _ in group:
             conflicts.append((o["name"], f"{n['name']} is also matched by {', '.join(g[0]['name'] for g in group if g[0] is not o)}"))
     final.sort(key=lambda m: m[0]["name"])
-    return final, sorted(unmatched), sorted(conflicts)
+    return final, sorted(unmatched), sorted(conflicts), sorted(unsure)
 
 
-def plan(old_accounts, new_users, old_files, live_files, only=None):
-    matched, unmatched, conflicts = match_accounts(old_accounts, new_users)
+def plan(old_accounts, new_users, old_files, live_files, only=None, trust=frozenset()):
+    matched, unmatched, conflicts, unsure = match_accounts(old_accounts, new_users, trust)
     result = {
         "fill": [],
         "done": [],
         "built": [],
         "v1": [],
         "unmatched": unmatched,
+        "unsure": unsure,
         "conflicts": list(conflicts),
         "kinds_all": {},
         "kinds_fill": {},
@@ -370,7 +375,7 @@ def plan(old_accounts, new_users, old_files, live_files, only=None):
             for k in doc_kinds(doc):
                 result["kinds_all"][k] = result["kinds_all"].get(k, 0) + 1
     for o, n, how in matched:
-        if only and o["name"] not in only:
+        if only and o["name"] not in only and n["name"] not in only:
             continue
         try:
             published = convert_doc(o.get("published"))
@@ -392,14 +397,12 @@ def plan(old_accounts, new_users, old_files, live_files, only=None):
         if not want_page and not want_presets:
             (result["done"] if same_page and same_presets else result["built"]).append(o["name"])
             continue
-        docs = []
-        if want_page:
-            docs += [d for d in (published, draft) if d]
-        if want_presets:
-            docs += [d for d in presets if d]
-        ids = set()
-        for d in docs:
-            ids |= doc_files(d)
+        page_docs = [d for d in (published, draft) if d] if want_page else []
+        preset_docs = [d for d in presets if d] if want_presets else []
+        docs = page_docs + preset_docs
+        page_ids = set().union(*(doc_files(d) for d in page_docs))
+        preset_ids = set().union(*(doc_files(d) for d in preset_docs))
+        ids = page_ids | preset_ids
         files, missing_rows, clash = [], [], None
         theirs = old_files.get(o["name"], {})
         mine = live_files.get(n["name"], {})
@@ -422,6 +425,8 @@ def plan(old_accounts, new_users, old_files, live_files, only=None):
                     "old_key": about_key(o["id"], fid, ext_old(f["kind"], f["mime"])),
                     "new_key": about_key(n["id"], fid, ext_new(f["mime"])),
                     "row": not have,
+                    "page": fid in page_ids,
+                    "presets": fid in preset_ids,
                 }
             )
         if clash is not None:
@@ -476,11 +481,14 @@ def apply_sql(fills):
         ]
         rows = [x for x in f["files"] if x["row"]]
         if rows:
-            values = ", ".join(f"({x['id']}, {lit(x['kind'])}, {lit(x['mime'])}, {int(x['bytes'])}, {lit(x['created_at'])}::timestamptz)" for x in rows)
+            values = ", ".join(
+                f"({x['id']}, {lit(x['kind'])}, {lit(x['mime'])}, {int(x['bytes'])}, {lit(x['created_at'])}::timestamptz, {'true' if x.get('page', True) else 'false'}, {'true' if x.get('presets', False) else 'false'})"
+                for x in rows
+            )
             ctes.append(
                 "files AS (INSERT INTO about_files (name, id, kind, mime, bytes, created_at) "
-                f"SELECT {lit(f['name'])}, v.id, v.kind, v.mime, v.bytes, v.created_at FROM (VALUES {values}) v(id, kind, mime, bytes, created_at) "
-                "WHERE EXISTS (SELECT 1 FROM up) "
+                f"SELECT {lit(f['name'])}, v.id, v.kind, v.mime, v.bytes, v.created_at FROM (VALUES {values}) v(id, kind, mime, bytes, created_at, for_page, for_presets) "
+                "WHERE (v.for_page AND EXISTS (SELECT 1 FROM up WHERE page_ok)) OR (v.for_presets AND EXISTS (SELECT 1 FROM up WHERE presets_ok)) "
                 "ON CONFLICT (name, id) DO NOTHING RETURNING 1)"
             )
         else:
@@ -651,6 +659,7 @@ def report(p, objects):
     say(f"already imported, nothing to do: {len(p['done'])}{(': ' + ', '.join(p['done'])) if p['done'] else ''}")
     say(f"skipped, already built on the new site: {len(p['built'])}{(': ' + ', '.join(p['built'])) if p['built'] else ''}")
     say(f"skipped, no account with that name or login: {len(p['unmatched'])}{(': ' + ', '.join(p['unmatched'])) if p['unmatched'] else ''}")
+    say(f"skipped, same name but the old account had a login the new one lacks (--trust to include): {len(p['unsure'])}{(': ' + ', '.join(p['unsure'])) if p['unsure'] else ''}")
     say(f"skipped, unsafe match: {len(p['conflicts'])}")
     for name, why in p["conflicts"]:
         say(f"  {name}: {why}")
@@ -731,6 +740,7 @@ def parse_args(argv):
     a.add_argument("--seaweed-image", default="chrislusf/seaweedfs:4.48")
     a.add_argument("--only", help="comma separated names to limit the import to")
     a.add_argument("--keep-tests", action="store_true", help="also import old test streamers")
+    a.add_argument("--trust", help="comma separated old names to match by name even though the old account had a login the new one lacks")
     return a.parse_args(argv)
 
 
@@ -758,9 +768,10 @@ def drop_scratch(pg, scratch):
     pg.psql(f'DROP DATABASE IF EXISTS "{scratch}" WITH (FORCE);', db="postgres")
 
 
-def start_old_s3(docker, args, tag):
+def start_old_s3(docker, args, tag, box):
     vol = f"about-import-{tag}"
     name = f"about-import-s3-{tag}"
+    box.extend([name, vol])
     docker.run(["volume", "create", vol])
     docker.run_file(["run", "--rm", "-i", "-v", f"{vol}:/data", "--entrypoint", "tar", args.seaweed_image, "-xzf", "-", "-C", "/data"], args.s3_tar)
     docker.run(
@@ -774,7 +785,7 @@ def start_old_s3(docker, args, tag):
     s3 = S3(f"http://127.0.0.1:{port}", args.old_bucket, args.old_key, args.old_secret)
     for _ in range(180):
         if s3.ready():
-            return s3, name, vol
+            return s3
         time.sleep(1)
     raise Halt("the old s3 did not come up")
 
@@ -784,7 +795,7 @@ def stop_old_s3(docker, name, vol):
     docker.run(["volume", "rm", "-f", vol], check=False)
 
 
-def build_plan(pg, scratch, only, keep_tests):
+def build_plan(pg, scratch, only, keep_tests, trust):
     has_oauth = pg.psql("SELECT to_regclass('public.oauth_identities') IS NOT NULL;", db=scratch).strip() == "t"
     old = pg.json(old_accounts_sql() if has_oauth else old_accounts_sql_no_oauth(), db=scratch) or []
     tests = sorted(o["name"] for o in old if o.get("test"))
@@ -794,7 +805,7 @@ def build_plan(pg, scratch, only, keep_tests):
     names = sorted({o["name"] for o in old} | {u["name"] for u in new})
     old_files = files_by_name(pg.json(FILES_SQL.format(names=names_array([o["name"] for o in old])), db=scratch))
     live_files = files_by_name(pg.json(FILES_SQL.format(names=names_array(names))))
-    p = plan(old, new, old_files, live_files, only=only)
+    p = plan(old, new, old_files, live_files, only=only, trust=trust)
     p["total"] = sum(1 for o in old if o.get("v1") or not is_empty_doc(o.get("published")) or not is_empty_doc(o.get("draft")) or not slots_empty(o.get("presets")))
     p["tests"] = tests if not keep_tests else []
     return p
@@ -813,16 +824,22 @@ def main(argv=None):
     only = {n.strip().lower() for n in args.only.split(",") if n.strip()} if args.only else None
     scratch = scratch_name()
     tag = scratch[len(SCRATCH_PREFIX):].replace("_", "-")
-    s3_box = None
+    s3_box = []
     created = []
+    trust = frozenset(n.strip().lower() for n in (args.trust or "").split(",") if n.strip())
+
+    def stop(signum, _frame):
+        raise Halt(f"stopped by signal {signum}")
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop)
     say(f"scratch database: {scratch}")
     try:
         restore_scratch(docker, pg, args.dump, scratch, created)
-        p = build_plan(pg, scratch, only, args.keep_tests)
+        p = build_plan(pg, scratch, only, args.keep_tests, trust)
         objects = None
         if args.s3_tar and p["fill"]:
-            old_s3, s3_name, s3_vol = start_old_s3(docker, args, tag)
-            s3_box = (s3_name, s3_vol)
+            old_s3 = start_old_s3(docker, args, tag, s3_box)
             live_url = args.live_s3 or f"http://{container_ip(docker, args.s3_container)}:8333"
             live_s3 = S3(live_url, args.live_bucket, args.live_key, args.live_secret)
             if not live_s3.ready():
@@ -857,11 +874,16 @@ def main(argv=None):
         say(f"filled pages: {pages}, presets: {presets}, file rows: {rows}")
         return 0
     finally:
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
         if s3_box:
             stop_old_s3(docker, *s3_box)
         if created:
-            drop_scratch(pg, scratch)
-            say(f"dropped {scratch}")
+            try:
+                drop_scratch(pg, scratch)
+                say(f"dropped {scratch}")
+            except Halt as e:
+                print(f"about-import: could not drop {scratch}: {e}", file=sys.stderr)
 
 
 if __name__ == "__main__":

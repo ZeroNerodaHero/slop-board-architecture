@@ -7,7 +7,7 @@
 1. Creates a scratch database `about_import_<time>_<random>` in the live postgres container and restores only `streamers`, `about_files` and `oauth_identities` from the dump into it. It refuses any other database name.
 2. Matches each old page to a current user:
    - a shared login (`oauth_identities` provider and provider id) wins, so a renamed account is found;
-   - otherwise the same name, unless both accounts have a login of the same provider with different ids;
+   - otherwise the same name, unless both accounts have a login of the same provider with different ids. When the old account had a login and the new one shares none, the name alone is not trusted: it is listed and skipped unless named in `--trust`;
    - a name and a login that point at two different users, or two old pages that land on one user, are skipped as unsafe.
    Old test streamers (`is_test`) are skipped unless `--keep-tests`. Pages that only exist as the pre-grid v1 `about_page` are listed and not imported.
 3. Fills only what is empty. The page (`about_published` from the old `about_live`, `about_draft`) is written only when the user's published page and draft both have no blocks. `about_presets` is written only when no preset slot has blocks. The check runs again inside the write, row locked, so a page built between the dry run and the apply is left alone.
@@ -20,7 +20,7 @@
 
 ## running it on the data node
 
-Run as `eve` on the ThinkPad, from the repo, after the backup is there. The old bucket is served from a temporary seaweedfs container on `127.0.0.1`; the live bucket is reached at the `s3` container's address. The s3 tar is unpacked into a docker volume, so check free space under `/home/docker` first.
+Run as `eve` on the ThinkPad, from the repo, inside `tmux` so a dropped ssh session can't stop it halfway. The old bucket is served from a temporary seaweedfs container on `127.0.0.1`; the live bucket is reached at the `s3` container's address. The s3 tar is unpacked into a docker volume, so check free space under `/home/docker` first.
 
 ```
 cd /home/eve/STREAM/slop-stream-architecture && git pull
@@ -35,7 +35,11 @@ Take a backup of the live data first (on the edge: `sudo systemctl start slop-ba
 python3 scripts/about_import.py --apply --docker "sudo docker" --dump $B/stream.dump --s3-tar $B/s3.tar.gz
 ```
 
-`--only a,b` limits it to some names. `--live-s3`, `--live-bucket`, `--old-bucket` and the key flags override the defaults (`nodentity` and `stream` seaweedfs, as in `docker-compose.yml` before and after the rename).
+Read the dry run's list of names skipped for a missing login. If Billy confirms some of them are the same people, add `--trust a,b` to the apply. `--only a,b` limits it to some names, old or new. `--live-s3`, `--live-bucket`, `--old-bucket` and the key flags override the defaults (`nodentity` and `stream` seaweedfs, as in `docker-compose.yml` before and after the rename).
+
+## after the import
+
+Files used only by retired blocks (gallery items, clip, sound, panel) are kept by the import, but the current api's sweep keeps only `file` and `bg` of known kinds, so a user's next save can drop them until the editor keeps retired kinds and their files.
 
 ## tests
 

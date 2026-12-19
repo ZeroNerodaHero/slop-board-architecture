@@ -16,12 +16,14 @@ OLD_GHOST=11111111-0000-0000-0000-000000000005
 OLD_FRANK=11111111-0000-0000-0000-000000000006
 OLD_DUMMY=11111111-0000-0000-0000-000000000007
 OLD_V1=11111111-0000-0000-0000-000000000008
+OLD_ALEX=11111111-0000-0000-0000-000000000009
 NEW_EVE=22222222-0000-0000-0000-000000000001
 NEW_CAROL=22222222-0000-0000-0000-000000000002
 NEW_BOB=22222222-0000-0000-0000-000000000003
 NEW_DAVE=22222222-0000-0000-0000-000000000004
 NEW_FRANK=22222222-0000-0000-0000-000000000006
 NEW_V1=22222222-0000-0000-0000-000000000008
+NEW_ALEX=22222222-0000-0000-0000-000000000009
 
 cleanup() {
   $D rm -f "$TAG-db" "$TAG-old-s3" "$TAG-live-s3" >/dev/null 2>&1 || true
@@ -130,13 +132,14 @@ INSERT INTO streamers (name, id, is_test, about_live, about_draft, about_presets
   ('frank', '$OLD_FRANK', false, '{"v":3,"cols":16,"blocks":[{"id":"a","kind":"image","col":1,"row":1,"w":4,"h":3,"file":301}]}', NULL, NULL, '{"blocks":[]}'),
   ('dummy-1', '$OLD_DUMMY', true, '{"v":3,"cols":16,"blocks":[{"id":"a","kind":"text","col":1,"row":1,"w":4,"h":2,"md":"t"}]}', NULL, NULL, '{"blocks":[]}'),
   ('oldv1', '$OLD_V1', false, NULL, NULL, NULL, '{"blocks":[{"type":"text","id":5,"x":0,"y":0,"z":1,"w":100,"h":40}]}'),
+  ('alex', '$OLD_ALEX', false, '{"v":3,"cols":16,"blocks":[{"id":"a","kind":"text","col":1,"row":1,"w":4,"h":2,"md":"old alex"}]}', NULL, NULL, '{"blocks":[]}'),
   ('nopage', gen_random_uuid(), false, NULL, NULL, NULL, '{"blocks":[]}');
 INSERT INTO about_files (name, id, kind, mime, bytes) VALUES
   ('eve', 101, 'image', 'image/webp', 9), ('eve', 102, 'video', 'video/mp4', 9), ('eve', 103, 'sound', 'audio/mpeg', 9),
   ('eve', 104, 'image', 'image/png', 9), ('eve', 105, 'image', 'image/webp', 9), ('eve', 999, 'image', 'image/webp', 9),
   ('caroline', 201, 'image', 'image/jpeg', 9), ('frank', 301, 'image', 'image/webp', 9), ('oldv1', 5, 'text', 'text/plain', 3);
 INSERT INTO oauth_identities (user_id, provider, provider_user_id) VALUES
-  ('$OLD_EVE', 'github', '1'), ('$OLD_CAROLINE', 'google', '7'), ('$OLD_DAVE', 'github', '4');
+  ('$OLD_EVE', 'github', '1'), ('$OLD_CAROLINE', 'google', '7'), ('$OLD_DAVE', 'github', '4'), ('$OLD_ALEX', 'discord', '9');
 SQL
 $D exec "$TAG-db" pg_dump -U nodentity -Fc stream > "$WORK/stream.dump"
 psql_in postgres <<<'DROP DATABASE stream;'
@@ -176,6 +179,7 @@ INSERT INTO users (name, id, about_published, about_draft) VALUES
   ('dave', '$NEW_DAVE', NULL, NULL),
   ('frank', '$NEW_FRANK', NULL, NULL),
   ('oldv1', '$NEW_V1', NULL, NULL),
+  ('alex', '$NEW_ALEX', NULL, NULL),
   ('dummy-1', gen_random_uuid(), NULL, NULL);
 INSERT INTO oauth_identities (user_id, provider, provider_user_id) VALUES
   ('$NEW_EVE', 'github', '1'), ('$NEW_CAROL', 'google', '7'), ('$NEW_DAVE', 'github', '5');
@@ -210,6 +214,7 @@ grep -q 'already built on the new site: 1: bob' <<<"$dry" || fail "bob kept"
 grep -q 'no account with that name or login: 1: ghost' <<<"$dry" || fail "ghost listed"
 grep -q 'dave: same name, different github login' <<<"$dry" || fail "dave unsafe"
 grep -q 'test accounts: 1: dummy-1' <<<"$dry" || fail "test skipped"
+grep -q 'the old account had a login the new one lacks (--trust to include): 1: alex' <<<"$dry" || fail "alex needs trust"
 grep -q 'pre-grid v1 page: 1: oldv1' <<<"$dry" || fail "v1 listed"
 grep -q 'objects to copy: 5, already there: 1, missing in the old bucket: 1' <<<"$dry" || fail "objects counted"
 grep -q 'kinds the current editor dropped: clip, gallery, quote, schedule, sound, stats' <<<"$dry" || fail "kinds"
@@ -232,7 +237,7 @@ leftovers
 [ "$(psql_in nodentity <<<"SELECT about_published->>'cols' || ' ' || (about_published->'blocks'->1->>'col') || ' ' || (about_published->'blocks'->1->>'w') FROM users WHERE name = 'carol'")" = "16 9 8" ] || fail "carol rescaled"
 [ "$(psql_in nodentity <<<"SELECT about_draft->'blocks'->0->>'md' FROM users WHERE name = 'bob'")" = "new bob" ] || fail "bob untouched"
 [ "$(psql_in nodentity <<<"SELECT about_published IS NULL FROM users WHERE name = 'bob'")" = t ] || fail "bob published untouched"
-[ "$(psql_in nodentity <<<"SELECT count(*) FROM users WHERE name IN ('dave','oldv1','dummy-1') AND about_published IS NOT NULL")" = 0 ] || fail "skipped users untouched"
+[ "$(psql_in nodentity <<<"SELECT count(*) FROM users WHERE name IN ('dave','oldv1','dummy-1','alex') AND about_published IS NOT NULL")" = 0 ] || fail "skipped users untouched"
 [ "$(s3 "${LIVE[@]}" get "about/$NEW_EVE/103.bin")" = eve-103 ] || fail "sound copied"
 [ "$(s3 "${LIVE[@]}" get "about/$NEW_CAROL/201.jpg")" = caro-201 ] || fail "carol picture"
 [ "$(s3 "${LIVE[@]}" get "about/$NEW_FRANK/301.webp")" = frank-live ] || fail "existing object replaced"
@@ -252,9 +257,17 @@ psql_in nodentity <<<"UPDATE users SET about_draft = '{\"cols\":16,\"blocks\":[{
 again="$(run --apply --only frank,carol)"
 printf '%s\n' "$again"
 grep -q 'filled pages: 1, presets: 0, file rows: 0' <<<"$again" || fail "only and refill"
+grep -q 'already imported, nothing to do: 1: caroline' <<<"$again" || fail "--only should pick carol by her new name"
 [ "$(psql_in nodentity <<<"SELECT about_draft->'blocks'->0->>'id' FROM users WHERE name = 'carol'")" = z ] || fail "carol draft kept"
 leftovers
 ok "--only and a user who built meanwhile"
+
+again="$(run --apply --only alex --trust alex)"
+printf '%s\n' "$again"
+grep -q '  alex (name, trusted): page, 0 files' <<<"$again" || fail "alex with --trust"
+[ "$(psql_in nodentity <<<"SELECT about_published->'blocks'->0->>'md' FROM users WHERE name = 'alex'")" = "old alex" ] || fail "alex filled"
+leftovers
+ok "--trust takes a name-only match"
 
 raced="$(python3 -I - "$ROOT/scripts" "$NEW_BOB" <<'PY' | psql_in nodentity
 import sys

@@ -95,31 +95,38 @@ def new(name, id=NEW_A, idents=(), **kw):
 
 class Matching(unittest.TestCase):
     def test_by_name(self):
-        m, u, c = ai.match_accounts([old("eve")], [new("eve")])
+        m, u, c, _ = ai.match_accounts([old("eve")], [new("eve")])
         self.assertEqual([(o["name"], n["name"], how) for o, n, how in m], [("eve", "eve", "name")])
 
     def test_unmatched_listed(self):
-        m, u, c = ai.match_accounts([old("ghost")], [new("eve")])
+        m, u, c, _ = ai.match_accounts([old("ghost")], [new("eve")])
         self.assertEqual((m, u, c), ([], ["ghost"], []))
 
     def test_login_follows_a_rename(self):
-        m, u, c = ai.match_accounts([old("oldname", idents=[("github", "42")])], [new("newname", idents=[("github", "42")])])
+        m, u, c, _ = ai.match_accounts([old("oldname", idents=[("github", "42")])], [new("newname", idents=[("github", "42")])])
         self.assertEqual([(o["name"], n["name"], how) for o, n, how in m], [("oldname", "newname", "login")])
 
     def test_same_name_other_login_is_unsafe(self):
-        m, u, c = ai.match_accounts([old("eve", idents=[("github", "1")])], [new("eve", idents=[("github", "2")])])
+        m, u, c, _ = ai.match_accounts([old("eve", idents=[("github", "1")])], [new("eve", idents=[("github", "2")])])
         self.assertEqual(m, [])
         self.assertEqual(c[0][0], "eve")
 
     def test_name_and_login_disagree(self):
         users = [new("eve", id="a"), new("bob", id="b", idents=[("github", "1")])]
-        m, u, c = ai.match_accounts([old("eve", idents=[("github", "1")])], users)
+        m, u, c, _ = ai.match_accounts([old("eve", idents=[("github", "1")])], users)
         self.assertEqual(m, [])
         self.assertIn("login is bob", c[0][1])
 
+    def test_name_only_when_old_had_a_login_needs_trust(self):
+        m, u, c, unsure = ai.match_accounts([old("alex", idents=[("discord", "9")])], [new("alex")])
+        self.assertEqual((m, unsure), ([], ["alex"]))
+        m, u, c, unsure = ai.match_accounts([old("alex", idents=[("discord", "9")])], [new("alex")], trust={"alex"})
+        self.assertEqual([how for _, _, how in m], ["name, trusted"])
+        self.assertEqual(unsure, [])
+
     def test_two_old_pages_on_one_account(self):
         users = [new("eve", idents=[("github", "1")])]
-        m, u, c = ai.match_accounts([old("eve"), old("evie", id="x", idents=[("github", "1")])], users)
+        m, u, c, _ = ai.match_accounts([old("eve"), old("evie", id="x", idents=[("github", "1")])], users)
         self.assertEqual(m, [])
         self.assertEqual(sorted(x[0] for x in c), ["eve", "evie"])
 
@@ -178,6 +185,17 @@ class Planning(unittest.TestCase):
         p = ai.plan([old("eve", published=self.page()), old("bob", id="b", published=self.page())], [new("eve"), new("bob", id="c")], self.files, {}, only={"bob"})
         self.assertEqual([f["name"] for f in p["fill"]], ["bob"])
 
+    def test_only_takes_the_new_name(self):
+        users = [new("carol", idents=[("google", "7")])]
+        p = ai.plan([old("caroline", idents=[("google", "7")], published=self.page())], users, {"caroline": self.files["eve"]}, {}, only={"carol"})
+        self.assertEqual([f["old"] for f in p["fill"]], ["caroline"])
+
+    def test_files_know_page_or_presets(self):
+        slots = [doc([block("p", "image", file=10)]), None, None]
+        p = ai.plan([old("eve", published=self.page(), presets=slots)], [new("eve")], self.files, {})
+        flags = {x["id"]: (x["page"], x["presets"]) for x in p["fill"][0]["files"]}
+        self.assertEqual(flags, {9: (True, False), 10: (True, True)})
+
     def test_v1_only_listed(self):
         p = ai.plan([old("eve", v1=True)], [new("eve")], {}, {})
         self.assertEqual(p["v1"], ["eve"])
@@ -196,6 +214,7 @@ class Sql(unittest.TestCase):
         self.assertIn("jsonb_array_length(about_published->'blocks') = 0", sql)
         self.assertIn("jsonb_array_length(about_draft->'blocks') = 0", sql)
         self.assertIn("ON CONFLICT (name, id) DO NOTHING", sql)
+        self.assertIn("v.for_page AND EXISTS (SELECT 1 FROM up WHERE page_ok)", sql)
         self.assertNotIn("DELETE", sql.upper())
 
 
