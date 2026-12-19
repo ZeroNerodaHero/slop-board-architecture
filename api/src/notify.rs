@@ -32,6 +32,7 @@ pub(crate) enum Kind {
     Chat,
     Mention,
     Shield,
+    FriendAsk,
 }
 
 impl Kind {
@@ -42,6 +43,7 @@ impl Kind {
             Kind::Chat => "chat",
             Kind::Mention => "mention",
             Kind::Shield => "shield",
+            Kind::FriendAsk => "friend_ask",
         }
     }
 }
@@ -172,6 +174,51 @@ async fn follow_row(s: &AppState, followed: Uuid, followed_name: &str, follower:
     let made = Made { to: HashMap::from([(followed_name.to_owned(), id)]), at_ms, text: String::new(), channel: None, sealed: false };
     tell(&s.redis, Kind::Follow, &actor, &made).await;
     Ok(())
+}
+
+pub(crate) async fn friend_asked(s: &AppState, to: Uuid, request: Uuid, from: Uuid) {
+    if let Err(e) = friend_ask_row(s, to, request, from).await {
+        log::warn!("notify: friend ask to {to}: {}", e.message());
+    }
+}
+
+async fn friend_ask_row(s: &AppState, to: Uuid, request: Uuid, from: Uuid) -> Result<(), ApiError> {
+    let Some(actor) = actor_by_id(&s.db, from).await? else { return Ok(()) };
+    let Some(target) = actor_by_id(&s.db, to).await? else { return Ok(()) };
+    let text = request.to_string();
+    let row: Option<(i64, i64)> = sqlx::query_as(
+        "INSERT INTO notifications (user_id, kind, actor_id, text)
+         SELECT u.id, 'friend_ask', $3, $2 FROM users u
+         WHERE u.id = $1 AND u.password_hash IS NOT NULL AND COALESCE((u.notify->>'follow')::boolean, true)
+         RETURNING id, (EXTRACT(EPOCH FROM at) * 1000)::bigint",
+    )
+    .bind(to)
+    .bind(&text)
+    .bind(from)
+    .fetch_optional(&s.db)
+    .await?;
+    let Some((id, at_ms)) = row else { return Ok(()) };
+    clip(&s.db, &[to]).await?;
+    let made = Made { to: HashMap::from([(target.name, id)]), at_ms, text, channel: None, sealed: false };
+    tell(&s.redis, Kind::FriendAsk, &actor, &made).await;
+    Ok(())
+}
+
+pub(crate) async fn friend_ask_done(s: &AppState, request: Uuid) {
+    let gone: Result<Vec<(i64, String)>, sqlx::Error> = sqlx::query_as(
+        "DELETE FROM notifications n USING users u WHERE u.id = n.user_id AND n.kind = 'friend_ask' AND n.text = $1 RETURNING n.id, u.name",
+    )
+    .bind(request.to_string())
+    .fetch_all(&s.db)
+    .await;
+    match gone {
+        Ok(rows) => {
+            for (id, name) in rows {
+                presence::publish_notify_removed(&mut s.redis.clone(), &name, id).await;
+            }
+        }
+        Err(e) => log::warn!("notify: friend ask {request} done: {e}"),
+    }
 }
 
 pub(crate) async fn shield_notice(s: &AppState, me: &Account, text: &str) {
@@ -475,11 +522,16 @@ async fn item_rows(db: &PgPool, me: Uuid) -> Result<Vec<ItemRow>, sqlx::Error> {
                 (EXTRACT(EPOCH FROM n.at) * 1000)::bigint, n.read_at IS NOT NULL, n.text, a.id, n.channel, n.sealed
          FROM notifications n JOIN users a ON a.id = n.actor_id
          WHERE n.user_id = $1
+           AND (n.kind <> 'friend_ask' OR EXISTS (
+             SELECT 1 FROM board_anon_requests r
+             WHERE r.id::text = n.text AND r.status = 'pending' AND r.created_at > now() - make_interval(days => $3::int)
+           ))
          ORDER BY n.id DESC
          LIMIT $2",
     )
     .bind(me)
     .bind(KEEP)
+    .bind(crate::boards::ASK_DAYS as i32)
     .fetch_all(db)
     .await
 }

@@ -712,6 +712,7 @@ async fn main() {
     tokio::spawn(voice::sweep(state.clone()));
     tokio::spawn(shield_media::sweep(state.clone()));
     tokio::spawn(ip_bans::sweep(state.clone()));
+    tokio::spawn(boards::sweep_asks(state.clone()));
     vpn::start(state.db.clone(), &redis_url);
     tokio::spawn(chat_media_sweep::sweep(state.clone()));
     tokio::spawn(trending::refresh_loop(state.clone()));

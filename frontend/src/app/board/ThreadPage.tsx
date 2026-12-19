@@ -1,3 +1,4 @@
+import { RiUserAddLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useLocation, useParams } from 'react-router-dom'
@@ -15,13 +16,14 @@ import { ThreadListSheet } from '@/app/board/ThreadSidebar'
 import { ask } from '@/contracts/ask'
 import type { Author, Board, Post, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
-import { meAtom } from '@/infra/atoms/auth-atoms'
+import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
 import { type MediaItem, mediaKey, type Sender } from '@/infra/media-gallery'
 import { queryClient } from '@/infra/query-client'
 import { Badge } from '@/shared-components/Badge'
 import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { ACTIONS_HIDDEN, ACTIONS_SHOWN, useLongPress } from '@/shared-components/ChatLineParts'
 import { OpenMediaContext } from '@/shared-components/media-context'
 import { MediaView } from '@/shared-components/MediaView'
@@ -257,6 +259,7 @@ export function ThreadPage({
   const [at, setAt] = useState<number | null>(null)
   const [reply, setReply] = useState<ReplyTarget | null>(null)
   const [askFailed, setAskFailed] = useState<string | null>(null)
+  const [askSure, setAskSure] = useState<((sure: boolean) => void) | null>(null)
   const [moreFailed, setMoreFailed] = useState<string | null>(null)
   const follow = useRef(false)
   const meName = typeof me === 'string' ? me : null
@@ -300,8 +303,14 @@ export function ThreadPage({
   const onAsk = useCallback((id: number) => askLatest.current(id), [])
   useLayoutEffect(() => {
     askLatest.current = async (id: number) => {
+      if (!me) {
+        openAuthDialog('login')
+        throw new Error('sign in')
+      }
+      const sure = await new Promise<boolean>((answer) => setAskSure(() => answer))
+      if (!sure) throw new Error('not sent')
       try {
-        await ask(board, slug, id, await human.take())
+        await ask(board, slug, id)
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 409)) {
           setAskFailed(failureOf(err))
@@ -513,6 +522,27 @@ export function ThreadPage({
           />
         )}
         {askFailed && <BoardError id="ask-failed" words={askFailed} onClose={() => setAskFailed(null)} />}
+        {askSure && (
+          <ConfirmDialog
+            id="ask-confirm"
+            title="add friend?"
+            heroIcon={RiUserAddLine}
+            message="the poster will see your name"
+            stayOpen
+            footer="split"
+            yes="send request"
+            yesVariant="primary"
+            no="cancel"
+            onYes={() => {
+              askSure(true)
+              setAskSure(null)
+            }}
+            onNo={() => {
+              askSure(false)
+              setAskSure(null)
+            }}
+          />
+        )}
         {moreFailed && (
           <BoardError
             id="more-failed"

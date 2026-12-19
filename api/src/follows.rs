@@ -103,7 +103,7 @@ async fn follow(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> Resu
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn follow_as(db: &PgPool, me_id: Uuid, me_name: &str, name: String) -> Result<Option<(Uuid, String)>, ApiError> {
+pub(crate) async fn follow_as(db: &PgPool, me_id: Uuid, me_name: &str, name: String) -> Result<Option<(Uuid, String)>, ApiError> {
     let name = auth::renamed_to(db, &name).await?.unwrap_or(name);
     if name == me_name {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "that is you"));

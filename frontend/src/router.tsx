@@ -25,6 +25,7 @@ import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
 import { IpBannedDialog } from '@/shared-components/IpBannedDialog';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
 import { UserPanel } from '@/shared-components/UserPanel';
+import { FriendManager } from '@/shared-components/FriendManager';
 import { VpnDialog } from '@/shared-components/VpnDialog';
 import { WhenUsed } from '@/shared-components/WhenUsed';
 import { strandedNotice, subscribeStranded } from '@/app/board/post-as';
@@ -196,6 +197,7 @@ function Shell() {
         <ShieldUnlockWhenUsed />
         <IpBannedDialog />
         <VpnDialog />
+        <FriendManager />
         <InspectorWhenUsed />
         <TimingsWhenUsed />
         {perf !== 'off' && (

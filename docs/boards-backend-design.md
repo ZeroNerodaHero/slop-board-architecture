@@ -739,9 +739,9 @@ Auth account. Replaces the whole set. Words are trimmed, lowercased, 1 to 32 cha
 
 ### POST /api/boards/:slug/threads/:threadSlug/posts/:postId/ask
 
-Auth poster. Rate 10 per hour per poster hash. Asks the author of that post to open an anon chat. 201 `{ "id", "status": "pending" }`. 400 `cannot ask yourself`. 403 `banned`. 404 `no such post`. 409 `already asked`.
+Auth an account: the "add friend" on a post. Rate 10 per hour per poster hash. Asks the author of that post to be friends. 201 `{ "id" }`. 400 `that is you` (also when the post is your own account's). 401 `sign_in` when logged out. 403 `banned`. 404 `no such post`. 409 `already asked`. When the post has an account, that account gets a `friend_ask` notification whose actor is the asker.
 
-The target reads them only if their poster hash matches. A logged-out target sees asks on `GET /api/anon-requests` with the same cookie. A logged-in target sees asks for their account and for their cookie.
+The target sees an ask when its poster hash is the post's, or its account wrote the post. A logged-out target sees asks with the same cookie. A logged-in target sees asks for their account, for their cookie, and for any post their account wrote, so a post made before signing in still finds them. Asking shows the asker: the target's `GET /api/anon-requests` row has `from` (name, avatar, verified) and the `friend_ask` notification's actor is the asker. The asker never learns the target's account before an accept; their rows have `from: null`.
 
 ### GET /api/anon-requests
 
@@ -753,11 +753,19 @@ Auth poster.
 
 ### POST /api/anon-requests/:id/accept
 
-Auth the target poster. 201 `{ "chatId": "uuid" }`. 403 `not yours`. 409 `not pending`.
+Auth the target, signed in. Makes the two accounts friends (each follows the other) and opens the anon chat. 200 `{ "chatId": "uuid", "name": "asker" }`. 401 `sign_in` for a logged-out target. 403 `not yours`. 409 `not pending`, or `no_account` when the asker has none.
 
 ### POST /api/anon-requests/:id/decline
 
-Auth the target poster. 204.
+Auth the target, by cookie or account. 204.
+
+### POST /api/anon-requests/:id/cancel
+
+Auth the asker, by cookie or account. Deletes a pending ask. 204. 404 `no such ask`.
+
+A pending ask lives 7 days from `created_at`. After that it is gone at read time: `GET /api/anon-requests` leaves it out (live rows carry `expiresAt`), its `friend_ask` notification is left out of the list, and accept, decline and cancel answer 410 `expired` ("request expired"). An hourly sweep (`boards::sweep_asks`, one box at a time under a redis lease) deletes expired pending rows and their notifications, and asking the same post again clears the old one first.
+
+Each ask to a post with an account is one `friend_ask` notification whose text is the ask id. Accept, decline and cancel delete it and send `notify_removed`, so every tab drops it.
 
 ### GET /api/anon-chats/:id
 

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
 import { appendPosts, bumpCards, dropFeedPost, dropPost, findPost, framedSince, keepHeld, markThread, pruneCards, stateCards, tailOpen, type ThreadPages, unpostCards } from '@/app/board/patch'
 import { everyThread, freshRound, sharedThreads } from '@/app/board/lists'
-import { getAsks, type GetAsksResponse } from '@/contracts/ask'
+import { ASKS_KEY, type GetAsksResponse } from '@/contracts/ask'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
 import type { GetFeedResponse } from '@/contracts/get-feed'
 import { getMine, getThread, viewThread } from '@/contracts/get-thread'
@@ -27,7 +27,7 @@ export const boardKeys = {
   thread: (board: string, slug: string) => ['board', board, 'thread', slug] as const,
   mine: (board: string, slug: string) => ['board', board, 'mine', slug] as const,
   filters: ['board-filters'] as const,
-  asks: ['board-asks'] as const
+  asks: ASKS_KEY
 }
 
 export function boardColor(hue: number): string {
@@ -246,10 +246,7 @@ export function askedPosts(asks: GetAsksResponse | undefined, board: string, slu
   return new Set((asks?.requests ?? []).filter((item) => !item.incoming && item.board === board && item.slug === slug).map((item) => item.postId))
 }
 
-export function useAsks() {
-  const me = useAtomValue(meAtom)
-  return useQuery({ queryKey: [...boardKeys.asks, me ?? ''], queryFn: getAsks })
-}
+export { useAsks } from '@/infra/use-asks'
 
 function slotsOf(board: string): number | undefined {
   return queryClient.getQueryData<GetBoardsResponse>(boardKeys.boards)?.boards.find((item) => item.slug === board)?.slots

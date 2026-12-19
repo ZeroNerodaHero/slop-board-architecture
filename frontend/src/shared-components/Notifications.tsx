@@ -1,9 +1,14 @@
-import { RiAtLine, RiChat3Line, RiCloseLine, RiHashtag, RiNotification3Line, RiSettings3Line, RiShieldLine, RiUserFollowLine } from '@remixicon/react';
+import { RiAtLine, RiChat3Line, RiCloseLine, RiHashtag, RiNotification3Line, RiSettings3Line, RiShieldLine, RiUserAddLine, RiUserFollowLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { type Notification, roomOf } from '@/infra/api';
+import { openFriendManager } from '@/infra/atoms/ask-atoms';
+import { incomingAsks } from '@/contracts/ask';
+import { acceptRequest, declineRequest } from '@/infra/friend-asks';
+import { useAsks } from '@/infra/use-asks';
+import { Asker, AskerName, postWords } from '@/shared-components/FriendManager';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { dmsAtom, openDm } from '@/infra/atoms/dm-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
@@ -25,6 +30,7 @@ import { store } from '@/infra/store';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { SHEET_CLOSE, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { panelClassName } from '@/shared-components/Panel';
 import { Who } from '@/shared-components/PersonRow';
@@ -55,9 +61,17 @@ const KIND_ICON: Record<NotificationKind, typeof RiUserFollowLine> = {
   dm: RiChat3Line,
   chat: RiHashtag,
   mention: RiAtLine,
-  shield: RiShieldLine
+  shield: RiShieldLine,
+  friend_ask: RiUserAddLine
 };
-const KIND_WORDS: Record<NotificationKind, string> = { follow: 'followed you', dm: '', chat: '', mention: 'mentioned you', shield: 'private messages' };
+const KIND_WORDS: Record<NotificationKind, string> = {
+  follow: 'followed you',
+  dm: '',
+  chat: '',
+  mention: 'mentioned you',
+  shield: 'private messages',
+  friend_ask: 'wants to be friends'
+};
 
 function channelPath(at: { server: string; channel: string }): string {
   const server = encodeURIComponent(at.server);
@@ -107,7 +121,13 @@ function Row({ n, fresh, now, onPick }: RowProps) {
   const inner = (
     <>
       <span className="relative mt-0.5 shrink-0">
-        <Face name={n.name} version={n.avatar} className="h-9 w-9 text-sm" />
+        {n.kind === 'friend_ask' ? (
+          <span className="flex h-9 w-9 items-center justify-center rounded-avatar bg-backgroundTertiary text-textSecondary">
+            <RiUserAddLine aria-hidden size={18} />
+          </span>
+        ) : (
+          <Face name={n.name} version={n.avatar} className="h-9 w-9 text-sm" />
+        )}
         <span
           aria-hidden
           className={cn(
@@ -120,7 +140,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 leading-tight">
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-sm">
-          <Who name={n.name} verified={n.verified} className="max-w-full" />
+          {n.kind === 'friend_ask' ? <span>someone</span> : <Who name={n.name} verified={n.verified} className="max-w-full" />}
           {(n.kind === 'mention' || n.kind === 'shield') && <span className="text-textSecondary">{KIND_WORDS[n.kind]}</span>}
           {(n.kind === 'chat' || n.kind === 'mention') && at && (
             <span className="flex min-w-0 max-w-full items-center gap-1.5 text-textSecondary">
@@ -164,6 +184,9 @@ function Row({ n, fresh, now, onPick }: RowProps) {
       </Tooltip>
     );
   }
+  if (n.kind === 'friend_ask') {
+    return <FriendAskRow n={n} fresh={fresh} now={now} className={className} onPick={onPick} />;
+  }
   if (n.kind === 'dm') {
     return (
       <Tooltip content={tip(`open the chat with ${n.name}`)}>
@@ -196,6 +219,56 @@ function Row({ n, fresh, now, onPick }: RowProps) {
         {inner}
       </Link>
     </Tooltip>
+  );
+}
+
+function FriendAskRow({ n, fresh, now, className, onPick }: { n: Notification; fresh: boolean; now: number; className: string; onPick: () => void }) {
+  const asks = useAsks();
+  const ask = incomingAsks(asks.data).find((a) => a.id === n.text);
+  const open = !!ask || asks.isPending;
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState('');
+  const act = (run: (id: string) => Promise<void>) => {
+    setBusy(true);
+    setFailed('');
+    run(n.text)
+      .catch((err: unknown) => setFailed(err instanceof Error ? err.message : 'could not reach the server'))
+      .finally(() => setBusy(false));
+  };
+  if (!open) return null;
+  return (
+    <div id={`notification-${n.id}`} data-kind={n.kind} data-fresh={fresh || undefined} className={cn(className, 'cursor-default')}>
+      <span className="mt-0.5 shrink-0">
+        <Asker from={{ name: n.name, avatar: n.avatar, verified: n.verified }} />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-1.5 leading-tight">
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-sm">
+          <AskerName from={{ name: n.name, avatar: n.avatar, verified: n.verified }} onPick={onPick} />
+          <button
+            type="button"
+            onClick={() => {
+              onPick();
+              openFriendManager('incoming');
+            }}
+            className="text-textSecondary outline-none hover:text-textPrimary focus-visible:text-primaryBlue"
+          >
+            {KIND_WORDS.friend_ask}
+          </button>
+        </span>
+        <span className="truncate text-xs text-textTertiary">{ask ? `on your post ${postWords(ask)}` : ago(new Date(n.at).toISOString(), now)}</span>
+        {open && (
+          <span className="flex gap-2">
+            <Button id={`notification-${n.id}-no`} size="sm" variant="secondary" disabled={busy || !ask} onClick={() => act(declineRequest)}>
+              decline
+            </Button>
+            <Button id={`notification-${n.id}-yes`} size="sm" variant="primary" disabled={busy || !ask} onClick={() => act(acceptRequest)}>
+              accept
+            </Button>
+          </span>
+        )}
+        <TextNotice id={`notification-${n.id}-error`} text={failed} onClose={() => setFailed('')} />
+      </span>
+    </div>
   );
 }
 
