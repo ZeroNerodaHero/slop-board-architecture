@@ -181,6 +181,10 @@ fn no_answer(e: &reqwest::Error) -> Probe {
     Probe { ok: false, build: None, why: Some(why.to_owned()) }
 }
 
+fn not_run_here() -> Probe {
+    Probe { ok: false, build: None, why: Some("not run here".to_owned()) }
+}
+
 pub(crate) fn stale_builds(info: &NodeInfo, hub_build: &str) -> BTreeMap<String, String> {
     if hub_build.is_empty() || hub_build == "dev" {
         return BTreeMap::new();
@@ -454,6 +458,7 @@ pub(crate) struct Config {
     caddy: Option<String>,
     scale_realtime: bool,
     hub_replicas: BTreeMap<String, u8>,
+    hub_has_services: bool,
     hub_probe_hosts: BTreeMap<String, String>,
     check_source: bool,
     ops_token: Option<String>,
@@ -811,8 +816,9 @@ async fn check_once(app: &App) -> bool {
     let mut set = tokio::task::JoinSet::new();
     for (node, what, url, token) in jobs {
         let http = app.http.clone();
+        let runs_here = node.is_some() || app.cfg.hub_has_services;
         set.spawn(async move {
-            let p = probe(&http, &url, token.as_deref()).await;
+            let p = if runs_here { probe(&http, &url, token.as_deref()).await } else { not_run_here() };
             (node, what, p)
         });
     }
@@ -1294,6 +1300,7 @@ fn config() -> Config {
         caddy: get("CADDY_ADMIN_SOCKET"),
         scale_realtime: get("FLEET_SCALE_REALTIME").as_deref() == Some("1"),
         hub_replicas: hub_replicas(&get),
+        hub_has_services: hub_has_services(&get),
         hub_probe_hosts: list(get("FLEET_HUB_PROBE_HOSTS"), "").iter().filter_map(|p| p.split_once('=')).map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned())).collect(),
         check_source: get("FLEET_CHECK_SOURCE").as_deref() != Some("0"),
         ops_token: get("OPS_TOKEN"),
@@ -1322,6 +1329,10 @@ pub(crate) fn hub_replicas(get: &dyn Fn(&str) -> Option<String>) -> BTreeMap<Str
         out.insert(s.name.to_owned(), n);
     }
     out
+}
+
+pub(crate) fn hub_has_services(get: &dyn Fn(&str) -> Option<String>) -> bool {
+    get("FLEET_HUB_HAS_SERVICES").as_deref() != Some("0")
 }
 
 fn list(v: Option<String>, default: &str) -> Vec<String> {
@@ -1371,6 +1382,9 @@ pub async fn run() -> anyhow::Result<()> {
     tokio::fs::create_dir_all(&cfg.data).await?;
     if cfg.caddy.is_none() {
         log::warn!("no CADDY_ADMIN_SOCKET: fleet tracks health but doesn't change routing");
+    }
+    if !cfg.hub_has_services {
+        log::info!("FLEET_HUB_HAS_SERVICES=0: this hub runs no api, chat or events, so they count as down here without being checked");
     }
     if !cfg.check_source {
         log::warn!("FLEET_CHECK_SOURCE=0: signed requests are accepted from any address");
@@ -1515,6 +1529,7 @@ mod tests {
                 caddy: None,
                 scale_realtime: false,
                 hub_replicas: BTreeMap::new(),
+                hub_has_services: true,
                 hub_probe_hosts: BTreeMap::new(),
                 check_source: true,
                 ops_token: None,
@@ -2151,5 +2166,92 @@ mod tests {
     fn caddy_plan_is_empty_when_nothing_changed() {
         let servers = json!({ "s": { "routes": [ { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "api:4000" } ] } ] } ] } });
         assert!(plan_caddy(&servers, &BTreeMap::new(), &[]).is_empty());
+    }
+
+    type Asked = Arc<std::sync::Mutex<Vec<String>>>;
+
+    async fn fake_network(up: Arc<AtomicBool>) -> (reqwest::Client, Asked) {
+        let asked: Asked = Arc::default();
+        let seen = asked.clone();
+        let answer = move |uri: Uri| {
+            let (seen, up) = (seen.clone(), up.clone());
+            async move {
+                let host = uri.host().unwrap_or_default().to_owned();
+                seen.lock().unwrap().push(format!("{host}:{}", uri.port_u16().unwrap_or(80)));
+                let ok = host == "node.fake" && up.load(Ordering::Relaxed);
+                (if ok { StatusCode::OK } else { StatusCode::BAD_GATEWAY }, Json(json!({ "ok": ok, "build": "v1" })))
+            }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, Router::new().fallback(answer)).await.unwrap() });
+        (reqwest::Client::builder().timeout(PROBE_TIMEOUT).proxy(reqwest::Proxy::http(proxy).unwrap()).build().unwrap(), asked)
+    }
+
+    fn edge_app(dir: &Path, setting: Option<&str>, http: reqwest::Client) -> App {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("registry.tsv"), "pc1\tnode.fake\tKEY=\tyes\t1\tno\t10\n").unwrap();
+        let get = |k: &str| (k == "FLEET_HUB_HAS_SERVICES").then(|| setting.map(str::to_owned)).flatten();
+        let cfg = Config { dir: dir.into(), data: dir.into(), scale_realtime: true, caddy: None, hub_replicas: hub_replicas(&get), hub_has_services: hub_has_services(&get), hub_probe_hosts: BTreeMap::new(), ..config() };
+        let mut fleet = Fleet { hub_replicas: cfg.hub_replicas.clone(), ..Default::default() };
+        fleet.nodes.insert("pc1".into(), NodeInfo { services: ["api", "chat", "events"].map(String::from).into(), ..Default::default() });
+        App {
+            fleet: Arc::new(Mutex::new(fleet)),
+            nonces: Arc::new(Nonces::default()),
+            http: http.clone(),
+            ctl_http: http,
+            kick: Arc::new(tokio::sync::Notify::new()),
+            gate: Arc::new(gate(dir)),
+            db: None,
+            admins: Vec::new(),
+            ready: Arc::new(AtomicBool::new(true)),
+            saving: Arc::new(AtomicBool::new(true)),
+            save_lock: Arc::new(Mutex::new(())),
+            cfg: Arc::new(cfg),
+        }
+    }
+
+    async fn what_the_edge_does(name: &str, setting: Option<&str>) -> (Vec<Value>, BTreeSet<String>) {
+        let dir = std::env::temp_dir().join(format!("fleet-edge-{name}-{}", std::process::id()));
+        let up = Arc::new(AtomicBool::new(true));
+        let (http, asked) = fake_network(up.clone()).await;
+        let app = edge_app(&dir, setting, http);
+        let mut rounds = Vec::new();
+        for round in 0..15 {
+            up.store(!(5..10).contains(&round), Ordering::Relaxed);
+            assert!(check_once(&app).await);
+            let reg = registry(&dir).unwrap();
+            let f = app.fleet.lock().await;
+            let want = f.upstreams(&reg, true);
+            let checks: Vec<Value> = f.hub.iter().chain(&f.nodes["pc1"].checks).map(|(k, c)| json!([k, c.healthy, c.fails, c.passes])).collect();
+            rounds.push(json!({ "down": site_down(&want, f.hub_healthy("api", 1)), "upstreams": want, "checks": checks }));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        let hosts = asked.lock().unwrap().iter().cloned().collect();
+        (rounds, hosts)
+    }
+
+    #[tokio::test]
+    async fn an_edge_without_services_asks_only_its_nodes_and_routes_the_same() {
+        let (as_before, asked_before) = what_the_edge_does("unset", None).await;
+        let (rounds, asked) = what_the_edge_does("none", Some("0")).await;
+        let own = |hosts: &BTreeSet<String>| hosts.iter().filter(|h| !h.starts_with("node.fake:")).cloned().collect::<Vec<_>>();
+        assert_eq!(own(&asked_before), ["api:4000", "chat:4100", "events:4100"], "unset, a hub is still asked for its own services");
+        assert_eq!(own(&asked), Vec::<String>::new(), "the edge looks up services it doesn't run");
+        assert_eq!(asked.len(), 4, "the node's agent, api, chat and events are still asked: {asked:?}");
+        assert_eq!(rounds, as_before, "every round has the same routes, checks and maintenance flag as before");
+        let down: Vec<bool> = rounds.iter().map(|r| r["down"] == json!(true)).collect();
+        assert_eq!(down.iter().enumerate().filter(|(_, d)| **d).map(|(i, _)| i).collect::<Vec<_>>(), [7, 8, 9, 10], "the maintenance page is on while no node answers");
+    }
+
+    #[test]
+    fn only_the_edge_says_it_has_no_services() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let read = |f: &str| std::fs::read_to_string(root.join(f)).unwrap();
+        assert!(read("fleet/edge.yml").contains("FLEET_HUB_HAS_SERVICES: ${FLEET_HUB_HAS_SERVICES:-0}\n"));
+        assert!(!read("fleet/hub.yml").contains("FLEET_HUB_HAS_SERVICES"));
+        let with = |v: Option<&str>| hub_has_services(&|_| v.map(str::to_owned));
+        assert!(!with(Some("0")));
+        assert!(with(None) && with(Some("1")) && with(Some("false")), "anything but 0 checks the hub as always");
     }
 }
