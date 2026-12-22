@@ -156,6 +156,7 @@ pub(crate) struct Check {
 pub(crate) struct Probe {
     pub(crate) ok: bool,
     pub(crate) build: Option<String>,
+    pub(crate) why: Option<String>,
 }
 
 pub(crate) fn read_probe(status: u16, body: &str) -> Probe {
@@ -163,7 +164,21 @@ pub(crate) fn read_probe(status: u16, body: &str) -> Probe {
     let field = |k: &str| v.as_ref().and_then(|v| v.get(k));
     let not_false = |k: &str| field(k).and_then(Value::as_bool) != Some(false);
     let build = field("build").and_then(Value::as_str).filter(|b| !b.is_empty() && b.len() <= 64).map(str::to_owned);
-    Probe { ok: (200..300).contains(&status) && field("ok").and_then(Value::as_bool) == Some(true) && not_false("pages"), build }
+    let good = (200..300).contains(&status);
+    let ok = good && field("ok").and_then(Value::as_bool) == Some(true) && not_false("pages");
+    let why = (!ok).then(|| if good { "not ok".to_owned() } else { format!("status {status}") });
+    Probe { ok, build, why }
+}
+
+fn no_answer(e: &reqwest::Error) -> Probe {
+    let why = if e.is_timeout() {
+        "timeout"
+    } else if e.is_connect() {
+        "couldn't connect"
+    } else {
+        "broken answer"
+    };
+    Probe { ok: false, build: None, why: Some(why.to_owned()) }
 }
 
 pub(crate) fn stale_builds(info: &NodeInfo, hub_build: &str) -> BTreeMap<String, String> {
@@ -754,10 +769,12 @@ async fn probe(http: &reqwest::Client, url: &str, token: Option<&str>) -> Probe 
     match req.send().await {
         Ok(r) => {
             let status = r.status().as_u16();
-            let body = r.text().await.unwrap_or_default();
-            read_probe(status, &body)
+            match r.text().await {
+                Err(e) if (200..300).contains(&status) => no_answer(&e),
+                body => read_probe(status, &body.unwrap_or_default()),
+            }
         }
-        Err(_) => Probe { ok: false, build: None },
+        Err(e) => no_answer(&e),
     }
 }
 
@@ -826,7 +843,10 @@ async fn check_once(app: &App) -> bool {
         let flipped = check.observe(ok, t);
         if flipped {
             changed = true;
-            log::info!("{node} {what} {}", if ok { "up" } else { "down" });
+            match p.why {
+                Some(why) => log::info!("{node} {what} down: {why}"),
+                None => log::info!("{node} {what} up"),
+            }
         }
     }
     {
@@ -1447,6 +1467,119 @@ mod tests {
         let r = parse_registry("pc1\t10.66.0.2\tKEY=\tyes\t1\npc2\t10.66.0.3\tKEY2=\tno\t2\n\nbad\n");
         let behind = |n: Node| Node { priority: NODE_PRIORITY, ..n };
         assert_eq!(r, vec![behind(node("pc1", "10.66.0.2", true)), behind(node("pc2", "10.66.0.3", false))]);
+    }
+
+    thread_local! {
+        static LOGGED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    struct Capture;
+
+    impl log::Log for Capture {
+        fn enabled(&self, m: &log::Metadata) -> bool {
+            m.target() == "api::fleet"
+        }
+
+        fn log(&self, r: &log::Record) {
+            if self.enabled(r.metadata()) {
+                LOGGED.with_borrow_mut(|l| l.push(r.args().to_string()));
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    fn fake_answer(answer: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for mut c in listener.incoming().flatten() {
+                let _ = c.read(&mut [0; 4096]);
+                let _ = c.write_all(answer.as_bytes());
+                open.push(c);
+            }
+        });
+        url
+    }
+
+    fn fake_app(dir: &Path, fleet: Fleet, fakes: BTreeMap<&'static str, String>) -> App {
+        let to_fake = reqwest::Proxy::custom(move |u| Some(u.host_str().and_then(|h| fakes.get(h)).cloned().unwrap_or_else(|| "http://127.0.0.1:1".to_owned())));
+        let http = reqwest::Client::builder().timeout(PROBE_TIMEOUT * 3).redirect(reqwest::redirect::Policy::none()).proxy(to_fake).build().unwrap();
+        App {
+            cfg: Arc::new(Config {
+                dir: dir.to_owned(),
+                data: dir.to_owned(),
+                port: 0,
+                caddy: None,
+                scale_realtime: false,
+                hub_replicas: BTreeMap::new(),
+                hub_probe_hosts: BTreeMap::new(),
+                check_source: true,
+                ops_token: None,
+                targets_token: None,
+                pages: dir.to_owned(),
+                ctl_port: 0,
+                build: "dev".into(),
+                maint_flag: None,
+            }),
+            fleet: Arc::new(Mutex::new(fleet)),
+            nonces: Arc::new(Nonces::default()),
+            ctl_http: http.clone(),
+            http,
+            kick: Arc::new(tokio::sync::Notify::new()),
+            gate: Arc::new(crate::fleet_gate::Gate::new(vec![], vec![], false, dir.join("totp"))),
+            db: None,
+            admins: vec![],
+            ready: Arc::new(AtomicBool::new(false)),
+            saving: Arc::new(AtomicBool::new(true)),
+            save_lock: Arc::new(Mutex::new(())),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_check_that_goes_down_logs_why() {
+        let _ = log::set_logger(&Capture);
+        log::set_max_level(log::LevelFilter::Info);
+        let dir = scratch("why");
+        std::fs::write(dir.join("registry.tsv"), "cut\t10.66.0.2\tK=\tyes\t1\nsick\t10.66.0.3\tK=\tyes\t1\nstall\t10.66.0.4\tK=\tyes\t1\nwell\t10.66.0.5\tK=\tyes\t1\n").unwrap();
+        let fakes = BTreeMap::from([
+            ("api", fake_answer("HTTP/1.1 503 Service Unavailable\r\ncontent-length: 11\r\n\r\n{\"ok\":true}")),
+            ("chat", "http://127.0.0.1:1".to_owned()),
+            ("events", fake_answer("")),
+            ("10.66.0.2", fake_answer("nonsense\r\n\r\n")),
+            ("10.66.0.3", fake_answer("HTTP/1.1 200 OK\r\ncontent-length: 12\r\n\r\n{\"ok\":false}")),
+            ("10.66.0.4", fake_answer("HTTP/1.1 200 OK\r\ncontent-length: 11\r\n\r\n{\"ok\"")),
+            ("10.66.0.5", fake_answer("HTTP/1.1 200 OK\r\ncontent-length: 11\r\n\r\n{\"ok\":true}")),
+        ]);
+        let last_chance = || Check { healthy: true, fails: DOWN_AFTER - 1, ..Default::default() };
+        let mut fleet = Fleet::default();
+        for s in ["api", "chat", "events"] {
+            fleet.hub.insert(s.into(), last_chance());
+        }
+        for n in ["cut", "sick", "stall"] {
+            fleet.nodes.insert(n.into(), NodeInfo { agent: last_chance(), ..Default::default() });
+        }
+        fleet.nodes.insert("well".into(), NodeInfo { agent: Check { passes: UP_AFTER - 1, ..Default::default() }, ..Default::default() });
+        let app = fake_app(&dir, fleet, fakes);
+        LOGGED.with_borrow_mut(Vec::clear);
+        assert!(check_once(&app).await);
+        let mut lines: Vec<String> = LOGGED.with_borrow(|l| l.iter().filter(|l| l.contains(" down") || l.contains(" up")).cloned().collect());
+        lines.sort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            lines,
+            [
+                "cut @agent down: broken answer",
+                "hub api down: status 503",
+                "hub chat down: couldn't connect",
+                "hub events down: timeout",
+                "sick @agent down: not ok",
+                "stall @agent down: timeout",
+                "well @agent up",
+            ]
+        );
     }
 
     #[test]
