@@ -2422,6 +2422,8 @@ fn landed_gate(app: App) -> crate::slot_ctl::Landed {
     })
 }
 
+const CHANGED_WAIT: Duration = Duration::from_secs(20);
+
 fn changed_gate(hooks: reqwest::Client, repo: Arc<Mutex<crate::monitor_git::Repo>>, versions_from: Option<String>) -> crate::slot_ctl::Changed {
     Arc::new(move |from: Vec<String>, version: String| {
         let (hooks, repo, versions_from) = (hooks.clone(), repo.clone(), versions_from.clone());
@@ -2430,7 +2432,8 @@ fn changed_gate(hooks: reqwest::Client, repo: Arc<Mutex<crate::monitor_git::Repo
             let (mut admin, mut blog) = (false, false);
             for on in &from {
                 let (old, new) = if crate::live_follow::newer(on, &version) { (&version, on) } else { (on, &version) };
-                let diff = match repo.lock().await.compare(&hooks, &git_of(base), base, old, new).await {
+                let compared = async { repo.lock().await.compare(&hooks, &git_of(base), base, old, new).await };
+                let diff = match tokio::time::timeout(CHANGED_WAIT, compared).await.unwrap_or_else(|_| Err("no answer in time".into())) {
                     Ok(compared) => crate::live_follow::diff_of(&compared),
                     Err(e) => {
                         log::warn!("{}", no_compare(old, new, &e, ""));
@@ -6460,6 +6463,11 @@ mod tests {
     }
 
     async fn by_hand(app: &App, version: &str) -> u16 {
+        let (client, live) = (app.hooks.clone(), app.cfg.live.live_url.clone());
+        app.slots.set_released(Arc::new(move |_| {
+            let (client, live) = (client.clone(), live.clone());
+            Box::pin(async move { crate::slot_ctl::Seen { released: Ok(()), main_on: api_health(&client, &live).await.ok().as_ref().and_then(health_version) } })
+        }));
         app.slots.set_changed(changed_gate(app.hooks.clone(), Arc::default(), app.cfg.versions_from.as_deref().map(|base| base.replace("/repos/o/r", "/repos/o/hand"))));
         let stats = serve(router(app.clone())).await;
         let res = reqwest::Client::new().post(format!("{stats}/api/monitor/slots/promote")).header("cookie", reader(app)).json(&json!({ "version": version, "voice": false })).send().await.unwrap();
@@ -6627,6 +6635,161 @@ mod tests {
             assert_eq!((fake.lock().unwrap().live.as_str(), owed(&app)), (last, json!({})));
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    fn pair(fake: &Arc<std::sync::Mutex<FakeSite>>, spec: &'static str, path: &str) {
+        fake.lock().unwrap().hand_pairs.insert(spec, vec![file(path, "modified")]);
+    }
+
+    fn compare_fails(fake: &Arc<std::sync::Mutex<FakeSite>>, on: bool) {
+        fake.lock().unwrap().hand_answers = (on.then_some(500), None, 0);
+    }
+
+    async fn token_deploys(app: &App, version: &str, services: &[&str]) -> u16 {
+        let stats = serve(router(app.clone())).await;
+        reqwest::Client::new().post(format!("{stats}/api/monitor/slots/deploy")).bearer_auth(DEPLOY_TOKEN).json(&json!({ "slot": "main", "version": version, "services": services })).send().await.unwrap().status().as_u16()
+    }
+
+    fn all_runs(fake: &Arc<std::sync::Mutex<FakeSite>>) -> Vec<String> {
+        fake.lock().unwrap().runs.iter().map(|r| format!("{} {}{}{}", r["version"].as_str().unwrap_or(""), r["by"].as_str().unwrap_or("hand"), if r["rollback"] == true { " rollback" } else { "" }, if sent_services(r).contains(&"admin-web".to_owned()) { " +admin" } else { "" })).collect()
+    }
+
+    async fn moved_back_in_the_check(name: &str, by_hand_first: bool, v902_changes: &'static str, no_answer: bool, moved: bool) {
+        let fake = site("v901", "v900");
+        pair(&fake, "v900...v901", ADMIN);
+        pair(&fake, "v901...v902", v902_changes);
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, name);
+        slots_again(&mut app, &dir, &base);
+        {
+            let live = &mut Arc::get_mut(&mut app.cfg).unwrap().live;
+            live.settle = Duration::from_millis(150);
+            live.tries = 10;
+        }
+        app.slots.put_on_for_test("main", "v900");
+        if by_hand_first {
+            promote_by_hand(&app, "v901").await;
+        } else {
+            next_live(&app, &fake, "v901", ADMIN, STEP_FAILED).await;
+        }
+        assert_eq!(owed(&app), json!({ "admin": "v901" }));
+        {
+            let mut f = fake.lock().unwrap();
+            f.news_down = true;
+            f.asked.clear();
+        }
+        compare_fails(&fake, no_answer);
+        let person = async {
+            first_news(&fake).await;
+            if moved {
+                promote_by_hand(&app, "v901").await;
+            }
+        };
+        let (sent, ()) = tokio::join!(next_live(&app, &fake, "v902", v902_changes, None), person);
+        assert!(sent.contains(&"admin-web".to_owned()));
+        let runs = all_runs(&fake);
+        let debt = owed(&app);
+        fake.lock().unwrap().news_down = false;
+        compare_fails(&fake, false);
+        let sent = next_live(&app, &fake, "v903", API, None).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        let admin_went_back = runs.last().unwrap().ends_with("rollback +admin");
+        assert!(!admin_went_back || sent.contains(&"admin-web".to_owned()), "admin is back on v900, live is on v903 and nothing is owed: {runs:?} {debt}");
+    }
+
+    #[tokio::test]
+    async fn a_refused_promote_by_hand_in_the_check_keeps_the_debt_a_failed_rollback_needs() {
+        for person in [false, true] {
+            let fake = site("v902", "v901");
+            pair(&fake, "v902...v903", API);
+            let base = fake_site(fake.clone()).await;
+            let (mut app, dir) = live_app(&fake, &base, &format!("left-out-refused-{person}"));
+            slots_again(&mut app, &dir, &base);
+            {
+                let live = &mut Arc::get_mut(&mut app.cfg).unwrap().live;
+                live.settle = Duration::from_millis(150);
+                live.tries = 10;
+            }
+            app.slots.put_on_for_test("main", "v901");
+            fake.lock().unwrap().news_down = true;
+            let moves = async {
+                first_news(&fake).await;
+                if person {
+                    {
+                        let mut f = fake.lock().unwrap();
+                        f.refusal = None;
+                        f.answers.push_back((false, 503, 100));
+                    }
+                    assert_eq!(by_hand(&app, "v903").await, 503);
+                }
+                let mut f = fake.lock().unwrap();
+                f.refusal = Some("the main deploy is done but admin did not deploy");
+                f.answers.push_back((true, 503, 0));
+            };
+            tokio::join!(next_live(&app, &fake, "v902", ADMIN, None), moves);
+            let (runs, debt) = (all_runs(&fake), owed(&app));
+            fake.lock().unwrap().news_down = false;
+            let sent = next_live(&app, &fake, "v904", API, None).await;
+            assert!(sent.contains(&"admin-web".to_owned()), "person {person}: admin still runs v902, live came from v901: {runs:?} {debt}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_older_admin_by_token_does_not_pay_a_newer_one_left_out_by_hand() {
+        let fake = site("v902", "v901");
+        pair(&fake, "v902...v905", ADMIN);
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, "left-out-token");
+        slots_again(&mut app, &dir, &base);
+        next_live(&app, &fake, "v902", ADMIN, STEP_FAILED).await;
+        promote_by_hand(&app, "v905").await;
+        assert_eq!(token_deploys(&app, "v903", &["admin-web", "admin-api"]).await, 200);
+        let sent = next_live(&app, &fake, "v906", API, None).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(sent.contains(&"admin-web".to_owned()), "admin is on v903, the change of v905 never goes");
+    }
+
+    #[tokio::test]
+    async fn a_debt_out_of_tries_goes_with_the_next_version_when_a_promote_by_hand_cannot_be_compared() {
+        let fake = site("v902", "v902");
+        compare_fails(&fake, true);
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, "left-out-tries");
+        slots_again(&mut app, &dir, &base);
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "main": { "version": "v902", "by": "auto", "at": "2026-12-22T00:00:00+00:00" } }, "owed": { "admin": { "version": "v898", "tries": 4, "at": Utc::now().to_rfc3339() } } }).to_string()).unwrap();
+        promote_by_hand(&app, "v905").await;
+        let sent = next_live(&app, &fake, "v906", API, None).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(sent.contains(&"admin-web".to_owned()), "v905 may have changed admin, v906 went with {sent:?}");
+    }
+
+    #[tokio::test]
+    async fn a_promote_by_hand_after_live_moved_outside_stats_still_owes_admin() {
+        let mut lost = vec![];
+        for to in ["v901", "v902"] {
+            let fake = site("v903", "v903");
+            pair(&fake, "v901...v902", API);
+            pair(&fake, "v901...v903", ADMIN);
+            pair(&fake, "v902...v903", ADMIN);
+            let base = fake_site(fake.clone()).await;
+            let (mut app, dir) = live_app(&fake, &base, &format!("left-out-outside-{to}"));
+            slots_again(&mut app, &dir, &base);
+            app.slots.put_on_for_test("main", "v901");
+            promote_by_hand(&app, to).await;
+            let sent = next_live(&app, &fake, "v904", API, None).await;
+            let _ = std::fs::remove_dir_all(&dir);
+            if !sent.contains(&"admin-web".to_owned()) {
+                lost.push(to);
+            }
+        }
+        assert!(lost.is_empty(), "admin runs v903, v904 took it out again, not sent after {lost:?}");
+    }
+
+    #[tokio::test]
+    async fn a_move_back_by_hand_during_the_check_never_loses_an_older_admin_debt() {
+        let one = |i: usize, by_hand_first: bool, path: &'static str, no_answer: bool, moved: bool| async move { moved_back_in_the_check(&format!("left-out-mid-check-{i}"), by_hand_first, path, no_answer, moved).await };
+        tokio::join!(one(0, false, API, false, true), one(1, true, API, false, true), one(2, true, API, true, true), one(3, true, ADMIN, false, true), one(4, false, ADMIN, false, true), one(5, true, API, false, false), one(6, true, ADMIN, false, false));
     }
 
     const UNDONE: &str = "v902 rolled back, waits for a newer beta or a promote";
@@ -7009,6 +7172,7 @@ mod tests {
     async fn a_check_picked_up_after_a_restart_never_undoes_a_later_promote() {
         for (i, (by_hand_to, during)) in [("v903", false), ("v903", true), ("v902", true), ("v901", true)].into_iter().enumerate() {
             let (fake, app, dir, _) = cut_off(&format!("cut-person-{i}"), vec![BROKEN]).await;
+            app.slots.set_released(Arc::new(|_| Box::pin(async { crate::slot_ctl::Seen { released: Ok(()), main_on: Some("v901".into()) } })));
             if !during {
                 promote_by_hand(&app, by_hand_to).await;
             }

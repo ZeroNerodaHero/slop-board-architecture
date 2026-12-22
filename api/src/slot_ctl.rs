@@ -257,7 +257,7 @@ struct Disk {
 }
 
 impl Disk {
-    fn owe(&mut self, plan: &Plan, rollback: bool) {
+    fn owe(&mut self, plan: &Plan, rollback: bool, by_hand: bool) {
         let sides = sides_of(&plan.services);
         if rollback {
             for side in sides {
@@ -267,7 +267,7 @@ impl Disk {
             }
             return;
         }
-        self.owed.retain(|_, debt| !debt.done);
+        self.owed.retain(|side, debt| !debt.done || (by_hand && !sides.contains(&side.as_str())));
         for side in sides {
             let debt = self.owed.entry(side.to_owned()).and_modify(|debt| debt.kept_unsure = true).or_insert_with(|| Debt { version: plan.version.clone(), ..Debt::default() });
             debt.sent = plan.version.clone();
@@ -277,28 +277,32 @@ impl Disk {
         }
     }
 
-    fn owe_left_out(&mut self, plan: &Plan) -> Vec<&'static str> {
+    fn owe_left_out(&mut self, plan: &Plan) -> Vec<(&'static str, Option<Debt>)> {
         let sent = sides_of(&plan.services);
-        let new: Vec<&str> = SIDES.into_iter().filter(|side| !sent.contains(side) && !self.owed.contains_key(*side)).collect();
-        for side in &new {
-            self.owed.insert((*side).to_owned(), Debt { version: plan.version.clone(), ..Debt::default() });
+        let mut before = vec![];
+        for side in SIDES.into_iter().filter(|side| !sent.contains(side)) {
+            let was = self.owed.get(side).cloned();
+            let mut debt = was.clone().unwrap_or_default();
+            if was.is_none() || debt.done || newer(&plan.version, &debt.version) {
+                debt.version = plan.version.clone();
+            }
+            if debt.done {
+                debt.sent.clear();
+            }
+            debt.done = false;
+            debt.tries = 0;
+            self.owed.insert(side.to_owned(), debt);
+            before.push((side, was));
         }
-        new
+        before
     }
 
-    fn left_out_checked(&mut self, plan: &Plan, new: &[&str], changed: &[&str]) {
-        let sent = sides_of(&plan.services);
-        for side in SIDES.into_iter().filter(|side| !sent.contains(side)) {
-            if !changed.contains(&side) {
-                if new.contains(&side) {
-                    self.owed.remove(side);
-                }
-            } else if let Some(debt) = self.owed.get_mut(side) {
-                debt.tries = 0;
-                if newer(&plan.version, &debt.version) {
-                    debt.version = plan.version.clone();
-                }
-            }
+    fn left_out_checked(&mut self, before: &[(&'static str, Option<Debt>)], changed: &[&str]) {
+        for (side, was) in before.iter().filter(|(side, _)| !changed.contains(side)) {
+            match was {
+                Some(debt) => self.owed.insert((*side).to_owned(), debt.clone()),
+                None => self.owed.remove(*side),
+            };
         }
     }
 
@@ -820,9 +824,10 @@ fn left_from(main: Option<&Current>, pages: Option<&str>) -> Option<Vec<String>>
     if main.is_some_and(|c| !c.settled()) {
         return None;
     }
-    let mut on: Vec<String> = [main.map(|c| c.version.as_str()), pages].into_iter().flatten().filter(|v| vnum(v).is_some()).map(str::to_owned).collect();
-    on.dedup();
-    (!on.is_empty()).then_some(on)
+    let pages = pages.filter(|v| vnum(v).is_some())?;
+    let mut on = vec![pages.to_owned()];
+    on.extend(main.map(|c| c.version.clone()).filter(|v| vnum(v).is_some() && v != pages));
+    Some(on)
 }
 
 fn ask_changed(ctl: &Ctl, main: Option<&Current>, pages: Option<&str>, version: &str) -> Option<tokio::task::JoinHandle<Option<Vec<&'static str>>>> {
@@ -865,7 +870,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
         ctl.save(&start, |disk| {
             if plan.op == "promote" {
                 disk.raise_live_top(&asked);
-                disk.owe(&plan, extra.rollback);
+                disk.owe(&plan, extra.rollback, by_hand);
             }
             if by_hand {
                 left_out = disk.owe_left_out(&plan);
@@ -900,7 +905,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                         disk.run_ended(&plan, extra.rollback, "");
                     }
                     if let Some(changed) = &changed {
-                        disk.left_out_checked(&plan, &left_out, changed);
+                        disk.left_out_checked(&left_out, changed);
                     }
                     disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), services, came_from: before.map(|c| c.version).unwrap_or_default(), ..Current::default() });
                 });
@@ -973,7 +978,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                         disk.run_ended(&plan, extra.rollback, &error);
                     }
                     if let Some(changed) = &changed {
-                        disk.left_out_checked(&plan, &left_out, changed);
+                        disk.left_out_checked(&left_out, changed);
                     }
                     disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), failed: !timed_out, timed_out, asked, ..Current::default() });
                 });
@@ -2802,9 +2807,10 @@ mod tests {
         let failed = Current { failed: true, ..on("v902") };
         let known = |list: &[&str]| Some(list.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>());
         for (main, pages, want) in [
-            (Some(on("v902")), None, known(&["v902"])),
+            (Some(on("v902")), None, None),
+            (Some(on("v902")), Some("dev"), None),
             (Some(on("v902")), Some("v902"), known(&["v902"])),
-            (Some(on("v902")), Some("v901"), known(&["v902", "v901"])),
+            (Some(on("v902")), Some("v901"), known(&["v901", "v902"])),
             (None, Some("v901"), known(&["v901"])),
             (Some(on("")), Some("v901"), known(&["v901"])),
             (None, None, None),
@@ -2822,20 +2828,33 @@ mod tests {
     }
 
     #[test]
-    fn a_debt_from_before_a_promote_by_hand_stays_and_a_new_change_gets_its_own_tries() {
+    fn a_debt_from_before_a_promote_by_hand_comes_back_as_it_was_unless_the_side_changed() {
         let plan = |version: &str, services: &[&str]| Plan { op: "promote", slot: "main".into(), version: version.into(), services: services.iter().map(|s| (*s).to_owned()).collect() };
-        let old = Debt { version: "v902".into(), tries: 4, at: "2026-12-22T00:00:00+00:00".into(), ..Debt::default() };
-        let disk = || Disk { owed: [("admin".to_owned(), old.clone())].into(), ..Disk::default() };
-        let mut d = disk();
-        assert_eq!(d.owe_left_out(&plan("v905", &["api"])), ["blog"]);
-        d.left_out_checked(&plan("v905", &["api"]), &["blog"], &[]);
-        assert_eq!(d.owed, disk().owed, "nothing changed, so nothing is touched");
-        d.left_out_checked(&plan("v905", &["api"]), &[], &["admin"]);
-        assert_eq!((d.owed["admin"].version.as_str(), d.owed["admin"].tries), ("v905", 0), "v903 no longer pays it");
-        d.left_out_checked(&plan("v901", &["api"]), &[], &["admin"]);
-        assert_eq!(d.owed["admin"].version, "v905");
+        let open = Debt { version: "v902".into(), tries: 4, sent: "v902".into(), at: "2026-12-22T00:00:00+00:00".into(), kept_unsure: true, ..Debt::default() };
+        let paid = Debt { version: "v902".into(), done: true, carried: true, kept_unsure: true, ..Debt::default() };
+        for old in [open, paid] {
+            for (version, since) in [("v905", "v905"), ("v901", if old.done { "v901" } else { "v902" })] {
+                let start = || Disk { owed: [("admin".to_owned(), old.clone())].into(), ..Disk::default() };
+                let mut d = start();
+                let plan = plan(version, &["api"]);
+                d.owe(&plan, false, true);
+                let before = d.owe_left_out(&plan);
+                let debt = d.owed["admin"].clone();
+                assert_eq!((debt.version.as_str(), debt.tries, debt.done, debt.carried, debt.kept_unsure), (since, 0, false, old.carried, true), "{version}");
+                assert_eq!(d.owed["blog"].version, version);
+                d.left_out_checked(&before, &["admin"]);
+                assert_eq!((d.owed.get("admin"), d.owed.get("blog")), (Some(&debt), None), "{version}");
+                let mut d = start();
+                d.owe(&plan, false, true);
+                let before = d.owe_left_out(&plan);
+                d.left_out_checked(&before, &[]);
+                assert_eq!(d.owed, start().owed, "{version}");
+            }
+        }
         let mut d = Disk::default();
-        assert_eq!(d.owe_left_out(&plan("v905", &["api", "admin-web"])), ["blog"], "admin went, so it is not left out");
+        let sent = plan("v905", &["api", "admin-web"]);
+        d.owe(&sent, false, true);
+        assert_eq!(d.owe_left_out(&sent).iter().map(|(side, _)| *side).collect::<Vec<_>>(), ["blog"], "admin went, so it is not left out");
     }
 
     #[tokio::test]
