@@ -1743,7 +1743,7 @@ fn notify_line(s: &ChatState, server: &str, room: &str, actor: Uuid, text: &str,
 
 type Tagged = (Arc<str>, Result<Event, u64>);
 
-async fn follow(s: &ChatState, server: &str, channel: &str, ip: &str, tx: &mpsc::UnboundedSender<Tagged>, joined: &mut Vec<Arc<str>>, leases: &mut Vec<Lease>) -> bool {
+async fn follow(s: &ChatState, server: &str, channel: &str, ip: &str, tx: &mpsc::Sender<Tagged>, joined: &mut Vec<Arc<str>>, leases: &mut Vec<Lease>) -> bool {
     if joined.iter().any(|c| c.as_ref() == channel) {
         return true;
     }
@@ -1762,7 +1762,7 @@ async fn follow(s: &ChatState, server: &str, channel: &str, ip: &str, tx: &mpsc:
                     Err(broadcast::error::RecvError::Closed) => return,
                 },
             };
-            if tx.send((channel.clone(), event)).is_err() {
+            if tx.send((channel.clone(), event)).await.is_err() {
                 return;
             }
         }
@@ -1822,7 +1822,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
             return;
         }
     };
-    let (tx, mut rx) = mpsc::unbounded_channel::<Tagged>();
+    let (tx, mut rx) = mpsc::channel::<Tagged>(crate::rt::OUT_QUEUE);
     let mut joined: Vec<Arc<str>> = Vec::new();
     let mut leases: Vec<Lease> = Vec::new();
     for channel in &channels {
@@ -3476,6 +3476,69 @@ mod tests {
         assert_eq!(frames[0]["type"], "ready");
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&rig.pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = $1").bind(owner).execute(&rig.pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_slow_reader_of_every_channel_is_told_what_it_missed() {
+        use futures_util::StreamExt;
+
+        use crate::auth::tests::row;
+
+        const SAID: usize = 8000;
+        let rig = rig().await;
+        let run = std::process::id();
+        let server = format!("slow{run}");
+        let owner_name = format!("slowowner{run}");
+        let owner = row(&rig.pool, &owner_name, Some("h")).await;
+        sqlx::query("INSERT INTO groups (name, badge, color, created_by_id) VALUES ($1, 'S', '#ffffff', $2)").bind(&server).bind(owner).execute(&rig.pool).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, created_by_id, position, kind, home) VALUES ($1, 'general', $2, 0, 'text', true)").bind(&server).bind(owner).execute(&rig.pool).await.unwrap();
+        let room = format!("{server}/general");
+        let cookie = cookie_of(&rig.pool, owner, &owner_name).await;
+
+        let mut ask = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(format!("ws://{}/chat/{server}/{EVERY_CHANNEL}", rig.addr)).unwrap();
+        ask.headers_mut().insert("cookie", cookie.parse().unwrap());
+        let (mut ws, _) = tokio_tungstenite::connect_async(ask).await.unwrap();
+        futures_util::SinkExt::send(&mut ws, tokio_tungstenite::tungstenite::Message::text(r#"{"type":"hello"}"#)).await.unwrap();
+        let joined = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("the count of a join").unwrap().unwrap();
+        assert!(joined.to_text().unwrap().contains("count"), "{joined}");
+
+        let pad = "x".repeat(1400);
+        let mut sent = 0;
+        while sent < SAID {
+            let mut pipe = redis::pipe();
+            for n in sent..sent + 100 {
+                pipe.xadd(room_key(&room), "*", &[("from", "bob"), ("text", format!("{n} {pad}").as_str()), ("v", "0")]).ignore();
+            }
+            let _: () = pipe.query_async(&mut rig.redis.clone()).await.unwrap();
+            sent += 100;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+
+        let mut got: Vec<usize> = Vec::new();
+        let mut missed = 0;
+        while got.last() != Some(&(SAID - 1)) {
+            let frame = tokio::time::timeout(Duration::from_secs(8), ws.next()).await.expect("the last line arrives").unwrap().unwrap();
+            let tokio_tungstenite::tungstenite::Message::Text(text) = frame else { continue };
+            let frame: serde_json::Value = serde_json::from_str(&text).unwrap();
+            match frame["type"].as_str() {
+                Some("message") => got.push(frame["text"].as_str().unwrap().split(' ').next().unwrap().parse().unwrap()),
+                Some("error") => {
+                    let said = frame["error"].as_str().unwrap();
+                    missed += said.strip_prefix("missed ").and_then(|s| s.strip_suffix(" lines")).unwrap_or_else(|| panic!("{said}")).parse::<usize>().unwrap();
+                }
+                _ => {}
+            }
+        }
+        println!("{} lines arrived, {missed} missed", got.len());
+        let _: () = rig.redis.clone().del(room_key(&room)).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&rig.pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(owner).execute(&rig.pool).await.unwrap();
+
+        assert!(missed > 0, "a paused reader had all {} lines queued for it", got.len());
+        assert_eq!(got.len() + missed, SAID, "every line arrives or is counted as missed");
+        assert!(got.windows(2).all(|w| w[0] < w[1]), "in order, once each");
     }
 
     fn account_who(name: &str, id: Uuid) -> Who {
