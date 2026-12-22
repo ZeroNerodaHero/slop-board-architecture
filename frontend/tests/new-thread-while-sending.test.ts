@@ -10,7 +10,7 @@ import ts from 'typescript'
 const PROBES: Record<string, string> = {
   '/AttachMenu.tsx': 'export const AttachMenu = () => null',
   '/Tooltip.tsx': 'export const Tooltip = ({ children }) => children',
-  '/thread-preview.tsx': 'export const ThreadPreview = () => null'
+  '/thread-preview.tsx': 'export const ThreadPreview = (props) => { globalThis.preview = props; return null }'
 }
 
 registerHooks({
@@ -92,6 +92,26 @@ Object.assign(globalThis, {
   document: { ...page, documentElement, body: nodeOf('body'), querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, visibilityState: 'visible' }
 })
 
+let said = ''
+class FakeRecorder {
+  static isTypeSupported = () => true
+  state = 'inactive'
+  mimeType = 'audio/webm'
+  ondataavailable: (e: { data: Blob }) => void = nothing
+  onstop: () => void = nothing
+  start = () => void (this.state = 'recording')
+  stop = () => {
+    this.state = 'inactive'
+    const data = new Blob([said], { type: this.mimeType })
+    setTimeout(() => {
+      this.ondataavailable({ data })
+      this.onstop()
+    }, 5)
+  }
+}
+Object.assign(globalThis, { MediaRecorder: FakeRecorder })
+Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [], getAudioTracks: () => [] }) } })
+
 const { QueryClientProvider } = await import('@tanstack/react-query')
 const { Provider } = await import('jotai')
 const { createElement, useLayoutEffect, useState } = await import('react')
@@ -100,7 +120,7 @@ const { createRoot } = await import('react-dom/client')
 const { MemoryRouter, useLocation } = await import('react-router-dom')
 const { NewThreadDialog } = await import('../src/app/board/compose.tsx')
 const { dropDraft, readDrafts, resumeLater, saveDraft } = await import('../src/app/board/drafts.ts')
-const { keptFile } = await import('../src/app/board/kept-files.ts')
+const { keptClip, keptFile } = await import('../src/app/board/kept-files.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
@@ -116,6 +136,7 @@ const board = { shown: false, path: '', show: nothing as (open: boolean) => void
 let leave: () => void = nothing
 let uploads = 0
 const posted: Record<string, unknown>[] = []
+const voices: string[] = []
 let answer: (ok: boolean) => void = nothing
 let refusal: Record<string, unknown> = { error: 'slow down' }
 let holdUpload: Promise<void> | null = null
@@ -123,6 +144,11 @@ let holdUpload: Promise<void> | null = null
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   if (!String(input).endsWith('/threads')) await holdUpload
+  if (String(input).includes('/board-audio')) {
+    const heard = await new Response(init?.body).text()
+    voices.push(heard)
+    return reply({ id: `voice-${heard}` })
+  }
   if (!String(input).endsWith('/threads')) return reply({ id: `up-${(uploads += 1)}` })
   posted.push(JSON.parse(String(init?.body)))
   const ok = await new Promise<boolean>((done) => (answer = done))
@@ -200,6 +226,7 @@ async function close() {
 
 beforeEach(() => {
   posted.length = 0
+  voices.length = 0
   uploads = 0
   holdUpload = null
   refusal = { error: 'slow down' }
@@ -544,4 +571,177 @@ test('an upload that ends late adds its picture id to the newer copy and nothing
   assert.equal(readDrafts()[0]!.media[0]!.id, 'up-1')
   leave()
   assert.equal(words(id), 'newer')
+})
+
+const hasVoice = () => (globalThis as unknown as { preview: { tiles: { key: string }[] } }).preview.tiles.some((tile) => tile.key === 'voice')
+const speak = async (what: string) => {
+  said = what
+  press('thread-voice')
+  await until(hasVoice)
+}
+const record = async (what: string) => {
+  await speak(what)
+  press('thread-voice-stop')
+  await wait(40)
+}
+const newBlank = () => {
+  press('thread-tab-drafts')
+  press('thread-blank')
+}
+const idOf = (subject: string) => readDrafts().find((draft) => draft.subject === subject)!.id
+const heardIn = async (id: string) => keptClip(id)?.blob.text()
+const withClip = async () => {
+  saveOther()
+  await record('a')
+  await fill()
+}
+
+for (const [to, go] of [['another draft', () => resume('other')], ['new blank', newBlank]] as const) {
+  test(`a clip stays with its draft when ${to} is opened, and comes back with it`, async () => {
+    await withClip()
+    go()
+    assert.equal(hasVoice(), false)
+    resume(idOf('hello'))
+    assert.equal(hasVoice(), true)
+    await start()
+    assert.equal(posted[0]?.audioId, 'voice-a')
+    answer(false)
+    await wait(50)
+  })
+}
+
+test('a clip never goes out with another draft', async () => {
+  await withClip()
+  resume('other')
+  await pick('two.png')
+  await start()
+  assert.equal(posted[0]?.text, 'theirs')
+  assert.equal(posted[0]?.audioId, undefined)
+  assert.deepEqual(voices, [])
+  answer(true)
+  await until(() => board.path === '/board/tech/made')
+  assert.equal(await heardIn(idOf('hello')), 'a')
+})
+
+test('two drafts keep a clip each', async () => {
+  await withClip()
+  newBlank()
+  await record('b')
+  await pick('two.png')
+  type('thread-subject', 'second')
+  resume(idOf('hello'))
+  assert.equal(await heardIn(idOf('second')), 'b')
+  resume(idOf('second'))
+  await start()
+  assert.equal(posted[0]?.audioId, 'voice-b')
+  answer(false)
+  await wait(50)
+  assert.equal(await heardIn(idOf('hello')), 'a')
+})
+
+test('a clip is still there after the box closes and opens again', async () => {
+  await withClip()
+  board.show(false)
+  board.show(true)
+  assert.equal(hasVoice(), false)
+  resume(idOf('hello'))
+  assert.equal(hasVoice(), true)
+})
+
+test('a recording that still runs is kept with its own draft', async () => {
+  saveOther()
+  await fill()
+  press('thread-add-more')
+  await speak('a')
+  resume('other')
+  assert.equal(hasVoice(), false)
+  await wait(40)
+  assert.equal(hasVoice(), false)
+  assert.equal(await heardIn(idOf('hello')), 'a')
+  assert.equal(notice(), undefined)
+})
+
+test('a removed clip does not come back', async () => {
+  await withClip()
+  resume('other')
+  resume(idOf('hello'))
+  press('thread-clear-media')
+  resume('other')
+  resume(idOf('hello'))
+  assert.equal(hasVoice(), false)
+})
+
+test('a clip is let go when its draft is deleted', async () => {
+  await withClip()
+  resume('other')
+  const id = idOf('hello')
+  assert.equal(await heardIn(id), 'a')
+  dropDraft(id)
+  await wait(10)
+  assert.equal(keptClip(id), undefined)
+})
+
+for (const where of ['its own box', 'another draft open', 'a closed box', 'a box opened again on it'] as const) {
+  test(`a clip is let go when its draft is posted, with ${where}`, async () => {
+    await withClip()
+    await until(() => drafts().length === 2)
+    const id = idOf('hello')
+    await start()
+    type('thread-text', 'first and more')
+    if (where === 'another draft open') resume('other')
+    if (where === 'a closed box' || where === 'a box opened again on it') await close()
+    if (where === 'a box opened again on it') {
+      board.show(true)
+      resume(id)
+      assert.equal(hasVoice(), true)
+    }
+    answer(true)
+    await wait(100)
+    if (where === 'a box opened again on it') assert.equal(hasVoice(), false)
+    assert.equal(posted[0]?.audioId, 'voice-a')
+    assert.equal(words(id), 'first and more')
+    assert.equal(keptClip(id), undefined)
+    leave()
+    assert.equal(keptClip(id), undefined)
+  })
+}
+
+test('a clip survives a send that fails after the box closed or switched', async () => {
+  for (const go of [close, async () => resume('other')]) {
+    await withClip()
+    await start()
+    const id = idOf('hello')
+    await go()
+    answer(false)
+    await wait(100)
+    assert.equal(await heardIn(id), 'a')
+    leave()
+    dropDraft(id)
+    made.length = 0
+    open()
+  }
+})
+
+test('a clip in a box with nothing else waits for the next blank box and stays out of drafts', async () => {
+  saveOther()
+  await record('a')
+  newBlank()
+  assert.equal(hasVoice(), true)
+  resume('other')
+  assert.equal(hasVoice(), false)
+  assert.deepEqual(drafts(), [['other', 'theirs']])
+  newBlank()
+  assert.equal(hasVoice(), true)
+})
+
+test('going back to the open draft leaves a running recording alone', async () => {
+  await fill()
+  await until(() => drafts().length === 1)
+  press('thread-add-more')
+  await speak('a')
+  resume(idOf('hello'))
+  assert.equal(hasVoice(), true)
+  press('thread-voice-stop')
+  await wait(40)
+  assert.equal(hasVoice(), true)
 })

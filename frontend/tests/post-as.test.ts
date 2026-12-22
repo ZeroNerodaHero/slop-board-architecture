@@ -346,11 +346,12 @@ test('the composers take asAccount and asName only from the check, last, after t
 test('a stopped send keeps the voice clip, and a gone box keeps its text and still says why', () => {
   const caught = /\} catch \(err\) \{\n      const changed = postAsChanged\(err\)[\s\S]*?\n    \} finally/.exec(compose)?.[0] ?? ''
   assert.match(caught, /if \(changed && !\(err instanceof PostAsChanged\)\) freshMe\(\)/)
-  assert.match(caught, /if \(clip\) recorder\.restore\(clip\)/)
+  assert.match(caught, /if \(clip && here\.current\) recorder\.restore\(clip\)/)
   assert.match(caught, /if \(!here\.current && mode === 'reply'\) strand\(changed \? CHANGED : failureOf\(err\), !!place\?\.id && !!findDraft\(place\.id\)\)/)
   assert.match(caught, /else if \(changed\) fail\(CHANGED\)/)
   assert.match(compose, /id: replyDraftId\(board, slug\)/)
-  assert.match(compose, /useEffect\(\(\) => \(\) => commitRef\.current\('leaving'\), \[\]\)/)
+  assert.match(compose, /useEffect\(\(\) => \(\) => leaveRef\.current\(\), \[\]\)/)
+  assert.match(compose, /leaveRef\.current = \(\) => \{\s+commit\('leaving'\)/)
   const recorder = readFileSync(new URL('../src/shared-components/useVoiceRecorder.ts', import.meta.url), 'utf8')
   assert.match(recorder, /if \(take\.current \|\| clipRef\.current\) return;\n      keepClip\(\{ \.\.\.back, url: URL\.createObjectURL\(back\.blob\) \}\);\n      setPhase\('stopped'\);/)
   const router = readFileSync(new URL('../src/router.tsx', import.meta.url), 'utf8')

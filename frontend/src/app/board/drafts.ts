@@ -85,6 +85,7 @@ export interface SentDraft {
   subject: string
   text: string
   files: ReadonlySet<string>
+  voice?: Blob | null
 }
 
 const sentListeners = new Set<(sent: SentDraft) => void>()

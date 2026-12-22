@@ -21,6 +21,7 @@ export interface VoiceRecorder {
   start: () => void;
   stop: () => void;
   stopThen: (done: (clip: RecordedClip) => void) => void;
+  handOff: (done: (clip: RecordedClip) => void) => void;
   cancel: () => void;
   discard: () => void;
   restore: (clip: RecordedClip) => void;
@@ -39,6 +40,7 @@ interface Take {
   startedAt: number;
   dropped: boolean;
   after: ((clip: RecordedClip) => void) | null;
+  left: ((clip: RecordedClip) => void) | null;
   meter: MicLevel | null;
   heard: number[];
 }
@@ -144,7 +146,7 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
           fail(`${HERE} cannot record`);
           return;
         }
-        const now: Take = { stream, recorder, chunks: [], bytes: 0, startedAt: Date.now(), dropped: false, after: null, meter: meterOf(stream), heard: [] };
+        const now: Take = { stream, recorder, chunks: [], bytes: 0, startedAt: Date.now(), dropped: false, after: null, left: null, meter: meterOf(stream), heard: [] };
         take.current = now;
         recorder.ondataavailable = (e) => {
           if (e.data.size === 0) return;
@@ -155,21 +157,25 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
         recorder.onerror = () => {
           now.dropped = true;
           hush(now);
-          fail('recording stopped');
+          if (!now.left) fail('recording stopped');
           if (recorder.state !== 'inactive') recorder.stop();
           else {
             release(stream);
             if (take.current === now) take.current = null;
-            setPhase('idle');
+            if (!now.left) setPhase('idle');
           }
         };
         recorder.onstop = () => {
           hush(now);
           release(stream);
           if (take.current === now) take.current = null;
-          stopTimer();
+          if (!now.left) stopTimer();
           const durationMs = Math.min(MAX_AUDIO_MS, Date.now() - now.startedAt);
           const blob = new Blob(now.chunks, { type: recorder.mimeType || type || now.chunks[0]?.type || 'audio/webm' });
+          if (now.left) {
+            if (!now.dropped && blob.size > 0) now.left({ blob, durationMs, url: '', peaks: peaksFrom(now.heard) });
+            return;
+          }
           if (now.dropped || blob.size === 0) {
             if (!now.dropped) fail('nothing was recorded');
             setPhase('idle');
@@ -229,6 +235,18 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
     [end]
   );
 
+  const handOff = useCallback(
+    (done: (clip: RecordedClip) => void) => {
+      if (take.current) take.current.left = done;
+      end(false);
+      take.current = null;
+      keepClip(null);
+      setPhase('idle');
+      setElapsedMs(0);
+    },
+    [end, keepClip]
+  );
+
   const cancel = useCallback(() => {
     end(true);
     keepClip(null);
@@ -276,5 +294,5 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
     [keepClip]
   );
 
-  return { phase, elapsedMs, levels, clip, start, stop, stopThen, cancel, discard, restore };
+  return { phase, elapsedMs, levels, clip, start, stop, stopThen, handOff, cancel, discard, restore };
 }
