@@ -10,6 +10,11 @@ services:
     image: caddy:2-alpine
     container_name: slot-${SLOT:?}-frontend
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     environment:
       SLOT: ${SLOT:?}
       SLOT_CADDYFILE_SUM: ${SLOT_CADDYFILE_SUM:-}
@@ -30,6 +35,11 @@ services:
     image: ${IMAGES:-}nodentity-api:${TAG:?}
     container_name: slot-${SLOT:?}-backend
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     command: ["slot"]
     env_file:
       - ${SLOT_ENV_FILE:?}

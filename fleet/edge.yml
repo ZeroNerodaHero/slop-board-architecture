@@ -81,6 +81,11 @@ services:
     image: ${IMAGES:-}nodentity-api:${TAG:-latest}
     container_name: slot-gate
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     read_only: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]

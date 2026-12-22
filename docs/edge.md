@@ -277,6 +277,11 @@ here, in front of one frontend and one combined backend per slot on the data nod
 (`slot-gate`) and the wildcard that answers anything else with 404 live in `frontend/Caddyfile.edge`.
 What each slot runs, who can open it, and how a version gets there is `docs/slots.md`.
 
+`deploy.sh` and `slot-apply.sh` with services named never touch `slot-gate`. To apply a change to it, run
+`docker compose up -d --no-deps slot-gate` on the edge. That also moves it to `TAG` in `.env` unless `TAG` is set for the
+command. A full `./scripts/deploy.sh` applies it too, but swaps everything else as well, voice included. While it is recreated, alpha, beta and
+charlie answer 502 for a few seconds. The live site does not go through it.
+
 ## deploy
 
 On the edge: `cd ~/slop-stream-architecture && git pull && ./scripts/deploy.sh --images <tag>`
