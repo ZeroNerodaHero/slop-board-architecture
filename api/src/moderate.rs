@@ -286,17 +286,17 @@ pub(crate) async fn ask(mime: &str, bytes: &[u8]) -> Result<Flags, Down> {
     if bytes.len() > MAX_ASK_BYTES {
         return Err(Down::TooBig(bytes.len()));
     }
-    send(json!([{ "type": "image_url", "image_url": { "url": format!("data:{mime};base64,{}", base64(bytes)) } }])).await
+    send("picture check", json!([{ "type": "image_url", "image_url": { "url": format!("data:{mime};base64,{}", base64(bytes)) } }])).await
 }
 
 pub(crate) async fn ask_text(text: &str) -> Result<Flags, Down> {
     if text.len() > MAX_ASK_BYTES {
         return Err(Down::TooBig(text.len()));
     }
-    send(json!([{ "type": "text", "text": text }])).await
+    send("text check", json!([{ "type": "text", "text": text }])).await
 }
 
-async fn send(input: Value) -> Result<Flags, Down> {
+async fn send(what: &str, input: Value) -> Result<Flags, Down> {
     let key = std::env::var("OPENAI_API_KEY").ok().filter(|k| !k.trim().is_empty()).ok_or(Down::NoKey)?;
     let client = client().ok_or(Down::NoClient)?;
     let _turn = match tokio::time::timeout(QUEUE_WAIT, ASKS.acquire()).await {
@@ -304,9 +304,11 @@ async fn send(input: Value) -> Result<Flags, Down> {
         _ => return Err(Down::Busy),
     };
     let body = json!({ "model": MODEL, "input": input });
-    let res = client.post(ENDPOINT).bearer_auth(key.trim()).json(&body).send().await.map_err(|e| Down::Unreachable(e.without_url().to_string()))?;
-    let status = res.status().as_u16();
-    let text = res.text().await.map_err(|e| Down::Unreachable(e.without_url().to_string()))?;
+    answer_of(what, client.post(ENDPOINT).bearer_auth(key.trim()).json(&body)).await
+}
+
+async fn answer_of(what: &str, req: reqwest::RequestBuilder) -> Result<Flags, Down> {
+    let (status, text) = crate::timings::call_text("check", "POST", what, req).await.map_err(|e| Down::Unreachable(e.without_url().to_string()))?;
     read_answer(status, &text)
 }
 
@@ -1033,5 +1035,34 @@ mod tests {
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
         assert_eq!(base64(&[0xfb, 0xff]), "+/8=");
+    }
+
+    #[tokio::test]
+    async fn every_picture_check_reaches_the_calls_table_failures_and_timeouts_too() {
+        use crate::timings::testing::{faults, line, stand_in};
+        let name = "picture check test";
+        let quick = Duration::ZERO;
+        let http = reqwest::Client::new();
+        let ask = |url: String| answer_of(name, http.post(url).timeout(Duration::from_millis(400)).bearer_auth("sk-test-key").json(&json!({ "input": "private-words" })));
+
+        assert_eq!(ask(stand_in(Duration::from_millis(100), "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}").await).await, Err(Down::Malformed("no results")));
+        let row = line("check", name);
+        assert_eq!((row.method.as_str(), row.n, row.err), ("POST", 1, 0));
+        assert!(row.sum_us >= 90_000, "{}us", row.sum_us);
+
+        assert_eq!(ask(stand_in(quick, "HTTP/1.1 429 Too Many Requests\r\ncontent-length: 0\r\n\r\n").await).await, Err(Down::Status(429)));
+        assert_eq!(ask(stand_in(quick, "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\n\r\n").await).await, Err(Down::Status(500)));
+        assert!(matches!(ask(stand_in(Duration::from_secs(5), "").await).await, Err(Down::Unreachable(_))));
+        assert!(matches!(ask(stand_in(quick, "HTTP/1.1 200 OK\r\ncontent-length: 50\r\n\r\n{").await).await, Err(Down::Unreachable(_))));
+        assert!(matches!(ask("http://127.0.0.1:1/".into()).await, Err(Down::Unreachable(_))));
+        let row = line("check", name);
+        assert_eq!((row.n, row.e4, row.e5, row.err), (6, 1, 1, 4));
+        let faults = faults("check", name);
+        let mut codes: Vec<&str> = faults.iter().map(|f| f.code.as_str()).collect();
+        codes.sort_unstable();
+        assert_eq!(codes, ["429", "500", "connect", "timeout", "timeout"]);
+        assert!(faults.iter().filter(|f| f.code == "timeout").all(|f| f.ms >= 350.0), "a reply that stalls halfway counts its whole wait");
+        let kept = format!("{faults:?}");
+        assert!(!kept.contains("sk-test-key") && !kept.contains("private-words") && !kept.contains("127.0.0.1"), "{kept}");
     }
 }

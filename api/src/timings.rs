@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+use axum::extract::rejection::BytesRejection;
 use axum::extract::ws::Message;
 use axum::extract::{MatchedPath, Request};
 use axum::middleware::Next;
@@ -374,25 +375,27 @@ fn status_why(status: u16) -> (String, String) {
 pub(crate) fn reqwest_why(res: &reqwest::Result<reqwest::Response>) -> (String, String) {
     match res {
         Ok(r) => status_why(r.status().as_u16()),
-        Err(e) => {
-            let code = if e.is_timeout() {
-                "timeout"
-            } else if e.is_connect() {
-                "connect"
-            } else if e.is_body() || e.is_decode() {
-                "body"
-            } else {
-                "failed"
-            };
-            let mut msg = vec![];
-            let mut cause = std::error::Error::source(e);
-            while let Some(c) = cause {
-                msg.push(c.to_string());
-                cause = c.source();
-            }
-            (code.to_owned(), if msg.is_empty() { code.to_owned() } else { msg.join(": ") })
-        }
+        Err(e) => error_why(e),
     }
+}
+
+fn error_why(e: &reqwest::Error) -> (String, String) {
+    let code = if e.is_timeout() {
+        "timeout"
+    } else if e.is_connect() {
+        "connect"
+    } else if e.is_body() || e.is_decode() {
+        "body"
+    } else {
+        "failed"
+    };
+    let mut msg = vec![];
+    let mut cause = std::error::Error::source(e);
+    while let Some(c) = cause {
+        msg.push(c.to_string());
+        cause = c.source();
+    }
+    (code.to_owned(), if msg.is_empty() { code.to_owned() } else { msg.join(": ") })
 }
 
 pub(crate) struct Session {
@@ -511,6 +514,30 @@ pub(crate) async fn call(kind: &'static str, method: &str, name: &str, req: reqw
     };
     record_noted(kind, method, name, default_dir(kind), started.elapsed(), out, || reqwest_why(&res));
     res
+}
+
+pub(crate) async fn call_text(kind: &'static str, method: &str, name: &str, req: reqwest::RequestBuilder) -> reqwest::Result<(u16, String)> {
+    let started = Instant::now();
+    let answer = async {
+        let res = req.send().await?;
+        let status = res.status().as_u16();
+        Ok((status, res.text().await?))
+    }
+    .await;
+    let out = answer.as_ref().map_or(Outcome::Failed, |(status, _)| outcome(*status));
+    record_noted(kind, method, name, default_dir(kind), started.elapsed(), out, || match &answer {
+        Ok((status, _)) => status_why(*status),
+        Err(e) => error_why(e),
+    });
+    answer
+}
+
+pub(crate) async fn received<T>(method: &str, name: &str, body: impl std::future::Future<Output = Result<T, BytesRejection>>) -> Result<T, BytesRejection> {
+    let started = Instant::now();
+    let got = body.await;
+    let status = got.as_ref().err().map_or(200, |e| e.status().as_u16());
+    record_noted("upload", method, name, Dir::In, started.elapsed(), outcome(status), || status_why(status));
+    got
 }
 
 pub(crate) fn serve() {
@@ -1264,6 +1291,37 @@ impl History {
 }
 
 #[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    pub(crate) async fn stand_in(wait: Duration, reply: &'static str) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut got = [0u8; 8192];
+                let _ = socket.read(&mut got).await;
+                tokio::time::sleep(wait).await;
+                let _ = socket.write_all(reply.as_bytes()).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+        format!("http://{addr}/")
+    }
+
+    pub(crate) fn line(kind: &str, name: &str) -> Timing {
+        let rows: Vec<Timing> = serde_json::from_value(snapshot()["rows"].clone()).unwrap();
+        rows.into_iter().find(|r| r.kind == kind && r.name == name).unwrap_or_default()
+    }
+
+    pub(crate) fn faults(kind: &str, name: &str) -> Vec<Fault> {
+        let q = FaultQuery { kind: kind.into(), method: "POST".into(), name: name.into(), dir: String::new() };
+        serde_json::from_value(faults_of(&q)["rows"].clone()).unwrap()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1587,5 +1645,26 @@ mod tests {
         let snap: Snapshot = serde_json::from_value(snapshot()).unwrap();
         assert!(snap.rows.iter().any(|r| r.kind == "http" && r.name == "/api/things-test/{id}" && r.method == "GET"));
         assert!(!snap.rows.iter().any(|r| r.name.contains("42")));
+    }
+
+    #[tokio::test]
+    async fn receiving_a_body_is_its_own_line_from_the_visitor() {
+        use axum::extract::FromRequest;
+        let name = "/api/test-received";
+        let slow = futures_util::stream::once(async {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"picture"))
+        });
+        let req = Request::new(axum::body::Body::from_stream(slow));
+        let got = received("POST", name, axum::body::Bytes::from_request(req, &())).await.unwrap();
+        assert_eq!(&got[..], b"picture");
+        let row = testing::line("upload", name);
+        assert_eq!((row.n, row.err, row.dir.as_str()), (1, 0, "in"));
+        assert!(row.sum_us >= 100_000, "{}us", row.sum_us);
+        let cut = futures_util::stream::once(async { Err::<axum::body::Bytes, _>(std::io::Error::other("gone")) });
+        let req = Request::new(axum::body::Body::from_stream(cut));
+        assert!(received("POST", name, axum::body::Bytes::from_request(req, &())).await.is_err());
+        let row = testing::line("upload", name);
+        assert_eq!((row.n, row.e4), (2, 1), "a broken upload counts too");
     }
 }
