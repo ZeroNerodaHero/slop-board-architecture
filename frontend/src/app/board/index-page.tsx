@@ -174,7 +174,7 @@ function RowBones() {
 export function BoardIndex() {
   const now = useNow()
   const listed = useBoards()
-  const threads = useEveryBoardThreads(listed.data?.boards ?? [])
+  const threads = useEveryBoardThreads(listed.data?.boards)
   useFeedFrames()
   useTabTitle('boards')
   const error = listed.failure ?? threads.failure

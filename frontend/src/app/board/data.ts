@@ -200,12 +200,20 @@ export function useThreads(board: string) {
 }
 
 const NO_CARDS: ThreadCard[] = []
+const NO_BOARDS: readonly Board[] = []
 
 export function answered(result: { isPending: boolean; isFetching: boolean; data?: unknown }): boolean {
   return !result.isPending && !(result.isFetching && result.data === undefined)
 }
 
-export function useEveryBoardThreads(boards: readonly Board[]) {
+export function useEveryBoardThreads(listed: readonly Board[] | undefined) {
+  const boards = listed ?? NO_BOARDS
+  const [waits] = useState(!listed)
+  useEffect(() => {
+    if (!waits) return
+    askEarly()
+    return dropEarly
+  }, [waits])
   const combine = useCallback(
     (results: UseQueryResult<ThreadCard[]>[]) => {
       const broken = results.filter((result) => failed(result))
@@ -222,15 +230,6 @@ export function useEveryBoardThreads(boards: readonly Board[]) {
     [boards]
   )
   return useQueries({ queries: boards.map((board) => threadsQuery(board.slug, true, together)), combine })
-}
-
-export function useThreadsEarly(listed: boolean) {
-  const [waits] = useState(!listed)
-  useEffect(() => {
-    if (!waits) return
-    askEarly()
-    return dropEarly
-  }, [waits])
 }
 
 export function useArchive(board: string, on: boolean) {
