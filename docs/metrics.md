@@ -476,7 +476,7 @@ in the root `.env` (`.env.example` has them all, empty):
 | `STATS_FOLLOWS_MAIN` | not in `.env.example`. empty or `on`: stats replaces its own container with a newer tag that changes the monitor (see `docs/slots.md`). `off`: stats is redeployed by hand. any other value is off, with a warning in the log |
 | `STATS_BETA_URL` | not in `.env.example`. where stats reads beta's `/api/health` (empty: `http://10.66.7.2:14012`, the beta frontend on the node's tunnel address, past the github gate) |
 | `STATS_LIVE_URL` | not in `.env.example`. where stats checks live after an auto promote (empty: `https://nodentity.xyz`) |
-| `STATS_ALERT_WEBHOOK` | where the monitor posts down and up (discord or slack style). empty: the page and the log only |
+| `STATS_ALERT_WEBHOOK` | where the monitor posts down and up, and failed deploys (see when a follower fails in `slots.md`) (discord or slack style). empty: the page and the log only |
 | `STATS_HTTPS_PORT` | empty: the page only through the app's caddy. a port (8443): the monitor's own caddy on it too, for an origin rule (above) |
 | `OPS_TOKEN` | already there for `/api/errors`; now also the key to this box's `/api/metrics`. empty: the agent's numbers are off, and the page says so |
 

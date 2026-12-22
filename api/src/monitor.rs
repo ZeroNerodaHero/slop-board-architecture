@@ -178,6 +178,7 @@ struct App {
     deploy_log: Arc<Mutex<DeployCache>>,
     versions: Arc<Mutex<VersionCache>>,
     slots: Arc<crate::slot_ctl::Ctl>,
+    follow_alerts: Arc<crate::monitor_follow_alerts::Alerts>,
     wake: Arc<Wake>,
 }
 
@@ -1721,6 +1722,35 @@ async fn alert(app: &App, text: &str) {
     }
 }
 
+fn follow_alerts(app: &App, runner: Option<Value>) {
+    let mut followers = vec![("beta", app.slots.follow_status()), ("live", app.slots.live_status()), ("stats", app.slots.stats_status())];
+    followers.extend(runner.map(|r| ("runner", r)));
+    send_follow_alerts(app, followers);
+}
+
+fn alert_cut_off(app: &App, who: &'static str, mut status: Value) {
+    status["at"] = json!(Utc::now().to_rfc3339());
+    send_follow_alerts(app, vec![(who, status)]);
+}
+
+fn send_follow_alerts(app: &App, followers: Vec<(&'static str, Value)>) {
+    let Some(url) = app.cfg.webhook.clone() else { return };
+    let (alerts, cfg, busy) = (app.follow_alerts.clone(), app.cfg.clone(), app.slots.running().is_some());
+    tokio::spawn(async move {
+        if alerts.notice(&cfg.data_dir, &followers, busy, Utc::now(), Instant::now()) {
+            alerts.deliver(&cfg.data_dir, &url).await;
+        }
+    });
+}
+
+async fn follow_alerts_loop(app: App) {
+    loop {
+        tokio::time::sleep(crate::monitor_follow_alerts::EVERY).await;
+        let runner = app.slots.runner_follow_status().await;
+        follow_alerts(&app, Some(runner));
+    }
+}
+
 async fn page(State(app): State<App>, headers: axum::http::HeaderMap) -> Response {
     let html = if app.github.reader(&headers, Instant::now()) {
         PAGE.to_owned()
@@ -1767,6 +1797,7 @@ fn public_follow(full: &Value, last: &Value) -> Value {
         "on": full["on"],
         "status": full["status"],
         "version": full["version"],
+        "at": full["at"],
         "last": { "action": last["action"], "at": last["at"], "version": last["version"], "from": last["from"] },
     })
 }
@@ -2418,6 +2449,7 @@ async fn follow_tick(app: &App, owner: &str) {
     } else {
         log::info!("beta follows main: {status}");
     }
+    follow_alerts(app, None);
 }
 
 async fn release_images_there(client: &reqwest::Client, registry: &str, owner: &str, tag: &str) -> bool {
@@ -2571,6 +2603,7 @@ async fn new_build(State(app): State<App>) -> StatusCode {
 }
 
 async fn follow_loop(app: App, owner: String) {
+    alert_cut_off(&app, "beta", app.slots.follow_status());
     loop {
         follow_tick(&app, &owner).await;
         tokio::select! {
@@ -2763,6 +2796,7 @@ async fn live_tick(app: &App, watch: &mut crate::live_follow::Watch) {
     } else {
         log::info!("live follows beta: {status}");
     }
+    follow_alerts(app, None);
 }
 
 fn live_record(action: &str, version: &str, from: &str, error: &str, services: Vec<String>, held: (&str, &str)) -> crate::slot_ctl::Live {
@@ -2910,6 +2944,7 @@ async fn stats_tick(app: &App) {
     } else {
         log::info!("stats follows main: {status}");
     }
+    follow_alerts(app, None);
 }
 
 async fn stats_change(app: &App, from: &str, to: &str) -> Result<crate::stats_follow::Change, String> {
@@ -2944,6 +2979,7 @@ async fn stats_check(app: &App) -> (String, String, bool) {
         let runner = app.slots.runner_stats().await;
         if let Some(done) = crate::stats_follow::settle(&last, &build, runner.as_ref()) {
             app.slots.write_stats_run(done.clone());
+            follow_alerts(app, None);
             last = done;
         }
     }
@@ -3002,6 +3038,7 @@ async fn stats_loop(app: App) {
 }
 
 async fn live_loop(app: App) {
+    alert_cut_off(&app, "live", app.slots.live_status());
     let mut watch = crate::live_follow::Watch::default();
     loop {
         live_tick(&app, &mut watch).await;
@@ -3474,6 +3511,7 @@ pub async fn run() -> anyhow::Result<()> {
             Some(github_for_slots),
             reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(15 * 60)).build()?,
         ),
+        follow_alerts: Arc::default(),
         wake: Arc::default(),
     };
     app.slots.set_released(released_gate(app.clone()));
@@ -3516,6 +3554,9 @@ pub async fn run() -> anyhow::Result<()> {
         }
     }
     tokio::spawn(versions_loop(app.clone()));
+    if cfg.webhook.is_some() {
+        tokio::spawn(follow_alerts_loop(app.clone()));
+    }
 
     if let Some(port) = cfg.push_port {
         let addr = SocketAddr::from(([0, 0, 0, 0], port));
@@ -4229,7 +4270,7 @@ mod tests {
         let health: Value = reqwest::get(format!("{base}/health")).await.unwrap().json().await.unwrap();
         assert_eq!((health["beta_follows_main"]["on"].as_bool(), health["beta_follows_main"]["version"].as_str(), health["beta_follows_main"]["status"].as_str()), (Some(true), Some("v901"), Some("deployed v901")));
         assert_eq!((health["beta_follows_main"]["last"]["action"].as_str(), health["beta_follows_main"]["last"]["version"].as_str()), (Some("ok"), Some("v901")));
-        for gone in ["deploy", "error", "waiting_for_images", "at"] {
+        for gone in ["deploy", "error", "waiting_for_images"] {
             assert!(health["beta_follows_main"].get(gone).is_none(), "{gone} is for signed in callers");
         }
         assert!(health.get("up_secs").is_none() && health.get("targets").is_none());
@@ -4848,6 +4889,156 @@ mod tests {
         run["services"].as_array().unwrap().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()
     }
 
+    async fn fake_hook() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        let posts = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let kept = posts.clone();
+        let url = serve(Router::new().route("/hook", post(move |Json(body): Json<Value>| {
+            let kept = kept.clone();
+            async move {
+                kept.lock().unwrap().push(body["content"].as_str().unwrap_or_default().to_owned());
+                StatusCode::NO_CONTENT
+            }
+        })))
+        .await;
+        (format!("{url}/hook"), posts)
+    }
+
+    fn hooked(app: &mut App, dir: &Path, hook: &str) {
+        let cfg = Arc::get_mut(&mut app.cfg).unwrap();
+        cfg.webhook = Some(hook.to_owned());
+        cfg.data_dir = dir.to_owned();
+    }
+
+    async fn settled(posts: &Arc<std::sync::Mutex<Vec<String>>>, want: usize) -> Vec<String> {
+        for _ in 0..100 {
+            if posts.lock().unwrap().len() >= want {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        posts.lock().unwrap().clone()
+    }
+
+    #[tokio::test]
+    async fn a_live_rollback_is_posted_once_also_after_a_stats_restart() {
+        let (hook, posts) = fake_hook().await;
+        let fake = site("v902", "v901");
+        fake.lock().unwrap().news_down = true;
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, "alert-once");
+        hooked(&mut app, &dir, &hook);
+        live_tick(&app, &mut ready("v902")).await;
+        assert_eq!(app.slots.live_status()["last"]["action"].as_str(), Some("rolled back"));
+        let got = settled(&posts, 1).await;
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("live deploy ROLLED BACK") && got[0].contains("v902 to v901") && got[0].contains("/news answered 500"), "{got:?}");
+        for _ in 0..3 {
+            live_tick(&app, &mut ready("v902")).await;
+        }
+        let mut again = gated(Gate::new());
+        hooked(&mut again, &dir, &hook);
+        Arc::get_mut(&mut again.cfg).unwrap().live = app.cfg.live.clone();
+        again.slots = crate::slot_ctl::ctl(dir.clone(), DEPLOY_TOKEN.into(), format!("{base}/run"), "runner-token-0123456789abcdef0123".into(), None, quick(false));
+        again.slots.set_live_on(true);
+        for _ in 0..3 {
+            live_tick(&again, &mut ready("v902")).await;
+        }
+        assert_eq!(settled(&posts, 2).await.len(), 1, "the same rollback is posted once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_beta_deploy_and_a_rolled_back_stats_swap_are_each_posted_once() {
+        let (hook, posts) = fake_hook().await;
+        let (mut app, _, dir) = follow_env("alert-beta", vec![], "").await;
+        hooked(&mut app, &dir, &hook);
+        let refusing = serve(Router::new().route("/", post(|| async { (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "exit 1: no space left" }))) }))).await;
+        app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), refusing, "runner-token-0123456789abcdef0123".into(), None, quick(false));
+        app.slots.set_follow(true);
+        for _ in 0..3 {
+            follow_tick(&app, "o").await;
+        }
+        let got = settled(&posts, 1).await;
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("beta deploy FAILED") && got[0].contains("v883 (exit 1: no space left)"), "{got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (mut app, _, dir) = stats_env("alert-stats", vec![file("api/src/monitor.rs", "modified")]).await;
+        hooked(&mut app, &dir, &hook);
+        app.slots.write_stats_run(crate::stats_follow::Run::new("v901", "v900", "rolled back", "health did not answer after 60s"));
+        for _ in 0..3 {
+            stats_tick(&app).await;
+        }
+        let got = settled(&posts, 2).await;
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got[1].starts_with("stats deploy ROLLED BACK") && got[1].contains("v901 to v900 (health did not answer after 60s)"), "{got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failure_is_posted_even_when_a_newer_tag_starts_at_once() {
+        let (hook, posts) = fake_hook().await;
+        let (mut app, runs, dir) = follow_env("alert-cut", vec![], "").await;
+        hooked(&mut app, &dir, &hook);
+        let at = (Utc::now() - TimeDelta::minutes(3)).to_rfc3339();
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "", "by": "auto", "at": at, "pending": true, "asked": "v882" } }, "follow": { "version": "v882", "status": "started", "at": at } }).to_string()).unwrap();
+        let looping = tokio::spawn(follow_loop(app.clone(), "o".into()));
+        let got = settled(&posts, 1).await;
+        for _ in 0..100 {
+            if !runs.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        looping.abort();
+        assert_eq!(runs.lock().unwrap().first().map(|r| r["version"].clone()), Some(json!("v883")));
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("beta deploy CUT OFF") && got[0].contains("v882"), "{got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (mut app, asked, dir) = stats_env("alert-next", vec![file("api/src/monitor.rs", "modified")]).await;
+        hooked(&mut app, &dir, &hook);
+        let runner = serve(Router::new().route("/stats", post({
+            let asked = asked.clone();
+            move |Json(body): Json<Value>| {
+                let asked = asked.clone();
+                async move {
+                    asked.lock().unwrap().push(body);
+                    StatusCode::ACCEPTED
+                }
+            }
+        }).get(|| async { Json(json!({ "version": "v899", "from": "v900", "status": "rolled back", "error": "health did not answer after 60s", "at": Utc::now().to_rfc3339() })) })))
+        .await;
+        app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), runner, "runner-token-0123456789abcdef0123".into(), None, quick(false));
+        app.slots.set_stats_on(true);
+        app.slots.write_stats_run(crate::stats_follow::Run::new("v899", "v900", "started", ""));
+        stats_tick(&app).await;
+        let got = settled(&posts, 2).await;
+        assert_eq!(asked.lock().unwrap().len(), 1, "the newer tag starts in the same check");
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got[1].starts_with("stats deploy ROLLED BACK") && got[1].contains("v899"), "{got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn public_health_says_when_each_follower_last_checked() {
+        let dir = std::env::temp_dir().join(format!("monitor-follow-at-{}", crate::github_gate::random_hex()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = (Utc::now() - TimeDelta::hours(9)).to_rfc3339();
+        std::fs::write(dir.join("slot-state.json"), json!({ "check": { "status": "runner busy, v901 waits", "version": "v901", "at": at }, "live_check": { "status": "current v900", "version": "v900", "from": "v900", "at": at }, "stats_check": { "status": "current v900", "version": "v900", "at": at } }).to_string()).unwrap();
+        let runner = serve(Router::new().route("/follow", get(|| async { Json(json!({ "on": true, "status": "running v900", "version": "v900", "last": {} })) }))).await;
+        let mut app = gated(Gate::new());
+        app.slots = crate::slot_ctl::ctl(dir.clone(), DEPLOY_TOKEN.into(), runner, "runner-token-0123456789abcdef0123".into(), None, quick(false));
+        let health: Value = reqwest::get(format!("{}/health", serve(router(app)).await)).await.unwrap().json().await.unwrap();
+        assert_eq!(health["ok"].as_bool(), Some(true), "a stopped follower does not turn ok off");
+        for name in ["beta_follows_main", "live_follows_beta", "stats_follows_main"] {
+            assert_eq!(health[name]["at"].as_str(), Some(at.as_str()), "{name}");
+        }
+        assert!(health["runner_follows_main"]["at"].as_str().is_some_and(|a| DateTime::parse_from_rfc3339(a).is_ok()), "when the runner last answered: {}", health["runner_follows_main"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn live_waits_for_one_healthy_minute_of_beta_then_promotes_that_version() {
         let fake = site("v902", "v901");
@@ -4877,7 +5068,7 @@ mod tests {
         let p = &public["live_follows_beta"];
         assert_eq!((p["on"].as_bool(), p["status"].as_str(), p["version"].as_str(), p["last"]["action"].as_str(), p["last"]["version"].as_str(), p["last"]["from"].as_str()), (Some(true), Some("promoted v902 from v901"), Some("v902"), Some("promoted"), Some("v902"), Some("v901")));
         assert!(p["last"]["at"].as_str().is_some());
-        for gone in ["error", "held_reason", "held_version", "from", "at"] {
+        for gone in ["error", "held_reason", "held_version", "from"] {
             assert!(p.get(gone).is_none(), "{gone} is for signed in callers");
         }
         assert!(p["last"].get("services").is_none() && p["last"].get("error").is_none());
@@ -5618,6 +5809,7 @@ mod tests {
             deploy_log: Arc::default(),
             versions: Arc::default(),
             slots: crate::slot_ctl::ctl(std::env::temp_dir().join(format!("monitor-slots-{}", std::process::id())), String::new(), String::new(), String::new(), None, quick(false)),
+            follow_alerts: Arc::default(),
             wake: Arc::default(),
         }
     }
