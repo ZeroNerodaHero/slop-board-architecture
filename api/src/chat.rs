@@ -20,7 +20,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 
 use uuid::Uuid;
 
-use crate::auth::{client_ip, whoami};
+use crate::auth::{client_ip, session_hash, whoami};
 use crate::chat_access::Pass;
 use crate::chat_images::Sizes;
 use crate::groups::{badges_of, Badge};
@@ -30,7 +30,7 @@ use crate::rt::RtOut;
 use crate::reactions::{self, Reaction};
 use crate::send_once::{self, Saved};
 use crate::set_aside::{hold, Held};
-use crate::socket::{first_text, frame_of, id_parts, locked, ping, send, send_frame, Beat, Heartbeat, IpSlot, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
+use crate::socket::{close_for_login, first_text, frame_of, id_parts, locked, ping, send, send_frame, Beat, Heartbeat, IpSlot, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
 
 const HISTORY_LINES: usize = 200;
 pub(crate) const KEEP_LINES: usize = 500;
@@ -957,11 +957,15 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
         let _ = send(&mut socket, &Out::Error { error: "say hello first" }).await;
         return;
     };
+    let mut login = s.gateway.logins().hold(session_hash(&headers), None);
     let (mut who, reader) = match identify(&s, &name, &headers).await {
         Ok(who) => (Some(who), false),
         Err(Unknown::Busy) => (None, false),
         Err(Unknown::Reader) => (None, true),
     };
+    if who.is_some() || reader {
+        login.belongs_to(viewer_of(&who));
+    }
     let channel = name.strip_prefix(server.as_str()).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
     let user = who.as_ref().map(|w| w.user_id);
     let mut pass = s.gateway.access().pass((user, s.is_admin(who.as_ref())));
@@ -996,6 +1000,11 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                 continue;
             }
             last_seen = id;
+            if login.over() {
+                close_for_login(&mut socket).await;
+                failed = true;
+                break;
+            }
             if shut_out(&s, &mut pass, &server, channel, &who).await {
                 let _ = send(&mut socket, &Out::Error { error: NO_SUCH_CHANNEL }).await;
                 failed = true;
@@ -1021,12 +1030,17 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
     let mut shutdown = s.shutdown.clone();
     let mut vpn = crate::vpn::Once::default();
     loop {
+        if login.over() {
+            close_for_login(&mut socket).await;
+            break;
+        }
         if shut_out(&s, &mut pass, &server, channel, &who).await {
             let _ = send(&mut socket, &Out::Error { error: NO_SUCH_CHANNEL }).await;
             break;
         }
         tokio::select! {
             _ = pass.rung() => {}
+            _ = login.rung() => {}
             event = rx.recv() => match event {
                 Ok(Event::Line(line, frame, _)) => {
                     let id = id_parts(&line.id);
@@ -1947,6 +1961,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
         let _ = send(&mut socket, &Out::Error { error: "say hello first" }).await;
         return;
     };
+    let mut login = s.gateway.logins().hold(session_hash(&headers), None);
     let mut who = match identify(&s, &name, &headers).await {
         Ok(who) => Some(who),
         Err(Unknown::Reader) => {
@@ -1959,6 +1974,9 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
         Some(w) => w.from.clone(),
         None => "somebody (database down, reading only)".to_owned(),
     };
+    if who.is_some() {
+        login.belongs_to(viewer_of(&who));
+    }
 
     let mut pass = s.gateway.access().pass((viewer_of(&who), s.is_admin(who.as_ref())));
     pass.follow(&server);
@@ -1986,6 +2004,10 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
     let mut vpn = crate::vpn::Once::default();
     let mut gone = false;
     loop {
+        if login.over() {
+            close_for_login(&mut socket).await;
+            break;
+        }
         gone = gone || server_gone(&s, &mut pass, &server, &who, &mut joined).await;
         if gone {
             let _ = send(&mut socket, &Out::Error { error: "not a server" }).await;
@@ -1993,6 +2015,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
         }
         tokio::select! {
             _ = pass.rung() => {}
+            _ = login.rung() => {}
             tagged = rx.recv() => match tagged {
                 Some((channel, _)) if !joined.iter().any(|f| Arc::ptr_eq(&f.channel, &channel)) => {}
                 Some((channel, Ok(Event::Line(line, ..)))) => {
@@ -2053,11 +2076,11 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                                 let id = id_parts(&line.id);
                                 if last_seen.get(&channel).is_some_and(|seen| id <= *seen) { continue; }
                                 gone = server_gone(&s, &mut pass, &server, &who, &mut joined).await;
-                                if gone || !follows(&joined, &channel) { break; }
+                                if gone || login.over() || !follows(&joined, &channel) { break; }
                                 last_seen.insert(channel.clone(), id);
                                 if send(&mut socket, &Out::ChannelMessage { channel: &channel, line: &line }).await.is_err() { failed = true; break; }
                             }
-                            if failed || gone { break; }
+                            if failed || gone || login.over() { break; }
                         }
                     }
                     Ok(In::Join { channel }) => {
@@ -3739,7 +3762,7 @@ mod tests {
         let state = crate::test_state(rig.pool.clone(), shield).await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let api = listener.local_addr().unwrap();
-        let app = crate::groups::routes().merge(crate::group_mod::routes()).with_state(state);
+        let app = crate::groups::routes().merge(crate::group_mod::routes()).merge(crate::auth::routes()).with_state(state);
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let run = std::process::id();
         let name = format!("{tag}{run}");
@@ -4025,6 +4048,219 @@ mod tests {
             assert!(frames.iter().all(|f| f["type"] != "behind"), "{kind:?}");
         }
         c.done().await;
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Door {
+        Chat,
+        ChatEvery,
+        Rt,
+        RtTicket,
+        Events,
+    }
+
+    const DOORS: [Door; 5] = [Door::Chat, Door::ChatEvery, Door::Rt, Door::RtTicket, Door::Events];
+
+    struct Home {
+        club: Club,
+        other: Rig,
+        events: SocketAddr,
+        _stop: watch::Sender<bool>,
+    }
+
+    async fn home(tag: &str) -> Home {
+        let club = club(tag).await;
+        sqlx::query("UPDATE users SET password_hash = $2 WHERE name = $1").bind(&club.names["ann"]).bind(crate::auth::NO_PASSWORD).execute(&club.rig.pool).await.unwrap();
+        let other = rig().await;
+        let (state, stop) = test_state().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let events = listener.local_addr().unwrap();
+        let app = crate::events::routes(state.gateway);
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Home { club, other, events, _stop: stop }
+    }
+
+    impl Home {
+        async fn login(&self, who: &str) -> String {
+            let name = &self.club.names[who];
+            let id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE name = $1").bind(name).fetch_one(&self.club.rig.pool).await.unwrap();
+            cookie_of(&self.club.rig.pool, id, name).await
+        }
+
+        async fn ticket(&self, cookie: &str) -> String {
+            let res = reqwest::Client::new().post(format!("http://{}/rt/ticket", self.club.rig.addr)).header("cookie", cookie).send().await.unwrap();
+            res.json::<serde_json::Value>().await.unwrap()["ticket"].as_str().unwrap().to_owned()
+        }
+
+        async fn enter(&self, door: Door, cookie: &str) -> Client {
+            use futures_util::SinkExt;
+            use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+            let group = &self.club.name;
+            let url = match door {
+                Door::Chat => format!("ws://{}/chat/{group}/general", self.club.rig.addr),
+                Door::ChatEvery => format!("ws://{}/chat/{group}/{EVERY_CHANNEL}", self.other.addr),
+                Door::Rt => format!("ws://{}/rt", self.club.rig.addr),
+                Door::RtTicket => format!("ws://{}/rt", self.other.addr),
+                Door::Events => format!("ws://{}/events", self.events),
+            };
+            let mut ask = url.into_client_request().unwrap();
+            if door != Door::RtTicket {
+                ask.headers_mut().insert("cookie", cookie.parse().unwrap());
+            }
+            let (mut ws, _) = tokio_tungstenite::connect_async(ask).await.unwrap();
+            ws.send(Message::text(r#"{"type":"hello"}"#)).await.unwrap();
+            if door == Door::RtTicket {
+                let ticket = self.ticket(cookie).await;
+                ws.send(Message::text(serde_json::json!({ "type": "auth", "ticket": ticket }).to_string())).await.unwrap();
+            }
+            if matches!(door, Door::Rt | Door::RtTicket) {
+                ws.send(Message::text(serde_json::json!({ "type": "sub", "rev": 1, "topics": [format!("chat:{group}/general")] }).to_string())).await.unwrap();
+            }
+            ws
+        }
+
+        async fn enter_all(&self, cookie: &str) -> Vec<(Door, Client)> {
+            let mut open = Vec::new();
+            for door in DOORS {
+                open.push((door, self.enter(door, cookie).await));
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            open
+        }
+
+        async fn post(&self, cookie: &str, path: &str, body: serde_json::Value) {
+            let res = reqwest::Client::new().post(format!("http://{}{path}", self.club.api)).header("cookie", cookie).json(&body).send().await.unwrap();
+            assert_eq!(res.status().as_u16(), 204, "{path}");
+        }
+
+        async fn dm(&self, text: &str) {
+            let ann = self.club.names["ann"].clone();
+            crate::presence::publish(&mut self.club.rig.redis.clone(), &[("type", "dm".into()), ("name", ann), ("from", self.club.names["bob"].clone()), ("id", "7".into()), ("text", text.into()), ("at", "1".into())]).await;
+        }
+
+        async fn still_open(&self, open: &mut [(Door, Client)]) -> Vec<Door> {
+            let mut left = Vec::new();
+            for (door, ws) in open.iter_mut() {
+                if closed(ws, Duration::from_secs(2)).await.is_none() {
+                    left.push(*door);
+                }
+            }
+            left
+        }
+
+        async fn all_hear(&self, open: &mut [(Door, Client)], text: &str) {
+            self.club.say("general", text).await;
+            self.dm(text).await;
+            for (door, ws) in open.iter_mut() {
+                let frames = heard(ws, Duration::from_millis(500)).await;
+                let lines = frames.iter().filter(|f| f["type"] == "message" && f["text"] == text).count();
+                let dms = frames.iter().filter(|f| f["type"] == "dm" && f["text"] == text).count();
+                let want = match door {
+                    Door::Chat | Door::ChatEvery => (1, 0),
+                    Door::Rt | Door::RtTicket => (1, 1),
+                    Door::Events => (0, 1),
+                };
+                assert_eq!((lines, dms), want, "{door:?}: {frames:?}");
+            }
+        }
+    }
+
+    async fn closed(ws: &mut Client, within: Duration) -> Option<u16> {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::Message;
+        let until = tokio::time::Instant::now() + within;
+        loop {
+            match tokio::time::timeout_at(until, ws.next()).await {
+                Err(_) => return None,
+                Ok(Some(Ok(Message::Close(frame)))) => return Some(frame.map_or(0, |f| f.code.into())),
+                Ok(None | Some(Err(_))) => return Some(0),
+                Ok(Some(Ok(_))) => {}
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn open_connections_follow_the_login_they_came_from() {
+        let h = home("cameby").await;
+        let here = h.login("ann").await;
+        let mut wrong = Vec::new();
+        for (path, body) in [("/api/password", serde_json::json!({ "old": "", "new": "abcdefg1!" })), ("/api/logout", serde_json::json!({})), ("/api/logout-all", serde_json::json!({}))] {
+            sqlx::query("UPDATE users SET password_hash = $2 WHERE name = $1").bind(&h.club.names["ann"]).bind(crate::auth::NO_PASSWORD).execute(&h.club.rig.pool).await.unwrap();
+            let there = h.login("ann").await;
+            let mut mine = h.enter_all(&here).await;
+            let mut theirs = h.enter_all(&there).await;
+            h.all_hear(&mut mine, "before").await;
+            h.all_hear(&mut theirs, "before again").await;
+            h.post(if path == "/api/logout" { &there } else { &here }, path, body).await;
+            let left = h.still_open(&mut theirs).await;
+            if !left.is_empty() {
+                wrong.push(format!("{path}: open after their login ended: {left:?}"));
+            }
+            if path == "/api/logout-all" {
+                let left = h.still_open(&mut mine).await;
+                if !left.is_empty() {
+                    wrong.push(format!("{path}: its own, open after their login ended: {left:?}"));
+                }
+            } else {
+                h.all_hear(&mut mine, "after").await;
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        h.club.done().await;
+    }
+
+    async fn next_frame(ws: &mut Client, kind: &str) -> serde_json::Value {
+        use futures_util::StreamExt;
+        let until = tokio::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let frame = tokio::time::timeout_at(until, ws.next()).await.unwrap_or_else(|_| panic!("no {kind} frame")).unwrap().unwrap();
+            if let tokio_tungstenite::tungstenite::Message::Text(text) = frame {
+                let frame: serde_json::Value = serde_json::from_str(&text).unwrap();
+                if frame["type"] == kind {
+                    return frame;
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_connection_that_comes_back_without_its_login_is_nobody_and_stays_open() {
+        let h = home("comeback").await;
+        let there = h.login("ann").await;
+        let ticket = h.ticket(&there).await;
+        h.post(&there, "/api/logout-all", serde_json::json!({})).await;
+        for door in [Door::Chat, Door::Rt, Door::RtTicket, Door::Events] {
+            let mut ws = h.enter(door, &there).await;
+            if door != Door::Chat {
+                assert_eq!(next_frame(&mut ws, "me").await["name"], serde_json::Value::Null, "{door:?}");
+            }
+            assert_eq!(closed(&mut ws, Duration::from_millis(1500)).await, None, "{door:?}");
+        }
+        for (ticket, ok) in [(ticket, true), ("0".repeat(32), false)] {
+            use futures_util::SinkExt;
+            let mut ws = h.enter(Door::Rt, "x=1").await;
+            next_frame(&mut ws, "subbed").await;
+            ws.send(tokio_tungstenite::tungstenite::Message::text(serde_json::json!({ "type": "auth", "ticket": ticket }).to_string())).await.unwrap();
+            let authed = next_frame(&mut ws, "authed").await;
+            assert_eq!((authed["ok"].as_bool(), authed.get("name")), (Some(ok), None));
+        }
+        h.club.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_ticket_from_the_version_before_asks_the_page_to_connect_again() {
+        use futures_util::SinkExt;
+        let h = home("oldticket").await;
+        let ann: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE name = $1").bind(&h.club.names["ann"]).fetch_one(&h.club.rig.pool).await.unwrap();
+        let ticket = format!("{:032x}", rand::random::<u128>());
+        let _: () = redis::cmd("SET").arg(format!("rtticket:{ticket}")).arg(ann.to_string()).arg("EX").arg(30).query_async(&mut h.club.rig.redis.clone()).await.unwrap();
+        let mut ws = h.enter(Door::Rt, "x=1").await;
+        ws.send(tokio_tungstenite::tungstenite::Message::text(serde_json::json!({ "type": "auth", "ticket": ticket }).to_string())).await.unwrap();
+        assert_eq!(next_frame(&mut ws, "authed").await["ok"], false);
+        h.club.done().await;
     }
 
     fn account_who(name: &str, id: Uuid) -> Who {

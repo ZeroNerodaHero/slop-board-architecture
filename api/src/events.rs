@@ -18,10 +18,11 @@ use sqlx::PgPool;
 use tokio::sync::{mpsc, watch, Mutex, Notify};
 use uuid::Uuid;
 
-use crate::auth::{whoami, Account};
+use crate::auth::{session_hash, whoami, Account};
 use crate::chat_access::{may_end_access, Access, CHECK_EVERY};
-use crate::presence::{self, Presence, Status, EVENTS_KEEP, EVENTS_KEY, SEEN_TTL_SECS, SEEN_WINDOW_MS};
-use crate::socket::{first_text, frame_of, locked, ping, send, send_frame, Beat, Heartbeat, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
+use crate::open_logins::OpenLogins;
+use crate::presence::{self, Presence, Status, EVENTS_KEEP, EVENTS_KEY, LOGINS_ENDED, SEEN_TTL_SECS, SEEN_WINDOW_MS};
+use crate::socket::{close_for_login, first_text, frame_of, locked, ping, send, send_frame, Beat, Heartbeat, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
 use crate::valid_name;
 
 const REPLAY_MS: i64 = 10_000;
@@ -127,6 +128,7 @@ pub(crate) struct Gateway {
     gate: Arc<Mutex<()>>,
     leaves: mpsc::UnboundedSender<Left>,
     access: Access,
+    logins: OpenLogins,
 }
 
 type Left = (String, String);
@@ -441,8 +443,10 @@ impl Gateway {
             gate: Arc::default(),
             leaves,
             access: Access::default(),
+            logins: OpenLogins::default(),
         };
         tokio::spawn(g.access.clone().keep(g.db.clone(), CHECK_EVERY, g.shutdown.clone()));
+        tokio::spawn(g.logins.clone().keep(g.db.clone(), CHECK_EVERY, g.shutdown.clone()));
         tokio::spawn(tail(g.clone()));
         tokio::spawn(recheck(g.clone()));
         tokio::spawn(unmark(g.clone(), left));
@@ -548,8 +552,18 @@ impl Gateway {
         &self.access
     }
 
+    pub(crate) fn logins(&self) -> &OpenLogins {
+        &self.logins
+    }
+
     fn heed(&self, entry: &StreamId) {
         let kind: Option<String> = entry.get("type");
+        if kind.as_deref() == Some(LOGINS_ENDED) {
+            if let Some(account) = entry.get::<String>("name").and_then(|id| Uuid::parse_str(&id).ok()) {
+                self.logins.ended(account);
+            }
+            return;
+        }
         if !matches!(kind.as_deref(), Some("group" | "group_tell")) {
             return;
         }
@@ -998,6 +1012,7 @@ impl Gateway {
                 };
                 self.tell(&[&caller, &name], Out::Call { caller: caller.clone(), callee: name.clone(), what, data }).await;
             }
+            LOGINS_ENDED => {}
             other => log::debug!("events: unknown entry type {other}"),
         }
     }
@@ -1038,21 +1053,19 @@ impl Gateway {
     }
 }
 
-async fn identify(g: &Gateway, headers: &HeaderMap) -> Option<Account> {
-    whoami(&g.db, headers).await.unwrap_or_else(|e| {
-        log::warn!("events: cannot read the login: {e}");
-        None
-    })
-}
-
 async fn handle(g: Gateway, headers: HeaderMap, mut socket: WebSocket) {
     let Some(first) = first_text(&mut socket).await else { return };
     let Ok(In::Hello) = serde_json::from_str::<In>(&first) else {
         let _ = send(&mut socket, &Out::Error { error: "say hello first" }).await;
         return;
     };
-    let me = identify(&g, &headers).await;
+    let mut login = g.logins.hold(session_hash(&headers), None);
+    let me: Option<Account> = whoami(&g.db, &headers).await.unwrap_or_else(|e| {
+        log::warn!("events: cannot read the login: {e}");
+        None
+    });
     let account = me.as_ref().map(|a| a.id);
+    login.belongs_to(account);
     let name = me.map(|a| a.name);
 
     let id = g.next.fetch_add(1, Ordering::Relaxed);
@@ -1080,7 +1093,12 @@ async fn handle(g: Gateway, headers: HeaderMap, mut socket: WebSocket) {
     let refresh = g.refresh.clone();
     let mut frames = (Instant::now(), 0u32);
     loop {
+        if login.over() {
+            close_for_login(&mut socket).await;
+            break;
+        }
         tokio::select! {
+            _ = login.rung() => {}
             out = rx.recv() => match out {
                 Some(out) => if send_frame(&mut socket, out).await.is_err() { break; },
                 None => break,

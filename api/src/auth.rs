@@ -1,4 +1,6 @@
+use std::collections::HashSet;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -35,6 +37,7 @@ const LOGIN_WINDOW_SECS: i64 = 15 * 60;
 const SIGNUP_PER_IP: i64 = 20;
 const SIGNUP_WINDOW_SECS: i64 = 3600;
 const HASH_SLOTS: usize = 4;
+const TELL_TIMEOUT: Duration = Duration::from_secs(5);
 
 const ARGON2_ALGORITHM: Algorithm = Algorithm::Argon2id;
 const ARGON2_VERSION: Version = Version::V0x13;
@@ -192,7 +195,9 @@ pub(crate) fn cookie_token(headers: &HeaderMap) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub(crate) fn session_hash(headers: &HeaderMap) -> Option<[u8; 32]> {
+pub(crate) type LoginHash = [u8; 32];
+
+pub(crate) fn session_hash(headers: &HeaderMap) -> Option<LoginHash> {
     cookie_token(headers).map(|t| Sha256::digest(t.as_bytes()).into())
 }
 
@@ -265,15 +270,34 @@ pub(crate) async fn whoami(db: &PgPool, headers: &HeaderMap) -> Result<Option<Ac
 }
 
 pub(crate) async fn whoami_readonly(db: &PgPool, headers: &HeaderMap) -> Result<Option<Account>, sqlx::Error> {
-    let Some(token) = cookie_token(headers) else { return Ok(None) };
+    match session_hash(headers) {
+        Some(login) => account_of(db, &login).await,
+        None => Ok(None),
+    }
+}
+
+pub(crate) async fn account_of(db: &PgPool, login: &LoginHash) -> Result<Option<Account>, sqlx::Error> {
     let row: Option<AccountRow> = sqlx::query_as(
         "SELECT u.id, u.name FROM logins l JOIN users u ON u.id = l.user_id
          WHERE l.token_hash = $1 AND l.expires_at > now()",
     )
-    .bind(token_hash(&token))
+    .bind(login.as_slice())
     .fetch_optional(db)
     .await?;
     Ok(account(row))
+}
+
+pub(crate) async fn ended_logins(db: &PgPool, asked: &[LoginHash]) -> Result<HashSet<LoginHash>, sqlx::Error> {
+    let hashes: Vec<&[u8]> = asked.iter().map(|login| login.as_slice()).collect();
+    let alive: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT l.token_hash FROM logins l JOIN users u ON u.id = l.user_id
+         WHERE l.token_hash = ANY($1) AND l.expires_at > now()",
+    )
+    .bind(&hashes)
+    .fetch_all(db)
+    .await?;
+    let alive: HashSet<Vec<u8>> = alive.into_iter().collect();
+    Ok(asked.iter().filter(|login| !alive.contains(login.as_slice())).copied().collect())
 }
 
 pub(crate) async fn is_held(db: impl PgExecutor<'_>, name: &str, except: Option<Uuid>) -> Result<bool, sqlx::Error> {
@@ -520,15 +544,23 @@ async fn login(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<
     Ok(with_cookie(StatusCode::OK, signed.login, json!({ "id": me.id, "name": me.name })))
 }
 
+fn tell_logins_ended(s: &AppState, account: Uuid) {
+    let mut redis = s.redis.clone();
+    tokio::spawn(async move { presence::publish_logins_ended(&mut redis, account).await });
+}
+
 async fn logout(State(s): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     if !from_here(&headers) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "not from this site"));
     }
     if let Some(token) = cookie_token(&headers) {
-        sqlx::query("DELETE FROM logins WHERE token_hash = $1")
+        let account: Option<Option<Uuid>> = sqlx::query_scalar("DELETE FROM logins WHERE token_hash = $1 RETURNING user_id")
             .bind(token_hash(&token))
-            .execute(&s.db)
+            .fetch_optional(&s.db)
             .await?;
+        if let Some(account) = account.flatten() {
+            tell_logins_ended(&s, account);
+        }
     }
     Ok(cleared_session())
 }
@@ -539,6 +571,7 @@ async fn logout_all(State(s): State<AppState>, Me(me): Me) -> Result<Response, A
         .bind(me.id)
         .execute(&s.db)
         .await?;
+    tell_logins_ended(&s, me.id);
     crate::voice::cut_grants(&s, me.id).await;
     crate::voice::drop_everywhere(&s, me.id).await;
     Ok(cleared_session())
@@ -613,6 +646,7 @@ async fn change_password(
     .bind(&keep)
     .execute(&s.db)
     .await?;
+    tell_logins_ended(&s, me.id);
     crate::voice::cut_grants(&s, me.id).await;
     crate::voice::drop_everywhere(&s, me.id).await;
     log::info!("{}: password changed", me.name);
@@ -745,7 +779,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/name", post(change_name))
 }
 
-pub(crate) async fn passwd(db: &PgPool, name: &str) -> anyhow::Result<()> {
+pub(crate) async fn passwd(db: &PgPool, redis_url: &str, name: &str) -> anyhow::Result<()> {
     let name = name.trim().to_lowercase();
     anyhow::ensure!(valid_name(&name), "bad name. use a-z 0-9 _ - (1 to 32)");
     anyhow::ensure!(!is_held(db, &name, None).await?, "{name} is held for the account that renamed away from it. wait for the hold to end, or use their new name");
@@ -761,6 +795,10 @@ pub(crate) async fn passwd(db: &PgPool, name: &str) -> anyhow::Result<()> {
     .fetch_one(db)
     .await?;
     sqlx::query("DELETE FROM logins WHERE user_id = $1").bind(id).execute(db).await?;
+    let told = async { presence::publish_logins_ended(&mut crate::connect_redis(redis_url).await, id).await };
+    if tokio::time::timeout(TELL_TIMEOUT, told).await.is_err() {
+        log::warn!("{name}: redis did not answer. open connections end at their next check");
+    }
     println!("{name}: the new password is  {password}");
     println!("every login of {name} is out. this is the only time it is shown.");
     Ok(())

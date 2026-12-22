@@ -15,12 +15,13 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::auth::{whoami, whoami_readonly, Account};
+use crate::auth::{account_of, session_hash, whoami, whoami_readonly, Account, LoginHash};
 use crate::chat_access::Pass;
 use crate::chat::{self, ChatState, Event, Joined, Lease, Line, React, Unknown, Who};
 use crate::events::{Frame, Seat};
 use crate::newest::Newest;
-use crate::socket::{first_text, frame_of, ping, send, send_frame, Beat, Heartbeat, PING_EVERY, SEND_TIMEOUT};
+use crate::open_logins::Login;
+use crate::socket::{close_for_login, first_text, frame_of, ping, send, send_frame, Beat, Heartbeat, PING_EVERY, SEND_TIMEOUT};
 use crate::valid_name;
 
 pub(crate) const VERSION: u32 = 1;
@@ -593,6 +594,7 @@ struct Conn {
     gate: SubGate,
     vpn: crate::vpn::Once,
     pass: Pass,
+    login: Login,
 }
 
 type Broken = ();
@@ -613,6 +615,16 @@ fn ticket_key(ticket: &str) -> String {
     format!("rtticket:{ticket}")
 }
 
+fn ticket_value(account: &Account, login: &LoginHash) -> String {
+    format!("{}:{}", account.id, crate::stats_sessions::hex(login))
+}
+
+fn ticket_login(value: &str) -> Option<(Uuid, LoginHash)> {
+    let (id, hash) = value.split_once(':')?;
+    let hash: LoginHash = crate::stats_sessions::unhex(hash)?.try_into().ok()?;
+    Some((Uuid::parse_str(id).ok()?, hash))
+}
+
 fn valid_ticket(ticket: &str) -> bool {
     ticket.len() == 32 && ticket.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -626,7 +638,7 @@ async fn ticket(State(s): State<ChatState>, headers: HeaderMap) -> Response {
         }
     };
     let ticket: String = rand::random::<[u8; 16]>().iter().map(|b| format!("{b:02x}")).collect();
-    let value = me.map(|a| a.id.to_string()).unwrap_or_default();
+    let value = me.zip(session_hash(&headers)).map(|(me, login)| ticket_value(&me, &login)).unwrap_or_default();
     let set: Result<(), redis::RedisError> =
         redis::cmd("SET").arg(ticket_key(&ticket)).arg(value).arg("EX").arg(TICKET_TTL_SECS).arg("NX").query_async(&mut s.redis.clone()).await;
     if let Err(e) = set {
@@ -636,7 +648,7 @@ async fn ticket(State(s): State<ChatState>, headers: HeaderMap) -> Response {
     Json(json!({ "ticket": ticket, "ttl": TICKET_TTL_SECS })).into_response()
 }
 
-async fn redeem(s: &ChatState, ticket: &str) -> Result<Option<Account>, &'static str> {
+async fn redeem(s: &ChatState, ticket: &str) -> Result<Option<(Account, Login)>, &'static str> {
     if !valid_ticket(ticket) {
         return Err(BAD_TICKET);
     }
@@ -652,10 +664,10 @@ async fn redeem(s: &ChatState, ticket: &str) -> Result<Option<Account>, &'static
     if raw.is_empty() {
         return Ok(None);
     }
-    let Ok(id) = Uuid::parse_str(&raw) else { return Err(BAD_TICKET) };
-    let row: Result<Option<(Uuid, String)>, sqlx::Error> = sqlx::query_as("SELECT id, name FROM users WHERE id = $1").bind(id).fetch_optional(&s.db).await;
-    match row {
-        Ok(row) => Ok(row.map(|(id, name)| Account { id, name })),
+    let Some((id, hash)) = ticket_login(&raw) else { return Err(BAD_TICKET) };
+    let login = s.gateway.logins().hold(Some(hash), Some(id));
+    match account_of(&s.db, &hash).await {
+        Ok(account) => Ok(account.map(|account| (account, login))),
         Err(e) => {
             log::warn!("rt: redeem: {e}");
             Err(BUSY)
@@ -689,7 +701,11 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
         let _ = send(&mut socket, &RtOut::Error { error: "say hello first" }).await;
         return;
     };
+    let mut login = s.gateway.logins().hold(session_hash(&headers), None);
     let me = whoami(&s.db, &headers).await.map_err(|e| log::warn!("rt: cannot read the login: {e}"));
+    if let Ok(me) = &me {
+        login.belongs_to(me.as_ref().map(|a| a.id));
+    }
     let known = me.clone().ok().flatten();
     let account = known.as_ref().map(|a| a.id);
     let name = known.map(|a| a.name);
@@ -718,17 +734,23 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
         gate: SubGate::new(now),
         vpn: crate::vpn::Once::default(),
         pass,
+        login,
     };
     let mut beat = Heartbeat::standard();
     loop {
         let mut refused = Vec::new();
         conn.heed(&mut refused).await;
+        if conn.login.over() {
+            close_for_login(&mut socket).await;
+            break;
+        }
         if !refused.is_empty() && conn.subbed(&mut socket, refused).await.is_err() {
             break;
         }
         let wake = conn.gate.wake();
         tokio::select! {
             _ = conn.pass.rung() => {}
+            _ = conn.login.rung() => {}
             f = rx.recv() => match f {
                 Some(f) if !conn.carries(&f) => {}
                 Some(f) => if send_frame(&mut socket, f).await.is_err() { break; },
@@ -1012,6 +1034,9 @@ impl Conn {
             let lines = chat::after(&self.s, &room.room, id, viewer).await;
             for line in &lines {
                 self.heed(refused).await;
+                if self.login.over() {
+                    return Ok(());
+                }
                 if !self.rooms.contains_key(&room.room) {
                     break;
                 }
@@ -1099,11 +1124,13 @@ impl Conn {
     }
 
     async fn auth(&mut self, socket: &mut WebSocket, ticket: &str) -> Result<(), Broken> {
-        let account = match redeem(&self.s, ticket).await {
-            Ok(account) => account,
+        let (account, login) = match redeem(&self.s, ticket).await {
+            Ok(Some((account, login))) => (Some(account), login),
+            Ok(None) => (None, self.s.gateway.logins().hold(None, None)),
             Err(why) => return send(socket, &RtOut::Authed { ok: false, name: None, error: Some(why) }).await.map_err(|_| ()),
         };
         self.me = Ok(account.clone());
+        self.login = login;
         self.pass.is(self.viewer());
         self.speaking.clear();
         let id = account.as_ref().map(|a| a.id);

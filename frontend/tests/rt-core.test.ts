@@ -463,6 +463,34 @@ test('identify sends auth with a fresh ticket; a failed ticket redials', async (
   assert.equal(sockets.length, 2);
 });
 
+test('a sign in while the socket is on its way is told to it once it is ready', async () => {
+  let asked = 0;
+  const { tab, up, sockets, clock } = rig(() => Promise.resolve(String((asked += 1)).repeat(32)));
+  const a = tab();
+  const first = up();
+  const auths = (s: { sent: { type: string }[] }) => s.sent.filter((f) => f.type === 'auth');
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
+  a.send({ kind: 'identify' });
+  first.onclose?.({ code: 1008 });
+  clock.advance(1000);
+  assert.equal(sockets.length, 2);
+  a.send({ kind: 'identify' });
+  await settle();
+  const second = up();
+  await settle();
+  assert.equal(auths(first).length, 0);
+  assert.deepEqual(auths(second), [{ type: 'auth', ticket: '2'.repeat(32) }]);
+  second.onclose?.({ code: 1008 });
+  clock.advance(1000);
+  const third = up();
+  await settle();
+  assert.equal(auths(third).length, 0, 'a new socket carries the cookie the browser has');
+  clock.advance(40_000);
+  assert.equal(sockets.length, 3, 'one new socket for one close');
+});
+
 test('fresh asks the server to look a wildcard up again', () => {
   const { tab, up } = rig();
   const a = tab();

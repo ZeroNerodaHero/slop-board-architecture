@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
+use axum::extract::ws::{close_code, CloseFrame, Message, Utf8Bytes, WebSocket};
 use serde::Serialize;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 
@@ -100,6 +100,11 @@ async fn send_frame_within(socket: &mut WebSocket, frame: Utf8Bytes, budget: Dur
 
 pub(crate) async fn ping(socket: &mut WebSocket) -> bool {
     matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Ping(Bytes::new()))).await, Ok(Ok(())))
+}
+
+pub(crate) async fn close_for_login(socket: &mut WebSocket) {
+    let goodbye = Message::Close(Some(CloseFrame { code: close_code::POLICY, reason: "login ended".into() }));
+    let _ = tokio::time::timeout(SEND_TIMEOUT, socket.send(goodbye)).await;
 }
 
 pub(crate) async fn first_text(socket: &mut WebSocket) -> Option<String> {

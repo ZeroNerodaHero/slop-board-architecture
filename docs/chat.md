@@ -90,7 +90,7 @@ every `message` and `count` carries `channel`. a `say` must name a channel the s
 
 a line accepted into a server's channel (on either socket shape) is also a row under the other members' bells (`notifications.md`, the `chat` kind): this process writes it once redis has the line, on a task of its own with a 5s bound, so the inbox never holds the room. a member who muted the channel, or switched the kind off, gets none; the speaker never does.
 
-an open socket follows role and member changes: a channel its person can no longer see stops on `/chat/<server>/*`, and `/chat/<server>/<channel>` hears `no such channel` and closes (`rt.md`, "open sockets follow access").
+an open socket follows role and member changes: a channel its person can no longer see stops on `/chat/<server>/*`, and `/chat/<server>/<channel>` hears `no such channel` and closes (`rt.md`, "open sockets follow access"). it closes with 1008 when the login it came from ends (`rt.md`, "open connections follow the login they came from").
 
 ## rules
 

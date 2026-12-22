@@ -139,6 +139,12 @@ pub(crate) async fn publish_status<C: AsyncCommands>(r: &mut C, name: &str, stat
     publish(r, &[("type", "status".into()), ("name", name.into()), ("status", status.as_str().into())]).await;
 }
 
+pub(crate) const LOGINS_ENDED: &str = "logins_ended";
+
+pub(crate) async fn publish_logins_ended<C: AsyncCommands>(r: &mut C, account: uuid::Uuid) {
+    publish(r, &[("type", LOGINS_ENDED.into()), ("name", account.to_string())]).await;
+}
+
 pub(crate) async fn publish_renamed<C: AsyncCommands>(r: &mut C, old: &str, new: &str) {
     publish(r, &[("type", "renamed".into()), ("name", old.into()), ("to", new.into())]).await;
 }

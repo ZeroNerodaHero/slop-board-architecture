@@ -62,6 +62,7 @@ mod send_once;
 mod sensors;
 mod set_aside;
 mod og;
+mod open_logins;
 mod share;
 mod shield;
 mod shield_media;
@@ -647,7 +648,7 @@ async fn run_role() {
 
     if env::args().nth(1).as_deref() == Some("passwd") {
         let name = env::args().nth(2).unwrap_or_default();
-        if let Err(e) = auth::passwd(&db, &name).await {
+        if let Err(e) = auth::passwd(&db, &redis_url, &name).await {
             eprintln!("{e}");
             std::process::exit(1);
         }
