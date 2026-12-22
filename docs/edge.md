@@ -237,7 +237,21 @@ Caddyfile's own upstreams back until fleet pushes again. So in `Caddyfile.edge` 
 the node first (`{$CORE_IP:10.66.7.2}`: api `:4000 :4012 :4013`, chat `:4100`, events `:4101`) before the hub dial fleet
 looks for (`api:4000`, `chat:4100`, `events:4100`), with `lb_policy first`, a 1 s dial timeout and 5 s of retries
 (`node_first`). `deploy.sh` also `POST /hub/kick`s fleet after every reload, and on an api deploy reloads caddy before it
-recreates fleet, so the push is immediate. A reload never opens a 503 window.
+recreates fleet, so the push is immediate.
+
+Every change fleet pushes is a reload too, and a request can still land on the settings being replaced for some
+milliseconds. Caddy cuts off the health checks those settings had on the way and counts each as failed. With caddy's
+default of 1 failed check, all three apis were then down there, and the visitor got the 56-byte maintenance 503 at once,
+without the retries (seen live on 2026-12-22 at 12:57:09 UTC: one reload, 20 ms into a routine check). So fleet sets
+`"fails": 2` in the active checks: one cut-off check takes nothing out. The new settings start with every api usable.
+The price: an api that hangs gets visitors for about 6 s instead of 5, one that answers errors for 5 s instead of 2 (with
+caddy alone, while fleet is down, a hung one for 10 s instead of 4). A dead one is skipped at once either way.
+
+What stays open: caddy never forgets a lone failed check while the same settings run, so an api that failed one check
+earlier and is cut off later is out in the old settings for those milliseconds. It takes that on every api at once to
+answer a 503. And it needs caddy 2.11.6 or newer: 2.8 to 2.11.4 know `fails` but count per address over all routes and
+reloads, so two reloads close together can still answer a few. Older than 2.8 refuses fleet's whole push.
+`test/fleet/reload-test.py` makes both kinds of reload (one during a routine check, two back to back) under load.
 
 When fleet starts without its state (`fleet.json` is missing, unreadable or doesn't parse), the hub dials would be the
 only routes it knows, and nothing listens there. So with `FLEET_HUB_HAS_SERVICES=0` it first reads caddy's routes: every

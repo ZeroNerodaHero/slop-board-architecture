@@ -1224,7 +1224,7 @@ async fn check_loop(app: App) {
 
 pub(crate) fn health_checks(svc: &Svc) -> Value {
     json!({
-        "active": { "uri": svc.health, "interval": 5_000_000_000u64, "timeout": 2_000_000_000u64 },
+        "active": { "uri": svc.health, "interval": 5_000_000_000u64, "timeout": 2_000_000_000u64, "fails": 2 },
         "passive": { "fail_duration": 30_000_000_000u64, "max_fails": 3 }
     })
 }
@@ -1844,6 +1844,13 @@ mod tests {
         f.nodes.get_mut("a").unwrap().off = true;
         assert!(f.upstreams(&reg, true).is_empty());
         assert_eq!(f.state("a"), NodeState::OfflineExpected);
+    }
+
+    #[test]
+    fn a_check_cut_off_by_a_reload_never_takes_an_instance_out_by_itself() {
+        for s in SERVICES {
+            assert!(health_checks(s)["active"]["fails"].as_u64().is_some_and(|n| n >= 2), "{}: caddy takes an instance out after 1 failed check unless told otherwise, and a check cut off by a reload counts as failed", s.name);
+        }
     }
 
     #[test]
