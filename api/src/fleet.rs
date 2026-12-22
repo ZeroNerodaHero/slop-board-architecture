@@ -31,7 +31,7 @@ pub(crate) const REREGISTER_EVERY: Duration = Duration::from_secs(60);
 pub(crate) const LEASE_SECS: i64 = 180;
 const EVENTS_KEPT: usize = 200;
 const ROLL_STALE_SECS: i64 = 600;
-const TAKE_BACK_WITHIN: Duration = Duration::from_secs(90);
+const TAKE_BACK_WITHIN: Duration = Duration::from_secs(20);
 const DONE_WITHIN: Duration = Duration::from_secs(15);
 pub(crate) const HUB_MACHINE: &str = "hub";
 const ROLL_PHASES: &[&str] = &["restarting", "removing", "done", "rolled-back"];
@@ -965,6 +965,9 @@ async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Re
     let key = format!("{machine}/{}", r.service);
     if matches!(r.phase.as_str(), "restarting" | "removing") {
         let mut f = app.fleet.lock().await;
+        if f.lost {
+            return (StatusCode::CONFLICT, Json(json!({ "ok": false, "error": "fleet lost its state and is still checking what runs" }))).into_response();
+        }
         let fresh = match f.may_drain(&reg, app.cfg.scale_realtime, machine, &r.service, r.i) {
             Ok(fresh) => fresh,
             Err(why) => {
@@ -1180,19 +1183,32 @@ async fn took_back(app: &App) -> bool {
     true
 }
 
+async fn no_node_answers(app: &App) -> bool {
+    let Ok(reg) = registry(&app.cfg.dir) else { return false };
+    let f = app.fleet.lock().await;
+    reg.iter().filter(|n| n.trusted).all(|n| f.nodes.get(&n.name).is_some_and(|i| i.agent.fails >= DOWN_AFTER))
+}
+
+pub(crate) fn settled(f: &Fleet) -> bool {
+    f.nodes.values().flat_map(|n| n.checks.values()).all(|c| !c.healthy || c.fails == 0)
+}
+
 async fn check_loop(app: App) {
     let mut tick = tokio::time::interval(CHECK_EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut lost = app.fleet.lock().await.lost;
+    let mut read = app.cfg.hub_has_services;
     let give_up = tokio::time::Instant::now() + TAKE_BACK_WITHIN;
     loop {
         tick.tick().await;
-        if lost && (app.cfg.hub_has_services || took_back(&app).await || tokio::time::Instant::now() >= give_up) {
+        read = read || (lost && (took_back(&app).await || no_node_answers(&app).await));
+        let checked = check_once(&app).await;
+        if lost && (tokio::time::Instant::now() >= give_up || (read && settled(&*app.fleet.lock().await))) {
             lost = false;
             app.fleet.lock().await.lost = false;
             save(&app).await;
         }
-        if check_once(&app).await && !lost && !app.ready.swap(true, Ordering::Relaxed) {
+        if checked && !lost && !app.ready.swap(true, Ordering::Relaxed) {
             log::info!("fleet: first check round done, routing caddy from now on");
             app.kick.notify_one();
         }
@@ -2408,6 +2424,40 @@ mod tests {
             keeps_the_node_routed("reload", None, fresh_from_the_caddyfile(), AHEAD),
             keeps_the_node_routed("behind", None, pushed_by_fleet(), NODE_PRIORITY),
         );
+    }
+
+    #[tokio::test]
+    async fn an_edge_that_lost_its_state_still_shows_the_maintenance_page_while_the_node_is_down() {
+        let on_already = async {
+            let dir = scratch("dead");
+            std::fs::write(dir.join("down"), "x").unwrap();
+            let _caddy = fake_caddy(&dir.join("a.sock"), fresh_from_the_caddyfile());
+            let app = edge_after_a_restart(&dir, Arc::new(AtomicBool::new(false)), AHEAD).await;
+            for _ in 0..80 {
+                assert!(dir.join("down").exists(), "the maintenance page went away while the node is down");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert!(app.ready.load(Ordering::Relaxed));
+            let _ = std::fs::remove_dir_all(&dir);
+        };
+        let without_caddys_answer = async {
+            let dir = scratch("mute");
+            edge_after_a_restart(&dir, Arc::new(AtomicBool::new(false)), AHEAD).await;
+            until("the maintenance page comes on though caddy's admin never answers", || dir.join("down").exists()).await;
+            let _ = std::fs::remove_dir_all(&dir);
+        };
+        let healthy_without_caddys_answer = async {
+            let dir = scratch("quiet");
+            let app = edge_after_a_restart(&dir, Arc::new(AtomicBool::new(true)), AHEAD).await;
+            tokio::time::sleep(CHECK_EVERY * 4).await;
+            assert!(!dir.join("down").exists() && !app.ready.load(Ordering::Relaxed), "a node that answers is given time to register");
+            let r: RollReq = serde_json::from_value(json!({ "service": "api", "i": 1, "k": 1, "n": 1, "phase": "restarting" })).unwrap();
+            app.fleet.lock().await.nodes.get_mut("pc1").unwrap().services.insert("api".into());
+            assert_eq!(roll_step(&app, "pc1", None, r).await.status(), StatusCode::CONFLICT, "nothing is drained before fleet knows what runs");
+            until("fleet goes on without caddy's answer", || app.ready.load(Ordering::Relaxed)).await;
+            let _ = std::fs::remove_dir_all(&dir);
+        };
+        tokio::join!(on_already, without_caddys_answer, healthy_without_caddys_answer);
     }
 
     #[test]

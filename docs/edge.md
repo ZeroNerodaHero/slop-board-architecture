@@ -229,8 +229,9 @@ When fleet starts without its state (`fleet.json` is missing, unreadable or does
 only routes it knows, and nothing listens there. So with `FLEET_HUB_HAS_SERVICES=0` it first reads caddy's routes: every
 dial on a trusted paired node's address and service port counts as registered and healthy, as it would from a good file.
 From there the usual checks decide: a node that is really down is out after 3 failed checks and the maintenance page
-comes on, and the node's own registration replaces what was taken back. Until caddy has answered, fleet pushes no routes
-and leaves the maintenance flag alone, for at most 90 s; after that it goes on with the registrations it has. The file
+comes on, and the node's own registration replaces what was taken back. Until caddy has answered and each route taken
+back has passed a check or failed 3, fleet pushes no routes, starts no roll (409) and leaves the maintenance flag alone.
+It waits at most 20 s, and stops waiting for caddy as soon as no node's agent answers. The file
 says `"lost": true` until then, so a second restart in between does the same.
 
 ## maintenance page
