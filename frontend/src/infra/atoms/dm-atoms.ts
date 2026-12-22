@@ -448,6 +448,7 @@ export function letGoDm(name: string) {
 }
 
 export const dmPlace = (name: string) => `dm:${name}`;
+export const dmPeerOf = (place: string) => place.slice('dm:'.length);
 export const dmMovedAtom = atom<{ from: string; to: string } | null>(null);
 const sentHere = new Set<number>();
 
