@@ -109,26 +109,18 @@ pub(crate) async fn verify(s: &AppState, token: Option<&str>, ip: &str) -> Resul
         }
         form.finish()
     };
-    let res = s
-        .http
-        .post(SITEVERIFY_URL)
-        .timeout(SITEVERIFY_TIMEOUT)
-        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(form)
-        .send()
-        .await
-        .map_err(|e| {
-            log::warn!("turnstile: siteverify: {e}");
-            unreachable()
-        })?;
-    if !res.status().is_success() {
-        log::warn!("turnstile: siteverify: http {}", res.status());
-        return Err(unreachable());
-    }
-    let body = res.text().await.map_err(|e| {
-        log::warn!("turnstile: siteverify body: {e}");
+    siteverify(s.http.post(SITEVERIFY_URL).timeout(SITEVERIFY_TIMEOUT).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded").body(form)).await
+}
+
+async fn siteverify(req: reqwest::RequestBuilder) -> Result<(), ApiError> {
+    let (status, body) = crate::timings::call_text("check", "POST", "human check", req).await.map_err(|e| {
+        log::warn!("turnstile: siteverify: {e}");
         unreachable()
     })?;
+    if !(200..300).contains(&status) {
+        log::warn!("turnstile: siteverify: http {status}");
+        return Err(unreachable());
+    }
     outcome(passed(&body))
 }
 
@@ -243,5 +235,38 @@ mod tests {
         assert_eq!(usable_token(Some(&longest)), Some(longest.as_str()));
         assert_eq!(usable_token(Some(&"a".repeat(MAX_TOKEN_CHARS + 1))), None);
         assert_eq!(usable_token(Some(" tok ")), Some("tok"));
+    }
+
+    #[tokio::test]
+    async fn every_human_check_reaches_the_calls_table_failures_and_timeouts_too() {
+        use crate::timings::testing::{faults, line, stand_in};
+        let name = "human check";
+        let quick = Duration::ZERO;
+        let http = reqwest::Client::new();
+        let ask = |url: String| siteverify(http.post(url).timeout(Duration::from_millis(400)).body("secret=private-secret&response=private-token&remoteip=198.51.100.7"));
+
+        assert!(ask(stand_in(Duration::from_millis(100), "HTTP/1.1 200 OK\r\ncontent-length: 16\r\n\r\n{\"success\":true}").await).await.is_ok());
+        let row = line("check", name);
+        assert_eq!((row.method.as_str(), row.n, row.err), ("POST", 1, 0));
+        assert!(row.sum_us >= 90_000, "{}us", row.sum_us);
+
+        let refused = ask(stand_in(quick, "HTTP/1.1 200 OK\r\ncontent-length: 17\r\n\r\n{\"success\":false}").await).await.unwrap_err();
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        for (wait, reply) in [
+            (quick, "HTTP/1.1 502 Bad Gateway\r\ncontent-length: 0\r\n\r\n"),
+            (Duration::from_secs(5), ""),
+            (quick, "HTTP/1.1 200 OK\r\ncontent-length: 50\r\n\r\n{"),
+        ] {
+            let down = ask(stand_in(wait, reply).await).await.unwrap_err();
+            assert_eq!((down.0, down.1.as_str()), (StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE));
+        }
+        let row = line("check", name);
+        assert_eq!((row.n, row.e4, row.e5, row.err), (5, 0, 1, 3), "a refusal is an answer, not an error");
+        let faults = faults("check", name);
+        let mut codes: Vec<&str> = faults.iter().map(|f| f.code.as_str()).collect();
+        codes.sort_unstable();
+        assert_eq!(codes, ["502", "timeout", "timeout"]);
+        let kept = format!("{faults:?}");
+        assert!(!kept.contains("private") && !kept.contains("198.51.100.7"), "{kept}");
     }
 }

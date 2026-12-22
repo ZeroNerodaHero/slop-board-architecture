@@ -1835,7 +1835,7 @@ async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
         gate_out(&s, &headers, &ip, turnstile_header(&headers)).await?;
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
-    let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
+    let body: Result<Bytes, BytesRejection> = crate::timings::received("POST", "/api/board-images", Bytes::from_request(req, &s)).await;
     let body = match body {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "image too big")),
