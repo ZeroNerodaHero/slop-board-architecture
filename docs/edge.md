@@ -65,14 +65,28 @@ is in flight. Caddy retries its dial to nginx for 5 s, so recreating `cache` dro
 Every answer through nginx has `X-Edge-Cache: HIT|MISS|EXPIRED|STALE|UPDATING|BYPASS`. A cached
 answer never crosses the tunnel.
 
-Apply a change to `frontend/edge-cache/default.conf` (`./scripts/deploy.sh` does this):
+Every promote and rollback that names `cache` applies `frontend/edge-cache/default.conf` with
+`./scripts/deploy.sh cache`, after the node roll (`deploy.sh --pull` does the same when the file changed). By hand it
+is the same command. It:
 
-```
-docker compose exec -T cache nginx -t && docker compose exec -T cache nginx -s reload
-```
+- runs `nginx -t`, in the running container, or in a one-off one when the container settings in `fleet/edge.yml`
+  changed. A file nginx rejects stops there, and nginx goes on with the settings it has.
+- runs `docker compose up -d --no-deps cache`, which recreates a container whose settings changed.
+- reloads nginx, unless it runs this file already. nginx cannot say what it loaded, so after a reload that took, the
+  checksum of the files and the ids and start times of nginx's processes go to `/run/edge-cache.loaded` in the
+  container. Anything else that loads settings (a reload by hand, a restart) starts other processes, so the note no
+  longer fits and the next run reloads. The first run on a new container always reloads once.
+- recreates the container when nginx kept its old processes 10 seconds after the reload. That happens for a change
+  nginx takes only on a start, such as `levels` in `proxy_cache_path`.
+- fails when nginx does not answer `/edge-health` on 8080 afterwards.
+- changes nothing when the runner stops the run within 5 minutes.
+
+A cache step that fails does not hold back the roll, admin or blog. The run then ends with `the main deploy is done but
+cache did not deploy` and counts as failed, since live would otherwise read as deployed on settings nobody runs. The
+next promote tries again.
 
 `test/edge/edge-config-test.sh` runs caddy, nginx and a fake api in docker and checks all of this
-(`edge-config-check` in CI).
+(`edge-config-check` in CI). `test/edge/cache-reload-test.sh` checks the promote's cache step against a real nginx.
 
 Check it:
 

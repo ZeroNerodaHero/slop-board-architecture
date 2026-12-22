@@ -240,6 +240,9 @@ sides() {
 }
 
 finish() {
+  if [ "$cache" = 1 ]; then
+    ./scripts/deploy.sh cache || side_failed+=(cache)
+  fi
   sides
   prune_edge
   if [ "${#side_failed[@]}" -gt 0 ]; then
@@ -251,9 +254,6 @@ finish() {
 
 if [ "${#edge[@]}" -gt 0 ]; then
   DEPLOY_PRUNE=later ./scripts/deploy.sh --images "$version" "${edge[@]}"
-fi
-if [ "$cache" = 1 ]; then
-  docker compose up -d --no-deps cache
 fi
 
 if [ "${#roll[@]}" -eq 0 ]; then

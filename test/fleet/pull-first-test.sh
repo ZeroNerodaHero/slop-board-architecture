@@ -100,6 +100,7 @@ cp "$ROOT/api/src/checkout-release.sh" "$A/api/src/checkout-release.sh"
 cat > "$A/scripts/deploy.sh" <<'SH'
 #!/usr/bin/env bash
 printf 'deploy.sh %s\n' "$*" >> "$FAKE_LOG"
+if [ "$*" = cache ] && [ -e "${FAKE_STATE:-/nowhere}/cachefail" ]; then exit 1; fi
 SH
 cat > "$A/bin/ssh" <<'SH'
 #!/usr/bin/env bash
@@ -202,6 +203,27 @@ is_eq "a rollback checks out the older tag on the node first" "$(grep -m2 '^ssh'
 reset nodepull
 SLOT_FROM=v809 apply promote main v810 admin-api >/dev/null 2>&1 || bad "admin alone"
 is_eq "admin alone checks out the tag before it builds" "$(grep -m2 '^ssh' "$D/log" | sed -E 's/^ssh cd STREAM\/x && //; s/^o=.*\{ (sudo .*); \} >.*/\1/' | paste -sd '|' -)" "bash -s -- $C810|sudo ./scripts/deploy.sh admin keep v809 && sudo ./scripts/deploy.sh admin deploy"
+
+echo "== the edge cache takes its settings on every promote that names it"
+order() { sed -nE 's/^.*(--images|--roll|deploy\.sh cache|deploy\.sh admin|deploy\.sh blog|deploy\.sh prune).*$/\1/p' "$D/log" | sed 's/deploy\.sh //' | xargs; }
+reset nodepull
+apply promote main v810 frontend api cache admin-web blog >/dev/null 2>&1 || bad "a promote with the cache"
+is_eq "after the roll, before admin and blog" "$(order)" "--images --roll cache admin blog prune"
+lacks "not by a bare compose up" "$(cat "$D/log")" "compose up"
+reset nodepull
+apply promote main v810 cache >/dev/null 2>&1 || bad "a promote of the cache alone"
+is_eq "also when it goes alone" "$(order)" "cache"
+reset nodepull
+SLOT_FROM=v810 SLOT_ROLLBACK=1 apply promote main v809 frontend api cache >/dev/null 2>&1 || bad "a rollback with the cache"
+is_eq "and on a rollback" "$(order)" "--images --roll cache prune"
+reset nodepull cachefail
+code=0; out="$(apply promote main v810 frontend api cache admin-web blog 2>&1)" || code=$?
+is_eq "a cache step that fails fails the run" "$code" 1
+has "and says which" "$out" "the main deploy is done but cache did not deploy"
+is_eq "and holds nothing else back" "$(order)" "--images --roll cache admin blog prune"
+reset nodepull
+apply promote main v810 frontend api >/dev/null 2>&1 || bad "a promote without the cache"
+is_eq "a run that does not name it leaves it alone" "$(order)" "--images --roll prune"
 
 echo "== the node runs git as itself, never under sudo"
 git clone -q --bare "$A" "$D/origin.git"
