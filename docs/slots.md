@@ -20,6 +20,10 @@ On the data node, one compose project per slot (`fleet/slots.yml`, project `slot
 - `slot-<slot>-frontend` is caddy, publishing the pages image at that tag. It listens on `10.66.7.2` only: alpha `14011`, beta `14012`, charlie `14013`. `slot-up.sh` looks for that address up to five times, a second apart. When the machine has a wireguard link or a `/etc/wireguard` config naming `10.66.7.2` and the address still is not there, it stops instead of binding `127.0.0.1`. With no wireguard at all it binds `127.0.0.1`. `SLOT_BIND` overrides both. `test/fleet/slot-bind-test.sh` checks this.
 - `slot-<slot>-backend` is one `nodentity-api` process with the argument `slot`. It serves the api on 4000, chat on 4101 and events on 4102. It is not published on the host. Its `BUILD` is the one baked into its image, not main's, so `/api/health` on a slot shows the slot's own build.
 
+Both keep 3 log files of 10 MB each, as every long-running compose service does. `test/fleet/log-cap-test.sh` fails when a compose service that is not `restart: "no"` has no such cap, or when a new compose file is not in its list. Docker sets the cap when it creates a container, so a changed cap takes effect at the next recreate, which starts an empty log.
+
+When `fleet/slots.yml` or `slots/Caddyfile` changes the frontend's settings, the next deploy of each slot recreates its frontend too, and the slot refuses connections until the new backend is healthy. If that deploy is cut off or the backend never gets healthy, the frontend stays down; deploy the slot again.
+
 The frontend sits only on its project's own network and proxies to `slot-<slot>-backend` by container name (`slots/Caddyfile`, `{$SLOT}`), never to the service name `backend`: every slot's backend joins the same node network, where `backend` would answer for all three. `test/fleet/slot-upstream-test.sh` fails if two slots can share an upstream name. The backend joins the node's docker network so `database`, `redis` and `s3` resolve. Redis uses a different db index (alpha 1, beta 2, charlie 3) and the key prefix `slot:<slot>:`. Every slot uses the live data: main's `DATABASE_URL` (`nodentity`), the same redis server, the same S3 bucket. A slot differs from main only in its api and frontend code. No slot runs migrations; each waits for main's schema. `slot-up.sh` stops if main's database is not `nodentity`, and the slot backend exits on any other database or `SLOT_MIGRATE=1`. `test/fleet/slot-db-test.sh` checks this.
 
 A build with a destructive migration (a drop, a rewrite or a delete of data) must not go on a slot. It would reach production rows. Promote it to main instead, through the usual review.
@@ -222,7 +226,7 @@ On the edge, from this checkout, after the images exist:
 2. Set `SLOTS_NODE_SSH` if `NODE_PAGES_SSH` is not already the data node.
 3. Write `/etc/slots-runner/env` and start the runner with the command above. Leave it running.
 4. `./scripts/deploy.sh stats` so the monitor picks up the `.env` and ufw lets it reach the runner.
-5. `./scripts/deploy.sh --images <tag> api` so caddy and `slot-gate` come from this checkout. `ADMIN_GITHUB_CLIENT_ID` and `ADMIN_GITHUB_ALLOWED_IDS` have to be in the edge `.env` for the gate.
+5. `./scripts/deploy.sh --images <tag> api` so caddy comes from this checkout, then `docker compose up -d --no-deps slot-gate`. `ADMIN_GITHUB_CLIENT_ID` and `ADMIN_GITHUB_ALLOWED_IDS` have to be in the edge `.env` for the gate.
 6. Add the CNAME above. Do not turn it on before the wildcard 404 is on the edge.
 7. Deploy a preview slot from stats, or `curl -fsS -X POST https://stats.nodentity.xyz/api/monitor/slots/deploy -H "authorization: Bearer $SLOTS_DEPLOY_TOKEN" -H 'content-type: application/json' -d '{"slot":"beta","version":"v12"}'`.
 
