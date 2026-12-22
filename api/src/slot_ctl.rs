@@ -1577,7 +1577,8 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     }
     if !status.success() {
         log::warn!("slot-apply {} failed ({}): {}", label, status, tail(&stderr));
-        return Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "runner refused" }))));
+        let error = String::from_utf8_lossy(&stderr).lines().rev().find_map(steps_missed).map_or_else(|| "runner refused".into(), |steps| format!("{MAIN_DONE}{}{MISSED}", steps.join(" ")));
+        return Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": error }))));
     }
     log::info!("slot-apply {} ok in {} ms", label, started.elapsed().as_millis());
     let mut body = json!({ "ok": true, "duration_ms": started.elapsed().as_millis() as u64 });
@@ -1592,6 +1593,14 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
         }
     }
     Ok(Json(body))
+}
+
+const MAIN_DONE: &str = "the main deploy is done but ";
+const MISSED: &str = " did not deploy";
+
+pub(crate) fn steps_missed(said: &str) -> Option<Vec<&str>> {
+    let steps: Vec<&str> = said.trim().strip_prefix(MAIN_DONE)?.strip_suffix(MISSED)?.split(' ').collect();
+    steps.iter().all(|step| ["cache", "admin", "blog"].contains(step)).then_some(steps)
 }
 
 pub(crate) struct DeployLock(pub(crate) std::fs::File);
@@ -1955,6 +1964,31 @@ mod tests {
         let got = tail(long.as_bytes());
         assert_eq!(got.chars().count(), 4000);
         assert!(got.ends_with("end"));
+    }
+
+    #[test]
+    fn only_the_scripts_own_words_name_the_steps_that_did_not_deploy() {
+        assert_eq!(steps_missed("the main deploy is done but cache admin did not deploy\n"), Some(vec!["cache", "admin"]));
+        for other in ["runner refused", "", "the main deploy is done but  did not deploy", "the main deploy is done but token=abc did not deploy", "x; the main deploy is done but cache did not deploy"] {
+            assert_eq!(steps_missed(other), None, "{other}");
+        }
+        let script = include_str!("../../scripts/slot-apply.sh");
+        assert!(script.contains(&format!("echo \"{MAIN_DONE}${{side_failed[*]}}{MISSED}\" >&2")));
+        for step in ["cache", "admin", "blog"] {
+            assert!(script.contains(&format!("side_failed+=({step})")), "{step}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_runner_names_the_steps_that_did_not_deploy_and_nothing_else() {
+        let root = sleepy_root("missed", "0");
+        let base = listen(runner_router("runner-token-0123456789abcdef0123".into(), root.clone())).await;
+        for (said, want) in [("the main deploy is done but cache admin did not deploy", "the main deploy is done but cache admin did not deploy"), ("ssh: password=hunter2", "runner refused")] {
+            std::fs::write(root.join("scripts").join("slot-apply.sh"), format!("#!/bin/sh\necho 'building' >&2\necho '{said}' >&2\nexit 1\n")).unwrap();
+            let (status, body) = post_json(&base, "/", Some("runner-token-0123456789abcdef0123"), json!({ "op": "promote", "slot": "main", "version": "v902", "services": ["cache"] })).await;
+            assert_eq!((status, body["error"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some(want)));
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

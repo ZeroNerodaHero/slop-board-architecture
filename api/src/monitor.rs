@@ -3169,9 +3169,13 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
             break;
         }
     }
-    if let Promoted::Failed(e) = &back {
-        if (admin || blog) && live_names(app, &from, LIVE_PAGE_TRIES).await && app.slots.main_landed(&from).await {
-            why = format!("{why}; main is back, {} is not ({e})", extra.join(" or "));
+    let missed = match &back {
+        Promoted::Failed(e) => crate::slot_ctl::steps_missed(e).map(|steps| steps.join(" and ")),
+        _ => None,
+    };
+    if let Some(steps) = missed {
+        if live_names(app, &from, LIVE_PAGE_TRIES).await && app.slots.main_landed(&from).await {
+            why = format!("{why}; main is back, but not {steps}");
             back = Promoted::Done;
         }
     }
@@ -5156,6 +5160,7 @@ mod tests {
         stuck: bool,
         news_down: bool,
         sick_on: Option<&'static str>,
+        refusal: Option<&'static str>,
         files: Vec<Value>,
         sql: String,
         runs: Vec<Value>,
@@ -5259,7 +5264,7 @@ mod tests {
                 if code != 423 {
                     f.runs.push(body);
                 }
-                (StatusCode::from_u16(code).unwrap(), Json(if code == 200 { json!({ "ok": true }) } else { json!({ "error": "runner refused" }) }))
+                (StatusCode::from_u16(code).unwrap(), Json(if code == 200 { json!({ "ok": true }) } else { json!({ "error": f.refusal.unwrap_or("runner refused") }) }))
             }
         };
         serve(
@@ -6273,14 +6278,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_rollback_whose_admin_step_failed_is_a_rollback_only_when_main_is_back() {
-        for (admin, moves, node_sticks, back) in [(true, true, 0, true), (true, true, 1, false), (true, false, 0, false), (false, true, 0, false)] {
-            let (fake, app, dir) = checked_app(&format!("side-back-{admin}-{moves}-{node_sticks}"), vec![BROKEN], 5).await;
+    async fn a_rollback_that_missed_only_a_last_step_names_it_and_is_a_rollback_only_when_main_is_back() {
+        const CACHE: &str = "the main deploy is done but cache did not deploy";
+        const BOTH: &str = "the main deploy is done but cache admin did not deploy";
+        for (i, (admin, said, moves, node_sticks, back)) in [
+            (false, CACHE, true, 0, Some("cache")),
+            (true, CACHE, true, 0, Some("cache")),
+            (true, BOTH, true, 0, Some("cache and admin")),
+            (true, BOTH, true, 1, None),
+            (true, BOTH, false, 0, None),
+            (true, "runner refused", true, 0, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (fake, app, dir) = checked_app(&format!("side-back-{i}"), vec![BROKEN], 5).await;
             {
                 let mut f = fake.lock().unwrap();
                 f.files = if admin { vec![file("admin/web/src/app.tsx", "modified")] } else { vec![] };
                 f.answers.push_back((true, 200, 0));
                 f.answers.push_back((moves, 503, 0));
+                f.refusal = Some(said);
             }
             let base = app.cfg.live.live_url.trim_end_matches("/live").to_owned();
             node_gate(&app, &base);
@@ -6291,8 +6309,11 @@ mod tests {
             };
             tokio::join!(live_tick(&app, &mut watch), stick);
             let s = app.slots.live_status();
-            let (action, error) = if back { ("rolled back", "/news answered 502; main is back, admin is not (runner refused)") } else { ("rollback failed", "/news answered 502; rollback to v901 failed: runner refused") };
-            assert_eq!((s["last"]["action"].as_str(), s["last"]["error"].as_str(), s["failed"].as_bool()), (Some(action), Some(error), Some(true)), "admin {admin} moves {moves} sticks {node_sticks}");
+            let (action, error) = match back {
+                Some(steps) => ("rolled back", format!("/news answered 502; main is back, but not {steps}")),
+                None => ("rollback failed", format!("/news answered 502; rollback to v901 failed: {said}")),
+            };
+            assert_eq!((s["last"]["action"].as_str(), s["last"]["error"].as_str(), s["failed"].as_bool()), (Some(action), Some(error.as_str()), Some(true)), "case {i}");
             assert_eq!(sent_to_main(&fake), ["v902 auto", "v901 auto"]);
             live_tick(&app, &mut ready("v902")).await;
             assert_eq!(sent_to_main(&fake).len(), 2, "not sent again");
