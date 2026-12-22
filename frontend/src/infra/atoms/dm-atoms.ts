@@ -451,8 +451,10 @@ export const dmPlace = (name: string) => `dm:${name}`;
 export const dmMovedAtom = atom<{ from: string; to: string } | null>(null);
 const sentHere = new Set<number>();
 
-export function dmKey(name: string): string {
-  return inBox.get(name)?.key ?? crypto.randomUUID();
+export function boxKey(name: string, what: unknown): SendKey {
+  const sending = sendKey(dmPlace(name), what);
+  inBox.set(name, sending);
+  return sending;
 }
 
 export function sealedParts({ pictures, video, voice }: Attached): SealedParts {
@@ -489,9 +491,9 @@ export async function sendDm(
   reply: number | null = null,
   video: string | null = null,
   audio: string | null = null,
-  parts: SealedParts | null = null
+  parts: SealedParts | null = null,
+  keyFor: (what: unknown) => SendKey = (what) => boxKey(name, what)
 ): Promise<string | null> {
-  inBox.delete(name);
   const text = trimBlankLines(raw);
   const me = store.get(meAtom);
   const plainMedia = images.length > 0 || !!video || !!audio;
@@ -500,8 +502,7 @@ export async function sendDm(
   const route = routeOf(name, plainMedia || sealedMedia);
   if (route === 'refuse') return refused(NO_MEDIA);
   if (route === 'sealed' ? plainMedia : sealedMedia) return refused(RESEND);
-  const sending = sendKey(dmPlace(name), [me, route, text, images, reply, video, audio, parts]);
-  inBox.set(name, sending);
+  const sending = keyFor([me, route, text, images, reply, video, audio, parts]);
   if (route === 'sealed') {
     const failed = await sendSealed(name, text, reply, parts, sending.key);
     if (failed) sending.lost();
