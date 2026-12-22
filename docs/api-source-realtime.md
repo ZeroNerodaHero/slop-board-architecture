@@ -352,7 +352,8 @@ document says `false` for it. The settings tab's switches, and the json of the a
 
 `struct Made`: What one write made: a row per login reached, and when. The fact carries all of it.
 
-`async fn clip`: Every login's rows past the newest KEEP go. One statement for any number of logins.
+`async fn clip`: Every login's rows past the newest KEEP go. One statement for any number of logins. A row
+another write holds is skipped, and goes with the next write.
 
 `async fn tell`: The fact, once per write: the gateway pushes a frame per login named in `to`. The redis
 handle, not the api's state: the chat process writes a kind of its own (`channel_line`).
@@ -364,6 +365,10 @@ are a login who keeps `follow` and have none from this follower among the rows k
 is the one unread row from them, so a conversation is one line of the list that says what
 they said last, not thirty. An unread row from them goes as the new one comes, including
 when two messages land at once; a read one stays, it is history.
+
+`async fn dm_row`, `async fn mention_rows`: Hold the account rows of the people written to (`FOR NO KEY UPDATE`,
+by id), so two writes to one inbox take turns. Not `FOR UPDATE`: a row of `notifications` points at both
+accounts, so two people writing to each other would each wait for the other, and a ban would wait too.
 
 `pub`: `reader` read their thread with `peer` (dms.rs `mark_read`): what `peer` wrote is not news
 any more. The `dm_read` fact that follows the mark tells the reader's other devices.

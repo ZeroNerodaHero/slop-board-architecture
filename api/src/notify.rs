@@ -119,10 +119,12 @@ struct Made {
 async fn clip(db: &PgPool, users: &[Uuid]) -> Result<(), sqlx::Error> {
     sqlx::query(
         "DELETE FROM notifications WHERE id IN (
-            SELECT id FROM (
-                SELECT id, row_number() OVER (PARTITION BY user_id ORDER BY id DESC) AS n
-                FROM notifications WHERE user_id = ANY($1)
-            ) ranked WHERE n > $2
+            SELECT id FROM notifications WHERE id IN (
+                SELECT id FROM (
+                    SELECT id, row_number() OVER (PARTITION BY user_id ORDER BY id DESC) AS n
+                    FROM notifications WHERE user_id = ANY($1)
+                ) ranked WHERE n > $2
+            ) FOR UPDATE SKIP LOCKED
          )",
     )
     .bind(users)
@@ -271,10 +273,10 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str, sealed: 
     let Some(actor) = actor_by_id(&s.db, from.id).await? else { return Ok(()) };
     let words: String = text.chars().take(TEXT_CHARS).collect();
     let mut tx = s.db.begin().await?;
-    let _held: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id = $1 FOR UPDATE").bind(to.id).fetch_optional(&mut *tx).await?;
+    let _held: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(to.id).fetch_optional(&mut *tx).await?;
     let row: Option<(i64, i64)> = sqlx::query_as(
         "WITH locked AS (
-            SELECT id FROM users WHERE id = $1 FOR UPDATE
+            SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE
          ),
          gone AS (
             DELETE FROM notifications WHERE user_id = $1 AND kind = 'dm' AND actor_id = $2 AND read_at IS NULL
@@ -446,7 +448,7 @@ async fn mention_rows(db: &PgPool, room: &str, actor: Uuid, words: &str, targets
         return Ok(Vec::new());
     }
     let mut tx = db.begin().await?;
-    let _held: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(targets).fetch_all(&mut *tx).await?;
+    let _held: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE").bind(targets).fetch_all(&mut *tx).await?;
     let rows: Vec<MadeRow> = sqlx::query_as(
         "WITH gone AS (
             DELETE FROM notifications WHERE user_id = ANY($1) AND kind = 'mention' AND channel = $2 AND read_at IS NULL
@@ -905,5 +907,143 @@ mod tests {
         assert!(!remove(&pool, owner, mine).await.unwrap());
 
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![owner, other, actor]).execute(&pool).await.unwrap();
+    }
+
+    async fn waiting(pool: &PgPool, holder: i32, many: i64) {
+        for _ in 0..500 {
+            let waits: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))").bind(holder).fetch_one(pool).await.unwrap();
+            if waits >= many {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("nobody waits");
+    }
+
+    async fn wide_state() -> AppState {
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        crate::test_state(wide, crate::shield::Config::from_vars(|_| None)).await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn two_people_writing_to_or_naming_each_other_at_once_both_hear_of_it() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let s = wide_state().await;
+        let run = std::process::id();
+        let mut people = Vec::new();
+        for who in ["a", "b"] {
+            let name = format!("ech{run}-{who}");
+            people.push(Account { id: row(&pool, &name, Some("h")).await, name });
+        }
+        let ids = [people[0].id, people[1].id];
+        let mut bad: Vec<String> = Vec::new();
+        for (round, ways) in [["dm", "dm"], ["mention", "mention"], ["dm", "mention"]].into_iter().enumerate() {
+            let room = format!("ech{run}/{round}");
+            sqlx::query("DELETE FROM notifications WHERE user_id = ANY($1)").bind(ids).execute(&pool).await.unwrap();
+            let mut held_open = pool.begin().await.unwrap();
+            for (from, way) in ways.into_iter().enumerate() {
+                sqlx::query("INSERT INTO notifications (user_id, kind, actor_id, text, channel) VALUES ($1, $2, $3, 'old', $4)")
+                    .bind(ids[1 - from])
+                    .bind(way)
+                    .bind(ids[from])
+                    .bind((way == "mention").then_some(&room))
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *held_open).await.unwrap();
+            sqlx::query("SELECT 1 FROM notifications WHERE user_id = ANY($1) FOR UPDATE").bind(ids).execute(&mut *held_open).await.unwrap();
+            let mut writes = Vec::new();
+            for (from, way) in ways.into_iter().enumerate() {
+                let (s, me, to, room) = (s.clone(), people[from].clone(), people[1 - from].clone(), room.clone());
+                writes.push(tokio::spawn(async move {
+                    match way {
+                        "dm" => dm_row(&s, &to, &me, "new", false).await,
+                        _ => mention_rows(&s.db, &room, me.id, "new", &[to.id], false).await.map(|_| ()).map_err(ApiError::from),
+                    }
+                }));
+            }
+            waiting(&pool, holder, 2).await;
+            held_open.rollback().await.unwrap();
+            for (from, write) in writes.into_iter().enumerate() {
+                let done = write.await.unwrap().map_err(|e| e.message().to_owned());
+                let texts: Vec<String> = sqlx::query_scalar("SELECT text FROM notifications WHERE user_id = $1 AND read_at IS NULL").bind(ids[1 - from]).fetch_all(&pool).await.unwrap();
+                if done != Ok(()) || texts != ["new"] {
+                    bad.push(format!("{ways:?}, person {from}: {done:?}, the other's inbox {texts:?}"));
+                }
+            }
+        }
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(ids).execute(&pool).await.unwrap();
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_ban_goes_through_while_people_are_being_named() {
+        use crate::auth::tests::test_db;
+        let pool = test_db().await;
+        let s = wide_state().await;
+        let run = std::process::id();
+        let group = format!("bwn{run}");
+        let mut ids: Vec<Uuid> = (0..4).map(|_| Uuid::from_u128(rand::random())).collect();
+        ids[..3].sort();
+        let name = |i: usize| format!("bwn{run}-{i}");
+        for (i, id) in ids.iter().enumerate() {
+            sqlx::query("INSERT INTO users (id, name, password_hash) VALUES ($1, $2, 'h')").bind(id).bind(name(i)).execute(&pool).await.unwrap();
+        }
+        let [talker, out, moderator, other] = <[Uuid; 4]>::try_from(ids.clone()).unwrap();
+        open_group(&pool, &group, &ids).await;
+        let room = room_of(&group, "general");
+        sqlx::query("INSERT INTO notifications (user_id, kind, actor_id, channel) VALUES ($1, 'mention', $2, $3)").bind(moderator).bind(other).bind(&room).execute(&pool).await.unwrap();
+        let mut held_open = pool.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM notifications WHERE user_id = $1 FOR UPDATE").bind(moderator).fetch_one(&mut *held_open).await.unwrap();
+        let says = |actor: Uuid, targets: Vec<Uuid>| {
+            let (db, room) = (s.db.clone(), room.clone());
+            tokio::spawn(async move { mention_rows(&db, &room, actor, "hi", &targets, false).await.map(|rows| rows.len()).map_err(|e| e.to_string()) })
+        };
+        let pause = || tokio::time::sleep(std::time::Duration::from_millis(150));
+        let first = says(talker, vec![moderator]);
+        waiting(&pool, holder, 1).await;
+        let banning = {
+            let (s, group, name) = (s.clone(), group.clone(), name(1));
+            tokio::spawn(async move { crate::group_mod::put_ban(&s.db, &s.redis, &group, (out, &name), Some(moderator), "").await.map_err(|e| e.to_string()) })
+        };
+        pause().await;
+        let second = says(other, vec![talker, out]);
+        pause().await;
+        held_open.rollback().await.unwrap();
+        let done = (first.await.unwrap(), banning.await.unwrap(), second.await.unwrap());
+        let banned = crate::group_mod::banned(&pool, out, &group).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&ids).execute(&pool).await.unwrap();
+        assert_eq!((done, banned), ((Ok(1), Ok(true), Ok(2)), true));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn trimming_an_inbox_does_not_wait_for_a_row_someone_else_holds() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let mut ids = Vec::new();
+        for who in ["a", "b"] {
+            ids.push(row(&pool, &format!("trm{run}-{who}"), Some("h")).await);
+        }
+        for user in &ids {
+            sqlx::query("INSERT INTO notifications (user_id, kind, actor_id) SELECT $1, 'follow', $1 FROM generate_series(1, $2)").bind(user).bind(KEEP + 2).execute(&pool).await.unwrap();
+        }
+        let left = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM notifications WHERE user_id = ANY($1) GROUP BY user_id ORDER BY 1").bind(&ids).fetch_all(&pool);
+        let mut held_open = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM notifications WHERE id = (SELECT min(id) FROM notifications WHERE user_id = $1) FOR UPDATE").bind(ids[0]).execute(&mut *held_open).await.unwrap();
+        let trimmed = tokio::time::timeout(std::time::Duration::from_secs(1), clip(&pool, &ids)).await.is_ok_and(|done| done.is_ok());
+        held_open.rollback().await.unwrap();
+        let first = left().await.unwrap();
+        clip(&pool, &ids).await.unwrap();
+        let second = left().await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&ids).execute(&pool).await.unwrap();
+        assert!(trimmed);
+        assert_eq!((first, second), (vec![KEEP, KEEP + 1], vec![KEEP, KEEP]));
     }
 }
