@@ -27,7 +27,7 @@ On the data node, from the repo:
 ./scripts/deploy.sh admin
 ```
 
-`blog.sh` creates `BLOG_DB_PASSWORD` and `BLOG_ADMIN_TOKEN` in `.env` if missing, creates database `blog` and role `blog`, builds `blog-api` and `blog-web`, starts the stack. Reload edge caddy after `Caddyfile.edge` changes.
+`blog.sh` creates `BLOG_DB_PASSWORD` and `BLOG_ADMIN_TOKEN` in `.env` if missing, creates database `blog` and role `blog`, builds `blog-api` and `blog-web`, starts the stack. `deploy` and `rollback` then ask `/api/posts` on `BLOG_BIND:BLOG_PORT` up to 60 times, 2 s apart, and exit 1 with the last log lines when the blog never answers; an empty list counts as an answer. Nothing is stopped or put back when that happens. `test/fleet/blog-wait-test.sh` checks this with a fake docker. Reload edge caddy after `Caddyfile.edge` changes.
 
 ## moving to another host
 
