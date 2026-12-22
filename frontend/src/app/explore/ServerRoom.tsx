@@ -1102,6 +1102,7 @@ export function ServerPage({ server }: { server: string }) {
                       lineActions={lineHooks.lineActions}
                       lineMenu={lineHooks.lineMenu}
                       embedMod={lineHooks.embedMod}
+                      emptyWords={room.public !== false || mine || room.admin ? undefined : 'members only. join to read.'}
                       className={cn('h-full', mobile && 'min-h-0 flex-1', ROOM_CHAT_MOBILE)}
                     />
                   )}

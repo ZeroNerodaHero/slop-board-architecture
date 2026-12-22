@@ -522,9 +522,16 @@ mod tests {
             let listed = crate::moderate::roster_public(public, adult);
             let all = vec![n("s"), n("m"), n("q")];
             let at = format!("public {public}, adult {adult}");
-            assert_eq!(got(visitor, false, p.clone()).await, if listed { all.clone() } else { vec![n("s")] }, "{at}");
-            assert_eq!(got(visitor, false, n("q")).await, if listed { vec![n("q")] } else { Vec::new() }, "{at}");
-            assert_eq!(got(visitor, false, String::new()).await, vec![n("s")], "{at}");
+            if public {
+                assert_eq!(got(visitor, false, p.clone()).await, if listed { all.clone() } else { vec![n("s")] }, "{at}");
+                assert_eq!(got(visitor, false, n("q")).await, if listed { vec![n("q")] } else { Vec::new() }, "{at}");
+                assert_eq!(got(visitor, false, String::new()).await, vec![n("s")], "{at}");
+            } else {
+                for q in [p.clone(), n("q"), String::new()] {
+                    let refused = suggest(&pool, &redis().await, visitor, false, &ctx, &q, 8).await.unwrap_err();
+                    assert_eq!(status_of(refused), StatusCode::FORBIDDEN, "{at}");
+                }
+            }
             assert_eq!(got(visitor, true, p.clone()).await, all, "{at}");
             assert_eq!(got(member, false, p.clone()).await, vec![n("s"), n("q")], "{at}");
         }

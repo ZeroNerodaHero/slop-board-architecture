@@ -1147,7 +1147,7 @@ pub(crate) async fn text_channels_seen_by(
 pub(crate) fn shield_sql(user: &str, admin: &str) -> String {
     format!(
         "({admin}
-          OR NOT EXISTS (SELECT 1 FROM groups sg WHERE sg.name = c.server AND sg.shield_id IS NOT NULL)
+          OR NOT EXISTS (SELECT 1 FROM groups sg WHERE sg.name = c.server AND NOT sg.public)
           OR EXISTS (SELECT 1 FROM memberships sm WHERE sm.group_name = c.server AND sm.user_id = {user}))"
     )
 }
@@ -2432,6 +2432,33 @@ mod tests {
         let err = delete_channel(State(s.clone()), Path((gone.clone(), "general".into())), me()).await.unwrap_err();
         assert_eq!(err.status(), StatusCode::NOT_FOUND);
         sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_private_groups_channels_are_read_by_its_members_alone() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let group = format!("prv{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color, public) VALUES ($1, 'PV', '#5865f2', true)").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, home) VALUES ($1, 'general', true)").bind(&group).execute(&pool).await.unwrap();
+        let member = row(&pool, &format!("pvm{run}"), Some("h")).await;
+        let stranger = row(&pool, &format!("pvs{run}"), Some("h")).await;
+        assert!(add_member(&pool, member, &group).await.unwrap().joined);
+        for public in [true, false] {
+            sqlx::query("UPDATE groups SET public = $2 WHERE name = $1").bind(&group).bind(public).execute(&pool).await.unwrap();
+            let people = [((None, false), public), ((Some(stranger), false), public), ((Some(member), false), true), ((Some(stranger), true), true)];
+            let seen = text_channels_seen_by(&pool, &group, &people.map(|(person, _)| person)).await.unwrap();
+            for (person, reads) in people {
+                let (user, admin) = person;
+                assert_eq!(may_see_text(&pool, &group, "general", user, admin).await.unwrap(), reads, "public {public} {person:?}");
+                assert_eq!(visible_text_channels(&pool, &group, user, admin).await.unwrap().len(), usize::from(reads), "public {public} {person:?}");
+                assert_eq!(seen[&person].contains("general"), reads, "public {public} {person:?}");
+            }
+        }
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![member, stranger]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]

@@ -92,6 +92,7 @@ interface ChatPanelProps {
   lineActions?: (line: ChatLine) => ReactNode;
   lineMenu?: (line: ChatLine) => LineMenuItem[];
   embedMod?: (line: ChatLine) => boolean;
+  emptyWords?: string;
   className?: string;
 }
 
@@ -1027,7 +1028,18 @@ const ChatLog = memo(function ChatLog({
   );
 });
 
-export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineActions, lineMenu, embedMod, className }: ChatPanelProps) {
+export function ChatPanel({
+  name,
+  channel,
+  onChannel,
+  headerEnd,
+  lineMark,
+  lineActions,
+  lineMenu,
+  embedMod,
+  emptyWords = 'nothing yet. say something.',
+  className
+}: ChatPanelProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const textRef = useRef<ComposerElement | null>(null);
   const linesRef = useRef<HTMLDivElement | null>(null);
@@ -1191,7 +1203,7 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
             {waiting && <ChatSkeleton shape={shape} />}
             {!waiting && lines.length === 0 && (
               <div className={cn('flex flex-1 flex-col', shape === 'log' ? 'gap-1' : shape === 'bubbles' ? 'gap-px' : 'gap-0.5')}>
-                <ChatEmpty>nothing yet. say something.</ChatEmpty>
+                <ChatEmpty>{emptyWords}</ChatEmpty>
               </div>
             )}
             {!waiting && lines.length > 0 && (

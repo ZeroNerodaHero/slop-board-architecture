@@ -57,7 +57,7 @@ every chat room a socket follows is a `Lease` in the room's set plus a forwarder
 
 who may see a channel is checked when a socket joins it, and again after every change that may end it (`api/src/chat_access.rs`). it covers `/rt` and the older `/chat/<server>/<channel>` and `/chat/<server>/*`.
 
-- **what asks for a check.** the `group` and `group_tell` facts on the `events` stream: `left`, `banned`, `deleted`, `role`, `unrole`, `unheld`, `owner`, `shield`, `unchannel`, `channel_renamed`. only a group some socket here reads is checked.
+- **what asks for a check.** the `group` and `group_tell` facts on the `events` stream: `access` (a public group made private), `left`, `banned`, `deleted`, `role`, `unrole`, `unheld`, `owner`, `shield`, `unchannel`, `channel_renamed`. only a group some socket here reads is checked.
 - **one query per group.** it answers for every person reading that group on this process (500 people a query), however many sockets each has. groups are checked one at a time, changed ones first. a socket whose person still sees its channels does nothing. one that seems to lose a channel asks the database once itself, so an answer that crossed with a new role ends nothing.
 - **the safety net.** every group read here is checked every 60s (`CHECK_EVERY`), for a fact that was never written or heard.
 - **a database error** ends nothing and is not an answer: that group is asked about again every 2s until it is answered.
