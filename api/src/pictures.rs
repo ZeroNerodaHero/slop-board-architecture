@@ -164,11 +164,7 @@ pub(crate) async fn store_animation(body: axum::body::Bytes, fit: Fit, max_store
     if body.len() > MAX_ANIMATED_SOURCE_BYTES {
         return Err(crate::ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, ANIMATION_TOO_BIG));
     }
-    let stored = match tokio::task::spawn_blocking(move || to_webp(&body, fit)).await {
-        Ok(Ok(stored)) => stored.bytes,
-        Ok(Err(why)) => return Err(crate::ApiError::new(StatusCode::BAD_REQUEST, why)),
-        Err(_) => return Err(crate::ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture")),
-    };
+    let stored = crate::encoding::run(body, move |body| to_webp(body, fit)).await?.map_err(|why| crate::ApiError::new(StatusCode::BAD_REQUEST, why))?.bytes;
     if stored.len() > max_stored {
         return Err(crate::ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, ANIMATION_STORED_TOO_BIG));
     }
@@ -430,6 +426,11 @@ pub(crate) mod tests {
     use super::*;
     use image::codecs::gif::{GifEncoder, Repeat};
     use image::{Delay, Rgba};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use axum::body::Bytes;
 
     pub(crate) fn gif(frames: &[[u8; 3]], w: u32, h: u32) -> Vec<u8> {
         let mut out = Vec::new();
@@ -619,5 +620,59 @@ pub(crate) mod tests {
         assert_eq!(mime_of(b"RIFF\0\0\0\0WEBPVP8 "), WEBP);
         assert_eq!(mime_of(b"GIF89a"), "image/gif");
         assert_eq!(mime_of(b"nope"), "application/octet-stream");
+    }
+
+    #[derive(Default)]
+    struct Gauge {
+        now: AtomicUsize,
+        most: AtomicUsize,
+        done: AtomicUsize,
+    }
+
+    struct Watched {
+        bytes: Vec<u8>,
+        gauge: Arc<Gauge>,
+    }
+
+    impl AsRef<[u8]> for Watched {
+        fn as_ref(&self) -> &[u8] {
+            &self.bytes
+        }
+    }
+
+    impl Drop for Watched {
+        fn drop(&mut self) {
+            let now = self.gauge.now.fetch_add(1, Ordering::SeqCst) + 1;
+            self.gauge.most.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(150));
+            self.gauge.now.fetch_sub(1, Ordering::SeqCst);
+            self.gauge.done.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn watched(bytes: Vec<u8>, gauge: &Arc<Gauge>) -> Bytes {
+        Bytes::from_owner(Watched { bytes, gauge: gauge.clone() })
+    }
+
+    #[tokio::test]
+    async fn ten_uploads_sent_together_are_encoded_two_at_a_time() {
+        let mut png = Vec::new();
+        DynamicImage::new_rgb8(64, 48).write_to(&mut Cursor::new(&mut png), ImageFormat::Png).unwrap();
+        let moving = gif(&colours(3), 64, 48);
+        let gauge = Arc::new(Gauge::default());
+        let mut uploads = tokio::task::JoinSet::new();
+        for at in 0..10 {
+            let body = watched(if at % 3 == 1 { moving.clone() } else { png.clone() }, &gauge);
+            uploads.spawn(async move {
+                match at % 3 {
+                    0 => crate::chat_images::prepare(body).await.is_ok(),
+                    1 => store_animation(body, Fit::Square(96), 512 * 1024).await.is_ok(),
+                    _ => crate::about_files::stored_image(body).await.is_ok(),
+                }
+            });
+        }
+        assert!(uploads.join_all().await.into_iter().all(|ok| ok), "every upload is stored");
+        assert_eq!(gauge.done.load(Ordering::SeqCst), 10);
+        assert_eq!(gauge.most.load(Ordering::SeqCst), 2, "pictures encoded at once");
     }
 }

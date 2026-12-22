@@ -187,12 +187,8 @@ async fn get_file(State(s): State<AppState>, Path((raw, id)): Path<(String, i64)
     }
 }
 
-async fn stored_image(body: Bytes) -> Result<Bytes, ApiError> {
-    let stored = match tokio::task::spawn_blocking(move || crate::pictures::to_webp(&body, crate::pictures::Fit::Keep)).await {
-        Ok(Ok(stored)) => stored,
-        Ok(Err(why)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
-        Err(_) => return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture")),
-    };
+pub(crate) async fn stored_image(body: Bytes) -> Result<Bytes, ApiError> {
+    let stored = crate::encoding::run(body, |body| crate::pictures::to_webp(body, crate::pictures::Fit::Keep)).await?.map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
     if stored.bytes.len() > MAX_IMAGE {
         return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "picture too big. 2 mb at most"));
     }

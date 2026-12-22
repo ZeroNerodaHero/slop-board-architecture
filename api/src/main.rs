@@ -21,6 +21,7 @@ mod deploy_log;
 mod dm_calls;
 mod dms;
 mod emotes;
+mod encoding;
 mod events;
 mod fault_log;
 mod fleet;

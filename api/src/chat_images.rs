@@ -82,11 +82,10 @@ pub(crate) async fn prepare(body: Bytes) -> Result<pictures::Stored, ApiError> {
     }
     let animated = moderate::is_animated(&body);
     too_big(animated, body.len())?;
-    let stored = match tokio::task::spawn_blocking(move || if animated { pictures::to_webp(&body, FIT).map(Ok) } else { still_webp(&body) }).await {
-        Ok(Ok(Ok(stored))) => stored,
-        Ok(Ok(Err(()))) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, STILL_STORED_TOO_BIG)),
-        Ok(Err(why)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
-        Err(_) => return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture")),
+    let stored = match crate::encoding::run(body, move |body| if animated { pictures::to_webp(body, FIT).map(Ok) } else { still_webp(body) }).await? {
+        Ok(Ok(stored)) => stored,
+        Ok(Err(())) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, STILL_STORED_TOO_BIG)),
+        Err(why) => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
     };
     if stored.animated && stored.bytes.len() > MAX_STORED_ANIMATED_BYTES {
         return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "animation too big. 1 mb at most once it is a webp"));

@@ -330,6 +330,25 @@ saved): out of the bucket and its row gone, no note kept.
 
 `fn kind`: Webp (`RIFF….WEBP`) or jpeg (`FF D8 FF`). Anything else is refused: the page is meant to send one of these.
 
+## `api/src/encoding.rs`
+
+The one line that uploaded pictures wait in to be made webp: chat, board and shield pictures, about-page
+pictures, group icons and banners, and every animated upload (`pictures::store_animation`, so animated
+avatars too). A 12 megapixel photo costs seconds of cpu and over 100 MB while it is encoded, and the box
+also runs the database and the other apis.
+
+`const AT_ONCE`: Pictures encoded at once, per api process. The place travels into the blocking job, so a
+visitor who leaves mid-encode does not let a third one start.
+
+`const WAITING_KB`: How much sent picture may sit in memory waiting, per api process: twelve of the
+biggest (10 mb). Past it an upload is refused at once with 503. Small pictures barely count.
+
+`const LONGEST_WAIT`: Then 503 too. Cloudflare gives up on an answer at about 100 s, and the picture check
+and the save still come after the wait.
+
+A waiting upload holds its body and nothing else: no database connection, no thread. When the visitor
+leaves, the request is dropped and its place and its memory go with it. First come, first served.
+
 ## `api/src/chat_videos.rs`
 
 A short video on a chat line, the pictures' way (chat_images.rs): the page posts the file
