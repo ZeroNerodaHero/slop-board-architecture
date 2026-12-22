@@ -225,9 +225,10 @@ browser ─ Cloudflare (admin A record, proxied) ─ edge caddy :443 admin.noden
 - `admin/docker-compose.yml`: `admin-web` publishes only on `ADMIN_BIND` (the node's tunnel address,
   never `0.0.0.0`); `admin-api` has no port and joins `nodentity_default` for `database` and `redis`.
 - nothing is opened on the home router or the node's lan.
-- `/api/health` asks Postgres (`SELECT 1`, 1.5 s at most): 200 `ok`, or 503 `database is down`. Docker's
-  health checks and the wait in `scripts/admin.sh` read it. The wait asks 60 times, 2 s apart, so a deploy
-  rides out a database pause of about two minutes. Docker does not restart or stop an unhealthy container.
+- `/api/health` asks Postgres (`SELECT 1`, 1.5 s at most): 200 `ok`, or 503 `database not answering`. Docker's
+  health checks and the wait in `scripts/admin.sh` read it. Once the containers
+  are started, that wait (60 tries) rides out a database pause of about two minutes or more; a database that
+  is down before that stops the deploy at once. Docker does not restart or stop an unhealthy container.
 
 ## deploy
 

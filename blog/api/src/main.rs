@@ -33,7 +33,7 @@ async fn health(State(app): State<App>) -> (StatusCode, &'static str) {
         Ok(Err(e)) => log::warn!("health: {e}"),
         Err(_) => log::warn!("health: no answer from postgres in {HEALTH_LIMIT:?}"),
     }
-    (StatusCode::SERVICE_UNAVAILABLE, "database is down")
+    (StatusCode::SERVICE_UNAVAILABLE, "database not answering")
 }
 
 fn serving_pool(url: &str) -> sqlx::PgPool {

@@ -131,8 +131,9 @@ pub async fn admin_create(State(app): State<App>, headers: HeaderMap, Json(body)
     let body_md = body.body_md.unwrap_or_default();
     let body_html = md::render(&body_md);
     let tags = clean_tags(body.tags.clone().unwrap_or_default());
-    sqlx::query(
-        "INSERT INTO blog_posts (id, slug, title, description, body_md, body_html, author, tags) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+    let made: PostAdmin = sqlx::query_as(
+        "INSERT INTO blog_posts (id, slug, title, description, body_md, body_html, author, tags) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         RETURNING id, slug, title, description, body_md, published_at, updated_at, author, tags",
     )
     .bind(id)
     .bind(&slug)
@@ -142,10 +143,10 @@ pub async fn admin_create(State(app): State<App>, headers: HeaderMap, Json(body)
     .bind(&body_html)
     .bind(&author)
     .bind(&tags)
-    .execute(&app.db)
+    .fetch_one(&app.db)
     .await
     .map_err(|e| map_unique(e, slug))?;
-    load_admin(&app.db, id).await
+    Ok(Json(made))
 }
 
 pub async fn admin_save(
@@ -175,9 +176,10 @@ pub async fn admin_save(
     let body_md = body.body_md.clone().unwrap_or(row.body_md);
     let body_html = md::render(&body_md);
     let tags = body.tags.clone().map(clean_tags).unwrap_or(row.tags);
-    sqlx::query(
+    let saved: Option<PostAdmin> = sqlx::query_as(
         "UPDATE blog_posts SET slug=$2, title=$3, description=$4, body_md=$5, body_html=$6, tags=$7, updated_at=NOW()
-         WHERE id=$1",
+         WHERE id=$1
+         RETURNING id, slug, title, description, body_md, published_at, updated_at, author, tags",
     )
     .bind(id)
     .bind(&slug)
@@ -186,30 +188,34 @@ pub async fn admin_save(
     .bind(&body_md)
     .bind(&body_html)
     .bind(&tags)
-    .execute(&app.db)
+    .fetch_optional(&app.db)
     .await
     .map_err(|e| map_unique(e, slug))?;
-    load_admin(&app.db, id).await
+    saved.map(Json).ok_or(ApiError::NotFound)
 }
 
 pub async fn admin_publish(State(app): State<App>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<PostAdmin>, ApiError> {
     admin_auth(&app, &headers)?;
-    sqlx::query(
-        "UPDATE blog_posts SET published_at=COALESCE(published_at, NOW()), updated_at=NOW() WHERE id=$1",
+    let row: Option<PostAdmin> = sqlx::query_as(
+        "UPDATE blog_posts SET published_at=COALESCE(published_at, NOW()), updated_at=NOW() WHERE id=$1
+         RETURNING id, slug, title, description, body_md, published_at, updated_at, author, tags",
     )
     .bind(id)
-    .execute(&app.db)
+    .fetch_optional(&app.db)
     .await?;
-    load_admin(&app.db, id).await
+    row.map(Json).ok_or(ApiError::NotFound)
 }
 
 pub async fn admin_unpublish(State(app): State<App>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<PostAdmin>, ApiError> {
     admin_auth(&app, &headers)?;
-    sqlx::query("UPDATE blog_posts SET published_at=NULL, updated_at=NOW() WHERE id=$1")
-        .bind(id)
-        .execute(&app.db)
-        .await?;
-    load_admin(&app.db, id).await
+    let row: Option<PostAdmin> = sqlx::query_as(
+        "UPDATE blog_posts SET published_at=NULL, updated_at=NOW() WHERE id=$1
+         RETURNING id, slug, title, description, body_md, published_at, updated_at, author, tags",
+    )
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?;
+    row.map(Json).ok_or(ApiError::NotFound)
 }
 
 pub async fn admin_delete(State(app): State<App>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
@@ -390,6 +396,45 @@ mod tests {
         assert!(html.contains("<table>"));
         assert!(html.contains("<blockquote>"));
         assert!(!html.contains("<script"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_write_never_needs_a_second_connection_to_answer() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let taken = Arc::new(AtomicUsize::new(0));
+        let count = taken.clone();
+        let mut app = crate::test_app();
+        app.db = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .before_acquire(move |_, _| {
+                count.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Ok(true) })
+            })
+            .connect(&std::env::var("TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        crate::schema::ensure(&app.db).await.unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("x-blog-admin-token", "key".parse().unwrap());
+        let words = |title: &str| Json(SaveBody { slug: None, title: title.into(), description: None, body_md: Some("# hi".into()), tags: Some(vec!["a".into()]) });
+        let since = || taken.swap(0, Ordering::SeqCst);
+        since();
+        let title = format!("pl {}", Uuid::new_v4());
+        let Json(made) = admin_create(State(app.clone()), headers.clone(), words(&title)).await.unwrap();
+        assert_eq!((made.title.as_str(), since()), (title.as_str(), 1));
+        let Json(live) = admin_publish(State(app.clone()), headers.clone(), Path(made.id)).await.unwrap();
+        assert_eq!((live.published_at.is_some(), since()), (true, 1));
+        let Json(saved) = admin_save(State(app.clone()), headers.clone(), Path(made.id), words("pl new")).await.unwrap();
+        assert_eq!((saved.title.as_str(), saved.published_at, since()), ("pl new", live.published_at, 2));
+        let Json(hidden) = admin_unpublish(State(app.clone()), headers.clone(), Path(made.id)).await.unwrap();
+        assert_eq!((hidden.published_at, since()), (None, 1));
+        let Json(read) = admin_one(State(app.clone()), headers.clone(), Path(made.id)).await.unwrap();
+        assert_eq!(serde_json::to_value(&read).unwrap(), serde_json::to_value(&hidden).unwrap());
+        assert_eq!(admin_delete(State(app.clone()), headers.clone(), Path(made.id)).await.unwrap(), StatusCode::NO_CONTENT);
+        assert!(matches!(admin_publish(State(app.clone()), headers.clone(), Path(made.id)).await, Err(ApiError::NotFound)));
+        assert!(matches!(admin_unpublish(State(app), headers, Path(made.id)).await, Err(ApiError::NotFound)));
     }
 
     #[test]
