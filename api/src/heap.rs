@@ -14,7 +14,7 @@ mod tests {
     #[test]
     fn every_role_returns_big_buffers_from_its_first_line() {
         let main = include_str!("main.rs");
-        let body = main.split_once("async fn main() {").expect("main").1;
+        let body = main.split_once("\nfn main() {").expect("main starts the runtime itself, after the call").1;
         let first = body.lines().map(str::trim).find(|line| !line.is_empty());
         assert_eq!(first, Some("heap::return_big_buffers();"));
     }

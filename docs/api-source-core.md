@@ -277,7 +277,9 @@ rather than a query (postgres refuses a \0).
 
 ## `api/src/heap.rs`
 
-Every role calls `return_big_buffers` on the first line of `main`. It pins glibc's mmap threshold at 128 kb, the same
+Every role calls `return_big_buffers` on the first line of `main`, before the tokio runtime and any other thread
+exists, because `mallopt` is not safe to call while other threads run. So `main` is a plain function that then starts
+the runtime `#[tokio::main]` would and runs `run_role` on it. It pins glibc's mmap threshold at 128 kb, the same
 as `MALLOC_MMAP_THRESHOLD_=131072`. Left alone, glibc raises that threshold to the size of the biggest buffer freed so
 far (up to 32 mb), after which big buffers (the vpn lists, share cards, pictures, argon2's 19 mb) come from the arena
 of whichever thread asked and stay in memory once freed. Pinned, each one is its own mapping and goes back to the
