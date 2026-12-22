@@ -52,6 +52,7 @@ const RELEASE_IMAGES: [&str; 4] = ["nodentity-api", "nodentity-pages", "nodentit
 const BETA_URL: &str = "http://10.66.7.2:14012";
 const LIVE_URL: &str = "https://nodentity.xyz";
 const LIVE_EVERY: Duration = Duration::from_secs(10);
+const LIVE_PAGE_TRIES: u32 = 3;
 const STATS_EVERY: Duration = Duration::from_secs(30);
 const NUDGE_EVERY: Duration = Duration::from_secs(10);
 pub(crate) const MAX_FLEET_TARGETS: usize = 20;
@@ -2792,7 +2793,7 @@ async fn live_verify(app: &App, version: &str) -> Result<(), String> {
     if !why.is_empty() {
         return Err(why);
     }
-    live_smoke(&app.hooks, &c.live_url).await
+    live_smoke(&app.hooks, c).await
 }
 
 async fn live_get(client: &reqwest::Client, base: &str, path: &str) -> Result<reqwest::Response, String> {
@@ -2803,14 +2804,33 @@ async fn live_get(client: &reqwest::Client, base: &str, path: &str) -> Result<re
     Ok(res)
 }
 
-async fn live_smoke(client: &reqwest::Client, base: &str) -> Result<(), String> {
-    for path in ["/", "/news", "/api/news"] {
-        live_get(client, base, path).await?;
+async fn live_page<T, F: std::future::Future<Output = Result<T, String>>>(settle: Duration, spare: &mut u32, ask: impl Fn() -> F) -> Result<T, String> {
+    loop {
+        match ask().await {
+            Err(why) if *spare > 0 => log::warn!("live check: {why}, asked again, {spare} spare"),
+            done => return done,
+        }
+        *spare -= 1;
+        tokio::time::sleep(settle).await;
     }
+}
+
+async fn first_board(client: &reqwest::Client, base: &str) -> Result<String, String> {
     let boards: Value = live_get(client, base, "/api/boards").await?.json().await.map_err(|_| "/api/boards is not json".to_owned())?;
-    let slug = boards["boards"].as_array().and_then(|b| b.first()).and_then(|b| b["slug"].as_str()).filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')).ok_or("/api/boards lists no board")?.to_owned();
-    live_get(client, base, &format!("/board/{slug}")).await?;
-    live_get(client, base, &format!("/api/boards/{slug}/threads")).await?;
+    let slug = boards["boards"].as_array().and_then(|b| b.first()).and_then(|b| b["slug"].as_str()).filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')).ok_or("/api/boards lists no board")?;
+    Ok(slug.to_owned())
+}
+
+async fn live_smoke(client: &reqwest::Client, c: &LiveCfg) -> Result<(), String> {
+    let base = c.live_url.as_str();
+    let mut spare = c.tries.clamp(1, LIVE_PAGE_TRIES) - 1;
+    for path in ["/", "/news", "/api/news"] {
+        live_page(c.settle, &mut spare, || live_get(client, base, path)).await?;
+    }
+    let slug = live_page(c.settle, &mut spare, || first_board(client, base)).await?;
+    for path in [format!("/board/{slug}"), format!("/api/boards/{slug}/threads")] {
+        live_page(c.settle, &mut spare, || live_get(client, base, &path)).await?;
+    }
     Ok(())
 }
 
@@ -2912,12 +2932,13 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
     let extra = [diff.admin.then_some("admin"), diff.blog.then_some("blog")].into_iter().flatten().collect::<Vec<_>>();
     let with = if extra.is_empty() { String::new() } else { format!(" with {}", extra.join(" and ")) };
     app.slots.write_live(live_record("started", &version, &from, "", services.clone(), ("", "")));
+    let _checking = app.slots.checking_live();
     match crate::slot_ctl::run_live(&app.slots, &version, &from, diff.admin, diff.blog, false).await {
         Promoted::Busy => {
             app.slots.write_live(state);
             return (format!("runner busy, {version} waits"), version, from, false);
         }
-        Promoted::Refused(why) => {
+        Promoted::Refused(why) | Promoted::Replaced(why) => {
             app.slots.write_live(state);
             return (format!("refused {version} ({why})"), version, from, false);
         }
@@ -2954,12 +2975,17 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
             app.slots.audit_live("rollback", &from, "ok", &format!("{version}: {why}"));
             (format!("rolled back {version} to {from} ({why})"), version, from, true)
         }
+        Promoted::Replaced(on) => {
+            let error = format!("{why}, not rolled back, main is on {on} by now");
+            app.slots.write_live(live_record("failed", &version, &from, &error, services, ("", "")));
+            (format!("{version} failed its check ({why}), not rolled back, main is on {on} by now"), version, from, true)
+        }
         other => {
             let e = match other {
                 Promoted::Busy => "runner busy".to_owned(),
                 Promoted::TimedOut => "timed out".to_owned(),
                 Promoted::Refused(e) | Promoted::Failed(e) => e,
-                Promoted::Done => String::new(),
+                Promoted::Done | Promoted::Replaced(_) => String::new(),
             };
             let error = format!("{why}; rollback to {from} failed: {e}");
             app.slots.write_live(live_record("rollback failed", &version, &from, &error, services, ("", "")));
@@ -4806,6 +4832,8 @@ mod tests {
         beta_broken: Option<&'static str>,
         node: String,
         node_sticks: usize,
+        blips: Vec<(&'static str, StatusCode, usize)>,
+        asked: Vec<String>,
     }
 
     async fn fake_site(site: Arc<std::sync::Mutex<FakeSite>>) -> String {
@@ -4854,6 +4882,25 @@ mod tests {
             }
         };
         let s = site.clone();
+        let blip = move |req: axum::extract::Request, next: axum::middleware::Next| {
+            let s = s.clone();
+            async move {
+                let path = req.uri().path().to_owned();
+                let hit = {
+                    let mut f = s.lock().unwrap();
+                    f.asked.push(path.clone());
+                    f.blips.iter_mut().find(|(p, _, left)| *p == path && *left > 0).map(|(_, code, left)| {
+                        *left -= 1;
+                        *code
+                    })
+                };
+                match hit {
+                    Some(code) => (code, Json(json!({}))).into_response(),
+                    None => next.run(req).await,
+                }
+            }
+        };
+        let s = site.clone();
         let run = move |Json(body): Json<Value>| {
             let s = s.clone();
             async move {
@@ -4889,7 +4936,8 @@ mod tests {
                 .route("/live/api/boards/b/threads", get(|| async { Json(json!({ "threads": [] })) }))
                 .route("/repos/o/r/compare/{spec}", get(compare))
                 .route("/repos/o/r/contents/{*path}", get(contents))
-                .route("/run", post(run)),
+                .route("/run", post(run))
+                .layer(axum::middleware::from_fn(blip)),
         )
         .await
     }
@@ -5465,6 +5513,151 @@ mod tests {
             assert_eq!(app.slots.live_status()["status"].as_str(), Some("v902 rolled back, waits for a newer beta or a promote"));
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    const LIVE_PAGES: [&str; 6] = ["/live/", "/live/news", "/live/api/news", "/live/api/boards", "/live/board/b", "/live/api/boards/b/threads"];
+
+    async fn promote_with_blips(name: &str, path: &'static str, code: StatusCode, times: usize, settle: Duration) -> (Value, Vec<Value>, usize, Duration) {
+        let fake = site("v902", "v901");
+        fake.lock().unwrap().blips = vec![(path, code, times)];
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, name);
+        let live = &mut Arc::get_mut(&mut app.cfg).unwrap().live;
+        live.tries = 24;
+        live.settle = settle;
+        let started = Instant::now();
+        live_tick(&app, &mut ready("v902")).await;
+        let took = started.elapsed();
+        let status = app.slots.live_status();
+        let _ = std::fs::remove_dir_all(&dir);
+        let f = fake.lock().unwrap();
+        (status, f.runs.clone(), f.asked.iter().filter(|p| *p == path).count(), took)
+    }
+
+    #[tokio::test]
+    async fn a_page_that_fails_once_or_twice_after_the_promote_keeps_the_new_version() {
+        for (i, path) in LIVE_PAGES.into_iter().enumerate() {
+            for times in [1, 2] {
+                let (status, runs, asked, _) = promote_with_blips(&format!("blip-{i}-{times}"), path, StatusCode::BAD_GATEWAY, times, Duration::ZERO).await;
+                assert_eq!(status["status"].as_str(), Some("promoted v902 from v901"), "{path} failed {times} times");
+                assert_eq!((runs.len(), asked), (1, times + 1), "{path} failed {times} times");
+            }
+        }
+        let (status, runs, asked, _) = promote_with_blips("blip-body", "/live/api/boards", StatusCode::OK, 1, Duration::ZERO).await;
+        assert_eq!((status["status"].as_str(), runs.len(), asked), (Some("promoted v902 from v901"), 1, 2), "one answer without boards is asked again");
+    }
+
+    #[tokio::test]
+    async fn a_page_that_keeps_failing_rolls_back_after_three_tries() {
+        let settle = Duration::from_millis(40);
+        for (i, path) in LIVE_PAGES.into_iter().enumerate() {
+            let (status, runs, asked, took) = promote_with_blips(&format!("broken-{i}"), path, StatusCode::BAD_GATEWAY, usize::MAX, settle).await;
+            let page = path.trim_start_matches("/live");
+            assert_eq!(status["status"].as_str(), Some(format!("rolled back v902 to v901 ({page} answered 502)").as_str()));
+            assert_eq!((runs.len(), runs[1]["version"].as_str(), runs[1]["rollback"].as_bool(), asked), (2, Some("v901"), Some(true), 3), "{path}");
+            assert!(took >= settle * 2, "{path}: waits between tries, took {took:?}");
+        }
+        let (status, runs, asked, _) = promote_with_blips("broken-body", "/live/api/boards", StatusCode::OK, usize::MAX, Duration::ZERO).await;
+        assert_eq!((status["status"].as_str(), runs.len(), asked), (Some("rolled back v902 to v901 (/api/boards lists no board)"), 2, 3));
+    }
+
+    async fn checked_app(name: &str, blips: Vec<(&'static str, StatusCode, usize)>, settle: u64) -> (Arc<std::sync::Mutex<FakeSite>>, App, PathBuf) {
+        let fake = site("v902", "v901");
+        fake.lock().unwrap().blips = blips;
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, name);
+        let live = &mut Arc::get_mut(&mut app.cfg).unwrap().live;
+        live.tries = 24;
+        live.settle = Duration::from_millis(settle);
+        (fake, app, dir)
+    }
+
+    async fn first_news(fake: &Arc<std::sync::Mutex<FakeSite>>) {
+        while !fake.lock().unwrap().asked.iter().any(|p| p == "/live/news") {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn the_six_pages_share_two_spare_tries_so_a_flaky_version_rolls_back() {
+        let once = |pages: &[&'static str]| pages.iter().map(|p| (*p, StatusCode::BAD_GATEWAY, 1)).collect::<Vec<_>>();
+        for (pages, want) in [(2, "promoted v902 from v901"), (3, "rolled back v902 to v901 (/api/news answered 502)"), (6, "rolled back v902 to v901 (/api/news answered 502)")] {
+            let (_, app, dir) = checked_app(&format!("flaky-{pages}"), once(&LIVE_PAGES[..pages]), 0).await;
+            live_tick(&app, &mut ready("v902")).await;
+            assert_eq!(app.slots.live_status()["status"].as_str(), Some(want), "{pages} pages failed once");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn no_beta_deploy_or_stats_swap_starts_while_live_is_being_checked() {
+        let (fake, app, dir) = checked_app("check-holds", vec![("/live/news", StatusCode::BAD_GATEWAY, usize::MAX)], 100).await;
+        app.slots.set_follow(true);
+        let mut watch = ready("v902");
+        let rivals = async {
+            first_news(&fake).await;
+            let idle = app.slots.deploys_idle();
+            let beta = crate::slot_ctl::follow_main(&app.slots, "v903").await;
+            let stats = crate::slot_ctl::ask_stats(&app.slots, "v903", "v902", vec![]).await;
+            (idle, matches!(beta, crate::slot_ctl::Followed::Busy), matches!(stats, crate::slot_ctl::StatsAsked::Busy))
+        };
+        let (_, (idle, beta_waits, stats_waits)) = tokio::join!(live_tick(&app, &mut watch), rivals);
+        assert_eq!((idle, beta_waits, stats_waits), (false, true, true));
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("rolled back v902 to v901 (/news answered 502)"));
+        assert_eq!(fake.lock().unwrap().live, "v901");
+        assert!(app.slots.deploys_idle(), "the check lets go when it ends");
+        assert!(matches!(crate::slot_ctl::follow_main(&app.slots, "v903").await, crate::slot_ctl::Followed::Deployed(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_check_never_rolls_back_over_what_a_person_promoted_meanwhile() {
+        let (fake, app, dir) = checked_app("person-wins", vec![("/live/news", StatusCode::BAD_GATEWAY, usize::MAX)], 100).await;
+        let mut watch = ready("v902");
+        let person = async {
+            first_news(&fake).await;
+            crate::slot_ctl::run_live(&app.slots, "v903", "v902", false, false, false).await
+        };
+        let (_, done) = tokio::join!(live_tick(&app, &mut watch), person);
+        assert!(matches!(done, crate::slot_ctl::Promoted::Done));
+        let (live, runs) = {
+            let f = fake.lock().unwrap();
+            (f.live.clone(), f.runs.len())
+        };
+        assert_eq!((live.as_str(), runs), ("v903", 2));
+        let s = app.slots.live_status();
+        assert_eq!(s["status"].as_str(), Some("v902 failed its check (/news answered 502), not rolled back, main is on v903 by now"));
+        assert_eq!((s["last"]["action"].as_str(), s["last"]["version"].as_str()), (Some("failed"), Some("v902")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_rollback_runs_although_the_record_still_names_the_old_version() {
+        let (fake, app, dir) = checked_app("old-record", vec![("/live/news", StatusCode::BAD_GATEWAY, usize::MAX)], 20).await;
+        let mut watch = ready("v902");
+        let record = async {
+            first_news(&fake).await;
+            app.slots.put_on_for_test("main", "v901");
+        };
+        tokio::join!(live_tick(&app, &mut watch), record);
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("rolled back v902 to v901 (/news answered 502)"));
+        assert_eq!(fake.lock().unwrap().live, "v901");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_rollback_waits_out_a_deploy_that_got_in_first() {
+        let (fake, app, dir) = checked_app("waits-out", vec![("/live/news", StatusCode::BAD_GATEWAY, usize::MAX)], 5).await;
+        let mut watch = ready("v902");
+        let deploy = async {
+            first_news(&fake).await;
+            let _deploying = app.slots.hold_runs_for_test().await;
+            tokio::time::sleep(Duration::from_millis(600)).await;
+        };
+        tokio::join!(live_tick(&app, &mut watch), deploy);
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("rolled back v902 to v901 (/news answered 502)"));
+        assert_eq!(fake.lock().unwrap().live, "v901");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
