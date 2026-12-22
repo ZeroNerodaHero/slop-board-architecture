@@ -5400,7 +5400,8 @@
       hasLog: !!(d.log && typeof d.log === 'object'),
       tried: list(d.tried).filter((t) => t && typeof t === 'object').map((t) => ({ target: str(t.target), error: str(t.error) })),
       deploys: list(log.deploys).filter((x) => x && typeof x === 'object' && x.release).map(normDeploy),
-      versions: list(d.versions).filter((x) => x && typeof x === 'object' && x.release).map(normDeploy),
+      versions: list(d.versions).filter((x) => x && typeof x === 'object' && x.release && x.older !== true).map(normDeploy),
+      offered: list(d.versions).filter((x) => x && typeof x === 'object' && x.release).map(normDeploy),
       versionsAt: str(d.versions_at),
       versionsError: str(d.versions_error),
       events: list(log.events).filter((e) => e && typeof e === 'object' && e.build && e.kind).map((e) => ({ hour: str(e.hour), build: str(e.build), kind: str(e.kind), n: nz(e.n) })),
@@ -5408,7 +5409,7 @@
       machines: list(d.machines).filter((m) => m && typeof m === 'object' && m.name).map((m) => ({ name: str(m.name), hub: m.hub === true, reported: m.reported === true, agentBuild: str(m.agent_build), pages: normPages(m.pages) })),
     };
   };
-  const versionsSig = (d) => [d.versionsAt, d.versionsError, ...d.versions.map((v) => `${v.release} ${v.commit} ${v.pr} ${v.at} ${v.subject}`)].join('\n');
+  const versionsSig = (d) => [d.versionsAt, d.versionsError, ...d.offered.map((v) => `${v.release} ${v.commit} ${v.pr} ${v.at} ${v.subject}`)].join('\n');
   const STALE_LIST_S = 1800;
   function pickFoot(foot, data) {
     const at = data.versionsAt;
@@ -6166,7 +6167,7 @@
     const want = q.trim().toLowerCase();
     const now = srvNow();
     const busy = dp.busy[s.slot];
-    const rows = sendable(data).filter((d) => !want || [d.release, d.commit, d.pr ? `#${d.pr}` : '', d.subject].join(' ').toLowerCase().includes(want)).slice(0, DEPLOYS_SHOWN);
+    const rows = (data.offered.length ? data.offered : sendable(data)).filter((d) => !want || [d.release, d.commit, d.pr ? `#${d.pr}` : '', d.subject].join(' ').toLowerCase().includes(want)).slice(0, DEPLOYS_SHOWN);
     if (!rows.length) return [el('div', 'spick-empty', 'no versions match')];
     return rows.map((d) => {
       const cur = !!s.version && (d.release === s.version || (!!s.dep && d.release === s.dep.release));

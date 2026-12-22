@@ -515,12 +515,14 @@ impl Repo {
         self.tags = tags.as_array().into_iter().flatten().filter_map(named).collect();
     }
 
-    fn newest(&self, count: usize) -> Vec<(&str, &Commit)> {
+    fn newest<'a>(&'a self, from: &[&str], count: usize) -> Vec<(&'a str, &'a Commit)> {
         let mut out = vec![];
-        let mut seen: HashSet<&str> = HashSet::from([self.head.as_str()]);
+        let mut seen: HashSet<&str> = HashSet::new();
         let mut next: BinaryHeap<(i64, std::cmp::Reverse<usize>, &str)> = BinaryHeap::new();
-        if let Some(c) = self.commits.get(&self.head) {
-            next.push((c.at, std::cmp::Reverse(0), &self.head));
+        for (sha, c) in from.iter().filter_map(|sha| self.commits.get_key_value(*sha)) {
+            if seen.insert(sha) {
+                next.push((c.at, std::cmp::Reverse(seen.len()), sha));
+            }
         }
         while let Some((_, _, sha)) = next.pop() {
             let Some(c) = self.commits.get(sha) else { continue };
@@ -537,18 +539,20 @@ impl Repo {
         out
     }
 
-    pub(crate) async fn versions(&mut self, client: &reqwest::Client, url: &str, commits: usize) -> Result<(Value, Value), String> {
+    pub(crate) async fn versions(&mut self, client: &reqwest::Client, url: &str) -> Result<(Value, Value), String> {
         self.read_main(client, url).await?;
         let tags = self.tags.iter().map(|(name, sha)| json!({ "ref": format!("refs/tags/{name}"), "object": { "sha": sha } })).collect();
-        let commits = self
-            .newest(commits)
+        Ok((tags, self.known_commits(&[&self.head])))
+    }
+
+    pub(crate) fn known_commits(&self, from: &[&str]) -> Value {
+        self.newest(from, HISTORY_DEPTH)
             .into_iter()
             .map(|(sha, c)| {
                 let at = DateTime::from_timestamp(c.at, 0).map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default();
                 json!({ "sha": sha, "commit": { "message": c.subject, "committer": { "date": at } } })
             })
-            .collect();
-        Ok((tags, commits))
+            .collect()
     }
 
     fn reaches(&self, from: &str, to: &str) -> Option<bool> {
@@ -760,6 +764,20 @@ pub(crate) mod fake_git {
             }
         }
 
+        pub(crate) fn history(&self, commits: usize, tag: impl Fn(usize) -> Option<String>) {
+            let mut stream = String::new();
+            for i in 1..=commits {
+                let subject = format!("commit {i} (#{i})");
+                stream.push_str(&format!("commit refs/heads/main\nmark :{i}\ncommitter t <t@example.com> {} +0000\ndata {}\n{subject}\n", self.clock + 60 * i as i64, subject.len()));
+                if let Some(tag) = tag(i) {
+                    stream.push_str(&format!("reset refs/tags/{tag}\nfrom :{i}\n\n"));
+                }
+            }
+            let mut child = Command::new("git").args(["fast-import", "--quiet"]).current_dir(&self.dir).env("GIT_CONFIG_GLOBAL", "/dev/null").stdin(Stdio::piped()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(stream.as_bytes()).unwrap();
+            assert!(child.wait().unwrap().success());
+        }
+
         fn answer(&self, path: &str) -> Option<Value> {
             if path.starts_with("git/matching-refs/tags/v") {
                 let refs = git(&self.dir, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/tags/v*"]);
@@ -884,7 +902,7 @@ mod tests {
         let (url, api) = (format!("{base}/o/r.git"), format!("{base}/repos/o/r"));
         let client = reqwest::Client::new();
         let mut r = Repo::default();
-        let (tags, commits) = r.versions(&client, &url, 100).await.unwrap();
+        let (tags, commits) = r.versions(&client, &url).await.unwrap();
         let sorted = |v: &Value, key: fn(&Value) -> String| {
             let mut v = v.as_array().unwrap().clone();
             v.sort_by_key(key);
@@ -951,9 +969,9 @@ mod tests {
         r.api_waits = Some(Utc::now() - TimeDelta::seconds(1));
         assert!(r.compare(&client, &url, &api, "v901", "v902").await.is_ok(), "after the reset it asks again");
         fake.lock().unwrap().git_down = Some(429);
-        assert_eq!(r.versions(&client, &url, 100).await.err().map(|e| e.starts_with(LIMIT)), Some(true));
+        assert_eq!(r.versions(&client, &url).await.err().map(|e| e.starts_with(LIMIT)), Some(true));
         let asked = fake.lock().unwrap().git.len();
-        assert!(r.versions(&client, &url, 100).await.is_err());
+        assert!(r.versions(&client, &url).await.is_err());
         assert_eq!(fake.lock().unwrap().git.len(), asked, "git is left alone too while it says no");
         drop_repo(&fake);
     }
@@ -1111,10 +1129,10 @@ mod tests {
         let client = reqwest::Client::new();
         let mut r = Repo::default();
         let started = Instant::now();
-        let (tags, commits) = r.versions(&client, &url, 100).await.unwrap();
+        let (tags, commits) = r.versions(&client, &url).await.unwrap();
         println!("REAL first read {:?}, {} tags, {} commits known", started.elapsed(), tags.as_array().unwrap().len(), r.commits.len());
         let log = fake_git::git(&checkout, &["log", "-100", "--format=%H", &r.head]);
-        let shas: Vec<&str> = commits.as_array().unwrap().iter().map(|c| c["sha"].as_str().unwrap()).collect();
+        let shas: Vec<&str> = commits.as_array().unwrap().iter().take(100).map(|c| c["sha"].as_str().unwrap()).collect();
         assert_eq!(shas, log.lines().collect::<Vec<_>>());
         let mut checked = 0;
         let started = Instant::now();

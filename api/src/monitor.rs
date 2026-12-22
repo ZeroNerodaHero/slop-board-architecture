@@ -2277,6 +2277,10 @@ async fn versions_loop(app: App) {
     }
 }
 
+fn newest_version(list: &[Value]) -> Option<&str> {
+    list.iter().find(|v| v["older"] != true)?["release"].as_str()
+}
+
 fn listed(list: &[Value], version: &str) -> bool {
     list.iter().any(|v| v["release"].as_str() == Some(version))
 }
@@ -2427,13 +2431,17 @@ async fn main_on(app: &App) -> Option<String> {
 }
 
 async fn pull_versions(repo: &mut crate::monitor_git::Repo, client: &reqwest::Client, base: &str) -> Result<Vec<Value>, String> {
-    match repo.versions(client, &git_of(base), MAIN_COMMITS).await {
+    match repo.versions(client, &git_of(base)).await {
         Ok((tags, commits)) => return Ok(versions_of(&tags, &commits)),
         Err(why) => log::warn!("versions over git: {why}, asking the api"),
     }
     let asked = async {
         let tags = repo.api_json(client, &format!("{base}/git/matching-refs/tags/v")).await?;
-        let commits = repo.api_json(client, &format!("{base}/commits?sha=main&per_page={MAIN_COMMITS}")).await?;
+        let mut commits = repo.api_json(client, &format!("{base}/commits?sha=main&per_page={MAIN_COMMITS}")).await?;
+        let known = repo.known_commits(&commits.as_array().into_iter().flatten().filter_map(|c| c["sha"].as_str()).collect::<Vec<_>>());
+        if let (Some(newest), Value::Array(known)) = (commits.as_array_mut(), known) {
+            newest.extend(known);
+        }
         repo.learn_tags(&tags);
         Ok(versions_of(&tags, &commits))
     };
@@ -2441,10 +2449,10 @@ async fn pull_versions(repo: &mut crate::monitor_git::Repo, client: &reqwest::Cl
 }
 
 fn versions_of(tags: &Value, commits: &Value) -> Vec<Value> {
-    let mut seen: HashMap<&str, (&str, &str)> = HashMap::new();
-    for c in commits.as_array().into_iter().flatten() {
+    let mut seen: HashMap<&str, (&str, &str, bool)> = HashMap::new();
+    for (i, c) in commits.as_array().into_iter().flatten().enumerate() {
         let (Some(sha), Some(msg)) = (c["sha"].as_str(), c["commit"]["message"].as_str()) else { continue };
-        seen.insert(sha, (msg.lines().next().unwrap_or(""), c["commit"]["committer"]["date"].as_str().unwrap_or("")));
+        seen.entry(sha).or_insert((msg.lines().next().unwrap_or(""), c["commit"]["committer"]["date"].as_str().unwrap_or(""), i >= MAIN_COMMITS));
     }
     let mut out: Vec<(u64, Value)> = tags
         .as_array()
@@ -2457,9 +2465,13 @@ fn versions_of(tags: &Value, commits: &Value) -> Vec<Value> {
                 return None;
             }
             let sha = t["object"]["sha"].as_str().filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))?;
-            let (subject, at) = seen.get(sha).copied()?;
+            let (subject, at, older) = seen.get(sha).copied()?;
             let subject = crate::release::clean(subject, 200);
-            Some((n, json!({ "release": name, "commit": sha.to_ascii_lowercase(), "subject": subject, "pr": crate::release::pr_of(&subject), "deployed_at": at })))
+            let mut v = json!({ "release": name, "commit": sha.to_ascii_lowercase(), "subject": subject, "pr": crate::release::pr_of(&subject), "deployed_at": at });
+            if older {
+                v["older"] = json!(true);
+            }
+            Some((n, v))
         })
         .collect();
     out.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
@@ -2533,7 +2545,7 @@ async fn follow_check(app: &App, owner: &str) -> (String, String, bool) {
         }
     }
     let list = versions(app).await;
-    let Some(latest) = list.first().and_then(|v| v["release"].as_str()).map(str::to_owned) else {
+    let Some(latest) = newest_version(&list).map(str::to_owned) else {
         let why = app.versions.lock().await.error.clone();
         return (if why.is_empty() { "no version tags yet".into() } else { format!("no version tags ({why})") }, String::new(), false);
     };
@@ -2595,7 +2607,7 @@ async fn with_limit(app: &App, status: String) -> String {
 }
 
 fn next_tag(list: &[Value]) -> Option<String> {
-    let n = crate::live_follow::vnum(list.first()?["release"].as_str()?)?;
+    let n = crate::live_follow::vnum(newest_version(list)?)?;
     Some(format!("v{}", n + 1))
 }
 
@@ -3058,7 +3070,7 @@ async fn stats_check(app: &App) -> (String, String, bool) {
         _ => None,
     };
     first_versions(app).await;
-    let Some(latest) = versions(app).await.first().and_then(|v| v["release"].as_str()).map(str::to_owned) else {
+    let Some(latest) = newest_version(&versions(app).await).map(str::to_owned) else {
         let why = app.versions.lock().await.error.clone();
         return (if why.is_empty() { "no version tags yet".into() } else { format!("no version tags ({why})") }, String::new(), false);
     };
@@ -6108,6 +6120,94 @@ mod tests {
         assert!(pull_versions(&mut crate::monitor_git::Repo::default(), &quick(false), &format!("{gh}/repos/o/r")).await.is_err());
         let down = serve(Router::new()).await;
         assert!(pull_versions(&mut crate::monitor_git::Repo::default(), &quick(false), &format!("{down}/repos/o/r")).await.is_err());
+    }
+
+    async fn long_history(name: &str, commits: usize, tag: impl Fn(usize) -> Option<String>) -> (App, crate::monitor_git::fake_git::Shared) {
+        use crate::monitor_git::fake_git;
+        let repo = fake_git::repo(name);
+        repo.lock().unwrap().history(commits, tag);
+        let (a, b) = (repo.clone(), repo.clone());
+        let gh = serve(
+            Router::new()
+                .route("/repos/o/r/{*rest}", get(move |uri: axum::http::Uri| fake_git::api(a.clone(), uri)))
+                .route("/o/r.git/git-upload-pack", post(move |body: axum::body::Bytes| fake_git::upload_pack(b.clone(), body))),
+        )
+        .await;
+        (reading_versions(Gate::new(), Some(format!("{gh}/repos/o/r"))), repo)
+    }
+
+    #[tokio::test]
+    async fn a_version_older_than_the_newest_100_commits_can_be_picked_and_costs_no_extra_request() {
+        let (app, repo) = long_history("reach", 150, |i| match i {
+            150 => Some("v930".into()),
+            51 => Some("v880".into()),
+            50 => Some("v879".into()),
+            30 => Some("v850".into()),
+            _ => None,
+        })
+        .await;
+        let asked = || {
+            let r = repo.lock().unwrap();
+            (r.git.len(), r.api.len())
+        };
+        let shown = |list: Vec<Value>| list.iter().map(|v| (v["release"].as_str().unwrap().to_owned(), v["older"] == true)).collect::<Vec<_>>();
+        let all = [("v930", false), ("v880", false), ("v879", true), ("v850", true)].map(|(v, older)| (v.to_owned(), older)).to_vec();
+        assert!(refresh_versions(&app).await);
+        assert_eq!(released(&app, "v930").await, Ok(()));
+        assert_eq!(released(&app, "v850").await, Ok(()), "120 commits back");
+        assert_eq!(shown(versions(&app).await), all);
+        assert_eq!(versions(&app).await[3]["pr"], 30);
+        assert_eq!(asked(), (2, 0), "the tags and one read of the history");
+        assert!(refresh_versions(&app).await);
+        assert_eq!(asked(), (3, 0), "main did not move, so only the tags are read");
+        repo.lock().unwrap().git_down = Some(500);
+        assert!(refresh_versions(&app).await);
+        assert_eq!(asked(), (4, 2), "the api is asked for the tags and one page of commits");
+        assert_eq!(shown(versions(&app).await), all, "the history read before fills in what that page leaves out");
+        let _ = std::fs::remove_dir_all(&repo.lock().unwrap().dir);
+    }
+
+    #[tokio::test]
+    async fn a_high_tag_on_an_old_commit_can_be_picked_but_never_steers_the_followers() {
+        let (app, repo) = long_history("steer", 150, |i| [(150, "v902"), (140, "v901"), (30, "v903")].iter().find(|(at, _)| *at == i).map(|(_, v)| (*v).to_owned())).await;
+        assert!(refresh_versions(&app).await);
+        let list = versions(&app).await;
+        assert_eq!((released(&app, "v903").await, list[0]["release"].as_str()), (Ok(()), Some("v903")));
+        assert_eq!((newest_version(&list), next_tag(&list).as_deref()), (Some("v902"), Some("v903")));
+        assert_eq!(newest_version(&list[..1]), None, "with nothing recent tagged there is no version to follow");
+        let (status, latest, _) = stats_check(&app).await;
+        assert_eq!(latest, "v902", "{status}");
+        let _ = std::fs::remove_dir_all(&repo.lock().unwrap().dir);
+    }
+
+    #[tokio::test]
+    async fn a_version_dropped_from_main_does_not_come_back_when_only_the_api_answers() {
+        let (app, repo) = long_history("dropped", 150, |i| [(150, "v902"), (140, "v901"), (30, "v850")].iter().find(|(at, _)| *at == i).map(|(_, v)| (*v).to_owned())).await;
+        assert!(refresh_versions(&app).await);
+        assert_eq!(released(&app, "v902").await, Ok(()));
+        {
+            let mut r = repo.lock().unwrap();
+            crate::monitor_git::fake_git::git(&r.dir, &["update-ref", "refs/heads/main", "v901"]);
+            r.git_down = Some(500);
+        }
+        assert!(refresh_versions(&app).await);
+        assert_eq!(versions(&app).await.iter().map(|v| v["release"].as_str().unwrap().to_owned()).collect::<Vec<_>>(), vec!["v901", "v850"]);
+        assert_eq!(released(&app, "v902").await, Err(crate::slots::NOT_RELEASED));
+        let _ = std::fs::remove_dir_all(&repo.lock().unwrap().dir);
+    }
+
+    #[tokio::test]
+    async fn the_list_stops_at_300_versions_and_at_1000_commits() {
+        let (app, full) = long_history("full", 700, |i| (i % 2 == 0).then(|| format!("v{}", 900 + i / 2))).await;
+        assert!(refresh_versions(&app).await);
+        let list = versions(&app).await;
+        assert_eq!((list.len(), &list[0]["release"], &list[299]["release"]), (VERSIONS_KEEP, &json!("v1250"), &json!("v951")));
+        let (app, deep) = long_history("deep", 1100, |i| [(1100, "v903"), (101, "v902"), (100, "v901")].iter().find(|(at, _)| *at == i).map(|(_, v)| (*v).to_owned())).await;
+        assert!(refresh_versions(&app).await);
+        assert_eq!(versions(&app).await.iter().map(|v| v["release"].as_str().unwrap().to_owned()).collect::<Vec<_>>(), vec!["v903", "v902"]);
+        for repo in [full, deep] {
+            let _ = std::fs::remove_dir_all(&repo.lock().unwrap().dir);
+        }
     }
 
     #[tokio::test]
