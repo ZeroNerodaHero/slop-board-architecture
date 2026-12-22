@@ -120,12 +120,13 @@ The runner's `/stats` is new: until `slots-runner` is started again from an imag
 
 ## when a follower fails
 
-With `STATS_ALERT_WEBHOOK` set, stats posts to it once when a follower's run ends badly: `live deploy ROLLED BACK at 23:36Z: v902 to v901 (/news answered 502)`, and the same with `FAILED`, `TIMED OUT`, `ROLLBACK FAILED` or `CUT OFF` (stats restarted in the middle of the run) for `beta`, `live`, `stats` and `runner`. A held version is not a failure and posts nothing. When beta, live or stats has not checked for 20 minutes, runs in flight not counted, it posts `beta deploys STOPPED: no check for 20m, last at 14:02Z`.
+With `STATS_ALERT_WEBHOOK` set, stats posts to it once when a follower's run ends badly: `live deploy ROLLED BACK at 23:36Z: v902 to v901 (/news answered 502)`, and the same with `FAILED`, `TIMED OUT`, `ROLLBACK FAILED` for `beta`, `live`, `stats` and `runner`, or `CUT OFF` for a `beta` or `live` run that stats restarted in the middle of and a `stats` swap the runner has no record of. A promote by hand that leaves a node on the old build posts too, as `live`. A held version is not a failure and posts nothing. When beta, live or stats has not saved a check for 20 minutes (it stopped, or the disk is full), runs in flight not counted, it posts `beta deploys STOPPED: no check for 20m, last at 14:02Z`.
 
 - One post per follower, version and outcome. What was posted is in `follow-alerts.json` in the monitor's data folder, so a stats restart, swap or rollback does not post it again. The same tag failing again after the 6 hour retry posts nothing new.
 - A post that did not connect, or got anything but a 2xx, is tried again 7 more times over about an hour, also after a restart. One that was sent but got no answer counts as posted.
-- A failure more than a day old is not posted, so setting the webhook does not bring up old runs.
+- A failure or a waiting post more than a day old is not posted, so setting the webhook does not bring up old runs.
 - The posts are sent apart from the followers: a slow or broken webhook never holds a deploy.
+- If `follow-alerts.json` cannot be written the alert still goes out, and the file is written at the next check that can. Only a restart before that can post it a second time.
 - `ok` in `/health` stays `true` through all of this. The runner's swap check and docker's health check read it, so watch `last.action` and `at` instead.
 
 When stats itself is down nothing is posted.

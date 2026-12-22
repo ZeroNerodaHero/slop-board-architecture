@@ -24,6 +24,7 @@ const POST_TIMEOUT: Duration = Duration::from_secs(12);
 struct Waiting {
     text: String,
     tries: u32,
+    noticed: Option<DateTime<Utc>>,
     due: Option<DateTime<Utc>>,
 }
 
@@ -43,6 +44,7 @@ struct Pace {
 #[derive(Default)]
 struct Kept {
     ledger: Option<Ledger>,
+    unsaved: bool,
     paces: HashMap<String, Pace>,
 }
 
@@ -74,12 +76,14 @@ fn load(dir: &Path) -> Ledger {
     })
 }
 
-fn save(dir: &Path, ledger: &Ledger) {
+fn save(dir: &Path, ledger: &Ledger) -> bool {
     let tmp = dir.join(format!("{FILE}.tmp"));
     let body = serde_json::to_vec(ledger).unwrap_or_default();
     if let Err(e) = std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, dir.join(FILE))) {
         log::warn!("could not write {FILE}: {e}");
+        return false;
     }
+    true
 }
 
 fn time(v: &Value) -> Option<DateTime<Utc>> {
@@ -114,7 +118,7 @@ fn failure(who: &str, v: &Value, now: DateTime<Utc>) -> Option<(String, String)>
 
 impl Alerts {
     pub(crate) fn new(connect: Duration, total: Duration) -> Alerts {
-        Alerts { kept: Mutex::default(), sending: tokio::sync::Mutex::default(), http: reqwest::Client::builder().connect_timeout(connect).timeout(total).build().unwrap_or_default() }
+        Alerts { kept: Mutex::default(), sending: tokio::sync::Mutex::default(), http: reqwest::Client::builder().connect_timeout(connect).timeout(total).redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default() }
     }
 
     fn stopped(paces: &mut HashMap<String, Pace>, who: &str, v: &Value, busy: bool, tick: Instant) -> Option<(String, String)> {
@@ -133,7 +137,7 @@ impl Alerts {
 
     pub(crate) fn notice(&self, dir: &Path, followers: &[(&str, Value)], busy: bool, now: DateTime<Utc>, tick: Instant) -> bool {
         let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
-        let Kept { ledger, paces } = &mut *kept;
+        let Kept { ledger, paces, unsaved } = &mut *kept;
         let ledger = ledger.get_or_insert_with(|| load(dir));
         let mut found = vec![];
         for (who, v) in followers.iter().filter(|(_, v)| v["on"] == true) {
@@ -149,36 +153,39 @@ impl Alerts {
             }
             log::error!("alert: {text}");
             ledger.seen.push(key);
-            ledger.waiting.push(Waiting { text, ..Waiting::default() });
+            ledger.waiting.push(Waiting { text, noticed: Some(now), ..Waiting::default() });
         }
-        if ledger.seen.len() != before {
+        if ledger.seen.len() != before || *unsaved {
             ledger.seen.drain(..ledger.seen.len().saturating_sub(KEEP_SEEN));
             ledger.waiting.drain(..ledger.waiting.len().saturating_sub(KEEP_WAITING));
-            save(dir, ledger);
+            *unsaved = !save(dir, ledger);
         }
         ledger.waiting.iter().any(|w| w.due.is_none_or(|t| t <= now))
     }
 
     fn take(&self, dir: &Path, now: DateTime<Utc>) -> Option<Waiting> {
         let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
-        let ledger = kept.ledger.get_or_insert_with(|| load(dir));
+        let Kept { ledger, unsaved, .. } = &mut *kept;
+        let ledger = ledger.get_or_insert_with(|| load(dir));
+        ledger.waiting.retain(|w| w.noticed.is_none_or(|t| now - t <= FRESH));
         let i = ledger.waiting.iter().position(|w| w.due.is_none_or(|t| t <= now))?;
         let next = ledger.waiting.remove(i);
-        save(dir, ledger);
+        *unsaved = !save(dir, ledger);
         Some(next)
     }
 
     fn put_back(&self, dir: &Path, mut w: Waiting, now: DateTime<Utc>) {
-        w.tries += 1;
+        w.tries = w.tries.saturating_add(1);
         if w.tries >= TRIES {
             log::error!("the webhook never took this alert, given up after {TRIES} tries: {}", w.text);
             return;
         }
         w.due = Some(now + RETRY * (1 << (w.tries - 1)));
         let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
-        let ledger = kept.ledger.get_or_insert_with(|| load(dir));
+        let Kept { ledger, unsaved, .. } = &mut *kept;
+        let ledger = ledger.get_or_insert_with(|| load(dir));
         ledger.waiting.push(w);
-        save(dir, ledger);
+        *unsaved = !save(dir, ledger);
     }
 
     async fn post(&self, url: &str, text: &str) -> Result<(), String> {
@@ -347,6 +354,41 @@ mod tests {
         }
         assert_eq!(hits.load(Ordering::SeqCst), 3);
         assert!(waiting(&a).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_alert_that_waited_a_day_is_dropped_and_a_redirect_is_not_a_post() {
+        let dir = folder("stale");
+        let a = Alerts::default();
+        let (url, hits) = hook(vec![StatusCode::MOVED_PERMANENTLY]).await;
+        a.notice(&dir, &[("live", live("failed", "v901", &ago(1), &ago(0)))], false, Utc::now(), Instant::now());
+        a.deliver(&dir, &url).await;
+        assert_eq!((hits.load(Ordering::SeqCst), waiting(&a).len()), (1, 1), "a redirect is tried again");
+        retry_now(&a);
+        assert_eq!(a.take(&dir, Utc::now() + TimeDelta::hours(25)), None);
+        assert!(waiting(&a).is_empty());
+        std::fs::write(dir.join(FILE), json!({ "waiting": [{ "text": "x", "tries": u32::MAX }] }).to_string()).unwrap();
+        Alerts::default().deliver(&dir, "http://127.0.0.1:9/").await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn what_was_posted_on_a_full_disk_is_saved_once_there_is_room() {
+        let dir = folder("full");
+        let blocked = dir.join(format!("{FILE}.tmp"));
+        std::fs::create_dir(&blocked).unwrap();
+        let (url, hits) = hook(vec![]).await;
+        let bad = [("live", live("failed", "v901", &ago(1), &ago(0)))];
+        let a = Alerts::default();
+        a.notice(&dir, &bad, false, Utc::now(), Instant::now());
+        a.deliver(&dir, &url).await;
+        std::fs::remove_dir(&blocked).unwrap();
+        a.notice(&dir, &bad, false, Utc::now(), Instant::now());
+        let b = Alerts::default();
+        assert!(!b.notice(&dir, &bad, false, Utc::now(), Instant::now()));
+        b.deliver(&dir, &url).await;
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

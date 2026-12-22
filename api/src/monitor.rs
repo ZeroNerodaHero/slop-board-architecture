@@ -1723,9 +1723,18 @@ async fn alert(app: &App, text: &str) {
 }
 
 fn follow_alerts(app: &App, runner: Option<Value>) {
-    let Some(url) = app.cfg.webhook.clone() else { return };
     let mut followers = vec![("beta", app.slots.follow_status()), ("live", app.slots.live_status()), ("stats", app.slots.stats_status())];
     followers.extend(runner.map(|r| ("runner", r)));
+    send_follow_alerts(app, followers);
+}
+
+fn alert_cut_off(app: &App, who: &'static str, mut status: Value) {
+    status["at"] = json!(Utc::now().to_rfc3339());
+    send_follow_alerts(app, vec![(who, status)]);
+}
+
+fn send_follow_alerts(app: &App, followers: Vec<(&'static str, Value)>) {
+    let Some(url) = app.cfg.webhook.clone() else { return };
     let (alerts, cfg, busy) = (app.follow_alerts.clone(), app.cfg.clone(), app.slots.running().is_some());
     tokio::spawn(async move {
         if alerts.notice(&cfg.data_dir, &followers, busy, Utc::now(), Instant::now()) {
@@ -2594,6 +2603,7 @@ async fn new_build(State(app): State<App>) -> StatusCode {
 }
 
 async fn follow_loop(app: App, owner: String) {
+    alert_cut_off(&app, "beta", app.slots.follow_status());
     loop {
         follow_tick(&app, &owner).await;
         tokio::select! {
@@ -2969,6 +2979,7 @@ async fn stats_check(app: &App) -> (String, String, bool) {
         let runner = app.slots.runner_stats().await;
         if let Some(done) = crate::stats_follow::settle(&last, &build, runner.as_ref()) {
             app.slots.write_stats_run(done.clone());
+            follow_alerts(app, None);
             last = done;
         }
     }
@@ -3027,6 +3038,7 @@ async fn stats_loop(app: App) {
 }
 
 async fn live_loop(app: App) {
+    alert_cut_off(&app, "live", app.slots.live_status());
     let mut watch = crate::live_follow::Watch::default();
     loop {
         live_tick(&app, &mut watch).await;
@@ -4961,6 +4973,51 @@ mod tests {
         let got = settled(&posts, 2).await;
         assert_eq!(got.len(), 2, "{got:?}");
         assert!(got[1].starts_with("stats deploy ROLLED BACK") && got[1].contains("v901 to v900 (health did not answer after 60s)"), "{got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failure_is_posted_even_when_a_newer_tag_starts_at_once() {
+        let (hook, posts) = fake_hook().await;
+        let (mut app, runs, dir) = follow_env("alert-cut", vec![], "").await;
+        hooked(&mut app, &dir, &hook);
+        let at = (Utc::now() - TimeDelta::minutes(3)).to_rfc3339();
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "", "by": "auto", "at": at, "pending": true, "asked": "v882" } }, "follow": { "version": "v882", "status": "started", "at": at } }).to_string()).unwrap();
+        let looping = tokio::spawn(follow_loop(app.clone(), "o".into()));
+        let got = settled(&posts, 1).await;
+        for _ in 0..100 {
+            if !runs.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        looping.abort();
+        assert_eq!(runs.lock().unwrap().first().map(|r| r["version"].clone()), Some(json!("v883")));
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("beta deploy CUT OFF") && got[0].contains("v882"), "{got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (mut app, asked, dir) = stats_env("alert-next", vec![file("api/src/monitor.rs", "modified")]).await;
+        hooked(&mut app, &dir, &hook);
+        let runner = serve(Router::new().route("/stats", post({
+            let asked = asked.clone();
+            move |Json(body): Json<Value>| {
+                let asked = asked.clone();
+                async move {
+                    asked.lock().unwrap().push(body);
+                    StatusCode::ACCEPTED
+                }
+            }
+        }).get(|| async { Json(json!({ "version": "v899", "from": "v900", "status": "rolled back", "error": "health did not answer after 60s", "at": Utc::now().to_rfc3339() })) })))
+        .await;
+        app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), runner, "runner-token-0123456789abcdef0123".into(), None, quick(false));
+        app.slots.set_stats_on(true);
+        app.slots.write_stats_run(crate::stats_follow::Run::new("v899", "v900", "started", ""));
+        stats_tick(&app).await;
+        let got = settled(&posts, 2).await;
+        assert_eq!(asked.lock().unwrap().len(), 1, "the newer tag starts in the same check");
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got[1].starts_with("stats deploy ROLLED BACK") && got[1].contains("v899"), "{got:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
