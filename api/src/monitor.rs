@@ -2983,6 +2983,7 @@ fn live_record(action: &str, version: &str, from: &str, error: &str, services: V
         held_version: held.0.into(),
         held_reason: held.1.into(),
         rechecks: 0,
+        unchecked: false,
     }
 }
 
@@ -3075,12 +3076,12 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
             return (format!("timed out {version}, may still finish, not tried again"), version, from, true);
         }
         Promoted::Failed(e) => {
-            app.slots.write_live(live_record("failed", &version, &from, &e, services, ("", "")));
-            return (format!("failed {version} ({e}), live left as the runner left it"), version, from, true);
+            app.slots.write_live(crate::slot_ctl::Live { unchecked: true, ..live_record("failed", &version, &from, &e, services.clone(), ("", "")) });
+            return live_finish(app, version, from, services, Some(e), false).await;
         }
         Promoted::Done => {}
     }
-    live_finish(app, version, from, services, false).await
+    live_finish(app, version, from, services, None, false).await
 }
 
 async fn live_pick_up(app: &App, run: crate::slot_ctl::Live) -> (String, String, String, bool) {
@@ -3094,7 +3095,7 @@ async fn live_pick_up(app: &App, run: crate::slot_ctl::Live) -> (String, String,
     while live_smoke(&app.hooks, c).await.is_err() && Instant::now() < until {
         tokio::time::sleep(c.settle).await;
     }
-    live_finish(app, run.version, run.from, run.services, true).await
+    live_finish(app, run.version, run.from, run.services, run.unchecked.then_some(run.error), true).await
 }
 
 async fn live_moved(app: &App, version: &str, from: &str) -> Option<String> {
@@ -3116,27 +3117,62 @@ async fn live_moved(app: &App, version: &str, from: &str) -> Option<String> {
     health.ok().as_ref().and_then(health_version).filter(|on| on != version && on != from)
 }
 
-async fn live_finish(app: &App, version: String, from: String, services: Vec<String>, picked_up: bool) -> (String, String, String, bool) {
+async fn live_names(app: &App, version: &str, tries: u32) -> bool {
+    let c = &app.cfg.live;
+    let mut named = false;
+    for i in 0..tries.max(1) {
+        if i > 0 {
+            tokio::time::sleep(c.settle).await;
+        }
+        let Ok(res) = app.hooks.get(format!("{}/api/health", c.live_url)).send().await else { continue };
+        let up = res.status().as_u16() == 200;
+        let body = res.json::<Value>().await.unwrap_or(Value::Null);
+        let Some(on) = health_version(&body) else { continue };
+        named = on == version;
+        if named && up && body["ok"].as_bool() == Some(true) {
+            break;
+        }
+    }
+    named
+}
+
+async fn live_finish(app: &App, version: String, from: String, services: Vec<String>, failed: Option<String>, picked_up: bool) -> (String, String, String, bool) {
     use crate::slot_ctl::Promoted;
     let (admin, blog) = (services.iter().any(|s| s == "admin-web"), services.iter().any(|s| s == "blog"));
     let extra = [admin.then_some("admin"), blog.then_some("blog")].into_iter().flatten().collect::<Vec<_>>();
     let with = if extra.is_empty() { String::new() } else { format!(" with {}", extra.join(" and ")) };
-    let why = match live_verify(app, &version).await {
-        Ok(()) => {
+    let checked = match &failed {
+        None => live_verify(app, &version).await,
+        Some(_) if live_names(app, &version, app.cfg.live.tries).await => live_smoke(&app.hooks, &app.cfg.live).await,
+        Some(_) => Ok(()),
+    };
+    let mut why = match (checked, &failed) {
+        (Err(why), None) => why,
+        (Err(why), Some(e)) => format!("{e}; {why}"),
+        (Ok(()), Some(e)) => {
+            app.slots.write_live(live_record("failed", &version, &from, e, services, ("", "")));
+            return (format!("failed {version} ({e}), live left as the runner left it"), version, from, true);
+        }
+        (Ok(()), None) => {
             app.slots.write_live(live_record("promoted", &version, &from, "", services, ("", "")));
             return (format!("promoted {version} from {from}{with}"), version, from, false);
         }
-        Err(why) => why,
     };
     let mut back = Promoted::Busy;
     for i in 0..app.cfg.live.tries.max(1) {
         if i > 0 {
             tokio::time::sleep(app.cfg.live.settle).await;
         }
-        let moved = async { if picked_up { live_moved(app, &version, &from).await } else { None } };
+        let moved = async { if picked_up || failed.is_some() { live_moved(app, &version, &from).await } else { None } };
         back = crate::slot_ctl::roll_back_unless(&app.slots, &from, &version, admin, blog, moved).await;
         if !matches!(back, Promoted::Busy) {
             break;
+        }
+    }
+    if let Promoted::Failed(e) = &back {
+        if (admin || blog) && live_names(app, &from, LIVE_PAGE_TRIES).await && app.slots.main_landed(&from).await {
+            why = format!("{why}; main is back, {} is not ({e})", extra.join(" or "));
+            back = Promoted::Done;
         }
     }
     match back {
@@ -5119,6 +5155,7 @@ mod tests {
         live: String,
         stuck: bool,
         news_down: bool,
+        sick_on: Option<&'static str>,
         files: Vec<Value>,
         sql: String,
         runs: Vec<Value>,
@@ -5145,7 +5182,11 @@ mod tests {
         let s = site.clone();
         let live = move || {
             let s = s.clone();
-            async move { Json(json!({ "ok": true, "build_version": s.lock().unwrap().live })) }
+            async move {
+                let f = s.lock().unwrap();
+                let sick = f.sick_on == Some(f.live.as_str());
+                (if sick { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::OK }, Json(json!({ "ok": !sick, "build_version": f.live })))
+            }
         };
         let node = site.clone();
         let s = site.clone();
@@ -6165,6 +6206,187 @@ mod tests {
         running.abort();
         let _ = running.await;
         app.slots.live_status()
+    }
+
+    async fn admin_step_fails(name: &str, blips: Vec<(&'static str, StatusCode, usize)>) -> (Arc<std::sync::Mutex<FakeSite>>, App, PathBuf, String) {
+        let (fake, mut app, dir) = checked_app(name, blips, 20).await;
+        {
+            let mut f = fake.lock().unwrap();
+            f.files = vec![file("admin/web/src/app.tsx", "modified")];
+            f.answers.push_back((true, 503, 0));
+        }
+        let base = app.cfg.live.live_url.trim_end_matches("/live").to_owned();
+        slots_again(&mut app, &dir, &base);
+        (fake, app, dir, base)
+    }
+
+    fn beta_moves_to(fake: &Arc<std::sync::Mutex<FakeSite>>, app: &App, version: &str) {
+        fake.lock().unwrap().beta = version.into();
+        app.slots.put_on_for_test(crate::slot_ctl::FOLLOWER, version);
+    }
+
+    #[tokio::test]
+    async fn live_pages_are_checked_also_when_only_the_admin_step_failed() {
+        for sick in [false, true] {
+            let (fake, app, dir, _) = admin_step_fails(&format!("side-broken-{sick}"), vec![BROKEN]).await;
+            fake.lock().unwrap().sick_on = sick.then_some("v902");
+            for _ in 0..3 {
+                live_tick(&app, &mut ready("v902")).await;
+            }
+            let s = app.slots.live_status();
+            assert_eq!((fake.lock().unwrap().live.as_str(), s["last"]["action"].as_str(), s["last"]["error"].as_str()), ("v901", Some("rolled back"), Some("runner refused; /news answered 502")), "{s}");
+            assert_eq!(sent_to_main(&fake), ["v902 auto", "v901 auto"], "one rollback, never a loop");
+            let back = fake.lock().unwrap().runs[1].clone();
+            assert_eq!((back["rollback"].as_bool(), back["from"].as_str()), (Some(true), Some("v902")));
+            fake.lock().unwrap().blips.clear();
+            beta_moves_to(&fake, &app, "v903");
+            live_tick(&app, &mut ready("v903")).await;
+            assert_eq!((fake.lock().unwrap().live.as_str(), app.slots.live_status()["last"]["action"].as_str()), ("v903", Some("promoted")));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_admin_step_with_good_pages_stays_failed_and_the_next_version_goes() {
+        let (hook, posts) = fake_hook().await;
+        let (fake, mut app, dir, _) = admin_step_fails("side-good", vec![("/live/news", StatusCode::BAD_GATEWAY, 1)]).await;
+        hooked(&mut app, &dir, &hook);
+        for _ in 0..3 {
+            live_tick(&app, &mut ready("v902")).await;
+        }
+        let s = app.slots.live_status();
+        assert_eq!((s["last"]["action"].as_str(), s["last"]["version"].as_str(), s["last"]["from"].as_str(), s["last"]["error"].as_str(), s["failed"].as_bool()), (Some("failed"), Some("v902"), Some("v901"), Some("runner refused"), Some(true)));
+        assert!(!app.slots.live_state().unchecked);
+        assert_eq!((sent_to_main(&fake), fake.lock().unwrap().asked.iter().filter(|p| *p == "/live/api/boards/b/threads").count()), (vec!["v902 auto".to_owned()], 1), "checked once, left alone");
+        let got = settled(&posts, 1).await;
+        assert!(got.len() == 1 && got[0].starts_with("live deploy FAILED") && got[0].contains("v902"), "{got:?}");
+        {
+            let mut f = fake.lock().unwrap();
+            f.answers.push_back((true, 503, 0));
+            f.blips = vec![BROKEN];
+        }
+        beta_moves_to(&fake, &app, "v903");
+        live_tick(&app, &mut ready("v903")).await;
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("rolled back v903 to v902 (runner refused; /news answered 502)"), "main's record still names v901, live came from v902");
+        assert_eq!((sent_to_main(&fake), fake.lock().unwrap().live.as_str()), (vec!["v902 auto".to_owned(), "v903 auto".to_owned(), "v902 auto".to_owned()], "v902"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_rollback_whose_admin_step_failed_is_a_rollback_only_when_main_is_back() {
+        for (admin, moves, node_sticks, back) in [(true, true, 0, true), (true, true, 1, false), (true, false, 0, false), (false, true, 0, false)] {
+            let (fake, app, dir) = checked_app(&format!("side-back-{admin}-{moves}-{node_sticks}"), vec![BROKEN], 5).await;
+            {
+                let mut f = fake.lock().unwrap();
+                f.files = if admin { vec![file("admin/web/src/app.tsx", "modified")] } else { vec![] };
+                f.answers.push_back((true, 200, 0));
+                f.answers.push_back((moves, 503, 0));
+            }
+            let base = app.cfg.live.live_url.trim_end_matches("/live").to_owned();
+            node_gate(&app, &base);
+            let mut watch = ready("v902");
+            let stick = async {
+                first_news(&fake).await;
+                fake.lock().unwrap().node_sticks = node_sticks;
+            };
+            tokio::join!(live_tick(&app, &mut watch), stick);
+            let s = app.slots.live_status();
+            let (action, error) = if back { ("rolled back", "/news answered 502; main is back, admin is not (runner refused)") } else { ("rollback failed", "/news answered 502; rollback to v901 failed: runner refused") };
+            assert_eq!((s["last"]["action"].as_str(), s["last"]["error"].as_str(), s["failed"].as_bool()), (Some(action), Some(error), Some(true)), "admin {admin} moves {moves} sticks {node_sticks}");
+            assert_eq!(sent_to_main(&fake), ["v902 auto", "v901 auto"]);
+            live_tick(&app, &mut ready("v902")).await;
+            assert_eq!(sent_to_main(&fake).len(), 2, "not sent again");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_that_left_live_where_it_was_rolls_nothing_back() {
+        let (fake, app, dir, _) = admin_step_fails("side-unmoved", vec![BROKEN]).await;
+        fake.lock().unwrap().answers = [(false, 503, 0)].into();
+        live_tick(&app, &mut ready("v902")).await;
+        let s = app.slots.live_status();
+        assert_eq!((s["last"]["action"].as_str(), s["last"]["error"].as_str()), (Some("failed"), Some("runner refused")));
+        assert_eq!((sent_to_main(&fake), fake.lock().unwrap().live.as_str()), (vec!["v902 auto".to_owned()], "v901"));
+        assert!(!fake.lock().unwrap().asked.iter().any(|p| p == "/live/news"));
+        assert!(app.slots.deploys_idle());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_move_by_hand_after_a_failed_admin_step_is_not_undone() {
+        for (to, code) in [("v903", 200), ("v902", 200), ("v901", 200), ("v903", 503)] {
+            let (fake, app, dir, _) = admin_step_fails(&format!("side-person-{to}-{code}"), vec![BROKEN]).await;
+            let person = async {
+                first_news(&fake).await;
+                fake.lock().unwrap().answers.push_back((true, code, 0));
+                assert_eq!(by_hand(&app, to).await, code);
+            };
+            let mut watch = ready("v902");
+            tokio::join!(live_tick(&app, &mut watch), person);
+            assert_eq!((sent_to_main(&fake), fake.lock().unwrap().live.as_str()), (vec!["v902 auto".to_owned(), format!("{to} hand")], to), "{to} {code}");
+            let s = app.slots.live_status();
+            assert!(s["last"]["action"] == "failed" && s["last"]["error"].as_str().is_some_and(|e| e.contains("not rolled back")), "{s}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    async fn stopped_after_a_failed_admin_step(name: &str) -> (Arc<std::sync::Mutex<FakeSite>>, App, PathBuf, String) {
+        let (fake, mut app, dir, base) = admin_step_fails(name, vec![BROKEN]).await;
+        let own = app.clone();
+        let check = tokio::spawn(async move { live_tick(&own, &mut ready("v902")).await });
+        first_news(&fake).await;
+        check.abort();
+        let _ = check.await;
+        assert_eq!((app.slots.live_status()["last"]["action"].as_str(), sent_to_main(&fake).len()), (Some("failed"), 1), "failed is on record before the check");
+        fake.lock().unwrap().asked.clear();
+        slots_again(&mut app, &dir, &base);
+        (fake, app, dir, base)
+    }
+
+    #[tokio::test]
+    async fn a_check_after_a_failed_admin_step_goes_on_after_a_stats_restart() {
+        for good in [false, true] {
+            let (fake, mut app, dir, base) = stopped_after_a_failed_admin_step(&format!("side-cut-{good}")).await;
+            if good {
+                fake.lock().unwrap().blips.clear();
+            }
+            let s = restarted(&app).await;
+            let (live, action, error, sent) = if good { ("v902", "failed", "runner refused", 1) } else { ("v901", "rolled back", "runner refused; /news answered 502", 2) };
+            assert_eq!((sent_to_main(&fake).len(), fake.lock().unwrap().live.as_str(), s["last"]["action"].as_str(), s["last"]["error"].as_str()), (sent, live, Some(action), Some(error)));
+            slots_again(&mut app, &dir, &base);
+            assert!(app.slots.pick_up_check().is_none(), "judged once");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_is_picked_up_three_times_and_never_after_its_rollback_ran_or_a_person_moved_live() {
+        let (fake, mut app, dir, base) = stopped_after_a_failed_admin_step("side-cut-loop").await;
+        let path = dir.join("slot-state.json");
+        let whole: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for n in 1..=4 {
+            assert_eq!(app.slots.pick_up_check().is_some(), n <= 3, "start {n}");
+            slots_again(&mut app, &dir, &base);
+        }
+        let s = restarted(&app).await;
+        assert_eq!((s["last"]["action"].as_str(), sent_to_main(&fake).len()), (Some("failed"), 1));
+        let later = (Utc::now() + TimeDelta::seconds(5)).to_rfc3339();
+        let not: [(&str, &dyn Fn(&mut Value)); 5] = [
+            ("a rollback that failed since", &|v| v["current"]["main"]["at"] = json!(later)),
+            ("a rollback that ended since", &|v| v["current"]["main"]["failed"] = json!(false)),
+            ("a run by a person since", &|v| v["current"]["main"]["by"] = json!("billy")),
+            ("a later check", &|v| v["live_check"]["at"] = json!(later)),
+            ("a state file from the build before", &|v| { v["live"].as_object_mut().unwrap().remove("unchecked"); }),
+        ];
+        for (what, change) in not {
+            let mut state = whole.clone();
+            change(&mut state);
+            std::fs::write(&path, state.to_string()).unwrap();
+            slots_again(&mut app, &dir, &base);
+            assert!(app.slots.pick_up_check().is_none(), "{what}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

@@ -88,6 +88,8 @@ pub(crate) struct Live {
     pub(crate) held_reason: String,
     #[serde(default)]
     pub(crate) rechecks: u32,
+    #[serde(default)]
+    pub(crate) unchecked: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -215,13 +217,15 @@ impl Disk {
     fn check_was_cut_off(&self) -> bool {
         let (run, Some(main)) = (&self.live, self.current.get("main")) else { return false };
         let (Some(started), Some(ended)) = (time_of(&run.at), time_of(&main.at)) else { return false };
-        run.action == "started"
+        let unjudged = match run.action.as_str() {
+            "started" => main.settled() && main.version == run.version && ended >= started,
+            "failed" => run.unchecked && main.failed && ended <= started,
+            _ => false,
+        };
+        unjudged
             && vnum(&run.version).is_some()
             && vnum(&run.from).is_some()
-            && main.settled()
             && main.by == AUTO
-            && main.version == run.version
-            && ended >= started
             && chrono::Utc::now() - ended < chrono::TimeDelta::days(1)
             && time_of(&self.live_check.at).is_none_or(|checked| checked <= started)
     }
@@ -768,6 +772,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                 live.at = chrono::Utc::now().to_rfc3339();
                 live.error = error.clone();
                 live.services = plan.services.clone();
+                live.unchecked = false;
                 ctl.write_live(live);
             }
             let event = event_from(0, &plan, &by, &ip, status, &error, ms);
@@ -979,6 +984,13 @@ impl Ctl {
 
     pub(crate) fn set_landed(&self, landed: Landed) {
         let _ = self.landed.set(landed);
+    }
+
+    pub(crate) async fn main_landed(&self, version: &str) -> bool {
+        match self.landed.get().cloned() {
+            Some(landed) => landed("main".into(), version.to_owned()).await.is_ok(),
+            None => true,
+        }
     }
 
     pub(crate) fn runner_ready(&self) -> bool {
@@ -1356,7 +1368,8 @@ async fn run_live_turn(ctl: &Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, v
         return Promoted::Busy;
     }
     if rollback {
-        if let Some(on) = ctl.slot_on("main").filter(|on| on != version && on != from) {
+        let own_failed = ctl.load().current.get("main").is_some_and(|c| c.failed && c.by == AUTO);
+        if let Some(on) = ctl.slot_on("main").filter(|on| on != version && on != from && !own_failed) {
             return Promoted::Replaced(on);
         }
     }
