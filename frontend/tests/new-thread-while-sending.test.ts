@@ -100,6 +100,7 @@ const { createRoot } = await import('react-dom/client')
 const { MemoryRouter, useLocation } = await import('react-router-dom')
 const { NewThreadDialog } = await import('../src/app/board/compose.tsx')
 const { dropDraft, readDrafts, resumeLater, saveDraft } = await import('../src/app/board/drafts.ts')
+const { keptFile } = await import('../src/app/board/kept-files.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
@@ -116,13 +117,14 @@ let leave: () => void = nothing
 let uploads = 0
 const posted: Record<string, unknown>[] = []
 let answer: (ok: boolean) => void = nothing
+let refusal: Record<string, unknown> = { error: 'slow down' }
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   if (!String(input).endsWith('/threads')) return reply({ id: `up-${(uploads += 1)}` })
   posted.push(JSON.parse(String(init?.body)))
   const ok = await new Promise<boolean>((done) => (answer = done))
-  return ok ? reply({ thread: { slug: 'made' } }) : reply({ error: 'slow down' }, 429)
+  return ok ? reply({ thread: { slug: 'made' } }) : reply(refusal, 429)
 }) as typeof fetch
 
 const live = (id: string): Props => {
@@ -139,6 +141,18 @@ const pick = async (name: string) => {
   const change = propsOf(input)?.onChange as (e: unknown) => void
   change({ target: { files: [new File(['x'], name, { type: 'image/png' })], value: '' } })
   await wait(60)
+}
+const saveOther = () => saveDraft({ id: 'other', mode: 'thread', board: 'tech', boardTitle: 'tech', subject: 'other', text: 'theirs', media: [], at: 1 })
+const resume = (id: string) => {
+  press('thread-tab-drafts')
+  const row = made.findLast((node) => propsOf(node)?.['data-draft'] === id)
+  const list = row && (propsOf(row)?.children as { props: { onDoubleClick: () => void } }[])
+  assert.ok(list, id)
+  flushSync(list[0]!.props.onDoubleClick)
+}
+const notice = () => {
+  const parts = live('thread-notice').children as { props: { children?: string } }[]
+  return parts[1]!.props.children
 }
 const drafts = () => readDrafts().map((draft) => [draft.subject, draft.text])
 const listed = () => {
@@ -185,6 +199,7 @@ async function close() {
 beforeEach(() => {
   posted.length = 0
   uploads = 0
+  refusal = { error: 'slow down' }
   store.set(meAtom, 'ann')
   for (const draft of readDrafts()) dropDraft(draft.id)
   open()
@@ -355,4 +370,112 @@ test('the open dialog lists the draft only once the autosave has run', async () 
   answer(false)
   await until(() => listed() === 1)
   assert.deepEqual(drafts(), [['hello', 'first']])
+})
+
+for (const autosaved of [false, true]) {
+  for (const to of ['another draft', 'new blank']) {
+    test(`words typed while it sends ${autosaved ? 'after' : 'before'} the autosave are kept when ${to} is opened`, async () => {
+      saveOther()
+      await fill()
+      if (autosaved) await until(() => drafts().length === 2)
+      await start()
+      type('thread-text', 'first and more')
+      if (to === 'new blank') {
+        press('thread-tab-drafts')
+        press('thread-blank')
+      } else resume('other')
+      assert.equal(live('thread-text').value, to === 'new blank' ? '' : 'theirs')
+      assert.deepEqual(drafts().toSorted(), [['hello', 'first and more'], ['other', 'theirs']])
+      answer(false)
+      await wait(100)
+      assert.deepEqual(drafts().toSorted(), [['hello', 'first and more'], ['other', 'theirs']])
+    })
+  }
+}
+
+test('going back to the draft that is sending shows its newest words', async () => {
+  await fill()
+  await until(() => drafts().length === 1)
+  await start()
+  type('thread-text', 'first and more')
+  resume(readDrafts()[0]!.id)
+  assert.equal(live('thread-text').value, 'first and more')
+  answer(false)
+  await wait(700)
+  assert.deepEqual(drafts(), [['hello', 'first and more']])
+})
+
+for (const [name, body, words] of [['a refusal', { error: 'slow down' }, 'slow down'], ['a vpn refusal', { error: 'vpn', code: 'vpn' }, 'turn off vpn to post']] as const) {
+  test(`${name} of one draft never shows on another`, async () => {
+    refusal = body
+    saveOther()
+    await fill()
+    await start()
+    resume('other')
+    answer(false)
+    await wait(100)
+    assert.notEqual(notice(), words)
+    assert.equal(live('thread-text').value, 'theirs')
+    assert.deepEqual(drafts().toSorted(), [['hello', 'first'], ['other', 'theirs']])
+  })
+
+  test(`${name} shows on its own draft, also after a look at another, and goes with it`, async () => {
+    refusal = body
+    saveOther()
+    await fill()
+    await until(() => drafts().length === 2)
+    const mine = readDrafts().find((draft) => draft.subject === 'hello')!.id
+    await start()
+    resume('other')
+    resume(mine)
+    answer(false)
+    await wait(100)
+    assert.equal(notice(), words)
+    resume('other')
+    assert.notEqual(notice(), words)
+  })
+}
+
+test('a stale picture in one draft does not mark the pictures of another', async () => {
+  saveDraft({ id: 'sent', mode: 'thread', board: 'tech', boardTitle: 'tech', subject: 'sent', text: 'words', media: [{ key: 'k1', kind: 'image', name: 'a.png', thumb: null, id: 'i1' }], at: 1 })
+  saveDraft({ id: 'other', mode: 'thread', board: 'tech', boardTitle: 'tech', subject: 'other', text: 'theirs', media: [{ key: 'k2', kind: 'image', name: 'b.png', thumb: null, id: 'i2' }], at: 2 })
+  refusal = { error: 'image is gone', code: 'image_missing' }
+  resume('sent')
+  await start()
+  resume('other')
+  answer(false)
+  await wait(700)
+  assert.equal(readDrafts().find((draft) => draft.id === 'other')?.media[0]?.id, 'i2')
+  assert.notEqual(notice(), 're-add expired images')
+})
+
+test('opening another draft keeps the files of the one that is sending', async () => {
+  saveOther()
+  await fill()
+  await start()
+  await pick('two.png')
+  resume('other')
+  await wait(50)
+  const keys = () => readDrafts().find((draft) => draft.subject === 'hello')!.media.map((item) => item.key)
+  assert.equal(keys().length, 2)
+  assert.ok(keys().every((key) => keptFile(key)))
+  answer(false)
+  await wait(100)
+  assert.ok(keys().every((key) => keptFile(key)))
+})
+
+test('a stale picture is sent again from its file while another draft is open', async () => {
+  saveOther()
+  await fill()
+  await until(() => drafts().length === 2 && uploads === 1)
+  refusal = { error: 'image is gone', code: 'image_missing' }
+  await start()
+  resume('other')
+  await wait(50)
+  answer(false)
+  await until(() => posted.length === 2)
+  assert.equal(uploads, 2)
+  answer(true)
+  await until(() => board.path === '/board/tech/made')
+  assert.deepEqual(drafts(), [['other', 'theirs']])
 })

@@ -460,6 +460,10 @@ function useDraft({
   const saving = !!place && sign !== savedSign && !(blankNow && !draftId)
   const placeId = mode === 'reply' ? place?.id : null
   const saveId = draftId ?? placeId ?? nextId
+  const openId = useRef(saveId)
+  useLayoutEffect(() => {
+    openId.current = saveId
+  }, [saveId])
 
   const lift = (savedId: string, list: Held[]) => {
     if (typeof store.get(meAtom) !== 'string') return
@@ -594,12 +598,13 @@ function useDraft({
     try {
       const later = await send(clip, false, pressed, key).catch((err: unknown) => {
         if (!remembered || !STALE_UPLOAD.has(errorCodeOf(err) ?? '')) throw err
-        forgetUploads(files.map((item) => item.key))
+        const stale = new Set(files.map((item) => item.key))
+        forgetUploads([...stale])
         if (files.some((item) => !isFile(item.file))) {
-          setFiles((prev) => prev.map((held) => (isFile(held.file) ? { ...held, id: null } : { ...held, id: null, gone: true })))
+          setFiles((prev) => prev.map((held) => (!stale.has(held.key) ? held : isFile(held.file) ? { ...held, id: null } : { ...held, id: null, gone: true })))
           throw new Error(REDO)
         }
-        setFiles((prev) => prev.map((held) => ({ ...held, id: null })))
+        setFiles((prev) => prev.map((held) => (stale.has(held.key) ? { ...held, id: null } : held)))
         setVoice(null)
         return send(clip, true, pressed, key)
       })
@@ -622,6 +627,7 @@ function useDraft({
     } catch (err) {
       const changed = postAsChanged(err)
       if (changed && !(err instanceof PostAsChanged)) freshMe()
+      if (openId.current !== saveId) return
       if (clip) recorder.restore(clip)
       if (err instanceof Error && err.message === REDO) fail(REDO)
       else if (!here.current && mode === 'reply') strand(changed ? CHANGED : failureOf(err), !!place?.id && !!findDraft(place.id))
@@ -694,6 +700,9 @@ function useDraft({
     savedAt,
     saving,
     saveNow: () => commit(),
+    saveBeforeLeaving: () => commit(true),
+    saveId,
+    openId,
     load,
     forget,
     over: boardDrop?.over ?? false
@@ -1049,15 +1058,19 @@ export function NewThreadDialog({
     if (next === 'drafts' && !picked) setPickedId(drafts.find((item) => item.id === draft.draftId)?.id ?? drafts[0]?.id ?? null)
     setTab(next)
   }
+  const show = (saved: SavedDraft | null) => {
+    draft.load(saved)
+    setSubject(saved?.subject ?? '')
+    setVpn(false)
+  }
   const blank = () => {
-    draft.saveNow()
-    draft.load(null)
-    setSubject('')
+    draft.saveBeforeLeaving()
+    show(null)
     setTried(false)
     setTab('new')
   }
   const resume = (saved: SavedDraft) => {
-    draft.saveNow()
+    draft.saveBeforeLeaving()
     if (saved.mode === 'reply' && saved.slug) {
       onClose()
       navigate(`/board/${saved.board}/${saved.slug}`)
@@ -1068,8 +1081,7 @@ export function NewThreadDialog({
       navigate(`/board/${saved.board}`)
       return
     }
-    draft.load(saved)
-    setSubject(saved.subject)
+    show(findDraft(saved.id) ?? saved)
     setTried(false)
     setTab('new')
   }
@@ -1078,8 +1090,7 @@ export function NewThreadDialog({
     const next = drafts[at + 1] ?? drafts[at - 1] ?? null
     dropDraft(saved.id)
     if (saved.id === draft.draftId) {
-      draft.load(null)
-      setSubject('')
+      show(null)
     }
     if (saved.id === pickedId) setPickedId(next?.id ?? null)
   }
@@ -1138,7 +1149,10 @@ export function NewThreadDialog({
     setVpn(false)
     draft.setFlash(null)
     releaseVpn.current?.()
-    const release = takeVpn(() => setVpn(true))
+    const sentId = draft.saveId
+    const release = takeVpn(() => {
+      if (draft.openId.current === sentId) setVpn(true)
+    })
     releaseVpn.current = release
     void draft.publish(recorder.clip).finally(() => {
       release()
