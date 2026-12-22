@@ -136,9 +136,9 @@ test('a refused send keeps the draft with no inline notice and no failed line', 
   assert.match(chat, /\} else if \(msg\.type === 'error' && noticeVpn\(msg\)\) \{\s*this\.keepForVpn\(this\.inFlight\.shift\(\)\);/, 'the chat socket frame');
   assert.match(chat, /if \(error !== VPN_WORDS\) this\.showNotice\(error\);/, 'a sealed group send');
   const attach = src('infra/chat-attach.ts');
-  assert.match(attach, /isVpn\(err\) \? this\.removePicture\(key\) :/);
-  assert.match(attach, /isVpn\(err\) \? this\.dropVideo\(key\) :/);
-  assert.match(attach, /isVpn\(err\) \? this\.dropVoice\(key\) :/);
+  assert.match(attach, /isVpn\(err\) && !this\.heldWith\(key\) \? this\.removePicture\(key\) :/);
+  assert.match(attach, /isVpn\(err\) && !this\.heldWith\(key\) \? this\.dropVideo\(key\) :/);
+  assert.match(attach, /isVpn\(err\) && !this\.heldWith\(key\) \? this\.dropVoice\(key\) :/);
 });
 
 test('the vpn modal is one ConfirmDialog in the shell with a big shield', () => {
