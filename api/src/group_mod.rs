@@ -1956,11 +1956,7 @@ async fn write_picture(s: &AppState, who: crate::auth::Account, headers: &Header
     let ip = crate::ratelimit::forwarded_ip(headers);
     let body = match body {
         Picked::Animated(body, fit, max) => crate::pictures::store_animation(body, fit, max).await?,
-        Picked::Still(body) => match tokio::task::spawn_blocking(move || crate::pictures::to_webp(&body, crate::pictures::Fit::Keep)).await {
-            Ok(Ok(stored)) => stored.bytes,
-            Ok(Err(why)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
-            Err(_) => return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture")),
-        },
+        Picked::Still(body) => crate::encoding::run(body, |body| crate::pictures::to_webp(body, crate::pictures::Fit::Keep)).await?.map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?.bytes,
     };
     crate::moderate::check(s, crate::moderate::Upload { kind, who: Some(who.id), ip: ip.as_deref(), mime: crate::pictures::WEBP, key: Some(key), sha: None }, &body).await?;
     if let Err(e) = s3::put(&s.s3, key, &body, crate::pictures::WEBP).await {
