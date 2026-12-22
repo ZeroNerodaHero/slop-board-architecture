@@ -27,6 +27,7 @@ bring the lab up on this machine, or redeploy part of it.
   ./scripts/deploy.sh passwd billy      a new password for an account (there is no email reset)
   ./scripts/deploy.sh prune             check health, then drop old app image tags and dangling images
                                 (PRUNE_DRY_RUN=1 only prints what would go)
+  ./scripts/deploy.sh cache             the edge only: nginx takes frontend/edge-cache (docs/edge.md, "edge cache")
   PUBLIC_IP=10.0.0.5 ./scripts/deploy.sh
 ```
 

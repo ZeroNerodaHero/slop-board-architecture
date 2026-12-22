@@ -844,9 +844,65 @@ sync_caddy() {
 }
 
 EDGE_CACHE_CONF=frontend/edge-cache/default.conf
+EDGE_CACHE_LOADED=/run/edge-cache.loaded
+CACHE_SWAPPED=0
+
+cache_state() {
+  "${DOCKER[@]}" compose exec -T cache sh -c '
+    sha256sum /etc/nginx/conf.d/*
+    for d in /proc/[0-9]*; do
+      what="$(2>/dev/null tr "\0" " " < "$d/cmdline")" || continue
+      case "$what" in
+        *"is shutting down"*) ;;
+        "nginx: worker process"*|"nginx: cache manager process"*) echo "nginx ${d#/proc/} $(2>/dev/null awk "{print \$22}" "$d/stat")" ;;
+      esac
+    done' 2>/dev/null | LC_ALL=C sort || true
+}
+
+cache_workers() { grep '^nginx ' <<< "$1" || true; }
+cache_files() { grep -v '^nginx ' <<< "$1" || true; }
+
+cache_loaded() {
+  [ -n "$(cache_workers "$1")" ] || return 1
+  [ "$("${DOCKER[@]}" compose exec -T cache cat "$EDGE_CACHE_LOADED" 2>/dev/null)" = "$1" ]
+}
+
+cache_took() {
+  local old now="" n
+  old="$(cache_workers "$1")"
+  [ -n "$old" ] || return 0
+  for n in $(seq 1 20); do
+    now="$(cache_state)"
+    if [ -n "$(cache_workers "$now")" ] && ! grep -qxF -- "$old" <<< "$now"; then
+      if [ "$(cache_files "$now")" = "$(cache_files "$1")" ]; then
+        printf '%s\n' "$now" | "${DOCKER[@]}" compose exec -T cache sh -c "cat > $EDGE_CACHE_LOADED" 2>/dev/null || true
+      fi
+      return 0
+    fi
+    sleep 0.5
+  done
+  [ -z "$(cache_workers "$now")" ]
+}
+
+cache_as_composed() {
+  local has wants
+  has="$("${DOCKER[@]}" inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' cache 2>/dev/null || true)"
+  wants="$("${DOCKER[@]}" compose config --hash cache 2>/dev/null | awk '$1 == "cache" {print $2}' || true)"
+  [ -n "$has" ] && [ "$has" = "$wants" ]
+}
+
+cache_id() { "${DOCKER[@]}" inspect -f '{{.Id}}' cache 2>/dev/null || true; }
+
+try_cache_conf() {
+  local out
+  if ! out="$("${DOCKER[@]}" compose run --rm --no-deps -T cache nginx -t 2>&1)"; then
+    printf '%s\n' "$out" >&2
+    die "nginx rejected $EDGE_CACHE_CONF (its words above). the edge cache keeps running the config it has. fix the file, then deploy again"
+  fi
+}
 
 sync_cache() {
-  local status mounted out
+  local status mounted out state id
   read -r status _ <<< "$(container_state cache)"
   if [ "$status" = running ] \
      && mounted="$("${DOCKER[@]}" compose exec -T cache cat /etc/nginx/conf.d/default.conf 2>/dev/null)" \
@@ -855,16 +911,32 @@ sync_cache() {
       printf '%s\n' "$out" >&2
       die "nginx rejected $EDGE_CACHE_CONF (its words above) and keeps the config it has. fix the file, then deploy again"
     fi
+    cache_as_composed || try_cache_conf
+    id="$(cache_id)"
+    "${DOCKER[@]}" compose up -d --no-deps cache
+    if [ "$(cache_id)" != "$id" ]; then
+      CACHE_SWAPPED=1
+      say "the edge cache's container settings changed, so compose recreated it with $EDGE_CACHE_CONF"
+      return 0
+    fi
+    state="$(cache_state)"
+    if cache_loaded "$state"; then
+      note "the edge cache already runs $EDGE_CACHE_CONF"
+      return 0
+    fi
     "${DOCKER[@]}" compose exec -T cache nginx -s reload
-    say "the edge cache reloaded $EDGE_CACHE_CONF"
-    return 0
+    if cache_took "$state"; then
+      say "the edge cache reloaded $EDGE_CACHE_CONF"
+      return 0
+    fi
+    status="running but did not take $EDGE_CACHE_CONF over a reload"
+  elif [ "$status" = running ]; then
+    status="running with an older $EDGE_CACHE_CONF mounted"
   fi
-  if ! out="$("${DOCKER[@]}" compose run --rm --no-deps -T cache nginx -t 2>&1)"; then
-    printf '%s\n' "$out" >&2
-    die "nginx rejected $EDGE_CACHE_CONF (its words above). the edge cache keeps running the config it has. fix the file, then deploy again"
-  fi
-  say "the edge cache is $status or mounts an older $EDGE_CACHE_CONF, recreating it (caddy retries its dials meanwhile)"
+  try_cache_conf
+  say "the edge cache is $status, recreating it (caddy retries its dials meanwhile)"
   "${DOCKER[@]}" compose up -d --no-deps --force-recreate cache
+  CACHE_SWAPPED=1
 }
 
 APP_ROLE_SERVICES="api chat events"
@@ -1557,6 +1629,16 @@ changed_services() {
   done | sort -u
 }
 
+cache_only() {
+  pick_docker_cmd
+  if ! is_edge; then
+    note "no edge cache here (COMPOSE_FILE has no fleet/edge.yml)"
+    return 0
+  fi
+  sync_cache
+  [ "$CACHE_SWAPPED" = 0 ] || check_swapped cache
+}
+
 passwd_account() {
   pick_docker_cmd
   [ -n "$("${DOCKER[@]}" compose ps -q api 2>/dev/null)" ] || die "the api container is not up. ./scripts/deploy.sh first"
@@ -1573,6 +1655,7 @@ usage() {
 ${B}usage:${N} ./scripts/deploy.sh [--pull] [--prune-deploy] [--build | --images [TAG]] [PUBLIC_IP] [frontend|api|voice|stats ...]
        ./scripts/deploy.sh passwd <name>
        ./scripts/deploy.sh prune
+       ./scripts/deploy.sh cache                       the edge cache only: nginx takes its settings file, if it runs another one
        ./scripts/deploy.sh release v<n>                the deploy log only: one row for the live release, none if it is already the newest
        ./scripts/deploy.sh admin [deploy|status|logs|role]   the admin site, its own compose project (docs/admin.md)
 
@@ -1640,7 +1723,7 @@ EOF
 }
 
 parse_args() {
-  IP_ARG=""; PULL=0; PRUNE=0; IMAGES_MODE=0; BUILD_MODE=0; TAG="${TAG:-}"; TARGETS=(); PASSWD_NAME=""; PRUNE_ONLY=0; RECORD_ONLY=0; RECORD_ARG=""
+  IP_ARG=""; PULL=0; PRUNE=0; IMAGES_MODE=0; BUILD_MODE=0; TAG="${TAG:-}"; TARGETS=(); PASSWD_NAME=""; PRUNE_ONLY=0; CACHE_ONLY=0; RECORD_ONLY=0; RECORD_ARG=""
   local a want_name=0 want_tag=0 want_release=0
   for a in "$@"; do
     if [ "$want_name" = 1 ]; then PASSWD_NAME="$a"; want_name=0; continue; fi
@@ -1648,7 +1731,7 @@ parse_args() {
     if [ "$want_tag" = 1 ]; then
       want_tag=0
       case "$a" in
-        -*|frontend|api|voice|stats|pages|chat|events|agent|passwd|prune|release) ;;
+        -*|frontend|api|voice|stats|pages|chat|events|agent|passwd|prune|cache|release) ;;
         *) if ! is_ipv4 "$a" && [[ "$a" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then TAG="$a"; continue; fi ;;
       esac
     fi
@@ -1661,6 +1744,7 @@ parse_args() {
       --build) BUILD_MODE=1 ;;
       passwd) want_name=1 ;;
       prune) PRUNE_ONLY=1 ;;
+      cache) CACHE_ONLY=1 ;;
       release) RECORD_ONLY=1; want_release=1 ;;
       frontend|api|voice|stats) TARGETS+=("$a") ;;
       pages) TARGETS+=("frontend") ;;
@@ -1684,6 +1768,7 @@ parse_args() {
   if [ "$PRUNE_ONLY" = 1 ] && { [ "$PULL" = 1 ] || [ "$PRUNE" = 1 ] || [ "$IMAGES_MODE" = 1 ] || [ "$BUILD_MODE" = 1 ] || [ -n "$IP_ARG" ] || [ ${#TARGETS[@]} -gt 0 ] || [ -n "$PASSWD_NAME" ]; }; then
     die "prune goes alone: ./scripts/deploy.sh prune"
   fi
+  if [ "$CACHE_ONLY" = 1 ] && [ $# -ne 1 ]; then die "cache goes alone: ./scripts/deploy.sh cache"; fi
   if [ "$IMAGES_MODE" = 1 ] && [ "$BUILD_MODE" = 1 ]; then die "--images and --build: pick one"; fi
   if [ -n "$IP_ARG" ] && [ ${#TARGETS[@]} -gt 0 ]; then
     die "changing the ip touches the cert, caddy and voice. run a full deploy: ./scripts/deploy.sh $IP_ARG"
@@ -1925,6 +2010,11 @@ main() {
 
   if [ "$PRUNE_ONLY" = 1 ]; then
     prune_only
+    exit $?
+  fi
+
+  if [ "$CACHE_ONLY" = 1 ]; then
+    cache_only
     exit $?
   fi
 

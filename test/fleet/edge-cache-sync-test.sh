@@ -26,6 +26,10 @@ printf '%s\n' "$*" >> "$FAKE_LOG"
 case " $* " in
   " info "*) exit 0 ;;
   " inspect "*) cat "$S/status" 2>/dev/null || echo "running healthy 0 0"; exit 0 ;;
+  *" compose exec -T cache cat /run/"*) cat "$S/loaded" 2>/dev/null; exit $? ;;
+  *" compose exec -T cache sh -c cat > "*) cat > "$S/loaded"; exit 0 ;;
+  *" compose exec -T cache sh -c "*) cat "$S/state" 2>/dev/null; exit 0 ;;
+  *" nginx -s reload "*) [ -e "$S/stuck" ] || [ ! -e "$S/state" ] || { sed 's/^nginx .*/nginx 40 9000/' "$S/state" > "$S/next"; mv "$S/next" "$S/state"; }; exit 0 ;;
   *" compose exec -T cache cat "*) cat "$S/mounted"; exit 0 ;;
   *" compose exec -T frontend cat "*) cat "$S/caddyfile" 2>/dev/null; exit 0 ;;
   *" nginx -t "*) [ ! -e "$S/broken" ] || { echo "nginx: [emerg] unknown directive" >&2; exit 1; }; exit 0 ;;
@@ -80,6 +84,42 @@ log="$(cat "$D/log")"
 has "nginx -t runs in the running container" "$log" "compose exec -T cache nginx -t"
 has "then nginx -s reload" "$log" "compose exec -T cache nginx -s reload"
 lacks "no recreate" "$log" "force-recreate"
+
+echo "== nginx is reloaded only when it runs other settings"
+reset
+cp "$D/repo/frontend/edge-cache/default.conf" "$D/state/mounted"
+printf 'aaa  /etc/nginx/conf.d/default.conf\nnginx 20 5000\n' > "$D/state/state"
+run sync_cache >/dev/null 2>&1 || bad "the first sync_cache ended well"
+is_eq "the first run reloads once" "$(grep -c 'nginx -s reload' "$D/log")" 1
+: > "$D/log"
+out="$(run sync_cache 2>&1)" || bad "the second sync_cache ended well ($out)"
+lacks "the same file and the same processes: no reload" "$(cat "$D/log")" "nginx -s reload"
+has "and it says so" "$out" "already runs"
+sed 's/^aaa/bbb/' "$D/state/state" > "$D/state/next"; mv "$D/state/next" "$D/state/state"
+run sync_cache >/dev/null 2>&1 || bad "sync_cache with another file ended well"
+is_eq "another file: a reload" "$(grep -c 'nginx -s reload' "$D/log")" 1
+: > "$D/log"
+sed 's/^nginx .*/nginx 60 9900/' "$D/state/state" > "$D/state/next"; mv "$D/state/next" "$D/state/state"
+run sync_cache >/dev/null 2>&1 || bad "sync_cache after a reload by hand ended well"
+is_eq "other processes than it left: a reload" "$(grep -c 'nginx -s reload' "$D/log")" 1
+
+echo "== a reload nginx does not take ends in a recreate"
+reset
+cp "$D/repo/frontend/edge-cache/default.conf" "$D/state/mounted"
+printf 'aaa  /etc/nginx/conf.d/default.conf\nnginx 20 5000\n' > "$D/state/state"
+touch "$D/state/stuck"
+out="$(run eval 'sleep() { :; }; sync_cache' 2>&1)" || bad "sync_cache ended well ($out)"
+is_eq "tested in a one-off container first, then recreated" "$(grep -oE 'compose run .* nginx -t|force-recreate cache' "$D/log" | tail -n 2 | paste -sd '|' -)" "compose run --rm --no-deps -T cache nginx -t|force-recreate cache"
+[ ! -e "$D/state/loaded" ] && ok "and nothing is noted as loaded" || bad "and nothing is noted as loaded"
+
+echo "== deploy.sh cache"
+reset
+cp "$D/repo/frontend/edge-cache/default.conf" "$D/state/mounted"
+run cache_only >/dev/null 2>&1 || bad "deploy.sh cache ended well"
+has "syncs the cache" "$(cat "$D/log")" "nginx -s reload"
+: > "$D/log"
+out="$(COMPOSE_FILE=docker-compose.yml run cache_only 2>&1)" || bad "off the edge it ended well ($out)"
+lacks "does nothing off the edge" "$(cat "$D/log")" "compose"
 
 echo "== a config nginx rejects is not loaded"
 reset
