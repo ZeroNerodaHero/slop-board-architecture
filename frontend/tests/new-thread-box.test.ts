@@ -33,7 +33,7 @@ test('the split keeps its height so a long post cannot push the footer', () => {
 })
 
 test('a vpn refusal shows in the footer instead of the popup', () => {
-  assert.match(dialog, /const release = takeVpn\(\(\) => setVpn\(true\)\)/)
+  assert.match(dialog, /const release = takeVpn\(\(\) => \{\s+if \(draft\.openId\.current === sentId\) setVpn\(true\)\s+\}\)/)
   assert.match(dialog, /draft\.publish\(recorder\.clip\)\.finally\(/)
   assert.match(dialog, /useEffect\(\(\) => \(\) => releaseVpn\.current\?\.\(\), \[\]\)/)
   assert.match(dialog, /VPN_SHORT/)
