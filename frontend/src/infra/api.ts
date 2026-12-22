@@ -18,6 +18,7 @@ import type { DmNotice, SealedState } from '@/infra/shield/dm-logic';
 import type { DmWire } from '@/infra/shield/envelope';
 import type { SealedMedia } from '@/infra/shield/inner';
 import type { Socials } from '@/infra/socials';
+import { tellGroupsChanged } from '@/infra/tab-return';
 import { noticeVpn, type UploadKind, withKind } from '@/infra/vpn';
 import type { Reaction } from '@/shared-components/reaction-list';
 
@@ -760,15 +761,15 @@ export const api = {
   oauthHandoff: (code: string, state: string) => request<{ next: 'done' | 'pick'; provider?: OAuthProvider }>('POST', '/api/oauth/handoff', { code, state }),
   rename: (name: string, password: string) => request<{ id: string; name: string; renamed_at: string }>('POST', '/api/name', { name, password }),
   groups: () => request<Group[]>('GET', '/api/groups').then(learnedAll),
-  createGroup: (group: NewGroup, key: string) => request<Group>('POST', '/api/groups', group, keyed(key)),
-  joinGroup: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/join`),
-  askPastIpBan: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/ip-appeal`),
-  leaveGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/leave`),
+  createGroup: (group: NewGroup, key: string) => request<Group>('POST', '/api/groups', group, keyed(key)).finally(tellGroupsChanged),
+  joinGroup: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/join`).finally(tellGroupsChanged),
+  askPastIpBan: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/ip-appeal`).finally(tellGroupsChanged),
+  leaveGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/leave`).finally(tellGroupsChanged),
   setPrimaryGroup: (name: string) => request<null>('PUT', `/api/groups/${encodeURIComponent(name)}/primary`),
   clearPrimaryGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}/primary`),
   favoriteGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/favorite`),
   unfavoriteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}/favorite`),
-  deleteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}`),
+  deleteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}`).finally(tellGroupsChanged),
   group: (name: string, roster?: number) =>
     request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`).then(learnedOne),
   groupMessages: (name: string, limit?: number) =>

@@ -97,6 +97,7 @@ The home page's groups: `homeGroups` takes the trending groups asked for on the 
 cancelled, `mine` is cleared on the cached groups and the list is asked for again. The list
 stays on screen meanwhile. A rename does the same: at that moment it looks like another
 account logging in.
+It is asked again every minute, and on a return to the tab only as `tab-return.ts` says.
 
 ## `atoms/inspector-atoms.ts`
 
@@ -323,6 +324,15 @@ links themselves: a kind from a fixed list (the icon the page draws), an http(s)
 words of theirs if they gave any. The api checks every field at the door; the page checks
 again before it draws, whoever wrote the row (about.md's rule), and reads a kind it does not
 know as `web`, so a link saved through a newer api still shows. Pure: no atoms, no dom.
+
+## `tab-return.ts`
+
+When a return to the tab asks again for a list that rarely changes. Trending groups and site news
+wait until the answer is 60 seconds old, the groups page until it is 10 (`refetchOnWindowFocus`).
+A failed or invalidated answer is asked for again at once, and so are the two groups lists when
+somebody signed in or out here since (`login-mark.ts`) or this browser made, joined, left or
+deleted a group since, in any tab: `groups-mark` in localstorage is the time of the last one, and
+nothing else. Opening a page, a reconnect and a change of account ask as they always did.
 
 ## `theme.ts`
 

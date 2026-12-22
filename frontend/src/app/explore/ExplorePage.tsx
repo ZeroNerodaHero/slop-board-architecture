@@ -26,6 +26,7 @@ import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { groupPath } from '@/infra/group-slugs';
+import { olderThanOrRegrouped } from '@/infra/tab-return';
 
 const SQUARES = 'grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-3 max-md:grid-cols-2';
 const SUB_TITLE = 'flex min-w-0 items-baseline gap-2 font-semibold text-textSecondary';
@@ -40,7 +41,7 @@ const FEATURED_CHANNELS_PHONE = 2;
 
 export function ExplorePage() {
   useTabTitle('groups');
-  const query = useQuery({ queryKey: ['explore'], queryFn: api.explore, enabled: viewerSure });
+  const query = useQuery({ queryKey: ['explore'], queryFn: api.explore, enabled: viewerSure, refetchOnWindowFocus: olderThanOrRegrouped(10_000) });
   const me = useAtomValue(meAtom);
   const [text, setText] = useState('');
   const [making, setMaking] = useState<string | null>(null);
