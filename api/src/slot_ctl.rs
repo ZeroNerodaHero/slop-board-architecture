@@ -29,6 +29,8 @@ const MOVE_SEEN_SECS: i64 = 60;
 const DEPLOY_LOCKED: i32 = 75;
 const LIVE_RECHECKS: u32 = 3;
 const OWED_TRIES: u32 = 4;
+const SIDES: [&str; 2] = ["admin", "blog"];
+const LEFT_OUT_WAIT: Duration = Duration::from_secs(10);
 const OWED_AGAIN: chrono::TimeDelta = chrono::TimeDelta::days(1);
 const CHECKOUT: &str = include_str!("checkout-release.sh");
 
@@ -40,6 +42,8 @@ pub(crate) struct Seen {
 pub(crate) type Released = Arc<dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Seen> + Send>> + Send + Sync>;
 
 pub(crate) type Landed = Arc<dyn Fn(String, String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>> + Send + Sync>;
+
+pub(crate) type Changed = Arc<dyn Fn(Vec<String>, String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Vec<&'static str>>> + Send>> + Send + Sync>;
 
 type Hits = Arc<Mutex<HashMap<String, Vec<i64>>>>;
 
@@ -53,6 +57,7 @@ pub(crate) struct Ctl {
     http: reqwest::Client,
     released: Arc<std::sync::OnceLock<Released>>,
     landed: Arc<std::sync::OnceLock<Landed>>,
+    changed: Arc<std::sync::OnceLock<Changed>>,
     views: Hits,
     tries: Hits,
     failed: Hits,
@@ -152,6 +157,7 @@ struct Extra {
     from: String,
     rollback: bool,
     by_auto: bool,
+    pages: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -267,6 +273,31 @@ impl Disk {
             debt.sent = plan.version.clone();
             if newer(&debt.version, &plan.version) {
                 debt.version = plan.version.clone();
+            }
+        }
+    }
+
+    fn owe_left_out(&mut self, plan: &Plan) -> Vec<&'static str> {
+        let sent = sides_of(&plan.services);
+        let new: Vec<&str> = SIDES.into_iter().filter(|side| !sent.contains(side) && !self.owed.contains_key(*side)).collect();
+        for side in &new {
+            self.owed.insert((*side).to_owned(), Debt { version: plan.version.clone(), ..Debt::default() });
+        }
+        new
+    }
+
+    fn left_out_checked(&mut self, plan: &Plan, new: &[&str], changed: &[&str]) {
+        let sent = sides_of(&plan.services);
+        for side in SIDES.into_iter().filter(|side| !sent.contains(side)) {
+            if !changed.contains(&side) {
+                if new.contains(&side) {
+                    self.owed.remove(side);
+                }
+            } else if let Some(debt) = self.owed.get_mut(side) {
+                debt.tries = 0;
+                if newer(&plan.version, &debt.version) {
+                    debt.version = plan.version.clone();
+                }
             }
         }
     }
@@ -736,6 +767,7 @@ async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, rede
         ctl.audit(&event_from(0, &plan, &by, &ip, "denied", Deny::Version.message(), 0));
         return Err(refuse(Deny::Version));
     }
+    let mut pages = None;
     if let (Some(released), "slot" | "promote") = (ctl.released.get(), plan.op) {
         let seen = released(plan.version.clone()).await;
         if let Err(why) = seen.released {
@@ -747,9 +779,10 @@ async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, rede
             ctl.audit(&event_from(0, &plan, &by, &ip, "denied", &why, 0));
             return Err((StatusCode::CONFLICT, Json(json!({ "error": why }))));
         }
+        pages = seen.main_on;
     }
     let turn = ctl.runs.clone().lock_owned().await;
-    let run = tokio::spawn(run_and_save(ctl.clone(), turn, plan, by, ip, redeploy, arrived, Extra::default()));
+    let run = tokio::spawn(run_and_save(ctl.clone(), turn, plan, by, ip, redeploy, arrived, Extra { pages, ..Extra::default() }));
     run.await.unwrap_or_else(|_| Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "the run stopped" })))))
 }
 
@@ -783,6 +816,25 @@ pub(crate) const UNREACHABLE: &str = "runner is unreachable";
 const REFUSED: &str = "runner refused";
 const TIMED_OUT: &str = "timed out, may still finish";
 
+fn left_from(main: Option<&Current>, pages: Option<&str>) -> Option<Vec<String>> {
+    if main.is_some_and(|c| !c.settled()) {
+        return None;
+    }
+    let mut on: Vec<String> = [main.map(|c| c.version.as_str()), pages].into_iter().flatten().filter(|v| vnum(v).is_some()).map(str::to_owned).collect();
+    on.dedup();
+    (!on.is_empty()).then_some(on)
+}
+
+fn ask_changed(ctl: &Ctl, main: Option<&Current>, pages: Option<&str>, version: &str) -> Option<tokio::task::JoinHandle<Option<Vec<&'static str>>>> {
+    let changed = ctl.changed.get()?;
+    let from = left_from(main, pages)?.into_iter().filter(|on| on != version).collect();
+    Some(tokio::spawn(changed(from, version.to_owned())))
+}
+
+async fn changed_by(asked: Option<tokio::task::JoinHandle<Option<Vec<&'static str>>>>, wait: Duration) -> Option<Vec<&'static str>> {
+    tokio::time::timeout(wait, asked?).await.ok()?.ok()?
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, plan: Plan, by: String, ip: String, redeploy: bool, arrived: u64, extra: Extra) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _turn = turn;
@@ -804,6 +856,8 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
         Running(ctl.clone())
     });
     let start = event_from(0, &plan, &by, &ip, "started", "", 0);
+    let by_hand = plan.op == "promote" && !extra.by_auto;
+    let mut left_out = vec![];
     if kept {
         let slot = plan.slot.clone();
         let who = by.clone();
@@ -813,16 +867,25 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                 disk.raise_live_top(&asked);
                 disk.owe(&plan, extra.rollback);
             }
+            if by_hand {
+                left_out = disk.owe_left_out(&plan);
+            }
             disk.current.insert(slot, Current { version: String::new(), by: who, at: chrono::Utc::now().to_rfc3339(), pending: true, asked, ..Current::default() });
         });
     } else {
         ctl.audit(&start);
     }
     let started = Instant::now();
+    let asked = if by_hand { ask_changed(&ctl, before.as_ref(), extra.pages.as_deref(), &plan.version) } else { None };
     let ran = match call_runner(&ctl, &plan, &extra).await {
         Ok(()) => check_landed(&ctl, &plan, &extra).await,
         other => other,
     };
+    let wait = if ran.is_ok() { LEFT_OUT_WAIT.saturating_sub(started.elapsed()) } else { Duration::ZERO };
+    let changed = changed_by(asked, wait).await;
+    if by_hand && changed.is_none() && !matches!(ran, Err(RunError::Busy)) {
+        log::warn!("main {} by hand: no answer on whether admin or blog changed, the next version sends both", plan.version);
+    }
     match ran {
         Ok(()) => {
             let ms = started.elapsed().as_millis() as u64;
@@ -835,6 +898,9 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                 ctl.save(&event, |disk| {
                     if plan.op == "promote" {
                         disk.run_ended(&plan, extra.rollback, "");
+                    }
+                    if let Some(changed) = &changed {
+                        disk.left_out_checked(&plan, &left_out, changed);
                     }
                     disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), services, came_from: before.map(|c| c.version).unwrap_or_default(), ..Current::default() });
                 });
@@ -905,6 +971,9 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                 ctl.save(&event, |disk| {
                     if plan.op == "promote" {
                         disk.run_ended(&plan, extra.rollback, &error);
+                    }
+                    if let Some(changed) = &changed {
+                        disk.left_out_checked(&plan, &left_out, changed);
                     }
                     disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), failed: !timed_out, timed_out, asked, ..Current::default() });
                 });
@@ -1032,7 +1101,7 @@ impl Ctl {
 }
 
 pub(crate) fn ctl(dir: PathBuf, token: String, runner_url: String, runner_token: String, github: Option<Arc<GitHubGate>>, http: reqwest::Client) -> Arc<Ctl> {
-    Arc::new(Ctl { dir, token, runner_url, runner_token, github, http, released: Arc::default(), landed: Arc::default(), views: Arc::default(), tries: Arc::default(), failed: Arc::default(), disk: Arc::default(), runs: Arc::default(), marks: Arc::default(), follow: Arc::default() })
+    Arc::new(Ctl { dir, token, runner_url, runner_token, github, http, released: Arc::default(), landed: Arc::default(), changed: Arc::default(), views: Arc::default(), tries: Arc::default(), failed: Arc::default(), disk: Arc::default(), runs: Arc::default(), marks: Arc::default(), follow: Arc::default() })
 }
 
 #[cfg(test)]
@@ -1104,6 +1173,10 @@ impl Ctl {
 
     pub(crate) fn set_landed(&self, landed: Landed) {
         let _ = self.landed.set(landed);
+    }
+
+    pub(crate) fn set_changed(&self, changed: Changed) {
+        let _ = self.changed.set(changed);
     }
 
     pub(crate) async fn main_landed(&self, version: &str) -> bool {
@@ -1539,7 +1612,7 @@ async fn run_live_turn(ctl: &Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, v
         }
     }
     let arrived = ctl.mark_now();
-    let extra = Extra { from: if slots::version_ok(from) { from.to_owned() } else { String::new() }, rollback, by_auto: true };
+    let extra = Extra { from: if slots::version_ok(from) { from.to_owned() } else { String::new() }, rollback, by_auto: true, pages: None };
     match run_and_save(ctl.clone(), turn, plan, AUTO.into(), "stats".into(), false, arrived, extra).await {
         Ok(_) => Promoted::Done,
         Err((code, _)) if code == StatusCode::LOCKED => Promoted::Busy,
@@ -2722,6 +2795,47 @@ mod tests {
         assert!(started.is_some() && started < ok, "the start is audited before the run");
         assert!(state_of(&dir)["current"]["main"].is_null(), "the token's main op still keeps no record");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn what_live_was_on_is_known_only_after_a_settled_run_and_a_late_answer_is_no_answer() {
+        let failed = Current { failed: true, ..on("v902") };
+        let known = |list: &[&str]| Some(list.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>());
+        for (main, pages, want) in [
+            (Some(on("v902")), None, known(&["v902"])),
+            (Some(on("v902")), Some("v902"), known(&["v902"])),
+            (Some(on("v902")), Some("v901"), known(&["v902", "v901"])),
+            (None, Some("v901"), known(&["v901"])),
+            (Some(on("")), Some("v901"), known(&["v901"])),
+            (None, None, None),
+            (None, Some("dev"), None),
+            (Some(failed), Some("v902"), None),
+            (Some(Current { timed_out: true, ..on("") }), Some("v902"), None),
+            (Some(Current { pending: true, ..on("") }), Some("v902"), None),
+        ] {
+            assert_eq!(left_from(main.as_ref(), pages), want, "{pages:?}");
+        }
+        assert_eq!(changed_by(Some(tokio::spawn(std::future::pending())), Duration::from_millis(20)).await, None);
+        assert_eq!(changed_by(Some(tokio::spawn(async { panic!("the check broke") })), Duration::from_secs(5)).await, None);
+        assert_eq!(changed_by(None, Duration::from_secs(5)).await, None);
+        assert_eq!(changed_by(Some(tokio::spawn(async { Some(vec!["admin"]) })), Duration::from_secs(5)).await, Some(vec!["admin"]));
+    }
+
+    #[test]
+    fn a_debt_from_before_a_promote_by_hand_stays_and_a_new_change_gets_its_own_tries() {
+        let plan = |version: &str, services: &[&str]| Plan { op: "promote", slot: "main".into(), version: version.into(), services: services.iter().map(|s| (*s).to_owned()).collect() };
+        let old = Debt { version: "v902".into(), tries: 4, at: "2026-12-22T00:00:00+00:00".into(), ..Debt::default() };
+        let disk = || Disk { owed: [("admin".to_owned(), old.clone())].into(), ..Disk::default() };
+        let mut d = disk();
+        assert_eq!(d.owe_left_out(&plan("v905", &["api"])), ["blog"]);
+        d.left_out_checked(&plan("v905", &["api"]), &["blog"], &[]);
+        assert_eq!(d.owed, disk().owed, "nothing changed, so nothing is touched");
+        d.left_out_checked(&plan("v905", &["api"]), &[], &["admin"]);
+        assert_eq!((d.owed["admin"].version.as_str(), d.owed["admin"].tries), ("v905", 0), "v903 no longer pays it");
+        d.left_out_checked(&plan("v901", &["api"]), &[], &["admin"]);
+        assert_eq!(d.owed["admin"].version, "v905");
+        let mut d = Disk::default();
+        assert_eq!(d.owe_left_out(&plan("v905", &["api", "admin-web"])), ["blog"], "admin went, so it is not left out");
     }
 
     #[tokio::test]
