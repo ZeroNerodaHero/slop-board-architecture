@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
-import { type GroupRoom, type GroupShield, messageOf } from '@/infra/api';
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { ApiError, type GroupRoom, type GroupShield, messageOf } from '@/infra/api';
+import { meAtom, writerChanged } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, type ChatRoom, type SealHooks, serverChat } from '@/infra/atoms/chat-atoms';
 import { reloadRoom, roomAtom } from '@/infra/atoms/room-atoms';
 import { askUnlockOnOpen, forgetUnlockAsk, shieldConfigAtom, shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
@@ -124,9 +124,9 @@ function mediaPlace(group: string) {
 function hooksFor(group: string): SealHooks {
   const chat = serverChat(group);
   return {
-    send: (channel, text, reply, taken, key) =>
+    send: (channel, text, reply, taken, key, as) =>
       groupCrypto()
-        .then((m) => m.send(group, channel, text, reply, taken, key))
+        .then((m) => m.send(group, channel, text, reply, taken, key, as))
         .catch((err: unknown) => messageOf(err)),
     older: async (channel, before) => {
       const page = await groupApi.lines(group, channel, { before, limit: PAGE });
@@ -134,11 +134,14 @@ function hooksFor(group: string): SealHooks {
       void openLines(group, lines);
       return { lines, next: page.next };
     },
-    react: (channel, line, emoji, on) => {
+    react: (channel, line, emoji, on, as) => {
       groupApi
-        .react(group, channel, line.id, emoji, on)
+        .react(group, channel, line.id, emoji, on, as)
         .then((r) => chat.patchLine(channel, line.id, (l) => ({ ...l, reactions: reactionsOf(r.reactions) })))
-        .catch((err: unknown) => chat.showNotice(messageOf(err)));
+        .catch((err: unknown) => {
+          if (err instanceof ApiError) writerChanged(err.data);
+          chat.showNotice(messageOf(err));
+        });
     },
     sealing: () => {
       if (!store.get(shieldConfigAtom)?.enabled.media) return null;

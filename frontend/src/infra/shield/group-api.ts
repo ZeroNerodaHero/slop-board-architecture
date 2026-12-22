@@ -85,7 +85,7 @@ export const groupApi = {
   approve: (group: string, name: string, wraps: WrapWire[]) => request<null>('POST', `${g(group)}/join-requests/${encodeURIComponent(name)}/approve`, { wraps }),
   deny: (group: string, name: string) => request<null>('POST', `${g(group)}/join-requests/${encodeURIComponent(name)}/deny`),
   cancel: (group: string) => request<null>('DELETE', `${g(group)}/join-requests/mine`),
-  send: (group: string, channel: string, body: { sealed: GroupWire; blobs: string[]; mentions: string[] }, key: string) =>
+  send: (group: string, channel: string, body: { sealed: GroupWire; blobs: string[]; mentions: string[]; as: string }, key: string) =>
     request<SealedLine>('POST', `${c(group, channel)}/sealed`, body, { ...quiet, ...keyed(key) }),
   lines: (group: string, channel: string, query: { before?: string; around?: string; limit: number }) => {
     const q = new URLSearchParams({ limit: String(query.limit) });
@@ -93,6 +93,6 @@ export const groupApi = {
     if (query.around) q.set('around', query.around);
     return request<{ lines: SealedLine[]; next: string | null }>('GET', `${c(group, channel)}/sealed?${q}`, undefined, quiet);
   },
-  react: (group: string, channel: string, id: string, emoji: string, on: boolean) =>
-    request<{ reactions: Reaction[] }>('PUT', `${c(group, channel)}/sealed/${encodeURIComponent(id)}/react`, { emoji, on }, quiet)
+  react: (group: string, channel: string, id: string, emoji: string, on: boolean, as: string) =>
+    request<{ reactions: Reaction[] }>('PUT', `${c(group, channel)}/sealed/${encodeURIComponent(id)}/react`, { emoji, on, as }, quiet)
 };

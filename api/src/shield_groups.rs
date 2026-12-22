@@ -1579,6 +1579,8 @@ struct SealedBody {
     blobs: Vec<String>,
     #[serde(default)]
     mentions: Vec<String>,
+    #[serde(default, rename = "as")]
+    wrote_as: Option<String>,
 }
 
 fn say_refusal(r: crate::chat::Refused) -> Fail {
@@ -1615,6 +1617,7 @@ async fn sent_sealed(db: PgPool, me: Option<Uuid>, made: Value) -> Result<Option
 async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Account>, body: Result<Json<SealedBody>, JsonRejection>, saved: Saved) -> Done {
     let me = login(me)?;
     let Json(body) = body?;
+    crate::auth::same_writer(&s.db, &me, body.wrote_as.as_deref()).await?;
     let at = sealed_channel(&s, &me, &group, &channel).await?;
     let admin = s.admins.iter().any(|a| a.id == me.id);
     crate::chat::may_say(&s.db, &s.redis, &at.server, &at.channel, me.id, admin).await.map_err(say_refusal)?;
@@ -1724,11 +1727,14 @@ async fn page_sealed(State(s): State<AppState>, Path((group, channel)): Path<(St
 struct ReactBody {
     emoji: String,
     on: bool,
+    #[serde(default, rename = "as")]
+    wrote_as: Option<String>,
 }
 
 async fn react_sealed(State(s): State<AppState>, Path((group, channel, id)): Path<(String, String, String)>, Me(me): Me, body: Result<Json<ReactBody>, JsonRejection>) -> Done {
     let me = login(me)?;
     let Json(body) = body?;
+    crate::auth::same_writer(&s.db, &me, body.wrote_as.as_deref()).await?;
     let at = sealed_channel(&s, &me, &group, &channel).await?;
     if !standing(&s.db, me.id, &at.server).await?.member {
         return Err(err(StatusCode::FORBIDDEN, "join the server first"));
@@ -2360,6 +2366,9 @@ mod tests {
                 let sent = sent.unwrap_or_else(|e| panic!("refused {}", e.status()));
                 said.push(serde_json::from_slice::<Value>(&axum::body::to_bytes(sent.into_body(), 1 << 20).await.unwrap()).unwrap());
             }
+            let body = |written: usize| serde_json::from_value::<SealedBody>(json!({ "sealed": envelope(&r.bob), "as": r.names[written] })).unwrap();
+            let post = |written: usize| send_sealed(State(s.clone()), Path((r.group.clone(), "talk".into())), Me(Some(r.account(1, &r.bob))), HeaderMap::new(), Ok(Json(body(written))));
+            let written = [post(0).await.map_err(|e| e.status()).err(), post(1).await.map_err(|e| e.status()).err()];
             let rows: Vec<(Uuid, i64)> = sqlx::query_as("SELECT from_id, count(*) FROM sealed_lines WHERE server = $1 GROUP BY 1").bind(&r.group).fetch_all(&r.pool).await.unwrap();
             let of = |who: Uuid| rows.iter().find(|row| row.0 == who).map_or(0, |row| row.1);
             let (owner, bob) = (of(r.owner.id), of(r.bob.id));
@@ -2367,7 +2376,8 @@ mod tests {
             assert_eq!(owner, 1, "lines after sending again");
             assert_eq!((&said[1]["id"], &said[1]["sealed"], &said[1]["channel"]), (&said[0]["id"], &said[0]["sealed"], &json!("talk")), "the envelope that was kept comes back");
             assert_ne!(said[2]["id"], said[0]["id"], "one key is one person's");
-            assert_eq!(bob, 2, "a page with no key sends each line");
+            assert_eq!(written, [Some(StatusCode::CONFLICT), None], "a line carries the account it was written as");
+            assert_eq!(bob, 3, "a page with no key sends each line");
         }
     }
 }

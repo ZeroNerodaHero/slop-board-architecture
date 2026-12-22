@@ -1,5 +1,5 @@
 import { api, ApiError, type DmLine, type DmReply, messageOf, type ShieldKey } from '@/infra/api';
-import { meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, myIdAtom, writerChanged } from '@/infra/atoms/auth-atoms';
 import { append, dmResultsAtom, dmsAtom, dmThreadsAtom, find, lineOf, patchLine, patchShield, patchThread, type SealedParts, setDmPrompt, showDmNotice } from '@/infra/atoms/dm-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import { loadShield, shieldCacheKey, shieldSigner } from '@/infra/atoms/shield-atoms';
@@ -68,7 +68,7 @@ async function cardFor(name: string, words: string): Promise<EmbedCard | null> {
   return import('@/infra/shield/media').then((m) => m.unfurlCard(link, `dm:${name}`)).catch(() => null);
 }
 
-export async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null, key: string): Promise<string | null> {
+export async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null, key: string, as: string): Promise<string | null> {
   const signer = shieldSigner();
   if (!signer) return refused(UNLOCK_FIRST, name);
   const them = peerKeyOf(name);
@@ -93,11 +93,12 @@ export async function sendSealed(name: string, text: string, reply: number | nul
     return refused(messageOf(err));
   }
   try {
-    const answer = await api.sendSealedDm(name, sealed, blobsOf(inner), key);
+    const answer = await api.sendSealedDm(name, sealed, blobsOf(inner), key, as);
     await remember(name, answer.id, answer.at, midOf(answer.sealed) ?? sealed.mid, inner);
     append(name, { ...lineOf(answer), ...unlessLocked({ ...(await shownOf(name, inner, signer.userId)), lock: 'ok' }) });
     return null;
   } catch (err) {
+    if (err instanceof ApiError) writerChanged(err.data);
     const changed = err instanceof ApiError ? keysChangedOf(err.data) : null;
     if (!changed) return refused(messageOf(err));
     await takeKeys(name, changed);

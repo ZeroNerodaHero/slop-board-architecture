@@ -5086,4 +5086,51 @@ mod tests {
         assert_eq!(deleted["type"], "ack");
         assert_ne!(deleted["id"], first["id"], "a deleted line can be said again");
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn chat_lines_carry_the_account_they_were_written_as() {
+        use serde_json::json;
+
+        let rig = rig().await;
+        let (room, server) = talk_room(&rig.pool, "wa").await;
+        let (ann, ann_cookie) = talker(&rig.pool, &server, "waann").await;
+        let (bob, bob_cookie) = talker(&rig.pool, &server, "wabob").await;
+        let name_of = |id: Uuid| sqlx::query_scalar::<_, String>("SELECT name FROM users WHERE id = $1").bind(id).fetch_one(&rig.pool);
+        let (ann_name, bob_name) = (name_of(ann).await.unwrap(), name_of(bob).await.unwrap());
+        let key = Uuid::from_u128(rand::random()).to_string();
+        let line = |text: &str, written: &str| json!({ "type": "say", "text": text, "key": key, "as": written });
+
+        let other = rt_ask(&rig, &room, &bob_cookie, line("from ann", &ann_name)).await;
+        let nobody = rt_ask(&rig, &room, &bob_cookie, line("from nobody", "")).await;
+        let own = rt_ask(&rig, &room, &ann_cookie, line("from ann", &ann_name.to_uppercase())).await;
+        let old_page = rt_ask(&rig, &room, &bob_cookie, json!({ "type": "say", "text": "old page" })).await;
+        let react = |written: &str| json!({ "type": "react", "id": own["id"], "emoji": "🔥", "on": true, "as": written });
+        let other_react = rt_ask(&rig, &room, &bob_cookie, react(&ann_name)).await;
+        let own_react = rt_ask(&rig, &room, &bob_cookie, react(&bob_name)).await;
+
+        let renamed = format!("{ann_name}2");
+        sqlx::query("UPDATE users SET name = $2, renamed_at = now() WHERE id = $1").bind(ann).bind(&renamed).execute(&rig.pool).await.unwrap();
+        sqlx::query("INSERT INTO held_names (name, user_id, until) VALUES ($1, $2, now() + interval '30 days')").bind(&ann_name).bind(ann).execute(&rig.pool).await.unwrap();
+        let before_rename = rt_ask(&rig, &room, &ann_cookie, json!({ "type": "say", "text": "old name", "as": ann_name })).await;
+        let after_rename = rt_ask(&rig, &room, &ann_cookie, json!({ "type": "say", "text": "new name", "as": renamed })).await;
+        let not_theirs = rt_ask(&rig, &room, &bob_cookie, json!({ "type": "say", "text": "held name", "as": ann_name })).await;
+
+        let kept: redis::streams::StreamRangeReply = rig.redis.clone().xrange_all(room_key(&room)).await.unwrap();
+        let said: Vec<(String, String)> = kept.ids.iter().map(|e| (e.get("from").unwrap_or_default(), e.get("text").unwrap_or_default())).collect();
+        let _: () = rig.redis.clone().del(room_key(&room)).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&rig.pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![ann, bob]).execute(&rig.pool).await.unwrap();
+
+        for refused in [&other, &nobody, &other_react, &not_theirs] {
+            assert_eq!((&refused["type"], &refused["error"], &refused["code"]), (&json!("nack"), &json!("who you post as changed"), &json!("post_as_changed")), "{refused}");
+        }
+        for taken in [&own, &old_page, &own_react, &before_rename, &after_rename] {
+            assert_eq!(taken["type"], "ack", "{taken}");
+        }
+        assert_eq!(
+            said,
+            [(&ann_name, "from ann"), (&bob_name, "old page"), (&renamed, "old name"), (&renamed, "new name")].map(|(from, text)| (from.clone(), text.to_owned()))
+        );
+    }
 }
