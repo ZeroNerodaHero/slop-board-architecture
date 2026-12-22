@@ -3505,7 +3505,8 @@ async fn anon_message(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     let ip = auth::client_ip(&headers);
     let poster = poster_from(&headers, me.as_ref(), false)?.ok_or_else(|| coded(StatusCode::FORBIDDEN, "not your chat", "not_yours"))?;
     banned(&s, poster.account, &poster.hash, &ip).await?;
-    let text = body.text.trim();
+    let text = post_text::clean(&body.text);
+    let text = text.trim();
     if text.is_empty() || text.chars().count() > 1000 {
         return Err(coded(StatusCode::BAD_REQUEST, "bad message", "bad_message"));
     }
@@ -5306,6 +5307,55 @@ mod tests {
 
         drop_anon_thread(&db, tid).await;
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![asker.id, target.id]).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_blank_or_flipped_chat_messages_are_refused_or_cleaned() {
+        board_keys();
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let tid = anon_thread(&db, "btm").await;
+        let (asker, target) = two_people(&db, "btm").await;
+        let id = ask_between(&db, tid, &asker, &target).await;
+        let opened = body_of(anon_accept(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(target.clone()))).await.unwrap()).await;
+        let chat: Uuid = serde_json::from_value(opened["chatId"].clone()).unwrap();
+        let say = |text: &str| {
+            let sent = anon_message(State(s.clone()), HeaderMap::new(), Path(chat), Me(Some(asker.clone())), Json(ChatBody { text: text.into() }));
+            let db = db.clone();
+            async move {
+                match sent.await {
+                    Ok(res) => {
+                        let made = body_of(res).await;
+                        let stored: String = sqlx::query_scalar("SELECT body FROM board_anon_messages WHERE id = $1").bind(made["id"].as_i64().unwrap()).fetch_one(&db).await.unwrap();
+                        assert_eq!(made["text"], stored);
+                        Ok(stored)
+                    }
+                    Err(e) => {
+                        let (status, body) = code_of(e).await;
+                        Err((status, body["code"].clone()))
+                    }
+                }
+            }
+        };
+        let mut blanks = Vec::new();
+        for text in ["\u{200B}", "\u{200D} \u{FEFF}\n", "\u{202E}", "\u{3164}\u{2800}"] {
+            blanks.push(say(text).await);
+        }
+        let flipped = say("normal \u{202E}gnp.exe rest \u{202D}of my line").await;
+        let mut kept = Vec::new();
+        for text in KEPT_TEXTS {
+            kept.push(say(text).await);
+        }
+        drop_anon_thread(&db, tid).await;
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![asker.id, target.id]).execute(&db).await.unwrap();
+        for blank in blanks {
+            assert_eq!(blank, Err((StatusCode::BAD_REQUEST, json!("bad_message"))));
+        }
+        assert_eq!(flipped.unwrap(), "normal gnp.exe rest of my line");
+        for (text, got) in KEPT_TEXTS.iter().zip(kept) {
+            assert_eq!(got.unwrap(), text.trim());
+        }
     }
 
     #[tokio::test]
