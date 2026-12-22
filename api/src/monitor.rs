@@ -2938,7 +2938,7 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
             app.slots.write_live(state);
             return (format!("runner busy, {version} waits"), version, from, false);
         }
-        Promoted::Refused(why) => {
+        Promoted::Refused(why) | Promoted::Replaced(why) => {
             app.slots.write_live(state);
             return (format!("refused {version} ({why})"), version, from, false);
         }
@@ -2964,11 +2964,6 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
         if i > 0 {
             tokio::time::sleep(app.cfg.live.settle).await;
         }
-        if let Some(on) = app.slots.slot_on("main").filter(|on| *on != version) {
-            let error = format!("{why}, not rolled back, main is on {on} by now");
-            app.slots.write_live(live_record("failed", &version, &from, &error, services, ("", "")));
-            return (format!("{version} failed its check ({why}), not rolled back, main is on {on} by now"), version, from, true);
-        }
         back = crate::slot_ctl::run_live(&app.slots, &from, &version, diff.admin, diff.blog, true).await;
         if !matches!(back, Promoted::Busy) {
             break;
@@ -2980,12 +2975,17 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
             app.slots.audit_live("rollback", &from, "ok", &format!("{version}: {why}"));
             (format!("rolled back {version} to {from} ({why})"), version, from, true)
         }
+        Promoted::Replaced(on) => {
+            let error = format!("{why}, not rolled back, main is on {on} by now");
+            app.slots.write_live(live_record("failed", &version, &from, &error, services, ("", "")));
+            (format!("{version} failed its check ({why}), not rolled back, main is on {on} by now"), version, from, true)
+        }
         other => {
             let e = match other {
                 Promoted::Busy => "runner busy".to_owned(),
                 Promoted::TimedOut => "timed out".to_owned(),
                 Promoted::Refused(e) | Promoted::Failed(e) => e,
-                Promoted::Done => String::new(),
+                Promoted::Done | Promoted::Replaced(_) => String::new(),
             };
             let error = format!("{why}; rollback to {from} failed: {e}");
             app.slots.write_live(live_record("rollback failed", &version, &from, &error, services, ("", "")));
@@ -5628,6 +5628,35 @@ mod tests {
         let s = app.slots.live_status();
         assert_eq!(s["status"].as_str(), Some("v902 failed its check (/news answered 502), not rolled back, main is on v903 by now"));
         assert_eq!((s["last"]["action"].as_str(), s["last"]["version"].as_str()), (Some("failed"), Some("v902")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_rollback_runs_although_the_record_still_names_the_old_version() {
+        let (fake, app, dir) = checked_app("old-record", vec![("/live/news", StatusCode::BAD_GATEWAY, usize::MAX)], 20).await;
+        let mut watch = ready("v902");
+        let record = async {
+            first_news(&fake).await;
+            app.slots.put_on_for_test("main", "v901");
+        };
+        tokio::join!(live_tick(&app, &mut watch), record);
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("rolled back v902 to v901 (/news answered 502)"));
+        assert_eq!(fake.lock().unwrap().live, "v901");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_rollback_waits_out_a_deploy_that_got_in_first() {
+        let (fake, app, dir) = checked_app("waits-out", vec![("/live/news", StatusCode::BAD_GATEWAY, usize::MAX)], 5).await;
+        let mut watch = ready("v902");
+        let deploy = async {
+            first_news(&fake).await;
+            let _deploying = app.slots.hold_runs_for_test().await;
+            tokio::time::sleep(Duration::from_millis(600)).await;
+        };
+        tokio::join!(live_tick(&app, &mut watch), deploy);
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("rolled back v902 to v901 (/news answered 502)"));
+        assert_eq!(fake.lock().unwrap().live, "v901");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

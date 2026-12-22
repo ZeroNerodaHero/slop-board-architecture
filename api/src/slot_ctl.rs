@@ -1020,6 +1020,7 @@ pub(crate) enum Promoted {
     Done,
     TimedOut,
     Refused(String),
+    Replaced(String),
     Failed(String),
 }
 
@@ -1229,9 +1230,19 @@ pub(crate) async fn run_live(ctl: &Arc<Ctl>, version: &str, from: &str, admin: b
     if !ctl.runner_ready() {
         return Promoted::Refused("runner is not configured".into());
     }
-    let Ok(turn) = ctl.runs.clone().try_lock_owned() else { return Promoted::Busy };
+    let turn = if rollback {
+        ctl.runs.clone().lock_owned().await
+    } else {
+        let Ok(turn) = ctl.runs.clone().try_lock_owned() else { return Promoted::Busy };
+        turn
+    };
     if ctl.running().is_some() {
         return Promoted::Busy;
+    }
+    if rollback {
+        if let Some(on) = ctl.slot_on("main").filter(|on| on != version && on != from) {
+            return Promoted::Replaced(on);
+        }
     }
     let disk = ctl.load();
     let plan = Plan { op: "promote", slot: "main".into(), version: version.to_owned(), services: live_services(&slots::merge_flags(&disk.flags), admin, blog) };
