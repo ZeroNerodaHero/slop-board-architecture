@@ -31,6 +31,7 @@ mod follows;
 mod group_automod;
 mod group_mod;
 mod groups;
+mod heap;
 mod history;
 mod live_follow;
 mod ip_bans;
@@ -502,6 +503,7 @@ pub(crate) async fn ready_health(mut redis: timings::Redis) -> Response {
 
 #[tokio::main]
 async fn main() {
+    heap::return_big_buffers();
     timings::init_logging();
 
     if env::args().nth(1).as_deref() == Some("monitor") {
