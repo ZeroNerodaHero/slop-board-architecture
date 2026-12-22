@@ -136,6 +136,7 @@ const board = { shown: false, path: '', show: nothing as (open: boolean) => void
 let leave: () => void = nothing
 let uploads = 0
 const posted: Record<string, unknown>[] = []
+const keys: (string | null)[] = []
 const voices: string[] = []
 let answer: (ok: boolean) => void = nothing
 let refusal: Record<string, unknown> = { error: 'slow down' }
@@ -150,6 +151,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return reply({ id: `voice-${heard}` })
   }
   if (!String(input).endsWith('/threads')) return reply({ id: `up-${(uploads += 1)}` })
+  keys.push(new Headers(init?.headers).get('idempotency-key'))
   posted.push(JSON.parse(String(init?.body)))
   const ok = await new Promise<boolean>((done) => (answer = done))
   return ok ? reply({ thread: { slug: 'made' } }) : reply(refusal, 429)
@@ -226,6 +228,7 @@ async function close() {
 
 beforeEach(() => {
   posted.length = 0
+  keys.length = 0
   voices.length = 0
   uploads = 0
   holdUpload = null
@@ -745,3 +748,21 @@ test('going back to the open draft leaves a running recording alone', async () =
   await wait(40)
   assert.equal(hasVoice(), true)
 })
+
+for (const [what, letGo] of [['left alone', null], ['emptied', ''], ['changed', 'first and more']] as const) {
+  test(`a thread sent again after its words were ${what} ${letGo === null ? 'keeps its key' : 'gets a new key'}`, async () => {
+    await fill()
+    await start()
+    answer(false)
+    await until(() => live('thread-send')['aria-busy'] !== true)
+    if (letGo !== null) {
+      type('thread-text', letGo)
+      type('thread-text', 'first')
+    }
+    await start()
+    answer(true)
+    await until(() => board.path === '/board/tech/made')
+    assert.match(keys[0] ?? '', /^[0-9a-f-]{36}$/)
+    assert.equal(keys[1] === keys[0], letGo === null)
+  })
+}

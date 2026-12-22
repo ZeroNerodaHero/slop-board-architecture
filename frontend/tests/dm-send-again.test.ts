@@ -19,6 +19,7 @@ registerHooks({
     return next(/^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}.ts` : specifier, context)
   },
   load(url, context, next) {
+    if (url.endsWith('/shield/dm-crypto.ts')) return { format: 'module', source: 'export const sendSealed = (...asked) => globalThis.sealed(...asked)', shortCircuit: true }
     if (!url.endsWith('.tsx')) return next(url, context)
     const probe = Object.entries(PROBES).find(([name]) => url.endsWith(name))?.[1]
     if (probe) return { format: 'module', source: probe, shortCircuit: true }
@@ -114,6 +115,16 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   return Response.json({ id: keys.length, from: 'ann', to: 'bob', text: 'ok', at: 1, images: [], reply: null }, { status: 201 })
 }) as typeof fetch
 
+const sealedKeys: string[] = []
+Object.assign(globalThis, {
+  sealed: async (_name: string, _text: string, _reply: number | null, _parts: unknown, key: string) => {
+    keys.push(key)
+    sealedKeys.push(key)
+    await hold
+    return lost ? 'lost' : null
+  }
+})
+
 const { QueryClientProvider } = await import('@tanstack/react-query')
 const { Provider } = await import('jotai')
 const { createElement } = await import('react')
@@ -122,7 +133,7 @@ const { createRoot } = await import('react-dom/client')
 const { MemoryRouter } = await import('react-router-dom')
 const { FriendChat } = await import('../src/shared-components/FriendChat.tsx')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { openDm, selectDm } = await import('../src/infra/atoms/dm-atoms.ts')
+const { openDm, patchShield, selectDm } = await import('../src/infra/atoms/dm-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 
@@ -211,4 +222,23 @@ test('a direct message emptied and typed again while the first is out gets a new
   lost = false
   await press()
   assert.notEqual(keys[1], keys[0])
+})
+
+test('an encrypted direct message keeps its key while left alone, and gets a new one once let go', async () => {
+  flushSync(() => patchShield('bob', { on: true }))
+  sealedKeys.length = 0
+  await lose()
+  await press()
+  assert.equal(box().value, '')
+  assert.equal(sealedKeys[1], sealedKeys[0])
+  for (const letGo of ['', 'ok then']) {
+    sealedKeys.length = 0
+    await lose()
+    type(letGo)
+    type('ok')
+    await press()
+    assert.equal(sealedKeys.length, 2)
+    assert.notEqual(sealedKeys[1], sealedKeys[0])
+  }
+  flushSync(() => patchShield('bob', { on: false }))
 })

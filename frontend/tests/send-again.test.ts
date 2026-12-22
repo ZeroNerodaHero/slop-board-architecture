@@ -11,8 +11,14 @@ const said: Frame[] = []
 const kept: { id: string; key: unknown; text: unknown; topic: unknown }[] = []
 let lost = false
 let mute = false
+let replays = true
+let offline = false
+let waiting = 0
+let held: Promise<void> | null = null
 let ids = 0
 const sockets: Socket[] = []
+
+const lineOf = (one: (typeof kept)[number]) => ({ id: one.id, from: 'ann', text: one.text, at: 1, verified: true, groups: [], avatar: null, image: null, images: [] })
 
 class Socket {
   readyState = 0
@@ -31,14 +37,14 @@ class Socket {
     if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify(frame) })
   }
   line(one: (typeof kept)[number]) {
-    this.hear({ type: 'message', topic: one.topic, id: one.id, from: 'ann', text: one.text, at: 1, verified: true, groups: [], avatar: null, image: null, images: [] })
+    this.hear({ type: 'message', topic: one.topic, ...lineOf(one) })
   }
   send(raw: string) {
     const frame = JSON.parse(raw) as Frame
     if (frame.type === 'hello') this.hear({ type: 'ready', v: 1, beat: 25_000 })
     if (frame.type === 'sub') {
       this.hear({ type: 'subbed', rev: frame.rev, topics: frame.topics, refused: [], evicted: [] })
-      for (const one of kept) this.line(one)
+      if (replays) for (const one of kept) this.line(one)
     }
     if (frame.type !== 'say') return
     said.push(frame)
@@ -69,6 +75,14 @@ Object.assign(globalThis, {
 globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
   const path = String(input)
   if (path.includes('/rt/ticket')) return Response.json({ ticket: 'a'.repeat(32), ttl: 30 })
+  const pages = /\/groups\/([^/]+)\/messages/.exec(path)
+  if (pages && !replays) {
+    if (offline) throw new TypeError('Failed to fetch')
+    const talk = kept.filter((one) => String(one.topic).endsWith(`${pages[1]}/talk`)).map(lineOf)
+    waiting += held ? 1 : 0
+    await held
+    return Response.json({ talk })
+  }
   if (init.method !== 'POST') return Response.json([])
   asked.push({ path, key: (init.headers as Record<string, string>)['idempotency-key'] })
   if (lost) throw new TypeError('Failed to fetch')
@@ -243,6 +257,72 @@ test('a put back chat line keeps its key over a channel switch, and one typed wh
   assert.notEqual(said[from + 2]!.key, said[from]!.key)
   leave()
 })
+
+for (const [what, down] of [
+  ['', false],
+  [', also when the catch up fails', true]
+] as const) {
+  test(`the first line of an empty channel is shown once after a lost answer${what}`, async () => {
+    startRt()
+    const server = down ? 'empty-down' : 'empty'
+    const room = serverChat(server)
+    const leave = room.join()
+    room.showChannel('talk')
+    await until(() => store.get(room.phaseAtom) === 'open')
+    replays = false
+    offline = down
+    const from = said.length
+    const links = sockets.length
+    type(room, 'ok')
+    lost = true
+    await room.send()
+    await until(() => store.get(room.draftAtom) === 'ok')
+    lost = false
+    await until(() => sockets.length > links && store.get(room.phaseAtom) === 'open')
+    await settle(50)
+    assert.equal(store.get(room.linesAtom).length, down ? 0 : 1)
+    offline = false
+    await room.send()
+    await until(() => said.length === from + 2)
+    await settle()
+    replays = true
+    assert.equal(said[from + 1]!.key, said[from]!.key)
+    assert.deepEqual(store.get(room.linesAtom).map((line) => line.text), ['ok'])
+    assert.deepEqual(store.get(room.pendingAtom).filter((line) => line.pending === 'sending'), [])
+    leave()
+  })
+}
+
+for (const [what, next] of [
+  ['switching accounts', 'cat'],
+  ['signing out', null]
+] as const) {
+  test(`a catch up asked for by the last account is not shown after ${what}`, async () => {
+    startRt()
+    const server = `swap-${next}`
+    waiting = 0
+    const room = serverChat(server)
+    const leave = room.join()
+    room.showChannel('talk')
+    await until(() => store.get(room.phaseAtom) === 'open')
+    replays = false
+    let free: () => void = () => undefined
+    held = new Promise((done) => (free = done))
+    kept.push({ id: `${++ids}-0`, key: null, text: 'for ann only', topic: `chat:${server}/talk` })
+    sockets.at(-1)!.close()
+    await until(() => waiting > 0)
+    kept.pop()
+    store.set(meAtom, next)
+    await settle(50)
+    free()
+    held = null
+    await settle(50)
+    assert.deepEqual(store.get(room.linesAtom), [])
+    store.set(meAtom, 'ann')
+    replays = true
+    leave()
+  })
+}
 
 test('an encrypted group line keeps its key while put back, and loses it once let go', async () => {
   const room = serverChat('sealed')

@@ -725,6 +725,7 @@ export class ChatRoom {
     const echoed = this.inFlight.splice(at, 1)[0]!;
     releaseAttached(echoed);
     this.dropPending(echoed.key);
+    if (!seen) void this.fillGap();
   }
 
   private onWire(msg: Wire, tagged: string | null) {
@@ -824,15 +825,16 @@ export class ChatRoom {
     this.onWire(msg as Wire, channelOf(topic));
   }
 
-  private async fillGap() {
-    const server = this.server;
+  private async freshPages(): Promise<Record<string, ChatLine[]> | null> {
     const link = this.rt;
-    try {
-      const pages = await api.groupMessages(server);
-      if (this.rt === link) this.seedChannels(pages);
-    } catch {
-      return;
-    }
+    const me = store.get(meAtom);
+    const pages = await api.groupMessages(this.server).catch(() => null);
+    return link && this.rt === link && store.get(meAtom) === me ? pages : null;
+  }
+
+  private async fillGap() {
+    const pages = await this.freshPages();
+    if (pages) this.seedChannels(pages);
   }
 
   private onError(error: string, wait: number | undefined, me: string | null, unmatched = true) {
@@ -962,15 +964,12 @@ export class ChatRoom {
   }
 
   private async refreshReactions() {
-    let pages: Record<string, ChatLine[]>;
-    try {
-      pages = await api.groupMessages(this.server);
-    } catch {
-      return;
-    }
-    if (!this.rt) return;
+    const pages = await this.freshPages();
+    if (!pages) return;
+    const unheard: Record<string, ChatLine[]> = {};
     for (const [channel, raw] of Object.entries(pages)) {
       if (!Array.isArray(raw)) continue;
+      if (raw.length > 0 && !this.heardIn(channel)) unheard[channel] = raw;
       const fresh = new Map(raw.map((line) => [line.id, reactionsOf(line.reactions)]));
       const wear = (lines: ChatLine[]) => lines.map((line) => (fresh.has(line.id) ? { ...line, reactions: fresh.get(line.id) } : line));
       if (channel === this.channel) {
@@ -981,6 +980,12 @@ export class ChatRoom {
         if (tail) this.tails.set(channel, wear(tail));
       }
     }
+    if (Object.keys(unheard).length > 0) this.seedChannels(unheard);
+  }
+
+  private heardIn(channel: string): boolean {
+    const lines = channel === this.channel ? this.liveTail() : (this.tails.get(channel) ?? []);
+    return lines.some((line) => !line.sealed);
   }
 
   private shelfAppend(name: string, line: ChatLine) {
