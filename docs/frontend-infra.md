@@ -230,6 +230,18 @@ voice channel, a page with no box) never opens in the tab, and the cursor says n
 The presence and push frames (docs/status.md) and the ring the inspector keeps. Pure: no
 store, no react, no dom.
 
+## `login-mark.ts`
+
+Tells this browser's other tabs that somebody signed in or out. The mark in localstorage is a
+time and a random number for the last sign-in and the last sign-out, no name. A tab hears a change
+by the `storage` event, and one that slept through it compares the mark when it is shown again or
+restored by the back button, before anything on the page asks again. A sign-out makes the other
+tabs forget the login at once. A sign-in only makes a tab with a name ask who is signed in now
+(`viewerChanged`, on `sameViewer`), so it never signs another tab out; until that is known the
+private reads (`private-read.ts`) wait. A tab that changes this way clears the kept private
+message keys only while they are its own account's (`wipe(owner)`), so one that wakes late leaves
+the next account's alone.
+
 ## `mic-level.ts`
 
 How loud the mic is, many times a second, for a bar that moves with the voice. An
