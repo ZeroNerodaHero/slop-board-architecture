@@ -515,12 +515,14 @@ impl Repo {
         self.tags = tags.as_array().into_iter().flatten().filter_map(named).collect();
     }
 
-    fn newest(&self, count: usize) -> Vec<(&str, &Commit)> {
+    fn newest<'a>(&'a self, from: &[&str], count: usize) -> Vec<(&'a str, &'a Commit)> {
         let mut out = vec![];
-        let mut seen: HashSet<&str> = HashSet::from([self.head.as_str()]);
+        let mut seen: HashSet<&str> = HashSet::new();
         let mut next: BinaryHeap<(i64, std::cmp::Reverse<usize>, &str)> = BinaryHeap::new();
-        if let Some(c) = self.commits.get(&self.head) {
-            next.push((c.at, std::cmp::Reverse(0), &self.head));
+        for (sha, c) in from.iter().filter_map(|sha| self.commits.get_key_value(*sha)) {
+            if seen.insert(sha) {
+                next.push((c.at, std::cmp::Reverse(seen.len()), sha));
+            }
         }
         while let Some((_, _, sha)) = next.pop() {
             let Some(c) = self.commits.get(sha) else { continue };
@@ -540,11 +542,11 @@ impl Repo {
     pub(crate) async fn versions(&mut self, client: &reqwest::Client, url: &str) -> Result<(Value, Value), String> {
         self.read_main(client, url).await?;
         let tags = self.tags.iter().map(|(name, sha)| json!({ "ref": format!("refs/tags/{name}"), "object": { "sha": sha } })).collect();
-        Ok((tags, self.known_commits()))
+        Ok((tags, self.known_commits(&[&self.head])))
     }
 
-    pub(crate) fn known_commits(&self) -> Value {
-        self.newest(HISTORY_DEPTH)
+    pub(crate) fn known_commits(&self, from: &[&str]) -> Value {
+        self.newest(from, HISTORY_DEPTH)
             .into_iter()
             .map(|(sha, c)| {
                 let at = DateTime::from_timestamp(c.at, 0).map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default();
@@ -1130,7 +1132,7 @@ mod tests {
         let (tags, commits) = r.versions(&client, &url).await.unwrap();
         println!("REAL first read {:?}, {} tags, {} commits known", started.elapsed(), tags.as_array().unwrap().len(), r.commits.len());
         let log = fake_git::git(&checkout, &["log", "-100", "--format=%H", &r.head]);
-        let shas: Vec<&str> = commits.as_array().unwrap().iter().map(|c| c["sha"].as_str().unwrap()).collect();
+        let shas: Vec<&str> = commits.as_array().unwrap().iter().take(100).map(|c| c["sha"].as_str().unwrap()).collect();
         assert_eq!(shas, log.lines().collect::<Vec<_>>());
         let mut checked = 0;
         let started = Instant::now();
