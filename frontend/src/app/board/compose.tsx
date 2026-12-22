@@ -51,7 +51,7 @@ import { Ago } from '@/app/board/clock'
 import { dropDraft, dropSent, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, type SentDraft, setDraftMediaId, subscribeDrafts, subscribeSent, takeResume, thumbOf, unsentFiles, unsentWords } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
 import { leadFirst, movedIn, orderBody, removedFrom, starred } from '@/app/board/attach-order'
-import { holdFiles, keptFile, releaseFiles } from '@/app/board/kept-files'
+import { dropClip, holdFiles, keepClip, keptClip, keptFile, releaseFiles } from '@/app/board/kept-files'
 import { leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
 import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
@@ -378,6 +378,8 @@ function useDraft({
   const fileRef = useRef<HTMLInputElement | null>(null)
   const filesRef = useRef(files)
   const fail = (words: string | null) => setFlash(words ? { kind: 'error', words, at: Date.now() } : null)
+  const leaveRef = useRef(() => {})
+  useEffect(() => () => leaveRef.current(), [])
   const recorder = useVoiceRecorder((words) => fail(words))
   const voiceTaken = useRef(false)
   const seeded = useRef(false)
@@ -392,10 +394,17 @@ function useDraft({
   useEffect(() => () => releaseFiles(filesRef), [])
 
   const latestClip = useRef(recorder.clip)
+  const looseClip = useRef<RecordedClip | null>(null)
+  const { discard: discardClip, restore: restoreClip } = recorder
   useLayoutEffect(() => {
     voiceTaken.current = recorder.phase !== 'idle'
     latestClip.current = recorder.clip
   })
+
+  useLayoutEffect(() => {
+    const clip = mode === 'thread' && opened ? keptClip(opened.id) : null
+    if (clip) restoreClip(clip)
+  }, [mode, opened, restoreClip])
 
   useEffect(() => {
     here.current = true
@@ -522,9 +531,27 @@ function useDraft({
     lift(saveId, files)
   }
 
+  const parkClip = () => {
+    if (mode !== 'thread') return
+    const park = (clip: RecordedClip) => {
+      if (findDraft(saveId)) keepClip(saveId, clip)
+      else if (blankNow) looseClip.current = clip
+    }
+    if (latestClip.current) park(latestClip.current)
+    else dropClip(saveId)
+    recorder.handOff((clip) => {
+      if (here.current && openId.current === saveId) recorder.restore(clip)
+      else park(clip)
+    })
+  }
+
   const commitRef = useRef(commit)
   useLayoutEffect(() => {
     commitRef.current = commit
+    leaveRef.current = () => {
+      commit('leaving')
+      parkClip()
+    }
   })
 
   useEffect(() => {
@@ -533,14 +560,13 @@ function useDraft({
     return () => window.clearTimeout(timer)
   }, [saving, sign.all, busy])
 
-  useEffect(() => () => commitRef.current('leaving'), [])
-
   const letGo = useCallback((sent: SentDraft) => {
     for (const item of filesRef.current) if (sent.files.has(item.key)) URL.revokeObjectURL(item.url)
     setFiles((prev) => leadFirst(unsentFiles(prev, sent)))
     setText((prev) => unsentWords(prev, sent.text))
     setSubject?.((prev) => unsentWords(prev, sent.subject))
-  }, [setSubject])
+    if (sent.voice && latestClip.current?.blob === sent.voice) discardClip()
+  }, [setSubject, discardClip])
 
   const watchId = placeId ?? draftId
   useEffect(() => {
@@ -552,6 +578,12 @@ function useDraft({
 
   const load = (draft: SavedDraft | null) => {
     dropped.current = false
+    if (draft ? draft.id !== saveId : !blankNow || findDraft(saveId)) {
+      parkClip()
+      const clip = draft ? keptClip(draft.id) : looseClip.current
+      if (!draft) looseClip.current = null
+      if (clip) recorder.restore(clip)
+    }
     for (const item of filesRef.current) URL.revokeObjectURL(item.url)
     const held = heldOf(draft?.media ?? [])
     setSavedSign(signOf(draft?.subject ?? '', draft?.text ?? '', held))
@@ -629,8 +661,12 @@ function useDraft({
         return send(clip, true, pressed, key)
       })
       sent()
-      const gone: SentDraft = { id: saveId, subject, text, files: new Set(files.map((item) => item.key)) }
-      if (clip && latestClip.current === clip) recorder.discard()
+      const gone: SentDraft = { id: saveId, subject, text, files: new Set(files.map((item) => item.key)), voice: clip?.blob }
+      if (clip && latestClip.current?.blob === clip.blob) {
+        recorder.discard()
+        latestClip.current = null
+      }
+      if (clip) dropClip(saveId, clip.blob)
       if (mode === 'thread') {
         if (here.current) commitRef.current('leaving')
         dropped.current = true
@@ -651,7 +687,7 @@ function useDraft({
       const changed = postAsChanged(err)
       if (changed && !(err instanceof PostAsChanged)) freshMe()
       if (openId.current !== saveId) return
-      if (clip) recorder.restore(clip)
+      if (clip && here.current) recorder.restore(clip)
       if (err instanceof Error && err.message === REDO) fail(REDO)
       else if (!here.current && mode === 'reply') strand(changed ? CHANGED : failureOf(err), !!place?.id && !!findDraft(place.id))
       else if (changed) fail(CHANGED)

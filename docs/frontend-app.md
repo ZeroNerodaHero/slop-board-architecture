@@ -181,7 +181,9 @@ leaves no draft and a failed one keeps it. The page moves to the new thread only
 sent it is still open. Opening another draft or a new blank in the box while one sends saves the
 first one's newest words, and an error of the first one shows only while its own draft is open. A
 box writes its words only when they changed in it since it opened or last saved the draft, so an
-older copy in one tab never replaces a newer one from another.
+older copy in one tab never replaces a newer one from another. A voice clip belongs to its draft
+too: it is kept in the tab beside the attached files (`kept-files.ts`), comes back when that draft
+opens, and goes when the draft is posted or deleted.
 
 The footer is one row that never moves: a 302x65 slot for the Cloudflare check (signed out only),
 a 30px notice slot, and cancel and start thread. Whether the check slot is there is decided once,

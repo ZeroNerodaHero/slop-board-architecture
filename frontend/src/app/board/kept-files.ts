@@ -1,4 +1,5 @@
 import { readDrafts, subscribeDrafts } from '@/app/board/drafts'
+import type { RecordedClip } from '@/shared-components/useVoiceRecorder'
 
 interface HeldFile {
   key: string
@@ -6,22 +7,45 @@ interface HeldFile {
 }
 
 const kept = new Map<string, File>()
+const clips = new Map<string, RecordedClip>()
 const holders = new Map<object, readonly string[]>()
 let watching = false
 let due = false
 
 function sweep() {
   due = false
-  if (kept.size === 0) return
+  if (kept.size === 0 && clips.size === 0) return
+  const drafts = readDrafts()
+  for (const id of clips.keys()) if (!drafts.some((draft) => draft.id === id)) clips.delete(id)
   const wanted = new Set([...holders.values()].flat())
-  for (const draft of readDrafts()) for (const item of draft.media) wanted.add(item.key)
+  for (const draft of drafts) for (const item of draft.media) wanted.add(item.key)
   for (const key of kept.keys()) if (!wanted.has(key)) kept.delete(key)
 }
 
 function sweepSoon() {
-  if (due || kept.size === 0) return
+  if (due || (kept.size === 0 && clips.size === 0)) return
   due = true
   queueMicrotask(sweep)
+}
+
+function watch() {
+  if (watching) return
+  watching = true
+  subscribeDrafts(sweepSoon)
+}
+
+export function keptClip(draftId: string): RecordedClip | undefined {
+  return clips.get(draftId)
+}
+
+export function keepClip(draftId: string, clip: RecordedClip) {
+  watch()
+  clips.set(draftId, clip)
+  sweepSoon()
+}
+
+export function dropClip(draftId: string, only?: Blob) {
+  if (!only || clips.get(draftId)?.blob === only) clips.delete(draftId)
 }
 
 export function keptFile(key: string): File | undefined {
@@ -29,10 +53,7 @@ export function keptFile(key: string): File | undefined {
 }
 
 export function holdFiles(holder: object, files: readonly HeldFile[]) {
-  if (!watching) {
-    watching = true
-    subscribeDrafts(sweepSoon)
-  }
+  watch()
   holders.set(
     holder,
     files.map((item) => item.key)
