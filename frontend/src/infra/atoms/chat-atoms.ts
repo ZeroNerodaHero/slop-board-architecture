@@ -82,6 +82,12 @@ const MAX_LOADED = 2000;
 const OLDER_RETRY_MS = 3000;
 const LEAVE_MS = 100;
 
+interface Fresh {
+  pages: Record<string, ChatLine[]>;
+  held: Map<string, Set<string>>;
+  seams: Map<string, string>;
+}
+
 function chatPath(room: string): string {
   return room
     .split('/')
@@ -203,6 +209,7 @@ export class ChatRoom {
   readonly channelAtom: PrimitiveAtom<string> = atom('');
   readonly replyAtom: PrimitiveAtom<ChatLine | null> = atom<ChatLine | null>(null);
   readonly flashAtom: PrimitiveAtom<string | null> = atom<string | null>(null);
+  readonly droppedAtom: PrimitiveAtom<number> = atom(0);
 
   readonly visibleLinesAtom: Atom<ChatLine[]>;
   private readonly emptyAtom: Atom<boolean>;
@@ -237,6 +244,7 @@ export class ChatRoom {
   private behind = 0;
 
   private tails = new Map<string, ChatLine[]>();
+  private seams = new Map<string, string>();
   private channel = '';
 
   constructor(key: string, server: string) {
@@ -318,7 +326,9 @@ export class ChatRoom {
       releaseAttached(sent);
       this.dropPending(sent.key);
     }
+    if (this.pinned) this.seams.delete(this.channel);
     this.resetHistory();
+    this.markSeams();
     this.clearResults();
     store.set(this.phaseAtom, 'off');
     return reached.size > 0;
@@ -343,6 +353,7 @@ export class ChatRoom {
     store.set(this.pendingAtom, []);
     this.me = null;
     this.tails = new Map();
+    this.seams.clear();
     this.wasOpen = false;
     this.channel = '';
     store.set(this.channelAtom, '');
@@ -802,10 +813,12 @@ export class ChatRoom {
       onRtPhase((phase) => {
         if (this.rt !== rt || phase === 'open') return;
         rt.synced = false;
+        this.markSeams();
         if (store.get(this.phaseAtom) === 'open') store.set(this.phaseAtom, 'closed');
       }),
       onRtResume((away) => {
         if (this.rt !== rt || store.get(this.phaseAtom) !== 'open') return;
+        this.markSeams();
         void this.refreshReactions();
         if (away) this.rtSync();
       })
@@ -911,6 +924,7 @@ export class ChatRoom {
   private onRt(frame: RtFrame) {
     const topic = typeof frame.topic === 'string' ? frame.topic : '';
     if (frame.type === 'gap') {
+      this.markSeam(channelOf(topic));
       void this.fillGap();
       return;
     }
@@ -920,16 +934,42 @@ export class ChatRoom {
     this.onWire(msg as Wire, channelOf(topic));
   }
 
-  private async freshPages(): Promise<Record<string, ChatLine[]> | null> {
+  private async freshPages(): Promise<Fresh | null> {
     const link = this.rt;
     const me = store.get(meAtom);
+    const held = new Map([...this.tails.keys(), this.channel].map((name) => [name, this.heldIn(name)]));
+    const seams = new Map(this.seams);
     const pages = await api.groupMessages(this.server).catch(() => null);
-    return link && this.rt === link && store.get(meAtom) === me ? pages : null;
+    return pages && link && this.rt === link && store.get(meAtom) === me ? { pages, held, seams } : null;
+  }
+
+  private heldIn(channel: string): Set<string> {
+    const lines = channel === this.channel ? [...this.liveTail(), ...store.get(this.linesAtom)] : (this.tails.get(channel) ?? []);
+    return new Set(lines.filter((line) => !line.sealed).map((line) => line.id));
+  }
+
+  private markSeam(channel: string | null) {
+    if (channel === null || this.seams.has(channel)) return;
+    const last = this.tailOf(channel).findLast((line) => !line.sealed);
+    if (last) this.seams.set(channel, last.id);
+  }
+
+  private markSeams() {
+    if (this.wasOpen) for (const channel of [...this.tails.keys(), this.channel]) this.markSeam(channel);
+  }
+
+  private dropDeleted(channel: string, page: ChatLine[], held: Set<string> | undefined) {
+    const first = page[0];
+    if (!first || !held || this.sealNext.get(channel)) return;
+    const there = new Set(page.map((line) => line.id));
+    const gone = [...held].filter((id) => !there.has(id) && compareIds(id, first.id) >= 0);
+    if (channel === this.channel && store.get(this.linesAtom).some((line) => gone.includes(line.id))) store.set(this.droppedAtom, store.get(this.droppedAtom) + 1);
+    for (const id of gone) this.removeLine(id, channel);
   }
 
   private async fillGap() {
-    const pages = await this.freshPages();
-    if (pages) this.seedChannels(pages);
+    const fresh = await this.freshPages();
+    if (fresh) this.seedChannels(fresh.pages, fresh);
   }
 
   private onError(error: string, wait: number | undefined, me: string | null, unmatched = true) {
@@ -1073,19 +1113,39 @@ export class ChatRoom {
     this.refill();
   }
 
-  seedChannels(lines: Record<string, ChatLine[]>) {
-    for (const [name, raw] of Object.entries(lines)) {
+  seedChannels(pages: Record<string, ChatLine[]>, asked?: Fresh) {
+    for (const [name, raw] of Object.entries(pages)) {
+      const seam = this.seams.get(name);
+      if (seam !== asked?.seams.get(name)) continue;
       const fresh = Array.isArray(raw) && !this.sealNext.get(name) ? raw.map(fromWire) : [];
-      if (name === this.channel) {
-        if (this.pinned && this.savedTail) this.savedTail = mergeLines(this.savedTail, fresh);
-        else {
-          if (this.following) this.scrollPlan = 'bottom';
-          this.showMerged(mergeLines(store.get(this.linesAtom), fresh, this.shownCap()));
-        }
-      } else this.tails.set(name, mergeLines(this.tails.get(name) ?? [], fresh));
+      const tail = this.tailOf(name);
+      const first = fresh[0]?.id;
+      const last = seam ?? tail.findLast((line) => !line.sealed)?.id;
+      const apart = first !== undefined && last !== undefined && compareIds(first, last) > 0;
+      const near = apart ? tail.filter((line) => line.sealed || compareIds(line.id, first) >= 0) : tail;
+      if (first !== undefined) this.seams.delete(name);
+      if (name !== this.channel) this.tails.set(name, mergeLines(near, fresh));
+      else if (this.pinned && this.savedTail) this.savedTail = mergeLines(near, fresh);
+      else if (apart && !this.following) {
+        this.pin(mergeLines(near, fresh));
+        store.set(
+          this.linesAtom,
+          tail.filter((line) => line.sealed || compareIds(line.id, last) <= 0)
+        );
+      } else {
+        if (this.following) this.scrollPlan = 'bottom';
+        this.showMerged(mergeLines(near, fresh, this.shownCap()));
+      }
+      this.dropDeleted(name, fresh, asked?.held.get(name));
     }
     store.set(this.loadedAtom, true);
     this.sendSince();
+  }
+
+  private pin(tail: ChatLine[]) {
+    this.savedTail = tail;
+    this.pinned = true;
+    store.set(this.pinnedAtom, true);
   }
 
   followChannel() {
@@ -1094,6 +1154,7 @@ export class ChatRoom {
 
   dropChannel(name: string) {
     this.tails.delete(name);
+    this.seams.delete(name);
   }
 
   moveChannelLines(from: string, to: string) {
@@ -1109,6 +1170,9 @@ export class ChatRoom {
       this.back = { ...this.back, place };
       if (key) keepKey(this.key, signOf(this.back.who, place, this.box()), key);
     }
+    const seam = this.seams.get(from);
+    this.seams.delete(from);
+    if (seam) this.seams.set(to, seam);
     if (this.channel === from) {
       this.channel = to;
       store.set(this.channelAtom, to);
@@ -1120,13 +1184,20 @@ export class ChatRoom {
     return this.pinned && this.savedTail ? this.savedTail : store.get(this.linesAtom);
   }
 
+  private tailOf(channel: string): ChatLine[] {
+    return channel === this.channel ? this.liveTail() : (this.tails.get(channel) ?? []);
+  }
+
   private async refreshReactions() {
-    const pages = await this.freshPages();
-    if (!pages) return;
+    const asked = await this.freshPages();
+    if (!asked) return;
     const unheard: Record<string, ChatLine[]> = {};
-    for (const [channel, raw] of Object.entries(pages)) {
+    for (const [channel, raw] of Object.entries(asked.pages)) {
       if (!Array.isArray(raw)) continue;
-      if (raw.length > 0 && !this.heardIn(channel)) unheard[channel] = raw;
+      const seam = this.seams.get(channel);
+      const first = raw[0]?.id;
+      if (first !== undefined && (!this.heardIn(channel) || (seam !== undefined && compareIds(first, seam) > 0))) unheard[channel] = raw;
+      else if (first !== undefined && seam === asked.seams.get(channel)) this.seams.delete(channel);
       const fresh = new Map(raw.map((line) => [line.id, reactionsOf(line.reactions)]));
       const wear = (lines: ChatLine[]) => lines.map((line) => (fresh.has(line.id) ? { ...line, reactions: fresh.get(line.id) } : line));
       if (channel === this.channel) {
@@ -1136,13 +1207,13 @@ export class ChatRoom {
         const tail = this.tails.get(channel);
         if (tail) this.tails.set(channel, wear(tail));
       }
+      this.dropDeleted(channel, raw, asked.held.get(channel));
     }
-    if (Object.keys(unheard).length > 0) this.seedChannels(unheard);
+    if (Object.keys(unheard).length > 0) this.seedChannels(unheard, asked);
   }
 
   private heardIn(channel: string): boolean {
-    const lines = channel === this.channel ? this.liveTail() : (this.tails.get(channel) ?? []);
-    return lines.some((line) => !line.sealed);
+    return this.tailOf(channel).some((line) => !line.sealed);
   }
 
   private shelfAppend(name: string, line: ChatLine) {
@@ -1296,10 +1367,8 @@ export class ChatRoom {
         this.showNotice(missing ?? 'could not open that line');
         return false;
       }
-      if (!this.pinned) this.savedTail = store.get(this.linesAtom).slice();
-      this.pinned = true;
+      this.pin(this.savedTail ?? store.get(this.linesAtom).slice());
       this.noMoreOlder = false;
-      store.set(this.pinnedAtom, true);
       this.follow(false);
       this.scrollPlan = { id };
       store.set(this.linesAtom, lines);
