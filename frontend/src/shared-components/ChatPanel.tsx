@@ -532,6 +532,9 @@ const ChatRow = memo(function ChatRow({
 });
 
 const FIRST_INDEX = 1_000_000;
+const OLDER_PX = 900;
+const AIM_MS = 1300;
+const STALL_MS = 100;
 
 interface RowCtx {
   room: ChatRoom;
@@ -643,16 +646,17 @@ const ChatLog = memo(function ChatLog({
   const gliding = useRef(false);
   const glideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unhook = useRef<(() => void) | null>(null);
-  const anchorRef = useRef<{ id: string; top: number } | null>(null);
+  const aim = useRef<string | null>(null);
+  const aimTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTop = useRef(0);
   const snapFrame = useRef(0);
   const touch = useTouchChat();
 
   const firstId = lines[0]?.id;
-  const [pre, setPre] = useState({ firstId, restore: false });
+  const [pre, setPre] = useState({ firstId, restore: false, index: FIRST_INDEX });
   if (firstId !== pre.firstId) {
     const oldIdx = pre.firstId !== undefined ? lines.findIndex((l) => l.id === pre.firstId) : -1;
-    setPre({ firstId, restore: oldIdx > 0 });
+    setPre({ firstId, restore: oldIdx > 0, index: pre.index - Math.max(0, oldIdx) });
   }
 
   const toBottom = useCallback(() => {
@@ -730,6 +734,13 @@ const ChatLog = memo(function ChatLog({
         following.current = false;
         room.setFollowing(false);
       };
+      let stall = { top: -1, at: 0 };
+      const unstall = (e: WheelEvent) => {
+        if (e.deltaY >= 0 || e.ctrlKey || el.scrollTop <= 0) return;
+        const now = performance.now();
+        if (el.scrollTop !== stall.top) stall = { top: el.scrollTop, at: now };
+        else if (now - stall.at > STALL_MS) el.scrollTop -= 1;
+      };
       let held = true;
       let holdFrame = 0;
       const hold = () => {
@@ -743,6 +754,7 @@ const ChatLog = memo(function ChatLog({
         });
       };
       el.addEventListener('wheel', grab, { passive: true });
+      el.addEventListener('wheel', unstall, { passive: true });
       el.addEventListener('touchstart', grab, { passive: true });
       el.addEventListener('pointerdown', grab);
       el.addEventListener('scroll', hold, { passive: true });
@@ -752,6 +764,7 @@ const ChatLog = memo(function ChatLog({
         el.removeEventListener('scroll', hold);
         cancelAnimationFrame(holdFrame);
         el.removeEventListener('wheel', grab);
+        el.removeEventListener('wheel', unstall);
         el.removeEventListener('touchstart', grab);
         el.removeEventListener('pointerdown', grab);
       };
@@ -761,54 +774,75 @@ const ChatLog = memo(function ChatLog({
 
   const scrollerRef = useCallback((el: HTMLElement | Window | null) => setScroller(el instanceof HTMLElement ? el : null), [setScroller]);
 
+  const loadOlder = useCallback(() => {
+    if (!aim.current) void room.loadOlder();
+  }, [room]);
+
+  const aimAt = useCallback(
+    (id: string) => {
+      aim.current = id;
+      if (aimTimer.current) clearTimeout(aimTimer.current);
+      aimTimer.current = setTimeout(() => {
+        aim.current = null;
+        if (scroller.current && scroller.current.scrollTop < OLDER_PX) loadOlder();
+      }, AIM_MS);
+    },
+    [loadOlder]
+  );
+
   const onScroll = useCallback(
     (e: SyntheticEvent<HTMLElement>) => {
       const el = e.currentTarget;
-      room.noteScroll(el.scrollTop);
+      if (el.scrollTop < OLDER_PX) loadOlder();
       const rose = el.scrollTop < lastTop.current - 1;
       lastTop.current = el.scrollTop;
       if (following.current && !gliding.current && rose && userScrolling(el) && el.scrollHeight - el.scrollTop - el.clientHeight > FOLLOW_PX) {
         following.current = false;
         room.setFollowing(false);
       }
-      if (following.current) {
-        anchorRef.current = null;
-        return;
-      }
-      const top = el.getBoundingClientRect().top;
-      for (const row of el.querySelectorAll('[data-id]')) {
-        const dy = row.getBoundingClientRect().top - top;
-        if (dy >= 0) {
-          anchorRef.current = { id: row.getAttribute('data-id') ?? '', top: dy };
-          return;
-        }
-      }
     },
-    [room]
+    [room, loadOlder]
   );
 
   useLayoutEffect(() => {
-    if (!pre.restore) return;
-    const target = anchorRef.current;
     const el = scroller.current;
-    if (!target || !el) return;
+    const list = el?.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]');
+    if (!pre.restore || !el || !list || following.current || aim.current) return;
+    const edge = el.getBoundingClientRect().top;
+    const row = [...list.querySelectorAll('[data-id]')].find((one) => one.getBoundingClientRect().top >= edge);
+    if (!row) return;
+    const was = row.getBoundingClientRect().top;
+    const head = list.firstElementChild;
     let frame = 0;
-    const fix = (passes: number) => {
-      const row = el.querySelector(`[data-id="${CSS.escape(target.id)}"]`);
-      if (row instanceof HTMLElement) {
-        const off = row.getBoundingClientRect().top - el.getBoundingClientRect().top - target.top;
-        if (Math.abs(off) > 0.5) el.scrollTop += off;
-      }
-      if (passes > 0) frame = requestAnimationFrame(() => fix(passes - 1));
+    const seen = new ResizeObserver(() => {
+      if (list.firstElementChild === head) return;
+      seen.disconnect();
+      cancelAnimationFrame(frame);
+      const slip = row.isConnected ? row.getBoundingClientRect().top - was : 0;
+      const from = el.scrollTop;
+      list.style.transform = `translateY(${-slip}px)`;
+      frame = requestAnimationFrame(() => {
+        list.style.transform = '';
+        if (Math.abs(slip) > 1 && (el.scrollTop - from) / slip < 0.5) el.scrollTop += slip;
+      });
+    });
+    seen.observe(list);
+    const giveUp = (left: number) => {
+      frame = requestAnimationFrame(() => (left > 0 ? giveUp(left - 1) : seen.disconnect()));
     };
-    frame = requestAnimationFrame(() => fix(3));
-    return () => cancelAnimationFrame(frame);
+    giveUp(5);
+    return () => {
+      seen.disconnect();
+      cancelAnimationFrame(frame);
+      list.style.transform = '';
+    };
   }, [pre]);
 
   useEffect(() => {
     const plan = room.takeScrollPlan();
     const v = vref.current;
-    if (!v || !plan || plan === 'keep') return;
+    if (!v || !plan) return;
+    if (plan === 'bottom' || plan === 'smooth') aim.current = null;
     if (plan === 'bottom') {
       following.current = true;
       requestAnimationFrame(() => toBottom());
@@ -822,14 +856,16 @@ const ChatLog = memo(function ChatLog({
       }, GLIDE_MS);
       const el = scroller.current;
       requestAnimationFrame(() => el?.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }));
-    } else if (typeof plan === 'object') {
-      const idx = lines.findIndex((l) => l.id === plan.id);
-      if (idx >= 0) {
+    } else {
+      const id = plan === 'keep' ? aim.current : plan.id;
+      const idx = id ? lines.findIndex((l) => l.id === id) : -1;
+      if (id && idx >= 0) {
+        if (plan !== 'keep') aimAt(id);
         following.current = false;
         v.scrollToIndex({ index: idx, align: 'center' });
       }
     }
-  }, [room, lines, scrollTick, toBottom, stopGlide]);
+  }, [room, lines, scrollTick, toBottom, stopGlide, aimAt]);
 
   useEffect(
     () => () => {
@@ -837,6 +873,7 @@ const ChatLog = memo(function ChatLog({
       unhook.current?.();
       stopGlide();
       cancelAnimationFrame(snapFrame.current);
+      if (aimTimer.current) clearTimeout(aimTimer.current);
     },
     [stopGlide]
   );
@@ -847,7 +884,7 @@ const ChatLog = memo(function ChatLog({
       scrollerRef={scrollerRef}
       style={{ height: '100%' }}
       data={lines as ChatLine[]}
-      firstItemIndex={FIRST_INDEX}
+      firstItemIndex={pre.index}
       initialTopMostItemIndex={{ index: Math.max(0, lines.length - 1), align: 'end' }}
       followOutput={false}
       atBottomThreshold={FOLLOW_PX}
@@ -861,12 +898,12 @@ const ChatLog = memo(function ChatLog({
         room.setFollowing(true);
       }}
       totalListHeightChanged={repin}
-      startReached={() => void room.loadOlder()}
+      startReached={loadOlder}
       onScroll={onScroll}
       computeItemKey={(_, line) => line.id}
-      increaseViewportBy={{ top: 900, bottom: 900 }}
+      increaseViewportBy={{ top: OLDER_PX, bottom: 900 }}
       itemContent={(index) => {
-        const i = index - FIRST_INDEX;
+        const i = index - pre.index;
         return <div style={{ paddingTop: rowTopPad(lines, i, ctx.shape) }}>{rowNode(lines, i, ctx)}</div>;
       }}
     />
