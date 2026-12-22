@@ -275,6 +275,17 @@ token. The cookie is looked up by its sha256 in auth.rs, like every login.
 longer than MAX_FIELD_CHARS or with a control character finds nothing anyway; it is a 400
 rather than a query (postgres refuses a \0).
 
+## `api/src/heap.rs`
+
+Every role calls `return_big_buffers` on the first line of `main`. It pins glibc's mmap threshold at 128 kb, the same
+as `MALLOC_MMAP_THRESHOLD_=131072`. Left alone, glibc raises that threshold to the size of the biggest buffer freed so
+far (up to 32 mb), after which big buffers (the vpn lists, share cards, pictures, argon2's 19 mb) come from the arena
+of whichever thread asked and stay in memory once freed. Pinned, each one is its own mapping and goes back to the
+system when it is freed. It costs page faults: about 4 ms on a login.
+
+It is a call and not an environment variable so that no container needs a setting and ffmpeg and poppler, which inherit
+the environment, keep glibc's defaults.
+
 ## `api/src/media.rs`
 
 What chat pictures (chat_images.rs) and chat videos (chat_videos.rs) share: who may put one on
