@@ -7,6 +7,6 @@ if [ "$(id -u)" -ne 0 ] && [ -z "${SLOP_NODE_NO_SUDO:-}" ]; then
 fi
 limit=()
 case " $* " in
-  *" --roll "*) [ -t 0 ] || [ -t 1 ] || ! command -v timeout >/dev/null 2>&1 || limit=(timeout -s KILL "${NODE_STEP_SECS:-1200}") ;;
+  *" --roll "*) [ -t 0 ] || [ -t 1 ] || limit=(bash "$ROOT/scripts/step-limit.sh" "${NODE_STEP_SECS:-1200}") ;;
 esac
 exec ${limit[@]+"${limit[@]}"} python3 "$ROOT/scripts/fleet/node.py" "$@"

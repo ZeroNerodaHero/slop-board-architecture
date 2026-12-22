@@ -347,7 +347,7 @@ fi
 echo "== slot-up.sh pulls both images before the env file"
 U="$D/up"
 mkdir -p "$U/scripts" "$U/fleet" "$U/env"
-cp "$ROOT/scripts/slot-up.sh" "$U/scripts/slot-up.sh"
+cp "$ROOT/scripts/slot-up.sh" "$ROOT/scripts/step-limit.sh" "$U/scripts/"
 touch "$U/fleet/slots.yml"
 up() { (cd "$U" && PATH="$D/bin:$PATH" FAKE_STATE="$D/state" FAKE_LOG="$D/log" SLOT_BIND=127.0.0.1 SLOT_ENV_DIR="$U/env" bash scripts/slot-up.sh "$@"); }
 reset nopull-api
@@ -384,12 +384,20 @@ reset
 echo v811 > "$D/state/hold"
 code=0; NODE_STEP_SECS=2 up beta v811 </dev/null >/dev/null 2>&1 || code=$?
 touch "$D/state/go"
-is_eq "a slot that hangs ends by itself, so the next one gets its turn" "$code $(grep -c 'compose -p slot-beta' "$D/log")" "137 0"
+is_eq "a slot that hangs ends by itself, so the next one gets its turn" "$code $(grep -c 'compose -p slot-beta' "$D/log")" "124 0"
 mkdir -p "$D/pybin"
-printf '#!/usr/bin/env bash\necho "$*" >> "$FAKE_LOG"\nexec sleep 20\n' > "$D/pybin/python3"
+cat > "$D/pybin/python3" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >> "$FAKE_LOG"
+bash -c 'trap "" TERM; for i in $(seq 1 12); do sleep 0.25; done; touch "$FAKE_STATE/woke"'
+SH
 chmod +x "$D/pybin/python3"
-code=0; FAKE_LOG="$D/log" NODE_STEP_SECS=1 SLOP_NODE_NO_SUDO=1 PATH="$D/pybin:$PATH" "$ROOT/scripts/slop-node" --tag v811 --roll api </dev/null >/dev/null 2>&1 || code=$?
-is_eq "and so does a roll" "$code $(grep -c 'node.py --tag v811 --roll api' "$D/log")" "137 1"
+code=0; FAKE_STATE="$D/state" FAKE_LOG="$D/log" NODE_STEP_SECS=1 SLOP_NODE_NO_SUDO=1 PATH="$D/pybin:$PATH" "$ROOT/scripts/slop-node" --tag v811 --roll api </dev/null >/dev/null 2>&1 || code=$?
+is_eq "and so does a roll" "$code $(grep -c 'node.py --tag v811 --roll api' "$D/log")" "124 1"
+sleep 3
+is_eq "and nothing it started wakes up later" "$([ -e "$D/state/woke" ] && echo woke || echo gone)" "gone"
+code=0; bash "$ROOT/scripts/step-limit.sh" 20 bash -c 'echo out; echo err >&2; exit 3' > "$D/o" 2> "$D/e" </dev/null || code=$?
+is_eq "a step inside its limit keeps its code and its words" "$code $(cat "$D/o") $(cat "$D/e")" "3 out err"
 reset
 up beta v812 >/dev/null 2>&1 || bad "the run after that"
 is_eq "the next run goes on" "$(grep -c 'compose -p slot-beta' "$D/log")" 1

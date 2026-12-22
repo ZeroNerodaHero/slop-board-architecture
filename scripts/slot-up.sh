@@ -12,9 +12,9 @@ if ! printf '%s' "$version" | grep -Eq '^(v[1-9][0-9]{0,6}|v0|[0-9a-f]{7,40})$';
   exit 2
 fi
 
-if [ -z "${SLOT_UP_LIMITED:-}" ] && [ ! -t 0 ] && [ ! -t 1 ] && command -v timeout >/dev/null 2>&1; then
+if [ -z "${SLOT_UP_LIMITED:-}" ] && [ ! -t 0 ] && [ ! -t 1 ]; then
   export SLOT_UP_LIMITED=1
-  exec timeout -s KILL "${NODE_STEP_SECS:-1200}" bash "${BASH_SOURCE[0]}" "$@"
+  exec bash "$(dirname "${BASH_SOURCE[0]}")/step-limit.sh" "${NODE_STEP_SECS:-1200}" bash "${BASH_SOURCE[0]}" "$@"
 fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
