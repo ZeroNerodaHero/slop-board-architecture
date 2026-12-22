@@ -1,4 +1,4 @@
-import { type GroupBadge, request } from '@/infra/api';
+import { type GroupBadge, keyed, request } from '@/infra/api';
 import type { GroupWire } from '@/infra/shield/envelope';
 import type { EpochWire, WrapWire } from '@/infra/shield/group-check';
 import type { WireKey } from '@/infra/shield/keys';
@@ -84,8 +84,8 @@ export const groupApi = {
   approve: (group: string, name: string, wraps: WrapWire[]) => request<null>('POST', `${g(group)}/join-requests/${encodeURIComponent(name)}/approve`, { wraps }),
   deny: (group: string, name: string) => request<null>('POST', `${g(group)}/join-requests/${encodeURIComponent(name)}/deny`),
   cancel: (group: string) => request<null>('DELETE', `${g(group)}/join-requests/mine`),
-  send: (group: string, channel: string, body: { sealed: GroupWire; blobs: string[]; mentions: string[] }) =>
-    request<SealedLine>('POST', `${c(group, channel)}/sealed`, body, quiet),
+  send: (group: string, channel: string, body: { sealed: GroupWire; blobs: string[]; mentions: string[] }, key: string) =>
+    request<SealedLine>('POST', `${c(group, channel)}/sealed`, body, { ...quiet, ...keyed(key) }),
   lines: (group: string, channel: string, query: { before?: string; around?: string; limit: number }) => {
     const q = new URLSearchParams({ limit: String(query.limit) });
     if (query.before) q.set('before', query.before);

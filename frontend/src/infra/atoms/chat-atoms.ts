@@ -18,6 +18,7 @@ import { censoredAs, fromWire, picturesOf } from '@/infra/chat-wire';
 import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } from '@/infra/composer-state';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import type { SealedState } from '@/infra/shield/dm-logic';
+import { type SendKey, sendKey } from '@/infra/send-key';
 import type { SealedMedia } from '@/infra/shield/inner';
 import type { PictureSizes } from '@/infra/picture-size';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
@@ -50,7 +51,7 @@ export interface ChatLine {
 }
 
 export interface SealHooks {
-  send: (channel: string, text: string, reply: ChatLine | null, taken: Attached) => Promise<string | null>;
+  send: (channel: string, text: string, reply: ChatLine | null, taken: Attached, key: string) => Promise<string | null>;
   older: (channel: string, before: string) => Promise<{ lines: ChatLine[]; next: string | null }>;
   react: (channel: string, line: ChatLine, emoji: string, on: boolean) => void;
   sealing: () => Sealing | null;
@@ -119,6 +120,8 @@ type Wire = {
   on?: boolean;
   react?: string;
 } & Partial<ChatLine>;
+
+type InFlight = { key: string; text: string; images: string[]; reply: ChatLine | null; sending: SendKey } & Attached;
 
 interface RtHold {
   topic: string;
@@ -206,7 +209,7 @@ export class ChatRoom {
   private leaving: ReturnType<typeof setTimeout> | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private bucket: { tokens: number; at: number };
-  private inFlight: ({ key: string; text: string; images: string[]; reply: ChatLine | null } & Attached)[] = [];
+  private inFlight: InFlight[] = [];
   private sent = 0;
   private acked = new Map<string, string>();
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
@@ -555,10 +558,12 @@ export class ChatRoom {
     const key = `pending-${++this.sent}`;
     const topic = chatTopicOf(`${this.server}/${this.channel}`);
     rtPerfSay(key, undefined, topic);
-    void rtAsk({ ...say, type: 'say', topic }).then((answer) => {
+    const sending = sendKey(topic, [store.get(meAtom), text, images, video?.id, audio?.id, reply?.id]);
+    void rtAsk({ ...say, type: 'say', topic, key: sending.key }).then((answer) => {
       rtPerfAnswer(key, answer.type === 'ack');
       if (answer.type === 'ack') {
-        if (typeof answer.id === 'string') this.onAck(key, answer.id, typeof answer.text === 'string' ? answer.text : null);
+        sending.sent();
+        if (typeof answer.id === 'string') this.onAck(key, answer.id, typeof answer.text === 'string' ? answer.text : null, answer.again === true);
         return;
       }
       const at = this.inFlight.findIndex((sent) => sent.key === key);
@@ -588,7 +593,7 @@ export class ChatRoom {
       pending: 'sending'
     };
     store.set(this.pendingAtom, [...store.get(this.pendingAtom), line]);
-    this.inFlight.push({ key, text, images, reply, ...this.attach.take() });
+    this.inFlight.push({ key, text, images, reply, sending, ...this.attach.take() });
     store.set(this.draftAtom, '');
     store.set(this.replyAtom, null);
     this.toLatest();
@@ -621,13 +626,17 @@ export class ChatRoom {
     store.set(this.draftAtom, '');
     store.set(this.replyAtom, null);
     store.set(this.sendingAtom, true);
+    const sealed = [...taken.pictures, taken.video, taken.voice].map((one) => one?.sealed);
+    const sending = sendKey(chatTopicOf(`${this.server}/${channel}`), [store.get(meAtom), 'sealed', text, sealed, reply?.id]);
     try {
-      const error = await seal.send(channel, text, reply, taken);
+      const error = await seal.send(channel, text, reply, taken, sending.key);
       if (!error) {
+        sending.sent();
         releaseAttached(taken);
         this.toLatest();
         return;
       }
+      sending.lost();
       if (!store.get(this.draftAtom)) store.set(this.draftAtom, text);
       store.set(this.replyAtom, reply);
       this.attach.restore(taken);
@@ -703,12 +712,12 @@ export class ChatRoom {
     if (rtHolds(topic)) this.rtOpened(rt);
   }
 
-  private onAck(key: string, id: string, censored: string | null) {
+  private onAck(key: string, id: string, censored: string | null, again: boolean) {
     const at = this.inFlight.findIndex((p) => p.key === key);
     if (at < 0) return;
     if (censored !== null) this.censorPending(at, censored);
     const seen = store.get(this.linesAtom).some((line) => line.id === id) || [...this.tails.values()].some((lines) => lines.some((line) => line.id === id));
-    if (!seen) {
+    if (!seen && !again) {
       this.acked.set(id, key);
       return;
     }
@@ -733,6 +742,7 @@ export class ChatRoom {
         );
       if (sent >= 0) {
         const echoed = this.inFlight.splice(sent, 1)[0]!;
+        echoed.sending.sent();
         releaseAttached(echoed);
         this.dropPending(echoed.key);
       }
@@ -876,15 +886,17 @@ export class ChatRoom {
     setTimeout(() => this.dropPending(key), FAILED_SHOWN_MS);
   }
 
-  private keepForVpn(lost: ({ key: string; text: string; reply: ChatLine | null } & Attached) | undefined) {
+  private keepForVpn(lost: InFlight | undefined) {
     if (!lost) return;
+    lost.sending.lost();
     this.dropPending(lost.key);
     if (lost.text && !store.get(this.draftAtom)) store.set(this.draftAtom, lost.text);
     this.attach.restore(lost);
     if (lost.reply && !store.get(this.replyAtom)) store.set(this.replyAtom, lost.reply);
   }
 
-  private restore(lost: { key: string; text: string; reply: ChatLine | null } & Attached, error: string | null) {
+  private restore(lost: InFlight, error: string | null) {
+    lost.sending.lost();
     this.failPending(lost.key);
     if (lost.text && !store.get(this.draftAtom)) store.set(this.draftAtom, lost.text);
     this.attach.restore(lost, error && isPictureRefusal(error) ? error : null);

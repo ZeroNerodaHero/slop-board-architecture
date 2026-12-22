@@ -124,9 +124,9 @@ function mediaPlace(group: string) {
 function hooksFor(group: string): SealHooks {
   const chat = serverChat(group);
   return {
-    send: (channel, text, reply, taken) =>
+    send: (channel, text, reply, taken, key) =>
       groupCrypto()
-        .then((m) => m.send(group, channel, text, reply, taken))
+        .then((m) => m.send(group, channel, text, reply, taken, key))
         .catch((err: unknown) => messageOf(err)),
     older: async (channel, before) => {
       const page = await groupApi.lines(group, channel, { before, limit: PAGE });

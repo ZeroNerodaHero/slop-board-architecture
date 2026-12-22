@@ -19,6 +19,7 @@ import { type Mascot, MASCOT_WORDS, mascotOf } from '@/infra/mascot';
 import { onEvents } from '@/infra/events';
 import { MOBILE_QUERY } from '@/infra/mobile';
 import { sizesOf } from '@/infra/picture-size';
+import { sendKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
 
@@ -389,11 +390,14 @@ export function append(name: string, line: DmLine) {
 }
 
 export async function sendMascot(name: string, mascot: Mascot): Promise<string | null> {
+  const sending = sendKey(`dm:${name}`, [store.get(meAtom), 'mascot', mascot]);
   try {
-    const line = await api.mascotDm(name, mascot);
+    const line = await api.mascotDm(name, mascot, sending.key);
+    sending.sent();
     append(name, lineOf(line));
     return null;
   } catch (err) {
+    sending.lost();
     const error = messageOf(err);
     showDmNotice(error);
     return error;
@@ -415,13 +419,21 @@ export async function sendDm(
   if (!text && !plainMedia && !sealedMedia) return 'nothing to say';
   const route = sendRoute(!!store.get(dmThreadsAtom)[name]?.shield?.on, plainMedia || sealedMedia, store.get(shieldMediaAtom), !plainHere(store.get(shieldStateAtom)));
   if (route === 'refuse') return refused(NO_MEDIA);
-  if (route === 'sealed') return plainMedia ? refused(RESEND) : sendSealed(name, text, reply, parts);
-  if (sealedMedia) return refused(RESEND);
+  if (route === 'sealed' ? plainMedia : sealedMedia) return refused(RESEND);
+  const sending = sendKey(`dm:${name}`, [store.get(meAtom), route, text, images, reply, video, audio, parts]);
+  if (route === 'sealed') {
+    const failed = await sendSealed(name, text, reply, parts, sending.key);
+    if (failed) sending.lost();
+    else sending.sent();
+    return failed;
+  }
   try {
-    const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio, route === 'unsealed');
+    const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio, route === 'unsealed', sending.key);
+    sending.sent();
     append(name, lineOf(line));
     return null;
   } catch (err) {
+    sending.lost();
     if (err instanceof ApiError && err.status === 409 && store.get(shieldDmsAtom)) void fetchThread(name);
     return refused(messageOf(err));
   }
@@ -432,9 +444,9 @@ function refused(error: string): string {
   return error;
 }
 
-async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null): Promise<string | null> {
+async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null, key: string): Promise<string | null> {
   try {
-    return await (await sealer()).sendSealed(name, text, reply, parts);
+    return await (await sealer()).sendSealed(name, text, reply, parts, key);
   } catch (err) {
     return refused(messageOf(err));
   }

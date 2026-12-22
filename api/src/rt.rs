@@ -209,6 +209,8 @@ pub(crate) enum RtOut<'a> {
         id: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         text: Option<&'a str>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        again: bool,
     },
     Nack {
         rid: &'a str,
@@ -261,6 +263,8 @@ enum In {
         audio: Option<String>,
         #[serde(default)]
         reply: Option<String>,
+        #[serde(default)]
+        key: Option<String>,
     },
     React {
         rid: String,
@@ -779,8 +783,8 @@ impl Conn {
                     self.apply(socket, sub).await?;
                 }
             }
-            Ok(In::Say { rid, topic, text, image, images, video, audio, reply }) => {
-                let answer = self.say(&topic, text, image, images, (video, audio), reply).await;
+            Ok(In::Say { rid, topic, text, image, images, video, audio, reply, key }) => {
+                let answer = self.say(&topic, text, image, images, (video, audio), reply, key).await;
                 self.answer(socket, &rid, answer).await?;
             }
             Ok(In::React { rid, topic, id, emoji, on }) => {
@@ -796,7 +800,7 @@ impl Conn {
 
     async fn answer(&self, socket: &mut WebSocket, rid: &str, answer: Result<chat::Said, (&'static str, Option<u64>)>) -> Result<(), Broken> {
         let sent = match &answer {
-            Ok(said) => send(socket, &RtOut::Ack { rid, id: said.id.as_deref(), text: said.censored.as_deref() }).await,
+            Ok(said) => send(socket, &RtOut::Ack { rid, id: said.id.as_deref(), text: said.censored.as_deref(), again: said.again }).await,
             Err((error, wait)) => send(socket, &RtOut::Nack { rid, error, wait: *wait, code: (*error == crate::vpn::WORDS).then_some(crate::vpn::CODE) }).await,
         };
         sent.map_err(|_| ())
@@ -1059,6 +1063,7 @@ impl Conn {
         images: Vec<String>,
         (video, audio): (Option<String>, Option<String>),
         reply: Option<String>,
+        key: Option<String>,
     ) -> Result<chat::Said, (&'static str, Option<u64>)> {
         let r = self.joined_room(topic)?;
         let (text, images, video, audio) = match chat::parse_say(text, image, images, video, audio) {
@@ -1074,7 +1079,7 @@ impl Conn {
         if self.vpn.check(&self.s, Some(who.user_id), &self.ip, chat::VPN_GROUP_ROUTE, Some(&r.server)).await.blocked() {
             return Err((crate::vpn::WORDS, None));
         }
-        let said = chat::accept(&self.s, &r.room, &r.server, who, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await.map_err(|why| why.parts())?;
+        let said = chat::accept_once(&self.s, &r.room, &r.server, who, chat::Say { text, images, video, audio, reply }, key.as_deref()).await.map_err(|why| why.parts())?;
         crate::ip_bans::seen(&self.s.db, &self.s.redis, who.user_id, &self.ip);
         Ok(said)
     }
@@ -1479,8 +1484,8 @@ mod tests {
         let refused = [Refusal { topic: "chat:x".into(), error: NO_SUCH_CHANNEL }];
         let subbed = serde_json::to_value(RtOut::Subbed { rev: 4, topics: vec!["chat:a".into()], refused: &refused, evicted: vec!["chat:b".into()] }).unwrap();
         assert_eq!(subbed, json!({"type":"subbed","rev":4,"topics":["chat:a"],"refused":[{"topic":"chat:x","error":"no such channel"}],"evicted":["chat:b"]}));
-        assert_eq!(serde_json::to_value(RtOut::Ack { rid: "r1", id: Some("1-0"), text: None }).unwrap(), json!({"type":"ack","rid":"r1","id":"1-0"}));
-        assert_eq!(serde_json::to_value(RtOut::Ack { rid: "r1", id: Some("1-0"), text: Some("n*gg*r") }).unwrap(), json!({"type":"ack","rid":"r1","id":"1-0","text":"n*gg*r"}));
+        assert_eq!(serde_json::to_value(RtOut::Ack { rid: "r1", id: Some("1-0"), text: None, again: false }).unwrap(), json!({"type":"ack","rid":"r1","id":"1-0"}));
+        assert_eq!(serde_json::to_value(RtOut::Ack { rid: "r1", id: Some("1-0"), text: Some("n*gg*r"), again: false }).unwrap(), json!({"type":"ack","rid":"r1","id":"1-0","text":"n*gg*r"}));
         assert_eq!(serde_json::to_value(RtOut::Nack { rid: "r1", error: "slow down", wait: Some(900), code: None }).unwrap(), json!({"type":"nack","rid":"r1","error":"slow down","wait":900}));
         assert_eq!(
             serde_json::to_value(RtOut::Nack { rid: "r2", error: crate::vpn::WORDS, wait: None, code: Some(crate::vpn::CODE) }).unwrap(),
