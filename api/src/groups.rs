@@ -565,7 +565,7 @@ async fn tell_order(s: &AppState, server: &str, order: &[String]) -> Result<(), 
          SELECT m.user_id, array_agg(c.name) FROM memberships m JOIN channels c ON c.server = m.group_name
          WHERE m.group_name = $1 AND {kept} AND {}
          GROUP BY m.user_id",
-        sees_sql("m.user_id", "false")
+        member_sees_sql("m.user_id", "false")
     );
     let rows: Vec<(Option<Uuid>, Vec<String>)> = sqlx::query_as(&sql).bind(server).fetch_all(&s.db).await?;
     let mut open = HashSet::new();
@@ -1032,14 +1032,22 @@ pub(crate) async fn member(db: &PgPool, user: Uuid, group: &str) -> Result<bool,
 }
 
 pub(crate) fn sees_sql(user: &str, admin: &str) -> String {
+    sees_with(user, admin, "JOIN memberships hm ON hm.user_id = rm.user_id AND hm.group_name = c.server")
+}
+
+pub(crate) fn member_sees_sql(user: &str, admin: &str) -> String {
+    sees_with(user, admin, "")
+}
+
+fn sees_with(user: &str, admin: &str, in_group: &str) -> String {
     let channels_bit = crate::group_mod::CHANNELS;
     format!(
         "({admin}
           OR EXISTS (SELECT 1 FROM memberships om WHERE om.group_name = c.server AND om.user_id = {user} AND om.owner)
-          OR EXISTS (SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
+          OR EXISTS (SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id {in_group}
                      WHERE r.group_name = c.server AND rm.user_id = {user} AND (r.perms & {channels_bit}) <> 0)
           OR NOT EXISTS (SELECT 1 FROM channel_roles cr WHERE cr.server = c.server AND cr.channel = c.name)
-          OR EXISTS (SELECT 1 FROM channel_roles cr JOIN role_members rm ON rm.role_id = cr.role_id
+          OR EXISTS (SELECT 1 FROM channel_roles cr JOIN role_members rm ON rm.role_id = cr.role_id {in_group}
                      WHERE cr.server = c.server AND cr.channel = c.name AND rm.user_id = {user}))"
     )
 }
@@ -1252,6 +1260,7 @@ async fn explore_rows(db: &PgPool, user: Option<Uuid>, admin: bool) -> Result<Ve
                     OR $2
                     OR EXISTS (
                         SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
+                        JOIN memberships hm ON hm.user_id = rm.user_id AND hm.group_name = r.group_name
                         WHERE r.group_name = g.name AND rm.user_id = $1 AND (r.perms & 4) <> 0
                     )
                 ) AS can_channels,
@@ -1264,6 +1273,7 @@ async fn explore_rows(db: &PgPool, user: Option<Uuid>, admin: bool) -> Result<Ve
                     OR EXISTS (SELECT 1 FROM memberships om WHERE om.group_name = g.name AND om.user_id = $1 AND om.owner)
                     OR EXISTS (
                         SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
+                        JOIN memberships hm ON hm.user_id = rm.user_id AND hm.group_name = r.group_name
                         WHERE r.group_name = g.name AND rm.user_id = $1 AND (r.perms & 4) <> 0
                     )
                 ), false) AS can_edit,

@@ -365,7 +365,7 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, acto
          )
          SELECT m.id, u.name, m.user_id, (EXTRACT(EPOCH FROM m.at) * 1000)::bigint
          FROM made m JOIN users u ON u.id = m.user_id",
-        sees = crate::groups::sees_sql("m.user_id", "m.user_id = ANY($6)")
+        sees = crate::groups::member_sees_sql("m.user_id", "m.user_id = ANY($6)")
     );
     let rows: Vec<MadeRow> = sqlx::query_as(&sql)
         .bind(server)

@@ -108,6 +108,7 @@ async fn held(db: &sqlx::PgPool, user: uuid::Uuid, group: &str) -> Result<Held, 
     let perms: i32 = sqlx::query_scalar(
         "SELECT COALESCE(bit_or(r.perms), 0)::int FROM role_members rm
          JOIN roles r ON r.id = rm.role_id
+         JOIN memberships hm ON hm.user_id = rm.user_id AND hm.group_name = r.group_name
          WHERE rm.user_id = $1 AND r.group_name = $2",
     )
     .bind(user)
@@ -758,6 +759,7 @@ async fn holders_of(db: &sqlx::PgPool, group: &str) -> Result<Value, sqlx::Error
     let rows: Vec<(uuid::Uuid, String)> = sqlx::query_as(
         "SELECT rm.role_id, u.name FROM role_members rm
          JOIN roles r ON r.id = rm.role_id
+         JOIN memberships hm ON hm.user_id = rm.user_id AND hm.group_name = r.group_name
          JOIN users u ON u.id = rm.user_id
          WHERE r.group_name = $1 ORDER BY u.name",
     )
@@ -3054,6 +3056,52 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn a_role_counts_only_while_its_holder_is_in_the_group() {
+        let k = keeps("rcg").await;
+        let (_, id, token) = k.people.iter().find(|p| p.0 == "stranger").unwrap();
+        let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(id).fetch_one(&k.db).await.unwrap();
+        let explore = k.base.replace(&format!("/groups/{}", k.group), "/explore");
+        let mut wrong = Vec::new();
+        for (role, perms, opens, manages) in [("staff", 0, vec!["both", "general", "staff"], false), ("keepers", CHANNELS, vec!["both", "general", "staff"], true)] {
+            k.hold("stranger", k.roles[role]).await;
+            for inside in [false, true] {
+                if inside {
+                    sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&name).bind(&k.group).bind(id).execute(&k.db).await.unwrap();
+                }
+                let room: Value = k.ask("GET", "stranger", "").send().await.unwrap().json().await.unwrap();
+                let all: Value = reqwest::Client::new().get(&explore).header("cookie", format!("login={token}")).send().await.unwrap().json().await.unwrap();
+                let listing = ["yours", "discover"].iter().flat_map(|part| all[part].as_array().unwrap()).find(|g| g["name"] == json!(k.group)).unwrap();
+                let names = |channels: &Value| {
+                    let mut names: Vec<String> = channels.as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap().to_owned()).collect();
+                    names.sort();
+                    names
+                };
+                let edits = |channels: &Value| channels.as_array().unwrap().iter().all(|c| c["can_edit"] == json!(true));
+                let (want_perms, want_opens, want_manages) = if inside { (perms, opens.clone(), manages) } else { (0, vec!["general"], false) };
+                let mut check = |what: &str, got: Value, want: Value| {
+                    if got != want {
+                        wrong.push(format!("{role}, in the group {inside}: {what} is {got}, not {want}"));
+                    }
+                };
+                check("held", json!(held(&k.db, *id, &k.group).await.unwrap().perms), json!(want_perms));
+                check("the room's perms", room["perms"].clone(), perms_json(want_perms));
+                check("the room's channels", json!(names(&room["channels"])), json!(want_opens));
+                check("the room's can_edit", json!(edits(&room["channels"])), json!(want_manages));
+                check("the list's channels", json!(names(&listing["channels"])), json!(want_opens));
+                check("the list's can_channels", listing["can_channels"].clone(), json!(want_manages));
+                check("the list's can_edit", json!(edits(&listing["channels"])), json!(want_manages));
+                check("may_see", json!(groups::may_see(&k.db, &k.group, "staff", Some(*id), false).await.unwrap()), json!(inside));
+                check("the holders", json!(listed(&room["holders"][k.roles[role].to_string()]).contains(&name.as_str())), json!(inside));
+            }
+            sqlx::query("DELETE FROM memberships WHERE user_id = $1").bind(id).execute(&k.db).await.unwrap();
+            sqlx::query("DELETE FROM role_members WHERE user_id = $1").bind(id).execute(&k.db).await.unwrap();
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn a_role_save_leaves_its_channels_as_they_are() {
         let mut k = keeps("rsl").await;
         let staff = format!("/roles/{}", k.roles["staff"]);
@@ -3584,6 +3632,7 @@ mod tests {
                 .await
                 .unwrap();
         }
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&name).bind(&groups[1]).bind(who).execute(&pool).await.unwrap();
         assert!(groups::add_member(&pool, who, &name, &groups[0]).await.unwrap());
         assert_eq!(held(&pool, who, &groups[0]).await.unwrap().perms, 0);
         assert_eq!(held(&pool, who, &groups[1]).await.unwrap().perms, KICK);
