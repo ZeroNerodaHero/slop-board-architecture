@@ -1381,7 +1381,10 @@ async fn write_reply(s: AppState, slug: String, thread: String, poster: Poster, 
     .await?;
     tx.commit().await?;
     let author = author_now(&s.db, show, poster.account).await;
-    let reply = reply_of(&s.db, reply_to).await?;
+    let reply = reply_of(&s.db, reply_to).await.unwrap_or_else(|e| {
+        log::warn!("board reply quote: {e:?}");
+        None
+    });
     let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), attached.as_ref(), file_at, reply_to, reply.as_ref(), Utc::now(), false, author.as_ref());
     let made = json!({ "post": post.clone(), "closed": bumped.0, "sunk": bumped.1 });
     publish(&s, "board_feed", &slug, &thread, feed_event(public_id, &slug, &thread, &found.subject, "reply", &text, &held, voice.as_ref(), attached.as_ref(), file_at, reply_to, reply.as_ref(), bumped.0, bumped.1, author.as_ref())).await;
@@ -1768,13 +1771,23 @@ async fn write_once<F>(s: &AppState, key: Option<String>, write: F) -> Result<Va
 where
     F: std::future::Future<Output = Result<Value, ApiError>> + Send + 'static,
 {
+    write_claimed(s, key, IDEM_BUSY_SECS, write).await
+}
+
+async fn write_claimed<F>(s: &AppState, key: Option<String>, busy_secs: u64, write: F) -> Result<Value, ApiError>
+where
+    F: std::future::Future<Output = Result<Value, ApiError>> + Send + 'static,
+{
     let Some(key) = key else { return write.await };
     let s = s.clone();
     let run = tokio::spawn(async move {
-        if let Some(made) = idem_claim(&s, &key).await? {
+        if let Some(made) = idem_claim(&s, &key, busy_secs).await? {
             return Ok(made);
         }
-        let made = tokio::spawn(write).await.unwrap_or_else(|e| Err(write_broke(e)));
+        let made = tokio::select! {
+            made = tokio::spawn(write) => made.unwrap_or_else(|e| Err(write_broke(e))),
+            never = idem_renew(&s, &key, busy_secs) => match never {},
+        };
         idem_settle(&s, &key, made.as_ref().ok()).await;
         made
     });
@@ -1786,11 +1799,22 @@ fn write_broke(e: tokio::task::JoinError) -> ApiError {
     ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "database error")
 }
 
-async fn idem_claim(s: &AppState, key: &str) -> Result<Option<Value>, ApiError> {
+async fn idem_renew(s: &AppState, key: &str, busy_secs: u64) -> std::convert::Infallible {
+    let mut r = s.redis.clone();
+    loop {
+        tokio::time::sleep(Duration::from_secs(busy_secs) / 3).await;
+        let renewed: Result<(), _> = redis::cmd("EXPIRE").arg(key).arg(busy_secs).arg("GT").query_async(&mut r).await;
+        if let Err(e) = renewed {
+            log::warn!("board send key not renewed: {e}");
+        }
+    }
+}
+
+async fn idem_claim(s: &AppState, key: &str, busy_secs: u64) -> Result<Option<Value>, ApiError> {
     let mut r = s.redis.clone();
     let until = Instant::now() + IDEM_WAIT;
     loop {
-        let claimed: Result<Option<String>, _> = redis::cmd("SET").arg(key).arg(IDEM_BUSY).arg("NX").arg("EX").arg(IDEM_BUSY_SECS).query_async(&mut r).await;
+        let claimed: Result<Option<String>, _> = redis::cmd("SET").arg(key).arg(IDEM_BUSY).arg("NX").arg("EX").arg(busy_secs).query_async(&mut r).await;
         match claimed {
             Ok(None) => {}
             Ok(Some(_)) => return Ok(None),
@@ -5665,5 +5689,84 @@ mod tests {
         let after = sent_replies(&s.db, tid).await;
         drop_send(&s, board, Some(me.id)).await;
         assert_eq!((rows, after, again), (1, 1, Ok(StatusCode::CREATED)));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn db_a_saved_reply_that_cannot_read_its_quote_is_not_sent_twice() {
+        let s = send_state().await;
+        let (board, slug, tid) = send_place(&s.db, "sfq").await;
+        let me = sender(&s.db, "sfq").await;
+        let send = |s: &AppState, headers: &HeaderMap, to: Option<i64>| {
+            let mut body = words("quoting");
+            body.0.reply_to = to;
+            reply(State(s.clone()), headers.clone(), Path((slug.clone(), "here".into())), Me(Some(me.clone())), body)
+        };
+        let quoted = body_of(send(&s, &send_headers(&fresh_id().to_string()), None).await.unwrap()).await["post"]["id"].as_i64();
+        let mut tight = s.clone();
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        tight.db = sqlx::postgres::PgPoolOptions::new().max_connections(1).acquire_timeout(Duration::from_secs(1)).connect(&url).await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&tight.db).await.unwrap();
+        let headers = send_headers(&fresh_id().to_string());
+        let mut hold = s.db.begin().await.unwrap();
+        sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(board).execute(&mut *hold).await.unwrap();
+        let first = tokio::spawn(send(&tight, &headers, quoted));
+        let mut waiting = false;
+        for _ in 0..100 {
+            waiting = sqlx::query_scalar("SELECT wait_event_type IS NOT DISTINCT FROM 'Lock' FROM pg_stat_activity WHERE pid = $1").bind(pid).fetch_one(&s.db).await.unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let pool = tight.db.clone();
+        let taken = tokio::spawn(async move { pool.acquire().await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hold.commit().await.unwrap();
+        let first = first.await.unwrap();
+        let taken = taken.await.unwrap();
+        let again = send(&s, &headers, quoted).await;
+        let rows = sent_replies(&s.db, tid).await;
+        drop_send(&s, board, Some(me.id)).await;
+        assert!(waiting && taken.is_ok(), "the only connection was taken after the commit");
+        assert_eq!(rows, 2, "the quoted reply and one quoting it");
+        let first = body_of(first.expect("a saved reply is not an error")).await;
+        assert_eq!((&first["post"]["replyTo"], &first["post"]["reply"]), (&json!(quoted), &Value::Null));
+        assert_eq!(body_of(again.unwrap()).await, first);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn db_a_reply_slower_than_its_claim_is_not_sent_twice() {
+        let s = send_state().await;
+        let (board, slug, tid) = send_place(&s.db, "sfs").await;
+        let me = sender(&s.db, "sfs").await;
+        let key = format!("board:idem:test:reply:{}", fresh_id());
+        let send = || {
+            let (s, key, slug) = (s.clone(), key.clone(), slug.clone());
+            let poster = poster_from(&HeaderMap::new(), Some(&me), false).unwrap().unwrap();
+            let ip = format!("10.9.{}.{}", rand::random::<u8>(), rand::random::<u8>());
+            tokio::spawn(async move { write_claimed(&s, Some(key), 2, write_reply(s.clone(), slug, "here".into(), poster, ip, false, words("slow").0)).await })
+        };
+        let mut hold = s.db.begin().await.unwrap();
+        sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(board).execute(&mut *hold).await.unwrap();
+        let first = send();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let mut r = s.redis.clone();
+        let held: Option<String> = r.get(&key).await.unwrap();
+        let left: i64 = r.ttl(&key).await.unwrap();
+        let again = send();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        hold.commit().await.unwrap();
+        let (first, again) = (first.await.unwrap(), again.await.unwrap());
+        let rows = sent_replies(&s.db, tid).await;
+        let kept: i64 = r.ttl(&key).await.unwrap();
+        let _: () = r.del(&key).await.unwrap();
+        drop_send(&s, board, Some(me.id)).await;
+        assert_eq!(rows, 1);
+        assert_eq!(first.unwrap(), again.unwrap());
+        assert_eq!(held.as_deref(), Some(IDEM_BUSY));
+        assert!((0..=2).contains(&left), "a dead process frees its key: {left}");
+        assert!(kept > 23 * 60 * 60, "the answer keeps its day: {kept}");
     }
 }
