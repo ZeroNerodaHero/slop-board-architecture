@@ -225,3 +225,5 @@ The site sends a strict Content-Security-Policy (`docs/csp.md`). Cloudflare feat
 - JavaScript detections and Bot Fight Mode's inline script
 
 If Web Analytics is on, either turn it off or add `https://static.cloudflareinsights.com` to `script-src` and `https://cloudflareinsights.com` to `connect-src`. The report-only reports (`csp report ... blocked https://static.cloudflareinsights.com`) show which applies. Changing any of these needs Billy's OK.
+
+`admin.nodentity.xyz` and `blog.nodentity.xyz` keep their strict policy and opt out instead: their pages send `no-transform` in `Cache-Control` (`admin/web/Caddyfile`, `blog/web/Caddyfile`), so Cloudflare adds no beacon and collects no analytics there. Cloudflare doesn't compress a `no-transform` answer either, and caddy's `encode` skips one, so the header is set late (`header >Cache-Control`) with an `encode` of its own after it: caddy compresses the page first and Cloudflare passes that on. `test/edge/admin-blog-html-test.sh` checks both.
