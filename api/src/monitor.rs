@@ -18,6 +18,7 @@ use tokio::task::JoinSet;
 
 use crate::agent::{round, ApiHealth, ApiRun, Container, Link, Sample};
 use crate::github_gate::GitHubGate;
+use crate::monitor_events::Event;
 use crate::monitor_gate::Gate;
 use crate::monitor_starts::{clock_step, Starts};
 use crate::timings;
@@ -29,7 +30,6 @@ const ICON_180: &[u8] = include_bytes!("stats-icon-180.png");
 const STORE_FILE: &str = "monitor.json";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const KEEP_HOURS: usize = 24 * 7;
-const KEEP_EVENTS: usize = 200;
 const KEEP_POLLS: usize = 10;
 const POLL_PATH: &str = "/api/health";
 const AGENT_PATH: &str = "/health";
@@ -248,13 +248,6 @@ struct Hour {
     start: DateTime<Utc>,
     checks: u32,
     failed: u32,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-struct Event {
-    at: DateTime<Utc>,
-    kind: String,
-    text: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -771,10 +764,7 @@ fn apply_as(t: &mut TargetState, who: &str, p: Probe, now: DateTime<Utc>, down_a
 }
 
 fn push_event(t: &mut TargetState, at: DateTime<Utc>, kind: &str, text: String) {
-    t.events.push_back(Event { at, kind: kind.into(), text });
-    while t.events.len() > KEEP_EVENTS {
-        t.events.pop_front();
-    }
+    crate::monitor_events::push(&mut t.events, at, kind, text);
 }
 
 pub(crate) fn human(secs: u64) -> String {
@@ -3563,7 +3553,7 @@ fn view(t: &TargetState) -> Value {
         "uptime_24h": uptime(&t.hours, 24),
         "uptime_7d": uptime(&t.hours, KEEP_HOURS),
         "hours": t.hours.iter().rev().take(24).collect::<Vec<_>>(),
-        "events": t.events.iter().rev().take(30).map(|e| json!({ "at": e.at, "kind": e.kind, "text": e.text, "machine": t.name })).collect::<Vec<_>>(),
+        "events": crate::monitor_events::shown(&t.events).into_iter().map(|e| json!({ "at": e.at, "kind": e.kind, "text": e.text, "machine": t.name })).collect::<Vec<_>>(),
         "errors": t.errors.iter().take(ERRORS_PULL).map(|r| with_machine(r, &t.name)).collect::<Vec<_>>(),
         "errors_status": t.errors_status,
         "errors_at": t.errors_at,
@@ -4528,6 +4518,43 @@ mod tests {
                 assert_eq!(texts(&t[0], "restart").len(), (i >= 150) as usize, "jump {jump}, round {i}");
             }
         }
+    }
+
+    #[test]
+    fn an_outage_stays_on_the_page_and_in_the_file_through_days_of_promotes() {
+        let mut t = TargetState { name: "pc1".into(), ..Default::default() };
+        let mut start = -9000i64;
+        let mut poll = |t: &mut TargetState, now: i64, promotes: i64, up: bool| {
+            if promotes > 0 && now % 480 == 15 {
+                start = now - 5;
+            }
+            let mut p = if up { ok((now - start) as u64, &format!("b{promotes}")) } else { dead() };
+            if let Some(b) = p.body.as_mut() {
+                b["version"] = json!(format!("v{promotes}"));
+            }
+            apply(t, p, at(now), 3);
+        };
+        for i in 0..40 {
+            poll(&mut t, i * 15, 0, !(10..30).contains(&i));
+        }
+        let days = 3;
+        for i in 40..days * 5760i64 {
+            let now = i * 15;
+            for (k, off) in [0, 30, 60, 90, 120].into_iter().enumerate() {
+                for (phase, off) in [("restarting", off), ("done", off + 15)] {
+                    if now % 480 == off {
+                        push_event(&mut t, at(now), "roll", format!("roll api {k}/5 {phase} (instance {k}) abc1234"));
+                    }
+                }
+            }
+            poll(&mut t, now, now / 480, true);
+        }
+        let file: TargetState = serde_json::from_value(serde_json::to_value(&t).unwrap()).unwrap();
+        assert_eq!((texts(&file, "down"), file.events.len()), (vec!["pc1 DOWN: no answer in 5s"], 200));
+        let page = view(&file)["events"].as_array().unwrap().clone();
+        let of = |kind: &str| page.iter().filter(|e| e["kind"] == kind).count();
+        assert_eq!((page.len(), of("down"), of("up")), (30, 1, 2));
+        assert!(page.windows(2).all(|w| w[0]["at"].as_str() >= w[1]["at"].as_str()));
     }
 
     #[test]
