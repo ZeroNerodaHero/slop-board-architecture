@@ -26,6 +26,7 @@ const FOLLOW_BACKOFF: i64 = 6 * 3600;
 const AUTO: &str = "auto";
 const MOVE_SEEN_SECS: i64 = 60;
 const DEPLOY_LOCKED: i32 = 75;
+const LIVE_RECHECKS: u32 = 3;
 const CHECKOUT: &str = include_str!("checkout-release.sh");
 
 pub(crate) struct Seen {
@@ -85,6 +86,8 @@ pub(crate) struct Live {
     pub(crate) held_version: String,
     #[serde(default)]
     pub(crate) held_reason: String,
+    #[serde(default)]
+    pub(crate) rechecks: u32,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -208,6 +211,24 @@ impl Disk {
         }
         higher
     }
+
+    fn check_was_cut_off(&self) -> bool {
+        let (run, Some(main)) = (&self.live, self.current.get("main")) else { return false };
+        let (Some(started), Some(ended)) = (time_of(&run.at), time_of(&main.at)) else { return false };
+        run.action == "started"
+            && vnum(&run.version).is_some()
+            && vnum(&run.from).is_some()
+            && main.settled()
+            && main.by == AUTO
+            && main.version == run.version
+            && ended >= started
+            && chrono::Utc::now() - ended < chrono::TimeDelta::days(1)
+            && time_of(&self.live_check.at).is_none_or(|checked| checked <= started)
+    }
+}
+
+fn time_of(at: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(at).ok().map(|t| t.with_timezone(&chrono::Utc))
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -1232,6 +1253,28 @@ impl Ctl {
         CheckingLive(self.clone())
     }
 
+    pub(crate) fn pick_up_check(self: &Arc<Self>) -> Option<(Live, CheckingLive)> {
+        let run = {
+            let _held = self.hold();
+            let mut disk = self.read_disk();
+            if !disk.check_was_cut_off() || disk.live.rechecks >= LIVE_RECHECKS {
+                return None;
+            }
+            disk.live.rechecks += 1;
+            self.write_disk(&disk);
+            if self.read_disk().live != disk.live {
+                return None;
+            }
+            disk.live
+        };
+        self.marks.lock().unwrap_or_else(|e| e.into_inner()).runner_swap = Some(Instant::now() + RUNNER_SWAP_WAIT);
+        Some((run, self.checking_live()))
+    }
+
+    pub(crate) fn promoted_by_hand(&self) -> Option<String> {
+        self.load().current.get("main").filter(|c| (c.settled() || c.timed_out) && c.by != AUTO).map(|c| if c.timed_out { c.asked.clone() } else { c.version.clone() })
+    }
+
     fn live_checked(&self) -> bool {
         !self.marks.lock().unwrap_or_else(|e| e.into_inner()).checking_live
     }
@@ -1289,12 +1332,26 @@ pub(crate) async fn run_live(ctl: &Arc<Ctl>, version: &str, from: &str, admin: b
     if !ctl.runner_ready() {
         return Promoted::Refused("runner is not configured".into());
     }
-    let turn = if rollback {
-        ctl.runs.clone().lock_owned().await
-    } else {
-        let Ok(turn) = ctl.runs.clone().try_lock_owned() else { return Promoted::Busy };
-        turn
-    };
+    if rollback {
+        return roll_back_unless(ctl, version, from, admin, blog, std::future::ready(None)).await;
+    }
+    let Ok(turn) = ctl.runs.clone().try_lock_owned() else { return Promoted::Busy };
+    run_live_turn(ctl, turn, version, from, admin, blog, false).await
+}
+
+pub(crate) async fn roll_back_unless(ctl: &Arc<Ctl>, version: &str, from: &str, admin: bool, blog: bool, moved: impl std::future::Future<Output = Option<String>>) -> Promoted {
+    if !ctl.runner_ready() {
+        return Promoted::Refused("runner is not configured".into());
+    }
+    let turn = ctl.runs.clone().lock_owned().await;
+    ctl.wait_runner_swap().await;
+    if let Some(on) = moved.await {
+        return Promoted::Replaced(on);
+    }
+    run_live_turn(ctl, turn, version, from, admin, blog, true).await
+}
+
+async fn run_live_turn(ctl: &Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, version: &str, from: &str, admin: bool, blog: bool, rollback: bool) -> Promoted {
     if ctl.running().is_some() {
         return Promoted::Busy;
     }

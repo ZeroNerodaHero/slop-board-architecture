@@ -53,6 +53,7 @@ const BETA_URL: &str = "http://10.66.7.2:14012";
 const LIVE_URL: &str = "https://nodentity.xyz";
 const LIVE_EVERY: Duration = Duration::from_secs(10);
 const LIVE_PAGE_TRIES: u32 = 3;
+const LIVE_BACK_ROUNDS: u32 = 5;
 const STATS_EVERY: Duration = Duration::from_secs(30);
 const NUDGE_EVERY: Duration = Duration::from_secs(10);
 pub(crate) const MAX_FLEET_TARGETS: usize = 20;
@@ -2945,7 +2946,11 @@ async fn beta_pages(client: &reqwest::Client, base: &str) -> Result<(), String> 
 }
 
 async fn live_tick(app: &App, watch: &mut crate::live_follow::Watch) {
-    let (status, version, from, failed) = live_check(app, watch, Utc::now()).await;
+    let checked = live_check(app, watch, Utc::now()).await;
+    live_checked(app, checked);
+}
+
+fn live_checked(app: &App, (status, version, from, failed): (String, String, String, bool)) {
     app.slots.record_live_check(&status, &version, &from);
     if failed {
         log::error!("live follows beta: {status}");
@@ -2965,6 +2970,7 @@ fn live_record(action: &str, version: &str, from: &str, error: &str, services: V
         services,
         held_version: held.0.into(),
         held_reason: held.1.into(),
+        rechecks: 0,
     }
 }
 
@@ -3041,8 +3047,6 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
         return (format!("held {version} ({detail}) until someone promotes it"), version, from, false);
     }
     let services = app.slots.live_plan(diff.admin, diff.blog);
-    let extra = [diff.admin.then_some("admin"), diff.blog.then_some("blog")].into_iter().flatten().collect::<Vec<_>>();
-    let with = if extra.is_empty() { String::new() } else { format!(" with {}", extra.join(" and ")) };
     app.slots.write_live(live_record("started", &version, &from, "", services.clone(), ("", "")));
     let _checking = app.slots.checking_live();
     match crate::slot_ctl::run_live(&app.slots, &version, &from, diff.admin, diff.blog, false).await {
@@ -3064,6 +3068,47 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
         }
         Promoted::Done => {}
     }
+    live_finish(app, version, from, services, false).await
+}
+
+async fn live_pick_up(app: &App, run: crate::slot_ctl::Live) -> (String, String, String, bool) {
+    log::warn!("live follows beta: stats stopped while it checked {}, checking it again ({})", run.version, run.rechecks);
+    let c = &app.cfg.live;
+    let until = Instant::now() + c.settle * c.tries * LIVE_BACK_ROUNDS;
+    while api_health(&app.hooks, &c.live_url).await.is_err() && Instant::now() < until {
+        tokio::time::sleep(c.settle).await;
+    }
+    let until = Instant::now() + c.settle * c.tries;
+    while live_smoke(&app.hooks, c).await.is_err() && Instant::now() < until {
+        tokio::time::sleep(c.settle).await;
+    }
+    live_finish(app, run.version, run.from, run.services, true).await
+}
+
+async fn live_moved(app: &App, version: &str, from: &str) -> Option<String> {
+    if let Some(on) = app.slots.promoted_by_hand() {
+        return Some(on);
+    }
+    if let Some(on) = main_on(app).await.filter(|on| crate::live_follow::newer(on, version)) {
+        return Some(on);
+    }
+    let c = &app.cfg.live;
+    let mut health = api_health(&app.hooks, &c.live_url).await;
+    for _ in 1..LIVE_PAGE_TRIES {
+        if health.is_ok() {
+            break;
+        }
+        tokio::time::sleep(c.settle).await;
+        health = api_health(&app.hooks, &c.live_url).await;
+    }
+    health.ok().as_ref().and_then(health_version).filter(|on| on != version && on != from)
+}
+
+async fn live_finish(app: &App, version: String, from: String, services: Vec<String>, picked_up: bool) -> (String, String, String, bool) {
+    use crate::slot_ctl::Promoted;
+    let (admin, blog) = (services.iter().any(|s| s == "admin-web"), services.iter().any(|s| s == "blog"));
+    let extra = [admin.then_some("admin"), blog.then_some("blog")].into_iter().flatten().collect::<Vec<_>>();
+    let with = if extra.is_empty() { String::new() } else { format!(" with {}", extra.join(" and ")) };
     let why = match live_verify(app, &version).await {
         Ok(()) => {
             app.slots.write_live(live_record("promoted", &version, &from, "", services, ("", "")));
@@ -3076,7 +3121,8 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
         if i > 0 {
             tokio::time::sleep(app.cfg.live.settle).await;
         }
-        back = crate::slot_ctl::run_live(&app.slots, &from, &version, diff.admin, diff.blog, true).await;
+        let moved = async { if picked_up { live_moved(app, &version, &from).await } else { None } };
+        back = crate::slot_ctl::roll_back_unless(&app.slots, &from, &version, admin, blog, moved).await;
         if !matches!(back, Promoted::Busy) {
             break;
         }
@@ -3088,9 +3134,10 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
             (format!("rolled back {version} to {from} ({why})"), version, from, true)
         }
         Promoted::Replaced(on) => {
-            let error = format!("{why}, not rolled back, main is on {on} by now");
+            let kept = if on == version { "promoted again by hand".to_owned() } else { format!("main is on {on} by now") };
+            let error = format!("{why}, not rolled back, {kept}");
             app.slots.write_live(live_record("failed", &version, &from, &error, services, ("", "")));
-            (format!("{version} failed its check ({why}), not rolled back, main is on {on} by now"), version, from, true)
+            (format!("{version} failed its check ({why}), not rolled back, {kept}"), version, from, true)
         }
         other => {
             let e = match other {
@@ -3196,14 +3243,23 @@ async fn stats_loop(app: App) {
     }
 }
 
-async fn live_loop(app: App) {
-    alert_cut_off(&app, "live", app.slots.live_status());
-    let mut watch = crate::live_follow::Watch::default();
-    loop {
-        live_tick(&app, &mut watch).await;
-        tokio::select! {
-            _ = tokio::time::sleep(app.cfg.live.every) => {}
-            _ = app.wake.live.notified() => {}
+fn live_loop(app: App) -> impl std::future::Future<Output = ()> + Send {
+    let cut_off = app.slots.pick_up_check();
+    async move {
+        match cut_off {
+            Some((run, _checking)) => {
+                let checked = live_pick_up(&app, run).await;
+                live_checked(&app, checked);
+            }
+            None => alert_cut_off(&app, "live", app.slots.live_status()),
+        }
+        let mut watch = crate::live_follow::Watch::default();
+        loop {
+            live_tick(&app, &mut watch).await;
+            tokio::select! {
+                _ = tokio::time::sleep(app.cfg.live.every) => {}
+                _ = app.wake.live.notified() => {}
+            }
         }
     }
 }
@@ -3683,16 +3739,6 @@ pub async fn run() -> anyhow::Result<()> {
     tokio::spawn(metrics_loop(app.clone()));
     tokio::spawn(fleet_loop(app.clone(), tracker));
     tokio::spawn(rolls_loop(app.clone()));
-    match (cfg.follow, cfg.versions_from.as_deref().and_then(images_owner), app.slots.runner_ready()) {
-        (false, _, _) => log::info!("STATS_BETA_FOLLOWS_MAIN is off: beta stays where it is put"),
-        (true, None, _) => log::warn!("beta does not follow main: VERSIONS_REPO is off"),
-        (true, _, false) => log::warn!("beta does not follow main: SLOTS_RUNNER_URL or SLOTS_RUNNER_TOKEN is not set"),
-        (true, Some(owner), true) => {
-            app.slots.set_follow(true);
-            log::info!("beta follows main: every new v<n> tag whose images are in {}/{owner} goes to beta, checked every {}s", cfg.registry, FOLLOW_EVERY.as_secs());
-            tokio::spawn(follow_loop(app.clone(), owner));
-        }
-    }
     match (cfg.live.on, app.slots.runner_ready()) {
         (false, _) => log::info!("STATS_LIVE_FOLLOWS_BETA is off: live moves only when someone promotes"),
         (true, false) => log::warn!("live does not follow beta: SLOTS_RUNNER_URL or SLOTS_RUNNER_TOKEN is not set"),
@@ -3703,6 +3749,16 @@ pub async fn run() -> anyhow::Result<()> {
             }
             log::info!("live follows beta: a beta version newer than live, healthy for {}s at {}, is promoted to {}, checked every {}s", crate::live_follow::WINDOW_SECS, cfg.live.beta_url, cfg.live.live_url, cfg.live.every.as_secs());
             tokio::spawn(live_loop(app.clone()));
+        }
+    }
+    match (cfg.follow, cfg.versions_from.as_deref().and_then(images_owner), app.slots.runner_ready()) {
+        (false, _, _) => log::info!("STATS_BETA_FOLLOWS_MAIN is off: beta stays where it is put"),
+        (true, None, _) => log::warn!("beta does not follow main: VERSIONS_REPO is off"),
+        (true, _, false) => log::warn!("beta does not follow main: SLOTS_RUNNER_URL or SLOTS_RUNNER_TOKEN is not set"),
+        (true, Some(owner), true) => {
+            app.slots.set_follow(true);
+            log::info!("beta follows main: every new v<n> tag whose images are in {}/{owner} goes to beta, checked every {}s", cfg.registry, FOLLOW_EVERY.as_secs());
+            tokio::spawn(follow_loop(app.clone(), owner));
         }
     }
     match (cfg.stats_follow, cfg.versions_from.is_some(), app.slots.runner_ready()) {
@@ -4934,6 +4990,7 @@ mod tests {
         node: String,
         node_sticks: usize,
         blips: Vec<(&'static str, StatusCode, usize)>,
+        health_fails_at: Option<usize>,
         asked: Vec<String>,
         answers: std::collections::VecDeque<(bool, u16, u64)>,
     }
@@ -4991,6 +5048,9 @@ mod tests {
                 let hit = {
                     let mut f = s.lock().unwrap();
                     f.asked.push(path.clone());
+                    if path == "/live/api/health" && f.health_fails_at == Some(f.asked.iter().filter(|p| *p == "/live/api/health").count()) {
+                        f.blips.push(("/live/api/health", StatusCode::BAD_GATEWAY, 1));
+                    }
                     f.blips.iter_mut().find(|(p, _, left)| *p == path && *left > 0).map(|(_, code, left)| {
                         *left -= 1;
                         *code
@@ -5679,9 +5739,13 @@ mod tests {
     }
 
     async fn first_news(fake: &Arc<std::sync::Mutex<FakeSite>>) {
-        while !fake.lock().unwrap().asked.iter().any(|p| p == "/live/news") {
+        for _ in 0..5000 {
+            if fake.lock().unwrap().asked.iter().any(|p| p == "/live/news") {
+                return;
+            }
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
+        panic!("/live/news was never asked");
     }
 
     #[tokio::test]
@@ -5917,6 +5981,307 @@ mod tests {
     }
 
     const UNDONE: &str = "v902 rolled back, waits for a newer beta or a promote";
+
+    const BROKEN: (&str, StatusCode, usize) = ("/live/news", StatusCode::BAD_GATEWAY, usize::MAX);
+
+    async fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+        for _ in 0..1500 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(4)).await;
+        }
+        panic!("{what} never came");
+    }
+
+    async fn stop_while_checking(fake: &Arc<std::sync::Mutex<FakeSite>>, app: &App) {
+        let own = app.clone();
+        let check = tokio::spawn(async move { live_tick(&own, &mut ready("v902")).await });
+        first_news(fake).await;
+        check.abort();
+        let _ = check.await;
+        assert_eq!(app.slots.live_status()["last"]["action"].as_str(), Some("started"));
+        assert_eq!(fake.lock().unwrap().live, "v902");
+        assert_eq!(sent_to_main(fake), ["v902 auto"]);
+    }
+
+    async fn cut_off(name: &str, blips: Vec<(&'static str, StatusCode, usize)>) -> (Arc<std::sync::Mutex<FakeSite>>, App, PathBuf, String) {
+        let (fake, mut app, dir) = checked_app(name, vec![BROKEN], 60).await;
+        fake.lock().unwrap().files = vec![file("admin/web/src/app.tsx", "modified")];
+        let base = app.cfg.live.live_url.trim_end_matches("/live").to_owned();
+        slots_again(&mut app, &dir, &base);
+        stop_while_checking(&fake, &app).await;
+        {
+            let mut f = fake.lock().unwrap();
+            f.asked.clear();
+            f.blips = blips;
+        }
+        slots_again(&mut app, &dir, &base);
+        (fake, app, dir, base)
+    }
+
+    async fn restarted(app: &App) -> Value {
+        let running = tokio::spawn(live_loop(app.clone()));
+        let before = app.slots.live_status()["at"].clone();
+        wait_for("the first check after the restart", || app.slots.live_status()["at"] != before).await;
+        running.abort();
+        let _ = running.await;
+        app.slots.live_status()
+    }
+
+    #[tokio::test]
+    async fn a_check_cut_off_by_a_stats_restart_runs_again_and_rolls_a_broken_version_back() {
+        let (hook, posts) = fake_hook().await;
+        let (fake, mut app, dir, _) = cut_off("cut-broken", vec![BROKEN]).await;
+        hooked(&mut app, &dir, &hook);
+        let s = restarted(&app).await;
+        assert_eq!((fake.lock().unwrap().live.as_str(), s["last"]["action"].as_str(), s["last"]["error"].as_str()), ("v901", Some("rolled back"), Some("/news answered 502")));
+        assert_eq!((s["last"]["version"].as_str(), s["last"]["from"].as_str()), (Some("v902"), Some("v901")));
+        assert_eq!(sent_to_main(&fake), ["v902 auto", "v901 auto"]);
+        let back = fake.lock().unwrap().runs[1].clone();
+        assert_eq!((back["rollback"].as_bool(), back["from"].as_str()), (Some(true), Some("v902")));
+        assert!(sent_services(&back).contains(&"admin-web".to_owned()), "admin goes back too");
+        live_tick(&app, &mut ready("v902")).await;
+        assert_eq!(restarted(&app).await["last"]["action"].as_str(), Some("rolled back"));
+        assert_eq!(sent_to_main(&fake).len(), 2, "nothing is sent again, also after another restart");
+        let got = settled(&posts, 1).await;
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("live deploy ROLLED BACK") && got[0].contains("v902 to v901"), "{got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_check_cut_off_by_a_stats_restart_runs_again_and_keeps_a_good_version() {
+        let (hook, posts) = fake_hook().await;
+        let (fake, mut app, dir, _) = cut_off("cut-good", vec![("/live/news", StatusCode::BAD_GATEWAY, 1)]).await;
+        hooked(&mut app, &dir, &hook);
+        let s = restarted(&app).await;
+        assert_eq!((s["last"]["action"].as_str(), s["last"]["version"].as_str(), s["last"]["from"].as_str()), (Some("promoted"), Some("v902"), Some("v901")));
+        assert_eq!(sent_to_main(&fake), ["v902 auto"]);
+        assert!(fake.lock().unwrap().asked.iter().any(|p| p == "/live/api/boards/b/threads"), "every page is asked");
+        assert!(settled(&posts, 0).await.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_check_picked_up_after_a_restart_never_undoes_a_later_promote() {
+        for (i, (by_hand_to, during)) in [("v903", false), ("v903", true), ("v902", true), ("v901", true)].into_iter().enumerate() {
+            let (fake, app, dir, _) = cut_off(&format!("cut-person-{i}"), vec![BROKEN]).await;
+            if !during {
+                promote_by_hand(&app, by_hand_to).await;
+            }
+            let person = async {
+                if during {
+                    first_news(&fake).await;
+                    promote_by_hand(&app, by_hand_to).await;
+                }
+            };
+            let (s, ()) = tokio::join!(restarted(&app), person);
+            assert_eq!(sent_to_main(&fake), ["v902 auto".to_owned(), format!("{by_hand_to} hand")], "{by_hand_to}, during the check: {during}, {s}");
+            assert_eq!(fake.lock().unwrap().live, by_hand_to);
+            if during {
+                assert!(s["last"]["action"] == "failed" && s["last"]["error"].as_str().is_some_and(|e| e.contains("not rolled back")), "{s}");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_check_picked_up_after_a_restart_leaves_a_move_made_outside_stats_alone() {
+        for moved_to in ["v903", "v900"] {
+            let (fake, app, dir, _) = cut_off(&format!("cut-outside-{moved_to}"), vec![BROKEN]).await;
+            fake.lock().unwrap().live = moved_to.into();
+            let s = restarted(&app).await;
+            assert_eq!(sent_to_main(&fake), ["v902 auto"]);
+            assert_eq!((s["last"]["action"].as_str(), s["last"]["error"].as_str()), (Some("failed"), Some(format!("live health says {moved_to}, not rolled back, main is on {moved_to} by now").as_str())));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        let (fake, mut app, dir, _) = cut_off("cut-outside-dead", vec![("/live/api/health", StatusCode::BAD_GATEWAY, usize::MAX)]).await;
+        Arc::get_mut(&mut app.cfg).unwrap().live.tries = 3;
+        app.metrics.lock().await.insert("prod".into(), History { agent: Some(json!({ "pages": { "current": "ccccccc", "version": "v903" } })), ..Default::default() });
+        restarted(&app).await;
+        assert_eq!(sent_to_main(&fake), ["v902 auto"], "the pages name a newer version although its api is down");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_check_that_is_cut_off_again_and_again_is_picked_up_three_times() {
+        let (hook, posts) = fake_hook().await;
+        let (fake, mut app, dir, base) = cut_off("cut-loop", vec![BROKEN]).await;
+        hooked(&mut app, &dir, &hook);
+        for n in 1..=3 {
+            let running = tokio::spawn(live_loop(app.clone()));
+            first_news(&fake).await;
+            running.abort();
+            let _ = running.await;
+            fake.lock().unwrap().asked.clear();
+            assert_eq!(app.slots.live_state().rechecks, n);
+            slots_again(&mut app, &dir, &base);
+        }
+        assert!(settled(&posts, 0).await.is_empty());
+        let s = restarted(&app).await;
+        assert!(!fake.lock().unwrap().asked.iter().any(|p| p == "/live/news"), "the fourth start checks nothing");
+        assert_eq!((s["last"]["action"].as_str(), sent_to_main(&fake).len()), (Some("started"), 1));
+        let got = settled(&posts, 1).await;
+        assert!(got.len() == 1 && got[0].starts_with("live deploy CUT OFF") && got[0].contains("v902"), "{got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn only_a_promote_that_ended_and_was_never_judged_is_picked_up() {
+        let (_, app, dir, base) = cut_off("cut-only", vec![BROKEN]).await;
+        let path = dir.join("slot-state.json");
+        let whole: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let later = (Utc::now() + TimeDelta::seconds(5)).to_rfc3339();
+        let picks = |change: &dyn Fn(&mut Value)| {
+            let mut state = whole.clone();
+            change(&mut state);
+            std::fs::write(&path, state.to_string()).unwrap();
+            let mut again = app.clone();
+            slots_again(&mut again, &dir, &base);
+            let picked = again.slots.pick_up_check().is_some();
+            assert!(again.slots.deploys_idle() || again.slots.beta_replacing(Utc::now(), 0) || picked);
+            picked
+        };
+        assert!(picks(&|_| ()));
+        assert!(picks(&|v| { v["live"].as_object_mut().unwrap().remove("rechecks"); }), "a state file from the build before");
+        let not: [(&str, &dyn Fn(&mut Value)); 9] = [
+            ("a promote still running", &|v| { v["current"]["main"]["pending"] = json!(true); v["current"]["main"]["asked"] = json!("v902"); v["current"]["main"]["version"] = json!(""); }),
+            ("a promote that failed", &|v| v["current"]["main"]["failed"] = json!(true)),
+            ("a promote by a person", &|v| v["current"]["main"]["by"] = json!("billy")),
+            ("another version on main", &|v| v["current"]["main"]["version"] = json!("v903")),
+            ("no main on record", &|v| { v["current"].as_object_mut().unwrap().remove("main"); }),
+            ("a main record from before", &|v| v["current"]["main"]["at"] = json!("2020-01-01T00:00:00+00:00")),
+            ("a run that was judged", &|v| v["live"]["action"] = json!("promoted")),
+            ("a run a later check gave up on", &|v| v["live_check"]["at"] = json!(later)),
+            ("no version to go back to", &|v| v["live"]["from"] = json!("")),
+        ];
+        for (what, change) in not {
+            assert!(!picks(change), "{what}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_picked_up_check_waits_for_a_site_that_is_still_starting() {
+        let (fake, app, dir, _) = cut_off("cut-boot", vec![("/live/api/health", StatusCode::BAD_GATEWAY, 40)]).await;
+        assert!(app.cfg.live.tries < 40);
+        let s = restarted(&app).await;
+        assert_eq!((s["last"]["action"].as_str(), sent_to_main(&fake).len()), (Some("promoted"), 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_picked_up_check_waits_for_pages_that_start_later_than_the_api() {
+        let (fake, app, dir, _) = cut_off("cut-again-1", vec![("/live/api/health", StatusCode::BAD_GATEWAY, 5), ("/live/news", StatusCode::BAD_GATEWAY, 6)]).await;
+        let s = restarted(&app).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(sent_to_main(&fake), ["v902 auto"], "{}", s["status"]);
+    }
+
+    #[tokio::test]
+    async fn a_picked_up_rollback_looks_again_after_it_waited_for_the_runner() {
+        let (fake, app, dir, _) = cut_off("cut-again-2a", vec![BROKEN, ("/run/follow", StatusCode::BAD_GATEWAY, 4)]).await;
+        let person = async {
+            wait_for("the wait for the runner", || fake.lock().unwrap().asked.iter().any(|p| p == "/run/follow")).await;
+            let mut f = fake.lock().unwrap();
+            f.live = "v903".into();
+            f.blips.retain(|(p, _, _)| *p != "/live/news");
+        };
+        let (s, ()) = tokio::join!(restarted(&app), person);
+        let _ = std::fs::remove_dir_all(&dir);
+        let now_on = fake.lock().unwrap().live.clone();
+        assert_eq!((now_on, sent_to_main(&fake)), ("v903".to_owned(), vec!["v902 auto".to_owned()]), "{}", s["status"]);
+    }
+
+    #[tokio::test]
+    async fn a_rollback_stopped_before_the_runner_was_asked_is_picked_up_again() {
+        let (fake, mut app, dir, base) = cut_off("cut-again-2b", vec![BROKEN, ("/run/follow", StatusCode::BAD_GATEWAY, usize::MAX)]).await;
+        let running = tokio::spawn(live_loop(app.clone()));
+        wait_for("the wait for the runner", || fake.lock().unwrap().asked.iter().any(|p| p == "/run/follow")).await;
+        running.abort();
+        let _ = running.await;
+        fake.lock().unwrap().blips = vec![BROKEN];
+        assert_eq!(sent_to_main(&fake), ["v902 auto"], "the runner was never asked");
+        slots_again(&mut app, &dir, &base);
+        let s = restarted(&app).await;
+        let disk = std::fs::read_to_string(dir.join("slot-state.json")).unwrap();
+        let disk: Value = serde_json::from_str(&disk).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((fake.lock().unwrap().live.clone(), s["last"]["action"].as_str()), ("v901".to_owned(), Some("rolled back")), "main {} rechecks {}", disk["current"]["main"], disk["live"]["rechecks"]);
+    }
+
+    #[tokio::test]
+    async fn a_check_cut_off_long_ago_is_not_picked_up() {
+        let (fake, mut app, dir, base) = cut_off("cut-again-4", vec![("/live/news", StatusCode::BAD_GATEWAY, 3)]).await;
+        let path = dir.join("slot-state.json");
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["live"]["at"] = json!((Utc::now() - TimeDelta::days(30)).to_rfc3339());
+        v["current"]["main"]["at"] = json!((Utc::now() - TimeDelta::days(30) + TimeDelta::minutes(5)).to_rfc3339());
+        std::fs::write(&path, v.to_string()).unwrap();
+        slots_again(&mut app, &dir, &base);
+        let s = restarted(&app).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(sent_to_main(&fake), ["v902 auto"], "{}", s["status"]);
+    }
+
+    #[tokio::test]
+    async fn a_promote_by_hand_that_timed_out_is_not_undone_after_a_restart() {
+        let (fake, mut app, dir, base) = cut_off("cut-again-5", vec![BROKEN]).await;
+        app.slots = crate::slot_ctl::ctl(dir.clone(), DEPLOY_TOKEN.into(), format!("{base}/run"), "runner-token-0123456789abcdef0123".into(), Some(app.github.clone()), reqwest::Client::builder().timeout(Duration::from_millis(400)).build().unwrap());
+        app.slots.set_live_on(true);
+        fake.lock().unwrap().answers.extend([(true, 200, 700), (false, 423, 0), (false, 423, 0)]);
+        let person = async {
+            first_news(&fake).await;
+            fake.lock().unwrap().blips = vec![("/live/api/health", StatusCode::BAD_GATEWAY, usize::MAX), BROKEN];
+            let code = by_hand(&app, "v903").await;
+            fake.lock().unwrap().live = "v903".into();
+            (code, fake.lock().unwrap().runs.len())
+        };
+        let (s, got) = tokio::join!(restarted(&app), person);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!sent_to_main(&fake).contains(&"v901 auto".to_owned()), "{got:?} {:?} {}", sent_to_main(&fake), s["status"]);
+    }
+
+    #[tokio::test]
+    async fn one_failed_health_read_does_not_hide_a_newer_version() {
+        let (fake, app, dir, _) = cut_off("cut-again-6", vec![]).await;
+        {
+            let mut f = fake.lock().unwrap();
+            f.live = "v903".into();
+            f.health_fails_at = Some(26);
+        }
+        let s = restarted(&app).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(sent_to_main(&fake), ["v902 auto"], "{}", s["status"]);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_picked_up_when_the_state_file_cannot_be_written() {
+        let (fake, app, dir, _) = cut_off("cut-unwritable", vec![BROKEN]).await;
+        std::fs::create_dir(dir.join("slot-state.json.tmp")).unwrap();
+        assert!(app.slots.pick_up_check().is_none(), "a pick-up that cannot be counted could repeat for ever");
+        assert!(app.slots.deploys_idle());
+        assert_eq!(sent_to_main(&fake), ["v902 auto"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn no_beta_deploy_or_stats_swap_starts_while_a_check_is_picked_up() {
+        let (fake, app, dir, _) = cut_off("cut-holds", vec![BROKEN]).await;
+        app.slots.set_follow(true);
+        let picked_up = live_loop(app.clone());
+        assert!(!app.slots.deploys_idle(), "held before the loop first runs");
+        assert!(matches!(crate::slot_ctl::follow_main(&app.slots, "v903").await, crate::slot_ctl::Followed::Busy));
+        assert!(matches!(crate::slot_ctl::ask_stats(&app.slots, "v903", "v902", vec![]).await, crate::slot_ctl::StatsAsked::Busy));
+        let running = tokio::spawn(picked_up);
+        wait_for("the rollback", || app.slots.live_status()["last"]["action"] == "rolled back").await;
+        wait_for("the end of the check", || app.slots.deploys_idle()).await;
+        running.abort();
+        assert_eq!(fake.lock().unwrap().live, "v901");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[tokio::test]
     async fn a_rollback_by_hand_holds_until_beta_has_a_newer_version() {
