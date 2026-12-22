@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
@@ -9,6 +11,8 @@ use crate::timings::Redis;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::PgPool;
+use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::time::{timeout_at, Instant};
 use uuid::Uuid;
 
 use crate::auth::{Account, Me};
@@ -20,6 +24,11 @@ const TEXT_CHARS: usize = 140;
 const MENTION_CHARS: usize = 120;
 const MENTION_WINDOW_SECS: i64 = 30;
 const MENTIONS_PER_PAIR: i64 = 1;
+const CHAT_ROWS_LIMIT: Duration = Duration::from_secs(5);
+const CHAT_ROWS_AT_ONCE: usize = 2;
+
+static CHAT_ROWS: Semaphore = Semaphore::const_new(CHAT_ROWS_AT_ONCE);
+static ROOM_TURNS: [Semaphore; 64] = [const { Semaphore::const_new(1) }; 64];
 
 fn not_logged_in() -> ApiError {
     ApiError::new(StatusCode::UNAUTHORIZED, "not logged in")
@@ -336,13 +345,28 @@ pub(crate) async fn channel_line_sealed(db: &PgPool, redis: &Redis, server: &str
     }
 }
 
+async fn chat_rows_turn(room: &str, until: Instant) -> Option<[SemaphorePermit<'static>; 2]> {
+    let mut hash = DefaultHasher::new();
+    room.hash(&mut hash);
+    let turns = &ROOM_TURNS[hash.finish() as usize % ROOM_TURNS.len()];
+    let turn = timeout_at(until, turns.acquire()).await.ok()?.ok()?;
+    let slot = timeout_at(until, CHAT_ROWS.acquire()).await.ok()?.ok()?;
+    Some([turn, slot])
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, actor: Uuid, text: &str, admins: &[Uuid], told: &[Uuid], sealed: bool) -> Result<(), ApiError> {
-    let Some(actor) = actor_by_id(db, actor).await? else { return Ok(()) };
     let room = room_of(server, channel);
+    let until = Instant::now() + CHAT_ROWS_LIMIT;
+    let Some(_turn) = chat_rows_turn(&room, until).await else {
+        log::warn!("notify: a line in {room}: the inbox rows waited too long");
+        return Ok(());
+    };
+    let Some(actor) = actor_by_id(db, actor).await? else { return Ok(()) };
     let words: String = text.chars().take(TEXT_CHARS).collect();
-    let mut tx = db.begin().await?;
-    let held: Option<i32> = sqlx::query_scalar("SELECT 1 FROM channels WHERE server = $1 AND name = $2 AND kind = 'text' FOR UPDATE").bind(server).bind(channel).fetch_optional(&mut *tx).await?;
+    let left = until.saturating_duration_since(Instant::now()).as_millis().max(1);
+    let mut tx = db.begin_with(format!("BEGIN; SET LOCAL statement_timeout = {left}")).await?;
+    let held: Option<i32> = sqlx::query_scalar("SELECT 1 FROM channels WHERE server = $1 AND name = $2 AND kind = 'text' FOR NO KEY UPDATE").bind(server).bind(channel).fetch_optional(&mut *tx).await?;
     if held.is_none() {
         return Ok(());
     }

@@ -440,6 +440,8 @@ channels power (an owner, a site admin). → the pin, as the list has it; the sa
 pinned already. 401 nobody, 404 `no such channel` (or one this login does not see), 403
 without the power, 400 `bad id`, 404 `no such line` (not this channel's, or long gone),
 400 at `MAX_PINS`. A `pin` fact (`channel`, `id`) to every open room that sees the channel.
+The channel's row is locked `FOR UPDATE`, not the weaker lock of the inbox rows (`notifications.md`): a delete of the
+line has to wait for the pin, or the pin outlives its line.
 
 `async fn unpin`: `DELETE /api/groups/:group/channels/:channel/pins/:message`: unpin it. 204, also when it was
 not pinned. The channels power; 401, 403, 404 and 400 `bad id` as for a pin. An `unpin`
