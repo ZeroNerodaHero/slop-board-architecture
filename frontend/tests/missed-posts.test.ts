@@ -360,3 +360,78 @@ test('a reply made while the socket was down arrives even when a cache answers t
   await connect()
   assert.deepEqual(shown, [op, op + 1, op + 2])
 })
+
+function tellNewest() {
+  for (const topic of topics) {
+    const found = truth(topic)
+    if (found) hear({ type: 'newest', topic, ...found })
+  }
+}
+
+test('replies lost while the socket stayed open arrive once the page is told it fell behind, even after a later one', async () => {
+  const op = posts.get(slug)![0]!
+  draw(Thread, { slug })
+  await connect()
+  live(slug, op + 1)
+  await rest()
+  posts.set(slug, [op, op + 1, op + 2, op + 3])
+  hear({ type: 'behind' })
+  live(slug, op + 4)
+  await rest()
+  assert.deepEqual(shown, [op, op + 1, op + 4])
+  assert.equal(asked.length, 1)
+  tellNewest()
+  await rest()
+  assert.deepEqual(shown, [op, op + 1, op + 2, op + 3, op + 4])
+  assert.equal(seen().length, 1)
+  live(slug, op + 5)
+  tellNewest()
+  await rest()
+  assert.equal(asked.length, 2)
+})
+
+test('falling behind with nothing of the page lost asks for nothing', async () => {
+  const op = posts.get(slug)![0]!
+  draw(Thread, { slug })
+  await connect()
+  live(slug, op + 1)
+  hear({ type: 'behind' })
+  tellNewest()
+  await rest()
+  assert.deepEqual(shown, [op, op + 1])
+  assert.equal(asked.length, 1)
+})
+
+test('falling behind again over the same post does not ask again, a newer post does', async () => {
+  const op = posts.get(slug)![0]!
+  draw(List)
+  await connect()
+  broken = (url) => url.searchParams.has('seen')
+  posts.set('late', [op + 5])
+  for (let i = 0; i < 3; i++) {
+    hear({ type: 'behind' })
+    tellNewest()
+    await rest()
+  }
+  assert.equal(seen().length, 1)
+  assert.equal(failure, null)
+  broken = null
+  posts.set('later', [op + 6])
+  hear({ type: 'behind' })
+  tellNewest()
+  await rest()
+  assert.equal(seen().length, 2)
+  assert.deepEqual(cards.map((item) => item.slug), ['later', 'late', slug])
+})
+
+test('the home feed gets what was lost while the socket stayed open', async () => {
+  const op = posts.get(slug)![0]!
+  draw(Home)
+  await connect()
+  posts.set(slug, [op, op + 1])
+  hear({ type: 'behind' })
+  tellNewest()
+  await rest()
+  assert.deepEqual(shown, [op + 1, op])
+  assert.deepEqual(asked, ['/api/feed', `/api/feed?seen=${op + 1}`])
+})

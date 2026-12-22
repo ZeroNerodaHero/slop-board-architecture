@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai'
 import { useCallback, useEffect, useRef } from 'react'
 
 import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
-import { asking, framed, newestIs, newestKnown, newLink, takeGap } from '@/app/board/newest'
+import { asking, fellBehind, framed, newestIs, newestKnown, newLink, takeGap } from '@/app/board/newest'
 import { appendPosts, bumpCards, dropFeedPost, dropPost, findPost, framedSince, keepHeld, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards } from '@/app/board/patch'
 import { everyThread, freshRound, sharedThreads } from '@/app/board/lists'
 import { ASKS_KEY, type GetAsksResponse } from '@/contracts/ask'
@@ -17,7 +17,7 @@ import { meAtom } from '@/infra/atoms/auth-atoms'
 import { eventsPhaseAtom, holdTopic, onEvents } from '@/infra/events'
 import type { ServerFrame } from '@/infra/frames'
 import { queryClient } from '@/infra/query-client'
-import { listenTopic, rtFresh } from '@/infra/rt/client'
+import { listenTopic, onRtFrame, rtFresh } from '@/infra/rt/client'
 import type { RtFrame } from '@/infra/rt/wire'
 import { store } from '@/infra/store'
 
@@ -390,6 +390,9 @@ function onBoardFrames(take: (frame: ServerFrame) => void, board = '', slug = ''
     newLink()
     queueMicrotask(() => rtFresh(...topics))
   }
+  const lost = onRtFrame((frame) => {
+    if (frame.type === 'behind') fellBehind()
+  })
   let opened = store.get(eventsPhaseAtom) === 'open'
   if (opened) askNewest()
   const off = onEvents((frame) => {
@@ -404,6 +407,7 @@ function onBoardFrames(take: (frame: ServerFrame) => void, board = '', slug = ''
   })
   return () => {
     off()
+    lost()
     for (const release of [...quiet, ...releases]) release()
   }
 }
