@@ -16,7 +16,9 @@ use crate::slots::{self, Ask, Deny, Flag, Plan, Who};
 
 const WINDOW: i64 = 600;
 const MAX_HITS: usize = 60;
+const MAX_ALL: usize = 240;
 const AUDIT_KEEP: usize = 500;
+const TOO_MANY: &str = "too many tries";
 const BODY: usize = 4096;
 pub(crate) const FOLLOWER: &str = "beta";
 const FOLLOW_BACKOFF: i64 = 6 * 3600;
@@ -33,6 +35,8 @@ pub(crate) type Released = Arc<dyn Fn(String) -> std::pin::Pin<Box<dyn std::futu
 
 pub(crate) type Landed = Arc<dyn Fn(String, String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>> + Send + Sync>;
 
+type Hits = Arc<Mutex<HashMap<String, Vec<i64>>>>;
+
 #[derive(Clone)]
 pub(crate) struct Ctl {
     dir: PathBuf,
@@ -43,7 +47,9 @@ pub(crate) struct Ctl {
     http: reqwest::Client,
     released: Arc<std::sync::OnceLock<Released>>,
     landed: Arc<std::sync::OnceLock<Landed>>,
-    limits: Arc<Mutex<HashMap<String, Vec<i64>>>>,
+    views: Hits,
+    tries: Hits,
+    failed: Hits,
     disk: Arc<Mutex<()>>,
     runs: Arc<tokio::sync::Mutex<()>>,
     marks: Arc<Mutex<Marks>>,
@@ -334,9 +340,9 @@ impl Ctl {
         raw.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
     }
 
-    fn charge(&self, keys: &[(&str, usize)]) -> bool {
+    fn charge(hits: &Hits, keys: &[(&str, usize)]) -> bool {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-        let mut map = self.limits.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = hits.lock().unwrap_or_else(|e| e.into_inner());
         map.retain(|_, hits| {
             hits.retain(|t| now.saturating_sub(*t) < WINDOW);
             !hits.is_empty()
@@ -354,11 +360,15 @@ impl Ctl {
     }
 
     fn allow_view(&self, ip: &str) -> bool {
-        self.charge(&[(ip, 600)])
+        Self::charge(&self.views, &[(ip, 600)])
     }
 
     fn allow_change(&self, ip: &str) -> bool {
-        self.charge(&[(ip, MAX_HITS), ("*", 240)])
+        Self::charge(&self.tries, &[(ip, MAX_HITS), ("*", MAX_ALL)])
+    }
+
+    fn allow_failed(&self, ip: &str) -> bool {
+        Self::charge(&self.failed, &[(ip, MAX_HITS), ("*", MAX_ALL)])
     }
 }
 
@@ -396,6 +406,18 @@ fn refuse(deny: Deny) -> (StatusCode, Json<Value>) {
     (deny.status(), Json(json!({ "error": deny.message() })))
 }
 
+fn too_many() -> (StatusCode, Json<Value>) {
+    (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": TOO_MANY })))
+}
+
+fn refuse_stranger(ctl: &Ctl, ip: &str) -> (StatusCode, Json<Value>) {
+    if !ctl.allow_failed(ip) {
+        return too_many();
+    }
+    log::warn!("slots refused a change without a sign-in from {ip:.64}");
+    refuse(Deny::Auth)
+}
+
 fn event_from(id: u64, plan: &Plan, by: &str, ip: &str, status: &str, error: &str, duration_ms: u64) -> Event {
     Event {
         id,
@@ -431,12 +453,8 @@ fn service_rows(flags: &std::collections::BTreeMap<String, Flag>) -> Vec<Value> 
 }
 
 async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let ip = crate::auth::client_ip(&headers);
-    if !ctl.allow_view(&ip) {
-        return Err((StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "too many tries" }))));
-    }
     if !can_view(&ctl, &headers) {
-        return Err(refuse(Deny::Auth));
+        return Err(if ctl.allow_view(&crate::auth::client_ip(&headers)) { refuse(Deny::Auth) } else { too_many() });
     }
     let running = ctl.running();
     let disk = ctl.load();
@@ -482,17 +500,22 @@ async fn promote(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<J
 }
 
 async fn flags(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Json<FlagsBody>, axum::extract::rejection::JsonRejection>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let Json(body) = body.map_err(|_| Deny::Service).map_err(refuse)?;
     let ip = crate::auth::client_ip(&headers);
-    if !ctl.allow_change(&ip) {
-        ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![] }, "anon", &ip, "denied", "too many tries", 0));
-        return Err((StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "too many tries" }))));
-    }
     let Some(who) = caller(&ctl, &headers) else {
-        ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![] }, "anon", &ip, "denied", Deny::Auth.message(), 0));
-        return Err(refuse(Deny::Auth));
+        return Err(refuse_stranger(&ctl, &ip));
     };
     let by = match &who { Caller::Owner(n) => n.clone(), Caller::Token => "token".into() };
+    if !ctl.allow_change(&ip) {
+        ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![] }, &by, &ip, "denied", TOO_MANY, 0));
+        return Err(too_many());
+    }
+    let body = match body.map_err(|_| Deny::Service) {
+        Ok(Json(body)) => body,
+        Err(deny) => {
+            ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![] }, &by, &ip, "denied", deny.message(), 0));
+            return Err(refuse(deny));
+        }
+    };
     let pairs: Vec<(&str, bool, bool)> = body.services.iter().map(|s| (s.service.as_str(), s.ai, s.promote)).collect();
     let plan = match slots::decide(Some(who_of(&who)), Ask::Flags { changes: &pairs }, &ctl.load().flags) {
         Ok(plan) => plan,
@@ -518,15 +541,14 @@ async fn flags(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Jso
 async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, redeploy: bool, ask: impl for<'a> FnOnce(&'a B) -> Ask<'a>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let arrived = ctl.mark_now();
     let ip = crate::auth::client_ip(headers);
-    if !ctl.allow_change(&ip) {
-        ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![] }, "anon", &ip, "denied", "too many tries", 0));
-        return Err((StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "too many tries" }))));
-    }
     let Some(who) = caller(ctl, headers) else {
-        ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![] }, "anon", &ip, "denied", Deny::Auth.message(), 0));
-        return Err(refuse(Deny::Auth));
+        return Err(refuse_stranger(ctl, &ip));
     };
     let by = match &who { Caller::Owner(n) => n.clone(), Caller::Token => "token".into() };
+    if !ctl.allow_change(&ip) {
+        ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![] }, &by, &ip, "denied", TOO_MANY, 0));
+        return Err(too_many());
+    }
     let body = match body {
         Ok(body) => body,
         Err(deny) => {
@@ -811,7 +833,7 @@ impl Ctl {
 }
 
 pub(crate) fn ctl(dir: PathBuf, token: String, runner_url: String, runner_token: String, github: Option<Arc<GitHubGate>>, http: reqwest::Client) -> Arc<Ctl> {
-    Arc::new(Ctl { dir, token, runner_url, runner_token, github, http, released: Arc::default(), landed: Arc::default(), limits: Arc::default(), disk: Arc::default(), runs: Arc::default(), marks: Arc::default(), follow: Arc::default() })
+    Arc::new(Ctl { dir, token, runner_url, runner_token, github, http, released: Arc::default(), landed: Arc::default(), views: Arc::default(), tries: Arc::default(), failed: Arc::default(), disk: Arc::default(), runs: Arc::default(), marks: Arc::default(), follow: Arc::default() })
 }
 
 #[cfg(test)]
@@ -2432,6 +2454,120 @@ mod tests {
             }
         }
         assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn try_from(base: &str, path: &str, ip: &str, auth: Option<(&str, &str)>, body: Value) -> (StatusCode, Value) {
+        let mut req = http().post(format!("{base}{path}")).header("x-forwarded-for", ip).json(&body);
+        if let Some((name, value)) = auth {
+            req = req.header(name, value);
+        }
+        let res = req.send().await.unwrap();
+        let status = StatusCode::from_u16(res.status().as_u16()).unwrap();
+        (status, res.json().await.unwrap_or(Value::Null))
+    }
+
+    fn owner_gate() -> (Arc<GitHubGate>, String) {
+        let gate = GitHubGate::new(crate::github_gate::Config::from_vars(Some("id".into()), Some("secret".into()), Some("7".into()), None));
+        let token = crate::github_gate::open_for_test(&gate, None, 7, "owner");
+        (Arc::new(gate), format!("{}={token}", crate::github_gate::COOKIE))
+    }
+
+    #[tokio::test]
+    async fn tries_without_a_sign_in_never_reach_the_deploy_audit() {
+        let dir = test_dir("anon-audit");
+        let (runner, hits) = counting_runner(Duration::ZERO).await;
+        let base = listen(app(dir.clone(), &runner)).await;
+        let good = Some(("authorization", "Bearer 0123456789abcdef"));
+        let (status, body) = try_from(&base, "/api/monitor/slots/deploy", "203.0.113.9", good, json!({ "slot": "beta", "version": "v12" })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let before = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
+        let mut seen = [0, 0];
+        for n in 0..90 {
+            let (path, body) = match n % 3 {
+                0 => ("deploy", json!({ "slot": "beta", "version": "v13" })),
+                1 => ("promote", json!({ "version": "v13" })),
+                _ => ("flags", json!({ "services": [] })),
+            };
+            let wrong = (n % 2 == 0).then_some(("authorization", "Bearer 0123456789abcdee"));
+            let (status, _) = try_from(&base, &format!("/api/monitor/slots/{path}"), "198.51.100.1", wrong, body).await;
+            match status {
+                StatusCode::UNAUTHORIZED => seen[0] += 1,
+                StatusCode::TOO_MANY_REQUESTS => seen[1] += 1,
+                other => panic!("{n} {path}: {other}"),
+            }
+        }
+        assert_eq!(seen, [60, 30]);
+        assert!(std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap() == before, "a try without a sign-in changed the audit");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn strangers_never_use_up_the_tries_of_the_owner_or_the_token() {
+        let dir = test_dir("anon-cap");
+        let (runner, _) = counting_runner(Duration::ZERO).await;
+        let (gate, cookie) = owner_gate();
+        let ctl = ctl(dir.clone(), "0123456789abcdef".into(), runner, "runner-token-0123456789abcdef0123".into(), Some(gate), reqwest::Client::new());
+        let base = listen(routes(ctl.clone())).await;
+        for n in 0..260 {
+            let (status, _) = try_from(&base, "/api/monitor/slots/deploy", &format!("198.51.100.{}", n % 5), None, json!({ "slot": "beta", "version": "v12" })).await;
+            assert_eq!(status, if n < 240 { StatusCode::UNAUTHORIZED } else { StatusCode::TOO_MANY_REQUESTS }, "{n}");
+        }
+        let now = chrono::Utc::now().timestamp();
+        ctl.views.lock().unwrap().extend((0..10_000).map(|n| (format!("view-{n}"), vec![now])));
+        let owner = Some(("cookie", cookie.as_str()));
+        let token = Some(("authorization", "Bearer 0123456789abcdef"));
+        for ip in ["203.0.113.9", "198.51.100.1"] {
+            let (status, body) = try_from(&base, "/api/monitor/slots/promote", ip, owner, json!({ "version": "v12" })).await;
+            assert_eq!(status, StatusCode::OK, "{ip} {body}");
+            let (status, body) = try_from(&base, "/api/monitor/slots/flags", ip, owner, json!({ "services": [{ "service": "blog", "ai": true, "promote": false }] })).await;
+            assert_eq!(status, StatusCode::OK, "{ip} {body}");
+            let (status, body) = try_from(&base, "/api/monitor/slots/deploy", ip, token, json!({ "slot": "beta", "version": "v12", "redeploy": true })).await;
+            assert_eq!(status, StatusCode::OK, "{ip} {body}");
+            for (name, value) in [owner.unwrap(), token.unwrap()] {
+                let res = http().get(format!("{base}/api/monitor/slots")).header("x-forwarded-for", ip).header(name, value).send().await.unwrap();
+                assert_eq!(res.status(), reqwest::StatusCode::OK, "{ip} reads with {name}");
+            }
+        }
+        let res = http().get(format!("{base}/api/monitor/slots")).header("x-forwarded-for", "198.51.100.77").send().await.unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::TOO_MANY_REQUESTS);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_malformed_change_is_signed_in_and_counted_like_any_other() {
+        let dir = test_dir("malformed");
+        let base = listen(app(dir.clone(), "http://127.0.0.1:9")).await;
+        for path in ["deploy", "promote", "flags"] {
+            let (status, _) = try_from(&base, &format!("/api/monitor/slots/{path}"), "198.51.100.1", None, json!({ "nope": 1 })).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+        }
+        assert!(!dir.join("slot-audit.jsonl").exists());
+        let good = Some(("authorization", "Bearer 0123456789abcdef"));
+        for n in 0..61 {
+            let (status, _) = try_from(&base, "/api/monitor/slots/flags", "203.0.113.9", good, json!({ "nope": 1 })).await;
+            assert_eq!(status, if n < 60 { StatusCode::BAD_REQUEST } else { StatusCode::TOO_MANY_REQUESTS }, "{n}");
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap().lines().count(), 61);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn signed_in_tries_keep_their_own_cap_and_their_audit_line() {
+        let dir = test_dir("signed-cap");
+        let base = listen(app(dir.clone(), "http://127.0.0.1:9")).await;
+        let good = Some(("authorization", "Bearer 0123456789abcdef"));
+        for n in 0..61 {
+            let (status, body) = try_from(&base, "/api/monitor/slots/deploy", "203.0.113.9", good, json!({ "slot": "beta", "version": "bad" })).await;
+            assert_eq!(status, if n < 60 { StatusCode::BAD_REQUEST } else { StatusCode::TOO_MANY_REQUESTS }, "{n} {body}");
+        }
+        let (status, _) = try_from(&base, "/api/monitor/slots/deploy", "203.0.113.10", None, json!({ "slot": "beta", "version": "v12" })).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
+        assert_eq!(audit.lines().count(), 61);
+        let last: Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
+        assert_eq!((last["by"].as_str(), last["error"].as_str()), (Some("token"), Some("too many tries")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
