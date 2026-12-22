@@ -257,7 +257,7 @@ check_credential_helper() {
 
 keep_sudo_alive() {
   sudo -v || die "sudo is needed for docker"
-  ( while kill -0 $$ 2>/dev/null; do sudo -n true 2>/dev/null; sleep 60; done ) &
+  ( while kill -0 $$ 2>/dev/null; do sudo -n true 2>/dev/null; sleep 60; done ) 9>&- &
 }
 
 ensure_compose() {

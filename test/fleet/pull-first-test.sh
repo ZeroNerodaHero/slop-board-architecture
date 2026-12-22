@@ -25,7 +25,8 @@ last="${*: -1}"
 case " $* " in
   " image inspect "*) [ -e "$S/have-$(printf '%s' "$last" | tr '/:' '__')" ] && exit 0; exit 1 ;;
   *" compose pull "*) [ -e "$S/nopull-$last" ] && { echo "manifest unknown" >&2; exit 1; }; exit 0 ;;
-  " pull "*) case "$last" in *:"$(cat "$S/hold" 2>/dev/null)") touch "$S/held"; while [ ! -e "$S/go" ]; do sleep 0.1; done ;; esac
+  " pull "*) [ -e "$S/slowpull" ] && sleep 5
+    case "$last" in *:"$(cat "$S/hold" 2>/dev/null)") touch "$S/held"; while [ ! -e "$S/go" ]; do sleep 0.1; done ;; esac
     case "$last" in *nodentity-api:*) [ -e "$S/nopull-api" ] && exit 1 ;; *nodentity-pages:*) [ -e "$S/nopull-pages" ] && exit 1 ;; esac; exit 0 ;;
   " ps -aq "*) echo cid; exit 0 ;;
   " inspect -f {{.Config.Image}} "*) echo "ghcr.io/o/nodentity-api:v810"; exit 0 ;;
@@ -274,6 +275,22 @@ if command -v flock >/dev/null 2>&1; then
   is_eq "and nothing ran" "$(wc -l < "$D/log" | tr -d ' ')" 0
   exec 8>&-
   apply promote main v810 frontend >/dev/null 2>&1 || bad "the lock is free again"
+  printf 'SLOTS_NODE_SSH=node1\nSLOTS_NODE_DIR=STREAM/x\nIMAGES=ghcr.io/o\n' > "$A/.env"
+  reset slowpull
+  code=0; apply promote main v810 frontend >/dev/null 2>&1 || code=$?
+  is_eq "a promote the node refuses fails" "$code" 1
+  for _ in $(seq 1 50); do grep -q 'pull -q' "$D/log" && break; sleep 0.1; done
+  has "while the edge still pulls" "$(cat "$D/log")" "pull -q ghcr.io/o/nodentity-pages:v810"
+  code=0; flock -n "$A/.deploy.lock" true || code=$?
+  is_eq "and that pull does not keep the deploy lock" "$code" 0
+  printf 'SLOTS_NODE_SSH=node1\nSLOTS_NODE_DIR=STREAM/x\n' > "$A/.env"
+  mkdir -p "$D/sleepbin"
+  printf '#!/bin/sh\necho "$1" >> "%s"\nexec /bin/sleep 5\n' "$D/slept" > "$D/sleepbin/sleep"
+  chmod +x "$D/sleepbin/sleep"
+  code=0; PATH="$D/sleepbin:$D/sudobin:$PATH" FAKE_SUDO_LOG="$D/sudo.log" bash -c '. "$1/fns.sh"; exec 9>"$2"; flock -n 9; keep_sudo_alive; until [ -s "$1/slept" ]; do /bin/sleep 0.1; done' _ "$D" "$D/hand.lock" >/dev/null 2>&1 || code=$?
+  is_eq "a deploy by hand that keeps sudo alive ends" "$code" 0
+  code=0; flock -n "$D/hand.lock" true || code=$?
+  is_eq "and what it leaves behind does not keep the deploy lock" "$code" 0
 else
   echo "  skip the deploy lock checks: no flock here"
 fi

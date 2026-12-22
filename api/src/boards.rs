@@ -4555,7 +4555,12 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn admin_lists_include_archived_and_removed() {
-        let s = admin_state().await;
+        let mut s = admin_state().await;
+        let shared = s.db.clone();
+        let own = format!("admin_lists_{}", &crate::github_gate::random_hex()[..16]);
+        sqlx::query(&format!("CREATE DATABASE {own}")).execute(&shared).await.unwrap();
+        s.db = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect_with(shared.connect_options().as_ref().clone().database(&own)).await.unwrap();
+        crate::schema::ensure(&s.db).await.unwrap();
         let db = s.db.clone();
         let run = std::process::id();
         let slug = format!("adm{run}");
@@ -4662,6 +4667,8 @@ mod tests {
         sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(image).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&db).await.unwrap();
+        db.close().await;
+        sqlx::query(&format!("DROP DATABASE {own}")).execute(&shared).await.unwrap();
     }
 
     #[tokio::test]
