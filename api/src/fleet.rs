@@ -1306,14 +1306,9 @@ fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, ips
 
 async fn sync_caddy(app: &App) {
     let Some(took) = push_caddy(app).await else { return };
-    let over = {
-        let mut failing = app.caddy_failing.lock().unwrap_or_else(|e| e.into_inner());
-        let since = failing.as_ref().map_or_else(now, |f| f.since);
-        std::mem::replace(&mut *failing, took.err().map(|why| CaddyFailing { since, why })).filter(|_| failing.is_none())
-    };
-    if let Some(was) = over {
-        log::info!("caddy takes fleet's changes again, after {}s of: {}", now() - was.since, was.why);
-    }
+    let mut failing = app.caddy_failing.lock().unwrap_or_else(|e| e.into_inner());
+    let since = failing.as_ref().map_or_else(now, |f| f.since);
+    *failing = took.err().map(|why| CaddyFailing { since, why });
 }
 
 async fn push_caddy(app: &App) -> Option<Result<(), String>> {
