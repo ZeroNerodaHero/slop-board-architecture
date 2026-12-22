@@ -1,11 +1,11 @@
 import { type QueryKey, type UseQueryResult, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
 import { asking, fellBehind, framed, newestIs, newestKnown, newLink, takeGap } from '@/app/board/newest'
 import { appendPosts, bumpCards, dropFeedPost, dropPost, findPost, framedSince, keepHeld, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards } from '@/app/board/patch'
-import { everyThread, freshRound, sharedThreads } from '@/app/board/lists'
+import { askEarly, dropEarly, everyThread, freshRound, sharedThreads } from '@/app/board/lists'
 import { ASKS_KEY, type GetAsksResponse } from '@/contracts/ask'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
 import { getFeed, type GetFeedResponse } from '@/contracts/get-feed'
@@ -224,6 +224,15 @@ export function useEveryBoardThreads(boards: readonly Board[]) {
   return useQueries({ queries: boards.map((board) => threadsQuery(board.slug, true, firstFill)), combine })
 }
 
+export function useThreadsEarly(listed: boolean) {
+  const [waits] = useState(!listed)
+  useEffect(() => {
+    if (!waits) return
+    askEarly()
+    return dropEarly
+  }, [waits])
+}
+
 export function useArchive(board: string, on: boolean) {
   const query = useInfiniteQuery({
     queryKey: boardKeys.archive(board),
@@ -402,6 +411,7 @@ function onBoardFrames(take: (frame: ServerFrame) => void, board = '', slug = ''
     }
     if (frame.phase !== 'open') return
     askNewest()
+    if (opened) dropEarly()
     if (opened) for (const queryKey of [boardKeys.boards, boardKeys.board, boardKeys.filters]) void queryClient.invalidateQueries({ queryKey })
     opened = true
   })
@@ -440,6 +450,7 @@ export function removedFrame(frame: ServerFrame): number | null {
 
 function stateFrame(frame: ServerFrame) {
   if (frame.type !== 'board_thread_state') return
+  dropEarly()
   queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), (cards) => stateCards(cards, frame))
   queryClient.setQueryData<ThreadPages>(boardKeys.thread(frame.board, frame.slug), (data) => markThread(data, { archived: frame.archived, closed: frame.closed }))
 }

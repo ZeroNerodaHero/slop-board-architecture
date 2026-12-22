@@ -9,6 +9,14 @@ interface Ask {
   answer: (page: FirstPage | null) => void
 }
 
+interface Early {
+  pages: Promise<GetBoardThreadsResponse | null>
+  goodUntil: number
+}
+
+const EARLY_FRESH_MS = 5000
+
+let early: Early | null = null
 let asks: Ask[] = []
 const tried = new Set<string>()
 
@@ -33,15 +41,34 @@ function firstPages(): Promise<GetBoardThreadsResponse | null> {
     .catch(() => null)
 }
 
+export function askEarly() {
+  const asked: Early = { pages: firstPages(), goodUntil: Infinity }
+  early = asked
+  void asked.pages.then((pages) => {
+    asked.goodUntil = pages ? Date.now() + EARLY_FRESH_MS : 0
+  })
+}
+
+export function dropEarly() {
+  early = null
+}
+
+function takeEarly(): Early['pages'] | null {
+  const held = early
+  early = null
+  return held && Date.now() < held.goodUntil ? held.pages : null
+}
+
 function flush() {
   const batch = asks
   asks = []
-  if (batch.length < 2) {
+  const held = takeEarly()
+  if (!held && batch.length < 2) {
     for (const ask of batch) ask.answer(null)
     return
   }
   for (const ask of batch) tried.add(ask.board)
-  void firstPages().then((pages) => {
+  void (held ?? firstPages()).then((pages) => {
     for (const ask of batch) {
       const entry = pages?.boards.find((item) => item.slug === ask.board)
       ask.answer(entry && Array.isArray(entry.threads) ? entry : null)
