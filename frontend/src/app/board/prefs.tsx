@@ -22,6 +22,7 @@ import {
   writeSeenFilters
 } from '@/contracts/board-filters'
 import { meAtom } from '@/infra/atoms/auth-atoms'
+import { PRIVATE_READ, staleOnSignChange } from '@/infra/private-read'
 import { queryClient } from '@/infra/query-client'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
@@ -29,11 +30,13 @@ import { INPUT } from '@/shared-components/input'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
+staleOnSignChange(boardKeys.filters)
+
 export function useFilters() {
   const me = useAtomValue(meAtom)
   const signedIn = typeof me === 'string'
   const local = useSyncExternalStore(subscribeLocalFilters, readLocalFilters, () => NO_FILTERS)
-  const remote = useQuery({ queryKey: [...boardKeys.filters, me ?? ''], queryFn: getFilters, enabled: signedIn })
+  const remote = useQuery({ queryKey: [...boardKeys.filters, me ?? ''], queryFn: getFilters, enabled: signedIn, ...PRIVATE_READ })
   const seen = useMemo(() => readSeenFilters(), [me])
   const [gaveUp, setGaveUp] = useState<{ me: string | null | undefined } | null>(null)
   useEffect(() => {

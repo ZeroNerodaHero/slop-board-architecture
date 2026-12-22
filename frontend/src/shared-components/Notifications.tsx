@@ -223,7 +223,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
 }
 
 function FriendAskRow({ n, fresh, now, className, onPick }: { n: Notification; fresh: boolean; now: number; className: string; onPick: () => void }) {
-  const asks = useAsks();
+  const asks = useAsks('always');
   const ask = incomingAsks(asks.data).find((a) => a.id === n.text);
   const open = !!ask || asks.isPending;
   const [busy, setBusy] = useState(false);

@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
-import { asksChanged } from '@/infra/atoms/ask-atoms';
+import { asksChanged, asksStale } from '@/infra/atoms/ask-atoms';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom } from '@/infra/atoms/chat-atoms';
 import { dmActiveAtom, dmOpenAtom } from '@/infra/atoms/dm-atoms';
@@ -339,6 +339,7 @@ function readElsewhere(frame: { name: string; id: number }) {
 
 function removedElsewhere(frame: { name: string; id: number }) {
   if (frame.name !== store.get(meAtom)) return;
+  asksStale();
   dropRow(frame.id);
 }
 
@@ -374,6 +375,7 @@ onEvents((event) => {
   else if (event.type === 'chat_read') chatReadElsewhere(event);
   else if (event.type === 'link') {
     if (event.phase !== 'open') return;
+    if (linkWasOpen) asksStale();
     if (linkWasOpen && store.get(meAtom)) void loadNotifications();
     linkWasOpen = true;
   }
