@@ -85,4 +85,10 @@ if [ "$names" != "Container $container" ] || ! printf '%s\n' "$plan" | grep -q '
   exit 3
 fi
 
+if [[ "${SLOT_STOP_AT:-}" =~ ^[1-9][0-9]{0,11}$ ]] && [ $((SLOT_STOP_AT - $(date +%s))) -lt 300 ]; then
+  echo "too little time left before the runner stops this swap, nothing changed" >&2
+  exit 3
+fi
+
+echo "switching $container to $version"
 compose "$version" "$version" up -d --no-deps --no-build monitor

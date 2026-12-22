@@ -123,7 +123,9 @@ The runner answers `POST /stats` (`{"version": "<new>", "from": "<running>", "si
 2. tags the running monitor image `nodentity-api:rollback-<running>`,
 3. pulls `nodentity-api:<new>` from `IMAGES` in `.env` (else `ghcr.io/<owner>/` from the git remote),
 4. runs `docker compose -p monitor --env-file .env -f monitor/docker-compose.yml -f monitor/beside-app.yml up --dry-run -d --no-deps --no-build monitor` with `TAG` and `BUILD` set for that one command, and stops with nothing changed unless the only container it names is `monitor` and it says `Recreate`,
-5. runs the same without `--dry-run`.
+5. stops with nothing changed when under 5 minutes are left before the runner's limit, prints `switching monitor to <new>`, and runs the same without `--dry-run`.
+
+The runner stops a swap after 20 minutes with everything it started, the way it stops `slot-apply.sh` (`LIMIT` in `api/src/script_run.rs`), so a docker command that hangs never keeps the runner and `.deploy.lock`. Stopped before the switch, the old monitor was never touched: when it still answers, the run ends `failed` with `stopped after 20 minutes without finishing, nothing changed`. Stopped during the switch, it goes on to the rollback below. A rollback is stopped after 5 minutes, and tried once more when it fails or is stopped. A stopped backup can leave its `alpine` container and a part of its `.tgz` behind; nothing removes them.
 
 `.env` and its `TAG` are never written, caddy and the agents are never touched, and `deploy.sh stats` is never run. Then the runner reads the new monitor's `/health` (`STATS_HEALTH_URL`, default `http://127.0.0.1:3002/health`) every 2 seconds. It must answer `ok` with `version` (or `build`) the new tag, and when the sign-in file (`stats-github.json`) was on disk when stats asked, it must read `loaded` under `sign_ins`; a `damaged`, `unreadable`, `old` or `too big` file fails too. Not within 60 seconds, or a failed switch, runs `stats-follow.sh rollback <running>`, which brings `rollback-<running>` back up the same way, and the run ends `rolled back` (or `rollback failed`). `GET /stats` on the runner has the last run: `version`, `from`, `at`, `status` (`started`, `ok`, `failed`, `rolled back`, `rollback failed`) and `error`. The monitor that comes up next reads it and keeps it.
 
@@ -226,7 +228,11 @@ When it changed, the runner answers the run with `"runner_follows": "<tag>"`, th
 2. pulls `nodentity-slots-runner:<tag>` from the registry its own image came from.
 3. starts a helper, `slots-runner-follow`, from that image (`--rm`, host network, the docker socket, `SLOTS_ROOT` and the env file read-only).
 
-The helper checks that the env file has `SLOTS_RUNNER_TOKEN`, `SLOTS_RUNNER_BIND` and `SLOTS_ROOT` (keys only, never values), runs `docker rm -f slots-runner`, takes `.deploy.lock` as the old runner lets it go, and starts `slots-runner` from the new tag with the command above. It must answer `GET /` with `ok` and the new tag within 60 seconds; otherwise the helper removes it and starts `slots-runner` again from the old image, and the run ends `rolled back` (or `rollback failed`). Then it lets go of the lock and exits. The result is in `.runner-follow.json` in `SLOTS_ROOT`, which every runner reads.
+The helper checks that the env file has `SLOTS_RUNNER_TOKEN`, `SLOTS_RUNNER_BIND` and `SLOTS_ROOT` (keys only, never values), then starts the new tag as `slots-runner-next` with the command above, next to the old runner. The port is still taken, so it ends and docker starts it again, over and over, until the port is free. Only then the helper runs `docker rm -f slots-runner`, takes `.deploy.lock` as the old runner lets it go, and renames `slots-runner-next` to `slots-runner`. It must answer `GET /` with `ok` and the new tag within 60 seconds; otherwise the helper puts the old image back the same way, and the run ends `rolled back` (or `rollback failed`). When the new one cannot be started, the old runner is never removed and the run ends `failed`. Then it lets go of the lock and exits. The result is in `.runner-follow.json` in `SLOTS_ROOT`, which every runner reads.
+
+A docker command here that hangs is stopped after 60 seconds, the pull after 20 minutes, so the runner and `.deploy.lock` are free again. The helper goes on only while `.runner-follow.json` still says `started` for its tag, so one that comes late does not remove a runner that went on without it.
+
+There is always a runner that docker starts again by itself, also when the edge restarts in the middle: `slots-runner`, `slots-runner-next`, or both, and then the one that gets the port first answers while the other keeps trying. The next time the runner follows main it clears this up. By hand: `sudo docker ps -a --filter name=slots-runner`, then remove the one that says `Restarting`; when `slots-runner-next` is the only one, `sudo docker rename slots-runner-next slots-runner`.
 
 The monitor does not send another run, ask for a stats swap, or count the runner idle until the runner says how the swap ended (2 minutes 30 at most), so nothing queues behind it.
 
@@ -238,7 +244,7 @@ A runner started with the command above follows main by itself (see runner follo
 
 1. Pull the checkout: `git pull --ff-only` in `SLOTS_ROOT`. Check it: `grep -c ServerAlive scripts/slot-apply.sh scripts/deploy.sh` gives `2` and `1`.
 2. A box set up before the keep-alives also adds `ServerAliveInterval 15` and `ServerAliveCountMax 4` under the node's `Host` in `/etc/slots-runner/ssh/config`.
-3. With the new `$TAG`, pull the image and check the env file as above, then `sudo docker rm -f slots-runner` and the `sudo docker run` above. Never remove the runner before the pull and the check have passed.
+3. With the new `$TAG`, pull the image and check the env file as above, then `sudo docker rm -f slots-runner slots-runner-next` and the `sudo docker run` above. Never remove the runner before the pull and the check have passed.
 
 `GET /` on the runner says which build it is: `curl -s http://10.66.7.1:3099/` answers `{"ok":true,"build":"<commit>","version":"<tag>","when_busy":"answers 423","follows_main":{…}}`. A runner from before this change answers that with a 405 and queues plans behind a running one.
 

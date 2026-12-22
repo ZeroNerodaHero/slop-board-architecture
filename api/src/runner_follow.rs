@@ -10,9 +10,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::live_follow::vnum;
+use crate::script_run;
 use crate::slot_ctl::{DeployLock, Runner, FOLLOWER};
 
 pub(crate) const NAME: &str = "slots-runner";
+pub(crate) const NEXT: &str = "slots-runner-next";
 pub(crate) const HELPER: &str = "slots-runner-follow";
 pub(crate) const RECORD: &str = ".runner-follow.json";
 pub(crate) const SSH_DIR: &str = "/etc/slots-runner/ssh";
@@ -20,6 +22,9 @@ pub(crate) const SOCKET: &str = "/var/run/docker.sock";
 pub(crate) const WAIT: Duration = Duration::from_secs(60);
 pub(crate) const EVERY: Duration = Duration::from_secs(2);
 const LOCK_WAIT: Duration = Duration::from_secs(15);
+const STEP: Duration = Duration::from_secs(60);
+const STOPPING: Duration = Duration::from_secs(15);
+const STEPS_BEFORE_THE_OLD_ONE_IS_GONE: u32 = 4;
 const RUNNER_FILES: [&str; 18] = [
     "api/src/main.rs",
     "api/src/slot_ctl.rs",
@@ -99,6 +104,8 @@ pub(crate) struct Follow {
     pub(crate) bind: String,
     pub(crate) docker: PathBuf,
     pub(crate) wait: Duration,
+    pub(crate) step: Duration,
+    pub(crate) pull: Duration,
     pub(crate) status: Mutex<String>,
 }
 
@@ -112,13 +119,15 @@ impl Follow {
             bind: bind.to_owned(),
             docker: PathBuf::from("docker"),
             wait: WAIT,
+            step: STEP,
+            pull: script_run::LIMIT,
             status: Mutex::new(String::new()),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn off() -> Follow {
-        Follow { on: false, own: "dev".into(), env_file: String::new(), bind: String::new(), docker: PathBuf::from("docker"), wait: WAIT, status: Mutex::new(String::new()) }
+        Follow { on: false, own: "dev".into(), env_file: String::new(), bind: String::new(), docker: PathBuf::from("docker"), wait: WAIT, step: STEP, pull: script_run::LIMIT, status: Mutex::new(String::new()) }
     }
 
     fn set_status(&self, status: String) {
@@ -212,8 +221,8 @@ pub(crate) fn changed(root: &Path, from: &str, to: &str) -> Result<bool, String>
     Ok(String::from_utf8_lossy(&out.stdout).lines().any(|l| touches_runner(l.trim())))
 }
 
-pub(crate) fn run_args(image: &str, root: &str, env_file: &str) -> Vec<String> {
-    let mut args: Vec<String> = ["run", "-d", "--name", NAME, "--restart", "unless-stopped", "--network", "host", "--log-opt", "max-size=10m", "--log-opt", "max-file=3"].map(String::from).to_vec();
+pub(crate) fn run_args(name: &str, image: &str, root: &str, env_file: &str) -> Vec<String> {
+    let mut args: Vec<String> = ["run", "-d", "--name", name, "--restart", "unless-stopped", "--network", "host", "--log-opt", "max-size=10m", "--log-opt", "max-file=3"].map(String::from).to_vec();
     args.extend(["-v".into(), format!("{SOCKET}:{SOCKET}")]);
     args.extend(["-v".into(), format!("{SSH_DIR}:/root/.ssh:ro")]);
     args.extend(["-v".into(), format!("{root}:{root}"), "-w".into(), root.into()]);
@@ -264,35 +273,45 @@ pub(crate) fn image_at(image: &str, version: &str) -> String {
     format!("{repo}:{version}")
 }
 
-fn docker(bin: &Path, args: &[String]) -> Result<String, String> {
-    let out = Command::new(bin)
-        .args(args)
-        .env_remove("SLOTS_RUNNER_TOKEN")
-        .env_remove("SLOTS_DEPLOY_TOKEN")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|_| format!("docker {} did not run", args.first().map(String::as_str).unwrap_or("")))?;
-    if !out.status.success() {
-        let said = crate::slot_ctl::tail(&out.stderr);
-        log::warn!("docker {} failed ({}): {said}", args.first().map(String::as_str).unwrap_or(""), out.status);
-        return Err(format!("docker {} failed", args.first().map(String::as_str).unwrap_or("")));
+fn docker(bin: &Path, args: &[String], limit: Duration) -> Result<String, String> {
+    let what = args.first().map(String::as_str).unwrap_or("");
+    let mut cmd = Command::new(bin);
+    cmd.args(args).env_remove("SLOTS_RUNNER_TOKEN").env_remove("SLOTS_DEPLOY_TOKEN");
+    let ran = script_run::run(&mut cmd, limit, script_run::GRACE).map_err(|_| format!("docker {what} did not run"))?;
+    if ran.status.is_some_and(|s| s.success()) {
+        return Ok(String::from_utf8_lossy(&ran.stdout).trim().to_owned());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    let why = if ran.stopped { script_run::stopped_after(limit) } else { "failed".to_owned() };
+    log::warn!("docker {what} {why} ({}): {}", ran.status.map(|s| s.to_string()).unwrap_or_else(|| "still there".into()), crate::slot_ctl::tail(&ran.stderr));
+    Err(format!("docker {what} {why}"))
+}
+
+fn take_name(bin: &Path, limit: Duration) -> Result<(), String> {
+    docker(bin, &["rename".into(), NEXT.into(), NAME.into()], limit).map(|_| ())
+}
+
+fn still_asked(root: &Path, version: &str, from: &str) -> bool {
+    let last = read_last(root);
+    last.action == "started" && last.version == version && last.from == from
 }
 
 fn launch(f: &Follow, root: &Path, version: &str) -> Result<(), String> {
     let root_s = root.to_str().unwrap_or_default();
-    let inspect = docker(&f.docker, &["inspect".into(), "-f".into(), "{{.Config.Image}}|{{.Image}}|{{.HostConfig.NetworkMode}}|{{.HostConfig.RestartPolicy.Name}}|{{json .HostConfig.Binds}}".into(), NAME.into()])?;
+    let look: [String; 4] = ["inspect".into(), "-f".into(), "{{.Config.Image}}|{{.Image}}|{{.HostConfig.NetworkMode}}|{{.HostConfig.RestartPolicy.Name}}|{{json .HostConfig.Binds}}".into(), NAME.into()];
+    let inspect = match docker(&f.docker, &look, f.step) {
+        Ok(seen) => seen,
+        Err(e) => take_name(&f.docker, f.step).and_then(|()| docker(&f.docker, &look, f.step)).map_err(|_| e)?,
+    };
     let seen = shape(&inspect, root_s)?;
     let new_image = image_at(&seen.image, version);
-    docker(&f.docker, &["pull".into(), "-q".into(), new_image.clone()]).map_err(|_| format!("could not pull {new_image}"))?;
+    docker(&f.docker, &["pull".into(), "-q".into(), new_image.clone()], f.pull).map_err(|e| format!("could not pull {new_image}, {e}"))?;
     let mut args: Vec<String> = ["run", "-d", "--rm", "--name", HELPER, "--network", "host", "--log-opt", "max-size=10m", "--log-opt", "max-file=3"].map(String::from).to_vec();
     args.extend(["-v".into(), format!("{SOCKET}:{SOCKET}")]);
     args.extend(["-v".into(), format!("{root_s}:{root_s}")]);
     args.extend(["-v".into(), format!("{}:{}:ro", f.env_file, f.env_file)]);
     args.extend(["--entrypoint".into(), "/usr/local/bin/api".into(), new_image.clone(), "runner-follow".into()]);
     args.extend([new_image, seen.id, version.into(), f.own.clone(), root_s.into(), f.env_file.clone(), f.bind.clone()]);
-    docker(&f.docker, &args).map(|_| ())
+    docker(&f.docker, &args, f.step).map(|_| ())
 }
 
 pub(crate) async fn replace(runner: Arc<Runner>, version: String, held: tokio::sync::OwnedMutexGuard<()>, lock: DeployLock) {
@@ -309,7 +328,7 @@ pub(crate) async fn replace(runner: Arc<Runner>, version: String, held: tokio::s
         }
         Ok(()) => {
             log::info!("runner follows main: {HELPER} replaces {NAME} with {version}");
-            let deadline = Instant::now() + f.wait + Duration::from_secs(30);
+            let deadline = Instant::now() + f.wait + (f.step + STOPPING) * STEPS_BEFORE_THE_OLD_ONE_IS_GONE;
             loop {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 let last = read_last(&root);
@@ -346,6 +365,7 @@ pub(crate) struct Swap {
     pub(crate) url: String,
     pub(crate) wait: Duration,
     pub(crate) every: Duration,
+    pub(crate) step: Duration,
 }
 
 fn env_file_ready(path: &str) -> Result<(), String> {
@@ -371,10 +391,22 @@ fn take_lock_soon(root: &Path) -> std::sync::mpsc::Receiver<DeployLock> {
     rx
 }
 
-async fn up(s: &Swap, image: &str, build: &str) -> Result<(), String> {
-    let _ = docker(&s.docker, &["rm".into(), "-f".into(), NAME.into()]);
-    docker(&s.docker, &run_args(image, s.root.to_str().unwrap_or_default(), &s.env_file))?;
-    answers(s, build).await
+fn stand_by(s: &Swap, image: &str) -> Result<(), String> {
+    let clear = || docker(&s.docker, &["rm".into(), "-f".into(), NEXT.into()], s.step);
+    let _ = clear();
+    docker(&s.docker, &run_args(NEXT, image, s.root.to_str().unwrap_or_default(), &s.env_file), s.step).map(|_| ()).inspect_err(|_| {
+        let _ = clear();
+    })
+}
+
+async fn take_over(s: &Swap, build: &str) -> Result<(), String> {
+    let _ = docker(&s.docker, &["rm".into(), "-f".into(), NAME.into()], s.step);
+    let named = take_name(&s.docker, s.step);
+    answers(s, build).await?;
+    if named.is_err() {
+        let _ = take_name(&s.docker, s.step);
+    }
+    Ok(())
 }
 
 async fn answers(s: &Swap, build: &str) -> Result<(), String> {
@@ -399,13 +431,23 @@ async fn answers(s: &Swap, build: &str) -> Result<(), String> {
     }
 }
 
-pub(crate) async fn swap(s: &Swap) -> Last {
-    let done = |action: &str, error: &str| Last::new(action, &s.version, &s.from, error);
+pub(crate) async fn swap(s: &Swap) -> Option<Last> {
+    let done = |action: &str, error: &str| Some(Last::new(action, &s.version, &s.from, error));
+    if !still_asked(&s.root, &s.version, &s.from) {
+        return None;
+    }
     if let Err(e) = env_file_ready(&s.env_file) {
         return done("failed", &format!("{e}, nothing changed"));
     }
+    if let Err(e) = stand_by(s, &s.new_image) {
+        return done("failed", &format!("{e}, the old runner goes on"));
+    }
+    if !still_asked(&s.root, &s.version, &s.from) {
+        let _ = docker(&s.docker, &["rm".into(), "-f".into(), NEXT.into()], s.step);
+        return None;
+    }
     let lock = take_lock_soon(&s.root);
-    let first = up(s, &s.new_image, &s.version).await;
+    let first = take_over(s, &s.version).await;
     let held = tokio::task::spawn_blocking(move || lock.recv_timeout(LOCK_WAIT).ok()).await.ok().flatten();
     if held.is_none() {
         log::warn!("runner follows main: .deploy.lock was not free within {}s, went on without it", LOCK_WAIT.as_secs());
@@ -414,7 +456,12 @@ pub(crate) async fn swap(s: &Swap) -> Last {
         Ok(()) => return done("ok", ""),
         Err(why) => why,
     };
-    match up(s, &s.old_image, &s.from).await {
+    let _ = take_name(&s.docker, s.step);
+    let back = match stand_by(s, &s.old_image) {
+        Ok(()) => take_over(s, &s.from).await,
+        Err(e) => answers(s, &s.from).await.map_err(|_| e),
+    };
+    match back {
         Ok(()) => done("rolled back", &why),
         Err(e) => done("rollback failed", &format!("{why}; back to {} failed: {e}", s.from)),
     }
@@ -439,9 +486,13 @@ pub(crate) async fn helper() -> anyhow::Result<()> {
         url: format!("http://{bind}/"),
         wait: WAIT,
         every: EVERY,
+        step: STEP,
     };
     log::info!("runner follows main: replacing {NAME} {from} with {version}");
-    let done = swap(&s).await;
+    let Some(done) = swap(&s).await else {
+        log::warn!("runner follows main: {NAME} no longer asks for {version}, nothing changed");
+        return Ok(());
+    };
     if done.action == "ok" {
         log::info!("runner follows main: {NAME} is on {version}");
     } else {
@@ -510,7 +561,7 @@ mod tests {
 
     #[test]
     fn the_runner_comes_back_the_docs_way() {
-        let args = run_args("ghcr.io/o/nodentity-slots-runner:v906", "/srv/slop", "/etc/slots-runner/env").join(" ");
+        let args = run_args(NAME, "ghcr.io/o/nodentity-slots-runner:v906", "/srv/slop", "/etc/slots-runner/env").join(" ");
         assert_eq!(
             args,
             "run -d --name slots-runner --restart unless-stopped --network host --log-opt max-size=10m --log-opt max-file=3 -v /var/run/docker.sock:/var/run/docker.sock -v /etc/slots-runner/ssh:/root/.ssh:ro -v /srv/slop:/srv/slop -w /srv/slop --env-file /etc/slots-runner/env -e SLOTS_RUNNER_ENV_FILE=/etc/slots-runner/env ghcr.io/o/nodentity-slots-runner:v906"
@@ -578,7 +629,7 @@ mod tests {
     }
 
     fn follow(docker: PathBuf) -> Follow {
-        Follow { on: true, own: "v903".into(), env_file: "/etc/slots-runner/env".into(), bind: "10.66.7.1:3099".into(), docker, wait: Duration::from_millis(300), status: Mutex::new(String::new()) }
+        Follow { on: true, own: "v903".into(), env_file: "/etc/slots-runner/env".into(), bind: "10.66.7.1:3099".into(), docker, wait: Duration::from_millis(300), step: Duration::from_secs(20), pull: Duration::from_secs(20), status: Mutex::new(String::new()) }
     }
 
     #[test]
@@ -633,6 +684,7 @@ mod tests {
     fn swap_for(root: &Path, url: String) -> Swap {
         let env_file = root.join("env");
         std::fs::write(&env_file, "SLOTS_RUNNER_TOKEN=x\nSLOTS_RUNNER_BIND=10.66.7.1:3099\nSLOTS_ROOT=/srv/slop\n").unwrap();
+        write_last(root, &Last::new("started", "v906", "v903", ""));
         Swap {
             docker: fake_docker(root, ""),
             new_image: "img:v906".into(),
@@ -644,20 +696,100 @@ mod tests {
             url,
             wait: Duration::from_millis(400),
             every: Duration::from_millis(50),
+            step: Duration::from_secs(20),
         }
     }
 
     fn runs(root: &Path) -> Vec<String> {
-        std::fs::read_to_string(root.join("calls")).unwrap_or_default().lines().map(|l| l.split(' ').next_back().unwrap_or("").to_owned()).collect()
+        let short = |l: &str| {
+            let words: Vec<&str> = l.split(' ').collect();
+            match words[0] {
+                "run" => format!("run {} {}", words[3], words[words.len() - 1]),
+                _ => l.to_owned(),
+            }
+        };
+        std::fs::read_to_string(root.join("calls")).unwrap_or_default().lines().map(short).collect()
+    }
+
+    const TAKES_OVER: [&str; 4] = ["rm -f slots-runner-next", "run slots-runner-next img:v906", "rm -f slots-runner", "rename slots-runner-next slots-runner"];
+
+    fn docker_that(root: &Path, body: &str) -> PathBuf {
+        let script = root.join("docker");
+        std::fs::write(&script, format!("#!/bin/bash\ncd \"{}\"\necho \"$*\" >> calls\n{body}\n", root.display())).unwrap();
+        script
+    }
+
+    #[tokio::test]
+    async fn a_hung_docker_command_is_stopped_and_the_runner_is_free_again() {
+        let root = dir("hung");
+        let mut f = follow(fake_docker(&root, ""));
+        f.step = Duration::from_secs(1);
+        docker_that(&root, "sleep 25");
+        let started = Instant::now();
+        assert_eq!(launch(&f, &root, "v906"), Err("docker inspect stopped after 1 seconds without finishing".into()));
+        assert!(started.elapsed() < Duration::from_secs(15));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_new_runner_that_cannot_start_leaves_the_old_one_running() {
+        for (name, body, why) in [("start-hangs", "[ $1 = run ] && sleep 25; exit 0", "docker run stopped after 2 seconds without finishing"), ("start-fails", "[ $1 = run ] && exit 1; exit 0", "docker run failed")] {
+            let root = dir(name);
+            let mut s = swap_for(&root, "http://127.0.0.1:9/".into());
+            s.step = Duration::from_secs(2);
+            docker_that(&root, body);
+            let done = swap(&s).await.unwrap();
+            assert_eq!((done.action.as_str(), done.error.as_str()), ("failed", format!("{why}, the old runner goes on").as_str()));
+            assert_eq!(runs(&root), vec![TAKES_OVER[0], TAKES_OVER[1], TAKES_OVER[0]], "the old runner is never touched");
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_removal_that_hangs_does_not_hold_the_new_runner_back() {
+        let root = dir("rm-hangs");
+        let mut s = swap_for(&root, runner_answers(Arc::new(Mutex::new("v906"))).await);
+        s.step = Duration::from_secs(2);
+        docker_that(&root, "[ \"$*\" = 'rm -f slots-runner' ] && sleep 25; exit 0");
+        let done = swap(&s).await.unwrap();
+        assert_eq!(done.action, "ok", "{done:?}");
+        assert_eq!(runs(&root), TAKES_OVER);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_helper_that_comes_late_does_not_remove_a_runner_that_went_on() {
+        let root = dir("late");
+        let s = swap_for(&root, "http://127.0.0.1:9/".into());
+        write_last(&root, &Last::new("failed", "v906", "v903", "x"));
+        assert_eq!(swap(&s).await, None);
+        assert!(!root.join("calls").exists(), "docker never ran");
+        write_last(&root, &Last::new("started", "v906", "v903", ""));
+        docker_that(&root, &format!("[ $1 = run ] && rm -f {RECORD}; exit 0"));
+        assert_eq!(swap(&s).await, None);
+        assert_eq!(runs(&root), vec![TAKES_OVER[0], TAKES_OVER[1], TAKES_OVER[0]]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_runner_left_under_the_other_name_gets_its_name_back() {
+        let root = dir("renamed");
+        let r = root.to_str().unwrap().to_owned();
+        let f = follow(fake_docker(&root, ""));
+        let seen = format!("img:v903|sha256:abc|host|unless-stopped|[\"/var/run/docker.sock:/var/run/docker.sock\",\"{r}:{r}\",\"/etc/slots-runner/ssh:/root/.ssh:ro\"]");
+        docker_that(&root, &format!("[ $1 = rename ] && touch named\n[ $1 = inspect ] && {{ [ -e named ] || exit 1; echo '{seen}'; }}\nexit 0"));
+        launch(&f, &root, "v906").unwrap();
+        assert_eq!(runs(&root)[1], TAKES_OVER[3]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
     async fn a_new_runner_that_answers_with_its_build_is_kept() {
         let root = dir("swap-ok");
         let s = swap_for(&root, runner_answers(Arc::new(Mutex::new("v906"))).await);
-        let done = swap(&s).await;
+        let done = swap(&s).await.unwrap();
         assert_eq!((done.action.as_str(), done.version.as_str(), done.from.as_str()), ("ok", "v906", "v903"), "{done:?}");
-        assert_eq!(runs(&root), vec!["slots-runner", "img:v906"], "removed, then started from the new tag");
+        assert_eq!(runs(&root), TAKES_OVER, "the new one stands by before the old one goes");
         assert!(crate::slot_ctl::deploy_lock(&root).unwrap().is_some(), "the lock is let go after");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -666,14 +798,15 @@ mod tests {
     async fn a_new_runner_that_never_answers_with_its_build_is_rolled_back() {
         let root = dir("swap-bad");
         let s = swap_for(&root, runner_answers(Arc::new(Mutex::new("v903"))).await);
-        let done = swap(&s).await;
+        let done = swap(&s).await.unwrap();
         assert_eq!(done.action, "rolled back", "{done:?}");
         assert!(done.error.contains("health says build"), "{done:?}");
-        assert_eq!(runs(&root), vec!["slots-runner", "img:v906", "slots-runner", "sha256:abc"]);
+        assert_eq!(runs(&root)[..4], TAKES_OVER);
+        assert_eq!(runs(&root)[4..], [TAKES_OVER[3], TAKES_OVER[0], "run slots-runner-next sha256:abc", TAKES_OVER[2], TAKES_OVER[3]]);
         let _ = std::fs::remove_dir_all(&root);
         let root = dir("swap-dead");
         let s = swap_for(&root, "http://127.0.0.1:9/".into());
-        let done = swap(&s).await;
+        let done = swap(&s).await.unwrap();
         assert_eq!(done.action, "rollback failed", "{done:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -683,12 +816,12 @@ mod tests {
         let root = dir("swap-env");
         let mut s = swap_for(&root, "http://127.0.0.1:9/".into());
         std::fs::write(&s.env_file, "OTHER=1\n").unwrap();
-        let done = swap(&s).await;
+        let done = swap(&s).await.unwrap();
         assert_eq!(done.action, "failed");
         assert!(done.error.contains("SLOTS_RUNNER_TOKEN") && done.error.ends_with("nothing changed"), "{done:?}");
         assert!(!root.join("calls").exists(), "docker never ran");
         s.env_file = root.join("missing").to_str().unwrap().to_owned();
-        assert!(swap(&s).await.error.contains("cannot be read"));
+        assert!(swap(&s).await.unwrap().error.contains("cannot be read"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }
