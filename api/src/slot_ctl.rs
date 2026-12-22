@@ -88,6 +88,8 @@ pub(crate) struct Live {
     pub(crate) held_reason: String,
     #[serde(default)]
     pub(crate) rechecks: u32,
+    #[serde(default)]
+    pub(crate) unchecked: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -215,13 +217,15 @@ impl Disk {
     fn check_was_cut_off(&self) -> bool {
         let (run, Some(main)) = (&self.live, self.current.get("main")) else { return false };
         let (Some(started), Some(ended)) = (time_of(&run.at), time_of(&main.at)) else { return false };
-        run.action == "started"
+        let unjudged = match run.action.as_str() {
+            "started" => main.settled() && main.version == run.version && ended >= started,
+            "failed" => run.unchecked && main.failed && ended <= started,
+            _ => false,
+        };
+        unjudged
             && vnum(&run.version).is_some()
             && vnum(&run.from).is_some()
-            && main.settled()
             && main.by == AUTO
-            && main.version == run.version
-            && ended >= started
             && chrono::Utc::now() - ended < chrono::TimeDelta::days(1)
             && time_of(&self.live_check.at).is_none_or(|checked| checked <= started)
     }
@@ -667,6 +671,7 @@ enum RunError {
 }
 
 pub(crate) const BUSY: &str = "runner is busy with an earlier run";
+pub(crate) const UNREACHABLE: &str = "runner is unreachable";
 const TIMED_OUT: &str = "timed out, may still finish";
 
 #[allow(clippy::too_many_arguments)]
@@ -768,6 +773,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                 live.at = chrono::Utc::now().to_rfc3339();
                 live.error = error.clone();
                 live.services = plan.services.clone();
+                live.unchecked = false;
                 ctl.write_live(live);
             }
             let event = event_from(0, &plan, &by, &ip, status, &error, ms);
@@ -830,7 +836,7 @@ async fn call_runner(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunErr
         .json(&wire)
         .send()
         .await
-        .map_err(|e| if e.is_timeout() && !e.is_connect() { RunError::TimedOut } else { RunError::Failed("runner is unreachable".into()) })?;
+        .map_err(|e| if e.is_timeout() && !e.is_connect() { RunError::TimedOut } else { RunError::Failed(UNREACHABLE.into()) })?;
     if res.status() == reqwest::StatusCode::LOCKED {
         return Err(RunError::Busy);
     }
@@ -979,6 +985,13 @@ impl Ctl {
 
     pub(crate) fn set_landed(&self, landed: Landed) {
         let _ = self.landed.set(landed);
+    }
+
+    pub(crate) async fn main_landed(&self, version: &str) -> bool {
+        match self.landed.get().cloned() {
+            Some(landed) => landed("main".into(), version.to_owned()).await.is_ok(),
+            None => true,
+        }
     }
 
     pub(crate) fn runner_ready(&self) -> bool {
@@ -1195,6 +1208,7 @@ impl Ctl {
             "at": disk.live_check.at,
             "error": if failed { last.error.clone() } else { String::new() },
             "failed": failed,
+            "checking": last.unchecked && !self.live_checked(),
             "held_version": last.held_version,
             "held_reason": last.held_reason,
             "last": { "action": last.action, "version": last.version, "from": last.from, "at": last.at, "error": last.error, "services": last.services },
@@ -1356,7 +1370,8 @@ async fn run_live_turn(ctl: &Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, v
         return Promoted::Busy;
     }
     if rollback {
-        if let Some(on) = ctl.slot_on("main").filter(|on| on != version && on != from) {
+        let own_failed = ctl.load().current.get("main").is_some_and(|c| c.failed && c.by == AUTO);
+        if let Some(on) = ctl.slot_on("main").filter(|on| on != version && on != from && !own_failed) {
             return Promoted::Replaced(on);
         }
     }
@@ -1564,7 +1579,8 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     }
     if !status.success() {
         log::warn!("slot-apply {} failed ({}): {}", label, status, tail(&stderr));
-        return Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "runner refused" }))));
+        let error = String::from_utf8_lossy(&stderr).lines().rev().find_map(steps_missed).map_or_else(|| "runner refused".into(), |steps| format!("{MAIN_DONE}{}{MISSED}", steps.join(" ")));
+        return Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": error }))));
     }
     log::info!("slot-apply {} ok in {} ms", label, started.elapsed().as_millis());
     let mut body = json!({ "ok": true, "duration_ms": started.elapsed().as_millis() as u64 });
@@ -1579,6 +1595,14 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
         }
     }
     Ok(Json(body))
+}
+
+const MAIN_DONE: &str = "the main deploy is done but ";
+const MISSED: &str = " did not deploy";
+
+pub(crate) fn steps_missed(said: &str) -> Option<Vec<&str>> {
+    let steps: Vec<&str> = said.trim().strip_prefix(MAIN_DONE)?.strip_suffix(MISSED)?.split(' ').collect();
+    steps.iter().all(|step| ["cache", "admin", "blog"].contains(step)).then_some(steps)
 }
 
 pub(crate) struct DeployLock(pub(crate) std::fs::File);
@@ -1942,6 +1966,31 @@ mod tests {
         let got = tail(long.as_bytes());
         assert_eq!(got.chars().count(), 4000);
         assert!(got.ends_with("end"));
+    }
+
+    #[test]
+    fn only_the_scripts_own_words_name_the_steps_that_did_not_deploy() {
+        assert_eq!(steps_missed("the main deploy is done but cache admin did not deploy\n"), Some(vec!["cache", "admin"]));
+        for other in ["runner refused", "", "the main deploy is done but  did not deploy", "the main deploy is done but token=abc did not deploy", "x; the main deploy is done but cache did not deploy"] {
+            assert_eq!(steps_missed(other), None, "{other}");
+        }
+        let script = include_str!("../../scripts/slot-apply.sh");
+        assert!(script.contains(&format!("echo \"{MAIN_DONE}${{side_failed[*]}}{MISSED}\" >&2")));
+        for step in ["cache", "admin", "blog"] {
+            assert!(script.contains(&format!("side_failed+=({step})")), "{step}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_runner_names_the_steps_that_did_not_deploy_and_nothing_else() {
+        let root = sleepy_root("missed", "0");
+        let base = listen(runner_router("runner-token-0123456789abcdef0123".into(), root.clone())).await;
+        for (said, want) in [("the main deploy is done but cache admin did not deploy", "the main deploy is done but cache admin did not deploy"), ("ssh: password=hunter2", "runner refused")] {
+            std::fs::write(root.join("scripts").join("slot-apply.sh"), format!("#!/bin/sh\necho 'building' >&2\necho '{said}' >&2\nexit 1\n")).unwrap();
+            let (status, body) = post_json(&base, "/", Some("runner-token-0123456789abcdef0123"), json!({ "op": "promote", "slot": "main", "version": "v902", "services": ["cache"] })).await;
+            assert_eq!((status, body["error"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some(want)));
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
