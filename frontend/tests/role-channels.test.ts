@@ -21,8 +21,16 @@ const roomWith = (channels: object[], roles: object[]) => ({
 
 let room = roomWith([general], [crew([])])
 const asked: string[] = []
+let gate: Promise<void> | null = null
+let down = false
 globalThis.fetch = (async (path: string) => {
   asked.push(path)
+  if (path.startsWith('/api/groups/club?')) {
+    const answer = JSON.stringify(room)
+    const failed = down
+    await gate
+    return failed ? new Response('{"error":"down"}', { status: 500 }) : new Response(answer)
+  }
   return new Response(JSON.stringify(path.includes('/messages') ? {} : room))
 }) as typeof fetch
 
@@ -86,6 +94,98 @@ test('a change that lists the channels itself is still compared', async () => {
   assert.equal(roomAsks(), 0)
   await hear({ what: 'role', role: { ...fact(), channels: ['staff'] } })
   assert.equal(roomAsks(), 1)
+})
+
+const lists = () => store.get(roomAtom)?.roles.map((r) => r.channels)
+async function keeping(channels: object[], roles: object[]) {
+  leaveRoom()
+  room = roomWith(channels, roles)
+  enterRoom('club')
+  await settle()
+  asked.length = 0
+}
+
+test('a renamed channel stays listed on the roles that keep it', async () => {
+  await keeping([general, staff], [crew(['staff', 'zoo']), { ...crew(['zoo']), id: 'r2' }])
+  await hear({ what: 'channel_renamed', channel: 'staff', name: 'backroom' })
+  assert.deepEqual(names(), ['general', 'backroom'])
+  assert.deepEqual(lists(), [['backroom', 'zoo'], ['zoo']])
+  await hear({ what: 'role', role: fact('team'), channels_changed: false })
+  assert.deepEqual(lists()?.[0], ['backroom', 'zoo'])
+  assert.equal(roomAsks(), 0)
+})
+
+test('a channel put in a new order stays listed on its role', async () => {
+  await keeping([general, staff], [crew(['staff'])])
+  await hear({ what: 'channel_order', order: ['staff', 'general'] })
+  assert.deepEqual(names(), ['staff', 'general'])
+  assert.deepEqual(lists(), [['staff']])
+})
+
+test('a deleted channel leaves its role, so a new one by that name is not marked', async () => {
+  await keeping([general, staff], [crew(['staff', 'zoo'])])
+  await hear({ what: 'unchannel', channel: 'staff' })
+  await hear({ what: 'channel', channel: staff })
+  assert.deepEqual(names(), ['general', 'staff'])
+  assert.deepEqual(lists(), [['zoo']])
+})
+
+const backroom = { ...staff, name: 'backroom' }
+const rename = { what: 'channel_renamed', channel: 'staff', name: 'backroom' }
+function shut() {
+  let lift = () => {}
+  gate = new Promise((done) => (lift = done))
+  return async () => {
+    gate = null
+    lift()
+    await settle()
+  }
+}
+
+test('an answer read before a rename is asked for again, not shown', async () => {
+  await keeping([general, staff], [crew([])])
+  room = roomWith([general, staff], [crew(['staff'])])
+  const lift = shut()
+  await hear({ what: 'role', role: fact(), channels_changed: true })
+  await hear(rename)
+  room = roomWith([general, backroom], [crew(['backroom'])])
+  await lift()
+  assert.equal(roomAsks(), 2)
+  assert.deepEqual(names(), ['general', 'backroom'])
+  assert.deepEqual(lists(), [['backroom']])
+})
+
+test('an answer read in the middle of a rename is asked for again once', async () => {
+  await keeping([general, backroom], [crew([])])
+  room = roomWith([general, backroom], [crew(['backroom'])])
+  await hear(rename)
+  assert.deepEqual(lists(), [['backroom']])
+  await hear(rename)
+  assert.equal(roomAsks(), 1)
+})
+
+test('a failed second ask keeps the renamed channel on the page', async () => {
+  await keeping([general, staff], [crew(['staff'])])
+  const lift = shut()
+  await hear({ what: 'role', role: fact(), channels_changed: true })
+  await hear(rename)
+  down = true
+  await lift()
+  down = false
+  assert.equal(roomAsks(), 2)
+  assert.deepEqual(names(), ['general', 'backroom'])
+  assert.deepEqual(lists(), [['backroom']])
+})
+
+test('a page left while its answer crosses a rename asks and shows nothing more', async () => {
+  await keeping([general, staff], [crew(['staff'])])
+  const lift = shut()
+  await hear({ what: 'role', role: fact(), channels_changed: true })
+  await hear(rename)
+  leaveRoom()
+  await lift()
+  assert.equal(roomAsks(), 1)
+  assert.equal(store.get(roomAtom), null)
 })
 
 test('a saved channel is listed on the picked roles alone', () => {

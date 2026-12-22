@@ -67,6 +67,7 @@ export function pageFor(rowPx: number, height: number = window.innerHeight): num
 
 let open = '';
 let attempt = 0;
+let lastRename = '';
 let chatHold: (() => void) | null = null;
 
 export function enterRoom(server: string): void {
@@ -74,6 +75,7 @@ export function enterRoom(server: string): void {
   if (open) unwatchPresence(groupTopic(open));
   open = server;
   attempt++;
+  lastRename = '';
   chatHold?.();
   chatHold = serverChat(server).join();
   store.set(roomAtom, null);
@@ -204,7 +206,7 @@ export async function editChannel(server: string, from: string, edit: { name?: s
   const done = await api.editChannel(server, from, edit);
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
-  applyRename(room, from, done.name);
+  hearRename(room, from, done.name);
   applyAbout(store.get(roomAtom) ?? room, done.name, done.about);
 }
 
@@ -214,12 +216,21 @@ function applyAbout(room: GroupRoom, channel: string, about: string): void {
   store.set(roomAtom, { ...room, channels: channels.map((c) => (c.name === channel ? { ...c, about } : c)) });
 }
 
+function withoutKept(roles: GroupRole[], channel: string): GroupRole[] {
+  return roles.map((role) => (role.channels?.includes(channel) ? { ...role, channels: role.channels.filter((c) => c !== channel) } : role));
+}
+
+function withKeptRenamed(roles: GroupRole[], from: string, to: string): GroupRole[] {
+  return withoutKept(roles, to).map((role) => (role.channels?.includes(from) ? { ...role, channels: role.channels.map((c) => (c === from ? to : c)).sort() } : role));
+}
+
 function applyRename(room: GroupRoom, from: string, to: string): void {
   const channels = room.channels ?? [];
   if (from === to || !channels.some((c) => c.name === from)) return;
   store.set(roomAtom, {
     ...room,
     channels: channels.filter((c) => c.name !== to).map((c) => (c.name === from ? { ...c, name: to } : c)),
+    roles: withKeptRenamed(room.roles, from, to),
     muted: room.muted?.map((c) => (c === from ? to : c)) ?? room.muted,
     pins: room.pins && from in room.pins ? Object.fromEntries(Object.entries(room.pins).map(([c, ids]) => [c === from ? to : c, ids])) : room.pins,
     voice: room.voice && from in room.voice ? Object.fromEntries(Object.entries(room.voice).map(([c, people]) => [c === from ? to : c, people])) : room.voice
@@ -232,20 +243,31 @@ function applyRename(room: GroupRoom, from: string, to: string): void {
   store.set(channelRenamedAtom, { from, to });
 }
 
-const loads = new Set<GroupChange[]>();
+function hearRename(room: GroupRoom, from: string, to: string): void {
+  const rename = `${room.name}/${from}/${to}`;
+  const has = (name: string) => (room.channels ?? []).some((c) => c.name === name);
+  if (from === to || (rename === lastRename && !has(from))) return;
+  lastRename = rename;
+  for (const load of loads) load.crossed = true;
+  if (has(from)) applyRename(room, from, to);
+  else if (has(to) && loads.size === 0) void loadRoom();
+}
+
+const loads = new Set<{ heard: GroupChange[]; crossed: boolean }>();
 
 async function loadRoom(): Promise<void> {
   const server = open;
   const mine = attempt;
   const had = store.get(roomAtom);
   const shown = had?.name === server ? (had.roster?.length ?? 0) : 0;
-  const heard: GroupChange[] = [];
-  loads.add(heard);
+  const load = { heard: [] as GroupChange[], crossed: false };
+  loads.add(load);
   try {
     const roster = Math.min(MAX_PAGE, Math.max(pageFor(MEMBER_ROW_PX), shown));
     const got = await (takePrefetched<GroupRoom>(roomKey(server, roster))?.answer ?? api.group(server, roster));
     if (mine !== attempt) return;
-    const room = replayVoice(got, heard);
+    if (load.crossed) return loadRoom();
+    const room = replayVoice(got, load.heard);
     const before = store.get(roomAtom);
     rosterAsk++;
     store.set(rosterMoreAtom, 'idle');
@@ -256,7 +278,7 @@ async function loadRoom(): Promise<void> {
     if (mine !== attempt) return;
     store.set(roomErrorAtom, statusOf(err) === 404 ? 'no such group' : messageOf(err));
   } finally {
-    loads.delete(heard);
+    loads.delete(load);
   }
 }
 
@@ -355,7 +377,7 @@ function withHolder(holders: GroupRoom['holders'], who: string, keeps: (id: stri
 }
 
 function apply(change: GroupChange): void {
-  if (replaysOnLoad(change)) for (const heard of loads) heard.push(change);
+  if (replaysOnLoad(change)) for (const load of loads) load.heard.push(change);
   const room = store.get(roomAtom);
   if (!room) return;
   const me = store.get(meAtom) ?? null;
@@ -393,6 +415,7 @@ function apply(change: GroupChange): void {
       store.set(roomAtom, {
         ...room,
         channels: (room.channels ?? []).filter((c) => c.name !== change.channel),
+        roles: withoutKept(room.roles, change.channel),
         muted: room.muted?.filter((c) => c !== change.channel) ?? room.muted,
         pins: room.pins ? Object.fromEntries(Object.entries(room.pins).filter(([c]) => c !== change.channel)) : room.pins,
         voice: room.voice ? withoutVoice(room.voice, (_, c) => c === change.channel) : room.voice
@@ -406,7 +429,7 @@ function apply(change: GroupChange): void {
       store.set(pinsTickAtom, store.get(pinsTickAtom) + 1);
       return;
     case 'channel_renamed':
-      applyRename(room, change.channel, change.name);
+      hearRename(room, change.channel, change.name);
       return;
     case 'channel_about':
       applyAbout(room, change.channel, change.about);
