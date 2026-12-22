@@ -818,7 +818,11 @@ loaded so far still wears their role's colour in the chat (docs/groups.md).
 `async fn kept_channels`: The channels a new role's body names, cleaned, as the shaper may put them: each a channel of the
 group the shaper sees (`groups::may_see`; a hidden one and a missing one are both `no such
 channel`, so the roles power cannot unlock for itself what it cannot see), never the home
-channel (`general` until renamed: everyone's), each once. Sorted, as `roles_of` lists them.
+channel (`general` until renamed: everyone's), each once, with its uid. Sorted, as `roles_of` lists them.
+
+`async fn hold_channels`: Holds the rows of those channels to the end of the transaction, after the group's row and by uid, so
+a rename or delete waits. 404 when one is gone or has another name since `kept_channels` read it: a
+new role is never kept to another channel that took the name.
 
 `async fn keep_channels`: Keeps `channels` to a role just made. Within the caller's transaction.
 
