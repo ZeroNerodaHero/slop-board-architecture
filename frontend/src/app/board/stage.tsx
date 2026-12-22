@@ -1,6 +1,6 @@
 import { RiArrowDownSLine } from '@remixicon/react'
 import { useState } from 'react'
-import { Navigate, useMatch, useParams } from 'react-router-dom'
+import { Navigate, useLocation, useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
 import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
@@ -8,7 +8,9 @@ import { useArchive, useBoardEvents, useListedBoard, useThreadPosts, useThreads 
 import { BoardError, failureOf } from '@/app/board/failure'
 import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
-import { BoardSkeleton, STAGE } from '@/app/board/skeleton'
+import { PhoneBoard, PhoneBoardBar, PhoneBoardBones } from '@/app/board/phone-board'
+import { PhoneThreadBar } from '@/app/board/phone-thread'
+import { BoardSkeleton, PHONE_STAGE, PhoneThreadBones, STAGE } from '@/app/board/skeleton'
 import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { ViewMenu } from '@/app/board/view-menu'
@@ -24,6 +26,7 @@ export function BoardStage() {
   const thread = !archive && threadSlug ? threadSlug : ''
   const open = thread.length > 0
   const mobile = useIsMobile()
+  const location = useLocation()
   const [listOpen, setListOpen] = useState(false)
   const listed = useListedBoard(slug)
   const { filters, ready } = useFilters()
@@ -78,6 +81,40 @@ export function BoardStage() {
       }}
     />
   )
+  if (mobile) {
+    const card = active.cards.find((item) => item.slug === thread) ?? null
+    const listReady = ready && (archive ? archived.settled : active.settled)
+    return (
+      <PageFrame
+        titleId={titleId}
+        phoneBar={open ? <PhoneThreadBar board={board} slug={slug} card={card} /> : <PhoneBoardBar key={slug} board={board} archive={archive} />}
+      >
+        <div className={PHONE_STAGE}>
+          {open && board ? (
+            <ThreadPage phone spec={board} cards={[]} total={null} loading={false} listOpen={false} onList={setListOpen} />
+          ) : open ? (
+            <PhoneThreadBones />
+          ) : board ? (
+            <PhoneBoard key={location.key} place={location.key} board={board} archive={archive} loading={!listReady} failed={!!listFailure} cards={archive ? archived.cards : active.cards} more={archive && archived.more} next={archived.next} />
+          ) : (
+            <PhoneBoardBones />
+          )}
+        </div>
+        {failure && (
+          <BoardError
+            id="board-failed"
+            retry
+            words={failure}
+            onClose={() => {
+              void listed.retry()
+              if (open) void posts.retry()
+            }}
+          />
+        )}
+        {listErrorBox}
+      </PageFrame>
+    )
+  }
   if (!board || (!open && !(ready && (archive ? archived.settled : active.settled)))) {
     return (
       <>
