@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { after, beforeEach, test } from 'node:test'
+import { after, afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { ReactNode } from 'react'
@@ -27,17 +27,25 @@ const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 const { useAsks } = await import('../src/infra/use-asks.ts')
 const { useFilters } = await import('../src/app/board/prefs.tsx')
+queryClient.setDefaultOptions({ queries: { ...queryClient.getDefaultOptions().queries, gcTime: Infinity } })
 
 const ASKS = '/api/anon-requests'
 const FILTERS = '/api/me/board-filters'
 
 const calls: string[] = []
 let answers: Record<string, unknown> = {}
+let failing = false
+let held: (() => void)[] | null = null
+const cleanups: (() => void)[] = []
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input)
   const method = init?.method ?? 'GET'
   if (method === 'GET') calls.push(url)
-  return new Response(JSON.stringify(method === 'GET' ? answers[url] : { ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const body = JSON.stringify(method === 'GET' ? answers[url] : { ok: true })
+  const status = failing ? 500 : 200
+  const line = held
+  if (line) await new Promise<void>((done) => line.push(done))
+  return new Response(body, { status, headers: { 'content-type': 'application/json' } })
 }) as typeof fetch
 
 const pause = () => new Promise((done) => setTimeout(done, 20))
@@ -45,6 +53,21 @@ async function settle() {
   await pause()
   while (queryClient.isFetching() > 0) await pause()
   await pause()
+}
+function hold(): () => void {
+  const line: (() => void)[] = []
+  held = line
+  const release = () => {
+    if (held === line) held = null
+    line.forEach((done) => done())
+  }
+  cleanups.push(release)
+  return release
+}
+function comeBack() {
+  focusManager.setFocused(false)
+  focusManager.setFocused(true)
+  focusManager.setFocused(undefined)
 }
 const asked = (url: string) => calls.filter((call) => call === url).length
 
@@ -54,7 +77,9 @@ function mount(child: ReactNode): () => void {
   const box = { nodeType: 1, nodeName: 'DIV', tagName: 'DIV', namespaceURI: 'http://www.w3.org/1999/xhtml', ownerDocument: document, addEventListener: nothing, removeEventListener: nothing, textContent: '' }
   const root = createRoot(box as unknown as Element)
   flushSync(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, child))))
-  return () => root.unmount()
+  const stop = () => root.unmount()
+  cleanups.push(stop)
+  return stop
 }
 
 const seen: { asks?: string[]; words?: string[]; change?: (word: string, on: boolean) => Promise<void> } = {}
@@ -75,8 +100,12 @@ beforeEach(async () => {
   store.set(meAtom, 'ann')
   queryClient.clear()
   calls.length = 0
+  failing = false
+  held = null
   answers = { [ASKS]: asksOf('one'), [FILTERS]: { words: ['one'] } }
 })
+
+afterEach(() => cleanups.splice(0).forEach((clean) => clean()))
 
 after(() => queryClient.clear())
 
@@ -132,6 +161,97 @@ test('signing out does not keep requests that were read before the name was know
   stop()
   assert.deepEqual(seen.asks, [])
 })
+
+for (const [name, fails] of [
+  ['is on its way', false],
+  ['fails', true]
+] as const) {
+  test(`signing out hides requests read before the name was known while the next answer ${name}`, async () => {
+    store.set(meAtom, undefined)
+    const stop = mount(createElement(Asks))
+    await settle()
+    store.set(meAtom, 'ann')
+    await settle()
+    assert.deepEqual(seen.asks, ['one'])
+    answers = { [ASKS]: asksOf() }
+    failing = fails
+    const release = fails ? () => undefined : hold()
+    store.set(meAtom, null)
+    await (fails ? settle() : pause())
+    const shown = seen.asks
+    release()
+    await settle()
+    stop()
+    assert.equal(shown, undefined)
+  })
+}
+
+test('a page that loads signed out asks for requests once', async () => {
+  store.set(meAtom, undefined)
+  const stop = mount(createElement(Asks))
+  await settle()
+  store.set(meAtom, null)
+  await settle()
+  stop()
+  assert.equal(asked(ASKS), 1)
+  assert.deepEqual(seen.asks, ['one'])
+})
+
+for (const [name, first, second, firstIds, secondIds] of [
+  ['signing in', null, 'ann', ['guest'], ['one']],
+  ['signing out', 'ann', null, ['one'], ['guest']]
+] as const) {
+  test(`a request sent while ${name} is not shown after changing back`, async () => {
+    store.set(meAtom, first)
+    answers = { [ASKS]: asksOf(...firstIds) }
+    const stop = mount(createElement(Asks))
+    await settle()
+    answers = { [ASKS]: asksOf(...secondIds) }
+    const late = hold()
+    comeBack()
+    await pause()
+    held = null
+    store.set(meAtom, second)
+    await pause()
+    await pause()
+    assert.deepEqual(seen.asks, secondIds)
+    late()
+    await settle()
+    assert.deepEqual(seen.asks, secondIds)
+    answers = { [ASKS]: asksOf(...firstIds) }
+    const release = hold()
+    store.set(meAtom, first)
+    await pause()
+    const shown = seen.asks
+    release()
+    await settle()
+    stop()
+    assert.equal(shown, undefined)
+    assert.deepEqual(seen.asks, firstIds)
+  })
+
+  test(`a request sent while ${name} that answers after changing back is dropped`, async () => {
+    store.set(meAtom, first)
+    answers = { [ASKS]: asksOf(...firstIds) }
+    const stop = mount(createElement(Asks))
+    await settle()
+    answers = { [ASKS]: asksOf(...secondIds) }
+    const late = hold()
+    comeBack()
+    await pause()
+    held = null
+    store.set(meAtom, second)
+    await pause()
+    await pause()
+    answers = { [ASKS]: asksOf(...firstIds) }
+    store.set(meAtom, first)
+    await pause()
+    late()
+    await settle()
+    stop()
+    assert.deepEqual(seen.asks, firstIds)
+  })
+}
 
 test('an answered or arriving request shows at once', async () => {
   const stop = mount(createElement(Asks))

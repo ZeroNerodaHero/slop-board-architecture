@@ -22,7 +22,7 @@ import {
   writeSeenFilters
 } from '@/contracts/board-filters'
 import { meAtom } from '@/infra/atoms/auth-atoms'
-import { PRIVATE_READ, staleOnSignChange } from '@/infra/private-read'
+import { dropOnSignChange, PRIVATE_READ } from '@/infra/private-read'
 import { queryClient } from '@/infra/query-client'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
@@ -30,7 +30,7 @@ import { INPUT } from '@/shared-components/input'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
-staleOnSignChange(boardKeys.filters)
+dropOnSignChange(boardKeys.filters)
 
 export function useFilters() {
   const me = useAtomValue(meAtom)
