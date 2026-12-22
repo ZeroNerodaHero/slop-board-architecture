@@ -221,15 +221,12 @@ for name in "$@"; do
   touch "$S/build-fails"
   promote v809 v810
   rm "$S/build-fails"
-  if [ "$name" = admin ]; then
-    touch "$S/unhealthy" "$S/stopped-while-waiting"
-    promote v810 v810
-    is_eq "a run stopped while it waits fails" "$code" 143
-    rm "$S/stopped-while-waiting"
-    promote v810 v810
-    is_eq "sent again, it does not keep the sick images" "$(kept v810)" "$(of v809)"
-  fi
-  if [ "$name" = admin ]; then touch "$S/unhealthy"; else touch "$S/up-stops-after-web"; fi
+  touch "$S/unhealthy" "$S/stopped-while-waiting"
+  promote v810 v810
+  is_eq "a run stopped while it waits fails" "$code" 143
+  rm "$S/stopped-while-waiting"
+  promote v810 v810
+  is_eq "sent again, it does not keep the sick images" "$(kept v810)" "$(of v809)"
   promote v810 v810
   is_eq "a run whose new images do not work fails" "$code" 1
   promote v810 v810

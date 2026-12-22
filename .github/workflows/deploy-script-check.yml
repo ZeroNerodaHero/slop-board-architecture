@@ -10,11 +10,13 @@ on:
       - 'scripts/blog.sh'
       - 'scripts/admin.sh'
       - 'scripts/kept-images.sh'
+      - 'blog/docker-compose.yml'
       - 'api/src/checkout-release.sh'
       - 'test/fleet/checkout-release-test.sh'
       - 'test/fleet/release-record-test.sh'
       - 'test/fleet/pull-first-test.sh'
       - 'test/fleet/kept-images-test.sh'
+      - 'test/fleet/blog-wait-test.sh'
       - 'test/fleet/backup-limit-test.sh'
       - 'test/fleet/backup-status-test.sh'
       - 'monitor/beside-app.yml'
@@ -31,11 +33,13 @@ on:
       - 'scripts/blog.sh'
       - 'scripts/admin.sh'
       - 'scripts/kept-images.sh'
+      - 'blog/docker-compose.yml'
       - 'api/src/checkout-release.sh'
       - 'test/fleet/checkout-release-test.sh'
       - 'test/fleet/release-record-test.sh'
       - 'test/fleet/pull-first-test.sh'
       - 'test/fleet/kept-images-test.sh'
+      - 'test/fleet/blog-wait-test.sh'
       - 'test/fleet/backup-limit-test.sh'
       - 'test/fleet/backup-status-test.sh'
       - 'monitor/beside-app.yml'
@@ -64,6 +68,8 @@ jobs:
       - run: bash test/fleet/pull-first-test.sh
 
       - run: bash test/fleet/kept-images-test.sh
+
+      - run: bash test/fleet/blog-wait-test.sh
 
       - run: bash test/fleet/checkout-release-test.sh
 

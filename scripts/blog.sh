@@ -6,9 +6,9 @@ cd "$ROOT"
 ENV_FILE="${ENV_FILE:-.env}"
 PROJECT=blog
 DB_CONTAINER="${BLOG_DB_CONTAINER:-database}"
-PORT="${BLOG_PORT:-4701}"
 
 say()  { printf '\n==> %s\n' "$*"; }
+note() { printf '    %s\n' "$*"; }
 die()  { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
 [ -f "$ENV_FILE" ] || die "no $ENV_FILE in $ROOT"
@@ -20,6 +20,14 @@ docker info >/dev/null 2>&1 || DOCKER=(sudo -n docker)
 env_value() { { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2-; }
 compose() { "${DOCKER[@]}" compose -p "$PROJECT" --env-file "$ENV_FILE" -f blog/docker-compose.yml "$@"; }
 . scripts/kept-images.sh
+
+web_port() {
+  local line port
+  line="${BLOG_PORT:-$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?BLOG_PORT[[:space:]]*=//p' "$ENV_FILE" | tail -n1)}"
+  port="$(printf '%s' "$line" | sed -E 's/^[^0-9#]*([0-9]*).*/\1/')"
+  printf '%s' "${port:-4701}"
+}
+PORT="$(web_port)"
 
 bind_ip() {
   local ip
@@ -73,6 +81,20 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO blog;
 SQL
 }
 
+wait_healthy() {
+  local n
+  for n in $(seq 1 60); do
+    if curl -fsS -m 3 "http://$BLOG_BIND:$PORT/api/posts" >/dev/null 2>&1; then
+      note "http://$BLOG_BIND:$PORT answers"
+      return 0
+    fi
+    sleep 2
+  done
+  compose ps >&2 || true
+  compose logs --tail 40 blog-api >&2 || true
+  die "blog did not come up on http://$BLOG_BIND:$PORT"
+}
+
 cmd="${1:-deploy}"
 case "$cmd" in
   deploy|rollback|status|logs) BLOG_BIND="${BLOG_BIND:-$(bind_ip)}"; export BLOG_BIND ;;
@@ -87,6 +109,7 @@ case "$cmd" in
     compose build
     note_up "$version" nodentity-blog-api:latest nodentity-blog-web:latest
     compose up -d
+    wait_healthy
     up_done
     compose ps
     say "set BLOG_API_URL=http://blog-api:4800 and the same BLOG_ADMIN_TOKEN on admin-api"
@@ -97,6 +120,7 @@ case "$cmd" in
     say "blog back to the images kept at $2"
     note_up "$2" "nodentity-blog-api:rollback-$2" "nodentity-blog-web:rollback-$2"
     BLOG_TAG="rollback-$2" compose up -d --no-build
+    wait_healthy
     up_done
     compose ps
     ;;
