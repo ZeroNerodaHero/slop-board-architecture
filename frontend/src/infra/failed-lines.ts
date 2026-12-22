@@ -24,6 +24,17 @@ let turns = 0;
 
 export const nextTurn = () => ++turns;
 
+export function stillHolds(now: string, words: string): boolean {
+  const [has, said] = [now.trim(), words.trim()];
+  return said !== '' && (has.startsWith(said) || has.endsWith(said));
+}
+
+export function typedSince(now: string, words: string): string {
+  if (!stillHolds(now, words)) return now;
+  const [has, said] = [now.trim(), words.trim()];
+  return has.startsWith(said) ? has.slice(said.length).trimStart() : has.slice(0, -said.length).trimEnd();
+}
+
 export function keepFailed(line: FailedLine) {
   let who = line.who;
   for (const one of renames) if (one.from === who && line.turn <= one.turn) who = one.to;

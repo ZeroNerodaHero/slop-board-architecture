@@ -105,7 +105,8 @@ Object.assign(globalThis, {
 
 
 const keys: (string | null)[] = []
-const bodies: { text?: string; images?: string[] }[] = []
+const peers: string[] = []
+const bodies: { text?: string; images?: string[]; audio?: string }[] = []
 const spoken: { id: number; from: string; text: string }[] = []
 let lost = false
 let hold: Promise<void> | null = null
@@ -113,10 +114,31 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   if (init.method !== 'POST' || !String(input).startsWith('/api/dm/')) return Response.json({ lines: spoken.map((one) => ({ to: 'bob', at: 1, images: [], reply: null, ...one })) })
   keys.push(new Headers(init.headers).get('idempotency-key'))
   bodies.push(JSON.parse(String(init.body)))
+  peers.push(String(input).split('/').at(-1)!)
   await hold
   if (lost) throw new TypeError('Failed to fetch')
   return Response.json({ id: keys.length, from: 'ann', to: 'bob', text: 'ok', at: 1, images: [], reply: null }, { status: 201 })
 }) as typeof fetch
+
+const uploads: { finish: (id: string) => void; fail: () => void }[] = []
+Object.assign(globalThis, {
+  XMLHttpRequest: class {
+    upload = {}
+    status = 0
+    responseText = ''
+    onload = nothing
+    open = nothing
+    setRequestHeader = nothing
+    send() {
+      const answer = (status: number, body: object) => {
+        this.status = status
+        this.responseText = JSON.stringify(body)
+        this.onload()
+      }
+      uploads.push({ finish: (id) => answer(201, { id, duration_ms: 1000 }), fail: () => answer(413, { error: 'upload broke' }) })
+    }
+  }
+})
 
 const sealedKeys: string[] = []
 Object.assign(globalThis, {
@@ -496,6 +518,134 @@ for (const when of ['while it is sending', 'while it is in the box', 'after its 
     await tidy()
   })
 }
+
+const as = (name: string) => {
+  flushSync(() => store.set(meAtom, name))
+  flushSync(() => closeAllDms())
+  flushSync(() => openDm(person('cat')))
+  flushSync(() => openDm(person('bob')))
+}
+const settle = (ms: number) => new Promise((next) => setTimeout(next, ms))
+const voice = () => store.get(dmAttach('bob').voiceAtom)
+async function speaking(text: string) {
+  as('ann')
+  await tidy()
+  for (const list of [keys, bodies, peers, uploads]) list.length = 0
+  dmAttach('bob').addVoice(new Blob(['voice']), 1000)
+  type(text)
+  await until(() => uploads.length === 1)
+  submit()
+  await settle(20)
+  assert.equal(keys.length, 0)
+  return uploads[0]!
+}
+const sentOut = () => bodies.map((body, i) => [peers[i], body.text, body.audio ?? null])
+
+test('a direct message still uploading goes to the friend it was written to', async () => {
+  const upload = await speaking('for bob')
+  flushSync(() => selectDm('cat'))
+  type('for cat')
+  upload.finish('v1')
+  await until(() => keys.length === 1)
+  assert.deepEqual(sentOut(), [['bob', 'for bob', 'v1']])
+  assert.equal(box().value, 'for cat')
+  type('')
+  flushSync(() => selectDm('bob'))
+  assert.equal(box().value, '')
+  assert.equal(voice(), null)
+})
+
+test('a direct message still uploading is never sent as the next account', async () => {
+  const upload = await speaking('from ann')
+  as('dan')
+  assert.equal(box().value, '')
+  assert.equal(voice(), null)
+  assert.ok(idle())
+  upload.finish('v2')
+  await settle(900)
+  assert.deepEqual(sentOut(), [])
+  assert.equal(box().value, '')
+  type('from dan')
+  await press()
+  assert.deepEqual(sentOut(), [['bob', 'from dan', null]])
+  as('ann')
+  await until(() => box().value === 'from ann')
+  assert.equal(voice()?.audio?.id, 'v2')
+  await tidy()
+  flushSync(() => dmAttach('bob').removeVoice())
+})
+
+test('a direct message still uploading and the words typed since both follow their account', async () => {
+  const upload = await speaking('from ann')
+  type('from ann and more')
+  as('dan')
+  assert.equal(box().value, '')
+  upload.finish('v2b')
+  await settle(900)
+  assert.deepEqual(sentOut(), [])
+  assert.equal(box().value, '')
+  as('ann')
+  const seen: string[] = []
+  for (let i = 0; i < 2; i += 1) {
+    await until(() => box().value !== '')
+    seen.push(box().value)
+    type('')
+    flushSync(() => dmAttach('bob').removeVoice())
+  }
+  assert.deepEqual(seen.sort(), ['and more', 'from ann'])
+  await settle(900)
+  assert.equal(box().value, '')
+  await tidy()
+})
+
+test('a direct message still uploading goes out once when its account is back in time', async () => {
+  const upload = await speaking('from ann')
+  as('dan')
+  as('ann')
+  upload.finish('v3')
+  await until(() => keys.length === 1)
+  await settle(900)
+  assert.deepEqual(sentOut(), [['bob', 'from ann', 'v3']])
+  assert.equal(box().value, '')
+  assert.equal(voice(), null)
+})
+
+test('a direct message whose upload breaks after an account switch waits whole for its account', async () => {
+  const upload = await speaking('broken')
+  as('dan')
+  upload.fail()
+  await settle(900)
+  assert.equal(box().value, '')
+  assert.equal(voice(), null)
+  as('ann')
+  await until(() => box().value === 'broken')
+  assert.equal(voice()?.status, 'error')
+  assert.deepEqual(sentOut(), [])
+  await tidy()
+  flushSync(() => dmAttach('bob').removeVoice())
+})
+
+test('a direct message still uploading follows a friend who changed their name', async () => {
+  const upload = await speaking('for bobby')
+  flushSync(() => openDm(person('bobby')))
+  flushSync(() => store.set(dmMovedAtom, { from: 'bob', to: 'bobby' }))
+  upload.finish('v5')
+  await until(() => keys.length === 1)
+  assert.deepEqual(sentOut(), [['bobby', 'for bobby', 'v5']])
+  flushSync(() => selectDm('bob'))
+  assert.equal(box().value, '')
+})
+
+test('words typed while a direct message uploads stay in the box', async () => {
+  const upload = await speaking('pressed')
+  type('pressed and more')
+  upload.finish('v6')
+  await until(() => keys.length === 1 && idle())
+  assert.deepEqual(sentOut(), [['bob', 'pressed', 'v6']])
+  assert.equal(box().value, 'and more')
+  assert.equal(voice(), null)
+  await tidy()
+})
 
 const signIn = (name: string | null | undefined) => {
   flushSync(() => store.set(meAtom, name))

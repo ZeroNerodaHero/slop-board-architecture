@@ -4,7 +4,7 @@ import { api, type GroupBadge, messageOf, type PinnedLine } from '@/infra/api';
 import { meAtom, openAuthDialog, signOutIfGone } from '@/infra/atoms/auth-atoms';
 import { chatErrorAction } from '@/infra/session-check';
 import { encodeEmotes, tokensAsTyped } from '@/infra/emotes';
-import { type Attached, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, refusedPictures, releaseAttached, type Sealing, settledAttached, sizesOfPictures, wordsOf } from '@/infra/chat-attach';
+import { attachedKeys, type Attached, attachError, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, refusedPictures, releaseAttached, type Sealing, settledAttached, sizesOfPictures, wordsOf } from '@/infra/chat-attach';
 import type { ChatAudio } from '@/infra/chat-audio';
 import { saidAs } from '@/infra/chat-said';
 import { trimBlankLines } from '@/infra/code-text';
@@ -19,7 +19,7 @@ import { fromWire } from '@/infra/chat-wire';
 import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } from '@/infra/composer-state';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import type { SealedState } from '@/infra/shield/dm-logic';
-import { BOX_REST_MS, type BoxedLine, type FailedLine, keepFailed, moveFailed, nextTurn, takeFailed } from '@/infra/failed-lines';
+import { BOX_REST_MS, type BoxedLine, type FailedLine, keepFailed, moveFailed, nextTurn, stillHolds, takeFailed, typedSince } from '@/infra/failed-lines';
 import { holdsKey, keepKey, letGo, type SendKey, sendKey, takeKey } from '@/infra/send-key';
 import type { SealedMedia } from '@/infra/shield/inner';
 import type { PictureSizes } from '@/infra/picture-size';
@@ -133,6 +133,24 @@ type Wire = {
 type Box = { text: string; reply: ChatLine | null } & Attached;
 type InFlight = { key: string; sending: SendKey } & Omit<BoxedLine, 'key'> & Box;
 
+interface Pressed {
+  who: string;
+  channel: string;
+  turn: number;
+  text: string;
+  reply: ChatLine | null;
+  keys: ReadonlySet<string>;
+  key: string | null;
+  after: string | null;
+  seal: SealHooks | null;
+  held: Attached | null;
+  topic: Release | null;
+  uploading: boolean;
+  edited: boolean;
+  replaced: boolean;
+  due: boolean;
+}
+
 interface RtHold {
   topic: string;
   release: Release;
@@ -234,8 +252,9 @@ export class ChatRoom {
   private readonly mine: Set<string>;
   private back: BoxedLine | null = null;
   private since = 0;
-  private sealedOut: InFlight | null = null;
-  private still = 0;
+  private sealedOut = new Set<InFlight>();
+  private pressed: Pressed | null = null;
+  private carried: Pressed[] = [];
   private recording = false;
   private resting: ReturnType<typeof setTimeout> | null = null;
   private unwatch: (() => void) | null = null;
@@ -295,6 +314,7 @@ export class ChatRoom {
       this.refillSoon();
     });
     this.open();
+    this.takeIn();
     this.refill();
     return () => this.leave(token);
   }
@@ -310,7 +330,7 @@ export class ChatRoom {
   open() {
     const me = store.get(meAtom);
     if (this.rt && (me === undefined || me === this.me)) return;
-    if (this.back?.who !== me) this.unbox();
+    if ((this.pressed ?? this.back)?.who !== me) this.unbox();
     this.hangUp();
     this.bucket = { tokens: CHAT_TIER.burst, at: Date.now() };
     this.connect();
@@ -346,6 +366,7 @@ export class ChatRoom {
 
   private close() {
     this.unbox();
+    for (const out of this.carried) out.topic ??= acquireTopic(this.every);
     this.hangUp();
     this.unwatch?.();
     this.unwatch = null;
@@ -363,6 +384,7 @@ export class ChatRoom {
     this.me = null;
     this.tails = new Map();
     this.seams.clear();
+    this.sealNext.clear();
     this.wasOpen = false;
     this.channel = '';
     store.set(this.channelAtom, '');
@@ -370,12 +392,18 @@ export class ChatRoom {
       shownServer = null;
       store.set(chatChannelAtom, '');
     }
-    if (rooms.get(this.key) === this) rooms.delete(this.key);
+    if (rooms.get(this.key) === this && this.carried.length === 0) rooms.delete(this.key);
   }
 
   setDraft(raw: string) {
     const text = [...raw].slice(0, MAX_CHAT_CHARS + 50).join('');
-    if (text !== store.get(this.draftAtom)) letGo(this.key);
+    if (text !== store.get(this.draftAtom)) {
+      letGo(this.key);
+      if (this.pressed) {
+        this.pressed.edited = true;
+        if (!stillHolds(text, this.pressed.text)) this.pressed.replaced = true;
+      }
+    }
     store.set(this.draftAtom, text);
   }
 
@@ -571,97 +599,212 @@ export class ChatRoom {
     }, ms);
   }
 
-  async send() {
+  async send(whenOpen = false) {
     if (store.get(this.sendingAtom)) return;
     if (!store.get(this.draftAtom).trim() && !this.attach.any()) return;
-    this.still += 1;
+    const again = this.pressed !== null;
+    const out = this.press();
     let sealed: (() => Promise<void>) | void;
     try {
-      sealed = await this.sendBox();
+      sealed = await this.sendPressed(out, whenOpen || again);
     } finally {
-      this.still -= 1;
+      if (this.pressed === out) this.pressed = null;
+      this.carried = this.carried.filter((one) => one !== out);
+      if (out.held) this.attach.landed(out.held);
+      out.topic?.();
       this.refillSoon();
     }
     await sealed?.();
   }
 
-  private async sendBox(): Promise<(() => Promise<void>) | void> {
-    store.set(this.sendingAtom, true);
-    const who = store.get(meAtom);
-    try {
-      await this.attach.settle();
-    } finally {
-      store.set(this.sendingAtom, false);
-    }
-    if (store.get(meAtom) !== who) return;
-    const error = this.attach.errorOf();
-    if (error) {
-      this.showNotice(error);
-      return;
-    }
-    if (this.seal) return this.takeSealed(this.seal);
+  private press(): Pressed {
+    if (this.pressed) this.keepPressedKey(this.pressed);
     const box = this.box();
+    const who = store.get(meAtom) ?? '';
+    return (this.pressed = {
+      who,
+      channel: this.channel,
+      turn: this.back?.turn ?? nextTurn(),
+      text: box.text,
+      reply: box.reply,
+      keys: new Set(attachedKeys(box)),
+      key: takeKey(this.key, signOf(who, this.placeOf(this.channel), box)),
+      after: this.back?.after ?? null,
+      seal: this.seal,
+      held: null,
+      topic: null,
+      uploading: true,
+      edited: false,
+      replaced: false,
+      due: false
+    });
+  }
+
+  private pressedBox({ text, reply, keys, held }: Pressed): Box {
+    const { pictures, video, voice } = held ?? this.attach.pick(keys);
+    return { text, reply, pictures, video, voice };
+  }
+
+  private keepPressedKey(out: Pressed) {
+    if (out.key && !out.edited) keepKey(this.key, signOf(out.who, this.placeOf(out.channel), this.pressedBox(out)), out.key);
+  }
+
+  private async sendPressed(out: Pressed, whenOpen: boolean): Promise<(() => Promise<void>) | void> {
+    store.set(this.sendingAtom, true);
+    try {
+      await this.attach.settle(() => this.pressedBox(out));
+    } finally {
+      out.uploading = false;
+      if (this.pressed === out) store.set(this.sendingAtom, false);
+    }
+    if (whenOpen || out.held) await this.opened();
+    for (;;) {
+      if (!out.held && this.pressed !== out) return;
+      if (out.who && store.get(meAtom) !== out.who) return this.setAside(out);
+      const box = this.pressedBox(out);
+      const error = attachError(box);
+      if (error) return this.notSent(out, error);
+      const long = chars(trimBlankLines(box.text)) > MAX_CHAT_CHARS;
+      const seal = this.seal ?? out.seal;
+      if (seal) {
+        if (store.get(this.sealHoldAtom) || !out.channel) return this.notSent(out);
+        if (long) return this.notSent(out, 'too long');
+        return this.takeSealed(seal, out, box);
+      }
+      if (!trimBlankLines(box.text) && idsOf(box.pictures).length === 0 && !box.video?.video && !box.voice?.audio) return;
+      if (!this.live()) return this.notSent(out, 'chat is down, try again', () => void this.send(true));
+      if (long) return this.notSent(out, 'too long');
+      if (!out.channel) return this.notSent(out);
+      const held = store.get(this.waitAtom) - Date.now();
+      const wait = held > 0 ? held : this.takeToken();
+      if (wait <= 0) return this.post(out, box);
+      if (!out.held) {
+        this.notSent(out);
+        return this.refuse(wait);
+      }
+      if (wait > CHAT_TIER.window) return this.notSent(out, 'slow down');
+      out.due = true;
+      await new Promise((done) => setTimeout(done, wait));
+    }
+  }
+
+  private live(): boolean {
+    return this.joins.size > 0 ? this.rt !== null && store.get(this.phaseAtom) === 'open' : rtHolds(this.every);
+  }
+
+  private opened(): Promise<void> {
+    if (this.live()) return Promise.resolve();
+    if (!this.rt && this.joins.size > 0) this.connect();
+    return new Promise((resolve) => {
+      const done = () => {
+        for (const off of offs) off();
+        clearTimeout(give);
+        resolve();
+      };
+      const look = () => {
+        if (this.live()) done();
+      };
+      const offs = [store.sub(this.phaseAtom, look), onRtFrame(look)];
+      const give = setTimeout(done, RETRY_SEND_MS);
+    });
+  }
+
+  private notSent(out: Pressed, words?: string, retry?: () => void) {
+    const inBox = !out.held && !out.replaced && store.get(this.replyAtom)?.id === out.reply?.id;
+    if (inBox) {
+      this.keepPressedKey(out);
+      this.dropPosted();
+    } else this.setAside(out);
+    if (words) this.showNotice(words, NOTICE_MS, inBox ? retry : undefined);
+  }
+
+  private setAside(out: Pressed) {
+    const box = this.pressedBox(out);
+    if (!out.held) this.liftPressed(out);
+    keepFailed({ ...box, ...settledAttached(box), who: out.who, place: this.placeOf(out.channel), turn: out.turn, key: out.key ?? crypto.randomUUID(), after: out.key ? out.after : null });
+  }
+
+  private liftPressed(out: Pressed) {
+    this.back = null;
+    this.attach.lift(this.attach.pick(out.keys));
+    if (store.get(this.replyAtom)?.id === out.reply?.id) store.set(this.replyAtom, null);
+    const now = store.get(this.draftAtom);
+    store.set(this.draftAtom, out.replaced ? now : typedSince(now, out.text));
+  }
+
+  private carry(out: Pressed) {
+    out.held = this.attach.carry(out.keys);
+    this.liftPressed(out);
+    this.pressed = null;
+    this.carried.push(out);
+    if (out.uploading) store.set(this.sendingAtom, false);
+  }
+
+  private takeIn() {
+    if (this.pressed || this.recording || store.get(this.sendingAtom) || !store.get(this.emptyAtom)) return;
+    const me = store.get(meAtom);
+    const out = this.carried.find((one) => one.who === me && one.channel === this.channel && !one.due);
+    if (!out?.held) return;
+    this.carried = this.carried.filter((one) => one !== out);
+    this.attach.put(out.held);
+    store.set(this.draftAtom, out.text);
+    store.set(this.replyAtom, out.reply);
+    out.keys = new Set(attachedKeys(out.held));
+    out.held = null;
+    out.topic?.();
+    out.topic = null;
+    out.replaced = false;
+    this.pressed = out;
+    if (out.uploading) store.set(this.sendingAtom, true);
+  }
+
+  private post(out: Pressed, box: Box) {
     const text = trimBlankLines(box.text);
     const { pictures, reply } = box;
     const images = idsOf(pictures);
     const video = box.video?.video ?? null;
     const audio = box.voice?.audio;
-    const live = this.rt !== null && store.get(this.phaseAtom) === 'open';
-    if (!text && images.length === 0 && !video && !audio) return;
-    if (!live) {
-      this.showNotice('chat is down, try again', NOTICE_MS, () => this.sendWhenOpen());
-      return;
-    }
-    if (chars(text) > MAX_CHAT_CHARS) {
-      this.showNotice('too long');
-      return;
-    }
-    if (!this.channel) return;
-    const held = store.get(this.waitAtom) - Date.now();
-    if (held > 0) {
-      this.refuse(held);
-      return;
-    }
-    const wait = this.takeToken();
-    if (wait > 0) {
-      this.refuse(wait);
-      return;
-    }
     const words = encodeEmotes(text, this.server);
     const say: Record<string, unknown> = images.length ? { type: 'say', text: words, image: images[0], images } : { type: 'say', text: words };
     if (video) say.video = video.id;
     if (audio) say.audio = audio.id;
     if (reply) say.reply = reply.id;
     const key = `pending-${++this.sent}`;
-    const topic = this.placeOf(this.channel);
+    const topic = this.placeOf(out.channel);
     rtPerfSay(key, undefined, topic);
-    const sent = this.takeBox(key, box);
+    const sent = this.takeBox(key, out, box);
     const { sending } = sent;
+    const left = !this.rt;
+    const release = out.topic;
+    out.topic = null;
     void rtAsk({ ...say, type: 'say', topic, key: sending.key }).then((answer) => {
+      release?.();
       rtPerfAnswer(key, answer.type === 'ack');
       if (answer.type === 'ack') {
         sending.sent();
-        if (!this.inFlight.includes(sent)) {
-          if (typeof answer.id === 'string') this.mine.add(answer.id);
-          this.reached(sending.key);
-        } else if (typeof answer.id === 'string') this.onAck(key, answer.id, typeof answer.text === 'string' ? answer.text : null, answer.again === true);
+        if (typeof answer.id === 'string' && !this.inFlight.includes(sent)) this.mine.add(answer.id);
+        if (left) releaseAttached(sent);
+        else if (!this.inFlight.includes(sent)) this.reached(sending.key);
+        else if (typeof answer.id === 'string') this.onAck(key, answer.id, typeof answer.text === 'string' ? answer.text : null, answer.again === true);
         return;
       }
       const at = this.inFlight.findIndex((one) => one.key === key);
-      const [lost] = at >= 0 ? this.inFlight.splice(at, 1) : [];
+      const [lost] = at >= 0 ? this.inFlight.splice(at, 1) : left ? [sent] : [];
       if (noticeVpn(answer)) {
         this.keepForVpn(lost);
         return;
       }
       if (!lost && answer.error === 'no answer') return;
       if (lost) this.restore(lost, answer.error);
-      this.onError(answer.error, answer.wait, typeof this.me === 'string' ? this.me : null, false);
+      if (sent.place !== this.placeOf(this.channel) && chatErrorAction(answer.error) === 'hang-up') this.showNotice(answer.error);
+      else this.onError(answer.error, answer.wait, typeof this.me === 'string' ? this.me : null, false);
     });
+    if (left) return;
     const line: ChatLine = {
       id: key,
-      from: store.get(meAtom) ?? '',
+      from: sent.who,
       text: words,
-      verified: Boolean(store.get(meAtom)),
+      verified: Boolean(sent.who),
       groups: [],
       avatar: null,
       at: Date.now(),
@@ -671,12 +814,16 @@ export class ChatRoom {
       video,
       audio,
       reply: reply ? quoteOf(reply) : undefined,
-      channel: this.channel,
+      channel: out.channel,
       pending: 'sending'
     };
     store.set(this.pendingAtom, [...store.get(this.pendingAtom), line]);
     this.inFlight.push(sent);
-    this.toLatest();
+    if (out.channel === this.channel) this.toLatest();
+  }
+
+  private get every(): string {
+    return this.placeOf(EVERY_CHANNEL);
   }
 
   private placeOf(channel: string): string {
@@ -694,70 +841,39 @@ export class ChatRoom {
     store.set(this.replyAtom, null);
   }
 
-  private takeBox(key: string, box: Box): InFlight {
-    const who = store.get(meAtom) ?? '';
-    const place = this.placeOf(this.channel);
-    const last = this.liveTail().findLast((line) => !line.sealed);
-    const sent = {
-      ...box,
-      text: trimBlankLines(box.text),
-      key,
-      who,
-      place,
-      turn: this.back?.turn ?? nextTurn(),
-      after: store.get(this.loadedAtom) ? (last?.id ?? '0-0') : null,
-      sending: sendKey(this.key, signOf(who, place, box))
-    };
-    this.emptyBox();
+  private takeBox(key: string, out: Pressed, box: Box): InFlight {
+    const who = out.who || (store.get(meAtom) ?? '');
+    const place = this.placeOf(out.channel);
+    const last = this.tailOf(out.channel).findLast((line) => !line.sealed);
+    const sign = signOf(who, place, box);
+    if (out.key) keepKey(this.key, sign, out.key);
+    const sent = { ...box, text: trimBlankLines(box.text), key, who, place, turn: out.turn, after: store.get(this.loadedAtom) ? (last?.id ?? '0-0') : null, sending: sendKey(this.key, sign) };
+    if (!out.held) this.liftPressed(out);
     return sent;
   }
 
-  private sendWhenOpen() {
-    if (store.get(this.phaseAtom) === 'open') {
-      void this.send();
-      return;
-    }
-    if (!this.rt && this.joins.size > 0) this.connect();
-    this.still += 1;
-    const who = store.get(meAtom);
-    const done = () => {
-      off();
-      clearTimeout(give);
-      if (store.get(meAtom) === who) void this.send();
-      this.still -= 1;
-      this.refillSoon();
-    };
-    const off = store.sub(this.phaseAtom, () => {
-      if (store.get(this.phaseAtom) === 'open') done();
-    });
-    const give = setTimeout(done, RETRY_SEND_MS);
+  private takeSealed(seal: SealHooks, out: Pressed, box: Box): () => Promise<void> {
+    const sent = this.takeBox('', out, box);
+    const shown = !out.held;
+    this.sealedOut.add(sent);
+    if (shown) store.set(this.sendingAtom, true);
+    return () => this.sendSealed(seal, out.channel, sent, shown);
   }
 
-  private takeSealed(seal: SealHooks): (() => Promise<void>) | void {
-    const channel = this.channel;
-    if (store.get(this.sealHoldAtom) || !channel) return;
-    const box = this.box();
-    if (chars(trimBlankLines(box.text)) > MAX_CHAT_CHARS) return this.showNotice('too long');
-    const sent = this.takeBox('', box);
-    this.sealedOut = sent;
-    store.set(this.sendingAtom, true);
-    return () => this.sendSealed(seal, channel, sent);
-  }
-
-  private async sendSealed(seal: SealHooks, channel: string, sent: InFlight) {
+  private async sendSealed(seal: SealHooks, channel: string, sent: InFlight, shown: boolean) {
     try {
       const error = await seal.send(channel, sent.text, sent.reply, sent, sent.sending.key);
       if (!error) {
         sent.sending.sent();
         releaseAttached(sent);
-        this.toLatest();
+        if (channel === this.channel) this.toLatest();
         return;
       }
       this.giveBack({ ...sent, after: null }, null);
       if (error !== VPN_WORDS) this.showNotice(error);
     } finally {
-      this.sealedOut = null;
-      store.set(this.sendingAtom, false);
+      this.sealedOut.delete(sent);
+      if (shown) store.set(this.sendingAtom, false);
     }
   }
 
@@ -824,7 +940,7 @@ export class ChatRoom {
       store.set(this.phaseAtom, 'off');
       return;
     }
-    const topic = chatTopicOf(`${this.server}/${EVERY_CHANNEL}`);
+    const topic = this.every;
     if (this.me !== known) {
       this.unbox();
       this.since = nextTurn();
@@ -1081,7 +1197,7 @@ export class ChatRoom {
   }
 
   private refill() {
-    if (this.still > 0 || this.recording || !this.channel || this.joins.size === 0 || !store.get(this.emptyAtom)) return;
+    if (this.pressed || this.recording || !this.channel || this.joins.size === 0 || !store.get(this.emptyAtom)) return;
     const me = store.get(meAtom);
     const here = this.placeOf(this.channel);
     const line = takeFailed((one) => one.who === me && one.place === here);
@@ -1099,6 +1215,7 @@ export class ChatRoom {
   }
 
   private unbox() {
+    if (this.pressed) this.carry(this.pressed);
     const place = this.placeOf(this.channel);
     const left = typeof this.me === 'string' && this.me !== store.get(meAtom) && !store.get(this.emptyAtom);
     const back = this.back ?? (left ? { turn: this.since, who: this.me ?? '', place, after: null } : null);
@@ -1155,6 +1272,7 @@ export class ChatRoom {
     this.resetHistory();
     this.scrollPlan = 'bottom';
     store.set(this.linesAtom, this.tails.get(next) ?? []);
+    this.takeIn();
     this.refill();
   }
 
@@ -1210,7 +1328,8 @@ export class ChatRoom {
     if (tail) this.tails.set(to, tail);
     const [was, place] = [this.placeOf(from), this.placeOf(to)];
     moveFailed(was, place);
-    for (const sent of [...this.inFlight, this.sealedOut]) if (sent?.place === was) sent.place = place;
+    for (const sent of [...this.inFlight, ...this.sealedOut]) if (sent.place === was) sent.place = place;
+    for (const out of [...this.carried, this.pressed]) if (out?.channel === from) out.channel = to;
     if (this.back?.place === was) {
       const key = takeKey(this.key, signOf(this.back.who, was, this.box()));
       this.back = { ...this.back, place };
