@@ -211,15 +211,27 @@ async fn dm_hits(db: &PgPool, me: Uuid, name: &str, q: &str) -> Result<Vec<Hit>,
     Ok(vec![Hit { name, verified, oauth_verified, avatar }])
 }
 
+async fn sees_members(db: &PgPool, group: &str, me: Uuid, admin: bool) -> Result<bool, sqlx::Error> {
+    let gate: Option<(bool, bool, bool)> = sqlx::query_as(
+        "SELECT g.public, g.adult_content, EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $2)
+         FROM groups g WHERE g.name = $1",
+    )
+    .bind(group)
+    .bind(me)
+    .fetch_optional(db)
+    .await?;
+    Ok(gate.is_some_and(|(public, adult, member)| crate::moderate::sees_group(public, adult, member, admin)))
+}
+
 pub(crate) async fn suggest(db: &PgPool, redis: &Redis, me: Uuid, admin: bool, ctx: &Ctx, q: &str, limit: i64) -> Result<Vec<Hit>, ApiError> {
     let take = limit * 2;
-    let everyone = !q.is_empty();
     let rows: Vec<HitRow> = match ctx {
         Ctx::Dm(name) => return dm_hits(db, me, name, q).await,
         Ctx::Channel(server, channel) => {
             if !crate::groups::may_see_text(db, server, channel, Some(me), admin).await? {
                 return Err(ApiError::new(StatusCode::FORBIDDEN, NOT_SEEN));
             }
+            let everyone = !q.is_empty() && sees_members(db, server, me, admin).await?;
             let spoke = recent_speakers(redis, &format!("{server}/{channel}")).await;
             sqlx::query_as(&channel_sql())
                 .bind(server)
@@ -477,6 +489,50 @@ mod tests {
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         forget(&pool, &[me, a, b, m, x, outside, u], &[secret]).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn member_suggestions_follow_the_member_list() {
+        let pool = test_db().await;
+        let run = std::process::id();
+        let p = format!("mv{run}-");
+        let n = |x: &str| format!("{p}{x}");
+        let group = format!("mvg{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'MVG', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'general')").bind(&group).execute(&pool).await.unwrap();
+        let member = row(&pool, &n("m"), Some("h")).await;
+        let quiet = row(&pool, &n("q"), Some("h")).await;
+        let spoke = row(&pool, &n("s"), Some("h")).await;
+        let visitor = row(&pool, &n("v"), Some("h")).await;
+        for user in [member, quiet, spoke] {
+            a_member(&pool, &group, user).await;
+        }
+        let general = format!("{group}/general");
+        says(&pool, &general, 1, &n("s"), Some(spoke)).await;
+        let ctx = Ctx::Channel(group.clone(), "general".into());
+        let got = |who: Uuid, admin: bool, q: String| {
+            let (pool, ctx) = (pool.clone(), ctx.clone());
+            async move { names(suggest(&pool, &redis().await, who, admin, &ctx, &q, 8).await.unwrap()) }
+        };
+
+        for (public, adult) in [(true, false), (true, true), (false, false), (false, true)] {
+            sqlx::query("UPDATE groups SET public = $2, adult_content = $3 WHERE name = $1").bind(&group).bind(public).bind(adult).execute(&pool).await.unwrap();
+            let listed = crate::moderate::roster_public(public, adult);
+            let all = vec![n("s"), n("m"), n("q")];
+            let at = format!("public {public}, adult {adult}");
+            assert_eq!(got(visitor, false, p.clone()).await, if listed { all.clone() } else { vec![n("s")] }, "{at}");
+            assert_eq!(got(visitor, false, n("q")).await, if listed { vec![n("q")] } else { Vec::new() }, "{at}");
+            assert_eq!(got(visitor, false, String::new()).await, vec![n("s")], "{at}");
+            assert_eq!(got(visitor, true, p.clone()).await, all, "{at}");
+            assert_eq!(got(member, false, p.clone()).await, vec![n("s"), n("q")], "{at}");
+        }
+
+        a_member(&pool, &group, visitor).await;
+        assert_eq!(got(visitor, false, p.clone()).await, vec![n("s"), n("m"), n("q")]);
+
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        forget(&pool, &[member, quiet, spoke, visitor], &[general]).await;
     }
 
     #[tokio::test]
