@@ -315,3 +315,20 @@ time in step with its length (`tests/post-format.test.ts`).
 dialog it and the reply box's + menu open: a closable `ConfirmDialog` with one `ok` and five
 rows, the typed text in mono on the left and the post's look on the right, drawn by the
 formatter.
+
+## The home page on a phone
+
+Under the phone breakpoint `HomePage` draws `PhoneHome` (`src/app/home/PhoneHome.tsx`) instead of the desktop columns. It is
+a fixed shell: `PhoneTop`, the switcher, then three pages side by side that swipe and snap.
+
+- The address says which page is open: `/` is the bulletin, `/?view=boards` and `/?view=groups` the others. A swipe or a tap
+  replaces the address once it settles, so back from a board or a thread lands on the page it was opened from. A back
+  control that wants the boards list links to `/?view=boards`.
+- Each page scrolls by itself, so the window's scroll memory does not see it. `kept-top.ts` keeps the three positions for
+  the tab and restores them on back, on reload and on an address with `view`.
+- `front-page.ts` picks the place of each story by rank: one lead, two halves, then small ads in threes. The last row is
+  widened so that no cell is left empty.
+- An anonymous story's face is made from its thread number (`no.4812`, never a valid account name). A named story shows the
+  name without a picture, because a thread card carries no avatar version.
+- `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the shared phone header: the site mark, and the friends peek that
+  opens the drawer.
