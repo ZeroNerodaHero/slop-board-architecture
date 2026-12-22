@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
 
 import { api, cleanSearch, type Followed, isMissingPage, messageOf, nameMatches, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, type UserCard } from '@/infra/api';
-import { loadMe, meAtom } from '@/infra/atoms/auth-atoms';
+import { loadMe, meAtom, onViewerChange } from '@/infra/atoms/auth-atoms';
 import { PRESENCE_RANK } from '@/infra/atoms/presence-atoms';
 import { isValidName } from '@/infra/names';
 import { store } from '@/infra/store';
@@ -40,6 +40,12 @@ export const peeksAtom = atom<Record<string, Peek>>({});
 export const goneNamesAtom = atom<Record<string, true>>({});
 const PEEK_FRESH_MS = 30_000;
 const peeking = new Map<string, Promise<void>>();
+
+let viewer = 0;
+onViewerChange(() => {
+  viewer += 1;
+  peeking.clear();
+});
 
 let asking: Promise<void> | null = null;
 
@@ -83,9 +89,11 @@ export function loadPeek(name: string): Promise<void> {
   if (had && Date.now() - had.at < PEEK_FRESH_MS) return Promise.resolve();
   let peek = peeking.get(name);
   if (!peek) {
-    peek = api
+    const from = viewer;
+    const mine: Promise<void> = api
       .user(name)
       .then((card) => {
+        if (from !== viewer) return loadPeek(name);
         store.set(peeksAtom, { ...store.get(peeksAtom), [name]: { card, at: Date.now() } });
         if (store.get(goneNamesAtom)[name]) {
           const rest = { ...store.get(goneNamesAtom) };
@@ -94,10 +102,14 @@ export function loadPeek(name: string): Promise<void> {
         }
       })
       .catch((err: unknown) => {
+        if (from !== viewer) return loadPeek(name);
         if (isMissingPage(err)) store.set(goneNamesAtom, { ...store.get(goneNamesAtom), [name]: true });
       })
-      .finally(() => peeking.delete(name));
-    peeking.set(name, peek);
+      .finally(() => {
+        if (peeking.get(name) === mine) peeking.delete(name);
+      });
+    peek = mine;
+    peeking.set(name, mine);
   }
   return peek;
 }
@@ -205,8 +217,10 @@ export function setSearchQuery(raw: string) {
 }
 
 async function search(q: string): Promise<void> {
+  const from = viewer;
   try {
     const hits = await api.search(q);
+    if (from !== viewer) return;
     const now = Date.now();
     for (const [letters, answer] of answers) {
       if (now - answer.at >= SEARCH_FRESH_MS) answers.delete(letters);
@@ -215,7 +229,7 @@ async function search(q: string): Promise<void> {
     const held = cleanSearch(store.get(searchQueryAtom));
     if (held === q || !store.get(searchResultsAtom).settled) recall(held);
   } catch {
-    if (cleanSearch(store.get(searchQueryAtom)) === q) store.set(searchResultsAtom, { hits: [], settled: true });
+    if (from === viewer && cleanSearch(store.get(searchQueryAtom)) === q) store.set(searchResultsAtom, { hits: [], settled: true });
   }
 }
 

@@ -5,7 +5,7 @@ import { ASKS_KEY, getAsks } from '@/contracts/ask';
 import { meAtom, viewerIs } from '@/infra/atoms/auth-atoms';
 import { dropOnSignChange, PRIVATE_READ } from '@/infra/private-read';
 
-dropOnSignChange(ASKS_KEY);
+dropOnSignChange({ queryKey: ASKS_KEY });
 
 export function useAsks(refetchOnMount: true | 'always' = true) {
   const me = useAtomValue(meAtom);

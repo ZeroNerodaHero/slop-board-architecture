@@ -102,6 +102,17 @@ export async function sameViewer(): Promise<boolean | null> {
   return now === undefined || store.get(meAtom) !== name ? null : now === name;
 }
 
+export const viewerSure = (): boolean => !store.get(viewerUnsureAtom);
+
+export function onViewerChange(then: (was: string | null) => void): () => void {
+  let now = store.get(meAtom);
+  return store.sub(meAtom, () => {
+    const was = now;
+    now = store.get(meAtom);
+    if (was !== undefined && was !== now) then(was);
+  });
+}
+
 export const viewerIs = (name: string | null | undefined): boolean => name !== undefined && store.get(meAtom) === name && !store.get(viewerUnsureAtom);
 
 export async function viewerChanged(): Promise<boolean> {

@@ -30,7 +30,7 @@ import { INPUT } from '@/shared-components/input'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
-dropOnSignChange(boardKeys.filters)
+dropOnSignChange({ queryKey: boardKeys.filters })
 
 export function useFilters() {
   const me = useAtomValue(meAtom)

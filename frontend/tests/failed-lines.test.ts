@@ -413,6 +413,82 @@ for (const [what, next] of [
   }
 }
 
+for (const [what, next] of [
+  ['switching accounts', 'cat'],
+  ['signing out', null]
+] as const) {
+  for (const stays of [true, false]) {
+    test(`words in the box follow their account after ${what}, the room ${stays ? 'still open' : 'closed'}`, async () => {
+      const { room, leave } = await enter()
+      attach(room, 'mine')
+      room.setDraft('from ann')
+      store.set(room.replyAtom, { id: '5-0' } as never)
+      store.set(meAtom, next)
+      if (!stays) {
+        leave()
+        await settle(150)
+      }
+      const again = room.join()
+      room.showChannel('general')
+      assert.deepEqual(box(room), EMPTY)
+      await settle(900)
+      assert.deepEqual(box(room), EMPTY)
+      store.set(meAtom, 'ann')
+      const home = room.join()
+      await until(() => store.get(room.draftAtom) === 'from ann')
+      assert.deepEqual(box(room), { text: 'from ann', pictures: ['mine'], reply: '5-0' })
+      assert.equal(kept.length, 0)
+      home()
+      again()
+      if (stays) leave()
+    })
+  }
+}
+
+test('words in the box follow their account through a rename', async () => {
+  const { room, leave } = await enter()
+  room.setDraft('from ann')
+  renameFailed('ann', 'anna')
+  store.set(meAtom, 'anna')
+  const again = room.join()
+  await until(() => store.get(room.draftAtom) === 'from ann')
+  store.set(meAtom, 'ann')
+  again()
+  leave()
+})
+
+test('words typed before signing in stay in the box', async () => {
+  store.set(meAtom, null)
+  const { room, leave } = await enter()
+  room.setDraft('not signed in yet')
+  store.set(meAtom, 'ann')
+  const again = room.join()
+  assert.equal(store.get(room.draftAtom), 'not signed in yet')
+  again()
+  leave()
+})
+
+test('a message still waiting for its photo is not sent by the next account', async () => {
+  const { room, leave } = await enter()
+  let up: () => void = () => undefined
+  room.attach.settle = () => new Promise<void>((done) => (up = done))
+  room.setDraft('from ann')
+  const sending = room.send()
+  store.set(meAtom, 'cat')
+  const again = room.join()
+  await ready(room)
+  room.setDraft('cat is typing')
+  up()
+  await sending
+  await settle(50)
+  assert.equal(said.length, 0)
+  assert.equal(store.get(room.draftAtom), 'cat is typing')
+  store.set(meAtom, 'ann')
+  again()
+  leave()
+  await settle(150)
+})
+
 test('an encrypted line goes back whole, into its own channel', async () => {
   const { room, leave } = await enter()
   let fail: (error: string | null) => void = () => undefined

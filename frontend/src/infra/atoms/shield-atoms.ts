@@ -33,7 +33,7 @@ export const shieldRememberedAtom = atom(false);
 
 let signer: Signer | null = null;
 let cacheKey: CryptoKey | null = null;
-let loading: Promise<void> | null = null;
+let loading: { id: string | null; work: Promise<void> } | null = null;
 
 export const shieldSigner = () => signer;
 export const shieldCacheKey = () => cacheKey;
@@ -89,7 +89,9 @@ async function load(known?: ShieldConfig): Promise<void> {
     store.set(shieldStateAtom, 'hidden');
     return;
   }
+  const left = () => store.get(myIdAtom) !== myId;
   const config = known ?? (await api.shieldConfig().catch(() => null));
+  if (left()) return;
   store.set(shieldConfigAtom, config);
   if (!config?.enabled.keys || !config.allowed) {
     store.set(shieldStateAtom, 'hidden');
@@ -103,12 +105,14 @@ async function load(known?: ShieldConfig): Promise<void> {
   try {
     info = await api.shieldMe();
   } catch (err) {
-    await failed(err);
+    if (!left()) await failed(err);
     return;
   }
+  if (left()) return;
   store.set(shieldMeAtom, info);
   if (SHIELD_REMEMBER) await loadRemember(myId, info.key?.kid ?? null);
   const local = await loadSelf().catch(() => undefined);
+  if (left()) return;
   if (local && local.accountId !== myId) {
     await forget('hidden');
   }
@@ -128,12 +132,17 @@ async function load(known?: ShieldConfig): Promise<void> {
 }
 
 export function loadShield(known?: ShieldConfig): Promise<void> {
-  loading ??= load(known)
-    .catch(() => store.set(shieldStateAtom, 'hidden'))
+  const id = store.get(myIdAtom);
+  if (loading?.id === id) return loading.work;
+  const work: Promise<void> = load(known)
+    .catch(() => {
+      if (store.get(myIdAtom) === id) store.set(shieldStateAtom, 'hidden');
+    })
     .finally(() => {
-      loading = null;
+      if (loading?.work === work) loading = null;
     });
-  return loading;
+  loading = { id, work };
+  return work;
 }
 
 const busy = async <T>(work: () => Promise<T>): Promise<T | null> => {

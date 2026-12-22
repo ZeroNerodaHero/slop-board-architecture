@@ -233,6 +233,7 @@ export class ChatRoom {
   private acked = new Map<string, string>();
   private readonly mine: Set<string>;
   private back: BoxedLine | null = null;
+  private since = 0;
   private sealedOut: InFlight | null = null;
   private still = 0;
   private recording = false;
@@ -586,11 +587,13 @@ export class ChatRoom {
 
   private async sendBox(): Promise<(() => Promise<void>) | void> {
     store.set(this.sendingAtom, true);
+    const who = store.get(meAtom);
     try {
       await this.attach.settle();
     } finally {
       store.set(this.sendingAtom, false);
     }
+    if (store.get(meAtom) !== who) return;
     const error = this.attach.errorOf();
     if (error) {
       this.showNotice(error);
@@ -716,10 +719,11 @@ export class ChatRoom {
     }
     if (!this.rt && this.joins.size > 0) this.connect();
     this.still += 1;
+    const who = store.get(meAtom);
     const done = () => {
       off();
       clearTimeout(give);
-      void this.send();
+      if (store.get(meAtom) === who) void this.send();
       this.still -= 1;
       this.refillSoon();
     };
@@ -821,6 +825,10 @@ export class ChatRoom {
       return;
     }
     const topic = chatTopicOf(`${this.server}/${EVERY_CHANNEL}`);
+    if (this.me !== known) {
+      this.unbox();
+      this.since = nextTurn();
+    }
     this.me = known;
     store.set(this.phaseAtom, 'connecting');
     rtPerfBegin(topic, 'mount');
@@ -1091,7 +1099,9 @@ export class ChatRoom {
   }
 
   private unbox() {
-    const back = this.back;
+    const place = this.placeOf(this.channel);
+    const left = typeof this.me === 'string' && this.me !== store.get(meAtom) && !store.get(this.emptyAtom);
+    const back = this.back ?? (left ? { turn: this.since, who: this.me ?? '', place, after: null } : null);
     if (!back) return;
     const box = this.box();
     const key = takeKey(this.key, signOf(back.who, back.place, box));

@@ -496,3 +496,73 @@ for (const when of ['while it is sending', 'while it is in the box', 'after its 
     await tidy()
   })
 }
+
+const signIn = (name: string | null | undefined) => {
+  flushSync(() => store.set(meAtom, name))
+  flushSync(() => closeAllDms())
+  if (name) flushSync(() => openDm(person('bob')))
+}
+
+for (const [what, between] of [
+  ['signing out and in', [null, 'dan']],
+  ['switching in another tab', [undefined, 'dan']]
+] as const) {
+  test(`words in the direct message box follow their account after ${what}`, async () => {
+    keys.length = 0
+    attach('mine')
+    type('from ann')
+    flushSync(() => openDm(person('cat')))
+    type('for cat')
+    for (const name of between) signIn(name)
+    assert.equal(box().value, '')
+    assert.deepEqual(pictures(), [])
+    await rest()
+    assert.equal(box().value, '')
+    flushSync(() => openDm(person('cat')))
+    assert.equal(box().value, '')
+    await rest()
+    assert.equal(box().value, '')
+    signIn('ann')
+    await until(() => box().value === 'from ann')
+    assert.deepEqual(pictures(), ['mine'])
+    await tidy()
+    flushSync(() => openDm(person('cat')))
+    await until(() => box().value === 'for cat')
+    type('')
+    flushSync(() => selectDm('bob'))
+    await rest()
+    assert.equal(keys.length, 0)
+  })
+}
+
+test('words typed while a direct message is on its way follow their account', async () => {
+  const answer = await out('on its way')
+  type('next words')
+  signIn('dan')
+  assert.equal(box().value, '')
+  await answer(false)
+  await rest()
+  assert.equal(box().value, '')
+  signIn('ann')
+  await until(() => box().value === 'next words')
+  await tidy()
+  assert.equal(box().value, '')
+})
+
+test('a direct message still waiting for its photo is not sent by the next account', async () => {
+  keys.length = 0
+  type('from ann')
+  let up: () => void = nothing
+  dmAttach('bob').settle = () => new Promise<void>((done) => (up = done))
+  submit()
+  signIn('dan')
+  type('dan is typing')
+  up()
+  await until(idle)
+  await rest()
+  assert.equal(keys.length, 0)
+  assert.equal(box().value, 'dan is typing')
+  signIn('ann')
+  await until(() => box().value === 'from ann')
+  await tidy()
+})

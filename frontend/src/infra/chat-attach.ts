@@ -99,6 +99,10 @@ export function refusedPictures<T extends Attached>(lost: T, error: string): T {
   return { ...lost, pictures: lost.pictures.map((p): PendingPicture => ({ ...p, status: 'error', error: wordsOf(error) })) };
 }
 
+export function anyAttached({ pictures, video, voice }: Attached): boolean {
+  return pictures.length > 0 || video !== null || voice !== null;
+}
+
 export function settledAttached({ pictures, video, voice }: Attached): Attached {
   const settled = <T extends { status: AttachStatus }>(one: T): T => (one.status === 'uploading' ? { ...one, status: 'error' } : one);
   return { pictures: pictures.map(settled), video: video && settled(video), voice: voice ? settled(voice) : null };
