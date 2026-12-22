@@ -69,11 +69,13 @@ const { flushSync } = await import('react-dom')
 const { createRoot } = await import('react-dom/client')
 const { ReplyComposer } = await import('../src/app/board/compose.tsx')
 const { dropDraft, findDraft, replyDraftId } = await import('../src/app/board/drafts.ts')
-const { clearStrandedNotice, strandedNotice } = await import('../src/app/board/post-as.ts')
+const { clearStrandedNotice, readPostAs, strandedNotice, writePostAs } = await import('../src/app/board/post-as.ts')
+const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 
 interface Probe {
+  flash: { words: string } | null
   field: (slot: object) => ReactElement<{ value: string; onChange: (e: unknown) => void }>
   send: ReactElement<{ children: ReactElement<{ disabled: boolean; onClick: () => void }> }>
   lead: ReactElement<{ onChange: (e: unknown) => void }>
@@ -83,6 +85,7 @@ const probe = () => (globalThis as unknown as { composer: Probe }).composer
 const box = () => probe().field({}).props
 const type = (value: string) => flushSync(() => box().onChange({ target: { value } }))
 const send = () => flushSync(() => probe().send.props.children.props.onClick())
+const words = () => probe().flash?.words ?? null
 const canSend = () => !probe().send.props.children.props.disabled
 const pictures = () => probe().attach.props.children[1].props.images.pictures.map((item) => item.file.name)
 const pick = async (name: string) => {
@@ -102,9 +105,12 @@ const posted: Record<string, unknown>[] = []
 let answer: (ok: boolean) => void = nothing
 let leave: () => void = nothing
 let sent = 0
+let reload: () => Promise<unknown> = async () => null
+let meAnswer: ((signal: AbortSignal | null | undefined) => Promise<Response>) | null = null
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  if (String(input) === '/api/me' && meAnswer) return meAnswer(init?.signal)
   if (!String(input).endsWith('/posts')) return reply({ id: `up-${posted.length}` })
   posted.push(JSON.parse(String(init?.body)))
   keys.push(new Headers(init?.headers).get('idempotency-key'))
@@ -123,7 +129,10 @@ function open() {
     trayBelow: false,
     onTray: nothing,
     onClearReply: nothing,
-    onSent: async () => void (sent += 1)
+    onSent: () => {
+      sent += 1
+      return reload()
+    }
   })
   flushSync(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, composer))))
   leave = () => {
@@ -166,6 +175,8 @@ function reopen() {
 beforeEach(() => {
   posted.length = 0
   keys.length = 0
+  reload = async () => null
+  meAnswer = null
   clearStrandedNotice()
   dropDraft(DRAFT)
   open()
@@ -365,3 +376,118 @@ test('an older reply landing leaves the draft of the one still sending', async (
   assert.equal(box().value, '')
   assert.equal(findDraft(DRAFT), null)
 })
+
+const never = () => new Promise<never>(nothing)
+
+test('a saved reply frees the box while the thread still reloads', async () => {
+  reload = never
+  type('first')
+  await press()
+  await arrive()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+  type('second')
+  assert.ok(canSend())
+  await press()
+  await arrive()
+  assert.deepEqual(posted.map((item) => item.text), ['first', 'second'])
+  assert.notEqual(keys[1], keys[0])
+  assert.equal(box().value, '')
+})
+
+test('a reload that fails after the reply was saved still says so', async () => {
+  let fails: (err: Error) => void = nothing
+  reload = () => new Promise((done) => (fails = done))
+  type('first')
+  await press()
+  await arrive()
+  assert.equal(words(), null)
+  fails(new TypeError('Failed to fetch'))
+  await rest()
+  assert.equal(words(), 'could not reach the server')
+  assert.equal(box().value, '')
+})
+
+test('an older reload that fails says nothing about the reply now sending', async () => {
+  let fails: (err: Error) => void = nothing
+  reload = () => new Promise((done) => (fails = done))
+  type('first')
+  await press()
+  await arrive()
+  const old = fails
+  reload = async () => null
+  type('second')
+  await press()
+  old(new TypeError('Failed to fetch'))
+  await rest()
+  assert.equal(words(), null)
+  await arrive()
+  assert.equal(words(), null)
+})
+
+test('an account check that never answers ends in the lost connection error and guesses nothing', async () => {
+  const realTimeout = AbortSignal.timeout
+  const limits: number[] = []
+  AbortSignal.timeout = (ms) => {
+    limits.push(ms)
+    return realTimeout.call(AbortSignal, 40)
+  }
+  let asked = 0
+  meAnswer = (signal) => {
+    asked += 1
+    return new Promise((_, stop) => signal?.addEventListener('abort', () => stop(signal.reason)))
+  }
+  store.set(meAtom, 'ann')
+  writePostAs('tech', true)
+  try {
+    type('first')
+    send()
+    await until(() => asked === 1)
+    await until(() => words() !== null)
+    assert.equal(words(), 'could not reach the server')
+    assert.deepEqual(limits, [30_000])
+    assert.equal(posted.length, 0)
+    assert.equal(box().value, 'first')
+    assert.equal(store.get(meAtom), 'ann')
+    assert.equal(readPostAs('tech'), true)
+    assert.equal(asked, 1)
+    meAnswer = async () => new Response(JSON.stringify({ id: '1', name: 'ann', renamed_at: null }))
+    await press()
+    assert.equal(posted[0]?.asName, 'ann')
+    await arrive()
+    assert.equal(box().value, '')
+  } finally {
+    AbortSignal.timeout = realTimeout
+    writePostAs('tech', false)
+    store.set(meAtom, null)
+  }
+})
+
+for (const [what, who] of [['signing out', null], ['switching account', 'bob']] as const) {
+  test(`${what} while the account check hangs sends nothing and stays as it is`, async () => {
+    const realTimeout = AbortSignal.timeout
+    AbortSignal.timeout = () => realTimeout.call(AbortSignal, 120)
+    let asked = 0
+    meAnswer = (signal) => {
+      asked += 1
+      return new Promise((_, stop) => signal?.addEventListener('abort', () => stop(signal.reason)))
+    }
+    store.set(meAtom, 'ann')
+    writePostAs('tech', true)
+    try {
+      type('first')
+      send()
+      await until(() => asked === 1)
+      store.set(meAtom, who)
+      await until(() => words() !== null)
+      assert.equal(words(), 'could not reach the server')
+      assert.equal(posted.length, 0)
+      assert.equal(box().value, 'first')
+      assert.equal(store.get(meAtom), who)
+    } finally {
+      AbortSignal.timeout = realTimeout
+      writePostAs('tech', false)
+      store.set(meAtom, null)
+    }
+  })
+}

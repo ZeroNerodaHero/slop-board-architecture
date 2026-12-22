@@ -1,3 +1,4 @@
+import { SEND_TIMEOUT_MS } from '@/contracts/model'
 import { api, ApiError } from '@/infra/api'
 import { errorCodeOf } from '@/infra/ip-ban'
 
@@ -87,7 +88,7 @@ export type PostAsBody = { asAccount: true; asName: string } | { asAccount: fals
 
 async function signedInAs(): Promise<string | null> {
   try {
-    return (await api.me()).name
+    return (await api.me(SEND_TIMEOUT_MS)).name
   } catch (err) {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return null
     throw err

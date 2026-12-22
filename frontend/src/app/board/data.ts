@@ -231,6 +231,7 @@ export function useThreadPosts(board: string, slug: string) {
   const pages = query.data?.pages ?? []
   const last = pages.at(-1)
   const { hasNextPage, fetchNextPage } = query
+  const runs = useRef(0)
   const loadMore = async (): Promise<unknown> => {
     const next = await fetchNextPage()
     return next.isFetchNextPageError ? next.error : null
@@ -244,9 +245,11 @@ export function useThreadPosts(board: string, slug: string) {
     more: hasNextPage && !query.isFetching && !query.isFetchNextPageError,
     loadMore,
     loadToEnd: async (): Promise<unknown> => {
+      const run = ++runs.current
       let more = hasNextPage
       while (more) {
         const next = await fetchNextPage()
+        if (run !== runs.current) return null
         if (next.isFetchNextPageError) return next.error
         more = next.hasNextPage
       }

@@ -244,6 +244,8 @@ type Draft = Pick<WriteBody, 'text' | 'imageIds' | 'fileId' | 'audioId' | 'order
 
 type TakeToken = () => Promise<string | undefined>
 
+type OnSend = (draft: Draft, postAs: () => Promise<PostAsBody>, key: string) => Promise<{ reload: Promise<unknown> } | null>
+
 interface Account {
   name: string
   avatar: number | null
@@ -335,7 +337,7 @@ function useDraft({
   setSubject?: Dispatch<SetStateAction<string>>
   images?: number
   single?: boolean
-  onSend: (draft: Draft, postAs: () => Promise<PostAsBody>, key: string) => Promise<unknown>
+  onSend: OnSend
 }) {
   const account = useAccount()
   const me = useAtomValue(meAtom)
@@ -596,7 +598,7 @@ function useDraft({
     const kept = draftId
     const { key, sent } = sendKeyOf({ mode, board, slug: place?.slug, subject, text, files: files.map((item) => item.key), voice: clip?.blob ?? null, replyTo, as: pressed })
     try {
-      const later = await send(clip, false, pressed, key).catch((err: unknown) => {
+      const saved = await send(clip, false, pressed, key).catch((err: unknown) => {
         if (!remembered || !STALE_UPLOAD.has(errorCodeOf(err) ?? '')) throw err
         const stale = new Set(files.map((item) => item.key))
         forgetUploads([...stale])
@@ -623,7 +625,10 @@ function useDraft({
       setVoice(null)
       setDraftId(null)
       setSavedAt(null)
-      fail(later ? failureOf(later) : null)
+      fail(null)
+      void saved?.reload.then((err) => {
+        if (err && !sending.current) fail(failureOf(err))
+      })
     } catch (err) {
       const changed = postAsChanged(err)
       if (changed && !(err instanceof PostAsChanged)) freshMe()
@@ -734,7 +739,7 @@ function BoardComposer({
   onTray?: (open: boolean) => void
   onClearReply?: () => void
   place?: DraftPlace
-  onSend: (draft: Draft, postAs: () => Promise<PostAsBody>, key: string) => Promise<unknown>
+  onSend: OnSend
 }) {
   const { account, me, shown, stored, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, starFile, moveFile, over } =
     useDraft({ mode, board, seed, take, place, replyTo: reply?.id, onSend })
@@ -1017,9 +1022,10 @@ export function NewThreadDialog({
       const made = await openThread(board, { subject: subject.trim(), ...sent, turnstileToken: await human.take(), ...(await postAs()) }, key)
       void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
       void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
-      if (!dialogRef.current?.open) return
+      if (!dialogRef.current?.open) return null
       onClose()
       navigate(`/board/${board}/${made.thread.slug}`)
+      return null
     }
   })
   const drafts = allDrafts.filter((item) => item.id !== draft.unlistedId)
@@ -1760,7 +1766,7 @@ export function ReplyComposer({
         const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take(), ...(await postAs()) }, key)
         takePost(board, slug, made.post)
         void queryClient.invalidateQueries({ queryKey: boardKeys.mine(board, slug) })
-        return here.current ? onSent() : null
+        return here.current ? { reload: onSent() } : null
       }}
     />
   )
