@@ -7,6 +7,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0003-dms-pair-index", include_str!("../migrations/0003-dms-pair-index.sql")),
     ("0004-board-category", include_str!("../migrations/0004-board-category.sql")),
     ("0005-board-file-position", include_str!("../migrations/0005-board-file-position.sql")),
+    ("0006-about-file-last-used", include_str!("../migrations/0006-about-file-last-used.sql")),
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
@@ -165,6 +166,8 @@ mod tests {
         assert_eq!(refused(&[*category]).as_deref(), Some("0004-board-category is not additive (alter table public.boards add constraint), nothing applied"));
         let file_position = MIGRATIONS.iter().find(|(n, _)| *n == "0005-board-file-position").unwrap();
         assert_eq!(refused(&[*file_position]), None);
+        let last_used = MIGRATIONS.iter().find(|(n, _)| *n == "0006-about-file-last-used").unwrap();
+        assert_eq!(refused(&[*last_used]), None);
     }
 
     #[test]

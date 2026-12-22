@@ -9,15 +9,17 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::Deserialize;
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
+use crate::about_blocks::locked;
 use crate::auth::Me;
 use crate::s3;
-use crate::{unique_violation, valid_name, ApiError, ApiResult, AppState, Name};
+use crate::{valid_name, ApiError, ApiResult, AppState, Name};
 
 const TEXT_MAX: usize = 10_000;
 pub(crate) const BLOCKS_MAX: usize = 60;
 pub(crate) const FILES_MAX: usize = 60;
+const FILES_STORED_MAX: i64 = 4 * FILES_MAX as i64;
 const MAX_IMAGE: usize = 2 * 1024 * 1024;
 const MAX_VIDEO: usize = 12 * 1024 * 1024;
 const FILE_CACHE: &str = "public, max-age=31536000, immutable";
@@ -65,12 +67,36 @@ fn too_many() -> ApiError {
     ApiError::new(StatusCode::CONFLICT, format!("{FILES_MAX} files at most. remove one first"))
 }
 
-async fn room_for_one(db: &PgPool, name: &str) -> Result<(), ApiError> {
-    let have: i64 = sqlx::query_scalar("SELECT count(*) FROM about_files WHERE name = $1").bind(name).fetch_one(db).await?;
-    if have >= FILES_MAX as i64 {
+async fn room_for_one(conn: &mut PgConnection, name: &str) -> Result<(), ApiError> {
+    let kept: Vec<i64> = crate::about_blocks::kept_by_blocks(&mut *conn, name).await?.into_iter().collect();
+    let (counted, stored): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE id = ANY($2) OR (last_used_at = created_at AND created_at > now() - interval '1 hour')), count(*)
+         FROM about_files WHERE name = $1",
+    )
+    .bind(name)
+    .bind(&kept)
+    .fetch_one(&mut *conn)
+    .await?;
+    if counted >= FILES_MAX as i64 {
         return Err(too_many());
     }
+    if stored >= FILES_STORED_MAX {
+        return Err(ApiError::new(StatusCode::CONFLICT, "too many new files today. try again tomorrow"));
+    }
     Ok(())
+}
+
+async fn add_row(conn: &mut PgConnection, name: &str, id: i64, kind: &str, mime: &str, bytes: usize) -> Result<bool, ApiError> {
+    room_for_one(&mut *conn, name).await?;
+    let added = sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING")
+        .bind(name)
+        .bind(id)
+        .bind(kind)
+        .bind(mime)
+        .bind(bytes as i32)
+        .execute(&mut *conn)
+        .await?;
+    Ok(added.rows_affected() == 1)
 }
 
 async fn put_file(
@@ -83,7 +109,7 @@ async fn put_file(
 ) -> ApiResult {
     let q = q.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad type. one of image, video"))?.0;
     let row = crate::auth::may_act_as(&name, &me)?.id;
-    room_for_one(&s.db, &name).await?;
+    room_for_one(&mut *s.db.acquire().await?, &name).await?;
     let body = match body {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
@@ -105,28 +131,11 @@ async fn put_file(
     };
     for _ in 0..2 {
         let id = ((OsRng.next_u64() >> 11) as i64).max(1);
-        let inserted: Option<i64> = match sqlx::query_scalar(
-            "INSERT INTO about_files (name, id, kind, mime, bytes)
-             SELECT $1, $2, $3, $4, $5
-             WHERE (SELECT count(*) FROM about_files WHERE name = $1) < $6
-             RETURNING id",
-        )
-        .bind(&name)
-        .bind(id)
-        .bind(kind.kind)
-        .bind(kind.mime)
-        .bind(body.len() as i32)
-        .bind(FILES_MAX as i64)
-        .fetch_optional(&s.db)
-        .await
-        {
-            Ok(row) => row,
-            Err(e) if unique_violation(&e) => continue,
-            Err(e) => return Err(e.into()),
-        };
-        let Some(id) = inserted else {
-            return Err(too_many());
-        };
+        let (who, mime, bytes) = (name.clone(), kind.mime, body.len());
+        let added = locked(&s.db, &name, move |conn| Box::pin(async move { add_row(conn, &who, id, kind.kind, mime, bytes).await })).await?;
+        if !added {
+            continue;
+        }
         if let Err(e) = s3::put(&s.s3, &about_key(row, id, kind.ext), &body, kind.mime).await {
             if let Err(drop) = sqlx::query("DELETE FROM about_files WHERE name = $1 AND id = $2")
                 .bind(&name)
@@ -675,20 +684,39 @@ mod tests {
         use crate::auth::tests::{row, test_db};
 
         let pool = test_db().await;
+        let mut conn = pool.acquire().await.unwrap();
         let name = format!("abfull{}", std::process::id());
         row(&pool, &name, Some("h")).await;
-        assert!(room_for_one(&pool, &name).await.is_ok());
-        sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) SELECT $1, n, 'image', 'image/webp', 1 FROM generate_series(1, $2::bigint) n")
-            .bind(&name)
-            .bind(FILES_MAX as i64 - 1)
-            .execute(&pool)
-            .await
-            .unwrap();
-        assert!(room_for_one(&pool, &name).await.is_ok());
-        sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) VALUES ($1, $2, 'image', 'image/webp', 1)").bind(&name).bind(FILES_MAX as i64).execute(&pool).await.unwrap();
-        let full = room_for_one(&pool, &name).await.unwrap_err();
+        assert!(room_for_one(&mut conn, &name).await.is_ok());
+        for id in 1..=FILES_MAX as i64 {
+            assert!(add_row(&mut conn, &name, id, "image", "image/webp", 1).await.unwrap());
+        }
+        let full = room_for_one(&mut conn, &name).await.unwrap_err();
         assert_eq!(full.0, StatusCode::CONFLICT);
         assert_eq!(full.1, format!("{FILES_MAX} files at most. remove one first"));
+        assert_eq!(add_row(&mut conn, &name, 99, "image", "image/webp", 1).await.unwrap_err().1, full.1);
+        sqlx::query("DELETE FROM about_files WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn files_no_page_uses_leave_the_sixty_free() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let mut conn = pool.acquire().await.unwrap();
+        let name = format!("abspare{}", std::process::id());
+        row(&pool, &name, Some("h")).await;
+        let blocks: Vec<_> = (1..FILES_MAX as i64).map(|id| json!({ "id": format!("b{id}"), "kind": "image", "file": id })).collect();
+        sqlx::query("UPDATE users SET about_published = $2 WHERE name = $1").bind(&name).bind(json!({ "cols": 16, "blocks": blocks })).execute(&pool).await.unwrap();
+        let fill = "INSERT INTO about_files (name, id, kind, mime, bytes, created_at, last_used_at) SELECT $1, n, 'image', 'image/webp', 1, now() - interval '2 minutes', now() FROM generate_series($2::bigint, $3::bigint) n";
+        sqlx::query(fill).bind(&name).bind(1i64).bind(FILES_STORED_MAX - 2).execute(&pool).await.unwrap();
+        assert!(add_row(&mut conn, &name, 1000, "image", "image/webp", 1).await.unwrap(), "59 in use and the rest unused leaves room for one");
+        assert_eq!(add_row(&mut conn, &name, 1001, "image", "image/webp", 1).await.unwrap_err().1, too_many().1, "a new upload counts before its page is saved");
+        sqlx::query("UPDATE users SET about_published = NULL WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
+        assert!(add_row(&mut conn, &name, 1001, "image", "image/webp", 1).await.unwrap());
+        assert_eq!(room_for_one(&mut conn, &name).await.unwrap_err().1, "too many new files today. try again tomorrow");
         sqlx::query("DELETE FROM about_files WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
     }
