@@ -19,6 +19,7 @@ use tokio::sync::{mpsc, watch, Mutex, Notify};
 use uuid::Uuid;
 
 use crate::auth::{whoami, Account};
+use crate::chat_access::{may_end_access, Access, CHECK_EVERY};
 use crate::presence::{self, Presence, Status, EVENTS_KEEP, EVENTS_KEY, SEEN_TTL_SECS, SEEN_WINDOW_MS};
 use crate::socket::{first_text, frame_of, locked, ping, send, send_frame, Beat, Heartbeat, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
 use crate::valid_name;
@@ -116,6 +117,7 @@ pub(crate) struct Gateway {
     admins: Arc<[Uuid]>,
     gate: Arc<Mutex<()>>,
     leaves: mpsc::UnboundedSender<Left>,
+    access: Access,
 }
 
 type Left = (String, String);
@@ -429,7 +431,9 @@ impl Gateway {
             admins: admins.into(),
             gate: Arc::default(),
             leaves,
+            access: Access::default(),
         };
+        tokio::spawn(g.access.clone().keep(g.db.clone(), CHECK_EVERY, g.shutdown.clone()));
         tokio::spawn(tail(g.clone()));
         tokio::spawn(recheck(g.clone()));
         tokio::spawn(unmark(g.clone(), left));
@@ -529,6 +533,22 @@ impl Gateway {
 
     pub(crate) async fn unsubscribe(&self, seat: &Seat, key: &str) {
         self.unwatch(seat.id, key).await;
+    }
+
+    pub(crate) fn access(&self) -> &Access {
+        &self.access
+    }
+
+    fn heed(&self, entry: &StreamId) {
+        let kind: Option<String> = entry.get("type");
+        if !matches!(kind.as_deref(), Some("group" | "group_tell")) {
+            return;
+        }
+        if let (Some(group), Some(what)) = (entry.get::<String>("name"), entry.get::<String>("what")) {
+            if may_end_access(&what) {
+                self.access.changed(&group);
+            }
+        }
     }
 
     pub(crate) fn registry(&self) -> Registry {
@@ -1147,6 +1167,9 @@ async fn tail(g: Gateway) {
             };
             let Some(reply) = reply else { continue };
             for stream in reply.keys {
+                for entry in &stream.ids {
+                    g.heed(entry);
+                }
                 for entry in stream.ids {
                     last = entry.id.clone();
                     g.deliver(entry).await;
