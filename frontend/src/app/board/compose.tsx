@@ -26,12 +26,14 @@ import {
   useContext,
   type ChangeEvent,
   type ClipboardEvent,
+  type Dispatch,
   type DragEvent,
   type FormEvent,
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
   type Ref,
+  type SetStateAction,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -46,7 +48,7 @@ import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, DOC_ACCEPT, fileSize, PICTURE_ACCEPT, refusalOf, VIDEO_ACCEPT } from '@/app/board/files'
 import { Ago } from '@/app/board/clock'
-import { dropDraft, dropSent, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, type SentDraft, setDraftMediaId, subscribeDrafts, subscribeSent, takeResume, thumbOf, unsentFiles, unsentText } from '@/app/board/drafts'
+import { dropDraft, dropSent, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, type SentDraft, setDraftMediaId, subscribeDrafts, subscribeSent, takeResume, thumbOf, unsentFiles, unsentWords } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
 import { leadFirst, movedIn, orderBody, removedFrom, starred } from '@/app/board/attach-order'
 import { leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
@@ -319,6 +321,7 @@ function useDraft({
   place,
   replyTo,
   subject = '',
+  setSubject,
   images = MAX_CHAT_IMAGES,
   single = false,
   onSend
@@ -330,6 +333,7 @@ function useDraft({
   place?: DraftPlace | null
   replyTo?: number
   subject?: string
+  setSubject?: Dispatch<SetStateAction<string>>
   images?: number
   single?: boolean
   onSend: (draft: Draft, postAs: () => Promise<PostAsBody>, key: string) => Promise<unknown>
@@ -347,6 +351,7 @@ function useDraft({
   })
   const [files, setFiles] = useState<Held[]>(start.held)
   const [draftId, setDraftId] = useState<string | null>(opened?.id ?? null)
+  const [nextId, setNextId] = useState<string>(() => crypto.randomUUID())
   const [savedAt, setSavedAt] = useState<number | null>(opened?.at ?? null)
   const [savedSign, setSavedSign] = useState(start.sign)
   const sending = useRef(false)
@@ -452,6 +457,8 @@ function useDraft({
   const sign = signOf(subject, text, files)
   const blankNow = !subject.trim() && !text.trim() && files.length === 0
   const saving = !!place && sign !== savedSign && !(blankNow && !draftId)
+  const placeId = mode === 'reply' ? place?.id : null
+  const saveId = draftId ?? placeId ?? nextId
 
   const lift = (savedId: string, list: Held[]) => {
     if (typeof store.get(meAtom) !== 'string') return
@@ -469,21 +476,25 @@ function useDraft({
     }
   }
 
+  const write = (to: DraftPlace) => {
+    const at = Date.now()
+    saveDraft({ id: saveId, mode, board, boardTitle: to.boardTitle, slug: to.slug, title: to.title, subject, text, media: mediaOf(files), at })
+    return at
+  }
+
   const commit = (leaving = false) => {
-    if (!place || dropped.current || (sending.current && !(leaving && mode === 'reply'))) return
+    if (!place || dropped.current || (sending.current && !leaving)) return
+    if (sending.current && mode === 'thread' && (blankNow || (draftId && !saving))) return
     setSavedSign(sign)
     if (blankNow) {
-      if (draftId) dropDraft(draftId)
+      dropDraft(draftId ?? nextId)
       if (mode === 'thread') setDraftId(null)
       setSavedAt(null)
       return
     }
-    const id = draftId ?? place.id ?? crypto.randomUUID()
-    const at = Date.now()
-    saveDraft({ id, mode, board, boardTitle: place.boardTitle, slug: place.slug, title: place.title, subject, text, media: mediaOf(files), at })
-    setSavedAt(at)
-    setDraftId(id)
-    lift(id, files)
+    setSavedAt(write(place))
+    setDraftId(saveId)
+    lift(saveId, files)
   }
 
   const commitRef = useRef(commit)
@@ -502,16 +513,17 @@ function useDraft({
   const letGo = useCallback((sent: SentDraft) => {
     for (const item of filesRef.current) if (sent.files.has(item.key)) URL.revokeObjectURL(item.url)
     setFiles((prev) => leadFirst(unsentFiles(prev, sent)))
-    setText((prev) => unsentText(prev, sent))
-  }, [])
+    setText((prev) => unsentWords(prev, sent.text))
+    setSubject?.((prev) => unsentWords(prev, sent.subject))
+  }, [setSubject])
 
-  const placeId = place?.id
+  const watchId = placeId ?? draftId
   useEffect(() => {
-    if (mode !== 'reply' || !placeId) return
+    if (!watchId) return
     return subscribeSent((sent) => {
-      if (sent.id === placeId) letGo(sent)
+      if (sent.id === watchId) letGo(sent)
     })
-  }, [mode, placeId, letGo])
+  }, [watchId, letGo])
 
   const load = (draft: SavedDraft | null) => {
     dropped.current = false
@@ -521,12 +533,13 @@ function useDraft({
     setFiles(held)
     setText(draft?.text ?? '')
     setDraftId(draft?.id ?? null)
+    setNextId(crypto.randomUUID())
     setSavedAt(draft?.at ?? null)
     setFlash(null)
   }
 
   const forget = () => {
-    if (draftId) dropDraft(draftId)
+    dropDraft(draftId ?? nextId)
     load(null)
     dropped.current = true
   }
@@ -570,6 +583,7 @@ function useDraft({
       fail(REDO)
       return
     }
+    if (mode === 'thread' && place && (saving || !findDraft(saveId))) write(place)
     setBusy(true)
     sending.current = true
     const pressed = shown
@@ -589,9 +603,13 @@ function useDraft({
         return send(clip, true, pressed, key)
       })
       sent()
-      const gone: SentDraft = { id: place?.id ?? '', text, files: new Set(files.map((item) => item.key)) }
+      const gone: SentDraft = { id: saveId, subject, text, files: new Set(files.map((item) => item.key)) }
       if (clip && latestClip.current === clip) recorder.discard()
-      if (mode === 'reply' && !here.current) dropSent(gone)
+      if (mode === 'thread') {
+        if (here.current) commitRef.current(true)
+        dropped.current = true
+      }
+      if (mode === 'thread' || !here.current) dropSent(gone)
       else if (kept) dropDraft(kept)
       forgetUploads(files.map((item) => item.key))
       setSavedSign(signOf('', '', []))
@@ -671,6 +689,7 @@ function useDraft({
     clearFiles,
     blank: blankNow,
     draftId,
+    unlistedId: draftId === nextId ? null : nextId,
     savedAt,
     saving,
     saveNow: () => commit(),
@@ -961,7 +980,7 @@ export function NewThreadDialog({
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const pressedBackdrop = useRef(false)
   const [resumeId] = useState(() => takeResume(board))
-  const drafts = useSyncExternalStore(subscribeDrafts, readDrafts, readDrafts)
+  const allDrafts = useSyncExternalStore(subscribeDrafts, readDrafts, readDrafts)
   const [tab, setTab] = useState<'new' | 'drafts'>(() => (!initialFile && !resumeId && readDrafts().length > 0 ? 'drafts' : 'new'))
   const [pickedId, setPickedId] = useState<string | null>(() => readDrafts()[0]?.id ?? null)
   const [asking, setAsking] = useState<'leave' | SavedDraft | null>(null)
@@ -981,16 +1000,19 @@ export function NewThreadDialog({
     take: human.take,
     place,
     subject,
+    setSubject,
     images: THREAD_IMAGES,
     single: true,
     onSend: async (sent, postAs, key) => {
       const made = await openThread(board, { subject: subject.trim(), ...sent, turnstileToken: await human.take(), ...(await postAs()) }, key)
       void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
       void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
+      if (!dialogRef.current?.open) return
       onClose()
       navigate(`/board/${board}/${made.thread.slug}`)
     }
   })
+  const drafts = allDrafts.filter((item) => item.id !== draft.unlistedId)
   const drop = useBoardDrop(draft.addFiles, true)
 
   useLayoutEffect(() => {

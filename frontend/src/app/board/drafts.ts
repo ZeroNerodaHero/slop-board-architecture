@@ -82,14 +82,15 @@ export function dropDraft(id: string) {
 
 export interface SentDraft {
   id: string
+  subject: string
   text: string
   files: ReadonlySet<string>
 }
 
 const sentListeners = new Set<(sent: SentDraft) => void>()
 
-export function unsentText(now: string, sent: SentDraft): string {
-  return now === sent.text ? '' : now
+export function unsentWords(now: string, sent: string): string {
+  return now === sent ? '' : now
 }
 
 export function unsentFiles<T extends { key: string }>(now: readonly T[], sent: SentDraft): T[] {
@@ -99,9 +100,9 @@ export function unsentFiles<T extends { key: string }>(now: readonly T[], sent: 
 export function dropSent(sent: SentDraft) {
   const draft = findDraft(sent.id)
   if (draft) {
-    const rest = { ...draft, text: unsentText(draft.text, sent), media: unsentFiles(draft.media, sent) }
+    const rest = { ...draft, subject: unsentWords(draft.subject, sent.subject), text: unsentWords(draft.text, sent.text), media: unsentFiles(draft.media, sent) }
     if (isBlank(rest)) dropDraft(sent.id)
-    else if (rest.text !== draft.text || rest.media.length !== draft.media.length) saveDraft(rest)
+    else if (rest.subject !== draft.subject || rest.text !== draft.text || rest.media.length !== draft.media.length) saveDraft(rest)
   }
   sentListeners.forEach((fn) => fn(sent))
 }
