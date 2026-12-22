@@ -375,6 +375,7 @@ export class RtCore {
       return;
     }
     this.ws = socket;
+    this.identifyAgain = false;
     this.armWatchdog();
     socket.onopen = () => {
       if (this.ws !== socket) return;
@@ -456,6 +457,7 @@ export class RtCore {
         this.failures = 0;
         this.setPhase('open');
         this.sendSub(true);
+        this.identifyWaiting();
         for (const q of this.queued.splice(0)) this.ask(q.tab, q.rid, q.ask);
         if (resumed) for (const tab of this.tabs.values()) tab.port.post({ kind: 'resumed' });
         return;
@@ -624,8 +626,8 @@ export class RtCore {
   }
 
   private identify() {
-    if (!this.ws || !this.ready) return;
-    if (this.identifying) {
+    if (!this.ws) return;
+    if (this.identifying || !this.ready) {
       this.identifyAgain = true;
       return;
     }
@@ -634,21 +636,25 @@ export class RtCore {
     this.ticket().then(
       (ticket) => {
         this.identifying = false;
-        if (this.ws !== socket || !this.ready || socket.readyState !== OPEN) return;
-        const auth = { type: 'auth', ticket };
-        if (this.tapping) this.tap('out', auth);
-        socket.send(JSON.stringify(auth));
-        if (this.identifyAgain) {
-          this.identifyAgain = false;
-          this.identify();
+        if (this.ws === socket && this.ready && socket.readyState === OPEN) {
+          const auth = { type: 'auth', ticket };
+          if (this.tapping) this.tap('out', auth);
+          socket.send(JSON.stringify(auth));
         }
+        this.identifyWaiting();
       },
       () => {
         this.identifying = false;
-        this.identifyAgain = false;
         if (this.ws === socket) this.closed(1001);
+        else this.identifyWaiting();
       }
     );
+  }
+
+  private identifyWaiting() {
+    if (!this.identifyAgain || !this.ready) return;
+    this.identifyAgain = false;
+    this.identify();
   }
 }
 
