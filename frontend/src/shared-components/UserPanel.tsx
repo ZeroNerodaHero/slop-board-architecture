@@ -1,14 +1,14 @@
-import { RiLoginBoxLine, RiLogoutBoxRLine, RiMenuLine, RiNotification3Line, RiSettings3Line, RiUserAddLine } from '@remixicon/react';
+import { RiArrowLeftSLine, RiCloseLine, RiLoginBoxLine, RiLogoutBoxRLine, RiMenuLine, RiNotification3Line, RiSearchLine, RiSettings3Line, RiUserAddLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { loadMe, loadOAuthProviders, logout, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { closeAllDms, loadDms } from '@/infra/atoms/dm-atoms';
-import { forgetFollowing, friendsOpenAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
+import { forgetFollowing, friendsOpenAtom, loadFollowing, searchQueryAtom, setSearchQuery } from '@/infra/atoms/follow-atoms';
 import { forgetMyServers, loadGroups, loadMyServers, myGroupsAtom } from '@/infra/atoms/groups-atoms';
 import { forgetNotifications, loadNotifications, toggleNotifications, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
-import { myPresenceAtom, type Presence, PRESENCE_TEXT, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
+import { myPresenceAtom, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { identityChanged, loadMyProfile, myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
 import { panelSideAtom } from '@/infra/atoms/settings-atoms';
 import { logoutCheck, logoutToastAtom, logoutWarnKindAtom, logoutWarningAtom, PASSKEY_TOAST } from '@/infra/atoms/shield-state';
@@ -19,10 +19,12 @@ import { store } from '@/infra/store';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
-import { FriendsSkeleton, INSET, RAIL_FACE } from '@/shared-components/FriendsSkeleton';
+import { FriendsSkeleton, RAIL_FACE } from '@/shared-components/FriendsSkeleton';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
+import { SearchInput } from '@/shared-components/SearchInput';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
+import { FIELD_TAP } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -57,14 +59,7 @@ const AUTH_ROW_BUTTON =
 const ICON = 14;
 const YOU =
   "relative inline-flex shrink-0 rounded-avatar border border-transparent transition-colors duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:absolute max-md:after:-inset-[2px] max-md:after:content-['']";
-function Dot() {
-  return (
-    <span aria-hidden className="mx-1.5 text-textTertiary">
-      ·
-    </span>
-  );
-}
-
+const PhoneFriends = lazy(() => import('@/shared-components/PhoneFriends').then((m) => ({ default: m.PhoneFriends })));
 const Friends = lazy(() => import('@/shared-components/Friends').then((m) => ({ default: m.Friends })));
 
 function SettingsOpener() {
@@ -154,14 +149,6 @@ function LogoutButton() {
   );
 }
 
-function Status({ presence }: { presence: Presence }) {
-  return (
-    <span id="my-status" className={PRESENCE_TEXT[presence]}>
-      {PRESENCE_WORD[presence]}
-    </span>
-  );
-}
-
 export function DrawerOpener() {
   const open = useAtomValue(friendsOpenAtom);
   return (
@@ -179,6 +166,116 @@ export function DrawerOpener() {
         <RiMenuLine aria-hidden size={22} />
       </button>
     </Tooltip>
+  );
+}
+
+const HEAD_ICON =
+  'flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary outline-none focus-visible:border-primaryBlue active:bg-backgroundTertiary';
+
+interface PhoneSidebarProps {
+  shown: boolean;
+  me: string | null;
+  page: string | null;
+  avatar: number | null;
+  auth: ReactNode;
+  onClose: () => void;
+}
+
+function PhoneSidebar({ shown, me, page, avatar, auth, onClose }: PhoneSidebarProps) {
+  const query = useAtomValue(searchQueryAtom);
+  const [finding, setFinding] = useState(false);
+  const field = useRef<HTMLInputElement | null>(null);
+  if (!shown && finding) setFinding(false);
+  useEffect(() => {
+    if (finding) field.current?.focus();
+  }, [finding]);
+  const you = (
+    <>
+      <Face name={me ?? ''} version={avatar} className="h-[34px] w-[34px] text-sm" />
+      <span className="flex min-w-0 flex-1 flex-col leading-tight">
+        <span id="me" className="truncate text-[15px] font-semibold">
+          {me ?? 'anonymous'}
+        </span>
+        <span className="truncate font-code text-[10px] text-textTertiary">{!me ? 'not logged in' : page ? 'view your profile' : 'pick a name'}</span>
+      </span>
+    </>
+  );
+  const row = 'flex h-12 min-w-0 flex-1 items-center gap-2.5 rounded-card border border-transparent text-left outline-none focus-visible:border-primaryBlue';
+  return (
+    <>
+      <div className="flex h-14 shrink-0 items-center border-b border-primaryStroke pl-3">
+        {finding ? (
+          <>
+            <button
+              id="friends-search-back"
+              type="button"
+              aria-label="back to friends"
+              onClick={() => {
+                setSearchQuery('');
+                setFinding(false);
+              }}
+              className={cn(HEAD_ICON, '-ml-3')}
+            >
+              <RiArrowLeftSLine aria-hidden size={20} />
+            </button>
+            <div className={cn('relative min-w-0 flex-1 pr-3', FIELD_TAP)}>
+              <SearchInput
+                id="friends-search"
+                ref={field}
+                label="find someone or a group"
+                value={query}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onClear={() => setSearchQuery('')}
+                maxLength={32}
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+              />
+            </div>
+          </>
+        ) : (
+          <>
+            {me && page ? (
+              <Link id="you" to={page} draggable={false} onClick={onClose} className={row}>
+                {you}
+              </Link>
+            ) : (
+              <button
+                id="you"
+                type="button"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  onClose();
+                  openUserModal('profile');
+                }}
+                className={row}
+              >
+                {you}
+              </button>
+            )}
+            <button id="user-drawer-close" type="button" aria-label="close sidebar" onClick={onClose} className={HEAD_ICON}>
+              <RiCloseLine aria-hidden size={20} />
+            </button>
+          </>
+        )}
+      </div>
+      {!me && auth}
+      <div className="flex min-h-0 flex-1 flex-col">
+        <Suspense fallback={<FriendsSkeleton side="left" open={shown} />}>
+          <PhoneFriends open={shown} onPick={onClose} />
+        </Suspense>
+      </div>
+      <div id="user-drawer-tools" className="flex h-14 shrink-0 items-center justify-between border-t border-primaryStroke px-3">
+        <Tooltip content="search">
+          <button id="friends-search-open" type="button" aria-label="find someone or a group" aria-pressed={finding} onClick={() => setFinding(true)} className={ACTION}>
+            <RiSearchLine aria-hidden size={ICON} />
+          </button>
+        </Tooltip>
+        <NotificationsOpener />
+        <SettingsOpener />
+        {me && <LogoutButton />}
+      </div>
+    </>
   );
 }
 
@@ -273,10 +370,9 @@ export function UserPanel() {
       </aside>
     );
   }
-  const mirrored = side === 'right' && !mobile;
-  const wide = friendsOpen || mobile;
+  const mirrored = side === 'right';
+  const wide = friendsOpen;
   const myPage = isValidName(myName) ? `/profile/${myName}` : null;
-  const guestDrawer = mobile && !me;
   const youLabel = !me ? 'you: anonymous' : `you: ${myPage ? 'your page' : 'pick a name'}. ${PRESENCE_WORD[presence]}`;
   const youTitle = !me ? 'anonymous' : `${myPage ? 'your page' : 'pick a name'} · ${PRESENCE_WORD[presence]}`;
   const face = (
@@ -286,7 +382,7 @@ export function UserPanel() {
     </>
   );
   const authButtons = (
-    <div id="you-auth" className={cn('flex shrink-0 gap-2 pb-2.5', INSET.left)}>
+    <div id="you-auth" className={"flex shrink-0 gap-2 border-b border-primaryStroke px-3 py-2.5"}>
       <Button id="signup-link" size="sm" variant="outline" onClick={() => openAuthDialog('signup')} className={cn(BOX, AUTH_ROW_BUTTON)}>
         <RiUserAddLine aria-hidden size={ICON} />
         sign up
@@ -299,8 +395,7 @@ export function UserPanel() {
   );
 
   const actions = (
-    <span className={cn('flex shrink-0 items-center gap-1', (!me || myBadge || mobile) && 'self-end', mirrored && 'flex-row-reverse', !wide && 'invisible')}>
-      {mobile && <NotificationsOpener />}
+    <span className={cn('flex shrink-0 items-center gap-1', (!me || myBadge) && 'self-end', mirrored && 'flex-row-reverse', !wide && 'invisible')}>
       <SettingsOpener />
       {me && <LogoutButton />}
     </span>
@@ -309,9 +404,8 @@ export function UserPanel() {
   const youRow = (
     <div
       className={cn(
-        'flex shrink-0 items-center gap-2 border-primaryStroke',
-        guestDrawer ? 'py-2.5' : mobile ? 'border-b py-2.5' : 'border-t py-1.5 bubble:border-transparent',
-        mobile ? 'pl-[calc(1.25rem-1px)] pr-3' : mirrored ? 'flex-row-reverse pl-3 pr-[calc(0.75rem-1px)]' : 'pl-[calc(0.75rem-1px)] pr-3'
+        'flex shrink-0 items-center gap-2 border-t border-primaryStroke py-1.5 bubble:border-transparent',
+        mirrored ? 'flex-row-reverse pl-3 pr-[calc(0.75rem-1px)]' : 'pl-[calc(0.75rem-1px)] pr-3'
       )}
     >
       {myPage ? (
@@ -363,11 +457,9 @@ export function UserPanel() {
                 </span>
               </Tooltip>
             </Link>
-            {(myBadge || mobile) && (
+            {myBadge && (
               <span id="you-badge" className={cn('flex items-center text-xs leading-5', mirrored && 'flex-row-reverse')}>
-                {myBadge && <Badge group={myBadge} card className="min-w-0" />}
-                {myBadge && mobile && <Dot />}
-                {mobile && <Status presence={presence} />}
+                <Badge group={myBadge} card className="min-w-0" />
               </span>
             )}
           </span>
@@ -377,18 +469,16 @@ export function UserPanel() {
         <>
           <span className={cn('min-w-0 flex-1 whitespace-nowrap', mirrored && 'text-right', !wide && 'invisible')}>
             <span className={cn(NAME_LINE, 'truncate text-textTertiary')}>anonymous</span>
-            {!mobile && (
-              <span className={cn('flex items-center text-sm leading-5 text-textSecondary', mirrored && 'flex-row-reverse')}>
-                <Button id="signup-link" size="sm" variant="outline" onClick={() => openAuthDialog('signup')} className={BOX}>
-                  <RiUserAddLine aria-hidden size={ICON} />
-                  sign up
-                </Button>
-                <Button id="login-link" size="sm" onClick={() => openAuthDialog('login')} className={cn(BOX, mirrored ? 'mr-2' : 'ml-2')}>
-                  <RiLoginBoxLine aria-hidden size={ICON} />
-                  log in
-                </Button>
-              </span>
-            )}
+            <span className={cn('flex items-center text-sm leading-5 text-textSecondary', mirrored && 'flex-row-reverse')}>
+              <Button id="signup-link" size="sm" variant="outline" onClick={() => openAuthDialog('signup')} className={BOX}>
+                <RiUserAddLine aria-hidden size={ICON} />
+                sign up
+              </Button>
+              <Button id="login-link" size="sm" onClick={() => openAuthDialog('login')} className={cn(BOX, mirrored ? 'mr-2' : 'ml-2')}>
+                <RiLoginBoxLine aria-hidden size={ICON} />
+                log in
+              </Button>
+            </span>
           </span>
           {actions}
         </>
@@ -398,24 +488,15 @@ export function UserPanel() {
 
   if (mobile) {
     return (
-      <SwipeDrawer id="user-drawer" side="left" open={friendsOpen} onOpenChange={(to) => store.set(friendsOpenAtom, to)} label="you">
-        {(shown) => (
-          <>
-            {guestDrawer ? (
-              <div className="shrink-0 border-b border-primaryStroke">
-                {youRow}
-                {authButtons}
-              </div>
-            ) : (
-              youRow
-            )}
-            <div className="flex min-h-0 flex-1 flex-col">
-              <Suspense fallback={<FriendsSkeleton side="left" open={shown} />}>
-                <Friends open={shown} side="left" onPick={closeFriends} />
-              </Suspense>
-            </div>
-          </>
-        )}
+      <SwipeDrawer
+        id="user-drawer"
+        side="right"
+        open={friendsOpen}
+        onOpenChange={(to) => store.set(friendsOpenAtom, to)}
+        label="sidebar"
+        className="w-[min(318px,calc(100%-2rem))] border-secondaryStroke bg-backgroundSecondary"
+      >
+        {(shown) => <PhoneSidebar shown={shown} me={me} page={myPage} avatar={avatar} auth={authButtons} onClose={closeFriends} />}
       </SwipeDrawer>
     );
   }

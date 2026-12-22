@@ -32,7 +32,7 @@ test('the phone back control names where it goes', () => {
   assert.equal(phoneBackLabel('/board'), 'boards')
   assert.equal(phoneBackLabel('/board/tech?list=a'), '/tech/')
   assert.equal(phoneBackLabel('/board/tech/hi'), 'thread')
-  assert.equal(phoneBackLabel('/profile/ann'), 'back')
+  assert.equal(phoneBackLabel('/profile/ann'), 'ann')
 })
 
 test('on a phone only the board bar has new thread', () => {
