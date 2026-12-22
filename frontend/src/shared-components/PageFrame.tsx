@@ -34,6 +34,7 @@ interface PageFrameProps {
   boardHead?: boolean;
   backTo?: string;
   viewTransition?: boolean;
+  phoneBar?: ReactNode;
   children: ReactNode;
 }
 
@@ -231,6 +232,7 @@ export function PageFrame({
   boardHead = false,
   backTo,
   viewTransition,
+  phoneBar,
   children
 }: PageFrameProps) {
   const titled = Boolean(title || aside);
@@ -254,6 +256,23 @@ export function PageFrame({
   }, [titled, mobile]);
 
   const width = fluid ? undefined : shell ? 'max-w-[1600px]' : wide ? 'max-w-[1360px]' : 'max-w-[960px]';
+
+  if (mobile && phoneBar) {
+    return (
+      <main ref={mainRef} className="mx-auto w-full">
+        <div
+          ref={(el) => {
+            headerRef.current = el;
+          }}
+          className="sticky top-[var(--sticky-top,var(--banner-h,0px))] z-30 shrink-0"
+        >
+          <header className="border-b border-primaryStroke bg-background pt-[var(--safe-top,0px)]">{phoneBar}</header>
+          <CallBarSlot />
+        </div>
+        {children}
+      </main>
+    );
+  }
 
   if (mobile) {
     const named = mobileTitle ?? title;

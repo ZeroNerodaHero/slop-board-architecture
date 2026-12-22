@@ -19,6 +19,7 @@ function load(): Map<string, Trail> {
 }
 
 const trails = load();
+const walked = new Set<string>();
 let last: Location | null = null;
 
 function save(): void {
@@ -43,12 +44,26 @@ export function trailFor(prev: Location | null, next: Location, action: Action, 
   return { origin: prev.pathname + prev.search + prev.hash, depth: 1 };
 }
 
+export function boardOfPage(path: string): string | null {
+  const parts = path.split('/').filter(Boolean);
+  if (parts[0] !== 'board' || !parts[1]) return null;
+  return parts.length === 2 || (parts.length === 3 && parts[2] === 'archive') ? parts[1] : null;
+}
+
+export function boardTrailFor(prev: Location | null, next: Location, action: Action, known: (key: string) => Trail | undefined): Trail | null {
+  if (!prev || action === 'POP' || boardOfPage(next.pathname) === null) return null;
+  if (action === 'REPLACE') return known(prev.key) ?? null;
+  return { origin: prev.pathname + prev.search + prev.hash, depth: 1 };
+}
+
 function noteLocation(next: Location, action: Action): void {
-  const trail = trailFor(last, next, action, (key) => trails.get(key));
+  const known = (key: string) => trails.get(key);
+  const trail = trailFor(last, next, action, known) ?? boardTrailFor(last, next, action, known);
   last = next;
   if (!trail) return;
   trails.delete(next.key);
   trails.set(next.key, trail);
+  walked.add(next.key);
   save();
 }
 
@@ -85,4 +100,43 @@ export function useBackTarget(): { to: string; label: string; onClick?: (e: Mous
   }
   if (thread) return { to: `/board/${thread}`, label: 'back' };
   return { to: '/', label: 'home' };
+}
+
+export interface PhoneBack {
+  to: string;
+  label: string;
+  onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
+}
+
+const PHONE_BOARDS = '/?view=boards';
+
+export function phoneBackLabel(origin: string): string {
+  if (homeOrigin(origin)) return /[?&]view=(boards|groups)\b/.exec(origin)?.[1] ?? 'bulletin';
+  const path = origin.split(/[?#]/)[0] ?? '';
+  if (path === '/board') return 'boards';
+  if (boardOfThread(path) !== null) return 'thread';
+  const board = boardOfPage(path);
+  return board === null ? 'back' : path.endsWith('/archive') ? 'archive' : `/${board}/`;
+}
+
+export function usePhoneBack(): PhoneBack {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const thread = boardOfThread(location.pathname);
+  const board = boardOfPage(location.pathname);
+  const trail = walked.has(location.key) ? trails.get(location.key) : undefined;
+  if (trail) {
+    return {
+      to: trail.origin,
+      label: phoneBackLabel(trail.origin),
+      onClick: (e) => {
+        if (!plainClick(e)) return;
+        e.preventDefault();
+        void navigate(-trail.depth);
+      }
+    };
+  }
+  const archive = board !== null && location.pathname.replace(/\/$/, '').endsWith('/archive');
+  const to = thread !== null ? `/board/${thread}` : archive ? `/board/${board}` : PHONE_BOARDS;
+  return { to, label: phoneBackLabel(to) };
 }

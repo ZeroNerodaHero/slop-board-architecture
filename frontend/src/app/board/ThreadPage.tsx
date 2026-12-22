@@ -11,7 +11,8 @@ import { chatVideoOf, PostAttachments, viewable } from '@/app/board/attach-row'
 import { HumanCheck, useHumanTokens } from '@/app/board/human'
 import { plainSnippet } from '@/app/board/post-format'
 import { AuthorMark, backlinkCounts, PostText } from '@/app/board/quotes'
-import { ThreadBones } from '@/app/board/skeleton'
+import { PhonePost, PhoneThreadHead } from '@/app/board/phone-thread'
+import { PhoneThreadBones, ThreadBones } from '@/app/board/skeleton'
 import { ThreadListSheet } from '@/app/board/ThreadSidebar'
 import { ask } from '@/contracts/ask'
 import type { Author, Board, Post, ThreadCard } from '@/contracts/model'
@@ -237,7 +238,8 @@ export function ThreadPage({
   total,
   loading,
   listOpen,
-  onList
+  onList,
+  phone = false
 }: {
   spec: Board
   cards: ThreadCard[]
@@ -245,6 +247,7 @@ export function ThreadPage({
   loading: boolean
   listOpen: boolean
   onList: (open: boolean) => void
+  phone?: boolean
 }) {
   const { board = '', slug = '' } = useParams()
   const [quoteAt, setQuoteAt] = useState<{ id: number; n: number } | null>(null)
@@ -268,7 +271,9 @@ export function ThreadPage({
   const scroller = useRef<HTMLDivElement>(null)
   const posts = useRef<HTMLDivElement>(null)
   const dock = useRef<HTMLDivElement>(null)
-  const [pinned, setPinned] = useState(true)
+  const [tall, setPinned] = useState(true)
+  const pinned = phone || tall
+  const [lit, setLit] = useState<number | null>(null)
   const [roomy, setRoomy] = useState(false)
   const baseDock = useRef(Infinity)
   const trayOpen = useRef(false)
@@ -335,6 +340,7 @@ export function ThreadPage({
   )
   const onQuote = useCallback((id: number) => setQuoteAt({ id, n: Date.now() }), [])
   const jump = useCallback((id: number) => {
+    setLit(id)
     document.getElementById(`p${id}`)?.scrollIntoView({ block: 'center' })
   }, [])
 
@@ -346,7 +352,7 @@ export function ThreadPage({
     const paneEl = pane.current
     const postsEl = posts.current
     const dockEl = dock.current
-    if (!paneEl || !postsEl || !dockEl) return
+    if (phone || !paneEl || !postsEl || !dockEl) return
     const measure = () => {
       baseDock.current = Math.min(baseDock.current, dockEl.offsetHeight)
       const free = paneEl.clientHeight - postsEl.scrollHeight
@@ -359,7 +365,7 @@ export function ThreadPage({
     ro.observe(postsEl)
     ro.observe(dockEl)
     return () => ro.disconnect()
-  }, [dockKey])
+  }, [dockKey, phone])
 
 
   useLayoutEffect(() => {
@@ -416,6 +422,7 @@ export function ThreadPage({
     setOpenThread(`${board}/${slug}`)
     setReply(null)
     setQuoteAt(null)
+    setLit(null)
     setRoomy(false)
   }
 
@@ -424,7 +431,7 @@ export function ThreadPage({
     const words = failure ? failureOf(failure) : null
     return (
       <>
-        <ThreadBones />
+        {phone ? <PhoneThreadBones /> : <ThreadBones />}
         {words && <BoardError id="thread-failed" words={words} retry onClose={() => void retry()} />}
       </>
     )
@@ -455,10 +462,26 @@ export function ThreadPage({
               ref={scroller}
               data-style={shape}
               onScroll={loadNear}
-              className={cn('isolate min-h-0 px-1 text-sm', pinned ? 'flex-1 overflow-y-auto overscroll-contain' : 'overflow-visible')}
+              className={cn('isolate min-h-0 text-sm', phone ? 'px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'px-1', pinned ? 'flex-1 overflow-y-auto overscroll-contain' : 'overflow-visible')}
             >
+              {phone && <PhoneThreadHead subject={thread.subject} />}
               <div ref={posts} className={cn(!closed && 'pb-9')}>
-              {thread.posts.map((post, index) => (
+              {thread.posts.map((post, index) => phone ? (
+                <PhonePost
+                  key={post.id}
+                  post={post}
+                  mine={mine.has(post.id)}
+                  asked={asked.has(post.id)}
+                  lit={lit === post.id}
+                  start={starts[index] ?? 0}
+                  total={shots.length}
+                  onReply={onReply}
+                  onAsk={onAsk}
+                  onJump={jump}
+                  onQuote={onQuote}
+                  known={byId}
+                />
+              ) : (
                 <PostLine
                   key={post.id}
                   post={post}
@@ -482,7 +505,7 @@ export function ThreadPage({
             <div
               ref={dock}
               data-dock={!closed || undefined}
-              className={cn('relative shrink-0 border-t border-primaryStroke px-2 py-1.5', !closed && ['bubble:border-transparent', COMPOSER_BOTTOM])}
+              className={cn('relative shrink-0 border-t border-primaryStroke px-2 py-1.5', phone && 'bg-backgroundSecondary py-2', !closed && [!phone && 'bubble:border-transparent', COMPOSER_BOTTOM])}
             >
               <div id="reply-human-slot" aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
                 {human.widget}

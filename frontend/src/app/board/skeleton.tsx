@@ -6,6 +6,8 @@ import { Bone, Skeleton } from '@/shared-components/Skeleton'
 
 export const STAGE = 'flex h-full min-h-0 items-stretch gap-6 overflow-clip max-md:block max-md:h-[calc(var(--vvh,100dvh)-var(--banner-h,0px)-var(--title-row,3.5rem)-1rem)]'
 
+export const PHONE_STAGE = 'h-[calc(var(--vvh,100dvh)-var(--banner-h,0px)-var(--title-row,3.5rem))] overflow-hidden'
+
 const TILES = 12
 const ROWS = 8
 const POSTS = 6
@@ -66,6 +68,24 @@ function RowBones() {
         </li>
       ))}
     </ul>
+  )
+}
+
+export function PhoneThreadBones() {
+  return (
+    <Skeleton id="thread-skeleton" className="flex h-full min-h-0 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-2">
+        <Bone className="my-0.5 h-[22px] w-3/4" />
+        <Bone className="mt-2 h-4 w-32" />
+        <Bone className="mb-3 mt-2 h-16 w-full rounded-card" />
+        {Array.from({ length: POSTS }, (_, i) => (
+          <Bone key={i} className="h-[60px] w-full shrink-0 rounded-card" />
+        ))}
+      </div>
+      <div className="shrink-0 border-t border-primaryStroke bg-backgroundSecondary p-2">
+        <Bone className="h-10 w-full" />
+      </div>
+    </Skeleton>
   )
 }
 
