@@ -1,7 +1,8 @@
 import { RiArchiveLine, RiChat3Line, RiCloseLine, RiImageLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
+import { afterPictures, inSight } from '@/app/board/banner-wait'
 import { boardColor, useThreads } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { greenLine, matchesQuery, plainSnippet } from '@/app/board/post-format'
@@ -139,33 +140,47 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
 }
 
 const picks = new Map<string, string>()
+const asked = new Set<string>()
 const pickListeners = new Set<() => void>()
 
 function emitPick() {
   pickListeners.forEach((fn) => fn())
 }
 
-function useBoardBanner(slug: string, pics: string[], spin: boolean): string | null {
+function useBoardBanner(slug: string, pics: string[], spin: boolean, box: RefObject<HTMLElement | null>): string | null {
   const key = pics.join('|')
   const src = useSyncExternalStore(
     (fn) => {
       pickListeners.add(fn)
       return () => pickListeners.delete(fn)
     },
-    () => picks.get(slug) ?? '',
+    () => {
+      const pick = picks.get(slug) ?? ''
+      return asked.has(pick) ? pick : ''
+    },
     () => ''
   )
   const spun = useRef<string | null>(null)
   useEffect(() => {
     const banners = key ? key.split('|') : []
     if (banners.length === 0) return
-    const have = picks.get(slug)
-    if ((!spin || spun.current === slug) && have && banners.includes(have)) return
-    spun.current = slug
-    const next = banners[Math.floor(Math.random() * banners.length)]
-    if (!next || have === next) return
-    picks.set(slug, next)
-    emitPick()
+    let pick = picks.get(slug)
+    if (!((!spin || spun.current === slug) && pick && banners.includes(pick))) {
+      spun.current = slug
+      pick = banners[Math.floor(Math.random() * banners.length)]
+      if (!pick) return
+      picks.set(slug, pick)
+    }
+    const next = pick
+    const ask = () => {
+      asked.add(next)
+      emitPick()
+    }
+    if (asked.has(next) || !box.current || inSight(box.current)) ask()
+    else {
+      emitPick()
+      return afterPictures(box.current, ask)
+    }
   }, [slug, spin, key])
   return pics.includes(src) ? src : null
 }
@@ -308,16 +323,18 @@ export function BoardHead({
   spin?: boolean
 }) {
   const { cards } = useThreads(board.slug)
+  const box = useRef<HTMLDivElement>(null)
   const chosen = useBoardBanner(
     board.slug,
     cards.flatMap((card) => (card.thumb ? [card.thumb] : [])),
-    spin
+    spin,
+    box
   )
   const color = boardColor(board.hue)
   const threads = archived ? board.archived : board.threads
   return (
     <section className={cn(TOP_VIEW, 'mb-6')}>
-      <div className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
+      <div ref={box} className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
         {chosen && <img src={chosen} alt="" fetchPriority="high" decoding="async" className="h-full w-full object-cover" />}
         {!archived && (
           <div className="absolute bottom-2 right-2 flex max-md:bottom-3 max-md:right-3">

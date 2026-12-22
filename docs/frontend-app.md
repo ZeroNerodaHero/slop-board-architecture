@@ -153,6 +153,14 @@ the scroll alone. The landing is redone every frame, before paint, until the roo
 skeleton) has held still for a few frames or the person scrolls, taps or types, so the room never
 jumps when the real group replaces the skeleton.
 
+## `frontend/src/app/board/banner-wait.ts`
+
+A board and its thread sidebar open scrolled just past the banner, which is a full-size picture. While
+the banner is out of sight, `BoardHead` picks it but does not ask for it until every picture on screen
+has loaded or failed and no skeleton is left, 4 seconds have passed, or the person starts to scroll up,
+whichever comes first. A banner in sight, or one asked for earlier in this tab, is asked for at once.
+The pick itself does not change with the wait, and the box keeps its size.
+
 ## `frontend/src/app/board/compose.tsx`
 
 The board's two composers over one private hook, `useDraft`: the text, the held files, the voice
