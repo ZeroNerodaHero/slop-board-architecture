@@ -6,17 +6,24 @@ use serde::{Deserialize, Serialize};
 use crate::agent::{Container, Sample};
 use crate::monitor::human;
 
-const WATCHED: [&str; 3] = ["chat", "events", "voice"];
+const API: &str = "api";
+const WATCHED: [&str; 4] = [API, "chat", "events", "voice"];
 const MOST_INSTANCES: u8 = 8;
 const WHY_CHARS: usize = 160;
 const START_GRACE: TimeDelta = TimeDelta::seconds(90);
+const LOOP_AFTER: TimeDelta = TimeDelta::seconds(180);
+const NEVER_STARTED_AFTER: TimeDelta = TimeDelta::minutes(10);
 const CLOCK_MOVED_BACK: TimeDelta = TimeDelta::hours(2);
 const STORAGE_WHY: &str = "pictures and uploads fail";
+const LOOP_WHY: &str = "it keeps restarting";
+
+pub(crate) type Said = (&'static str, String);
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Seen {
     Failed(String),
     Stopped(String),
+    Waiting(&'static str, TimeDelta),
     Unknown,
     Ok,
 }
@@ -25,8 +32,9 @@ impl Seen {
     fn rank(&self) -> u8 {
         match self {
             Seen::Failed(_) | Seen::Stopped(_) => 0,
-            Seen::Unknown => 1,
-            Seen::Ok => 2,
+            Seen::Waiting(..) => 1,
+            Seen::Unknown => 2,
+            Seen::Ok => 3,
         }
     }
 }
@@ -44,6 +52,7 @@ pub(crate) struct Watch {
     back: Option<DateTime<Utc>>,
     failures: u32,
     good: u32,
+    waiting: Option<DateTime<Utc>>,
     down: bool,
     why: String,
 }
@@ -61,53 +70,72 @@ impl Watch {
                 }
                 self.good = self.good.saturating_add(1);
                 self.failures = 0;
+                self.waiting = None;
             }
             Seen::Unknown => {
                 self.good = 0;
                 self.failures = 0;
+                self.waiting = None;
             }
-            Seen::Failed(why) | Seen::Stopped(why) => {
-                if self.failures == 0 && !self.down {
-                    self.since = Some(at);
-                }
+            Seen::Waiting(why, most) => {
                 self.good = 0;
-                self.failures = self.failures.saturating_add(1);
-                self.why = why.chars().take(WHY_CHARS).collect();
+                let first = *self.waiting.get_or_insert(at);
+                if at - first >= *most {
+                    self.fail(first, why);
+                }
             }
+            Seen::Failed(why) | Seen::Stopped(why) => self.fail(at, why),
         }
     }
 
-    fn settle(&mut self, who: &str, in_a_row: u32) -> Option<String> {
+    fn fail(&mut self, since: DateTime<Utc>, why: &str) {
+        if self.failures == 0 && !self.down {
+            self.since = Some(since);
+        }
+        self.good = 0;
+        self.failures = self.failures.saturating_add(1);
+        self.why = why.chars().take(WHY_CHARS).collect();
+    }
+
+    fn settle(&mut self, who: &str, in_a_row: u32) -> Option<Said> {
         if !self.down && self.failures >= in_a_row {
             self.down = true;
-            return Some(format!("{who} DOWN: {}", self.why));
+            return Some(("service-down", format!("{who} DOWN: {}", self.why)));
         }
         if self.down && self.good >= in_a_row {
             self.down = false;
             let secs = self.back.zip(self.since).map(|(back, since)| (back - since).num_seconds().max(0) as u64).unwrap_or(0);
-            return Some(format!("{who} UP after {}", human(secs)));
+            return Some(("service-up", format!("{who} UP after {}", human(secs))));
         }
         None
     }
 }
 
-fn watched(name: &str) -> bool {
-    WATCHED.iter().any(|w| name == *w || (2..=MOST_INSTANCES).any(|i| name == format!("{w}-{i}")))
+fn instance_of(role: &str, name: &str) -> bool {
+    name == role || (2..=MOST_INSTANCES).any(|i| name == format!("{role}-{i}"))
 }
 
-fn look_at(c: &Container, at: DateTime<Utc>) -> Seen {
+fn look_at(name: &str, c: &Container, at: DateTime<Utc>) -> Seen {
+    let is_api = instance_of(API, name);
     if c.state == "created" && c.exit_code.unwrap_or(0) == 0 {
-        return Seen::Unknown;
+        return if is_api { Seen::Waiting("its container never started", NEVER_STARTED_AFTER) } else { Seen::Unknown };
     }
     if c.state != "running" {
         return Seen::Stopped(format!("its container is {}", c.state));
     }
-    let Some(run) = c.api.as_ref().and_then(|a| a.runs.first()) else { return Seen::Unknown };
+    let young = c.up_since.is_some_and(|up| at - up < START_GRACE);
+    let restarted = c.restarts.unwrap_or(0) > 0;
+    let Some(run) = c.api.as_ref().and_then(|a| a.runs.first()) else {
+        return match is_api {
+            false => Seen::Unknown,
+            true if young && restarted && c.up_since.is_some_and(|up| up <= at) => Seen::Waiting(LOOP_WHY, LOOP_AFTER),
+            true => Seen::Ok,
+        };
+    };
     if run.ok {
         return Seen::Ok;
     }
-    let starting = c.restarts.unwrap_or(0) == 0 && c.up_since.is_some_and(|up| at - up < START_GRACE);
-    if starting {
+    if young && !restarted {
         return Seen::Unknown;
     }
     Seen::Failed(run.error.clone().unwrap_or_else(|| "no answer".into()))
@@ -120,10 +148,10 @@ pub(crate) fn looks(samples: &[Sample]) -> Vec<Look> {
             let mut services: BTreeMap<String, Seen> = BTreeMap::new();
             for c in &s.containers {
                 let name = c.service.as_deref().unwrap_or(&c.name);
-                if !watched(name) {
+                if !WATCHED.iter().any(|role| instance_of(role, name)) {
                     continue;
                 }
-                let seen = look_at(c, s.at);
+                let seen = look_at(name, c, s.at);
                 match services.get(name) {
                     Some(best) if best.rank() >= seen.rank() => {}
                     _ => {
@@ -138,7 +166,7 @@ pub(crate) fn looks(samples: &[Sample]) -> Vec<Look> {
     out
 }
 
-pub(crate) fn services(watches: &mut BTreeMap<String, Watch>, name: &str, looks: &[Look], in_a_row: u32) -> Vec<String> {
+pub(crate) fn services(watches: &mut BTreeMap<String, Watch>, name: &str, looks: &[Look], in_a_row: u32) -> Vec<Said> {
     for look in looks {
         for (service, seen) in &look.services {
             if matches!(seen, Seen::Ok | Seen::Failed(_)) && !watches.contains_key(service) {
@@ -152,6 +180,11 @@ pub(crate) fn services(watches: &mut BTreeMap<String, Watch>, name: &str, looks:
     watches.iter_mut().filter_map(|(service, watch)| watch.settle(&format!("{name} {service}"), in_a_row)).collect()
 }
 
+pub(crate) fn without_apis(looks: &[Look]) -> Vec<Look> {
+    let others = |l: &Look| l.services.iter().filter(|(name, _)| !instance_of(API, name)).map(|(name, seen)| (name.clone(), seen.clone())).collect();
+    looks.iter().map(|l| Look { at: l.at, services: others(l) }).collect()
+}
+
 pub(crate) fn box_away(watches: &mut BTreeMap<String, Watch>, looks: &[Look]) {
     for look in looks {
         for watch in watches.values_mut() {
@@ -160,7 +193,7 @@ pub(crate) fn box_away(watches: &mut BTreeMap<String, Watch>, looks: &[Look]) {
     }
 }
 
-pub(crate) fn storage(watch: &mut Watch, name: &str, answer: Option<bool>, now: DateTime<Utc>, in_a_row: u32) -> Option<String> {
+pub(crate) fn storage(watch: &mut Watch, name: &str, answer: Option<bool>, now: DateTime<Utc>, in_a_row: u32) -> Option<Said> {
     let seen = match answer {
         Some(true) => Seen::Ok,
         Some(false) => Seen::Failed(STORAGE_WHY.into()),
@@ -201,7 +234,7 @@ mod tests {
     }
 
     fn feed(watches: &mut BTreeMap<String, Watch>, samples: &[Sample]) -> Vec<String> {
-        samples.iter().flat_map(|s| services(watches, "pc1", &looks(std::slice::from_ref(s)), 3)).collect()
+        samples.iter().flat_map(|s| services(watches, "pc1", &looks(std::slice::from_ref(s)), 3)).map(|(_, text)| text).collect()
     }
 
     #[test]
@@ -268,7 +301,7 @@ mod tests {
 
     #[test]
     fn a_push_cannot_invent_services_or_send_a_long_reason() {
-        let names = ["chat-02", "chat-1", "chat-9", "chat-x", "api", "chat2", "voice-"];
+        let names = ["chat-02", "chat-1", "chat-9", "chat-x", "api-1", "api-9", "blog-api", "backend", "chat2", "voice-"];
         let mut w = BTreeMap::new();
         assert!(feed(&mut w, &(0..4).map(|i| sample(i * 15, names.iter().map(|n| container(n, false, i * 15)).collect())).collect::<Vec<_>>()).is_empty());
         assert!(w.is_empty());
@@ -327,7 +360,7 @@ mod tests {
         let mut t = 0;
         let mut say = |w: &mut Watch, a: Option<bool>| {
             t += 15;
-            storage(w, "prod", a, at(t), 3)
+            storage(w, "prod", a, at(t), 3).map(|(_, text)| text)
         };
         for a in [Some(true), Some(false), Some(false), Some(true), Some(false), Some(false), None, Some(false), Some(false)] {
             assert_eq!(say(&mut w, a), None);
@@ -341,5 +374,110 @@ mod tests {
         }
         assert_eq!(say(&mut back, Some(true)).as_deref(), Some("prod storage UP after 2m 00s"));
         assert_eq!(say(&mut back, Some(true)), None);
+    }
+
+    fn api(service: &str, up_since: i64, restarts: u64) -> Container {
+        Container { name: format!("{service}-pc1"), service: Some(service.into()), state: "running".into(), up_since: Some(at(up_since)), restarts: Some(restarts), ..Default::default() }
+    }
+
+    fn state(service: &str, state: &str) -> Container {
+        Container { state: state.into(), ..stopped(service) }
+    }
+
+    fn three(second: Container) -> Vec<Container> {
+        vec![api("api", -3600, 0), second, api("api-3", -3600, 0)]
+    }
+
+    #[test]
+    fn a_dead_api_instance_is_told_once_and_once_more_when_it_is_back() {
+        for gone in ["exited", "dead", "restarting"] {
+            let mut w = BTreeMap::new();
+            let hour: Vec<Sample> = (0..240).map(|i| sample(i * 15, three(if i < 4 { api("api-2", -3600, 0) } else { state("api-2", gone) }))).collect();
+            assert_eq!(feed(&mut w, &hour), vec![format!("pc1 api-2 DOWN: its container is {gone}")]);
+            let back: Vec<Sample> = (240..480).map(|i| sample(i * 15, three(api("api-2", 3590, 0)))).collect();
+            assert_eq!(feed(&mut w, &back), vec!["pc1 api-2 UP after 59m 00s"]);
+        }
+    }
+
+    #[test]
+    fn rolls_scale_changes_and_replaced_containers_say_nothing() {
+        let mut w = BTreeMap::new();
+        let mut t = 0;
+        let mut said = vec![];
+        let mut step = |containers: Vec<Container>| {
+            t += 15;
+            said.extend(feed(&mut w, &[sample(t, containers)]));
+            t
+        };
+        step(three(api("api-2", -3600, 0)));
+        for _ in 0..50 {
+            step(three(state("api-2", "exited")));
+            step(three(state("api-2", "created")));
+            step(vec![api("api", -3600, 0), stopped("api-2"), state("api-2", "created"), api("api-3", -3600, 0)]);
+            step(vec![api("api", -3600, 0), api("api-3", -3600, 0)]);
+            let now = step(three(state("api-2", "created")));
+            step(three(api("api-2", now, 0)));
+        }
+        for _ in 0..240 {
+            step(vec![api("api", -3600, 0)]);
+        }
+        let now = step(vec![api("api", -3600, 0)]);
+        for _ in 0..20 {
+            step(three(api("api-2", now, 0)));
+        }
+        assert_eq!(said, Vec::<String>::new());
+    }
+
+    #[test]
+    fn one_crash_of_an_api_is_quiet_and_a_crash_loop_is_one_line() {
+        let mut w = BTreeMap::new();
+        assert!(feed(&mut w, &[sample(0, three(api("api-2", -3600, 0))), sample(15, three(state("api-2", "restarting")))]).is_empty());
+        assert!(feed(&mut w, &(2..60).map(|i| sample(i * 15, three(api("api-2", 20, 1)))).collect::<Vec<_>>()).is_empty(), "docker brought it back");
+        for life in [12, 20, 40, 80] {
+            let mut w = BTreeMap::new();
+            feed(&mut w, &[sample(0, three(api("api-2", -3600, 0)))]);
+            let looping: Vec<Sample> = (1..240).map(|i| i * 15).map(|t| sample(t, three(api("api-2", t - t % life, (t / life) as u64 + 1)))).collect();
+            assert_eq!(feed(&mut w, &looping), vec!["pc1 api-2 DOWN: it keeps restarting"], "it lives {life} s");
+            let steady: Vec<Sample> = (240..300).map(|i| sample(i * 15, three(api("api-2", 3590, 400)))).collect();
+            assert_eq!(feed(&mut w, &steady).len(), 1);
+        }
+    }
+
+    #[test]
+    fn two_crashes_of_an_api_close_together_are_quiet() {
+        for apart in [15, 30, 60, 75, 85] {
+            let mut w = BTreeMap::new();
+            feed(&mut w, &[sample(0, three(api("api-2", -3600, 0)))]);
+            let second = 10 + apart;
+            let after: Vec<Sample> = (1..60).map(|i| i * 15).map(|t| sample(t, three(if t < second { api("api-2", 10, 1) } else { api("api-2", second, 2) }))).collect();
+            assert!(feed(&mut w, &after).is_empty(), "{apart} s apart");
+        }
+    }
+
+    #[test]
+    fn a_clock_set_back_after_a_crash_is_not_an_outage() {
+        let mut w = BTreeMap::new();
+        let ahead: Vec<Sample> = (0..20).map(|i| sample(3600 + i * 15, three(api("api-2", 3500, 1)))).collect();
+        assert!(feed(&mut w, &ahead).is_empty());
+        for w in [&mut w, &mut BTreeMap::new()] {
+            assert!(feed(w, &(20..600).map(|i| sample(i * 15, three(api("api-2", 3500, 1)))).collect::<Vec<_>>()).is_empty());
+        }
+    }
+
+    #[test]
+    fn an_api_that_a_cut_off_roll_never_started_is_told_once() {
+        let mut w = BTreeMap::new();
+        feed(&mut w, &[sample(0, three(api("api-2", -3600, 0)))]);
+        assert!(feed(&mut w, &(1..=40).map(|i| sample(i * 15, three(state("api-2", "created")))).collect::<Vec<_>>()).is_empty(), "ten minutes to start");
+        assert_eq!(feed(&mut w, &(41..400).map(|i| sample(i * 15, three(state("api-2", "created")))).collect::<Vec<_>>()), vec!["pc1 api-2 DOWN: its container never started"]);
+        let mut fresh = BTreeMap::new();
+        assert!(feed(&mut fresh, &(0..400).map(|i| sample(i * 15, vec![state("api-2", "created")])).collect::<Vec<_>>()).is_empty());
+    }
+
+    #[test]
+    fn an_api_left_over_from_before_a_move_is_not_watched() {
+        let mut w = BTreeMap::new();
+        assert!(feed(&mut w, &(0..20).map(|i| sample(i * 15, vec![stopped("api-2")])).collect::<Vec<_>>()).is_empty());
+        assert!(w.is_empty());
     }
 }
