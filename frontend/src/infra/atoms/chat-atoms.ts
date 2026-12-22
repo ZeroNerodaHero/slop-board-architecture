@@ -2,6 +2,7 @@ import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
 import { api, type GroupBadge, messageOf, type PinnedLine } from '@/infra/api';
 import { meAtom, openAuthDialog, signOutIfGone } from '@/infra/atoms/auth-atoms';
+import { shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { chatErrorAction } from '@/infra/session-check';
 import { encodeEmotes, tokensAsTyped } from '@/infra/emotes';
 import { attachedKeys, type Attached, attachError, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, refusedPictures, releaseAttached, type Sealing, settledAttached, sizesOfPictures, wordsOf } from '@/infra/chat-attach';
@@ -18,7 +19,7 @@ import { noticeVpn, VPN_WORDS } from '@/infra/vpn';
 import { fromWire } from '@/infra/chat-wire';
 import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } from '@/infra/composer-state';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
-import type { SealedState } from '@/infra/shield/dm-logic';
+import { lockedLine, lockedLines, type SealedState } from '@/infra/shield/dm-logic';
 import { BOX_REST_MS, type BoxedLine, type FailedLine, keepFailed, moveFailed, nextTurn, stillHolds, takeFailed, typedSince } from '@/infra/failed-lines';
 import { holdsKey, keepKey, letGo, type SendKey, sendKey, takeKey } from '@/infra/send-key';
 import type { SealedMedia } from '@/infra/shield/inner';
@@ -50,6 +51,7 @@ export interface ChatLine {
   lock?: SealedState;
   sealedMedia?: SealedMedia;
   embedHidden?: boolean;
+  quotes?: string;
 }
 
 export interface SealHooks {
@@ -430,7 +432,7 @@ export class ChatRoom {
   }
 
   setReply(line: ChatLine | null) {
-    store.set(this.replyAtom, line);
+    store.set(this.replyAtom, line && lockedLine(line));
   }
 
   async jumpToReply(id: string, inChannel?: string) {
@@ -529,9 +531,21 @@ export class ChatRoom {
     const was = line.embed ?? null;
     this.setEmbed(line.id, null, channel);
     api.hideGroupEmbed(this.server, channel, line.id).catch((err: unknown) => {
-      this.setEmbed(line.id, was, channel);
+      if (this.openNow(line) === line) this.setEmbed(line.id, was, channel);
       this.showNotice(messageOf(err));
     });
+  }
+
+  private openNow(line: ChatLine): ChatLine {
+    return store.get(shieldStateAtom) === 'ready' ? line : lockedLine(line);
+  }
+
+  relock() {
+    store.set(this.linesAtom, lockedLines(store.get(this.linesAtom)));
+    const results = store.get(this.resultsAtom);
+    if (results) store.set(this.resultsAtom, lockedLines(results));
+    if (this.savedTail) this.savedTail = lockedLines(this.savedTail);
+    for (const [key, tail] of this.tails) this.tails.set(key, lockedLines(tail));
   }
 
   deleteOwn(line: ChatLine) {
@@ -543,9 +557,9 @@ export class ChatRoom {
     this.removeLine(line.id, channel);
     api.deleteGroupMessage(this.server, channel, line.id).catch((err: unknown) => {
       const now = store.get(this.linesAtom);
-      if (at >= 0 && !now.some((l) => l.id === line.id)) store.set(this.linesAtom, [...now.slice(0, at), line, ...now.slice(at)]);
+      if (at >= 0 && !now.some((l) => l.id === line.id)) store.set(this.linesAtom, [...now.slice(0, at), this.openNow(line), ...now.slice(at)]);
       const found = store.get(this.resultsAtom);
-      if (found && hit >= 0 && !found.some((l) => l.id === line.id)) store.set(this.resultsAtom, [...found.slice(0, hit), line, ...found.slice(hit)]);
+      if (found && hit >= 0 && !found.some((l) => l.id === line.id)) store.set(this.resultsAtom, [...found.slice(0, hit), this.openNow(line), ...found.slice(hit)]);
       this.showNotice(`could not delete it: ${messageOf(err)}`);
     });
   }
@@ -1618,6 +1632,10 @@ export function reconnectChat() {
 export function refaceLines(name: string, avatar: number | null) {
   for (const room of rooms.values()) room.reface(name, avatar);
 }
+
+store.sub(shieldLocksAtom, () => {
+  for (const room of rooms.values()) room.relock();
+});
 
 export function findServerChat(server: string): ChatRoom | undefined {
   return rooms.get(chatRoomKey(server));

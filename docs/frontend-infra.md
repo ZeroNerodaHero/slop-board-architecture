@@ -244,6 +244,14 @@ private reads (`private-read.ts`) wait. The groups page follows the account the 
 message keys only while they are its own account's (`wipe(owner)`), so one that wakes late leaves
 the next account's alone.
 
+## `shield/lock-mark.ts`
+
+Tells this browser's other tabs that private messages were locked or opened again. The mark in
+localstorage (`shield-lock`) is the word `locked` or `open`, a time and a random number: no key, no
+name and no text. A tab hears a change from the `storage` event, or when it is shown again or
+restored by the back button. `open` is only written after a `locked`, and only a tab closed by a
+lock opens again, from the keys the browser keeps for the same account.
+
 ## `mic-level.ts`
 
 How loud the mic is, many times a second, for a bar that moves with the voice. An

@@ -1043,6 +1043,7 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
   const voice = useAtomValue(room.voiceAtom);
   const sending = useAtomValue(room.sendingAtom);
   const replyTo = useAtomValue(room.replyAtom);
+  const replied = replyTo?.sealed ? (lines.find((l) => l.id === replyTo.id) ?? replyTo) : replyTo;
   const replyColor = useRoleColors(room)(replyTo?.verified ? replyTo.from : '');
   const notice = useAtomValue(room.noticeAtom);
   const sealHold = useAtomValue(room.sealHoldAtom);
@@ -1247,7 +1248,7 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
         <label htmlFor="chat-text" className="sr-only">
           your message
         </label>
-        {replyTo && (
+        {replyTo && replied && (
           <div
             id="chat-replying"
             data-reply-to={replyTo.id}
@@ -1258,7 +1259,7 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
               <span className={cn('font-semibold', !replyColor && 'text-textPrimary')} style={replyColor ? { color: replyColor } : undefined}>
                 {replyTo.from}
               </span>
-              <span className="sr-only">: {quoteWords({ text: replyTo.text, images: replyTo.images.length, video: !!replyTo.video, audio: !!replyTo.audio })}</span>
+              <span className="sr-only">: {quoteWords({ text: replied.text, images: replied.images.length, video: !!replied.video, audio: !!replied.audio })}</span>
             </span>
             <Tooltip content="cancel reply">
               <button

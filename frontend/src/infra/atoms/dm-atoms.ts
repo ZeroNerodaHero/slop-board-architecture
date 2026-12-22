@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { api, ApiError, type DmKeys, type DmLine, type DmShield, type DmShieldPending, messageOf, type ShieldKey } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { shieldConfigAtom, shieldDmsAtom, shieldStateAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
+import { shieldConfigAtom, shieldDmsAtom, shieldLocksAtom, shieldStateAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
 import { keepDmWindow, keptDmWindow } from '@/infra/atoms/chat-layout-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
 import type { Presence } from '@/infra/atoms/presence-atoms';
@@ -14,7 +14,7 @@ import { clampWords, type DmPrompt, FLASH_MS } from '@/infra/composer-state';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
 import { callMarkOf } from '@/infra/dm-call';
 import { encodeEmotes } from '@/infra/emotes';
-import { isMyPlaintext, isNotice, NO_MEDIA, pendingFromFrame, plainHere, type SealedState, sendRoute, type ShieldReqFrame, withoutLines } from '@/infra/shield/dm-logic';
+import { isMyPlaintext, isNotice, lockedLine, lockedLines, NO_MEDIA, pendingFromFrame, plainHere, type SealedState, sendRoute, type ShieldReqFrame, withoutLines } from '@/infra/shield/dm-logic';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { type Mascot, MASCOT_WORDS, mascotOf } from '@/infra/mascot';
 import { onEvents } from '@/infra/events';
@@ -669,6 +669,26 @@ store.sub(shieldStateAtom, () => {
   if (store.get(shieldStateAtom) !== 'ready') return;
   for (const name of Object.keys(store.get(dmThreadsAtom))) openThread(name);
   for (const d of store.get(dmsAtom)) if (d.last?.sealed && d.last.lock !== 'ok') openLast(d.name, d.last);
+  openHits();
+});
+
+const openNow = (line: DmLine): DmLine => (store.get(shieldStateAtom) === 'ready' ? line : lockedLine(line));
+
+function openHits() {
+  if (!store.get(dmResultsAtom)?.lines.some((l) => l.lock === 'locked')) return;
+  void sealer()
+    .then((s) => s.openHits())
+    .catch(() => undefined);
+}
+
+store.sub(shieldLocksAtom, () => {
+  store.set(dmThreadsAtom, Object.fromEntries(Object.entries(store.get(dmThreadsAtom)).map(([name, t]) => [name, { ...t, lines: lockedLines(t.lines) }])));
+  store.set(
+    dmsAtom,
+    store.get(dmsAtom).map((d) => (d.last ? { ...d, last: lockedLine(d.last) } : d))
+  );
+  const results = store.get(dmResultsAtom);
+  if (results) store.set(dmResultsAtom, { ...results, lines: lockedLines(results.lines) });
 });
 
 const dmAttachments = new Map<string, Attachments>();
@@ -712,7 +732,7 @@ export async function searchDm(name: string, raw: string): Promise<void> {
     if (stale()) return;
     const byId = new Map<number, DmLine>();
     for (const line of [...server, ...local]) byId.set(line.id, line);
-    const lines = [...byId.values()].sort((a, b) => b.id - a.id);
+    const lines = [...byId.values()].sort((a, b) => b.id - a.id).map(openNow);
     store.set(dmResultsAtom, { name, query: q, lines });
   } catch (err) {
     if (stale()) return;
@@ -788,7 +808,8 @@ export function hideDmEmbed(peer: string, line: DmLine) {
   const was = line.embed ?? null;
   setDmEmbed(peer, line.id, null);
   api.hideDmEmbed(peer, line.id).catch((err: unknown) => {
-    setDmEmbed(peer, line.id, was);
+    if (openNow(line) === line) setDmEmbed(peer, line.id, was);
+    else patchLine(peer, line.id, (l) => ({ ...l, embedHidden: false }));
     showDmNotice(messageOf(err));
   });
 }
@@ -837,14 +858,14 @@ export async function deleteDm(name: string, line: DmLine): Promise<void> {
     if (thread && store.get(dmThreadsAtom)[name]) {
       const now = store.get(dmThreadsAtom)[name]!;
       const was = new Map(thread.lines.map((l) => [l.id, l]));
-      const back = [...now.lines.filter((l) => l.id !== line.id).map((l) => was.get(l.id) ?? l), line].sort((x, y) => x.id - y.id);
+      const back = [...now.lines.filter((l) => l.id !== line.id).map((l) => was.get(l.id) ?? l), line].map(openNow).sort((x, y) => x.id - y.id);
       setThread(name, () => ({ ...now, lines: back }));
     }
-    if (results && store.get(dmResultsAtom)?.name === name) store.set(dmResultsAtom, results);
+    if (results && store.get(dmResultsAtom)?.name === name) store.set(dmResultsAtom, { ...results, lines: results.lines.map(openNow) });
     if (last?.id === line.id)
       store.set(
         dmsAtom,
-        store.get(dmsAtom).map((d) => (d.name === name ? { ...d, last } : d))
+        store.get(dmsAtom).map((d) => (d.name === name ? { ...d, last: openNow(last) } : d))
       );
     showDmNotice(`could not delete it: ${messageOf(err)}`);
   }

@@ -140,7 +140,7 @@ import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
 import { MoodGrid } from '@/shared-components/MoodGrid';
 import { useTabTitle } from '@/infra/use-tab-title';
-import { noticeWords, OPTIN_OFF_LABEL, OPTIN_ON_DETAIL, OPTIN_ON_LABEL, plainHere } from '@/infra/shield/dm-logic';
+import { lockedLine, noticeWords, OPTIN_OFF_LABEL, OPTIN_ON_DETAIL, OPTIN_ON_LABEL, plainHere } from '@/infra/shield/dm-logic';
 import { KeysChangedNotice } from '@/shared-components/shield/KeysChangedNotice';
 import { SealedMark } from '@/shared-components/shield/SealedMark';
 import { SealedMedia } from '@/shared-components/shield/SealedMedia';
@@ -960,6 +960,7 @@ export function FriendChat() {
   useUnlockOnOpen(open && name && shieldOn ? `dm:${name}` : null);
   const sending = !!name && sendingTo.includes(name);
   const replyTo = (name && replies[name]) || null;
+  const replied = replyTo?.sealed ? (lines.find((l) => l.id === replyTo.id) ?? replyTo) : replyTo;
   const latest = useRef({ drafts, replies });
   useLayoutEffect(() => {
     latest.current = { drafts, replies };
@@ -1079,7 +1080,7 @@ export function FriendChat() {
 
   const emotes = useEmoteComplete({ value: draft, onChange: (next) => setDraft(next), input, id: 'friend-chat-emotes' });
   const mentions = useMentionComplete({ value: draft, onChange: (next) => setDraft(next), input, id: 'friend-chat-mentions', emotes, ctx: null, first: dm });
-  const hits = results?.name === name ? results : null;
+  const hits = results && results.name === name ? { ...results, lines: results.lines.filter((l) => l.lock !== 'locked') } : null;
   const search = useChatSearch(
     searchInput,
     (q) => {
@@ -1257,7 +1258,7 @@ export function FriendChat() {
 
   const setReply = useCallback(
     (line: DmLine | null) => {
-      if (name) setReplies((prev) => ({ ...prev, [name]: line }));
+      if (name) setReplies((prev) => ({ ...prev, [name]: line && lockedLine(line) }));
     },
     [name]
   );
@@ -1818,7 +1819,7 @@ export function FriendChat() {
               className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', mobile && cn('shrink-0', COMPOSER_BOTTOM))}
               data-dock={mobile || undefined}
             >
-              {replyTo && (
+              {replyTo && replied && (
                 <div
                   id="friend-chat-replying"
                   data-reply-to={replyTo.id}
@@ -1827,7 +1828,7 @@ export function FriendChat() {
                   <span className="min-w-0 flex-1 truncate text-textSecondary">
                     replying to <span className="font-semibold text-textPrimary">{replyTo.from === me ? 'yourself' : replyTo.from}</span>
                     <span className="sr-only">
-                      : {quoteWords({ text: replyTo.text, images: replyTo.images.length, video: !!replyTo.video, audio: !!replyTo.audio })}
+                      : {quoteWords({ text: replied.text, images: replied.images.length, video: !!replied.video, audio: !!replied.audio })}
                     </span>
                   </span>
                   <Tooltip content="cancel reply">

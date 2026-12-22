@@ -1,6 +1,6 @@
 import { api, ApiError, type DmLine, type DmReply, messageOf, type ShieldKey } from '@/infra/api';
 import { meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
-import { append, dmsAtom, dmThreadsAtom, find, lineOf, patchLine, patchShield, patchThread, type SealedParts, setDmPrompt, showDmNotice } from '@/infra/atoms/dm-atoms';
+import { append, dmResultsAtom, dmsAtom, dmThreadsAtom, find, lineOf, patchLine, patchShield, patchThread, type SealedParts, setDmPrompt, showDmNotice } from '@/infra/atoms/dm-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import { loadShield, shieldCacheKey, shieldSigner } from '@/infra/atoms/shield-atoms';
 import { openUnlockSheet, shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
@@ -95,7 +95,7 @@ export async function sendSealed(name: string, text: string, reply: number | nul
   try {
     const answer = await api.sendSealedDm(name, sealed, blobsOf(inner), key);
     await remember(name, answer.id, answer.at, midOf(answer.sealed) ?? sealed.mid, inner);
-    append(name, { ...lineOf(answer), ...(await shownOf(name, inner, signer.userId)), lock: 'ok' });
+    append(name, { ...lineOf(answer), ...unlessLocked({ ...(await shownOf(name, inner, signer.userId)), lock: 'ok' }) });
     return null;
   } catch (err) {
     const changed = err instanceof ApiError ? keysChangedOf(err.data) : null;
@@ -239,7 +239,14 @@ function withoutHiddenCard(line: DmLine, shown: Partial<DmLine>): Partial<DmLine
   return rest;
 }
 
+const unlessLocked = (shown: Partial<DmLine>): Partial<DmLine> => (store.get(shieldStateAtom) === 'ready' ? shown : { lock: 'locked' });
+
 async function openLine(name: string, line: DmLine): Promise<Partial<DmLine> | null> {
+  const shown = await readLine(name, line).catch(() => ({ lock: 'bad' as const }));
+  return shown && unlessLocked(shown);
+}
+
+async function readLine(name: string, line: DmLine): Promise<Partial<DmLine> | null> {
   if (!line.sealed) return null;
   const me = store.get(meAtom);
   const myId = store.get(myIdAtom);
@@ -276,7 +283,7 @@ async function openLine(name: string, line: DmLine): Promise<Partial<DmLine> | n
 }
 
 export async function openLast(name: string, line: DmLine) {
-  const shown = await openLine(name, line).catch(() => ({ lock: 'bad' as const }));
+  const shown = await openLine(name, line);
   if (!shown) return;
   store.set(
     dmsAtom,
@@ -284,24 +291,70 @@ export async function openLast(name: string, line: DmLine) {
   );
 }
 
-const opening = new Set<string>();
+function patchOpened(name: string, id: number, shown: Partial<DmLine>) {
+  const { text = '', mentions, lock } = shown;
+  const words = { text, lock, ...(mentions ? { mentions } : {}) };
+  patchLine(name, id, (l) => {
+    const next = { ...l, ...(l.sealed === true && l.lock === 'locked' ? words : shown) };
+    if (next.lock !== 'locked') delete next.quotes;
+    return next;
+  });
+}
+
+const shut = (line: DmLine) => !!line.sealed && (line.lock === 'pending' || (store.get(shieldStateAtom) === 'ready' && line.lock === 'locked'));
+
+const lineIn = (name: string, id: number) => store.get(dmThreadsAtom)[name]?.lines.find((l) => l.id === id);
+
+async function pageWith(name: string, id: number, page: DmLine[]): Promise<DmLine[]> {
+  return page.some((l) => l.id === id) ? page : (await api.dmThread(name, id + 1)).lines.map(lineOf);
+}
+
+const opening = new Map<string, Promise<void>>();
+
+function openOne(name: string, line: DmLine): Promise<void> {
+  const key = `${name}:${line.id}`;
+  const going = opening.get(key);
+  if (going) return going;
+  const work = (async () => {
+    await openQuoted(name, line).catch(() => undefined);
+    const shown = await openLine(name, line);
+    if (!shown) return;
+    patchOpened(name, line.id, shown);
+    const dm = find(name);
+    if (dm?.last?.id === line.id) store.set(dmsAtom, store.get(dmsAtom).map((d) => (d === dm ? { ...d, last: { ...dm.last!, ...shown } } : d)));
+  })().finally(() => opening.delete(key));
+  opening.set(key, work);
+  return work;
+}
+
+async function openQuoted(name: string, { id, quotes }: DmLine): Promise<void> {
+  if (quotes === undefined || quotes >= id || store.get(shieldStateAtom) !== 'ready') return;
+  const there = lineIn(name, quotes);
+  if (there) return shut(there) ? openOne(name, there) : undefined;
+  const line = (await pageWith(name, quotes, [])).find((l) => l.id === quotes);
+  if (line) await openLine(name, line);
+}
 
 export async function openThread(name: string): Promise<void> {
-  const ready = store.get(shieldStateAtom) === 'ready';
-  const todo = (store.get(dmThreadsAtom)[name]?.lines ?? []).filter((l) => l.sealed && (l.lock === 'pending' || (ready && l.lock === 'locked'))).reverse();
+  const todo = (store.get(dmThreadsAtom)[name]?.lines ?? []).filter(shut).reverse();
   for (const line of todo) {
-    const key = `${name}:${line.id}`;
-    if (opening.has(key)) continue;
-    opening.add(key);
-    try {
-      const shown = await openLine(name, line).catch(() => ({ lock: 'bad' as const }));
-      if (!shown) continue;
-      patchLine(name, line.id, (l) => ({ ...l, ...shown }));
-      const dm = find(name);
-      if (dm?.last?.id === line.id) store.set(dmsAtom, store.get(dmsAtom).map((d) => (d === dm ? { ...d, last: { ...dm.last!, ...shown } } : d)));
-    } finally {
-      opening.delete(key);
-    }
+    if (opening.has(`${name}:${line.id}`) || lineIn(name, line.id)?.lock === 'ok') continue;
+    await openOne(name, line);
+  }
+}
+
+export async function openHits(): Promise<void> {
+  const found = store.get(dmResultsAtom);
+  if (!found) return;
+  const { name } = found;
+  let page: DmLine[] = [];
+  for (const { id, lock } of found.lines) {
+    if (lock !== 'locked' || lineIn(name, id)) continue;
+    page = await pageWith(name, id, page);
+    if (store.get(dmResultsAtom)?.name !== name) return;
+    const line = page.find((l) => l.id === id);
+    const shown = line && (await openLine(name, line));
+    if (shown) patchOpened(name, id, shown);
   }
 }
 
