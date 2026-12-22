@@ -10,7 +10,7 @@ const said: Frame[] = []
 const kept: Kept[] = []
 let mode: 'ok' | 'cut' | 'cut-saved' | 'mute' | 'refuse' = 'ok'
 let ids = 0
-let known = 'ann'
+let known: string | null = 'ann'
 let refusal = 'chat is busy, try again'
 const sockets: Socket[] = []
 
@@ -486,6 +486,34 @@ for (const [what, next] of [
     })
   }
 }
+
+test('a login ended elsewhere signs the room out and keeps the words for their account', async () => {
+  const { room, leave } = await enter()
+  mode = 'refuse'
+  refusal = 'log in to talk'
+  known = null
+  try {
+    await say(room, 'from ann')
+    await until(() => store.get(meAtom) === null)
+  } finally {
+    known = 'ann'
+  }
+  const out = room.join()
+  await settle(900)
+  assert.deepEqual(box(room), EMPTY)
+  store.set(meAtom, 'cat')
+  const cat = room.join()
+  await settle(900)
+  assert.deepEqual(box(room), EMPTY)
+  store.set(meAtom, 'ann')
+  const home = room.join()
+  await until(() => store.get(room.draftAtom) === 'from ann')
+  assert.equal(kept.length, 0)
+  home()
+  cat()
+  out()
+  leave()
+})
 
 test('words in the box follow their account through a rename', async () => {
   const { room, leave } = await enter()

@@ -1,7 +1,8 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type ShieldConfig, type ShieldMe } from '@/infra/api';
-import { meAtom, myIdAtom, sessionGone } from '@/infra/atoms/auth-atoms';
+import { meAtom, myIdAtom, signOutIfGone } from '@/infra/atoms/auth-atoms';
+import { rtIdentify } from '@/infra/rt/client';
 import { b64u } from '@/infra/shield/codec';
 import { forgetBooks } from '@/infra/shield/dm-store';
 import { SHIELD_REMEMBER } from '@/infra/shield/flags';
@@ -62,7 +63,10 @@ const forget = async (state: ShieldState, owner?: string) => {
 };
 
 const failed = async (err: unknown) => {
-  if (await shieldAuthLost(err instanceof ApiError ? err.status : null, sessionGone)) await forget('hidden');
+  if (await shieldAuthLost(err instanceof ApiError ? err.status : null, signOutIfGone)) {
+    rtIdentify();
+    await forget('hidden');
+  }
   store.set(shieldErrorAtom, err instanceof Error ? err.message : 'something broke');
 };
 
