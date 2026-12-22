@@ -123,6 +123,18 @@ pub(crate) async fn publish<C: AsyncCommands>(r: &mut C, fields: &[(&str, String
     }
 }
 
+pub(crate) async fn publish_together<C: AsyncCommands>(r: &mut C, entries: &[Vec<(&str, String)>]) {
+    let mut all = redis::pipe();
+    all.atomic();
+    for fields in entries {
+        all.xadd_maxlen(EVENTS_KEY, StreamMaxlen::Approx(EVENTS_KEEP), "*", fields).ignore();
+    }
+    let added: Result<(), redis::RedisError> = all.query_async(r).await;
+    if let Err(e) = added {
+        log::warn!("events: xadd: {e}");
+    }
+}
+
 pub(crate) async fn publish_status<C: AsyncCommands>(r: &mut C, name: &str, status: Status) {
     publish(r, &[("type", "status".into()), ("name", name.into()), ("status", status.as_str().into())]).await;
 }

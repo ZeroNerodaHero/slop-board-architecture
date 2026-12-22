@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::auth::Me;
 use crate::chat::{with_faces, Line};
 use crate::group_mod::{allows, CHANNELS};
-use crate::groups::{channel_room, may_see_text, tell};
+use crate::groups::{channel_room, may_see_text, tell_channel};
 use crate::{history, ApiError, ApiResult, AppState};
 
 pub(crate) const MAX_PINS: i64 = 50;
@@ -174,7 +174,7 @@ async fn pin(State(s): State<AppState>, Path((group, channel, message)): Path<(S
     tx.commit().await?;
     if !already {
         log::info!("{}: pinned {id} in #{channel} of {server}", who.name);
-        tell(&s, &server, "pin", json!({ "channel": channel, "id": id })).await;
+        tell_channel(&s, &server, &channel, "pin", json!({ "channel": channel, "id": id })).await;
     }
     let sql = format!("SELECT {PIN_COLUMNS} WHERE p.server = $1 AND p.channel = $2 AND p.message_id = $3");
     let rows: Vec<PinRow> = sqlx::query_as(&sql).bind(&server).bind(&channel).bind(&id).fetch_all(&s.db).await?;
@@ -200,7 +200,7 @@ async fn unpin(State(s): State<AppState>, Path((group, channel, message)): Path<
         .await?;
     if gone.rows_affected() > 0 {
         log::info!("{}: unpinned {id} in #{channel} of {server}", who.name);
-        tell(&s, &server, "unpin", json!({ "channel": channel, "id": id })).await;
+        tell_channel(&s, &server, &channel, "unpin", json!({ "channel": channel, "id": id })).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }

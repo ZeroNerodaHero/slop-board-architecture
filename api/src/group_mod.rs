@@ -1962,7 +1962,7 @@ async fn delete_message(State(s): State<AppState>, Path((group, channel, id)): P
         .await?;
     crate::chat::remove_line(&s.db, &mut r, &room, &id).await?;
     if unpinned.rows_affected() > 0 {
-        groups::tell(&s, &group, "unpin", json!({ "channel": channel, "id": id })).await;
+        groups::tell_channel(&s, &group, &channel, "unpin", json!({ "channel": channel, "id": id })).await;
     }
     log::info!("{}: deleted {}'s line {id} in #{channel} of {group}", who.name, line.from);
     Ok(StatusCode::NO_CONTENT)

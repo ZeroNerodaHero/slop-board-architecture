@@ -409,8 +409,8 @@ A group channel's pinned lines (docs/groups.md "pins"). Group channels only: a d
 channel, and keeps the line as it was said (`channel_pins.line`), so a pin outlives the
 room's stream trimming the line. The channels power pins and unpins (an owner and a site
 admin always may: `group_mod::allows`); whoever sees the channel reads its pins. Each change is
-a `pin` or `unpin` fact on the group's topic, with the channel and the line's id alone: the
-topic is everyone's, and a channel kept to roles keeps its words to them.
+a `pin` or `unpin` fact on the group's topic, with the channel and the line's id alone, to
+whoever sees the channel (`groups::tell_channel`).
 
 `pub`: How many lines one channel keeps pinned. One more is a 400 until one is unpinned.
 
@@ -434,7 +434,7 @@ logged in or not; 404 `no such channel` for one they do not (or that is not ther
 channels power (an owner, a site admin). → the pin, as the list has it; the same when it was
 pinned already. 401 nobody, 404 `no such channel` (or one this login does not see), 403
 without the power, 400 `bad id`, 404 `no such line` (not this channel's, or long gone),
-400 at `MAX_PINS`. A `pin` fact (`channel`, `id`) to every room open.
+400 at `MAX_PINS`. A `pin` fact (`channel`, `id`) to every open room that sees the channel.
 
 `async fn unpin`: `DELETE /api/groups/:group/channels/:channel/pins/:message`: unpin it. 204, also when it was
 not pinned. The channels power; 401, 403, 404 and 400 `bad id` as for a pin. An `unpin`

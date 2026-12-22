@@ -287,6 +287,7 @@ hear it only while `moderate::sees_group` holds: the member list is public
 (`roster_public(public, adult)`), or the socket's login is a member or a site admin. A guest or
 logged-out socket only hears a public group without adult content. The events process reads
 `ADMIN_NAMES` for this, the same way the api and the chat do (docker-compose.yml passes it).
+A fact that names a channel kept to roles goes to fewer still (docs/groups.md "the facts").
 
 A `watch` of the topic is always remembered, but the socket only joins the fan-out once the check
 passes (`Gateway::regate`). The check runs again for every socket that asked for the topic:

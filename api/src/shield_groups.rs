@@ -1576,23 +1576,6 @@ fn say_refusal(r: crate::chat::Refused) -> Fail {
     }
 }
 
-pub(crate) async fn seers(s: &AppState, server: &str, channel: &str) -> Option<Vec<Uuid>> {
-    match crate::voice::seers_of(s, server, channel, None).await {
-        Ok(only) => only,
-        Err(e) => {
-            log::warn!("{server}/{channel}: seers: {e}");
-            Some(Vec::new())
-        }
-    }
-}
-
-async fn tell_channel(s: &AppState, server: &str, channel: &str, what: &str, data: Value) {
-    match seers(s, server, channel).await {
-        Some(only) => crate::presence::publish(&mut s.redis.clone(), &crate::voice::kept_fact(server, what, &data, &only)).await,
-        None => groups::tell(s, server, what, data).await,
-    }
-}
-
 async fn send_sealed(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me, headers: HeaderMap, body: Result<Json<SealedBody>, JsonRejection>) -> Done {
     let who = me.as_ref().map(|m| m.id);
     let ip = crate::auth::client_ip(&headers);
@@ -1641,7 +1624,7 @@ async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Acc
     let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
     let told = crate::notify::mentioned_sealed(&s.db, &s.redis, (&at.server, &at.channel), me.id, &mentions, &admins).await;
     crate::notify::channel_line_sealed(&s.db, &s.redis, &at.server, &at.channel, me.id, &admins, &told).await;
-    tell_channel(&s, &at.server, &at.channel, "sealed", json!({ "channel": at.channel, "line": line })).await;
+    groups::tell_channel(&s, &at.server, &at.channel, "sealed", json!({ "channel": at.channel, "line": line })).await;
     log::info!("{}: sealed line in {}/{} ({} blobs)", me.name, at.server, at.channel, blobs.len());
     Ok(no_store(StatusCode::CREATED, line))
 }
@@ -1760,7 +1743,7 @@ async fn react_sealed(State(s): State<AppState>, Path((group, channel, id)): Pat
     let line = sealed_lines_by_id(&s.db, Some(me.id), &at.server, &[id]).await?;
     let reactions = line.first().map_or_else(|| json!([]), |l| l["reactions"].clone());
     if changed {
-        tell_channel(&s, &at.server, &at.channel, "sealed_react", json!({ "channel": at.channel, "id": format!("s{id}"), "emoji": emoji, "who": me.name, "on": body.on })).await;
+        groups::tell_channel(&s, &at.server, &at.channel, "sealed_react", json!({ "channel": at.channel, "id": format!("s{id}"), "emoji": emoji, "who": me.name, "on": body.on })).await;
     }
     ok(json!({ "reactions": reactions }))
 }
@@ -1798,16 +1781,16 @@ pub(crate) async fn unsay(s: &AppState, at: &SealedAt) -> Result<(), ApiError> {
     let sid = format!("s{}", at.id);
     let unpinned = sqlx::query("DELETE FROM channel_pins WHERE server = $1 AND channel = $2 AND message_id = $3").bind(&at.server).bind(&at.channel).bind(&sid).execute(&s.db).await?;
     if unpinned.rows_affected() > 0 {
-        groups::tell(s, &at.server, "unpin", json!({ "channel": at.channel, "id": sid })).await;
+        groups::tell_channel(s, &at.server, &at.channel, "unpin", json!({ "channel": at.channel, "id": sid })).await;
     }
-    tell_channel(s, &at.server, &at.channel, "sealed_delete", json!({ "channel": at.channel, "id": sid })).await;
+    groups::tell_channel(s, &at.server, &at.channel, "sealed_delete", json!({ "channel": at.channel, "id": sid })).await;
     crate::shield_media::forget(s, &blobs).await;
     Ok(())
 }
 
 pub(crate) async fn hide_sealed_embed(s: &AppState, at: &SealedAt) -> Result<(), ApiError> {
     sqlx::query("UPDATE sealed_lines SET embed_hidden = true WHERE id = $1 AND server = $2 AND channel = $3").bind(at.id).bind(&at.server).bind(&at.channel).execute(&s.db).await?;
-    tell_channel(s, &at.server, &at.channel, "sealed_embed", json!({ "channel": at.channel, "id": format!("s{}", at.id), "hidden": true })).await;
+    groups::tell_channel(s, &at.server, &at.channel, "sealed_embed", json!({ "channel": at.channel, "id": format!("s{}", at.id), "hidden": true })).await;
     Ok(())
 }
 
