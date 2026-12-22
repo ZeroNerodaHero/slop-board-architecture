@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
+import { afterEach, beforeEach, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import type { ReactElement, ReactNode } from 'react'
+import ts from 'typescript'
+
+const PROBES: Record<string, string> = {
+  '/ComposerSlot.tsx': 'export function ComposerSlot(props) { globalThis.composer = props; return null }',
+  '/AttachMenu.tsx': 'export const AttachMenu = () => null',
+  '/AttachViews.tsx': 'export const AttachTile = () => null; export const tileClass = () => ""'
+}
+
+registerHooks({
+  resolve(specifier, context, next) {
+    return next(/^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}.ts` : specifier, context)
+  },
+  load(url, context, next) {
+    if (!url.endsWith('.tsx')) return next(url, context)
+    const probe = Object.entries(PROBES).find(([name]) => url.endsWith(name))?.[1]
+    if (probe) return { format: 'module', source: probe, shortCircuit: true }
+    const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext }
+    return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true }
+  }
+})
+await import('./alias.ts')
+
+const nothing = () => undefined
+type FakeNode = Record<string, unknown>
+const page: FakeNode = { nodeType: 9, nodeName: '#document', addEventListener: nothing, removeEventListener: nothing, activeElement: null }
+const nodeOf = (name: string): FakeNode => ({
+  nodeType: 1,
+  nodeName: name.toUpperCase(),
+  tagName: name.toUpperCase(),
+  namespaceURI: 'http://www.w3.org/1999/xhtml',
+  ownerDocument: page,
+  style: {},
+  textContent: '',
+  addEventListener: nothing,
+  removeEventListener: nothing,
+  setAttribute: nothing,
+  removeAttribute: nothing,
+  appendChild: nothing,
+  insertBefore: nothing,
+  removeChild: nothing
+})
+page.createElement = nodeOf
+const documentElement = { ...nodeOf('html'), dataset: {}, classList: { toggle: nothing, add: nothing, remove: nothing } }
+Object.assign(globalThis, {
+  window: globalThis,
+  HTMLIFrameElement: class {},
+  Image: class {
+    onerror = nothing
+    set src(_: string) {
+      queueMicrotask(() => this.onerror())
+    }
+  },
+  addEventListener: nothing,
+  removeEventListener: nothing,
+  document: { ...page, documentElement, createElement: nodeOf, querySelector: () => null, getElementById: () => null, visibilityState: 'visible' }
+})
+
+const { QueryClientProvider } = await import('@tanstack/react-query')
+const { Provider } = await import('jotai')
+const { createElement } = await import('react')
+const { flushSync } = await import('react-dom')
+const { createRoot } = await import('react-dom/client')
+const { ReplyComposer } = await import('../src/app/board/compose.tsx')
+const { dropDraft, findDraft, replyDraftId } = await import('../src/app/board/drafts.ts')
+const { queryClient } = await import('../src/infra/query-client.ts')
+const { store } = await import('../src/infra/store.ts')
+
+interface Probe {
+  field: (slot: object) => ReactElement<{ value: string; onChange: (e: unknown) => void }>
+  send: ReactElement<{ children: ReactElement<{ disabled: boolean; onClick: () => void }> }>
+  lead: ReactElement<{ onChange: (e: unknown) => void }>
+  attach: ReactElement<{ children: [ReactNode, ReactElement<{ images: { pictures: { file: File }[] } }>] }>
+}
+const probe = () => (globalThis as unknown as { composer: Probe }).composer
+const box = () => probe().field({}).props
+const type = (value: string) => flushSync(() => box().onChange({ target: { value } }))
+const send = () => flushSync(() => probe().send.props.children.props.onClick())
+const canSend = () => !probe().send.props.children.props.disabled
+const pictures = () => probe().attach.props.children[1].props.images.pictures.map((item) => item.file.name)
+const pick = async (name: string) => {
+  probe().lead.props.onChange({ target: { files: [new File(['x'], name, { type: 'image/png' })], value: '' } })
+  await until(() => pictures().includes(name))
+}
+const rest = () => new Promise((next) => setTimeout(next, 30))
+const until = async (done: () => boolean) => {
+  for (let i = 0; i < 300 && !done(); i += 1) await new Promise((next) => setTimeout(next, 10))
+  assert.ok(done(), 'timed out')
+  await rest()
+}
+
+const DRAFT = replyDraftId('tech', 'hi')
+const posted: Record<string, unknown>[] = []
+let answer: (ok: boolean) => void = nothing
+let leave: () => void = nothing
+let sent = 0
+
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  if (!String(input).endsWith('/posts')) return reply({ id: `up-${posted.length}` })
+  posted.push(JSON.parse(String(init?.body)))
+  const ok = await new Promise<boolean>((done) => (answer = done))
+  return ok ? reply({ post: { id: posted.length, text: '', images: [] } }) : reply({ error: 'slow down' }, 429)
+}) as typeof fetch
+
+function open() {
+  const root = createRoot(nodeOf('div') as unknown as Element)
+  const composer = createElement(ReplyComposer, {
+    board: 'tech',
+    slug: 'hi',
+    title: 'hi',
+    reply: null,
+    take: async () => undefined,
+    trayBelow: false,
+    onTray: nothing,
+    onClearReply: nothing,
+    onSent: async () => void (sent += 1)
+  })
+  flushSync(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, composer))))
+  leave = () => {
+    leave = nothing
+    flushSync(() => root.unmount())
+  }
+}
+
+async function press() {
+  const before = posted.length
+  send()
+  await until(() => posted.length === before + 1)
+}
+
+async function arrive() {
+  const before = sent
+  answer(true)
+  await until(() => sent === before + 1)
+}
+
+beforeEach(() => {
+  posted.length = 0
+  dropDraft(DRAFT)
+  open()
+})
+afterEach(() => {
+  leave()
+  dropDraft(DRAFT)
+  queryClient.clear()
+})
+
+test('a sent reply empties the box and drops its draft', async () => {
+  type('first')
+  await until(() => findDraft(DRAFT)?.text === 'first')
+  await press()
+  await arrive()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('text typed while a reply is sending stays, with its draft', async () => {
+  type('first')
+  await press()
+  type('second')
+  await arrive()
+  assert.equal(posted[0]?.text, 'first')
+  assert.equal(box().value, 'second')
+  await until(() => findDraft(DRAFT)?.text === 'second')
+})
+
+test('adding to the words while they send keeps the whole new text', async () => {
+  type('first')
+  await until(() => findDraft(DRAFT)?.text === 'first')
+  await press()
+  type('first and more')
+  await arrive()
+  assert.equal(box().value, 'first and more')
+  await until(() => findDraft(DRAFT)?.text === 'first and more')
+})
+
+test('a picture added while a reply is sending stays and the sent one goes', async () => {
+  await pick('one.png')
+  type('first')
+  await press()
+  await pick('two.png')
+  await arrive()
+  assert.equal(box().value, '')
+  assert.deepEqual(pictures(), ['two.png'])
+  await until(() => findDraft(DRAFT)?.media.length === 1)
+  assert.equal(findDraft(DRAFT)?.media[0]?.name, 'two.png')
+})
+
+test('text typed while a reply is sending is a draft after leaving the thread', async () => {
+  type('first')
+  await until(() => findDraft(DRAFT)?.text === 'first')
+  await press()
+  type('second')
+  leave()
+  answer(true)
+  await until(() => findDraft(DRAFT)?.text !== 'first')
+  assert.equal(findDraft(DRAFT)?.text, 'second')
+  open()
+  assert.equal(box().value, 'second')
+})
+
+test('leaving with nothing new typed leaves no draft', async () => {
+  type('first')
+  await until(() => findDraft(DRAFT)?.text === 'first')
+  await press()
+  leave()
+  answer(true)
+  await until(() => findDraft(DRAFT) === null)
+})
+
+test('text typed while a send fails stays, with its draft', async () => {
+  type('first')
+  await press()
+  type('second')
+  answer(false)
+  await until(canSend)
+  assert.equal(box().value, 'second')
+  await until(() => findDraft(DRAFT)?.text === 'second')
+})
