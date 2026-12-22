@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, test } from 'node:test'
+
+await import('./alias.ts')
+
+const target = new EventTarget()
+Object.assign(globalThis, {
+  __BUILD__: 'test',
+  window: Object.assign(target, { location: new URL('http://localhost/'), matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }) }),
+  location: new URL('http://localhost/'),
+  document: Object.assign(new EventTarget(), { visibilityState: 'visible', documentElement: { classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined }, style: { setProperty: () => undefined }, dataset: {} } })
+})
+
+const line = (n: number) => ({ id: `${1000 + n}-0`, from: 'ann', text: `line ${n}`, at: 1000 + n, verified: true, groups: [], avatar: null, image: null, images: [] })
+const all = Array.from({ length: 900 }, (_, n) => line(n))
+const at = (id: string) => all.findIndex((one) => one.id === id)
+
+const asked: string[] = []
+let down = false
+let gate: Promise<void> | null = null
+
+globalThis.fetch = (async (input: string | URL | Request) => {
+  const url = new URL(String(input), 'http://localhost/')
+  const around = /\/around\/(.+)$/.exec(url.pathname)
+  if (around) {
+    const n = at(decodeURIComponent(around[1]!))
+    return Response.json({ lines: all.slice(Math.max(0, n - 25), n + 25) })
+  }
+  if (!url.pathname.endsWith('/before')) return Response.json([])
+  const id = url.searchParams.get('id')!
+  asked.push(id)
+  await gate
+  if (down) return Response.json({ error: 'database error' }, { status: 500 })
+  return Response.json({ lines: all.slice(Math.max(0, at(id) - 50), at(id)) })
+}) as typeof fetch
+
+const { store } = await import('../src/infra/store.ts')
+const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+
+let rooms = 0
+const enter = (from: number, to = all.length) => {
+  const room = serverChat(`cats${++rooms}`)
+  room.showChannel('general')
+  room.seedChannels({ general: all.slice(from, to) as never })
+  return room
+}
+type Room = ReturnType<typeof enter>
+const shown = (room: Room) => store.get(room.linesAtom).map((one) => at(one.id))
+const inOrder = (room: Room, from: number, to: number) => assert.deepEqual(shown(room), Array.from({ length: to - from }, (_, i) => from + i))
+
+const now = Date.now
+let later = 0
+beforeEach(() => {
+  asked.length = 0
+  down = false
+  gate = null
+  later = 0
+  Date.now = () => now() + later
+})
+afterEach(() => {
+  Date.now = now
+})
+
+test('every page of older lines loads, back to the first', async () => {
+  const room = enter(850)
+  room.setFollowing(false)
+  for (let i = 0; i < 30; i++) await room.loadOlder()
+  inOrder(room, 0, 900)
+  assert.equal(asked.length, 18)
+})
+
+test('a page that fails is asked for again only after a wait', async () => {
+  const room = enter(850)
+  room.setFollowing(false)
+  down = true
+  for (let i = 0; i < 20; i++) await room.loadOlder()
+  assert.equal(asked.length, 1)
+  down = false
+  later = 3100
+  await room.loadOlder()
+  inOrder(room, 800, 900)
+})
+
+test('lines loaded by reading back stay when a reconnect merges the newest', async () => {
+  const room = enter(850)
+  room.setFollowing(false)
+  for (let i = 0; i < 30; i++) await room.loadOlder()
+  room.seedChannels({ general: all.slice(850) as never })
+  inOrder(room, 0, 900)
+  room.setFollowing(true)
+  room.seedChannels({ general: all.slice(850) as never })
+  inOrder(room, 400, 900)
+  room.setFollowing(false)
+  await room.loadOlder()
+  inOrder(room, 350, 900)
+})
+
+test('an older page that comes after a jump is not put above the wrong lines', async () => {
+  const room = enter(850)
+  room.setFollowing(false)
+  let open = () => undefined as void
+  gate = new Promise((done) => (open = done))
+  const late = room.loadOlder()
+  assert.equal(await room.openLine(all[300]!.id), true)
+  open()
+  await late
+  inOrder(room, 275, 325)
+  await room.loadOlder()
+  inOrder(room, 225, 325)
+})
+
+test('a jump from the start of the history can still be read up from', async () => {
+  const room = enter(850)
+  await room.openLine(all[30]!.id)
+  await room.loadOlder()
+  await room.loadOlder()
+  assert.equal(shown(room)[0], 0)
+  await room.openLine(all[600]!.id)
+  await room.loadOlder()
+  inOrder(room, 525, 625)
+})
+
+test('a shielded channel reads back past 500 lines', async () => {
+  const room = serverChat('shielded')
+  room.showChannel('general')
+  const sealed = (from: number, to: number) => all.slice(from, to).map((one) => ({ ...one, sealed: {} })) as never[]
+  room.seal = {
+    older: async (_channel: string, before: string) => {
+      asked.push(before)
+      const n = at(before)
+      return { lines: sealed(Math.max(0, n - 50), n), next: n - 50 > 0 ? all[n - 50]!.id : null }
+    }
+  } as never
+  room.putSealed('general', sealed(850, 900), all[850]!.id)
+  room.setFollowing(false)
+  for (let i = 0; i < 17; i++) await room.loadOlder()
+  inOrder(room, 0, 900)
+  assert.equal(asked.length, 17)
+})
