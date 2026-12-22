@@ -50,6 +50,7 @@ mod monitor_backup;
 mod monitor_checks;
 mod monitor_follow_alerts;
 mod monitor_gate;
+mod monitor_git;
 mod monitor_mod;
 mod notify;
 mod pages_scan;
