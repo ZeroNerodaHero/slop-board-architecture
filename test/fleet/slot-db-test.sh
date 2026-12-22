@@ -46,6 +46,7 @@ SH
 chmod +x "$D/bin/docker"
 cat > "$D/bin/timeout" <<'SH'
 #!/usr/bin/env bash
+[ "$1" != -k ] || shift 2
 shift
 exec "$@"
 SH

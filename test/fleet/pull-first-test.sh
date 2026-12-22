@@ -328,6 +328,18 @@ if command -v flock >/dev/null 2>&1; then
   cutapply promote main v810 api >/dev/null 2>&1 || true
   wait "$one" || true
   is_eq "two rolls take turns" "$(sed -E 's/.*(in|out)$/\1/' "$C/log" | xargs)" "in out in out"
+  sed 's/\.roll\.lock 300/.roll.lock 1/; s/\.lock" 180/.lock" 1/' "$A/scripts/slot-apply.sh" > "$A/scripts/quick.sh"
+  chmod +x "$A/scripts/quick.sh"
+  quick() { (cd "$A" && PATH="$C/bin:$D/bin:$PATH" FAKE_STATE="$D/state" FAKE_LOG="$D/log" CUT_LOG="$C/log" CUT_HOME="$C/home" DEPLOY_LOCK_HELD=1 ./scripts/quick.sh "$@"); }
+  : > "$C/log"
+  exec 7>>"$C/home/STREAM/x/.roll.lock" 8>>"$C/home/STREAM/x/.slot-beta.lock"
+  flock 7; flock 8
+  code=0; out="$(quick promote main v810 api 2>&1 7>&- 8>&-)" || code=$?
+  is_eq "a roll never runs over one that still goes" "$code $(wc -c < "$C/log" | tr -d ' ')" "1 0"
+  has "and says why" "$out" "an earlier run is still going on the node (.roll.lock) after 1s, this one changed nothing there"
+  code=0; quick slot beta v811 api >/dev/null 2>&1 7>&- 8>&- || code=$?
+  is_eq "nor does a slot" "$code $(wc -c < "$C/log" | tr -d ' ')" "1 0"
+  exec 7>&- 8>&-
 else
   echo "  skip the roll lock check: no flock here"
 fi
@@ -368,6 +380,16 @@ is_eq "the older one stops" "$code" 1
 has "and says why" "$(cat "$D/old.out")" "a newer run took over beta, v810 stops here"
 is_eq "without a second compose up" "$(grep -c 'compose -p slot-beta' "$D/log")" 1
 is_eq "or touching the env file" "$(cksum < "$U/env/beta.env")" "$sum"
+reset
+echo v811 > "$D/state/hold"
+code=0; NODE_STEP_SECS=2 up beta v811 </dev/null >/dev/null 2>&1 || code=$?
+touch "$D/state/go"
+is_eq "a slot that hangs ends by itself, so the next one gets its turn" "$code $(grep -c 'compose -p slot-beta' "$D/log")" "124 0"
+mkdir -p "$D/pybin"
+printf '#!/usr/bin/env bash\necho "$*" >> "$FAKE_LOG"\nexec sleep 20\n' > "$D/pybin/python3"
+chmod +x "$D/pybin/python3"
+code=0; FAKE_LOG="$D/log" NODE_STEP_SECS=1 SLOP_NODE_NO_SUDO=1 PATH="$D/pybin:$PATH" "$ROOT/scripts/slop-node" --tag v811 --roll api </dev/null >/dev/null 2>&1 || code=$?
+is_eq "and so does a roll" "$code $(grep -c 'node.py --tag v811 --roll api' "$D/log")" "124 1"
 reset
 up beta v812 >/dev/null 2>&1 || bad "the run after that"
 is_eq "the next run goes on" "$(grep -c 'compose -p slot-beta' "$D/log")" 1
