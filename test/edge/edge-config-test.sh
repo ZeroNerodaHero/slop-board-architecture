@@ -89,6 +89,7 @@ is_eq "and keeps the api's cache-control" "$(field "$r" cache-control)" "public,
 r="$(head_of "$SITE/api/users/alice")"
 is_eq "then a hit" "$(field "$r" x-edge-cache)" HIT
 is_eq "the api saw one request" "$(field "$r" x-origin-hits)" 1
+is_eq "the board list with a new query skips its kept copy" "$(edge /api/boards >/dev/null; edge '/api/boards?fresh=1')" MISS
 is_eq "another profile is a miss" "$(edge /api/users/carol)" MISS
 is_eq "the feed is cached" "$(edge /api/feed; edge /api/feed | tail -n 1)" "$(printf 'MISS\nHIT')"
 
