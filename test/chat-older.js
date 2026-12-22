@@ -5,7 +5,7 @@ const PAGE = 50;
 const STILL_PX = 20;
 const PICTURE_MS = 250;
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false };
-const ROOM = { name: NAME, badge: 'old', color: '#f2cc60', about: '', members: 1, mine: false, owner: false, icon: null, banner: null, perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true, can_delete: false }], roster: [], roster_next: null };
+const ROOM = { name: NAME, badge: 'old', color: '#f2cc60', about: '', members: 1, mine: false, owner: false, icon: null, banner: null, perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true, can_delete: false }, { name: 'small', about: '', home: false, can_delete: false }], roster: [], roster_next: null };
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
 const WORDS = ['that turn was clean', 'lol', 'gg', 'what car is that', 'the rev match tho', 'first time here hi', 'pog', 'a longer line that wraps onto a second row in a narrow chat panel for sure'];
 const results = [];
@@ -24,6 +24,7 @@ const expect = (cond, what) => {
   if (!cond) throw new Error(what);
 };
 const lineOf = (n) => ({ id: `${T0 + n * 20000}-0`, from: `user${(n >> 1) % 5}`, channel: 'general', text: `${WORDS[n % 8]} ${n}`, verified: false, groups: [], avatar: null, at: T0 + n * 20000, images: [] });
+const SMALL = Array.from({ length: 5 }, (_, i) => ({ ...lineOf(9000 + i), channel: 'small' }));
 const numberOf = (id) => (Number(id.split('-')[0]) - T0) / 20000;
 
 async function open(browser, view, mobile, count) {
@@ -47,7 +48,7 @@ async function open(browser, view, mobile, count) {
   const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   await context.route(/^https?:\/\/[^/]+\/(api|chat|avatars?|media|u|events)\//, (route) => json(route, null, route.request().method() === 'GET' ? 404 : 403));
   await context.route(new RegExp(`^https?://[^/]+/api/groups/${NAME}(\\?.*)?$`), (route) => json(route, ROOM));
-  await context.route(new RegExp(`^https?://[^/]+/api/groups/${NAME}/messages(\\?.*)?$`), (route) => json(route, { general: all.slice(-PAGE) }));
+  await context.route(new RegExp(`^https?://[^/]+/api/groups/${NAME}/messages(\\?.*)?$`), (route) => json(route, { general: all.slice(-PAGE), small: SMALL }));
   await context.route(new RegExp(`^https?://[^/]+/chat/${NAME}/general/`), async (route) => {
     const url = new URL(route.request().url());
     const [, act, id] = /general\/(\w+)\/?([^/]*)$/.exec(url.pathname) ?? [];
@@ -424,6 +425,55 @@ const SHORT_QUOTES = {
   }
 };
 
+async function asOlderLands(page, net, act) {
+  await page.evaluate(
+    async ([name, act]) => {
+      const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+      const { store } = await import('/src/infra/store.ts');
+      const had = store.get(room.linesAtom).length;
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      const off = store.sub(room.linesAtom, async () => {
+        if (store.get(room.linesAtom).length <= had) return;
+        off();
+        const real = window.requestAnimationFrame;
+        const held = [];
+        window.requestAnimationFrame = (frame) => -held.push(frame);
+        await wait(200);
+        if (act === 'switch') document.querySelector(`a[href="/groups/${name}/small"]`).click();
+        else for (const line of store.get(room.linesAtom).slice(-3)) room.onWire({ type: 'delete', id: line.id }, 'general');
+        await wait(200);
+        window.requestAnimationFrame = real;
+        for (const frame of held) real(frame);
+        await wait(500);
+        window.landed = true;
+      });
+    },
+    [NAME, act]
+  );
+  const landed = () => page.evaluate(() => window.landed ?? null);
+  const asked = net.older.length;
+  await wheelUntil(page, () => net.older.length > asked);
+  for (let i = 0; i < 60 && (await landed()) === null; i++) await page.waitForTimeout(50);
+  expect((await landed()) !== null, 'no older page landed');
+  const broke = await page.evaluate(() => (document.querySelector('#chat-lines') ? null : document.body.innerText.slice(0, 120).replace(/\n+/g, ', ')));
+  expect(broke === null, `the page is gone: ${broke}`);
+}
+
+const FROZEN = {
+  'a switch to a shorter channel as an older page lands': async ({ page, net }) => {
+    await asOlderLands(page, net, 'switch');
+    const now = await look(page);
+    expect(now.rows.map((row) => numberOf(row.id)).join() === '9000,9001,9002,9003,9004', `rows ${now.rows.map((row) => numberOf(row.id))}`);
+    expect(now.seen.length === 5, `${now.seen.length} lines on screen`);
+  },
+  'lines deleted as an older page lands': async ({ page, net }) => {
+    await asOlderLands(page, net, 'delete');
+    await wheelUntil(page, atLine(page, 258), 600);
+    const last = Math.max(...(await look(page)).rows.map((row) => numberOf(row.id)));
+    expect(last === 258, `the last line is ${last}`);
+  }
+};
+
 const SHORT = {
   'a channel too short to scroll asks once': async ({ page, net }) => {
     await wheelUntil(page, () => false, -200, 10);
@@ -444,6 +494,7 @@ const SHORT = {
     [SHORT, 5],
     [QUOTES, 262],
     [LOADED, 812],
+    [FROZEN, 262],
     [SHORT_QUOTES, 5]
   ])
     for (const [name, run] of Object.entries(cases))

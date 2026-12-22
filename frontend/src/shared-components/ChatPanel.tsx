@@ -1017,8 +1017,9 @@ const ChatLog = memo(function ChatLog({
       onScroll={onScroll}
       computeItemKey={(_, line) => line.id}
       increaseViewportBy={{ top: OLDER_PX, bottom: 900 }}
-      itemContent={(index) => {
+      itemContent={(index, kept) => {
         const i = index - pre.index;
+        if (!lines[i]) return <div className="invisible">{rowNode([kept], 0, ctx)}</div>;
         return <div style={{ paddingTop: rowTopPad(lines, i, ctx.shape) }}>{rowNode(lines, i, ctx)}</div>;
       }}
     />
