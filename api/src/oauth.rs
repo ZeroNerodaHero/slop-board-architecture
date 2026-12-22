@@ -696,17 +696,7 @@ pub(crate) async fn unlink(db: &sqlx::PgPool, user: Uuid, p: Provider) -> Result
 
 pub(crate) async fn create_account(db: &sqlx::PgPool, name: &str, p: Provider, provider_user_id: &str, shown: &Shown<'_>) -> Result<Uuid, ApiError> {
     let mut tx = db.begin().await?;
-    let id: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO users (name, password_hash) VALUES ($1, $2)
-         ON CONFLICT (name) DO UPDATE SET password_hash = EXCLUDED.password_hash
-         WHERE users.password_hash IS NULL
-         RETURNING id",
-    )
-    .bind(name)
-    .bind(auth::NO_PASSWORD)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(id) = id else { return Err(ApiError::new(StatusCode::CONFLICT, "name taken")) };
+    let Some(id) = auth::claim_name(&mut tx, name, auth::NO_PASSWORD).await? else { return Err(ApiError::new(StatusCode::CONFLICT, "name taken")) };
     if link(&mut tx, id, p, provider_user_id, shown).await? != Linked::Yes {
         return Err(ApiError::new(StatusCode::CONFLICT, "that account is linked. log in with it"));
     }
@@ -1339,6 +1329,23 @@ pub(crate) mod tests {
         assert!(!exists, "the rolled back account is not left behind");
         let taken = create_account(&pool, &name, Provider::DISCORD, &format!("d-{run}"), &Shown::default()).await;
         assert_eq!(taken.expect_err("taken").into_response().status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn oauth_a_name_picked_during_its_rename_is_refused() {
+        let pool = auth::tests::test_db().await;
+        let watch = auth::tests::test_db().await;
+        let run = std::process::id();
+        let old = format!("midold6-{run}");
+        let alice = auth::tests::row(&pool, &old, Some("alice-hash")).await;
+        let (rename, pid) = auth::tests::rename_unfinished(&watch, alice, &old, &format!("midnew6-{run}")).await;
+        let (db, name) = (pool.clone(), old.clone());
+        let asked = tokio::spawn(async move { create_account(&db, &name, Provider::GOOGLE, &format!("held-{run}"), &Shown::default()).await });
+        auth::tests::until_waiting_on(&watch, pid).await;
+        rename.commit().await.unwrap();
+        assert_eq!(asked.await.unwrap().expect_err("held").into_response().status(), StatusCode::CONFLICT);
+        assert_eq!(auth::tests::rows_named(&pool, &old).await, 0, "no account under the held name");
     }
 
     #[tokio::test]

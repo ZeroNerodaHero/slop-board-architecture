@@ -8,7 +8,7 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::PgPool;
+use sqlx::{Connection, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::auth::{self, client_ip, Me};
@@ -28,6 +28,10 @@ const PEOPLE_LIMIT: usize = 100;
 
 fn not_logged_in() -> ApiError {
     ApiError::new(StatusCode::UNAUTHORIZED, "not logged in")
+}
+
+fn that_is_you() -> ApiError {
+    ApiError::new(StatusCode::BAD_REQUEST, "that is you")
 }
 
 pub(crate) async fn friends(db: &PgPool, a: Uuid, b: Uuid) -> Result<bool, sqlx::Error> {
@@ -103,10 +107,32 @@ async fn follow(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> Resu
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn account_named(conn: &mut PgConnection, mut name: String) -> Result<(Uuid, String), sqlx::Error> {
+    loop {
+        name = auth::renamed_to(&mut *conn, &name).await?.unwrap_or(name);
+        let there: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = $1 FOR KEY SHARE").bind(&name).fetch_optional(&mut *conn).await?;
+        if let Some(id) = there {
+            return Ok((id, name));
+        }
+        let mut fresh = conn.begin().await?;
+        let made: Option<Uuid> = sqlx::query_scalar("INSERT INTO users (name) VALUES ($1) ON CONFLICT (name) DO NOTHING RETURNING id")
+            .bind(&name)
+            .fetch_optional(&mut *fresh)
+            .await?;
+        if let Some(id) = made {
+            if !auth::is_held(&mut *fresh, &name, None).await? {
+                fresh.commit().await?;
+                return Ok((id, name));
+            }
+        }
+        fresh.rollback().await?;
+    }
+}
+
 pub(crate) async fn follow_as(db: &PgPool, me_id: Uuid, me_name: &str, name: String) -> Result<Option<(Uuid, String)>, ApiError> {
     let name = auth::renamed_to(db, &name).await?.unwrap_or(name);
     if name == me_name {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "that is you"));
+        return Err(that_is_you());
     }
     if stats(db, &name, Some(me_id)).await?.following {
         return Ok(None);
@@ -117,14 +143,15 @@ pub(crate) async fn follow_as(db: &PgPool, me_id: Uuid, me_name: &str, name: Str
     if count >= FOLLOWS_PER_LOGIN {
         return Err(ApiError::new(StatusCode::FORBIDDEN, format!("you follow {FOLLOWS_PER_LOGIN} names already. unfollow one first")));
     }
-    sqlx::query("INSERT INTO users (name) VALUES ($1) ON CONFLICT (name) DO NOTHING").bind(&name).execute(&mut *tx).await?;
-    let made: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO follows (follower_id, followed_id) SELECT $1, id FROM users WHERE name = $2 AND id <> $1 ON CONFLICT DO NOTHING RETURNING followed_id",
-    )
-    .bind(me_id)
-    .bind(&name)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let (followed, name) = account_named(&mut tx, name).await?;
+    if followed == me_id {
+        return Err(that_is_you());
+    }
+    let made: Option<Uuid> = sqlx::query_scalar("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING followed_id")
+        .bind(me_id)
+        .bind(followed)
+        .fetch_optional(&mut *tx)
+        .await?;
     tx.commit().await?;
     if made.is_some() {
         log::info!("{me_name}: follows {name}");
@@ -134,17 +161,24 @@ pub(crate) async fn follow_as(db: &PgPool, me_id: Uuid, me_name: &str, name: Str
 
 async fn unfollow(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
-    let name = auth::renamed_to(&s.db, &name).await?.unwrap_or(name);
     crate::auth::limit(&s, &format!("rl:follow:name:{}", me.name), CHURN_WINDOW_SECS, CHURN_PER_HOUR, "too many changes. wait an hour").await?;
-    let done = sqlx::query("DELETE FROM follows f USING users u WHERE u.id = f.followed_id AND f.follower_id = $1 AND u.name = $2")
-        .bind(me.id)
-        .bind(&name)
-        .execute(&s.db)
-        .await?;
-    if done.rows_affected() > 0 {
+    if unfollow_named(&s.db, me.id, &name).await? {
         log::info!("{}: unfollows {name}", me.name);
+    } else if let Some(now) = auth::renamed_to(&s.db, &name).await? {
+        if unfollow_named(&s.db, me.id, &now).await? {
+            log::info!("{}: unfollows {now}", me.name);
+        }
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn unfollow_named(db: &PgPool, me: Uuid, name: &str) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query("DELETE FROM follows f USING users u WHERE u.id = f.followed_id AND f.follower_id = $1 AND u.name = $2")
+        .bind(me)
+        .bind(name)
+        .execute(db)
+        .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 fn followed_json((name, verified, avatar, bio, followed_at, mutual, _, oauth_verified): &FollowedRow, word: Presence) -> Value {
@@ -284,7 +318,7 @@ mod tests {
     use axum::response::IntoResponse;
 
     use super::*;
-    use crate::auth::tests::{edges_of, row, test_db};
+    use crate::auth::tests::{edges_of, rename_unfinished, row, rows_named, test_db, until_waiting_on};
 
     #[tokio::test]
     #[ignore]
@@ -352,6 +386,55 @@ mod tests {
         let followed: Vec<Uuid> = edges_of(&pool, other).await.into_iter().map(|(id, _)| id).collect();
         assert_eq!(followed, vec![bare]);
         assert_eq!(stats(&pool, &new, Some(other)).await.unwrap(), Stats { followers: 1, following: false, follows_you: false });
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn following_a_name_during_its_rename_follows_the_renamed_account() {
+        let pool = test_db().await;
+        let watch = test_db().await;
+        let run = std::process::id();
+        let old = format!("midold7-{run}");
+        let new = format!("midnew7-{run}");
+        let alice = row(&pool, &old, Some("alice-hash")).await;
+        let fan_name = format!("midfan7-{run}");
+        let fan = row(&pool, &fan_name, Some("fan-hash")).await;
+        let (rename, pid) = rename_unfinished(&watch, alice, &old, &new).await;
+        let (db, name) = (pool.clone(), old.clone());
+        let asked = tokio::spawn(async move { follow_as(&db, fan, &fan_name, name).await });
+        until_waiting_on(&watch, pid).await;
+        rename.commit().await.unwrap();
+        let made = asked.await.unwrap().expect("a follow");
+        assert_eq!(rows_named(&pool, &old).await, 0, "no leftover account under the old name");
+        assert_eq!(made, Some((alice, new)));
+        let followed: Vec<Uuid> = edges_of(&pool, fan).await.into_iter().map(|(id, _)| id).collect();
+        assert_eq!(followed, vec![alice]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_leftover_under_a_held_name_can_be_unfollowed() {
+        let pool = test_db().await;
+        let run = std::process::id();
+        let old = format!("midold8-{run}");
+        let alice = row(&pool, &old, Some("alice-hash")).await;
+        let fan_name = format!("midfan8-{run}");
+        let fan = row(&pool, &fan_name, Some("fan-hash")).await;
+        let (rename, _) = rename_unfinished(&pool, alice, &old, &format!("midnew8-{run}")).await;
+        rename.commit().await.unwrap();
+        let leftover = row(&pool, &old, None).await;
+        for followed in [alice, leftover] {
+            sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2)").bind(fan).bind(followed).execute(&pool).await.unwrap();
+        }
+        let s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let me = || Me(Some(auth::Account { id: fan, name: fan_name.clone() }));
+
+        assert_eq!(unfollow(State(s.clone()), Name(old.clone()), me()).await.expect("an unfollow"), StatusCode::NO_CONTENT);
+        let followed: Vec<Uuid> = edges_of(&pool, fan).await.into_iter().map(|(id, _)| id).collect();
+        assert_eq!(followed, vec![alice], "the leftover goes and the real follow stays");
+
+        assert_eq!(unfollow(State(s), Name(old), me()).await.expect("an unfollow"), StatusCode::NO_CONTENT);
+        assert_eq!(edges_of(&pool, fan).await, vec![], "with no leftover the old name still means the renamed account");
     }
 
     #[test]

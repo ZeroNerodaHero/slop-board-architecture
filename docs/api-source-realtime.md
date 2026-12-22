@@ -148,13 +148,18 @@ default), `status_of`'s rule. With the name, what `words` wants.
 
 `async fn follow`: `POST /api/users/:name/follow`: 204, also when already. A name held after a rename is
 followed as the account that holds it. The followed name's row is made bare when it has
-none, in the one statement with the edge.
+none, in the one transaction with the edge.
+
+`async fn account_named`: The row a follow points at, found or made bare, inside the follow's transaction. A
+rename can commit between the look and the insert, so a row just made under a name that is held by
+then is rolled back and the look starts over with the new name.
 
 `async fn follow_as`: The follow itself, for the login `me_id` named `me_name`: all of it but the churn limit,
 which needs redis. On the pool alone so a test can run it. The followed row's id and the
 name it has now when the edge is new; None when it was there already.
 
-`async fn unfollow`: `POST /api/users/:name/unfollow`: 204, also when not following.
+`async fn unfollow`: `POST /api/users/:name/unfollow`: 204, also when not following. The exact name
+first, then the account a held name became: a bare row left under a held name can still be unfollowed.
 
 `async fn following`: `GET /api/following`: the login's, by how they are, then newest follow first.
 `mutual` is the other edge: they follow this login too. Nothing stores "friends"; the join is the list.
