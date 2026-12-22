@@ -1432,7 +1432,10 @@ async fn check_loop(app: App) {
             }
             for t in store.targets.iter_mut() {
                 let answer = stored.get(&t.name).copied();
-                alerts.extend(crate::monitor_checks::storage(&mut t.storage, &t.name, answer, now, app.cfg.down_after));
+                if let Some((kind, text)) = crate::monitor_checks::storage(&mut t.storage, &t.name, answer, now, app.cfg.down_after) {
+                    push_event(t, now, kind, text.clone());
+                    alerts.push(text);
+                }
             }
             if let Err(e) = save(&store, &app.cfg.data_dir).await {
                 log::error!("could not write {}: {e}", app.cfg.data_dir.join(STORE_FILE).display());
@@ -1611,7 +1614,16 @@ async fn service_alerts(app: &App, name: &str, looks: &[crate::monitor_checks::L
         crate::monitor_checks::box_away(&mut t.services, looks);
         return vec![];
     }
-    let alerts = crate::monitor_checks::services(&mut t.services, name, looks, app.cfg.down_after);
+    let said = if t.failures > 0 {
+        crate::monitor_checks::services(&mut t.services, name, &crate::monitor_checks::without_apis(looks), app.cfg.down_after)
+    } else {
+        crate::monitor_checks::services(&mut t.services, name, looks, app.cfg.down_after)
+    };
+    let mut alerts = vec![];
+    for (kind, text) in said {
+        push_event(t, Utc::now(), kind, text.clone());
+        alerts.push(text);
+    }
     if !alerts.is_empty() {
         if let Err(e) = save(&store, &app.cfg.data_dir).await {
             log::error!("could not write {}: {e}", app.cfg.data_dir.join(STORE_FILE).display());
@@ -7726,6 +7738,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn app_container(service: &str, state: &str) -> Container {
+        Container { name: format!("{service}-prod"), service: Some(service.into()), state: state.into(), up_since: (state == "running").then(|| at(-3600)), restarts: Some(0), ..Default::default() }
+    }
+
+    async fn say_samples(app: &App, samples: impl IntoIterator<Item = Sample>) -> Vec<String> {
+        let mut alerts = vec![];
+        for s in samples {
+            alerts.extend(service_alerts(app, "prod", &crate::monitor_checks::looks(&[s])).await);
+        }
+        alerts
+    }
+
+    async fn event_lines(app: &App) -> Vec<(String, String)> {
+        let Json(v) = state(State(app.clone())).await;
+        let text = |e: &Value, k: &str| e[k].as_str().unwrap().to_owned();
+        v["targets"][0]["events"].as_array().unwrap().iter().rev().map(|e| (text(e, "kind"), text(e, "text"))).collect()
+    }
+
+    #[tokio::test]
+    async fn a_dead_api_instance_is_one_alert_and_one_line_and_so_is_its_return() {
+        let (app, dir) = watching("dead-api", vec![tgt("prod", "http://127.0.0.1:9")]);
+        app.store.lock().await.targets[0].status = Status::Up;
+        let hour = |from: i64, api_2: &'static str| (from..from + 240).map(move |i| Sample { at: at(i * 15), containers: vec![app_container("api", "running"), app_container("api-2", api_2), app_container("api-3", "running")], ..Default::default() });
+        assert!(say_samples(&app, hour(0, "running")).await.is_empty() && event_lines(&app).await.is_empty());
+        assert_eq!(say_samples(&app, hour(240, "exited")).await, vec!["prod api-2 DOWN: its container is exited"]);
+        let down = ("service-down".to_owned(), "prod api-2 DOWN: its container is exited".to_owned());
+        assert_eq!(event_lines(&app).await, vec![down.clone()]);
+        let again = App { store: Arc::new(Mutex::new(load(&dir).await)), ..app };
+        assert!(say_samples(&again, hour(480, "exited")).await.is_empty(), "a restarted stats has said so already");
+        assert_eq!(say_samples(&again, hour(720, "running")).await, vec!["prod api-2 UP after 2h 00m"]);
+        assert_eq!(event_lines(&again).await, vec![down, ("service-up".to_owned(), "prod api-2 UP after 2h 00m".to_owned())]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_box_that_stops_answering_is_not_one_more_line_for_each_api_on_it() {
+        let (app, dir) = watching("whole-box", vec![tgt("prod", "http://127.0.0.1:9")]);
+        app.store.lock().await.targets[0].status = Status::Up;
+        let all = |from: i64, state: &'static str| (from..from + 8).map(move |i| Sample { at: at(i * 15), containers: ["api", "api-2", "api-3"].map(|s| app_container(s, state)).to_vec(), ..Default::default() });
+        say_samples(&app, all(0, "running")).await;
+        app.store.lock().await.targets[0].failures = 1;
+        assert!(say_samples(&app, all(8, "exited")).await.is_empty() && event_lines(&app).await.is_empty(), "the box's own line says it");
+        app.store.lock().await.targets[0].failures = 0;
+        assert_eq!(say_samples(&app, all(16, "exited")).await.len(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn a_machine_that_moves_during_a_check_does_not_get_the_old_address_s_answer() {
         let silent = silent_box().await;
@@ -8961,13 +9020,14 @@ mod tests {
         assert_eq!(said.len(), 2, "{said:?}");
         assert!(said[1].starts_with("prod storage UP after "), "{said:?}");
         let Json(v) = state(State(app.clone())).await;
-        assert_eq!((v["targets"][0]["status"].as_str(), v["targets"][0]["events"].as_array().map(Vec::len)), (Some("up"), Some(1)), "the page gets nothing new");
+        let kinds: Vec<&str> = v["targets"][0]["events"].as_array().unwrap().iter().filter_map(|e| e["kind"].as_str()).collect();
+        assert_eq!((v["targets"][0]["status"].as_str(), kinds), (Some("up"), vec!["service-up", "service-down", "up"]), "a line each, the box stays up");
         assert!(v["targets"][0].get("storage").is_none() && v["targets"][0].get("services").is_none());
         std::fs::remove_dir_all(&app.cfg.data_dir).unwrap();
     }
 
     #[tokio::test]
-    async fn a_pushed_chat_events_or_voice_check_that_fails_three_times_posts_one_alert_each() {
+    async fn a_pushed_part_that_fails_three_times_is_one_alert_and_one_line_each() {
         let (hook, got) = fake_webhook().await;
         let node = Target { name: "pc1".into(), url: "http://10.66.7.2:4300".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true };
         let app = alerting(&hook, vec![node], Duration::from_secs(15));
@@ -8978,19 +9038,22 @@ mod tests {
         for i in 0..12i64 {
             let ok = !(3..8).contains(&i);
             let when = start + TimeDelta::seconds(i * 15);
-            let containers: Vec<Value> = ["chat", "events", "voice"]
+            let mut containers: Vec<Value> = ["chat", "events", "voice"]
                 .iter()
                 .map(|s| {
                     let run = if ok { json!({ "at": when, "ok": true, "status": 200, "ms": 2 }) } else { json!({ "at": when, "ok": false, "status": 503, "ms": 2, "error": "answered 503" }) };
                     json!({ "name": s, "service": s, "state": "running", "up_since": start - TimeDelta::hours(1), "restarts": 0, "api": { "from": "agent", "path": "/health", "every_secs": 15, "runs": [run] } })
                 })
                 .collect();
+            for (name, state) in [("api", "running"), ("api-2", if ok { "running" } else { "exited" })] {
+                containers.push(json!({ "name": format!("{name}-pc1"), "service": name, "state": state, "up_since": ok.then_some(start - TimeDelta::hours(1)), "restarts": 0 }));
+            }
             let body = json!({ "sent_at": when, "samples": [{ "at": when, "host": {}, "containers": containers }] });
             let res = c.post(format!("{base}/push")).bearer_auth("node-token-0123456789").json(&body).send().await.unwrap();
             assert_eq!(res.status(), 200);
         }
         for _ in 0..80 {
-            if got.lock().unwrap().len() >= 6 {
+            if got.lock().unwrap().len() >= 8 {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
@@ -9001,6 +9064,8 @@ mod tests {
         assert_eq!(
             said,
             vec![
+                "pc1 api-2 DOWN: its container is exited",
+                "pc1 api-2 UP after 1m 15s",
                 "pc1 chat DOWN: answered 503",
                 "pc1 chat UP after 1m 15s",
                 "pc1 events DOWN: answered 503",
@@ -9009,6 +9074,9 @@ mod tests {
                 "pc1 voice UP after 1m 15s",
             ]
         );
+        let mut on_the_page: Vec<String> = event_lines(&app).await.into_iter().map(|(_, text)| text).collect();
+        on_the_page.sort();
+        assert_eq!(on_the_page, said);
         std::fs::remove_dir_all(&app.cfg.data_dir).unwrap();
     }
 

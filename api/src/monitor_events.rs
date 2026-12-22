@@ -332,6 +332,22 @@ mod tests {
     }
 
     #[test]
+    fn a_part_that_flaps_for_days_pushes_out_no_outage_of_the_box() {
+        let mut list = VecDeque::new();
+        push(&mut list, at(0), "down", "pc1 DOWN: no answer in 5s".into());
+        push(&mut list, at(300), "up", "pc1 UP after 5m 00s".into());
+        for i in 0..2_000 {
+            push(&mut list, at(600 + i * 90), ["service-down", "service-up"][i as usize % 2], "pc1 api-2".into());
+            if i % 5 == 0 {
+                promote(&mut list, 600 + i * 90, i);
+            }
+        }
+        let page = shown(&list);
+        assert_eq!((count(&page, "down"), count(&page, "up")), (1, 1));
+        assert!(count(&page, "service-down") >= 2);
+    }
+
+    #[test]
     fn a_long_text_is_cut_so_the_list_stays_small() {
         let mut list = VecDeque::new();
         for i in 0..KEEP as i64 * 2 {
