@@ -2014,7 +2014,8 @@ fn jpeg_in(body: Result<Bytes, BytesRejection>, max: usize) -> Result<Bytes, Api
     Ok(body)
 }
 
-fn picture_out(bytes: Vec<u8>) -> Response {
+fn picture_out(bytes: impl Into<Bytes>) -> Response {
+    let bytes = bytes.into();
     ([(header::CONTENT_TYPE, crate::pictures::mime_of(&bytes)), (header::CACHE_CONTROL, crate::media::PUBLIC_CACHE)], bytes).into_response()
 }
 
@@ -2170,54 +2171,103 @@ pub(crate) async fn drop_banner_files(s: &AppState, group: &str, version: Option
     let _ = s3::delete(&s.s3, &banner_key(group)).await;
 }
 
-async fn read_banner_cut(s: &AppState, group: &str, cut: BannerCut) -> Result<Response, ApiError> {
-    let Some(version) = banner_version(&s.db, group).await? else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no picture"));
-    };
-    let key = cut.key(group, version);
-    match s3::get(&s.s3, &key).await {
-        Ok(Some(bytes)) => return Ok(picture_out(bytes)),
-        Ok(None) => {}
-        Err(e) => log::warn!("s3 banner cut {key}: {e}"),
-    }
-    let original = match s3::get(&s.s3, &banner_key(group)).await {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => return Err(ApiError::new(StatusCode::NOT_FOUND, "no picture")),
+#[derive(Clone)]
+enum Cut {
+    Drawn(Bytes),
+    Whole(Bytes),
+    Busy(Bytes),
+    Missing,
+    Failed,
+}
+
+static CUTTING: crate::encoding::Together<Cut> = crate::encoding::Together::new();
+
+async fn drawn_cut(original: Bytes, cut: BannerCut) -> Result<Result<Vec<u8>, &'static str>, ApiError> {
+    crate::encoding::run_aside(original, move |bytes| cut.draw(bytes)).await
+}
+
+async fn new_cut<F>(store: &s3::Store, group: &str, key: &str, draw: impl FnOnce(Bytes) -> F) -> Cut
+where
+    F: std::future::Future<Output = Result<Result<Vec<u8>, &'static str>, ApiError>>,
+{
+    let original = match s3::get(store, &banner_key(group)).await {
+        Ok(Some(bytes)) => Bytes::from(bytes),
+        Ok(None) => return Cut::Missing,
         Err(e) => {
             log::error!("s3 group picture {group}: {e}");
-            return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not load the picture"));
+            return Cut::Failed;
         }
     };
     if crate::moderate::is_animated(&original) {
-        return Ok(picture_out(original));
+        return Cut::Whole(original);
     }
-    let (original, drawn) = tokio::task::spawn_blocking(move || {
-        let drawn = cut.draw(&original);
-        (original, drawn)
-    })
-    .await
-    .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not load the picture"))?;
-    match drawn {
-        Ok(bytes) => {
-            if let Err(e) = s3::put(&s.s3, &key, &bytes, crate::pictures::WEBP).await {
+    if let Ok(Some(bytes)) = s3::get(store, key).await {
+        return Cut::Drawn(bytes.into());
+    }
+    match draw(original.clone()).await {
+        Ok(Ok(bytes)) => {
+            if let Err(e) = s3::put(store, key, &bytes, crate::pictures::WEBP).await {
                 log::warn!("s3 banner cut {key}: {e}");
             }
-            Ok(picture_out(bytes))
+            Cut::Drawn(bytes.into())
         }
-        Err(why) => {
+        Ok(Err(why)) => {
             log::warn!("banner cut {key}: {why}");
-            Ok(picture_out(original))
+            Cut::Whole(original)
+        }
+        Err(e) => {
+            log::warn!("banner cut {key}: {}", e.message());
+            Cut::Busy(original)
         }
     }
 }
 
+async fn cut_together(s: &AppState, group: &str, cut: BannerCut, version: i64, key: &str) -> Cut {
+    let job = CUTTING.join(key, || {
+        let (s, group, key) = (s.clone(), group.to_owned(), key.to_owned());
+        async move {
+            let made = new_cut(&s.s3, &group, &key, |original| drawn_cut(original, cut)).await;
+            if matches!(made, Cut::Drawn(_)) && matches!(banner_version(&s.db, &group).await, Ok(now) if now != Some(version)) {
+                let _ = s3::delete(&s.s3, &key).await;
+            }
+            made
+        }
+    });
+    job.await
+}
+
+fn cut_out(made: Cut, q: Option<&str>) -> Result<Response, ApiError> {
+    match made {
+        Cut::Drawn(bytes) | Cut::Whole(bytes) => crate::media::versioned_cache(Ok(picture_out(bytes)), q),
+        Cut::Busy(bytes) => {
+            let mut out = picture_out(bytes);
+            out.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static(crate::media::ANON_EDGE_CACHE));
+            Ok(out)
+        }
+        Cut::Missing => Err(ApiError::new(StatusCode::NOT_FOUND, "no picture")),
+        Cut::Failed => Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not load the picture")),
+    }
+}
+
+async fn read_banner_cut(s: &AppState, group: &str, cut: BannerCut) -> Result<Cut, ApiError> {
+    let Some(version) = banner_version(&s.db, group).await? else {
+        return Ok(Cut::Missing);
+    };
+    let key = cut.key(group, version);
+    match s3::get(&s.s3, &key).await {
+        Ok(Some(bytes)) => return Ok(Cut::Drawn(bytes.into())),
+        Ok(None) => {}
+        Err(e) => log::warn!("s3 banner cut {key}: {e}"),
+    }
+    Ok(cut_together(s, group, cut, version, &key).await)
+}
+
 async fn get_banner(State(s): State<AppState>, Path(group): Path<String>, RawQuery(q): RawQuery) -> Result<Response, ApiError> {
     let group = server(&s.db, &group).await?;
-    let read = match BannerCut::from_query(q.as_deref())? {
-        Some(cut) => read_banner_cut(&s, &group, cut).await,
-        None => read_picture(&s, &group, &banner_key(&group), "banner_at").await,
-    };
-    crate::media::versioned_cache(read, q.as_deref())
+    match BannerCut::from_query(q.as_deref())? {
+        Some(cut) => cut_out(read_banner_cut(&s, &group, cut).await?, q.as_deref()),
+        None => crate::media::versioned_cache(read_picture(&s, &group, &banner_key(&group), "banner_at").await, q.as_deref()),
+    }
 }
 
 async fn put_banner(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> ApiResult {
@@ -2311,6 +2361,99 @@ mod tests {
         assert_eq!(crate::pictures::tests::frames_in_webp(&stored).len(), 3);
         assert_eq!({ let i = image::load_from_memory(&stored).unwrap(); (i.width(), i.height()) }, ANIMATED_BANNER);
         assert!(crate::moderate::is_animated(&stored));
+    }
+
+    type Kept = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Bytes>>>;
+
+    async fn a_store() -> (s3::Store, Kept, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let kept = Kept::default();
+        let puts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (files, saved) = (kept.clone(), puts.clone());
+        let answer = move |method: axum::http::Method, uri: axum::http::Uri, body: Bytes| {
+            let key = uri.path().splitn(3, '/').nth(2).unwrap_or("").to_owned();
+            let mut files = files.lock().unwrap();
+            let out = match method {
+                axum::http::Method::PUT => {
+                    saved.lock().unwrap().push(key.clone());
+                    files.insert(key, body);
+                    StatusCode::OK.into_response()
+                }
+                _ => match files.get(&key) {
+                    Some(bytes) => bytes.clone().into_response(),
+                    None => (StatusCode::NOT_FOUND, "<Error><Code>NoSuchKey</Code></Error>").into_response(),
+                },
+            };
+            async move { out }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut store = s3::from_env().unwrap();
+        store.endpoint = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, axum::Router::new().fallback(answer)).await.unwrap() });
+        (store, kept, puts)
+    }
+
+    #[tokio::test]
+    async fn a_banner_cut_waits_its_turn_like_other_pictures() {
+        let (store, kept, puts) = a_store().await;
+        let original = banner_jpeg(320, 80);
+        kept.lock().unwrap().insert(banner_key("turns"), Bytes::from(original.clone()));
+        let (cut, key) = (BannerCut::Square(320), BannerCut::Square(320).key("turns", 5));
+        let asked = key.clone();
+        let made = crate::encoding::tests::after_its_turn(async move { new_cut(&store, "turns", &asked, |original| drawn_cut(original, cut)).await }).await;
+        let Cut::Drawn(made) = made else { panic!("no cut was drawn") };
+        assert_eq!(made, cut.draw(&original).unwrap());
+        assert_eq!(kept.lock().unwrap()[&key], made);
+        assert_eq!(*puts.lock().unwrap(), [key]);
+    }
+
+    #[tokio::test]
+    async fn a_banner_that_gets_no_turn_is_shown_whole_for_a_minute() {
+        let (store, kept, puts) = a_store().await;
+        let original = banner_jpeg(320, 80);
+        kept.lock().unwrap().insert(banner_key("busy"), Bytes::from(original.clone()));
+        let key = BannerCut::Wide(640).key("busy", 5);
+        let full = |_: Bytes| std::future::ready(Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "no turn")));
+        let made = new_cut(&store, "busy", &key, full).await;
+        assert!(matches!(made, Cut::Busy(_)));
+        let out = cut_out(made, Some("w=640&v=5")).unwrap();
+        assert_eq!((out.status(), &out.headers()[header::CONTENT_TYPE]), (StatusCode::OK, &header::HeaderValue::from_static("image/jpeg")));
+        assert_eq!(out.headers()[header::CACHE_CONTROL], crate::media::ANON_EDGE_CACHE);
+        assert_eq!(axum::body::to_bytes(out.into_body(), MAX_BANNER).await.unwrap(), original);
+        assert!(puts.lock().unwrap().is_empty());
+
+        kept.lock().unwrap().insert(banner_key("busy"), Bytes::from_static(b"no picture"));
+        let odd = new_cut(&store, "busy", &key, |original| drawn_cut(original, BannerCut::Wide(640))).await;
+        let out = cut_out(odd, Some("w=640&v=5")).unwrap();
+        assert_eq!(out.headers()[header::CACHE_CONTROL], crate::media::VERSIONED_CACHE);
+        assert_eq!(cut_out(new_cut(&store, "none", &key, full).await, None).unwrap_err().status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_new_banner_is_cut_once_for_all_who_ask_at_once() {
+        let mut s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let (store, kept, puts) = a_store().await;
+        s.s3 = store;
+        let db = s.db.clone();
+        let name = format!("cut{}{}", std::process::id(), rand::random::<u16>());
+        sqlx::query("INSERT INTO groups (name, badge, color, banner_at) VALUES ($1, 'CU', '#5865f2', now())").bind(&name).execute(&db).await.unwrap();
+        let version = banner_version(&db, &name).await.unwrap().unwrap();
+        let original = banner_jpeg(1600, 400);
+        kept.lock().unwrap().insert(banner_key(&name), Bytes::from(original.clone()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, routes().with_state(s)).await.unwrap() });
+        let url = format!("http://{addr}/api/groups/{name}/banner?w=640&v={version}");
+        let asks: Vec<_> = (0..20).map(|_| tokio::spawn(reqwest::get(url.clone()))).collect();
+        let mut seen = Vec::new();
+        for ask in asks {
+            let got = ask.await.unwrap().unwrap();
+            seen.push((got.status().as_u16(), got.headers()["cache-control"].to_str().unwrap().to_owned(), got.bytes().await.unwrap()));
+        }
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&name).execute(&db).await.unwrap();
+        let drawn = Bytes::from(BannerCut::Wide(640).draw(&original).unwrap());
+        assert!(seen.iter().all(|one| *one == (200, crate::media::VERSIONED_CACHE.to_owned(), drawn.clone())));
+        assert_eq!(*puts.lock().unwrap(), [BannerCut::Wide(640).key(&name, version)]);
     }
 
     #[test]

@@ -332,9 +332,9 @@ saved): out of the bucket and its row gone, no note kept.
 
 ## `api/src/encoding.rs`
 
-The one line that uploaded pictures wait in to be made webp: chat, board and shield pictures, about-page
-pictures, group icons and banners, and every animated upload (`pictures::store_animation`, so animated
-avatars too). A 12 megapixel photo costs seconds of cpu and over 100 MB while it is encoded, and the box
+The one line that pictures wait in to be made webp: chat, board and shield pictures, about-page pictures,
+avatars, emotes, group icons and banners with their cut sizes, link previews, and every animated upload
+(`pictures::store_animation`). A 12 megapixel photo costs seconds of cpu and over 100 MB while it is encoded, and the box
 also runs the database and the other apis.
 
 `const AT_ONCE`: Pictures encoded at once, per api process. The place travels into the blocking job, so a
@@ -356,6 +356,15 @@ Small pictures get past waiting big ones. A big picture first takes one of two `
 for a `running` one; a small one waits for `running` only. So at most two big ones are encoding or next in
 line, and the rest wait behind them on `big`. Each of the two waits is first come, first served, so once a
 big one is next in line, small ones sent later cannot pass it. The minute covers both waits together.
+
+`fn run_aside`: For pictures nobody uploaded just now: a banner's cut sizes and a fetched link preview. They
+first take one of two `aside` places, so at most two of them are ever in the line with the uploads.
+`const ASIDE_WAIT`: They wait ten seconds at most. A banner is then shown whole, cached for a minute, and
+the next reader asks for the cut again. A link card goes without its picture, and that is not remembered.
+
+`struct Together`: Those who ask for the same thing while it is being made share one piece of work. It goes
+on while any of them still waits and is dropped, with its place in the line, when the last one leaves. A
+banner's missing cut is drawn this way, one per bucket key.
 
 ## `api/src/chat_videos.rs`
 

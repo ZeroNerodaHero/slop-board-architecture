@@ -2,6 +2,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader};
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,7 @@ use crate::moderate::UploadKind;
 use crate::og::{self, Page};
 use crate::ssrf::{self, Overflow, Want};
 use crate::timings::Redis;
-use crate::AppState;
+use crate::{ApiError, AppState};
 
 const QUEUE: &str = "unfurl:jobs";
 const QUEUE_KEEP: isize = 1000;
@@ -287,23 +288,23 @@ async fn picture_for(s: &AppState, user: Uuid, raw: &str, place: &Place) -> Opti
     if let Some(hit) = cached::<EmbedImage>(&mut r, &key).await {
         return hit;
     }
-    let picture = fetch_picture(s, user, raw, place).await;
+    let picture = fetch_picture(s, user, raw, place).await.ok()?;
     remember(&mut r, &key, picture.as_ref()).await;
     picture
 }
 
-pub(crate) async fn fetch_shrunk(raw: &str) -> Option<Shrunk> {
-    let url = ssrf::check_url(raw).ok()?;
+pub(crate) async fn fetch_shrunk(raw: &str) -> Result<Option<Shrunk>, ApiError> {
+    let Ok(url) = ssrf::check_url(raw) else { return Ok(None) };
     let host = url.host_str().unwrap_or("?").to_owned();
     let want = Want { types: &IMAGE_TYPES, accept: "image/webp,image/png,image/jpeg,image/gif;q=0.8", cap: IMAGE_CAP, overflow: Overflow::Refuse };
     let got = match ssrf::fetch(url, &want).await {
         Ok(got) => got,
         Err(why) => {
             log::info!("unfurl: picture {host} {}", refused_word(&why));
-            return None;
+            return Ok(None);
         }
     };
-    tokio::task::spawn_blocking(move || shrink(&got.body)).await.ok()?
+    shrink_fetched(Bytes::from(got.body)).await.inspect_err(|e| log::warn!("unfurl: picture {host} not shrunk: {}", e.message()))
 }
 
 fn refused_word(why: &ssrf::Refused) -> String {
@@ -313,12 +314,22 @@ fn refused_word(why: &ssrf::Refused) -> String {
     }
 }
 
-pub(crate) async fn shrink_upload(body: Vec<u8>) -> Option<Shrunk> {
-    tokio::task::spawn_blocking(move || shrink(&body)).await.ok()?
+async fn shrink_fetched(body: Bytes) -> Result<Option<Shrunk>, ApiError> {
+    crate::encoding::run_aside(body, shrink).await
 }
 
-async fn fetch_picture(s: &AppState, user: Uuid, raw: &str, place: &Place) -> Option<EmbedImage> {
-    let shrunk = fetch_shrunk(raw).await?;
+pub(crate) async fn shrink_upload(body: Bytes) -> Result<Option<Shrunk>, ApiError> {
+    crate::encoding::run(body, shrink).await
+}
+
+async fn fetch_picture(s: &AppState, user: Uuid, raw: &str, place: &Place) -> Result<Option<EmbedImage>, ApiError> {
+    match fetch_shrunk(raw).await? {
+        Some(shrunk) => Ok(keep_picture(s, user, shrunk, place).await),
+        None => Ok(None),
+    }
+}
+
+async fn keep_picture(s: &AppState, user: Uuid, shrunk: Shrunk, place: &Place) -> Option<EmbedImage> {
     let name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_optional(&s.db).await.ok()?;
     let account = crate::auth::Account { id: user, name: name? };
     let id = match crate::chat_images::store(s, &account, UploadKind::ChatImage, shrunk.mime, &shrunk.bytes, None, None).await {
@@ -582,6 +593,17 @@ mod tests {
         if bmp.write_to(&mut out, ImageFormat::Bmp).is_ok() {
             assert!(shrink(&out.into_inner()).is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn a_preview_waits_its_turn_like_other_pictures() {
+        let photo = DynamicImage::ImageRgb8(image::RgbImage::from_fn(90, 60, |x, y| image::Rgb([x as u8, y as u8, 7])));
+        let sent = Bytes::from(encoded(&photo, ImageFormat::Png));
+        let alone = shrink(&sent).unwrap().bytes;
+        let uploaded = crate::encoding::tests::after_its_turn(shrink_upload(sent.clone())).await.unwrap().unwrap();
+        let fetched = crate::encoding::tests::after_its_turn(shrink_fetched(sent)).await.unwrap().unwrap();
+        assert_eq!((uploaded.bytes, fetched.bytes), (alone.clone(), alone));
+        assert!(shrink_upload(Bytes::from_static(b"no picture")).await.unwrap().is_none());
     }
 
     #[test]
