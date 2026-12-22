@@ -533,8 +533,8 @@ struct Orders {
     kept: Vec<(Vec<String>, Vec<Uuid>)>,
 }
 
-fn orders_of(order: &[String], hidden: &HashSet<String>, seen: Vec<(Uuid, Vec<String>)>, admins: &[Uuid]) -> Orders {
-    let part = |sees: &dyn Fn(&String) -> bool| order.iter().filter(|c| !hidden.contains(*c) || sees(c)).cloned().collect::<Vec<_>>();
+fn orders_of(order: &[String], open: &HashSet<String>, seen: Vec<(Uuid, Vec<String>)>, admins: &[Uuid]) -> Orders {
+    let part = |sees: &dyn Fn(&String) -> bool| order.iter().filter(|c| open.contains(*c) || sees(c)).cloned().collect::<Vec<_>>();
     let open = part(&|_| false);
     let mut by_order: HashMap<Vec<String>, Vec<Uuid>> = HashMap::new();
     for (user, channels) in seen.into_iter().filter(|(user, _)| !admins.contains(user)) {
@@ -552,20 +552,30 @@ fn orders_of(order: &[String], hidden: &HashSet<String>, seen: Vec<(Uuid, Vec<St
 }
 
 async fn tell_order(s: &AppState, server: &str, order: &[String]) -> Result<(), sqlx::Error> {
+    let kept = "EXISTS (SELECT 1 FROM channel_roles k WHERE k.server = c.server AND k.channel = c.name)";
     let sql = format!(
-        "SELECT m.user_id, array_agg(c.name) FROM memberships m JOIN channels c ON c.server = m.group_name
-         WHERE m.group_name = $1 AND EXISTS (SELECT 1 FROM channel_roles k WHERE k.server = c.server AND k.channel = c.name) AND {}
+        "SELECT NULL::uuid, COALESCE(array_agg(c.name), '{{}}') FROM channels c WHERE c.server = $1 AND NOT {kept}
+         UNION ALL
+         SELECT m.user_id, array_agg(c.name) FROM memberships m JOIN channels c ON c.server = m.group_name
+         WHERE m.group_name = $1 AND {kept} AND {}
          GROUP BY m.user_id",
         sees_sql("m.user_id", "false")
     );
-    let seen: Vec<(Uuid, Vec<String>)> = sqlx::query_as(&sql).bind(server).fetch_all(&s.db).await?;
-    let hidden: Vec<String> = sqlx::query_scalar("SELECT DISTINCT channel FROM channel_roles WHERE server = $1").bind(server).fetch_all(&s.db).await?;
-    if hidden.is_empty() {
+    let rows: Vec<(Option<Uuid>, Vec<String>)> = sqlx::query_as(&sql).bind(server).fetch_all(&s.db).await?;
+    let mut open = HashSet::new();
+    let mut seen = Vec::new();
+    for (user, channels) in rows {
+        match user {
+            Some(user) => seen.push((user, channels)),
+            None => open.extend(channels),
+        }
+    }
+    if order.iter().all(|c| open.contains(c)) {
         tell(s, server, "channel_order", json!({ "order": order })).await;
         return Ok(());
     }
     let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
-    let Orders { open, seers, kept } = orders_of(order, &hidden.into_iter().collect(), seen, &admins);
+    let Orders { open, seers, kept } = orders_of(order, &open, seen, &admins);
     let fact = |order: &[String], field: &'static str, who: &[Uuid]| {
         vec![("type", "group".to_owned()), ("name", server.to_owned()), ("what", "channel_order".to_owned()), ("data", json!({ "order": order }).to_string()), (field, json!(who).to_string())]
     };
@@ -1798,9 +1808,9 @@ mod tests {
         let names = |list: &str| list.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
         let [crew, mate, lead, plain, admin] = std::array::from_fn(|n| Uuid::from_u128(n as u128));
         let order = names("vault general den talk");
-        let hidden: HashSet<String> = names("vault den").into_iter().collect();
+        let open: HashSet<String> = names("general talk").into_iter().collect();
         let seen = vec![(crew, names("den")), (mate, names("den")), (lead, names("den vault")), (plain, names("elsewhere")), (admin, names("den"))];
-        let told = orders_of(&order, &hidden, seen, &[admin]);
+        let told = orders_of(&order, &open, seen, &[admin]);
         assert_eq!(told.open, names("general talk"));
         let heard = |who: Uuid| {
             let own: Vec<_> = told.kept.iter().filter(|(_, users)| users.contains(&who)).map(|(order, _)| order.clone()).collect();
@@ -1817,8 +1827,24 @@ mod tests {
 
         let many: Vec<String> = (0..ORDERS_TOLD + 9).map(|n| format!("c{n}")).collect();
         let seen = many.iter().enumerate().map(|(n, c)| (Uuid::from_u128(n as u128), vec![c.clone()])).collect();
-        let told = orders_of(&many, &many.iter().cloned().collect(), seen, &[]);
+        let told = orders_of(&many, &HashSet::new(), seen, &[]);
         assert_eq!((told.kept.len(), told.seers.len()), (ORDERS_TOLD, many.len()));
+    }
+
+    #[test]
+    fn the_open_order_names_only_channels_known_to_be_open() {
+        let names = |list: &str| list.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let [crew, admin] = std::array::from_fn(|n| Uuid::from_u128(n as u128));
+        let order = names("before general den talk");
+        let open: HashSet<String> = names("general talk after").into_iter().collect();
+        let told = orders_of(&order, &open, vec![(crew, names("den"))], &[admin]);
+        assert_eq!(told.open, names("general talk"));
+        let mut kept = told.kept;
+        kept.sort();
+        assert_eq!(kept, [(order, vec![admin]), (names("general den talk"), vec![crew])]);
+
+        let told = orders_of(&names("before general"), &open, Vec::new(), &[]);
+        assert_eq!((told.open, told.seers.len(), told.kept.len()), (names("general"), 0, 0));
     }
 
     #[test]
@@ -2886,6 +2912,65 @@ mod tests {
                 wrong.push(format!("{who} hears the orders {told:?}, not one of {:?}", orders[who]));
             }
         }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_told_order_follows_the_channels_as_they_stand() {
+        use crate::auth::tests::{row, test_db};
+        let mut s = crate::test_state(test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let admin = row(&db, &format!("tos{run}-admin"), Some("h")).await;
+        let crewer = row(&db, &format!("tos{run}-crewer"), Some("h")).await;
+        s.admins = vec![crate::auth::Account { id: admin, name: format!("tos{run}-admin") }];
+        let read = ["staff", "general", "crew", "talk"].map(str::to_owned);
+        let rename = "UPDATE channels SET name = 'quiet' WHERE server = $1 AND name = 'staff'";
+        let delete = "DELETE FROM channels WHERE server = $1 AND name = 'staff'";
+        type Case<'a> = (&'a str, &'a str, &'a [&'a str], &'a [&'a str], Option<&'a [&'a str]>);
+        let cases: [Case; 5] = [
+            ("renamed", rename, &["staff", "crew"], &["general", "talk"], Some(&["general", "crew", "talk"])),
+            ("deleted", delete, &["staff", "crew"], &["general", "talk"], Some(&["general", "crew", "talk"])),
+            ("lastgone", delete, &["staff"], &["general", "crew", "talk"], None),
+            ("opened", "DELETE FROM channel_roles WHERE server = $1", &["staff", "crew"], &["staff", "general", "crew", "talk"], None),
+            ("added", "INSERT INTO channels (server, name) VALUES ($1, 'new')", &[], &["staff", "general", "crew", "talk"], None),
+        ];
+        let mut wrong = Vec::new();
+        for (case, change, kept, open, crew) in cases {
+            let group = format!("tos{run}{case}");
+            sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'TOS', '#5865f2')").bind(&group).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO channels (server, name) SELECT $1, unnest($2::text[])").bind(&group).bind(&read[..]).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2").bind(&group).bind(crewer).execute(&db).await.unwrap();
+            for channel in kept {
+                let role: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, $2, '#ffffff') RETURNING id").bind(&group).bind(channel).fetch_one(&db).await.unwrap();
+                sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, $2, $3)").bind(&group).bind(channel).bind(role).execute(&db).await.unwrap();
+                if *channel == "crew" {
+                    sqlx::query("INSERT INTO role_members (role_id, user_id) VALUES ($1, $2)").bind(role).bind(crewer).execute(&db).await.unwrap();
+                }
+            }
+            sqlx::query(change).bind(&group).execute(&db).await.unwrap();
+            tell_order(&s, &group, &read).await.unwrap();
+
+            let all: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut s.redis.clone(), crate::presence::EVENTS_KEY, "-", "+").await.unwrap();
+            let told: Vec<_> = all.ids.iter().filter(|e| e.get::<String>("name").as_deref() == Some(group.as_str())).collect();
+            let order = |e: &redis::streams::StreamId| serde_json::from_str::<Value>(&e.get::<String>("data").unwrap()).unwrap()["order"].clone();
+            let ids = |e: &redis::streams::StreamId, field: &str| e.get::<String>(field).map(|ids| serde_json::from_str::<Vec<Uuid>>(&ids).unwrap());
+            let to_all: Vec<Value> = told.iter().filter(|e| ids(e, "only").is_none()).map(|e| order(e)).collect();
+            if to_all != [json!(open)] {
+                wrong.push(format!("{case}: the open order is {to_all:?}, not {open:?}"));
+            }
+            let own: Vec<Value> = told.iter().filter(|e| ids(e, "only").is_some_and(|only| only.contains(&crewer))).map(|e| order(e)).collect();
+            if own != crew.iter().map(|crew| json!(crew)).collect::<Vec<_>>() {
+                wrong.push(format!("{case}: the crew hears {own:?}, not {crew:?}"));
+            }
+            let plain = told.len() == 1 && ids(told[0], "except").is_none();
+            if plain != (open.len() == read.len()) {
+                wrong.push(format!("{case}: {} entries, plain {plain}", told.len()));
+            }
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        }
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![admin, crewer]).execute(&db).await.unwrap();
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }
