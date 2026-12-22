@@ -107,6 +107,10 @@ signup or a rename onto it gets `name taken`, the same words as for an account's
 `pub`: The name a held name became, while the hold lasts (`renamed_to`): a profile, a follow
 or a dm asked by the old name leads there.
 
+`pub`: The account row a signup makes or claims, a password one or a provider one (`claim_name`), on the
+caller's transaction. The hold is looked up again after the insert: a rename that commits during the
+signup makes it `None`, and the caller rolls back with `name taken`.
+
 `pub`: Is this name somebody's: it has an account, or an account renamed away from it and the
 hold is still on (`is_held`; a claim in waiting), in one statement (docs/ids.md).
 

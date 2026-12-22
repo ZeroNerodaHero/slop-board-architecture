@@ -16,7 +16,7 @@ use redis::AsyncCommands;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use tokio::sync::Semaphore;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
@@ -276,7 +276,7 @@ pub(crate) async fn whoami_readonly(db: &PgPool, headers: &HeaderMap) -> Result<
     Ok(account(row))
 }
 
-pub(crate) async fn is_held(db: &PgPool, name: &str, except: Option<Uuid>) -> Result<bool, sqlx::Error> {
+pub(crate) async fn is_held(db: impl PgExecutor<'_>, name: &str, except: Option<Uuid>) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM held_names WHERE name = $1 AND until > now() AND ($2::uuid IS NULL OR user_id <> $2))",
     )
@@ -286,13 +286,30 @@ pub(crate) async fn is_held(db: &PgPool, name: &str, except: Option<Uuid>) -> Re
     .await
 }
 
-pub(crate) async fn renamed_to(db: &PgPool, name: &str) -> Result<Option<String>, sqlx::Error> {
+pub(crate) async fn renamed_to(db: impl PgExecutor<'_>, name: &str) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT u.name FROM held_names h JOIN users u ON u.id = h.user_id WHERE h.name = $1 AND h.until > now()",
     )
     .bind(name)
     .fetch_optional(db)
     .await
+}
+
+pub(crate) async fn claim_name(conn: &mut PgConnection, name: &str, hash: &str) -> Result<Option<Uuid>, sqlx::Error> {
+    let claimed: Option<Uuid> = sqlx::query_scalar(
+        "INSERT INTO users (name, password_hash) VALUES ($1, $2)
+         ON CONFLICT (name) DO UPDATE SET password_hash = EXCLUDED.password_hash
+         WHERE users.password_hash IS NULL
+         RETURNING id",
+    )
+    .bind(name)
+    .bind(hash)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if claimed.is_some() && is_held(&mut *conn, name, None).await? {
+        return Ok(None);
+    }
+    Ok(claimed)
 }
 
 pub(crate) async fn is_claimed(db: &PgPool, name: &str) -> Result<bool, sqlx::Error> {
@@ -451,19 +468,11 @@ async fn signup(State(s): State<AppState>, headers: HeaderMap, body: Result<Json
         return Err(name_taken());
     }
     let hash = hash_blocking(password).await?;
-    let claimed: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO users (name, password_hash) VALUES ($1, $2)
-         ON CONFLICT (name) DO UPDATE SET password_hash = EXCLUDED.password_hash
-         WHERE users.password_hash IS NULL
-         RETURNING id",
-    )
-    .bind(&name)
-    .bind(&hash)
-    .fetch_optional(&s.db)
-    .await?;
-    let Some(id) = claimed else {
+    let mut tx = s.db.begin().await?;
+    let Some(id) = claim_name(&mut tx, &name, &hash).await? else {
         return Err(name_taken());
     };
+    tx.commit().await?;
     let me = Account { id, name };
     let signed = sign_in(&s, &headers, &me).await?;
     crate::ip_bans::seen(&s.db, &s.redis, me.id, &client_ip(&headers));
@@ -881,6 +890,38 @@ pub(crate) mod tests {
             .expect("a row")
     }
 
+    pub(crate) async fn rename_unfinished(pool: &PgPool, id: Uuid, old: &str, new: &str) -> (sqlx::Transaction<'static, sqlx::Postgres>, i32) {
+        let mut tx = pool.begin().await.expect("a rename");
+        sqlx::query("UPDATE users SET name = $2, renamed_at = now() WHERE id = $1").bind(id).bind(new).execute(&mut *tx).await.expect("the new name");
+        sqlx::query("INSERT INTO held_names (name, user_id, until) VALUES ($1, $2, now() + interval '30 days')")
+            .bind(old)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .expect("the hold");
+        let pid = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *tx).await.expect("a pid");
+        (tx, pid)
+    }
+
+    pub(crate) async fn until_waiting_on(pool: &PgPool, pid: i32) {
+        for _ in 0..1000 {
+            let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))")
+                .bind(pid)
+                .fetch_one(pool)
+                .await
+                .expect("the waiting list");
+            if waiting {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("nothing waited on the rename");
+    }
+
+    pub(crate) async fn rows_named(pool: &PgPool, name: &str) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM users WHERE name = $1").bind(name).fetch_one(pool).await.expect("a count")
+    }
+
     async fn edge(pool: &PgPool, follower: Uuid, followed: Uuid, at: DateTime<Utc>) {
         sqlx::query("INSERT INTO follows (follower_id, followed_id, followed_at) VALUES ($1, $2, $3)")
             .bind(follower)
@@ -982,6 +1023,28 @@ pub(crate) mod tests {
 
         sqlx::query("UPDATE held_names SET until = now() - interval '1 second' WHERE name = $1").bind(&alice).execute(&pool).await.unwrap();
         assert!(!is_claimed(&pool, &alice).await.unwrap(), "a lapsed hold holds nothing");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn signing_up_as_a_name_during_its_rename_is_refused() {
+        let pool = test_db().await;
+        let run = std::process::id();
+        let old = format!("midold5-{run}");
+        let new = format!("midnew5-{run}");
+        let alice = row(&pool, &old, Some("alice-hash")).await;
+        let s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let watch = test_db().await;
+        let (rename, pid) = rename_unfinished(&watch, alice, &old, &new).await;
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", HeaderValue::from_str(&format!("signup-{run}")).unwrap());
+        let body = Credentials { name: old.clone(), password: "a long enough one 7!".into(), turnstile_token: None };
+        let asked = tokio::spawn(signup(State(s), headers, Ok(Json(body))));
+        until_waiting_on(&watch, pid).await;
+        rename.commit().await.unwrap();
+        let status = asked.await.unwrap().into_response().status();
+        assert_eq!(status, StatusCode::CONFLICT, "the old name is held for the account that left it");
+        assert_eq!(rows_named(&pool, &old).await, 0, "no account under the held name");
     }
 
     #[tokio::test]
