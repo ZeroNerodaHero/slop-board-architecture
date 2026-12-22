@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::live_follow::vnum;
-use crate::slot_ctl::{Runner, FOLLOWER};
+use crate::slot_ctl::{DeployLock, Runner, FOLLOWER};
 
 pub(crate) const NAME: &str = "slots-runner";
 pub(crate) const HELPER: &str = "slots-runner-follow";
@@ -20,10 +20,11 @@ pub(crate) const SOCKET: &str = "/var/run/docker.sock";
 pub(crate) const WAIT: Duration = Duration::from_secs(60);
 pub(crate) const EVERY: Duration = Duration::from_secs(2);
 const LOCK_WAIT: Duration = Duration::from_secs(15);
-const RUNNER_FILES: [&str; 17] = [
+const RUNNER_FILES: [&str; 18] = [
     "api/src/main.rs",
     "api/src/slot_ctl.rs",
     "api/src/slots.rs",
+    "api/src/script_run.rs",
     "api/src/stats_follow.rs",
     "api/src/runner_follow.rs",
     "api/src/checkout-release.sh",
@@ -294,7 +295,7 @@ fn launch(f: &Follow, root: &Path, version: &str) -> Result<(), String> {
     docker(&f.docker, &args).map(|_| ())
 }
 
-pub(crate) async fn replace(runner: Arc<Runner>, version: String, held: tokio::sync::OwnedMutexGuard<()>, lock: std::fs::File) {
+pub(crate) async fn replace(runner: Arc<Runner>, version: String, held: tokio::sync::OwnedMutexGuard<()>, lock: DeployLock) {
     let f = runner.follow.clone();
     let root = runner.root.clone();
     let launched = {
@@ -358,13 +359,13 @@ fn env_file_ready(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn take_lock_soon(root: &Path) -> std::sync::mpsc::Receiver<std::fs::File> {
+fn take_lock_soon(root: &Path) -> std::sync::mpsc::Receiver<DeployLock> {
     let (tx, rx) = std::sync::mpsc::channel();
     let path = root.join(".deploy.lock");
     std::thread::spawn(move || {
         let Ok(file) = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(&path) else { return };
         if file.lock().is_ok() {
-            let _ = tx.send(file);
+            let _ = tx.send(DeployLock(file));
         }
     });
     rx

@@ -25,7 +25,8 @@ last="${*: -1}"
 case " $* " in
   " image inspect "*) [ -e "$S/have-$(printf '%s' "$last" | tr '/:' '__')" ] && exit 0; exit 1 ;;
   *" compose pull "*) [ -e "$S/nopull-$last" ] && { echo "manifest unknown" >&2; exit 1; }; exit 0 ;;
-  " pull "*) case "$last" in *nodentity-api:*) [ -e "$S/nopull-api" ] && exit 1 ;; *nodentity-pages:*) [ -e "$S/nopull-pages" ] && exit 1 ;; esac; exit 0 ;;
+  " pull "*) case "$last" in *:"$(cat "$S/hold" 2>/dev/null)") touch "$S/held"; while [ ! -e "$S/go" ]; do sleep 0.1; done ;; esac
+    case "$last" in *nodentity-api:*) [ -e "$S/nopull-api" ] && exit 1 ;; *nodentity-pages:*) [ -e "$S/nopull-pages" ] && exit 1 ;; esac; exit 0 ;;
   " ps -aq "*) echo cid; exit 0 ;;
   " inspect -f {{.Config.Image}} "*) echo "ghcr.io/o/nodentity-api:v810"; exit 0 ;;
   " inspect -f {{range"*"Networks"*) echo slopnet; exit 0 ;;
@@ -77,6 +78,17 @@ out="$(run eval 'TARGETS=(frontend api); pull_targets; setup_images_mode; echo w
 has "all here: the run goes on" "$out" "wrote"
 has "and TAG is written" "$(cat "$D/repo/.env")" "TAG=v810"
 order="$(sed -n '/^partial_deploy() {/,/^}/p' "$ROOT/scripts/deploy.sh" | grep -oE 'pull_targets|setup_images_mode|redeploy_targets' | xargs)"
+echo "== a run the runner is about to stop changes nothing"
+left() { SLOT_STOP_AT="$1" run time_to_change 2>&1; }
+code=0; out="$(left "$(($(date +%s) + 120))")" || code=$?
+is_eq "2 minutes left stops" "$code" 1
+has "and says so" "$out" "too little time left before the runner stops this run, nothing changed"
+is_eq "20 minutes left goes on" "$(left "$(($(date +%s) + 1200))" && echo on)" "on"
+is_eq "a run by hand goes on" "$(left "" && echo on)" "on"
+is_eq "a bad time goes on" "$(left "x1" && echo on)" "on"
+order2="$(sed -n '/^partial_deploy() {/,/^}/p' "$ROOT/scripts/deploy.sh" | grep -oE 'time_to_change|refresh_env|pull_targets|setup_images_mode' | xargs)"
+is_eq "checked before every write" "$order2" "time_to_change refresh_env pull_targets time_to_change setup_images_mode"
+
 is_eq "partial_deploy pulls before it writes" "$order" "pull_targets setup_images_mode redeploy_targets"
 
 echo "== slot-apply.sh pulls on the node before the edge step"
@@ -188,7 +200,7 @@ SLOT_FROM=v810 SLOT_ROLLBACK=1 apply promote main v809 frontend api >/dev/null 2
 is_eq "a rollback checks out the older tag on the node first" "$(grep -m2 '^ssh' "$D/log" | sed 's/^ssh cd STREAM\/x && //' | paste -sd '|' -)" "bash -s -- $C809|sudo ./scripts/slop-node --pull v809"
 reset nodepull
 SLOT_FROM=v809 apply promote main v810 admin-api >/dev/null 2>&1 || bad "admin alone"
-is_eq "admin alone checks out the tag before it builds" "$(grep -m2 '^ssh' "$D/log" | sed 's/^ssh cd STREAM\/x && //' | paste -sd '|' -)" "bash -s -- $C810|sudo ./scripts/deploy.sh admin keep v809 && sudo ./scripts/deploy.sh admin deploy"
+is_eq "admin alone checks out the tag before it builds" "$(grep -m2 '^ssh' "$D/log" | sed -E 's/^ssh cd STREAM\/x && //; s/^o=.*\{ (sudo .*); \} >.*/\1/' | paste -sd '|' -)" "bash -s -- $C810|sudo ./scripts/deploy.sh admin keep v809 && sudo ./scripts/deploy.sh admin deploy"
 
 echo "== the node runs git as itself, never under sudo"
 git clone -q --bare "$A" "$D/origin.git"
@@ -266,25 +278,129 @@ else
   echo "  skip the deploy lock checks: no flock here"
 fi
 
+echo "== the node finishes a roll, a slot and a build after the runner stops its ssh"
+C="$D/cut"
+mkdir -p "$C/bin" "$C/home/STREAM/x/scripts"
+cat > "$C/work" <<'SH'
+#!/usr/bin/env bash
+set -e
+case "$*" in *--pull*|*keep*) exit 0 ;; esac
+echo "$1 $2 in" >> "$CUT_LOG"
+for i in 1 2 3; do echo "line $i"; echo "warn $i" >&2; sleep 0.3; done
+echo "$1 $2 out" >> "$CUT_LOG"
+[ ! -e "$FAKE_STATE/workfails" ] || exit 7
+SH
+chmod +x "$C/work"
+for f in slop-node slot-up.sh deploy.sh; do cp "$C/work" "$C/home/STREAM/x/scripts/$f"; done
+printf '#!/usr/bin/env bash\nexec "$@"\n' > "$C/bin/sudo"
+cat > "$C/bin/ssh" <<'SH'
+#!/usr/bin/env bash
+last="${*: -1}"
+cd "$CUT_HOME"
+case "$last" in
+  *"bash -s"*) exit 0 ;;
+  *--pull*) exec bash -c "$last" ;;
+esac
+[ -e "$FAKE_STATE/cut" ] || exec bash -c "$last"
+bash -c "$last" 2>&1 < /dev/null | true
+SH
+chmod +x "$C/bin/sudo" "$C/bin/ssh"
+cutapply() { (cd "$A" && PATH="$C/bin:$D/bin:$PATH" FAKE_STATE="$D/state" FAKE_LOG="$D/log" CUT_LOG="$C/log" CUT_HOME="$C/home" DEPLOY_LOCK_HELD=1 SLOT_FROM="${from:-}" ./scripts/slot-apply.sh "$@"); }
+reset nodepull cut; : > "$C/log"
+cutapply promote main v810 api chat >/dev/null 2>&1 || true
+is_eq "a roll" "$(cat "$C/log" | paste -sd '|' -)" "--tag v810 in|--tag v810 out"
+: > "$C/log"
+cutapply slot beta v810 api >/dev/null 2>&1 || true
+is_eq "a slot" "$(cat "$C/log" | paste -sd '|' -)" "beta v810 in|beta v810 out"
+: > "$C/log"
+from=v809 cutapply promote main v810 admin-web >/dev/null 2>&1 || true
+is_eq "an admin build" "$(cat "$C/log" | paste -sd '|' -)" "admin deploy in|admin deploy out"
+reset nodepull; : > "$C/log"
+code=0; cutapply promote main v810 api > "$D/o" 2> "$D/e" || code=$?
+is_eq "an uncut roll still says how it went" "$code $(grep -c '^line' "$D/o") $(grep -c '^warn' "$D/e")" "0 3 3"
+reset nodepull workfails
+code=0; cutapply slot beta v810 api > "$D/o" 2> "$D/e" || code=$?
+is_eq "and keeps its exit code and its errors" "$code $(grep -c '^warn' "$D/e")" "7 3"
+if command -v flock >/dev/null 2>&1; then
+  reset nodepull; : > "$C/log"
+  cutapply promote main v809 api >/dev/null 2>&1 & one=$!
+  sleep 0.6
+  cutapply promote main v810 api >/dev/null 2>&1 || true
+  wait "$one" || true
+  is_eq "two rolls take turns" "$(sed -E 's/.*(in|out)$/\1/' "$C/log" | xargs)" "in out in out"
+  sed 's/\.roll\.lock 300/.roll.lock 1/; s/\.lock" 180/.lock" 1/' "$A/scripts/slot-apply.sh" > "$A/scripts/quick.sh"
+  chmod +x "$A/scripts/quick.sh"
+  quick() { (cd "$A" && PATH="$C/bin:$D/bin:$PATH" FAKE_STATE="$D/state" FAKE_LOG="$D/log" CUT_LOG="$C/log" CUT_HOME="$C/home" DEPLOY_LOCK_HELD=1 ./scripts/quick.sh "$@"); }
+  : > "$C/log"
+  exec 7>>"$C/home/STREAM/x/.roll.lock" 8>>"$C/home/STREAM/x/.slot-beta.lock"
+  flock 7; flock 8
+  code=0; out="$(quick promote main v810 api 2>&1 7>&- 8>&-)" || code=$?
+  is_eq "a roll never runs over one that still goes" "$code $(wc -c < "$C/log" | tr -d ' ')" "1 0"
+  has "and says why" "$out" "an earlier run is still going on the node (.roll.lock) after 1s, this one changed nothing there"
+  code=0; quick slot beta v811 api >/dev/null 2>&1 7>&- 8>&- || code=$?
+  is_eq "nor does a slot" "$code $(wc -c < "$C/log" | tr -d ' ')" "1 0"
+  exec 7>&- 8>&-
+else
+  echo "  skip the roll lock check: no flock here"
+fi
+
 echo "== slot-up.sh pulls both images before the env file"
 U="$D/up"
 mkdir -p "$U/scripts" "$U/fleet" "$U/env"
-cp "$ROOT/scripts/slot-up.sh" "$U/scripts/slot-up.sh"
+cp "$ROOT/scripts/slot-up.sh" "$ROOT/scripts/step-limit.sh" "$U/scripts/"
 touch "$U/fleet/slots.yml"
 up() { (cd "$U" && PATH="$D/bin:$PATH" FAKE_STATE="$D/state" FAKE_LOG="$D/log" SLOT_BIND=127.0.0.1 SLOT_ENV_DIR="$U/env" bash scripts/slot-up.sh "$@"); }
 reset nopull-api
 code=0; out="$(up alpha v810 2>&1)" || code=$?
 is_eq "a missing api image fails" "$code" 1
 has "says which" "$out" "could not pull ghcr.io/o/nodentity-api:v810, nothing changed"
-is_eq "no env file written" "$(ls "$U/env")" ""
+is_eq "no env file written" "$(ls "$U/env" | grep -v turn)" ""
 lacks "no compose up" "$(cat "$D/log")" "compose -p slot-alpha"
 reset have-ghcr.io_o_nodentity-pages_v810
 up alpha v810 >/dev/null 2>&1 || bad "slot-up with the images there"
 lacks "a local image is not pulled again" "$(cat "$D/log")" "pull -q ghcr.io/o/nodentity-pages:v810"
 has "the missing one is" "$(cat "$D/log")" "pull -q ghcr.io/o/nodentity-api:v810"
-is_eq "then the env file" "$(ls "$U/env")" "alpha.env"
+is_eq "then the env file" "$(ls "$U/env" | grep -v turn)" "alpha.env"
 has "then compose up" "$(cat "$D/log")" "compose -p slot-alpha"
 lacks "unchanged slot containers are not recreated" "$(cat "$D/log")" "--force-recreate"
+
+echo "== a pull that hung and comes back never puts an older version over a newer run"
+reset
+echo v810 > "$D/state/hold"
+code=0
+up beta v810 > "$D/old.out" 2>&1 &
+old=$!
+for _ in $(seq 1 100); do [ ! -e "$D/state/held" ] || break; sleep 0.1; done
+up beta v811 >/dev/null 2>&1 || bad "the newer run"
+is_eq "the newer run is up" "$(grep -c 'compose -p slot-beta' "$D/log")" 1
+sum="$(cksum < "$U/env/beta.env")"
+touch "$D/state/go"
+wait "$old" || code=$?
+is_eq "the older one stops" "$code" 1
+has "and says why" "$(cat "$D/old.out")" "a newer run took over beta, v810 stops here"
+is_eq "without a second compose up" "$(grep -c 'compose -p slot-beta' "$D/log")" 1
+is_eq "or touching the env file" "$(cksum < "$U/env/beta.env")" "$sum"
+reset
+echo v811 > "$D/state/hold"
+code=0; NODE_STEP_SECS=2 up beta v811 </dev/null >/dev/null 2>&1 || code=$?
+touch "$D/state/go"
+is_eq "a slot that hangs ends by itself, so the next one gets its turn" "$code $(grep -c 'compose -p slot-beta' "$D/log")" "124 0"
+mkdir -p "$D/pybin"
+cat > "$D/pybin/python3" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >> "$FAKE_LOG"
+bash -c 'trap "" TERM; for i in $(seq 1 12); do sleep 0.25; done; touch "$FAKE_STATE/woke"'
+SH
+chmod +x "$D/pybin/python3"
+code=0; FAKE_STATE="$D/state" FAKE_LOG="$D/log" NODE_STEP_SECS=1 SLOP_NODE_NO_SUDO=1 PATH="$D/pybin:$PATH" "$ROOT/scripts/slop-node" --tag v811 --roll api </dev/null >/dev/null 2>&1 || code=$?
+is_eq "and so does a roll" "$code $(grep -c 'node.py --tag v811 --roll api' "$D/log")" "124 1"
+sleep 3
+is_eq "and nothing it started wakes up later" "$([ -e "$D/state/woke" ] && echo woke || echo gone)" "gone"
+code=0; bash "$ROOT/scripts/step-limit.sh" 20 bash -c 'echo out; echo err >&2; exit 3' > "$D/o" 2> "$D/e" </dev/null || code=$?
+is_eq "a step inside its limit keeps its code and its words" "$code $(cat "$D/o") $(cat "$D/e")" "3 out err"
+reset
+up beta v812 >/dev/null 2>&1 || bad "the run after that"
+is_eq "the next run goes on" "$(grep -c 'compose -p slot-beta' "$D/log")" 1
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
