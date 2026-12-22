@@ -18,6 +18,7 @@ mod user;
 use std::env;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -124,8 +125,15 @@ pub(crate) fn with_cookie(mut res: Response, c: &str) -> Response {
     private(res)
 }
 
-async fn health() -> &'static str {
-    "ok"
+const HEALTH_LIMIT: Duration = Duration::from_millis(1500);
+
+async fn health(State(app): State<App>) -> (StatusCode, &'static str) {
+    match tokio::time::timeout(HEALTH_LIMIT, sqlx::query("SELECT 1").execute(&app.db)).await {
+        Ok(Ok(_)) => return (StatusCode::OK, "ok"),
+        Ok(Err(e)) => log::warn!("health: {e}"),
+        Err(_) => log::warn!("health: no answer from postgres in {HEALTH_LIMIT:?}"),
+    }
+    (StatusCode::SERVICE_UNAVAILABLE, "database is down")
 }
 
 pub(crate) fn editing(ready: bool, counted: bool, account_edits: bool) -> &'static str {
@@ -421,6 +429,47 @@ pub(crate) async fn log_in_for_test(app: &App, ip: &str, username: &str, passwor
 mod tests {
     use super::*;
     use crate::accounts::tests::{add, body, cookie_headers, fresh_cookie, owner};
+    use std::time::Instant;
+
+    async fn ask_health(db: PgPool) -> (u16, String, Duration) {
+        let (mut app, dir) = test_app();
+        app.db = db;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router(app)).await.unwrap() });
+        let started = Instant::now();
+        let res = reqwest::get(format!("http://{addr}/api/health")).await.unwrap();
+        let status = res.status().as_u16();
+        let body = res.text().await.unwrap();
+        server.abort();
+        std::fs::remove_dir_all(dir).unwrap();
+        (status, body, started.elapsed())
+    }
+
+    #[tokio::test]
+    async fn health_is_503_when_the_database_is_gone() {
+        let db = PgPoolOptions::new().max_connections(4).connect_lazy("postgres://pl-nobody@127.0.0.1:1/pl-none").unwrap();
+        let (status, body, took) = ask_health(db).await;
+        assert_eq!(status, 503, "{body}");
+        assert!(took < Duration::from_millis(2500), "{took:?}");
+    }
+
+    #[tokio::test]
+    async fn health_is_503_when_the_database_accepts_but_never_answers() {
+        let held = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("postgres://pl-nobody@{}/pl-none", held.local_addr().unwrap());
+        let (status, body, took) = ask_health(PgPoolOptions::new().max_connections(4).connect_lazy(&url).unwrap()).await;
+        assert_eq!(status, 503, "{body}");
+        assert!(took < Duration::from_millis(2500), "{took:?}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn health_is_ok_with_a_database() {
+        let url = env::var("TEST_DATABASE_URL").unwrap();
+        let (status, body, _) = ask_health(PgPoolOptions::new().max_connections(4).connect_lazy(&url).unwrap()).await;
+        assert_eq!((status, body.as_str()), (200, "ok"));
+    }
 
     #[test]
     fn editing_is_on_for_counted_github_or_an_edit_account() {
