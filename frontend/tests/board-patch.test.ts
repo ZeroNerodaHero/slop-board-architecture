@@ -138,7 +138,7 @@ test('thread state moves, pins or removes the card', () => {
   assert.deepEqual(stateCards(cards, state)!.map((c) => c.slug), ['b', 'a'])
   assert.deepEqual(stateCards(cards, { ...state, archived: true })!.map((c) => c.slug), ['a'])
   assert.equal(stateCards(cards, { ...state, slug: 'nope' }), cards)
-  const less = unpostCards(cards, 'a', post(9, 1))!
+  const less = unpostCards(cards, 9, new Map([[9, { frame: { board: 'tech', slug: 'a', postId: 9 }, images: 1 }]]))!
   assert.equal(less[0]!.replies, 1)
   assert.equal(less[0]!.images, 0)
 })

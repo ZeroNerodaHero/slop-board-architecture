@@ -154,6 +154,8 @@ export interface BoardPostRemoved {
   board: string
   slug: string
   postId: number
+  images?: number
+  last?: LastReply[]
 }
 
 export interface BoardThreadState {

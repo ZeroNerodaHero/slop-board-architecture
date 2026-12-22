@@ -3,14 +3,14 @@ import { useAtomValue } from 'jotai'
 import { useCallback, useEffect, useRef } from 'react'
 
 import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
-import { appendPosts, bumpCards, dropFeedPost, dropPost, findPost, framedSince, keepHeld, markThread, pruneCards, stateCards, tailOpen, type ThreadPages, unpostCards } from '@/app/board/patch'
+import { appendPosts, bumpCards, dropFeedPost, dropPost, findPost, framedSince, keepHeld, leaveRemoved, markThread, pruneCards, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards } from '@/app/board/patch'
 import { everyThread, freshRound, sharedThreads } from '@/app/board/lists'
 import { ASKS_KEY, type GetAsksResponse } from '@/contracts/ask'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
 import type { GetFeedResponse } from '@/contracts/get-feed'
 import { getMine, getThread, viewThread } from '@/contracts/get-thread'
 import { getArchive } from '@/contracts/get-threads'
-import type { Board, BoardCounts, FeedPost, Post, ThreadCard } from '@/contracts/model'
+import type { Board, BoardCounts, BoardPostRemoved, FeedPost, Post, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { eventsPhaseAtom, holdTopic, onEvents } from '@/infra/events'
@@ -86,8 +86,12 @@ export function useListedBoard(slug: string) {
   return { board: query.data?.boards.find((item) => item.slug === slug) ?? null, loaded: !!query.data, failure: query.failure, retry: query.retry }
 }
 
+function withoutRemoved(cards: ThreadCard[]): ThreadCard[] {
+  return leaveRemoved(cards, removedIds)
+}
+
 function threadsQuery(board: string, listed: boolean, load: (board: string) => Promise<ThreadCard[]> = everyThread) {
-  return { queryKey: boardKeys.threads(board), queryFn: () => load(board), retry: retryUnlessMissing, retryOnMount: false, enabled: listed, ...FRAMED }
+  return { queryKey: boardKeys.threads(board), queryFn: () => load(board).then(withoutRemoved), retry: retryUnlessMissing, retryOnMount: false, enabled: listed, ...FRAMED }
 }
 
 function filled(board: string): boolean {
@@ -168,7 +172,7 @@ export function useArchive(board: string, on: boolean) {
 
 const ahead = new Map<string, Post[]>()
 const arrivals = new Map<number, number>()
-const removedIds = new Set<number>()
+const removedIds = new Map<number, Removal>()
 let frames = 0
 
 function aheadKey(board: string, slug: string): string {
@@ -301,9 +305,20 @@ function feedFrame(frame: ServerFrame): FeedPost | null {
   return frame
 }
 
-function removedFrame(frame: ServerFrame): number | null {
+function picturesOf(frame: BoardPostRemoved): number {
+  if (frame.images !== undefined) return frame.images
+  const post =
+    findPost(queryClient.getQueryData<ThreadPages>(boardKeys.thread(frame.board, frame.slug)), frame.postId) ??
+    queryClient.getQueryData<GetFeedResponse>(boardKeys.feed)?.posts.find((item) => item.postId === frame.postId)
+  return post?.images.length ?? 0
+}
+
+export function removedFrame(frame: ServerFrame): number | null {
   if (frame.type !== 'board_post_removed') return null
-  removedIds.add(frame.postId)
+  if (!removedIds.has(frame.postId)) {
+    removedIds.set(frame.postId, { frame, images: picturesOf(frame) })
+    queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), (cards) => unpostCards(cards, frame.postId, removedIds))
+  }
   queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, (data) => dropFeedPost(data, frame.postId))
   return frame.postId
 }
@@ -323,8 +338,6 @@ function threadFrame(board: string, slug: string, frame: ServerFrame) {
     queryClient.setQueryData<ThreadPages>(key, (data) => markThread(data, { closed: frame.closed }))
   }
   if (frame.type === 'board_post_removed') {
-    const post = findPost(queryClient.getQueryData<ThreadPages>(key), frame.postId)
-    if (post) queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(board), (cards) => unpostCards(cards, slug, post))
     dropAhead(board, slug, frame.postId)
     queryClient.setQueryData<ThreadPages>(key, (data) => dropPost(data, frame.postId))
   }
