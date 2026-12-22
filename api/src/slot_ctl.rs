@@ -123,6 +123,15 @@ struct Marks {
     running: Option<String>,
     replacing: Option<(chrono::DateTime<chrono::Utc>, Option<chrono::DateTime<chrono::Utc>>)>,
     runner_swap: Option<Instant>,
+    checking_live: bool,
+}
+
+pub(crate) struct CheckingLive(Arc<Ctl>);
+
+impl Drop for CheckingLive {
+    fn drop(&mut self) {
+        self.0.marks.lock().unwrap_or_else(|e| e.into_inner()).checking_live = false;
+    }
 }
 
 struct Running(Arc<Ctl>);
@@ -970,7 +979,7 @@ pub(crate) async fn follow_main(ctl: &Arc<Ctl>, latest: &str) -> Followed {
         return Followed::Idle;
     }
     let Ok(turn) = ctl.runs.clone().try_lock_owned() else { return Followed::Busy };
-    if ctl.running().is_some() {
+    if ctl.running().is_some() || !ctl.live_checked() {
         return Followed::Busy;
     }
     let disk = ctl.load();
@@ -1158,9 +1167,18 @@ impl Ctl {
         })
     }
 
+    pub(crate) fn checking_live(self: &Arc<Self>) -> CheckingLive {
+        self.marks.lock().unwrap_or_else(|e| e.into_inner()).checking_live = true;
+        CheckingLive(self.clone())
+    }
+
+    fn live_checked(&self) -> bool {
+        !self.marks.lock().unwrap_or_else(|e| e.into_inner()).checking_live
+    }
+
     pub(crate) fn deploys_idle(&self) -> bool {
         let Ok(_turn) = self.runs.clone().try_lock_owned() else { return false };
-        self.running().is_none() && !self.runner_swapping() && !self.beta_replacing(chrono::Utc::now(), crate::live_follow::REPLACE_GRACE_SECS)
+        self.running().is_none() && self.live_checked() && !self.runner_swapping() && !self.beta_replacing(chrono::Utc::now(), crate::live_follow::REPLACE_GRACE_SECS)
     }
 
     fn stats_url(&self) -> String {
@@ -1184,7 +1202,7 @@ pub(crate) async fn ask_stats(ctl: &Arc<Ctl>, version: &str, from: &str, sign_in
         return StatsAsked::Refused("runner is not configured".into());
     }
     let Ok(_turn) = ctl.runs.clone().try_lock_owned() else { return StatsAsked::Busy };
-    if ctl.running().is_some() {
+    if ctl.running().is_some() || !ctl.live_checked() {
         return StatsAsked::Busy;
     }
     let body = json!({ "version": version, "from": from, "sign_ins": sign_ins });

@@ -2804,16 +2804,14 @@ async fn live_get(client: &reqwest::Client, base: &str, path: &str) -> Result<re
     Ok(res)
 }
 
-async fn live_page<T, F: std::future::Future<Output = Result<T, String>>>(c: &LiveCfg, ask: impl Fn() -> F) -> Result<T, String> {
-    let tries = c.tries.clamp(1, LIVE_PAGE_TRIES);
-    let mut n = 1;
+async fn live_page<T, F: std::future::Future<Output = Result<T, String>>>(settle: Duration, spare: &mut u32, ask: impl Fn() -> F) -> Result<T, String> {
     loop {
         match ask().await {
-            Err(why) if n < tries => log::warn!("live check: {why}, try {n} of {tries}"),
+            Err(why) if *spare > 0 => log::warn!("live check: {why}, asked again, {spare} spare"),
             done => return done,
         }
-        n += 1;
-        tokio::time::sleep(c.settle).await;
+        *spare -= 1;
+        tokio::time::sleep(settle).await;
     }
 }
 
@@ -2825,12 +2823,13 @@ async fn first_board(client: &reqwest::Client, base: &str) -> Result<String, Str
 
 async fn live_smoke(client: &reqwest::Client, c: &LiveCfg) -> Result<(), String> {
     let base = c.live_url.as_str();
+    let mut spare = c.tries.clamp(1, LIVE_PAGE_TRIES) - 1;
     for path in ["/", "/news", "/api/news"] {
-        live_page(c, || live_get(client, base, path)).await?;
+        live_page(c.settle, &mut spare, || live_get(client, base, path)).await?;
     }
-    let slug = live_page(c, || first_board(client, base)).await?;
+    let slug = live_page(c.settle, &mut spare, || first_board(client, base)).await?;
     for path in [format!("/board/{slug}"), format!("/api/boards/{slug}/threads")] {
-        live_page(c, || live_get(client, base, &path)).await?;
+        live_page(c.settle, &mut spare, || live_get(client, base, &path)).await?;
     }
     Ok(())
 }
@@ -2933,6 +2932,7 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
     let extra = [diff.admin.then_some("admin"), diff.blog.then_some("blog")].into_iter().flatten().collect::<Vec<_>>();
     let with = if extra.is_empty() { String::new() } else { format!(" with {}", extra.join(" and ")) };
     app.slots.write_live(live_record("started", &version, &from, "", services.clone(), ("", "")));
+    let _checking = app.slots.checking_live();
     match crate::slot_ctl::run_live(&app.slots, &version, &from, diff.admin, diff.blog, false).await {
         Promoted::Busy => {
             app.slots.write_live(state);
@@ -2963,6 +2963,11 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
     for i in 0..app.cfg.live.tries.max(1) {
         if i > 0 {
             tokio::time::sleep(app.cfg.live.settle).await;
+        }
+        if let Some(on) = app.slots.slot_on("main").filter(|on| *on != version) {
+            let error = format!("{why}, not rolled back, main is on {on} by now");
+            app.slots.write_live(live_record("failed", &version, &from, &error, services, ("", "")));
+            return (format!("{version} failed its check ({why}), not rolled back, main is on {on} by now"), version, from, true);
         }
         back = crate::slot_ctl::run_live(&app.slots, &from, &version, diff.admin, diff.blog, true).await;
         if !matches!(back, Promoted::Busy) {
@@ -4827,7 +4832,7 @@ mod tests {
         beta_broken: Option<&'static str>,
         node: String,
         node_sticks: usize,
-        blips: Option<(&'static str, StatusCode, usize)>,
+        blips: Vec<(&'static str, StatusCode, usize)>,
         asked: Vec<String>,
     }
 
@@ -4884,7 +4889,7 @@ mod tests {
                 let hit = {
                     let mut f = s.lock().unwrap();
                     f.asked.push(path.clone());
-                    f.blips.as_mut().filter(|(p, _, left)| *p == path && *left > 0).map(|(_, code, left)| {
+                    f.blips.iter_mut().find(|(p, _, left)| *p == path && *left > 0).map(|(_, code, left)| {
                         *left -= 1;
                         *code
                     })
@@ -5514,7 +5519,7 @@ mod tests {
 
     async fn promote_with_blips(name: &str, path: &'static str, code: StatusCode, times: usize, settle: Duration) -> (Value, Vec<Value>, usize, Duration) {
         let fake = site("v902", "v901");
-        fake.lock().unwrap().blips = Some((path, code, times));
+        fake.lock().unwrap().blips = vec![(path, code, times)];
         let base = fake_site(fake.clone()).await;
         let (mut app, dir) = live_app(&fake, &base, name);
         let live = &mut Arc::get_mut(&mut app.cfg).unwrap().live;
@@ -5554,6 +5559,76 @@ mod tests {
         }
         let (status, runs, asked, _) = promote_with_blips("broken-body", "/live/api/boards", StatusCode::OK, usize::MAX, Duration::ZERO).await;
         assert_eq!((status["status"].as_str(), runs.len(), asked), (Some("rolled back v902 to v901 (/api/boards lists no board)"), 2, 3));
+    }
+
+    async fn checked_app(name: &str, blips: Vec<(&'static str, StatusCode, usize)>, settle: u64) -> (Arc<std::sync::Mutex<FakeSite>>, App, PathBuf) {
+        let fake = site("v902", "v901");
+        fake.lock().unwrap().blips = blips;
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, name);
+        let live = &mut Arc::get_mut(&mut app.cfg).unwrap().live;
+        live.tries = 24;
+        live.settle = Duration::from_millis(settle);
+        (fake, app, dir)
+    }
+
+    async fn first_news(fake: &Arc<std::sync::Mutex<FakeSite>>) {
+        while !fake.lock().unwrap().asked.iter().any(|p| p == "/live/news") {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn the_six_pages_share_two_spare_tries_so_a_flaky_version_rolls_back() {
+        let once = |pages: &[&'static str]| pages.iter().map(|p| (*p, StatusCode::BAD_GATEWAY, 1)).collect::<Vec<_>>();
+        for (pages, want) in [(2, "promoted v902 from v901"), (3, "rolled back v902 to v901 (/api/news answered 502)"), (6, "rolled back v902 to v901 (/api/news answered 502)")] {
+            let (_, app, dir) = checked_app(&format!("flaky-{pages}"), once(&LIVE_PAGES[..pages]), 0).await;
+            live_tick(&app, &mut ready("v902")).await;
+            assert_eq!(app.slots.live_status()["status"].as_str(), Some(want), "{pages} pages failed once");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn no_beta_deploy_or_stats_swap_starts_while_live_is_being_checked() {
+        let (fake, app, dir) = checked_app("check-holds", vec![("/live/news", StatusCode::BAD_GATEWAY, usize::MAX)], 100).await;
+        app.slots.set_follow(true);
+        let mut watch = ready("v902");
+        let rivals = async {
+            first_news(&fake).await;
+            let idle = app.slots.deploys_idle();
+            let beta = crate::slot_ctl::follow_main(&app.slots, "v903").await;
+            let stats = crate::slot_ctl::ask_stats(&app.slots, "v903", "v902", vec![]).await;
+            (idle, matches!(beta, crate::slot_ctl::Followed::Busy), matches!(stats, crate::slot_ctl::StatsAsked::Busy))
+        };
+        let (_, (idle, beta_waits, stats_waits)) = tokio::join!(live_tick(&app, &mut watch), rivals);
+        assert_eq!((idle, beta_waits, stats_waits), (false, true, true));
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("rolled back v902 to v901 (/news answered 502)"));
+        assert_eq!(fake.lock().unwrap().live, "v901");
+        assert!(app.slots.deploys_idle(), "the check lets go when it ends");
+        assert!(matches!(crate::slot_ctl::follow_main(&app.slots, "v903").await, crate::slot_ctl::Followed::Deployed(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_check_never_rolls_back_over_what_a_person_promoted_meanwhile() {
+        let (fake, app, dir) = checked_app("person-wins", vec![("/live/news", StatusCode::BAD_GATEWAY, usize::MAX)], 100).await;
+        let mut watch = ready("v902");
+        let person = async {
+            first_news(&fake).await;
+            crate::slot_ctl::run_live(&app.slots, "v903", "v902", false, false, false).await
+        };
+        let (_, done) = tokio::join!(live_tick(&app, &mut watch), person);
+        assert!(matches!(done, crate::slot_ctl::Promoted::Done));
+        let (live, runs) = {
+            let f = fake.lock().unwrap();
+            (f.live.clone(), f.runs.len())
+        };
+        assert_eq!((live.as_str(), runs), ("v903", 2));
+        let s = app.slots.live_status();
+        assert_eq!(s["status"].as_str(), Some("v902 failed its check (/news answered 502), not rolled back, main is on v903 by now"));
+        assert_eq!((s["last"]["action"].as_str(), s["last"]["version"].as_str()), (Some("failed"), Some("v902")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
