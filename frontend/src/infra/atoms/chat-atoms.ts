@@ -19,7 +19,7 @@ import { noticeVpn, VPN_WORDS } from '@/infra/vpn';
 import { fromWire } from '@/infra/chat-wire';
 import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } from '@/infra/composer-state';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
-import { lockedLine, lockedLines, type SealedState } from '@/infra/shield/dm-logic';
+import { lockedLine, type SealedState } from '@/infra/shield/dm-logic';
 import { BOX_REST_MS, type BoxedLine, type FailedLine, keepFailed, moveFailed, nextTurn, stillHolds, takeFailed, typedSince } from '@/infra/failed-lines';
 import { holdsKey, keepKey, letGo, type SendKey, sendKey, takeKey } from '@/infra/send-key';
 import type { SealedMedia } from '@/infra/shield/inner';
@@ -201,6 +201,13 @@ export function serverChat(server: string): ChatRoom {
   }
   return room;
 }
+
+const shutLine = (line: ChatLine): ChatLine => {
+  const shut = lockedLine(line);
+  return shut !== line && line.reply ? { ...shut, quotes: line.reply.id } : shut;
+};
+
+const shutLines = (lines: ChatLine[]) => (lines.some((l) => shutLine(l) !== l) ? lines.map(shutLine) : lines);
 
 export class ChatRoom {
   readonly key: string;
@@ -540,15 +547,15 @@ export class ChatRoom {
   }
 
   private openNow(line: ChatLine): ChatLine {
-    return store.get(shieldStateAtom) === 'ready' ? line : lockedLine(line);
+    return store.get(shieldStateAtom) === 'ready' ? line : shutLine(line);
   }
 
   relock() {
-    store.set(this.linesAtom, lockedLines(store.get(this.linesAtom)));
+    store.set(this.linesAtom, shutLines(store.get(this.linesAtom)));
     const results = store.get(this.resultsAtom);
-    if (results) store.set(this.resultsAtom, lockedLines(results));
-    if (this.savedTail) this.savedTail = lockedLines(this.savedTail);
-    for (const [key, tail] of this.tails) this.tails.set(key, lockedLines(tail));
+    if (results) store.set(this.resultsAtom, shutLines(results));
+    if (this.savedTail) this.savedTail = shutLines(this.savedTail);
+    for (const [key, tail] of this.tails) this.tails.set(key, shutLines(tail));
   }
 
   deleteOwn(line: ChatLine) {

@@ -329,7 +329,171 @@ test('unlocking again brings back the quote of a line that is not loaded', async
   assert.equal(JSON.stringify(one.lines()).includes('word'), false)
   await one.shield.unlockShield(ANN.phrase)
   await all(one)
-  assert.equal(one.line(PAGE + 5)?.reply?.text, 'the first word')
+  await until(() => one.line(PAGE + 5)?.reply?.text === 'the first word', 'the quote never came back')
+})
+
+const plain = (id: number, from: typeof ANN, to: typeof ANN, text: string) => void mail.push({ id, from: from.name, to: to.name, text, at: Date.now() })
+const told = (tab: Tab, id: number) => {
+  const said: string[] = []
+  tab.store.sub(tab.dms.dmThreadsAtom, () => {
+    const reply = tab.line(id)?.reply
+    const now = reply ? (reply.gone ? 'deleted' : (reply.text ?? 'nothing yet')) : ''
+    if (now && said.at(-1) !== now) said.push(now)
+  })
+  return said
+}
+const allOpen = (tab: Tab) => until(() => tab.lines().length > 0 && tab.lines().every((l) => !l.sealed || l.lock === 'ok'), () => `not open: ${tab.texts().join()}`)
+const LAST = PAGE + 5
+const longThread = async (quotes: number, first: () => unknown = () => say(1, BEN, ANN, textInner('the first word'))) => {
+  mail = []
+  await first()
+  for (let id = 2; id < LAST; id++) await say(id, BEN, ANN, textInner(`word ${id}`))
+  await say(LAST, ANN, BEN, textInner('the answer', { reply: { id: quotes } }))
+}
+const firstUnlock = async (watch: number) => {
+  const tab = await open()
+  assert.equal(tab.state(), 'locked')
+  const said = told(tab, watch)
+  assert.equal(await tab.shield.unlockShield(ANN.phrase), 'ok')
+  return { tab, said }
+}
+
+test('the first unlock shows the words a line quotes, and never calls them deleted', async () => {
+  const { tab, said } = await firstUnlock(2)
+  await opened(tab)
+  assert.deepEqual(said, ['hello from ben'])
+  assert.equal(tab.line(2)?.reply?.from, 'ben')
+})
+
+test('the first unlock shows a quoted voice message as one', async () => {
+  mail = []
+  await say(1, BEN, ANN, textInner('', { audio: { ...PICTURE, mime: 'audio/webm', duration_ms: 1000, peaks: [] } }))
+  await say(2, ANN, BEN, textInner('heard', { reply: { id: 1 } }))
+  const { tab } = await firstUnlock(2)
+  await allOpen(tab)
+  assert.equal(tab.line(2)?.reply?.audio, true)
+})
+
+for (const [name, first] of [
+  ['private', undefined],
+  ['from before private messages', () => plain(1, BEN, ANN, 'the first word')]
+] as const)
+  test(`a quote of an older message that is not loaded comes in on its own: ${name}`, async () => {
+    await longThread(1, first)
+    const asked: string[] = []
+    const gates: (() => void)[] = []
+    hold = (url, method) => (method === 'GET' && url === '/api/dm/ben?before=2' ? new Promise<void>((done) => (asked.push(url), gates.push(done))) : null)
+    const { tab, said } = await firstUnlock(LAST)
+    await allOpen(tab)
+    await until(() => asked.length === 1, 'never asked')
+    assert.equal(tab.line(LAST)?.text, 'the answer')
+    assert.deepEqual(tab.line(LAST)?.reply, { id: 1, waiting: true })
+    gates.forEach((go) => go())
+    await until(() => tab.line(LAST)?.reply?.text === 'the first word', 'the quote never came')
+    assert.deepEqual(said, ['nothing yet', 'the first word'])
+    assert.equal(tab.line(LAST)?.reply?.from, 'ben')
+    assert.equal(tab.line(1), undefined)
+    assert.equal(asked.length, 1)
+  })
+
+test('one older page answers every quote it holds', async () => {
+  mail = []
+  for (let id = 1; id <= PAGE + 1; id++) await say(id, BEN, ANN, textInner(`word ${id}`))
+  for (let id = PAGE + 2; id <= PAGE * 2; id++) await say(id, ANN, BEN, textInner('answer', { reply: { id: PAGE * 2 - id + 1 } }))
+  const asked: string[] = []
+  hold = (url) => (url.startsWith('/api/dm/ben?before=') ? (asked.push(url), null) : null)
+  const { tab } = await firstUnlock(PAGE + 2)
+  await allOpen(tab)
+  await until(() => tab.lines().every((l) => !l.reply || !!l.reply.text), 'not every quote came')
+  assert.ok(tab.lines().every((l) => !l.reply || l.reply.text === `word ${l.reply.id}`))
+  assert.equal(asked.length, 1)
+})
+
+test('a quoted message that really was deleted says so', async () => {
+  mail = mail.filter((l) => l.id !== 1)
+  mail.unshift({ ...(await say(9, BEN, ANN, textInner('older'))), id: 0 })
+  mail = mail.filter((l) => l.id !== 9)
+  let asked = 0
+  hold = (url) => (url.startsWith('/api/dm/ben?before=') ? (asked++, null) : null)
+  const { tab, said } = await firstUnlock(2)
+  await allOpen(tab)
+  assert.deepEqual(said, ['deleted'])
+  assert.equal(asked, 0)
+  kept.clear()
+  disk = new Map()
+  await longThread(1, () => say(0, BEN, ANN, textInner('older')))
+  const far = await firstUnlock(LAST)
+  await until(() => !!far.tab.line(LAST)?.reply?.gone, 'never said deleted')
+})
+
+test('a quoted message deleted while it is being asked for says so', async () => {
+  await longThread(1)
+  const gates: (() => void)[] = []
+  hold = (url) => (url === '/api/dm/ben?before=2' ? new Promise<void>((done) => gates.push(done)) : null)
+  const { tab } = await firstUnlock(LAST)
+  await allOpen(tab)
+  await until(() => gates.length === 1, 'never asked')
+  await tab.dms.deleteDm('ben', { id: 1, from: 'ben', text: '', at: 1, images: [] })
+  gates.forEach((go) => go())
+  await settle(200)
+  assert.deepEqual(tab.line(LAST)?.reply, { id: 1, gone: true })
+  assert.equal([...disk.get('cache')!.keys()].some((key) => /:0*1$/.test(key)), false)
+})
+
+test('a quoted message that cannot be opened is not called deleted', async () => {
+  mail[0] = { ...mail[0]!, sealed: { ...(mail[0]!.sealed as Row), ct: 'AAAA' } }
+  const { tab, said } = await firstUnlock(2)
+  await until(() => tab.line(1)?.lock === 'bad' && tab.line(2)?.lock === 'ok', 'not read')
+  assert.deepEqual(tab.line(2)?.reply, { id: 1, from: 'ben' })
+  assert.equal(said.includes('deleted'), false)
+})
+
+test('a quote that cannot be asked for is not called deleted, and comes with the next line', async () => {
+  await longThread(1)
+  let down = true
+  const real = globalThis.fetch
+  globalThis.fetch = ((url: string, init?: RequestInit) => (down && String(url).endsWith('/api/dm/ben?before=2') ? Promise.reject(new TypeError('offline')) : real(url, init))) as typeof fetch
+  try {
+    const { tab, said } = await firstUnlock(LAST)
+    await allOpen(tab)
+    await settle(200)
+    assert.deepEqual(tab.line(LAST)?.reply, { id: 1, waiting: true })
+    down = false
+    tab.dms.append('ben', tab.dms.lineOf((await say(LAST + 1, BEN, ANN, textInner('later'))) as never))
+    await tab.crypto.openThread('ben')
+    await until(() => tab.line(LAST)?.reply?.text === 'the first word', 'the quote never came')
+    assert.equal(said.includes('deleted'), false)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test('a quote still being asked for stays closed after a lock, and never reaches another account', async () => {
+  await longThread(1)
+  const gates: (() => void)[] = []
+  hold = (url) => (url === '/api/dm/ben?before=2' ? new Promise<void>((done) => gates.push(done)) : null)
+  const { tab } = await firstUnlock(LAST)
+  await allOpen(tab)
+  await until(() => gates.length === 1, 'never asked')
+  await tab.shield.lockShield()
+  gates.forEach((go) => go())
+  await settle(200)
+  assert.equal(JSON.stringify(tab.lines()).includes('the first word'), false)
+  hold = null
+  await tab.shield.unlockShield(ANN.phrase)
+  await until(() => tab.line(LAST)?.reply?.text === 'the first word', 'never came back')
+  await tab.shield.lockShield()
+  gates.length = 0
+  hold = (url) => (url === '/api/dm/ben?before=2' ? new Promise<void>((done) => gates.push(done)) : null)
+  await tab.shield.unlockShield(ANN.phrase)
+  await until(() => gates.length === 1, 'never asked again')
+  await tab.auth.logout()
+  cookie = CAT
+  await tab.auth.login('cat', 'password')
+  await until(() => tab.store.get(tab.auth.myIdAtom) === CAT.id, 'cat never came in')
+  gates.forEach((go) => go())
+  await settle(200)
+  assert.equal(JSON.stringify([tab.lines(), tab.last()]).includes('the first word'), false)
 })
 
 test('unlocking again opens every line in every tab that was open', async () => {

@@ -8,11 +8,12 @@ import { codeFree } from '@/infra/code-text';
 import { firstLink } from '@/infra/link-embed';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
 import { b64u } from '@/infra/shield/codec';
-import { fitBlobs, KEYS_CHANGED, keysChangedOf, mentionsOf, midOf, seenAdd, seenCheck, SKEW_MS } from '@/infra/shield/dm-logic';
+import { fitBlobs, KEYS_CHANGED, keysChangedOf, mentionsOf, midOf, type SealedState, seenAdd, seenCheck, SKEW_MS } from '@/infra/shield/dm-logic';
 import { cacheAll, cacheDel, cacheGet, cachePut, dmPlace, keepSeen, markVerified, pinPeer, seenBook } from '@/infra/shield/dm-store';
 import { openDm as openEnvelope, sealDm } from '@/infra/shield/envelope';
 import { controlInner, type EmbedCard, type Inner, type MediaRef, textInner } from '@/infra/shield/inner';
 import { fromWire, type PublicKey } from '@/infra/shield/keys';
+import type { Signer } from '@/infra/shield/primitives';
 import { parseLocalSearch, searchLocal } from '@/infra/shield/search';
 import { blobsOf, mediaOf } from '@/infra/shield/shown';
 import { store } from '@/infra/store';
@@ -96,6 +97,7 @@ export async function sendSealed(name: string, text: string, reply: number | nul
     const answer = await api.sendSealedDm(name, sealed, blobsOf(inner), key, as);
     await remember(name, answer.id, answer.at, midOf(answer.sealed) ?? sealed.mid, inner);
     append(name, { ...lineOf(answer), ...unlessLocked({ ...(await shownOf(name, inner, signer.userId)), lock: 'ok' }) });
+    void fillQuotes(name);
     return null;
   } catch (err) {
     if (err instanceof ApiError) writerChanged(err.data);
@@ -213,15 +215,40 @@ function senderKeyFor(name: string) {
   };
 }
 
+type Quotable = Pick<Inner, 'text' | 'images' | 'video' | 'audio'>;
+
+const quoteFrom = (id: number, from: string, { text, images, video, audio }: Quotable): DmReply => ({
+  id,
+  from,
+  text: text.slice(0, QUOTE_CHARS),
+  images: images.length,
+  video: !!video?.poster,
+  audio: !!audio
+});
+
+async function quoteIn(name: string, line: DmLine, keep: boolean): Promise<DmReply> {
+  const { id, from } = line;
+  if (!line.sealed || line.lock === 'ok') return { id, from, text: line.text.slice(0, QUOTE_CHARS), images: line.images.length, video: !!line.video, audio: !!line.audio };
+  const read = await readInner(name, line, keep).catch(() => null);
+  return read && 'inner' in read && read.inner ? quoteFrom(id, from, read.inner) : { id, from };
+}
+
+function isWhole(name: string, id: number): boolean {
+  const thread = store.get(dmThreadsAtom)[name];
+  return !!thread?.loaded && thread.seam === undefined && (thread.start || id >= (thread.lines[0]?.id ?? Infinity));
+}
+
 async function quoteOf(name: string, id: number): Promise<DmReply> {
-  const there = store.get(dmThreadsAtom)[name]?.lines.find((l) => l.id === id);
-  if (there && (!there.lock || there.lock === 'ok'))
-    return { id, from: there.from, text: there.text.slice(0, QUOTE_CHARS), images: there.images.length, video: !!there.video, audio: !!there.audio };
+  const there = lineIn(name, id);
+  if (there) {
+    const quote = await quoteIn(name, there, true);
+    return lineIn(name, id) ? quote : { id, gone: true };
+  }
   const place = placeOf(name);
   const cache = shieldCacheKey();
   const hit = place && cache ? await cacheGet(cache, place, id).catch(() => null) : null;
-  if (!hit) return { id, gone: true };
-  return { id, from: hit.from === store.get(myIdAtom) ? (store.get(meAtom) ?? '') : name, text: hit.inner.text.slice(0, QUOTE_CHARS), images: hit.inner.images.length };
+  if (hit) return quoteFrom(id, hit.from === store.get(myIdAtom) ? (store.get(meAtom) ?? '') : name, hit.inner);
+  return isWhole(name, id) ? { id, gone: true } : { id, waiting: true };
 }
 
 async function shownOf(name: string, inner: Inner, from: string): Promise<Partial<DmLine>> {
@@ -247,7 +274,9 @@ async function openLine(name: string, line: DmLine): Promise<Partial<DmLine> | n
   return shown && unlessLocked(shown);
 }
 
-async function readLine(name: string, line: DmLine): Promise<Partial<DmLine> | null> {
+type Read = { lock: SealedState } | { inner: Inner | null; from: string; skew: boolean };
+
+async function readInner(name: string, line: DmLine, keep = true): Promise<Read | null> {
   if (!line.sealed) return null;
   const me = store.get(meAtom);
   const myId = store.get(myIdAtom);
@@ -257,13 +286,13 @@ async function readLine(name: string, line: DmLine): Promise<Partial<DmLine> | n
   const peerId = peerIdOf(name);
   if (!peerId) return null;
   const place = dmPlace(myId, peerId);
-  const rowFrom = line.from === me ? myId : peerId;
+  const from = line.from === me ? myId : peerId;
   const mid = (line.sealed as { mid?: unknown }).mid;
   if (!line.notice) {
     const hit = await cacheGet(cache, place, line.id).catch(() => null);
-    if (hit && hit.mid === mid && hit.from === rowFrom) return { ...withoutHiddenCard(line, await shownOf(name, hit.inner, rowFrom)), lock: 'ok' };
+    if (hit && hit.mid === mid && hit.from === from) return { inner: hit.inner, from, skew: false };
   }
-  const opened = await openEnvelope(line.sealed, { me: signer, thread: [myId, peerId], rowFrom, senderKey: senderKeyFor(name) });
+  const opened = await openEnvelope(line.sealed, { me: signer, thread: [myId, peerId], rowFrom: from, senderKey: senderKeyFor(name) });
   if (opened.state !== 'ok') return { lock: opened.state };
   const book = await seenBook(opened.from);
   const seen = seenCheck(book, opened.mid, line.id);
@@ -273,14 +302,21 @@ async function readLine(name: string, line: DmLine): Promise<Partial<DmLine> | n
     seenAdd(book, opened.mid, line.id);
     void keepSeen(opened.from, book);
   }
-  const skew = Math.abs(opened.ts - line.at) > SKEW_MS ? { skew: true } : {};
+  const skew = Math.abs(opened.ts - line.at) > SKEW_MS;
   if (line.notice) {
     const want = line.notice === 'shield_on' ? 'on' : 'off';
-    return opened.inner.kind === 'control' && opened.inner.control?.shield === want ? { lock: 'ok', ...skew } : { lock: 'bad' };
+    return opened.inner.kind === 'control' && opened.inner.control?.shield === want ? { inner: null, from, skew } : { lock: 'bad' };
   }
   if (opened.inner.kind !== 'text') return { lock: 'bad' };
-  await cachePut(cache, place, { id: line.id, from: rowFrom, at: line.at, mid: opened.mid, inner: opened.inner }).catch(() => undefined);
-  return { ...withoutHiddenCard(line, await shownOf(name, opened.inner, rowFrom)), lock: 'ok', ...skew };
+  if (keep) await cachePut(cache, place, { id: line.id, from, at: line.at, mid: opened.mid, inner: opened.inner }).catch(() => undefined);
+  return { inner: opened.inner, from, skew };
+}
+
+async function readLine(name: string, line: DmLine): Promise<Partial<DmLine> | null> {
+  const read = await readInner(name, line);
+  if (!read || 'lock' in read) return read;
+  const { inner, from, skew } = read;
+  return { ...(inner ? withoutHiddenCard(line, await shownOf(name, inner, from)) : {}), lock: 'ok', ...(skew ? { skew } : {}) };
 }
 
 export async function openLast(name: string, line: DmLine) {
@@ -295,11 +331,7 @@ export async function openLast(name: string, line: DmLine) {
 function patchOpened(name: string, id: number, shown: Partial<DmLine>) {
   const { text = '', mentions, lock } = shown;
   const words = { text, lock, ...(mentions ? { mentions } : {}) };
-  patchLine(name, id, (l) => {
-    const next = { ...l, ...(l.sealed === true && l.lock === 'locked' ? words : shown) };
-    if (next.lock !== 'locked') delete next.quotes;
-    return next;
-  });
+  patchLine(name, id, (l) => ({ ...l, ...(l.sealed === true && l.lock === 'locked' ? words : shown) }));
 }
 
 const shut = (line: DmLine) => !!line.sealed && (line.lock === 'pending' || (store.get(shieldStateAtom) === 'ready' && line.lock === 'locked'));
@@ -307,41 +339,60 @@ const shut = (line: DmLine) => !!line.sealed && (line.lock === 'pending' || (sto
 const lineIn = (name: string, id: number) => store.get(dmThreadsAtom)[name]?.lines.find((l) => l.id === id);
 
 async function pageWith(name: string, id: number, page: DmLine[]): Promise<DmLine[]> {
-  return page.some((l) => l.id === id) ? page : (await api.dmThread(name, id + 1)).lines.map(lineOf);
+  const holds = page.length > 0 && page[0]!.id <= id && id <= page.at(-1)!.id;
+  return holds ? page : (await api.dmThread(name, id + 1)).lines.map(lineOf);
 }
 
-const opening = new Map<string, Promise<void>>();
+const waitingIn = (name: string) => (store.get(dmThreadsAtom)[name]?.lines ?? []).filter((l) => l.reply?.waiting);
 
-function openOne(name: string, line: DmLine): Promise<void> {
-  const key = `${name}:${line.id}`;
-  const going = opening.get(key);
-  if (going) return going;
-  const work = (async () => {
-    await openQuoted(name, line).catch(() => undefined);
-    const shown = await openLine(name, line);
-    if (!shown) return;
-    patchOpened(name, line.id, shown);
-    const dm = find(name);
-    if (dm?.last?.id === line.id) store.set(dmsAtom, store.get(dmsAtom).map((d) => (d === dm ? { ...d, last: { ...dm.last!, ...shown } } : d)));
-  })().finally(() => opening.delete(key));
-  opening.set(key, work);
-  return work;
+const filling = new Map<string, Signer>();
+
+async function fillQuotes(name: string): Promise<void> {
+  const signer = shieldSigner();
+  if (!signer || filling.get(name) === signer) return;
+  filling.set(name, signer);
+  let page: DmLine[] = [];
+  try {
+    for (;;) {
+      const id = waitingIn(name)
+        .map((l) => l.reply!.id)
+        .reduce((top, one) => Math.max(top, one), -1);
+      if (id < 0) return;
+      let quote = await quoteOf(name, id);
+      if (quote.waiting) {
+        page = await pageWith(name, id, page);
+        if (shieldSigner() !== signer) return;
+        const line = page.find((l) => l.id === id);
+        quote = line ? await quoteIn(name, line, false) : { id, gone: true };
+      }
+      if (shieldSigner() !== signer) return;
+      for (const l of waitingIn(name)) if (l.reply!.id === id) patchLine(name, l.id, (now) => ({ ...now, reply: quote }));
+    }
+  } catch {
+  } finally {
+    if (filling.get(name) === signer) filling.delete(name);
+  }
 }
 
-async function openQuoted(name: string, { id, quotes }: DmLine): Promise<void> {
-  if (quotes === undefined || quotes >= id || store.get(shieldStateAtom) !== 'ready') return;
-  const there = lineIn(name, quotes);
-  if (there) return shut(there) ? openOne(name, there) : undefined;
-  const line = (await pageWith(name, quotes, [])).find((l) => l.id === quotes);
-  if (line) await openLine(name, line);
-}
+const opening = new Set<string>();
 
 export async function openThread(name: string): Promise<void> {
   const todo = (store.get(dmThreadsAtom)[name]?.lines ?? []).filter(shut).reverse();
   for (const line of todo) {
-    if (opening.has(`${name}:${line.id}`) || lineIn(name, line.id)?.lock === 'ok') continue;
-    await openOne(name, line);
+    const key = `${name}:${line.id}`;
+    if (opening.has(key)) continue;
+    opening.add(key);
+    try {
+      const shown = await openLine(name, line);
+      if (!shown) continue;
+      patchOpened(name, line.id, shown);
+      const dm = find(name);
+      if (dm?.last?.id === line.id) store.set(dmsAtom, store.get(dmsAtom).map((d) => (d === dm ? { ...d, last: { ...dm.last!, ...shown } } : d)));
+    } finally {
+      opening.delete(key);
+    }
   }
+  void fillQuotes(name);
 }
 
 export async function openHits(): Promise<void> {
