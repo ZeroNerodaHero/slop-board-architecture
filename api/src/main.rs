@@ -504,9 +504,16 @@ pub(crate) async fn ready_health(mut redis: timings::Redis) -> Response {
     (status, Json(body)).into_response()
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
     heap::return_big_buffers();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("Failed building the Runtime")
+        .block_on(run_role())
+}
+
+async fn run_role() {
     timings::init_logging();
 
     if env::args().nth(1).as_deref() == Some("monitor") {
