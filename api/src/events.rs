@@ -60,16 +60,25 @@ fn may_watch(gate: Option<&GroupGate>, account: Option<Uuid>, admins: &[Uuid]) -
     }
 }
 
-fn only_of(field: Option<String>) -> Option<Vec<Uuid>> {
-    field.map(|only| serde_json::from_str(&only).unwrap_or_default())
+#[derive(Default)]
+struct Audience {
+    only: Option<HashSet<Uuid>>,
+    except: HashSet<Uuid>,
+}
+
+impl Audience {
+    fn of(only: Option<String>, except: Option<String>) -> Self {
+        let ids = |field: String| serde_json::from_str(&field).unwrap_or_default();
+        Self { only: only.map(ids), except: except.map(ids).unwrap_or_default() }
+    }
+
+    fn has(&self, account: Option<Uuid>) -> bool {
+        self.only.as_ref().is_none_or(|only| account.is_some_and(|id| only.contains(&id))) && !account.is_some_and(|id| self.except.contains(&id))
+    }
 }
 
 fn parse_ids(raw: &str) -> Vec<i64> {
     raw.split(',').filter_map(|id| id.parse().ok()).collect()
-}
-
-fn hears(only: Option<&[Uuid]>, account: Option<Uuid>) -> bool {
-    only.is_none_or(|only| account.is_some_and(|id| only.contains(&id)))
 }
 
 fn regate_around(what: &str) -> (bool, bool) {
@@ -363,11 +372,11 @@ impl Registry {
         e.name
     }
 
-    fn tell_topic(&self, topic: &str, out: Out, only: Option<&[Uuid]>) {
+    fn tell_topic(&self, topic: &str, out: Out, to: &Audience) {
         let f = frame_of(&out);
         let s = self.lock();
         for id in s.watchers.get(topic).into_iter().flatten() {
-            if let Some(e) = s.by_id.get(id).filter(|e| hears(only, e.account)) {
+            if let Some(e) = s.by_id.get(id).filter(|e| to.has(e.account)) {
                 e.put_frame(f.clone());
             }
         }
@@ -653,8 +662,8 @@ impl Gateway {
         }
     }
 
-    async fn tell_topic(&self, topic: &str, out: Out, only: Option<&[Uuid]>) {
-        self.registry.tell_topic(topic, out, only);
+    async fn tell_topic(&self, topic: &str, out: Out, to: &Audience) {
+        self.registry.tell_topic(topic, out, to);
     }
 
     async fn group_gate(&self, group: &str, accounts: &[Uuid]) -> Option<GroupGate> {
@@ -939,12 +948,12 @@ impl Gateway {
                         _ => None,
                     })
                     .unwrap_or_default();
-                let only = only_of(entry.get("only"));
+                let to = Audience::of(entry.get("only"), entry.get("except"));
                 let (before, after) = regate_around(&what);
                 if before {
                     self.regate(&name, None).await;
                 }
-                self.tell_topic(&format!("{GROUP_TOPIC}{name}"), Out::Group { group: name.clone(), what, data }, only.as_deref()).await;
+                self.tell_topic(&format!("{GROUP_TOPIC}{name}"), Out::Group { group: name.clone(), what, data }, &to).await;
                 if after {
                     self.regate(&name, None).await;
                 }
@@ -976,7 +985,7 @@ impl Gateway {
                     _ => Out::BoardThreadState { data },
                 };
                 for topic in board_topics(&kind, &board, &slug) {
-                    self.tell_topic(&topic, out.clone(), None).await;
+                    self.tell_topic(&topic, out.clone(), &Audience::default()).await;
                 }
             }
             "call" => {
@@ -1249,7 +1258,7 @@ mod tests {
         data.insert("slug".into(), Value::String("t".into()));
         data.insert("archived".into(), Value::Bool(true));
         for topic in board_topics("board_thread_state", "b", "t") {
-            registry.tell_topic(&topic, Out::BoardThreadState { data: data.clone() }, None);
+            registry.tell_topic(&topic, Out::BoardThreadState { data: data.clone() }, &Audience::default());
         }
         let got: Vec<bool> = heard.iter_mut().map(|rx| rx.try_recv().is_ok()).collect();
         assert_eq!(got, [true, true, false]);
@@ -1272,7 +1281,7 @@ mod tests {
             serde_json::json!({ "type": "board_counts", "board": "b", "threads": 3, "posts": 40, "images": 12, "archived": 7, "at": 1000 })
         );
         for topic in board_topics("board_counts", "b", "") {
-            registry.tell_topic(&topic, out.clone(), None);
+            registry.tell_topic(&topic, out.clone(), &Audience::default());
         }
         let got: Vec<bool> = heard.iter_mut().map(|rx| rx.try_recv().is_ok()).collect();
         assert_eq!(got, [true, false]);
@@ -1416,17 +1425,19 @@ mod tests {
     #[test]
     fn a_fact_kept_to_some_is_heard_by_them_alone() {
         let (seer, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
-        assert_eq!(only_of(None), None);
-        assert_eq!(only_of(Some(json!([seer]).to_string())), Some(vec![seer]));
-        assert_eq!(only_of(Some("[]".into())), Some(vec![]));
-        assert_eq!(only_of(Some("not json".into())), Some(vec![]), "an audience that cannot be read is nobody");
+        let ids = Some(json!([seer]).to_string());
         for who in [None, Some(seer), Some(other)] {
-            assert!(hears(None, who), "{who:?}");
-            assert!(!hears(Some(&[]), who), "{who:?}");
+            assert!(Audience::of(None, None).has(who), "{who:?}");
+            assert!(!Audience::of(Some("[]".into()), None).has(who), "{who:?}");
+            assert!(!Audience::of(Some("not json".into()), None).has(who), "an audience that cannot be read is nobody");
         }
-        assert!(hears(Some(&[seer]), Some(seer)));
-        assert!(!hears(Some(&[seer]), Some(other)));
-        assert!(!hears(Some(&[seer]), None), "nobody signed out hears a kept fact");
+        let kept = Audience::of(ids.clone(), None);
+        assert!(kept.has(Some(seer)));
+        assert!(!kept.has(Some(other)));
+        assert!(!kept.has(None), "nobody signed out hears a kept fact");
+        let rest = Audience::of(None, ids);
+        assert!(!rest.has(Some(seer)), "someone told on their own is not told twice");
+        assert!(rest.has(Some(other)) && rest.has(None));
     }
 
     #[test]
@@ -1447,10 +1458,10 @@ mod tests {
             data.insert("channel".into(), Value::String("staff".into()));
             Out::Group { group: "vip-0001".into(), what: what.to_owned(), data }
         };
-        registry.tell_topic(topic, fact("voice"), Some(&[seer]));
+        registry.tell_topic(topic, fact("voice"), &Audience::of(Some(json!([seer]).to_string()), None));
         let got: Vec<bool> = heard.iter_mut().map(|rx| rx.try_recv().is_ok()).collect();
         assert_eq!(got, [true, false, false], "a kept channel's fact");
-        registry.tell_topic(topic, fact("voice_left"), None);
+        registry.tell_topic(topic, fact("voice_left"), &Audience::default());
         let got: Vec<bool> = heard.iter_mut().map(|rx| rx.try_recv().is_ok()).collect();
         assert_eq!(got, [true, true, true], "an open channel's fact");
     }

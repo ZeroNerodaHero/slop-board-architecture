@@ -1124,13 +1124,13 @@ the cap. Every way a channel is made after the group's first two comes through h
 between their lines in this channel (docs/groups.md), 0 (off) to an hour; beside a role's
 cooldown, the line waits for whichever is longer, and the owners, the channels power and a
 site admin wait for nobody. The channels power, and a member. → `{ cooldown }`, and a
-`channel_cooldown` fact (`channel`, `cooldown`) to every room open.
+`channel_cooldown` fact (`channel`, `cooldown`) to every open room that sees the channel.
 
 `async fn reorder_channels`: `PUT /api/groups/:group/channels` `{ order: [name, …] }`: the channels in this order, from
 the top. The channels power, and a member. Every name must be a channel of the server, once;
 a channel not named (one added since the page read the list) keeps its place after the
-named ones. → `{ order }`, the whole list as it now stands, which the `channel_order` fact
-carries too. 400 for a name that is not a channel or a name twice, 403 without the power.
+named ones. → `{ order }`, the whole list as it now stands; the `channel_order` fact carries
+the channels each person sees (`tell_order`). 400 for a name that is not a channel or a name twice, 403 without the power.
 
 `async fn edit_channel`: `PUT /api/groups/:group/channels/:channel` `{ name?, about? }`: the channel is called `name`
 from now on, and its line about it is `about`; either may be left out, not both. Who made the
@@ -1142,12 +1142,13 @@ keys cascade), the inbox rows for its lines (`notifications.channel`) and the li
 search (`chat_lines.channel`); then the chat's stream in redis is renamed, so the history reads
 on, and whoever sits in a voice one is seated under the new name. → the channel as the room
 lists it; a `channel_renamed` fact (`channel` the old name, `name` the new) when the name
-changed, then a `channel_about` fact (`channel`, `about`) when the line did, to every room
-open. A page on the channel moves to the new address. Nothing changed is 200 and nothing.
+changed, then a `channel_about` fact (`channel`, `about`) when the line did, to every open
+room that sees the channel. A page on the channel moves to the new address. Nothing changed is 200 and nothing.
 
 `async fn delete_channel`: `DELETE /api/groups/:group/channels/:channel`: who made the channel, who made the server,
 or an admin. The home channel (`general`, under whatever name it has now) stays, and so does
-the server's last voice channel.
+the server's last voice channel. The `unchannel` fact goes to who saw the channel, read from the
+roles it was kept to, which go in the same transaction (`seers_by_role`).
 
 `pub`: The channels of `server` this account has muted (docs/notifications.md): none of their
 lines is a row in its inbox. In the room's answer, so the list can say so. Empty for nobody.

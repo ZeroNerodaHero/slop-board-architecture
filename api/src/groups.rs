@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
@@ -491,6 +491,90 @@ pub(crate) async fn tell(s: &AppState, group: &str, what: &str, data: Value) {
     presence::publish_group(&mut s.redis.clone(), group, what, &data).await;
 }
 
+pub(crate) async fn tell_channel(s: &AppState, server: &str, channel: &str, what: &str, data: Value) {
+    let only = crate::voice::seers_of(s, server, channel, None).await;
+    tell_only(s, server, what, data, only).await;
+}
+
+async fn tell_only(s: &AppState, server: &str, what: &str, data: Value, only: Result<Option<Vec<Uuid>>, sqlx::Error>) {
+    let only = only.unwrap_or_else(|e| {
+        log::warn!("{server}: cannot read who hears of {what}: {e}");
+        Some(Vec::new())
+    });
+    match only {
+        Some(only) => presence::publish(&mut s.redis.clone(), &crate::voice::kept_fact(server, what, &data, &only)).await,
+        None => tell(s, server, what, data).await,
+    }
+}
+
+async fn seers_by_role(s: &AppState, server: &str, roles: &[Uuid]) -> Result<Option<Vec<Uuid>>, sqlx::Error> {
+    if roles.is_empty() {
+        return Ok(None);
+    }
+    let mut seers: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT m.user_id FROM memberships m WHERE m.group_name = $1 AND (m.owner OR EXISTS (
+           SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
+           WHERE r.group_name = $1 AND rm.user_id = m.user_id AND (r.id = ANY($2) OR (r.perms & $3) <> 0)))",
+    )
+    .bind(server)
+    .bind(roles)
+    .bind(crate::group_mod::CHANNELS)
+    .fetch_all(&s.db)
+    .await?;
+    seers.extend(s.admins.iter().map(|a| a.id));
+    Ok(Some(seers))
+}
+
+const ORDERS_TOLD: usize = 64;
+
+struct Orders {
+    open: Vec<String>,
+    seers: Vec<Uuid>,
+    kept: Vec<(Vec<String>, Vec<Uuid>)>,
+}
+
+fn orders_of(order: &[String], hidden: &HashSet<String>, seen: Vec<(Uuid, Vec<String>)>, admins: &[Uuid]) -> Orders {
+    let part = |sees: &dyn Fn(&String) -> bool| order.iter().filter(|c| !hidden.contains(*c) || sees(c)).cloned().collect::<Vec<_>>();
+    let open = part(&|_| false);
+    let mut by_order: HashMap<Vec<String>, Vec<Uuid>> = HashMap::new();
+    for (user, channels) in seen.into_iter().filter(|(user, _)| !admins.contains(user)) {
+        by_order.entry(part(&|c| channels.contains(c))).or_default().push(user);
+    }
+    if !admins.is_empty() {
+        by_order.entry(order.to_vec()).or_default().extend(admins);
+    }
+    by_order.remove(&open);
+    let mut kept: Vec<_> = by_order.into_iter().collect();
+    kept.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+    let seers = kept.iter().flat_map(|(_, users)| users).copied().collect();
+    kept.truncate(ORDERS_TOLD);
+    Orders { open, seers, kept }
+}
+
+async fn tell_order(s: &AppState, server: &str, order: &[String]) -> Result<(), sqlx::Error> {
+    let sql = format!(
+        "SELECT m.user_id, array_agg(c.name) FROM memberships m JOIN channels c ON c.server = m.group_name
+         WHERE m.group_name = $1 AND EXISTS (SELECT 1 FROM channel_roles k WHERE k.server = c.server AND k.channel = c.name) AND {}
+         GROUP BY m.user_id",
+        sees_sql("m.user_id", "false")
+    );
+    let seen: Vec<(Uuid, Vec<String>)> = sqlx::query_as(&sql).bind(server).fetch_all(&s.db).await?;
+    let hidden: Vec<String> = sqlx::query_scalar("SELECT DISTINCT channel FROM channel_roles WHERE server = $1").bind(server).fetch_all(&s.db).await?;
+    if hidden.is_empty() {
+        tell(s, server, "channel_order", json!({ "order": order })).await;
+        return Ok(());
+    }
+    let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
+    let Orders { open, seers, kept } = orders_of(order, &hidden.into_iter().collect(), seen, &admins);
+    let fact = |order: &[String], field: &'static str, who: &[Uuid]| {
+        vec![("type", "group".to_owned()), ("name", server.to_owned()), ("what", "channel_order".to_owned()), ("data", json!({ "order": order }).to_string()), (field, json!(who).to_string())]
+    };
+    let mut facts = vec![fact(&open, "except", &seers)];
+    facts.extend(kept.iter().map(|(order, users)| fact(order, "only", users)));
+    presence::publish_together(&mut s.redis.clone(), &facts).await;
+    Ok(())
+}
+
 type GroupRow = (String, String, String, String, Option<String>, i64, bool, bool, Option<String>, Option<i32>, Option<i64>, Option<i64>, bool, bool, Option<String>, String);
 
 fn group_json((name, badge, color, about, made_by, members, mine, public, title, tag, icon, banner, primary, favorite, text_color, slug): GroupRow) -> Value {
@@ -977,7 +1061,7 @@ pub(crate) async fn text_channels_seen_by(
     let ids: Vec<Option<Uuid>> = people.iter().map(|(id, _)| *id).collect();
     let admins: Vec<bool> = people.iter().map(|(_, admin)| *admin).collect();
     let rows: Vec<(i64, String)> = sqlx::query_as(&sql).bind(server).bind(ids).bind(admins).fetch_all(db).await?;
-    let mut seen = vec![std::collections::HashSet::new(); people.len()];
+    let mut seen = vec![HashSet::new(); people.len()];
     for (n, channel) in rows {
         if let Some(channels) = usize::try_from(n - 1).ok().and_then(|n| seen.get_mut(n)) {
             channels.insert(channel);
@@ -1350,7 +1434,7 @@ async fn set_channel_cooldown(
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
     }
     log::info!("{}: the cooldown of #{channel} in {server} is {}s", who.name, body.seconds);
-    tell(&s, &server, "channel_cooldown", json!({ "channel": channel, "cooldown": body.seconds })).await;
+    tell_channel(&s, &server, &channel, "channel_cooldown", json!({ "channel": channel, "cooldown": body.seconds })).await;
     Ok(Json(json!({ "cooldown": body.seconds })))
 }
 
@@ -1399,7 +1483,9 @@ async fn reorder_channels(State(s): State<AppState>, Path(group): Path<String>, 
     .execute(&s.db)
     .await?;
     log::info!("{}: put the channels of {server} in order: {}", who.name, order.join(", "));
-    tell(&s, &server, "channel_order", json!({ "order": order })).await;
+    if let Err(e) = tell_order(&s, &server, &order).await {
+        log::warn!("{server}: cannot read who hears of channel_order: {e}");
+    }
     Ok(Json(json!({ "order": order })))
 }
 
@@ -1517,11 +1603,11 @@ async fn edit_channel(
             }
         }
         log::info!("{}: renamed #{channel} in {server} to #{name}", who.name);
-        tell(&s, &server, "channel_renamed", json!({ "channel": channel, "name": name })).await;
+        tell_channel(&s, &server, &name, "channel_renamed", json!({ "channel": channel, "name": name })).await;
     }
     if about != was_about {
         log::info!("{}: changed the about of #{name} in {server}", who.name);
-        tell(&s, &server, "channel_about", json!({ "channel": name, "about": about })).await;
+        tell_channel(&s, &server, &name, "channel_about", json!({ "channel": name, "about": about })).await;
     }
     Ok(Json(view))
 }
@@ -1544,20 +1630,24 @@ async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<
     if made_channel != Some(who.id) && !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "not your channel"));
     }
+    let mut tx = s.db.begin().await?;
+    let roles: Vec<Uuid> = sqlx::query_scalar("DELETE FROM channel_roles WHERE server = $1 AND channel = $2 RETURNING role_id").bind(&server).bind(&channel).fetch_all(&mut *tx).await?;
     let deleted = sqlx::query(
         "DELETE FROM channels c WHERE c.server = $1 AND c.name = $2
          AND (c.kind <> 'voice' OR EXISTS (SELECT 1 FROM channels o WHERE o.server = $1 AND o.name <> $2 AND o.kind = 'voice'))",
     )
     .bind(&server)
     .bind(&channel)
-    .execute(&s.db)
+    .execute(&mut *tx)
     .await?;
     if deleted.rows_affected() == 0 {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "the last voice channel stays"));
     }
+    tx.commit().await?;
     log::info!("{}: removed #{channel} from {server}", who.name);
     crate::voice::drop_channel_from_voice(&s, &server, Some(&channel)).await;
-    tell(&s, &server, "unchannel", json!({ "channel": channel })).await;
+    let only = seers_by_role(&s, &server, &roles).await;
+    tell_only(&s, &server, "unchannel", json!({ "channel": channel }), only).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1702,6 +1792,34 @@ pub(crate) fn routes() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everyone_is_told_the_order_of_the_channels_they_see_and_no_other() {
+        let names = |list: &str| list.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let [crew, mate, lead, plain, admin] = std::array::from_fn(|n| Uuid::from_u128(n as u128));
+        let order = names("vault general den talk");
+        let hidden: HashSet<String> = names("vault den").into_iter().collect();
+        let seen = vec![(crew, names("den")), (mate, names("den")), (lead, names("den vault")), (plain, names("elsewhere")), (admin, names("den"))];
+        let told = orders_of(&order, &hidden, seen, &[admin]);
+        assert_eq!(told.open, names("general talk"));
+        let heard = |who: Uuid| {
+            let own: Vec<_> = told.kept.iter().filter(|(_, users)| users.contains(&who)).map(|(order, _)| order.clone()).collect();
+            assert!(own.len() < 2, "nobody is told two orders");
+            assert_eq!(own.is_empty(), !told.seers.contains(&who), "whoever is left out of the open order has their own");
+            own.into_iter().next().unwrap_or_else(|| told.open.clone())
+        };
+        assert_eq!(heard(crew), names("general den talk"));
+        assert_eq!(heard(mate), names("general den talk"));
+        assert_eq!(heard(lead), order);
+        assert_eq!(heard(admin), order);
+        assert_eq!(heard(plain), names("general talk"));
+        assert_eq!(told.kept.len(), 2, "people who see the same channels share one message");
+
+        let many: Vec<String> = (0..ORDERS_TOLD + 9).map(|n| format!("c{n}")).collect();
+        let seen = many.iter().enumerate().map(|(n, c)| (Uuid::from_u128(n as u128), vec![c.clone()])).collect();
+        let told = orders_of(&many, &many.iter().cloned().collect(), seen, &[]);
+        assert_eq!((told.kept.len(), told.seers.len()), (ORDERS_TOLD, many.len()));
+    }
 
     #[test]
     fn mutes_group_by_server() {
@@ -2672,5 +2790,102 @@ mod tests {
         assert_ne!(theirs["name"], a["name"], "one key is one person's");
         assert_eq!(old_page, 2, "a page with no key makes each group");
         assert!(after_delete["name"].is_string() && after_delete["name"] != a["name"], "a deleted group can be made again");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_change_is_told_to_those_who_see_the_channel() {
+        use crate::auth::tests::{row, test_db};
+        let mut s = crate::test_state(test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let db = s.db.clone();
+        let mut redis = s.redis.clone();
+        let run = std::process::id();
+        let group = format!("cct{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'CCT', '#5865f2')").bind(&group).execute(&db).await.unwrap();
+        for (at, channel) in ["general", "staff", "open", "crew", "last"].into_iter().enumerate() {
+            sqlx::query("INSERT INTO channels (server, name, home, position) VALUES ($1, $2, $2 = 'general', $3)").bind(&group).bind(channel).bind(at as i32).execute(&db).await.unwrap();
+        }
+        let mut roles = HashMap::new();
+        for (name, perms) in [("staff", 0), ("crew", 0), ("keepers", crate::group_mod::CHANNELS)] {
+            let id: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, $2, '#ffffff', $3) RETURNING id").bind(&group).bind(name).bind(perms).fetch_one(&db).await.unwrap();
+            roles.insert(name, id);
+        }
+        for name in ["staff", "crew"] {
+            sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, $2, $3)").bind(&group).bind(name).bind(roles[name]).execute(&db).await.unwrap();
+        }
+        let mut people: Vec<(&str, Option<Uuid>, String)> = vec![("nobody", None, String::new())];
+        for (who, held) in [("owner", vec![]), ("staffer", vec!["staff"]), ("crewer", vec!["crew"]), ("twice", vec!["staff", "crew"]), ("keeper", vec!["keepers"]), ("member", vec![]), ("admin", vec![])] {
+            let name = format!("cct{run}-{who}");
+            let id = row(&db, &name, Some("h")).await;
+            let token = format!("{:064x}", (u64::from(run) << 8) + 128 + people.len() as u64);
+            sqlx::query("INSERT INTO logins (token_hash, user_id, name, expires_at) VALUES (sha256(convert_to($1, 'UTF8')), $2, $3, now() + interval '1 day')").bind(&token).bind(id).bind(&name).execute(&db).await.unwrap();
+            if who == "admin" {
+                s.admins = vec![crate::auth::Account { id, name }];
+            } else {
+                sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, $4)").bind(&name).bind(&group).bind(id).bind(who == "owner").execute(&db).await.unwrap();
+            }
+            for role in held {
+                sqlx::query("INSERT INTO role_members (role_id, user_id) VALUES ($1, $2)").bind(roles[role]).bind(id).execute(&db).await.unwrap();
+            }
+            people.push((who, Some(id), format!("login={token}")));
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/api/groups/{group}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, crate::router(s)).await.unwrap() });
+        let http = reqwest::Client::new();
+        let owner = people[1].2.clone();
+        let last: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut redis, crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+        let since = last.ids.first().map_or_else(|| "0-0".to_owned(), |e| e.id.clone());
+
+        let put = |path: &str, body: Value| http.put(format!("{base}/{path}")).header("cookie", owner.clone()).json(&body).send();
+        assert_eq!(put("channels", json!({ "order": ["last", "crew", "general", "staff", "open"] })).await.unwrap().status(), StatusCode::OK);
+        let mut orders = HashMap::new();
+        for (who, _, cookie) in &people {
+            let room: Value = http.get(&base).header("cookie", cookie).send().await.unwrap().json().await.unwrap();
+            orders.insert(*who, room["channels"].as_array().unwrap().iter().map(|c| c["name"].clone()).collect::<Vec<Value>>());
+        }
+        for (from, to) in [("staff", "quiet"), ("open", "wide")] {
+            for id in ["1-0", "2-0"] {
+                sqlx::query("INSERT INTO channel_pins (server, channel, message_id, line) VALUES ($1, $2, $3, '{}')").bind(&group).bind(from).bind(id).execute(&db).await.unwrap();
+            }
+            assert_eq!(put(&format!("channels/{from}/cooldown"), json!({ "seconds": 5 })).await.unwrap().status(), StatusCode::OK);
+            assert_eq!(http.delete(format!("{base}/channels/{from}/pins/1-0")).header("cookie", owner.clone()).send().await.unwrap().status(), StatusCode::NO_CONTENT);
+            assert_eq!(put(&format!("channels/{from}"), json!({ "name": to, "about": "words" })).await.unwrap().status(), StatusCode::OK);
+            assert_eq!(http.delete(format!("{base}/channels/{to}")).header("cookie", owner.clone()).send().await.unwrap().status(), StatusCode::NO_CONTENT);
+        }
+        server.abort();
+
+        let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut redis, crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+        let mut heard: HashMap<&str, Vec<(String, Value)>> = HashMap::new();
+        for e in after.ids.iter().filter(|e| e.get::<String>("name").as_deref() == Some(group.as_str())) {
+            let ids = |field: &str| e.get::<String>(field).map(|ids| serde_json::from_str::<Vec<Uuid>>(&ids).unwrap());
+            let (only, except) = (ids("only"), ids("except").unwrap_or_default());
+            let fact = (e.get::<String>("what").unwrap(), serde_json::from_str::<Value>(&e.get::<String>("data").unwrap()).unwrap());
+            for (who, id, _) in &people {
+                if only.as_ref().is_none_or(|only| id.is_some_and(|id| only.contains(&id))) && !id.is_some_and(|id| except.contains(&id)) {
+                    heard.entry(who).or_default().push(fact.clone());
+                }
+            }
+        }
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(people.iter().filter_map(|p| p.1).collect::<Vec<_>>()).execute(&db).await.unwrap();
+
+        let mut wrong = Vec::new();
+        for (who, _, _) in &people {
+            let of = |channels: [&str; 2]| heard[who].iter().filter(|(_, d)| d["channel"].as_str().is_some_and(|c| channels.contains(&c))).map(|(what, _)| what.as_str()).collect::<Vec<_>>();
+            let every = ["channel_cooldown", "unpin", "channel_renamed", "channel_about", "unchannel"];
+            let want: &[&str] = if matches!(*who, "nobody" | "member" | "crewer") { &[] } else { &every };
+            if of(["staff", "quiet"]) != want {
+                wrong.push(format!("{who} hears {:?} of the kept channel, not {want:?}", of(["staff", "quiet"])));
+            }
+            if of(["open", "wide"]) != every {
+                wrong.push(format!("{who} hears {:?} of the open channel", of(["open", "wide"])));
+            }
+            let told: Vec<&Value> = heard[who].iter().filter(|(what, _)| what == "channel_order").map(|(_, d)| &d["order"]).collect();
+            if told != [&json!(orders[who])] {
+                wrong.push(format!("{who} hears the orders {told:?}, not one of {:?}", orders[who]));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }
