@@ -3,7 +3,7 @@ interface Mark {
   told: number | null
   framed: number
   missed: number
-  tried: boolean
+  tried: number
   asks: number
 }
 
@@ -12,7 +12,7 @@ const marks = new Map<string, Mark>()
 function markOf(key: string): Mark {
   let mark = marks.get(key)
   if (!mark) {
-    mark = { whole: null, told: null, framed: 0, missed: 0, tried: false, asks: 0 }
+    mark = { whole: null, told: null, framed: 0, missed: 0, tried: 0, asks: 0 }
     marks.set(key, mark)
   }
   return mark
@@ -27,18 +27,22 @@ function whole(mark: Mark): boolean {
   return need !== null && mark.whole !== null && mark.whole >= need
 }
 
-export function newLink() {
+export function fellBehind() {
   for (const mark of marks.values()) {
     if (whole(mark)) mark.whole = Math.max(mark.whole ?? 0, mark.framed)
-    Object.assign(mark, { told: null, framed: 0, missed: 0, tried: false })
+    Object.assign(mark, { told: null, framed: 0, missed: 0 })
   }
+}
+
+export function newLink() {
+  fellBehind()
+  for (const mark of marks.values()) mark.tried = 0
 }
 
 export function newestIs(key: string, id: number) {
   const mark = markOf(key)
   if (whole(mark)) return
   mark.told = id
-  mark.tried = false
 }
 
 export function framed(key: string, id: number, shown: boolean) {
@@ -61,7 +65,8 @@ export function newestKnown(key: string): number {
 
 export function takeGap(key: string): boolean {
   const mark = markOf(key)
-  if (mark.whole === null || wanted(mark) === null || whole(mark) || mark.tried) return false
-  mark.tried = true
+  const need = wanted(mark)
+  if (mark.whole === null || need === null || whole(mark) || need <= mark.tried) return false
+  mark.tried = need
   return true
 }

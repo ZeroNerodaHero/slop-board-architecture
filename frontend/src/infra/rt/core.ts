@@ -24,6 +24,9 @@ import {
 } from './wire.ts';
 
 export const LINGER_MS = 5_000;
+export const CHECK_SPREAD_MS = 3_000;
+export const CHECK_GAP_MS = 10_000;
+const CHECK_TOPICS = 16;
 
 export interface Clock {
   now(): number;
@@ -131,6 +134,8 @@ export class RtCore {
   private watchdog: unknown = null;
   private mismatch: unknown = null;
   private linger: unknown = null;
+  private check: unknown = null;
+  private checked = -Infinity;
   private readonly resync: unknown;
   private readonly sweep: unknown;
 
@@ -207,7 +212,7 @@ export class RtCore {
           this.fill(msg.since);
           break;
         case 'fresh':
-          for (const topic of msg.topics) this.fresh.add(normalTopic(topic));
+          for (const topic of msg.topics.map(normalTopic)) if (this.check === null || !isBoardTopic(topic)) this.fresh.add(topic);
           this.sendSub(false);
           break;
         case 'identify':
@@ -396,6 +401,8 @@ export class RtCore {
     this.watchdog = null;
     if (this.mismatch !== null) this.clock.clearTimeout(this.mismatch);
     this.mismatch = null;
+    if (this.check !== null) this.clock.clearTimeout(this.check);
+    this.check = null;
     if (socket) {
       socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
       try {
@@ -458,7 +465,12 @@ export class RtCore {
         return;
       case 'behind':
         this.sendSub(true);
+        this.checkSoon();
+        this.toAll(frame);
         return;
+      case 'newest':
+        if (this.check !== null) return;
+        break;
       case 'beat':
         return;
       case 'authed':
@@ -475,6 +487,20 @@ export class RtCore {
     if (frame.type === 'message' && isLineId(frame.id)) this.saw(topic, frame.id);
     if (frame.type === 'count') this.counts.set(normalTopic(topic), frame);
     for (const tab of this.tabs.values()) if (covers(tab.topics, topic)) tab.port.post({ kind: 'frame', frame });
+  }
+
+  private checkSoon() {
+    if (this.check !== null) return;
+    const rest = Math.max(0, this.checked + CHECK_GAP_MS - this.clock.now());
+    this.check = this.clock.setTimeout(() => {
+      this.check = null;
+      this.checked = this.clock.now();
+      const boards = this.union.filter(isBoardTopic);
+      for (let i = 0; i < boards.length; i += CHECK_TOPICS) {
+        for (const topic of boards.slice(i, i + CHECK_TOPICS)) this.fresh.add(topic);
+        this.sendSub(false);
+      }
+    }, rest + this.clock.random() * CHECK_SPREAD_MS);
   }
 
   private remember(frame: RtFrame) {
@@ -619,6 +645,10 @@ export class RtCore {
       }
     );
   }
+}
+
+function isBoardTopic(topic: string): boolean {
+  return topic.startsWith('board:');
 }
 
 function sameList(a: readonly string[], b: readonly string[]): boolean {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { LINGER_MS } from '../src/infra/rt/core.ts';
+import { CHECK_GAP_MS, CHECK_SPREAD_MS, LINGER_MS } from '../src/infra/rt/core.ts';
 import { HOLD_MS, retryDelay, RETRY_MAX_MS, TAB_DEAD_MS, TAB_PING_MS, WATCHDOG_MS, wildcardOf, covers } from '../src/infra/rt/wire.ts';
 import { rig } from './rt-harness.ts';
 
@@ -334,6 +334,76 @@ test('reconnect gap fill: the first set after ready carries since; behind sends 
   a.send({ kind: 'set', topics: ['presence:p'] });
   a.send({ kind: 'set', topics: ['chat:a', 'presence:p'] });
   assert.equal(again.lastSub()!.since, undefined, 'a topic that left forgets where it was');
+});
+
+test('behind asks once for the newest post of every board topic, a little later, and tells the tabs', () => {
+  const { clock, tab, up } = rig();
+  const a = tab();
+  const b = tab();
+  const s = up();
+  a.send({ kind: 'set', topics: ['board:feed', 'chat:a'] });
+  b.send({ kind: 'set', topics: ['board:feed', 'board:tech:t'] });
+  const asks = () => s.subs().flatMap((f) => (f.fresh ? [f.fresh] : []));
+  clock.rolls = [0.5];
+  s.hear({ type: 'behind' });
+  s.hear({ type: 'behind' });
+  s.hear({ type: 'behind' });
+  assert.deepEqual([a.frames('behind').length, b.frames('behind').length], [3, 3]);
+  clock.advance(CHECK_SPREAD_MS / 2 - 1);
+  assert.deepEqual(asks(), []);
+  clock.advance(1);
+  assert.deepEqual(asks(), [['board:feed', 'board:tech:t']]);
+  clock.advance(CHECK_GAP_MS * 3);
+  assert.equal(asks().length, 1);
+});
+
+test('a socket that keeps falling behind asks once in ten seconds at most, and always after the last time', () => {
+  const { clock, tab, up } = rig();
+  const s = (tab().send({ kind: 'set', topics: ['board:feed'] }), up());
+  const asks = () => s.subs().filter((f) => f.fresh).length;
+  for (let i = 0; i < 55; i++) {
+    s.hear({ type: 'behind' });
+    clock.advance(500);
+  }
+  assert.equal(asks(), 3);
+  clock.advance(CHECK_GAP_MS);
+  assert.equal(asks(), 4);
+  clock.advance(CHECK_GAP_MS * 3);
+  assert.equal(asks(), 4);
+});
+
+test('until the check goes out no other answer or ask for a board counts, and a new link drops the check', () => {
+  const { clock, tab, up } = rig();
+  const a = tab();
+  const s = up();
+  a.send({ kind: 'set', topics: ['board:feed', 'chat:g/*'] });
+  clock.rolls = [1, 1];
+  s.hear({ type: 'behind' });
+  s.hear({ type: 'newest', topic: 'board:feed', boards: { tech: 5 } });
+  assert.equal(a.frames('newest').length, 0);
+  a.send({ kind: 'fresh', topics: ['board:feed', 'chat:g/*'] });
+  assert.deepEqual(s.lastSub()!.fresh, ['chat:g/*']);
+  clock.advance(CHECK_SPREAD_MS);
+  assert.deepEqual(s.lastSub()!.fresh, ['board:feed']);
+  s.hear({ type: 'newest', topic: 'board:feed', boards: { tech: 6 } });
+  assert.equal(a.frames('newest').length, 1);
+  s.hear({ type: 'behind' });
+  s.serverClose(1001);
+  clock.advance(1500);
+  const again = up();
+  clock.advance(CHECK_GAP_MS * 2);
+  assert.deepEqual(again.subs().filter((f) => f.fresh), []);
+});
+
+test('a check of more topics than one frame may name is split', () => {
+  const { clock, tab, up } = rig();
+  const a = tab();
+  const s = up();
+  const topics = Array.from({ length: 20 }, (_, i) => `board:tech:t${String(i).padStart(2, '0')}`);
+  a.send({ kind: 'set', topics });
+  s.hear({ type: 'behind' });
+  clock.advance(CHECK_SPREAD_MS);
+  assert.deepEqual(s.subs().flatMap((f) => (f.fresh ? [f.fresh.length] : [])), [16, 4]);
 });
 
 test('say is answered on the tab that asked, under its own rid; a close nacks what is in flight', () => {
