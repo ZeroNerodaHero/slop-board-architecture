@@ -1434,9 +1434,14 @@ export class ChatRoom {
     this.readCap = store.get(this.linesAtom).length + MAX_LOADED;
   }
 
+  private hold() {
+    if (this.following) this.keepLoaded();
+    this.following = false;
+  }
+
   private follow(on: boolean) {
-    if (this.following && !on) this.keepLoaded();
-    this.following = on;
+    if (on) this.following = true;
+    else this.hold();
     store.set(this.pausedAtom, this.pinned || !on);
     if (!on || this.pinned || this.behind === 0) return;
     this.behind = 0;
@@ -1463,6 +1468,10 @@ export class ChatRoom {
     return plan;
   }
 
+  private planKeep() {
+    if (this.scrollPlan === null || typeof this.scrollPlan === 'string') this.scrollPlan = 'keep';
+  }
+
   fillShort() {
     void this.loadOlder();
   }
@@ -1479,7 +1488,7 @@ export class ChatRoom {
         const page = await this.seal.older(this.channel, cursor);
         if (this.httpRoom() !== name || this.sealNext.get(this.channel) !== cursor) return;
         this.sealNext.set(this.channel, page.next);
-        if (!this.pinned) this.scrollPlan = 'keep';
+        if (!this.pinned) this.planKeep();
         this.putSealed(this.channel, page.lines);
         this.keepLoaded();
         return;
@@ -1491,7 +1500,7 @@ export class ChatRoom {
       const older = lines.filter((l) => !have.has(l.id));
       if (older.length === 0 || older.length < OLDER_PAGE) this.noMoreOlder = true;
       if (older.length === 0) return;
-      this.scrollPlan = 'keep';
+      this.planKeep();
       store.set(this.linesAtom, older.concat(store.get(this.linesAtom)));
       this.keepLoaded();
     } catch (err) {
@@ -1526,6 +1535,7 @@ export class ChatRoom {
     const name = this.httpRoom();
     if (!name) return false;
     if (store.get(this.linesAtom).some((l) => l.id === id)) {
+      this.hold();
       this.scrollPlan = { id };
       store.set(this.scrollAtom, store.get(this.scrollAtom) + 1);
       return true;

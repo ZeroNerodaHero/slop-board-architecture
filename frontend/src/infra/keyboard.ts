@@ -338,6 +338,11 @@ export function userScrolling(el: HTMLElement): boolean {
   return !!hand && (hand.touching || performance.now() - hand.at < HAND_MS);
 }
 
+export function forgetScroll(el: HTMLElement) {
+  const hand = handled.get(el);
+  if (hand) hand.at = -HAND_MS;
+}
+
 export function useBottomPin(list: RefObject<HTMLElement | null>, stuck: { current: boolean }, key?: unknown) {
   useEffect(() => {
     const el = list.current;
