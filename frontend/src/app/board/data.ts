@@ -151,8 +151,8 @@ function withoutRemoved(cards: ThreadCard[]): ThreadCard[] {
   return leaveRemoved(cards, removedIds)
 }
 
-function listThreads(board: string, load: (board: string) => Promise<ThreadCard[]>): Promise<ThreadCard[]> {
-  const ask = (seen: number) => (seen > 0 ? everyThread(board, undefined, seen) : load(board)).then(withoutRemoved)
+function listThreads(board: string, load: (board: string, seen: number) => Promise<ThreadCard[]>): Promise<ThreadCard[]> {
+  const ask = (seen: number) => load(board, seen).then(withoutRemoved)
   return withFrames(listMark(board), boardKeys.threads(board), ask, newestCard, landCard)
 }
 
@@ -168,7 +168,7 @@ function newestInFeed(data: GetFeedResponse): number {
   return Math.max(0, ...data.posts.map((post) => post.postId))
 }
 
-function threadsQuery(board: string, listed: boolean, load: (board: string) => Promise<ThreadCard[]> = everyThread) {
+function threadsQuery(board: string, listed: boolean, load: (board: string, seen: number) => Promise<ThreadCard[]> = everyThread) {
   return { queryKey: boardKeys.threads(board), queryFn: () => listThreads(board, load), retry: retryUnlessMissing, retryOnMount: false, enabled: listed, ...FRAMED }
 }
 
@@ -176,8 +176,8 @@ function filled(board: string): boolean {
   return queryClient.getQueryData(boardKeys.threads(board)) !== undefined
 }
 
-function firstFill(board: string): Promise<ThreadCard[]> {
-  return sharedThreads(board, filled)
+function together(board: string, seen: number): Promise<ThreadCard[]> {
+  return sharedThreads(board, seen, filled)
 }
 
 export function useThreads(board: string) {
@@ -221,7 +221,7 @@ export function useEveryBoardThreads(boards: readonly Board[]) {
     },
     [boards]
   )
-  return useQueries({ queries: boards.map((board) => threadsQuery(board.slug, true, firstFill)), combine })
+  return useQueries({ queries: boards.map((board) => threadsQuery(board.slug, true, together)), combine })
 }
 
 export function useThreadsEarly(listed: boolean) {
@@ -412,6 +412,7 @@ function onBoardFrames(take: (frame: ServerFrame) => void, board = '', slug = ''
     if (frame.phase !== 'open') return
     askNewest()
     if (opened) dropEarly()
+    if (opened) freshRound()
     if (opened) for (const queryKey of [boardKeys.boards, boardKeys.board, boardKeys.filters]) void queryClient.invalidateQueries({ queryKey })
     opened = true
   })

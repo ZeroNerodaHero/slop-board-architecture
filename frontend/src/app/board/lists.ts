@@ -1,3 +1,4 @@
+import { newestCard } from '@/app/board/patch'
 import { getBoardThreads, type GetBoardThreadsResponse } from '@/contracts/get-board-threads'
 import { getThreads, type GetThreadsResponse } from '@/contracts/get-threads'
 import type { ThreadCard } from '@/contracts/model'
@@ -6,6 +7,7 @@ type FirstPage = Pick<GetThreadsResponse, 'threads' | 'next'>
 
 interface Ask {
   board: string
+  seen: number
   answer: (page: FirstPage | null) => void
 }
 
@@ -20,7 +22,7 @@ let early: Early | null = null
 let asks: Ask[] = []
 const tried = new Set<string>()
 
-export async function everyThread(board: string, first?: FirstPage, seen = 0): Promise<ThreadCard[]> {
+export async function everyThread(board: string, seen = 0, first?: FirstPage): Promise<ThreadCard[]> {
   const cards = new Map<string, ThreadCard>()
   let page: FirstPage = first ?? (await getThreads(board, null, seen))
   for (;;) {
@@ -35,8 +37,8 @@ export function freshRound() {
   tried.clear()
 }
 
-function firstPages(): Promise<GetBoardThreadsResponse | null> {
-  return getBoardThreads()
+function firstPages(seen = 0): Promise<GetBoardThreadsResponse | null> {
+  return getBoardThreads(seen)
     .then((answer) => (Array.isArray(answer?.boards) ? answer : null))
     .catch(() => null)
 }
@@ -68,7 +70,7 @@ function flush() {
     return
   }
   for (const ask of batch) tried.add(ask.board)
-  void (held ?? firstPages()).then((pages) => {
+  void (held ?? firstPages(Math.max(...batch.map((ask) => ask.seen)))).then((pages) => {
     for (const ask of batch) {
       const entry = pages?.boards.find((item) => item.slug === ask.board)
       ask.answer(entry && Array.isArray(entry.threads) ? entry : null)
@@ -76,17 +78,20 @@ function flush() {
   })
 }
 
-function firstPage(board: string): Promise<FirstPage | null> {
+function firstPage(board: string, seen: number): Promise<FirstPage | null> {
   return new Promise((answer) => {
     if (asks.length === 0) setTimeout(flush, 0)
-    asks.push({ board, answer })
+    asks.push({ board, seen, answer })
   })
 }
 
-export async function sharedThreads(board: string, filled: (board: string) => boolean): Promise<ThreadCard[]> {
-  if (filled(board) || tried.has(board)) return everyThread(board)
-  const page = await firstPage(board)
-  const cards = page && !filled(board) ? await everyThread(board, page) : await everyThread(board)
+export async function sharedThreads(board: string, seen: number, filled: (board: string) => boolean): Promise<ThreadCard[]> {
+  if (tried.has(board)) return everyThread(board, seen)
+  const held = filled(board)
+  if (held) dropEarly()
+  const page = await firstPage(board, seen)
+  const current = page && newestCard(page.threads) >= seen && (held || !filled(board))
+  const cards = await everyThread(board, seen, current ? page : undefined)
   tried.delete(board)
   return cards
 }

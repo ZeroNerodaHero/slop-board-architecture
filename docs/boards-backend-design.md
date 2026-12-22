@@ -470,7 +470,7 @@ Auth none. The catalogue. Live threads only, sticky first, then rising threads b
 
 ### GET /api/board-threads
 
-Auth none. Every listed board's live threads in one answer, for the board index and the home bulletin. Boards come in the order of `GET /api/boards`, and every listed board has an entry. There is no `board` object, because the browser already has `GET /api/boards`.
+Auth none. Every listed board's live threads in one answer, for the board index and the home bulletin. Boards come in the order of `GET /api/boards`, and every listed board has an entry. There is no `board` object, because the browser already has `GET /api/boards`. `?seen=<post>` changes nothing in the answer: it is a new address for the caches (`rt.md`).
 
 ```json
 {
