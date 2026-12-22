@@ -1645,12 +1645,12 @@ async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<
     let who = me.ok_or_else(not_logged_in)?;
     let (server, channel) = channel_names(&group, &channel)?;
     let server = reaches_channel(&s.db, who.id, &server, &channel, s.admins.iter().any(|a| a.id == who.id)).await?;
-    let row: Option<(Option<Uuid>, bool)> = sqlx::query_as("SELECT created_by_id, home FROM channels WHERE server = $1 AND name = $2")
+    let row: Option<(Option<Uuid>, bool, Uuid)> = sqlx::query_as("SELECT created_by_id, home, uid FROM channels WHERE server = $1 AND name = $2")
         .bind(&server)
         .bind(&channel)
         .fetch_optional(&s.db)
         .await?;
-    let Some((made_channel, home)) = row else {
+    let Some((made_channel, home, uid)) = row else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
     };
     if home {
@@ -1660,6 +1660,15 @@ async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<
         return Err(ApiError::new(StatusCode::FORBIDDEN, "not your channel"));
     }
     let mut tx = s.db.begin().await?;
+    let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM channels WHERE uid = $1 AND server = $2 AND name = $3 FOR UPDATE")
+        .bind(uid)
+        .bind(&server)
+        .bind(&channel)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if there.is_none() {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
+    }
     let roles: Vec<Uuid> = sqlx::query_scalar("DELETE FROM channel_roles WHERE server = $1 AND channel = $2 RETURNING role_id").bind(&server).bind(&channel).fetch_all(&mut *tx).await?;
     let deleted: Option<Uuid> = sqlx::query_scalar(
         "DELETE FROM channels c WHERE c.server = $1 AND c.name = $2
