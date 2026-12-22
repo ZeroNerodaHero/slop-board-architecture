@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type DmKeys, type DmLine, type DmShield, type DmShieldPending, messageOf, type ShieldKey } from '@/infra/api';
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, viewerSure, writerChanged } from '@/infra/atoms/auth-atoms';
 import { shieldConfigAtom, shieldDmsAtom, shieldLocksAtom, shieldStateAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
 import { keepDmWindow, keptDmWindow } from '@/infra/atoms/chat-layout-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
@@ -426,17 +426,16 @@ export function append(name: string, line: DmLine, heard = 0) {
 }
 
 export async function sendMascot(name: string, mascot: Mascot): Promise<string | null> {
-  const sending = sendKey(`mood:${name}`, [store.get(meAtom), mascot], NO_DRAFT_KEPT_MS);
+  const me = store.get(meAtom);
+  const sending = sendKey(`mood:${name}`, [me, mascot], NO_DRAFT_KEPT_MS);
   try {
-    const line = await api.mascotDm(name, mascot, sending.key);
+    const line = await api.mascotDm(name, mascot, sending.key, me ?? '');
     sending.sent();
     append(name, lineOf(line));
     return null;
   } catch (err) {
     sending.lost();
-    const error = messageOf(err);
-    showDmNotice(error);
-    return error;
+    return refusedBy(err);
   }
 }
 
@@ -505,22 +504,28 @@ export async function sendDm(
   if (route === 'sealed' ? plainMedia : sealedMedia) return refused(RESEND);
   const sending = keyFor([me, route, text, images, reply, video, audio, parts]);
   if (route === 'sealed') {
-    const failed = await sendSealed(name, text, reply, parts, sending.key);
+    const failed = await sendSealed(name, text, reply, parts, sending.key, me ?? '');
     if (failed) sending.lost();
     else sending.sent();
     return failed;
   }
   try {
-    const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio, route === 'unsealed', sending.key);
+    const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio, route === 'unsealed', sending.key, me ?? '');
     sending.sent();
     sentHere.add(line.id);
     if (store.get(meAtom) === me) append(name, lineOf(line));
     return null;
   } catch (err) {
     sending.lost();
-    if (err instanceof ApiError && err.status === 409 && store.get(shieldDmsAtom)) void fetchThread(name);
-    return refused(messageOf(err));
+    const error = refusedBy(err);
+    if (err instanceof ApiError && err.status === 409 && store.get(shieldDmsAtom) && viewerSure()) void fetchThread(name);
+    return error;
   }
+}
+
+function refusedBy(err: unknown): string {
+  if (err instanceof ApiError) writerChanged(err.data);
+  return refused(messageOf(err));
 }
 
 function refused(error: string): string {
@@ -528,9 +533,9 @@ function refused(error: string): string {
   return error;
 }
 
-async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null, key: string): Promise<string | null> {
+async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null, key: string, as: string): Promise<string | null> {
   try {
-    return await (await sealer()).sendSealed(name, text, reply, parts, key);
+    return await (await sealer()).sendSealed(name, text, reply, parts, key, as);
   } catch (err) {
     return refused(messageOf(err));
   }
@@ -627,11 +632,11 @@ function shieldAskOn(frame: ShieldReqFrame) {
 
 export async function nudgeShield(name: string): Promise<boolean> {
   try {
-    const line = await api.nudgeDmShield(name);
+    const line = await api.nudgeDmShield(name, store.get(meAtom) ?? '');
     if (line) append(name, lineOf(line));
     return true;
   } catch (err) {
-    refused(messageOf(err));
+    refusedBy(err);
     return false;
   }
 }
@@ -775,11 +780,11 @@ export async function reactDm(name: string, line: DmLine, emoji: string): Promis
   const me = store.get(meAtom);
   const on = !(line.reactions ?? []).some((r) => r.emoji === emoji && reacted(r, me));
   try {
-    const answer = await api.reactDm(name, line.id, emoji, on);
+    const answer = await api.reactDm(name, line.id, emoji, on, me ?? '');
     const reactions = reactionsOf(answer.reactions);
     touchLine(name, line.id, () => reactions);
   } catch (err) {
-    showDmNotice(messageOf(err));
+    refusedBy(err);
   }
 }
 

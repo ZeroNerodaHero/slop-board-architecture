@@ -439,6 +439,8 @@ struct TextBody {
     sealed: Option<Value>,
     #[serde(default)]
     blobs: Option<Vec<String>>,
+    #[serde(default, rename = "as")]
+    wrote_as: Option<String>,
 }
 
 fn asked_mascot(body: &TextBody) -> Result<Option<Mascot>, &'static str> {
@@ -553,6 +555,7 @@ async fn sent_dm(s: AppState, me: Option<Uuid>, name: String, made: Value) -> Re
 async fn post_dm(s: AppState, name: String, me: Option<Account>, body: Result<Json<TextBody>, JsonRejection>, saved: Saved) -> Result<(StatusCode, Json<Value>), ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
+    auth::same_writer(&s.db, &me, body.wrote_as.as_deref()).await?;
     if body.kind.as_deref() == Some("sealed") {
         return send_sealed(&s, me, name, body, &saved).await;
     }
@@ -689,6 +692,8 @@ struct ReactBody {
     id: i64,
     emoji: String,
     on: bool,
+    #[serde(default, rename = "as")]
+    wrote_as: Option<String>,
 }
 
 const REACT_PER_MINUTE: i64 = 120;
@@ -696,6 +701,7 @@ const REACT_PER_MINUTE: i64 = 120;
 async fn react(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Json<ReactBody>, JsonRejection>) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
+    auth::same_writer(&s.db, &me, body.wrote_as.as_deref()).await?;
     let Some(emoji) = reactions::shaped(&body.emoji) else {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, reactions::NOT_A_REACTION));
     };
@@ -1230,8 +1236,15 @@ pub(crate) async fn upsert_shield<'e, E: sqlx::PgExecutor<'e>>(ex: E, me: Uuid, 
     Ok(())
 }
 
-async fn nudge(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> Result<Response, ApiError> {
+#[derive(Deserialize)]
+struct NudgeBody {
+    #[serde(default, rename = "as")]
+    wrote_as: Option<String>,
+}
+
+async fn nudge(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Option<Json<NudgeBody>>, JsonRejection>) -> Result<Response, ApiError> {
     let me = shield::gate(&s, me, s.shield.dms)?;
+    auth::same_writer(&s.db, &me, body?.and_then(|Json(body)| body.wrote_as).as_deref()).await?;
     let other = friend_of(&s, &me, name).await?;
     let (lo, hi) = if me.id < other.id { (me.id, other.id) } else { (other.id, me.id) };
     let fresh: Option<String> = redis::cmd("SET")
@@ -1964,5 +1977,56 @@ mod tests {
         assert_eq!(rows, 1, "messages after sending again");
         assert_eq!((&again["id"], &again["sealed"], &again["text"]), (&first["id"], &first["sealed"], &json!("")), "the envelope that was kept comes back");
         assert!(no_key.is_err(), "a refusal is still a refusal");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn direct_messages_carry_the_account_they_were_written_as() {
+        let (s, ann, bob) = sending("dw").await;
+        let changed = "who you post as changed";
+        let key = Uuid::from_u128(rand::random()).to_string();
+        let mut refused = Vec::new();
+        for mut words in [json!({ "text": "hello" }), json!({ "kind": "plain", "text": "hello" }), json!({ "kind": "mascot", "mascot": "heart" }), json!({ "kind": "sealed", "sealed": {} })] {
+            words["as"] = json!(bob.name);
+            refused.push(dm(&s, &ann, &bob, Some(&key), words).await);
+        }
+        let none = dms_from(&s, &ann).await;
+        let sent = dm(&s, &ann, &bob, Some(&key), json!({ "text": "hello", "as": ann.name })).await;
+        let old_page = dm(&s, &ann, &bob, None, json!({ "text": "old page" })).await;
+        let id = sent.as_ref().map(|line| line["id"].clone()).unwrap_or_default();
+        let react = |by: &Account, to: &Account, written: &str| {
+            let body = serde_json::from_value(json!({ "id": id, "emoji": "🔥", "on": true, "as": written })).unwrap();
+            react(State(s.clone()), Name(to.name.clone()), Me(Some(by.clone())), Ok(Json(body)))
+        };
+        let other_react = react(&bob, &ann, &ann.name).await.map(|_| ());
+        let own_react = react(&bob, &ann, &bob.name).await.map(|_| ());
+
+        let nudged = |body: Option<Value>| nudge(State(s.clone()), Name(bob.name.clone()), Me(Some(ann.clone())), Ok(body.map(|b| Json(serde_json::from_value(b).unwrap()))));
+        let other_nudge = nudged(Some(json!({ "as": bob.name }))).await.map(|_| ());
+        let own_nudge = nudged(Some(json!({ "as": ann.name }))).await.map(|r| r.status());
+        let old_nudge = nudged(None).await.map(|r| r.status());
+
+        let renamed = Account { id: ann.id, name: format!("{}2", ann.name) };
+        sqlx::query("UPDATE users SET name = $2, renamed_at = now() WHERE id = $1").bind(ann.id).bind(&renamed.name).execute(&s.db).await.unwrap();
+        sqlx::query("INSERT INTO held_names (name, user_id, until) VALUES ($1, $2, now() + interval '30 days')").bind(&ann.name).bind(ann.id).execute(&s.db).await.unwrap();
+        let before_rename = dm(&s, &renamed, &bob, None, json!({ "text": "old name", "as": ann.name })).await;
+        let not_theirs = dm(&s, &bob, &renamed, None, json!({ "text": "held name", "as": ann.name })).await;
+        let sent_in_all = dms_from(&s, &ann).await;
+        forget(&s, &[&ann, &bob]).await;
+
+        for one in refused {
+            assert_eq!(one.unwrap_err(), changed);
+        }
+        assert_eq!(none, 0, "a refused message is not kept");
+        assert_eq!(sent.unwrap()["from"], json!(ann.name));
+        assert!(old_page.is_ok() && own_react.is_ok());
+        let other_react = other_react.unwrap_err();
+        assert_eq!((other_react.status(), other_react.message()), (StatusCode::CONFLICT, changed));
+        assert_eq!(before_rename.unwrap()["from"], json!(renamed.name));
+        assert_eq!(not_theirs.unwrap_err(), changed);
+        let other_nudge = other_nudge.unwrap_err();
+        assert_eq!((other_nudge.status(), other_nudge.message()), (StatusCode::CONFLICT, changed));
+        assert_eq!((own_nudge.unwrap(), old_nudge.unwrap()), (StatusCode::CREATED, StatusCode::NO_CONTENT));
+        assert_eq!(sent_in_all, 4);
     }
 }

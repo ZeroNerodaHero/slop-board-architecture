@@ -266,6 +266,8 @@ enum In {
         reply: Option<String>,
         #[serde(default)]
         key: Option<String>,
+        #[serde(default, rename = "as")]
+        wrote_as: Option<String>,
     },
     React {
         rid: String,
@@ -273,6 +275,8 @@ enum In {
         id: String,
         emoji: String,
         on: bool,
+        #[serde(default, rename = "as")]
+        wrote_as: Option<String>,
     },
     Auth {
         ticket: String,
@@ -599,6 +603,14 @@ struct Conn {
 
 type Broken = ();
 
+fn code_of(error: &str) -> Option<&'static str> {
+    match error {
+        crate::vpn::WORDS => Some(crate::vpn::CODE),
+        crate::auth::WRITER_CHANGED => Some(crate::auth::WRITER_CHANGED_CODE),
+        _ => None,
+    }
+}
+
 fn unless_down(e: &crate::ApiError, words: &'static str) -> &'static str {
     if e.status().is_server_error() {
         BUSY
@@ -805,12 +817,12 @@ impl Conn {
                     self.apply(socket, sub).await?;
                 }
             }
-            Ok(In::Say { rid, topic, text, image, images, video, audio, reply, key }) => {
-                let answer = self.say(&topic, text, image, images, (video, audio), reply, key).await;
+            Ok(In::Say { rid, topic, text, image, images, video, audio, reply, key, wrote_as }) => {
+                let answer = self.say(&topic, text, image, images, (video, audio), reply, key, wrote_as).await;
                 self.answer(socket, &rid, answer).await?;
             }
-            Ok(In::React { rid, topic, id, emoji, on }) => {
-                let answer = self.react(&topic, &id, &emoji, on).await.map(|()| chat::Said::default());
+            Ok(In::React { rid, topic, id, emoji, on, wrote_as }) => {
+                let answer = self.react(&topic, &id, &emoji, on, wrote_as).await.map(|()| chat::Said::default());
                 self.answer(socket, &rid, answer).await?;
             }
             Ok(In::Auth { ticket }) => self.auth(socket, &ticket).await?,
@@ -823,7 +835,7 @@ impl Conn {
     async fn answer(&self, socket: &mut WebSocket, rid: &str, answer: Result<chat::Said, (&'static str, Option<u64>)>) -> Result<(), Broken> {
         let sent = match &answer {
             Ok(said) => send(socket, &RtOut::Ack { rid, id: said.id.as_deref(), text: said.censored.as_deref(), again: said.again }).await,
-            Err((error, wait)) => send(socket, &RtOut::Nack { rid, error, wait: *wait, code: (*error == crate::vpn::WORDS).then_some(crate::vpn::CODE) }).await,
+            Err((error, wait)) => send(socket, &RtOut::Nack { rid, error, wait: *wait, code: code_of(error) }).await,
         };
         sent.map_err(|_| ())
     }
@@ -1065,10 +1077,22 @@ impl Conn {
         Ok(room)
     }
 
-    async fn speak(&mut self, r: &RoomRef) -> Result<(), (&'static str, Option<u64>)> {
-        if self.speaking.contains_key(&r.room) {
-            return Ok(());
+    async fn speak(&mut self, r: &RoomRef, wrote_as: Option<&str>) -> Result<(), (&'static str, Option<u64>)> {
+        if !self.speaking.contains_key(&r.room) {
+            self.introduce(r).await?;
         }
+        let Some(who) = self.speaking.get(&r.room) else { return Err((BUSY, None)) };
+        match crate::auth::wrote_as(&self.s.db, who.user_id, &who.from, wrote_as).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err((crate::auth::WRITER_CHANGED, None)),
+            Err(e) => {
+                log::warn!("rt: cannot read who wrote it: {e}");
+                Err((BUSY, None))
+            }
+        }
+    }
+
+    async fn introduce(&mut self, r: &RoomRef) -> Result<(), (&'static str, Option<u64>)> {
         let me = self.me().await;
         let who = match chat::identify_as(&self.s, &r.room, me).await {
             Ok(who) => who,
@@ -1089,6 +1113,7 @@ impl Conn {
         (video, audio): (Option<String>, Option<String>),
         reply: Option<String>,
         key: Option<String>,
+        wrote_as: Option<String>,
     ) -> Result<chat::Said, (&'static str, Option<u64>)> {
         let r = self.joined_room(topic)?;
         let (text, images, video, audio) = match chat::parse_say(text, image, images, video, audio) {
@@ -1096,7 +1121,7 @@ impl Conn {
             Ok(None) => return Err(("say something", None)),
             Err(why) => return Err((why, None)),
         };
-        self.speak(&r).await?;
+        self.speak(&r, wrote_as.as_deref()).await?;
         let Some(who) = self.speaking.get(&r.room) else { return Err((BUSY, None)) };
         if let Err(wait) = self.s.limiter.take(who.user_id, &r.room).await {
             return Err((chat::SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
@@ -1109,13 +1134,13 @@ impl Conn {
         Ok(said)
     }
 
-    async fn react(&mut self, topic: &str, id: &str, emoji: &str, on: bool) -> Result<(), (&'static str, Option<u64>)> {
+    async fn react(&mut self, topic: &str, id: &str, emoji: &str, on: bool, wrote_as: Option<String>) -> Result<(), (&'static str, Option<u64>)> {
         let r = self.joined_room(topic)?;
         if !chat::is_stream_id(id) {
             return Err((chat::NO_SUCH_LINE, None));
         }
         let Some(emoji) = crate::reactions::shaped(emoji) else { return Err((crate::reactions::NOT_A_REACTION, None)) };
-        self.speak(&r).await?;
+        self.speak(&r, wrote_as.as_deref()).await?;
         let Some(who) = self.speaking.get(&r.room) else { return Err((BUSY, None)) };
         if let Err(wait) = self.s.reacts.take(who.user_id, &r.room).await {
             return Err((chat::SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));

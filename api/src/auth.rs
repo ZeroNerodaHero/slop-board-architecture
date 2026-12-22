@@ -310,6 +310,31 @@ pub(crate) async fn is_held(db: impl PgExecutor<'_>, name: &str, except: Option<
     .await
 }
 
+pub(crate) const WRITER_CHANGED: &str = "who you post as changed";
+pub(crate) const WRITER_CHANGED_CODE: &str = "post_as_changed";
+
+pub(crate) async fn wrote_as(db: &PgPool, me: Uuid, name: &str, wrote: Option<&str>) -> Result<bool, sqlx::Error> {
+    let Some(wrote) = wrote.map(|wrote| wrote.trim().to_lowercase()) else { return Ok(true) };
+    if wrote == name {
+        return Ok(true);
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND name = $2)
+             OR EXISTS (SELECT 1 FROM held_names WHERE user_id = $1 AND name = $2 AND until > now())",
+    )
+    .bind(me)
+    .bind(wrote)
+    .fetch_one(db)
+    .await
+}
+
+pub(crate) async fn same_writer(db: &PgPool, me: &Account, wrote: Option<&str>) -> Result<(), ApiError> {
+    if wrote_as(db, me.id, &me.name, wrote).await? {
+        return Ok(());
+    }
+    Err(ApiError::new(StatusCode::CONFLICT, WRITER_CHANGED).code(WRITER_CHANGED_CODE))
+}
+
 pub(crate) async fn renamed_to(db: impl PgExecutor<'_>, name: &str) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT u.name FROM held_names h JOIN users u ON u.id = h.user_id WHERE h.name = $1 AND h.until > now()",

@@ -1,4 +1,5 @@
 import { api, ApiError, messageOf } from '@/infra/api';
+import { writerChanged } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, type ChatReply, serverChat } from '@/infra/atoms/chat-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
@@ -319,7 +320,7 @@ async function cardFor(group: string, words: string): Promise<EmbedCard | null> 
   return import('@/infra/shield/media').then((m) => m.unfurlCard(link, `group:${group}`)).catch(() => null);
 }
 
-export async function send(group: string, channel: string, text: string, reply: ChatLine | null, taken: Attached, key: string): Promise<string | null> {
+export async function send(group: string, channel: string, text: string, reply: ChatLine | null, taken: Attached, key: string, as: string): Promise<string | null> {
   const signer = shieldSigner();
   if (!signer) return 'unlock private messages first';
   const cid = cidOf(channel);
@@ -354,7 +355,7 @@ export async function send(group: string, channel: string, text: string, reply: 
       return messageOf(err);
     }
     try {
-      const answer = await groupApi.send(group, channel, { sealed: wire, blobs: blobsOf(inner), mentions: mentions.slice(0, 20) }, key);
+      const answer = await groupApi.send(group, channel, { sealed: wire, blobs: blobsOf(inner), mentions: mentions.slice(0, 20), as }, key);
       if (!isSealedLine(answer)) return null;
       const line = lineOf(answer);
       const cache = shieldCacheKey();
@@ -363,7 +364,7 @@ export async function send(group: string, channel: string, text: string, reply: 
       serverChat(group).addSealed(channel, { ...line, ...unlessLocked(shown) });
       return null;
     } catch (err) {
-      if (!(err instanceof ApiError) || err.status !== 409) return messageOf(err);
+      if (!(err instanceof ApiError) || err.status !== 409 || writerChanged(err.data)) return messageOf(err);
       if (err.message === 'updating keys') return 'updating keys…';
       await load(group);
     }

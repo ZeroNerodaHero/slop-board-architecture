@@ -1,7 +1,7 @@
 import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
 import { api, type GroupBadge, messageOf, type PinnedLine } from '@/infra/api';
-import { meAtom, openAuthDialog, signOutIfGone } from '@/infra/atoms/auth-atoms';
+import { meAtom, openAuthDialog, signOutIfGone, writerChanged } from '@/infra/atoms/auth-atoms';
 import { shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { chatErrorAction } from '@/infra/session-check';
 import { encodeEmotes, tokensAsTyped } from '@/infra/emotes';
@@ -55,9 +55,9 @@ export interface ChatLine {
 }
 
 export interface SealHooks {
-  send: (channel: string, text: string, reply: ChatLine | null, taken: Attached, key: string) => Promise<string | null>;
+  send: (channel: string, text: string, reply: ChatLine | null, taken: Attached, key: string, as: string) => Promise<string | null>;
   older: (channel: string, before: string) => Promise<{ lines: ChatLine[]; next: string | null }>;
-  react: (channel: string, line: ChatLine, emoji: string, on: boolean) => void;
+  react: (channel: string, line: ChatLine, emoji: string, on: boolean, as: string) => void;
   sealing: () => Sealing | null;
 }
 
@@ -137,6 +137,7 @@ type InFlight = { key: string; sending: SendKey } & Omit<BoxedLine, 'key'> & Box
 
 interface Pressed {
   who: string;
+  asking: boolean;
   channel: string;
   turn: number;
   text: string;
@@ -452,7 +453,7 @@ export class ChatRoom {
     }
     const on = !(line.reactions ?? []).some((r) => r.emoji === emoji && reacted(r, me));
     if (line.sealed && this.seal) {
-      this.seal.react(line.channel ?? this.channel, line, emoji, on);
+      this.seal.react(line.channel ?? this.channel, line, emoji, on, me);
       return;
     }
     if (!this.rt || store.get(this.phaseAtom) !== 'open') {
@@ -460,8 +461,10 @@ export class ChatRoom {
       return;
     }
     const topic = chatTopicOf(`${this.server}/${line.channel ?? this.channel}`);
-    void rtAsk({ type: 'react', topic, id: line.id, emoji, on }).then((answer) => {
-      if (answer.type === 'nack') this.showNotice(REACT_WORDS[answer.error] ?? answer.error);
+    void rtAsk({ type: 'react', topic, id: line.id, emoji, on, as: me }).then((answer) => {
+      if (answer.type !== 'nack') return;
+      writerChanged(answer);
+      this.showNotice(REACT_WORDS[answer.error] ?? answer.error);
     });
   }
 
@@ -634,9 +637,11 @@ export class ChatRoom {
   private press(): Pressed {
     if (this.pressed) this.keepPressedKey(this.pressed);
     const box = this.box();
-    const who = store.get(meAtom) ?? '';
+    const me = store.get(meAtom);
+    const who = (me === undefined ? this.me : me) ?? '';
     return (this.pressed = {
       who,
+      asking: me === undefined,
       channel: this.channel,
       turn: this.back?.turn ?? nextTurn(),
       text: box.text,
@@ -674,7 +679,8 @@ export class ChatRoom {
     if (whenOpen || out.held) await this.opened();
     for (;;) {
       if (!out.held && this.pressed !== out) return;
-      if (out.who && store.get(meAtom) !== out.who) return this.setAside(out);
+      const me = store.get(meAtom);
+      if (out.who && me !== out.who && !(out.asking && me === undefined)) return this.setAside(out);
       const box = this.pressedBox(out);
       const error = attachError(box);
       if (error) return this.notSent(out, error);
@@ -791,7 +797,7 @@ export class ChatRoom {
     const left = !this.rt;
     const release = out.topic;
     out.topic = null;
-    void rtAsk({ ...say, type: 'say', topic, key: sending.key }).then((answer) => {
+    void rtAsk({ ...say, type: 'say', topic, key: sending.key, as: sent.who }).then((answer) => {
       release?.();
       rtPerfAnswer(key, answer.type === 'ack');
       if (answer.type === 'ack') {
@@ -808,6 +814,7 @@ export class ChatRoom {
         this.keepForVpn(lost);
         return;
       }
+      writerChanged(answer);
       if (!lost && answer.error === 'no answer') return;
       if (lost) this.restore(lost, answer.error);
       if (sent.place !== this.placeOf(this.channel) && chatErrorAction(answer.error) === 'hang-up') this.showNotice(answer.error);
@@ -876,7 +883,7 @@ export class ChatRoom {
 
   private async sendSealed(seal: SealHooks, channel: string, sent: InFlight, shown: boolean) {
     try {
-      const error = await seal.send(channel, sent.text, sent.reply, sent, sent.sending.key);
+      const error = await seal.send(channel, sent.text, sent.reply, sent, sent.sending.key, sent.who);
       if (!error) {
         sent.sending.sent();
         releaseAttached(sent);
@@ -958,6 +965,8 @@ export class ChatRoom {
     if (this.me !== known) {
       this.unbox();
       this.since = nextTurn();
+      const pending = store.get(this.pendingAtom);
+      if (pending.length > 0) store.set(this.pendingAtom, pending.filter((line) => line.from === (known ?? '')));
     }
     this.me = known;
     store.set(this.phaseAtom, 'connecting');

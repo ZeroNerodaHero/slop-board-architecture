@@ -123,17 +123,30 @@ export function onViewerChange(then: (was: string | null) => void): () => void {
 
 export const viewerIs = (name: string | null | undefined): boolean => name !== undefined && store.get(meAtom) === name && !store.get(viewerUnsureAtom);
 
-export async function viewerChanged(): Promise<boolean> {
+export async function viewerChanged(): Promise<boolean | null> {
   const from = turn;
   const doubt = ++doubts;
   store.set(viewerUnsureAtom, true);
   for (let failures = 1; ; failures++) {
     const same = await sameViewer();
-    if (from !== turn || doubt !== doubts) return false;
+    if (from !== turn || doubt !== doubts) return null;
     if (same) store.set(viewerUnsureAtom, false);
     if (same !== null) return !same;
     await new Promise((done) => setTimeout(done, retryDelay(failures, Math.random)));
   }
+}
+
+const askWho = new Set<() => void>();
+
+export function onWriterChanged(run: () => void): () => void {
+  askWho.add(run);
+  return () => askWho.delete(run);
+}
+
+export function writerChanged(data: unknown): boolean {
+  const changed = !!data && typeof data === 'object' && 'code' in data && data.code === 'post_as_changed';
+  if (changed) for (const run of askWho) run();
+  return changed;
 }
 
 export function reloadMe(): Promise<void> {
