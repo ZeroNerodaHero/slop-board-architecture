@@ -101,9 +101,20 @@ function firstFill(board: string): Promise<ThreadCard[]> {
 export function useThreads(board: string) {
   const boards = useListedBoard(board)
   const listed = !!boards.board
-  const query = useQuery(threadsQuery(board, listed))
+  const early = !!board && !boards.loaded
+  const query = useQuery({
+    ...threadsQuery(board, listed),
+    enabled: ({ state }) => listed || (early && state.status !== 'error'),
+    retry: (count, err) => slotsOf(board) !== undefined && retryUnlessMissing(count, err),
+    gcTime: listed ? undefined : 0
+  })
   const unlisted = !listed && (boards.loaded || !!boards.failure)
-  return { cards: query.data ?? [], settled: unlisted || !!query.data || query.isError, failure: failed(query), retry: query.refetch }
+  return {
+    cards: (listed && query.data) || [],
+    settled: unlisted || (listed && (!!query.data || query.isError)),
+    failure: listed ? failed(query) : null,
+    retry: query.refetch
+  }
 }
 
 const NO_CARDS: ThreadCard[] = []
