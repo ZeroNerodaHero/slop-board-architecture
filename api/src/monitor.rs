@@ -3075,6 +3075,10 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
             app.slots.write_live(live_record("timed out", &version, &from, "timed out, may still finish", services, ("", "")));
             return (format!("timed out {version}, may still finish, not tried again"), version, from, true);
         }
+        Promoted::Failed(e) if e.contains(crate::slot_ctl::UNREACHABLE) => {
+            app.slots.write_live(live_record("failed", &version, &from, &e, services, ("", "")));
+            return (format!("failed {version} ({e}), live left as the runner left it"), version, from, true);
+        }
         Promoted::Failed(e) => {
             app.slots.write_live(crate::slot_ctl::Live { unchecked: true, ..live_record("failed", &version, &from, &e, services.clone(), ("", "")) });
             return live_finish(app, version, from, services, Some(e), false).await;
@@ -3170,10 +3174,11 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
         }
     }
     let missed = match &back {
-        Promoted::Failed(e) => crate::slot_ctl::steps_missed(e).map(|steps| steps.join(" and ")),
+        Promoted::Failed(e) => crate::slot_ctl::steps_missed(e).map(|steps| (steps.join(" and "), format!("{why}; rollback to {from} failed: {e}"))),
         _ => None,
     };
-    if let Some(steps) = missed {
+    if let Some((steps, error)) = missed {
+        app.slots.write_live(crate::slot_ctl::Live { unchecked: true, ..live_record("rollback failed", &version, &from, &error, services.clone(), ("", "")) });
         if live_names(app, &from, LIVE_PAGE_TRIES).await && app.slots.main_landed(&from).await {
             why = format!("{why}; main is back, but not {steps}");
             back = Promoted::Done;
@@ -6319,6 +6324,102 @@ mod tests {
             assert_eq!(sent_to_main(&fake).len(), 2, "not sent again");
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_answer_was_lost_may_still_be_going_and_is_not_rolled_back() {
+        let (fake, mut app, dir) = checked_app("side-lost", vec![("/live/news", StatusCode::BAD_GATEWAY, 3)], 20).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let (site, kept) = (fake.clone(), asked.clone());
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            loop {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 8192];
+                let mut got = String::new();
+                while !got.contains("\"version\"") || !got.ends_with('}') {
+                    let n = s.read(&mut buf).await.unwrap();
+                    if n == 0 { break; }
+                    got.push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
+                let body: Value = serde_json::from_str(got.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap_or(Value::Null);
+                let v = body["version"].as_str().unwrap_or("").to_owned();
+                site.lock().unwrap().live = v.clone();
+                kept.lock().unwrap().push(v);
+                if kept.lock().unwrap().len() > 1 {
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"ok\":true}").await;
+                }
+                drop(s);
+            }
+        });
+        app.slots = crate::slot_ctl::ctl(dir.clone(), DEPLOY_TOKEN.into(), url, "runner-token-0123456789abcdef0123".into(), None, quick(false));
+        app.slots.set_live_on(true);
+        live_tick(&app, &mut ready("v902")).await;
+        let s = app.slots.live_status();
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = live_smoke(&app.hooks, &app.cfg.live).await;
+        let pages_now = live_smoke(&app.hooks, &app.cfg.live).await;
+        assert_eq!((asked.lock().unwrap().clone(), pages_now), (vec!["v902".to_owned()], Ok(())), "{}", s["last"]);
+    }
+
+    #[tokio::test]
+    async fn a_stats_restart_after_the_rollback_failed_keeps_that_on_record() {
+        let mut ends = vec![];
+        for code in [200, 503] {
+            let (hook, posts) = fake_hook().await;
+            let (fake, mut app, dir, base) = admin_step_fails(&format!("side-window-{code}"), vec![BROKEN]).await;
+            hooked(&mut app, &dir, &hook);
+            node_gate(&app, &base);
+            fake.lock().unwrap().answers = [(true, code, 0), (true, 503, 0)].into();
+            fake.lock().unwrap().refusal = Some("the main deploy is done but cache did not deploy");
+            let looks = Arc::new(tokio::sync::Notify::new());
+            let slow = looks.clone();
+            slots_again(&mut app, &dir, &base);
+            app.slots.set_landed(Arc::new(move |_, version: String| {
+                let slow = slow.clone();
+                Box::pin(async move {
+                    if version == "v901" {
+                        slow.notify_one();
+                        std::future::pending::<()>().await;
+                    }
+                    Ok(())
+                })
+            }));
+            let own = app.clone();
+            let check = tokio::spawn(async move { live_tick(&own, &mut ready("v902")).await });
+            tokio::time::timeout(Duration::from_secs(10), looks.notified()).await.unwrap();
+            check.abort();
+            let _ = check.await;
+            slots_again(&mut app, &dir, &base);
+            let s = restarted(&app).await;
+            ends.push((code, s["last"]["action"].clone(), s["last"]["error"].clone(), settled(&posts, 1).await));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        assert!(ends.iter().all(|(_, action, ..)| action == "rollback failed"), "{ends:#?}");
+        assert!(ends.iter().all(|(.., got)| got.len() == 1 && got[0].starts_with("live deploy ROLLBACK FAILED")), "{ends:#?}");
+    }
+
+    #[tokio::test]
+    async fn one_rollback_after_a_failed_run_gives_one_alert() {
+        let mut seen = vec![];
+        for code in [200, 503] {
+            let (hook, posts) = fake_hook().await;
+            let (fake, mut app, dir, _) = admin_step_fails(&format!("side-alert-{code}"), vec![BROKEN]).await;
+            fake.lock().unwrap().answers = [(true, code, 0)].into();
+            hooked(&mut app, &dir, &hook);
+            let other_loops = async {
+                first_news(&fake).await;
+                follow_alerts(&app, None);
+            };
+            let mut watch = ready("v902");
+            tokio::join!(live_tick(&app, &mut watch), other_loops);
+            assert_eq!(app.slots.live_status()["last"]["action"].as_str(), Some("rolled back"));
+            seen.push((code, settled(&posts, 2).await));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        assert_eq!(seen.iter().map(|(_, p)| p.len()).collect::<Vec<_>>(), [1, 1], "{seen:#?}");
     }
 
     #[tokio::test]

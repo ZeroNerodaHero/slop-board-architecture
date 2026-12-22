@@ -106,6 +106,9 @@ fn clock(at: Option<DateTime<Utc>>) -> String {
 
 fn failure(who: &str, v: &Value, now: DateTime<Utc>) -> Option<(String, String)> {
     let (run, action) = if v["deploy"].is_object() { (&v["deploy"], &v["deploy"]["status"]) } else { (&v["last"], &v["last"]["action"]) };
+    if v["checking"] == true {
+        return None;
+    }
     let at = time(&run["at"]);
     let what = match action.as_str()? {
         "error" | "failed" => "FAILED",

@@ -671,6 +671,7 @@ enum RunError {
 }
 
 pub(crate) const BUSY: &str = "runner is busy with an earlier run";
+pub(crate) const UNREACHABLE: &str = "runner is unreachable";
 const TIMED_OUT: &str = "timed out, may still finish";
 
 #[allow(clippy::too_many_arguments)]
@@ -835,7 +836,7 @@ async fn call_runner(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunErr
         .json(&wire)
         .send()
         .await
-        .map_err(|e| if e.is_timeout() && !e.is_connect() { RunError::TimedOut } else { RunError::Failed("runner is unreachable".into()) })?;
+        .map_err(|e| if e.is_timeout() && !e.is_connect() { RunError::TimedOut } else { RunError::Failed(UNREACHABLE.into()) })?;
     if res.status() == reqwest::StatusCode::LOCKED {
         return Err(RunError::Busy);
     }
@@ -1207,6 +1208,7 @@ impl Ctl {
             "at": disk.live_check.at,
             "error": if failed { last.error.clone() } else { String::new() },
             "failed": failed,
+            "checking": last.unchecked && !self.live_checked(),
             "held_version": last.held_version,
             "held_reason": last.held_reason,
             "last": { "action": last.action, "version": last.version, "from": last.from, "at": last.at, "error": last.error, "services": last.services },
