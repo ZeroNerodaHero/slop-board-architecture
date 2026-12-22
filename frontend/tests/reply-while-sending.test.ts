@@ -69,6 +69,7 @@ const { flushSync } = await import('react-dom')
 const { createRoot } = await import('react-dom/client')
 const { ReplyComposer } = await import('../src/app/board/compose.tsx')
 const { dropDraft, findDraft, replyDraftId } = await import('../src/app/board/drafts.ts')
+const { clearStrandedNotice, strandedNotice } = await import('../src/app/board/post-as.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 
@@ -96,6 +97,7 @@ const until = async (done: () => boolean) => {
 }
 
 const DRAFT = replyDraftId('tech', 'hi')
+const keys: (string | null)[] = []
 const posted: Record<string, unknown>[] = []
 let answer: (ok: boolean) => void = nothing
 let leave: () => void = nothing
@@ -105,6 +107,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   if (!String(input).endsWith('/posts')) return reply({ id: `up-${posted.length}` })
   posted.push(JSON.parse(String(init?.body)))
+  keys.push(new Headers(init?.headers).get('idempotency-key'))
   const ok = await new Promise<boolean>((done) => (answer = done))
   return ok ? reply({ post: { id: posted.length, text: '', images: [] } }) : reply({ error: 'slow down' }, 429)
 }) as typeof fetch
@@ -141,8 +144,29 @@ async function arrive() {
   await until(() => sent === before + 1)
 }
 
+async function sendAndLeave(during = nothing) {
+  type('first')
+  await until(() => findDraft(DRAFT)?.text === 'first')
+  await press()
+  during()
+  leave()
+}
+
+async function land(ok = true) {
+  answer(ok)
+  await rest()
+  await rest()
+}
+
+function reopen() {
+  leave()
+  open()
+}
+
 beforeEach(() => {
   posted.length = 0
+  keys.length = 0
+  clearStrandedNotice()
   dropDraft(DRAFT)
   open()
 })
@@ -223,4 +247,121 @@ test('text typed while a send fails stays, with its draft', async () => {
   await until(canSend)
   assert.equal(box().value, 'second')
   await until(() => findDraft(DRAFT)?.text === 'second')
+})
+
+test('a box opened while the reply sends lets go of it once it lands', async () => {
+  await sendAndLeave()
+  open()
+  assert.equal(box().value, 'first')
+  await land()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+  reopen()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('a sent picture leaves the box opened while it was sending, a new one stays', async () => {
+  await pick('one.png')
+  await sendAndLeave()
+  open()
+  assert.deepEqual(pictures(), ['one.png'])
+  await pick('two.png')
+  await land()
+  assert.equal(box().value, '')
+  assert.deepEqual(pictures(), ['two.png'])
+  reopen()
+  assert.deepEqual(pictures(), ['two.png'])
+})
+
+test('words changed in the box opened while the reply sends stay', async () => {
+  await sendAndLeave()
+  open()
+  type('first and more')
+  await land()
+  assert.equal(box().value, 'first and more')
+  reopen()
+  assert.equal(box().value, 'first and more')
+})
+
+test('text typed before leaving is in the box on return and stays when the reply lands', async () => {
+  await sendAndLeave(() => type('second'))
+  open()
+  assert.equal(box().value, 'second')
+  await land()
+  assert.equal(box().value, 'second')
+  reopen()
+  assert.equal(box().value, 'second')
+})
+
+test('a reply that lands late never replaces a newer draft', async () => {
+  await sendAndLeave(() => type('second'))
+  open()
+  type('third')
+  await until(() => findDraft(DRAFT)?.text === 'third')
+  await land()
+  assert.equal(findDraft(DRAFT)?.text, 'third')
+  reopen()
+  assert.equal(box().value, 'third')
+})
+
+test('text typed before leaving comes back when the send fails', async () => {
+  type('first')
+  await press()
+  type('second')
+  leave()
+  await land(false)
+  assert.equal(strandedNotice()?.kept, true)
+  open()
+  assert.equal(box().value, 'second')
+})
+
+test('a failed send never replaces what was typed after coming back', async () => {
+  await sendAndLeave()
+  open()
+  type('third')
+  await land(false)
+  assert.equal(box().value, 'third')
+  reopen()
+  assert.equal(box().value, 'third')
+})
+
+test('a picture added before leaving comes back when the send fails', async () => {
+  await pick('one.png')
+  type('first')
+  await press()
+  await pick('two.png')
+  leave()
+  await land(false)
+  open()
+  assert.equal(box().value, 'first')
+  assert.deepEqual(pictures(), ['one.png', 'two.png'])
+})
+
+test('pressing send again after coming back uses the same key and ends empty', async () => {
+  await sendAndLeave()
+  const old = answer
+  open()
+  await press()
+  assert.ok(keys[0])
+  assert.equal(keys[1], keys[0])
+  old(true)
+  await rest()
+  await arrive()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('an older reply landing leaves the draft of the one still sending', async () => {
+  await sendAndLeave(() => type('second'))
+  const old = answer
+  open()
+  await press()
+  old(true)
+  await rest()
+  assert.equal(box().value, 'second')
+  assert.equal(findDraft(DRAFT)?.text, 'second')
+  await arrive()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
 })
