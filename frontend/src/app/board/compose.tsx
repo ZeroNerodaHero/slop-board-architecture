@@ -46,7 +46,7 @@ import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, DOC_ACCEPT, fileSize, PICTURE_ACCEPT, refusalOf, VIDEO_ACCEPT } from '@/app/board/files'
 import { Ago } from '@/app/board/clock'
-import { dropDraft, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, setDraftMediaId, subscribeDrafts, takeResume, thumbOf } from '@/app/board/drafts'
+import { dropDraft, dropSent, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, type SentDraft, setDraftMediaId, subscribeDrafts, subscribeSent, takeResume, thumbOf, unsentFiles, unsentText } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
 import { leadFirst, movedIn, orderBody, removedFrom, starred } from '@/app/board/attach-order'
 import { leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
@@ -61,7 +61,7 @@ import { openThread } from '@/contracts/open-thread'
 import { postReply } from '@/contracts/post-reply'
 import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
 import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms'
-import { asAccountAt, chipWords, PostAsChanged, postAsChanged, type PostAsBody, readPostAs, type Shown, shownOf, strand, subscribePostAs, takeStranded, togglePostAs } from '@/app/board/post-as'
+import { asAccountAt, chipWords, PostAsChanged, postAsChanged, type PostAsBody, readPostAs, type Shown, shownOf, strand, subscribePostAs, togglePostAs } from '@/app/board/post-as'
 import { chipClassName, type ChipSize } from '@/app/board/post-as-chip'
 import { sendKeyOf } from '@/app/board/send-key'
 import { store } from '@/infra/store'
@@ -316,7 +316,6 @@ function useDraft({
   board,
   seed,
   take,
-  keep,
   place,
   replyTo,
   subject = '',
@@ -328,7 +327,6 @@ function useDraft({
   board: string
   seed?: File | null
   take: TakeToken
-  keep?: string
   place?: DraftPlace | null
   replyTo?: number
   subject?: string
@@ -342,7 +340,7 @@ function useDraft({
   const shown = shownOf(me, stored)
   const boardDrop = useContext(BoardAttachContext)
   const [opened] = useState(() => (place?.id ? findDraft(place.id) : null))
-  const [text, setText] = useState(() => (keep ? takeStranded(keep) : null) ?? opened?.text ?? '')
+  const [text, setText] = useState(opened?.text ?? '')
   const [start] = useState(() => {
     const held = heldOf(opened?.media ?? [])
     return { held, sign: signOf(opened?.subject ?? '', opened?.text ?? '', held) }
@@ -369,10 +367,10 @@ function useDraft({
     filesRef.current = files
   }, [files])
 
-  const latest = useRef({ text, files, clip: recorder.clip })
+  const latestClip = useRef(recorder.clip)
   useLayoutEffect(() => {
     voiceTaken.current = recorder.phase !== 'idle'
-    latest.current = { text, files, clip: recorder.clip }
+    latestClip.current = recorder.clip
   })
 
   useEffect(() => {
@@ -471,14 +469,8 @@ function useDraft({
     }
   }
 
-  const write = (to: DraftPlace, id: string, words: string, held: readonly Held[]) => {
-    const at = Date.now()
-    saveDraft({ id, mode, board, boardTitle: to.boardTitle, slug: to.slug, title: to.title, subject, text: words, media: mediaOf(held), at })
-    return at
-  }
-
-  const commit = () => {
-    if (!place || sending.current || dropped.current) return
+  const commit = (leaving = false) => {
+    if (!place || dropped.current || (sending.current && !(leaving && mode === 'reply'))) return
     setSavedSign(sign)
     if (blankNow) {
       if (draftId) dropDraft(draftId)
@@ -487,7 +479,9 @@ function useDraft({
       return
     }
     const id = draftId ?? place.id ?? crypto.randomUUID()
-    setSavedAt(write(place, id, text, files))
+    const at = Date.now()
+    saveDraft({ id, mode, board, boardTitle: place.boardTitle, slug: place.slug, title: place.title, subject, text, media: mediaOf(files), at })
+    setSavedAt(at)
     setDraftId(id)
     lift(id, files)
   }
@@ -503,12 +497,21 @@ function useDraft({
     return () => window.clearTimeout(timer)
   }, [saving, sign, busy])
 
-  useEffect(
-    () => () => {
-      if (!sending.current) commitRef.current()
-    },
-    []
-  )
+  useEffect(() => () => commitRef.current(true), [])
+
+  const letGo = useCallback((sent: SentDraft) => {
+    for (const item of filesRef.current) if (sent.files.has(item.key)) URL.revokeObjectURL(item.url)
+    setFiles((prev) => leadFirst(unsentFiles(prev, sent)))
+    setText((prev) => unsentText(prev, sent))
+  }, [])
+
+  const placeId = place?.id
+  useEffect(() => {
+    if (mode !== 'reply' || !placeId) return
+    return subscribeSent((sent) => {
+      if (sent.id === placeId) letGo(sent)
+    })
+  }, [mode, placeId, letGo])
 
   const load = (draft: SavedDraft | null) => {
     dropped.current = false
@@ -586,22 +589,14 @@ function useDraft({
         return send(clip, true, pressed, key)
       })
       sent()
-      const sentKeys = new Set(files.map((item) => item.key))
-      const unsentFiles = (held: Held[]) => leadFirst(held.filter((item) => !sentKeys.has(item.key)))
-      const unsentText = (now: string) => (now === text ? '' : now)
-      if (clip && latest.current.clip === clip) recorder.discard()
-      if (kept) dropDraft(kept)
+      const gone: SentDraft = { id: place?.id ?? '', text, files: new Set(files.map((item) => item.key)) }
+      if (clip && latestClip.current === clip) recorder.discard()
+      if (mode === 'reply' && !here.current) dropSent(gone)
+      else if (kept) dropDraft(kept)
       forgetUploads(files.map((item) => item.key))
-      if (mode === 'reply' && !here.current && place?.id) {
-        const words = unsentText(latest.current.text)
-        const held = unsentFiles(latest.current.files)
-        if (words.trim() || held.length > 0) write(place, place.id, words, held)
-      }
-      for (const item of files) URL.revokeObjectURL(item.url)
       setSavedSign(signOf('', '', []))
-      setFiles(unsentFiles)
+      letGo(gone)
       setVoice(null)
-      setText(unsentText)
       setDraftId(null)
       setSavedAt(null)
       fail(later ? failureOf(later) : null)
@@ -610,7 +605,7 @@ function useDraft({
       if (changed && !(err instanceof PostAsChanged)) freshMe()
       if (clip) recorder.restore(clip)
       if (err instanceof Error && err.message === REDO) fail(REDO)
-      else if (!here.current && keep) strand(keep, text, changed ? CHANGED : failureOf(err))
+      else if (!here.current && mode === 'reply') strand(changed ? CHANGED : failureOf(err), !!place?.id && !!findDraft(place.id))
       else if (changed) fail(CHANGED)
       else if (mode === 'reply') fail(failureOf(err))
       else if (!isVpn(err)) fail(failureOf(err) ?? HUMAN_GONE.message)
@@ -678,7 +673,7 @@ function useDraft({
     draftId,
     savedAt,
     saving,
-    saveNow: commit,
+    saveNow: () => commit(),
     load,
     forget,
     over: boardDrop?.over ?? false
@@ -696,7 +691,6 @@ function BoardComposer({
   trayBelow,
   onTray,
   onClearReply,
-  keep,
   place,
   onSend
 }: {
@@ -710,12 +704,11 @@ function BoardComposer({
   trayBelow?: boolean
   onTray?: (open: boolean) => void
   onClearReply?: () => void
-  keep?: string
   place?: DraftPlace
   onSend: (draft: Draft, postAs: () => Promise<PostAsBody>, key: string) => Promise<unknown>
 }) {
   const { account, me, shown, stored, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, starFile, moveFile, over } =
-    useDraft({ mode, board, seed, take, keep, place, replyTo: reply?.id, onSend })
+    useDraft({ mode, board, seed, take, place, replyTo: reply?.id, onSend })
   const textRef = useRef<ComposerElement | null>(null)
   const trayOpen = files.length > 0
   const strip = useStrip(files, moveFile)
@@ -1725,7 +1718,6 @@ export function ReplyComposer({
       trayBelow={trayBelow}
       onTray={onTray}
       onClearReply={onClearReply}
-      keep={`${board}:${slug}`}
       place={place}
       onSend={async (draft, postAs, key) => {
         const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take(), ...(await postAs()) }, key)

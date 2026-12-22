@@ -15,7 +15,7 @@ globalThis.localStorage = working
 const win = new EventTarget()
 Object.assign(globalThis, { window: win })
 
-const { asAccountAt, chipText, chipWords, clearStrandedNotice, PostAsChanged, postAsChanged, readPostAs, shownAt, strand, strandedNotice, subscribePostAs, subscribeStranded, takeStranded, togglePostAs, writePostAs } =
+const { asAccountAt, chipText, chipWords, clearStrandedNotice, PostAsChanged, postAsChanged, readPostAs, shownAt, strand, strandedNotice, subscribePostAs, subscribeStranded, togglePostAs, writePostAs } =
   await import('../src/app/board/post-as.ts')
 const { chipClassName } = await import('../src/app/board/post-as-chip.ts')
 const { postReply } = await import('../src/contracts/post-reply.ts')
@@ -347,10 +347,10 @@ test('a stopped send keeps the voice clip, and a gone box keeps its text and sti
   const caught = /\} catch \(err\) \{\n      const changed = postAsChanged\(err\)[\s\S]*?\n    \} finally/.exec(compose)?.[0] ?? ''
   assert.match(caught, /if \(changed && !\(err instanceof PostAsChanged\)\) freshMe\(\)/)
   assert.match(caught, /if \(clip\) recorder\.restore\(clip\)/)
-  assert.match(caught, /if \(!here\.current && keep\) strand\(keep, text, changed \? CHANGED : failureOf\(err\)\)/)
+  assert.match(caught, /if \(!here\.current && mode === 'reply'\) strand\(changed \? CHANGED : failureOf\(err\), !!place\?\.id && !!findDraft\(place\.id\)\)/)
   assert.match(caught, /else if \(changed\) fail\(CHANGED\)/)
-  assert.match(compose, /keep=\{`\$\{board\}:\$\{slug\}`\}/)
-  assert.match(compose, /useState\(\(\) => \(keep \? takeStranded\(keep\) : null\) \?\? opened\?\.text \?\? ''\)/)
+  assert.match(compose, /id: replyDraftId\(board, slug\)/)
+  assert.match(compose, /useEffect\(\(\) => \(\) => commitRef\.current\(true\), \[\]\)/)
   const recorder = readFileSync(new URL('../src/shared-components/useVoiceRecorder.ts', import.meta.url), 'utf8')
   assert.match(recorder, /if \(take\.current \|\| clipRef\.current\) return;\n      keepClip\(\{ \.\.\.back, url: URL\.createObjectURL\(back\.blob\) \}\);\n      setPhase\('stopped'\);/)
   const router = readFileSync(new URL('../src/router.tsx', import.meta.url), 'utf8')
@@ -474,21 +474,16 @@ test('with storage unusable the chip still toggles for the session', async () =>
 test('a reply stopped after its box closed waits for that thread and says why', () => {
   let told = 0
   const off = subscribeStranded(() => told++)
-  strand('tech:fan', 'my words', 'who you post as changed')
+  strand('who you post as changed', true)
   assert.equal(told, 1)
   assert.deepEqual(strandedNotice(), { title: 'who you post as changed', kept: true })
-  assert.equal(takeStranded('tech:other'), null)
-  assert.equal(takeStranded('tech:fan'), 'my words')
-  assert.equal(takeStranded('tech:fan'), null)
   clearStrandedNotice()
   assert.equal(strandedNotice(), null)
-  strand('tech:fan', '  ', 'who you post as changed')
+  strand('who you post as changed', false)
   assert.deepEqual(strandedNotice(), { title: 'who you post as changed', kept: false })
-  assert.equal(takeStranded('tech:fan'), null)
   clearStrandedNotice()
-  strand('tech:fan', 'kept quietly', null)
+  strand(null, true)
   assert.equal(strandedNotice(), null)
-  assert.equal(takeStranded('tech:fan'), 'kept quietly')
   off()
   assert.equal(told, 5)
 })

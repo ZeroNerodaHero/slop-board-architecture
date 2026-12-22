@@ -115,21 +115,12 @@ export async function asAccountAt({
   return pressed === null ? { asAccount: false } : { asAccount: true, asName: pressed }
 }
 
-const stranded = new Map<string, string>()
 const strandListeners = new Set<() => void>()
 let strandedWords: { title: string; kept: boolean } | null = null
 
-export function strand(key: string, text: string, title: string | null) {
-  const kept = text.trim().length > 0
-  if (kept) stranded.set(key, text)
+export function strand(title: string | null, kept: boolean) {
   if (title) strandedWords = { title, kept }
   strandListeners.forEach((fn) => fn())
-}
-
-export function takeStranded(key: string): string | null {
-  const text = stranded.get(key) ?? null
-  stranded.delete(key)
-  return text
 }
 
 export function strandedNotice() {
