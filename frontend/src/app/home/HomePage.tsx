@@ -19,6 +19,7 @@ import { compactCount } from '@/utils/count';
 import { SiteNews } from '@/app/home/boards-feed';
 import { Bulletin } from '@/app/home/bulletin';
 import { useHeldFeed } from '@/app/home/feed-hold';
+import { PhoneHome } from '@/app/home/PhoneHome';
 import { BoardCats, BoardLedger } from '@/app/home/side';
 
 
@@ -234,11 +235,15 @@ function Groups({ rows: fit }: { rows: number }) {
 export function HomePage() {
   const phone = useIsMobile();
   useHeldFeed();
+  return phone ? <PhoneHome /> : <WideHome />;
+}
+
+function WideHome() {
   const box = useRef<HTMLDivElement>(null);
   const [groupRows, setGroupRows] = useState(4);
   useLayoutEffect(() => {
     const el = box.current;
-    if (!el || phone) return;
+    if (!el) return;
     const measure = () => {
       const list = el.clientHeight - 64;
       const rows = Math.max(1, Math.floor((list + 6) / (ROW_H + 6)));
@@ -248,7 +253,7 @@ export function HomePage() {
     const watch = new ResizeObserver(measure);
     watch.observe(el);
     return () => watch.disconnect();
-  }, [phone]);
+  }, []);
 
   return (
     <PageFrame wide shell fit>
@@ -270,7 +275,7 @@ export function HomePage() {
               <BoardLedger />
             </Part>
             <div ref={box} className="min-h-0 flex-1 overflow-hidden max-md:overflow-visible">
-              <Groups rows={phone ? 6 : groupRows} />
+              <Groups rows={groupRows} />
             </div>
           </div>
           <div className="flex min-h-0 flex-col gap-6 md:h-full">

@@ -198,7 +198,7 @@ function useCurrentPart(on: boolean, main: RefObject<HTMLElement | null>, row: R
   return on ? part : null;
 }
 
-function CallBarSlot({ className }: { className?: string }) {
+export function CallBarSlot({ className }: { className?: string }) {
   const ref = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;

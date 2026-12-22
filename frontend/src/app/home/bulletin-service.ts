@@ -16,6 +16,8 @@ export interface BulletinItem {
   color: string
   slug: string
   opNum: number
+  at: number
+  by: string | null
   subject: string
   lines: string[]
   replies: number
@@ -109,6 +111,8 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
     color,
     slug: card.slug,
     opNum: card.opNum,
+    at: card.createdAt,
+    by: card.opName ?? null,
     subject,
     lines,
     replies: card.replies,
