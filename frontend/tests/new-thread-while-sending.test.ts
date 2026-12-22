@@ -806,12 +806,12 @@ test('a thread emptied and typed again after a lost answer gets a new key over a
   await until(() => board.path === '/board/tech/made')
 })
 
-test('a thread sent signed out remembers its upload but still asks for the picture again', async () => {
+test('a thread sent signed out keeps the id of its picture for a page reload', async () => {
   store.set(meAtom, null)
   await fill()
   await start()
   const picture = readDrafts()[0]?.media[0]
-  assert.equal(picture?.id, null)
+  assert.match(picture?.id ?? '', /^up-/)
   assert.match(picture?.sent?.id ?? '', /^up-/)
   assert.match(picture?.sent?.print ?? '', /^[0-9a-f]{64}$/)
   answer(false)
