@@ -451,12 +451,13 @@ function apply(change: GroupChange): void {
       return;
     case 'role': {
       const was = room.roles.find((r) => r.id === change.role.id);
-      const roles = was ? room.roles.map((r) => (r.id === change.role.id ? change.role : r)) : [...room.roles, change.role];
+      const role = { ...change.role, channels: change.role.channels ?? was?.channels ?? [] };
+      const roles = was ? room.roles.map((r) => (r.id === role.id ? role : r)) : [...room.roles, role];
       const roster =
         room.roster?.map((m) => ({ ...m, roles: m.roles.map((r) => (r.id === change.role.id ? { id: r.id, name: change.role.name, color: change.role.color } : r)) })) ??
         room.roster;
       const held = iHold(room, me, change.role.id);
-      const kept = was ? !sameNames(was.channels ?? [], change.role.channels ?? []) : (change.role.channels?.length ?? 0) > 0;
+      const kept = change.channels_changed ?? !sameNames(was?.channels ?? [], role.channels);
       store.set(roomAtom, { ...room, roles, roster });
       if (held || kept) void loadRoom();
       return;
@@ -470,7 +471,7 @@ function apply(change: GroupChange): void {
         roster: room.roster?.map((m) => ({ ...m, roles: m.roles.filter((r) => r.id !== change.id) })) ?? room.roster,
         holders: room.holders ? Object.fromEntries(Object.entries(room.holders).filter(([id]) => id !== change.id)) : room.holders
       });
-      if (held || (was?.channels?.length ?? 0) > 0) void loadRoom();
+      if (held || (change.channels_changed ?? (was?.channels?.length ?? 0) > 0)) void loadRoom();
       return;
     }
     case 'held':

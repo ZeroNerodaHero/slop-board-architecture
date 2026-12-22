@@ -493,11 +493,14 @@ const dropAll = async (ctx, names) => {
     expect(made.status() === 201 && staffers.channels.join(' ') === 'staff', `the role got ${made.status()} ${JSON.stringify(staffers)}`);
     const asMember = await body(await member.get(`/api/groups/${slug}`));
     expect(!asMember.channels.some((c) => c.name === 'staff'), `the member's room lists ${textNames(asMember.channels)}`);
-    expect(asMember.roles.find((r) => r.id === staffers.id).channels.join(' ') === 'staff', `the member's room says the role keeps ${JSON.stringify(asMember.roles)}`);
+    expect(asMember.roles.find((r) => r.id === staffers.id).channels.length === 0, `the member's room says the role keeps ${JSON.stringify(asMember.roles)}`);
+    const memberRoles = await body(await member.get(`/api/groups/${slug}/roles`));
+    expect(memberRoles.find((r) => r.id === staffers.id).channels.length === 0, `the member's role list says ${JSON.stringify(memberRoles)}`);
     const asNobody = await body(await anon.get(`/api/groups/${slug}`));
     expect(!asNobody.channels.some((c) => c.name === 'staff'), `nobody's room lists ${asNobody.channels.map((c) => c.name).join(' ')}`);
     const asOwner = await body(await maker.get(`/api/groups/${slug}`));
     expect(asOwner.channels.some((c) => c.name === 'staff'), `the owner's room lists ${asOwner.channels.map((c) => c.name).join(' ')}`);
+    expect(asOwner.roles.find((r) => r.id === staffers.id).channels.join(' ') === 'staff', `the owner's room says the role keeps ${JSON.stringify(asOwner.roles)}`);
     const explored = await body(await member.get('/api/explore'));
     const inExplore = explored.yours.find((g) => g.name === slug);
     expect(inExplore && !inExplore.channels.some((c) => c.name === 'staff'), `explore lists ${JSON.stringify(inExplore && inExplore.channels.map((c) => c.name))}`);
