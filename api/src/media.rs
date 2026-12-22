@@ -54,7 +54,7 @@ pub(crate) fn public_cache(value: &'static str) -> impl FnMut(Response) -> std::
     }
 }
 
-pub(crate) const ANON_EDGE_CACHE: &str = "public, max-age=0, s-maxage=60, stale-while-revalidate=30";
+pub(crate) const ANON_EDGE_CACHE: &str = "public, max-age=0, s-maxage=60";
 
 pub(crate) fn signed_in(headers: &HeaderMap) -> bool {
     headers.contains_key(header::AUTHORIZATION)

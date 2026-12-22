@@ -85,7 +85,7 @@ curl -sk --max-time 10 --resolve "nodentity.xyz:$CADDY_PORT:127.0.0.1" -X POST -
 echo "== signed-out lists are cached for seconds"
 r="$(head_of "$SITE/api/users/alice")"
 is_eq "a profile is a miss first" "$(field "$r" x-edge-cache)" MISS
-is_eq "and keeps the api's cache-control" "$(field "$r" cache-control)" "public, max-age=0, s-maxage=60, stale-while-revalidate=30"
+is_eq "and keeps the api's cache-control" "$(field "$r" cache-control)" "public, max-age=0, s-maxage=60"
 r="$(head_of "$SITE/api/users/alice")"
 is_eq "then a hit" "$(field "$r" x-edge-cache)" HIT
 is_eq "the api saw one request" "$(field "$r" x-origin-hits)" 1
@@ -161,6 +161,12 @@ left=$((pic_at + 62 - $(date +%s)))
 is_eq "the taken-down picture is a 404 after a minute" "$(status "$(head_of "$SITE/api/chat-images/pic")")" 404
 is_eq "and its thumb" "$(status "$(head_of "$SITE/api/chat-images/pic?thumb=160")")" 404
 is_eq "and stays a 404" "$(status "$(head_of "$SITE/api/chat-images/pic")")" 404
+
+echo "== the node goes down"
+docker stop -t 1 "$NET-api" >/dev/null
+r="$(head_of "$SITE/api/users/carol")"
+is_eq "a signed-out list still answers" "$(status "$r")" 200
+is_eq "from the edge's last copy" "$(field "$r" x-edge-cache)" STALE
 
 echo
 echo "$PASS passed, $FAIL failed"

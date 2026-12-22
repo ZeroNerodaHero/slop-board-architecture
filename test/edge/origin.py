@@ -9,13 +9,13 @@ BUSY = set()
 HEAD = b'<title>site</title><meta property="og:title" content="site">'
 PAD = "x" * 2048
 
-SHARED = "public, max-age=0, s-maxage=60, stale-while-revalidate=30"
+SHARED = "public, max-age=0, s-maxage=60"
 ROUTES = {
     "/api/users/alice": ("application/json", SHARED, None),
     "/api/users/gone": ("application/json", SHARED, None),
     "/api/users/carol": ("application/json", SHARED, None),
-    "/api/boards": ("application/json", "public, max-age=0, s-maxage=30, stale-while-revalidate=90", None),
-    "/api/feed": ("application/json", "public, max-age=0, s-maxage=2, stale-while-revalidate=6", None),
+    "/api/boards": ("application/json", "public, max-age=0, s-maxage=30", None),
+    "/api/feed": ("application/json", "public, max-age=0, s-maxage=2", None),
     "/api/private": ("application/json", "private, no-store", None),
     "/api/zero": ("application/json", "public, max-age=0", None),
     "/api/cookie": ("application/json", "public, max-age=60", "seen=1; Path=/"),
