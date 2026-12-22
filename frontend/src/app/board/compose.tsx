@@ -51,6 +51,7 @@ import { Ago } from '@/app/board/clock'
 import { dropDraft, dropSent, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, type SentDraft, setDraftMediaId, subscribeDrafts, subscribeSent, takeResume, thumbOf, unsentFiles, unsentWords } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
 import { leadFirst, movedIn, orderBody, removedFrom, starred } from '@/app/board/attach-order'
+import { holdFiles, keptFile, releaseFiles } from '@/app/board/kept-files'
 import { leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
 import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
@@ -223,11 +224,9 @@ const isFile = (file: Held['file']): file is File => file instanceof File
 
 const uploadHeld = async (kind: BoardKind, file: File, token?: string) => (await (kind === 'image' ? uploadImage(file, token) : uploadFile(file, token))).id
 
-const live = new Map<string, File>()
-
 function heldOf(media: readonly DraftMedia[]): Held[] {
   return leadFirst(media).map((item) => {
-    const file = live.get(item.key)
+    const file = keptFile(item.key)
     if (file) return { key: item.key, file, kind: item.kind, url: URL.createObjectURL(file), id: item.id, thumb: item.thumb }
     return { key: item.key, file: { name: item.name }, kind: item.kind, url: item.thumb ?? '', id: item.id, thumb: item.thumb, gone: !item.id }
   })
@@ -370,7 +369,10 @@ function useDraft({
 
   useEffect(() => {
     filesRef.current = files
+    holdFiles(filesRef, files)
   }, [files])
+
+  useEffect(() => () => releaseFiles(filesRef), [])
 
   const latestClip = useRef(recorder.clip)
   useLayoutEffect(() => {
@@ -421,7 +423,6 @@ function useDraft({
         })
       ).then((lists) => {
         hold(lists.flat(), mode === 'thread' && !refusedAny)
-        for (const item of lists.flat()) if (isFile(item.file)) live.set(item.key, item.file)
         if (!place) return
         for (const item of lists.flat())
           if (isFile(item.file))
