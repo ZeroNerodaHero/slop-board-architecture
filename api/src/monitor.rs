@@ -2887,6 +2887,12 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
     let Some(from) = live_version(app).await else {
         return ("live version unknown, nothing promoted".into(), seen, String::new(), false);
     };
+    let top = app.slots.live_top(&from);
+    if app.slots.main_just_moved(&from, now) {
+        return ("live version unknown, nothing promoted".into(), seen, from, false);
+    }
+    let floor = if newer(&top, &from) { top.clone() } else { from.clone() };
+    let undone = format!("{top} rolled back, waits for a newer beta or a promote");
     let mut state = app.slots.live_state();
     if !state.held_version.is_empty() && !newer(&state.held_version, &from) {
         state.held_version.clear();
@@ -2895,10 +2901,10 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
     }
     let version = match step {
         Step::Unhealthy(why) => return (format!("beta unhealthy ({why}), its {}m start again", crate::live_follow::WINDOW_SECS / 60), seen, from, false),
-        Step::Healthy { ready: Some(v), .. } | Step::Replacing { ready: Some(v), .. } if newer(&v, &from) => v,
+        Step::Healthy { ready: Some(v), pending, .. } | Step::Replacing { ready: Some(v), pending, .. } if newer(&v, &floor) || (newer(&v, &from) && !pending.iter().any(|(p, _)| newer(p, &floor))) => v,
         Step::Healthy { pending, .. } | Step::Replacing { pending, .. } if pending.iter().any(|(v, _)| newer(v, &from)) => {
             let window = crate::live_follow::WINDOW_SECS;
-            let (v, secs) = pending.into_iter().find(|(v, _)| newer(v, &from)).unwrap_or_default();
+            let Some((v, secs)) = pending.into_iter().find(|(v, _)| newer(v, &floor)) else { return (undone, seen, from, false) };
             let at = (now + TimeDelta::seconds(window - secs + 59)).format("%H:%MZ");
             return (format!("promotes {v} at {at}, healthy {}m of {}m", secs / 60, window / 60), v, from, false);
         }
@@ -2911,6 +2917,9 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
     if state.version == version && matches!(state.action.as_str(), "started" | "failed" | "timed out" | "rolled back" | "rollback failed") {
         let what = if state.action == "started" { "cut off" } else { state.action.as_str() };
         return (format!("{version} {what}, waits for a newer beta or a promote"), version, from, false);
+    }
+    if !newer(&version, &floor) {
+        return (undone, version, from, false);
     }
     let known = watch.compared.as_ref().filter(|(f, t, _)| *f == from && *t == version).map(|(_, _, d)| d.clone());
     let (diff, held) = match known {
@@ -4834,6 +4843,7 @@ mod tests {
         node_sticks: usize,
         blips: Vec<(&'static str, StatusCode, usize)>,
         asked: Vec<String>,
+        answers: std::collections::VecDeque<(bool, u16, u64)>,
     }
 
     async fn fake_site(site: Arc<std::sync::Mutex<FakeSite>>) -> String {
@@ -4904,8 +4914,10 @@ mod tests {
         let run = move |Json(body): Json<Value>| {
             let s = s.clone();
             async move {
+                let (moves, code, ms) = s.lock().unwrap().answers.pop_front().unwrap_or((true, 200, 0));
+                tokio::time::sleep(Duration::from_millis(ms)).await;
                 let mut f = s.lock().unwrap();
-                if body["op"] == "promote" && !f.stuck {
+                if body["op"] == "promote" && !f.stuck && moves {
                     f.live = body["version"].as_str().unwrap_or("").to_owned();
                     if f.node_sticks > 0 {
                         f.node_sticks -= 1;
@@ -4913,8 +4925,10 @@ mod tests {
                         f.node = f.live.clone();
                     }
                 }
-                f.runs.push(body);
-                Json(json!({ "ok": true }))
+                if code != 423 {
+                    f.runs.push(body);
+                }
+                (StatusCode::from_u16(code).unwrap(), Json(if code == 200 { json!({ "ok": true }) } else { json!({ "error": "runner refused" }) }))
             }
         };
         serve(
@@ -5724,6 +5738,239 @@ mod tests {
         let f = fake.lock().unwrap();
         assert_eq!((f.runs.len(), f.compares), (1, 1), "the next free check promotes");
         drop(f);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn slots_again(app: &mut App, dir: &Path, base: &str) {
+        app.slots = crate::slot_ctl::ctl(dir.to_owned(), DEPLOY_TOKEN.into(), format!("{base}/run"), "runner-token-0123456789abcdef0123".into(), Some(app.github.clone()), quick(false));
+        app.slots.set_live_on(true);
+    }
+
+    async fn promote_by_hand(app: &App, version: &str) {
+        assert_eq!(by_hand(app, version).await, 200, "{version} by hand");
+    }
+
+    async fn by_hand(app: &App, version: &str) -> u16 {
+        let stats = serve(router(app.clone())).await;
+        let res = reqwest::Client::new().post(format!("{stats}/api/monitor/slots/promote")).header("cookie", reader(app)).json(&json!({ "version": version, "voice": false })).send().await.unwrap();
+        res.status().as_u16()
+    }
+
+    fn sent_to_main(fake: &Arc<std::sync::Mutex<FakeSite>>) -> Vec<String> {
+        fake.lock().unwrap().runs.iter().map(|r| format!("{} {}", r["version"].as_str().unwrap_or(""), r["by"].as_str().unwrap_or("hand"))).collect()
+    }
+
+    const UNDONE: &str = "v902 rolled back, waits for a newer beta or a promote";
+
+    #[tokio::test]
+    async fn a_rollback_by_hand_holds_until_beta_has_a_newer_version() {
+        for by_auto in [true, false] {
+            for checked_between in [true, false] {
+                let fake = site("v902", "v901");
+                let base = fake_site(fake.clone()).await;
+                let (mut app, dir) = live_app(&fake, &base, &format!("hand-back-{by_auto}-{checked_between}"));
+                slots_again(&mut app, &dir, &base);
+                let mut watch = ready("v902");
+                if by_auto {
+                    live_tick(&app, &mut watch).await;
+                } else {
+                    promote_by_hand(&app, "v902").await;
+                }
+                if checked_between {
+                    live_tick(&app, &mut watch).await;
+                }
+                promote_by_hand(&app, "v901").await;
+                let want = [if by_auto { "v902 auto" } else { "v902 hand" }, "v901 hand"];
+                for _ in 0..3 {
+                    live_tick(&app, &mut watch).await;
+                    assert_eq!(sent_to_main(&fake), want, "a check after the rollback puts nothing back");
+                    assert_eq!(app.slots.live_status()["status"].as_str(), Some(UNDONE));
+                }
+                slots_again(&mut app, &dir, &base);
+                for mut watch in [crate::live_follow::Watch::default(), ready("v902")] {
+                    live_tick(&app, &mut watch).await;
+                    assert_eq!(sent_to_main(&fake), want, "nor after a stats restart");
+                    assert_eq!(app.slots.live_status()["status"].as_str(), Some(UNDONE));
+                }
+                fake.lock().unwrap().beta = "v903".into();
+                app.slots.put_on_for_test(crate::slot_ctl::FOLLOWER, "v903");
+                let mut watch = ready("v902");
+                let (status, ..) = live_check(&app, &mut watch, Utc::now()).await;
+                assert!(status.starts_with("promotes v903 at "), "{status}");
+                assert_eq!(sent_to_main(&fake), want, "v903 waits out its healthy minute");
+                let (status, ..) = live_check(&app, &mut watch, Utc::now() + TimeDelta::seconds(crate::live_follow::WINDOW_SECS + 5)).await;
+                assert_eq!(status, "promoted v903 from v901");
+                assert_eq!(sent_to_main(&fake), [want[0], want[1], "v903 auto"], "a newer version goes live by itself");
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn live_moved_back_outside_stats_holds_too_and_an_older_beta_does_not_go_live() {
+        let fake = site("v902", "v903");
+        fake.lock().unwrap().target = Some("v902".into());
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "back-outside");
+        live_tick(&app, &mut ready("v902")).await;
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("current v903, beta v902 is not newer"));
+        fake.lock().unwrap().live = "v901".into();
+        live_tick(&app, &mut ready("v902")).await;
+        assert!(fake.lock().unwrap().runs.is_empty(), "v902 is not newer than v903, which live was moved back from");
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("v903 rolled back, waits for a newer beta or a promote"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_person_can_promote_the_rolled_back_version_again() {
+        let fake = site("v902", "v901");
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, "hand-again");
+        slots_again(&mut app, &dir, &base);
+        let mut watch = ready("v902");
+        live_tick(&app, &mut watch).await;
+        promote_by_hand(&app, "v901").await;
+        live_tick(&app, &mut watch).await;
+        promote_by_hand(&app, "v902").await;
+        live_tick(&app, &mut watch).await;
+        assert_eq!(sent_to_main(&fake), ["v902 auto", "v901 hand", "v902 hand"]);
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("current v902, beta v902 is not newer"));
+        promote_by_hand(&app, "v901").await;
+        live_tick(&app, &mut watch).await;
+        assert_eq!(fake.lock().unwrap().runs.len(), 4, "a second rollback holds as well");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_move_by_hand_during_the_check_after_a_promote_is_not_undone() {
+        for moved_to in ["v900", "v903"] {
+            let fake = site("v902", "v901");
+            let base = fake_site(fake.clone()).await;
+            let (mut app, dir) = live_app(&fake, &base, &format!("hand-mid-check-{moved_to}"));
+            slots_again(&mut app, &dir, &base);
+            {
+                let live = &mut Arc::get_mut(&mut app.cfg).unwrap().live;
+                live.settle = Duration::from_millis(100);
+                live.tries = 10;
+            }
+            fake.lock().unwrap().answers.push_back((false, 200, 0));
+            let own = app.clone();
+            let check = tokio::spawn(async move { live_tick(&own, &mut ready("v902")).await });
+            for _ in 0..1000 {
+                if !fake.lock().unwrap().runs.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert_eq!(sent_to_main(&fake), ["v902 auto"]);
+            promote_by_hand(&app, moved_to).await;
+            check.await.unwrap();
+            assert_eq!(sent_to_main(&fake), ["v902 auto".to_owned(), format!("{moved_to} hand")]);
+            assert_eq!(app.slots.live_status()["status"].as_str(), Some(format!("v902 failed its check (live health says {moved_to}), not rolled back, main is on {moved_to} by now").as_str()));
+            live_tick(&app, &mut ready("v902")).await;
+            assert_eq!(sent_to_main(&fake).len(), 2);
+            assert_eq!(fake.lock().unwrap().live, moved_to);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_move_by_hand_leaves_the_automatic_rollback_on() {
+        let fake = site("v902", "v901");
+        fake.lock().unwrap().news_down = true;
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, "hand-failed-mid-check");
+        slots_again(&mut app, &dir, &base);
+        assert!(matches!(crate::slot_ctl::run_live(&app.slots, "v902", "v901", false, false, false).await, crate::slot_ctl::Promoted::Done));
+        fake.lock().unwrap().answers.push_back((false, 503, 0));
+        assert_eq!(by_hand(&app, "v901").await, 503);
+        assert!(matches!(crate::slot_ctl::run_live(&app.slots, "v901", "v902", false, false, true).await, crate::slot_ctl::Promoted::Done));
+        assert_eq!(fake.lock().unwrap().live, "v901");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_promote_by_hand_that_failed_or_was_cut_off_halfway_is_remembered() {
+        for cut_off in [false, true] {
+            let fake = site("v902", "v901");
+            let base = fake_site(fake.clone()).await;
+            let (mut app, dir) = live_app(&fake, &base, &format!("hand-halfway-{cut_off}"));
+            slots_again(&mut app, &dir, &base);
+            if cut_off {
+                fake.lock().unwrap().answers.push_back((true, 200, 300));
+                let own = app.clone();
+                let run = tokio::spawn(async move { by_hand(&own, "v902").await });
+                let path = dir.join("slot-state.json");
+                let mut mid = String::new();
+                for _ in 0..1000 {
+                    mid = std::fs::read_to_string(&path).unwrap_or_default();
+                    if mid.contains("\"pending\":true") {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                assert!(mid.contains("\"pending\":true"));
+                run.await.unwrap();
+                std::fs::write(&path, mid).unwrap();
+                slots_again(&mut app, &dir, &base);
+            } else {
+                fake.lock().unwrap().answers.push_back((true, 503, 0));
+                assert_eq!(by_hand(&app, "v902").await, 503);
+            }
+            promote_by_hand(&app, "v901").await;
+            live_tick(&app, &mut ready("v902")).await;
+            assert_eq!(sent_to_main(&fake), ["v902 hand", "v901 hand"], "cut off: {cut_off}");
+            assert_eq!(app.slots.live_status()["status"].as_str(), Some(UNDONE));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_busy_runner_does_not_hold_the_version_a_person_asked_for() {
+        let fake = site("v902", "v901");
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, "hand-busy");
+        slots_again(&mut app, &dir, &base);
+        live_check(&app, &mut crate::live_follow::Watch::default(), Utc::now()).await;
+        fake.lock().unwrap().answers.push_back((false, 423, 0));
+        assert_eq!(by_hand(&app, "v902").await, 423);
+        live_tick(&app, &mut ready("v902")).await;
+        assert_eq!(sent_to_main(&fake), ["v902 auto"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn pages_that_lag_after_a_move_promote_nothing_and_say_nothing_was_rolled_back() {
+        let fake = site("v902", "v901");
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, "pages-lag");
+        slots_again(&mut app, &dir, &base);
+        live_tick(&app, &mut ready("v902")).await;
+        let pages = |v: &str| History { agent: Some(json!({ "pages": { "current": "ccccccc", "version": v } })), ..Default::default() };
+        app.metrics.lock().await.insert("prod".into(), pages("v901"));
+        live_tick(&app, &mut ready("v902")).await;
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("live version unknown, nothing promoted"));
+        promote_by_hand(&app, "v901").await;
+        app.metrics.lock().await.insert("prod".into(), pages("v902"));
+        fake.lock().unwrap().beta = "v903".into();
+        app.slots.put_on_for_test(crate::slot_ctl::FOLLOWER, "v903");
+        live_tick(&app, &mut ready("v903")).await;
+        assert_eq!(sent_to_main(&fake), ["v902 auto", "v901 hand"], "v903 is not compared with the version a person just left");
+        app.metrics.lock().await.insert("prod".into(), pages("v901"));
+        let (status, ..) = live_check(&app, &mut ready("v903"), Utc::now()).await;
+        assert_eq!(status, "promoted v903 from v901");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_state_file_from_the_build_before_still_holds_a_promoted_version() {
+        let fake = site("v902", "v901");
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "old-state");
+        app.slots.write_live(live_record("promoted", "v902", "v901", "", vec![], ("", "")));
+        live_tick(&app, &mut ready("v902")).await;
+        assert!(fake.lock().unwrap().runs.is_empty());
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some(UNDONE));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

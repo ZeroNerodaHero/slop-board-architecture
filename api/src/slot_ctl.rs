@@ -24,6 +24,7 @@ const BODY: usize = 4096;
 pub(crate) const FOLLOWER: &str = "beta";
 const FOLLOW_BACKOFF: i64 = 6 * 3600;
 const AUTO: &str = "auto";
+const MOVE_SEEN_SECS: i64 = 60;
 const DEPLOY_LOCKED: i32 = 75;
 const CHECKOUT: &str = include_str!("checkout-release.sh");
 
@@ -165,6 +166,12 @@ struct Current {
     asked: String,
 }
 
+impl Current {
+    fn settled(&self) -> bool {
+        !self.failed && !self.timed_out && !self.pending
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Disk {
     #[serde(default)]
@@ -180,9 +187,21 @@ struct Disk {
     #[serde(default)]
     live_check: LiveCheck,
     #[serde(default)]
+    live_top: String,
+    #[serde(default)]
     stats: crate::stats_follow::Run,
     #[serde(default)]
     stats_check: Check,
+}
+
+impl Disk {
+    fn raise_live_top(&mut self, version: &str) -> bool {
+        let higher = vnum(version).is_some_and(|v| vnum(&self.live_top).is_none_or(|top| v > top));
+        if higher {
+            self.live_top = version.to_owned();
+        }
+        higher
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -623,7 +642,8 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
         return Err((StatusCode::CONFLICT, Json(json!({ "error": why }))));
     }
     let kept = plan.op == "slot" || plan.op == "promote";
-    let before = ctl.load().current.get(&plan.slot).cloned();
+    let disk = ctl.load();
+    let (before, top_before) = (disk.current.get(&plan.slot).cloned(), disk.live_top);
     let _running = kept.then(|| {
         let mut marks = ctl.marks.lock().unwrap_or_else(|e| e.into_inner());
         marks.running = Some(plan.slot.clone());
@@ -639,6 +659,9 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
         let who = by.clone();
         let asked = plan.version.clone();
         ctl.save(&start, |disk| {
+            if plan.op == "promote" {
+                disk.raise_live_top(&asked);
+            }
             disk.current.insert(slot, Current { version: String::new(), by: who, at: chrono::Utc::now().to_rfc3339(), pending: true, asked, ..Current::default() });
         });
     } else {
@@ -675,12 +698,17 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
             let event = event_from(0, &plan, &by, &ip, "busy", BUSY, 0);
             if kept {
                 let slot = plan.slot.clone();
-                ctl.save(&event, |disk| match before {
-                    Some(cur) => {
-                        disk.current.insert(slot, cur);
+                ctl.save(&event, |disk| {
+                    if plan.op == "promote" && disk.live_top == plan.version {
+                        disk.live_top = top_before;
                     }
-                    None => {
-                        disk.current.remove(&slot);
+                    match before {
+                        Some(cur) => {
+                            disk.current.insert(slot, cur);
+                        }
+                        None => {
+                            disk.current.remove(&slot);
+                        }
                     }
                 });
             } else {
@@ -1088,6 +1116,21 @@ impl Ctl {
         let mut disk = self.read_disk();
         disk.live = live;
         self.write_disk(&disk);
+    }
+
+    pub(crate) fn main_just_moved(&self, on: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
+        self.load().current.get("main").filter(|c| c.settled() && c.version != on).and_then(|c| chrono::DateTime::parse_from_rfc3339(&c.at).ok()).is_some_and(|at| (0..MOVE_SEEN_SECS).contains(&(now - at.with_timezone(&chrono::Utc)).num_seconds()))
+    }
+
+    pub(crate) fn live_top(&self, on: &str) -> String {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        let promoted = if disk.live.action == "promoted" { disk.live.version.clone() } else { String::new() };
+        let raised = [on, &promoted].map(|v| disk.raise_live_top(v));
+        if raised.contains(&true) {
+            self.write_disk(&disk);
+        }
+        disk.live_top
     }
 
     pub(crate) fn record_live_check(&self, status: &str, version: &str, from: &str) {
