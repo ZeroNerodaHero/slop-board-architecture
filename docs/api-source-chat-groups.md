@@ -852,7 +852,9 @@ and a member. Each role kept or let go must be within the caller's reach, as wit
 own save: nobody hands a channel to, or takes one from, a role carrying a power they do not
 hold. → `{ channel, roles }`, and a `role` fact for each role whose channels changed, so an
 open room asks again who sees what. 400 for the home channel (everyone's), 404 for no such channel
-or a role not of this group, 403 without the power or out of reach.
+or a role not of this group, 403 without the power or out of reach. Whether it is the home channel and its
+uid are read from one row, and the uid is checked again under the lock, so a channel that takes the name in
+between is left alone.
 
 `async fn transfer_ownership`: `POST /api/groups/:group/transfer` `{ name }`: the group is `name`'s from now on, and not
 this login's (docs/groups.md): they are made an owner and the caller stops being one, in one
@@ -1139,9 +1141,6 @@ room, the messages and the server's chat socket go by.
 `pub`: Whether this viewer sees `channel` of `server` (`sees_sql`). False for a channel that is not
 there, so a hidden one and a missing one read the same: `no such channel`.
 
-`pub`: Whether `channel` is the home channel of `server` (`channels.home`): `general` until it is
-renamed. False for a channel that is not there.
-
 `pub`: `visible_channels`, text channels only: what has lines to read and say. A voice channel
 is in the room's list but has no chat, so the messages, the server's chat socket, search
 and pins pass it by.
@@ -1204,7 +1203,8 @@ follows it in one transaction: the row, the mutes, pins and voice stays on it (t
 keys cascade), the inbox rows for its lines (`notifications.channel`) and the lines kept for
 search with their reactions and link cards (`move_rows`); the chat's stream in redis is renamed before the commit,
 so the history reads on, and a rename that cannot move it changes nothing. What the new name was used for before is
-set aside first (`free_name`). A change goes through even when the caller hangs up. Then whoever sits in a voice one is seated under the new name. → the channel as the room
+set aside first (`free_name`). The row is changed by its uid as well as its name, so a different channel
+that takes the name in between is left alone: 404 `no such channel`. A change goes through even when the caller hangs up. Then whoever sits in a voice one is seated under the new name. → the channel as the room
 lists it; a `channel_renamed` fact (`channel` the old name, `name` the new) when the name
 changed, then a `channel_about` fact (`channel`, `about`) when the line did, to every open
 room that sees the channel. A page on the channel moves to the new address. Nothing changed is 200 and nothing.
