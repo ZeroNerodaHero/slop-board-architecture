@@ -3,10 +3,12 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{role_of, Container, Sample};
+use crate::agent::{Container, Sample};
 use crate::monitor::human;
 
 const WATCHED: [&str; 3] = ["chat", "events", "voice"];
+const MOST_INSTANCES: u8 = 8;
+const WHY_CHARS: usize = 160;
 const START_GRACE: TimeDelta = TimeDelta::seconds(90);
 const CLOCK_MOVED_BACK: TimeDelta = TimeDelta::hours(2);
 const STORAGE_WHY: &str = "pictures and uploads fail";
@@ -39,7 +41,9 @@ pub(crate) struct Look {
 pub(crate) struct Watch {
     at: Option<DateTime<Utc>>,
     since: Option<DateTime<Utc>>,
+    back: Option<DateTime<Utc>>,
     failures: u32,
+    good: u32,
     down: bool,
     why: String,
 }
@@ -51,34 +55,50 @@ impl Watch {
         }
         self.at = Some(at);
         match seen {
-            Seen::Ok => self.failures = 0,
-            Seen::Unknown if self.down => {}
-            Seen::Unknown => self.failures = 0,
+            Seen::Ok => {
+                if self.good == 0 {
+                    self.back = Some(at);
+                }
+                self.good = self.good.saturating_add(1);
+                self.failures = 0;
+            }
+            Seen::Unknown => {
+                self.good = 0;
+                self.failures = 0;
+            }
             Seen::Failed(why) | Seen::Stopped(why) => {
                 if self.failures == 0 && !self.down {
                     self.since = Some(at);
                 }
+                self.good = 0;
                 self.failures = self.failures.saturating_add(1);
-                self.why = why.clone();
+                self.why = why.chars().take(WHY_CHARS).collect();
             }
         }
     }
 
-    fn settle(&mut self, who: &str, down_after: u32) -> Option<String> {
-        if !self.down && self.failures >= down_after {
+    fn settle(&mut self, who: &str, in_a_row: u32) -> Option<String> {
+        if !self.down && self.failures >= in_a_row {
             self.down = true;
             return Some(format!("{who} DOWN: {}", self.why));
         }
-        if self.down && self.failures == 0 {
+        if self.down && self.good >= in_a_row {
             self.down = false;
-            let secs = self.at.zip(self.since).map(|(at, since)| (at - since).num_seconds().max(0) as u64).unwrap_or(0);
+            let secs = self.back.zip(self.since).map(|(back, since)| (back - since).num_seconds().max(0) as u64).unwrap_or(0);
             return Some(format!("{who} UP after {}", human(secs)));
         }
         None
     }
 }
 
+fn watched(name: &str) -> bool {
+    WATCHED.iter().any(|w| name == *w || (2..=MOST_INSTANCES).any(|i| name == format!("{w}-{i}")))
+}
+
 fn look_at(c: &Container, at: DateTime<Utc>) -> Seen {
+    if c.state == "created" && c.exit_code.unwrap_or(0) == 0 {
+        return Seen::Unknown;
+    }
     if c.state != "running" {
         return Seen::Stopped(format!("its container is {}", c.state));
     }
@@ -100,7 +120,7 @@ pub(crate) fn looks(samples: &[Sample]) -> Vec<Look> {
             let mut services: BTreeMap<String, Seen> = BTreeMap::new();
             for c in &s.containers {
                 let name = c.service.as_deref().unwrap_or(&c.name);
-                if !WATCHED.contains(&role_of(name)) {
+                if !watched(name) {
                     continue;
                 }
                 let seen = look_at(c, s.at);
@@ -118,7 +138,7 @@ pub(crate) fn looks(samples: &[Sample]) -> Vec<Look> {
     out
 }
 
-pub(crate) fn services(watches: &mut BTreeMap<String, Watch>, name: &str, looks: &[Look], down_after: u32) -> Vec<String> {
+pub(crate) fn services(watches: &mut BTreeMap<String, Watch>, name: &str, looks: &[Look], in_a_row: u32) -> Vec<String> {
     for look in looks {
         for (service, seen) in &look.services {
             if matches!(seen, Seen::Ok | Seen::Failed(_)) && !watches.contains_key(service) {
@@ -129,17 +149,25 @@ pub(crate) fn services(watches: &mut BTreeMap<String, Watch>, name: &str, looks:
             watch.see(look.at, look.services.get(service).unwrap_or(&Seen::Unknown));
         }
     }
-    watches.iter_mut().filter_map(|(service, watch)| watch.settle(&format!("{name} {service}"), down_after)).collect()
+    watches.iter_mut().filter_map(|(service, watch)| watch.settle(&format!("{name} {service}"), in_a_row)).collect()
 }
 
-pub(crate) fn storage(watch: &mut Watch, name: &str, answer: Option<bool>, now: DateTime<Utc>, down_after: u32) -> Option<String> {
+pub(crate) fn box_away(watches: &mut BTreeMap<String, Watch>, looks: &[Look]) {
+    for look in looks {
+        for watch in watches.values_mut() {
+            watch.see(look.at, &Seen::Unknown);
+        }
+    }
+}
+
+pub(crate) fn storage(watch: &mut Watch, name: &str, answer: Option<bool>, now: DateTime<Utc>, in_a_row: u32) -> Option<String> {
     let seen = match answer {
         Some(true) => Seen::Ok,
         Some(false) => Seen::Failed(STORAGE_WHY.into()),
         None => Seen::Unknown,
     };
     watch.see(now, &seen);
-    watch.settle(&format!("{name} storage"), down_after)
+    watch.settle(&format!("{name} storage"), in_a_row)
 }
 
 #[cfg(test)]
@@ -183,8 +211,9 @@ mod tests {
             assert!(feed(&mut w, &[sample(0, vec![container(service, true, 0)]), sample(15, vec![container(service, false, 15)]), sample(30, vec![container(service, false, 30)])]).is_empty());
             assert_eq!(feed(&mut w, &[sample(45, vec![container(service, false, 45)])]), vec![format!("pc1 {service} DOWN: no answer in 3s")]);
             assert!(feed(&mut w, &[sample(60, vec![container(service, false, 60)]), sample(75, vec![container(service, false, 75)])]).is_empty());
-            assert_eq!(feed(&mut w, &[sample(90, vec![container(service, true, 90)])]), vec![format!("pc1 {service} UP after 1m 15s")]);
-            assert!(feed(&mut w, &[sample(105, vec![container(service, true, 105)])]).is_empty());
+            assert!(feed(&mut w, &[sample(90, vec![container(service, true, 90)]), sample(105, vec![container(service, true, 105)])]).is_empty());
+            assert_eq!(feed(&mut w, &[sample(120, vec![container(service, true, 120)])]), vec![format!("pc1 {service} UP after 1m 15s")]);
+            assert!(feed(&mut w, &[sample(135, vec![container(service, true, 135)])]).is_empty());
         }
     }
 
@@ -213,6 +242,43 @@ mod tests {
         let mut w = BTreeMap::new();
         let said = feed(&mut w, &[sample(0, vec![container("events", true, 0)]), sample(15, vec![looping(15)]), sample(30, vec![Container { state: "restarting".into(), ..stopped("events") }]), sample(45, vec![looping(45)])]);
         assert_eq!(said, vec!["pc1 events DOWN: no answer in 3s"]);
+        let hour: Vec<Sample> = (4..244).map(|i| sample(i * 15, vec![if i % 4 == 0 { Container { restarts: Some(9), ..container("events", true, i * 15) } } else { looping(i * 15) }])).collect();
+        assert!(feed(&mut w, &hour).is_empty(), "an answer now and then is not back");
+    }
+
+    #[test]
+    fn a_container_waiting_to_be_started_is_not_stopped() {
+        let waiting = || Container { state: "created".into(), ..stopped("chat") };
+        let mut w = BTreeMap::new();
+        feed(&mut w, &[sample(0, vec![container("chat", true, 0)])]);
+        assert!(feed(&mut w, &(1..9).map(|i| sample(i * 15, vec![waiting()])).collect::<Vec<_>>()).is_empty());
+        let refused = || Container { exit_code: Some(128), ..waiting() };
+        assert_eq!(feed(&mut w, &(9..12).map(|i| sample(i * 15, vec![refused()])).collect::<Vec<_>>()), vec!["pc1 chat DOWN: its container is created"], "docker could not start it");
+    }
+
+    #[test]
+    fn failures_from_before_the_box_went_away_do_not_count_after() {
+        let bad = |secs: i64| sample(secs, vec![container("chat", false, secs)]);
+        let mut w = BTreeMap::new();
+        feed(&mut w, &[sample(0, vec![container("chat", true, 0)]), bad(15), bad(30)]);
+        box_away(&mut w, &looks(&[bad(45), bad(60)]));
+        assert!(feed(&mut w, &[bad(75), bad(90)]).is_empty());
+        assert_eq!(feed(&mut w, &[bad(105)]).len(), 1);
+    }
+
+    #[test]
+    fn a_push_cannot_invent_services_or_send_a_long_reason() {
+        let names = ["chat-02", "chat-1", "chat-9", "chat-x", "api", "chat2", "voice-"];
+        let mut w = BTreeMap::new();
+        assert!(feed(&mut w, &(0..4).map(|i| sample(i * 15, names.iter().map(|n| container(n, false, i * 15)).collect())).collect::<Vec<_>>()).is_empty());
+        assert!(w.is_empty());
+        let long = |secs: i64| {
+            let mut c = container("chat-8", false, secs);
+            c.api.as_mut().unwrap().runs[0].error = Some("x".repeat(100_000));
+            sample(secs, vec![c])
+        };
+        let said = feed(&mut w, &[long(100), long(115), long(130)]);
+        assert_eq!(said[0].len(), "pc1 chat-8 DOWN: ".len() + WHY_CHARS);
     }
 
     #[test]
@@ -222,7 +288,7 @@ mod tests {
         assert!(w.is_empty());
         let said = feed(&mut w, &[sample(100, vec![container("chat", true, 100)]), sample(115, vec![stopped("chat")]), sample(130, vec![stopped("chat")]), sample(145, vec![stopped("chat")])]);
         assert_eq!(said, vec!["pc1 chat DOWN: its container is exited"]);
-        let both = feed(&mut w, &[sample(160, vec![stopped("chat"), container("chat", true, 160)])]);
+        let both = feed(&mut w, &(0..3).map(|i| sample(160 + i * 15, vec![stopped("chat"), container("chat", true, 160 + i * 15)])).collect::<Vec<_>>());
         assert_eq!(both, vec!["pc1 chat UP after 45s"], "the running copy counts, not the one it replaced");
     }
 
@@ -270,8 +336,10 @@ mod tests {
         let mut back: Watch = serde_json::from_slice(&serde_json::to_vec(&w).unwrap()).unwrap();
         assert_eq!(back, w, "a restarted monitor remembers it already said so");
         assert_eq!(say(&mut back, Some(false)), None);
-        assert_eq!(say(&mut back, None), None);
-        assert_eq!(say(&mut back, Some(true)).as_deref(), Some("prod storage UP after 1m 15s"));
+        for a in [None, Some(true), Some(true), Some(false), Some(true), Some(true)] {
+            assert_eq!(say(&mut back, a), None);
+        }
+        assert_eq!(say(&mut back, Some(true)).as_deref(), Some("prod storage UP after 2m 00s"));
         assert_eq!(say(&mut back, Some(true)), None);
     }
 }

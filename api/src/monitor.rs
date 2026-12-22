@@ -1514,7 +1514,11 @@ async fn metrics_loop(app: App) {
 
 async fn service_alerts(app: &App, name: &str, looks: &[crate::monitor_checks::Look]) -> Vec<String> {
     let mut store = app.store.lock().await;
-    let Some(t) = store.targets.iter_mut().find(|t| t.name == name && t.status == Status::Up) else { return vec![] };
+    let Some(t) = store.targets.iter_mut().find(|t| t.name == name) else { return vec![] };
+    if t.status != Status::Up {
+        crate::monitor_checks::box_away(&mut t.services, looks);
+        return vec![];
+    }
     let alerts = crate::monitor_checks::services(&mut t.services, name, looks, app.cfg.down_after);
     if !alerts.is_empty() {
         if let Err(e) = save(&store, &app.cfg.data_dir).await {
@@ -1608,11 +1612,10 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
         let app = app.clone();
         tokio::spawn(async move { alert(&app, &text).await });
     }
-    let alerts = service_alerts(&app, &name, &looks).await;
-    if !alerts.is_empty() {
-        let app = app.clone();
+    {
+        let (app, name) = (app.clone(), name.clone());
         tokio::spawn(async move {
-            for text in alerts {
+            for text in service_alerts(&app, &name, &looks).await {
                 log::warn!("{text}");
                 alert(&app, &text).await;
             }
