@@ -338,8 +338,11 @@ pub(crate) async fn punish(db: &sqlx::PgPool, redis: &crate::timings::Redis, gro
     let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_one(db).await?;
     match out {
         Verdict::Banned => {
-            crate::group_mod::put_ban(db, redis, group, (user, &name), None, "automod").await?;
-            log::info!("automod banned {name} from {group} after {count} warns");
+            if crate::group_mod::put_ban(db, redis, group, (user, &name), None, "automod").await? {
+                log::info!("automod banned {name} from {group} after {count} warns");
+            } else {
+                log::info!("automod spared {name} in {group}: they own it now");
+            }
         }
         Verdict::TimedOut(_) => {
             crate::group_mod::time_out(db, redis, group, (user, &name), i64::from(st.timeout_seconds), None, &format!("automod: {count} warns")).await?;

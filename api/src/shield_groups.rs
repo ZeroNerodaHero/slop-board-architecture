@@ -744,6 +744,7 @@ pub(crate) async fn wraps_core(db: &PgPool, group: &str, me: Uuid, body: &WrapsB
     Ok((now.epoch, names))
 }
 
+#[cfg(test)]
 pub(crate) async fn remove(db: &PgPool, user: Uuid, group: &str) -> Result<(bool, Option<i64>), sqlx::Error> {
     let mut tx = db.begin().await?;
     let removed = remove_in(&mut tx, user, group).await?;

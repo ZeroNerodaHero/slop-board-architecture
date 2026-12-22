@@ -220,7 +220,15 @@ async fn member_id(db: &sqlx::PgPool, group: &str, name: &str) -> Result<(uuid::
     .bind(name)
     .fetch_optional(db)
     .await?;
-    row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "they are not in the group"))
+    row.ok_or_else(not_in_the_group)
+}
+
+fn not_in_the_group() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "they are not in the group")
+}
+
+fn an_owner_stays() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "an owner stays")
 }
 
 fn target_name(raw: &str) -> Result<String, ApiError> {
@@ -1111,6 +1119,39 @@ async fn grant_owner(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn owns(tx: &mut sqlx::PgConnection, group: &str, user: uuid::Uuid) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar("SELECT owner FROM memberships WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).fetch_optional(&mut *tx).await
+}
+
+fn owner_already(name: &str) -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, format!("{name} is an owner already"))
+}
+
+fn not_yours_to_hand_on() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "only an owner hands the group on")
+}
+
+async fn hand_over(db: &sqlx::PgPool, group: &str, from: uuid::Uuid, (to, name): (uuid::Uuid, &str)) -> Result<(), ApiError> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR NO KEY UPDATE").bind(group).execute(&mut *tx).await?;
+    if owns(&mut tx, group, from).await? != Some(true) {
+        return Err(not_yours_to_hand_on());
+    }
+    match owns(&mut tx, group, to).await? {
+        None => return Err(not_in_the_group()),
+        Some(true) => return Err(owner_already(name)),
+        Some(false) => {}
+    }
+    for (user, owner, gone) in [(to, true, not_in_the_group()), (from, false, not_yours_to_hand_on())] {
+        let changed = sqlx::query("UPDATE memberships SET owner = $3 WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).bind(owner).execute(&mut *tx).await?;
+        if changed.rows_affected() == 0 {
+            return Err(gone);
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 async fn transfer_ownership(
     State(s): State<AppState>,
     Path(group): Path<String>,
@@ -1121,7 +1162,7 @@ async fn transfer_ownership(
     let Json(body) = body?;
     let group = server(&s.db, &group).await?;
     if !is_owner(&s.db, who.id, &group).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "only an owner hands the group on"));
+        return Err(not_yours_to_hand_on());
     }
     let name = target_name(&body.name)?;
     if name == who.name {
@@ -1129,16 +1170,13 @@ async fn transfer_ownership(
     }
     let (user, already) = member_id(&s.db, &group, &name).await?;
     if already {
-        return Err(ApiError::new(StatusCode::CONFLICT, format!("{name} is an owner already")));
+        return Err(owner_already(&name));
     }
     let cap = groups::owner_cap(&s.db, user, s.groups_per_owner).await?;
     if groups::groups_owned(&s.db, user).await? >= cap {
         return Err(ApiError::new(StatusCode::FORBIDDEN, format!("{name} owns {}", groups::owned_cap_words(cap))));
     }
-    let mut tx = s.db.begin().await?;
-    sqlx::query("UPDATE memberships SET owner = true WHERE user_id = $1 AND group_name = $2").bind(user).bind(&group).execute(&mut *tx).await?;
-    sqlx::query("UPDATE memberships SET owner = false WHERE user_id = $1 AND group_name = $2").bind(who.id).bind(&group).execute(&mut *tx).await?;
-    tx.commit().await?;
+    hand_over(&s.db, &group, who.id, (user, &name)).await?;
     log::info!("{}: handed {group} on to {name}", who.name);
     groups::tell(&s, &group, "owner", json!({ "who": name, "owner": true })).await;
     groups::tell(&s, &group, "owner", json!({ "who": who.name, "owner": false })).await;
@@ -1361,13 +1399,33 @@ async fn list_members(State(s): State<AppState>, Path(group): Path<String>, Quer
     }))
 }
 
-pub(crate) async fn drop_roles(db: &sqlx::PgPool, group: &str, user: uuid::Uuid) -> Result<(), sqlx::Error> {
+pub(crate) async fn drop_roles<'e>(db: impl sqlx::PgExecutor<'e>, group: &str, user: uuid::Uuid) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM role_members WHERE user_id = $1 AND role_id IN (SELECT id FROM roles WHERE group_name = $2)")
         .bind(user)
         .bind(group)
         .execute(db)
         .await?;
     Ok(())
+}
+
+type Removed = (bool, Option<i64>);
+
+async fn put_out(db: &sqlx::PgPool, group: &str, user: uuid::Uuid, by: Option<uuid::Uuid>) -> Result<Option<Removed>, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR NO KEY UPDATE").bind(group).execute(&mut *tx).await?;
+    if owns(&mut tx, group, user).await? == Some(true) {
+        let by_an_owner = match by {
+            Some(by) if by != user => owns(&mut tx, group, by).await? == Some(true),
+            _ => false,
+        };
+        if !by_an_owner {
+            return Ok(None);
+        }
+    }
+    let removed = crate::shield_groups::remove_in(&mut tx, user, group).await?;
+    drop_roles(&mut *tx, group, user).await?;
+    tx.commit().await?;
+    Ok(Some(removed))
 }
 
 async fn kick(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<NameIn>, JsonRejection>) -> Result<StatusCode, ApiError> {
@@ -1381,13 +1439,9 @@ async fn kick(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
     }
     let (user, owner) = member_id(&s.db, &group, &name).await?;
     if owner && !is_owner(&s.db, who.id, &group).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "an owner stays"));
+        return Err(an_owner_stays());
     }
-    if owner && !unseat_owner(&s.db, &group, user).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "a group keeps one owner"));
-    }
-    drop_roles(&s.db, &group, user).await?;
-    let (_, rotate) = crate::shield_groups::remove(&s.db, user, &group).await?;
+    let Some((_, rotate)) = put_out(&s.db, &group, user, Some(who.id)).await? else { return Err(an_owner_stays()) };
     let members = groups::member_count(&s.db, &group).await?;
     groups::tell(&s, &group, "left", json!({ "who": name, "by": "kick", "members": members })).await;
     crate::shield_groups::tell_rotate(&s, &group, "remove", rotate).await;
@@ -1527,15 +1581,16 @@ async fn ban(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, b
     let user = account(&s.db, &name).await?;
     let owner = is_owner(&s.db, user, &group).await?;
     if owner && !is_owner(&s.db, who.id, &group).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "an owner stays"));
-    }
-    if owner && !unseat_owner(&s.db, &group, user).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "a group keeps one owner"));
+        return Err(an_owner_stays());
     }
     let reason = groups::clean_about(&body.reason);
-    if let Err(e) = put_ban(&s.db, &s.redis, &group, (user, &name), Some(who.id), &reason).await {
-        let deleted = e.as_database_error().is_some_and(|d| d.constraint() == Some("bans_group_name_fkey"));
-        return Err(if deleted { groups::no_such_group() } else { e.into() });
+    match put_ban(&s.db, &s.redis, &group, (user, &name), Some(who.id), &reason).await {
+        Ok(true) => {}
+        Ok(false) => return Err(an_owner_stays()),
+        Err(e) => {
+            let deleted = e.as_database_error().is_some_and(|d| d.constraint() == Some("bans_group_name_fkey"));
+            return Err(if deleted { groups::no_such_group() } else { e.into() });
+        }
     }
     crate::voice::drop_from_voice(&s, &group, user).await;
     groups::delete_if_empty(&s, &group).await?;
@@ -1550,9 +1605,8 @@ pub(crate) async fn put_ban(
     (user, name): (uuid::Uuid, &str),
     by: Option<uuid::Uuid>,
     reason: &str,
-) -> Result<(), sqlx::Error> {
-    drop_roles(db, group, user).await?;
-    let (_, rotate) = crate::shield_groups::remove(db, user, group).await?;
+) -> Result<bool, sqlx::Error> {
+    let Some((_, rotate)) = put_out(db, group, user, by).await? else { return Ok(false) };
     sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(db).await?;
     let mut tx = db.begin().await?;
     sqlx::query(
@@ -1571,7 +1625,7 @@ pub(crate) async fn put_ban(
     let mut r = redis.clone();
     crate::presence::publish_group(&mut r, group, "banned", &json!({ "who": name, "reason": reason, "members": members })).await;
     crate::shield_groups::tell_rotate_on(&mut r, group, "ban", rotate).await;
-    Ok(())
+    Ok(true)
 }
 
 async fn ban_count(db: &sqlx::PgPool, group: &str) -> Result<i64, sqlx::Error> {
@@ -1675,7 +1729,7 @@ pub(crate) async fn moderated(s: &AppState, who: &crate::auth::Account, group: &
     }
     let (user, owner) = member_id(&s.db, group, &name).await?;
     if !may_touch(who.id, is_owner(&s.db, who.id, group).await?, user, owner) {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "an owner stays"));
+        return Err(an_owner_stays());
     }
     paced(s, who.id).await?;
     Ok((user, name))
@@ -2861,18 +2915,13 @@ mod tests {
                 .await
                 .unwrap();
             let mut set = tokio::task::JoinSet::new();
-            for _ in 0..2 {
+            for by in [al, bo] {
                 let db = wide.clone();
                 let group = group.clone();
-                set.spawn(async move {
-                    if unseat_owner(&db, &group, cy).await? {
-                        crate::shield_groups::remove(&db, cy, &group).await?;
-                    }
-                    Ok::<_, sqlx::Error>(())
-                });
+                set.spawn(async move { put_out(&db, &group, cy, Some(by)).await });
             }
             while let Some(done) = set.join_next().await {
-                done.unwrap().unwrap_or_else(|e| panic!("round {round}: {e}"));
+                assert!(done.unwrap().unwrap_or_else(|e| panic!("round {round}: {e}")).is_some(), "round {round}");
             }
             assert!(!groups::member(&pool, cy, &group).await.unwrap(), "round {round}");
             assert_eq!(owners_of(&pool, &group).await, 2, "round {round}");
@@ -2910,5 +2959,162 @@ mod tests {
             sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         }
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![al, bo, cy]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn handing_a_group_to_someone_on_their_way_out_never_leaves_it_ownerless() {
+        use crate::auth::tests::{row, test_db};
+        use crate::auth::Account;
+        let pool = test_db().await;
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(12).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let s = crate::test_state(wide, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let mut people = Vec::new();
+        for who in ["old", "new", "mod"] {
+            let name = format!("hnd{run}-{who}");
+            people.push(Account { id: row(&pool, &name, Some("h")).await, name });
+        }
+        let [old, new, moderator] = <[Account; 3]>::try_from(people).ok().unwrap();
+        let mut bad: Vec<String> = Vec::new();
+        let (mut handed, mut refused) = (0, 0);
+        for round in 0..120u64 {
+            let way_out = ["leave", "kick", "ban"][round as usize % 3];
+            let group = format!("hnd{run}-{round}");
+            sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'HND', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
+            for who in [&old, &new, &moderator] {
+                sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, $4)").bind(&who.name).bind(&group).bind(who.id).bind(who.id == old.id).execute(&pool).await.unwrap();
+            }
+            sqlx::query("WITH r AS (INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'mod', '#ffffff', $3) RETURNING id) INSERT INTO role_members (role_id, user_id) SELECT id, $2 FROM r")
+                .bind(&group)
+                .bind(moderator.id)
+                .bind(KICK | BAN)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let hand = {
+                let (s, group, old, name) = (s.clone(), group.clone(), old.clone(), new.name.clone());
+                tokio::spawn(async move {
+                    std::thread::sleep(std::time::Duration::from_micros(round / 3 * 50));
+                    transfer_ownership(State(s), Path(group), Me(Some(old)), Ok(Json(NameIn { name }))).await
+                })
+            };
+            let out = {
+                let (s, group, new, moderator) = (s.clone(), group.clone(), new.clone(), moderator.clone());
+                tokio::spawn(async move {
+                    match way_out {
+                        "leave" => groups::leave_group(&s.db, new.id, &group).await.map(|_| StatusCode::NO_CONTENT),
+                        "kick" => kick(State(s), Path(group), Me(Some(moderator)), Ok(Json(NameIn { name: new.name }))).await,
+                        _ => ban(State(s), Path(group), Me(Some(moderator)), Ok(Json(BanIn { name: new.name, reason: String::new() }))).await,
+                    }
+                })
+            };
+            let (hand, out) = (hand.await.unwrap(), out.await.unwrap());
+            let owners: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT user_id FROM memberships WHERE group_name = $1 AND owner").bind(&group).fetch_all(&pool).await.unwrap();
+            let roles_kept: i64 = sqlx::query_scalar("SELECT count(*) FROM role_members rm JOIN roles r ON r.id = rm.role_id WHERE r.group_name = $1").bind(&group).fetch_one(&pool).await.unwrap();
+            let fits = match (&hand, &out) {
+                (Ok(_), Err(e)) => owners == [new.id] && e.status() == StatusCode::FORBIDDEN && ["name another owner first", "an owner stays"].contains(&e.message()),
+                (Err(e), Ok(_)) => owners == [old.id] && (e.status(), e.message()) == (StatusCode::NOT_FOUND, "they are not in the group"),
+                _ => false,
+            };
+            if !fits || roles_kept != 1 {
+                bad.push(format!("{way_out}: handover {:?}, way out {:?}, {} owners", hand.as_ref().map_err(|e| e.message()), out.as_ref().map_err(|e| e.message()), owners.len()));
+            }
+            if hand.is_ok() {
+                handed += 1;
+            } else {
+                refused += 1;
+            }
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        }
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![old.id, new.id, moderator.id]).execute(&pool).await.unwrap();
+        let first = bad.first().cloned();
+        assert_eq!(bad.len(), 0, "of 120 rounds, {handed} handed over and {refused} refused; first wrong: {first:?}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_automod_ban_spares_someone_who_just_became_the_owner() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let group = format!("amo{run}");
+        let name = format!("amo{run}-al");
+        let al = row(&pool, &name, Some("h")).await;
+        let bo = row(&pool, &format!("amo{run}-bo"), Some("h")).await;
+        two_owner_group(&pool, &group, [al, bo]).await;
+        hand_back(&pool, &group, bo).await;
+        assert!(!put_ban(&pool, &s.redis, &group, (al, &name), None, "automod").await.unwrap());
+        assert_eq!(owners_of(&pool, &group).await, 1);
+        assert!(!banned(&pool, al, &group).await.unwrap());
+        hand_back(&pool, &group, al).await;
+        assert!(put_ban(&pool, &s.redis, &group, (al, &name), None, "automod").await.unwrap());
+        assert!(banned(&pool, al, &group).await.unwrap() && !groups::member(&pool, al, &group).await.unwrap());
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![al, bo]).execute(&pool).await.unwrap();
+    }
+
+    async fn hand_back(pool: &sqlx::PgPool, group: &str, plain: uuid::Uuid) {
+        sqlx::query("UPDATE memberships SET owner = (user_id <> $2) WHERE group_name = $1").bind(group).bind(plain).execute(pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_owner_is_never_put_out_by_their_own_hand() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let group = format!("own{run}");
+        let al = row(&pool, &format!("own{run}-al"), Some("h")).await;
+        let bo = row(&pool, &format!("own{run}-bo"), Some("h")).await;
+        two_owner_group(&pool, &group, [al, bo]).await;
+        hand_back(&pool, &group, bo).await;
+        assert!(put_out(&pool, &group, al, Some(al)).await.unwrap().is_none());
+        assert_eq!(owners_of(&pool, &group).await, 1);
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![al, bo]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_account_vanishing_mid_handover_or_mid_kick_keeps_the_owner_and_does_not_deadlock() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(4).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let run = std::process::id();
+        let al = row(&pool, &format!("van{run}-al"), Some("h")).await;
+        for kicked in [false, true] {
+            let group = format!("van{run}-{kicked}");
+            let bo = row(&pool, &format!("van{run}-bo"), None).await;
+            two_owner_group(&pool, &group, [al, bo]).await;
+            hand_back(&pool, &group, bo).await;
+            sqlx::query("WITH r AS (INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'mod', '#ffffff', 0) RETURNING id) INSERT INTO role_members (role_id, user_id) SELECT id, $2 FROM r")
+                .bind(&group)
+                .bind(bo)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let mut tx = pool.begin().await.unwrap();
+            sqlx::query("DELETE FROM memberships WHERE user_id = $1").bind(bo).execute(&mut *tx).await.unwrap();
+            let acting = {
+                let (db, group) = (wide.clone(), group.clone());
+                tokio::spawn(async move {
+                    if kicked {
+                        return put_out(&db, &group, bo, Some(al)).await.map(|out| assert_eq!(out, Some((false, None)))).map_err(ApiError::from);
+                    }
+                    hand_over(&db, &group, al, (bo, "bo")).await
+                })
+            };
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            sqlx::query("DELETE FROM users WHERE id = $1").bind(bo).execute(&mut *tx).await.unwrap();
+            sqlx::query("UPDATE memberships SET name = name WHERE user_id = $1").bind(al).execute(&mut *tx).await.unwrap();
+            tx.commit().await.unwrap();
+            let acted = acting.await.unwrap().map_err(|e| e.message().to_owned());
+            assert_eq!(acted, if kicked { Ok(()) } else { Err("they are not in the group".to_owned()) });
+            assert_eq!(owners_of(&pool, &group).await, 1);
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        }
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(al).execute(&pool).await.unwrap();
     }
 }
