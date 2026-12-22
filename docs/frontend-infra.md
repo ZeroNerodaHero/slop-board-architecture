@@ -93,6 +93,10 @@ renders, action functions to change it.
 
 The home page's groups: `homeGroups` takes the trending groups asked for on the press
 (`home:trending`, prefetch.ts), else asks `GET /api/groups/trending` itself.
+`mine` in the answer is for whoever asked, so when `meAtom` changes the running request is
+cancelled, `mine` is cleared on the cached groups and the list is asked for again. The list
+stays on screen meanwhile. A rename does the same: at that moment it looks like another
+account logging in.
 
 ## `atoms/inspector-atoms.ts`
 

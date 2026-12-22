@@ -12,7 +12,11 @@ let me = store.get(meAtom);
 store.sub(meAtom, () => {
   const was = me;
   me = store.get(meAtom);
-  if (was !== undefined && was !== me) void queryClient.invalidateQueries({ queryKey: trendingQuery.queryKey });
+  if (was === undefined || was === me) return;
+  const { queryKey } = trendingQuery;
+  void queryClient.cancelQueries({ queryKey });
+  queryClient.setQueryData<Trending>(queryKey, (old) => old && { ...old, groups: old.groups.map((group) => ({ ...group, mine: false })) });
+  void queryClient.invalidateQueries({ queryKey });
 });
 
 onPrefetch('home', () => {
