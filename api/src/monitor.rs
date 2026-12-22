@@ -129,6 +129,7 @@ struct Config {
     metrics_every: Duration,
     down_after: u32,
     data_dir: PathBuf,
+    backup_dir: PathBuf,
     port: u16,
     push_port: Option<u16>,
     build: String,
@@ -1751,6 +1752,20 @@ async fn follow_alerts_loop(app: App) {
     }
 }
 
+async fn backup_check(app: &App, url: &str, now: DateTime<Utc>) {
+    let Some((key, text)) = crate::monitor_backup::alert(&app.cfg.backup_dir, &app.cfg.data_dir, now).await else { return };
+    if app.follow_alerts.add_until_posted(&app.cfg.data_dir, key, text, now) {
+        app.follow_alerts.deliver(&app.cfg.data_dir, url).await;
+    }
+}
+
+async fn backup_loop(app: App, url: String) {
+    loop {
+        backup_check(&app, &url, Utc::now()).await;
+        tokio::time::sleep(crate::monitor_backup::EVERY).await;
+    }
+}
+
 async fn page(State(app): State<App>, headers: axum::http::HeaderMap) -> Response {
     let html = if app.github.reader(&headers, Instant::now()) {
         PAGE.to_owned()
@@ -1784,12 +1799,13 @@ async fn monitor_health(State(app): State<App>, headers: axum::http::HeaderMap) 
     let (beta, live, stats) = (app.slots.follow_status(), app.slots.live_status(), app.slots.stats_status());
     let runner = app.slots.runner_follow_status().await;
     let sign_ins = json!({ "github": app.github.sign_in_file().0 });
+    let backup = crate::monitor_backup::health(&app.cfg.backup_dir, Utc::now()).await;
     if crate::slot_ctl::can_view(&app.slots, &headers) {
-        return Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": beta, "live_follows_beta": live, "stats_follows_main": stats, "runner_follows_main": runner }));
+        return Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": beta, "live_follows_beta": live, "stats_follows_main": stats, "runner_follows_main": runner, "backup": backup }));
     }
     let deploy = &beta["deploy"];
     let beta_last = json!({ "action": deploy["status"], "at": deploy["at"], "version": deploy["version"], "from": "" });
-    Json(json!({ "ok": true, "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": public_follow(&beta, &beta_last), "live_follows_beta": public_follow(&live, &live["last"]), "stats_follows_main": public_follow(&stats, &stats["last"]), "runner_follows_main": public_follow(&runner, &runner["last"]) }))
+    Json(json!({ "ok": true, "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": public_follow(&beta, &beta_last), "live_follows_beta": public_follow(&live, &live["last"]), "stats_follows_main": public_follow(&stats, &stats["last"]), "runner_follows_main": public_follow(&runner, &runner["last"]), "backup": backup }))
 }
 
 fn public_follow(full: &Value, last: &Value) -> Value {
@@ -3390,6 +3406,7 @@ fn config() -> Config {
         metrics_every: env_secs("METRICS_EVERY_SECS", 15),
         down_after: env::var("DOWN_AFTER").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(3),
         data_dir: PathBuf::from(env::var("DATA_DIR").unwrap_or_else(|_| "/data".into())),
+        backup_dir: PathBuf::from(env::var("BACKUP_STATUS_DIR").unwrap_or_else(|_| crate::monitor_backup::DIR.into())),
         port: env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3002),
         push_port: env::var("PUSH_PORT").ok().and_then(|p| p.trim().parse().ok()).filter(|p| *p > 0),
         build: env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into()),
@@ -3554,8 +3571,9 @@ pub async fn run() -> anyhow::Result<()> {
         }
     }
     tokio::spawn(versions_loop(app.clone()));
-    if cfg.webhook.is_some() {
+    if let Some(url) = cfg.webhook.clone() {
         tokio::spawn(follow_alerts_loop(app.clone()));
+        tokio::spawn(backup_loop(app.clone(), url));
     }
 
     if let Some(port) = cfg.push_port {
@@ -5040,6 +5058,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn health_shows_the_last_whole_backup_and_an_old_one_is_posted_once() {
+        let posts = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let took = posts.clone();
+        let hook = serve(Router::new().route("/", post(move |Json(v): Json<Value>| {
+            took.lock().unwrap().push(v);
+            async { StatusCode::NO_CONTENT }
+        })))
+        .await;
+        let dir = std::env::temp_dir().join(format!("monitor-backup-health-{}", crate::github_gate::random_hex()));
+        let status = dir.join("status");
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let mut app = gated(Gate::new());
+        let cfg = Arc::get_mut(&mut app.cfg).unwrap();
+        cfg.data_dir = dir.join("data");
+        cfg.backup_dir = status.clone();
+        let stats = serve(router(app.clone())).await;
+        let look = || async { reqwest::get(format!("{stats}/health")).await.unwrap().json::<Value>().await.unwrap() };
+        let v = look().await;
+        assert_eq!((v["ok"].as_bool(), &v["backup"]), (Some(true), &json!({ "status": "unknown", "last_ok": null })), "no folder yet");
+        for field in ["build", "version", "sign_ins", "beta_follows_main", "live_follows_beta", "stats_follows_main", "runner_follows_main"] {
+            assert!(v.get(field).is_some(), "{field}");
+        }
+        backup_check(&app, &hook, Utc::now()).await;
+        std::fs::create_dir_all(&status).unwrap();
+        let mark = |hours: i64| {
+            let at = (Utc::now() - TimeDelta::hours(hours)).to_rfc3339_opts(SecondsFormat::Secs, true);
+            std::fs::write(status.join("last-ok"), format!("{at}\n")).unwrap();
+            at
+        };
+        let at = mark(25);
+        assert_eq!(look().await["backup"], json!({ "status": "ok", "last_ok": at }));
+        backup_check(&app, &hook, Utc::now()).await;
+        assert!(posts.lock().unwrap().is_empty(), "nothing to tell yet");
+        let at = mark(27);
+        let v = look().await;
+        assert_eq!((v["ok"].as_bool(), &v["backup"]), (Some(true), &json!({ "status": "old", "last_ok": at })), "an old backup never makes stats itself unhealthy");
+        assert_eq!(crate::stats_follow::health_ok(&v, "b1", &[]), Ok(()), "and never stops a stats update");
+        backup_check(&app, &hook, Utc::now()).await;
+        backup_check(&app, &hook, Utc::now()).await;
+        app.follow_alerts = Arc::default();
+        backup_check(&app, &hook, Utc::now()).await;
+        assert_eq!(posts.lock().unwrap().len(), 1, "once, and not again after a restart");
+        assert!(posts.lock().unwrap()[0]["content"].as_str().unwrap().starts_with("nightly backup OLD: "));
+        mark(1);
+        backup_check(&app, &hook, Utc::now()).await;
+        mark(30);
+        backup_check(&app, &hook, Utc::now()).await;
+        assert_eq!(posts.lock().unwrap().len(), 2, "a later outage is told again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn live_waits_for_one_healthy_minute_of_beta_then_promotes_that_version() {
         let fake = site("v902", "v901");
         fake.lock().unwrap().files = vec![file("api/src/main.rs", "modified"), file("frontend/src/main.tsx", "modified")];
@@ -5780,6 +5850,7 @@ mod tests {
                 metrics_every: Duration::from_secs(15),
                 down_after: 3,
                 data_dir: std::env::temp_dir(),
+                backup_dir: PathBuf::from("/nonexistent/backup-status"),
                 port: 0,
                 push_port: None,
                 build: "b1".into(),

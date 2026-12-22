@@ -3,6 +3,8 @@ services:
     image: ${IMAGES:-}nodentity-api:${TAG:-latest}
     environment:
       TARGETS: ${STATS_TARGETS:-${ENV_NAME:-local}=https://frontend}
+    volumes:
+      - ${STATS_BACKUP_STATUS_DIR:-/srv/backup-status}:/backup-status:ro
     networks:
       default:
       app:

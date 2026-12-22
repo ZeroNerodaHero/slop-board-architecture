@@ -282,6 +282,24 @@ already whole when the hour is up is still put in place. A run that ignores the 
 limit is in the script: `slop-backup.service` and `slop-backup.timer` were made by hand on the edge and are not in the
 repo. `test/fleet/backup-limit-test.sh` checks this.
 
+Once a backup is whole and in place, the script writes the time to `/srv/backup-status/last-ok`
+(`SLOP_BACKUP_STATUS_DIR`; with another `SLOP_BACKUP_DIR` and that unset it writes none), one line such as `2026-12-22T09:21:07Z` and nothing else. A failed, partial or
+stopped run leaves it alone. When the folder cannot be written, the backup still counts and the script says so in its log.
+Stats mounts that one folder read-only (`monitor/beside-app.yml`, `STATS_BACKUP_STATUS_DIR` to move it), never
+`/srv/backups`, and shows it in `https://stats.nodentity.xyz/health` as `backup`:
+
+- `status`: `ok`, `old` when the last whole backup is more than 26 hours ago, or `unknown` when the folder or file is
+  missing, unreadable, not a time, or in the future. `last_ok` is the time, `null` when unknown.
+- `ok` never depends on it, so an old backup or a missing folder never stops stats from starting or updating.
+- With `STATS_ALERT_WEBHOOK` set, stats posts `nightly backup OLD: …` once when it turns old, not again after a restart,
+  and again only after a newer backup has turned old. A webhook that never took it in about an hour gets it anew. Stats remembers the last time it read (`backup-last-ok` in its data
+  folder), so a file that disappears later still ends in that post. `unknown` from the start posts nothing.
+
+The folder has to belong to `debian`: `sudo install -d -o debian -g debian -m 0755 /srv/backup-status`. When it is missing,
+docker makes it as root on the first start, stats runs, and the script cannot write to it until that command is run. Do not
+delete the folder and make it again while stats runs: the container keeps the deleted one until it is recreated.
+`test/fleet/backup-status-test.sh` checks the script and the mount.
+
 Restore on a fresh node:
 
 ```

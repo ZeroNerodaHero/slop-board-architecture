@@ -26,6 +26,8 @@ struct Waiting {
     tries: u32,
     noticed: Option<DateTime<Utc>>,
     due: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repeat: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -33,6 +35,14 @@ struct Waiting {
 struct Ledger {
     seen: Vec<String>,
     waiting: Vec<Waiting>,
+}
+
+impl Ledger {
+    fn forget(&mut self, w: &Waiting) {
+        if let Some(key) = &w.repeat {
+            self.seen.retain(|k| k != key);
+        }
+    }
 }
 
 struct Pace {
@@ -116,6 +126,29 @@ fn failure(who: &str, v: &Value, now: DateTime<Utc>) -> Option<(String, String)>
     Some((format!("{who}|{version}|{what}"), text))
 }
 
+impl Kept {
+    fn add(&mut self, dir: &Path, found: Vec<(String, String)>, repeats: bool, now: DateTime<Utc>) -> bool {
+        let Kept { ledger, unsaved, .. } = self;
+        let ledger = ledger.get_or_insert_with(|| load(dir));
+        let before = ledger.seen.len();
+        for (key, text) in found {
+            if ledger.seen.contains(&key) {
+                continue;
+            }
+            log::error!("alert: {text}");
+            let repeat = repeats.then(|| key.clone());
+            ledger.seen.push(key);
+            ledger.waiting.push(Waiting { text, noticed: Some(now), repeat, ..Waiting::default() });
+        }
+        if ledger.seen.len() != before || *unsaved {
+            ledger.seen.drain(..ledger.seen.len().saturating_sub(KEEP_SEEN));
+            ledger.waiting.drain(..ledger.waiting.len().saturating_sub(KEEP_WAITING));
+            *unsaved = !save(dir, ledger);
+        }
+        ledger.waiting.iter().any(|w| w.due.is_none_or(|t| t <= now))
+    }
+}
+
 impl Alerts {
     pub(crate) fn new(connect: Duration, total: Duration) -> Alerts {
         Alerts { kept: Mutex::default(), sending: tokio::sync::Mutex::default(), http: reqwest::Client::builder().connect_timeout(connect).timeout(total).redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default() }
@@ -137,8 +170,7 @@ impl Alerts {
 
     pub(crate) fn notice(&self, dir: &Path, followers: &[(&str, Value)], busy: bool, now: DateTime<Utc>, tick: Instant) -> bool {
         let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
-        let Kept { ledger, paces, unsaved } = &mut *kept;
-        let ledger = ledger.get_or_insert_with(|| load(dir));
+        let paces = &mut kept.paces;
         let mut found = vec![];
         for (who, v) in followers.iter().filter(|(_, v)| v["on"] == true) {
             found.extend(failure(who, v, now));
@@ -146,28 +178,20 @@ impl Alerts {
                 found.extend(Alerts::stopped(paces, who, v, busy, tick));
             }
         }
-        let before = ledger.seen.len();
-        for (key, text) in found {
-            if ledger.seen.contains(&key) {
-                continue;
-            }
-            log::error!("alert: {text}");
-            ledger.seen.push(key);
-            ledger.waiting.push(Waiting { text, noticed: Some(now), ..Waiting::default() });
-        }
-        if ledger.seen.len() != before || *unsaved {
-            ledger.seen.drain(..ledger.seen.len().saturating_sub(KEEP_SEEN));
-            ledger.waiting.drain(..ledger.waiting.len().saturating_sub(KEEP_WAITING));
-            *unsaved = !save(dir, ledger);
-        }
-        ledger.waiting.iter().any(|w| w.due.is_none_or(|t| t <= now))
+        kept.add(dir, found, false, now)
+    }
+
+    pub(crate) fn add_until_posted(&self, dir: &Path, key: String, text: String, now: DateTime<Utc>) -> bool {
+        self.kept.lock().unwrap_or_else(|e| e.into_inner()).add(dir, vec![(key, text)], true, now)
     }
 
     fn take(&self, dir: &Path, now: DateTime<Utc>) -> Option<Waiting> {
         let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
         let Kept { ledger, unsaved, .. } = &mut *kept;
         let ledger = ledger.get_or_insert_with(|| load(dir));
-        ledger.waiting.retain(|w| w.noticed.is_none_or(|t| now - t <= FRESH));
+        let (fresh, stale): (Vec<Waiting>, Vec<Waiting>) = std::mem::take(&mut ledger.waiting).into_iter().partition(|w| w.noticed.is_none_or(|t| now - t <= FRESH));
+        ledger.waiting = fresh;
+        stale.iter().for_each(|w| ledger.forget(w));
         let i = ledger.waiting.iter().position(|w| w.due.is_none_or(|t| t <= now))?;
         let next = ledger.waiting.remove(i);
         *unsaved = !save(dir, ledger);
@@ -176,15 +200,16 @@ impl Alerts {
 
     fn put_back(&self, dir: &Path, mut w: Waiting, now: DateTime<Utc>) {
         w.tries = w.tries.saturating_add(1);
-        if w.tries >= TRIES {
-            log::error!("the webhook never took this alert, given up after {TRIES} tries: {}", w.text);
-            return;
-        }
-        w.due = Some(now + RETRY * (1 << (w.tries - 1)));
         let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
         let Kept { ledger, unsaved, .. } = &mut *kept;
         let ledger = ledger.get_or_insert_with(|| load(dir));
-        ledger.waiting.push(w);
+        if w.tries >= TRIES {
+            log::error!("the webhook never took this alert, given up after {TRIES} tries: {}", w.text);
+            ledger.forget(&w);
+        } else {
+            w.due = Some(now + RETRY * (1 << (w.tries - 1)));
+            ledger.waiting.push(w);
+        }
         *unsaved = !save(dir, ledger);
     }
 
@@ -301,6 +326,31 @@ mod tests {
         std::fs::write(dir.join(FILE), "{ cut").unwrap();
         let c = Alerts::default();
         assert!(c.notice(&dir, &bad("v903"), false, Utc::now(), t), "a damaged file never stops alerts");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_alert_that_still_holds_is_told_again_when_the_webhook_never_took_it() {
+        let dir = folder("until");
+        let (url, hits) = hook(vec![StatusCode::BAD_GATEWAY; TRIES as usize]).await;
+        let a = Alerts::default();
+        let old = |a: &Alerts, now| a.add_until_posted(&dir, "backup|old|x".into(), "backup OLD".into(), now);
+        for _ in 0..TRIES {
+            assert!(old(&a, Utc::now()));
+            a.deliver(&dir, &url).await;
+            retry_now(&a);
+        }
+        assert!(waiting(&a).is_empty(), "given up");
+        assert!(old(&a, Utc::now()), "but it is still true, so it is told again");
+        assert!(old(&a, Utc::now()));
+        assert_eq!(waiting(&a).len(), 1);
+        a.deliver(&dir, &url).await;
+        assert_eq!(hits.load(Ordering::SeqCst), TRIES as usize + 1);
+        assert!(!old(&a, Utc::now()) && !old(&Alerts::default(), Utc::now()), "once it is posted it stays posted");
+        let b = Alerts::default();
+        b.add_until_posted(&dir, "backup|old|y".into(), "backup OLD".into(), Utc::now() - TimeDelta::hours(25));
+        assert_eq!(b.take(&dir, Utc::now()), None, "a day old post is dropped");
+        assert!(!old(&b, Utc::now()) && b.add_until_posted(&dir, "backup|old|y".into(), "backup OLD".into(), Utc::now()), "and told anew");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
