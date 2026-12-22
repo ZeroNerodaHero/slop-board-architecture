@@ -384,12 +384,12 @@ reset
 echo v811 > "$D/state/hold"
 code=0; NODE_STEP_SECS=2 up beta v811 </dev/null >/dev/null 2>&1 || code=$?
 touch "$D/state/go"
-is_eq "a slot that hangs ends by itself, so the next one gets its turn" "$code $(grep -c 'compose -p slot-beta' "$D/log")" "124 0"
+is_eq "a slot that hangs ends by itself, so the next one gets its turn" "$code $(grep -c 'compose -p slot-beta' "$D/log")" "137 0"
 mkdir -p "$D/pybin"
 printf '#!/usr/bin/env bash\necho "$*" >> "$FAKE_LOG"\nexec sleep 20\n' > "$D/pybin/python3"
 chmod +x "$D/pybin/python3"
 code=0; FAKE_LOG="$D/log" NODE_STEP_SECS=1 SLOP_NODE_NO_SUDO=1 PATH="$D/pybin:$PATH" "$ROOT/scripts/slop-node" --tag v811 --roll api </dev/null >/dev/null 2>&1 || code=$?
-is_eq "and so does a roll" "$code $(grep -c 'node.py --tag v811 --roll api' "$D/log")" "124 1"
+is_eq "and so does a roll" "$code $(grep -c 'node.py --tag v811 --roll api' "$D/log")" "137 1"
 reset
 up beta v812 >/dev/null 2>&1 || bad "the run after that"
 is_eq "the next run goes on" "$(grep -c 'compose -p slot-beta' "$D/log")" 1

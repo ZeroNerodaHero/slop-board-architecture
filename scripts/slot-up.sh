@@ -14,7 +14,7 @@ fi
 
 if [ -z "${SLOT_UP_LIMITED:-}" ] && [ ! -t 0 ] && [ ! -t 1 ] && command -v timeout >/dev/null 2>&1; then
   export SLOT_UP_LIMITED=1
-  exec timeout -k 10 "${NODE_STEP_SECS:-1200}" bash "${BASH_SOURCE[0]}" "$@"
+  exec timeout -s KILL "${NODE_STEP_SECS:-1200}" bash "${BASH_SOURCE[0]}" "$@"
 fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

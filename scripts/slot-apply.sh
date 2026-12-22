@@ -74,7 +74,7 @@ to_the_end() {
     turn="! command -v flock >/dev/null 2>&1 || flock -w $secs 9 || { echo 'an earlier run is still going on the node ($lock) after ${secs}s, this one changed nothing there' >&2; exit 1; }; "
     with=" 9>>$lock"
   fi
-  printf 'o=$(mktemp) && { ( %s{ %s; } >"$o" 2>"$o.err" 9>&- )%s; rc=$?; cat "$o"; cat "$o.err" >&2; rm -f "$o" "$o.err"; exit $rc; }' "$turn" "$run" "$with"
+  printf 'o=$(mktemp) && { ( %s{ %s; } >"$o" 2>"$o.err" 9>&- )%s; rc=$?; cat "$o"; cat "$o.err" >&2 2>/dev/null; rm -f "$o" "$o.err"; exit $rc; }' "$turn" "$run" "$with"
 }
 
 prefetch() {
