@@ -112,7 +112,7 @@ if [ -n "${FAKE_NODE_HOME:-}" ]; then
   cd "$FAKE_NODE_HOME" && exec bash -c "$last" < "$FAKE_STATE/stdin"
 fi
 case "$last" in *"--pull"*) [ -e "$FAKE_STATE/nodepull" ] || exit 1 ;; esac
-case "$last" in *"deploy.sh admin"*) [ -e "$FAKE_STATE/adminfail" ] && exit 1 ;; esac
+case "$last" in *"deploy.sh --lock-wait "*" admin "*) [ -e "$FAKE_STATE/adminfail" ] && exit 1 ;; esac
 case "$last" in *"sudo bash"*|*"sudo sh"*) echo "sudo: a password is required" >&2; exit 1 ;; esac
 exit 0
 SH
@@ -175,37 +175,38 @@ printf 'SLOTS_NODE_SSH=node1\nSLOTS_NODE_DIR=STREAM/x\n' > "$A/.env"
 echo "== slot-apply.sh deploys admin and blog on the node, keeping the live images first"
 reset nodepull
 SLOT_FROM=v809 apply promote main v810 frontend api admin-web admin-api blog >/dev/null 2>&1 || bad "a promote with admin and blog"
-has "admin keeps the live images under the old version" "$(cat "$D/log")" "sudo ./scripts/deploy.sh admin keep v809 && sudo ./scripts/deploy.sh admin deploy"
-has "and so does blog" "$(cat "$D/log")" "sudo ./scripts/deploy.sh blog keep v809 && sudo ./scripts/deploy.sh blog deploy"
+has "admin keeps the live images under the old version" "$(cat "$D/log")" "sudo ./scripts/deploy.sh --lock-wait 300 admin keep v809 && sudo ./scripts/deploy.sh --lock-wait 300 admin deploy"
+has "and so does blog" "$(cat "$D/log")" "sudo ./scripts/deploy.sh --lock-wait 300 blog keep v809 && sudo ./scripts/deploy.sh --lock-wait 300 blog deploy"
 lacks "no sudo bash on the node" "$(cat "$D/log")" "sudo bash"
 is_eq "every sudo is a script or the pull" "$(grep -oE 'sudo [^ ]+' "$D/log" | grep -vcE '^sudo (\./scripts/[a-z.-]+|git)$')" 0
 is_eq "neither runs on the edge" "$(grep -c '^deploy.sh \(admin\|blog\)' "$D/log")" 0
-is_eq "admin and blog go over ssh" "$(grep -c '^ssh .*deploy.sh \(admin\|blog\)' "$D/log")" 2
-is_eq "the roll comes before admin and blog" "$(sed -nE 's/.*(--roll|deploy\.sh admin|deploy\.sh blog).*/\1/p' "$D/log" | xargs)" "--roll deploy.sh admin deploy.sh blog"
+is_eq "admin and blog go over ssh" "$(grep -c '^ssh .*deploy.sh --lock-wait 300 \(admin\|blog\)' "$D/log")" 2
+is_eq "the roll comes before admin and blog" "$(sed -nE 's/.*(--roll|admin deploy|blog deploy).*/\1/p' "$D/log" | xargs)" "--roll admin deploy blog deploy"
 reset nodepull adminfail
 code=0; out="$(SLOT_FROM=v809 apply promote main v810 frontend api chat events admin-web blog 2>&1)" || code=$?
 is_eq "a failed admin fails the promote" "$code" 1
 has "and says the roll is done" "$out" "the main deploy is done but admin did not deploy"
 has "the roll still ran" "$(cat "$D/log")" "--roll api"
-has "blog still ran" "$(cat "$D/log")" "deploy.sh blog deploy"
+has "blog still ran" "$(cat "$D/log")" "deploy.sh --lock-wait 300 blog deploy"
 has "the prune still ran" "$(cat "$D/log")" "deploy.sh prune"
 reset nodepull
 SLOT_FROM=v809 apply promote main v810 frontend admin-api >/dev/null 2>&1 || bad "admin with nothing to roll"
-has "admin runs with nothing to roll" "$(cat "$D/log")" "sudo ./scripts/deploy.sh admin deploy"
+has "admin runs with nothing to roll" "$(cat "$D/log")" "sudo ./scripts/deploy.sh --lock-wait 300 admin deploy"
 reset nodepull
 SLOT_FROM=v810 SLOT_ROLLBACK=1 apply promote main v809 frontend admin-web blog >/dev/null 2>&1 || bad "a rollback with admin and blog"
 has "a rollback puts admin back on the kept images" "$(cat "$D/log")" "sudo ./scripts/deploy.sh admin rollback v809"
 has "and blog" "$(cat "$D/log")" "./scripts/deploy.sh blog rollback v809"
 lacks "a rollback builds nothing" "$(cat "$D/log")" "admin deploy"
+lacks "nor waits for the lock, so it never lands after a newer run" "$(cat "$D/log")" "--lock-wait"
 reset nodepull
 SLOT_FROM=v810 SLOT_ROLLBACK=1 apply promote main v809 frontend api >/dev/null 2>&1 || bad "a rollback with a roll"
 is_eq "a rollback checks out the older tag on the node first" "$(grep -m2 '^ssh' "$D/log" | sed 's/^ssh cd STREAM\/x && //' | paste -sd '|' -)" "bash -s -- $C809|sudo ./scripts/slop-node --pull v809"
 reset nodepull
 SLOT_FROM=v809 apply promote main v810 admin-api >/dev/null 2>&1 || bad "admin alone"
-is_eq "admin alone checks out the tag before it builds" "$(grep -m2 '^ssh' "$D/log" | sed -E 's/^ssh cd STREAM\/x && //; s/^o=.*\{ (sudo .*); \} >.*/\1/' | paste -sd '|' -)" "bash -s -- $C810|sudo ./scripts/deploy.sh admin keep v809 && sudo ./scripts/deploy.sh admin deploy"
+is_eq "admin alone checks out the tag before it builds" "$(grep -m2 '^ssh' "$D/log" | sed -E 's/^ssh cd STREAM\/x && //; s/^o=.*\{ (sudo .*); \} >.*/\1/' | paste -sd '|' -)" "bash -s -- $C810|sudo ./scripts/deploy.sh --lock-wait 300 admin keep v809 && sudo ./scripts/deploy.sh --lock-wait 300 admin deploy"
 
 echo "== the edge cache takes its settings on every promote that names it"
-order() { sed -nE 's/^.*(--images|--roll|deploy\.sh cache|deploy\.sh admin|deploy\.sh blog|deploy\.sh prune).*$/\1/p' "$D/log" | sed 's/deploy\.sh //' | xargs; }
+order() { sed 's/--lock-wait 300 //g' "$D/log" | sed -nE 's/^.*(--images|--roll|deploy\.sh cache|deploy\.sh admin|deploy\.sh blog|deploy\.sh prune).*$/\1/p' | sed 's/deploy\.sh //' | xargs; }
 reset nodepull
 apply promote main v810 frontend api cache admin-web blog >/dev/null 2>&1 || bad "a promote with the cache"
 is_eq "after the roll, before admin and blog" "$(order)" "--images --roll cache admin blog prune"
@@ -284,7 +285,7 @@ has "then publishes the pages" "$(cat "$D/sudo.log")" "sudo ./scripts/slop-node 
 printf 'SLOTS_NODE_SSH=node1\nSLOTS_NODE_DIR=STREAM/x\n' > "$A/.env"
 reset nodepull
 apply promote main v810 frontend api >/dev/null 2>&1 || bad "a promote without admin"
-lacks "admin and blog only when named" "$(cat "$D/log")" "deploy.sh admin"
+lacks "admin and blog only when named" "$(cat "$D/log")" "--lock-wait"
 lacks "voice only when named" "$(cat "$D/log")" "voice"
 code=0; SLOT_FROM='v1;rm' apply promote main v810 frontend >/dev/null 2>&1 || code=$?
 is_eq "a from that is not a v tag is refused" "$code" 2
@@ -323,6 +324,7 @@ mkdir -p "$C/bin" "$C/home/STREAM/x/scripts"
 cat > "$C/work" <<'SH'
 #!/usr/bin/env bash
 set -e
+[ "$1" != --lock-wait ] || shift 2
 case "$*" in *--pull*|*keep*) exit 0 ;; esac
 echo "$1 $2 in" >> "$CUT_LOG"
 for i in 1 2 3; do echo "line $i"; echo "warn $i" >&2; sleep 0.3; done
@@ -381,6 +383,45 @@ if command -v flock >/dev/null 2>&1; then
   exec 7>&- 8>&-
 else
   echo "  skip the roll lock check: no flock here"
+fi
+
+echo "== the admin and blog steps of a promote wait for the node's deploy lock, a deploy by hand does not"
+waits() { SLOT_FROM=v809 SLOT_STOP_AT="$1" apply promote main v810 frontend admin-web >/dev/null 2>&1; grep -oE 'lock-wait [0-9]+' "$D/log" | sort -u | cut -d' ' -f2 | xargs || true; }
+reset nodepull
+is_eq "35 minutes left: 5 minutes each" "$(waits "$(($(date +%s) + 2100))")" 300
+reset nodepull
+left="$(waits "$(($(date +%s) + 1000))")"
+is_eq "less left: 10 minutes stay free for the build" "$([ "$left" -ge 190 ] && [ "$left" -le 200 ] && echo yes || echo "$left")" yes
+reset nodepull
+is_eq "too little left: no wait" "$(waits "$(($(date +%s) + 500))")" 0
+reset nodepull
+is_eq "a bad deadline: the normal wait" "$(waits x1)" 300
+L="$D/lock"
+mkdir -p "$L/scripts"
+cp "$ROOT/scripts/deploy.sh" "$L/scripts/"
+printf '#!/usr/bin/env bash\necho "admin $*"\n' > "$L/scripts/admin.sh"
+chmod +x "$L/scripts/admin.sh"
+step() { (cd "$L" && env -u DEPLOY_LOCK_HELD ./scripts/deploy.sh "$@" 2>&1); }
+is_eq "the wait is not passed on" "$(step --lock-wait 5 admin keep v809)" "admin keep v809"
+code=0; out="$(step --lock-wait 5x admin deploy)" || code=$?
+is_eq "a bad wait is refused" "$code" 1
+if command -v flock >/dev/null 2>&1; then
+  exec 6>>"$L/.deploy.lock"
+  flock 6
+  code=0; out="$(step admin deploy 6>&-)" || code=$?
+  is_eq "by hand it still stops at once" "$code" 1
+  has "and says why" "$out" "another deploy is running (.deploy.lock)"
+  code=0; out="$(step --lock-wait 1 admin deploy 6>&-)" || code=$?
+  is_eq "a lock that stays held fails the step after the wait" "$code" 1
+  lacks "and nothing ran" "$out" "admin deploy"
+  step --lock-wait 20 admin deploy 6>&- > "$D/waited" & one=$!
+  sleep 1
+  is_eq "the step waits while a deploy by hand runs" "$(cat "$D/waited")" ""
+  exec 6>&-
+  code=0; wait "$one" || code=$?
+  is_eq "and runs when it ends" "$code $(cat "$D/waited")" "0 admin deploy"
+else
+  echo "  skip the wait for the deploy lock: no flock here"
 fi
 
 echo "== slot-up.sh pulls both images before the env file"
