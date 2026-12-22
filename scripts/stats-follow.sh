@@ -60,7 +60,7 @@ compose() {
 if [ "$op" = rollback ]; then
   tag="rollback-$version"
   docker image inspect "$repo:$tag" >/dev/null 2>&1 || tag="$version"
-  compose "$tag" "$version" up -d --no-deps --no-build monitor
+  compose "$tag" "$version" up -d --no-deps --no-build --force-recreate monitor
   exit 0
 fi
 

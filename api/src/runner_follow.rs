@@ -290,6 +290,15 @@ fn take_name(bin: &Path, limit: Duration) -> Result<(), String> {
     docker(bin, &["rename".into(), NEXT.into(), NAME.into()], limit).map(|_| ())
 }
 
+fn remove(bin: &Path, name: &str, limit: Duration) -> Result<(), String> {
+    docker(bin, &["rm".into(), "-f".into(), name.into()], limit).map(|_| ())
+}
+
+fn runs_version(bin: &Path, name: &str, version: &str, limit: Duration) -> bool {
+    let asks = format!("{{{{range .Config.Env}}}}{{{{if eq . \"BUILD_VERSION={version}\" \"BUILD={version}\"}}}}yes{{{{end}}}}{{{{end}}}}");
+    docker(bin, &["inspect".into(), "-f".into(), asks, name.into()], limit).is_ok_and(|said| said.contains("yes"))
+}
+
 fn still_asked(root: &Path, version: &str, from: &str) -> bool {
     let last = read_last(root);
     last.action == "started" && last.version == version && last.from == from
@@ -297,11 +306,12 @@ fn still_asked(root: &Path, version: &str, from: &str) -> bool {
 
 fn launch(f: &Follow, root: &Path, version: &str) -> Result<(), String> {
     let root_s = root.to_str().unwrap_or_default();
-    let look: [String; 4] = ["inspect".into(), "-f".into(), "{{.Config.Image}}|{{.Image}}|{{.HostConfig.NetworkMode}}|{{.HostConfig.RestartPolicy.Name}}|{{json .HostConfig.Binds}}".into(), NAME.into()];
-    let inspect = match docker(&f.docker, &look, f.step) {
-        Ok(seen) => seen,
-        Err(e) => take_name(&f.docker, f.step).and_then(|()| docker(&f.docker, &look, f.step)).map_err(|_| e)?,
-    };
+    if !runs_version(&f.docker, NAME, &f.own, f.step) && runs_version(&f.docker, NEXT, &f.own, f.step) {
+        log::warn!("runner follows main: {} runs as {NEXT}, it takes the name {NAME} first", f.own);
+        let _ = remove(&f.docker, NAME, f.step);
+        take_name(&f.docker, f.step)?;
+    }
+    let inspect = docker(&f.docker, &["inspect".into(), "-f".into(), "{{.Config.Image}}|{{.Image}}|{{.HostConfig.NetworkMode}}|{{.HostConfig.RestartPolicy.Name}}|{{json .HostConfig.Binds}}".into(), NAME.into()], f.step)?;
     let seen = shape(&inspect, root_s)?;
     let new_image = image_at(&seen.image, version);
     docker(&f.docker, &["pull".into(), "-q".into(), new_image.clone()], f.pull).map_err(|e| format!("could not pull {new_image}, {e}"))?;
@@ -392,38 +402,37 @@ fn take_lock_soon(root: &Path) -> std::sync::mpsc::Receiver<DeployLock> {
 }
 
 fn stand_by(s: &Swap, image: &str) -> Result<(), String> {
-    let clear = || docker(&s.docker, &["rm".into(), "-f".into(), NEXT.into()], s.step);
-    let _ = clear();
-    docker(&s.docker, &run_args(NEXT, image, s.root.to_str().unwrap_or_default(), &s.env_file), s.step).map(|_| ()).inspect_err(|_| {
-        let _ = clear();
-    })
+    let _ = remove(&s.docker, NEXT, s.step);
+    docker(&s.docker, &run_args(NEXT, image, s.root.to_str().unwrap_or_default(), &s.env_file), s.step).map(|_| ())
 }
 
-async fn take_over(s: &Swap, build: &str) -> Result<(), String> {
-    let _ = docker(&s.docker, &["rm".into(), "-f".into(), NAME.into()], s.step);
-    let named = take_name(&s.docker, s.step);
-    answers(s, build).await?;
-    if named.is_err() {
-        let _ = take_name(&s.docker, s.step);
+async fn take_over(s: &Swap, build: &str) -> (Result<(), String>, bool) {
+    let _ = remove(&s.docker, NAME, s.step);
+    let named = take_name(&s.docker, s.step).is_ok();
+    let up = answers(s, build).await;
+    (up, named || take_name(&s.docker, s.step).is_ok())
+}
+
+async fn says(s: &Swap, http: &reqwest::Client, build: &str) -> Result<(), String> {
+    match http.get(&s.url).timeout(Duration::from_secs(5)).send().await {
+        Ok(res) if res.status().is_success() => match res.json::<Value>().await {
+            Ok(h) => crate::stats_follow::health_ok(&h, build, &[]),
+            Err(_) => Err("GET / is not json".to_owned()),
+        },
+        Ok(res) => Err(format!("GET / answered {}", res.status().as_u16())),
+        Err(_) => Err("GET / did not answer".to_owned()),
     }
-    Ok(())
+}
+
+fn client() -> reqwest::Client {
+    reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default()
 }
 
 async fn answers(s: &Swap, build: &str) -> Result<(), String> {
-    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default();
+    let http = client();
     let deadline = Instant::now() + s.wait;
     loop {
-        let why = match http.get(&s.url).timeout(Duration::from_secs(5)).send().await {
-            Ok(res) if res.status().is_success() => match res.json::<Value>().await {
-                Ok(h) => match crate::stats_follow::health_ok(&h, build, &[]) {
-                    Ok(()) => return Ok(()),
-                    Err(why) => why,
-                },
-                Err(_) => "GET / is not json".to_owned(),
-            },
-            Ok(res) => format!("GET / answered {}", res.status().as_u16()),
-            Err(_) => "GET / did not answer".to_owned(),
-        };
+        let Err(why) = says(s, &http, build).await else { return Ok(()) };
         if Instant::now() >= deadline {
             return Err(format!("{why} after {}s", s.wait.as_secs()));
         }
@@ -440,14 +449,15 @@ pub(crate) async fn swap(s: &Swap) -> Option<Last> {
         return done("failed", &format!("{e}, nothing changed"));
     }
     if let Err(e) = stand_by(s, &s.new_image) {
+        let _ = remove(&s.docker, NEXT, s.step);
         return done("failed", &format!("{e}, the old runner goes on"));
     }
     if !still_asked(&s.root, &s.version, &s.from) {
-        let _ = docker(&s.docker, &["rm".into(), "-f".into(), NEXT.into()], s.step);
+        let _ = remove(&s.docker, NEXT, s.step);
         return None;
     }
     let lock = take_lock_soon(&s.root);
-    let first = take_over(s, &s.version).await;
+    let (first, named) = take_over(s, &s.version).await;
     let held = tokio::task::spawn_blocking(move || lock.recv_timeout(LOCK_WAIT).ok()).await.ok().flatten();
     if held.is_none() {
         log::warn!("runner follows main: .deploy.lock was not free within {}s, went on without it", LOCK_WAIT.as_secs());
@@ -456,9 +466,11 @@ pub(crate) async fn swap(s: &Swap) -> Option<Last> {
         Ok(()) => return done("ok", ""),
         Err(why) => why,
     };
-    let _ = take_name(&s.docker, s.step);
+    if !named && says(s, &client(), &s.from).await.is_ok() {
+        return done("failed", &format!("{NAME} was not removed, it goes on and {NEXT} takes over when it ends"));
+    }
     let back = match stand_by(s, &s.old_image) {
-        Ok(()) => take_over(s, &s.from).await,
+        Ok(()) => take_over(s, &s.from).await.0,
         Err(e) => answers(s, &s.from).await.map_err(|_| e),
     };
     match back {
@@ -659,14 +671,14 @@ mod tests {
         launch(&f, &root, "v906").unwrap();
         let calls = std::fs::read_to_string(root.join("calls")).unwrap();
         let lines: Vec<&str> = calls.lines().collect();
-        assert!(lines[0].starts_with("inspect "), "{calls}");
-        assert_eq!(lines[1], "pull -q ghcr.io/o/nodentity-slots-runner:v906");
-        assert_eq!(lines[2], format!("run -d --rm --name slots-runner-follow --network host --log-opt max-size=10m --log-opt max-file=3 -v /var/run/docker.sock:/var/run/docker.sock -v {r}:{r} -v /etc/slots-runner/env:/etc/slots-runner/env:ro --entrypoint /usr/local/bin/api ghcr.io/o/nodentity-slots-runner:v906 runner-follow ghcr.io/o/nodentity-slots-runner:v906 sha256:abc v906 v903 {r} /etc/slots-runner/env 10.66.7.1:3099"));
+        assert!(lines[..3].iter().all(|l| l.starts_with("inspect ")), "{calls}");
+        assert_eq!(lines[3], "pull -q ghcr.io/o/nodentity-slots-runner:v906");
+        assert_eq!(lines[4], format!("run -d --rm --name slots-runner-follow --network host --log-opt max-size=10m --log-opt max-file=3 -v /var/run/docker.sock:/var/run/docker.sock -v {r}:{r} -v /etc/slots-runner/env:/etc/slots-runner/env:ro --entrypoint /usr/local/bin/api ghcr.io/o/nodentity-slots-runner:v906 runner-follow ghcr.io/o/nodentity-slots-runner:v906 sha256:abc v906 v903 {r} /etc/slots-runner/env 10.66.7.1:3099"));
         let _ = std::fs::remove_dir_all(&root);
         let other = dir("launch-other");
         let f = follow(fake_docker(&other, "img:v903|sha256:abc|bridge|unless-stopped|[]"));
         assert!(launch(&f, &other, "v906").unwrap_err().contains("network bridge"));
-        assert_eq!(std::fs::read_to_string(other.join("calls")).unwrap().lines().count(), 1, "nothing pulled or started");
+        assert_eq!(std::fs::read_to_string(other.join("calls")).unwrap().lines().filter(|l| !l.starts_with("inspect ")).count(), 0, "nothing pulled or started");
         let _ = std::fs::remove_dir_all(&other);
     }
 
@@ -727,7 +739,7 @@ mod tests {
         docker_that(&root, "sleep 25");
         let started = Instant::now();
         assert_eq!(launch(&f, &root, "v906"), Err("docker inspect stopped after 1 seconds without finishing".into()));
-        assert!(started.elapsed() < Duration::from_secs(15));
+        assert!(started.elapsed() < Duration::from_secs(20));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -758,6 +770,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_old_runner_that_cannot_be_removed_keeps_its_stand_in() {
+        let root = dir("not-removed");
+        let mut s = swap_for(&root, runner_answers(Arc::new(Mutex::new("v903"))).await);
+        s.step = Duration::from_secs(1);
+        docker_that(&root, "[ \"$*\" = 'rm -f slots-runner' ] && sleep 25; [ $1 = rename ] && exit 1; exit 0");
+        let done = swap(&s).await.unwrap();
+        assert_eq!((done.action.as_str(), done.error.as_str()), ("failed", "slots-runner was not removed, it goes on and slots-runner-next takes over when it ends"));
+        let ran = runs(&root);
+        assert_eq!(ran[..4], TAKES_OVER);
+        assert!(ran[4..].iter().all(|l| l.starts_with("rename ")), "nothing is removed while a removal may still land: {ran:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
     async fn a_helper_that_comes_late_does_not_remove_a_runner_that_went_on() {
         let root = dir("late");
         let s = swap_for(&root, "http://127.0.0.1:9/".into());
@@ -772,15 +798,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_runner_left_under_the_other_name_gets_its_name_back() {
-        let root = dir("renamed");
-        let r = root.to_str().unwrap().to_owned();
-        let f = follow(fake_docker(&root, ""));
-        let seen = format!("img:v903|sha256:abc|host|unless-stopped|[\"/var/run/docker.sock:/var/run/docker.sock\",\"{r}:{r}\",\"/etc/slots-runner/ssh:/root/.ssh:ro\"]");
-        docker_that(&root, &format!("[ $1 = rename ] && touch named\n[ $1 = inspect ] && {{ [ -e named ] || exit 1; echo '{seen}'; }}\nexit 0"));
-        launch(&f, &root, "v906").unwrap();
-        assert_eq!(runs(&root)[1], TAKES_OVER[3]);
-        let _ = std::fs::remove_dir_all(&root);
+    async fn a_runner_that_serves_under_the_other_name_takes_its_name_first() {
+        for (name, rename, want) in [("renamed", "exit 0", Ok(())), ("rename-fails", "exit 1", Err("docker rename failed".to_owned()))] {
+            let root = dir(name);
+            let r = root.to_str().unwrap().to_owned();
+            let f = follow(fake_docker(&root, ""));
+            let seen = format!("img:v903|sha256:abc|host|unless-stopped|[\"/var/run/docker.sock:/var/run/docker.sock\",\"{r}:{r}\",\"/etc/slots-runner/ssh:/root/.ssh:ro\"]");
+            docker_that(&root, &format!("[ $1 = rename ] && {rename}\n[[ \"$*\" = *BUILD_VERSION=v903*slots-runner-next ]] && echo yes\n[[ \"$*\" = *Binds* ]] && echo '{seen}'\nexit 0"));
+            assert_eq!(launch(&f, &root, "v906"), want);
+            let ran = runs(&root);
+            assert_eq!(ran[2..4], TAKES_OVER[2..4], "{ran:?}");
+            assert_eq!(ran.iter().any(|l| l.starts_with("run ")), want.is_ok(), "no helper while the serving runner has the other name");
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     #[tokio::test]
@@ -802,7 +832,7 @@ mod tests {
         assert_eq!(done.action, "rolled back", "{done:?}");
         assert!(done.error.contains("health says build"), "{done:?}");
         assert_eq!(runs(&root)[..4], TAKES_OVER);
-        assert_eq!(runs(&root)[4..], [TAKES_OVER[3], TAKES_OVER[0], "run slots-runner-next sha256:abc", TAKES_OVER[2], TAKES_OVER[3]]);
+        assert_eq!(runs(&root)[4..], [TAKES_OVER[0], "run slots-runner-next sha256:abc", TAKES_OVER[2], TAKES_OVER[3]]);
         let _ = std::fs::remove_dir_all(&root);
         let root = dir("swap-dead");
         let s = swap_for(&root, "http://127.0.0.1:9/".into());

@@ -97,8 +97,10 @@ has "it says why" "$out" "too little time left"
 lacks "it never says it switches" "$out" "switching monitor"
 is_eq "it brings nothing up" "$(grep ' up ' "$FAKE_LOG" | grep -vc -- --dry-run || true)" 0
 write_env 'STATS_GITHUB_ALLOWED_IDS=notanid'
+: > "$FAKE_LOG"
 out="$(cd "$D/repo" && DEPLOY_LOCK_HELD=1 PATH="$D/bin:$PATH" scripts/stats-follow.sh rollback v900 v901 2>&1)" && rc=0 || rc=$?
 is_eq "a rollback is never held" "$rc" 0
+has "a rollback makes a new container, so a late stop of the old one does not end it" "$(cat "$FAKE_LOG")" "--force-recreate monitor"
 
 echo
 echo "passed $PASS, failed $FAIL"
