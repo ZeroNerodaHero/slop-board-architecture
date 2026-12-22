@@ -22,6 +22,17 @@ case "$slot" in
 esac
 prefix="slot:${slot}:"
 
+envdir="${SLOT_ENV_DIR:-/run/slots}"
+mkdir -p "$envdir"
+turnfile="${envdir}/${slot}.turn"
+turn="$version $$ $(date +%s) $RANDOM"
+printf '%s\n' "$turn" > "$turnfile" 2>/dev/null || true
+still_our_turn() {
+  local now
+  now="$(cat "$turnfile" 2>/dev/null || true)"
+  [ -z "$now" ] || [ "$now" = "$turn" ] || { echo "a newer run took over $slot, $version stops here" >&2; exit 1; }
+}
+
 src="$(docker ps -aq -f name='^api$' | head -n 1)"
 [ -n "$src" ] || src="$(docker ps -aq -f label=com.docker.compose.service=api | head -n 1)"
 if [ -z "$src" ]; then
@@ -97,8 +108,7 @@ if ! printf '%s' "$bind" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
   exit 1
 fi
 
-envdir="${SLOT_ENV_DIR:-/run/slots}"
-mkdir -p "$envdir"
+still_our_turn
 envfile="${envdir}/${slot}.env"
 umask 077
 : > "$envfile"
@@ -153,4 +163,5 @@ export SLOT_REDIS_URL="$redisurl" SLOT_NETWORK="$net" SLOT_ENV_FILE="$envfile"
 SLOT_CADDYFILE_SUM="$(cksum < slots/Caddyfile 2>/dev/null | tr -cd '0-9 ' || true)"
 export SLOT_CADDYFILE_SUM
 
+still_our_turn
 docker compose -p "slot-${slot}" -f fleet/slots.yml up -d --remove-orphans

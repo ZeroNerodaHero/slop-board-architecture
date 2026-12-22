@@ -20,10 +20,11 @@ pub(crate) const SOCKET: &str = "/var/run/docker.sock";
 pub(crate) const WAIT: Duration = Duration::from_secs(60);
 pub(crate) const EVERY: Duration = Duration::from_secs(2);
 const LOCK_WAIT: Duration = Duration::from_secs(15);
-const RUNNER_FILES: [&str; 17] = [
+const RUNNER_FILES: [&str; 18] = [
     "api/src/main.rs",
     "api/src/slot_ctl.rs",
     "api/src/slots.rs",
+    "api/src/script_run.rs",
     "api/src/stats_follow.rs",
     "api/src/runner_follow.rs",
     "api/src/checkout-release.sh",

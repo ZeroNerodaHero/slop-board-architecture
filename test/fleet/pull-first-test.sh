@@ -25,7 +25,8 @@ last="${*: -1}"
 case " $* " in
   " image inspect "*) [ -e "$S/have-$(printf '%s' "$last" | tr '/:' '__')" ] && exit 0; exit 1 ;;
   *" compose pull "*) [ -e "$S/nopull-$last" ] && { echo "manifest unknown" >&2; exit 1; }; exit 0 ;;
-  " pull "*) case "$last" in *nodentity-api:*) [ -e "$S/nopull-api" ] && exit 1 ;; *nodentity-pages:*) [ -e "$S/nopull-pages" ] && exit 1 ;; esac; exit 0 ;;
+  " pull "*) case "$last" in *:"$(cat "$S/hold" 2>/dev/null)") touch "$S/held"; while [ ! -e "$S/go" ]; do sleep 0.1; done ;; esac
+    case "$last" in *nodentity-api:*) [ -e "$S/nopull-api" ] && exit 1 ;; *nodentity-pages:*) [ -e "$S/nopull-pages" ] && exit 1 ;; esac; exit 0 ;;
   " ps -aq "*) echo cid; exit 0 ;;
   " inspect -f {{.Config.Image}} "*) echo "ghcr.io/o/nodentity-api:v810"; exit 0 ;;
   " inspect -f {{range"*"Networks"*) echo slopnet; exit 0 ;;
@@ -77,6 +78,17 @@ out="$(run eval 'TARGETS=(frontend api); pull_targets; setup_images_mode; echo w
 has "all here: the run goes on" "$out" "wrote"
 has "and TAG is written" "$(cat "$D/repo/.env")" "TAG=v810"
 order="$(sed -n '/^partial_deploy() {/,/^}/p' "$ROOT/scripts/deploy.sh" | grep -oE 'pull_targets|setup_images_mode|redeploy_targets' | xargs)"
+echo "== a run the runner is about to stop changes nothing"
+left() { SLOT_STOP_AT="$1" run time_to_change 2>&1; }
+code=0; out="$(left "$(($(date +%s) + 120))")" || code=$?
+is_eq "2 minutes left stops" "$code" 1
+has "and says so" "$out" "too little time left before the runner stops this run, nothing changed"
+is_eq "20 minutes left goes on" "$(left "$(($(date +%s) + 1200))" && echo on)" "on"
+is_eq "a run by hand goes on" "$(left "" && echo on)" "on"
+is_eq "a bad time goes on" "$(left "x1" && echo on)" "on"
+order2="$(sed -n '/^partial_deploy() {/,/^}/p' "$ROOT/scripts/deploy.sh" | grep -oE 'time_to_change|refresh_env|pull_targets|setup_images_mode' | xargs)"
+is_eq "checked before every write" "$order2" "time_to_change refresh_env pull_targets time_to_change setup_images_mode"
+
 is_eq "partial_deploy pulls before it writes" "$order" "pull_targets setup_images_mode redeploy_targets"
 
 echo "== slot-apply.sh pulls on the node before the edge step"
@@ -276,15 +288,35 @@ reset nopull-api
 code=0; out="$(up alpha v810 2>&1)" || code=$?
 is_eq "a missing api image fails" "$code" 1
 has "says which" "$out" "could not pull ghcr.io/o/nodentity-api:v810, nothing changed"
-is_eq "no env file written" "$(ls "$U/env")" ""
+is_eq "no env file written" "$(ls "$U/env" | grep -v turn)" ""
 lacks "no compose up" "$(cat "$D/log")" "compose -p slot-alpha"
 reset have-ghcr.io_o_nodentity-pages_v810
 up alpha v810 >/dev/null 2>&1 || bad "slot-up with the images there"
 lacks "a local image is not pulled again" "$(cat "$D/log")" "pull -q ghcr.io/o/nodentity-pages:v810"
 has "the missing one is" "$(cat "$D/log")" "pull -q ghcr.io/o/nodentity-api:v810"
-is_eq "then the env file" "$(ls "$U/env")" "alpha.env"
+is_eq "then the env file" "$(ls "$U/env" | grep -v turn)" "alpha.env"
 has "then compose up" "$(cat "$D/log")" "compose -p slot-alpha"
 lacks "unchanged slot containers are not recreated" "$(cat "$D/log")" "--force-recreate"
+
+echo "== a pull that hung and comes back never puts an older version over a newer run"
+reset
+echo v810 > "$D/state/hold"
+code=0
+up beta v810 > "$D/old.out" 2>&1 &
+old=$!
+for _ in $(seq 1 100); do [ ! -e "$D/state/held" ] || break; sleep 0.1; done
+up beta v811 >/dev/null 2>&1 || bad "the newer run"
+is_eq "the newer run is up" "$(grep -c 'compose -p slot-beta' "$D/log")" 1
+sum="$(cksum < "$U/env/beta.env")"
+touch "$D/state/go"
+wait "$old" || code=$?
+is_eq "the older one stops" "$code" 1
+has "and says why" "$(cat "$D/old.out")" "a newer run took over beta, v810 stops here"
+is_eq "without a second compose up" "$(grep -c 'compose -p slot-beta' "$D/log")" 1
+is_eq "or touching the env file" "$(cksum < "$U/env/beta.env")" "$sum"
+reset
+up beta v812 >/dev/null 2>&1 || bad "the run after that"
+is_eq "the next run goes on" "$(grep -c 'compose -p slot-beta' "$D/log")" 1
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

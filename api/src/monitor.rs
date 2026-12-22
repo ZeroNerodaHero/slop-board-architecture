@@ -3570,7 +3570,7 @@ pub async fn run() -> anyhow::Result<()> {
             std::env::var("SLOTS_RUNNER_URL").unwrap_or_default(),
             std::env::var("SLOTS_RUNNER_TOKEN").unwrap_or_default(),
             Some(github_for_slots),
-            reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(15 * 60)).build()?,
+            reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).timeout(crate::script_run::ANSWER_WAIT).build()?,
         ),
         follow_alerts: Arc::default(),
         wake: Arc::default(),

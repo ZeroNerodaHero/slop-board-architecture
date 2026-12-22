@@ -1380,6 +1380,11 @@ pull_targets() {
   [ "$failed" = 0 ] || die "not every image could be pulled (above), nothing changed"
 }
 
+time_to_change() {
+  [[ "${SLOT_STOP_AT:-}" =~ ^[1-9][0-9]{0,11}$ ]] || return 0
+  [ $((SLOT_STOP_AT - $(date +%s))) -ge 300 ] || die "too little time left before the runner stops this run, nothing changed"
+}
+
 redeploy_targets() {
   local t voice=0
   for t in ${TARGETS[@]+"${TARGETS[@]}"}; do
@@ -1860,11 +1865,13 @@ partial_deploy() {
   check_disk
   ensure_swap
   pick_build_jobs
+  time_to_change
   refresh_env
   ensure_db_password
   check_stats_env
   case " ${TARGETS[*]-} " in *" stats "*) refuse_bad_stats ;; esac
   pull_targets
+  time_to_change
   if [ "$IMAGES_MODE" = 1 ]; then setup_images_mode; else setup_build_mode; fi
   use_replicas
   say "redeploying: ${TARGETS[*]}   (PUBLIC_IP=$PUBLIC_IP from $ENV_FILE, $([ "$IMAGES_MODE" = 1 ] && echo "images $IMAGES tag $TAG" || echo "building, BUILD=$BUILD"))"

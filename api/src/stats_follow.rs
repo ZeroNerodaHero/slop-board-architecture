@@ -25,11 +25,12 @@ const BAD_SETTINGS: [(i32, &str); 3] = [
 ];
 const AGENT_FILE: &str = "api/src/agent.rs";
 const COMPOSE_FILES: [&str; 2] = ["monitor/docker-compose.yml", "monitor/beside-app.yml"];
-const MONITOR_FILES: [&str; 25] = [
+const MONITOR_FILES: [&str; 26] = [
     "api/src/live_follow.rs",
     "api/src/runner_follow.rs",
     "api/src/slot_ctl.rs",
     "api/src/slots.rs",
+    "api/src/script_run.rs",
     "api/src/stats_follow.rs",
     "api/src/github_gate.rs",
     "api/src/stats_sessions.rs",

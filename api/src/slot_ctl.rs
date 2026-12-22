@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::github_gate::{Editor, GitHubGate};
+use crate::script_run;
 use crate::slots::{self, Ask, Deny, Flag, Plan, Who};
 
 const WINDOW: i64 = 600;
@@ -1295,7 +1296,7 @@ pub(crate) async fn serve_runner() -> anyhow::Result<()> {
         (true, true) => log::warn!("the runner does not follow main: SLOTS_RUNNER_ENV_FILE is not set"),
         (true, false) => log::info!("runner follows main: a beta deploy or promote of a newer tag that changes the runner replaces {} from {}", crate::runner_follow::NAME, follow.own),
     }
-    let app = runner_app(token, root, health, crate::stats_follow::SWAP_WAIT, crate::stats_follow::HEALTH_EVERY, follow);
+    let app = runner_app(token, root, health, crate::stats_follow::SWAP_WAIT, crate::stats_follow::HEALTH_EVERY, follow, None);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     log::info!("slots runner on {addr}");
     axum::serve(listener, app).with_graceful_shutdown(crate::wait_for_signal()).await?;
@@ -1309,12 +1310,17 @@ fn runner_router(token: String, root: PathBuf) -> Router {
 
 #[cfg(test)]
 pub(crate) fn runner_router_with(token: String, root: PathBuf, health_url: String, wait: Duration, every: Duration) -> Router {
-    runner_app(token, root, health_url, wait, every, crate::runner_follow::Follow::off())
+    runner_app(token, root, health_url, wait, every, crate::runner_follow::Follow::off(), None)
 }
 
-pub(crate) fn runner_app(token: String, root: PathBuf, health_url: String, wait: Duration, every: Duration, follow: crate::runner_follow::Follow) -> Router {
+#[cfg(test)]
+fn runner_router_within(token: String, root: PathBuf, limit: Duration) -> Router {
+    runner_app(token, root, crate::stats_follow::HEALTH_URL.into(), crate::stats_follow::SWAP_WAIT, crate::stats_follow::HEALTH_EVERY, crate::runner_follow::Follow::off(), Some(limit))
+}
+
+fn runner_app(token: String, root: PathBuf, health_url: String, wait: Duration, every: Duration, follow: crate::runner_follow::Follow, limit: Option<Duration>) -> Router {
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default();
-    let state = Arc::new(Runner { token, root, busy: Arc::default(), stats: Arc::default(), health_url, wait, every, http, follow: Arc::new(follow) });
+    let state = Arc::new(Runner { token, root, busy: Arc::default(), stats: Arc::default(), health_url, wait, every, http, follow: Arc::new(follow), limit });
     Router::new()
         .route("/", post(run_plan).get(runner_health))
         .route("/stats", post(crate::stats_follow::ask).get(crate::stats_follow::last))
@@ -1339,6 +1345,7 @@ pub(crate) struct Runner {
     pub(crate) every: Duration,
     pub(crate) http: reqwest::Client,
     pub(crate) follow: Arc<crate::runner_follow::Follow>,
+    limit: Option<Duration>,
 }
 
 impl Runner {
@@ -1388,7 +1395,9 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     let services = plan.services.clone();
     let label = format!("{} {} {} {}", op, slot, version, services.join(","));
     let follow = runner.follow.clone();
-    let (out, next, held, lock) = tokio::task::spawn_blocking(move || {
+    let limit = runner.limit.unwrap_or_else(|| script_run::limit_for(&plan.services));
+    let name = label.clone();
+    let ((status, stderr), next, held, lock) = tokio::task::spawn_blocking(move || {
         checkout_release(&root, &version)?;
         let mut cmd = std::process::Command::new(&script);
         cmd.arg(&op).arg(&slot).arg(&version);
@@ -1406,28 +1415,35 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
         if auto {
             cmd.env("SLOP_DEPLOYER", AUTO);
         }
+        let stop_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default() + limit;
         cmd.env("DEPLOY_LOCK_HELD", "1")
+            .env("SLOT_STOP_AT", stop_at.as_secs().to_string())
             .env_remove("SLOTS_RUNNER_TOKEN")
             .env_remove("SLOTS_DEPLOY_TOKEN")
             .env("GIT_CONFIG_COUNT", "1")
             .env("GIT_CONFIG_KEY_0", "safe.directory")
             .env("GIT_CONFIG_VALUE_0", &safe);
-        let out = cmd.current_dir(&root).stdin(std::process::Stdio::null()).output().map_err(|_| "runner refused".to_owned());
+        let out = script_run::run(cmd.current_dir(&root), limit, script_run::GRACE).map_err(|_| "runner refused".to_owned());
         give_back(&root);
         let out = out?;
-        let next = if out.status.success() { follow.consider(&root, &op, &slot, &version, rollback) } else { None };
-        Ok((out, next, held, lock))
+        let Some(status) = out.status.filter(|_| !out.stopped) else {
+            let why = script_run::stopped_after(limit);
+            log::error!("slot-apply {name} {why}: {}", tail(&out.stderr));
+            return Err(why);
+        };
+        let next = if status.success() { follow.consider(&root, &op, &slot, &version, rollback) } else { None };
+        Ok(((status, out.stderr), next, held, lock))
     })
     .await
     .map_err(|_| "runner refused".to_owned())
     .and_then(|r| r)
     .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": e }))))?;
-    if out.status.code() == Some(DEPLOY_LOCKED) {
+    if status.code() == Some(DEPLOY_LOCKED) {
         log::warn!("slot-apply {} found another deploy running", label);
         return Err((StatusCode::LOCKED, Json(json!({ "error": BUSY }))));
     }
-    if !out.status.success() {
-        log::warn!("slot-apply {} failed ({}): {}", label, out.status, tail(&out.stderr));
+    if !status.success() {
+        log::warn!("slot-apply {} failed ({}): {}", label, status, tail(&stderr));
         return Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "runner refused" }))));
     }
     log::info!("slot-apply {} ok in {} ms", label, started.elapsed().as_millis());
@@ -2121,6 +2137,37 @@ mod tests {
         assert_eq!(first.await.unwrap().0, 200);
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "slot alpha v12\n", "the second plan never ran");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn alive(pid: &str) -> bool {
+        let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+        let stat = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        !stat.is_empty() && !stat.starts_with('Z')
+    }
+
+    #[tokio::test]
+    async fn a_hung_script_is_stopped_with_its_children_and_the_next_plan_runs() {
+        let root = sleepy_root("hung", "0");
+        let hung = "#!/bin/bash\necho \"$1 $2 $3\" >> ran\n[ \"$3\" = v12 ] || exit 0\necho $$ >> pids\nbash -c 'set -m; sleep 25 & echo $! >> pids; echo $$ >> pids; wait'\necho \"$3 went on\" >> ran\n";
+        std::fs::write(root.join("scripts").join("slot-apply.sh"), hung).unwrap();
+        let base = listen(runner_router_within("runner-token-0123456789abcdef0123".into(), root.clone(), Duration::from_secs(3))).await;
+        let send = |version: &'static str| {
+            let base = base.clone();
+            async move {
+                let res = http().post(&base).bearer_auth("runner-token-0123456789abcdef0123").timeout(Duration::from_secs(12)).json(&json!({ "op": "slot", "slot": "alpha", "version": version, "services": ["frontend", "backend"] })).send().await;
+                let Ok(res) = res else { return (0, "no answer in 12 s".to_owned()) };
+                (res.status().as_u16(), res.json::<Value>().await.unwrap_or_default()["error"].as_str().unwrap_or_default().to_owned())
+            }
+        };
+        let first = send("v12").await;
+        let next = send("v13").await;
+        assert_eq!((first.0, first.1.as_str(), next.0), (503, "stopped after 3 seconds without finishing", 200), "{first:?} {next:?}");
+        let pids = std::fs::read_to_string(root.join("pids")).unwrap();
+        assert_eq!(pids.lines().count(), 3);
+        assert!(pids.lines().all(|p| !alive(p)), "nothing of the stopped script is left");
+        assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "slot alpha v12\nslot alpha v13\n");
+        assert!(deploy_lock(&root).unwrap().is_some(), ".deploy.lock is free again");
         let _ = std::fs::remove_dir_all(&root);
     }
 
