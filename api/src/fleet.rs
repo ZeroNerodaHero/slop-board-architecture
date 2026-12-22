@@ -485,6 +485,13 @@ pub(crate) struct App {
     ready: Arc<AtomicBool>,
     saving: Arc<AtomicBool>,
     save_lock: Arc<Mutex<()>>,
+    caddy_failing: Arc<std::sync::Mutex<Option<CaddyFailing>>>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+struct CaddyFailing {
+    since: i64,
+    why: String,
 }
 
 fn now() -> i64 {
@@ -1298,11 +1305,27 @@ fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, ips
 }
 
 async fn sync_caddy(app: &App) {
-    let Some(sock) = app.cfg.caddy.as_deref() else { return };
-    if !app.ready.load(Ordering::Relaxed) {
-        return;
+    let Some(took) = push_caddy(app).await else { return };
+    let mut failing = app.caddy_failing.lock().unwrap_or_else(|e| e.into_inner());
+    match took {
+        Ok(()) => {
+            if let Some(was) = failing.take() {
+                log::info!("caddy takes fleet's changes again, after {}s of: {}", now() - was.since, was.why);
+            }
+        }
+        Err(why) => {
+            let since = failing.as_ref().map_or_else(now, |f| f.since);
+            *failing = Some(CaddyFailing { since, why });
+        }
     }
-    let Ok(reg) = registry(&app.cfg.dir) else { return };
+}
+
+async fn push_caddy(app: &App) -> Option<Result<(), String>> {
+    let sock = app.cfg.caddy.as_deref()?;
+    if !app.ready.load(Ordering::Relaxed) {
+        return None;
+    }
+    let reg = registry(&app.cfg.dir).ok()?;
     let (want, down) = {
         let f = app.fleet.lock().await;
         let want = f.upstreams(&reg, app.cfg.scale_realtime);
@@ -1314,12 +1337,21 @@ async fn sync_caddy(app: &App) {
     }
     let (servers, etag) = match crate::unix_http::request_with(sock, "GET", SERVERS, None, &[], CADDY_TIMEOUT).await {
         Ok((200, headers, body)) => (serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null), headers.into_iter().find(|(k, _)| k == "etag").map(|(_, v)| v)),
-        Ok((code, _, _)) => return log::warn!("caddy admin answered {code}"),
-        Err(e) => return log::warn!("caddy admin: {e}"),
+        Ok((code, _, _)) => {
+            log::warn!("caddy admin answered {code}");
+            return Some(Err(format!("GET answered {code}")));
+        }
+        Err(e) => {
+            log::warn!("caddy admin: {e}");
+            return Some(Err(format!("GET: {e}")));
+        }
     };
+    if !servers.is_object() {
+        return Some(Err("GET answered no servers".into()));
+    }
     let ips: Vec<String> = reg.iter().map(|n| n.ip.clone()).collect();
     let plan = plan_caddy(&servers, &want, &ips);
-    let Some(next) = apply_plan(&servers, &plan) else { return };
+    let Some(next) = apply_plan(&servers, &plan) else { return Some(Ok(())) };
     let body = serde_json::to_vec(&next).unwrap_or_default();
     let if_match: Vec<(&str, &str)> = etag.as_deref().map(|e| ("If-Match", e)).into_iter().collect();
     match crate::unix_http::request_with(sock, "PATCH", SERVERS, Some(&body), &if_match, CADDY_TIMEOUT).await {
@@ -1327,13 +1359,21 @@ async fn sync_caddy(app: &App) {
             for (path, value) in &plan {
                 log::info!("caddy {SERVERS}{path} = {value}");
             }
+            Some(Ok(()))
         }
         Ok((412, _, _)) => {
             log::info!("caddy's config changed while fleet planned its push, planning again");
             app.kick.notify_one();
+            None
         }
-        Ok((code, _, b)) => log::warn!("caddy PATCH {SERVERS}: {code} {}", String::from_utf8_lossy(&b).chars().take(200).collect::<String>()),
-        Err(e) => log::warn!("caddy PATCH {SERVERS}: {e}"),
+        Ok((code, _, b)) => {
+            log::warn!("caddy PATCH {SERVERS}: {code} {}", String::from_utf8_lossy(&b).chars().take(200).collect::<String>());
+            Some(Err(format!("PATCH answered {code}")))
+        }
+        Err(e) => {
+            log::warn!("caddy PATCH {SERVERS}: {e}");
+            Some(Err(format!("PATCH: {e}")))
+        }
     }
 }
 
@@ -1379,7 +1419,8 @@ async fn sync_loop(app: App) {
 }
 
 async fn own_health(State(app): State<App>) -> Response {
-    Json(json!({ "ok": true, "build": app.cfg.build })).into_response()
+    let failing = app.caddy_failing.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    Json(json!({ "ok": true, "build": app.cfg.build, "caddy_failing": failing })).into_response()
 }
 
 fn config() -> Config {
@@ -1500,6 +1541,7 @@ pub async fn run() -> anyhow::Result<()> {
         ready: Arc::new(AtomicBool::new(false)),
         saving: Arc::new(AtomicBool::new(true)),
         save_lock: Arc::new(Mutex::new(())),
+        caddy_failing: Arc::default(),
         cfg: cfg.clone(),
     };
     save(&app).await;
@@ -1641,6 +1683,7 @@ mod tests {
             ready: Arc::new(AtomicBool::new(false)),
             saving: Arc::new(AtomicBool::new(true)),
             save_lock: Arc::new(Mutex::new(())),
+            caddy_failing: Arc::default(),
         }
     }
 
@@ -2298,6 +2341,7 @@ mod tests {
             ready: Arc::new(AtomicBool::new(true)),
             saving: Arc::new(AtomicBool::new(true)),
             save_lock: Arc::new(Mutex::new(())),
+            caddy_failing: Arc::default(),
             cfg: Arc::new(cfg),
         }
     }
@@ -2368,6 +2412,102 @@ mod tests {
         let listener = tokio::net::UnixListener::bind(sock).unwrap();
         tokio::spawn(async move { axum::serve(listener, admin).await.unwrap() });
         (now, pushed)
+    }
+
+    async fn moody_caddy(sock: &Path, servers: Value) -> (Arc<std::sync::Mutex<(u16, u16)>>, Shared) {
+        let mood = Arc::new(std::sync::Mutex::new((200, 200)));
+        let held: Shared = Arc::new(std::sync::Mutex::new(servers));
+        let (reads, writes, read, write) = (mood.clone(), mood.clone(), held.clone(), held.clone());
+        let say = |code: u16, body: Value| (StatusCode::from_u16(code).unwrap(), Json(body)).into_response();
+        let admin = Router::new().route(
+            SERVERS,
+            get(move || async move {
+                let code = reads.lock().unwrap().0;
+                say(code, if code == 200 { read.lock().unwrap().clone() } else { json!({ "error": "sekret words" }) })
+            })
+            .patch(move |Json(next): Json<Value>| async move {
+                let code = writes.lock().unwrap().1;
+                if code == 200 {
+                    *write.lock().unwrap() = next;
+                }
+                say(code, json!({ "error": "sekret words" }))
+            }),
+        );
+        let listener = tokio::net::UnixListener::bind(sock).unwrap();
+        tokio::spawn(async move { axum::serve(listener, admin).await.unwrap() });
+        (mood, held)
+    }
+
+    async fn asked_health(app: &App) -> Value {
+        let r = own_health(State(app.clone())).await;
+        assert_eq!(r.status(), StatusCode::OK, "docker and deploy.sh read only this code");
+        let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), MAX_BODY).await.unwrap()).unwrap();
+        assert_eq!((&v["ok"], v["build"].is_string()), (&json!(true), true), "what was there stays as it was: {v}");
+        v
+    }
+
+    fn step(i: u8, phase: &str) -> RollReq {
+        serde_json::from_value(json!({ "roll": "r1", "service": "api", "i": i, "k": 1, "n": 3, "phase": phase })).unwrap()
+    }
+
+    async fn edge_with_caddy(dir: &Path) -> App {
+        let (http, _) = fake_network(Arc::new(AtomicBool::new(true))).await;
+        let app = edge_app(dir, Some("0"), http);
+        let cfg = Config { dir: dir.into(), data: dir.into(), scale_realtime: true, hub_replicas: BTreeMap::new(), hub_has_services: false, hub_probe_hosts: BTreeMap::new(), caddy: Some(dir.join("a.sock").display().to_string()), maint_flag: None, ..config() };
+        let mut fleet = Fleet::default();
+        fleet.nodes.insert("pc1".into(), with_instances(&["api", "chat", "events"], &[("api", 3)], &["api", "api-2", "api-3", "chat", "events"]));
+        App { cfg: Arc::new(cfg), fleet: Arc::new(Mutex::new(fleet)), ..app }
+    }
+
+    #[tokio::test]
+    async fn fleets_health_says_when_caddy_refuses_its_changes_and_since_when() {
+        let dir = scratch("refused");
+        let (mood, held) = moody_caddy(&dir.join("a.sock"), pushed_by_fleet()).await;
+        let app = edge_with_caddy(&dir).await;
+        sync_caddy(&app).await;
+        assert_eq!(asked_health(&app).await["caddy_failing"], Value::Null, "caddy takes everything");
+        let before = now();
+        for (answers, why) in [((200, 403), "PATCH answered 403"), ((500, 200), "GET answered 500")] {
+            *mood.lock().unwrap() = answers;
+            let routed = dialed(&held.lock().unwrap());
+            let r = roll_step(&app, "pc1", None, step(2, "restarting")).await;
+            assert_eq!(r.status(), StatusCode::OK, "what a roll step answers is as before");
+            let failing = asked_health(&app).await["caddy_failing"].clone();
+            assert_eq!(dialed(&held.lock().unwrap()), routed, "caddy still sends visitors to api-2");
+            assert_eq!(failing["why"], json!(why), "fleet says all is well while caddy refuses its changes: {failing}");
+            assert!(failing["since"].as_i64().is_some_and(|s| (before..=now()).contains(&s)), "{failing}");
+        }
+        let since = asked_health(&app).await["caddy_failing"]["since"].clone();
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        *mood.lock().unwrap() = (200, 412);
+        sync_caddy(&app).await;
+        assert_eq!(asked_health(&app).await["caddy_failing"], json!({ "since": since, "why": "GET answered 500" }), "a push that has to be planned again settles nothing");
+        *mood.lock().unwrap() = (200, 403);
+        sync_caddy(&app).await;
+        assert_eq!(asked_health(&app).await["caddy_failing"], json!({ "since": since, "why": "PATCH answered 403" }), "since is when it began");
+        *mood.lock().unwrap() = (200, 200);
+        sync_caddy(&app).await;
+        assert!(!dialed(&held.lock().unwrap()).contains(&"node.fake:4012".to_owned()));
+        assert_eq!(asked_health(&app).await["caddy_failing"], Value::Null, "the next good push clears it");
+        *held.lock().unwrap() = Value::Null;
+        sync_caddy(&app).await;
+        assert_eq!(asked_health(&app).await["caddy_failing"]["why"], json!("GET answered no servers"));
+        *held.lock().unwrap() = pushed_by_fleet();
+        *mood.lock().unwrap() = (200, 403);
+        sync_caddy(&app).await;
+        assert_eq!(asked_health(&app).await["caddy_failing"]["why"], json!("PATCH answered 403"));
+        app.fleet.lock().await.drains.clear();
+        *held.lock().unwrap() = {
+            let fresh = pushed_by_fleet();
+            let want = app.fleet.lock().await.upstreams(&registry(&dir).unwrap(), true);
+            apply_plan(&fresh, &plan_caddy(&fresh, &want, &["node.fake".to_owned()])).unwrap()
+        };
+        sync_caddy(&app).await;
+        assert_eq!(asked_health(&app).await["caddy_failing"], Value::Null, "caddy already has what fleet wants, so nothing is being refused");
+        std::fs::remove_file(dir.join("a.sock")).unwrap();
+        sync_caddy(&app).await;
+        assert!(asked_health(&app).await["caddy_failing"]["why"].as_str().is_some_and(|w| w.starts_with("GET: ")), "a caddy that doesn't answer at all");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     async fn edge_after_a_restart(dir: &Path, up: Arc<AtomicBool>, priority: u16) -> App {
