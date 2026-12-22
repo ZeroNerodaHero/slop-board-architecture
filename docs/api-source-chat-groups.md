@@ -255,7 +255,7 @@ answer and this socket (or across a drop, on the reconnect). Lines go out as `me
 channel added since.
 
 `fn remember`: The row for a line redis already accepted. Its own task: the socket goes back to the room.
-The row goes where the channel is by then (set_aside.rs `room_now`, by the channel's `uid`): under its new name
+The row goes where the channel is by then (set_aside.rs `begin_in`, by the channel's `uid`): under its new name
 after a rename, set aside when it is gone.
 
 `async fn last_id`: The newest id in a room's stream, "0-0" for an empty room, None when redis does not answer.
@@ -309,11 +309,19 @@ Where the lines of a channel that is gone go: kept, under a room no channel can 
 
 `async fn move_rows`: `chat_lines`, `chat_reactions` and `chat_embeds` from one room to another.
 
-`async fn room_now`: The room a row for channel `uid` belongs in now. It holds the channel's row (`FOR KEY SHARE`), so it
-waits for a rename or a delete under way. The channel's row is locked before its lines, here as in a rename and a delete.
+`async fn look`: One try at a channel's row (`FOR KEY SHARE SKIP LOCKED`): held, taken by a rename, a delete or a pin
+under way, or gone. It never waits in postgres, so whoever finds it taken gives the connection back, sleeps
+(`FIRST_PAUSE`, doubled up to `LONGEST_PAUSE`) and looks again.
+
+`async fn begin_in`: A transaction holding channel `uid`, and the room its rows belong in now. It waits for a rename or a
+delete under way as long as its caller does. The channel's row is locked before its lines, here as in a rename and a delete.
+
+`const HOLDS`: Channels held at once in a process, of its 8 connections: a redis that does not answer keeps each held one
+for its timeout. The next one waits for a slot, without a connection.
 
 `async fn hold`: A channel by its `uid`, held the same way until `Held.tx` ends, with the room it is now; None when it
-is gone. Whatever is written by room name goes inside it: a line (chat.rs `accept`), a reaction (`react`), a deleted
+is gone, `chat is busy, try again` when neither a slot nor the channel is free within `HOLD_WAIT`. `Held.slot` is let go
+right after the transaction ends. Whatever is written by room name goes inside it: a line (chat.rs `accept`), a reaction (`react`), a deleted
 line (`remove_line`), a hidden link card (unfurl.rs `hide_line`). Ask only `Held.tx` while it is open, not the pool:
 enough holders waiting for a second connection would wait on each other.
 

@@ -1,10 +1,25 @@
+use std::time::Duration;
+
 use axum::http::StatusCode;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::time::{sleep, timeout_at, Instant};
 use uuid::Uuid;
 
 use crate::chat::{react_key, room_key};
 use crate::timings::Redis;
 use crate::ApiError;
+
+const HOLDS: usize = 4;
+const HOLD_WAIT: Duration = Duration::from_secs(5);
+const FIRST_PAUSE: Duration = Duration::from_millis(10);
+const LONGEST_PAUSE: Duration = Duration::from_millis(200);
+
+static SLOTS: Semaphore = Semaphore::const_new(HOLDS);
+
+fn busy() -> ApiError {
+    ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "chat is busy, try again")
+}
 
 pub(crate) fn aside(room: &str, uid: Uuid) -> String {
     format!("{room}~{uid}")
@@ -25,28 +40,80 @@ pub(crate) async fn move_rows(tx: &mut PgConnection, from: &str, to: &str) -> Re
     Ok(())
 }
 
-async fn held_room(tx: &mut PgConnection, uid: Uuid) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT server || '/' || name FROM channels WHERE uid = $1 FOR KEY SHARE").bind(uid).fetch_optional(tx).await
+enum Look {
+    Held(String),
+    Taken,
+    Gone,
 }
 
-pub(crate) async fn room_now(tx: &mut PgConnection, room: &str, uid: Uuid) -> Result<String, sqlx::Error> {
-    Ok(held_room(tx, uid).await?.unwrap_or_else(|| aside(room, uid)))
+async fn look(tx: &mut PgConnection, uid: Uuid) -> Result<Look, sqlx::Error> {
+    let (there, room): (bool, Option<String>) = sqlx::query_as(
+        "WITH held AS (SELECT server || '/' || name AS room FROM channels WHERE uid = $1 FOR KEY SHARE SKIP LOCKED)
+         SELECT EXISTS (SELECT 1 FROM channels WHERE uid = $1), (SELECT room FROM held)",
+    )
+    .bind(uid)
+    .fetch_one(tx)
+    .await?;
+    Ok(match room {
+        Some(room) => Look::Held(room),
+        None if there => Look::Taken,
+        None => Look::Gone,
+    })
+}
+
+struct Pause(Duration);
+
+impl Pause {
+    fn next(&mut self) -> Duration {
+        let now = self.0;
+        self.0 = (now * 2).min(LONGEST_PAUSE);
+        now
+    }
+}
+
+pub(crate) async fn begin_in(db: &PgPool, room: &str, uid: Uuid) -> Result<(Transaction<'static, Postgres>, String), sqlx::Error> {
+    let mut pause = Pause(FIRST_PAUSE);
+    loop {
+        let mut tx = db.begin().await?;
+        match look(&mut tx, uid).await? {
+            Look::Held(room) => return Ok((tx, room)),
+            Look::Gone => return Ok((tx, aside(room, uid))),
+            Look::Taken => tx.rollback().await?,
+        }
+        sleep(pause.next()).await;
+    }
 }
 
 pub(crate) struct Held {
     pub(crate) tx: Transaction<'static, Postgres>,
     pub(crate) room: String,
+    pub(crate) slot: SemaphorePermit<'static>,
 }
 
-pub(crate) async fn hold(db: &PgPool, uid: Uuid) -> Result<Option<Held>, sqlx::Error> {
-    let mut tx = db.begin().await?;
-    Ok(held_room(&mut tx, uid).await?.map(|room| Held { tx, room }))
+pub(crate) async fn hold(db: &PgPool, uid: Uuid) -> Result<Option<Held>, ApiError> {
+    let until = Instant::now() + HOLD_WAIT;
+    let mut pause = Pause(FIRST_PAUSE);
+    loop {
+        let Ok(Ok(slot)) = timeout_at(until, SLOTS.acquire()).await else { return Err(busy()) };
+        let mut tx = db.begin().await?;
+        match look(&mut tx, uid).await? {
+            Look::Held(room) => return Ok(Some(Held { tx, room, slot })),
+            Look::Gone => return Ok(None),
+            Look::Taken => tx.rollback().await?,
+        }
+        drop(slot);
+        let next = Instant::now() + pause.next();
+        if next >= until {
+            return Err(busy());
+        }
+        tokio::time::sleep_until(next).await;
+    }
 }
 
 async fn move_key(redis: &Redis, from: &str, to: &str) -> Result<(), ApiError> {
     match redis::cmd("RENAMENX").arg(from).arg(to).query_async::<bool>(&mut redis.clone()).await {
         Ok(true) => Ok(()),
-        Ok(false) => Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "chat is busy, try again")),
+        Ok(false) => Err(busy()),
         Err(e) if e.to_string().contains("no such key") => Ok(()),
         Err(e) => Err(e.into()),
     }
