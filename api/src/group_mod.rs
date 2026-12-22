@@ -1097,15 +1097,21 @@ async fn give_role(
     let name = target_name(&body.name)?;
     let (user, owner) = member_id(&s.db, &group, &name).await?;
     not_an_owner(&me, owner)?;
+    let mut tx = s.db.begin().await?;
+    hold_keeps(&mut tx, &group).await?;
     let role: Option<(String, String, i32)> =
-        sqlx::query_as("SELECT name, color, perms FROM roles WHERE id = $1 AND group_name = $2").bind(id).bind(&group).fetch_optional(&s.db).await?;
+        sqlx::query_as("SELECT name, color, perms FROM roles WHERE id = $1 AND group_name = $2").bind(id).bind(&group).fetch_optional(&mut *tx).await?;
     let Some((role_name, color, perms)) = role else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such role"));
     };
     if !me.reaches(perms) {
         return Err(out_of_reach());
     }
-    let given = sqlx::query("INSERT INTO role_members (role_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(id).bind(user).execute(&s.db).await?;
+    if owns(&mut tx, &group, user).await?.is_none() {
+        return Err(not_in_the_group());
+    }
+    let given = sqlx::query("INSERT INTO role_members (role_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(id).bind(user).execute(&mut *tx).await?;
+    tx.commit().await?;
     if given.rows_affected() > 0 {
         groups::tell(&s, &group, "held", json!({ "who": name, "role": { "id": id, "name": role_name, "color": color } })).await;
     }
@@ -3486,6 +3492,106 @@ mod tests {
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![old.id, new.id, moderator.id]).execute(&pool).await.unwrap();
         let first = bad.first().cloned();
         assert_eq!(bad.len(), 0, "of 120 rounds, {handed} handed over and {refused} refused; first wrong: {first:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_role_given_to_someone_on_their_way_out_goes_with_them() {
+        use crate::auth::tests::{row, test_db};
+        use crate::auth::Account;
+        let pool = test_db().await;
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let s = crate::test_state(wide, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let mut people = Vec::new();
+        for who in ["own", "out"] {
+            let name = format!("gvr{run}-{who}");
+            people.push(Account { id: row(&pool, &name, Some("h")).await, name });
+        }
+        let [owner, goer] = <[Account; 2]>::try_from(people).ok().unwrap();
+        let mut bad: Vec<String> = Vec::new();
+        for way_out in ["leave", "kick", "ban"] {
+            let group = format!("gvr{run}-{way_out}");
+            sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'GVR', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
+            for who in [&owner, &goer] {
+                sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, $4)").bind(&who.name).bind(&group).bind(who.id).bind(who.id == owner.id).execute(&pool).await.unwrap();
+            }
+            let role: uuid::Uuid =
+                sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'mod', '#ffffff', $2) RETURNING id").bind(&group).bind(KICK).fetch_one(&pool).await.unwrap();
+            let mut held_open = pool.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM roles WHERE id = $1 FOR UPDATE").bind(role).fetch_one(&mut *held_open).await.unwrap();
+            let give = {
+                let (s, group, owner, name) = (s.clone(), group.clone(), owner.clone(), goer.name.clone());
+                tokio::spawn(async move { give_role(State(s), Path((group, role)), Me(Some(owner)), Ok(Json(NameIn { name }))).await })
+            };
+            let mut waits = false;
+            for _ in 0..500 {
+                waits = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))").bind(holder).fetch_one(&pool).await.unwrap();
+                if waits {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert!(waits, "{way_out}: the role is about to be written");
+            let mut out = {
+                let (s, group, owner, goer) = (s.clone(), group.clone(), owner.clone(), goer.clone());
+                tokio::spawn(async move {
+                    match way_out {
+                        "leave" => groups::leave(State(s), Path(group), Me(Some(goer))).await,
+                        "kick" => kick(State(s), Path(group), Me(Some(owner)), Ok(Json(NameIn { name: goer.name }))).await,
+                        _ => ban(State(s), Path(group), Me(Some(owner)), Ok(Json(BanIn { name: goer.name, reason: String::new() }))).await,
+                    }
+                })
+            };
+            let early = tokio::time::timeout(std::time::Duration::from_secs(1), &mut out).await.ok();
+            held_open.commit().await.unwrap();
+            let give = give.await.unwrap().map_err(|e| e.message().to_owned());
+            let out = match early {
+                Some(done) => done,
+                None => out.await,
+            };
+            let out = out.unwrap().map_err(|e| e.message().to_owned());
+            assert!(!groups::member(&pool, goer.id, &group).await.unwrap(), "{way_out}");
+            let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM role_members WHERE role_id = $1").bind(role).fetch_one(&pool).await.unwrap();
+            let fits = give == Ok(StatusCode::NO_CONTENT) && out == Ok(StatusCode::NO_CONTENT) && kept == 0;
+            if !fits || allows(&s, goer.id, &group, KICK).await.unwrap() {
+                bad.push(format!("{way_out}: role {give:?}, way out {out:?}, {kept} kept"));
+            }
+            let late = give_role(State(s.clone()), Path((group.clone(), role)), Me(Some(owner.clone())), Ok(Json(NameIn { name: goer.name.clone() }))).await.unwrap_err();
+            assert_eq!((late.status(), late.message()), (StatusCode::NOT_FOUND, "they are not in the group"));
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        }
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![owner.id, goer.id]).execute(&pool).await.unwrap();
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn joining_starts_without_old_roles_and_keeps_those_elsewhere() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let name = format!("jnr{run}");
+        let who = row(&pool, &name, Some("h")).await;
+        let groups: Vec<String> = ["back", "other"].iter().map(|end| format!("jnr{run}-{end}")).collect();
+        for group in &groups {
+            sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'JNR', '#5865f2')").bind(group).execute(&pool).await.unwrap();
+            sqlx::query("WITH r AS (INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'mod', '#ffffff', $3) RETURNING id) INSERT INTO role_members (role_id, user_id) SELECT id, $2 FROM r")
+                .bind(group)
+                .bind(who)
+                .bind(KICK)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        assert!(groups::add_member(&pool, who, &name, &groups[0]).await.unwrap());
+        assert_eq!(held(&pool, who, &groups[0]).await.unwrap().perms, 0);
+        assert_eq!(held(&pool, who, &groups[1]).await.unwrap().perms, KICK);
+        sqlx::query("INSERT INTO role_members (role_id, user_id) SELECT id, $2 FROM roles WHERE group_name = $1").bind(&groups[0]).bind(who).execute(&pool).await.unwrap();
+        assert!(!groups::add_member(&pool, who, &name, &groups[0]).await.unwrap());
+        assert_eq!(held(&pool, who, &groups[0]).await.unwrap().perms, KICK, "joining again while in it takes nothing");
+        sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(&groups).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]

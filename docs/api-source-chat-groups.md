@@ -808,8 +808,8 @@ channel (`general` until renamed: everyone's), each once. Sorted, as `roles_of` 
 
 `async fn kept_and_seen`: The channels kept to a role that this login sees (`groups::sees_sql`), by name.
 
-`async fn hold_keeps`: Holds the group's row to the end of the transaction, so a channel's save and a role's
-delete in one group take turns. Taken first, before any role or channel row, as the other group writes do.
+`async fn hold_keeps`: Holds the group's row to the end of the transaction, so a channel's save, a role's
+delete, a role given and someone leaving take turns in one group. Taken first, before any role or channel row, as the other group writes do.
 
 `async fn alone_keeps_unseen`: Whether some channel is kept to this role alone and this login does not see it.
 
@@ -1077,11 +1077,11 @@ colour; 403 while the login owns as many groups as `GROUPS_PER_OWNER` allows; 40
 taken` when eight draws of the digits were all taken.
 
 `async fn join`: `POST /api/groups/:group/join`: 204, also when already in it. 401 for nobody, 404 for no
-such group, 403 past the cap.
+such group, 403 past the cap. Whoever joins starts with no roles in the group (`add_member`).
 
 `async fn leave`: `POST /api/groups/:group/leave`: 204, also when not in it. 401 for nobody. 403 when this
 login is the only owner and someone else is still in it: name another one first. The last
-person out deletes the group. Their roles in this group go with them.
+person out deletes the group. Their roles in this group go with them, in the same transaction.
 
 `async fn set_primary`: `PUT /api/groups/:group/primary`: the one group whose badge this login's name wears, in
 place of the first joined (`badges_of`), and the one its card shows (`badge_of`). 204. 401 for

@@ -406,8 +406,12 @@ pub(crate) async fn add_member(db: &PgPool, user: Uuid, name: &str, group: &str)
         .bind(user)
         .execute(&mut *tx)
         .await?;
+    let joined = done.rows_affected() > 0;
+    if joined {
+        crate::group_mod::drop_roles(&mut *tx, group, user).await?;
+    }
     tx.commit().await?;
-    Ok(done.rows_affected() > 0)
+    Ok(joined)
 }
 
 pub(crate) async fn set_favorite(db: &PgPool, user: Uuid, group: &str, on: bool) -> Result<(), ApiError> {
@@ -826,6 +830,7 @@ async fn leave_locked(db: &PgPool, user: Uuid, group: &str, may_empty: bool) -> 
         return Err(ApiError::new(StatusCode::FORBIDDEN, "name another owner first"));
     }
     let (gone, rotate) = crate::shield_groups::remove_in(&mut tx, user, group).await?;
+    crate::group_mod::drop_roles(&mut *tx, group, user).await?;
     let emptied = if may_empty { delete_empty_in(&mut tx, group).await? } else { None };
     tx.commit().await?;
     Ok(Some(Left { gone, rotate, emptied }))
@@ -842,7 +847,7 @@ async fn even_if_hung_up<T: Send + 'static>(work: impl std::future::Future<Outpu
     tokio::spawn(work).await.expect("a group task panicked")
 }
 
-async fn leave(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
+pub(crate) async fn leave(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let group = group_name(&group)?;
     even_if_hung_up(leave_and_tell(s, group, me)).await?;
@@ -860,7 +865,6 @@ async fn leave_and_tell(s: AppState, group: String, me: crate::auth::Account) ->
         clear_deleted(&s, &group, &emptied).await;
         return Ok(());
     }
-    crate::group_mod::drop_roles(&s.db, &group, me.id).await?;
     if gone {
         let members = member_count(&s.db, &group).await?;
         tell(&s, &group, "left", json!({ "who": me.name, "by": "leave", "members": members })).await;
