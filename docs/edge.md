@@ -263,7 +263,17 @@ the node as `wg-gcp` until GCP is gone: `sudo systemctl disable --now wg-quick@w
 runs `scripts/backup-pull.sh` as `debian`. It pulls `nodentity.dump`, `debug.dump` (pg_dump `-Fc`) and `s3.tar.gz` into `/srv/backups/<date>`, keeps
 14 days, `/srv/backups/latest` is the newest. The `debug` and `blog` databases are skipped only when the node
 answers that they do not exist. When the question itself fails three times, 10 seconds apart, the run fails and
-`latest` stays where it was. `test/edge/backup-dbs-test.sh` checks this. Restore on a fresh node:
+`latest` stays where it was. `test/edge/backup-dbs-test.sh` checks this.
+
+A run that stops after `nodentity.dump` is done (a database question or a later dump fails, copying the s3 data fails,
+or the service is stopped) still exits non-zero, and leaves the dumps it finished in `/srv/backups/partial-<date>`.
+`latest` never points there, and a partial run never prunes a complete backup. Only the newest partial folder is kept,
+so failing every night cannot fill the disk: a run removes the older one as soon as its own dumps are verified, before it
+copies the s3 data. When the main dump itself fails, the older partial folder stays. A run killed outright (`kill -9`,
+power loss) leaves a hidden `.<date>.part` instead, which nothing removes.
+`test/edge/backup-partial-test.sh` checks this.
+
+Restore on a fresh node:
 
 ```
 cat nodentity.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d nodentity --clean --if-exists'

@@ -29,6 +29,8 @@ pull a backup of the data node (database, debug and blog databases, s3 bucket) o
   ./scripts/backup-pull.sh          one backup into $DIR/<date>, keeps $KEEP_DAYS days
   SLOP_BACKUP_HOST=thinkpad         ssh host of the data node (its user runs sudo docker without a password)
   SLOP_BACKUP_DIR=/srv/backups      where backups go
+
+if it stops after the nodentity dump, the finished dumps stay in $DIR/partial-<date>, latest does not move and it exits non-zero
 USAGE
     exit 0 ;;
   "") ;;
@@ -38,20 +40,43 @@ esac
 mkdir -p "$DIR"
 stamp="$(date +%Y%m%d-%H%M%S)"
 part="$DIR/.$stamp.part"
+
+pull_dump() {
+  "${SSH[@]}" "sudo docker exec database pg_dump -U nodentity -Fc $1" > "$part/unfinished-$1.dump" || die "pg_dump $1 failed"
+  [ "$(head -c 5 "$part/unfinished-$1.dump")" = PGDMP ] || die "$1.dump is not a postgres dump"
+  mv "$part/unfinished-$1.dump" "$part/$1.dump"
+}
+
+drop_older_partials() {
+  local old
+  for old in "$DIR"/partial-20[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]; do
+    if [ -d "$old" ] && [ ! -L "$old" ] && [[ "${old##*/}" < "partial-$stamp" ]]; then rm -rf "$old" || true; fi
+  done
+}
+
+keep_finished() {
+  trap '' TERM INT HUP PIPE
+  if [ ! -e "$part/nodentity.dump" ]; then
+    rm -rf "$part"
+    return
+  fi
+  mv "$part" "$DIR/partial-$stamp"
+  rm -f "$DIR/partial-$stamp"/unfinished-* || true
+  drop_older_partials
+  printf 'backup-pull: this backup is not complete, the finished dumps are in %s\n' "$DIR/partial-$stamp" >&2 || true
+}
+
 rm -rf "$part"
 mkdir -m 0700 "$part"
-trap 'rm -rf "$part"' EXIT
+trap keep_finished EXIT
 
-"${SSH[@]}" 'sudo docker exec database pg_dump -U nodentity -Fc nodentity' > "$part/nodentity.dump" || die "pg_dump nodentity failed"
-[ "$(head -c 5 "$part/nodentity.dump")" = PGDMP ] || die "nodentity.dump is not a postgres dump"
-if has_db debug; then
-  "${SSH[@]}" 'sudo docker exec database pg_dump -U nodentity -Fc debug' > "$part/debug.dump" || die "pg_dump debug failed"
-fi
-if has_db blog; then
-  "${SSH[@]}" 'sudo docker exec database pg_dump -U nodentity -Fc blog' > "$part/blog.dump" || die "pg_dump blog failed"
-fi
-"${SSH[@]}" 'sudo docker exec s3 tar -C /data -cf - .' | gzip -1 > "$part/s3.tar.gz" || die "copying the s3 data failed"
-gzip -t "$part/s3.tar.gz" || die "s3.tar.gz is broken"
+pull_dump nodentity
+if has_db debug; then pull_dump debug; fi
+if has_db blog; then pull_dump blog; fi
+drop_older_partials
+"${SSH[@]}" 'sudo docker exec s3 tar -C /data -cf - .' | gzip -1 > "$part/unfinished-s3.tar.gz" || die "copying the s3 data failed"
+gzip -t "$part/unfinished-s3.tar.gz" || die "s3.tar.gz is broken"
+mv "$part/unfinished-s3.tar.gz" "$part/s3.tar.gz"
 
 trap - EXIT
 mv "$part" "$DIR/$stamp"

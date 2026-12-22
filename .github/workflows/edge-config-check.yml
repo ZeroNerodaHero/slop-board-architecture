@@ -42,4 +42,6 @@ jobs:
 
       - run: bash test/edge/backup-dbs-test.sh
 
+      - run: bash test/edge/backup-partial-test.sh
+
       - run: bash test/edge/edge-config-test.sh
