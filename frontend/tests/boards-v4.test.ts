@@ -237,7 +237,7 @@ test('board errors say the api text or the offline line, in one shared dialog', 
   assert.match(compose, /useEffect\(\(\) => \{\s+here\.current = true\s+return \(\) => \{\s+here\.current = false/)
   assert.match(thread, /<div ref=\{posts\} className=\{cn\(!closed && 'pb-9'\)\}>/)
   assert.match(thread, /\{roomy && pinned && !closed && <div aria-hidden className="h-\[132px\] shrink-0" \/>\}/)
-  assert.match(thread, /setReply\(null\)\s+return loadToEnd\(\)\.finally\(\(\) => setRoomy\(false\)\)/)
+  assert.match(thread, /setReply\(\(now\) => \(now === reply \? null : now\)\)\s+return loadToEnd\(\)\.finally\(\(\) => setRoomy\(false\)\)/)
   assert.match(compose, /\{trayOpen && !trayBelow && !reply && <div aria-hidden className="h-7 w-full shrink-0" \/>\}/)
   assert.doesNotMatch(thread, /\{!closed && human\.widget\}/)
   assert.doesNotMatch(read('shared-components/Turnstile.tsx'), /\.catch\(\(\) => \{\s+if \(gone\) return;\s+setFailed\(true\);\s+onTokenRef/)

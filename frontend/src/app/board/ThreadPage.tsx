@@ -526,7 +526,7 @@ export function ThreadPage({
                   onClearReply={() => setReply(null)}
                   onSent={() => {
                     follow.current = true
-                    setReply(null)
+                    setReply((now) => (now === reply ? null : now))
                     return loadToEnd().finally(() => setRoomy(false))
                   }}
                 />

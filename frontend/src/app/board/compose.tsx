@@ -369,8 +369,10 @@ function useDraft({
     filesRef.current = files
   }, [files])
 
+  const latest = useRef({ text, files, clip: recorder.clip })
   useLayoutEffect(() => {
     voiceTaken.current = recorder.phase !== 'idle'
+    latest.current = { text, files, clip: recorder.clip }
   })
 
   useEffect(() => {
@@ -469,6 +471,12 @@ function useDraft({
     }
   }
 
+  const write = (to: DraftPlace, id: string, words: string, held: readonly Held[]) => {
+    const at = Date.now()
+    saveDraft({ id, mode, board, boardTitle: to.boardTitle, slug: to.slug, title: to.title, subject, text: words, media: mediaOf(held), at })
+    return at
+  }
+
   const commit = () => {
     if (!place || sending.current || dropped.current) return
     setSavedSign(sign)
@@ -479,10 +487,8 @@ function useDraft({
       return
     }
     const id = draftId ?? place.id ?? crypto.randomUUID()
-    const at = Date.now()
-    saveDraft({ id, mode, board, boardTitle: place.boardTitle, slug: place.slug, title: place.title, subject, text, media: mediaOf(files), at })
+    setSavedAt(write(place, id, text, files))
     setDraftId(id)
-    setSavedAt(at)
     lift(id, files)
   }
 
@@ -495,7 +501,7 @@ function useDraft({
     if (!saving) return
     const timer = window.setTimeout(() => commitRef.current(), AUTOSAVE_MS)
     return () => window.clearTimeout(timer)
-  }, [saving, sign])
+  }, [saving, sign, busy])
 
   useEffect(
     () => () => {
@@ -580,14 +586,22 @@ function useDraft({
         return send(clip, true, pressed, key)
       })
       sent()
-      if (clip) recorder.discard()
+      const sentKeys = new Set(files.map((item) => item.key))
+      const unsentFiles = (held: Held[]) => leadFirst(held.filter((item) => !sentKeys.has(item.key)))
+      const unsentText = (now: string) => (now === text ? '' : now)
+      if (clip && latest.current.clip === clip) recorder.discard()
       if (kept) dropDraft(kept)
       forgetUploads(files.map((item) => item.key))
+      if (mode === 'reply' && !here.current && place?.id) {
+        const words = unsentText(latest.current.text)
+        const held = unsentFiles(latest.current.files)
+        if (words.trim() || held.length > 0) write(place, place.id, words, held)
+      }
       for (const item of files) URL.revokeObjectURL(item.url)
       setSavedSign(signOf('', '', []))
-      setFiles([])
+      setFiles(unsentFiles)
       setVoice(null)
-      setText('')
+      setText(unsentText)
       setDraftId(null)
       setSavedAt(null)
       fail(later ? failureOf(later) : null)
