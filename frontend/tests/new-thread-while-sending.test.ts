@@ -118,9 +118,11 @@ let uploads = 0
 const posted: Record<string, unknown>[] = []
 let answer: (ok: boolean) => void = nothing
 let refusal: Record<string, unknown> = { error: 'slow down' }
+let holdUpload: Promise<void> | null = null
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  if (!String(input).endsWith('/threads')) await holdUpload
   if (!String(input).endsWith('/threads')) return reply({ id: `up-${(uploads += 1)}` })
   posted.push(JSON.parse(String(init?.body)))
   const ok = await new Promise<boolean>((done) => (answer = done))
@@ -199,6 +201,7 @@ async function close() {
 beforeEach(() => {
   posted.length = 0
   uploads = 0
+  holdUpload = null
   refusal = { error: 'slow down' }
   store.set(meAtom, 'ann')
   for (const draft of readDrafts()) dropDraft(draft.id)
@@ -478,4 +481,67 @@ test('a stale picture is sent again from its file while another draft is open', 
   answer(true)
   await until(() => board.path === '/board/tech/made')
   assert.deepEqual(drafts(), [['other', 'theirs']])
+})
+
+const words = (id: string) => readDrafts().find((draft) => draft.id === id)?.text
+const inAnotherTab = (id: string, text: string) => saveDraft({ ...readDrafts().find((draft) => draft.id === id)!, text })
+const shared = () => {
+  saveOther()
+  saveDraft({ id: 'shared', mode: 'thread', board: 'tech', boardTitle: 'tech', subject: 'shared', text: 'older', media: [], at: 5 })
+}
+
+for (const [how, go] of [
+  ['leaving the page', () => leave()],
+  ['opening another draft', () => resume('other')],
+  ['new blank', () => (press('thread-tab-drafts'), press('thread-blank'))],
+  ['save draft', () => press('thread-save')]
+] as const) {
+  test(`${how} with nothing changed keeps the newer copy from another tab`, () => {
+    shared()
+    resume('shared')
+    inAnotherTab('shared', 'newer')
+    go()
+    assert.equal(words('shared'), 'newer')
+    assert.ok(readDrafts().find((draft) => draft.id === 'shared')!.at > 5)
+  })
+}
+
+test('leaving with a change still saves it over another tab', () => {
+  shared()
+  resume('shared')
+  inAnotherTab('shared', 'newer')
+  type('thread-text', 'mine')
+  leave()
+  assert.equal(words('shared'), 'mine')
+})
+
+test('a draft that another tab deleted or posted does not come back from an unchanged box', () => {
+  shared()
+  resume('shared')
+  dropDraft('shared')
+  leave()
+  assert.equal(words('shared'), undefined)
+})
+
+test('save draft brings back a draft that another tab deleted', () => {
+  shared()
+  resume('shared')
+  dropDraft('shared')
+  press('thread-save')
+  assert.equal(words('shared'), 'older')
+})
+
+test('an upload that ends late adds its picture id to the newer copy and nothing else', async () => {
+  let end: () => void = nothing
+  holdUpload = new Promise((done) => (end = done))
+  await fill()
+  await until(() => drafts().length === 1)
+  const id = readDrafts()[0]!.id
+  inAnotherTab(id, 'newer')
+  end()
+  await wait(800)
+  assert.equal(words(id), 'newer')
+  assert.equal(readDrafts()[0]!.media[0]!.id, 'up-1')
+  leave()
+  assert.equal(words(id), 'newer')
 })

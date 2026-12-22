@@ -68,9 +68,9 @@ const { createElement } = await import('react')
 const { flushSync } = await import('react-dom')
 const { createRoot } = await import('react-dom/client')
 const { ReplyComposer } = await import('../src/app/board/compose.tsx')
-const { dropDraft, findDraft, replyDraftId } = await import('../src/app/board/drafts.ts')
 const { clearStrandedNotice, readPostAs, strandedNotice, writePostAs } = await import('../src/app/board/post-as.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { dropDraft, findDraft, replyDraftId, saveDraft } = await import('../src/app/board/drafts.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 
@@ -491,3 +491,22 @@ for (const [what, who] of [['signing out', null], ['switching account', 'bob']] 
     }
   })
 }
+
+test('leaving a reply box with nothing changed keeps the newer copy from another tab', async () => {
+  type('older')
+  await until(() => findDraft(DRAFT)?.text === 'older')
+  saveDraft({ ...findDraft(DRAFT)!, text: 'newer' })
+  leave()
+  assert.equal(findDraft(DRAFT)?.text, 'newer')
+})
+
+test('leaving an emptied reply box keeps what another tab wrote since', async () => {
+  type('older')
+  await until(() => findDraft(DRAFT)?.text === 'older')
+  const saved = findDraft(DRAFT)!
+  type('')
+  await until(() => findDraft(DRAFT) === null)
+  saveDraft({ ...saved, text: 'newer' })
+  leave()
+  assert.equal(findDraft(DRAFT)?.text, 'newer')
+})
