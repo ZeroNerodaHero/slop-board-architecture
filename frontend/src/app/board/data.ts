@@ -1,13 +1,14 @@
-import { type UseQueryResult, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
+import { type QueryKey, type UseQueryResult, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { useCallback, useEffect, useRef } from 'react'
 
 import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
-import { appendPosts, bumpCards, dropFeedPost, dropPost, findPost, framedSince, keepHeld, leaveRemoved, markThread, pruneCards, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards } from '@/app/board/patch'
+import { asking, framed, newestIs, newestKnown, newLink, takeGap } from '@/app/board/newest'
+import { appendPosts, bumpCards, dropFeedPost, dropPost, findPost, framedSince, keepHeld, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards } from '@/app/board/patch'
 import { everyThread, freshRound, sharedThreads } from '@/app/board/lists'
 import { ASKS_KEY, type GetAsksResponse } from '@/contracts/ask'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
-import type { GetFeedResponse } from '@/contracts/get-feed'
+import { getFeed, type GetFeedResponse } from '@/contracts/get-feed'
 import { getMine, getThread, viewThread } from '@/contracts/get-thread'
 import { getArchive } from '@/contracts/get-threads'
 import type { Board, BoardCounts, BoardPostRemoved, FeedPost, Post, ThreadCard } from '@/contracts/model'
@@ -16,6 +17,8 @@ import { meAtom } from '@/infra/atoms/auth-atoms'
 import { eventsPhaseAtom, holdTopic, onEvents } from '@/infra/events'
 import type { ServerFrame } from '@/infra/frames'
 import { queryClient } from '@/infra/query-client'
+import { listenTopic, rtFresh } from '@/infra/rt/client'
+import type { RtFrame } from '@/infra/rt/wire'
 import { store } from '@/infra/store'
 
 export const boardKeys = {
@@ -48,6 +51,7 @@ function failed(query: { error: unknown; isFetching: boolean }): unknown {
 
 export const FRAMED = { staleTime: Infinity, refetchOnWindowFocus: false } as const
 
+export const FEED_MAX = 72
 export const BOARDS_FRESH_MS = 60_000
 const COUNTS_MS = 500
 
@@ -86,12 +90,86 @@ export function useListedBoard(slug: string) {
   return { board: query.data?.boards.find((item) => item.slug === slug) ?? null, loaded: !!query.data, failure: query.failure, retry: query.retry }
 }
 
+const FEED_MARK = 'feed'
+const removedIds = new Map<number, Removal>()
+const arriving = new Map<string, FeedPost[]>()
+const filling = new Set<string>()
+
+function listMark(board: string): string {
+  return `list:${board}`
+}
+
+function threadMark(board: string, slug: string): string {
+  return `thread:${board}/${slug}`
+}
+
+function fillGap(mark: string, queryKey: QueryKey) {
+  const query = queryClient.getQueryCache().find({ queryKey, type: 'active' })
+  if (!query || query.state.data === undefined || query.state.fetchStatus !== 'idle' || !takeGap(mark)) return
+  filling.add(mark)
+  void queryClient.refetchQueries({ queryKey, exact: true, type: 'active' }).finally(() => filling.delete(mark))
+}
+
+function fillAfter(mark: string, queryKey: QueryKey) {
+  setTimeout(() => fillGap(mark, queryKey), 0)
+}
+
+async function withFrames<T>(mark: string, queryKey: QueryKey, ask: (seen: number) => Promise<T>, newest: (data: T) => number, land: (data: T, post: FeedPost) => T): Promise<T> {
+  const held = queryClient.getQueryData<T>(queryKey)
+  const seen = held === undefined ? 0 : Math.max(newest(held), newestKnown(mark))
+  const frames = [...(arriving.get(mark) ?? [])]
+  arriving.set(mark, frames)
+  const answeredUpTo = asking(mark)
+  try {
+    const data = await ask(seen)
+    const upTo = Math.max(newest(data), seen)
+    answeredUpTo(upTo)
+    return frames.filter((post) => post.postId > upTo && !removedIds.has(post.postId)).reduce(land, data)
+  } catch (err) {
+    const now = queryClient.getQueryData<T>(queryKey)
+    if (filling.has(mark) && now !== undefined) return now
+    throw err
+  } finally {
+    if (arriving.get(mark) === frames) arriving.delete(mark)
+    fillAfter(mark, queryKey)
+  }
+}
+
+function arrived(mark: string, queryKey: QueryKey, post: FeedPost) {
+  const frames = arriving.get(mark)
+  frames?.push(post)
+  framed(mark, post.postId, !!frames || queryClient.getQueryData(queryKey) !== undefined)
+}
+
+function landCard(cards: ThreadCard[], post: FeedPost): ThreadCard[] {
+  const next = bumpCards(cards, post) ?? cards
+  const slots = slotsOf(post.board)
+  return post.kind === 'thread' && slots !== undefined ? pruneCards(next, slots) : next
+}
+
 function withoutRemoved(cards: ThreadCard[]): ThreadCard[] {
   return leaveRemoved(cards, removedIds)
 }
 
+function listThreads(board: string, load: (board: string) => Promise<ThreadCard[]>): Promise<ThreadCard[]> {
+  const ask = (seen: number) => (seen > 0 ? everyThread(board, undefined, seen) : load(board)).then(withoutRemoved)
+  return withFrames(listMark(board), boardKeys.threads(board), ask, newestCard, landCard)
+}
+
+export function loadFeed(): Promise<GetFeedResponse> {
+  const ask = async (seen: number) => {
+    const data = await getFeed(seen)
+    return { ...data, posts: data.posts.filter((post) => !removedIds.has(post.postId)) }
+  }
+  return withFrames(FEED_MARK, boardKeys.feed, ask, newestInFeed, (data, post) => prependFeed(data, [post], FEED_MAX) ?? data)
+}
+
+function newestInFeed(data: GetFeedResponse): number {
+  return Math.max(0, ...data.posts.map((post) => post.postId))
+}
+
 function threadsQuery(board: string, listed: boolean, load: (board: string) => Promise<ThreadCard[]> = everyThread) {
-  return { queryKey: boardKeys.threads(board), queryFn: () => load(board).then(withoutRemoved), retry: retryUnlessMissing, retryOnMount: false, enabled: listed, ...FRAMED }
+  return { queryKey: boardKeys.threads(board), queryFn: () => listThreads(board, load), retry: retryUnlessMissing, retryOnMount: false, enabled: listed, ...FRAMED }
 }
 
 function filled(board: string): boolean {
@@ -172,7 +250,6 @@ export function useArchive(board: string, on: boolean) {
 
 const ahead = new Map<string, Post[]>()
 const arrivals = new Map<number, number>()
-const removedIds = new Map<number, Removal>()
 let frames = 0
 
 function aheadKey(board: string, slug: string): string {
@@ -211,10 +288,18 @@ function catchUp(board: string, slug: string) {
 }
 
 async function threadPage(board: string, slug: string, after: number) {
+  const mark = threadMark(board, slug)
   const since = frames + 1
-  const page = await getThread(board, slug, after, heldPosts(board, slug).at(-1)?.id)
-  const cached = heldPosts(board, slug)
-  return keepHeld(page, framedSince(cached, arrivals, since), after)
+  const seen = Math.max(after, heldPosts(board, slug).at(-1)?.id ?? 0, newestKnown(mark))
+  const answeredUpTo = asking(mark)
+  try {
+    const page = await getThread(board, slug, after, seen)
+    answeredUpTo(page.thread.hasMoreAfter ? null : Math.max(seen, page.thread.posts.at(-1)?.id ?? 0))
+    const cached = heldPosts(board, slug)
+    return keepHeld(page, framedSince(cached, arrivals, since), after)
+  } finally {
+    fillAfter(mark, boardKeys.thread(board, slug))
+  }
 }
 
 export function useThreadPosts(board: string, slug: string) {
@@ -280,31 +365,54 @@ function slotsOf(board: string): number | undefined {
   return queryClient.getQueryData<GetBoardsResponse>(boardKeys.boards)?.boards.find((item) => item.slug === board)?.slots
 }
 
-function onBoardFrames(topics: string[], take: (frame: ServerFrame) => void): () => void {
+function newestFrame(board: string, slug: string, frame: RtFrame) {
+  if (frame.type !== 'newest') return
+  if (slug && typeof frame.post === 'number') {
+    newestIs(threadMark(board, slug), frame.post)
+    fillGap(threadMark(board, slug), boardKeys.thread(board, slug))
+  }
+  const newest = (frame.boards ?? {}) as Record<string, number>
+  const ids = Object.values(newest)
+  if (ids.length === 0) return
+  for (const [slug, id] of Object.entries(newest)) {
+    newestIs(listMark(slug), id)
+    fillGap(listMark(slug), boardKeys.threads(slug))
+  }
+  newestIs(FEED_MARK, Math.max(...ids))
+  fillGap(FEED_MARK, boardKeys.feed)
+}
+
+function onBoardFrames(take: (frame: ServerFrame) => void, board = '', slug = ''): () => void {
+  const topics = slug ? ['board:feed', `board:${board}:${slug}`] : ['board:feed']
   const releases = topics.map(holdTopic)
+  const quiet = topics.map((topic) => listenTopic(topic, (frame) => newestFrame(board, slug, frame)))
+  const askNewest = () => {
+    newLink()
+    queueMicrotask(() => rtFresh(...topics))
+  }
   let opened = store.get(eventsPhaseAtom) === 'open'
+  if (opened) askNewest()
   const off = onEvents((frame) => {
     if (frame.type !== 'link') {
       take(frame)
       return
     }
     if (frame.phase !== 'open') return
+    askNewest()
     if (opened) for (const queryKey of [boardKeys.boards, boardKeys.board, boardKeys.filters]) void queryClient.invalidateQueries({ queryKey })
     opened = true
   })
   return () => {
     off()
-    for (const release of releases) release()
+    for (const release of [...quiet, ...releases]) release()
   }
 }
 
 function feedFrame(frame: ServerFrame): FeedPost | null {
   if (frame.type !== 'board_feed') return null
-  const cards = queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), (cards) => bumpCards(cards, frame))
-  const slots = slotsOf(frame.board)
-  if (frame.kind === 'thread' && cards && slots !== undefined) {
-    queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), pruneCards(cards, slots))
-  }
+  arrived(listMark(frame.board), boardKeys.threads(frame.board), frame)
+  arrived(FEED_MARK, boardKeys.feed, frame)
+  queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), (cards) => cards && landCard(cards, frame))
   return frame
 }
 
@@ -337,6 +445,7 @@ function threadFrame(board: string, slug: string, frame: ServerFrame) {
   if (frame.board !== board || frame.slug !== slug) return
   const key = boardKeys.thread(board, slug)
   if (frame.type === 'board_post') {
+    framed(threadMark(board, slug), frame.post.id, true)
     takePost(board, slug, frame.post)
     queryClient.setQueryData<ThreadPages>(key, (data) => markThread(data, { closed: frame.closed }))
   }
@@ -353,7 +462,7 @@ export function useFeedEvents(take: (post: FeedPost) => void, drop: (postId: num
   })
   useEffect(
     () =>
-      onBoardFrames(['board:feed'], (frame) => {
+      onBoardFrames((frame) => {
         const post = feedFrame(frame)
         if (post) latest.current.take(post)
         stateFrame(frame)
@@ -368,7 +477,7 @@ export function useFeedEvents(take: (post: FeedPost) => void, drop: (postId: num
 export function useFeedFrames() {
   useEffect(
     () =>
-      onBoardFrames(['board:feed'], (frame) => {
+      onBoardFrames((frame) => {
         feedFrame(frame)
         removedFrame(frame)
         stateFrame(frame)
@@ -381,13 +490,17 @@ export function useFeedFrames() {
 export function useBoardEvents(board: string, slug: string) {
   useEffect(
     () =>
-      onBoardFrames(slug ? ['board:feed', `board:${board}:${slug}`] : ['board:feed'], (frame) => {
-        feedFrame(frame)
-        removedFrame(frame)
-        stateFrame(frame)
-        countsFrame(frame)
-        threadFrame(board, slug, frame)
-      }),
+      onBoardFrames(
+        (frame) => {
+          feedFrame(frame)
+          removedFrame(frame)
+          stateFrame(frame)
+          countsFrame(frame)
+          threadFrame(board, slug, frame)
+        },
+        board,
+        slug
+      ),
     [board, slug]
   )
   useEffect(() => catchUp(board, slug), [board, slug])

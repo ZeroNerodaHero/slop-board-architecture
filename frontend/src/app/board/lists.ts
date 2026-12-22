@@ -12,13 +12,13 @@ interface Ask {
 let asks: Ask[] = []
 const tried = new Set<string>()
 
-export async function everyThread(board: string, first?: FirstPage): Promise<ThreadCard[]> {
+export async function everyThread(board: string, first?: FirstPage, seen = 0): Promise<ThreadCard[]> {
   const cards = new Map<string, ThreadCard>()
-  let page: FirstPage = first ?? (await getThreads(board, null))
+  let page: FirstPage = first ?? (await getThreads(board, null, seen))
   for (;;) {
     for (const card of page.threads) if (!cards.has(card.slug)) cards.set(card.slug, card)
     if (!page.next) break
-    page = await getThreads(board, page.next)
+    page = await getThreads(board, page.next, seen)
   }
   return [...cards.values()]
 }

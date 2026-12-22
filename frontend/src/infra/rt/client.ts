@@ -221,8 +221,8 @@ export function rtFill(since: Record<string, string>): void {
   if (Object.keys(since).length > 0) send?.({ kind: 'fill', since });
 }
 
-export function rtFresh(topic: string): void {
-  send?.({ kind: 'fresh', topic });
+export function rtFresh(...topics: string[]): void {
+  send?.({ kind: 'fresh', topics });
 }
 
 let identifyQueued = false;

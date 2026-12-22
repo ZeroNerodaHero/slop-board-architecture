@@ -41,6 +41,7 @@ mod media;
 mod mentions;
 mod mod_pages;
 mod net_hash;
+mod newest;
 mod node_ctl;
 mod schema;
 mod moderate;

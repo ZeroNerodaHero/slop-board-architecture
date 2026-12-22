@@ -398,7 +398,7 @@ test('fresh asks the server to look a wildcard up again', () => {
   const a = tab();
   const s = up();
   a.send({ kind: 'set', topics: ['chat:g/*'] });
-  a.send({ kind: 'fresh', topic: 'chat:g/*' });
+  a.send({ kind: 'fresh', topics: ['chat:g/*'] });
   assert.deepEqual(s.lastSub()!.fresh, ['chat:g/*']);
   a.send({ kind: 'focus' });
   assert.equal(s.lastSub()!.fresh, undefined);
