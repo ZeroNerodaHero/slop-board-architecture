@@ -65,6 +65,7 @@ const COOL_C: f64 = 85.0;
 const HOT_FOR: TimeDelta = TimeDelta::seconds(120);
 const PUSH_MAX_BYTES: usize = 8 << 20;
 const PUSH_KEEP: usize = 240;
+const SEEN_KEEP: usize = 2 * PUSH_KEEP;
 const CLOCK_AHEAD_MAX: TimeDelta = TimeDelta::minutes(5);
 const CONTAINER_SERIES: [&str; 7] = ["cpu_pct", "mem_bytes", "rx_bps", "tx_bps", "read_bps", "write_bps", "pids"];
 
@@ -278,6 +279,25 @@ struct History {
     hot: bool,
     #[serde(skip)]
     clock_ahead: bool,
+    #[serde(skip)]
+    heard: Option<Heard>,
+    #[serde(skip)]
+    seen: VecDeque<DateTime<Utc>>,
+}
+
+struct Heard {
+    at: DateTime<Utc>,
+    containers: Vec<Container>,
+}
+
+struct Answer {
+    taken: Vec<DateTime<Utc>>,
+    newest: Heard,
+}
+
+fn answer_of(samples: &[Sample]) -> Option<Answer> {
+    let last = samples.last()?;
+    Some(Answer { taken: samples.iter().map(|s| s.at).collect(), newest: Heard { at: last.at, containers: last.containers.clone() } })
 }
 
 fn refuse_ahead(samples: &mut Vec<Sample>, received: DateTime<Utc>) -> Option<TimeDelta> {
@@ -426,6 +446,24 @@ fn fold(tier: &mut VecDeque<Point>, width: i64, keep: usize, t: i64, h: &[Option
 }
 
 impl History {
+    fn hear(&mut self, answer: Option<Answer>) {
+        let Some(Answer { taken, newest }) = answer else { return };
+        let resent = self.seen.contains(&newest.at);
+        let late = self.heard.as_ref().is_some_and(|h| h.at > newest.at && h.at - newest.at <= CLOCK_AHEAD_MAX && !taken.contains(&h.at));
+        let again: HashSet<DateTime<Utc>> = taken.iter().copied().collect();
+        self.seen.retain(|at| !again.contains(at));
+        self.seen.extend(taken);
+        let extra = self.seen.len().saturating_sub(SEEN_KEEP);
+        self.seen.drain(..extra);
+        if !resent && !late {
+            self.heard = Some(newest);
+        }
+    }
+
+    fn containers_now(&self) -> &[Container] {
+        self.heard.as_ref().map(|h| &h.containers).or_else(|| self.latest.as_ref().map(|s| &s.containers)).map_or(&[], Vec::as_slice)
+    }
+
     fn add(&mut self, mut s: Sample) {
         if self.latest.as_ref().is_some_and(|l| l.at >= s.at) {
             return;
@@ -1501,6 +1539,7 @@ async fn metrics_loop(app: App) {
                 h.checked_at = Some(now);
                 let mut unusable = None;
                 if let Ok(answer) = result.as_mut() {
+                    h.hear(answer_of(&answer.samples));
                     let ahead = refuse_ahead(&mut answer.samples, now);
                     note_ahead(h, &name, ahead);
                     unusable = only_ahead(&answer.samples, ahead);
@@ -1628,6 +1667,7 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "token refused" }))).into_response();
     };
     let mut samples = body.samples;
+    let answer = answer_of(&samples);
     let ahead = refuse_ahead(&mut samples, received);
     samples.sort_by_key(|s| s.at);
     let extra = samples.len().saturating_sub(PUSH_KEEP);
@@ -1642,6 +1682,7 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
         let h = m.entry(name.clone()).or_default();
         h.checked_at = Some(received);
         h.pushed_at = Some(received);
+        h.hear(answer);
         note_ahead(h, &name, ahead);
         if unusable.is_some() {
             acked = Some(resend_from(h, received));
@@ -2394,8 +2435,8 @@ async fn node_instances(app: &App) -> Vec<Instance> {
     let m = app.metrics.lock().await;
     let mut out = vec![];
     for t in app.targets().iter().filter(|t| t.fleet && !t.off) {
-        let (Some(ip), Some(sample)) = (url_ip(&t.url), m.get(&t.name).and_then(|h| h.latest.as_ref())) else { continue };
-        for c in sample.containers.iter().filter(|c| c.state == "running" && c.project.as_deref().is_none_or(|p| p == "nodentity")) {
+        let (Some(ip), Some(h)) = (url_ip(&t.url), m.get(&t.name)) else { continue };
+        for c in h.containers_now().iter().filter(|c| c.state == "running" && c.project.as_deref().is_none_or(|p| p == "nodentity")) {
             let Some(service) = c.service.as_deref() else { continue };
             let Some((port, path)) = instance_port(service) else { continue };
             let image_tag = c.image.rsplit_once(':').map(|(_, tag)| tag.to_owned()).filter(|tag| crate::live_follow::vnum(tag).is_some());
@@ -2777,7 +2818,7 @@ async fn beta_containers(app: &App) -> (Option<String>, u64) {
     let m = app.metrics.lock().await;
     let mut trouble = None;
     let mut restarts = 0;
-    for c in m.values().filter_map(|h| h.latest.as_ref()).flat_map(|s| s.containers.iter()).filter(|c| c.name.starts_with("slot-beta-")) {
+    for c in m.values().flat_map(|h| h.containers_now()).filter(|c| c.name.starts_with("slot-beta-")) {
         if c.state == "exited" && c.exit_code == Some(0) {
             continue;
         }
@@ -7426,6 +7467,168 @@ mod tests {
         let m = app.metrics.lock().await;
         assert_eq!(m["prod"].series(0)["host"]["cpu_pct"], json!([0.0, 1.0, 2.0, 3.0, 4.0]));
         assert_eq!(m["prod"].latest.as_ref().map(|s| s.at), Some(start + TimeDelta::seconds(60)));
+    }
+
+    async fn told(app: &App, pushed: bool, samples: Vec<Value>) {
+        let body = json!({ "samples": samples });
+        if pushed {
+            let base = serve(push_router(app.clone())).await;
+            let res = quick(false).post(format!("{base}/push")).bearer_auth("node-token-0123456789").json(&body).send().await.unwrap();
+            assert_eq!(res.status(), 200);
+            return;
+        }
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = asked.clone();
+        let agent = serve(Router::new().route(
+            "/api/metrics",
+            get(move || {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let body = body.clone();
+                async move { Json(body) }
+            }),
+        ))
+        .await;
+        let mut app = app.clone();
+        app.targets = Arc::new(std::sync::RwLock::new(Arc::new(vec![Target { name: "pc1".into(), url: agent, token: Some("node-token-0123456789".into()), off: false, fleet: true }])));
+        app.metrics.lock().await.entry("pc1".into()).or_default().checked_at = None;
+        let pulling = tokio::spawn(metrics_loop(app.clone()));
+        for _ in 0..500 {
+            if app.metrics.lock().await["pc1"].checked_at.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        pulling.abort();
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(app.metrics.lock().await["pc1"].checked_at.is_some());
+    }
+
+    fn told_app(fake: &Arc<std::sync::Mutex<FakeSite>>, base: &str, name: &str) -> (App, PathBuf) {
+        let (app, dir) = live_app(fake, base, name);
+        *app.targets.write().unwrap() = Arc::new(vec![Target { name: "pc1".into(), url: "http://10.66.0.2:4300".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true }]);
+        (app, dir)
+    }
+
+    fn beta_at(at: DateTime<Utc>, state: &str, health: &str, restarts: u64) -> Value {
+        json!({ "at": at, "containers": [{ "name": "slot-beta-backend", "state": state, "health": health, "restarts": restarts }] })
+    }
+
+    async fn beta_status(app: &App, watch: &mut crate::live_follow::Watch) -> String {
+        live_tick(app, watch).await;
+        app.slots.live_status()["status"].as_str().unwrap_or_default().to_owned()
+    }
+
+    #[tokio::test]
+    async fn a_beta_container_that_breaks_while_every_sample_is_ahead_holds_the_promote() {
+        for pushed in [true, false] {
+            for restarted in [true, false] {
+                let fake = site("v902", "v901");
+                let base = fake_site(fake.clone()).await;
+                let (app, dir) = told_app(&fake, &base, &format!("ahead-breaks-{pushed}-{restarted}"));
+                let start = Utc::now();
+                let ahead = start + TimeDelta::minutes(20);
+                let good = beta_at(start, "running", "healthy", 0);
+                told(&app, pushed, vec![good]).await;
+                let mut watch = crate::live_follow::Watch::healthy_since("v902", Utc::now());
+                beta_status(&app, &mut watch).await;
+                let (health, restarts) = if restarted { ("healthy", 1) } else { ("unhealthy", 0) };
+                told(&app, pushed, vec![beta_at(ahead, "running", "healthy", 0), beta_at(ahead + TimeDelta::seconds(15), "running", health, restarts)]).await;
+                let (status, ..) = live_check(&app, &mut watch, Utc::now() + TimeDelta::seconds(crate::live_follow::WINDOW_SECS + 5)).await;
+                assert!(fake.lock().unwrap().runs.is_empty(), "pushed {pushed}, restarted {restarted}: {status}");
+                assert!(status.starts_with(if restarted { "beta unhealthy (" } else { "beta unhealthy (slot-beta-backend is unhealthy)" }), "{status}");
+                let m = app.metrics.lock().await;
+                assert_eq!(m["pc1"].latest.as_ref().map(|s| s.at), Some(start), "refused samples stay out of the charts");
+                drop(m);
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_list_last_kept_in_the_middle_of_a_swap_does_not_hold_the_promote_once_it_is_over() {
+        for pushed in [true, false] {
+            let fake = site("v902", "v901");
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = told_app(&fake, &base, &format!("ahead-swap-{pushed}"));
+            let ahead = Utc::now() + TimeDelta::minutes(20);
+            told(&app, pushed, vec![beta_at(Utc::now(), "created", "", 0)]).await;
+            let status = beta_status(&app, &mut ready("v902")).await;
+            assert!(status.starts_with("beta unhealthy (slot-beta-backend is created)"), "{status}");
+            told(&app, pushed, vec![beta_at(ahead, "running", "healthy", 0)]).await;
+            told(&app, pushed, vec![]).await;
+            assert_eq!(beta_status(&app, &mut ready("v902")).await, "promoted v902 from v901", "pushed {pushed}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn one_far_sample_sent_again_beside_good_ones_does_not_pin_the_containers() {
+        for pushed in [true, false] {
+            let fake = site("v902", "v901");
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = told_app(&fake, &base, &format!("ahead-pin-{pushed}"));
+            for behind in [0, 20] {
+                let start = Utc::now() + TimeDelta::minutes(behind);
+                let far = beta_at(start + TimeDelta::days(1), "exited", "", 0);
+                let on = |i: i64, health: &str| beta_at(start + TimeDelta::seconds(i), "running", health, 0);
+                let trouble = async || beta_containers(&app).await.0;
+                let sick = Some("slot-beta-backend is unhealthy".to_owned());
+
+                told(&app, pushed, vec![far.clone()]).await;
+                assert_eq!(trouble().await.as_deref(), Some("slot-beta-backend is exited"), "it is the newest while it is the only one");
+                told(&app, pushed, vec![far.clone(), on(1, "healthy")]).await;
+                assert_eq!(trouble().await, None, "pushed {pushed}, {behind}m: the agent took the good one after it");
+                told(&app, pushed, vec![far.clone()]).await;
+                assert_eq!(trouble().await, None, "pushed {pushed}, {behind}m: alone again, it is still the older one");
+                told(&app, pushed, vec![far.clone(), on(2, "healthy"), on(3, "unhealthy")]).await;
+                assert_eq!(trouble().await, sick);
+                told(&app, pushed, vec![far.clone(), on(2, "healthy")]).await;
+                assert_eq!(trouble().await, sick, "pushed {pushed}, {behind}m: a late answer does not bring an older list back");
+                told(&app, pushed, vec![]).await;
+                assert_eq!(trouble().await, sick, "an answer with no samples keeps the list");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_late_answer_never_seen_before_does_not_replace_a_newer_list() {
+        let now = Utc::now();
+        let one = |at: DateTime<Utc>, name: &str| Sample { at, containers: vec![Container { name: name.into(), ..Default::default() }], ..Default::default() };
+        for minutes in [0, 20] {
+            let at = now + TimeDelta::minutes(minutes);
+            let mut h = History { latest: Some(one(now - TimeDelta::hours(1), "kept")), ..Default::default() };
+            h.hear(answer_of(&[]));
+            assert_eq!(h.containers_now()[0].name, "kept", "the kept list counts until the machine answers");
+            h.hear(answer_of(&[one(at, "new")]));
+            h.hear(answer_of(&[one(at - TimeDelta::seconds(15), "late")]));
+            assert_eq!(h.containers_now()[0].name, "new");
+        }
+        let mut h = History::default();
+        h.hear(answer_of(&[one(now + TimeDelta::days(1), "wrong clock")]));
+        h.hear(answer_of(&[one(now, "agent started again, clock right")]));
+        assert_eq!(h.containers_now()[0].name, "agent started again, clock right");
+        for i in 0..2 * SEEN_KEEP as i64 {
+            h.hear(answer_of(&[one(now + TimeDelta::days(1), "wrong clock"), one(now + TimeDelta::seconds(i + 1), "on")]));
+        }
+        h.hear(answer_of(&[one(now + TimeDelta::days(1), "wrong clock")]));
+        assert_eq!(h.containers_now()[0].name, "on");
+        assert!(h.seen.len() <= SEEN_KEEP);
+    }
+
+    #[tokio::test]
+    async fn the_node_check_asks_the_instances_of_the_newest_answer_while_every_sample_is_ahead() {
+        for pushed in [true, false] {
+            let fake = site("v902", "v901");
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = told_app(&fake, &base, &format!("ahead-node-{pushed}"));
+            let on = |at: DateTime<Utc>, services: &[&str]| json!({ "at": at, "containers": services.iter().map(|s| json!({ "name": s, "service": s, "project": "nodentity", "state": "running" })).collect::<Vec<_>>() });
+            told(&app, pushed, vec![on(Utc::now(), &["api", "chat"])]).await;
+            told(&app, pushed, vec![on(Utc::now() + TimeDelta::minutes(20), &["api", "api-2"])]).await;
+            let names: Vec<String> = node_instances(&app).await.into_iter().map(|i| i.name).collect();
+            assert_eq!(names, ["pc1 api", "pc1 api-2"], "pushed {pushed}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[tokio::test]
