@@ -1,6 +1,7 @@
 use std::io::Cursor;
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
 use axum::extract::multipart::MultipartError;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
@@ -191,6 +192,10 @@ pub(crate) fn redraw(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
     Ok(out)
 }
 
+async fn redrawn(bytes: Bytes) -> Result<Vec<u8>, ApiError> {
+    crate::encoding::run(bytes, redraw).await?.map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))
+}
+
 async fn screen(s: &AppState, who: &crate::auth::Account, headers: &HeaderMap, webp: &[u8], sha: &str) -> Result<crate::moderate::Passed, ApiError> {
     let ip = crate::ratelimit::forwarded_ip(headers);
     crate::moderate::check(s, crate::moderate::Upload { kind: crate::moderate::UploadKind::Emote, who: Some(who.id), ip: ip.as_deref(), mime: "image/webp", key: None, sha: Some(sha) }, webp).await
@@ -314,7 +319,7 @@ async fn take(s: &AppState, group: &str, Me(me): Me, headers: &HeaderMap, mut fo
     let group = group_mod::server(&s.db, group).await?;
     need_manager(&s, who.id, &group).await?;
     let mut name: Option<String> = None;
-    let mut bytes: Option<Vec<u8>> = None;
+    let mut bytes: Option<Bytes> = None;
     while let Some(field) = form.next_field().await.map_err(form_error)? {
         match field.name() {
             Some("name") => name = Some(field.text().await.map_err(form_error)?),
@@ -323,7 +328,7 @@ async fn take(s: &AppState, group: &str, Me(me): Me, headers: &HeaderMap, mut fo
                 if too_big(got.len()) {
                     return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, TOO_BIG));
                 }
-                bytes = Some(got.to_vec());
+                bytes = Some(got);
             }
             _ => {}
         }
@@ -333,10 +338,7 @@ async fn take(s: &AppState, group: &str, Me(me): Me, headers: &HeaderMap, mut fo
         return Err(ApiError::new(StatusCode::BAD_REQUEST, NO_PICTURE));
     };
     crate::auth::limit(&s, &format!("rl:emote:{}", who.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down: too many emotes this hour").await?;
-    let webp = tokio::task::spawn_blocking(move || redraw(&bytes))
-        .await
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture"))?
-        .map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
+    let webp = redrawn(bytes).await?;
     let sha = crate::media::sha256_hex(&webp);
     let looked = screen(&s, &who, headers, &webp, &sha).await?;
     let mut tx = s.db.begin().await?;
@@ -844,6 +846,16 @@ mod tests {
         assert_eq!((first.width(), first.height()), (SIDE, SIDE));
         let still = crate::pictures::tests::gif(&[[9, 9, 9]], 40, 40);
         assert!(!crate::moderate::is_animated(&redraw(&still).unwrap()));
+    }
+
+    #[tokio::test]
+    async fn an_emote_waits_its_turn_like_other_pictures() {
+        let sent = png(40, 30);
+        let alone = redraw(&sent).unwrap();
+        let stored = crate::encoding::tests::after_its_turn(redrawn(Bytes::from(sent))).await.unwrap();
+        assert_eq!(stored, alone);
+        let refused = redrawn(Bytes::from_static(b"GIF89a....")).await.unwrap_err();
+        assert_eq!((refused.status(), refused.message()), (StatusCode::BAD_REQUEST, NOT_A_PICTURE));
     }
 
     #[test]

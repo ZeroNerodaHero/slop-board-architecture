@@ -152,6 +152,10 @@ fn shrink_avatar(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
     pictures::encode_still(&drawn).map_err(|_| NOT_A_JPEG)
 }
 
+async fn stored_avatar(body: Bytes) -> Result<Vec<u8>, ApiError> {
+    crate::encoding::run(body, shrink_avatar).await?.map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))
+}
+
 async fn put_avatar(
     State(s): State<AppState>,
     Name(name): Name,
@@ -164,10 +168,7 @@ async fn put_avatar(
         Ok(body) if moderate::is_animated(&body) => pictures::store_animation(body, pictures::Fit::Square(AVATAR_SIDE), MAX_STORED_ANIMATED_AVATAR_BYTES).await?,
         body => {
             let body = jpeg_body(body, MAX_AVATAR_BYTES, too_big)?;
-            tokio::task::spawn_blocking(move || shrink_avatar(&body))
-                .await
-                .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture"))?
-                .map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?
+            stored_avatar(body).await?
         }
     };
     let ip = crate::ratelimit::forwarded_ip(&headers);
@@ -629,6 +630,17 @@ mod tests {
         let back = image::load_from_memory_with_format(&small, ImageFormat::WebP).unwrap();
         assert_eq!((back.width(), back.height()), (AVATAR_SIDE, AVATAR_SIDE));
         assert_eq!(shrink_avatar(&[0xFF, 0xD8, 0xFF, 0x00]), Err(NOT_A_JPEG));
+    }
+
+    #[tokio::test]
+    async fn an_avatar_waits_its_turn_like_other_pictures() {
+        let mut jpeg = Vec::new();
+        DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 48, image::Rgb([40, 90, 200]))).write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg).unwrap();
+        let alone = shrink_avatar(&jpeg).unwrap();
+        let stored = crate::encoding::tests::after_its_turn(stored_avatar(Bytes::from(jpeg))).await.unwrap();
+        assert_eq!(stored, alone);
+        let refused = stored_avatar(Bytes::from_static(&[0xFF, 0xD8, 0xFF, 0x00])).await.unwrap_err();
+        assert_eq!((refused.status(), refused.message()), (StatusCode::BAD_REQUEST, NOT_A_JPEG));
     }
 
     #[test]

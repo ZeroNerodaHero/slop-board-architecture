@@ -20,6 +20,7 @@ const MAX_ASKS_AT_ONCE: usize = 16;
 const ASKS_PER_UPLOAD: usize = 4;
 const QUEUE_WAIT: Duration = Duration::from_secs(3);
 
+static SAMPLING: Semaphore = Semaphore::const_new(2);
 static ASKS: Semaphore = Semaphore::const_new(MAX_ASKS_AT_ONCE);
 
 pub(crate) const REJECTED: &str = "image rejected by moderation";
@@ -362,8 +363,14 @@ pub(crate) fn combine(answers: Vec<Result<Flags, Down>>) -> Result<Flags, Down> 
 }
 
 pub(crate) async fn sample(bytes: &[u8]) -> Result<Vec<Vec<u8>>, ApiError> {
+    let turn = SAMPLING.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, IMAGE_CHECKS_DOWN))?;
     let bytes = bytes.to_vec();
-    match tokio::task::spawn_blocking(move || crate::pictures::sample_animation(&bytes)).await {
+    let sampled = tokio::task::spawn_blocking(move || {
+        let frames = crate::pictures::sample_animation(&bytes);
+        drop(turn);
+        frames
+    });
+    match sampled.await {
         Ok(Ok(frames)) => Ok(frames),
         Ok(Err(why)) => Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, why)),
         Err(e) => {
@@ -1016,6 +1023,16 @@ mod tests {
         }
         assert_eq!(ask_frames(&[vec![0xFF, 0xD8, 0xFF], vec![0xFF, 0xD8, 0xFF]]).await, Err(Down::NoKey));
         assert_eq!(ask_frames(&[]).await, Err(Down::Malformed("no frames")));
+    }
+
+    #[tokio::test]
+    async fn animations_are_looked_through_two_at_a_time() {
+        let gif = crate::pictures::tests::gif(&[[255, 0, 0], [0, 255, 0]], 16, 16);
+        let both = SAMPLING.acquire_many(2).await.unwrap();
+        let mut look = tokio::spawn(async move { sample(&gif).await });
+        assert!(tokio::time::timeout(Duration::from_millis(700), &mut look).await.is_err());
+        drop(both);
+        assert_eq!(look.await.unwrap().unwrap().len(), 2);
     }
 
     #[tokio::test]
