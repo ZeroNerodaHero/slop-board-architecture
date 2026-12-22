@@ -1,5 +1,5 @@
 use axum::http::StatusCode;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::chat::{react_key, room_key};
@@ -25,9 +25,22 @@ pub(crate) async fn move_rows(tx: &mut PgConnection, from: &str, to: &str) -> Re
     Ok(())
 }
 
+async fn held_room(tx: &mut PgConnection, uid: Uuid) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT server || '/' || name FROM channels WHERE uid = $1 FOR KEY SHARE").bind(uid).fetch_optional(tx).await
+}
+
 pub(crate) async fn room_now(tx: &mut PgConnection, room: &str, uid: Uuid) -> Result<String, sqlx::Error> {
-    let now: Option<String> = sqlx::query_scalar("SELECT server || '/' || name FROM channels WHERE uid = $1 FOR KEY SHARE").bind(uid).fetch_optional(tx).await?;
-    Ok(now.unwrap_or_else(|| aside(room, uid)))
+    Ok(held_room(tx, uid).await?.unwrap_or_else(|| aside(room, uid)))
+}
+
+pub(crate) struct Held {
+    pub(crate) tx: Transaction<'static, Postgres>,
+    pub(crate) room: String,
+}
+
+pub(crate) async fn hold(db: &PgPool, uid: Uuid) -> Result<Option<Held>, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    Ok(held_room(&mut tx, uid).await?.map(|room| Held { tx, room }))
 }
 
 async fn move_key(redis: &Redis, from: &str, to: &str) -> Result<(), ApiError> {

@@ -16,6 +16,7 @@ use crate::media::{self, Kind, Place};
 use crate::moderate::UploadKind;
 use crate::og::{self, Page};
 use crate::ssrf::{self, Overflow, Want};
+use crate::set_aside::Held;
 use crate::timings::Redis;
 use crate::{ApiError, AppState};
 
@@ -477,16 +478,17 @@ pub(crate) fn from_row(embed: Option<serde_json::Value>, hidden: bool) -> Option
     embed.and_then(|v| serde_json::from_value(v).ok())
 }
 
-pub(crate) async fn hide_line(db: &PgPool, r: &mut Redis, room: &str, id: &str) -> Result<(), crate::ApiError> {
+pub(crate) async fn hide_line(Held { mut tx, room }: Held, r: &mut Redis, id: &str) -> Result<(), crate::ApiError> {
     sqlx::query(
         "INSERT INTO chat_embeds (channel, line_id, embed, hidden) VALUES ($1, $2, NULL, true)
          ON CONFLICT (channel, line_id) DO UPDATE SET hidden = true, embed = NULL",
     )
-    .bind(room)
+    .bind(&room)
     .bind(id)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
-    crate::chat::publish_embed(r, room, id, None).await?;
+    tx.commit().await?;
+    crate::chat::publish_embed(r, &room, id, None).await?;
     Ok(())
 }
 
