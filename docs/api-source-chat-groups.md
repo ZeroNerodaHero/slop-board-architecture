@@ -347,7 +347,15 @@ biggest (10 mb). Past it an upload is refused at once with 503. Small pictures b
 and the save still come after the wait.
 
 A waiting upload holds its body and nothing else: no database connection, no thread. When the visitor
-leaves, the request is dropped and its place and its memory go with it. First come, first served.
+leaves, the request is dropped and its place and its memory go with it.
+
+`const SMALL_BYTES`: A still picture of at most 1 mb is small. A bigger one is big, and so is any
+animation, since a small file can hold many frames (`is_big`).
+
+Small pictures get past waiting big ones. A big picture first takes one of two `big` places, then waits
+for a `running` one; a small one waits for `running` only. So at most two big ones are encoding or next in
+line, and the rest wait behind them on `big`. Each of the two waits is first come, first served, so once a
+big one is next in line, small ones sent later cannot pass it. The minute covers both waits together.
 
 ## `api/src/chat_videos.rs`
 
