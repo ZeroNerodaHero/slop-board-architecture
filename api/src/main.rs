@@ -64,6 +64,7 @@ mod shield_optin;
 mod oauth;
 mod pictures;
 mod pins;
+mod post_text;
 mod presence;
 mod profile;
 mod ratelimit;

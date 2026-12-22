@@ -31,6 +31,7 @@ use crate::chat_videos;
 use crate::media::{self, Kind};
 use crate::moderate::{self, UploadKind};
 use crate::pictures;
+use crate::post_text;
 use crate::s3;
 use crate::{unique_violation, ApiError, AppState};
 
@@ -1230,7 +1231,7 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
 }
 
 async fn write_thread(s: AppState, headers: HeaderMap, slug: String, poster: Poster, ip: String, show: bool, body: WriteBody) -> Result<Value, ApiError> {
-    let subject = body.subject.unwrap_or_default();
+    let subject = post_text::clean(&body.subject.unwrap_or_default());
     let subject = subject.trim();
     if subject.is_empty() || subject.chars().count() > SUBJECT_MAX {
         return Err(coded(StatusCode::BAD_REQUEST, "bad subject", "bad_subject"));
@@ -1242,7 +1243,7 @@ async fn write_thread(s: AppState, headers: HeaderMap, slug: String, poster: Pos
     if images.is_empty() && file.is_none() {
         return Err(coded(StatusCode::BAD_REQUEST, "image or video required", "image_required"));
     }
-    let text = body.text.unwrap_or_default();
+    let text = post_text::clean(&body.text.unwrap_or_default());
     let board = load_board(&s, &slug, false).await?;
     text_ok(&text, board.1.post_max, true)?;
     if board_flag(&s, board.0, "site_mods_only").await? && !crate::debug::is_admin(&s, &headers).await? {
@@ -1314,7 +1315,7 @@ async fn write_reply(s: AppState, slug: String, thread: String, poster: Poster, 
     if found.archived || found.locked || found.board_archived {
         return Err(coded(StatusCode::CONFLICT, "comments closed", "comments_closed"));
     }
-    let text = body.text.unwrap_or_default();
+    let text = post_text::clean(&body.text.unwrap_or_default());
     let images = chosen_images(body.image_id, body.image_ids)?;
     let audio = chosen_audio(body.audio_id)?;
     let file = chosen_file(body.file_id)?;
@@ -2436,7 +2437,8 @@ async fn diary_write(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, 
     let hash = poster_digest(&key, "acct", &me.id.to_string());
     banned(&s, Some(me.id), &hash, &ip).await?;
     auth::limit(&s, &format!("rl:diary:{}", me.id), 600, 20, "slow down").await?;
-    let text = body.body.trim();
+    let text = post_text::clean(&body.body);
+    let text = text.trim();
     if text.is_empty() || text.chars().count() > 2000 {
         return Err(coded(StatusCode::BAD_REQUEST, "bad diary", "bad_diary"));
     }
@@ -5773,5 +5775,102 @@ mod tests {
         assert_eq!(held.as_deref(), Some(IDEM_BUSY));
         assert!((0..=2).contains(&left), "a dead process frees its key: {left}");
         assert!(kept > 23 * 60 * 60, "the answer keeps its day: {kept}");
+    }
+
+    const KEPT_TEXTS: [&str; 9] = [
+        "one\n\n\n\n\n\ntwo\r\nthree",
+        "fn main() {\n\tif x {\n        y();\n    }\n}",
+        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{2764}\u{FE0F} \u{1F3F4}\u{E0067}\u{E0062}\u{E007F}",
+        "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627} \u{200F}(C++)\u{200E} \u{2067}\u{0628}\u{2069}",
+        "\u{05E9}\u{05B8}\u{05C1}\u{05DC}\u{05D5}\u{05B9}\u{05DD} \u{202B}\u{05D0}!\u{202C}",
+        "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
+        "\u{1797}\u{17B6}\u{179F}\u{17B6}\u{200B}\u{1781}\u{17D2}\u{1798}\u{17C2}\u{179A}",
+        "e\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}",
+        "  plain words  ",
+    ];
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_blank_or_flipped_replies_are_refused_or_cleaned() {
+        let s = send_state().await;
+        let (board, slug, _) = send_place(&s.db, "btr").await;
+        let send = |text: &str| {
+            let (s, slug, body) = (s.clone(), slug.clone(), words(text));
+            async move {
+                let out = reply(State(s.clone()), send_headers(&fresh_id().to_string()), Path((slug, "here".into())), Me(None), body).await;
+                match out {
+                    Ok(res) => {
+                        let id = body_of(res).await["post"]["id"].as_i64().unwrap();
+                        Ok(sqlx::query_scalar::<_, String>("SELECT body FROM board_posts WHERE public_id = $1").bind(id).fetch_one(&s.db).await.unwrap())
+                    }
+                    Err(e) => Err(code_of(e).await),
+                }
+            }
+        };
+        let mut blanks = Vec::new();
+        for text in ["\u{200B}", "\u{200B}\u{200D} \u{FEFF}\n", "\u{202E}", "\u{3164}\u{2800}"] {
+            blanks.push(send(text).await.map_err(|(status, body)| (status, body["code"].clone())));
+        }
+        let flipped = send("normal \u{202E}gnp.exe rest \u{202D}of my line").await;
+        let mut kept = Vec::new();
+        for text in KEPT_TEXTS {
+            kept.push(send(text).await);
+        }
+        drop_send(&s, board, None).await;
+        for blank in blanks {
+            assert_eq!(blank, Err((StatusCode::BAD_REQUEST, json!("text_empty"))));
+        }
+        assert_eq!(flipped.unwrap(), "normal gnp.exe rest of my line");
+        for (text, got) in KEPT_TEXTS.iter().zip(kept) {
+            assert_eq!(got.unwrap(), *text);
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_blank_or_flipped_titles_are_refused_or_cleaned() {
+        let s = send_state().await;
+        let (board, slug, _) = send_place(&s.db, "btt").await;
+        let mut got = Vec::new();
+        for (subject, text) in [("\u{200B}\u{2060}", "op"), ("\u{202E}gnp.exe", "op"), ("\u{05E9}\u{05DC} \u{200F}\u{1F469}\u{200D}\u{1F467}", "\u{200B}")] {
+            let key = fresh_id().to_string();
+            let headers = send_headers(&key);
+            let image = claimable_image(&s.db, &sender_of(&headers, None, Some(&key)).unwrap().hash).await;
+            let mut body = words(text);
+            body.0.subject = Some(subject.into());
+            body.0.image_ids = vec![image.to_string()];
+            got.push(match open_thread(State(s.clone()), headers, Path(slug.clone()), Me(None), body).await {
+                Ok(res) => {
+                    let made = body_of(res).await;
+                    Ok((made["thread"]["subject"].as_str().unwrap().to_owned(), made["post"]["text"].as_str().unwrap().to_owned()))
+                }
+                Err(e) => Err(code_of(e).await.1["code"].clone()),
+            });
+        }
+        drop_send(&s, board, None).await;
+        assert_eq!(got[0], Err(json!("bad_subject")));
+        assert_eq!(got[1], Ok(("gnp.exe".into(), "op".into())));
+        assert_eq!(got[2], Ok(("\u{05E9}\u{05DC} \u{200F}\u{1F469}\u{200D}\u{1F467}".into(), String::new())));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_blank_or_flipped_diary_entries_are_refused_or_cleaned() {
+        let s = send_state().await;
+        let me = sender(&s.db, "btd").await;
+        let send = |text: &str| diary_write(State(s.clone()), send_headers("d"), Me(Some(me.clone())), Ok(Json(DiaryBody { body: text.into() })));
+        let blank = send("\u{200B}\u{FEFF}").await.map(|res| res.status()).map_err(|e| e.status());
+        let flipped = body_of(send("a \u{202E}b").await.unwrap()).await["body"].clone();
+        let mut kept = Vec::new();
+        for text in KEPT_TEXTS {
+            kept.push(body_of(send(text).await.unwrap()).await["body"].clone());
+        }
+        sqlx::query("DELETE FROM diary_entries WHERE user_id = $1").bind(me.id).execute(&s.db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(me.id).execute(&s.db).await.unwrap();
+        assert_eq!(blank, Err(StatusCode::BAD_REQUEST));
+        assert_eq!(flipped, "a b");
+        for (text, got) in KEPT_TEXTS.iter().zip(kept) {
+            assert_eq!(got, text.trim());
+        }
     }
 }
