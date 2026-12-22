@@ -17,6 +17,7 @@ import { isMyPlaintext, isNotice, NO_MEDIA, pendingFromFrame, plainHere, type Se
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { type Mascot, MASCOT_WORDS, mascotOf } from '@/infra/mascot';
 import { onEvents } from '@/infra/events';
+import { MOBILE_QUERY } from '@/infra/mobile';
 import { sizesOf } from '@/infra/picture-size';
 import { store } from '@/infra/store';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
@@ -163,6 +164,11 @@ export function showDms() {
   if (active) selectDm(active);
 }
 
+export function openChats() {
+  store.set(dmActiveAtom, null);
+  store.set(dmOpenAtom, true);
+}
+
 export function hideDms() {
   store.set(dmOpenAtom, false);
 }
@@ -214,7 +220,8 @@ function restoreDmWindow(me: string) {
   const kept = keptDmWindow(me);
   if (kept && !store.get(dmOpenAtom)) {
     if (kept.active && find(kept.active)) store.set(dmActiveAtom, kept.active);
-    if (kept.open) showDms();
+    if (kept.open && !kept.active && window.matchMedia(MOBILE_QUERY).matches) openChats();
+    else if (kept.open) showDms();
   }
   keepWindow();
 }

@@ -29,7 +29,7 @@ import {
   useState
 } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 
 import { type DmLine } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
@@ -83,13 +83,13 @@ import { keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infr
 import { briefPhase } from '@/infra/dm-call';
 import { COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra/mobile';
 import { EASE_OUT_CLASS } from '@/infra/motion';
-import { isMascot, type Mascot as MascotKind, mascotPreview, mascotSaid } from '@/infra/mascot';
+import { isMascot, type Mascot as MascotKind, mascotSaid } from '@/infra/mascot';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
-import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ATTACH_ACCEPT, pasteFiles, splitFiles } from '@/shared-components/ChatAttach';
 import { ChatLineShape, clock, LineActions, placeOf, quoteWords, ReplyQuote, stamp } from '@/shared-components/ChatLine';
+import { ChatList } from '@/shared-components/ChatList';
 import { ChatEmbeds } from '@/shared-components/ChatEmbeds';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
@@ -106,13 +106,14 @@ import { DropTarget, useFileDrop } from '@/shared-components/FileDrop';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { useMentionComplete } from '@/shared-components/MentionComplete';
 import { LinkedText } from '@/shared-components/LinkedText';
-import { SHEET_FLICK, SHEET_MS, SHEET_SNAP, useSheetBack } from '@/shared-components/MobileSheet';
+import { SHEET_FLICK, SHEET_MS, useSheetBack } from '@/shared-components/MobileSheet';
 import { panelClassName } from '@/shared-components/Panel';
 import { PersonCard } from '@/shared-components/PersonCard';
 import { usePeek } from '@/shared-components/peek';
 import { ReactionChips } from '@/shared-components/Reactions';
 import { Who } from '@/shared-components/PersonRow';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
+import { useChats } from '@/shared-components/PhoneRows';
 import { ProfileLink, profilePath, useShowProfile } from '@/shared-components/ProfileLink';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
@@ -126,7 +127,7 @@ import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
 import { MoodGrid } from '@/shared-components/MoodGrid';
 import { useTabTitle } from '@/infra/use-tab-title';
-import { noticeWords, OPTIN_OFF_LABEL, OPTIN_ON_DETAIL, OPTIN_ON_LABEL, plainHere, PRIVATE_PREVIEW } from '@/infra/shield/dm-logic';
+import { noticeWords, OPTIN_OFF_LABEL, OPTIN_ON_DETAIL, OPTIN_ON_LABEL, plainHere } from '@/infra/shield/dm-logic';
 import { KeysChangedNotice } from '@/shared-components/shield/KeysChangedNotice';
 import { SealedMark } from '@/shared-components/shield/SealedMark';
 import { SealedMedia } from '@/shared-components/shield/SealedMedia';
@@ -344,87 +345,12 @@ function PickFailed() {
   );
 }
 
-function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
+function Picker({ dms }: { dms: Dm[] }) {
   const following = useAtomValue(followingAtom);
   const failed = useAtomValue(followingFailedAtom);
-  const threads = useAtomValue(dmThreadsAtom);
   const me = useAtomValue(meAtom);
-  const optin = useAtomValue(shieldOptinAtom);
   const friends = following?.filter((f) => f.mutual) ?? [];
   const open = new Set(dms.map((d) => d.name));
-  if (list) {
-    return (
-      <div id="friend-chat-pick" className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]">
-        {following === undefined && failed ? (
-          <PickFailed />
-        ) : following === undefined ? (
-          <Skeleton id="friend-chat-pick-loading" className="flex flex-col">
-            {Array.from({ length: 4 }, (_, i) => (
-              <div key={i} className="flex items-center gap-3 px-3 py-2.5">
-                <Bone className="h-10 w-10 rounded-avatar" />
-                <div className="flex flex-1 flex-col gap-1.5">
-                  <Bone className="h-3.5 w-24" />
-                  <Bone className="h-3 w-40" />
-                </div>
-              </div>
-            ))}
-          </Skeleton>
-        ) : friends.length === 0 ? (
-          <NoFriends name={me ?? ''} />
-        ) : (
-          <ul aria-label="friends" className="flex flex-col">
-            {friends.map((f) => {
-              const tab = dms.find((d) => d.name === f.name);
-              const last = threads[f.name]?.lines.at(-1) ?? tab?.last;
-              const waved = last?.kind === 'mascot' || !!last?.notice;
-              const said =
-                last &&
-                (last.notice
-                  ? noticeWords(last.notice, last.from, me, optin)
-                  : last.sealed && last.lock !== 'ok'
-                    ? PRIVATE_PREVIEW
-                    : waved
-                      ? mascotPreview(last.from, me, last.text)
-                      : plainEmotes(last.text) || (last.images.length > 0 ? 'a picture' : last.video ? 'a video' : last.audio ? 'a voice message' : ''));
-              return (
-                <li key={f.name} className="border-b border-primaryStroke">
-                  <button
-                    id={`friend-chat-pick-${f.name}`}
-                    type="button"
-                    aria-label={`chat with ${f.name}${tab?.unread ? `, ${tab.unread} new` : ''}`}
-                    onClick={() => openDm({ id: '', name: f.name, avatar: f.avatar, verified: f.verified, bio: f.bio, presence: f.presence })}
-                    className="flex min-h-14 w-full items-center gap-3 rounded-card border border-transparent px-3 py-2 text-left focus-visible:border-primaryBlue focus-visible:outline-none active:bg-backgroundTertiary"
-                  >
-                    <span className="relative block shrink-0">
-                      <Face name={f.name} version={f.avatar} />
-                      <PresenceSquare status={f.presence} className={RING} />
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <Who name={f.name} verified={f.verified} />
-                      {said && (
-                        <span className={cn('truncate text-sm', tab?.unread ? 'text-textPrimary' : 'text-textTertiary')}>
-                          {last.from === me && !waved ? 'you: ' : ''}
-                          {said}
-                        </span>
-                      )}
-                    </span>
-                    {tab && tab.unread > 0 && (
-                      <span
-                        aria-hidden
-                        className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-control bg-primaryBlue px-1 text-xs font-semibold leading-none text-background"
-                      >
-                        {tab.unread > 99 ? '99+' : tab.unread}
-                      </span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
-    );
-  }
   return (
     <div id="friend-chat-pick" className="min-h-0 flex-1 overflow-y-auto p-3">
       {following === undefined && failed ? (
@@ -470,24 +396,39 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
   );
 }
 
-const SHEET = 0.8;
 const SHEET_SLIDE = `duration-200 ${EASE_OUT_CLASS} motion-reduce:transition-none`;
 const SHEET_DIM = 0.6;
+const SHEET_TURN_PX = 48;
+const SHEET_TAP_PX = 6;
+const SHEET_FULL = 'min(100dvh - 60px, var(--vvh, 100dvh) - 24px)';
+const SHEET_HALF = 'min(57dvh, var(--vvh, 100dvh) - 24px)';
 
 type SheetGrip = Pick<DOMAttributes<HTMLElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel'>;
 
-function useSheet(active: boolean, onDismiss: () => void) {
+function sheetHeight(full: boolean, drag: number): string {
+  if (full) return `max(${SHEET_HALF}, ${SHEET_FULL} - ${Math.max(0, drag)}px)`;
+  return `min(${SHEET_FULL}, ${SHEET_HALF} + ${Math.max(0, -drag)}px)`;
+}
+
+function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull: () => void, onHalf: () => void) {
   const [entered, setEntered] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);
+  const [sizing, setSizing] = useState(0);
   const [wasActive, setWasActive] = useState(active);
+  const [wasFull, setWasFull] = useState(full);
   if (wasActive !== active) {
     setWasActive(active);
     setEntered(false);
     setLeaving(false);
     setDrag(null);
   }
+  if (wasFull !== full) {
+    setWasFull(full);
+    setSizing((n) => n + 1);
+  }
   const held = useRef<{ id: number; y: number; lastY: number; lastT: number; speed: number } | null>(null);
+  const dragged = useRef(false);
   const dismiss = useRef(onDismiss);
   useLayoutEffect(() => {
     dismiss.current = onDismiss;
@@ -504,6 +445,12 @@ function useSheet(active: boolean, onDismiss: () => void) {
     const done = window.setTimeout(() => dismiss.current(), SHEET_MS);
     return () => window.clearTimeout(done);
   }, [leaving]);
+
+  useEffect(() => {
+    if (!sizing) return;
+    const done = window.setTimeout(() => setSizing(0), SHEET_MS + 50);
+    return () => window.clearTimeout(done);
+  }, [sizing]);
 
   useSheetBack(() => setLeaving(true), active);
 
@@ -524,10 +471,14 @@ function useSheet(active: boolean, onDismiss: () => void) {
     };
   }, [active]);
 
+  const turn = () => (full ? onHalf() : onFull());
+
   const grip: SheetGrip = {
     onPointerDown(e) {
-      if (e.button !== 0 || held.current || cantGrab(e) || (e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]')) return;
+      const control = (e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]');
+      if (e.button !== 0 || held.current || cantGrab(e) || (control && control !== e.currentTarget)) return;
       e.currentTarget.setPointerCapture(e.pointerId);
+      dragged.current = false;
       held.current = { id: e.pointerId, y: e.clientY, lastY: e.clientY, lastT: e.timeStamp, speed: 0 };
     },
     onPointerMove(e) {
@@ -537,16 +488,23 @@ function useSheet(active: boolean, onDismiss: () => void) {
       if (dt > 0) h.speed = (e.clientY - h.lastY) / dt;
       h.lastY = e.clientY;
       h.lastT = e.timeStamp;
-      setDrag(Math.max(0, e.clientY - h.y));
+      const by = e.clientY - h.y;
+      if (Math.abs(by) > SHEET_TAP_PX) dragged.current = true;
+      if (dragged.current) setDrag(by);
     },
     onPointerUp(e) {
       const h = held.current;
       if (!h || e.pointerId !== h.id) return;
       held.current = null;
-      const pulled = Math.max(0, e.clientY - h.y);
-      const tall = e.currentTarget.closest('#friend-chat')?.getBoundingClientRect().height ?? window.innerHeight * SHEET;
+      if (!dragged.current) return;
+      const by = e.clientY - h.y;
       setDrag(null);
-      if (h.speed > SHEET_FLICK || pulled > tall * SHEET_SNAP) setLeaving(true);
+      setSizing((n) => n + 1);
+      if (by < 0 && !full && (h.speed < -SHEET_FLICK || by < -SHEET_TURN_PX)) onFull();
+      else if (by > 0 && (h.speed > SHEET_FLICK || by > SHEET_TURN_PX)) {
+        if (full) onHalf();
+        else setLeaving(true);
+      }
     },
     onPointerCancel(e) {
       if (held.current?.id !== e.pointerId) return;
@@ -555,17 +513,22 @@ function useSheet(active: boolean, onDismiss: () => void) {
     }
   };
 
-  return { drag, up: entered && !leaving, leave: () => setLeaving(true), grip };
+  const tap = () => {
+    if (!dragged.current) turn();
+    dragged.current = false;
+  };
+
+  return { drag, full, sizing: sizing > 0, up: entered && !leaving, leave: () => setLeaving(true), grip, tap };
 }
 
 type Sheet = ReturnType<typeof useSheet>;
 
 function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; label: string; with?: string; children: ReactNode }) {
-  const { drag, up, grip } = sheet;
+  const { drag, full, sizing, up, grip, tap } = sheet;
   const layer = useRef<HTMLDivElement | null>(null);
   useStackedWindow(layer, 'dm');
-  const height = window.innerHeight * SHEET;
-  const shown = up ? 1 - Math.min(1, (drag ?? 0) / Math.max(1, height)) : 0;
+  const pulled = full ? 0 : Math.max(0, drag ?? 0);
+  const shown = up ? 1 - Math.min(1, pulled / Math.max(1, window.innerHeight / 2)) : 0;
   return createPortal(
     <div ref={layer} data-sheet-open="" className={PHONE_LAYER}>
       <div
@@ -580,15 +543,23 @@ function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; lab
         aria-modal
         aria-label={label}
         data-with={name}
+        data-size={full ? 'full' : 'half'}
         className={cn(
-          'absolute inset-x-0 bottom-0 flex h-[min(80dvh,calc(var(--vvh,100dvh)-24px))] flex-col overflow-x-hidden rounded-t-panel border-t border-primaryStroke bg-backgroundSecondary pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-base text-textPrimary',
-          drag === null && cn('transition-transform', SHEET_SLIDE)
+          'absolute inset-x-0 bottom-0 flex flex-col overflow-x-hidden rounded-t-panel border-t border-secondaryStroke bg-backgroundSecondary pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-base text-textPrimary',
+          drag === null && cn(sizing ? 'transition-[transform,height]' : 'transition-transform', SHEET_SLIDE)
         )}
-        style={{ transform: up ? `translateY(${drag ?? 0}px)` : 'translateY(100%)' }}
+        style={{ height: sheetHeight(full, drag ?? 0), transform: up ? `translateY(${pulled}px)` : 'translateY(100%)' }}
       >
-        <div aria-hidden {...grip} className={cn('flex shrink-0 justify-center pb-1 pt-2', GRIP)}>
-          <span className="h-1 w-10 rounded-control bg-primaryStroke" />
-        </div>
+        <button
+          id="friend-chat-grab"
+          type="button"
+          aria-label={full ? 'back to chats' : 'open latest chat'}
+          {...grip}
+          onClick={tap}
+          className={cn('group/grab flex h-11 w-full shrink-0 cursor-grab items-center justify-center outline-none', GRIP)}
+        >
+          <span aria-hidden className="h-1 w-11 rounded-control bg-secondaryStroke group-focus-visible/grab:bg-primaryBlue" />
+        </button>
         {children}
       </section>
     </div>,
@@ -885,7 +856,17 @@ export function FriendChat() {
   const myAvatar = useAtomValue(myAvatarVersionAtom);
   const following = useAtomValue(followingAtom);
   const mobile = useIsMobile();
-  const sheet = useSheet(mobile && open, hideDms);
+  const chats = useChats();
+  const newest = chats[0];
+  const sheet = useSheet(
+    mobile && open,
+    dms.some((d) => d.name === active),
+    hideDms,
+    () => {
+      if (newest) selectDm(newest.name);
+    },
+    pickDm
+  );
   useSheetBack(pickDm, mobile && open && active !== null);
   const { pathname } = useLocation();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -1376,23 +1357,23 @@ export function FriendChat() {
         className={cn('relative flex min-w-0 flex-1 flex-col', mobile && 'min-h-0')}
         {...drop.handlers}
       >
+        {(name || !mobile) && (
         <header
           {...(mobile ? sheet.grip : { onPointerDown: (e: ReactPointerEvent) => press(e, 'move'), 'aria-label': 'drag to move' })}
           className={cn(
             'flex cursor-move items-center gap-2 border-b border-primaryStroke px-3 py-2 bubble:border-transparent',
             GRIP,
-            mobile && 'shrink-0 cursor-auto gap-1 py-0.5 pr-1',
-            mobile && name && 'pl-1'
+            mobile && 'h-14 shrink-0 cursor-auto gap-0 border-primaryStroke bubble:border-primaryStroke py-0 pl-0.5 pr-0'
           )}
         >
           {name && dm ? (
             <>
               {mobile && (
-                <Tooltip content="back to friends">
+                <Tooltip content="back to chats">
                   <button
                     id="friend-chat-back"
                     type="button"
-                    aria-label="back to friends"
+                    aria-label="back to chats"
                     onClick={pickDm}
                     className={cn(headerButton, 'text-textTertiary hover:text-textPrimary')}
                   >
@@ -1401,22 +1382,29 @@ export function FriendChat() {
                 </Tooltip>
               )}
               <span className="flex min-w-0 flex-1">
-                <ProfileLink
-                  id="friend-chat-profile"
-                  person={dm}
-                  className={cn(
-                    'min-w-0 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue',
-                    mobile ? 'flex items-center gap-2.5 py-1 pr-1' : '-mx-2 -my-0.5 inline-flex max-w-[calc(100%+1rem)] items-center px-2 py-0.5'
-                  )}
-                >
-                  {mobile && (
+                {mobile ? (
+                  <Link
+                    id="friend-chat-profile"
+                    to={profilePath(name)}
+                    onClick={hideDms}
+                    draggable={false}
+                    className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-control border border-transparent outline-none focus-visible:border-primaryBlue"
+                  >
                     <span id="friend-chat-face" className="relative block shrink-0">
                       <Face name={name} version={dm.avatar} className="h-8 w-8 text-sm" />
-                      <PresenceSquare status={dm.presence} className={RING} />
+                      <PresenceSquare status={dm.presence} className="border-backgroundSecondary" />
                     </span>
-                  )}
-                  <Who name={name} verified={dm.verified} />
-                </ProfileLink>
+                    <span className="truncate font-semibold">{name}</span>
+                  </Link>
+                ) : (
+                  <ProfileLink
+                    id="friend-chat-profile"
+                    person={dm}
+                    className="-mx-2 -my-0.5 inline-flex min-w-0 max-w-[calc(100%+1rem)] items-center rounded-control border border-transparent px-2 py-0.5 outline-none hover:border-primaryStroke focus-visible:border-primaryBlue"
+                  >
+                    <Who name={name} verified={dm.verified} />
+                  </ProfileLink>
+                )}
               </span>
               <ShieldToggle name={name} className={headerButton} size={headerIcon} />
               <Tooltip content={inCall ? 'hang up' : 'call'} hideOnPress>
@@ -1448,7 +1436,7 @@ export function FriendChat() {
             </>
           ) : (
             <span id="friend-chat-title" className="min-w-0 flex-1 truncate font-semibold">
-              {mobile ? 'friends' : dms.length === 0 ? 'no chat' : 'new chat'}
+              {dms.length === 0 ? 'no chat' : 'new chat'}
             </span>
           )}
           <Tooltip content="hide">
@@ -1463,6 +1451,7 @@ export function FriendChat() {
             </button>
           </Tooltip>
         </header>
+        )}
         {name ? (
           <>
             {searching && (
@@ -1750,8 +1739,10 @@ export function FriendChat() {
               />
             </form>
           </>
+        ) : mobile ? (
+          <ChatList />
         ) : (
-          <Picker dms={people} list={mobile} />
+          <Picker dms={people} />
         )}
         <DropTarget id="friend-chat-drop" shown={drop.over} className="rounded-panel" />
       </div>
@@ -1761,7 +1752,7 @@ export function FriendChat() {
 
   if (mobile) {
     return (
-      <MobileSheet sheet={sheet} label={name ? `chat with ${name}` : 'chat'} with={name}>
+      <MobileSheet sheet={sheet} label={name ? `chat with ${name}` : 'friend requests and chats'} with={name}>
         {content}
       </MobileSheet>
     );

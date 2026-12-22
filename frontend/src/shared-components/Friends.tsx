@@ -592,7 +592,7 @@ function groupHits(mine: Server[], others: Server[], query: string): Server[] {
   );
 }
 
-function Results({ side, open, onPick, gap }: ListProps & { gap: number }) {
+export function Results({ side, open, onPick, gap }: ListProps & { gap: number }) {
   const query = useAtomValue(searchQueryAtom);
   const { hits, settled } = useAtomValue(searchResultsAtom);
   const following = useAtomValue(followingAtom);

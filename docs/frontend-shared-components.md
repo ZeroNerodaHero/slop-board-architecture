@@ -1036,3 +1036,14 @@ The spinner and the shake for files that may not animate on their own (the board
 `animate-` in `compose.tsx`). `BusySpinner` is the loader icon that turns (held still under
 reduced motion). `SHAKE` is the class for a wrong field; `shake(el)` replays it on the next wrong
 press.
+
+## The phone's friends and chats
+
+Below 768px (mobile.ts) only; desktop keeps the panel, the chat window and the friend manager.
+
+- `PhoneFriends.tsx`: the body of the sidebar's drawer, which slides in from the right, 318px wide. The friend requests row, friends, dms, following and joined groups, in the order and with the folds the sidebar settings keep. A friend's row goes to their profile, a dm's row opens the chat. Search, notifications, settings and log out are the row of icons at the drawer's foot (`UserPanel.tsx`).
+- `PhoneRows.tsx`: the section, face, words and count those lists share, and `useChats`, the dms newest first.
+- `ChatList.tsx`: friend requests, sent requests and recent chats, the half-height view of the chat sheet. `openChats` (dm-atoms.ts) opens it with no chat picked, so nothing is marked read. `openFriendManager` on a phone lands here.
+- The sheet itself is `MobileSheet` in `FriendChat.tsx`: the list is half height, a chat is full. Dragging up or tapping the handle on the list opens the newest chat; dragging down goes from a chat to the list and from the list to closed. Back on the phone does the same.
+- The profile's back control is `PhoneBar.tsx`, named after the page it goes to (`phoneBackLabel`, back-trail.ts).
+- `app/profile/PhoneProfile.tsx`: the profile card and its tabs. The tabs are about, socials and, on your own page, groups: the api has no list of the posts or groups of an account.

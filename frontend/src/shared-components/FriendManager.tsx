@@ -1,15 +1,16 @@
 import { RiChat3Line, RiCloseLine, RiSendPlaneLine, RiUserAddLine, RiUserHeartLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { type AskFrom, type AskRequest, incomingAsks, leftWords, outgoingAsks } from '@/contracts/ask';
 import { ApiError, type Followed } from '@/infra/api';
 import { closeFriendManager, friendManagerAtom, type FriendTab, openFriendManager } from '@/infra/atoms/ask-atoms';
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { openDm } from '@/infra/atoms/dm-atoms';
+import { openChats, openDm } from '@/infra/atoms/dm-atoms';
 import { followingAtom, unfollow } from '@/infra/atoms/follow-atoms';
 import { acceptRequest, cancelRequest, declineRequest } from '@/infra/friend-asks';
+import { useIsMobile } from '@/infra/mobile';
 import { useAsks } from '@/infra/use-asks';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -35,7 +36,13 @@ function withLeft(words: string, ask: AskRequest, now: number): string {
 
 export function FriendManager() {
   const tab = useAtomValue(friendManagerAtom);
-  if (!tab) return null;
+  const mobile = useIsMobile();
+  useEffect(() => {
+    if (!tab || !mobile) return;
+    closeFriendManager();
+    openChats();
+  }, [tab, mobile]);
+  if (!tab || mobile) return null;
   return <ManagerBox tab={tab} />;
 }
 

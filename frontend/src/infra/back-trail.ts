@@ -36,11 +36,15 @@ export function boardOfThread(path: string): string | null {
   return parts[1] ?? null;
 }
 
+function isProfile(path: string): boolean {
+  return path.startsWith('/profile/');
+}
+
 export function trailFor(prev: Location | null, next: Location, action: Action, known: (key: string) => Trail | undefined): Trail | null {
-  if (!prev || action === 'POP' || boardOfThread(next.pathname) === null) return null;
+  if (!prev || action === 'POP' || (boardOfThread(next.pathname) === null && !isProfile(next.pathname))) return null;
   const before = known(prev.key);
   if (action === 'REPLACE') return before ?? null;
-  if (boardOfThread(prev.pathname) !== null) return before ? { origin: before.origin, depth: before.depth + 1 } : null;
+  if (boardOfThread(prev.pathname) !== null && !isProfile(next.pathname)) return before ? { origin: before.origin, depth: before.depth + 1 } : null;
   return { origin: prev.pathname + prev.search + prev.hash, depth: 1 };
 }
 
@@ -115,6 +119,10 @@ export function phoneBackLabel(origin: string): string {
   const path = origin.split(/[?#]/)[0] ?? '';
   if (path === '/board') return 'boards';
   if (boardOfThread(path) !== null) return 'thread';
+  const [head, name] = path.split('/').filter(Boolean);
+  if (head === 'profile' && name) return decodeURIComponent(name);
+  if (head === 'groups') return name ? 'group' : 'groups';
+  if (head === 'news' || head === 'people') return head;
   const board = boardOfPage(path);
   return board === null ? 'back' : path.endsWith('/archive') ? 'archive' : `/${board}/`;
 }
@@ -137,6 +145,6 @@ export function usePhoneBack(): PhoneBack {
     };
   }
   const archive = board !== null && location.pathname.replace(/\/$/, '').endsWith('/archive');
-  const to = thread !== null ? `/board/${thread}` : archive ? `/board/${board}` : PHONE_BOARDS;
+  const to = thread !== null ? `/board/${thread}` : archive ? `/board/${board}` : isProfile(location.pathname) ? '/' : PHONE_BOARDS;
   return { to, label: phoneBackLabel(to) };
 }
