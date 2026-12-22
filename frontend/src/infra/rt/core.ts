@@ -79,6 +79,7 @@ export type FromCore =
   | { kind: 'frame'; frame: RtFrame }
   | { kind: 'answer'; rid: string; answer: Answer }
   | { kind: 'stale'; build: string }
+  | { kind: 'gone' }
   | { kind: 'resumed' }
   | { kind: 'tap'; dir: 'in' | 'out'; frame: unknown };
 
@@ -344,7 +345,11 @@ export class RtCore {
 
   private dropDead() {
     const now = this.clock.now();
-    for (const tab of this.tabs.values()) if (now - tab.heard > TAB_DEAD_MS) this.drop(tab);
+    for (const tab of this.tabs.values()) {
+      if (now - tab.heard <= TAB_DEAD_MS) continue;
+      tab.port.post({ kind: 'gone' });
+      this.drop(tab);
+    }
   }
 
   private retap() {

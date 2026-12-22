@@ -22,6 +22,8 @@ function setMeInfo(r: MeInfo) {
 export const authBusyAtom = atom(false);
 export const authErrorAtom = atom('');
 
+const WHO_WAIT_MS = 10_000;
+
 let asked: Promise<void> | null = null;
 
 declare global {
@@ -67,6 +69,16 @@ export async function signOutIfGone(): Promise<boolean> {
   const gone = await sessionGone();
   if (gone) forgetMe();
   return gone;
+}
+
+export async function sameViewer(): Promise<boolean | null> {
+  if (store.get(meAtom) === undefined) await loadMe();
+  const name = store.get(meAtom);
+  const now = await api.me(WHO_WAIT_MS).then(
+    (r) => r.name,
+    (err: unknown) => (err instanceof ApiError && err.status === 401 ? null : undefined)
+  );
+  return now === undefined || store.get(meAtom) !== name ? null : now === name;
 }
 
 export function reloadMe(): Promise<void> {
