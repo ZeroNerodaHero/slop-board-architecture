@@ -827,7 +827,7 @@ async fn callback(State(s): State<AppState>, Path(slug): Path<String>, Query(q):
             log::info!("{}: logged in with {} in the browser, for the app", account.name, p.slug());
             return hand_off(&s, desktop, HandoffKind::Login { user_id: account.id }, p).await;
         }
-        let token = auth::open_login(&s.db, &account).await?;
+        let token = auth::sign_in(&s, &headers, &account).await?;
         crate::ip_bans::seen(&s.db, &s.redis, account.id, &auth::client_ip(&headers));
         log::info!("{}: logged in with {}", account.name, p.slug());
         return Ok(redirect_with(&page_url("done", p.slug()), &[gone_cookie(STATE_COOKIE), auth::set_cookie(&token)]));
@@ -891,7 +891,7 @@ async fn handoff(State(s): State<AppState>, headers: HeaderMap, body: Result<Jso
             let row: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE id = $1").bind(user_id).fetch_optional(&s.db).await?;
             let Some((id, name)) = row else { return Err(handoff_gone()) };
             let account = Account { id, name };
-            let token = auth::open_login(&s.db, &account).await?;
+            let token = auth::sign_in(&s, &headers, &account).await?;
             crate::ip_bans::seen(&s.db, &s.redis, account.id, &auth::client_ip(&headers));
             log::info!("{}: logged in with {} in the app", account.name, p.slug());
             Ok(with_cookies(Json(json!({ "next": "done" })).into_response(), &[auth::set_cookie(&token)]))
@@ -948,7 +948,7 @@ async fn signup_finish(State(s): State<AppState>, headers: HeaderMap, body: Resu
     let id = create_account(&s.db, &name, p, &n.provider_user_id, &shown).await?;
     let _: () = redis::cmd("DEL").arg(signup_key(&token)).query_async(&mut s.redis.clone()).await?;
     let me = Account { id, name };
-    let login = auth::open_login(&s.db, &me).await?;
+    let login = auth::sign_in(&s, &headers, &me).await?;
     crate::ip_bans::seen(&s.db, &s.redis, me.id, &auth::client_ip(&headers));
     log::info!("{}: signed up with {}", me.name, p.slug());
     let mut res = (StatusCode::CREATED, Json(json!({ "id": me.id, "name": me.name }))).into_response();
@@ -1007,8 +1007,21 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) async fn app_login(s: &AppState, user_id: Uuid) -> Value {
+        let (code, state) = (random_hex(), random_hex());
+        put_handoff(&s.redis, &code, &Handoff { state: state.clone(), kind: HandoffKind::Login { user_id }, provider: "google".into() }, HANDOFF_SECS).await.unwrap();
+        json!({ "code": code, "state": state })
+    }
+
+    pub(crate) async fn newcomer_cookie(s: &AppState, provider_user_id: &str) -> (&'static str, String) {
+        let token = random_hex();
+        let made = Newcomer { provider: "google".into(), provider_user_id: provider_user_id.to_owned(), email: None, suggested: "new".into(), name: None, avatar: None };
+        let _: () = redis::cmd("SET").arg(signup_key(&token)).arg(serde_json::to_string(&made).unwrap()).arg("EX").arg(SIGNUP_SECS).query_async(&mut s.redis.clone()).await.unwrap();
+        (SIGNUP_COOKIE, token)
+    }
 
     fn vars(pairs: &[(&str, &str)]) -> Config {
         let map: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();

@@ -219,6 +219,14 @@ pub(crate) async fn open_login(db: &PgPool, account: &Account) -> Result<String,
     Ok(token)
 }
 
+pub(crate) async fn sign_in(s: &AppState, headers: &HeaderMap, account: &Account) -> Result<String, sqlx::Error> {
+    let token = open_login(&s.db, account).await?;
+    if let Err(e) = crate::boards::claim_asks(&s.db, headers, account).await {
+        log::warn!("{}: friend asks not claimed: {}", account.name, e.message());
+    }
+    Ok(token)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Account {
     pub(crate) id: Uuid,
@@ -446,7 +454,7 @@ async fn signup(State(s): State<AppState>, headers: HeaderMap, body: Result<Json
         return Err(name_taken());
     };
     let me = Account { id, name };
-    let token = open_login(&s.db, &me).await?;
+    let token = sign_in(&s, &headers, &me).await?;
     crate::ip_bans::seen(&s.db, &s.redis, me.id, &client_ip(&headers));
     log::info!("{}: signed up", me.name);
     Ok(with_cookie(StatusCode::CREATED, set_cookie(&token), json!({ "id": me.id, "name": me.name })))
@@ -486,7 +494,7 @@ async fn login(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<
     }
     let _: () = s.redis.clone().del(&name_key).await?;
     let me = Account { id, name };
-    let token = open_login(&s.db, &me).await?;
+    let token = sign_in(&s, &headers, &me).await?;
     crate::ip_bans::seen(&s.db, &s.redis, me.id, &ip);
     log::info!("{}: logged in", me.name);
     Ok(with_cookie(StatusCode::OK, set_cookie(&token), json!({ "id": me.id, "name": me.name })))

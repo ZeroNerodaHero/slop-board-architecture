@@ -3256,7 +3256,28 @@ pub(crate) fn viewer_hashes(headers: &HeaderMap, me: Option<&Account>) -> Result
 }
 
 fn asked_of(hashes: &[Vec<u8>], me: Option<Uuid>, to_hash: &[u8], to_user: Option<Uuid>) -> bool {
-    hashes.iter().any(|h| h.as_slice() == to_hash) || (me.is_some() && to_user == me)
+    match to_user {
+        Some(_) => to_user == me,
+        None => hashes.iter().any(|h| h.as_slice() == to_hash),
+    }
+}
+
+pub(crate) async fn claim_asks(db: &sqlx::PgPool, headers: &HeaderMap, me: &Account) -> Result<(), ApiError> {
+    if read_poster_cookie(headers).is_none() {
+        return Ok(());
+    }
+    let Some(guest) = poster_from(headers, None, false)? else { return Ok(()) };
+    let owner = auth::whoami_readonly(db, headers).await?.map_or(me.id, |before| before.id);
+    sqlx::query(
+        "UPDATE board_anon_requests SET to_user = $2
+         WHERE to_hash = $1 AND status = 'pending' AND to_user IS NULL AND from_user IS DISTINCT FROM $2
+           AND NOT EXISTS (SELECT 1 FROM board_anon_requests o WHERE o.to_hash = $1 AND o.to_user <> $2)",
+    )
+    .bind(&guest.hash)
+    .bind(owner)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, post_id)): Path<(String, String, i64)>, Me(me): Me) -> Result<Response, ApiError> {
@@ -3312,7 +3333,7 @@ async fn anon_requests(State(s): State<AppState>, headers: HeaderMap, Me(me): Me
     }
     type AskRow = (Uuid, String, String, i64, String, bool, Option<Uuid>, DateTime<Utc>, Option<String>, Option<i64>, Option<bool>, i64);
     let rows: Vec<AskRow> = sqlx::query_as(
-        "SELECT r.id, b.slug, t.slug, r.to_public_id, r.status, COALESCE(r.to_hash = ANY($1) OR r.to_user = $2, false), c.id, r.created_at,
+        "SELECT r.id, b.slug, t.slug, r.to_public_id, r.status, COALESCE(CASE WHEN r.to_user IS NULL THEN r.to_hash = ANY($1) ELSE r.to_user = $2 END, false), c.id, r.created_at,
                 fu.name, (EXTRACT(EPOCH FROM fu.avatar_at))::bigint, fu.password_hash IS NOT NULL,
                 (EXTRACT(EPOCH FROM r.created_at + make_interval(days => $3::int)) * 1000)::bigint
          FROM board_anon_requests r
@@ -3320,7 +3341,7 @@ async fn anon_requests(State(s): State<AppState>, headers: HeaderMap, Me(me): Me
          JOIN boards b ON b.id = t.board_id
          LEFT JOIN board_anon_chats c ON c.request_id = r.id
          LEFT JOIN users fu ON fu.id = r.from_user
-         WHERE (r.from_hash = ANY($1) OR r.to_hash = ANY($1) OR ($2::uuid IS NOT NULL AND (r.from_user = $2 OR r.to_user = $2)))
+         WHERE (r.from_hash = ANY($1) OR (r.to_user IS NULL AND r.to_hash = ANY($1)) OR ($2::uuid IS NOT NULL AND (r.from_user = $2 OR r.to_user = $2)))
            AND (r.status <> 'pending' OR r.created_at > now() - make_interval(days => $3::int))
          ORDER BY r.created_at DESC LIMIT 50",
     )
@@ -3408,7 +3429,7 @@ async fn anon_decline(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     let hashes = viewer_hashes(&headers, me.as_ref())?;
     let n = sqlx::query(
         "UPDATE board_anon_requests SET status = 'declined'
-         WHERE id = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $4::int) AND (to_hash = ANY($2) OR ($3::uuid IS NOT NULL AND to_user = $3))",
+         WHERE id = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $4::int) AND ((to_user IS NULL AND to_hash = ANY($2)) OR ($3::uuid IS NOT NULL AND to_user = $3))",
     )
     .bind(id)
     .bind(&hashes)
@@ -5143,6 +5164,228 @@ mod tests {
 
         drop_anon_thread(&db, tid).await;
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![asker.id, target.id]).execute(&db).await.unwrap();
+    }
+
+    async fn sign_in_site() -> (AppState, String) {
+        board_keys();
+        let s = admin_state().await;
+        let app = Router::new().merge(auth::routes()).merge(crate::oauth::routes()).merge(routes()).with_state(s.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (s, base)
+    }
+
+    #[derive(Clone)]
+    struct Browser {
+        base: String,
+        ip: String,
+        jar: HashMap<String, String>,
+    }
+
+    impl Browser {
+        fn guest(base: &str) -> (Self, Vec<u8>) {
+            let token = mint_cookie().0;
+            let hash = poster_from(&poster_cookie(&token), None, false).unwrap().unwrap().hash;
+            let jar = HashMap::from([("board_poster".to_owned(), token)]);
+            (Self { base: base.to_owned(), ip: format!("test-{}", fresh_id()), jar }, hash)
+        }
+
+        async fn send(&mut self, method: reqwest::Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+            let cookies = self.jar.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");
+            let mut req = reqwest::Client::new().request(method, format!("{}{path}", self.base)).header("cookie", cookies).header("x-forwarded-for", &self.ip);
+            if let Some(body) = body {
+                req = req.json(&body);
+            }
+            let res = req.send().await.unwrap();
+            for line in res.headers().get_all("set-cookie") {
+                let line = line.to_str().unwrap();
+                let (name, value) = line.split(';').next().unwrap().split_once('=').unwrap();
+                if line.contains("Max-Age=0") {
+                    self.jar.remove(name);
+                } else {
+                    self.jar.insert(name.to_owned(), value.to_owned());
+                }
+            }
+            let status = StatusCode::from_u16(res.status().as_u16()).unwrap();
+            (status, serde_json::from_str(&res.text().await.unwrap()).unwrap_or(Value::Null))
+        }
+
+        async fn post(&mut self, path: &str, body: Value) -> (StatusCode, Value) {
+            self.send(reqwest::Method::POST, path, Some(body)).await
+        }
+
+        async fn signup(&mut self, name: &str) {
+            let (status, body) = self.post("/api/signup", json!({ "name": name, "password": "correct-horse-1" })).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+        }
+
+        async fn login(&mut self, name: &str) {
+            let (status, body) = self.post("/api/login", json!({ "name": name, "password": "correct-horse-1" })).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+
+        async fn waiting(&mut self) -> Vec<String> {
+            let (status, body) = self.send(reqwest::Method::GET, "/api/anon-requests", None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body["requests"].as_array().unwrap().iter().filter(|r| r["incoming"] == true).map(|r| r["id"].as_str().unwrap().to_owned()).collect()
+        }
+
+        async fn accept(&mut self, id: Uuid) -> StatusCode {
+            self.send(reqwest::Method::POST, &format!("/api/anon-requests/{id}/accept"), None).await.0
+        }
+    }
+
+    async fn ask_guest(db: &sqlx::PgPool, tid: Uuid, post: i64, from: &Account, guest: &[u8]) -> Uuid {
+        let from_hash = poster_from(&HeaderMap::new(), Some(from), false).unwrap().unwrap().hash;
+        sqlx::query_scalar("INSERT INTO board_anon_requests (thread_id, to_public_id, from_hash, to_hash, from_user, to_user) VALUES ($1, $2, $3, $4, $5, NULL) RETURNING id")
+            .bind(tid)
+            .bind(post)
+            .bind(&from_hash)
+            .bind(guest)
+            .bind(from.id)
+            .fetch_one(db)
+            .await
+            .unwrap()
+    }
+
+    async fn drop_people(db: &sqlx::PgPool, tid: Uuid, names: &[String]) {
+        drop_anon_thread(db, tid).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        for sql in [
+            "DELETE FROM follows WHERE follower_id IN (SELECT id FROM users WHERE name = ANY($1)) OR followed_id IN (SELECT id FROM users WHERE name = ANY($1))",
+            "DELETE FROM notifications WHERE user_id IN (SELECT id FROM users WHERE name = ANY($1))",
+            "DELETE FROM logins WHERE user_id IN (SELECT id FROM users WHERE name = ANY($1))",
+            "DELETE FROM oauth_identities WHERE user_id IN (SELECT id FROM users WHERE name = ANY($1))",
+            "DELETE FROM account_nets WHERE user_id IN (SELECT id FROM users WHERE name = ANY($1))",
+            "DELETE FROM users WHERE name = ANY($1)",
+        ] {
+            sqlx::query(sql).bind(names).execute(db).await.unwrap();
+        }
+    }
+
+    async fn id_of(db: &sqlx::PgPool, name: &str) -> Uuid {
+        sqlx::query_scalar("SELECT id FROM users WHERE name = $1").bind(name).fetch_one(db).await.unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_guests_friend_ask_survives_every_way_of_signing_in() {
+        let (s, base) = sign_in_site().await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let tid = anon_thread(&db, "swy").await;
+        let (asker, _) = two_people(&db, "swy").await;
+        let names: Vec<String> = ["swyup", "swyin", "swyapp", "swynew"].iter().map(|n| format!("{n}{run}")).collect();
+        let mut lost = Vec::new();
+        for (n, way) in ["signup", "login", "oauth app login", "oauth signup"].into_iter().enumerate() {
+            let name = names[n].as_str();
+            if way == "login" || way == "oauth app login" {
+                Browser::guest(&base).0.signup(name).await;
+            }
+            let (mut browser, guest) = Browser::guest(&base);
+            let id = ask_guest(&db, tid, n as i64 + 1, &asker, &guest).await;
+            assert_eq!(browser.waiting().await, vec![id.to_string()], "{way}: the guest sees it");
+            assert_eq!(browser.accept(id).await, StatusCode::UNAUTHORIZED, "{way}: the guest is told to sign in");
+            match way {
+                "signup" => browser.signup(name).await,
+                "login" => browser.login(name).await,
+                "oauth app login" => {
+                    let body = crate::oauth::tests::app_login(&s, id_of(&db, name).await).await;
+                    assert_eq!(browser.post("/api/oauth/handoff", body).await.0, StatusCode::OK);
+                }
+                _ => {
+                    let (cookie, token) = crate::oauth::tests::newcomer_cookie(&s, &format!("swy-{run}")).await;
+                    browser.jar.insert(cookie.to_owned(), token);
+                    assert_eq!(browser.post("/api/oauth/signup", json!({ "name": name })).await.0, StatusCode::CREATED);
+                }
+            }
+            let kept = !browser.jar.contains_key("board_poster");
+            assert_eq!(kept, way == "signup" || way == "login", "{way}: the guest cookie is cleared as before");
+            browser.jar.remove("board_poster");
+            let seen = browser.waiting().await;
+            let accepted = browser.accept(id).await;
+            if seen != vec![id.to_string()] || accepted != StatusCode::OK {
+                lost.push(format!("{way}: sees {} and accept says {accepted}", seen.len()));
+                continue;
+            }
+            assert!(crate::follows::friends(&db, asker.id, id_of(&db, name).await).await.unwrap(), "{way}");
+        }
+        assert!(lost.is_empty(), "{lost:#?}");
+        let mut everyone = names.clone();
+        everyone.extend([asker.name.clone(), format!("swyb{run}")]);
+        drop_people(&db, tid, &everyone).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_signing_in_never_hands_over_someone_elses_friend_ask() {
+        let (s, base) = sign_in_site().await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let tid = anon_thread(&db, "own").await;
+        let (asker, _) = two_people(&db, "own").await;
+        let (first, second) = (format!("ownone{run}"), format!("owntwo{run}"));
+        for name in [&first, &second] {
+            Browser::guest(&base).0.signup(name).await;
+        }
+        let me = |id: Uuid, name: &String| Account { id, name: name.clone() };
+        let (one, two) = (me(id_of(&db, &first).await, &first), me(id_of(&db, &second).await, &second));
+        let owner = |id: Uuid| {
+            let db = db.clone();
+            async move { sqlx::query_scalar::<_, Option<Uuid>>("SELECT to_user FROM board_anon_requests WHERE id = $1").bind(id).fetch_one(&db).await.unwrap() }
+        };
+
+        let (mut shared, guest) = Browser::guest(&base);
+        let kept = shared.jar["board_poster"].clone();
+        let (mut stranger, other_guest) = Browser::guest(&base);
+        let mine = ask_guest(&db, tid, 1, &asker, &guest).await;
+        let own = ask_guest(&db, tid, 2, &one, &guest).await;
+        let elsewhere = ask_guest(&db, tid, 3, &asker, &other_guest).await;
+        let refused = ask_guest(&db, tid, 4, &asker, &guest).await;
+        sqlx::query("UPDATE board_anon_requests SET status = 'declined' WHERE id = $1").bind(refused).execute(&db).await.unwrap();
+
+        assert_eq!(shared.post("/api/login", json!({ "name": first, "password": "wrong-horse-1" })).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(owner(mine).await, None, "a refused login claims nothing");
+        shared.login(&first).await;
+        assert_eq!(shared.waiting().await, vec![mine.to_string()]);
+        assert_eq!(owner(own).await, None, "your own ask is not handed to you");
+        assert_eq!(owner(refused).await, None, "an answered ask stays as it was");
+        assert_eq!(owner(elsewhere).await, None, "another guest's ask stays theirs");
+        assert_eq!(stranger.waiting().await, vec![elsewhere.to_string()]);
+
+        shared.send(reqwest::Method::POST, "/api/logout", None).await;
+        shared.login(&second).await;
+        assert!(shared.waiting().await.is_empty(), "the next account on this computer");
+        assert_eq!(shared.accept(mine).await, StatusCode::FORBIDDEN);
+
+        let later = ask_guest(&db, tid, 5, &asker, &guest).await;
+        let mut stale = shared.clone();
+        stale.jar.insert("board_poster".into(), kept.clone());
+        assert!(!stale.waiting().await.contains(&mine.to_string()), "an old guest cookie does not open a claimed ask");
+        assert_eq!(stale.accept(mine).await, StatusCode::FORBIDDEN);
+        stale.jar.remove("login");
+        assert!(!stale.waiting().await.contains(&mine.to_string()), "nor signed out");
+        stale.login(&second).await;
+        assert_eq!(owner(mine).await, Some(one.id));
+        assert_eq!(owner(later).await, None, "a guest cookie one account claimed never pays out to another");
+
+        let (mut switching, held) = Browser::guest(&base);
+        let held = ask_guest(&db, tid, 6, &asker, &held).await;
+        switching.jar.insert("login".into(), crate::auth::open_login(&db, &one).await.unwrap());
+        switching.login(&second).await;
+        assert_eq!(owner(held).await, Some(one.id), "switching accounts leaves it with the one signed in before");
+        assert!(switching.waiting().await.is_empty());
+
+        let (racing, raced) = Browser::guest(&base);
+        let raced = ask_guest(&db, tid, 7, &asker, &raced).await;
+        let (mut a, mut b) = (racing.clone(), racing);
+        tokio::join!(a.login(&first), b.login(&second));
+        let (a, b) = (a.waiting().await.contains(&raced.to_string()), b.waiting().await.contains(&raced.to_string()));
+        assert!(a != b, "two sign-ins at once: one owner, got {a} and {b}");
+        assert!([Some(one.id), Some(two.id)].contains(&owner(raced).await));
+
+        drop_people(&db, tid, &[first, second, asker.name.clone(), format!("ownb{run}")]).await;
     }
 
     #[tokio::test]
