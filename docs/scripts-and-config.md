@@ -233,7 +233,7 @@ not in `.env.example`; `docker-compose.yml` passes it to the api and chat contai
 
 | variable | default | what it is |
 |---|---|---|
-| `DRAIN_GRACE` | (empty) | seconds an app process (api, chat, events) keeps serving after SIGTERM while its health says `draining` (503), before it stops accepting and closes its websockets with 1001. empty: 5. `0` stops at once, as before. a fraction like `2.5` is fine. `slop-node --force` sets 7 for its recreate, so caddy's own 5 s check sees the instance go. docs/rolling-deploys.md, the in-process drain |
+| `DRAIN_GRACE` | (empty) | seconds an app process (api, chat, events) keeps serving after SIGTERM while its health says `draining` (503), before it stops accepting and closes its websockets with 1001. empty: 12 (5 on images from before that). `0` stops at once, as before. a fraction like `2.5` is fine. a container keeps the value it was created with, so a change counts from its next stop, not for the roll that brings it. 12 lets caddy's own check fail twice and take the instance out. `slop-node --force` creates the new container with 12. docs/rolling-deploys.md, the in-process drain |
 
 read by `fleet` on the hub (`fleet/hub.yml` passes it from `.env`), not in `.env.example`:
 
@@ -256,7 +256,7 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 - `--replicas api=3,chat=2`: how many of api, chat and events run on this machine, 1 to 8 each, saved as `REPLICAS` in `/etc/slop-node/node.env`. `--start` applies it.
 - `--roll [api,chat]`: restart those services' instances one at a time through fleet, on the image this machine is set to (all of them when none is named). `--start` rolls only what changed.
 - `--no-roll`: with `--start` or `--services`, recreate what changed all at once.
-- `--force`: roll without fleet (it is down), on the process's own drain with `DRAIN_GRACE=7`.
+- `--force`: roll without fleet (it is down), on the process's own drain. the container being stopped waits the `DRAIN_GRACE` it was created with (its image's default when unset: 12 s, 5 s on older images); the new one is created with `DRAIN_GRACE=12`.
 - `/etc/slop-node/replicas.json` is written by `scripts/fleet/replicas.py` on every apply and roll; don't edit it.
 - `.roll.json` in the repo root is the roll's last step (`slop-stats` shows it). `SLOP_ROLL_FILE` moves it.
 - for tests only, from the environment: `SLOP_ROLL_TIMES=stop=0,drain_api=0,drain=0,ready=1.5,soak=0,wait=1,retry=0.2,done=1,poll=0.1` (the waits, in seconds), `SLOP_NODE_HEALTH=http://127.0.0.1:<port>/health/{service}/{i}` (where an instance's health is asked), `SLOP_NODE_DIR`, `SLOP_FLEET_PORT`.
@@ -278,7 +278,7 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 - image names spelled out: compose would derive them from `name:` above, and chat below names the api image by hand, so they must not move with the project name (at `image: ${IMAGES:-}nodentity-pages:${TAG:-latest}`)
 - not read by caddy. a change forces a restart so the new cert is loaded. (at `PUBLIC_IP: ${PUBLIC_IP:-127.0.0.1}`)
 - off turns the per-route request limits off (docs/rate-limits.md). unset: on (at `RATE_LIMITS: ${RATE_LIMITS:-}`)
-- `stop_grace_period: 40s` on api, chat and events: on SIGTERM each one drains (docs/rolling-deploys.md, in-process drain): health answers 503 `draining`, it keeps serving for `DRAIN_GRACE` (env, seconds, default 5, `0` stops accepting at once), then finishes what is in flight and closes its sockets with 1001. docker's default of 10s would cut that short.
+- `stop_grace_period: 40s` on api, chat and events: on SIGTERM each one drains (docs/rolling-deploys.md, in-process drain): health answers 503 `draining`, it keeps serving for `DRAIN_GRACE` (env, seconds, default 12, `0` stops accepting at once), then finishes what is in flight and closes its sockets with 1001. docker's default of 10s would cut that short.
 - the pages' error reports. a second database in the same postgres, made by the api when missing. the api runs fine without it. see docs/debugging.md (at `DEBUG_DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@database:5432/debug`)
 - what this box is called in /api/health and in stored errors. deploy.sh writes the hostname into .env when it is empty; still empty (by hand) and the api says "unnamed" (at `ENV_NAME: ${ENV_NAME:-}`)
 - who may read /api/errors: these accounts (the /admin page), or a bearer token (a machine) (at `ADMIN_NAMES: ${ADMIN_NAMES:-}`)

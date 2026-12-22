@@ -15,7 +15,7 @@ pub(crate) const IDLE_LIMIT: Duration = Duration::from_secs(45);
 pub(crate) const DRAIN_LIMIT: Duration = Duration::from_secs(2);
 pub(crate) const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const READ_BLOCK_MS: usize = 5000;
-pub(crate) const DRAIN_GRACE: Duration = Duration::from_secs(5);
+pub(crate) const DRAIN_GRACE: Duration = Duration::from_secs(12);
 
 pub(crate) struct Drain {
     on: AtomicBool,
@@ -239,8 +239,8 @@ mod tests {
     }
 
     #[test]
-    fn drain_grace_defaults_to_five_seconds_and_zero_is_the_old_behaviour() {
-        assert_eq!(drain_grace(None), DRAIN_GRACE);
+    fn drain_grace_defaults_to_twelve_seconds_and_zero_stops_at_once() {
+        assert_eq!(drain_grace(None), Duration::from_secs(12));
         assert_eq!(drain_grace(Some("")), DRAIN_GRACE);
         assert_eq!(drain_grace(Some("0")), Duration::ZERO);
         assert_eq!(drain_grace(Some("7")), Duration::from_secs(7));

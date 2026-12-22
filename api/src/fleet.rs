@@ -22,6 +22,7 @@ const STATE_FILE: &str = "fleet.json";
 const CHECK_EVERY: Duration = Duration::from_secs(2);
 const SYNC_EVERY: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
+pub(crate) const CTL_TIMEOUT: Duration = Duration::from_secs(45);
 const CADDY_TIMEOUT: Duration = Duration::from_secs(5);
 const SERVERS: &str = "/config/apps/http/servers";
 pub(crate) const DOWN_AFTER: u32 = 3;
@@ -1524,7 +1525,7 @@ pub async fn run() -> anyhow::Result<()> {
         fleet: Arc::new(Mutex::new(Fleet { hub_replicas: cfg.hub_replicas.clone(), ..load(&cfg.data) })),
         nonces: Arc::new(Nonces::default()),
         http: reqwest::Client::builder().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
-        ctl_http: reqwest::Client::builder().timeout(Duration::from_secs(45)).redirect(reqwest::redirect::Policy::none()).build()?,
+        ctl_http: reqwest::Client::builder().timeout(CTL_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
         kick: Arc::new(tokio::sync::Notify::new()),
         gate: Arc::new(gate(&cfg.data)),
         db,

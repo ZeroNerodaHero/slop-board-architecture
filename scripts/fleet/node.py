@@ -48,7 +48,7 @@ ROLL_FILE = os.environ.get("SLOP_ROLL_FILE") or os.path.join(ROOT, ".roll.json")
 REPLICABLE = replicas.REPLICABLE
 ROLL_WORD = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 HEALTH_URL = os.environ.get("SLOP_NODE_HEALTH", "")
-FORCE_GRACE = "7"
+FORCE_GRACE = "12"
 
 
 def roll_times():
@@ -1309,7 +1309,7 @@ def main():
     p.add_argument("--pull", metavar="TAG", help="pull the api and pages images at TAG and save nothing, so a roll or publish after it finds them here")
     p.add_argument("--roll", nargs="?", const="all", metavar="api,chat", help="restart api, chat and events side by side, each one instance at a time: fleet drains it, it comes back on the image this machine is set to, fleet sees it healthy, then the next. the same image is fine. one that doesn't come back goes back to the image it ran before and the roll stops. --start rolls only what changed")
     p.add_argument("--no-roll", action="store_true", help="with --start or --services: recreate what changed all at once, as before rolls, with no drain. for when the roll itself is broken")
-    p.add_argument("--force", action="store_true", help="roll even when the hub's fleet doesn't answer: no drain through fleet, only the instance's own (DRAIN_GRACE 7s, so caddy's 5s check sees it go)")
+    p.add_argument("--force", action="store_true", help="roll even when the hub's fleet doesn't answer: no drain through fleet, only the instance's own. the one being stopped keeps the DRAIN_GRACE it was created with (its image's default when unset: 12s, 5s on older images). the new one is created with 12s")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
     node = Node(dry=a.dry_run)
