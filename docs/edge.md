@@ -225,6 +225,14 @@ looks for (`api:4000`, `chat:4100`, `events:4100`), with `lb_policy first`, a 1 
 (`node_first`). `deploy.sh` also `POST /hub/kick`s fleet after every reload, and on an api deploy reloads caddy before it
 recreates fleet, so the push is immediate. A reload never opens a 503 window.
 
+When fleet starts without its state (`fleet.json` is missing, unreadable or doesn't parse), the hub dials would be the
+only routes it knows, and nothing listens there. So with `FLEET_HUB_HAS_SERVICES=0` it first reads caddy's routes: every
+dial on a trusted paired node's address and service port counts as registered and healthy, as it would from a good file.
+From there the usual checks decide: a node that is really down is out after 3 failed checks and the maintenance page
+comes on, and the node's own registration replaces what was taken back. Until caddy has answered, fleet pushes no routes
+and leaves the maintenance flag alone, for at most 90 s; after that it goes on with the registrations it has. The file
+says `"lost": true` until then, so a second restart in between does the same.
+
 ## maintenance page
 
 fleet health-checks the node's api every 5 s. When no api is healthy anywhere it writes

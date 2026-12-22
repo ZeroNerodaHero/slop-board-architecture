@@ -31,6 +31,7 @@ pub(crate) const REREGISTER_EVERY: Duration = Duration::from_secs(60);
 pub(crate) const LEASE_SECS: i64 = 180;
 const EVENTS_KEPT: usize = 200;
 const ROLL_STALE_SECS: i64 = 600;
+const TAKE_BACK_WITHIN: Duration = Duration::from_secs(90);
 const DONE_WITHIN: Duration = Duration::from_secs(15);
 pub(crate) const HUB_MACHINE: &str = "hub";
 const ROLL_PHASES: &[&str] = &["restarting", "removing", "done", "rolled-back"];
@@ -300,6 +301,7 @@ pub(crate) struct Fleet {
     pub(crate) drains: BTreeMap<String, DrainLease>,
     pub(crate) rolls: BTreeMap<String, Roll>,
     pub(crate) events: std::collections::VecDeque<RollEvent>,
+    pub(crate) lost: bool,
     #[serde(skip)]
     pub(crate) hub_replicas: BTreeMap<String, u8>,
 }
@@ -526,11 +528,11 @@ pub(crate) fn load(data: &Path) -> Fleet {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             log::warn!("fleet: no {} yet, so no node is registered until each one sends its registration again (within {}s)", path.display(), REREGISTER_EVERY.as_secs());
-            return Fleet::default();
+            return Fleet { lost: true, ..Default::default() };
         }
         Err(e) => {
             log::error!("fleet: can't read {}: {e}. starting with no registrations; nodes send theirs again within {}s", path.display(), REREGISTER_EVERY.as_secs());
-            return Fleet::default();
+            return Fleet { lost: true, ..Default::default() };
         }
     };
     match serde_json::from_slice::<Fleet>(&bytes) {
@@ -545,7 +547,7 @@ pub(crate) fn load(data: &Path) -> Fleet {
                 Err(w) => format!("couldn't keep a copy ({w})"),
             };
             log::error!("fleet: {} doesn't parse ({e}). {kept}. starting with no registrations; nodes send theirs again within {}s", path.display(), REREGISTER_EVERY.as_secs());
-            Fleet::default()
+            Fleet { lost: true, ..Default::default() }
         }
     }
 }
@@ -1112,12 +1114,85 @@ async fn rolls_view(State(app): State<App>, headers: HeaderMap) -> Response {
     Json(json!({ "active": active, "recent": recent, "draining": draining })).into_response()
 }
 
+pub(crate) fn dials(v: &Value, out: &mut BTreeSet<String>) {
+    match v {
+        Value::Object(map) => {
+            if map.get("handler").and_then(Value::as_str) == Some("reverse_proxy") {
+                let ups = map.get("upstreams").and_then(Value::as_array);
+                out.extend(ups.into_iter().flatten().filter_map(|u| u.get("dial").and_then(Value::as_str)).map(str::to_owned));
+            }
+            map.iter().filter(|(k, _)| k.as_str() != "errors").for_each(|(_, child)| dials(child, out));
+        }
+        Value::Array(items) => items.iter().for_each(|child| dials(child, out)),
+        _ => {}
+    }
+}
+
+pub(crate) fn take_back(f: &mut Fleet, registry: &[Node], servers: &Value) -> Vec<String> {
+    let mut routed = BTreeSet::new();
+    dials(servers, &mut routed);
+    let mut back = Vec::new();
+    for node in registry.iter().filter(|n| n.trusted) {
+        let info = f.nodes.entry(node.name.clone()).or_default();
+        if info.off {
+            continue;
+        }
+        let registered = !info.services.is_empty();
+        for s in SERVICES.iter().filter(|s| !s.local.is_empty()) {
+            let had: Vec<u8> = (1..=MAX_REPLICAS).filter(|i| port_of(s.name, *i).is_some_and(|port| routed.contains(&format!("{}:{port}", node.ip)))).collect();
+            let Some(most) = had.last().copied() else { continue };
+            f.hub.insert(s.name.to_owned(), Check::default());
+            if !registered {
+                info.services.insert(s.name.to_owned());
+                info.replicas.insert(s.name.to_owned(), most);
+            }
+            let runs = info.check_keys();
+            for key in had.iter().map(|i| check_key(s.name, *i)).filter(|k| runs.contains(k)) {
+                info.checks.entry(key.clone()).or_insert_with(|| {
+                    back.push(format!("{}/{key}", node.name));
+                    Check { healthy: true, ..Default::default() }
+                });
+            }
+        }
+    }
+    back
+}
+
+async fn took_back(app: &App) -> bool {
+    let Some(sock) = app.cfg.caddy.as_deref() else { return true };
+    let Ok(reg) = registry(&app.cfg.dir) else { return false };
+    let servers = match crate::unix_http::request(sock, "GET", SERVERS, None, CADDY_TIMEOUT).await {
+        Ok((200, body)) => serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null),
+        Ok((code, _)) => {
+            log::warn!("fleet: caddy admin answered {code}, so its routes can't be read yet");
+            return false;
+        }
+        Err(e) => {
+            log::warn!("fleet: caddy's routes can't be read yet: {e}");
+            return false;
+        }
+    };
+    if !servers.is_object() {
+        return false;
+    }
+    let back = take_back(&mut *app.fleet.lock().await, &reg, &servers);
+    log::warn!("fleet: the registrations were lost, taken back from caddy's routes: {back:?}");
+    true
+}
+
 async fn check_loop(app: App) {
     let mut tick = tokio::time::interval(CHECK_EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut lost = app.fleet.lock().await.lost;
+    let give_up = tokio::time::Instant::now() + TAKE_BACK_WITHIN;
     loop {
         tick.tick().await;
-        if check_once(&app).await && !app.ready.swap(true, Ordering::Relaxed) {
+        if lost && (app.cfg.hub_has_services || took_back(&app).await || tokio::time::Instant::now() >= give_up) {
+            lost = false;
+            app.fleet.lock().await.lost = false;
+            save(&app).await;
+        }
+        if check_once(&app).await && !lost && !app.ready.swap(true, Ordering::Relaxed) {
             log::info!("fleet: first check round done, routing caddy from now on");
             app.kick.notify_one();
         }
@@ -2242,6 +2317,155 @@ mod tests {
         assert_eq!(rounds, as_before, "every round has the same routes, checks and maintenance flag as before");
         let down: Vec<bool> = rounds.iter().map(|r| r["down"] == json!(true)).collect();
         assert_eq!(down.iter().enumerate().filter(|(_, d)| **d).map(|(i, _)| i).collect::<Vec<_>>(), [7, 8, 9, 10], "the maintenance page is on while no node answers");
+    }
+
+    type Shared = Arc<std::sync::Mutex<Value>>;
+
+    fn edge_routes(api: &[&str], chat: &[&str], events: &[&str]) -> Value {
+        let proxy = |dials: &[&str]| json!({ "handle": [{ "handler": "reverse_proxy", "upstreams": dials.iter().map(|d| json!({ "dial": d })).collect::<Vec<_>>() }] });
+        json!({ "srv0": { "routes": [proxy(api), proxy(chat), proxy(events), proxy(&["voice:7881"])] } })
+    }
+
+    fn pushed_by_fleet() -> Value {
+        edge_routes(&["node.fake:4000", "node.fake:4012", "node.fake:4013"], &["node.fake:4100"], &["node.fake:4101"])
+    }
+
+    fn fresh_from_the_caddyfile() -> Value {
+        edge_routes(&["node.fake:4000", "node.fake:4012", "node.fake:4013", "api:4000"], &["node.fake:4100", "chat:4100"], &["node.fake:4101", "events:4100"])
+    }
+
+    fn dialed(servers: &Value) -> Vec<String> {
+        servers["srv0"]["routes"].as_array().unwrap().iter().flat_map(|r| r["handle"][0]["upstreams"].as_array().unwrap()).map(|u| u["dial"].as_str().unwrap().to_owned()).collect()
+    }
+
+    fn fake_caddy(sock: &Path, servers: Value) -> (Shared, Arc<std::sync::Mutex<Vec<String>>>) {
+        let now: Shared = Arc::new(std::sync::Mutex::new(servers));
+        let pushed: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let (read, write, log) = (now.clone(), now.clone(), pushed.clone());
+        let admin = Router::new().route(
+            SERVERS,
+            get(move || async move { Json(read.lock().unwrap().clone()) }).patch(move |Json(next): Json<Value>| async move {
+                log.lock().unwrap().extend(dialed(&next));
+                *write.lock().unwrap() = next;
+            }),
+        );
+        let listener = tokio::net::UnixListener::bind(sock).unwrap();
+        tokio::spawn(async move { axum::serve(listener, admin).await.unwrap() });
+        (now, pushed)
+    }
+
+    async fn edge_after_a_restart(dir: &Path, up: Arc<AtomicBool>, priority: u16) -> App {
+        let (http, _) = fake_network(up).await;
+        let app = edge_app(dir, Some("0"), http);
+        std::fs::write(dir.join("registry.tsv"), format!("pc1\tnode.fake\tKEY=\tyes\t1\tno\t{priority}\n")).unwrap();
+        let cfg = Config { dir: dir.into(), data: dir.into(), scale_realtime: true, hub_replicas: BTreeMap::new(), hub_has_services: false, hub_probe_hosts: BTreeMap::new(), caddy: Some(dir.join("a.sock").display().to_string()), maint_flag: Some(dir.join("down")), ..config() };
+        let app = App { cfg: Arc::new(cfg), fleet: Arc::new(Mutex::new(load(dir))), ready: Arc::new(AtomicBool::new(false)), ..app };
+        save(&app).await;
+        tokio::spawn(check_loop(app.clone()));
+        tokio::spawn(sync_loop(app.clone()));
+        app
+    }
+
+    async fn until(what: &str, done: impl Fn() -> bool) {
+        for _ in 0..200 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("never happened: {what}");
+    }
+
+    const HUB_DIALS: [&str; 3] = ["api:4000", "chat:4100", "events:4100"];
+
+    async fn keeps_the_node_routed(name: &str, state: Option<&str>, routes: Value, priority: u16) {
+        let dir = scratch(name);
+        if let Some(text) = state {
+            std::fs::write(dir.join(STATE_FILE), text).unwrap();
+        }
+        let up = Arc::new(AtomicBool::new(true));
+        let (now, pushed) = fake_caddy(&dir.join("a.sock"), routes);
+        let app = edge_after_a_restart(&dir, up.clone(), priority).await;
+        let hub_pushed = || pushed.lock().unwrap().iter().filter(|d| HUB_DIALS.contains(&d.as_str())).cloned().collect::<BTreeSet<_>>();
+        tokio::time::sleep(CHECK_EVERY * 3).await;
+        assert_eq!(hub_pushed(), BTreeSet::new(), "{name}: the site was sent to services the edge doesn't run");
+        assert!(!dir.join("down").exists(), "{name}: the maintenance page is on while the node is healthy");
+        assert!(app.ready.load(Ordering::Relaxed), "{name}");
+        assert_eq!(dialed(&now.lock().unwrap()), dialed(&pushed_by_fleet()), "{name}");
+        up.store(false, Ordering::Relaxed);
+        until("the maintenance page comes on when the node is really down", || dir.join("down").exists() && hub_pushed().len() == 3).await;
+        up.store(true, Ordering::Relaxed);
+        until("the node is routed again and the maintenance page goes", || !dir.join("down").exists() && dialed(&now.lock().unwrap()) == dialed(&pushed_by_fleet())).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_edge_that_lost_its_state_keeps_the_site_on_the_node() {
+        tokio::join!(
+            keeps_the_node_routed("gone", None, pushed_by_fleet(), AHEAD),
+            keeps_the_node_routed("cut", Some("{\"nodes\": {\"pc1\": {\"serv"), pushed_by_fleet(), AHEAD),
+            keeps_the_node_routed("empty", Some(""), pushed_by_fleet(), AHEAD),
+            keeps_the_node_routed("reload", None, fresh_from_the_caddyfile(), AHEAD),
+            keeps_the_node_routed("behind", None, pushed_by_fleet(), NODE_PRIORITY),
+        );
+    }
+
+    #[test]
+    fn only_what_a_trusted_node_still_runs_is_taken_back() {
+        let reg = vec![node("pc", "10.66.0.3", true), node("guest", "10.66.0.4", false), node("resting", "10.66.0.5", true), node("told", "10.66.0.6", true)];
+        let mut f = Fleet::default();
+        f.nodes.insert("resting".into(), NodeInfo { off: true, ..Default::default() });
+        let mut told = NodeInfo { services: ["api", "events"].map(String::from).into(), ..Default::default() };
+        told.checks.insert("events".into(), Check { fails: 1, ..Default::default() });
+        f.nodes.insert("told".into(), told);
+        let mut servers = edge_routes(
+            &["10.66.0.3:4000", "10.66.0.3:4013", "10.66.0.4:4000", "10.66.0.5:4000", "10.66.0.6:4000", "10.66.0.6:4012", "10.66.0.9:4000", "api:4000"],
+            &["10.66.0.6:4100", "chat:4100"],
+            &["10.66.0.6:4101", "events:4100"],
+        );
+        servers["srv0"]["errors"] = edge_routes(&["10.66.0.3:4100"], &[], &[]);
+        assert_eq!(take_back(&mut f, &reg, &servers), ["pc/api", "pc/api-3", "told/api"]);
+        assert_eq!(f.nodes["pc"].services, ["api"].map(String::from).into());
+        assert_eq!(f.nodes["pc"].replicas_of("api"), 3);
+        assert!(f.nodes["resting"].services.is_empty(), "a node that said it is off stays off");
+        assert!(!f.nodes.contains_key("guest"), "an untrusted node runs nothing here");
+        assert_eq!(f.nodes["told"].services, ["api", "events"].map(String::from).into(), "a registration that already came in wins");
+        assert!(!f.nodes["told"].checks["events"].healthy, "and so does a check that already ran");
+        assert_eq!(f.upstreams(&reg, true).get("api"), Some(&["10.66.0.3:4000", "10.66.0.3:4013", "10.66.0.6:4000"].map(String::from).to_vec()));
+        assert_eq!(take_back(&mut Fleet::default(), &reg, &Value::Null), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_state_file_says_when_the_registrations_were_lost() {
+        let dir = scratch("lost");
+        assert!(load(&dir).lost);
+        write_state(&dir, &serde_json::to_vec(&load(&dir)).unwrap()).unwrap();
+        assert!(load(&dir).lost, "a restart before they are back still knows");
+        std::fs::write(dir.join(STATE_FILE), r#"{"nodes":{}}"#).unwrap();
+        assert!(!load(&dir).lost, "a file from before this field is a good one");
+        std::fs::write(dir.join(STATE_FILE), "{").unwrap();
+        assert!(load(&dir).lost);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_edge_that_lost_its_state_waits_for_caddy_even_across_another_restart() {
+        let dir = scratch("late");
+        let up = Arc::new(AtomicBool::new(true));
+        edge_after_a_restart(&dir, up.clone(), AHEAD).await;
+        tokio::time::sleep(CHECK_EVERY + CHECK_EVERY / 2).await;
+        let again = scratch("again");
+        std::fs::copy(dir.join(STATE_FILE), again.join(STATE_FILE)).unwrap();
+        let (now, pushed) = fake_caddy(&again.join("a.sock"), pushed_by_fleet());
+        let app = edge_after_a_restart(&again, up, AHEAD).await;
+        tokio::time::sleep(CHECK_EVERY * 3).await;
+        assert!(app.ready.load(Ordering::Relaxed));
+        assert!(!pushed.lock().unwrap().iter().any(|d| HUB_DIALS.contains(&d.as_str())), "{:?}", pushed.lock().unwrap());
+        assert_eq!(dialed(&now.lock().unwrap()), dialed(&pushed_by_fleet()));
+        assert!(!again.join("down").exists());
+        for d in [dir, again] {
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 
     #[test]
