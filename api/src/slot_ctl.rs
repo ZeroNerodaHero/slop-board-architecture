@@ -300,7 +300,7 @@ impl Ctl {
         marks.promoted.get(&plan.slot).is_some_and(|(version, runs)| *version == plan.version && runs.iter().any(|(services, at)| *services == plan.services && *at > arrived))
     }
 
-    fn running(&self) -> Option<String> {
+    pub(crate) fn running(&self) -> Option<String> {
         self.marks.lock().unwrap_or_else(|e| e.into_inner()).running.clone()
     }
 
@@ -793,7 +793,12 @@ impl Ctl {
             }
         }
         let seen = match self.ask_runner_follow().await {
-            Some(seen) => seen,
+            Some(mut seen) => {
+                if let Some(o) = seen.as_object_mut() {
+                    o.insert("at".into(), json!(chrono::Utc::now().to_rfc3339()));
+                }
+                seen
+            }
             None => {
                 let mut kept = cached.map(|(_, v)| v).unwrap_or_else(|| json!({ "on": null, "version": "", "last": {} }));
                 kept["status"] = json!("the runner did not answer");
