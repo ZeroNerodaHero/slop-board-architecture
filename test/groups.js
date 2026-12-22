@@ -6,6 +6,7 @@ const REPO = require('path').join(__dirname, '..');
 const RUN = Date.now().toString(36).slice(-5);
 const MAKER = 'maker' + RUN;
 const MEMBER = 'member' + RUN;
+const MANAGER = 'manager' + RUN;
 const GROUP = 'grp' + RUN;
 let slug = GROUP;
 const PW = 'correct horse battery 9!';
@@ -55,6 +56,7 @@ const dropAll = async (ctx, names) => {
 (async () => {
   const maker = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
   const member = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
+  const manager = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
   const anon = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
 
   await step('the list loads; nobody cannot make a group', async () => {
@@ -1097,6 +1099,73 @@ const dropAll = async (ctx, names) => {
     return 'gone';
   });
 
+  await step('manage stays open when the channel behind it goes, deleted there or by someone else; a member is told no such channel; a deleted group closes it', async () => {
+    const up = await manager.post('/api/signup', { data: { name: MANAGER, password: PW } });
+    expect(up.status() === 201, `signup got ${up.status()}`);
+    const made = await manager.post('/api/groups', { data: { name: 'stay' + RUN, badge: 'stay', color: '#f2cc60' } });
+    expect(made.status() === 201, `the group got ${made.status()}`);
+    const at = (await body(made)).name;
+    for (const name of ['one', 'two']) expect((await manager.post(`/api/groups/${at}/channels`, { data: { name } })).status() === 201, `adding ${name} failed`);
+    expect((await member.post(`/api/groups/${at}/join`)).status() === 204, 'the member did not get in');
+    const helpers = await body(await manager.post(`/api/groups/${at}/roles`, { data: { name: 'helpers', color: '#f2cc60', perms: { channels: true } } }));
+    expect((await manager.post(`/api/groups/${at}/roles/${helpers.id}/members`, { data: { name: MEMBER } })).status() === 204, 'giving helpers failed');
+    const open = async (ctx, channel) => {
+      const page = await (await browser.newContext({ ignoreHTTPSErrors: true, storageState: await ctx.storageState() })).newPage();
+      await page.goto(`${BASE}/groups/${at}/${channel}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#chat[data-phase="open"]', { timeout: 15000 });
+      return page;
+    };
+    const told = (page) => page.waitForFunction(() => document.querySelector('main')?.textContent.includes('no such channel'), null, { timeout: 10000 });
+    const q = await open(manager, 'one');
+    const m = await open(member, 'one');
+    const manage = async () => {
+      await q.click('#group-manage-open');
+      await q.waitForSelector('#group-manage[open] #manage-tab-channels', { timeout: 5000 });
+      await q.click('#manage-tab-channels');
+      await q.waitForSelector('#manage-channels', { timeout: 5000 });
+      await q.evaluate(() => (window.__manage = document.querySelector('#group-manage')));
+    };
+    const stayed = () => q.evaluate(() => window.__manage.isConnected && window.__manage.open && !!document.querySelector('#manage-panel-channels #manage-channels'));
+
+    await q.route(`**/api/groups/${at}/channels/one`, async (route) => {
+      const res = await route.fetch();
+      await new Promise((r) => setTimeout(r, 700));
+      await route.fulfill({ response: res });
+    });
+    await manage();
+    await q.click('#channel-open-one');
+    await q.click('#channel-delete');
+    await q.click('#manage-channel-delete-one-yes');
+    await q.waitForURL((u) => u.pathname === `/groups/${at}`, { timeout: 10000 });
+    await q.waitForSelector('#manage-channels li[data-channel="one"]', { state: 'detached', timeout: 10000 });
+    expect(await stayed(), 'manage closed when the channel in view was deleted from it');
+    await told(m);
+    expect(!(await m.$('#group-manage')), 'the member got a manage dialog');
+
+    await q.click('#group-manage-close');
+    await q.waitForSelector('#group-manage', { state: 'detached', timeout: 5000 });
+    await q.click('#group-channel-two');
+    await q.waitForURL((u) => u.pathname === `/groups/${at}/two`, { timeout: 10000 });
+    await manage();
+    expect((await member.delete(`/api/groups/${at}/channels/two`)).status() === 204, 'the member could not delete two');
+    await q.waitForSelector('#manage-channels li[data-channel="two"]', { state: 'detached', timeout: 10000 });
+    await told(q);
+    expect(await stayed(), 'manage closed when someone else deleted the channel in view');
+    await q.click('#group-manage-close');
+    await q.waitForSelector('#group-manage', { state: 'detached', timeout: 5000 });
+    await q.click('text=back to #general');
+    await q.waitForSelector('#chat[data-phase="open"]', { timeout: 10000 });
+    expect(!(await q.$('#group-manage')), 'manage came back by itself');
+
+    await manage();
+    expect((await manager.delete(`/api/groups/${at}`)).status() === 204, 'deleting the group failed');
+    await q.waitForSelector('#group-gone', { timeout: 10000 });
+    expect(!(await q.$('#group-manage')), 'manage outlived its group');
+    await q.context().close();
+    await m.context().close();
+    return 'open after both deletes, gone with the group';
+  });
+
   await step('home and /groups offer create under the cap; the dialog makes one and lands on it; manage: private, a role added, renamed and deleted in place; a channel added from the list\'s dialog, moved up and deleted on the channels tab; at the cap home offers nothing; the tab lists it with leave and on the card, delete it', async () => {
     const q = await fresh();
     await q.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' });
@@ -1356,6 +1425,7 @@ const dropAll = async (ctx, names) => {
   await browser.close();
   await maker.dispose();
   await member.dispose();
+  await manager.dispose();
   await anon.dispose();
   const failed = results.filter((r) => !r).length;
   console.log(`\n${failed ? 'FAIL' : 'PASS'}  ${results.length - failed}/${results.length}`);
