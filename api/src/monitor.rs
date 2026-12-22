@@ -19,6 +19,7 @@ use tokio::task::JoinSet;
 use crate::agent::{round, ApiHealth, ApiRun, Container, Link, Sample};
 use crate::github_gate::GitHubGate;
 use crate::monitor_gate::Gate;
+use crate::monitor_starts::{clock_step, Starts};
 use crate::timings;
 
 const PAGE: &str = include_str!("monitor.html");
@@ -238,6 +239,8 @@ struct TargetState {
     errors_from: Option<String>,
     storage: crate::monitor_checks::Watch,
     services: BTreeMap<String, crate::monitor_checks::Watch>,
+    api_starts: Starts,
+    agent_starts: Starts,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -678,7 +681,29 @@ fn storage_owner(cfg: &Config, t: &Target) -> String {
     cfg.targets.first().filter(|_| t.fleet).unwrap_or(t).name.clone()
 }
 
-fn apply(t: &mut TargetState, p: Probe, now: DateTime<Utc>, down_after: u32) -> Vec<String> {
+fn clock_moved(states: &mut [TargetState], by: TimeDelta) {
+    for t in states {
+        t.api_starts.clock_moved(by);
+        t.agent_starts.clock_moved(by);
+    }
+}
+
+fn apply_answer(t: &mut TargetState, p: Probe, now: DateTime<Utc>, lag: TimeDelta, down_after: u32) -> Vec<String> {
+    let mut restarts = vec![];
+    let mut builds = vec![];
+    if let Some(body) = p.body.as_ref() {
+        for (starts, up, build, what) in [(&mut t.api_starts, "up_secs", "build", "api"), (&mut t.agent_starts, "agent_up_secs", "agent_build", "agent")] {
+            let Some(up) = body.get(up).and_then(Value::as_u64) else { continue };
+            let news = starts.hear(up, body.get(build).and_then(Value::as_str), now, lag);
+            restarts.extend(news.restarted_after.map(|up| format!("{what} restarted (had been up {})", human(up))));
+            builds.extend(news.build.map(|(a, b)| format!("{what} build {a} → {b}")));
+        }
+    }
+    for (kind, texts) in [("restart", restarts), ("build", builds)] {
+        for text in texts {
+            push_event(t, now, kind, text);
+        }
+    }
     let who = t.name.clone();
     apply_as(t, &who, p, now, down_after)
 }
@@ -696,25 +721,9 @@ fn apply_as(t: &mut TargetState, who: &str, p: Probe, now: DateTime<Utc>, down_a
         t.hours.pop_front();
     }
 
-    let mut changes: Vec<(&str, String)> = vec![];
-    if let (Some(prev), Some(cur)) = (t.health.as_ref(), p.body.as_ref()) {
-        for (field, what) in [("up_secs", "api"), ("agent_up_secs", "agent")] {
-            if let (Some(a), Some(b)) = (prev.get(field).and_then(Value::as_u64), cur.get(field).and_then(Value::as_u64)) {
-                if b < a {
-                    changes.push(("restart", format!("{what} restarted (had been up {})", human(a))));
-                }
-            }
-        }
-        for (field, what) in [("build", "api build"), ("agent_build", "agent build"), ("version", "release")] {
-            if let (Some(a), Some(b)) = (prev.get(field).and_then(Value::as_str), cur.get(field).and_then(Value::as_str)) {
-                if a != b {
-                    changes.push(("build", format!("{what} {a} → {b}")));
-                }
-            }
-        }
-    }
-    for (kind, text) in changes {
-        push_event(t, now, kind, text);
+    let version = |v: Option<&Value>| v.and_then(|v| v.get("version")).and_then(Value::as_str).map(str::to_owned);
+    if let Some((a, b)) = version(t.health.as_ref()).zip(version(p.body.as_ref())).filter(|(a, b)| a != b) {
+        push_event(t, now, "build", format!("release {a} → {b}"));
     }
 
     let mut alerts = vec![];
@@ -1374,9 +1383,11 @@ fn box_names(targets: &[Target], cfg: &Config) -> Vec<String> {
 async fn check_loop(app: App) {
     let mut tick = tokio::time::interval(app.cfg.check_every);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last: Option<(Instant, DateTime<Utc>)> = None;
     loop {
         tick.tick().await;
-        let now = Utc::now();
+        let (asked, now) = (Instant::now(), Utc::now());
+        let moved = last.replace((asked, now)).map_or(TimeDelta::zero(), |last| clock_step(last, (asked, now)));
         let round = app.round.lock().await;
         let targets = app.targets();
         let paths: HashMap<String, Option<String>> = app.store.lock().await.targets.iter().map(|t| (t.name.clone(), t.health_path.clone())).collect();
@@ -1392,13 +1403,13 @@ async fn check_loop(app: App) {
                     storage = storage_answer(&answer);
                     with_api(&mut p, answer);
                 }
-                (i, p, Some(path), storage)
+                (i, p, Some(path), storage, asked.elapsed())
             });
         }
         let probes = targets.len();
         for (i, t) in app.cfg.probes.iter().enumerate() {
             let (client, url) = (app.reach.clone(), t.url.clone());
-            set.spawn(async move { (probes + i, reach(&client, &url).await, None, None) });
+            set.spawn(async move { (probes + i, reach(&client, &url).await, None, None, Duration::ZERO) });
         }
         let mut answers = vec![];
         while let Some(Ok(answer)) = set.join_next().await {
@@ -1409,7 +1420,8 @@ async fn check_loop(app: App) {
         let mut stored: HashMap<String, bool> = HashMap::new();
         {
             let mut store = app.store.lock().await;
-            for (i, p, path, storage) in answers {
+            clock_moved(&mut store.targets, moved);
+            for (i, p, path, storage, lag) in answers {
                 if i >= probes {
                     let t = &app.cfg.probes[i - probes];
                     reached.push((t.name.clone(), probe_timing(&t.url, &p), p.reason.clone(), p.latency_ms));
@@ -1426,7 +1438,7 @@ async fn check_loop(app: App) {
                 if p.ok {
                     t.health_path = path.map(str::to_owned);
                 }
-                alerts.extend(apply(t, p, now, app.cfg.down_after));
+                alerts.extend(apply_answer(t, p, now, TimeDelta::from_std(lag).unwrap_or_default(), app.cfg.down_after));
             }
             for t in store.targets.iter_mut() {
                 let answer = stored.get(&t.name).copied();
@@ -4247,6 +4259,10 @@ mod tests {
     fn at(secs: i64) -> DateTime<Utc> {
         DateTime::from_timestamp(1_800_000_000 + secs, 0).unwrap()
     }
+    fn apply(t: &mut TargetState, p: Probe, now: DateTime<Utc>, down_after: u32) -> Vec<String> {
+        let lag = TimeDelta::milliseconds(p.latency_ms as i64);
+        apply_answer(t, p, now, lag, down_after)
+    }
 
     #[test]
     fn pairs() {
@@ -4344,6 +4360,128 @@ mod tests {
         apply(&mut t, ok(20, "bbb"), at(15), 3);
         let builds: Vec<&str> = t.events.iter().filter(|e| e.kind == "build").map(|e| e.text.as_str()).collect();
         assert_eq!(builds, vec!["api build aaa → bbb"]);
+    }
+
+    fn texts<'a>(t: &'a TargetState, kind: &str) -> Vec<&'a str> {
+        t.events.iter().filter(|e| e.kind == kind).map(|e| e.text.as_str()).collect()
+    }
+
+    fn picks(mut seed: u64) -> impl FnMut() -> usize {
+        move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % 3
+        }
+    }
+
+    #[test]
+    fn three_instances_behind_one_address_are_not_restarts() {
+        let mut t = TargetState { name: "prod".into(), ..Default::default() };
+        let mut pick = picks(7);
+        for i in 0..5760i64 {
+            let up = 1000 + i * 15 - [0, 15, 29][pick()];
+            apply(&mut t, if (100..103).contains(&i) { dead() } else { ok(up as u64, "aaa") }, at(i * 15), 3);
+        }
+        assert_eq!((texts(&t, "restart").len(), texts(&t, "down").len(), t.events.len()), (0, 1, 3), "a day of polls, nothing restarted, one real outage");
+    }
+
+    #[test]
+    fn one_instance_of_three_that_restarts_is_one_event() {
+        for seed in 1..200 {
+            let mut t = TargetState::default();
+            let mut pick = picks(seed);
+            let mut starts = [-3600i64, -3585, -3571];
+            for i in 0..400i64 {
+                if i == 200 {
+                    starts[1] = 2996;
+                }
+                let up = i * 15 - starts[pick()];
+                apply(&mut t, ok(up as u64, "aaa"), at(i * 15), 3);
+            }
+            let restarts = texts(&t, "restart");
+            assert_eq!(restarts.len(), 1, "seed {seed}: {restarts:?}");
+            assert!(restarts[0].starts_with("api restarted (had been up 1h ") && t.events.len() == 2, "seed {seed}: {restarts:?}");
+        }
+    }
+
+    #[test]
+    fn a_roll_of_three_is_one_build_event_and_at_most_three_restarts() {
+        for seed in 1..200 {
+            let mut t = TargetState::default();
+            let mut pick = picks(seed);
+            let mut run = [(-9000i64, "aaa"), (-8985, "aaa"), (-8971, "aaa")];
+            for i in 0..400i64 {
+                for (k, first) in [(0, 200i64), (1, 201), (2, 202)] {
+                    if i == first {
+                        run[k] = (first * 15 - 3, "bbb");
+                    }
+                }
+                let (start, build) = run[pick()];
+                apply(&mut t, ok((i * 15 - start) as u64, build), at(i * 15), 3);
+            }
+            let restarts = texts(&t, "restart");
+            assert_eq!(texts(&t, "build"), vec!["api build aaa → bbb"], "seed {seed}");
+            assert!((1..=3).contains(&restarts.len()) && restarts.iter().all(|r| r.starts_with("api restarted (had been up 3h ")), "seed {seed}: {restarts:?}");
+        }
+    }
+
+    #[test]
+    fn a_restart_hidden_by_answers_without_an_uptime_is_still_an_event() {
+        let mut t = TargetState::default();
+        let agent_only = |up: u64| Probe { ok: true, status: Some(200), latency_ms: 10, body: Some(json!({ "ok": true, "agent_up_secs": up, "agent_build": "a1", "api_reason": "502" })), reason: None };
+        let both = |up: u64, agent: u64, build: &str| {
+            let mut p = agent_only(agent);
+            p.body = Some(json!({ "ok": true, "agent_up_secs": agent, "agent_build": "a1", "up_secs": up, "build": build }));
+            p
+        };
+        apply(&mut t, both(500, 9000, "aaa"), at(0), 3);
+        apply(&mut t, agent_only(9015), at(15), 3);
+        apply(&mut t, both(8, 9030, "bbb"), at(30), 3);
+        apply(&mut t, both(23, 9045, "bbb"), at(45), 3);
+        assert_eq!((texts(&t, "restart"), texts(&t, "build")), (vec!["api restarted (had been up 8m 20s)"], vec!["api build aaa → bbb"]));
+        apply(&mut t, both(38, 4, "bbb"), at(60), 3);
+        assert_eq!(texts(&t, "restart").last(), Some(&"agent restarted (had been up 2h 30m)"));
+    }
+
+    #[test]
+    fn starts_outlive_a_stats_restart_and_an_older_store_still_loads() {
+        let mut t = TargetState { name: "prod".into(), ..Default::default() };
+        for (i, up) in [(0, 1000), (1, 1000), (2, 1001)] {
+            apply(&mut t, ok(up, "aaa"), at(i * 15), 3);
+        }
+        let saved = serde_json::to_value(&t).unwrap();
+        let mut back: TargetState = serde_json::from_value(saved.clone()).unwrap();
+        apply(&mut back, ok(1100, "aaa"), at(115), 3);
+        assert!(texts(&back, "restart").is_empty());
+        apply(&mut back, ok(20, "aaa"), at(130), 3);
+        assert_eq!(texts(&back, "restart").len(), 1);
+        let mut old = saved;
+        for k in ["api_starts", "agent_starts"] {
+            assert!(old.as_object_mut().unwrap().remove(k).is_some());
+        }
+        let mut old: TargetState = serde_json::from_value(old).unwrap();
+        for (i, up) in [(0, 1100), (1, 1100), (2, 1101)] {
+            apply(&mut old, ok(up, "aaa"), at(115 + i * 15), 3);
+        }
+        assert!(texts(&old, "restart").is_empty(), "the first answers after the update only teach it who runs");
+        apply(&mut old, ok(2, "aaa"), at(300), 3);
+        assert_eq!(texts(&old, "restart").len(), 1);
+    }
+
+    #[test]
+    fn a_clock_that_jumps_is_not_a_restart() {
+        for jump in [-7200i64, -40, 40, 7200] {
+            let mut t = [TargetState::default()];
+            let mut pick = picks(3);
+            for i in 0..200i64 {
+                let moved = if i >= 100 { jump } else { 0 };
+                if i == 100 {
+                    clock_moved(&mut t, TimeDelta::seconds(jump));
+                }
+                let up = if i == 150 { 5 } else { 9000 + i * 15 - [0, 15, 29][pick()] };
+                apply(&mut t[0], ok(up as u64, "aaa"), at(i * 15 + moved), 3);
+                assert_eq!(texts(&t[0], "restart").len(), (i >= 150) as usize, "jump {jump}, round {i}");
+            }
+        }
     }
 
     #[test]

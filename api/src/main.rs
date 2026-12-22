@@ -54,6 +54,7 @@ mod monitor_follow_alerts;
 mod monitor_gate;
 mod monitor_git;
 mod monitor_mod;
+mod monitor_starts;
 mod notify;
 mod pages_scan;
 mod send_once;
