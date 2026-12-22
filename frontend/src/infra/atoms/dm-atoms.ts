@@ -664,7 +664,7 @@ function openLast(name: string, line: DmLine) {
 }
 
 function openThread(name: string) {
-  if (!(store.get(dmThreadsAtom)[name]?.lines ?? []).some((l) => l.sealed && (l.lock === 'pending' || l.lock === 'locked'))) return;
+  if (!(store.get(dmThreadsAtom)[name]?.lines ?? []).some((l) => l.sealed && (l.lock === 'pending' || l.lock === 'locked' || l.reply?.waiting))) return;
   void sealer()
     .then((s) => s.openThread(name))
     .catch(() => undefined);
