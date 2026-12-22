@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { after, afterEach, beforeEach, test } from 'node:test'
+import { after, afterEach, beforeEach, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { ComponentType } from 'react'
@@ -56,9 +56,11 @@ class Watcher {
   disconnect = nothing
 }
 const squares: string[] = []
+const kept = new Map<string, string>()
 Object.assign(globalThis, {
   squares,
   window: globalThis,
+  localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) },
   location: new URL('http://localhost/'),
   HTMLIFrameElement: class {},
   HTMLElement: class {},
@@ -83,6 +85,7 @@ const answerFor = (path: string, me: string | null): [number, unknown] => {
   const mine = me ? [group(`${me}-group`, true)] : []
   if (path === '/api/explore') return [200, { yours: mine, discover: [group('open', false)] }]
   if (path === '/api/groups') return [200, [...mine, group('open', false)]]
+  if (path === '/api/news') return [200, { posts: [] }]
   if (path === '/api/errors') return me === 'ann' ? [200, []] : [401, { error: 'admins only' }]
   if (path === '/api/jannies') return me === 'ann' ? [200, [{ name: 'jan' }]] : [401, { error: 'admins only' }]
   if (path.startsWith('/api/emotes/mine')) return [200, { group: me && `${me}-group`, emotes: me ? [emote(me)] : [] }]
@@ -105,20 +108,21 @@ globalThis.fetch = (async (input: string | URL | Request) => {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }) as typeof fetch
 
-const { QueryClientProvider } = await import('@tanstack/react-query')
+const { focusManager, onlineManager, QueryClientProvider } = await import('@tanstack/react-query')
 const { Provider } = await import('jotai')
 const { createElement } = await import('react')
 const { flushSync } = await import('react-dom')
 const { createRoot } = await import('react-dom/client')
 const { MemoryRouter, Route, Routes } = await import('react-router-dom')
 const { meAtom, myIdAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { groupsAtom, groupsLoadedAtom, loadGroups } = await import('../src/infra/atoms/groups-atoms.ts')
+const { groupsAtom, groupsLoadedAtom, leaveGroup, loadGroups } = await import('../src/infra/atoms/groups-atoms.ts')
 const { loadPeek, peeksAtom, searchResultsAtom, setSearchQuery } = await import('../src/infra/atoms/follow-atoms.ts')
 const { loadShieldPasskeys, shieldConfigAtom, shieldMeAtom, shieldPasskeysAtom } = await import('../src/infra/atoms/shield-state.ts')
 const { loadMyEmotes, myEmoteGroupAtom, myEmotesAtom } = await import('../src/infra/emotes.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 const { ExplorePage } = await import('../src/app/explore/ExplorePage.tsx')
+const { SiteNews } = await import('../src/app/home/boards-feed.tsx')
 const { AdminPage } = await import('../src/app/admin/AdminPage.tsx')
 const { JoinPage } = await import('../src/app/join/JoinPage.tsx')
 const { useMine } = await import('../src/app/board/data.ts')
@@ -155,6 +159,11 @@ function become(name: string | null) {
   squares.length = 0
   flushSync(() => store.set(meAtom, name))
 }
+async function comeBack() {
+  focusManager.setFocused(false)
+  focusManager.setFocused(true)
+  await settle()
+}
 const shown = () => [...new Set(squares)].sort()
 const count = (path: string) => calls.filter((call) => call === path).length
 
@@ -165,7 +174,11 @@ beforeEach(() => {
   queryClient.clear()
   calls.length = 0
 })
-afterEach(() => cleanups.splice(0).reverse().forEach((clean) => clean()))
+afterEach(() => {
+  cleanups.splice(0).reverse().forEach((clean) => clean())
+  mock.timers.reset()
+  kept.clear()
+})
 after(() => {
   queryClient.clear()
   setTimeout(() => process.exit(process.exitCode ?? 0), 300).unref()
@@ -409,4 +422,89 @@ test('a sent join request follows the account', async () => {
   become('bob')
   await settle()
   assert.ok(button())
+})
+
+let hours = 0
+const freshClock = () => mock.timers.enable({ apis: ['Date'], now: Date.now() + ++hours * 3_600_000 })
+
+for (const [what, part, path, fresh] of [
+  ['the groups page', ExplorePage, '/api/explore', 10_000],
+  ['site news', SiteNews, '/api/news', 60_000]
+] as const) {
+  test(`coming back to the tab asks for ${what} only once the answer is ${fresh / 1000} seconds old`, async () => {
+    freshClock()
+    mount(part)
+    await settle()
+    for (let i = 1; i < 5; i++) {
+      mock.timers.tick(fresh / 5)
+      await comeBack()
+    }
+    assert.equal(count(path), 1)
+    mock.timers.tick(fresh / 5)
+    await comeBack()
+    assert.equal(count(path), 2)
+  })
+
+  test(`opening ${what} again, a reconnect and a failed answer still ask right away`, async () => {
+    mount(part)
+    await settle()
+    cleanups.pop()!()
+    mount(part)
+    await settle()
+    assert.equal(count(path), 2)
+    onlineManager.setOnline(false)
+    failing = true
+    onlineManager.setOnline(true)
+    await settle()
+    assert.equal(count(path), 3)
+    failing = false
+    await comeBack()
+    assert.equal(count(path), 4)
+  })
+}
+
+for (const [where, regroup] of [
+  ['this tab', () => leaveGroup('ann-group')],
+  ['another tab', async () => void kept.set('groups-mark', String(Date.now()))]
+] as const) {
+  test(`coming back after leaving a group in ${where} asks for the groups page once`, async () => {
+    freshClock()
+    mount(ExplorePage)
+    await settle()
+    mock.timers.tick(1000)
+    await regroup()
+    await settle()
+    calls.length = 0
+    mock.timers.tick(1000)
+    await comeBack()
+    assert.equal(count('/api/explore'), 1)
+    mock.timers.tick(1000)
+    await comeBack()
+    assert.equal(count('/api/explore'), 1)
+  })
+}
+
+test('coming back while an old answer is on its way never shows it to the next account', async () => {
+  mount(ExplorePage)
+  await settle()
+  const release = hold()
+  void queryClient.refetchQueries({ queryKey: ['explore'] })
+  await pause()
+  held = null
+  become('bob')
+  release()
+  await comeBack()
+  assert.deepEqual(shown(), ['bob-group', 'open'])
+})
+
+test('coming back after the switch failed asks again and shows only the next account', async () => {
+  mount(ExplorePage)
+  await settle()
+  failing = true
+  become('bob')
+  await settle()
+  assert.deepEqual(shown(), [])
+  failing = false
+  await comeBack()
+  assert.deepEqual(shown(), ['bob-group', 'open'])
 })

@@ -3,10 +3,11 @@ import { meAtom } from '@/infra/atoms/auth-atoms';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import { queryClient } from '@/infra/query-client';
 import { store } from '@/infra/store';
+import { olderThanOrRegrouped } from '@/infra/tab-return';
 
 export const homeGroups = () => takePrefetched<Trending>('home:trending')?.answer ?? api.trendingGroups();
 
-export const trendingQuery = { queryKey: ['trending'], queryFn: homeGroups, refetchInterval: 60_000 };
+export const trendingQuery = { queryKey: ['trending'], queryFn: homeGroups, refetchInterval: 60_000, refetchOnWindowFocus: olderThanOrRegrouped(60_000) };
 
 let me = store.get(meAtom);
 store.sub(meAtom, () => {

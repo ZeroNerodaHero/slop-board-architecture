@@ -2,6 +2,7 @@ import { type GroupBadge, keyed, request } from '@/infra/api';
 import type { GroupWire } from '@/infra/shield/envelope';
 import type { EpochWire, WrapWire } from '@/infra/shield/group-check';
 import type { WireKey } from '@/infra/shield/keys';
+import { tellGroupsChanged } from '@/infra/tab-return';
 import type { Reaction } from '@/shared-components/reaction-list';
 
 export type ShieldMember = { name: string; id: string; kid: string | null };
@@ -79,7 +80,7 @@ export const groupApi = {
   revokeInvite: (group: string, code: string) => request<null>('DELETE', `${g(group)}/invites/${encodeURIComponent(code)}`),
   preview: (code: string) => request<InvitePreview>('GET', `/api/groups/join/${encodeURIComponent(code)}`, undefined, quiet),
   joinByCode: (code: string, note?: string) =>
-    request<{ joined?: boolean; pending?: boolean }>('POST', `/api/groups/join/${encodeURIComponent(code)}`, note ? { note } : {}, quiet),
+    request<{ joined?: boolean; pending?: boolean }>('POST', `/api/groups/join/${encodeURIComponent(code)}`, note ? { note } : {}, quiet).finally(tellGroupsChanged),
   requests: (group: string) => request<JoinRequest[]>('GET', `${g(group)}/join-requests`),
   approve: (group: string, name: string, wraps: WrapWire[]) => request<null>('POST', `${g(group)}/join-requests/${encodeURIComponent(name)}/approve`, { wraps }),
   deny: (group: string, name: string) => request<null>('POST', `${g(group)}/join-requests/${encodeURIComponent(name)}/deny`),

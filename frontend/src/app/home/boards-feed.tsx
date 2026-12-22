@@ -14,6 +14,7 @@ import { newsPath } from '@/app/home/news-slug'
 import { NewsPreview } from '@/app/home/news-text'
 import { getSiteNews } from '@/contracts/get-site-news'
 import type { FeedPost } from '@/contracts/model'
+import { olderThan } from '@/infra/tab-return'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -137,7 +138,7 @@ function NewPosts() {
 
 
 export function useSiteNews() {
-  const query = useQuery({ queryKey: ['site-news'], queryFn: getSiteNews })
+  const query = useQuery({ queryKey: ['site-news'], queryFn: getSiteNews, refetchOnWindowFocus: olderThan(60_000) })
   return {
     posts: query.data?.posts ?? [],
     loading: query.isPending && !query.isError,
