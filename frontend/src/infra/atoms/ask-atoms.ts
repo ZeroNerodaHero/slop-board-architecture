@@ -20,3 +20,7 @@ export function closeFriendManager() {
 export function asksChanged() {
   void queryClient.invalidateQueries({ queryKey: ASKS_KEY });
 }
+
+export function asksStale() {
+  void queryClient.invalidateQueries({ queryKey: ASKS_KEY, refetchType: 'none' });
+}
