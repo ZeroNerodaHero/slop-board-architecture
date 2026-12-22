@@ -27,7 +27,7 @@ has_db() {
 case "${1:-}" in
   -h|--help)
     cat <<USAGE
-pull a backup of the data node (database, debug and blog databases, s3 bucket) onto this machine. docs/edge.md
+pull a backup of the data node (database, debug and blog databases, s3 bucket, admin log) onto this machine. docs/edge.md
 
   ./scripts/backup-pull.sh          one backup into $DIR/<date>, keeps $KEEP_DAYS days
   SLOP_BACKUP_HOST=thinkpad         ssh host of the data node (its user runs sudo docker without a password)
@@ -38,6 +38,7 @@ pull a backup of the data node (database, debug and blog databases, s3 bucket) o
                                     with another SLOP_BACKUP_DIR it is not written unless this is set
 
 if it stops after the nodentity dump, the finished dumps stay in $DIR/partial-<date>, latest does not move and it exits non-zero
+if only the admin log cannot be copied, the rest is a complete backup and latest moves, but last-ok does not and it exits non-zero
 USAGE
     exit 0 ;;
   "") ;;
@@ -91,6 +92,25 @@ mark_whole() (
   fi
 )
 
+pull_admin_log() (
+  trap 'exit 130' INT
+  file="$DIR/$stamp/unfinished-admin-audit.tar.gz"
+  for try in 1 2 3; do
+    [ "$try" = 1 ] || sleep 10
+    volumes="$("${SSH[@]}" 'sudo docker volume ls -q && echo end-of-list')" || continue
+    [ "${volumes##*$'\n'}" = end-of-list ] || continue
+    if [[ $'\n'"$volumes"$'\n' != *$'\n'admin_admin-audit$'\n'* ]]; then
+      trap '' PIPE
+      printf 'backup-pull: the node has no admin_admin-audit volume, so there is no admin log to copy\n' >&2 || true
+      exit 0
+    fi
+    "${SSH[@]}" 'sudo docker exec admin-api tar -C /var/lib/admin-audit -cf - .' | gzip -1 > "$file" || continue
+    listed="$(tar -tzf "$file")" && [ -n "$listed" ] || continue
+    mv "$file" "$DIR/$stamp/admin-audit.tar.gz" && exit 0
+  done
+  exit 1
+)
+
 rm -rf "$part"
 mkdir -m 0700 "$part"
 trap keep_finished EXIT
@@ -107,6 +127,17 @@ trap '' TERM INT HUP
 trap - EXIT
 mv "$part" "$DIR/$stamp"
 ln -sfn "$DIR/$stamp" "$DIR/latest"
-mark_whole || true
-find "$DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' -mtime +"$KEEP_DAYS" -exec rm -rf {} +
+pruned=yes
+find "$DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' -mtime +"$KEEP_DAYS" -exec rm -rf {} + || pruned=no
+trap : TERM INT HUP
+admin_log=copied
+pull_admin_log || admin_log=failed
+trap '' TERM INT HUP
+if [ "$admin_log" = copied ]; then
+  mark_whole || true
+else
+  rm -f "$DIR/$stamp/unfinished-admin-audit.tar.gz" || true
+fi
 printf '%s %s\n' "$DIR/$stamp" "$(du -sh "$DIR/$stamp" | cut -f1)"
+[ "$admin_log" = copied ] || die "could not copy the admin log, everything else is in $DIR/$stamp"
+[ "$pruned" = yes ] || die "could not remove every backup older than $KEEP_DAYS days"

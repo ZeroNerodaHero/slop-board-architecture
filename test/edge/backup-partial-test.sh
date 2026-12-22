@@ -36,6 +36,7 @@ case "${*: -1}" in
       tar) echo "tar: ./filer/000123.ldb: No such file or directory" >&2; exit 1 ;;
       stop) : > "$FAKE_COPYING"; exec "$REAL_SLEEP" 5 ;;
     esac ;;
+  *"docker volume ls -q"*) echo end-of-list ;;
   *) echo "unexpected ssh: ${*: -1}" >&2; exit 99 ;;
 esac
 exit 0
