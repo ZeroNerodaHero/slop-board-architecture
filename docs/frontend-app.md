@@ -166,6 +166,17 @@ Attached files live in the tab's memory in `kept-files.ts`, because a saved draf
 their names and thumbs. A file is let go as soon as no open composer shows it and no saved draft
 lists it: after it is removed, refused or posted, or after its draft is deleted.
 
+A send saves the draft first and puts its send key in it (`sendKey` in `drafts.ts`, made by
+`send-key.ts`), so the same draft sent again after a page reload is recognised as the same post.
+The key only counts for the exact words and files it was made for, and for the same choice of
+account or anonymous. A reload loses the quoted post and the voice take, so a draft without them
+still matches. Any edit drops the key, also one that ends in the same words, and the draft goes away
+once the post is known to be saved. The api remembers a key for 24 hours.
+
+A picture uploaded by the send itself still asks to be added again after a reload, but its draft
+keeps the upload id and a hash of the file (`sent`). When the same file is added again and the words
+were not touched, `redo.ts` gives it its old place back, so the send uses the first id and key.
+
 `export function NewThreadDialog`: the new thread box, opened from a board's `new thread` button or
 a file dropped on the board. A native `<dialog>` (a bottom sheet on phones). From 1024px it is
 880px wide and split in two: subject, post, the media tray with its four buttons (add image, add

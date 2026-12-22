@@ -121,6 +121,7 @@ const { MemoryRouter, useLocation } = await import('react-router-dom')
 const { NewThreadDialog } = await import('../src/app/board/compose.tsx')
 const { dropDraft, readDrafts, resumeLater, saveDraft } = await import('../src/app/board/drafts.ts')
 const { keptClip, keptFile } = await import('../src/app/board/kept-files.ts')
+const { letGoKeys } = await import('../src/app/board/send-key.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
@@ -766,3 +767,70 @@ for (const [what, letGo] of [['left alone', null], ['emptied', ''], ['changed', 
     assert.equal(keys[1] === keys[0], letGo === null)
   })
 }
+
+function reloadPage(id: string) {
+  leave()
+  letGoKeys(id)
+  open()
+  resume(id)
+}
+
+for (const autosaved of [false, true]) {
+  test(`a thread sent ${autosaved ? 'after' : 'before'} the autosave keeps its key over a page reload`, async () => {
+    await fill()
+    if (autosaved) await until(() => drafts().length === 1)
+    await start()
+    reloadPage(idOf('hello'))
+    assert.equal(live('thread-text').value, 'first')
+    await start()
+    assert.ok(keys[0])
+    assert.equal(keys[1], keys[0])
+    answer(true)
+    await until(() => board.path === '/board/tech/made')
+    assert.deepEqual(drafts(), [])
+  })
+}
+
+test('a thread emptied and typed again after a lost answer gets a new key over a page reload', async () => {
+  await fill()
+  await until(() => drafts().length === 1)
+  await start()
+  answer(false)
+  await until(() => live('thread-send')['aria-busy'] !== true)
+  type('thread-text', '')
+  type('thread-text', 'first')
+  reloadPage(idOf('hello'))
+  await start()
+  assert.notEqual(keys[1], keys[0])
+  answer(true)
+  await until(() => board.path === '/board/tech/made')
+})
+
+test('a thread sent signed out remembers its upload but still asks for the picture again', async () => {
+  store.set(meAtom, null)
+  await fill()
+  await start()
+  const picture = readDrafts()[0]?.media[0]
+  assert.equal(picture?.id, null)
+  assert.match(picture?.sent?.id ?? '', /^up-/)
+  assert.match(picture?.sent?.print ?? '', /^[0-9a-f]{64}$/)
+  answer(false)
+  await wait(50)
+})
+
+test('a thread keeps its key when another draft is opened while it sends', async () => {
+  saveOther()
+  await fill()
+  await start()
+  const id = idOf('hello')
+  resume('other')
+  answer(false)
+  await wait(700)
+  reloadPage(id)
+  await start()
+  assert.equal(keys[1], keys[0])
+  resume('other')
+  answer(false)
+  await wait(50)
+  assert.equal(readDrafts().find((draft) => draft.id === 'other')?.sendKey, undefined)
+})
