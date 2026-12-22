@@ -4,7 +4,7 @@ import { type GroupRoom, type GroupShield, messageOf } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, type ChatRoom, type SealHooks, serverChat } from '@/infra/atoms/chat-atoms';
 import { reloadRoom, roomAtom } from '@/infra/atoms/room-atoms';
-import { askUnlockOnOpen, forgetUnlockAsk, shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
+import { askUnlockOnOpen, forgetUnlockAsk, shieldConfigAtom, shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { type GroupHold, sealHoldOf } from '@/infra/composer-state';
 import { onEvents } from '@/infra/events';
 import type { GroupChange } from '@/infra/frames';
@@ -298,6 +298,15 @@ function onFact(group: string, change: GroupChange) {
       return;
   }
 }
+
+store.sub(shieldLocksAtom, () => {
+  const group = current;
+  if (!group) return;
+  setGroupKeys(group, 'locked');
+  void cryptoLoad?.then((m) => {
+    if (store.get(shieldStateAtom) !== 'ready') m.close();
+  });
+});
 
 store.sub(roomAtom, sync);
 sync();

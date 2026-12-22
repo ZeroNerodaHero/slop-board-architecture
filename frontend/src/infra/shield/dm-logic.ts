@@ -21,6 +21,20 @@ export const PRIVATE_PREVIEW = 'private message';
 export const NO_MEDIA = 'no media in private chats yet';
 export const KEYS_CHANGED = 'keys changed. tap send again';
 
+const OPENED = ['reply', 'mentions', 'sizes', 'video', 'audio', 'embed', 'sealedMedia', 'skew'] as const;
+
+type Openable = { text: string; images: string[]; sealed?: unknown; lock?: SealedState; reply?: { id: number | string; gone?: boolean } | null; quotes?: number | string } & { [K in (typeof OPENED)[number]]?: unknown };
+
+export function lockedLine<T extends Openable>(line: T): T {
+  if (!line.sealed || (line.lock !== 'ok' && line.lock !== 'pending')) return line;
+  const out: T = { ...line, text: '', images: [], lock: 'locked' };
+  for (const key of OPENED) delete out[key];
+  if (line.reply && !line.reply.gone) out.quotes = line.reply.id;
+  return out;
+}
+
+export const lockedLines = <T extends Openable>(lines: T[]): T[] => (lines.some((l) => lockedLine(l) !== l) ? lines.map(lockedLine) : lines);
+
 export const isNotice = (x: unknown): x is DmNotice => x === 'shield_on' || x === 'shield_off' || x === 'shield_nudge';
 
 export const OPTIN_SUBTEXT = 'private dms';

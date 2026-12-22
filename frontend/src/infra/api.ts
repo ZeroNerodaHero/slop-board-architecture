@@ -73,6 +73,7 @@ export interface DmLine {
   skew?: boolean;
   sealedMedia?: SealedMedia;
   embedHidden?: boolean;
+  quotes?: number;
 }
 
 export interface DmShield {

@@ -11,6 +11,7 @@ export type ShieldState = 'hidden' | 'unsupported' | 'off' | 'locked' | 'ready';
 export const shieldConfigAtom = atom<ShieldConfig | null>(null);
 export const shieldMeAtom = atom<ShieldMe | null>(null);
 export const shieldStateAtom = atom<ShieldState>('hidden');
+export const shieldLocksAtom = atom(0);
 export const logoutWarningAtom = atom(false);
 export const shieldDmsAtom = atom((get) => {
   const config = get(shieldConfigAtom);

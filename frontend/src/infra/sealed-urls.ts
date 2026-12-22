@@ -51,6 +51,14 @@ export function holdSealed(id: string, open: () => Promise<SealedOpen>): Promise
   return h.open;
 }
 
+export function forgetSealed() {
+  for (const h of held.values()) {
+    if (h.drop !== null) clearTimeout(h.drop);
+    release(h);
+  }
+  held.clear();
+}
+
 export function dropSealed(id: string) {
   const h = held.get(id);
   if (!h) return;

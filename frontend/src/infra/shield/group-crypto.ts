@@ -263,7 +263,37 @@ async function openOne(group: string, o: Open, line: ChatLine): Promise<Partial<
   return shownOf(group, o.sid, line, opened.inner, from);
 }
 
-const opening = new Set<string>();
+const unlessLocked = (shown: Partial<ChatLine>): Partial<ChatLine> => (store.get(shieldStateAtom) === 'ready' ? shown : { lock: 'locked' });
+
+const opening = new Map<string, Promise<void>>();
+
+function openShut(group: string, o: Open, line: ChatLine): Promise<void> {
+  const key = `${group}:${line.id}`;
+  const going = opening.get(key);
+  if (going) return going;
+  const work = (async () => {
+    await openQuoted(group, o, line).catch(() => undefined);
+    const shown = unlessLocked(await openOne(group, o, line).catch((): Partial<ChatLine> => ({ lock: 'bad' })));
+    if (open !== o) return;
+    serverChat(group).patchLine(line.channel ?? null, line.id, (l) => {
+      const next = { ...l, ...shown };
+      if (next.lock !== 'locked') delete next.quotes;
+      return next;
+    });
+  })().finally(() => opening.delete(key));
+  opening.set(key, work);
+  return work;
+}
+
+async function openQuoted(group: string, o: Open, { id, quotes, channel }: ChatLine): Promise<void> {
+  if (!quotes || !channel || rowOf(quotes) >= rowOf(id)) return;
+  const there = store.get(serverChat(group).linesAtom).find((l) => l.id === quotes);
+  if (there?.lock === 'ok') return;
+  if (there?.sealed) return openShut(group, o, there);
+  const { lines } = await groupApi.lines(group, channel, { around: quotes, limit: 1 });
+  const line = lines.filter(isSealedLine).map(lineOf).find((l) => l.id === quotes);
+  if (line) await openOne(group, o, line);
+}
 
 export async function openLines(group: string, lines: ChatLine[]): Promise<void> {
   const chat = serverChat(group);
@@ -278,16 +308,7 @@ export async function openLines(group: string, lines: ChatLine[]): Promise<void>
       chat.patchLine(line.channel ?? null, line.id, (l) => ({ ...l, lock: 'bad' }));
       continue;
     }
-    const key = `${group}:${line.id}`;
-    if (opening.has(key)) continue;
-    opening.add(key);
-    try {
-      const shown = await openOne(group, o, line).catch((): Partial<ChatLine> => ({ lock: 'bad' }));
-      if (open !== o) continue;
-      chat.patchLine(line.channel ?? null, line.id, (l) => ({ ...l, ...shown }));
-    } finally {
-      opening.delete(key);
-    }
+    if (!opening.has(`${group}:${line.id}`)) await openShut(group, o, line);
   }
 }
 
@@ -338,7 +359,8 @@ export async function send(group: string, channel: string, text: string, reply: 
       const line = lineOf(answer);
       const cache = shieldCacheKey();
       if (cache) await cachePut(cache, placeOf(o.sid), { id: rowOf(line.id), from: signer.userId, at: line.at, mid: midOf(answer.sealed) ?? wire.mid, inner }).catch(() => undefined);
-      serverChat(group).addSealed(channel, { ...line, ...(await shownOf(group, o.sid, line, inner, signer.userId)) });
+      const shown = await shownOf(group, o.sid, line, inner, signer.userId);
+      serverChat(group).addSealed(channel, { ...line, ...unlessLocked(shown) });
       return null;
     } catch (err) {
       if (!(err instanceof ApiError) || err.status !== 409) return messageOf(err);
