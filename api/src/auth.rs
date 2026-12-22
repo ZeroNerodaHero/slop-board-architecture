@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::{presence, profile, unique_violation, valid_name, ApiError, ApiResult, AppState};
 
 const COOKIE: &str = "login";
-const LOGIN_DAYS: i64 = 30;
+pub(crate) const LOGIN_DAYS: i64 = 30;
 const RENAME_DAYS: i64 = 30;
 const HOLD_DAYS: i64 = 30;
 const MIN_PASSWORD_CHARS: usize = 8;
@@ -219,12 +219,21 @@ pub(crate) async fn open_login(db: &PgPool, account: &Account) -> Result<String,
     Ok(token)
 }
 
-pub(crate) async fn sign_in(s: &AppState, headers: &HeaderMap, account: &Account) -> Result<String, sqlx::Error> {
-    let token = open_login(&s.db, account).await?;
-    if let Err(e) = crate::boards::claim_asks(&s.db, headers, account).await {
-        log::warn!("{}: friend asks not claimed: {}", account.name, e.message());
-    }
-    Ok(token)
+pub(crate) struct SignedIn {
+    pub(crate) login: String,
+    pub(crate) guest: String,
+}
+
+pub(crate) async fn sign_in(s: &AppState, headers: &HeaderMap, account: &Account) -> Result<SignedIn, sqlx::Error> {
+    let login = set_cookie(&open_login(&s.db, account).await?);
+    let kept = match crate::boards::claim_asks(&s.db, headers, account).await {
+        Ok(kept) => kept,
+        Err(e) => {
+            log::warn!("{}: friend asks not claimed: {}", account.name, e.message());
+            None
+        }
+    };
+    Ok(SignedIn { login, guest: kept.unwrap_or_else(|| CLEAR_BOARD_POSTER.to_owned()) })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -421,8 +430,10 @@ fn with_cookie(status: StatusCode, cookie: String, body: Value) -> Response {
     res
 }
 
+const CLEAR_BOARD_POSTER: &str = "board_poster=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax";
+
 pub(crate) fn clear_board_poster() -> HeaderValue {
-    HeaderValue::from_static("board_poster=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax")
+    HeaderValue::from_static(CLEAR_BOARD_POSTER)
 }
 
 pub(crate) async fn limit_signup(s: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
@@ -454,10 +465,10 @@ async fn signup(State(s): State<AppState>, headers: HeaderMap, body: Result<Json
         return Err(name_taken());
     };
     let me = Account { id, name };
-    let token = sign_in(&s, &headers, &me).await?;
+    let signed = sign_in(&s, &headers, &me).await?;
     crate::ip_bans::seen(&s.db, &s.redis, me.id, &client_ip(&headers));
     log::info!("{}: signed up", me.name);
-    Ok(with_cookie(StatusCode::CREATED, set_cookie(&token), json!({ "id": me.id, "name": me.name })))
+    Ok(with_cookie(StatusCode::CREATED, signed.login, json!({ "id": me.id, "name": me.name })))
 }
 
 async fn login(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<Credentials>, JsonRejection>) -> Result<Response, ApiError> {
@@ -494,10 +505,10 @@ async fn login(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<
     }
     let _: () = s.redis.clone().del(&name_key).await?;
     let me = Account { id, name };
-    let token = sign_in(&s, &headers, &me).await?;
+    let signed = sign_in(&s, &headers, &me).await?;
     crate::ip_bans::seen(&s.db, &s.redis, me.id, &ip);
     log::info!("{}: logged in", me.name);
-    Ok(with_cookie(StatusCode::OK, set_cookie(&token), json!({ "id": me.id, "name": me.name })))
+    Ok(with_cookie(StatusCode::OK, signed.login, json!({ "id": me.id, "name": me.name })))
 }
 
 async fn logout(State(s): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {

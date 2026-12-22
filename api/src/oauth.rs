@@ -827,10 +827,10 @@ async fn callback(State(s): State<AppState>, Path(slug): Path<String>, Query(q):
             log::info!("{}: logged in with {} in the browser, for the app", account.name, p.slug());
             return hand_off(&s, desktop, HandoffKind::Login { user_id: account.id }, p).await;
         }
-        let token = auth::sign_in(&s, &headers, &account).await?;
+        let signed = auth::sign_in(&s, &headers, &account).await?;
         crate::ip_bans::seen(&s.db, &s.redis, account.id, &auth::client_ip(&headers));
         log::info!("{}: logged in with {}", account.name, p.slug());
-        return Ok(redirect_with(&page_url("done", p.slug()), &[gone_cookie(STATE_COOKIE), auth::set_cookie(&token)]));
+        return Ok(redirect_with(&page_url("done", p.slug()), &[gone_cookie(STATE_COOKIE), signed.login, signed.guest]));
     }
 
     let token = random_hex();
@@ -891,10 +891,10 @@ async fn handoff(State(s): State<AppState>, headers: HeaderMap, body: Result<Jso
             let row: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE id = $1").bind(user_id).fetch_optional(&s.db).await?;
             let Some((id, name)) = row else { return Err(handoff_gone()) };
             let account = Account { id, name };
-            let token = auth::sign_in(&s, &headers, &account).await?;
+            let signed = auth::sign_in(&s, &headers, &account).await?;
             crate::ip_bans::seen(&s.db, &s.redis, account.id, &auth::client_ip(&headers));
             log::info!("{}: logged in with {} in the app", account.name, p.slug());
-            Ok(with_cookies(Json(json!({ "next": "done" })).into_response(), &[auth::set_cookie(&token)]))
+            Ok(with_cookies(Json(json!({ "next": "done" })).into_response(), &[signed.login, signed.guest]))
         }
         HandoffKind::Signup { token } => {
             let alive: bool = redis::cmd("EXISTS").arg(signup_key(&token)).query_async(&mut s.redis.clone()).await?;
@@ -948,11 +948,11 @@ async fn signup_finish(State(s): State<AppState>, headers: HeaderMap, body: Resu
     let id = create_account(&s.db, &name, p, &n.provider_user_id, &shown).await?;
     let _: () = redis::cmd("DEL").arg(signup_key(&token)).query_async(&mut s.redis.clone()).await?;
     let me = Account { id, name };
-    let login = auth::sign_in(&s, &headers, &me).await?;
+    let signed = auth::sign_in(&s, &headers, &me).await?;
     crate::ip_bans::seen(&s.db, &s.redis, me.id, &auth::client_ip(&headers));
     log::info!("{}: signed up with {}", me.name, p.slug());
     let mut res = (StatusCode::CREATED, Json(json!({ "id": me.id, "name": me.name }))).into_response();
-    for c in [auth::set_cookie(&login), gone_cookie(SIGNUP_COOKIE)] {
+    for c in [signed.login, signed.guest, gone_cookie(SIGNUP_COOKIE)] {
         if let Ok(v) = HeaderValue::from_str(&c) {
             res.headers_mut().append(header::SET_COOKIE, v);
         }

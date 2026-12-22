@@ -3262,22 +3262,24 @@ fn asked_of(hashes: &[Vec<u8>], me: Option<Uuid>, to_hash: &[u8], to_user: Optio
     }
 }
 
-pub(crate) async fn claim_asks(db: &sqlx::PgPool, headers: &HeaderMap, me: &Account) -> Result<(), ApiError> {
-    if read_poster_cookie(headers).is_none() {
-        return Ok(());
-    }
-    let Some(guest) = poster_from(headers, None, false)? else { return Ok(()) };
-    let owner = auth::whoami_readonly(db, headers).await?.map_or(me.id, |before| before.id);
+pub(crate) async fn claim_asks(db: &sqlx::PgPool, headers: &HeaderMap, me: &Account) -> Result<Option<String>, ApiError> {
+    let Some(token) = read_poster_cookie(headers) else { return Ok(None) };
+    let guest = poster_digest(&key_env("BOARD_POSTER_KEY")?, "anon", &token);
+    let owner = match auth::cookie_token(headers) {
+        None => Some(me.id),
+        Some(_) => auth::whoami_readonly(db, headers).await?.map(|before| before.id),
+    };
+    let Some(owner) = owner else { return Ok(None) };
     sqlx::query(
         "UPDATE board_anon_requests SET to_user = $2
          WHERE to_hash = $1 AND status = 'pending' AND to_user IS NULL AND from_user IS DISTINCT FROM $2
            AND NOT EXISTS (SELECT 1 FROM board_anon_requests o WHERE o.to_hash = $1 AND o.to_user <> $2)",
     )
-    .bind(&guest.hash)
+    .bind(&guest)
     .bind(owner)
     .execute(db)
     .await?;
-    Ok(())
+    Ok((owner == me.id).then(|| format!("board_poster={token}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Lax", auth::LOGIN_DAYS * 86400)))
 }
 
 async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, post_id)): Path<(String, String, i64)>, Me(me): Me) -> Result<Response, ApiError> {
@@ -3392,12 +3394,13 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     let Some(from) = from else { return Err(coded(StatusCode::CONFLICT, "they have no account", "no_account")) };
     let mut tx = s.db.begin().await?;
     let taken: Option<(Vec<u8>, Vec<u8>, Option<Uuid>)> = sqlx::query_as(
-        "UPDATE board_anon_requests SET status = 'accepted'
-         WHERE id = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $2::int)
+        "UPDATE board_anon_requests SET status = 'accepted', to_user = $3
+         WHERE id = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $2::int) AND (to_user IS NULL OR to_user = $3)
          RETURNING from_hash, to_hash, to_user",
     )
     .bind(id)
     .bind(ASK_DAYS as i32)
+    .bind(me.id)
     .fetch_optional(&mut *tx)
     .await?;
     let Some((from_hash, to_hash, to_user)) = taken else { return Err(if stale_ask(&s, id).await? { ask_expired() } else { not_pending() }) };
@@ -5377,6 +5380,27 @@ mod tests {
         assert_eq!(owner(held).await, Some(one.id), "switching accounts leaves it with the one signed in before");
         assert!(switching.waiting().await.is_empty());
 
+        for ended in ["revoked", "switched"] {
+            let (mut shared, held) = Browser::guest(&base);
+            let old = crate::oauth::tests::app_login(&s, one.id).await;
+            assert_eq!(shared.post("/api/oauth/handoff", old).await.0, StatusCode::OK);
+            let late = ask_guest(&db, tid, if ended == "revoked" { 8 } else { 9 }, &asker, &held).await;
+            assert_eq!(shared.waiting().await.iter().filter(|id| **id == late.to_string()).count(), 1, "a provider sign-in still sees a later ask");
+            if ended == "revoked" {
+                sqlx::query("DELETE FROM logins WHERE user_id = $1").bind(one.id).execute(&db).await.unwrap();
+            }
+            let (mut by_password, mut by_provider) = (shared.clone(), shared);
+            by_password.login(&second).await;
+            let next = crate::oauth::tests::app_login(&s, two.id).await;
+            assert_eq!(by_provider.post("/api/oauth/handoff", next).await.0, StatusCode::OK);
+            for (way, browser) in [("password", &mut by_password), ("provider", &mut by_provider)] {
+                assert!(!browser.jar.contains_key("board_poster"), "{ended}, {way}: the guest cookie does not follow the next account");
+                assert!(!browser.waiting().await.contains(&late.to_string()), "{ended}, {way}");
+                assert_eq!(browser.accept(late).await, StatusCode::FORBIDDEN, "{ended}, {way}");
+            }
+            assert_eq!(owner(late).await, (ended == "switched").then_some(one.id), "{ended}");
+        }
+
         let (racing, raced) = Browser::guest(&base);
         let raced = ask_guest(&db, tid, 7, &asker, &raced).await;
         let (mut a, mut b) = (racing.clone(), racing);
@@ -5386,6 +5410,35 @@ mod tests {
         assert!([Some(one.id), Some(two.id)].contains(&owner(raced).await));
 
         drop_people(&db, tid, &[first, second, asker.name.clone(), format!("ownb{run}")]).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_accepting_loses_to_an_account_that_claimed_the_ask_first() {
+        board_keys();
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let other_db = crate::auth::tests::test_db().await;
+        let tid = anon_thread(&db, "rac").await;
+        let (asker, holder) = two_people(&db, "rac").await;
+        let claimer = crate::auth::tests::row(&db, &format!("racc{}", std::process::id()), None).await;
+        let token = mint_cookie().0;
+        let guest = poster_from(&poster_cookie(&token), None, false).unwrap().unwrap().hash;
+        let id = ask_guest(&db, tid, 1, &asker, &guest).await;
+
+        let mut tx = other_db.begin().await.unwrap();
+        sqlx::query("UPDATE board_anon_requests SET to_user = $2 WHERE id = $1").bind(id).bind(claimer).execute(&mut *tx).await.unwrap();
+        let accepting = tokio::spawn(anon_accept(State(s.clone()), poster_cookie(&token), Path(id), Me(Some(holder.clone()))));
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!accepting.is_finished());
+        tx.commit().await.unwrap();
+        assert_eq!(accepting.await.unwrap().unwrap_err().status(), StatusCode::CONFLICT);
+        assert!(!crate::follows::friends(&db, asker.id, holder.id).await.unwrap());
+        let row: (String, Option<Uuid>) = sqlx::query_as("SELECT status, to_user FROM board_anon_requests WHERE id = $1").bind(id).fetch_one(&db).await.unwrap();
+        assert_eq!(row, ("pending".to_owned(), Some(claimer)));
+
+        drop_anon_thread(&db, tid).await;
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![asker.id, holder.id, claimer]).execute(&db).await.unwrap();
     }
 
     #[tokio::test]
