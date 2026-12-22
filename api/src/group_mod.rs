@@ -787,22 +787,33 @@ fn channel_list(raw: &[String]) -> Result<Vec<String>, ApiError> {
     Ok(channels)
 }
 
-async fn kept_channels(s: &AppState, group: &str, me: &Shaper, who: uuid::Uuid, raw: &[String]) -> Result<Vec<String>, ApiError> {
-    let mut channels = channel_list(raw)?;
+async fn kept_channels(s: &AppState, group: &str, me: &Shaper, who: uuid::Uuid, raw: &[String]) -> Result<Vec<(String, uuid::Uuid)>, ApiError> {
+    let channels = channel_list(raw)?;
     if channels.is_empty() {
-        return Ok(channels);
+        return Ok(Vec::new());
     }
-    let sql = format!("SELECT c.name, c.home, {} FROM channels c WHERE c.server = $1 AND c.name = ANY($4)", groups::sees_sql("$2", "$3"));
-    let found: Vec<(String, bool, bool)> = sqlx::query_as(&sql).bind(group).bind(who).bind(me.admin).bind(&channels).fetch_all(&s.db).await?;
-    for name in &channels {
-        match found.iter().find(|(n, _, _)| n == name) {
-            Some((_, true, _)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("#{name} is everyone's"))),
-            Some((_, false, true)) => {}
+    let sql = format!("SELECT c.name, c.uid, c.home, {} FROM channels c WHERE c.server = $1 AND c.name = ANY($4)", groups::sees_sql("$2", "$3"));
+    let found: Vec<(String, uuid::Uuid, bool, bool)> = sqlx::query_as(&sql).bind(group).bind(who).bind(me.admin).bind(&channels).fetch_all(&s.db).await?;
+    let mut kept = Vec::with_capacity(channels.len());
+    for name in channels {
+        match found.iter().find(|(n, ..)| *n == name) {
+            Some((_, _, true, _)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("#{name} is everyone's"))),
+            Some((_, uid, false, true)) => kept.push((name, *uid)),
             _ => return Err(ApiError::new(StatusCode::NOT_FOUND, format!("no such channel: {name}"))),
         }
     }
-    channels.sort();
-    Ok(channels)
+    kept.sort();
+    Ok(kept)
+}
+
+async fn hold_channels(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &str, channels: &[(String, uuid::Uuid)]) -> Result<(), ApiError> {
+    let uids: Vec<uuid::Uuid> = channels.iter().map(|(_, uid)| *uid).collect();
+    let held: Vec<(String, uuid::Uuid)> =
+        sqlx::query_as("SELECT name, uid FROM channels WHERE server = $1 AND uid = ANY($2) ORDER BY uid FOR KEY SHARE").bind(group).bind(&uids).fetch_all(&mut **tx).await?;
+    match channels.iter().find(|channel| !held.contains(channel)) {
+        Some((name, _)) => Err(ApiError::new(StatusCode::NOT_FOUND, format!("no such channel: {name}"))),
+        None => Ok(()),
+    }
 }
 
 async fn keep_channels(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &str, id: uuid::Uuid, channels: &[String]) -> Result<(), sqlx::Error> {
@@ -870,6 +881,8 @@ async fn create_role(
     let Some(id) = add_role(&mut tx, &group, &name, &color, perms, cooldown).await? else {
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     };
+    hold_channels(&mut tx, &group, &channels).await?;
+    let channels: Vec<String> = channels.into_iter().map(|(name, _)| name).collect();
     keep_channels(&mut tx, &group, id, &channels).await?;
     tx.commit().await?;
     log::info!("{}: role {name} in {group}", who.name);
@@ -3304,6 +3317,51 @@ mod tests {
         let now = k.all_kept().await.into_iter().filter(|(channel, _)| channel == "staff").map(|(_, role)| role).collect::<Vec<_>>();
         k.done().await;
         assert_eq!((status, now), (StatusCode::NOT_FOUND, kept));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_new_role_keeps_only_the_channel_it_was_made_for() {
+        let k = keeps("rnc").await;
+        let known: Vec<uuid::Uuid> = k.roles.values().copied().collect();
+        let mut wrong = Vec::new();
+        for (what, group_held, changes) in [
+            ("renamed", false, vec!["UPDATE channels SET name = 'moved' WHERE server = $1 AND name = 'staff'"]),
+            ("deleted", false, vec!["DELETE FROM channels WHERE server = $1 AND name = 'staff'"]),
+            ("renamed before the group is free", true, vec!["UPDATE channels SET name = 'moved' WHERE server = $1 AND name = 'staff'"]),
+            ("deleted before the group is free", true, vec!["DELETE FROM channels WHERE server = $1 AND name = 'staff'"]),
+            ("replaced by a new one", true, vec!["DELETE FROM channels WHERE server = $1 AND name = 'staff'", "INSERT INTO channels (server, name) VALUES ($1, 'staff')"]),
+            (
+                "replaced by another one",
+                true,
+                vec!["UPDATE channels SET name = 'moved' WHERE server = $1 AND name = 'staff'", "UPDATE channels SET name = 'staff' WHERE server = $1 AND name = 'both'"],
+            ),
+        ] {
+            sqlx::query("DELETE FROM channels WHERE server = $1 AND NOT home").bind(&k.group).execute(&k.db).await.unwrap();
+            sqlx::query("DELETE FROM roles WHERE group_name = $1 AND name = 'made'").bind(&k.group).execute(&k.db).await.unwrap();
+            sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'staff'), ($1, 'both')").bind(&k.group).execute(&k.db).await.unwrap();
+            sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'staff', $2), ($1, 'both', $2)").bind(&k.group).bind(k.roles["staff"]).execute(&k.db).await.unwrap();
+            let mut hold = k.db.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+            if group_held {
+                hold_keeps(&mut hold, &k.group).await.unwrap();
+            }
+            for change in changes {
+                sqlx::query(change).bind(&k.group).execute(&mut *hold).await.unwrap();
+            }
+            let release = async {
+                k.waiting(holder, 1).await;
+                hold.commit().await.unwrap();
+            };
+            let ((status, said), ()) = tokio::join!(k.send("POST", "owner", "/roles", json!({ "name": "made", "color": "#ffffff", "channels": ["staff"] })), release);
+            let made: i64 = sqlx::query_scalar("SELECT count(*) FROM roles WHERE group_name = $1 AND name = 'made'").bind(&k.group).fetch_one(&k.db).await.unwrap();
+            let strays: Vec<String> = k.all_kept().await.into_iter().filter(|(_, role)| !known.contains(role)).map(|(channel, _)| channel).collect();
+            if (status, said["error"].as_str(), made) != (StatusCode::NOT_FOUND, Some("no such channel: staff"), 0) || !strays.is_empty() {
+                wrong.push(format!("{what}: {status} {}, {made} made, kept on {strays:?}", said["error"]));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[tokio::test]
