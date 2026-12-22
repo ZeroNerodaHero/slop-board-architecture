@@ -2797,9 +2797,12 @@ async fn live_verify(app: &App, version: &str) -> Result<(), String> {
 }
 
 async fn live_get(client: &reqwest::Client, base: &str, path: &str) -> Result<reqwest::Response, String> {
-    let res = client.get(format!("{base}{path}")).send().await.map_err(|e| format!("{path} {}", error_text(&e)))?;
+    let res = client.get(format!("{base}{path}?fresh={:032x}", rand::random::<u128>())).send().await.map_err(|e| format!("{path} {}", error_text(&e)))?;
     if res.status().as_u16() != 200 {
         return Err(format!("{path} answered {}", res.status().as_u16()));
+    }
+    if res.headers().get("x-edge-cache").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"STALE")) {
+        return Err(format!("{path} answered an old copy"));
     }
     Ok(res)
 }
@@ -5672,6 +5675,70 @@ mod tests {
         assert_eq!(app.slots.live_status()["status"].as_str(), Some("rolled back v902 to v901 (/news answered 502)"));
         assert_eq!(fake.lock().unwrap().live, "v901");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[derive(Default)]
+    struct EdgeCached {
+        broken: bool,
+        kept: HashSet<String>,
+        asked: Vec<String>,
+    }
+
+    async fn edge_cached_site(edge: Arc<std::sync::Mutex<EdgeCached>>) -> String {
+        let answer = move |uri: axum::http::Uri| {
+            let edge = edge.clone();
+            async move {
+                let mut e = edge.lock().unwrap();
+                e.asked.push(uri.to_string());
+                let body = if uri.path() == "/api/health" { json!({ "ok": true, "build_version": "v902" }) } else { json!({ "boards": [{ "slug": "b" }] }) };
+                if !uri.path().starts_with("/api/") || uri.path() == "/api/health" {
+                    return Json(body).into_response();
+                }
+                let kept = e.kept.contains(&uri.to_string());
+                if e.broken && !kept {
+                    return (StatusCode::INTERNAL_SERVER_ERROR, [("x-edge-cache", "MISS")]).into_response();
+                }
+                let from = if e.broken { "STALE" } else if kept { "EXPIRED" } else { "MISS" };
+                e.kept.insert(uri.to_string());
+                ([("x-edge-cache", from)], Json(body)).into_response()
+            }
+        };
+        serve(Router::new().fallback(answer)).await
+    }
+
+    #[tokio::test]
+    async fn a_broken_api_behind_the_edge_cache_fails_the_live_check() {
+        let edge = Arc::new(std::sync::Mutex::new(EdgeCached::default()));
+        let base = edge_cached_site(edge.clone()).await;
+        for path in ["/api/news", "/api/boards", "/api/boards/b/threads"] {
+            assert_eq!(reqwest::get(format!("{base}{path}")).await.unwrap().status(), 200);
+        }
+        let client = quick(false);
+        let mut app = gated(Gate::new());
+        Arc::get_mut(&mut app.cfg).unwrap().live = LiveCfg { on: true, beta_url: String::new(), live_url: base.clone(), every: LIVE_EVERY, settle: Duration::ZERO, tries: 2 };
+        for _ in 0..3 {
+            assert_eq!(live_verify(&app, "v902").await, Ok(()), "a healthy site passes every time");
+        }
+        edge.lock().unwrap().broken = true;
+        let visitor = reqwest::get(format!("{base}/api/boards")).await.unwrap();
+        assert_eq!((visitor.status().as_u16(), visitor.headers()["x-edge-cache"].to_str().unwrap()), (200, "STALE"), "a visitor still gets the old copy");
+        assert_eq!(live_verify(&app, "v902").await, Err("/api/news answered 500".into()));
+        assert_eq!(live_get(&client, &base, "/api/boards").await.map(|_| ()), Err("/api/boards answered 500".into()));
+        assert_eq!(live_get(&client, &base, "/api/boards/b/threads").await.map(|_| ()), Err("/api/boards/b/threads answered 500".into()));
+        edge.lock().unwrap().broken = false;
+        assert_eq!(live_verify(&app, "v902").await, Ok(()));
+        let asked: Vec<String> = edge.lock().unwrap().asked.iter().filter(|u| u.contains('?')).cloned().collect();
+        assert_eq!(asked.iter().collect::<HashSet<_>>().len(), asked.len(), "no address is asked for twice");
+    }
+
+    #[tokio::test]
+    async fn an_old_copy_from_the_edge_cache_fails_the_live_check() {
+        for (from, want) in [("STALE", Err("/api/boards answered an old copy".to_owned())), ("stale", Err("/api/boards answered an old copy".to_owned())), ("MISS", Ok(())), ("HIT", Ok(())), ("EXPIRED", Ok(())), ("UPDATING", Ok(())), ("REVALIDATED", Ok(())), ("BYPASS", Ok(()))] {
+            let base = serve(Router::new().route("/api/boards", get(move || async move { ([("x-edge-cache", from)], Json(json!({}))) }))).await;
+            assert_eq!(live_get(&quick(false), &base, "/api/boards").await.map(|_| ()), want, "{from}");
+        }
+        let base = serve(Router::new().route("/api/boards", get(|| async { Json(json!({})) }))).await;
+        assert_eq!(live_get(&quick(false), &base, "/api/boards").await.map(|_| ()), Ok(()), "no cache in front, as on beta");
     }
 
     #[tokio::test]
