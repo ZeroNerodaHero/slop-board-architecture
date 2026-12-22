@@ -246,6 +246,7 @@ export class ChatRoom {
   private olderBusy = false;
   private noMoreOlder = false;
   private olderRetryAt = 0;
+  private readCap = MAX_LOADED;
   private pinned = false;
   private savedTail: ChatLine[] | null = null;
   private behind = 0;
@@ -764,7 +765,7 @@ export class ChatRoom {
   putSealed(channel: string, lines: ChatLine[], next?: string | null) {
     const plainGone = next !== undefined && next !== null;
     if (next !== undefined) this.sealNext.set(channel, next);
-    const fold = (have: ChatLine[], cap = KEEP_LINES) => mergeLines(plainGone ? have.filter((l) => l.sealed) : have, lines, cap);
+    const fold = (have: ChatLine[], cap = KEEP_LINES) => this.merge(channel, plainGone ? have.filter((l) => l.sealed) : have, lines, cap);
     if (channel !== this.channel) {
       this.tails.set(channel, fold(this.tails.get(channel) ?? []));
       return;
@@ -775,6 +776,19 @@ export class ChatRoom {
 
   private shownCap(): number {
     return this.following ? KEEP_LINES : Infinity;
+  }
+
+  private merge(channel: string, have: ChatLine[], more: ChatLine[], cap = KEEP_LINES): ChatLine[] {
+    return more.length === 0 ? have : this.trim(channel, mergeLines(have, more), cap);
+  }
+
+  private trim(channel: string, lines: ChatLine[], cap: number): ChatLine[] {
+    const cut = lines.length - cap;
+    if (cut <= 0) return lines;
+    const kept = lines.slice(cut);
+    const oldest = kept.find((l) => l.sealed);
+    if (this.seal && oldest && lines.slice(0, cut).some((l) => l.sealed)) this.sealNext.set(channel, oldest.id);
+    return kept;
   }
 
   private showMerged(lines: ChatLine[]) {
@@ -1145,17 +1159,17 @@ export class ChatRoom {
       const apart = first !== undefined && last !== undefined && compareIds(first, last) > 0;
       const near = apart ? tail.filter((line) => line.sealed || compareIds(line.id, first) >= 0) : tail;
       if (first !== undefined) this.seams.delete(name);
-      if (name !== this.channel) this.tails.set(name, mergeLines(near, fresh));
-      else if (this.pinned && this.savedTail) this.savedTail = mergeLines(near, fresh);
+      if (name !== this.channel) this.tails.set(name, this.merge(name, near, fresh));
+      else if (this.pinned && this.savedTail) this.savedTail = this.merge(name, near, fresh);
       else if (apart && !this.following) {
-        this.pin(mergeLines(near, fresh));
+        this.pin(this.merge(name, near, fresh));
         store.set(
           this.linesAtom,
           tail.filter((line) => line.sealed || compareIds(line.id, last) <= 0)
         );
       } else {
         if (this.following) this.scrollPlan = 'bottom';
-        this.showMerged(mergeLines(near, fresh, this.shownCap()));
+        this.showMerged(this.merge(name, near, fresh, this.shownCap()));
       }
       this.dropDeleted(name, fresh, asked?.held.get(name));
     }
@@ -1245,9 +1259,7 @@ export class ChatRoom {
       this.tails.set(name, putInOrder(tail, line));
       return;
     }
-    const next = tail.length >= KEEP_LINES ? tail.slice(tail.length - KEEP_LINES + 1) : tail.slice();
-    next.push(line);
-    this.tails.set(name, next);
+    this.tails.set(name, this.trim(name, [...tail, line], KEEP_LINES));
   }
 
   private sendSince() {
@@ -1289,7 +1301,12 @@ export class ChatRoom {
     this.follow(true);
   }
 
+  private keepLoaded() {
+    this.readCap = store.get(this.linesAtom).length + MAX_LOADED;
+  }
+
   private follow(on: boolean) {
+    if (this.following && !on) this.keepLoaded();
     this.following = on;
     store.set(this.pausedAtom, this.pinned || !on);
     if (!on || this.pinned || this.behind === 0) return;
@@ -1329,12 +1346,13 @@ export class ChatRoom {
     if (!name || all.length === 0 || this.olderBusy || this.noMoreOlder || Date.now() < this.olderRetryAt) return;
     this.olderBusy = true;
     try {
-      if (cursor && this.seal) {
+      if (cursor && this.seal && !this.pinned) {
         const page = await this.seal.older(this.channel, cursor);
-        if (this.httpRoom() !== name) return;
+        if (this.httpRoom() !== name || this.sealNext.get(this.channel) !== cursor) return;
         this.sealNext.set(this.channel, page.next);
-        this.scrollPlan = 'keep';
+        if (!this.pinned) this.scrollPlan = 'keep';
         this.putSealed(this.channel, page.lines);
+        this.keepLoaded();
         return;
       }
       const lines = await chatGet(oldest ? `/chat/${chatPath(name)}/before?id=${encodeURIComponent(oldest.id)}` : latestPath(name));
@@ -1346,6 +1364,7 @@ export class ChatRoom {
       if (older.length === 0) return;
       this.scrollPlan = 'keep';
       store.set(this.linesAtom, older.concat(store.get(this.linesAtom)));
+      this.keepLoaded();
     } catch (err) {
       this.olderRetryAt = Date.now() + OLDER_RETRY_MS;
       this.showNotice(err instanceof Error ? err.message : 'could not load older lines');
@@ -1432,8 +1451,7 @@ export class ChatRoom {
         this.savedTail = putInOrder(this.savedTail, line);
         return;
       }
-      this.savedTail.push(line);
-      if (this.savedTail.length > MAX_LOADED) this.savedTail.splice(0, this.savedTail.length - MAX_LOADED);
+      this.savedTail = this.trim(this.channel, [...this.savedTail, line], MAX_LOADED);
       this.behind += 1;
       store.set(this.behindAtom, this.behind);
       return;
@@ -1444,10 +1462,8 @@ export class ChatRoom {
       store.set(this.linesAtom, putInOrder(lines, line));
       return;
     }
-    const cap = this.following ? KEEP_LINES : MAX_LOADED;
-    const next = lines.length >= cap ? lines.slice(lines.length - cap + 1) : lines.slice();
-    if (next.length < lines.length) this.noMoreOlder = false;
-    next.push(line);
+    const next = this.trim(this.channel, [...lines, line], this.following ? KEEP_LINES : this.readCap);
+    if (next.length <= lines.length) this.noMoreOlder = false;
     store.set(this.linesAtom, next);
     if (this.following) return;
     this.behind += 1;
@@ -1497,13 +1513,11 @@ function putInOrder(have: ChatLine[], line: ChatLine): ChatLine[] {
   return at > 0 ? [...have.slice(0, at), line, ...have.slice(at)] : have;
 }
 
-function mergeLines(have: ChatLine[], more: ChatLine[], cap = KEEP_LINES): ChatLine[] {
-  if (more.length === 0) return have;
+function mergeLines(have: ChatLine[], more: ChatLine[]): ChatLine[] {
   const byId = new Map<string, ChatLine>();
   for (const line of have) byId.set(line.id, line);
   for (const line of more) byId.set(line.id, line);
-  const all = [...byId.values()].sort(lineOrder);
-  return all.length > cap ? all.slice(all.length - cap) : all;
+  return [...byId.values()].sort(lineOrder);
 }
 
 function chatGet(path: string): Promise<ChatLine[]> {

@@ -9,6 +9,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -537,6 +538,7 @@ const FIRST_INDEX = 1_000_000;
 const OLDER_PX = 900;
 const AIM_MS = 1300;
 const STALL_MS = 100;
+const CUT_FRAMES = 6;
 
 interface RowCtx {
   room: ChatRoom;
@@ -656,10 +658,14 @@ const ChatLog = memo(function ChatLog({
   const touch = useTouchChat();
 
   const firstId = lines[0]?.id;
-  const [pre, setPre] = useState({ firstId, restore: false, index: FIRST_INDEX });
+  const [pre, setPre] = useState({ firstId, restore: false, cut: false, index: FIRST_INDEX });
+  const paused = useAtomValue(room.pausedAtom);
+  const [drawn, setDrawn] = useState(lines);
+  if (lines !== drawn) setDrawn(lines);
   if (firstId !== pre.firstId) {
     const oldIdx = pre.firstId !== undefined ? lines.findIndex((l) => l.id === pre.firstId) : -1;
-    setPre({ firstId, restore: oldIdx > 0, index: pre.index - Math.max(0, oldIdx) });
+    const cut = oldIdx < 0 && paused ? drawn.findIndex((l) => l.id === firstId) : 0;
+    setPre({ firstId, restore: oldIdx > 0, cut: cut > 0, index: pre.index - Math.max(0, oldIdx) + Math.max(0, cut) });
   }
 
   const toBottom = useCallback(() => {
@@ -869,6 +875,30 @@ const ChatLog = memo(function ChatLog({
       moved.disconnect();
     };
   }, [lines]);
+
+  useInsertionEffect(() => {
+    const el = scroller.current;
+    if (!pre.cut || !el || following.current || aim.current) return;
+    const list = el.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]');
+    if (!list) return;
+    const place = placeIn(el);
+    let left = CUT_FRAMES;
+    let frame = 0;
+    const beforePaint = new ResizeObserver(() => {
+      if (!following.current && !aim.current && (left === CUT_FRAMES - 1 || !userScrolling(el))) backTo(el, place);
+    });
+    const watch = () => {
+      beforePaint.disconnect();
+      if (left-- === 0) return;
+      beforePaint.observe(list);
+      frame = requestAnimationFrame(watch);
+    };
+    watch();
+    return () => {
+      beforePaint.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [pre]);
 
   useEffect(() => {
     const plan = room.takeScrollPlan();

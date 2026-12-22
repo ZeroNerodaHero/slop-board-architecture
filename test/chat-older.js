@@ -153,6 +153,17 @@ async function readsOn(page, net, dy) {
   return moved;
 }
 
+const hear = (page, from, count) =>
+  page.evaluate(
+    async ([name, lines]) => {
+      const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+      const { store } = await import('/src/infra/store.ts');
+      for (const line of lines) room.onWire({ ...line, type: 'message' }, 'general');
+      return store.get(room.linesAtom)[0].id;
+    },
+    [NAME, Array.from({ length: count }, (_, i) => lineOf(from + i))]
+  );
+
 const firstSeen = async (page) => {
   const row = (await look(page)).seen[0];
   return row ? numberOf(row.id) : null;
@@ -173,6 +184,9 @@ const CASES = {
     await page.evaluate(async ([name, id]) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name).jumpToReply(id), [NAME, lineOf(100).id]);
     await page.waitForTimeout(700);
     expect(await atLine(page, 100)(), `line ${await firstSeen(page)} is on screen, not 100`);
+    await page.evaluate(async ([name, id]) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name).jumpToReply(id), [NAME, lineOf(130).id]);
+    await page.waitForTimeout(700);
+    expect(await atLine(page, 130)(), `line ${await firstSeen(page)} is on screen, not 130`);
     expect(await wheelUntil(page, atLine(page, 0)), `stopped at line ${await firstSeen(page)}`);
     await page.evaluate(async ([name, id]) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name).openLine(id), [NAME, lineOf(205).id]);
     await page.waitForTimeout(700);
@@ -216,6 +230,25 @@ const LONG = {
     const moved = [];
     for (const dy of [-200, -1500, -200]) moved.push(await readsOn(page, net, dy));
     return `moved ${Math.max(...moved).toFixed(1)}px at most`;
+  },
+  'lines cut far above do not move the text': async ({ page, net }) => {
+    await readsOn(page, net, -200);
+    await page.waitForTimeout(400);
+    const first = numberOf((await look(page)).seen[0].id);
+    const top = await hear(page, 812, 2010);
+    await page.waitForTimeout(400);
+    expect(numberOf((await look(page)).seen[0].id) === first, `was at line ${first}, now at ${await firstSeen(page)}`);
+    const watch = watchPaint(page);
+    let after = top;
+    for (let i = 0; i < 10; i++) {
+      after = await hear(page, 2822 + i, 1);
+      await page.waitForTimeout(60);
+    }
+    const tops = await watch;
+    expect(numberOf(after) === numberOf(top) + 10, `the first line went from ${numberOf(top)} to ${numberOf(after)}`);
+    const moved = Math.max(...tops.map((one) => (one === null ? Infinity : Math.abs(one - tops[0]))));
+    expect(moved < 2, `the line being read moved ${moved}px`);
+    return `moved ${moved.toFixed(1)}px, 20 lines cut`;
   }
 };
 

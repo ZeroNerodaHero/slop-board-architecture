@@ -27,7 +27,8 @@ globalThis.fetch = (async (input: string | URL | Request) => {
     return Response.json({ lines: all.slice(Math.max(0, n - 25), n + 25) })
   }
   if (!url.pathname.endsWith('/before')) return Response.json([])
-  const id = url.searchParams.get('id')!
+  const id = url.searchParams.get('id')
+  if (!id) return Response.json({ lines: [] })
   asked.push(id)
   await gate
   if (down) return Response.json({ error: 'database error' }, { status: 500 })
@@ -136,4 +137,148 @@ test('a shielded channel reads back past 500 lines', async () => {
   for (let i = 0; i < 17; i++) await room.loadOlder()
   inOrder(room, 0, 900)
   assert.equal(asked.length, 17)
+})
+
+const far = (n: number) => ({ ...line(n), id: `${5000 + n}-0`, at: 5000 + n })
+const hear = (room: Room, one: object) => (room as unknown as { appendLine: (one: object) => void }).appendLine(one)
+
+test('a new line does not cut what was loaded by reading back', async () => {
+  const room = enter(850)
+  room.setFollowing(false)
+  for (let i = 0; i < 1500; i++) hear(room, far(i))
+  for (let i = 0; i < 17; i++) await room.loadOlder()
+  assert.equal(shown(room)[0], 0)
+  for (let i = 1500; i < 2100; i++) hear(room, far(i))
+  assert.equal(store.get(room.linesAtom).length, 3000)
+  assert.equal(shown(room)[0], 0)
+})
+
+test('a chat left scrolled up in a busy channel stays bounded', () => {
+  const room = enter(850)
+  room.setFollowing(false)
+  for (let i = 0; i < 2600; i++) hear(room, far(i))
+  assert.equal(store.get(room.linesAtom).length, 2050)
+  assert.equal(store.get(room.linesAtom).at(-1)!.id, far(2599).id)
+  room.setFollowing(true)
+  hear(room, far(2600))
+  assert.equal(store.get(room.linesAtom).length, 500)
+})
+
+const SEALED = 1200
+const seal = (n: number) => ({ ...line(n), id: `s${n + 1}`, sealed: {} })
+const sealedRange = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => seal(from + i))
+const sealedShown = (room: Room) => store.get(room.linesAtom).map((one) => Number(one.id.slice(1)) - 1)
+const sealedInOrder = (room: Room, from: number, to: number) => assert.deepEqual(sealedShown(room), Array.from({ length: to - from }, (_, i) => from + i))
+const readUp = async (room: Room, pages: number) => {
+  room.setFollowing(false)
+  for (let i = 0; i < pages; i++) await room.loadOlder()
+}
+
+const enterSealed = () => {
+  const room = serverChat(`sealed${++rooms}`)
+  room.showChannel('general')
+  room.seal = {
+    older: async (_channel: string, before: string) => {
+      asked.push(before)
+      await gate
+      const n = Number(before.slice(1)) - 1
+      const from = Math.max(0, n - 50)
+      return { lines: sealedRange(from, n), next: from > 0 ? seal(from).id : null }
+    }
+  } as never
+  room.putSealed('general', sealedRange(850, 900) as never, seal(850).id)
+  return room
+}
+
+for (const [pages, name] of [
+  [12, 'part'],
+  [17, 'all']
+] as const) {
+  test(`a shielded channel read back in ${name} and cut at the bottom reads back without a hole`, async () => {
+    const room = enterSealed()
+    await readUp(room, pages)
+    room.setFollowing(true)
+    room.addSealed('general', seal(900) as never)
+    sealedInOrder(room, 401, 901)
+    await readUp(room, 1)
+    sealedInOrder(room, 351, 901)
+    await readUp(room, 10)
+    sealedInOrder(room, 0, 901)
+  })
+
+  test(`a shielded channel read back in ${name} and cut while another is shown reads back without a hole`, async () => {
+    const room = enterSealed()
+    await readUp(room, pages)
+    room.showChannel('other')
+    room.addSealed('general', seal(900) as never)
+    room.showChannel('general')
+    sealedInOrder(room, 401, 901)
+    await readUp(room, 11)
+    sealedInOrder(room, 0, 901)
+  })
+
+  test(`a shielded channel read back in ${name} and cut by a merge reads back without a hole`, async () => {
+    const room = enterSealed()
+    await readUp(room, pages)
+    room.setFollowing(true)
+    room.putSealed('general', sealedRange(900, 920) as never)
+    sealedInOrder(room, 420, 920)
+    await readUp(room, 11)
+    sealedInOrder(room, 0, 920)
+  })
+}
+
+test('a shielded page that comes after the list was cut leaves no hole', async () => {
+  const room = enterSealed()
+  await readUp(room, 12)
+  let open = () => undefined as void
+  gate = new Promise((done) => (open = done))
+  const late = room.loadOlder()
+  room.setFollowing(true)
+  room.addSealed('general', seal(900) as never)
+  room.setFollowing(false)
+  open()
+  await late
+  sealedInOrder(room, 401, 901)
+  await readUp(room, 11)
+  sealedInOrder(room, 0, 901)
+})
+
+test('a jump to an old plain line in a shielded channel reads up from there', async () => {
+  const room = enterSealed()
+  await room.openLine(all[600]!.id)
+  await room.loadOlder()
+  inOrder(room, 525, 625)
+  assert.deepEqual(asked, [all[575]!.id])
+  room.backToLatest()
+  sealedInOrder(room, 850, 900)
+  await readUp(room, 17)
+  sealedInOrder(room, 0, 900)
+})
+
+test('a shielded tail cut behind a jump reads back without a hole', async () => {
+  const room = enterSealed()
+  await readUp(room, 17)
+  await room.openLine(all[600]!.id)
+  for (let n = 900; n < 900 + SEALED; n++) room.addSealed('general', seal(n) as never)
+  room.backToLatest()
+  sealedInOrder(room, 100, 2100)
+  await readUp(room, 2)
+  sealedInOrder(room, 0, 2100)
+})
+
+test('a shielded page that comes after a jump goes to the saved tail', async () => {
+  const room = enterSealed()
+  await readUp(room, 12)
+  let open = () => undefined as void
+  gate = new Promise((done) => (open = done))
+  const late = room.loadOlder()
+  await room.openLine(all[600]!.id)
+  open()
+  await late
+  inOrder(room, 575, 625)
+  room.backToLatest()
+  sealedInOrder(room, 400, 900)
+  await readUp(room, 8)
+  sealedInOrder(room, 0, 900)
 })
