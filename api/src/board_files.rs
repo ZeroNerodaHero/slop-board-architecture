@@ -17,6 +17,7 @@ use crate::chat_videos::{self, RunError, Scratch};
 use crate::media::{self, Kind};
 use crate::moderate::{self, Passed, UploadKind};
 use crate::pictures::{self, WEBP};
+use crate::post_text;
 use crate::{chat_images, s3, ApiError, AppState};
 
 pub(crate) const MAX_BYTES: usize = 25 * 1024 * 1024;
@@ -93,10 +94,10 @@ fn sniff_status(why: &str) -> StatusCode {
 
 fn clean_name(raw: Option<&str>, kind: &str, mime: &str) -> String {
     let base = raw.unwrap_or_default().rsplit(['/', '\\']).next().unwrap_or_default();
-    let kept: String = base.chars().filter(|c| !c.is_control() && !matches!(c, '"' | '\'' | '`')).collect();
+    let kept: String = base.chars().filter(|c| !c.is_control() && !post_text::reorders(*c) && !matches!(c, '"' | '\'' | '`')).collect();
     let name: String = kept.trim().chars().take(NAME_MAX).collect();
     let name = name.trim();
-    if !name.is_empty() {
+    if !post_text::blank(name) {
         return name.to_owned();
     }
     match (kind, mime) {
@@ -664,6 +665,16 @@ mod tests {
         assert_eq!(clean_name(Some("  "), "text", TEXT), "file.txt");
         assert_eq!(clean_name(Some("dir/"), "video", "video/mp4"), "video.mp4");
         assert_eq!(clean_name(None, "video", "video/webm"), "video.webm");
+    }
+
+    #[test]
+    fn names_cannot_be_flipped_or_blank() {
+        assert_eq!(clean_name(Some("report\u{202E}fdp.exe"), "text", TEXT), "reportfdp.exe");
+        assert_eq!(clean_name(Some("\u{2067}\u{2066}.pdf\u{2069}\u{2066}photo.exe\u{2069}\u{2069}"), "text", TEXT), ".pdfphoto.exe");
+        assert_eq!(clean_name(Some("\u{200B}\u{FEFF}"), "text", TEXT), "file.txt");
+        for name in ["\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200F} (1).pdf", "\u{0645}\u{06CC}\u{200C}\u{062E}.pdf", "\u{1F469}\u{200D}\u{1F467}.pdf", "Screenshot 3.39.02\u{202F}PM.pdf"] {
+            assert_eq!(clean_name(Some(name), "pdf", PDF), name);
+        }
     }
 
     #[test]
