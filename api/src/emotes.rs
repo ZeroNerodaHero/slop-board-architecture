@@ -420,7 +420,11 @@ pub(crate) async fn drop_group(s: &AppState, group: &str) {
             return;
         }
     };
-    for (_, key) in &rows {
+    drop_files(s, &rows).await;
+}
+
+pub(crate) async fn drop_files(s: &AppState, rows: &[(Uuid, String)]) {
+    for (_, key) in rows {
         let started = Instant::now();
         let _ = s3::delete(&s.s3, key).await;
         tally("delete", "group deleted", started.elapsed(), StatusCode::NO_CONTENT);

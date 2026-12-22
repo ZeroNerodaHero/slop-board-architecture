@@ -146,7 +146,7 @@ fn not_logged_in() -> ApiError {
     ApiError::new(StatusCode::UNAUTHORIZED, "not logged in")
 }
 
-fn no_such_group() -> ApiError {
+pub(crate) fn no_such_group() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "no such group")
 }
 
@@ -392,6 +392,10 @@ pub(crate) async fn add_member(db: &PgPool, user: Uuid, name: &str, group: &str)
     }
     if held >= GROUPS_PER_MEMBER {
         return Err(too_many_groups());
+    }
+    let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM groups WHERE name = $1 FOR KEY SHARE").bind(group).fetch_optional(&mut *tx).await?;
+    if there.is_none() {
+        return Err(no_such_group());
     }
     let done = sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
         .bind(name)
@@ -680,9 +684,16 @@ async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-pub(crate) async fn leave_group(db: &PgPool, user: Uuid, group: &str) -> Result<(bool, Option<i64>), ApiError> {
+pub(crate) struct Left {
+    pub(crate) gone: bool,
+    rotate: Option<i64>,
+    emptied: Option<Emptied>,
+}
+
+async fn leave_locked(db: &PgPool, user: Uuid, group: &str, may_empty: bool) -> Result<Option<Left>, ApiError> {
     let mut tx = db.begin().await?;
-    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR NO KEY UPDATE").bind(group).execute(&mut *tx).await?;
+    let lock = if may_empty { "UPDATE" } else { "NO KEY UPDATE" };
+    sqlx::query(&format!("SELECT 1 FROM groups WHERE name = $1 FOR {lock}")).bind(group).execute(&mut *tx).await?;
     let (owner, owners, members): (bool, i64, i64) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2 AND owner),
                 (SELECT count(*) FROM memberships WHERE group_name = $2 AND owner),
@@ -692,28 +703,55 @@ pub(crate) async fn leave_group(db: &PgPool, user: Uuid, group: &str) -> Result<
     .bind(group)
     .fetch_one(&mut *tx)
     .await?;
+    if !may_empty && members <= 1 {
+        tx.rollback().await?;
+        return Ok(None);
+    }
     if owner && owners <= 1 && members > 1 {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "name another owner first"));
     }
-    let removed = crate::shield_groups::remove_in(&mut tx, user, group).await?;
+    let (gone, rotate) = crate::shield_groups::remove_in(&mut tx, user, group).await?;
+    let emptied = if may_empty { delete_empty_in(&mut tx, group).await? } else { None };
     tx.commit().await?;
-    Ok(removed)
+    Ok(Some(Left { gone, rotate, emptied }))
+}
+
+pub(crate) async fn leave_group(db: &PgPool, user: Uuid, group: &str) -> Result<Left, ApiError> {
+    if let Some(left) = leave_locked(db, user, group, false).await? {
+        return Ok(left);
+    }
+    leave_locked(db, user, group, true).await?.ok_or_else(no_such_group)
+}
+
+async fn even_if_hung_up<T: Send + 'static>(work: impl std::future::Future<Output = T> + Send + 'static) -> T {
+    tokio::spawn(work).await.expect("a group task panicked")
 }
 
 async fn leave(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let group = group_name(&group)?;
-    let (gone, rotate) = leave_group(&s.db, me.id, &group).await?;
-    crate::group_mod::drop_roles(&s.db, &group, me.id).await?;
+    even_if_hung_up(leave_and_tell(s, group, me)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn leave_and_tell(s: AppState, group: String, me: crate::auth::Account) -> Result<(), ApiError> {
+    let Left { gone, rotate, emptied } = leave_group(&s.db, me.id, &group).await?;
     if gone {
         log::info!("{}: left {group}", me.name);
         crate::voice::drop_from_voice(&s, &group, me.id).await;
+    }
+    if let Some(emptied) = emptied {
+        tell_deleted_by_leaving(&s, &group, gone.then_some(me.name.as_str()), emptied.open).await;
+        clear_deleted(&s, &group, &emptied).await;
+        return Ok(());
+    }
+    crate::group_mod::drop_roles(&s.db, &group, me.id).await?;
+    if gone {
         let members = member_count(&s.db, &group).await?;
         tell(&s, &group, "left", json!({ "who": me.name, "by": "leave", "members": members })).await;
         crate::shield_groups::tell_rotate(&s, &group, "leave", rotate).await;
     }
-    delete_if_empty(&s, &group).await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 async fn set_primary(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -757,22 +795,58 @@ async fn clear_primary(State(s): State<AppState>, Path(group): Path<String>, Me(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(crate) async fn delete_if_empty(s: &AppState, group: &str) -> Result<(), sqlx::Error> {
-    if member_count(&s.db, group).await? > 0 {
-        return Ok(());
+struct Emptied {
+    emotes: Vec<(Uuid, String)>,
+    banner: Option<i64>,
+    open: bool,
+}
+
+async fn delete_empty_in(tx: &mut sqlx::PgConnection, group: &str) -> Result<Option<Emptied>, sqlx::Error> {
+    let found: Option<(bool, bool, Option<i64>)> =
+        sqlx::query_as("SELECT public, adult_content, (EXTRACT(EPOCH FROM banner_at))::bigint FROM groups WHERE name = $1 FOR UPDATE").bind(group).fetch_optional(&mut *tx).await?;
+    let Some((public, adult, banner)) = found else { return Ok(None) };
+    let members: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1").bind(group).fetch_one(&mut *tx).await?;
+    if members > 0 {
+        return Ok(None);
     }
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM groups WHERE name = $1)").bind(group).fetch_one(&s.db).await?;
-    if !exists {
-        return Ok(());
-    }
-    crate::emotes::drop_group(s, group).await;
+    let emotes = sqlx::query_as("SELECT id, key FROM group_emotes WHERE group_name = $1").bind(group).fetch_all(&mut *tx).await?;
+    sqlx::query("DELETE FROM groups WHERE name = $1").bind(group).execute(&mut *tx).await?;
+    Ok(Some(Emptied { emotes, banner, open: crate::moderate::roster_public(public, adult) }))
+}
+
+async fn clear_deleted(s: &AppState, group: &str, emptied: &Emptied) {
+    crate::emotes::drop_files(s, &emptied.emotes).await;
     let _ = crate::s3::delete(&s.s3, &format!("groups/{group}/icon.jpg")).await;
-    crate::group_mod::drop_banner(s, group).await;
-    sqlx::query("DELETE FROM groups WHERE name = $1").bind(group).execute(&s.db).await?;
+    crate::group_mod::drop_banner_files(s, group, emptied.banner).await;
     crate::voice::forget_group(s, group).await;
     log::info!("deleted {group}: nobody left");
-    tell(s, group, "deleted", json!({})).await;
-    Ok(())
+}
+
+async fn tell_deleted_by_leaving(s: &AppState, group: &str, leaver: Option<&str>, open: bool) {
+    if open {
+        return tell(s, group, "deleted", json!({})).await;
+    }
+    let mut r = s.redis.clone();
+    if let Some(who) = leaver {
+        presence::publish_group_tell(&mut r, group, "left", &json!({ "who": who, "by": "leave", "members": 0 }), &[who.to_owned()]).await;
+    }
+    let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
+    presence::publish(&mut r, &crate::voice::kept_fact(group, "deleted", &json!({}), &admins)).await;
+}
+
+pub(crate) async fn delete_if_empty(s: &AppState, group: &str) -> Result<(), sqlx::Error> {
+    let (s, group) = (s.clone(), group.to_owned());
+    even_if_hung_up(async move {
+        let mut tx = s.db.begin().await?;
+        let emptied = delete_empty_in(&mut tx, &group).await?;
+        tx.commit().await?;
+        if let Some(emptied) = emptied {
+            tell(&s, &group, "deleted", json!({})).await;
+            clear_deleted(&s, &group, &emptied).await;
+        }
+        Ok(())
+    })
+    .await
 }
 
 async fn may_delete(db: &PgPool, group: &str, who: Uuid) -> Result<Option<bool>, sqlx::Error> {
@@ -2352,5 +2426,164 @@ mod tests {
         assert_eq!(serde_json::from_str::<Badge>(&text).unwrap(), inked);
         let row: BadgeRow = ("x".into(), "X".into(), "#000000".into(), None, String::new(), 3, None, None, Some("#ffeb3b".into()));
         assert_eq!(Badge::from(row).text_color.as_deref(), Some("#ffeb3b"));
+    }
+
+    async fn wide_pool() -> PgPool {
+        sqlx::postgres::PgPoolOptions::new().max_connections(12).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap()
+    }
+
+    async fn standing_of(pool: &PgPool, group: &str) -> (bool, i64, i64) {
+        sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM groups WHERE name = $1),
+                    (SELECT count(*) FROM memberships WHERE group_name = $1),
+                    (SELECT count(*) FROM memberships WHERE group_name = $1 AND owner)",
+        )
+        .bind(group)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn the_only_owner_leaving_while_others_join_never_leaves_an_ownerless_group() {
+        let pool = crate::auth::tests::test_db().await;
+        let s = crate::test_state(wide_pool().await, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let prefix = format!("lvj{run}-");
+        let mut people = Vec::new();
+        for i in 0..3 {
+            let name = format!("lvj{run}-p{i}");
+            people.push(crate::auth::Account { id: crate::auth::tests::row(&pool, &name, Some("hash")).await, name });
+        }
+        let (mut deleted, mut kept, mut ownerless) = (0, 0, 0);
+        let mut odd: Vec<String> = Vec::new();
+        for round in 0..60u64 {
+            let (group, _) = make_group(&pool, people[0].id, &people[0].name, &format!("{prefix}{round}"), "T", "#ffffff", "", true, 5).await.expect("made");
+            let mut set = tokio::task::JoinSet::new();
+            for (i, who) in people.iter().cloned().enumerate() {
+                let (s, group) = (s.clone(), group.clone());
+                set.spawn(async move {
+                    if i > 0 {
+                        tokio::time::sleep(std::time::Duration::from_micros(round * 100)).await;
+                    }
+                    let done = if i == 0 { leave(State(s), Path(group), Me(Some(who))).await.map(|_| ()) } else { join(State(s), Path(group), Me(Some(who)), Default::default()).await.map(|_| ()) };
+                    (i, done)
+                });
+            }
+            while let Some(done) = set.join_next().await {
+                let (i, done) = done.unwrap();
+                if let Err(e) = done {
+                    let words = if i == 0 { (StatusCode::FORBIDDEN, "name another owner first") } else { (StatusCode::NOT_FOUND, "no such group") };
+                    if (e.status(), e.message()) != words {
+                        odd.push(format!("round {round}, person {i}: {} {}", e.status(), e.message()));
+                    }
+                }
+            }
+            match standing_of(&pool, &group).await {
+                (false, 0, 0) => deleted += 1,
+                (true, _, 1) => kept += 1,
+                (true, _, 0) => ownerless += 1,
+                other => panic!("round {round}: {other:?}"),
+            }
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        }
+        for who in &people {
+            clean_up(&pool, &prefix, who.id).await;
+        }
+        assert_eq!(ownerless, 0, "{deleted} deleted, {kept} kept their owner, {ownerless} left with members and no owner");
+        assert!(odd.is_empty(), "{odd:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_group_is_not_deleted_under_someone_whose_join_is_not_done_yet() {
+        let pool = crate::auth::tests::test_db().await;
+        let s = crate::test_state(wide_pool().await, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let prefix = format!("ndl{run}-");
+        let (mine, theirs) = (format!("ndl{run}-a"), format!("ndl{run}-b"));
+        let owner = crate::auth::tests::row(&pool, &mine, Some("hash")).await;
+        let late = crate::auth::tests::row(&pool, &theirs, Some("hash")).await;
+        let (group, _) = make_group(&pool, owner, &mine, &format!("{prefix}g"), "T", "#ffffff", "", true, 5).await.expect("made");
+        sqlx::query("DELETE FROM memberships WHERE group_name = $1").bind(&group).execute(&pool).await.unwrap();
+        let mut joining = pool.begin().await.unwrap();
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&theirs).bind(&group).bind(late).execute(&mut *joining).await.unwrap();
+        let sweeping = {
+            let (s, group) = (s.clone(), group.clone());
+            tokio::spawn(async move { delete_if_empty(&s, &group).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        joining.commit().await.unwrap();
+        sweeping.await.unwrap().unwrap();
+        let after = standing_of(&pool, &group).await;
+        clean_up(&pool, &prefix, owner).await;
+        clean_up(&pool, &prefix, late).await;
+        assert_eq!(after, (true, 1, 0), "the group and the one who joined are still there");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn leaving_a_group_with_others_in_it_does_not_deadlock_with_an_approval() {
+        let pool = crate::auth::tests::test_db().await;
+        let wide = wide_pool().await;
+        let run = std::process::id();
+        let prefix = format!("lap{run}-");
+        let (mine, theirs) = (format!("lap{run}-a"), format!("lap{run}-b"));
+        let owner = crate::auth::tests::row(&pool, &mine, Some("hash")).await;
+        let guest = crate::auth::tests::row(&pool, &theirs, Some("hash")).await;
+        let (group, _) = make_group(&pool, owner, &mine, &format!("{prefix}g"), "T", "#ffffff", "", true, 5).await.expect("made");
+        assert!(add_member(&pool, guest, &theirs, &group).await.unwrap());
+        let mut approving = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2 FOR KEY SHARE").bind(guest).bind(&group).execute(&mut *approving).await.unwrap();
+        let leaving = {
+            let (wide, group) = (wide.clone(), group.clone());
+            tokio::spawn(async move { leave_group(&wide, guest, &group).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let exempted = crate::ip_bans::exempt(&mut approving, &group, guest, owner).await;
+        assert!(exempted.is_ok(), "{exempted:?}");
+        approving.commit().await.unwrap();
+        assert!(leaving.await.unwrap().expect("left").gone);
+        let after = standing_of(&pool, &group).await;
+        clean_up(&pool, &prefix, owner).await;
+        clean_up(&pool, &prefix, guest).await;
+        assert_eq!(after, (true, 1, 1));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn the_last_member_leaving_does_not_deadlock_with_its_maker_renaming_and_rejoining() {
+        let pool = crate::auth::tests::test_db().await;
+        let wide = wide_pool().await;
+        let run = std::process::id();
+        let prefix = format!("lrn{run}-");
+        let (maker_name, last_name) = (format!("lrn{run}-m"), format!("lrn{run}-l"));
+        let maker = crate::auth::tests::row(&pool, &maker_name, Some("hash")).await;
+        let last = crate::auth::tests::row(&pool, &last_name, Some("hash")).await;
+        let (group, _) = make_group(&pool, maker, &maker_name, &format!("{prefix}g"), "T", "#ffffff", "", true, 5).await.expect("made");
+        sqlx::query("DELETE FROM memberships WHERE group_name = $1").bind(&group).execute(&pool).await.unwrap();
+        assert!(add_member(&pool, last, &last_name, &group).await.unwrap());
+        let mut renaming = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE").bind(maker).execute(&mut *renaming).await.unwrap();
+        let joining = {
+            let (wide, group, name) = (wide.clone(), group.clone(), maker_name.clone());
+            tokio::spawn(async move { add_member(&wide, maker, &name, &group).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let leaving = {
+            let (wide, group) = (wide.clone(), group.clone());
+            tokio::spawn(async move { leave_group(&wide, last, &group).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let renamed = sqlx::query("UPDATE users SET name = $2 WHERE id = $1").bind(maker).bind(format!("{maker_name}2")).execute(&mut *renaming).await;
+        assert!(renamed.is_ok(), "{renamed:?}");
+        renaming.rollback().await.unwrap();
+        assert!(joining.await.unwrap().expect("joined"));
+        assert!(leaving.await.unwrap().expect("left").gone);
+        let after = standing_of(&pool, &group).await;
+        clean_up(&pool, &prefix, maker).await;
+        clean_up(&pool, &prefix, last).await;
+        assert_eq!((after.0, after.1), (true, 1));
     }
 }

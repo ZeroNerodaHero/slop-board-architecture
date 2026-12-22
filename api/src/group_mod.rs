@@ -1533,7 +1533,10 @@ async fn ban(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, b
         return Err(ApiError::new(StatusCode::FORBIDDEN, "a group keeps one owner"));
     }
     let reason = groups::clean_about(&body.reason);
-    put_ban(&s.db, &s.redis, &group, (user, &name), Some(who.id), &reason).await?;
+    if let Err(e) = put_ban(&s.db, &s.redis, &group, (user, &name), Some(who.id), &reason).await {
+        let deleted = e.as_database_error().is_some_and(|d| d.constraint() == Some("bans_group_name_fkey"));
+        return Err(if deleted { groups::no_such_group() } else { e.into() });
+    }
     crate::voice::drop_from_voice(&s, &group, user).await;
     groups::delete_if_empty(&s, &group).await?;
     log::info!("{}: banned {name} from {group}", who.name);
@@ -2065,7 +2068,11 @@ async fn drop_banner_cuts(s: &AppState, group: &str, version: i64) {
 }
 
 pub(crate) async fn drop_banner(s: &AppState, group: &str) {
-    if let Ok(Some(version)) = banner_version(&s.db, group).await {
+    drop_banner_files(s, group, banner_version(&s.db, group).await.ok().flatten()).await;
+}
+
+pub(crate) async fn drop_banner_files(s: &AppState, group: &str, version: Option<i64>) {
+    if let Some(version) = version {
         drop_banner_cuts(s, group, version).await;
     }
     let _ = s3::delete(&s.s3, &banner_key(group)).await;
@@ -2891,7 +2898,7 @@ mod tests {
             sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2").bind(&group).bind(cy).execute(&pool).await.unwrap();
             let (left, unseated) = tokio::join!(groups::leave_group(&wide, al, &group), unseat_owner(&wide, &group, bo));
             let left = match left {
-                Ok((gone, _)) => gone,
+                Ok(left) => left.gone,
                 Err(e) => {
                     assert_eq!((e.status(), e.message()), (StatusCode::FORBIDDEN, "name another owner first"), "round {round}");
                     false
