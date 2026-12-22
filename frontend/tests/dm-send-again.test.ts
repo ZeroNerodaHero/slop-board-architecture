@@ -46,6 +46,7 @@ const nodeOf = (name: string): FakeNode => {
     children: [],
     parentElement: null,
     scrollTo: nothing,
+    requestSubmit: () => (propsOf(node)?.onSubmit as ((e: unknown) => void) | undefined)?.({ preventDefault: nothing }),
     dataset: {},
     textContent: '',
     open: false,
@@ -106,7 +107,7 @@ Object.assign(globalThis, {
 
 const keys: (string | null)[] = []
 const peers: string[] = []
-const bodies: { text?: string; images?: string[]; audio?: string }[] = []
+const bodies: { text?: string; images?: string[]; audio?: string; reply?: number }[] = []
 const spoken: { id: number; from: string; text: string }[] = []
 let lost = false
 let hold: Promise<void> | null = null
@@ -159,6 +160,7 @@ const { MemoryRouter } = await import('react-router-dom')
 const { FriendChat } = await import('../src/shared-components/FriendChat.tsx')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { append, closeAllDms, dmActiveAtom, dmAttach, dmMovedAtom, dmNoticeAtom, openDm, patchShield, selectDm } = await import('../src/infra/atoms/dm-atoms.ts')
+const { keepFailed } = await import('../src/infra/failed-lines.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 
@@ -1025,5 +1027,234 @@ test('a direct message on its way keeps the chat busy when that friend changes t
   assert.equal(box().value, '')
   flushSync(() => openDm(person('bob')))
   assert.ok(idle())
+  await drained()
+})
+
+const catPictures = () => store.get(dmAttach('cat').readyIdsAtom)
+const sayRetry = () => store.get(dmNoticeAtom)!.retry!
+const tryAgain = (retry = sayRetry()) => flushSync(() => retry())
+const watchFocus = () => {
+  let count = 0
+  const field = probe().field({}).props as unknown as { ref: { current: unknown } }
+  field.ref.current = { focus: () => (count += 1) }
+  return () => count
+}
+async function failsBehindCat(...ids: string[]) {
+  as('ann')
+  await drained()
+  peers.length = 0
+  const answer = await out('for bob', ...ids)
+  goTo('cat')
+  type('for cat')
+  flushSync(() => store.set(dmAttach('cat').picturesAtom, [picture('cat-photo')]))
+  await answer(true)
+  hold = null
+}
+const catKept = () => {
+  assert.equal(store.get(dmActiveAtom), 'cat')
+  assert.equal(box().value, 'for cat')
+  assert.deepEqual(catPictures(), ['cat-photo'])
+}
+const clearBoth = async () => {
+  goTo('cat')
+  type('')
+  flushSync(() => dmAttach('cat').clear())
+  goTo('bob')
+  await drained()
+}
+
+for (const [what, ids] of [
+  ['words', []],
+  ['a photo', ['photo']]
+] as const) {
+  test(`trying again with ${what} from another chat sends the failed one, once, to its own friend`, async () => {
+    await failsBehindCat(...ids)
+    const retry = sayRetry()
+    const focused = watchFocus()
+    tryAgain(retry)
+    tryAgain(retry)
+    assert.equal(focused(), 2, 'the press gives the focus back to the box on screen')
+    await until(() => keys.length >= 2)
+    await rest()
+    assert.equal(focused(), 2, 'the answer does not take it')
+    assert.deepEqual(peers, ['bob', 'bob'])
+    assert.equal(bodies[1]!.text, 'for bob')
+    assert.deepEqual(bodies[1]!.images ?? [], ids)
+    assert.equal(keys[1], keys[0])
+    catKept()
+    goTo('bob')
+    assert.equal(box().value, '')
+    assert.deepEqual(pictures(), [])
+    await clearBoth()
+  })
+}
+
+test('trying again from another chat keeps the reply', async () => {
+  as('ann')
+  await drained()
+  for (const list of [keys, bodies, peers]) list.length = 0
+  const reply = { id: 77, from: 'bob', text: 'a question', at: 1, images: [], reply: null }
+  flushSync(() => keepFailed({ turn: 0, who: 'ann', place: 'dm:bob', key: 'reply-key', text: 'an answer', reply, pictures: [], video: null }))
+  await until(() => box().value === 'an answer')
+  const answer = holdNext()
+  submit()
+  await until(() => keys.length === 1)
+  goTo('cat')
+  type('for cat')
+  await answer(true)
+  hold = null
+  tryAgain()
+  await until(() => keys.length === 2)
+  await rest()
+  assert.deepEqual(peers, ['bob', 'bob'])
+  assert.deepEqual(keys, ['reply-key', 'reply-key'])
+  assert.equal(bodies[1]!.text, 'an answer')
+  assert.deepEqual(bodies.map((body) => body.reply), [77, 77])
+  assert.equal(box().value, 'for cat')
+  await clearBoth()
+})
+
+test('a direct message set aside and back in its box is tried again as itself from another chat', async () => {
+  as('ann')
+  await drained()
+  peers.length = 0
+  const answer = await out('for bob', 'photo')
+  type('next words')
+  await answer(true)
+  hold = null
+  const retry = sayRetry()
+  type('')
+  await until(() => box().value === 'for bob')
+  goTo('cat')
+  type('for cat')
+  flushSync(() => store.set(dmAttach('cat').picturesAtom, [picture('cat-photo')]))
+  tryAgain(retry)
+  await until(() => keys.length === 2)
+  await rest()
+  assert.deepEqual(peers, ['bob', 'bob'])
+  assert.equal(bodies[1]!.text, 'for bob')
+  assert.deepEqual(bodies[1]!.images, ['photo'])
+  assert.equal(keys[1], keys[0])
+  catKept()
+  await clearBoth()
+})
+
+test('trying again from another chat can fail and be tried again', async () => {
+  await failsBehindCat()
+  lost = true
+  tryAgain()
+  await until(() => keys.length === 2)
+  await settle(50)
+  lost = false
+  tryAgain()
+  await until(() => keys.length === 3)
+  await rest()
+  assert.deepEqual(peers, ['bob', 'bob', 'bob'])
+  assert.equal(new Set(keys).size, 1)
+  catKept()
+  await clearBoth()
+})
+
+test('trying again from another chat after switching accounts sends nothing', async () => {
+  await failsBehindCat()
+  const retry = sayRetry()
+  as('fay')
+  goTo('cat')
+  type('from fay')
+  tryAgain(retry)
+  await rest()
+  assert.equal(keys.length, 1)
+  assert.equal(box().value, 'from fay')
+  type('')
+  as('ann')
+  await until(() => box().value === 'for bob')
+  await clearBoth()
+})
+
+for (const [what, now] of [
+  ['added to', 'for bob and more'],
+  ['emptied and typed again', 'for bob']
+] as const) {
+  test(`trying again from another chat sends nothing once the box was ${what}`, async () => {
+    as('ann')
+    await drained()
+    peers.length = 0
+    const answer = await out('for bob')
+    if (what !== 'added to') type('')
+    type(now)
+    goTo('cat')
+    type('for cat')
+    await answer(true)
+    hold = null
+    tryAgain()
+    await rest()
+    assert.deepEqual(peers, ['bob'])
+    assert.equal(box().value, 'for cat')
+    goTo('bob')
+    assert.equal(box().value, now)
+    await clearBoth()
+  })
+}
+
+test('trying again from another chat sends the failed one whole after its box was emptied', async () => {
+  as('ann')
+  await drained()
+  peers.length = 0
+  const answer = await out('for bob', 'photo')
+  type('')
+  goTo('cat')
+  type('for cat')
+  await answer(true)
+  hold = null
+  tryAgain()
+  await until(() => keys.length === 2)
+  await rest()
+  assert.deepEqual(peers, ['bob', 'bob'])
+  assert.equal(bodies[1]!.text, 'for bob')
+  assert.deepEqual(bodies[1]!.images, ['photo'])
+  assert.equal(keys[1], keys[0])
+  assert.equal(box().value, 'for cat')
+  await clearBoth()
+})
+
+test('trying a refused photo again from another chat says why and sends nothing', async () => {
+  await failsBehindCat('photo')
+  const retry = sayRetry()
+  flushSync(() => dmAttach('bob').markPictures('image refused'))
+  tryAgain(retry)
+  await rest(50)
+  assert.equal(store.get(dmNoticeAtom)?.words, 'image refused')
+  assert.deepEqual(peers, ['bob'])
+  catKept()
+  await clearBoth()
+})
+
+test('trying again follows a friend who changed their name', async () => {
+  await failsBehindCat()
+  const retry = sayRetry()
+  flushSync(() => openDm(person('bobby')))
+  flushSync(() => store.set(dmMovedAtom, { from: 'bob', to: 'bobby' }))
+  goTo('cat')
+  tryAgain(retry)
+  await until(() => keys.length === 2)
+  await rest()
+  assert.deepEqual(peers, ['bob', 'bobby'])
+  assert.equal(bodies[1]!.text, 'for bob')
+  assert.equal(keys[1], keys[0])
+  catKept()
+  await clearBoth()
+})
+
+test('trying again in the chat on screen submits its box', async () => {
+  as('ann')
+  await drained()
+  peers.length = 0
+  await (await out('for bob', 'photo'))(true)
+  tryAgain()
+  await until(() => keys.length === 2 && idle())
+  assert.deepEqual(peers, ['bob', 'bob'])
+  assert.deepEqual(bodies[1]!.images, ['photo'])
+  assert.equal(keys[1], keys[0])
+  assert.equal(box().value, '')
   await drained()
 })

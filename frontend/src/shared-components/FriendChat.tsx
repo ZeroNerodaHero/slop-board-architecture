@@ -51,6 +51,7 @@ import {
   dmMovedAtom,
   dmNoticeAtom,
   dmOpenAtom,
+  dmPeerOf,
   dmPlace,
   dmPromptAtom,
   dmReadingAtom,
@@ -1333,17 +1334,21 @@ export function FriendChat() {
     void send();
   }
 
-  async function send(e?: FormEvent) {
-    e?.preventDefault();
-    if (!name || going.current.some((one) => one.peer === name && !one.held)) return;
-    const forThread = name;
-    const into = dmAttach(forThread);
-    if (!draft.trim() && !into.any()) return;
-    if ([...trimBlankLines(latest.current.drafts[forThread] ?? '')].length > MAX_CHARS) {
+  async function send() {
+    if (!name || isGoing(name)) return;
+    if (!draft.trim() && !dmAttach(name).any()) return;
+    if ([...trimBlankLines(latest.current.drafts[name] ?? '')].length > MAX_CHARS) {
       showDmNotice('too long');
       return;
     }
     if (composerState.kind === 'blocked' || composerState.kind === 'busy') return;
+    if (await sendBox(name)) input.current?.focus();
+  }
+
+  const isGoing = (peer: string) => going.current.some((one) => one.peer === peer && !one.held);
+
+  async function sendBox(forThread: string): Promise<boolean> {
+    const into = dmAttach(forThread);
     const asked = Date.now();
     const now = boxOf(forThread);
     const line: DmFailed = { ...now, turn: backs.current[forThread]?.turn ?? nextTurn(), who: store.get(meAtom) ?? '', place: dmPlace(forThread), key: '', after: lastDmId(forThread) };
@@ -1358,7 +1363,7 @@ export function FriendChat() {
       into.landed(out.held);
       carried.current = carried.current.filter((one) => one !== out);
       await sendCarried(out, error, asked);
-      return;
+      return false;
     }
     if (error) {
       nowGoing(going.current.filter((one) => one !== out));
@@ -1367,11 +1372,10 @@ export function FriendChat() {
         keepFailed({ ...out.line, key: crypto.randomUUID() });
       }
       showDmNotice(error);
-      input.current?.focus();
-      return;
+      return true;
     }
     await deliver(out, asked);
-    input.current?.focus();
+    return true;
   }
 
   async function sendCarried(out: Out, error: string | null, asked: number) {
@@ -1416,27 +1420,43 @@ export function FriendChat() {
     if (boxed && (now === line.text || !out.replaced)) {
       backs.current[peer] = { ...line, key };
       if (isPictureRefusal(error)) dmAttach(peer).markPictures(error);
-      retryDmNotice(() => form.current?.requestSubmit(), asked);
+      retryDmNotice(() => tryAgain(key), asked);
       return;
     }
     if (boxed) liftOut(out);
     keepFailed({ ...(isPictureRefusal(error) ? refusedPictures(line, error) : line), key });
-    retryDmNotice(() => sendAside(peer, key), asked);
+    retryDmNotice(() => tryAgain(key), asked);
   }
 
-  function sendAside(peer: string, key: string) {
-    if (going.current.some((one) => one.peer === peer)) return;
-    const line = takeFailed((one) => one.key === key && one.who === store.get(meAtom)) as DmFailed | null;
-    if (!line) {
-      if (backs.current[peer]?.key === key) form.current?.requestSubmit();
+  function tryAgain(key: string) {
+    if (!touch) input.current?.focus();
+    const who = store.get(meAtom);
+    const aside = store.get(failedLinesAtom).find((one) => one.key === key && one.who === who) as DmFailed | undefined;
+    if (aside) {
+      sendAside(aside);
       return;
     }
+    const peer = Object.keys(backs.current).find((one) => backs.current[one]?.key === key);
+    if (!who || !peer || isGoing(peer)) return;
+    if (store.get(dmActiveAtom) === peer) {
+      form.current?.requestSubmit();
+      return;
+    }
+    const box = boxOf(peer);
+    const refused = attachedError(box);
+    if (refused) showDmNotice(refused);
+    else if (holdsKey(dmPlace(peer), dmSign(peer, who, box), key)) void sendBox(peer);
+  }
+
+  function sendAside(line: DmFailed) {
+    const peer = dmPeerOf(line.place);
+    if (going.current.some((one) => one.peer === peer)) return;
     const refused = line.pictures.find((p) => p.status === 'error');
     if (refused) {
-      keepFailed(line);
       showDmNotice(refused.error ?? 'that picture did not go up');
       return;
     }
+    takeFailed((one) => one === line);
     void deliver({ peer, line, sending: null, boxed: false, aside: false, replaced: false, keys: new Set(), held: null, uploading: false }, Date.now());
   }
 
