@@ -202,7 +202,7 @@ test('a post uploads its files first, then sends their ids with a fresh human to
   assert.match(compose, /STALE_UPLOAD\.has\(errorCodeOf\(err\) \?\? ''\)/)
   assert.match(compose, /`\$\{kind\}_missing`, `\$\{kind\}_used`, `\$\{kind\}_not_yours`/)
   assert.doesNotMatch(compose, /err\.status/)
-  assert.match(compose, /return send\(clip, true, pressed\)/)
+  assert.match(compose, /return send\(clip, true, pressed, key\)/)
   assert.match(compose, /turnstileToken: await human\.take\(\)/)
   assert.match(compose, /turnstileToken: await take\(\)/)
   assert.match(compose, /fail\(failureOf\(err\)\)/)

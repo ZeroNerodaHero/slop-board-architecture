@@ -173,7 +173,10 @@ fn read_poster_cookie(headers: &HeaderMap) -> Option<String> {
 fn mint_cookie() -> (String, String) {
     let mut raw = [0u8; 32];
     OsRng.fill_bytes(&mut raw);
-    let token = hex_of(&raw);
+    poster_cookie(hex_of(&raw))
+}
+
+fn poster_cookie(token: String) -> (String, String) {
     let header = format!("board_poster={token}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax");
     (token, header)
 }
@@ -195,8 +198,23 @@ pub(crate) fn poster_from(headers: &HeaderMap, me: Option<&Account>, mint: bool)
     if !mint {
         return Ok(None);
     }
-    let (token, header) = mint_cookie();
-    Ok(Some(Poster { hash: poster_digest(&key, "anon", &token), account: None, set_cookie: Some(header) }))
+    Ok(Some(first_poster(&key, mint_cookie())))
+}
+
+fn first_poster(key: &[u8], (token, header): (String, String)) -> Poster {
+    Poster { hash: poster_digest(key, "anon", &token), account: None, set_cookie: Some(header) }
+}
+
+fn sender_of(headers: &HeaderMap, me: Option<&Account>, idem: Option<&str>) -> Result<Poster, ApiError> {
+    if let Some(poster) = poster_from(headers, me, false)? {
+        return Ok(poster);
+    }
+    let key = key_env("BOARD_POSTER_KEY")?;
+    let made = match idem.and_then(|raw| Uuid::parse_str(raw).ok()) {
+        Some(id) => poster_cookie(hex_of(&poster_digest(&key, "first", &id.to_string()))),
+        None => mint_cookie(),
+    };
+    Ok(first_poster(&key, made))
 }
 
 pub(crate) async fn gate_out(s: &AppState, _headers: &HeaderMap, ip: &str, token: Option<&str>) -> Result<(), ApiError> {
@@ -1203,7 +1221,15 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     if me.is_none() {
         gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
     }
-    let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
+    let idem = idem_header(&headers)?;
+    let poster = sender_of(&headers, me.as_ref(), idem.as_deref())?;
+    let cookie = poster.set_cookie.clone();
+    let key = idem_key(&poster.hash, "thread", idem.as_deref());
+    let made = write_once(&s, key, write_thread(s.clone(), headers, slug, poster, ip, show, body)).await?;
+    Ok(private_json(StatusCode::CREATED, made, cookie))
+}
+
+async fn write_thread(s: AppState, headers: HeaderMap, slug: String, poster: Poster, ip: String, show: bool, body: WriteBody) -> Result<Value, ApiError> {
     let subject = body.subject.unwrap_or_default();
     let subject = subject.trim();
     if subject.is_empty() || subject.chars().count() > SUBJECT_MAX {
@@ -1221,10 +1247,6 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     text_ok(&text, board.1.post_max, true)?;
     if board_flag(&s, board.0, "site_mods_only").await? && !crate::debug::is_admin(&s, &headers).await? {
         return Err(coded(StatusCode::FORBIDDEN, "mods only", "mods_only"));
-    }
-    let idem = idem_header(&headers)?;
-    if let Some(hit) = idem_hit(&s, &poster.hash, "thread", idem.as_deref()).await? {
-        return Ok(private_json(StatusCode::CREATED, hit, poster.set_cookie));
     }
     auth::limit(&s, &format!("rl:board:thread:who:{}", hex_of(&poster.hash)), 600, 2, "slow down").await?;
     auth::limit(&s, &format!("rl:board:thread:ip:{ip}"), 600, 4, "slow down").await?;
@@ -1267,11 +1289,10 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     let author = author_now(&s.db, show, poster.account).await;
     let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), attached.as_ref(), file_at, None, None, Utc::now(), true, author.as_ref());
     let made = json!({ "thread": { "slug": thread_slug, "subject": subject, "posts": [post.clone()] }, "post": post.clone() });
-    idem_store(&s, &poster.hash, "thread", idem.as_deref(), &made).await;
     publish(&s, "board_feed", &slug, &thread_slug, feed_event(public_id, &slug, &thread_slug, subject, "thread", &text, &held, voice.as_ref(), attached.as_ref(), file_at, None, None, false, false, author.as_ref())).await;
     publish(&s, "board_post", &slug, &thread_slug, json!({ "board": slug, "slug": thread_slug, "post": post, "closed": false, "sunk": false })).await;
     publish_counts(&s, &slug).await;
-    Ok(private_json(StatusCode::CREATED, made, poster.set_cookie))
+    Ok(made)
 }
 
 async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>, Me(me): Me, Json(body): Json<WriteBody>) -> Result<Response, ApiError> {
@@ -1280,7 +1301,15 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     if me.is_none() {
         gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
     }
-    let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
+    let idem = idem_header(&headers)?;
+    let poster = sender_of(&headers, me.as_ref(), idem.as_deref())?;
+    let cookie = poster.set_cookie.clone();
+    let key = idem_key(&poster.hash, "reply", idem.as_deref());
+    let made = write_once(&s, key, write_reply(s.clone(), slug, thread, poster, ip, show, body)).await?;
+    Ok(private_json(StatusCode::CREATED, made, cookie))
+}
+
+async fn write_reply(s: AppState, slug: String, thread: String, poster: Poster, ip: String, show: bool, body: WriteBody) -> Result<Value, ApiError> {
     let found = find_thread(&s, &slug, &thread).await?;
     if found.archived || found.locked || found.board_archived {
         return Err(coded(StatusCode::CONFLICT, "comments closed", "comments_closed"));
@@ -1299,10 +1328,6 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
         None => None,
     };
     text_ok(&text, found.post_max, !images.is_empty() || audio.is_some() || file.is_some())?;
-    let idem = idem_header(&headers)?;
-    if let Some(hit) = idem_hit(&s, &poster.hash, "reply", idem.as_deref()).await? {
-        return Ok(private_json(StatusCode::CREATED, hit, poster.set_cookie));
-    }
     banned(&s, poster.account, &poster.hash, &ip).await?;
     auth::limit(&s, &format!("rl:board:reply:who:{}", hex_of(&poster.hash)), 60, 6, "slow down").await?;
     auth::limit(&s, &format!("rl:board:reply:ip:{ip}"), 60, 10, "slow down").await?;
@@ -1359,14 +1384,13 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     let reply = reply_of(&s.db, reply_to).await?;
     let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), attached.as_ref(), file_at, reply_to, reply.as_ref(), Utc::now(), false, author.as_ref());
     let made = json!({ "post": post.clone(), "closed": bumped.0, "sunk": bumped.1 });
-    idem_store(&s, &poster.hash, "reply", idem.as_deref(), &made).await;
     publish(&s, "board_feed", &slug, &thread, feed_event(public_id, &slug, &thread, &found.subject, "reply", &text, &held, voice.as_ref(), attached.as_ref(), file_at, reply_to, reply.as_ref(), bumped.0, bumped.1, author.as_ref())).await;
     publish(&s, "board_post", &slug, &thread, json!({ "board": slug, "slug": thread, "post": post, "closed": bumped.0, "sunk": bumped.1 })).await;
     if bumped.0 || bumped.1 {
         publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": bumped.0, "closed": bumped.0, "sunk": bumped.1, "sticky": found.sticky })).await;
     }
     publish_counts(&s, &slug).await;
-    Ok(private_json(StatusCode::CREATED, made, poster.set_cookie))
+    Ok(made)
 }
 
 fn leads_thread(images: usize, video_poster: bool) -> bool {
@@ -1730,17 +1754,71 @@ fn idem_header(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
     Ok(Some(raw.to_owned()))
 }
 
-async fn idem_hit(s: &AppState, hash: &[u8], kind: &str, key: Option<&str>) -> Result<Option<Value>, ApiError> {
-    let Some(key) = key else { return Ok(None) };
-    let redis_key = format!("board:idem:{}:{kind}:{key}", hex_of(hash));
-    let raw: Option<String> = s.redis.clone().get(&redis_key).await.unwrap_or(None);
-    Ok(raw.and_then(|raw| serde_json::from_str(&raw).ok()))
+fn idem_key(hash: &[u8], kind: &str, key: Option<&str>) -> Option<String> {
+    key.map(|key| format!("board:idem:{}:{kind}:{key}", hex_of(hash)))
 }
 
-async fn idem_store(s: &AppState, hash: &[u8], kind: &str, key: Option<&str>, body: &Value) {
-    let Some(key) = key else { return };
-    let redis_key = format!("board:idem:{}:{kind}:{key}", hex_of(hash));
-    let _: Result<(), _> = s.redis.clone().set_ex(&redis_key, body.to_string(), 60).await;
+const IDEM_BUSY: &str = "busy";
+const IDEM_BUSY_SECS: u64 = 60;
+const IDEM_KEPT_SECS: u64 = 24 * 60 * 60;
+const IDEM_WAIT: Duration = Duration::from_secs(10);
+const IDEM_POLL: Duration = Duration::from_millis(100);
+
+async fn write_once<F>(s: &AppState, key: Option<String>, write: F) -> Result<Value, ApiError>
+where
+    F: std::future::Future<Output = Result<Value, ApiError>> + Send + 'static,
+{
+    let Some(key) = key else { return write.await };
+    let s = s.clone();
+    let run = tokio::spawn(async move {
+        if let Some(made) = idem_claim(&s, &key).await? {
+            return Ok(made);
+        }
+        let made = tokio::spawn(write).await.unwrap_or_else(|e| Err(write_broke(e)));
+        idem_settle(&s, &key, made.as_ref().ok()).await;
+        made
+    });
+    run.await.unwrap_or_else(|e| Err(write_broke(e)))
+}
+
+fn write_broke(e: tokio::task::JoinError) -> ApiError {
+    log::error!("board write: {e}");
+    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "database error")
+}
+
+async fn idem_claim(s: &AppState, key: &str) -> Result<Option<Value>, ApiError> {
+    let mut r = s.redis.clone();
+    let until = Instant::now() + IDEM_WAIT;
+    loop {
+        let claimed: Result<Option<String>, _> = redis::cmd("SET").arg(key).arg(IDEM_BUSY).arg("NX").arg("EX").arg(IDEM_BUSY_SECS).query_async(&mut r).await;
+        match claimed {
+            Ok(None) => {}
+            Ok(Some(_)) => return Ok(None),
+            Err(e) => {
+                log::warn!("board send key not claimed: {e}");
+                return Ok(None);
+            }
+        }
+        let held: Option<String> = r.get(key).await.unwrap_or(None);
+        if let Some(made) = held.and_then(|raw| serde_json::from_str(&raw).ok()) {
+            return Ok(Some(made));
+        }
+        if Instant::now() >= until {
+            return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "slow down").retry_after(1));
+        }
+        tokio::time::sleep(IDEM_POLL).await;
+    }
+}
+
+async fn idem_settle(s: &AppState, key: &str, made: Option<&Value>) {
+    let mut r = s.redis.clone();
+    let settled: Result<(), _> = match made {
+        Some(made) => r.set_ex(key, made.to_string(), IDEM_KEPT_SECS).await,
+        None => r.del(key).await,
+    };
+    if let Err(e) = settled {
+        log::warn!("board send key not settled: {e}");
+    }
 }
 
 async fn publish(s: &AppState, kind: &str, board: &str, slug: &str, data: Value) {
@@ -5429,5 +5507,163 @@ mod tests {
         assert_eq!(look(&s, tid, "dd02").await, 17);
         assert_eq!(look(&s, tid, "dd04").await, 18);
         drop_viewed(&s, board, tid).await;
+    }
+
+    async fn send_state() -> AppState {
+        board_keys();
+        let mut s = admin_state().await;
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        s.db = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&url).await.unwrap();
+        s
+    }
+
+    async fn send_place(db: &sqlx::PgPool, tag: &str) -> (Uuid, String, Uuid) {
+        let slug = format!("{tag}{}", std::process::id());
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 10, 10, 100, 91) RETURNING id").bind(&slug).fetch_one(db).await.unwrap();
+        let tid = card_thread(db, board, "here", false, false, 1.0).await;
+        (board, slug, tid)
+    }
+
+    fn send_headers(key: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert("idempotency-key", HeaderValue::from_str(key).unwrap());
+        h.insert("x-forwarded-for", HeaderValue::from_str(&format!("10.{}.{}.{}", rand::random::<u8>(), rand::random::<u8>(), rand::random::<u8>())).unwrap());
+        h
+    }
+
+    async fn sent_replies(db: &sqlx::PgPool, tid: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM board_posts WHERE thread_id = $1 AND NOT is_op").bind(tid).fetch_one(db).await.unwrap()
+    }
+
+    async fn sender(db: &sqlx::PgPool, tag: &str) -> Account {
+        let name = format!("{tag}{}", std::process::id());
+        Account { id: crate::auth::tests::row(db, &name, None).await, name }
+    }
+
+    async fn drop_send(s: &AppState, board: Uuid, me: Option<Uuid>) {
+        sqlx::query("DELETE FROM board_post_images WHERE post_id IN (SELECT p.id FROM board_posts p JOIN board_threads t ON t.id = p.thread_id WHERE t.board_id = $1)").bind(board).execute(&s.db).await.unwrap();
+        drop_boards(&s.db, &[board]).await;
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(me).execute(&s.db).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn db_one_key_sent_five_times_at_once_makes_one_reply() {
+        let s = send_state().await;
+        let (board, slug, tid) = send_place(&s.db, "sfa").await;
+        let me = sender(&s.db, "sfa").await;
+        let headers = send_headers(&fresh_id().to_string());
+        let mut set = tokio::task::JoinSet::new();
+        for _ in 0..5 {
+            set.spawn(reply(State(s.clone()), headers.clone(), Path((slug.clone(), "here".into())), Me(Some(me.clone())), words("once")));
+        }
+        let mut ids = HashSet::new();
+        let mut refused = 0;
+        while let Some(done) = set.join_next().await {
+            match done.unwrap() {
+                Ok(res) => {
+                    ids.insert(body_of(res).await["post"]["id"].as_i64().unwrap());
+                }
+                Err(_) => refused += 1,
+            }
+        }
+        let rows = sent_replies(&s.db, tid).await;
+        drop_send(&s, board, Some(me.id)).await;
+        assert_eq!((rows, ids.len(), refused), (1, 1, 0), "rows, different answers, refusals");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn db_a_retried_new_thread_answers_with_the_first_one() {
+        let s = send_state().await;
+        let (board, slug, _) = send_place(&s.db, "sft").await;
+        let me = sender(&s.db, "sft").await;
+        let hash = poster_from(&HeaderMap::new(), Some(&me), false).unwrap().unwrap().hash;
+        let image: Uuid = sqlx::query_scalar("INSERT INTO chat_images (id, mime, intended_kind, claim_poster_hash, claim_expires_at, width, height) VALUES (gen_random_uuid(), 'image/webp', 'board', $1, now() + interval '5 minutes', 10, 10) RETURNING id").bind(&hash).fetch_one(&s.db).await.unwrap();
+        let headers = send_headers(&fresh_id().to_string());
+        let open = || {
+            let mut body = words("op");
+            body.0.subject = Some("only one".into());
+            body.0.image_ids = vec![image.to_string()];
+            open_thread(State(s.clone()), headers.clone(), Path(slug.clone()), Me(Some(me.clone())), body)
+        };
+        let (a, b) = tokio::join!(open(), open());
+        let later = open().await;
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM board_threads WHERE board_id = $1 AND subject = 'only one'").bind(board).fetch_one(&s.db).await.unwrap();
+        let mut slugs = Vec::new();
+        for res in [a, b, later] {
+            slugs.push(match res {
+                Ok(res) => body_of(res).await["thread"]["slug"].as_str().unwrap().to_owned(),
+                Err(e) => e.message().to_owned(),
+            });
+        }
+        drop_send(&s, board, Some(me.id)).await;
+        assert_eq!(rows, 1);
+        assert!(slugs.iter().all(|slug| slug.starts_with("only-one-") && *slug == slugs[0]), "{slugs:?}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_refused_reply_frees_its_key() {
+        let s = send_state().await;
+        let (board, slug, tid) = send_place(&s.db, "sfr").await;
+        let me = sender(&s.db, "sfr").await;
+        let headers = send_headers(&fresh_id().to_string());
+        let send = || reply(State(s.clone()), headers.clone(), Path((slug.clone(), "here".into())), Me(Some(me.clone())), words("again"));
+        sqlx::query("UPDATE board_threads SET locked_at = now() WHERE id = $1").bind(tid).execute(&s.db).await.unwrap();
+        assert_eq!(send().await.unwrap_err().status(), StatusCode::CONFLICT);
+        sqlx::query("UPDATE board_threads SET locked_at = NULL WHERE id = $1").bind(tid).execute(&s.db).await.unwrap();
+        let first = body_of(send().await.unwrap()).await["post"]["id"].clone();
+        sqlx::query("UPDATE board_threads SET locked_at = now() WHERE id = $1").bind(tid).execute(&s.db).await.unwrap();
+        let again = send().await.map_err(|e| e.message().to_owned());
+        let rows = sent_replies(&s.db, tid).await;
+        drop_send(&s, board, Some(me.id)).await;
+        assert_eq!(rows, 1);
+        assert_eq!(body_of(again.expect("a saved reply is found even once the thread closed")).await["post"]["id"], first);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_first_visit_retry_without_its_cookie_is_the_same_poster() {
+        let s = send_state().await;
+        let (board, slug, tid) = send_place(&s.db, "sfc").await;
+        let headers = send_headers(&fresh_id().to_string());
+        let mut cookies = HashSet::new();
+        for _ in 0..2 {
+            let res = reply(State(s.clone()), headers.clone(), Path((slug.clone(), "here".into())), Me(None), words("hello")).await.unwrap();
+            cookies.insert(res.headers()[header::SET_COOKIE].to_str().unwrap().to_owned());
+        }
+        let rows = sent_replies(&s.db, tid).await;
+        drop_send(&s, board, None).await;
+        assert_eq!((rows, cookies.len()), (1, 1), "rows, different cookies");
+        let mut held = HeaderMap::new();
+        held.insert(header::COOKIE, HeaderValue::from_str(cookies.iter().next().unwrap().split(';').next().unwrap()).unwrap());
+        assert!(read_poster_cookie(&held).is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn db_a_reply_whose_sender_hung_up_is_saved_and_found_again() {
+        let s = send_state().await;
+        let (board, slug, tid) = send_place(&s.db, "sfh").await;
+        let me = sender(&s.db, "sfh").await;
+        let headers = send_headers(&fresh_id().to_string());
+        let send = || reply(State(s.clone()), headers.clone(), Path((slug.clone(), "here".into())), Me(Some(me.clone())), words("gone"));
+        let mut hold = s.db.begin().await.unwrap();
+        sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(board).execute(&mut *hold).await.unwrap();
+        assert!(tokio::time::timeout(Duration::from_millis(500), send()).await.is_err());
+        hold.commit().await.unwrap();
+        let mut rows = 0;
+        for _ in 0..50 {
+            rows = sent_replies(&s.db, tid).await;
+            if rows > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let again = send().await.map(|res| res.status()).map_err(|e| e.message().to_owned());
+        let after = sent_replies(&s.db, tid).await;
+        drop_send(&s, board, Some(me.id)).await;
+        assert_eq!((rows, after, again), (1, 1, Ok(StatusCode::CREATED)));
     }
 }
