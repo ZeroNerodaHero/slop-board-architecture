@@ -1,5 +1,6 @@
 import { atom } from 'jotai';
 
+import { sameViewer } from '@/infra/atoms/auth-atoms';
 import { record } from '@/infra/atoms/inspector-atoms';
 import { messagesEnabledAtom } from '@/infra/atoms/settings-atoms';
 import { socketLink, socketTick } from '@/infra/debug/sockets';
@@ -7,11 +8,14 @@ import { report } from '@/infra/report';
 import { type FromCore, openBrowserSocket, type Port, RtCore, type ToCore } from '@/infra/rt/core';
 import { type Release, TopicRefs } from '@/infra/rt/refs';
 import {
+  ANSWER_MS,
   type Answer,
   type Ask,
   covers,
   fetchTicket,
+  HOLD_MS,
   normalTopic,
+  retryDelay,
   type RtFrame,
   type RtPhase,
   rtSocketUrl,
@@ -31,18 +35,29 @@ export type RtListener = (frame: RtFrame) => void;
 const byTopic = new Map<string, Set<RtListener>>();
 const everyFrame = new Set<RtListener>();
 const phaseListeners = new Set<(phase: RtPhase) => void>();
-const resumeListeners = new Set<() => void>();
+const resumeListeners = new Set<(away: boolean) => void>();
 const answers = new Map<string, (answer: Answer) => void>();
 let rids = 0;
 let send: ((msg: ToCore) => void) | null = null;
 let started = false;
 let held = new Set<string>();
+let cut: (() => void) | null = null;
+let returns = 0;
+let away: { timer: ReturnType<typeof setTimeout>; phase: RtPhase; asks: ToCore[] } | null = null;
 
 const refs = new TopicRefs((topics, peek) => send?.({ kind: 'set', topics, peek }));
 
 function deliver(msg: FromCore) {
   switch (msg.kind) {
     case 'phase':
+      if (away) {
+        away.phase = msg.phase;
+        if (msg.phase !== 'open') return;
+        const { asks } = endAway();
+        for (const ask of asks) send?.(ask);
+        for (const l of resumeListeners) l(true);
+        return;
+      }
       socketLink('rt', msg.phase, SOURCE);
       if (msg.phase !== 'open') held = new Set();
       store.set(rtPhaseAtom, msg.phase);
@@ -71,11 +86,68 @@ function deliver(msg: FromCore) {
       record(SOURCE, msg.dir, msg.frame);
       return;
     case 'resumed':
-      for (const l of resumeListeners) l();
+      for (const l of resumeListeners) l(false);
+      return;
+    case 'gone':
+      comeBack();
       return;
     case 'stale':
       return;
   }
+}
+
+function endAway() {
+  const was = away!;
+  clearTimeout(was.timer);
+  away = null;
+  return was;
+}
+
+function nack(rid: string, error: string) {
+  deliver({ kind: 'answer', rid, answer: { type: 'nack', rid, error } });
+}
+
+function holdPhase() {
+  if (store.get(rtPhaseAtom) !== 'open') return;
+  const asks = away ? endAway().asks : [];
+  const timer = setTimeout(() => {
+    const { phase } = endAway();
+    deliver({ kind: 'phase', phase });
+    for (const ask of asks) if (ask.kind === 'ask') nack(ask.rid, 'chat is down');
+  }, HOLD_MS);
+  away = { timer, phase: 'closed', asks };
+}
+
+function comeBack() {
+  returns += 1;
+  const turn = returns;
+  cut?.();
+  cut = null;
+  send = null;
+  held = new Set();
+  const waiting = [...answers.keys()];
+  setTimeout(() => {
+    for (const rid of waiting) if (answers.has(rid)) nack(rid, 'no answer');
+  }, ANSWER_MS);
+  holdPhase();
+  let failures = 0;
+  const ask = async () => {
+    const same = await sameViewer();
+    if (turn !== returns) return;
+    if (same === false) {
+      location.reload();
+      return;
+    }
+    if (same) {
+      attach();
+      return;
+    }
+    failures += 1;
+    setTimeout(() => {
+      if (turn === returns) void ask();
+    }, retryDelay(failures, Math.random));
+  };
+  void ask();
 }
 
 function tapOn(): boolean {
@@ -83,11 +155,12 @@ function tapOn(): boolean {
 }
 
 function attachTab(why: string) {
-  report('soft', `rt: ${why}. a socket for this tab instead`, { phase: 'rt' });
+  if (store.get(rtTransportAtom) !== 'tab') report('soft', `rt: ${why}. a socket for this tab instead`, { phase: 'rt' });
   const core = new RtCore({ url: rtSocketUrl(location.href), build: __BUILD__, open: openBrowserSocket, ticket: () => fetchTicket(location.href) });
   const port: Port = { post: (msg) => deliver(msg), close: () => undefined };
   const handle = core.connect(port);
   send = handle;
+  cut = () => core.stop();
   store.set(rtTransportAtom, 'tab');
   handle({ kind: 'attach', build: __BUILD__ });
   handle({ kind: 'debug', on: tapOn() });
@@ -105,11 +178,10 @@ function attachWorker(): boolean {
   const port = worker.port;
   let heard = false;
   let fellBack = false;
+  let gone = false;
   const fallBack = (why: string) => {
-    if (fellBack) return;
+    if (fellBack || gone) return;
     fellBack = true;
-    clearInterval(ping);
-    window.removeEventListener('pagehide', bye);
     try {
       port.postMessage({ kind: 'bye' } satisfies ToCore);
       port.close();
@@ -120,7 +192,7 @@ function attachWorker(): boolean {
   };
   port.onmessage = (e: MessageEvent<FromCore>) => {
     heard = true;
-    if (fellBack) return;
+    if (fellBack || gone) return;
     if (e.data.kind === 'stale') {
       fallBack(`the rt worker is build ${e.data.build}, this page is ${__BUILD__}`);
       return;
@@ -129,14 +201,13 @@ function attachWorker(): boolean {
   };
   worker.onerror = () => fallBack('the rt worker errored');
   port.start();
-  const post = (msg: ToCore) => {
-    if (!fellBack) port.postMessage(msg);
-  };
+  const post = (msg: ToCore) => port.postMessage(msg);
   send = post;
+  cut = () => {
+    gone = true;
+    port.close();
+  };
   store.set(rtTransportAtom, 'worker');
-  const ping = setInterval(() => post({ kind: 'ping' }), TAB_PING_MS);
-  const bye = () => post({ kind: 'bye' });
-  window.addEventListener('pagehide', bye);
   post({ kind: 'attach', build: __BUILD__ });
   post({ kind: 'debug', on: tapOn() });
   post({ kind: 'set', topics: refs.topics(), peek: refs.peeked() });
@@ -146,10 +217,21 @@ function attachWorker(): boolean {
   return true;
 }
 
+function attach() {
+  if (store.get(rtTransportAtom) === 'tab' || !attachWorker()) attachTab('no SharedWorker here');
+}
+
 export function startRt(): void {
   if (started) return;
   started = true;
-  if (!attachWorker()) attachTab('no SharedWorker here');
+  attach();
+  setInterval(() => send?.({ kind: 'ping' }), TAB_PING_MS);
+  window.addEventListener('pagehide', () => {
+    if (store.get(rtTransportAtom) === 'worker') send?.({ kind: 'bye' });
+  });
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) comeBack();
+  });
   store.sub(messagesEnabledAtom, () => send?.({ kind: 'debug', on: tapOn() }));
   const focus = () => {
     if (document.visibilityState !== 'visible') return;
@@ -198,7 +280,7 @@ export function onRtPhase(listener: (phase: RtPhase) => void): () => void {
   return () => phaseListeners.delete(listener);
 }
 
-export function onRtResume(listener: () => void): () => void {
+export function onRtResume(listener: (away: boolean) => void): () => void {
   resumeListeners.add(listener);
   return () => resumeListeners.delete(listener);
 }
@@ -208,6 +290,10 @@ export function rtAsk(ask: Ask): Promise<Answer> {
   const rid = `t${rids}`;
   return new Promise((resolve) => {
     answers.set(rid, resolve);
+    if (away) {
+      away.asks.push({ kind: 'ask', rid, ask });
+      return;
+    }
     if (!send) {
       answers.delete(rid);
       resolve({ type: 'nack', rid, error: 'chat is down' });

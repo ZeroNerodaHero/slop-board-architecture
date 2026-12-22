@@ -574,6 +574,7 @@ export class ChatRoom {
         this.keepForVpn(lost);
         return;
       }
+      if (!lost && answer.error === 'no answer') return;
       if (lost) this.restore(lost, answer.error);
       this.onError(answer.error, answer.wait, typeof this.me === 'string' ? this.me : null, false);
     });
@@ -706,8 +707,10 @@ export class ChatRoom {
         rt.synced = false;
         if (store.get(this.phaseAtom) === 'open') store.set(this.phaseAtom, 'closed');
       }),
-      onRtResume(() => {
-        if (this.rt === rt && store.get(this.phaseAtom) === 'open') void this.refreshReactions();
+      onRtResume((away) => {
+        if (this.rt !== rt || store.get(this.phaseAtom) !== 'open') return;
+        void this.refreshReactions();
+        if (away) this.rtSync();
       })
     );
     if (rtHolds(topic)) this.rtOpened(rt);
@@ -991,6 +994,10 @@ export class ChatRoom {
   private shelfAppend(name: string, line: ChatLine) {
     const tail = this.tails.get(name) ?? [];
     if (tail.some((have) => have.id === line.id)) return;
+    if (isLate(tail, line)) {
+      this.tails.set(name, putInOrder(tail, line));
+      return;
+    }
     const next = tail.length >= KEEP_LINES ? tail.slice(tail.length - KEEP_LINES + 1) : tail.slice();
     next.push(line);
     this.tails.set(name, next);
@@ -1178,6 +1185,10 @@ export class ChatRoom {
   private appendLine(line: ChatLine) {
     if (this.pinned && this.savedTail) {
       if (this.savedTail.some((have) => have.id === line.id)) return;
+      if (isLate(this.savedTail, line)) {
+        this.savedTail = putInOrder(this.savedTail, line);
+        return;
+      }
       this.savedTail.push(line);
       if (this.savedTail.length > MAX_LOADED) this.savedTail.splice(0, this.savedTail.length - MAX_LOADED);
       this.behind += 1;
@@ -1186,6 +1197,10 @@ export class ChatRoom {
     }
     const lines = store.get(this.linesAtom);
     if (lines.some((have) => have.id === line.id)) return;
+    if (isLate(lines, line)) {
+      store.set(this.linesAtom, putInOrder(lines, line));
+      return;
+    }
     const cap = this.following ? KEEP_LINES : MAX_LOADED;
     const next = lines.length >= cap ? lines.slice(lines.length - cap + 1) : lines.slice();
     if (next.length < lines.length) this.noMoreOlder = false;
@@ -1228,6 +1243,16 @@ function samePictures(sent: string[], back: string[]): boolean {
 
 function lineOrder(a: ChatLine, b: ChatLine): number {
   return a.sealed || b.sealed ? a.at - b.at || (a.sealed ? 1 : 0) - (b.sealed ? 1 : 0) : compareIds(a.id, b.id);
+}
+
+function isLate(have: ChatLine[], line: ChatLine): boolean {
+  const last = have.at(-1);
+  return last !== undefined && !line.sealed && !last.sealed && lineOrder(line, last) < 0;
+}
+
+function putInOrder(have: ChatLine[], line: ChatLine): ChatLine[] {
+  const at = have.findIndex((one) => lineOrder(line, one) < 0);
+  return at > 0 ? [...have.slice(0, at), line, ...have.slice(at)] : have;
 }
 
 function mergeLines(have: ChatLine[], more: ChatLine[]): ChatLine[] {
