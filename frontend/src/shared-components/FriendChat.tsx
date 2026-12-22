@@ -33,7 +33,7 @@ import { Link, useLocation } from 'react-router-dom';
 
 import { type DmLine } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { idsOf, isPictureRefusal, MAX_CHAT_IMAGES } from '@/infra/chat-attach';
+import { type Attached, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, refusedPictures, releaseAttached, settledAttached } from '@/infra/chat-attach';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatBox as Box, keepDmBox, keptDmBox } from '@/infra/atoms/chat-layout-atoms';
 import {
@@ -43,16 +43,22 @@ import {
   type Dm,
   deleteDm,
   dmActiveAtom,
+  dmArrived,
   dmAttach,
   dmJumpAtom,
+  dmKey,
+  dmMovedAtom,
   dmNoticeAtom,
   dmOpenAtom,
+  dmPlace,
   dmPromptAtom,
   dmResultsAtom,
+  dmSign,
   dmThreadsAtom,
   dmsAtom,
   hideDmEmbed,
   hideDms,
+  lastDmId,
   letGoDm,
   loadOlderDm,
   loadThread,
@@ -64,6 +70,7 @@ import {
   reactDm,
   removeDm,
   retryDmNotice,
+  sealedParts,
   searchDm,
   selectDm,
   sendDm,
@@ -86,6 +93,8 @@ import { COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { isMascot, type Mascot as MascotKind, mascotSaid } from '@/infra/mascot';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
+import { BOX_REST_MS, type BoxedLine, type FailedLine, failedLinesAtom, keepFailed, nextTurn, takeFailed } from '@/infra/failed-lines';
+import { keepKey, takeKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ATTACH_ACCEPT, pasteFiles, splitFiles } from '@/shared-components/ChatAttach';
@@ -136,6 +145,9 @@ import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder'
 import { SealedRaw } from '@/shared-components/shield/SealedRaw';
 import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
 import { cantGrab } from '@/infra/modal-guard';
+
+type DmFailed = FailedLine<DmLine>;
+type Out = { peer: string; line: DmFailed; boxed: boolean; aside: boolean; replaced: boolean };
 
 const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const MIN_W = 300;
@@ -945,6 +957,79 @@ export function FriendChat() {
   useEffect(() => {
     latest.current = { drafts, replies };
   }, [drafts, replies]);
+  const going = useRef<Out | null>(null);
+  const backs = useRef<Record<string, BoxedLine>>({});
+  const failed = useAtomValue(failedLinesAtom);
+  const renamed = useAtomValue(dmMovedAtom);
+  const boxEmpty = !draft && !replyTo && pictures.length === 0 && !video && !voice;
+
+  const boxOf = useCallback((peer: string): Attached & { text: string; reply: DmLine | null } => {
+    const into = dmAttach(peer);
+    return { text: latest.current.drafts[peer] ?? '', reply: latest.current.replies[peer] ?? null, pictures: into.pictures(), video: into.video(), voice: into.voice() };
+  }, []);
+
+  const fillBox = useCallback((peer: string, box: { text: string; reply: DmLine | null } | null) => {
+    setDrafts((prev) => ({ ...prev, [peer]: box?.text ?? '' }));
+    setReplies((prev) => ({ ...prev, [peer]: box?.reply ?? null }));
+  }, []);
+
+  const setAside = useCallback(
+    (peer: string, to: string) => {
+      const box = boxOf(peer);
+      const out = going.current;
+      if (out?.boxed && !out.aside && out.peer === peer) {
+        out.aside = true;
+        out.line = { ...out.line, key: dmKey(peer), place: dmPlace(to) };
+        keepFailed(out.line);
+        dmAttach(peer).lift(out.line);
+        delete backs.current[peer];
+        if (box.text === out.line.text) fillBox(peer, null);
+        return;
+      }
+      const back = backs.current[peer];
+      if (!back) return;
+      const key = takeKey(dmPlace(peer), dmSign(peer, back.who, box)) ?? crypto.randomUUID();
+      delete backs.current[peer];
+      dmAttach(peer).take();
+      fillBox(peer, null);
+      keepFailed({ ...back, ...box, ...settledAttached(box), key, place: dmPlace(to), after: null });
+    },
+    [boxOf, fillBox]
+  );
+
+  useLayoutEffect(
+    () => () => {
+      const peers = new Set(Object.keys(backs.current));
+      if (going.current) peers.add(going.current.peer);
+      for (const peer of peers) setAside(peer, peer);
+    },
+    [me, setAside]
+  );
+
+  useLayoutEffect(() => {
+    if (renamed) setAside(renamed.from, renamed.to);
+  }, [renamed, setAside]);
+
+  useEffect(() => {
+    if (!name || !boxEmpty || recording || sendingFor !== null) return;
+    delete backs.current[name];
+    if (!failed.some((line) => line.who === me && line.place === dmPlace(name))) return;
+    const timer = setTimeout(() => {
+      const here = dmPlace(name);
+      const line = takeFailed((one) => one.who === me && one.place === here) as DmFailed | null;
+      if (!line) return;
+      if (dmArrived(name, line)) {
+        releaseAttached(line);
+        return;
+      }
+      dmAttach(name).put(line);
+      fillBox(name, line);
+      backs.current[name] = line;
+      keepKey(here, dmSign(name, line.who, line), line.key);
+    }, BOX_REST_MS);
+    return () => clearTimeout(timer);
+  }, [name, me, boxEmpty, recording, sendingFor, failed, fillBox]);
+
   const emotes = useEmoteComplete({ value: draft, onChange: (next) => setDraft(next), input, id: 'friend-chat-emotes' });
   const mentions = useMentionComplete({ value: draft, onChange: (next) => setDraft(next), input, id: 'friend-chat-mentions', emotes, ctx: null, first: dm });
   const hits = results?.name === name ? results : null;
@@ -1131,6 +1216,9 @@ export function FriendChat() {
   function setDraft(text: string) {
     if (!name) return;
     if (text !== draft) letGoDm(name);
+    const out = going.current;
+    const words = out?.line.text.trim();
+    if (out?.peer === name && !(words && (text.startsWith(words) || text.endsWith(words)))) out.replaced = true;
     setDrafts((prev) => ({ ...prev, [name]: text }));
   }
 
@@ -1201,23 +1289,67 @@ export function FriendChat() {
       input.current?.focus();
       return;
     }
-    const text = latest.current.drafts[forThread] ?? '';
-    const reply = latest.current.replies[forThread] ?? null;
-    const taken = { pictures: into.pictures(), video: into.video(), voice: into.voice() };
-    sentJump.current = forThread;
-    const parts = { images: taken.pictures.flatMap((p) => (p.sealed ? [p.sealed] : [])), video: taken.video?.sealed ?? null, audio: taken.voice?.sealed ?? null };
-    const failed = await sendDm(forThread, text, idsOf(taken.pictures), reply?.id ?? null, taken.video?.video?.id ?? null, taken.voice?.audio?.id ?? null, parts);
-    setSendingFor(null);
-    if (failed) {
-      sentJump.current = null;
-      if (isPictureRefusal(failed)) into.markPictures(failed);
-      retryDmNotice(() => form.current?.requestSubmit(), asked);
-    } else {
-      setDrafts((prev) => (prev[forThread] === text ? { ...prev, [forThread]: '' } : prev));
-      into.drop(taken);
-      setReplies((prev) => ({ ...prev, [forThread]: null }));
-    }
+    const back = backs.current[forThread];
+    await deliver(forThread, { ...boxOf(forThread), turn: back?.turn ?? nextTurn(), who: store.get(meAtom) ?? '', place: dmPlace(forThread), key: '', after: lastDmId(forThread) }, asked, true);
     input.current?.focus();
+  }
+
+  async function deliver(peer: string, line: DmFailed, asked: number, boxed: boolean) {
+    const into = dmAttach(peer);
+    const out: Out = { peer, line, boxed, aside: false, replaced: false };
+    going.current = out;
+    sentJump.current = peer;
+    const error = await sendDm(peer, line.text, idsOf(line.pictures), line.reply?.id ?? null, line.video?.video?.id ?? null, line.voice?.audio?.id ?? null, sealedParts(line));
+    going.current = null;
+    setSendingFor(null);
+    if (error) sentJump.current = null;
+    if (out.aside) {
+      if (error) return;
+      takeFailed((one) => one.key === out.line.key);
+      releaseAttached(line);
+      return;
+    }
+    if (!error) {
+      if (!boxed) return releaseAttached(line);
+      delete backs.current[peer];
+      setDrafts((prev) => (prev[peer] === line.text ? { ...prev, [peer]: '' } : prev));
+      into.drop(line);
+      setReplies((prev) => ({ ...prev, [peer]: null }));
+      return;
+    }
+    const key = dmKey(peer);
+    const now = latest.current.drafts[peer] ?? '';
+    if (boxed && (now === line.text || !out.replaced)) {
+      backs.current[peer] = { ...line, key };
+      if (isPictureRefusal(error)) into.markPictures(error);
+      retryDmNotice(() => form.current?.requestSubmit(), asked);
+      return;
+    }
+    if (boxed) {
+      delete backs.current[peer];
+      into.lift(line);
+      setReplies((prev) => (prev[peer] === line.reply ? { ...prev, [peer]: null } : prev));
+    }
+    keepFailed({ ...(isPictureRefusal(error) ? refusedPictures(line, error) : line), key });
+    retryDmNotice(() => sendAside(peer, key), asked);
+  }
+
+  function sendAside(peer: string, key: string) {
+    if (going.current) return;
+    const line = takeFailed((one) => one.key === key && one.who === store.get(meAtom)) as DmFailed | null;
+    if (!line) {
+      if (backs.current[peer]?.key === key) form.current?.requestSubmit();
+      return;
+    }
+    const refused = line.pictures.find((p) => p.status === 'error');
+    if (refused) {
+      keepFailed(line);
+      showDmNotice(refused.error ?? 'that picture did not go up');
+      return;
+    }
+    keepKey(dmPlace(peer), dmSign(peer, line.who, line), key);
+    setSendingFor(peer);
+    void deliver(peer, line, Date.now(), false);
   }
 
   function unpause() {
@@ -1703,7 +1835,7 @@ export function FriendChat() {
                       }
                       if (!isSendKey(e)) return;
                       e.preventDefault();
-                      e.currentTarget.form?.requestSubmit();
+                      if (!e.repeat) e.currentTarget.form?.requestSubmit();
                     }}
                     placeholder={slot.placeholder}
                     disabled={slot.disabled}

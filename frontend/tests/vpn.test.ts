@@ -130,9 +130,7 @@ test('a refused send keeps the draft with no inline notice and no failed line', 
   const chat = src('infra/atoms/chat-atoms.ts');
   const keep = chat.slice(chat.indexOf('private keepForVpn('), chat.indexOf('private restore('));
   assert.match(keep, /this\.dropPending\(lost\.key\);/);
-  assert.match(keep, /this\.putBack\(lost\.text, lost\.sending\);/);
-  assert.match(chat, /private putBack\(text: string, sending: SendKey\) \{[^}]+store\.set\(this\.draftAtom, text\);/);
-  assert.match(keep, /this\.attach\.restore\(lost\);/);
+  assert.match(keep, /this\.giveBack\(lost, null\);/);
   assert.doesNotMatch(keep, /showNotice|failPending|flashNotice/);
   assert.match(chat, /if \(noticeVpn\(answer\)\) \{\s*this\.keepForVpn\(lost\);\s*return;\s*\}/, 'the rt nack');
   assert.match(chat, /\} else if \(msg\.type === 'error' && noticeVpn\(msg\)\) \{\s*this\.keepForVpn\(this\.inFlight\.shift\(\)\);/, 'the chat socket frame');

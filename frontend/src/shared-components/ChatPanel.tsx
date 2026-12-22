@@ -969,6 +969,10 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
   const showAttachError = setAttachError;
   const recorder = useVoiceRecorder(showAttachError);
   const recording = recorder.phase !== 'idle';
+  useEffect(() => {
+    room.setRecording(recording);
+    return () => room.setRecording(false);
+  }, [room, recording]);
 
   function sendVoice(clip: RecordedClip) {
     room.attach.addVoice(clip.blob, clip.durationMs, clip.peaks);
@@ -1229,7 +1233,7 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
                 }
                 if (!isSendKey(e)) return;
                 e.preventDefault();
-                if (!stopped) sendAll();
+                if (!stopped && !e.repeat) sendAll();
               }}
               disabled={slot.disabled}
               aria-describedby={slot['aria-describedby']}

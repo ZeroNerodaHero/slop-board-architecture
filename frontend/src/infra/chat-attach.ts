@@ -95,6 +95,15 @@ export function releaseAttached({ pictures, video, voice }: Attached) {
   if (voice) URL.revokeObjectURL(voice.previewUrl);
 }
 
+export function refusedPictures<T extends Attached>(lost: T, error: string): T {
+  return { ...lost, pictures: lost.pictures.map((p): PendingPicture => ({ ...p, status: 'error', error: wordsOf(error) })) };
+}
+
+export function settledAttached({ pictures, video, voice }: Attached): Attached {
+  const settled = <T extends { status: AttachStatus }>(one: T): T => (one.status === 'uploading' ? { ...one, status: 'error' } : one);
+  return { pictures: pictures.map(settled), video: video && settled(video), voice: voice ? settled(voice) : null };
+}
+
 export class Attachments {
   readonly picturesAtom: PrimitiveAtom<PendingPicture[]> = atom<PendingPicture[]>([]);
   readonly videoAtom: PrimitiveAtom<PendingClip | null> = atom<PendingClip | null>(null);
@@ -244,22 +253,25 @@ export class Attachments {
   }
 
   drop(taken: Attached) {
-    const keys = new Set(taken.pictures.map((p) => p.key));
-    const left = this.pictures().filter((p) => !keys.has(p.key));
-    if (left.length !== this.pictures().length) store.set(this.picturesAtom, left);
-    if (taken.video && this.video()?.key === taken.video.key) store.set(this.videoAtom, null);
-    if (taken.voice && this.voice()?.key === taken.voice.key) store.set(this.voiceAtom, null);
+    this.lift(taken);
     releaseAttached(taken);
   }
 
-  restore(lost: Attached, error: string | null = null) {
-    const marked = error ? lost.pictures.map((p): PendingPicture => ({ ...p, status: 'error', error: wordsOf(error) })) : lost.pictures;
-    if (lost.pictures.length > 0 && this.pictures().length === 0) store.set(this.picturesAtom, marked);
-    else for (const picture of lost.pictures) URL.revokeObjectURL(picture.previewUrl);
-    if (lost.video && !this.video()) store.set(this.videoAtom, lost.video);
-    else if (lost.video) URL.revokeObjectURL(lost.video.previewUrl);
-    if (lost.voice && !this.voice()) store.set(this.voiceAtom, lost.voice);
-    else if (lost.voice) URL.revokeObjectURL(lost.voice.previewUrl);
+  lift(taken: Attached) {
+    const keys = new Set(taken.pictures.map((p) => p.key));
+    if (this.pictures().some((p) => keys.has(p.key)))
+      store.set(
+        this.picturesAtom,
+        this.pictures().filter((p) => !keys.has(p.key))
+      );
+    if (taken.video && this.video()?.key === taken.video.key) store.set(this.videoAtom, null);
+    if (taken.voice && this.voice()?.key === taken.voice.key) store.set(this.voiceAtom, null);
+  }
+
+  put({ pictures, video, voice }: Attached) {
+    store.set(this.picturesAtom, pictures);
+    store.set(this.videoAtom, video);
+    store.set(this.voiceAtom, voice ?? null);
   }
 
   markPictures(error: string) {
