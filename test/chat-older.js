@@ -3,6 +3,7 @@ const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, ''
 const NAME = 'older';
 const PAGE = 50;
 const STILL_PX = 20;
+const PICTURE_MS = 250;
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false };
 const ROOM = { name: NAME, badge: 'old', color: '#f2cc60', about: '', members: 1, mine: false, owner: false, icon: null, banner: null, perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true, can_delete: false }], roster: [], roster_next: null };
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
@@ -63,6 +64,10 @@ async function open(browser, view, mobile, count) {
     }
     if (act === 'search') return json(route, { lines: all.filter((l) => l.text.includes(url.searchParams.get('q'))).slice(0, 20) });
     return json(route, null, 404);
+  });
+  await context.route(/^https?:\/\/[^/]+\/api\/chat-images\//, async (route) => {
+    await new Promise((done) => setTimeout(done, PICTURE_MS));
+    return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#888"/></svg>' });
   });
   const page = await context.newPage();
   await page.goto(`${BASE}/groups/${NAME}`, { waitUntil: 'domcontentloaded' });
@@ -164,6 +169,84 @@ const hear = (page, from, count) =>
     [NAME, Array.from({ length: count }, (_, i) => lineOf(from + i))]
   );
 
+const quoting = (n, quoted) => ({ ...lineOf(n), reply: { id: lineOf(quoted).id, from: lineOf(quoted).from, text: lineOf(quoted).text, verified: false } });
+
+const tell = (page, steps) =>
+  page.evaluate(
+    async ([name, steps]) => {
+      const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+      const { store } = await import('/src/infra/store.ts');
+      if (!window.pauses) {
+        window.pauses = [];
+        store.sub(room.pausedAtom, () => window.pauses.push(store.get(room.pausedAtom)));
+      }
+      for (const { lines, jump, resume, frames } of steps) {
+        for (const line of lines ?? []) room.onWire({ ...line, type: 'message' }, 'general');
+        if (jump) void room.jumpToReply(jump);
+        if (resume) room.resume(true);
+        for (let i = 0; i < (frames ?? 0); i++) await new Promise((done) => requestAnimationFrame(done));
+      }
+    },
+    [NAME, steps]
+  );
+
+const run = (from, count) => Array.from({ length: count }, (_, i) => lineOf(from + i));
+
+const state = (page, n) =>
+  page.evaluate(
+    async ([name, id]) => {
+      const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+      const { store } = await import('/src/infra/store.ts');
+      const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+      const box = list.getBoundingClientRect();
+      const row = list.querySelector(`[data-id="${id}"]`)?.getBoundingClientRect();
+      return {
+        gap: Math.round(list.scrollHeight - list.scrollTop - list.clientHeight),
+        top: row && row.bottom > box.top && row.top < box.bottom ? row.top - box.top : null,
+        paused: store.get(room.pausedAtom),
+        count: Number(document.querySelector('#chat-latest').dataset.count),
+        bar: document.querySelector('#chat-latest').dataset.paused === 'true',
+        pauses: window.pauses ?? []
+      };
+    },
+    [NAME, lineOf(n).id]
+  );
+
+async function clickQuote(page, n, wait = 500) {
+  const quote = page.locator(`#chat-lines [data-id="${lineOf(n).id}"] [data-reply-quote] button`).first();
+  await quote.click();
+  await page.waitForTimeout(wait);
+}
+
+const follows = (now, when) => expect(now.gap <= 1 && !now.paused && !now.bar && now.count === 0, `${when}: ${JSON.stringify(now)}`);
+const waits = (now, count, when) => expect(now.gap > 48 && now.top !== null && now.paused && now.bar && now.count === count, `${when}: ${JSON.stringify(now)}`);
+
+async function staysOn(page, from, line) {
+  waits(await state(page, line), 0, 'right after the jump');
+  await page.waitForTimeout(1500);
+  const was = await state(page, line);
+  waits(was, 0, 'after the jump');
+  let total = 0;
+  for (const count of [1, 4, 15]) {
+    await tell(page, [{ lines: run(from + total, count) }]);
+    total += count;
+    await page.waitForTimeout(300);
+    const now = await state(page, line);
+    waits(now, total, `after ${total} new lines`);
+    expect(Math.abs(now.top - was.top) < 2, `the line moved ${now.top - was.top}px`);
+  }
+  return from + total;
+}
+
+async function goesOn(page, from) {
+  await page.locator('#chat-latest').click();
+  await page.waitForTimeout(1200);
+  follows(await state(page, from - 1), 'back at the bottom');
+  await tell(page, [{ lines: run(from, 3) }]);
+  await page.waitForTimeout(400);
+  follows(await state(page, from), 'a new line at the bottom');
+}
+
 const firstSeen = async (page) => {
   const row = (await look(page)).seen[0];
   return row ? numberOf(row.id) : null;
@@ -252,6 +335,95 @@ const LONG = {
   }
 };
 
+const QUOTES = {
+  'a quote off screen pauses the chat': async ({ page }) => {
+    await tell(page, [{ lines: [quoting(262, 232)] }]);
+    await page.waitForTimeout(300);
+    await clickQuote(page, 262);
+    await goesOn(page, await staysOn(page, 263, 232));
+  },
+  'a quote on screen keeps the chat going': async ({ page }) => {
+    await tell(page, [{ lines: [quoting(262, 260)] }]);
+    await page.waitForTimeout(300);
+    await clickQuote(page, 262, 0);
+    follows(await state(page, 260), 'after the jump');
+    for (const [from, count] of [[263, 1], [264, 4], [268, 15]]) {
+      await tell(page, [{ lines: run(from, count) }]);
+      await page.waitForTimeout(300);
+      follows(await state(page, from), `${count} new lines`);
+    }
+    const { pauses } = await state(page, 260);
+    expect(!pauses.includes(true), `it paused on the way: ${pauses}`);
+  },
+  'a new line in the middle of a jump is counted or followed': async ({ page }) => {
+    await tell(page, [{ lines: run(262, 1), frames: 20 }, { jump: lineOf(261).id, lines: run(263, 1) }, { lines: run(264, 1), frames: 1 }, { lines: run(265, 1), frames: 2 }, { lines: run(266, 1), frames: 3 }, { lines: run(267, 1), frames: 60 }]);
+    follows(await state(page, 261), 'a line on screen');
+    for (const [i, frames] of [0, 1, 2, 4].entries()) {
+      const from = 268 + i * 10;
+      await tell(page, [{ jump: lineOf(from - 32).id, frames: 0 }, { lines: run(from, 1), frames }, { lines: run(from + 1, 1), frames }, { lines: run(from + 2, 1), frames: 40 }]);
+      waits(await state(page, from - 32), 3, `a line off screen, a line every ${frames} frames`);
+      await tell(page, [{ lines: run(from + 3, 7), resume: true, frames: 90 }]);
+      follows(await state(page, from), 'back at the bottom');
+    }
+  },
+  'a jump while the chat glides down lands on its line': async ({ page }) => {
+    for (const frames of [0, 1, 3, 8]) {
+      await tell(page, [{ jump: lineOf(230).id, frames: 40 }, { resume: true, frames }, { jump: lineOf(225).id, frames: 80 }]);
+      waits(await state(page, 225), 0, `${frames} frames into the glide`);
+      await tell(page, [{ resume: true, frames }, { jump: lineOf(260).id, frames: 80 }]);
+      follows(await state(page, 260), `a line at the bottom, ${frames} frames into the glide`);
+    }
+    await tell(page, [{ lines: run(262, 5), frames: 20 }]);
+    follows(await state(page, 262), 'new lines after it');
+  },
+  'a picture that loads during a jump moves nothing it should not': async ({ page }) => {
+    const pictured = (n) => ({ ...lineOf(n), images: [`p${n}`], image: `p${n}` });
+    await tell(page, [{ lines: [pictured(262), lineOf(263)], frames: 2 }, { jump: lineOf(263).id, frames: 60 }]);
+    follows(await state(page, 263), 'a line on screen');
+    await tell(page, [{ lines: [pictured(264), lineOf(265)], frames: 2 }, { jump: lineOf(228).id, frames: 60 }]);
+    waits(await state(page, 228), 0, 'a line off screen');
+    await tell(page, [{ lines: [pictured(266)], frames: 60 }]);
+    waits(await state(page, 228), 1, 'a picture after it');
+  }
+};
+
+const LOADED = {
+  'a jump past 500 loaded lines stays on its line': async ({ page }) => {
+    const top = await hear(page, 812, 450);
+    expect(numberOf(top) === 762, `the first line is ${numberOf(top)}`);
+    await page.waitForTimeout(500);
+    for (let i = 0; i < 9; i++) await page.evaluate(async (name) => {
+      const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+      room.setFollowing(false);
+      await room.loadOlder();
+      room.setFollowing(true);
+    }, NAME);
+    await page.waitForTimeout(500);
+    const start = numberOf(await hear(page, 1262, 0));
+    expect(start <= 412, `only ${1262 - start} lines are loaded`);
+    await tell(page, [{ jump: lineOf(start + 200).id, frames: 60 }]);
+    await staysOn(page, 1262, start + 200);
+    return `${1262 - start} lines loaded`;
+  }
+};
+
+const SHORT_QUOTES = {
+  'a jump in a channel too short to scroll keeps it going': async ({ page }) => {
+    await tell(page, [{ lines: [quoting(5, 0)] }]);
+    await page.waitForTimeout(300);
+    await clickQuote(page, 5);
+    follows(await state(page, 0), 'after the jump');
+    await tell(page, [{ lines: run(6, 4) }]);
+    await page.waitForTimeout(300);
+    follows(await state(page, 0), 'new lines');
+    await tell(page, [{ lines: run(10, 60) }]);
+    await page.waitForTimeout(500);
+    follows(await state(page, 0), 'once it scrolls');
+    const { pauses } = await state(page, 0);
+    expect(!pauses.includes(true), `it paused on the way: ${pauses}`);
+  }
+};
+
 const SHORT = {
   'a channel too short to scroll asks once': async ({ page, net }) => {
     await wheelUntil(page, () => false, -200, 10);
@@ -269,7 +441,10 @@ const SHORT = {
   for (const [cases, count] of [
     [CASES, 262],
     [LONG, 812],
-    [SHORT, 5]
+    [SHORT, 5],
+    [QUOTES, 262],
+    [LOADED, 812],
+    [SHORT_QUOTES, 5]
   ])
     for (const [name, run] of Object.entries(cases))
       for (const [view, mobile] of [

@@ -282,3 +282,64 @@ test('a shielded page that comes after a jump goes to the saved tail', async () 
   await readUp(room, 8)
   sealedInOrder(room, 0, 900)
 })
+
+type Said = { appendLine: (one: unknown) => void }
+const say = (room: Room, from: number, to: number) => {
+  for (let n = from; n < to; n++) (room as unknown as Said).appendLine(all[n])
+}
+
+test('a line jumped to stays while new lines come in', async () => {
+  const room = enter(0, 500)
+  assert.equal(await room.openLine(all[40]!.id), true)
+  say(room, 500, 530)
+  room.setFollowing(false)
+  say(room, 530, 560)
+  inOrder(room, 0, 560)
+  assert.equal(store.get(room.pausedAtom), true)
+  assert.equal(store.get(room.behindAtom), 60)
+  room.resume(false)
+  say(room, 560, 561)
+  inOrder(room, 61, 561)
+  assert.equal(store.get(room.pausedAtom), false)
+  assert.equal(store.get(room.behindAtom), 0)
+})
+
+test('one new line after a jump among 900 loaded lines cuts nothing', async () => {
+  const room = enter(450, 899)
+  room.setFollowing(false)
+  for (let i = 0; i < 9; i++) await room.loadOlder()
+  inOrder(room, 0, 899)
+  room.setFollowing(true)
+  await room.openLine(all[700]!.id)
+  say(room, 899, 900)
+  inOrder(room, 0, 900)
+  assert.equal(store.get(room.behindAtom), 1)
+})
+
+test('a jump that ends at the bottom never pauses the chat', async () => {
+  const room = enter(0, 500)
+  const seen: boolean[] = []
+  const stop = store.sub(room.pausedAtom, () => seen.push(store.get(room.pausedAtom)))
+  await room.openLine(all[497]!.id)
+  say(room, 500, 503)
+  room.setFollowing(true)
+  assert.equal(store.get(room.behindAtom), 0)
+  say(room, 503, 504)
+  stop()
+  inOrder(room, 4, 504)
+  assert.deepEqual(seen, [])
+  assert.equal(store.get(room.behindAtom), 0)
+})
+
+test('a page or a reconnect that comes in with a jump does not call it off', async () => {
+  const room = enter(850)
+  room.setFollowing(false)
+  const late = room.loadOlder()
+  await room.openLine(all[870]!.id)
+  await late
+  assert.deepEqual(room.takeScrollPlan(), { id: all[870]!.id })
+  room.setFollowing(true)
+  await room.openLine(all[870]!.id)
+  room.seedChannels({ general: all.slice(850) as never })
+  assert.deepEqual(room.takeScrollPlan(), { id: all[870]!.id })
+})
