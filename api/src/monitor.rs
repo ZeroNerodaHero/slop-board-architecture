@@ -1217,6 +1217,7 @@ async fn rolls_loop(app: App) {
                 let (events, newest) = roll_events(&v, seen);
                 seen = newest;
                 if !events.is_empty() {
+                    let _round = app.round.lock().await;
                     let targets = app.targets();
                     let mut store = app.store.lock().await;
                     for (machine, at, text) in events {
@@ -1401,6 +1402,7 @@ async fn errors_loop(app: App) {
 }
 
 async fn errors_plan(app: &App) -> Vec<(String, Vec<ApiSource>)> {
+    let _round = app.round.lock().await;
     let targets = app.targets();
     let seen: HashMap<String, (Option<String>, Option<String>)> = app.store.lock().await.targets.iter().map(|t| (t.name.clone(), (t.health_path.clone(), t.errors_from.clone()))).collect();
     targets
@@ -5944,7 +5946,10 @@ mod tests {
         let check = tokio::spawn(check_loop(app.clone()));
         silent.asked.notified().await;
         let fleet = tokio::spawn(fleet_loop(app.clone(), FleetTracker::default()));
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        while !dir.join(FLEET_FILE).exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
         silent.answer.notify_one();
         until(&app, "checked and moved", |t| t.checked_at.is_some() && t.url == "http://127.0.0.2:4300").await;
         assert_eq!(app.store.lock().await.targets[0].health_path, None, "the new address is asked from scratch");
