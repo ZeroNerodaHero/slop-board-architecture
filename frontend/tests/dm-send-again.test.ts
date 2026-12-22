@@ -889,3 +889,141 @@ test('a direct message that fails after the account changed leaves its key to it
   }
   await drained()
 })
+
+const goTo = (name: string) => flushSync(() => selectDm(name))
+async function uploadingToBob() {
+  as('ann')
+  goTo('cat')
+  type('')
+  goTo('bob')
+  const upload = await speaking('for bob')
+  goTo('cat')
+  type('for cat')
+  return upload
+}
+
+test('a direct message goes to one friend while a file still uploads to another', async () => {
+  const upload = await uploadingToBob()
+  assert.ok(idle())
+  submit()
+  await until(() => keys.length === 1 && idle())
+  assert.deepEqual(sentOut(), [['cat', 'for cat', null]])
+  assert.equal(box().value, '')
+  goTo('bob')
+  assert.ok(!idle())
+  assert.equal(box().value, 'for bob')
+  upload.finish('w1')
+  await until(() => keys.length === 2 && idle())
+  await rest()
+  assert.deepEqual(sentOut(), [
+    ['cat', 'for cat', null],
+    ['bob', 'for bob', 'w1']
+  ])
+  assert.notEqual(keys[1], keys[0])
+  await drained()
+})
+
+test('a double enter sends once in each chat, also after a look at another', async () => {
+  const upload = await uploadingToBob()
+  const answer = holdNext()
+  submit()
+  submit()
+  await until(() => keys.length === 1)
+  goTo('bob')
+  submit()
+  goTo('cat')
+  submit()
+  assert.ok(!idle())
+  await answer(false)
+  hold = null
+  assert.ok(idle())
+  upload.finish('w2')
+  await until(() => keys.length === 2)
+  await rest()
+  assert.deepEqual(sentOut(), [
+    ['cat', 'for cat', null],
+    ['bob', 'for bob', 'w2']
+  ])
+  goTo('bob')
+  await drained()
+})
+
+test('direct messages to two friends that both fail each come back in their own chat', async () => {
+  const upload = await uploadingToBob()
+  const answer = holdNext()
+  submit()
+  upload.finish('w3')
+  await until(() => keys.length === 2)
+  await answer(true)
+  hold = null
+  await rest()
+  assert.equal(box().value, 'for cat')
+  goTo('bob')
+  await rest()
+  assert.equal(box().value, 'for bob')
+  assert.equal(voice()?.audio?.id, 'w3')
+  await press()
+  goTo('cat')
+  await press()
+  assert.deepEqual(sentOut(), [
+    ['cat', 'for cat', null],
+    ['bob', 'for bob', 'w3'],
+    ['bob', 'for bob', 'w3'],
+    ['cat', 'for cat', null]
+  ])
+  assert.equal(keys[2], keys[1])
+  assert.equal(keys[3], keys[0])
+  goTo('bob')
+  await drained()
+})
+
+test('direct messages on their way to two friends stay with their account', async () => {
+  const upload = await uploadingToBob()
+  const answer = holdNext()
+  submit()
+  await until(() => keys.length === 1)
+  as('eve')
+  assert.equal(box().value, '')
+  assert.ok(idle())
+  upload.finish('w4')
+  await answer(true)
+  hold = null
+  for (const name of ['bob', 'cat']) {
+    goTo(name)
+    await rest()
+    assert.equal(box().value, '')
+    assert.ok(idle())
+  }
+  assert.deepEqual(sentOut(), [['cat', 'for cat', null]])
+  as('ann')
+  await until(() => box().value === 'for bob')
+  assert.equal(voice()?.audio?.id, 'w4')
+  goTo('cat')
+  await until(() => box().value === 'for cat')
+  assert.equal(keys.length, 1)
+  type('')
+  goTo('bob')
+  await drained()
+})
+
+test('a direct message on its way keeps the chat busy when that friend changes their name', async () => {
+  peers.length = 0
+  const answer = await out('for bob')
+  flushSync(() => openDm(person('bobby')))
+  flushSync(() => store.set(dmMovedAtom, { from: 'bob', to: 'bobby' }))
+  assert.ok(!idle())
+  await rest()
+  assert.equal(box().value, '')
+  type('next words')
+  submit()
+  await settle(20)
+  assert.equal(keys.length, 1)
+  await answer(false)
+  await press()
+  assert.deepEqual(peers, ['bob', 'bobby'])
+  await rest()
+  assert.equal(box().value, '')
+  flushSync(() => openDm(person('bob')))
+  assert.ok(idle())
+  await drained()
+})
