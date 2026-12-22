@@ -772,24 +772,35 @@ with the channels kept to it that are in `seen` (`groups::visible_channels` of t
 holds left out. The whole group's, not a roster page's, so a line's speaker past the pages
 loaded so far still wears their role's colour in the chat (docs/groups.md).
 
-`async fn kept_channels`: The channels a role's body names, cleaned, as the shaper may put them: each a channel of the
+`async fn kept_channels`: The channels a new role's body names, cleaned, as the shaper may put them: each a channel of the
 group the shaper sees (`groups::may_see`; a hidden one and a missing one are both `no such
 channel`, so the roles power cannot unlock for itself what it cannot see), never the home
 channel (`general` until renamed: everyone's), each once. Sorted, as `roles_of` lists them.
 
-`async fn keep_channels`: The channels kept to a role, replaced by `channels` as far as the shaper sees: a channel kept
-to the role that the shaper cannot see stays kept, since the body could not have named it.
-→ whether the role's channels changed. Within the caller's transaction.
+`async fn keep_channels`: Keeps `channels` to a role just made. Within the caller's transaction.
+
+`async fn kept_and_seen`: The channels kept to a role that this login sees (`groups::sees_sql`), by name.
+
+`async fn hold_keeps`: Holds the group's row to the end of the transaction, so a channel's save and a role's
+delete in one group take turns. Taken first, before any role or channel row, as the other group writes do.
+
+`async fn alone_keeps_unseen`: Whether some channel is kept to this role alone and this login does not see it.
 
 `async fn update_role`: `PUT /api/groups/:group/roles/:id`: the role replaced whole, name included: a rename is
-this, since the id is what the role is known by. The same reach as making it. `channels`
-replaces the channels kept to the role, as far as the shaper sees them (`keep_channels`).
+this, since the id is what the role is known by. The same reach as making it. The channels kept
+to the role stay as they are: `channels` in the body is accepted and not read
+(`set_channel_roles` is the way to change them). The answer's `channels` are read after the save
+(`kept_and_seen`), and the `role` fact says `channels_changed` false.
+
+`async fn delete_role`: `DELETE /api/groups/:group/roles/:id`: the same reach as making it. 403 and nothing
+changed when the role alone keeps a channel the asker does not see (`alone_keeps_unseen`). The
+check and the delete are one transaction under `hold_keeps`. An `unrole` fact. 204.
 
 `fn changed_roles`: The roles in one list and not the other: the ones a channel's save keeps it to, or lets go.
 
 `async fn set_channel_roles`: `PUT /api/groups/:group/channels/:channel/roles` `{ roles: [id, …] }`: who sees the channel
 (docs/groups.md), from the channel's side. The channel is kept to exactly these roles, in
-one transaction; an empty list is everyone's (no `channel_roles` rows). The channels power,
+one transaction under `hold_keeps`; an empty list is everyone's (no `channel_roles` rows). The channels power,
 and a member. Each role kept or let go must be within the caller's reach, as with a role's
 own save: nobody hands a channel to, or takes one from, a role carrying a power they do not
 hold. → `{ channel, roles }`, and a `role` fact for each role whose channels changed, so an

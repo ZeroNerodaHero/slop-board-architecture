@@ -638,13 +638,22 @@ const dropAll = async (ctx, names) => {
     const shapers = await body(await maker.post(`/api/groups/${slug}/roles`, { data: { name: 'shapers', color: '#f2cc60', perms: { roles: true } } }));
     expect(UUID.test(shapers.id) && shapers.channels.length === 0, `the shapers role ${JSON.stringify(shapers)}`);
     expect((await maker.post(`/api/groups/${slug}/roles/${shapers.id}/members`, { data: { name: MEMBER } })).status() === 204, 'giving shapers failed');
-    const unlock = await member.put(`/api/groups/${slug}/roles/${shapers.id}`, { data: { name: 'shapers', color: '#f2cc60', perms: { roles: true }, channels: ['staff'] } });
-    expect(unlock.status() === 404, `the roles power unlocking a hidden channel got ${unlock.status()} ${JSON.stringify(await body(unlock))}`);
-    const freed = await maker.put(`/api/groups/${slug}/roles/${staffers.id}`, { data: { name: 'staffers', color: '#f2cc60', channels: [] } });
-    expect(freed.status() === 200 && (await body(freed)).channels.length === 0, `letting staff go got ${freed.status()}`);
+    const seers = (ctx, channel, roles) => ctx.put(`/api/groups/${slug}/channels/${channel}/roles`, { data: { roles } });
+    const saved = await member.put(`/api/groups/${slug}/roles/${shapers.id}`, { data: { name: 'shapers', color: '#f2cc60', perms: { roles: true }, channels: ['staff', 'nosuch'] } });
+    const savedRole = await body(saved);
+    expect(saved.status() === 200 && savedRole.channels.length === 0, `the roles power saving a role got ${saved.status()} ${JSON.stringify(savedRole)}`);
+    const same = await maker.put(`/api/groups/${slug}/roles/${staffers.id}`, { data: { name: 'staffers', color: '#f2cc60', channels: ['nosuch'] } });
+    const sameRole = await body(same);
+    expect(same.status() === 200 && sameRole.channels.join(' ') === 'staff', `the owner saving a role got ${same.status()} ${JSON.stringify(sameRole)}`);
+    const emptied = await maker.put(`/api/groups/${slug}/roles/${staffers.id}`, { data: { name: 'staffers', color: '#f2cc60', channels: [] } });
+    expect(emptied.status() === 200 && (await body(emptied)).channels.join(' ') === 'staff', `a save with no channels got ${emptied.status()}`);
+    expect(!(await body(await anon.get(`/api/groups/${slug}`))).channels.some((c) => c.name === 'staff'), 'a role save changed who sees staff');
+    const refused = await member.delete(`/api/groups/${slug}/roles/${staffers.id}`);
+    expect(refused.status() === 403, `the roles power deleting the role that keeps staff got ${refused.status()}`);
+    const freed = await seers(maker, 'staff', []);
+    expect(freed.status() === 200 && (await body(freed)).roles.length === 0, `letting staff go got ${freed.status()}`);
     const freeRoom = await body(await anon.get(`/api/groups/${slug}`));
     expect(freeRoom.channels.some((c) => c.name === 'staff'), `after letting go nobody's room lists ${freeRoom.channels.map((c) => c.name).join(' ')}`);
-    const seers = (ctx, channel, roles) => ctx.put(`/api/groups/${slug}/channels/${channel}/roles`, { data: { roles } });
     const keptBy = async (channel) =>
       (await body(await maker.get(`/api/groups/${slug}`))).roles
         .filter((r) => (r.channels || []).includes(channel))
