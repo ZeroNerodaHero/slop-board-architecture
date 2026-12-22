@@ -85,10 +85,17 @@ export function askWhoAfresh(): Promise<void> {
   return loadMe();
 }
 
-export const sessionGone = (): Promise<boolean> => sessionGoneWith(() => api.me(), (err) => (err instanceof ApiError ? err.status : null));
+export async function sessionGone(): Promise<boolean> {
+  const from = turn;
+  const login = lastLogin();
+  const gone = await sessionGoneWith(() => api.me(), (err) => (err instanceof ApiError ? err.status : null));
+  return gone && from === turn && login === lastLogin();
+}
 
 export async function signOutIfGone(): Promise<boolean> {
-  const gone = await sessionGone();
+  const who = store.get(meAtom);
+  if (!who) return false;
+  const gone = (await sessionGone()) && store.get(meAtom) === who;
   if (gone) forgetMe();
   return gone;
 }
