@@ -162,6 +162,10 @@ thread, the group composer with the attach menu. Its + menu has a `format` row u
 voice message that opens the format dialog (`format-help.tsx`); the bar itself has no format
 button, so it keeps its height.
 
+Attached files live in the tab's memory in `kept-files.ts`, because a saved draft can only store
+their names and thumbs. A file is let go as soon as no open composer shows it and no saved draft
+lists it: after it is removed, refused or posted, or after its draft is deleted.
+
 `export function NewThreadDialog`: the new thread box, opened from a board's `new thread` button or
 a file dropped on the board. A native `<dialog>` (a bottom sheet on phones). From 1024px it is
 880px wide and split in two: subject, post, the media tray with its four buttons (add image, add
