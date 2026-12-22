@@ -14,6 +14,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import replicas
@@ -457,7 +458,24 @@ class Node:
             time.sleep(TIMES["stop"])
         names = self.running_names(services)
         print(f"stopping {', '.join(names)}")
-        self.compose(services, "stop", "-t", str(DRAIN_SECS), *names)
+        apps = [] if off else [n for n in names if instance_of(n)[0] in REPLICABLE]
+        if apps:
+            ps = self.container_rows()
+            containers = [(ps.get(n) or {}).get("Name") or self.container_name(*instance_of(n)) for n in apps]
+            with ThreadPoolExecutor(1 if self.dry else len(containers)) as pool:
+                list(pool.map(self.remove_container, containers))
+        rest = [n for n in names if n not in apps]
+        if rest:
+            self.compose(services, "stop", "-t", str(DRAIN_SECS), *rest)
+
+    def remove_container(self, container):
+        for cmd in (["stop", "-t", str(DRAIN_SECS), container], ["rm", "-f", container]):
+            if self.dry:
+                print("[dry-run] docker", " ".join(cmd))
+                continue
+            r = subprocess.run(["docker", *cmd], capture_output=True, text=True)
+            if cmd[0] == "rm" and r.returncode != 0 and "No such container" not in r.stderr:
+                print(f"couldn't remove {container}: {r.stderr.strip()[:300]}")
 
     def running_names(self, services):
         ps = self.container_rows()
@@ -740,12 +758,7 @@ class Node:
                 if not force and not self.dry:
                     self.ask_drain({"roll": rid, "service": svc, "i": i, "k": k, "n": n, "phase": "removing"}, removing=True)
                     time.sleep(TIMES["drain_api"] if svc == "api" else TIMES["drain"])
-                container = (ps.get(name) or {}).get("Name") or self.container_name(svc, i)
-                for cmd in (["stop", "-t", str(DRAIN_SECS), container], ["rm", "-f", container]):
-                    if self.dry:
-                        print("[dry-run] docker", " ".join(cmd))
-                    else:
-                        subprocess.run(["docker", *cmd], capture_output=True)
+                self.remove_container((ps.get(name) or {}).get("Name") or self.container_name(svc, i))
             self.write_roll(svc, n, n, "removed", extra[-1])
 
     def roll_services(self, services, force=False):
