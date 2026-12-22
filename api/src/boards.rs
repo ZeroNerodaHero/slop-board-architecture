@@ -303,7 +303,7 @@ fn clamp(asked: Option<i64>, default: i64, max: i64) -> i64 {
 
 fn cached(body: Value, secs: u64) -> Response {
     let mut res = Json(body).into_response();
-    let value = format!("public, max-age=0, s-maxage={secs}, stale-while-revalidate={}", secs.saturating_mul(3));
+    let value = format!("public, max-age=0, s-maxage={secs}");
     if let Ok(value) = HeaderValue::from_str(&value) {
         res.headers_mut().insert(header::CACHE_CONTROL, value);
     }
@@ -3479,6 +3479,13 @@ mod tests {
     }
 
     #[test]
+    fn a_reload_never_shows_the_browsers_old_copy() {
+        let shared = cached(json!({ "posts": [] }), 5);
+        assert_eq!(shared.headers()[header::CACHE_CONTROL], "public, max-age=0, s-maxage=5");
+        assert_eq!(crate::media::ANON_EDGE_CACHE, "public, max-age=0, s-maxage=60");
+    }
+
+    #[test]
     fn subjects_become_readable_slugs() {
         assert_eq!(slugify("Linux help!!"), "linux-help");
         assert_eq!(slugify("  "), "thread");
@@ -4612,7 +4619,7 @@ mod tests {
 
         let res = catalogues(State(s.clone())).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-        assert_eq!(res.headers()[header::CACHE_CONTROL], "public, max-age=0, s-maxage=5, stale-while-revalidate=15");
+        assert_eq!(res.headers()[header::CACHE_CONTROL], "public, max-age=0, s-maxage=5");
 
         for tid in &threads {
             sqlx::query("DELETE FROM board_posts WHERE thread_id = $1").bind(tid).execute(&db).await.unwrap();
