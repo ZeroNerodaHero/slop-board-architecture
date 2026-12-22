@@ -169,6 +169,13 @@ file, record voice, clear media) and post as on the left; a live op card on the 
 (`thread-preview.tsx`). Under 1024px it is one column with no preview, 520px wide or the phone
 sheet.
 
+What is typed is a draft from the press of start thread, not only from the 600ms autosave. The open
+box does not list that early copy, so nothing on screen changes. Closing the box while it sends
+saves what it holds. When the thread lands, only what was sent is taken out of the draft and of a
+box that opened the same draft meanwhile (`dropSent` in `drafts.ts`), so a thread that went through
+leaves no draft and a failed one keeps it. The page moves to the new thread only if the box that
+sent it is still open.
+
 The footer is one row that never moves: a 302x65 slot for the Cloudflare check (signed out only),
 a 30px notice slot, and cancel and start thread. Whether the check slot is there is decided once,
 when the box opens: signed in, there is no slot; signed out, or while sign-in is still loading,
