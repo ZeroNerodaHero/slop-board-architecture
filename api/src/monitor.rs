@@ -52,6 +52,7 @@ const RELEASE_IMAGES: [&str; 4] = ["nodentity-api", "nodentity-pages", "nodentit
 const BETA_URL: &str = "http://10.66.7.2:14012";
 const LIVE_URL: &str = "https://nodentity.xyz";
 const LIVE_EVERY: Duration = Duration::from_secs(10);
+const LIVE_PAGE_TRIES: u32 = 3;
 const STATS_EVERY: Duration = Duration::from_secs(30);
 const NUDGE_EVERY: Duration = Duration::from_secs(10);
 pub(crate) const MAX_FLEET_TARGETS: usize = 20;
@@ -2792,7 +2793,7 @@ async fn live_verify(app: &App, version: &str) -> Result<(), String> {
     if !why.is_empty() {
         return Err(why);
     }
-    live_smoke(&app.hooks, &c.live_url).await
+    live_smoke(&app.hooks, c).await
 }
 
 async fn live_get(client: &reqwest::Client, base: &str, path: &str) -> Result<reqwest::Response, String> {
@@ -2803,14 +2804,34 @@ async fn live_get(client: &reqwest::Client, base: &str, path: &str) -> Result<re
     Ok(res)
 }
 
-async fn live_smoke(client: &reqwest::Client, base: &str) -> Result<(), String> {
-    for path in ["/", "/news", "/api/news"] {
-        live_get(client, base, path).await?;
+async fn live_page<T, F: std::future::Future<Output = Result<T, String>>>(c: &LiveCfg, ask: impl Fn() -> F) -> Result<T, String> {
+    let tries = c.tries.clamp(1, LIVE_PAGE_TRIES);
+    let mut n = 1;
+    loop {
+        match ask().await {
+            Err(why) if n < tries => log::warn!("live check: {why}, try {n} of {tries}"),
+            done => return done,
+        }
+        n += 1;
+        tokio::time::sleep(c.settle).await;
     }
+}
+
+async fn first_board(client: &reqwest::Client, base: &str) -> Result<String, String> {
     let boards: Value = live_get(client, base, "/api/boards").await?.json().await.map_err(|_| "/api/boards is not json".to_owned())?;
-    let slug = boards["boards"].as_array().and_then(|b| b.first()).and_then(|b| b["slug"].as_str()).filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')).ok_or("/api/boards lists no board")?.to_owned();
-    live_get(client, base, &format!("/board/{slug}")).await?;
-    live_get(client, base, &format!("/api/boards/{slug}/threads")).await?;
+    let slug = boards["boards"].as_array().and_then(|b| b.first()).and_then(|b| b["slug"].as_str()).filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')).ok_or("/api/boards lists no board")?;
+    Ok(slug.to_owned())
+}
+
+async fn live_smoke(client: &reqwest::Client, c: &LiveCfg) -> Result<(), String> {
+    let base = c.live_url.as_str();
+    for path in ["/", "/news", "/api/news"] {
+        live_page(c, || live_get(client, base, path)).await?;
+    }
+    let slug = live_page(c, || first_board(client, base)).await?;
+    for path in [format!("/board/{slug}"), format!("/api/boards/{slug}/threads")] {
+        live_page(c, || live_get(client, base, &path)).await?;
+    }
     Ok(())
 }
 
@@ -4806,6 +4827,8 @@ mod tests {
         beta_broken: Option<&'static str>,
         node: String,
         node_sticks: usize,
+        blips: Option<(&'static str, StatusCode, usize)>,
+        asked: Vec<String>,
     }
 
     async fn fake_site(site: Arc<std::sync::Mutex<FakeSite>>) -> String {
@@ -4854,6 +4877,25 @@ mod tests {
             }
         };
         let s = site.clone();
+        let blip = move |req: axum::extract::Request, next: axum::middleware::Next| {
+            let s = s.clone();
+            async move {
+                let path = req.uri().path().to_owned();
+                let hit = {
+                    let mut f = s.lock().unwrap();
+                    f.asked.push(path.clone());
+                    f.blips.as_mut().filter(|(p, _, left)| *p == path && *left > 0).map(|(_, code, left)| {
+                        *left -= 1;
+                        *code
+                    })
+                };
+                match hit {
+                    Some(code) => (code, Json(json!({}))).into_response(),
+                    None => next.run(req).await,
+                }
+            }
+        };
+        let s = site.clone();
         let run = move |Json(body): Json<Value>| {
             let s = s.clone();
             async move {
@@ -4889,7 +4931,8 @@ mod tests {
                 .route("/live/api/boards/b/threads", get(|| async { Json(json!({ "threads": [] })) }))
                 .route("/repos/o/r/compare/{spec}", get(compare))
                 .route("/repos/o/r/contents/{*path}", get(contents))
-                .route("/run", post(run)),
+                .route("/run", post(run))
+                .layer(axum::middleware::from_fn(blip)),
         )
         .await
     }
@@ -5465,6 +5508,52 @@ mod tests {
             assert_eq!(app.slots.live_status()["status"].as_str(), Some("v902 rolled back, waits for a newer beta or a promote"));
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    const LIVE_PAGES: [&str; 6] = ["/live/", "/live/news", "/live/api/news", "/live/api/boards", "/live/board/b", "/live/api/boards/b/threads"];
+
+    async fn promote_with_blips(name: &str, path: &'static str, code: StatusCode, times: usize, settle: Duration) -> (Value, Vec<Value>, usize, Duration) {
+        let fake = site("v902", "v901");
+        fake.lock().unwrap().blips = Some((path, code, times));
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, name);
+        let live = &mut Arc::get_mut(&mut app.cfg).unwrap().live;
+        live.tries = 24;
+        live.settle = settle;
+        let started = Instant::now();
+        live_tick(&app, &mut ready("v902")).await;
+        let took = started.elapsed();
+        let status = app.slots.live_status();
+        let _ = std::fs::remove_dir_all(&dir);
+        let f = fake.lock().unwrap();
+        (status, f.runs.clone(), f.asked.iter().filter(|p| *p == path).count(), took)
+    }
+
+    #[tokio::test]
+    async fn a_page_that_fails_once_or_twice_after_the_promote_keeps_the_new_version() {
+        for (i, path) in LIVE_PAGES.into_iter().enumerate() {
+            for times in [1, 2] {
+                let (status, runs, asked, _) = promote_with_blips(&format!("blip-{i}-{times}"), path, StatusCode::BAD_GATEWAY, times, Duration::ZERO).await;
+                assert_eq!(status["status"].as_str(), Some("promoted v902 from v901"), "{path} failed {times} times");
+                assert_eq!((runs.len(), asked), (1, times + 1), "{path} failed {times} times");
+            }
+        }
+        let (status, runs, asked, _) = promote_with_blips("blip-body", "/live/api/boards", StatusCode::OK, 1, Duration::ZERO).await;
+        assert_eq!((status["status"].as_str(), runs.len(), asked), (Some("promoted v902 from v901"), 1, 2), "one answer without boards is asked again");
+    }
+
+    #[tokio::test]
+    async fn a_page_that_keeps_failing_rolls_back_after_three_tries() {
+        let settle = Duration::from_millis(40);
+        for (i, path) in LIVE_PAGES.into_iter().enumerate() {
+            let (status, runs, asked, took) = promote_with_blips(&format!("broken-{i}"), path, StatusCode::BAD_GATEWAY, usize::MAX, settle).await;
+            let page = path.trim_start_matches("/live");
+            assert_eq!(status["status"].as_str(), Some(format!("rolled back v902 to v901 ({page} answered 502)").as_str()));
+            assert_eq!((runs.len(), runs[1]["version"].as_str(), runs[1]["rollback"].as_bool(), asked), (2, Some("v901"), Some(true), 3), "{path}");
+            assert!(took >= settle * 2, "{path}: waits between tries, took {took:?}");
+        }
+        let (status, runs, asked, _) = promote_with_blips("broken-body", "/live/api/boards", StatusCode::OK, usize::MAX, Duration::ZERO).await;
+        assert_eq!((status["status"].as_str(), runs.len(), asked), (Some("rolled back v902 to v901 (/api/boards lists no board)"), 2, 3));
     }
 
     #[tokio::test]
