@@ -387,7 +387,7 @@ export function ThreadPage({
   }
 
   const loaded = found?.posts.length
-  useEffect(loadNear, [loaded])
+  useEffect(loadNear, [loaded, more])
 
   const sought = useRef('')
   const shownPosts = found?.posts.length ?? 0

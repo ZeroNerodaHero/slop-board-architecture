@@ -14,8 +14,8 @@ function threadPath(board: string, slug: string): string {
   return `/api/boards/${encodeURIComponent(board)}/threads/${encodeURIComponent(slug)}`
 }
 
-export function getThread(board: string, slug: string, after: number): Promise<GetThreadResponse> {
-  return request<GetThreadResponse>('GET', `${threadPath(board, slug)}?after=${after}`)
+export function getThread(board: string, slug: string, after: number, seen = after): Promise<GetThreadResponse> {
+  return request<GetThreadResponse>('GET', `${threadPath(board, slug)}?after=${after}${seen > after ? `&seen=${seen}` : ''}`)
 }
 
 export function getMine(board: string, slug: string): Promise<MineResponse> {

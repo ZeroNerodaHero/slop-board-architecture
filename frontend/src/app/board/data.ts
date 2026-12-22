@@ -196,10 +196,19 @@ function dropAhead(board: string, slug: string, postId: number) {
   else ahead.delete(key)
 }
 
+function heldPosts(board: string, slug: string): Post[] {
+  return queryClient.getQueryData<ThreadPages>(boardKeys.thread(board, slug))?.pages.flatMap((item) => item.thread.posts) ?? []
+}
+
+function catchUp(board: string, slug: string) {
+  const queryKey = boardKeys.thread(board, slug)
+  if (queryClient.getQueryData(queryKey)) void queryClient.refetchQueries({ queryKey, exact: true, type: 'active' })
+}
+
 async function threadPage(board: string, slug: string, after: number) {
   const since = frames + 1
-  const page = await getThread(board, slug, after)
-  const cached = queryClient.getQueryData<ThreadPages>(boardKeys.thread(board, slug))?.pages.flatMap((item) => item.thread.posts) ?? []
+  const page = await getThread(board, slug, after, heldPosts(board, slug).at(-1)?.id)
+  const cached = heldPosts(board, slug)
   return keepHeld(page, framedSince(cached, arrivals, since), after)
 }
 
@@ -227,7 +236,7 @@ export function useThreadPosts(board: string, slug: string) {
     missing: isMissing(query.error),
     failure: failed(query),
     retry: query.refetch,
-    more: hasNextPage && !query.isFetching && !query.isError,
+    more: hasNextPage && !query.isFetching && !query.isFetchNextPageError,
     loadMore,
     loadToEnd: async (): Promise<unknown> => {
       let more = hasNextPage
@@ -363,4 +372,5 @@ export function useBoardEvents(board: string, slug: string) {
       }),
     [board, slug]
   )
+  useEffect(() => catchUp(board, slug), [board, slug])
 }
