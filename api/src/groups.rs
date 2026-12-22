@@ -1062,10 +1062,6 @@ pub(crate) async fn may_see(db: &PgPool, server: &str, channel: &str, user: Opti
     sqlx::query_scalar(&sql).bind(server).bind(user).bind(admin).bind(channel).fetch_one(db).await
 }
 
-pub(crate) async fn is_home(db: &PgPool, server: &str, channel: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM channels WHERE server = $1 AND name = $2 AND home)").bind(server).bind(channel).fetch_one(db).await
-}
-
 pub(crate) async fn visible_text_channels(db: &PgPool, server: &str, user: Option<Uuid>, admin: bool) -> Result<Vec<String>, sqlx::Error> {
     let sql = format!(
         "SELECT c.name FROM channels c WHERE c.server = $1 AND c.kind = 'text' AND {} AND {} ORDER BY c.position, c.created_at, c.name",
@@ -1590,11 +1586,12 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
     let old_room = format!("{server}/{channel}");
     let new_room = format!("{server}/{name}");
     let mut tx = s.db.begin().await?;
-    let done = sqlx::query("UPDATE channels SET name = $3, about = $4 WHERE server = $1 AND name = $2")
+    let done = sqlx::query("UPDATE channels SET name = $3, about = $4 WHERE server = $1 AND name = $2 AND uid = $5")
         .bind(&server)
         .bind(&channel)
         .bind(&name)
         .bind(&about)
+        .bind(uid)
         .execute(&mut *tx)
         .await;
     match done {

@@ -1030,7 +1030,9 @@ async fn set_channel_roles(
     let Json(body) = body?;
     let (group, channel) = groups::channel_names(&group, &channel)?;
     let group = server(&s.db, &group).await?;
-    if groups::is_home(&s.db, &group, &channel).await? {
+    let found: Option<(uuid::Uuid, bool)> =
+        sqlx::query_as("SELECT uid, home FROM channels WHERE server = $1 AND name = $2").bind(&group).bind(&channel).fetch_optional(&s.db).await?;
+    if found.is_some_and(|(_, home)| home) {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("#{channel} is everyone's")));
     }
     if !groups::member(&s.db, who.id, &group).await? {
@@ -1043,9 +1045,7 @@ async fn set_channel_roles(
     }
     let me = Shaper { owner: held.owner, admin, perms: held.perms };
     let no_such_channel = || ApiError::new(StatusCode::NOT_FOUND, "no such channel");
-    let uid: Option<uuid::Uuid> =
-        sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&group).bind(&channel).fetch_optional(&s.db).await?;
-    let uid = uid.ok_or_else(no_such_channel)?;
+    let (uid, _) = found.ok_or_else(no_such_channel)?;
     let mut roles = body.roles;
     roles.sort();
     roles.dedup();
@@ -2940,9 +2940,13 @@ mod tests {
     }
 
     async fn keeps(tag: &str) -> Keeps {
-        use crate::auth::tests::{row, test_db};
-        test_db().await;
-        let db = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        crate::auth::tests::test_db().await;
+        keeps_in(tag, std::env::var("TEST_DATABASE_URL").unwrap().parse().unwrap()).await
+    }
+
+    async fn keeps_in(tag: &str, at: sqlx::postgres::PgConnectOptions) -> Keeps {
+        use crate::auth::tests::row;
+        let db = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect_with(at).await.unwrap();
         let mut s = crate::test_state(db.clone(), crate::shield::Config::from_vars(|_| None)).await;
         let redis = s.redis.clone();
         let run = std::process::id();
@@ -3039,6 +3043,20 @@ mod tests {
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
             panic!("{n} should wait");
+        }
+
+        async fn swapped_under(&self, lock: &str, who: &str, path: &str, body: Value, [taken, taker]: [&str; 2]) -> StatusCode {
+            let mut hold = self.db.begin().await.unwrap();
+            sqlx::query(&format!("LOCK TABLE {lock} MODE")).execute(&mut *hold).await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+            let swap = async {
+                self.waiting(holder, 1).await;
+                for (from, to) in [(taken, format!("{taken}-old")), (taker, taken.to_owned())] {
+                    sqlx::query("UPDATE channels SET name = $3 WHERE server = $1 AND name = $2").bind(&self.group).bind(from).bind(to).execute(&mut *hold).await.unwrap();
+                }
+                hold.commit().await.unwrap();
+            };
+            tokio::join!(self.send("PUT", who, path, body), swap).0.0
         }
 
         async fn done(self) {
@@ -3361,6 +3379,57 @@ mod tests {
             }
         }
         k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_that_takes_the_name_first_is_not_changed_for_the_one_that_had_it() {
+        let shared = crate::auth::tests::test_db().await;
+        let own = format!("rcu{}", std::process::id());
+        sqlx::query(&format!("CREATE DATABASE {own}")).execute(&shared).await.unwrap();
+        let at = std::env::var("TEST_DATABASE_URL").unwrap().parse::<sqlx::postgres::PgConnectOptions>().unwrap().database(&own);
+        let fresh = sqlx::PgPool::connect_with(at.clone()).await.unwrap();
+        crate::schema::ensure(&fresh).await.unwrap();
+        let mut k = keeps_in("rcu", at).await;
+        let maker = k.people.iter().find(|p| p.0 == "member").unwrap().1;
+        let mut wrong = Vec::new();
+        for (i, (kind, body)) in [("text", json!({ "name": "moved" })), ("text", json!({ "about": "mine" })), ("voice", json!({ "name": "moved" })), ("voice", json!({ "about": "mine" }))].into_iter().enumerate() {
+            let (taken, taker) = (format!("mine{i}"), format!("theirs{i}"));
+            sqlx::query("INSERT INTO channels (server, name, kind, about, created_by_id) VALUES ($1, $2, $4, 'old', $5), ($1, $3, $4, 'theirs', NULL)")
+                .bind(&k.group)
+                .bind(&taken)
+                .bind(&taker)
+                .bind(kind)
+                .bind(maker)
+                .execute(&k.db)
+                .await
+                .unwrap();
+            let theirs: uuid::Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&k.group).bind(&taker).fetch_one(&k.db).await.unwrap();
+            let room = format!("{}/{taken}", k.group);
+            sqlx::query("INSERT INTO chat_lines (channel, id, at, seq, speaker, text, verified) VALUES ($1, '1-0', now(), 0, 'someone', 'words', false)").bind(&room).execute(&k.db).await.unwrap();
+            let _: String = redis::cmd("XADD").arg(format!("chat:{room}")).arg("1-0").arg("text").arg("words").query_async(&mut k.redis).await.unwrap();
+
+            let status = k.swapped_under("channels IN SHARE ROW EXCLUSIVE", "member", &format!("/channels/{taken}"), body.clone(), [&taken, &taker]).await;
+
+            let now: (String, String) = sqlx::query_as("SELECT name, about FROM channels WHERE uid = $1").bind(theirs).fetch_one(&k.db).await.unwrap();
+            let lines: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_lines WHERE channel = $1").bind(&room).fetch_one(&k.db).await.unwrap();
+            let stream: i64 = redis::cmd("XLEN").arg(format!("chat:{room}")).query_async(&mut k.redis).await.unwrap();
+            if (status, now.0.as_str(), now.1.as_str(), lines, stream) != (StatusCode::NOT_FOUND, taken.as_str(), "theirs", 1, 1) {
+                wrong.push(format!("{kind} {body}: {status}, the other channel is {now:?}, {lines} kept line(s) and {stream} in the stream stayed"));
+            }
+            sqlx::query("DELETE FROM channels WHERE server = $1 AND name IN ($2, $3, 'moved')").bind(&k.group).bind(&taken).bind(format!("{taken}-old")).execute(&k.db).await.unwrap();
+            sqlx::query("DELETE FROM chat_lines WHERE starts_with(channel, $1 || '/')").bind(&k.group).execute(&k.db).await.unwrap();
+            let _: i64 = redis::cmd("DEL").arg(format!("chat:{room}")).arg(format!("chat:{}/moved", k.group)).query_async(&mut k.redis).await.unwrap();
+        }
+
+        let status = k.swapped_under("memberships IN ACCESS EXCLUSIVE", "owner", "/channels/staff/roles", json!({ "roles": [k.roles["helpers"]] }), ["staff", "general"]).await;
+        let kept: Vec<_> = k.all_kept().await.into_iter().filter(|(channel, _)| channel == "staff").collect();
+        if status != StatusCode::NOT_FOUND || !kept.is_empty() {
+            wrong.push(format!("the home channel: {status}, kept to {kept:?}"));
+        }
+        k.done().await;
+        sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
