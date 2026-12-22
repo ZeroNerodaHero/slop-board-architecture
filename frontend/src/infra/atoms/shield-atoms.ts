@@ -47,17 +47,17 @@ const setReady = async (record: SelfRecord) => {
   store.set(shieldStateAtom, 'ready');
 };
 
-const drop = async () => {
+const drop = async (owner?: string) => {
   signer = null;
   cacheKey = null;
   forgetBooks();
-  await wipe();
+  await wipe(owner);
   store.set(shieldStorageAtom, null);
   if (SHIELD_REMEMBER) store.set(shieldRememberedAtom, false);
 };
 
-const forget = async (state: ShieldState) => {
-  await drop();
+const forget = async (state: ShieldState, owner?: string) => {
+  await drop(owner);
   store.set(shieldStateAtom, state);
 };
 
@@ -355,7 +355,7 @@ store.sub(myIdAtom, () => {
   if (id === lastId) return;
   const was = lastId;
   lastId = id;
-  if (was && was !== id) void forget('hidden');
+  if (was && was !== id) void forget('hidden', was);
 });
 export const setShieldRemember = async (on: boolean): Promise<void> => {
   if (!SHIELD_REMEMBER) return;

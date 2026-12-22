@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router-dom';
 
 import { loadMe } from '@/infra/atoms/auth-atoms';
-
+import { followLogin } from '@/infra/atoms/profile-atoms';
 import { applyStoredShape, applyStoredTextSize, applyStoredTheme } from '@/infra/atoms/settings-atoms';
 import { installChunkReload } from '@/infra/chunk-reload';
 import { installDesktopLogin } from '@/infra/desktop/login';
@@ -30,6 +30,8 @@ applyStoredShape();
 installReporting();
 
 installChunkReload();
+
+followLogin();
 
 void loadMe();
 

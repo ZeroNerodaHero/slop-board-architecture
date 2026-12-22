@@ -1,6 +1,8 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type MeInfo, messageOf, type OAuthProvider } from '@/infra/api';
+import { loginChangedSince, tellLogin } from '@/infra/login-mark';
+import { retryDelay } from '@/infra/rt/wire';
 import { sessionGoneWith } from '@/infra/session-check';
 import { wipe as wipeShield } from '@/infra/shield/db';
 import { store } from '@/infra/store';
@@ -11,6 +13,7 @@ export const renamedAtAtom = atom<string | null>(null);
 export const hasPasswordAtom = atom(true);
 export const heldNamesAtom = atom<string[]>([]);
 export const oauthVerifiedAtom = atom(false);
+export const viewerUnsureAtom = atom(false);
 
 function setMeInfo(r: MeInfo) {
   store.set(myIdAtom, r.id ?? null);
@@ -25,6 +28,8 @@ export const authErrorAtom = atom('');
 const WHO_WAIT_MS = 10_000;
 
 let asked: Promise<void> | null = null;
+let turn = 0;
+let doubts = 0;
 
 declare global {
   interface Window {
@@ -35,17 +40,20 @@ declare global {
 function askMe(): Promise<MeInfo> {
   const boot = window.__bootMe;
   delete window.__bootMe;
-  return boot ? api.meAsked(boot) : api.me();
+  return boot && !loginChangedSince(performance.timeOrigin) ? api.meAsked(boot) : api.me();
 }
 
 export function loadMe(): Promise<void> {
   if (!asked) {
+    const from = turn;
     asked = askMe()
       .then((r) => {
+        if (from !== turn) return;
         setMeInfo(r);
         store.set(meAtom, r.name);
       })
       .catch(() => {
+        if (from !== turn) return;
         store.set(meAtom, null);
         asked = null;
       });
@@ -53,14 +61,26 @@ export function loadMe(): Promise<void> {
   return asked;
 }
 
-export function forgetMe() {
-  void wipeShield();
-  store.set(meAtom, null);
+function clearMe(name: null | undefined) {
+  turn += 1;
+  asked = null;
+  store.set(meAtom, name);
   store.set(myIdAtom, null);
   store.set(renamedAtAtom, null);
   store.set(heldNamesAtom, []);
   store.set(oauthVerifiedAtom, false);
-  asked = null;
+  store.set(viewerUnsureAtom, false);
+}
+
+export function forgetMe() {
+  void wipeShield();
+  clearMe(null);
+}
+
+export function askWhoAfresh(): Promise<void> {
+  void wipeShield(store.get(myIdAtom) ?? '');
+  clearMe(store.get(meAtom) === null ? null : undefined);
+  return loadMe();
 }
 
 export const sessionGone = (): Promise<boolean> => sessionGoneWith(() => api.me(), (err) => (err instanceof ApiError ? err.status : null));
@@ -81,16 +101,46 @@ export async function sameViewer(): Promise<boolean | null> {
   return now === undefined || store.get(meAtom) !== name ? null : now === name;
 }
 
+export const viewerIs = (name: string | null | undefined): boolean => name !== undefined && store.get(meAtom) === name && !store.get(viewerUnsureAtom);
+
+export async function viewerChanged(): Promise<boolean> {
+  const from = turn;
+  const doubt = ++doubts;
+  store.set(viewerUnsureAtom, true);
+  for (let failures = 1; ; failures++) {
+    const same = await sameViewer();
+    if (from !== turn || doubt !== doubts) return false;
+    if (same) store.set(viewerUnsureAtom, false);
+    if (same !== null) return !same;
+    await new Promise((done) => setTimeout(done, retryDelay(failures, Math.random)));
+  }
+}
+
 export function reloadMe(): Promise<void> {
   asked = null;
   return loadMe();
 }
 
 async function fillMeInfo(): Promise<void> {
+  const from = turn;
   try {
-    setMeInfo(await api.me());
+    const r = await api.me();
+    if (from === turn) setMeInfo(r);
   } catch {
   }
+}
+
+export function newLogin(): Promise<void> {
+  tellLogin('in');
+  return reloadMe();
+}
+
+function signedIn(name: string) {
+  tellLogin('in');
+  turn += 1;
+  store.set(meAtom, name);
+  store.set(viewerUnsureAtom, false);
+  void fillMeInfo();
 }
 
 async function attempt(call: () => Promise<{ name: string }>): Promise<boolean> {
@@ -98,8 +148,7 @@ async function attempt(call: () => Promise<{ name: string }>): Promise<boolean> 
   store.set(authErrorAtom, '');
   try {
     const r = await call();
-    store.set(meAtom, r.name);
-    void fillMeInfo();
+    signedIn(r.name);
     return true;
   } catch (err) {
     store.set(authErrorAtom, messageOf(err));
@@ -122,8 +171,7 @@ export async function register(name: string, password: string, turnstileToken?: 
   store.set(authErrorAtom, '');
   try {
     const r = await api.signup(name.trim().toLowerCase(), password, turnstileToken);
-    store.set(meAtom, r.name);
-    void fillMeInfo();
+    signedIn(r.name);
     return 'ok';
   } catch (err) {
     if (err instanceof ApiError && err.status === 409) return 'taken';
@@ -139,12 +187,9 @@ export async function logout(): Promise<void> {
     await api.logout();
   } catch {
   }
+  tellLogin('out');
   await wipeShield();
-  store.set(meAtom, null);
-  store.set(myIdAtom, null);
-  store.set(renamedAtAtom, null);
-  store.set(heldNamesAtom, []);
-  store.set(oauthVerifiedAtom, false);
+  clearMe(null);
 }
 
 export async function logoutAll(): Promise<void> {
@@ -152,6 +197,7 @@ export async function logoutAll(): Promise<void> {
     await api.logoutAll();
   } catch {
   }
+  tellLogin('out');
   forgetMe();
 }
 
@@ -214,8 +260,10 @@ export const renameDaysLeftAtom = atom((get) => {
 export async function renameMe(name: string, password: string): Promise<boolean> {
   store.set(renameBusyAtom, true);
   store.set(renameStatusAtom, '');
+  const from = turn;
   try {
     const r = await api.rename(name.trim().toLowerCase(), password);
+    if (from !== turn) return false;
     store.set(renamedAtAtom, r.renamed_at);
     store.set(meAtom, r.name);
     void fillMeInfo();

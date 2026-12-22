@@ -1,11 +1,12 @@
 import { atom } from 'jotai';
 
 import { api, messageOf } from '@/infra/api';
-import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms';
+import { askWhoAfresh, meAtom, reloadMe, viewerChanged } from '@/infra/atoms/auth-atoms';
 import { refaceLines } from '@/infra/atoms/chat-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import type { AvatarPick } from '@/infra/avatar-pick';
 import { onEvents, reconnectEvents } from '@/infra/events';
+import { onLoginElsewhere } from '@/infra/login-mark';
 import { isValidName } from '@/infra/names';
 import { AVATAR_PICTURE } from '@/infra/picture';
 import { store } from '@/infra/store';
@@ -110,6 +111,25 @@ export async function pickMyAvatar(pick: AvatarPick): Promise<boolean> {
 export function identityChanged() {
   void loadMyProfile();
   reconnectEvents();
+}
+
+function takeNewLogin() {
+  const asked = askWhoAfresh();
+  identityChanged();
+  void asked.then(() => {
+    if (store.get(meAtom)) identityChanged();
+  });
+}
+
+export function followLogin() {
+  onLoginElsewhere((change) => {
+    const me = store.get(meAtom);
+    if (change === 'out' || me === undefined) takeNewLogin();
+    else if (me !== null)
+      void viewerChanged().then((changed) => {
+        if (changed) takeNewLogin();
+      });
+  });
 }
 
 onEvents((event) => {

@@ -66,7 +66,7 @@ export const put = (store: Store, key: IDBValidKey, value: unknown) => run(store
 export const del = (store: Store, key: IDBValidKey) => run(store, 'readwrite', (s) => s.delete(key));
 export const within = <T>(store: Store, lo: string, hi: string) => run<T[]>(store, 'readonly', (s) => s.getAll(IDBKeyRange.bound(lo, hi)) as IDBRequest<T[]>);
 
-export const wipe = async (): Promise<void> => {
+export const wipe = async (owner?: string): Promise<void> => {
   try {
     if (typeof indexedDB === 'undefined') return;
     if (!opened && typeof indexedDB.databases === 'function') {
@@ -78,7 +78,16 @@ export const wipe = async (): Promise<void> => {
     if (!names.length) return;
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(names, 'readwrite');
-      for (const name of names) tx.objectStore(name).clear();
+      const clear = () => {
+        for (const name of names) tx.objectStore(name).clear();
+      };
+      if (owner === undefined || !names.includes('self')) clear();
+      else {
+        const self = tx.objectStore('self').get('self') as IDBRequest<{ accountId: string } | undefined>;
+        self.onsuccess = () => {
+          if (!self.result || self.result.accountId === owner) clear();
+        };
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('indexeddb failed'));
     });

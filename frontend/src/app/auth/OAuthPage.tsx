@@ -5,7 +5,7 @@ import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-route
 
 import { api, ApiError, messageOf } from '@/infra/api';
 import { afterOauthDone } from '@/app/auth/oauth-done';
-import { meAtom, openAuthDialog, reloadMe, sessionGone } from '@/infra/atoms/auth-atoms';
+import { meAtom, newLogin, openAuthDialog, reloadMe, sessionGone } from '@/infra/atoms/auth-atoms';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { DESKTOP_TOKEN } from '@/infra/desktop/login';
@@ -89,7 +89,7 @@ export function OAuthPage() {
   useEffect(() => {
     if (done === null && linked === null) return;
     let live = true;
-    void reloadMe().then(async () => {
+    void (done === null ? reloadMe() : newLogin()).then(async () => {
       identityChanged();
       const next = done === null ? 'back' : await afterOauthDone(!!store.get(meAtom), sessionGone);
       if (!live) return;
@@ -249,7 +249,7 @@ function PickName() {
     human.spent();
     try {
       await api.oauthSignup(wanted, token);
-      await reloadMe();
+      await newLogin();
       identityChanged();
       setClaimed(wanted);
     } catch (err) {

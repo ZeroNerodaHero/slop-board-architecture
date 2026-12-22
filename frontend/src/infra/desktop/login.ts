@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, messageOf, type OAuthProvider } from '@/infra/api';
-import { oauthStartUrl, reloadMe } from '@/infra/atoms/auth-atoms';
+import { newLogin, oauthStartUrl } from '@/infra/atoms/auth-atoms';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { rememberReturn, takeReturn } from '@/infra/oauth';
 import { store } from '@/infra/store';
@@ -113,7 +113,7 @@ async function receive(raw: string | null | undefined): Promise<void> {
       navigateTo(`/oauth?pick=${encodeURIComponent(r.provider ?? p.provider)}`);
       return;
     }
-    await reloadMe();
+    await newLogin();
     identityChanged();
     navigateTo(takeReturn().path);
   } catch (err) {
