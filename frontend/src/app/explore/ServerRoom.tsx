@@ -624,8 +624,12 @@ export function ServerPage({ server }: { server: string }) {
   const askedManage = search.has('manage');
   const roomHere = room?.name === server ? room : null;
   const [manageTaken, setManageTaken] = useState(false);
-  const [addingVoice, setAddingVoice] = useState(false);
-  const [editingVoice, setEditingVoice] = useState<Channel | null>(null);
+  const [adding, setAdding] = useState<ChannelKind | null>(null);
+  const [editing, setEditing] = useState<Channel | null>(null);
+  if (!room && (adding || editing)) {
+    setAdding(null);
+    setEditing(null);
+  }
   const mobile = useIsMobile();
   usePinnedPage(mobile);
   const [drawer, setDrawer] = useState(false);
@@ -800,7 +804,7 @@ export function ServerPage({ server }: { server: string }) {
   const canManage = power || managesChannels(room) || !!room.shield?.keeper;
   const lastMember = mine && room.members <= 1;
   const canPicture = ownsPictures(room);
-  const onAddVoice = room.perms.channels && mine ? () => setAddingVoice(true) : undefined;
+  const onAddVoice = room.perms.channels && mine ? () => setAdding('voice') : undefined;
   const voiceFull = (room.channels ?? []).filter(isVoice).length >= VOICE_CHANNEL_CAP;
   const membersWords = room.members === 1 ? '1 member' : `${room.members} members`;
   const canShare = mine || room.public !== false;
@@ -980,7 +984,18 @@ export function ServerPage({ server }: { server: string }) {
       )}
     </>
   );
-  const channelList = <ChannelList server={server} channel={channel} room={room} me={me ?? null} boxed={!mobile} onError={setActionError} />;
+  const channelList = (
+    <ChannelList
+      server={server}
+      channel={channel}
+      room={room}
+      me={me ?? null}
+      boxed={!mobile}
+      onAdd={() => setAdding('text')}
+      onEdit={setEditing}
+      onError={setActionError}
+    />
+  );
   const mobileTitle = (
     <span className="flex min-w-0 items-center gap-2.5">
       <GroupMark name={server} color={color} icon={room.icon} className="h-9 w-9 shrink-0 rounded-control text-sm" />
@@ -1070,7 +1085,7 @@ export function ServerPage({ server }: { server: string }) {
                 {!mobile && (
                   <div className={cn('flex min-w-0 flex-col gap-3', STACKED_SNAP)}>
                     {channelList}
-                    <VoicePanel room={room} onAdd={onAddVoice} addFull={voiceFull} onEdit={setEditingVoice} onOpen={openVoice} />
+                    <VoicePanel room={room} onAdd={onAddVoice} addFull={voiceFull} onEdit={setEditing} onOpen={openVoice} />
                   </div>
                 )}
                 <div className={cn('min-w-0', ROOM_CHAT_CONTAINER, mobile ? 'flex min-h-0 flex-1 flex-col' : ROOM_HEIGHT, STACKED_SNAP)}>
@@ -1118,19 +1133,19 @@ export function ServerPage({ server }: { server: string }) {
                     <div className="mx-3 mt-1 flex flex-col gap-2 rounded-panel border border-primaryStroke bg-backgroundSecondary px-3 py-2.5 bubble:border-transparent">
                       {channelList}
                     </div>
-                    <VoicePanel room={room} onAdd={onAddVoice} addFull={voiceFull} onEdit={setEditingVoice} onOpen={openVoice} flat shown={shown} />
+                    <VoicePanel room={room} onAdd={onAddVoice} addFull={voiceFull} onEdit={setEditing} onOpen={openVoice} flat shown={shown} />
                     <Roster room={room} flat />
                   </div>
                 </>
               )}
             </SwipeDrawer>
           )}
-          {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
-          {addingVoice && <ChannelDialog server={server} channels={room.channels ?? []} kind="voice" onClose={() => setAddingVoice(false)} />}
-          {editingVoice && <ChannelDialog server={server} channels={room.channels ?? []} editing={editingVoice} onClose={() => setEditingVoice(null)} />}
           <GroupModHost server={server} />
         </>
       )}
+      {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
+      {adding && <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} onClose={() => setAdding(null)} />}
+      {editing && <ChannelDialog server={server} channels={room.channels ?? []} editing={editing} onClose={() => setEditing(null)} />}
       {manageStays && <ManageDialog server={server} channel={channel} room={room} me={me ?? null} onClose={() => setManaging(false)} />}
     </PageFrame>
   );
@@ -1143,6 +1158,8 @@ function ChannelList({
   room,
   me,
   boxed,
+  onAdd,
+  onEdit,
   onError
 }: {
   server: string;
@@ -1150,10 +1167,10 @@ function ChannelList({
   room: GroupRoom;
   me: string | null;
   boxed: boolean;
+  onAdd: () => void;
+  onEdit: (channel: Channel) => void;
   onError: (error: string) => void;
 }) {
-  const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<Channel | null>(null);
   const channels = room.channels ?? [];
   const textChannels = channels.filter((item) => !isVoice(item));
   const voiceView = useVoiceView(room).view;
@@ -1208,7 +1225,7 @@ function ChannelList({
                     aria-haspopup="dialog"
                     aria-label={`edit #${item.name}`}
                     className={cn(ICON_BUTTON, 'text-textTertiary hover:text-textPrimary', BELL_HIDDEN, !canMute && 'mr-0.5')}
-                    onClick={() => setEditing(item)}
+                    onClick={() => onEdit(item)}
                   >
                     <RiPencilLine aria-hidden size={16} />
                   </button>
@@ -1240,7 +1257,7 @@ function ChannelList({
             aria-haspopup={full ? undefined : 'dialog'}
             aria-disabled={full || undefined}
             onClick={() => {
-              if (!full) setAdding(true);
+              if (!full) onAdd();
             }}
             className={cn(
               'flex w-full items-center gap-1 rounded-control px-2 text-left text-textTertiary max-md:min-h-11',
@@ -1253,8 +1270,6 @@ function ChannelList({
           </button>
         </Tooltip>
       )}
-      {adding && <ChannelDialog server={server} channels={channels} onClose={() => setAdding(false)} />}
-      {editing && <ChannelDialog server={server} channels={channels} editing={editing} onClose={() => setEditing(null)} />}
     </nav>
   );
 }
