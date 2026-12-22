@@ -1,6 +1,12 @@
 import type { BoardKind } from '@/app/board/files'
+import type { KeptKey } from '@/app/board/send-key'
 
 export const DRAFTS_KEY = 'board.drafts'
+
+export interface SentFile {
+  id: string
+  print: string
+}
 
 export interface DraftMedia {
   key: string
@@ -8,6 +14,7 @@ export interface DraftMedia {
   name: string
   thumb: string | null
   id: string | null
+  sent?: SentFile
 }
 
 export interface SavedDraft {
@@ -21,6 +28,7 @@ export interface SavedDraft {
   text: string
   media: DraftMedia[]
   at: number
+  sendKey?: KeptKey
 }
 
 const listeners = new Set<() => void>()
@@ -75,6 +83,10 @@ export function saveDraft(draft: SavedDraft) {
   write([draft, ...readDrafts().filter((item) => item.id !== draft.id)])
 }
 
+export function setDraftKey(draft: SavedDraft, sendKey: KeptKey | undefined) {
+  if (draft.sendKey?.key !== sendKey?.key || draft.sendKey?.replyTo !== sendKey?.replyTo) saveDraft({ ...draft, sendKey })
+}
+
 export function dropDraft(id: string) {
   if (!findDraft(id)) return
   write(readDrafts().filter((item) => item.id !== id))
@@ -124,6 +136,12 @@ export function setDraftMediaId(draftId: string, key: string, mediaId: string) {
     ...draft,
     media: draft.media.map((one) => (one.key === key ? { ...one, id: mediaId } : one))
   })
+}
+
+export function setDraftMediaSent(draftId: string, key: string, sent: SentFile) {
+  const draft = findDraft(draftId)
+  if (!draft?.media.some((one) => one.key === key && !one.id)) return
+  saveDraft({ ...draft, media: draft.media.map((one) => (one.key === key ? { ...one, sent } : one)) })
 }
 
 export function replyDraftId(board: string, slug: string): string {

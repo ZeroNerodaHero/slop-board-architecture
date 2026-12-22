@@ -31,6 +31,8 @@ const nothing = () => undefined
 type FakeNode = Record<string, unknown>
 const page: FakeNode = { nodeType: 9, nodeName: '#document', addEventListener: nothing, removeEventListener: nothing, activeElement: null }
 const nodeOf = (name: string): FakeNode => ({
+  scrollIntoView: nothing,
+  focus: nothing,
   nodeType: 1,
   nodeName: name.toUpperCase(),
   tagName: name.toUpperCase(),
@@ -47,6 +49,8 @@ const nodeOf = (name: string): FakeNode => ({
   removeChild: nothing
 })
 page.createElement = nodeOf
+page.createElementNS = (_: string, name: string) => nodeOf(name)
+page.createTextNode = () => ({ nodeType: 3, ownerDocument: page })
 const documentElement = { ...nodeOf('html'), dataset: {}, classList: { toggle: nothing, add: nothing, remove: nothing } }
 Object.assign(globalThis, {
   window: globalThis,
@@ -71,6 +75,8 @@ const { ReplyComposer } = await import('../src/app/board/compose.tsx')
 const { clearStrandedNotice, readPostAs, strandedNotice, writePostAs } = await import('../src/app/board/post-as.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { dropDraft, findDraft, replyDraftId, saveDraft } = await import('../src/app/board/drafts.ts')
+const { forgetUploads } = await import('../src/app/board/upload-once.ts')
+const { letGoKeys } = await import('../src/app/board/send-key.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 
@@ -79,7 +85,7 @@ interface Probe {
   field: (slot: object) => ReactElement<{ value: string; onChange: (e: unknown) => void }>
   send: ReactElement<{ children: ReactElement<{ disabled: boolean; onClick: () => void }> }>
   lead: ReactElement<{ onChange: (e: unknown) => void }>
-  attach: ReactElement<{ children: [ReactNode, ReactElement<{ images: { pictures: { file: File }[] } }>] }>
+  attach: ReactElement<{ children: [ReactNode, ReactElement<{ images: { pictures: { file: File }[]; onRemovePicture: (key: string) => void } }>] }>
 }
 const probe = () => (globalThis as unknown as { composer: Probe }).composer
 const box = () => probe().field({}).props
@@ -118,13 +124,15 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   return ok ? reply({ post: { id: posted.length, text: '', images: [] } }) : reply({ error: 'slow down' }, 429)
 }) as typeof fetch
 
+let replyTo: number | null = null
+
 function open() {
   const root = createRoot(nodeOf('div') as unknown as Element)
   const composer = createElement(ReplyComposer, {
     board: 'tech',
     slug: 'hi',
     title: 'hi',
-    reply: null,
+    reply: replyTo === null ? null : { id: replyTo, name: 'bob', text: 'hey', images: 0, file: false, audio: false },
     take: async () => undefined,
     trayBelow: false,
     onTray: nothing,
@@ -172,7 +180,14 @@ function reopen() {
   open()
 }
 
+function reloadPage() {
+  leave()
+  letGoKeys(DRAFT)
+  open()
+}
+
 beforeEach(() => {
+  replyTo = null
   posted.length = 0
   keys.length = 0
   reload = async () => null
@@ -561,3 +576,240 @@ test('a reply emptied, left and typed again on return gets a new key', async () 
   assert.equal(new Set(keys).size, 3)
   await arrive()
 })
+
+test('a reply sent straight after typing is a draft from the moment the send starts', async () => {
+  type('first')
+  send()
+  assert.equal(findDraft(DRAFT)?.text, 'first')
+  await until(() => posted.length === 1)
+  await arrive()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('a reply sent straight after typing and then emptied leaves no draft', async () => {
+  type('first')
+  await press()
+  type('')
+  await land(false)
+  await until(() => findDraft(DRAFT) === null)
+  reopen()
+  assert.equal(box().value, '')
+})
+
+for (const typed of ['straight after typing', 'after the autosave'] as const) {
+  test(`a reply sent ${typed} keeps its key over a page reload`, async () => {
+    type('ok')
+    if (typed === 'after the autosave') await until(() => findDraft(DRAFT)?.text === 'ok')
+    await press()
+    reloadPage()
+    assert.equal(box().value, 'ok')
+    await press()
+    assert.ok(keys[0])
+    assert.equal(keys[1], keys[0])
+    await arrive()
+    assert.equal(box().value, '')
+    assert.equal(findDraft(DRAFT), null)
+    type('ok')
+    await press()
+    assert.notEqual(keys[2], keys[0])
+    await arrive()
+  })
+}
+
+test('the autosave after a lost answer leaves the key with the draft', async () => {
+  await pick('one.png')
+  await lose('ok')
+  await new Promise((next) => setTimeout(next, 700))
+  reloadPage()
+  await press()
+  assert.equal(keys[1], keys[0])
+  await arrive()
+})
+
+for (const [what, letGo] of [['emptied', ''], ['changed', 'ok then']] as const) {
+  for (const pause of [0, 700]) {
+    test(`a reply ${what}${pause ? ' and saved' : ''}, then typed again gets a new key, also over a page reload`, async () => {
+      await lose('ok')
+      type(letGo)
+      await new Promise((next) => setTimeout(next, pause))
+      type('ok')
+      await new Promise((next) => setTimeout(next, pause))
+      reloadPage()
+      assert.equal(box().value, 'ok')
+      await press()
+      assert.notEqual(keys[1], keys[0])
+      await arrive()
+    })
+  }
+}
+
+test('a reply changed after a page reload gets a new key', async () => {
+  await lose('ok')
+  reloadPage()
+  type('ok then')
+  await press()
+  assert.notEqual(keys[1], keys[0])
+  await arrive()
+})
+
+test('a reload that loses the quoted post still knows the reply, another quote is a new one', async () => {
+  replyTo = 7
+  leave()
+  open()
+  await lose('ok')
+  replyTo = null
+  reloadPage()
+  await press()
+  assert.equal(keys[1], keys[0])
+  await land(false)
+  await until(canSend)
+  replyTo = 9
+  reloadPage()
+  await press()
+  assert.equal(posted[2]?.replyTo, 9)
+  assert.notEqual(keys[2], keys[0])
+  await arrive()
+})
+
+test('an unchanged box in two tabs sends one key', async () => {
+  type('ok')
+  await until(() => findDraft(DRAFT)?.text === 'ok')
+  await press()
+  const old = answer
+  reloadPage()
+  await press()
+  assert.equal(keys[1], keys[0])
+  old(true)
+  await rest()
+  await arrive()
+})
+
+test('a reply that lands leaves what another tab wrote since', async () => {
+  type('ok')
+  await until(() => findDraft(DRAFT)?.text === 'ok')
+  await press()
+  saveDraft({ ...findDraft(DRAFT)!, text: 'newer' })
+  await arrive()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT)?.text, 'newer')
+  reloadPage()
+  await press()
+  assert.notEqual(keys[1], keys[0])
+  await arrive()
+})
+
+test('sending an unchanged box keeps the newer copy from another tab and its key', async () => {
+  type('older')
+  await until(() => findDraft(DRAFT)?.text === 'older')
+  saveDraft({ ...findDraft(DRAFT)!, text: 'newer', sendKey: { key: 'theirs', what: 'newer', account: false, replyTo: null } })
+  await press()
+  assert.equal(posted[0]?.text, 'older')
+  assert.notEqual(keys[0], 'theirs')
+  assert.equal(findDraft(DRAFT)?.text, 'newer')
+  assert.equal(findDraft(DRAFT)?.sendKey?.key, 'theirs')
+  await arrive()
+  assert.equal(findDraft(DRAFT)?.text, 'newer')
+})
+
+test('the same words sent anonymously and from an account never share a key over a page reload', async () => {
+  await lose('ok')
+  meAnswer = async () => new Response(JSON.stringify({ id: '1', name: 'ann', renamed_at: null }))
+  store.set(meAtom, 'ann')
+  writePostAs('tech', true)
+  try {
+    reloadPage()
+    await press()
+    assert.equal(posted[1]?.asName, 'ann')
+    assert.notEqual(keys[1], keys[0])
+    await land(false)
+    await until(canSend)
+    store.set(meAtom, null)
+    reloadPage()
+    await press()
+    assert.notEqual(keys[2], keys[1])
+    await arrive()
+    assert.ok(!JSON.stringify(findDraft(DRAFT)).includes('ann'))
+  } finally {
+    writePostAs('tech', false)
+    store.set(meAtom, null)
+  }
+})
+
+async function loseFiles() {
+  const draft = findDraft(DRAFT)!
+  leave()
+  letGoKeys(DRAFT)
+  forgetUploads(draft.media.map((item) => item.key))
+  dropDraft(DRAFT)
+  await rest()
+  saveDraft(draft)
+  open()
+  return draft.media.map((item) => item.key)
+}
+const takeOut = (key: string) => flushSync(() => probe().attach.props.children[1].props.images.onRemovePicture(key))
+const add = async (name: string, content: string) => {
+  probe().lead.props.onChange({ target: { files: [new File([content], name, { type: 'image/png' })], value: '' } })
+  await until(() => pictures().includes(name))
+}
+async function losePicture(text: string) {
+  await add('one.png', 'first picture')
+  type(text)
+  await press()
+  assert.equal(findDraft(DRAFT)?.media[0]?.id, null)
+  const [key] = await loseFiles()
+  assert.deepEqual(pictures(), [])
+  send()
+  assert.equal(words(), 're-add expired images')
+  return key!
+}
+
+for (const pause of [0, 700]) {
+  for (const first of ['taken out', 'added'] as const) {
+    for (const text of ['ok', '']) {
+      test(`the same picture ${first} first${pause ? ', with a pause' : ''}, sends ${text ? 'the reply' : 'a reply without words'} again as the same one`, async () => {
+        const key = await losePicture(text)
+        if (first === 'taken out') takeOut(key)
+        else await add('again.png', 'first picture')
+        await new Promise((next) => setTimeout(next, pause))
+        if (first === 'taken out') await add('again.png', 'first picture')
+        else takeOut(key)
+        await new Promise((next) => setTimeout(next, pause))
+        await press()
+        assert.equal(keys[1], keys[0])
+        assert.deepEqual(posted[1]?.imageIds, posted[0]?.imageIds)
+        await loseFiles()
+        takeOut(key)
+        await add('again.png', 'first picture')
+        await press()
+        assert.equal(keys[2], keys[0])
+        await arrive()
+        assert.deepEqual(pictures(), [])
+        assert.equal(findDraft(DRAFT), null)
+      })
+    }
+  }
+}
+
+for (const [what, change] of [
+  ['another picture', (key: string) => (takeOut(key), add('two.png', 'second picture'))],
+  ['the same picture and words typed again', async (key: string) => {
+    takeOut(key)
+    type('')
+    type('ok')
+    await add('again.png', 'first picture')
+  }],
+  ['one picture more', async (key: string) => {
+    takeOut(key)
+    await add('again.png', 'first picture')
+    await add('two.png', 'second picture')
+  }],
+  ['no picture', async (key: string) => takeOut(key)]
+] as const) {
+  test(`a reply sent again with ${what} is a new one`, async () => {
+    await change(await losePicture('ok'))
+    await press()
+    assert.notEqual(keys[1], keys[0])
+    await arrive()
+  })
+}

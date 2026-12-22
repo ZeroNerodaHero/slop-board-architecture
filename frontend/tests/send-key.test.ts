@@ -6,7 +6,7 @@ await import('./alias.ts')
 
 const { openThread } = await import('../src/contracts/open-thread.ts')
 const { postReply } = await import('../src/contracts/post-reply.ts')
-const { sendKeyOf } = await import('../src/app/board/send-key.ts')
+const { letGoKeys, sendKeyOf } = await import('../src/app/board/send-key.ts')
 
 const keys: (string | undefined)[] = []
 let lost = false
@@ -17,11 +17,11 @@ globalThis.fetch = (async (_input: string | URL | Request, init: RequestInit = {
   return new Response(JSON.stringify({ post: { id: 1 }, thread: { slug: 's' } }), { status: 201 })
 }) as typeof fetch
 
-const base = { draft: 'reply:tech:fan', mode: 'reply' as const, board: 'tech', slug: 'fan', subject: '', text: 'hi', files: [] as string[], voice: null, as: null }
+const base: Parameters<typeof sendKeyOf>[0] = { draft: 'reply:tech:fan', mode: 'reply' as const, board: 'tech', slug: 'fan', subject: '', text: 'hi', files: [] as string[], voice: null, as: null }
 
-async function press(write: typeof base & { replyTo?: number; voice?: Blob | null }) {
+async function press(write: typeof base) {
   const { key, sent } = sendKeyOf(write)
-  await postReply(write.board, write.slug, { text: write.text, imageIds: [] }, key)
+  await postReply(write.board, write.slug ?? '', { text: write.text, imageIds: [] }, key)
   sent()
 }
 
@@ -58,6 +58,29 @@ test('changing what is sent makes a new key', () => {
   const made = all.map((item) => sendKeyOf(item).key)
   assert.equal(new Set(made).size, all.length)
   assert.deepEqual(all.map((item) => sendKeyOf(item).key), made)
+})
+
+test('a stored key is used again after a reload, unless what is sent is new', () => {
+  const was = { ...base, draft: 'stored', replyTo: 7, voice: new Blob(['a']) }
+  const { key, kept } = sendKeyOf(was)
+  letGoKeys('stored')
+  const after = (now: Partial<typeof was>, stored: typeof kept | null = JSON.parse(JSON.stringify(kept))) => {
+    const made = sendKeyOf({ ...was, voice: null, ...now }, stored).key
+    letGoKeys('stored')
+    return made
+  }
+  assert.equal(after({}), key)
+  assert.equal(after({ replyTo: undefined }), key)
+  assert.notEqual(after({ replyTo: 9 }), key)
+  assert.notEqual(after({ voice: new Blob(['b']) }), key)
+  assert.notEqual(after({ as: 'ann' }), key)
+  assert.notEqual(after({}, null), key)
+})
+
+test('a quote dropped without a reload still makes a new key', () => {
+  const was = { ...base, draft: 'same page', replyTo: 7 }
+  const { key, kept } = sendKeyOf(was)
+  assert.notEqual(sendKeyOf({ ...was, replyTo: undefined }, kept).key, key)
 })
 
 test('a new thread sends its key too', async () => {

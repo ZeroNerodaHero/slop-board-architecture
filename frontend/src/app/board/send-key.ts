@@ -11,6 +11,13 @@ export interface Sending {
   as: string | null
 }
 
+export interface KeptKey {
+  key: string
+  what: string
+  account: boolean
+  replyTo: number | null
+}
+
 const unsent = new Map<string, Map<string, string>>()
 const voices = new WeakMap<Blob, string>()
 
@@ -20,16 +27,29 @@ function voiceId(blob: Blob): string {
   return id
 }
 
-function signOf({ mode, board, slug, subject, text, files, voice, replyTo, as }: Sending): string {
-  return JSON.stringify([mode, board, slug ?? null, subject.trim(), text.trim(), files, voice && voiceId(voice), replyTo ?? null, as])
+function whatOf({ mode, board, slug, subject, text, files }: Sending): string {
+  return JSON.stringify([mode, board, slug ?? null, subject.trim(), text.trim(), files])
 }
 
-export function sendKeyOf(sending: Sending): { key: string; sent: () => void } {
+function signOf(sending: Sending): string {
+  const { voice, replyTo, as } = sending
+  return JSON.stringify([whatOf(sending), voice && voiceId(voice), replyTo ?? null, as])
+}
+
+function storedKey(sending: Sending, stored: KeptKey | null | undefined): string | undefined {
+  const { voice, replyTo, as } = sending
+  if (!stored || voice || stored.what !== whatOf(sending) || stored.account !== (as !== null)) return undefined
+  return replyTo === undefined || replyTo === stored.replyTo ? stored.key : undefined
+}
+
+export function sendKeyOf(sending: Sending, stored?: KeptKey | null): { key: string; kept: KeptKey; sent: () => void } {
   const sign = signOf(sending)
-  const kept = unsent.get(sending.draft) ?? new Map<string, string>()
-  const key = kept.get(sign) ?? crypto.randomUUID()
+  const known = unsent.get(sending.draft)
+  const kept = known ?? new Map<string, string>()
+  const key = kept.get(sign) ?? (known?.size ? undefined : storedKey(sending, stored)) ?? crypto.randomUUID()
   unsent.set(sending.draft, kept.set(sign, key))
-  return { key, sent: () => void kept.delete(sign) }
+  const replyTo = sending.replyTo ?? (key === stored?.key ? stored.replyTo : null)
+  return { key, kept: { key, what: whatOf(sending), account: sending.as !== null, replyTo }, sent: () => void kept.delete(sign) }
 }
 
 export function letGoKeys(draft: string) {
