@@ -20,6 +20,7 @@ docker info >/dev/null 2>&1 || DOCKER=(sudo -n docker)
 
 env_value() { { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2-; }
 compose() { "${DOCKER[@]}" compose -p "$PROJECT" --env-file "$ENV_FILE" -f admin/docker-compose.yml "$@"; }
+. scripts/kept-images.sh
 
 bind_ip() {
   local ip
@@ -171,51 +172,35 @@ voice_addr() {
   printf '%s' "$v"
 }
 
-keep_images() {
-  local v="$1" id image repo n=0
-  [[ "$v" =~ ^v[1-9][0-9]{0,6}$ ]] || die "usage: keep v<n>   (the live version these images belong to)"
-  for id in $("${DOCKER[@]}" ps -q --filter "label=com.docker.compose.project=$PROJECT"); do
-    image="$("${DOCKER[@]}" inspect -f '{{.Config.Image}}' "$id")"
-    repo="${image%:*}"
-    case "$repo" in nodentity-*) ;; *) continue ;; esac
-    "${DOCKER[@]}" tag "$("${DOCKER[@]}" inspect -f '{{.Image}}' "$id")" "$repo:rollback-$v"
-    say "kept $repo:rollback-$v"
-    n=$((n + 1))
-  done
-  [ "$n" -gt 0 ] || say "no $PROJECT containers running, nothing kept"
-}
-
-has_rollback() {
-  local v="$1" image
-  shift
-  [[ "$v" =~ ^v[1-9][0-9]{0,6}$ ]] || die "usage: rollback v<n>"
-  for image in "$@"; do
-    "${DOCKER[@]}" image inspect "$image:rollback-$v" >/dev/null 2>&1 || die "no $image:rollback-$v kept, nothing changed"
-  done
-}
-
 rollback() {
   local ip voice
   has_rollback "$1" nodentity-admin-api nodentity-admin-web
   ip="$(bind_ip)"
   voice="$(voice_addr)"
   say "admin back to the images kept at $1"
+  note_up "$1" "nodentity-admin-api:rollback-$1" "nodentity-admin-web:rollback-$1"
   ADMIN_BIND="$ip" ADMIN_VOICE_ADDR="$voice" ADMIN_TAG="rollback-$1" compose up -d --no-build --remove-orphans
   wait_healthy "$ip"
+  up_done
   ADMIN_BIND="$ip" compose ps
 }
 
 deploy() {
-  local ip voice
+  local ip voice version tag
   ip="$(bind_ip)"
   voice="$(voice_addr)"
   note "site stats from voice $voice"
   ensure_db_password
   check_login
   ensure_role
+  version="$(head_version)"
+  tag="$(git rev-parse --short HEAD)" || tag=latest
   say "building and starting admin (compose project $PROJECT) on $ip:$PORT"
-  ADMIN_BIND="$ip" ADMIN_VOICE_ADDR="$voice" ADMIN_TAG="$(git rev-parse --short HEAD)" compose up -d --build --remove-orphans
+  ADMIN_BIND="$ip" ADMIN_VOICE_ADDR="$voice" ADMIN_TAG="$tag" compose build
+  note_up "$version" "nodentity-admin-api:$tag" "nodentity-admin-web:$tag"
+  ADMIN_BIND="$ip" ADMIN_VOICE_ADDR="$voice" ADMIN_TAG="$tag" compose up -d --no-build --remove-orphans
   wait_healthy "$ip"
+  up_done
   boards_wiring "$ip"
   ADMIN_BIND="$ip" compose ps
 }

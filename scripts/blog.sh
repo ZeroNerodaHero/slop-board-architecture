@@ -19,6 +19,7 @@ docker info >/dev/null 2>&1 || DOCKER=(sudo -n docker)
 
 env_value() { { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2-; }
 compose() { "${DOCKER[@]}" compose -p "$PROJECT" --env-file "$ENV_FILE" -f blog/docker-compose.yml "$@"; }
+. scripts/kept-images.sh
 
 bind_ip() {
   local ip
@@ -72,29 +73,6 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO blog;
 SQL
 }
 
-keep_images() {
-  local v="$1" id image repo n=0
-  [[ "$v" =~ ^v[1-9][0-9]{0,6}$ ]] || die "usage: keep v<n>   (the live version these images belong to)"
-  for id in $("${DOCKER[@]}" ps -q --filter "label=com.docker.compose.project=$PROJECT"); do
-    image="$("${DOCKER[@]}" inspect -f '{{.Config.Image}}' "$id")"
-    repo="${image%:*}"
-    case "$repo" in nodentity-*) ;; *) continue ;; esac
-    "${DOCKER[@]}" tag "$("${DOCKER[@]}" inspect -f '{{.Image}}' "$id")" "$repo:rollback-$v"
-    say "kept $repo:rollback-$v"
-    n=$((n + 1))
-  done
-  [ "$n" -gt 0 ] || say "no $PROJECT containers running, nothing kept"
-}
-
-has_rollback() {
-  local v="$1" image
-  shift
-  [[ "$v" =~ ^v[1-9][0-9]{0,6}$ ]] || die "usage: rollback v<n>"
-  for image in "$@"; do
-    "${DOCKER[@]}" image inspect "$image:rollback-$v" >/dev/null 2>&1 || die "no $image:rollback-$v kept, nothing changed"
-  done
-}
-
 cmd="${1:-deploy}"
 case "$cmd" in
   deploy|rollback|status|logs) BLOG_BIND="${BLOG_BIND:-$(bind_ip)}"; export BLOG_BIND ;;
@@ -105,8 +83,11 @@ case "$cmd" in
     ensure_secret BLOG_ADMIN_TOKEN
     ensure_db
     say "build and up blog on ${BLOG_BIND}:${PORT}"
+    version="$(head_version)"
     compose build
+    note_up "$version" nodentity-blog-api:latest nodentity-blog-web:latest
     compose up -d
+    up_done
     compose ps
     say "set BLOG_API_URL=http://blog-api:4800 and the same BLOG_ADMIN_TOKEN on admin-api"
     ;;
@@ -114,7 +95,9 @@ case "$cmd" in
   rollback)
     has_rollback "${2:-}" nodentity-blog-api nodentity-blog-web
     say "blog back to the images kept at $2"
+    note_up "$2" "nodentity-blog-api:rollback-$2" "nodentity-blog-web:rollback-$2"
     BLOG_TAG="rollback-$2" compose up -d --no-build
+    up_done
     compose ps
     ;;
   status) compose ps ;;
