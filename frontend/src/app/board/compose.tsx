@@ -236,8 +236,23 @@ function mediaOf(files: readonly Held[]): DraftMedia[] {
   return files.map((item) => ({ key: item.key, kind: item.kind, name: item.file.name, thumb: item.thumb ?? null, id: item.gone ? null : item.id }))
 }
 
-function signOf(subject: string, text: string, files: readonly Held[]): string {
-  return JSON.stringify([subject, text, files.map((item) => [item.key, item.id, !!item.thumb, !!item.gone])])
+interface Sign {
+  own: string
+  all: string
+}
+
+function signOf(subject: string, text: string, files: readonly Held[]): Sign {
+  return {
+    own: JSON.stringify([subject, text, files.map((item) => item.key)]),
+    all: JSON.stringify([subject, text, files.map((item) => [item.key, item.id, !!item.thumb, !!item.gone])])
+  }
+}
+
+function refreshed(media: readonly DraftMedia[], files: readonly Held[]): DraftMedia[] {
+  return media.map((item) => {
+    const held = files.find((one) => one.key === item.key)
+    return held ? { ...item, thumb: held.thumb ?? item.thumb, id: held.gone ? null : (held.id ?? item.id) } : item
+  })
 }
 
 type Draft = Pick<WriteBody, 'text' | 'imageIds' | 'fileId' | 'audioId' | 'order' | 'primary'>
@@ -459,7 +474,8 @@ function useDraft({
 
   const sign = signOf(subject, text, files)
   const blankNow = !subject.trim() && !text.trim() && files.length === 0
-  const saving = !!place && sign !== savedSign && !(blankNow && !draftId)
+  const saving = !!place && sign.all !== savedSign.all && !(blankNow && !draftId)
+  const changed = sign.own !== savedSign.own
   const placeId = mode === 'reply' ? place?.id : null
   const saveId = draftId ?? placeId ?? nextId
   const openId = useRef(saveId)
@@ -485,20 +501,22 @@ function useDraft({
 
   const write = (to: DraftPlace) => {
     const at = Date.now()
-    saveDraft({ id: saveId, mode, board, boardTitle: to.boardTitle, slug: to.slug, title: to.title, subject, text, media: mediaOf(files), at })
+    const stored = changed ? null : findDraft(saveId)
+    saveDraft(stored ? { ...stored, media: refreshed(stored.media, files), at } : { id: saveId, mode, board, boardTitle: to.boardTitle, slug: to.slug, title: to.title, subject, text, media: mediaOf(files), at })
     return at
   }
 
-  const commit = (leaving = false) => {
-    if (!place || dropped.current || (sending.current && !leaving)) return
+  const commit = (why: 'idle' | 'leaving' | 'asked') => {
+    if (!place || dropped.current || (sending.current && why !== 'leaving')) return
     if (sending.current && mode === 'thread' && (blankNow || (draftId && !saving))) return
     setSavedSign(sign)
     if (blankNow) {
-      dropDraft(draftId ?? nextId)
+      if (changed || !draftId) dropDraft(draftId ?? nextId)
       if (mode === 'thread') setDraftId(null)
       setSavedAt(null)
       return
     }
+    if (!changed && why !== 'asked' && !findDraft(saveId)) return
     setSavedAt(write(place))
     setDraftId(saveId)
     lift(saveId, files)
@@ -511,11 +529,11 @@ function useDraft({
 
   useEffect(() => {
     if (!saving) return
-    const timer = window.setTimeout(() => commitRef.current(), AUTOSAVE_MS)
+    const timer = window.setTimeout(() => commitRef.current('idle'), AUTOSAVE_MS)
     return () => window.clearTimeout(timer)
-  }, [saving, sign, busy])
+  }, [saving, sign.all, busy])
 
-  useEffect(() => () => commitRef.current(true), [])
+  useEffect(() => () => commitRef.current('leaving'), [])
 
   const letGo = useCallback((sent: SentDraft) => {
     for (const item of filesRef.current) if (sent.files.has(item.key)) URL.revokeObjectURL(item.url)
@@ -614,7 +632,7 @@ function useDraft({
       const gone: SentDraft = { id: saveId, subject, text, files: new Set(files.map((item) => item.key)) }
       if (clip && latestClip.current === clip) recorder.discard()
       if (mode === 'thread') {
-        if (here.current) commitRef.current(true)
+        if (here.current) commitRef.current('leaving')
         dropped.current = true
       }
       if (mode === 'thread' || !here.current) dropSent(gone)
@@ -704,8 +722,8 @@ function useDraft({
     unlistedId: draftId === nextId ? null : nextId,
     savedAt,
     saving,
-    saveNow: () => commit(),
-    saveBeforeLeaving: () => commit(true),
+    saveNow: () => commit('asked'),
+    saveBeforeLeaving: () => commit('leaving'),
     saveId,
     openId,
     load,

@@ -179,7 +179,9 @@ saves what it holds. When the thread lands, only what was sent is taken out of t
 box that opened the same draft meanwhile (`dropSent` in `drafts.ts`), so a thread that went through
 leaves no draft and a failed one keeps it. The page moves to the new thread only if the box that
 sent it is still open. Opening another draft or a new blank in the box while one sends saves the
-first one's newest words, and an error of the first one shows only while its own draft is open.
+first one's newest words, and an error of the first one shows only while its own draft is open. A
+box writes its words only when they changed in it since it opened or last saved the draft, so an
+older copy in one tab never replaces a newer one from another.
 
 The footer is one row that never moves: a 302x65 slot for the Cloudflare check (signed out only),
 a 30px notice slot, and cancel and start thread. Whether the check slot is there is decided once,

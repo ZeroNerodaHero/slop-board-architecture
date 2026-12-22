@@ -84,7 +84,7 @@ test('the box has a drafts tab, a trash icon and no sync words', () => {
   assert.match(pane, /title="delete draft\?"/)
   assert.match(compose, /this device only/)
   assert.doesNotMatch(compose + pane, /synced|sync to/)
-  assert.match(compose, /setTimeout\(\(\) => commitRef\.current\(\), AUTOSAVE_MS\)/)
+  assert.match(compose, /setTimeout\(\(\) => commitRef\.current\('idle'\), AUTOSAVE_MS\)/)
   assert.match(compose, /place=\{place\}/)
   assert.match(compose, /setDraftMediaId\(savedId, item\.key, made\)/)
 })
