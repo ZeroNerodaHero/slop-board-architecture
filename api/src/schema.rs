@@ -9,6 +9,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0005-board-file-position", include_str!("../migrations/0005-board-file-position.sql")),
     ("0006-about-file-last-used", include_str!("../migrations/0006-about-file-last-used.sql")),
     ("0007-ask-and-voice-indexes", include_str!("../migrations/0007-ask-and-voice-indexes.sql")),
+    ("0008-board-file-after-ten-pictures", include_str!("../migrations/0008-board-file-after-ten-pictures.sql")),
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
@@ -171,6 +172,29 @@ mod tests {
         sqlx::query(&format!("DROP TABLE {table}")).execute(&pool).await.unwrap();
     }
 
+    #[tokio::test]
+    #[ignore]
+    async fn the_board_file_place_limit_can_be_loosened_twice_and_gives_up_behind_a_long_reader() {
+        let pool = crate::auth::tests::test_db().await;
+        let (_, sql) = MIGRATIONS.iter().find(|(n, _)| *n == "0008-board-file-after-ten-pictures").unwrap();
+        let limit = "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'public.board_post_files'::regclass AND conname = 'board_post_files_position_check' AND convalidated";
+        let before: Vec<String> = sqlx::query_scalar(limit).fetch_all(&pool).await.unwrap();
+        assert!(before.len() == 1 && before[0].contains("<= 10"), "{before:?}");
+        let mut tx = pool.begin().await.unwrap();
+        tx.execute(*sql).await.unwrap();
+        tx.commit().await.unwrap();
+        let mut reader = pool.begin().await.unwrap();
+        reader.execute("SELECT 1 FROM board_post_files LIMIT 1").await.unwrap();
+        let started = std::time::Instant::now();
+        let mut tx = pool.begin().await.unwrap();
+        let blocked = tx.execute(*sql).await.unwrap_err().to_string();
+        tx.rollback().await.unwrap();
+        reader.rollback().await.unwrap();
+        assert!(blocked.contains("lock timeout"), "{blocked}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+        assert_eq!(sqlx::query_scalar::<_, String>(limit).fetch_all(&pool).await.unwrap(), before);
+    }
+
     #[test]
     fn only_additive_pending_migrations_are_applied_by_a_slot() {
         assert_eq!(refused(&[]), None);
@@ -184,6 +208,8 @@ mod tests {
         assert_eq!(refused(&[*last_used]), None);
         let asks = MIGRATIONS.iter().find(|(n, _)| *n == "0007-ask-and-voice-indexes").unwrap();
         assert_eq!(refused(&[*asks]), None);
+        let ten_pictures = MIGRATIONS.iter().find(|(n, _)| *n == "0008-board-file-after-ten-pictures").unwrap();
+        assert_eq!(refused(&[*ten_pictures]).as_deref(), Some("0008-board-file-after-ten-pictures is not additive (set local lock_timeout), nothing applied"));
     }
 
     #[test]

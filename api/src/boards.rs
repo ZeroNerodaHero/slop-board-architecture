@@ -6078,6 +6078,66 @@ mod tests {
         assert!(slugs.iter().all(|slug| slug.starts_with("only-one-") && *slug == slugs[0]), "{slugs:?}");
     }
 
+    async fn claimable_text_file(db: &sqlx::PgPool, hash: &[u8]) -> Uuid {
+        sqlx::query_scalar(
+            "INSERT INTO board_post_files (kind, mime, name, bytes, s3_key, claim_poster_hash, claim_expires_at)
+             VALUES ('text', 'text/plain', 'notes.txt', 5, 'board-test/notes.txt', $1, now() + interval '10 minutes') RETURNING id",
+        )
+        .bind(hash)
+        .fetch_one(db)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_file_fits_after_the_most_pictures_a_post_can_have() {
+        board_keys();
+        let s = send_state().await;
+        let (board, slug, _) = send_place(&s.db, "tenpics").await;
+        let me = sender(&s.db, "tenpics").await;
+        let hash = poster_from(&HeaderMap::new(), Some(&me), false).unwrap().unwrap().hash;
+        let last = chat::MAX_IMAGES;
+        let mut images = Vec::new();
+        let mut files = Vec::new();
+        let mut seen = Vec::new();
+        for (thread, at) in [(false, last), (false, 1), (true, last)] {
+            let mut mine = Vec::new();
+            for _ in 0..last {
+                mine.push(claimable_image(&s.db, &hash).await);
+            }
+            let file = claimable_text_file(&s.db, &hash).await;
+            let mut order = strs(&mine);
+            order.insert(at, file.to_string());
+            let mut body = words("all of them");
+            body.0.subject = thread.then(|| "all of them".into());
+            body.0.image_ids = strs(&mine);
+            body.0.file_id = Some(file.to_string());
+            body.0.order = order;
+            let headers = send_headers(&fresh_id().to_string());
+            let sent = if thread {
+                open_thread(State(s.clone()), headers, Path(slug.clone()), Me(Some(me.clone())), body).await
+            } else {
+                reply(State(s.clone()), headers, Path((slug.clone(), "here".into())), Me(Some(me.clone())), body).await
+            };
+            let status = sent.as_ref().map(|res| res.status()).map_err(|e| e.message().to_owned());
+            let saved: Option<i16> = sqlx::query_scalar("SELECT position FROM board_post_files WHERE id = $1").bind(file).fetch_one(&s.db).await.unwrap();
+            seen.push((thread, at, status, saved));
+            images.extend(mine);
+            files.push(file);
+        }
+        let page = body_of(thread_page(State(s.clone()), Path((slug.clone(), "here".into())), list_query(None, None)).await.unwrap()).await;
+        let over = sqlx::query("UPDATE board_post_files SET position = $2 WHERE id = $1").bind(files[0]).bind(last as i16 + 1).execute(&s.db).await.is_err();
+        let under = sqlx::query("UPDATE board_post_files SET position = -1 WHERE id = $1").bind(files[0]).execute(&s.db).await.is_err();
+        sqlx::query("DELETE FROM board_post_files WHERE id = ANY($1)").bind(&files).execute(&s.db).await.unwrap();
+        drop_send(&s, board, Some(me.id)).await;
+        sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(&images).execute(&s.db).await.unwrap();
+        let want: Vec<_> = [(false, last), (false, 1), (true, last)].into_iter().map(|(thread, at)| (thread, at, Ok(StatusCode::CREATED), Some(at as i16))).collect();
+        assert_eq!(seen, want, "new thread, file's place, answer, saved place");
+        assert!(page.to_string().contains(&format!("\"fileAt\":{last}")), "{page}");
+        assert!(over && under, "a place no post can have is still refused");
+    }
+
     #[tokio::test]
     #[ignore]
     async fn db_a_refused_reply_frees_its_key() {
