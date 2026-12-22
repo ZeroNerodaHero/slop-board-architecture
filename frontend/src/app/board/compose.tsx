@@ -54,6 +54,7 @@ import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
 import { StarButton, TILE_HANDLE, useStrip } from '@/app/board/strip'
 import { ThreadPreview } from '@/app/board/thread-preview'
+import { finishUpload, forgetUploads, hasUpload, startUpload } from '@/app/board/upload-once'
 import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
 import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
@@ -217,6 +218,8 @@ const AUTOSAVE_MS = 600
 
 const isFile = (file: Held['file']): file is File => file instanceof File
 
+const uploadHeld = async (kind: BoardKind, file: File, token?: string) => (await (kind === 'image' ? uploadImage(file, token) : uploadFile(file, token))).id
+
 const live = new Map<string, File>()
 
 function heldOf(media: readonly DraftMedia[]): Held[] {
@@ -347,7 +350,6 @@ function useDraft({
   const [savedSign, setSavedSign] = useState(start.sign)
   const sending = useRef(false)
   const dropped = useRef(false)
-  const lifting = useRef(new Set<string>())
   const [voice, setVoice] = useState<{ clip: RecordedClip; id: string } | null>(null)
   const [flash, setFlash] = useState<ComposerFlash | null>(null)
   const [busy, setBusy] = useState(false)
@@ -452,17 +454,15 @@ function useDraft({
     if (typeof store.get(meAtom) !== 'string') return
     const saved = findDraft(savedId)
     for (const item of list) {
-      if (item.id || item.gone || !isFile(item.file) || lifting.current.has(item.key)) continue
+      if (item.id || item.gone || !isFile(item.file)) continue
       if (saved?.media.find((one) => one.key === item.key)?.id) continue
       const file = item.file
-      lifting.current.add(item.key)
-      void (item.kind === 'image' ? uploadImage(file) : uploadFile(file))
-        .then(({ id: made }) => {
+      void startUpload(item.key, () => uploadHeld(item.kind, file))
+        .then((made) => {
           setDraftMediaId(savedId, item.key, made)
           if (here.current) setFiles((prev) => prev.map((held) => (held.key === item.key && !held.id ? { ...held, id: made } : held)))
         })
         .catch(() => undefined)
-        .finally(() => lifting.current.delete(item.key))
     }
   }
 
@@ -521,8 +521,9 @@ function useDraft({
 
   const upload = async (item: Held, fresh: boolean): Promise<string> => {
     if (item.id && !fresh) return item.id
-    if (!isFile(item.file)) throw new Error(REDO)
-    const { id: made } = item.kind === 'image' ? await uploadImage(item.file, await take()) : await uploadFile(item.file, await take())
+    const file = item.file
+    if (!isFile(file)) throw new Error(REDO)
+    const made = await finishUpload(item.key, async () => uploadHeld(item.kind, file, await take()))
     setFiles((prev) => prev.map((held) => (held.key === item.key ? { ...held, id: made } : held)))
     return made
   }
@@ -560,11 +561,12 @@ function useDraft({
     setBusy(true)
     sending.current = true
     const pressed = shown
-    const remembered = files.some((item) => item.id) || (!!clip && voice?.clip === clip)
+    const remembered = files.some((item) => item.id || hasUpload(item.key)) || (!!clip && voice?.clip === clip)
     const kept = draftId
     try {
       const later = await send(clip, false, pressed).catch((err: unknown) => {
         if (!remembered || !STALE_UPLOAD.has(errorCodeOf(err) ?? '')) throw err
+        forgetUploads(files.map((item) => item.key))
         if (files.some((item) => !isFile(item.file))) {
           setFiles((prev) => prev.map((held) => (isFile(held.file) ? { ...held, id: null } : { ...held, id: null, gone: true })))
           throw new Error(REDO)
@@ -575,6 +577,7 @@ function useDraft({
       })
       if (clip) recorder.discard()
       if (kept) dropDraft(kept)
+      forgetUploads(files.map((item) => item.key))
       for (const item of files) URL.revokeObjectURL(item.url)
       setSavedSign(signOf('', '', []))
       setFiles([])
