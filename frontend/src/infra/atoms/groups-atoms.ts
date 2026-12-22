@@ -8,7 +8,7 @@ import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { queryClient } from '@/infra/query-client';
-import { sendKey } from '@/infra/send-key';
+import { NO_DRAFT_KEPT_MS, sendKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 
 export const groupsAtom = atom<Group[]>([]);
@@ -242,7 +242,7 @@ async function act(doing: string, call: () => Promise<unknown>, wearing: boolean
 
 export async function createGroup(group: NewGroup): Promise<Group | null> {
   let made = null as Group | null;
-  const sending = sendKey('group', [store.get(meAtom), group]);
+  const sending = sendKey('group', [store.get(meAtom), group], NO_DRAFT_KEPT_MS);
   const ok = await act(
     'made',
     async () => {

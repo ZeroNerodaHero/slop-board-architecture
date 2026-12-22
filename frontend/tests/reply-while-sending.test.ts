@@ -510,3 +510,54 @@ test('leaving an emptied reply box keeps what another tab wrote since', async ()
   leave()
   assert.equal(findDraft(DRAFT)?.text, 'newer')
 })
+
+async function lose(text: string) {
+  type(text)
+  await press()
+  await land(false)
+  await until(canSend)
+}
+
+test('a reply left in the box after a lost answer keeps its key', async () => {
+  await lose('ok')
+  await press()
+  assert.equal(keys[1], keys[0])
+  await arrive()
+})
+
+for (const [what, letGo] of [['emptied', ''], ['changed', 'ok then']] as const) {
+  test(`a reply typed again after the box was ${what} gets a new key`, async () => {
+    await lose('ok')
+    type(letGo)
+    type('ok')
+    await press()
+    assert.notEqual(keys[1], keys[0])
+    await arrive()
+  })
+}
+
+test('a reply emptied and typed again while the first is out gets a new key', async () => {
+  type('ok')
+  await press()
+  type('')
+  type('ok')
+  await land(false)
+  await until(canSend)
+  await press()
+  assert.notEqual(keys[1], keys[0])
+  await arrive()
+})
+
+test('a reply emptied, left and typed again on return gets a new key', async () => {
+  await lose('ok')
+  type('')
+  reopen()
+  type('ok')
+  await press()
+  assert.notEqual(keys[1], keys[0])
+  await arrive()
+  type('ok')
+  await press()
+  assert.equal(new Set(keys).size, 3)
+  await arrive()
+})
