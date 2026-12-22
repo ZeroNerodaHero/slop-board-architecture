@@ -8,7 +8,7 @@ import { codeFree } from '@/infra/code-text';
 import { firstLink } from '@/infra/link-embed';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
 import { b64u } from '@/infra/shield/codec';
-import { fitBlobs, KEYS_CHANGED, keysChangedOf, mentionsOf, seenAdd, seenCheck, SKEW_MS } from '@/infra/shield/dm-logic';
+import { fitBlobs, KEYS_CHANGED, keysChangedOf, mentionsOf, midOf, seenAdd, seenCheck, SKEW_MS } from '@/infra/shield/dm-logic';
 import { cacheAll, cacheDel, cacheGet, cachePut, dmPlace, keepSeen, markVerified, pinPeer, seenBook } from '@/infra/shield/dm-store';
 import { openDm as openEnvelope, sealDm } from '@/infra/shield/envelope';
 import { controlInner, type EmbedCard, type Inner, type MediaRef, textInner } from '@/infra/shield/inner';
@@ -68,7 +68,7 @@ async function cardFor(name: string, words: string): Promise<EmbedCard | null> {
   return import('@/infra/shield/media').then((m) => m.unfurlCard(link, `dm:${name}`)).catch(() => null);
 }
 
-export async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null = null): Promise<string | null> {
+export async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null, key: string): Promise<string | null> {
   const signer = shieldSigner();
   if (!signer) return refused(UNLOCK_FIRST, name);
   const them = peerKeyOf(name);
@@ -93,8 +93,8 @@ export async function sendSealed(name: string, text: string, reply: number | nul
     return refused(messageOf(err));
   }
   try {
-    const answer = await api.sendSealedDm(name, sealed, blobsOf(inner));
-    await remember(name, answer.id, answer.at, sealed.mid, inner);
+    const answer = await api.sendSealedDm(name, sealed, blobsOf(inner), key);
+    await remember(name, answer.id, answer.at, midOf(answer.sealed) ?? sealed.mid, inner);
     append(name, { ...lineOf(answer), ...(await shownOf(name, inner, signer.userId)), lock: 'ok' });
     return null;
   } catch (err) {

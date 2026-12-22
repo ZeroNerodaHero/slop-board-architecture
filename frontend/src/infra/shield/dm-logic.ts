@@ -95,6 +95,11 @@ export const newSeenBook = (pairs: readonly (readonly [string, number])[] = []):
   return book;
 };
 
+export function midOf(sealed: unknown): string | null {
+  const mid = (sealed as { mid?: unknown } | null | undefined)?.mid;
+  return typeof mid === 'string' ? mid : null;
+}
+
 export function seenCheck(book: SeenBook, mid: string, row: number): 'new' | 'same' | 'replay' | 'swapped' {
   const hadMid = book.byRow.get(row);
   if (hadMid !== undefined && hadMid !== mid) return 'swapped';

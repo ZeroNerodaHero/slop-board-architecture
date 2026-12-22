@@ -15,7 +15,6 @@ use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
 use rand::rngs::OsRng;
 use rand::RngCore;
-use redis::AsyncCommands;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Sha256;
@@ -33,6 +32,7 @@ use crate::moderate::{self, UploadKind};
 use crate::pictures;
 use crate::post_text;
 use crate::s3;
+use crate::send_once::{self, Saved};
 use crate::{unique_violation, ApiError, AppState};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -1222,7 +1222,7 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     if me.is_none() {
         gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
     }
-    let idem = idem_header(&headers)?;
+    let idem = send_once::header(&headers)?;
     let poster = sender_of(&headers, me.as_ref(), idem.as_deref())?;
     let cookie = poster.set_cookie.clone();
     let key = idem_key(&poster.hash, "thread", idem.as_deref());
@@ -1302,7 +1302,7 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     if me.is_none() {
         gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
     }
-    let idem = idem_header(&headers)?;
+    let idem = send_once::header(&headers)?;
     let poster = sender_of(&headers, me.as_ref(), idem.as_deref())?;
     let cookie = poster.set_cookie.clone();
     let key = idem_key(&poster.hash, "reply", idem.as_deref());
@@ -1746,104 +1746,27 @@ async fn insert_thread(tx: &mut Transaction<'_, Postgres>, board: Uuid, subject:
     Err(coded(StatusCode::CONFLICT, "could not open", "slug_collision"))
 }
 
-fn idem_header(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
-    let Some(raw) = headers.get("idempotency-key").and_then(|v| v.to_str().ok()) else { return Ok(None) };
-    let raw = raw.trim();
-    if raw.is_empty() {
-        return Ok(None);
-    }
-    if raw.len() > 80 || !raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-        return Err(coded(StatusCode::BAD_REQUEST, "bad idempotency key", "bad_idempotency_key"));
-    }
-    Ok(Some(raw.to_owned()))
-}
-
 fn idem_key(hash: &[u8], kind: &str, key: Option<&str>) -> Option<String> {
     key.map(|key| format!("board:idem:{}:{kind}:{key}", hex_of(hash)))
 }
-
-const IDEM_BUSY: &str = "busy";
-const IDEM_BUSY_SECS: u64 = 60;
-const IDEM_KEPT_SECS: u64 = 24 * 60 * 60;
-const IDEM_WAIT: Duration = Duration::from_secs(10);
-const IDEM_POLL: Duration = Duration::from_millis(100);
 
 async fn write_once<F>(s: &AppState, key: Option<String>, write: F) -> Result<Value, ApiError>
 where
     F: std::future::Future<Output = Result<Value, ApiError>> + Send + 'static,
 {
-    write_claimed(s, key, IDEM_BUSY_SECS, write).await
+    write_claimed(s, key, send_once::BUSY_SECS, write).await
 }
 
 async fn write_claimed<F>(s: &AppState, key: Option<String>, busy_secs: u64, write: F) -> Result<Value, ApiError>
 where
     F: std::future::Future<Output = Result<Value, ApiError>> + Send + 'static,
 {
-    let Some(key) = key else { return write.await };
-    let s = s.clone();
-    let run = tokio::spawn(async move {
-        if let Some(made) = idem_claim(&s, &key, busy_secs).await? {
-            return Ok(made);
-        }
-        let made = tokio::select! {
-            made = tokio::spawn(write) => made.unwrap_or_else(|e| Err(write_broke(e))),
-            never = idem_renew(&s, &key, busy_secs) => match never {},
-        };
-        idem_settle(&s, &key, made.as_ref().ok()).await;
-        made
-    });
-    run.await.unwrap_or_else(|e| Err(write_broke(e)))
-}
-
-fn write_broke(e: tokio::task::JoinError) -> ApiError {
-    log::error!("board write: {e}");
-    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "database error")
-}
-
-async fn idem_renew(s: &AppState, key: &str, busy_secs: u64) -> std::convert::Infallible {
-    let mut r = s.redis.clone();
-    loop {
-        tokio::time::sleep(Duration::from_secs(busy_secs) / 3).await;
-        let renewed: Result<(), _> = redis::cmd("EXPIRE").arg(key).arg(busy_secs).arg("GT").query_async(&mut r).await;
-        if let Err(e) = renewed {
-            log::warn!("board send key not renewed: {e}");
-        }
-    }
-}
-
-async fn idem_claim(s: &AppState, key: &str, busy_secs: u64) -> Result<Option<Value>, ApiError> {
-    let mut r = s.redis.clone();
-    let until = Instant::now() + IDEM_WAIT;
-    loop {
-        let claimed: Result<Option<String>, _> = redis::cmd("SET").arg(key).arg(IDEM_BUSY).arg("NX").arg("EX").arg(busy_secs).query_async(&mut r).await;
-        match claimed {
-            Ok(None) => {}
-            Ok(Some(_)) => return Ok(None),
-            Err(e) => {
-                log::warn!("board send key not claimed: {e}");
-                return Ok(None);
-            }
-        }
-        let held: Option<String> = r.get(key).await.unwrap_or(None);
-        if let Some(made) = held.and_then(|raw| serde_json::from_str(&raw).ok()) {
-            return Ok(Some(made));
-        }
-        if Instant::now() >= until {
-            return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "slow down").retry_after(1));
-        }
-        tokio::time::sleep(IDEM_POLL).await;
-    }
-}
-
-async fn idem_settle(s: &AppState, key: &str, made: Option<&Value>) {
-    let mut r = s.redis.clone();
-    let settled: Result<(), _> = match made {
-        Some(made) => r.set_ex(key, made.to_string(), IDEM_KEPT_SECS).await,
-        None => r.del(key).await,
+    let write = |saved: Saved| async move {
+        let made = write.await?;
+        saved.keep(&made).await;
+        Ok(made)
     };
-    if let Err(e) = settled {
-        log::warn!("board send key not settled: {e}");
-    }
+    send_once::once_in(busy_secs, &s.redis, key, |made| std::future::ready(Ok(Some(made))), write).await
 }
 
 async fn publish(s: &AppState, kind: &str, board: &str, slug: &str, data: Value) {
@@ -3585,6 +3508,8 @@ async fn anon_reveal(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
 
 #[cfg(test)]
 mod tests {
+    use redis::AsyncCommands;
+
     use super::*;
 
     async fn broken<T: serde::de::DeserializeOwned>() -> JsonRejection {
@@ -6125,7 +6050,7 @@ mod tests {
         drop_send(&s, board, Some(me.id)).await;
         assert_eq!(rows, 1);
         assert_eq!(first.unwrap(), again.unwrap());
-        assert_eq!(held.as_deref(), Some(IDEM_BUSY));
+        assert_eq!(held.as_deref(), Some(send_once::BUSY));
         assert!((0..=2).contains(&left), "a dead process frees its key: {left}");
         assert!(kept > 23 * 60 * 60, "the answer keeps its day: {kept}");
     }

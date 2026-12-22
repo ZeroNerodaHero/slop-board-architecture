@@ -586,6 +586,10 @@ interface RequestOptions {
   headers?: Record<string, string>;
 }
 
+export function keyed(key: string): RequestOptions {
+  return { headers: { 'idempotency-key': key } };
+}
+
 export async function request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
   const raw = body instanceof Blob;
   const res = fetch(path, {
@@ -756,7 +760,7 @@ export const api = {
   oauthHandoff: (code: string, state: string) => request<{ next: 'done' | 'pick'; provider?: OAuthProvider }>('POST', '/api/oauth/handoff', { code, state }),
   rename: (name: string, password: string) => request<{ id: string; name: string; renamed_at: string }>('POST', '/api/name', { name, password }),
   groups: () => request<Group[]>('GET', '/api/groups').then(learnedAll),
-  createGroup: (group: NewGroup) => request<Group>('POST', '/api/groups', group),
+  createGroup: (group: NewGroup, key: string) => request<Group>('POST', '/api/groups', group, keyed(key)),
   joinGroup: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/join`),
   askPastIpBan: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/ip-appeal`),
   leaveGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/leave`),
@@ -903,8 +907,8 @@ export const api = {
       'GET',
       `/api/dm/${encodeURIComponent(name)}${before === undefined ? '' : `?before=${before}`}`
     ),
-  sendSealedDm: (name: string, sealed: DmWire, blobs: string[] = []) =>
-    request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs }, { report: false }),
+  sendSealedDm: (name: string, sealed: DmWire, blobs: string[], key: string) =>
+    request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs }, { report: false, ...keyed(key) }),
   setDmShield: (name: string, on: boolean, sealed: DmWire) =>
     request<DmShield & { id: number }>('PUT', `/api/dm/${encodeURIComponent(name)}/shield`, { on, sealed }, { report: false }),
   offDmShield: (name: string, sealed: DmWire) =>
@@ -914,7 +918,7 @@ export const api = {
   cancelDmShield: (name: string) => request<{ pending: null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/cancel`, undefined, { report: false }),
   declineDmShield: (name: string) => request<{ pending: null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/decline`, undefined, { report: false }),
   nudgeDmShield: (name: string) => request<(DmLine & { to: string }) | null>('POST', `/api/dm/${encodeURIComponent(name)}/shield/nudge`, undefined, { report: false }),
-  sendDm: (name: string, text: string, images: string[] = [], reply: number | null = null, video: string | null = null, audio: string | null = null, unsealed = false) =>
+  sendDm: (name: string, text: string, images: string[], reply: number | null, video: string | null, audio: string | null, unsealed: boolean, key: string) =>
     request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, {
       ...(unsealed ? { kind: 'plain' } : {}),
       text,
@@ -922,8 +926,8 @@ export const api = {
       ...(reply === null ? {} : { reply }),
       ...(video === null ? {} : { video }),
       ...(audio === null ? {} : { audio })
-    }),
-  mascotDm: (name: string, mascot: Mascot) => request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'mascot', mascot }),
+    }, keyed(key)),
+  mascotDm: (name: string, mascot: Mascot, key: string) => request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'mascot', mascot }, keyed(key)),
   reactDm: (name: string, id: number, emoji: string, on: boolean) =>
     request<{ id: number; reactions: unknown }>('PUT', `/api/dm/${encodeURIComponent(name)}/react`, { id, emoji, on }),
   readDm: (name: string, id: number) => request<null>('PUT', `/api/dm/${encodeURIComponent(name)}/read`, { id }),

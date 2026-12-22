@@ -34,6 +34,7 @@ export interface Ack {
   rid: string;
   id?: string;
   text?: string;
+  again?: boolean;
 }
 
 export interface Nack {

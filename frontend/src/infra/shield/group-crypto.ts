@@ -11,7 +11,7 @@ import { encodeEmotes, plainEmotes } from '@/infra/emotes';
 import { firstLink } from '@/infra/link-embed';
 import { type Bytes, b64u, random, utf8 } from '@/infra/shield/codec';
 import { get, put, within } from '@/infra/shield/db';
-import { fitBlobs, mentionsOf, NO_MEDIA, seenAdd, seenCheck } from '@/infra/shield/dm-logic';
+import { fitBlobs, mentionsOf, midOf, NO_MEDIA, seenAdd, seenCheck } from '@/infra/shield/dm-logic';
 import { cacheGet, cachePut, keepSeen, seenBook } from '@/infra/shield/dm-store';
 import { openGroup, sealGroup } from '@/infra/shield/envelope';
 import { groupApi, type GroupShieldLoad } from '@/infra/shield/group-api';
@@ -298,7 +298,7 @@ async function cardFor(group: string, words: string): Promise<EmbedCard | null> 
   return import('@/infra/shield/media').then((m) => m.unfurlCard(link, `group:${group}`)).catch(() => null);
 }
 
-export async function send(group: string, channel: string, text: string, reply: ChatLine | null, taken: Attached): Promise<string | null> {
+export async function send(group: string, channel: string, text: string, reply: ChatLine | null, taken: Attached, key: string): Promise<string | null> {
   const signer = shieldSigner();
   if (!signer) return 'unlock private messages first';
   const cid = cidOf(channel);
@@ -333,11 +333,11 @@ export async function send(group: string, channel: string, text: string, reply: 
       return messageOf(err);
     }
     try {
-      const answer = await groupApi.send(group, channel, { sealed: wire, blobs: blobsOf(inner), mentions: mentions.slice(0, 20) });
+      const answer = await groupApi.send(group, channel, { sealed: wire, blobs: blobsOf(inner), mentions: mentions.slice(0, 20) }, key);
       if (!isSealedLine(answer)) return null;
       const line = lineOf(answer);
       const cache = shieldCacheKey();
-      if (cache) await cachePut(cache, placeOf(o.sid), { id: rowOf(line.id), from: signer.userId, at: line.at, mid: wire.mid, inner }).catch(() => undefined);
+      if (cache) await cachePut(cache, placeOf(o.sid), { id: rowOf(line.id), from: signer.userId, at: line.at, mid: midOf(answer.sealed) ?? wire.mid, inner }).catch(() => undefined);
       serverChat(group).addSealed(channel, { ...line, ...(await shownOf(group, o.sid, line, inner, signer.userId)) });
       return null;
     } catch (err) {

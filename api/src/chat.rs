@@ -28,6 +28,7 @@ use crate::events::Frame;
 use crate::history;
 use crate::rt::RtOut;
 use crate::reactions::{self, Reaction};
+use crate::send_once::{self, Saved};
 use crate::socket::{first_text, frame_of, id_parts, locked, ping, send, send_frame, Beat, Heartbeat, IpSlot, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
 
 const HISTORY_LINES: usize = 200;
@@ -772,6 +773,7 @@ pub(crate) async fn server_of(db: &PgPool, raw: &str) -> Result<String, crate::A
     Ok(server)
 }
 
+#[derive(Clone)]
 pub(crate) struct Who {
     pub(crate) from: String,
     groups: Vec<Badge>,
@@ -1112,7 +1114,7 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                     let _ = send(&mut socket, &VPN_FRAME).await;
                     continue;
                 }
-                if let Err(why) = accept(&s, &name, &server, w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await {
+                if let Err(why) = accept(&s, &name, &server, w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref(), &Saved::default()).await {
                     let _ = send(&mut socket, &why.frame()).await;
                     continue;
                 }
@@ -1372,6 +1374,15 @@ impl Refused {
     }
 }
 
+impl From<send_once::Broke> for Refused {
+    fn from(broke: send_once::Broke) -> Self {
+        match broke {
+            send_once::Broke::Busy => Refused::Wait(SLOW_DOWN, 1000),
+            send_once::Broke::Crashed => Refused::Words("chat is busy, try again"),
+        }
+    }
+}
+
 impl From<&'static str> for Refused {
     fn from(words: &'static str) -> Self {
         Refused::Words(words)
@@ -1499,10 +1510,36 @@ pub(crate) async fn may_say(db: &PgPool, redis: &Redis, server: &str, channel: &
 pub(crate) struct Said {
     pub(crate) id: Option<String>,
     pub(crate) censored: Option<String>,
+    pub(crate) again: bool,
+}
+
+pub(crate) struct Say {
+    pub(crate) text: String,
+    pub(crate) images: Vec<String>,
+    pub(crate) video: Option<String>,
+    pub(crate) audio: Option<String>,
+    pub(crate) reply: Option<String>,
+}
+
+pub(crate) async fn accept_once(s: &ChatState, room: &str, server: &str, w: &Who, say: Say, key: Option<&str>) -> Result<Said, Refused> {
+    let key = send_once::key_of(Some(w.user_id), "chat", send_once::clean(key)?);
+    let (at, place, me) = (s.clone(), room.to_owned(), w.user_id);
+    let find = move |made| said_before(at.clone(), place.clone(), me, made);
+    let (at, place, server, w) = (s.clone(), room.to_owned(), server.to_owned(), w.clone());
+    let write = |saved| async move { accept(&at, &place, &server, &w, &say.text, &say.images, (say.video.as_deref(), say.audio.as_deref()), say.reply.as_deref(), &saved).await };
+    send_once::once(&s.redis, key, find, write).await
+}
+
+async fn said_before(s: ChatState, room: String, me: Uuid, made: serde_json::Value) -> Result<Option<Said>, Refused> {
+    let Some(id) = made.as_str().filter(|id| is_stream_id(id)) else { return Ok(None) };
+    match history::line_at(&s.db, &mut s.redis.clone(), &room, id).await {
+        Ok(line) => Ok(line.filter(|line| face_key(line) == Some(me)).map(|line| Said { id: Some(line.id), censored: None, again: true })),
+        Err(_) => Err("chat is busy, try again".into()),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>) -> Result<Said, Refused> {
+pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>, saved: &Saved) -> Result<Said, Refused> {
     let id = w.user_id;
     let channel = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
     let (shielded, cooldowns, automod) = say_standing(&s.db, server, channel, id, s.is_admin(Some(w))).await?;
@@ -1597,7 +1634,8 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
             return Err("chat is down, try again".into());
         }
     };
-    if id.is_some() {
+    if let Some(id) = &id {
+        saved.keep(&serde_json::json!(id)).await;
         crate::trending::bump(&s.redis, server, crate::trending::Event::Line);
     }
     let named = mentions.clone();
@@ -1613,7 +1651,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
         }
     }
     notify_line(s, server, room, w.user_id, text, named);
-    Ok(Said { id, censored: censored.then_some(settled) })
+    Ok(Said { id, censored: censored.then_some(settled), again: false })
 }
 
 pub(crate) async fn remove_line(db: &PgPool, r: &mut Redis, room: &str, id: &str) -> Result<(), crate::ApiError> {
@@ -2066,7 +2104,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             continue;
                         }
                         let room = format!("{server}/{channel}");
-                        if let Err(why) = accept(&s, &room, &server, w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await {
+                        if let Err(why) = accept(&s, &room, &server, w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref(), &Saved::default()).await {
                             let _ = send(&mut socket, &why.frame()).await;
                             continue;
                         }
@@ -3981,17 +4019,17 @@ mod tests {
         };
         let warns = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM group_automod_warns WHERE group_name = $1 AND user_id = $2").bind(&group).bind(user);
 
-        let said = accept(&s, &room, &group, &w, "hello N1GG3R and my ass", &[], (None, None), None).await.ok().unwrap();
+        let said = accept(&s, &room, &group, &w, "hello N1GG3R and my ass", &[], (None, None), None, &Saved::default()).await.ok().unwrap();
         assert!(said.id.is_some());
         assert_eq!(said.censored.as_deref(), Some("hello N*GG*R and my *ss"));
         assert_eq!(last_text(&mut r).await, "hello N*GG*R and my *ss");
-        let clean = accept(&s, &room, &group, &w, "hello there", &[], (None, None), None).await.ok().unwrap();
+        let clean = accept(&s, &room, &group, &w, "hello there", &[], (None, None), None, &Saved::default()).await.ok().unwrap();
         assert_eq!(clean.censored, None);
         assert_eq!(last_text(&mut r).await, "hello there");
         assert_eq!(warns().fetch_one(&pool).await.unwrap(), 0, "censor mode never warns");
 
         sqlx::query("UPDATE group_automod SET mode = 'block', version = 2 WHERE group_name = $1").bind(&group).execute(&pool).await.unwrap();
-        match accept(&s, &room, &group, &w, "hello nigger", &[], (None, None), None).await {
+        match accept(&s, &room, &group, &w, "hello nigger", &[], (None, None), None, &Saved::default()).await {
             Err(Refused::Words(words)) => assert_eq!(words, "that word isn't allowed here (warn 1/3)"),
             _ => panic!("block mode refuses"),
         }
@@ -4002,5 +4040,73 @@ mod tests {
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(&pool).await.unwrap();
         crate::automod::forget(&group);
+    }
+
+    async fn talker(pool: &PgPool, server: &str, tag: &str) -> (Uuid, String) {
+        let name = format!("{tag}{}{}", std::process::id(), rand::random::<u16>());
+        let id = crate::auth::tests::row(pool, &name, Some("h")).await;
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&name).bind(server).bind(id).execute(pool).await.unwrap();
+        (id, cookie_of(pool, id, &name).await)
+    }
+
+    async fn talk_room(pool: &PgPool, tag: &str) -> (String, String) {
+        let server = format!("{tag}{}{}", std::process::id(), rand::random::<u16>());
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'SK', '#5865f2')").bind(&server).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'talk')").bind(&server).execute(pool).await.unwrap();
+        (format!("{server}/talk"), server)
+    }
+
+    async fn rt_say(rig: &Rig, room: &str, cookie: &str, text: &str, key: Option<&str>) -> serde_json::Value {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as Sent};
+        let mut ask = format!("ws://{}/rt", rig.addr).into_client_request().unwrap();
+        ask.headers_mut().insert("cookie", cookie.parse().unwrap());
+        let (mut ws, _) = tokio_tungstenite::connect_async(ask).await.unwrap();
+        let mut say = serde_json::json!({ "type": "say", "rid": "r", "topic": format!("chat:{room}"), "text": text });
+        if let Some(key) = key {
+            say["key"] = serde_json::json!(key);
+        }
+        for frame in [serde_json::json!({ "type": "hello" }), serde_json::json!({ "type": "sub", "rev": 1, "topics": [format!("chat:{room}")] }), say] {
+            ws.send(Sent::text(frame.to_string())).await.unwrap();
+        }
+        heard(&mut ws, Duration::from_millis(1200)).await.into_iter().find(|f| f["type"] == "ack" || f["type"] == "nack").expect("an answer")
+    }
+
+    async fn kept_in(rig: &Rig, room: &str) -> usize {
+        rig.redis.clone().xrange_all::<_, StreamRangeReply>(room_key(room)).await.unwrap().ids.len()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn send_again_a_chat_line_with_its_key_is_said_once() {
+        let rig = rig().await;
+        let (room, server) = talk_room(&rig.pool, "sk").await;
+        let (ann, ann_cookie) = talker(&rig.pool, &server, "ska").await;
+        let (bob, bob_cookie) = talker(&rig.pool, &server, "skb").await;
+        let (old, old_cookie) = talker(&rig.pool, &server, "sko").await;
+        let key = Uuid::from_u128(rand::random()).to_string();
+
+        let first = rt_say(&rig, &room, &ann_cookie, "hello", Some(&key)).await;
+        let again = rt_say(&rig, &room, &ann_cookie, "hello", Some(&key)).await;
+        let once = kept_in(&rig, &room).await;
+        let other = rt_say(&rig, &room, &bob_cookie, "mine", Some(&key)).await;
+        let with_bob = kept_in(&rig, &room).await;
+        for _ in 0..2 {
+            assert_eq!(rt_say(&rig, &room, &old_cookie, "old page", None).await["type"], "ack");
+        }
+        let with_old = kept_in(&rig, &room).await;
+        remove_line(&rig.pool, &mut rig.redis.clone(), &room, first["id"].as_str().unwrap()).await.unwrap();
+        let deleted = rt_say(&rig, &room, &ann_cookie, "hello", Some(&key)).await;
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&rig.pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![ann, bob, old]).execute(&rig.pool).await.unwrap();
+
+        assert_eq!(once, 1, "lines after sending again: {first} {again}");
+        assert_eq!(again["id"], first["id"]);
+        assert_eq!((first.get("again"), &again["again"]), (None, &serde_json::json!(true)));
+        assert_eq!(with_bob, 2, "one key is one person's");
+        assert_ne!(other["id"], first["id"]);
+        assert_eq!(with_old, 4, "a page with no key says each line");
+        assert_eq!(deleted["type"], "ack");
+        assert_ne!(deleted["id"], first["id"], "a deleted line can be said again");
     }
 }

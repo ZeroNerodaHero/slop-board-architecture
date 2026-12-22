@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::auth::{Account, Me};
 use crate::groups;
+use crate::send_once::{self, Saved};
 use crate::shield::{self, enc, low_order_x25519, MAX_ENV_BYTES};
 use crate::{ApiError, AppState};
 
@@ -96,6 +97,12 @@ impl std::fmt::Debug for Fail {
             Fail::Api(e) => write!(f, "Api({}, {})", e.status(), e.message()),
             Fail::No(r) => write!(f, "No({r:?})"),
         }
+    }
+}
+
+impl From<send_once::Broke> for Fail {
+    fn from(broke: send_once::Broke) -> Self {
+        Fail::Api(broke.into())
     }
 }
 
@@ -1592,14 +1599,23 @@ async fn send_sealed(State(s): State<AppState>, Path((group, channel)): Path<(St
     if let Some(id) = who {
         crate::vpn::gate(&s, Some(id), &ip, crate::chat::VPN_GROUP_ROUTE, Some(&group)).await?;
     }
-    let sent = post_sealed(s.clone(), group, channel, me, body).await;
+    let key = send_once::key_of(who, "sealed", send_once::header(&headers)?.as_deref());
+    let db = s.db.clone();
+    let find = move |made| sent_sealed(db.clone(), who, made);
+    let sent = send_once::once(&s.redis, key, find, |saved| post_sealed(s.clone(), group, channel, me, body, saved)).await;
     if let (Ok(_), Some(id)) = (&sent, who) {
         crate::ip_bans::seen(&s.db, &s.redis, id, &ip);
     }
     sent
 }
 
-async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Account>, body: Result<Json<SealedBody>, JsonRejection>) -> Done {
+async fn sent_sealed(db: PgPool, me: Option<Uuid>, made: Value) -> Result<Option<Response>, Fail> {
+    let rows: Vec<SealedRow> = sqlx::query_as(&format!("SELECT {SEALED_COLUMNS} WHERE l.id = $1 AND l.from_id = $2")).bind(made.as_i64()).bind(me).fetch_all(&db).await?;
+    let line = sealed_json(&db, me, rows).await?.pop();
+    Ok(line.map(|line| no_store(StatusCode::CREATED, line)))
+}
+
+async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Account>, body: Result<Json<SealedBody>, JsonRejection>, saved: Saved) -> Done {
     let me = login(me)?;
     let Json(body) = body?;
     let at = sealed_channel(&s, &me, &group, &channel).await?;
@@ -1620,6 +1636,7 @@ async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Acc
     let place = Place { sid: at.shield.shield_id, cid: at.uid, epoch: at.shield.epoch };
     let mid = check_group_env(&body.sealed, &place, &Author { id: me.id, kid: &kid, ed: &ed })?;
     let id = insert_sealed(&s.db, &at, me.id, &body.sealed, &mid, &blobs).await?;
+    saved.keep(&json!(id)).await;
     let line = sealed_lines_by_id(&s.db, Some(me.id), &at.server, &[id]).await?.into_iter().next().ok_or_else(|| err(StatusCode::NOT_FOUND, "no such line"))?;
     let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
     let told = crate::notify::mentioned_sealed(&s.db, &s.redis, (&at.server, &at.channel), me.id, &mentions, &admins).await;
@@ -2313,6 +2330,47 @@ mod tests {
                 assert_eq!(json!(batch.get(&id).map(|b| vec![b]).unwrap_or_default()), json!(one), "one query gives each author the same badge");
             }
             r.drop().await;
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn send_again_a_sealed_line_in_a_new_envelope_is_one_line() {
+            let r = room("k").await;
+            let sid = Uuid::from_u128(rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62));
+            flip_core(&r.pool, &r.group, r.owner.id, &r.flip_body(sid, &[&r.owner, &r.bob]), 500).await.unwrap();
+            let cid: Uuid = sqlx::query_scalar("INSERT INTO channels (server, name) VALUES ($1, 'talk') RETURNING uid").bind(&r.group).fetch_one(&r.pool).await.unwrap();
+            let s = crate::test_state(r.pool.clone(), shield::Config::from_vars(|k| k.starts_with("SHIELD_").then(|| "1".to_owned()))).await;
+            let envelope = |by: &Who| {
+                let (mid, iv, ct) = (rand::random::<[u8; 16]>(), [6u8; 12], vec![7u8; MIN_CT]);
+                let mut msg = Vec::new();
+                enc(&mut msg, b"nodentity/shield/v1/sig");
+                msg.extend_from_slice(&group_header(sid, cid, 1, by.id, &mid, 1, &by.kid, &iv));
+                enc(&mut msg, &Sha256::digest(&ct));
+                json!({
+                    "v": 1, "t": "group", "sid": sid.to_string(), "cid": cid.to_string(), "epoch": 1, "from": by.id.to_string(), "mid": B64U.encode(mid), "ts": 1,
+                    "skid": B64U.encode(by.kid), "iv": B64U.encode(iv), "ct": B64U.encode(&ct), "sig": B64U.encode(by.sk.sign(&msg).to_bytes()),
+                })
+            };
+            let key = Uuid::from_u128(rand::random()).to_string();
+            let mut said = Vec::new();
+            for (i, by, key) in [(0, &r.owner, Some(&key)), (0, &r.owner, Some(&key)), (1, &r.bob, Some(&key)), (1, &r.bob, None)] {
+                let mut headers = HeaderMap::new();
+                if let Some(key) = key {
+                    headers.insert("idempotency-key", key.parse().unwrap());
+                }
+                let body: SealedBody = serde_json::from_value(json!({ "sealed": envelope(by) })).unwrap();
+                let sent = send_sealed(State(s.clone()), Path((r.group.clone(), "talk".into())), Me(Some(r.account(i, by))), headers, Ok(Json(body))).await;
+                let sent = sent.unwrap_or_else(|e| panic!("refused {}", e.status()));
+                said.push(serde_json::from_slice::<Value>(&axum::body::to_bytes(sent.into_body(), 1 << 20).await.unwrap()).unwrap());
+            }
+            let rows: Vec<(Uuid, i64)> = sqlx::query_as("SELECT from_id, count(*) FROM sealed_lines WHERE server = $1 GROUP BY 1").bind(&r.group).fetch_all(&r.pool).await.unwrap();
+            let of = |who: Uuid| rows.iter().find(|row| row.0 == who).map_or(0, |row| row.1);
+            let (owner, bob) = (of(r.owner.id), of(r.bob.id));
+            r.drop().await;
+            assert_eq!(owner, 1, "lines after sending again");
+            assert_eq!((&said[1]["id"], &said[1]["sealed"], &said[1]["channel"]), (&said[0]["id"], &said[0]["sealed"], &json!("talk")), "the envelope that was kept comes back");
+            assert_ne!(said[2]["id"], said[0]["id"], "one key is one person's");
+            assert_eq!(bob, 2, "a page with no key sends each line");
         }
     }
 }

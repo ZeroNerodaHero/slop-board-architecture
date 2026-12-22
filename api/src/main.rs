@@ -56,6 +56,7 @@ mod monitor_git;
 mod monitor_mod;
 mod notify;
 mod pages_scan;
+mod send_once;
 mod sensors;
 mod og;
 mod share;

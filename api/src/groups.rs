@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -12,10 +12,11 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::auth::Me;
+use crate::auth::{Account, Me};
 use crate::chat::{clean_text, line_from, room_key, with_faces, Line};
 use crate::notify;
 use crate::presence;
+use crate::send_once::{self, Saved};
 use crate::{valid_name, ApiError, ApiResult, AppState};
 
 const JOIN_SEGMENT: &str = "join";
@@ -624,7 +625,20 @@ pub(crate) async fn make_group(
     Err(ApiError::new(StatusCode::CONFLICT, "name taken"))
 }
 
-async fn create(State(s): State<AppState>, Me(me): Me, body: Result<Json<NewGroup>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
+async fn create(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body: Result<Json<NewGroup>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let maker = me.as_ref().map(|m| m.id);
+    let key = send_once::key_of(maker, "group", send_once::header(&headers)?.as_deref());
+    let db = s.db.clone();
+    let find = move |made| made_group(db.clone(), maker, made);
+    send_once::once(&s.redis, key, find, |saved| new_group(s.clone(), me, body, saved)).await
+}
+
+async fn made_group(db: PgPool, maker: Option<Uuid>, made: Value) -> Result<Option<(StatusCode, Json<Value>)>, ApiError> {
+    let made = listed(&db, maker).await?.into_iter().find(|group| made.as_str() == Some(group.0.as_str()));
+    Ok(made.map(|group| (StatusCode::CREATED, Json(group_json(group)))))
+}
+
+async fn new_group(s: AppState, me: Option<Account>, body: Result<Json<NewGroup>, JsonRejection>, saved: Saved) -> Result<(StatusCode, Json<Value>), ApiError> {
     let maker = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
     let title = group_name(&body.name)?;
@@ -636,6 +650,7 @@ async fn create(State(s): State<AppState>, Me(me): Me, body: Result<Json<NewGrou
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     }
     let (slug, tag) = make_group(&s.db, maker.id, &maker.name, &title, &badge, &color, &about, body.public, s.groups_per_owner).await?;
+    saved.keep(&json!(slug)).await;
     if text_color.is_some() {
         sqlx::query("UPDATE groups SET text_color = $2 WHERE name = $1").bind(&slug).bind(&text_color).execute(&s.db).await?;
     }
@@ -2608,5 +2623,54 @@ mod tests {
         clean_up(&pool, &prefix, maker).await;
         clean_up(&pool, &prefix, last).await;
         assert_eq!((after.0, after.1), (true, 1));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn send_again_making_a_group_with_its_key_makes_one() {
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let mut s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        s.db = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&url).await.unwrap();
+        let pool = s.db.clone();
+        let mut people = Vec::new();
+        for side in ["a", "b"] {
+            let name = format!("mg{side}{}{}", std::process::id(), rand::random::<u16>());
+            let id = crate::auth::tests::row(&pool, &name, Some("h")).await;
+            let login = crate::auth::open_login(&pool, &crate::auth::Account { id, name }).await.unwrap();
+            people.push((id, format!("login={login}")));
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, routes().with_state(s)).await.unwrap() });
+        let make = |who: usize, key: Option<String>| {
+            let ask = reqwest::Client::new().post(format!("http://{addr}/api/groups")).header("cookie", people[who].1.clone());
+            let ask = key.into_iter().fold(ask, |ask, key| ask.header("idempotency-key", key));
+            async move {
+                let made: Value = ask.json(&json!({ "name": "sendkey", "badge": "SK", "color": "#5865f2", "text_color": "#ffffff", "about": "hi", "public": false })).send().await.unwrap().json().await.unwrap();
+                made
+            }
+        };
+        let owned = |who: usize| sqlx::query_scalar::<_, i64>("SELECT count(*) FROM memberships WHERE user_id = $1 AND owner").bind(people[who].0).fetch_one(&pool);
+        let key = Uuid::from_u128(rand::random()).to_string();
+        let (a, b) = tokio::join!(make(0, Some(key.clone())), make(0, Some(key.clone())));
+        let again = make(0, Some(key.clone())).await;
+        let once = owned(0).await.unwrap();
+        let theirs = make(1, Some(key.clone())).await;
+        make(1, None).await;
+        let old_page = owned(1).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(a["name"].as_str()).execute(&pool).await.unwrap();
+        let after_delete = make(0, Some(key)).await;
+        let ids = vec![people[0].0, people[1].0];
+        sqlx::query("DELETE FROM groups WHERE created_by_id = ANY($1)").bind(&ids).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&ids).execute(&pool).await.unwrap();
+
+        assert_eq!(once, 1, "groups after making it again: {a} {b} {again}");
+        assert!(a["name"].is_string() && a["name"] == b["name"] && a["name"] == again["name"]);
+        for part in ["title", "tag", "badge", "color", "text_color", "about", "made_by", "public", "mine", "members"] {
+            assert_eq!(again[part], a[part], "{part}");
+        }
+        assert_ne!(theirs["name"], a["name"], "one key is one person's");
+        assert_eq!(old_page, 2, "a page with no key makes each group");
+        assert!(after_delete["name"].is_string() && after_delete["name"] != a["name"], "a deleted group can be made again");
     }
 }

@@ -212,7 +212,7 @@ test('the ack carries the censored text to the pending line', () => {
   const atoms = src('infra/atoms/chat-atoms.ts');
   const wire = src('infra/rt/wire.ts');
   assert.match(wire, /type: 'ack';\s*rid: string;\s*id\?: string;\s*text\?: string;/);
-  assert.match(atoms, /this\.onAck\(key, answer\.id, typeof answer\.text === 'string' \? answer\.text : null\)/);
+  assert.match(atoms, /this\.onAck\(key, answer\.id, typeof answer\.text === 'string' \? answer\.text : null, answer\.again === true\)/);
   assert.match(atoms, /if \(censored !== null\) this\.censorPending\(at, censored\);/);
   assert.match(atoms, /censoredAs\(p\.text, said\)/);
 });
