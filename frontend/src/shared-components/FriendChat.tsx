@@ -709,7 +709,8 @@ const DmRow = memo(function DmRow({
               images: line.reply.images ?? 0,
               video: line.reply.video,
               audio: line.reply.audio,
-              gone: line.reply.gone
+              gone: line.reply.gone,
+              waiting: line.reply.waiting
             }}
             onJump={() => void onJump(line.reply!.id)}
           />

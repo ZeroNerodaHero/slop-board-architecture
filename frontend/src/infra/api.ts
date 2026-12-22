@@ -73,7 +73,6 @@ export interface DmLine {
   skew?: boolean;
   sealedMedia?: SealedMedia;
   embedHidden?: boolean;
-  quotes?: number;
 }
 
 export interface DmShield {
@@ -112,6 +111,7 @@ export interface DmReply {
   video?: boolean;
   audio?: boolean;
   gone?: boolean;
+  waiting?: boolean;
 }
 
 export interface DmThread {
