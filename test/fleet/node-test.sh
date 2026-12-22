@@ -34,7 +34,7 @@ if [ -n "${FAKE_STATE:-}" ]; then
       printf 'env TAG=%s DRAIN_GRACE=%s\n' "$tag" "$grace" >> "$FAKE_LOG"
       if [[ " $* " == *" --force-recreate "* ]]; then
         n="${*: -1}"; c="$(cname "$n")"
-        if [[ $tag == rollback-* ]]; then echo sha256:old > "$S/$c.image"; rm -f "$S/unhealthy-$n"
+        if [[ $tag == rollback-* ]]; then echo sha256:old > "$S/$c.image"; [ -e "$S/dead-$n" ] || rm -f "$S/unhealthy-$n"
         elif [ ! -e "$S/stale-$n" ]; then echo sha256:new > "$S/$c.image"; [ ! -e "$S/fail-$n" ] || touch "$S/unhealthy-$n"; fi
       fi
       exit 0 ;;
@@ -49,7 +49,8 @@ if [ -n "${FAKE_STATE:-}" ]; then
       esac
       exit 0 ;;
     " tag "*) exit 0 ;;
-    " stop "*|" rm "*) exit 0 ;;
+    " stop "*) [ ! -e "$S/slow-${*: -1}" ] || sleep 1; exit 0 ;;
+    " rm "*) [ ! -e "$S/stuck-${*: -1}" ] || { echo "Error: device busy" >&2; exit 1; }; exit 0 ;;
   esac
 fi
 case " $* " in
@@ -476,9 +477,47 @@ is_eq "drains and removes 3, then 2" "$(flog | grep -v '^env ')" "$want"
 check "then registers one" grep -qF 'fleet register {"replicas":{"api":1,"chat":1},"services":["agent","api","chat"]}' "$T/rdocker.log"
 refuse "and the generated file has no api-2 any more" grep -q '"api-2"' "$R/replicas.json"
 : > "$T/rdocker.log"
+touch "$S/slow-api-node9-2"
 check "dropping api" rnode --services chat
-check "stops every api instance there is" grep -q 'stop -t 30 api api-2 api-3$' "$T/rdocker.log"
-check "after fleet stopped routing the service" grep -q '^fleet /node/deregister$' "$T/rdocker.log"
+rm -f "$S/slow-api-node9-2"
+is_eq "stops and removes every api instance there is, and only those" "$(grep -E '^(stop|rm) ' "$T/rdocker.log" | sort)" "rm -f api-node9
+rm -f api-node9-2
+rm -f api-node9-3
+stop -t 30 api-node9
+stop -t 30 api-node9-2
+stop -t 30 api-node9-3"
+is_eq "none waits as exited for a slower one" "$(grep -E '^(stop|rm) ' "$T/rdocker.log" | tail -n 1)" "rm -f api-node9-2"
+is_eq "each is stopped before it is removed" "$(for c in api-node9 api-node9-2 api-node9-3; do grep -E "^(stop|rm) .* ?$c\$" "$T/rdocker.log" | cut -d' ' -f1; done | paste -sd ' ' -)" "stop rm stop rm stop rm"
+refuse "compose is not left to stop the rest of the stack" grep -qE '^compose .* stop ' "$T/rdocker.log"
+is_eq "after fleet stopped routing the service" "$(grep -E '^(fleet /node/deregister|stop )' "$T/rdocker.log" | head -n 1)" "fleet /node/deregister"
+
+: > "$T/rdocker.log"
+check "api comes back as a fresh start" env FAKE_PS="agent agent-docker ctl-docker node-ctl chat" bash -c "$(declare -f rnode); T='$T' R='$R' S='$S' FPORT='$FPORT' ROOT='$ROOT'; rnode --replicas api=3 --services api,chat"
+check "with every instance in one up" grep -q 'up -d --no-deps --no-build agent agent-docker api api-2 api-3 ctl-docker node-ctl$' "$T/rdocker.log"
+
+for c in api-node9 api-node9-2 api-node9-3; do echo sha256:old > "$S/$c.image"; done
+touch "$S/fail-api-2" "$S/dead-api-2"
+: > "$T/rdocker.log"
+out="$(rnode --roll api 2>&1 || true)"
+rm -f "$S/fail-api-2" "$S/dead-api-2" "$S/unhealthy-api-2"
+check "an instance neither image brings up is stopped" sh -c "printf '%s' \"\$1\" | grep -q 'it is stopped and stays drained'" _ "$out"
+check "by compose" grep -qE '^compose .* stop -t 30 api-2$' "$T/rdocker.log"
+refuse "and its container stays, so stats says it is down" grep -q '^rm ' "$T/rdocker.log"
+
+sed -i.bak 's/^NODE_SERVICES=.*/NODE_SERVICES=agent,agent-docker,api,chat,ctl-docker,events,node-ctl,redis-replica/' "$R/node.env"
+: > "$T/rdocker.log"
+touch "$S/stuck-events-node9"
+out="$(rnode --services api 2>&1)"
+rm -f "$S/stuck-events-node9"
+is_eq "chat and events go the same way" "$(grep '^rm ' "$T/rdocker.log" | sort)" "rm -f chat-node9
+rm -f events-node9"
+check "a container docker can't remove is said" sh -c "printf '%s' \"\$1\" | grep -q \"couldn't remove events-node9: Error: device busy\"" _ "$out"
+is_eq "a data service is only stopped" "$(grep -E '^compose .* stop ' "$T/rdocker.log" | sed 's/.* stop /stop /')" "stop -t 30 redis-replica"
+
+: > "$T/rdocker.log"
+check "--stop-all" rnode --stop-all
+check "stops everything through compose" grep -qE '^compose .* stop -t 30 .*api api-2 api-3' "$T/rdocker.log"
+refuse "and removes nothing" grep -q '^rm ' "$T/rdocker.log"
 unset FAKE_PS
 
 echo "== node compose file"
