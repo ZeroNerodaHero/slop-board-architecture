@@ -28,6 +28,7 @@ permissions:
 jobs:
   rust:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       owner: ${{ steps.meta.outputs.owner }}
@@ -214,6 +215,7 @@ jobs:
 
   pages:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       pages: ${{ steps.pages.outputs.digest }}
     steps:
@@ -244,6 +246,7 @@ jobs:
     needs: [rust, pages]
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
       packages: write

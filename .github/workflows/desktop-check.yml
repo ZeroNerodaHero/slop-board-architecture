@@ -24,6 +24,7 @@ jobs:
       matrix:
         platform: [macos-latest, windows-latest]
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: desktop/src-tauri
