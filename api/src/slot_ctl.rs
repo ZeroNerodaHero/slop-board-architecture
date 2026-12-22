@@ -164,11 +164,17 @@ struct Current {
     pending: bool,
     #[serde(default)]
     asked: String,
+    #[serde(default)]
+    came_from: String,
 }
 
 impl Current {
     fn settled(&self) -> bool {
         !self.failed && !self.timed_out && !self.pending
+    }
+
+    fn just_landed(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        self.settled() && chrono::DateTime::parse_from_rfc3339(&self.at).is_ok_and(|at| (0..MOVE_SEEN_SECS).contains(&(now - at.with_timezone(&chrono::Utc)).num_seconds()))
     }
 }
 
@@ -603,8 +609,7 @@ async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, rede
             ctl.audit(&event_from(0, &plan, &by, &ip, "denied", why, 0));
             return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": why }))));
         }
-        let settled = ctl.load().current.get("main").is_none_or(|c| !c.failed && !c.timed_out && !c.pending);
-        if plan.op == "promote" && settled && seen.main_on.as_deref() == Some(plan.version.as_str()) {
+        if plan.op == "promote" && main_repeat(ctl.load().current.get("main"), seen.main_on.as_deref(), &plan, chrono::Utc::now()) {
             let why = format!("main is already on {}", plan.version);
             ctl.audit(&event_from(0, &plan, &by, &ip, "denied", &why, 0));
             return Err((StatusCode::CONFLICT, Json(json!({ "error": why }))));
@@ -613,6 +618,16 @@ async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, rede
     let turn = ctl.runs.clone().lock_owned().await;
     let run = tokio::spawn(run_and_save(ctl.clone(), turn, plan, by, ip, redeploy, arrived, Extra::default()));
     run.await.unwrap_or_else(|_| Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "the run stopped" })))))
+}
+
+fn main_repeat(last: Option<&Current>, pages: Option<&str>, plan: &Plan, now: chrono::DateTime<chrono::Utc>) -> bool {
+    let pages_agree = pages == Some(plan.version.as_str());
+    let pages_lag = |c: &Current| c.just_landed(now) && pages.is_none_or(|on| on == c.came_from);
+    match last {
+        Some(c) if !c.settled() => false,
+        Some(c) if vnum(&c.version).is_some() => c.version == plan.version && (pages_agree || (pages_lag(c) && plan.services.iter().all(|s| c.services.contains(s)))),
+        _ => pages_agree,
+    }
 }
 
 fn already_on(cur: Option<&Current>, plan: &Plan, redeploy: bool, finished_since: bool) -> bool {
@@ -682,7 +697,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                 let services = plan.services.clone();
                 let who = by.clone();
                 ctl.save(&event, |disk| {
-                    disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), services, ..Current::default() });
+                    disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), services, came_from: before.map(|c| c.version).unwrap_or_default(), ..Current::default() });
                 });
             } else {
                 ctl.audit(&event);
@@ -1119,7 +1134,7 @@ impl Ctl {
     }
 
     pub(crate) fn main_just_moved(&self, on: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
-        self.load().current.get("main").filter(|c| c.settled() && c.version != on).and_then(|c| chrono::DateTime::parse_from_rfc3339(&c.at).ok()).is_some_and(|at| (0..MOVE_SEEN_SECS).contains(&(now - at.with_timezone(&chrono::Utc)).num_seconds()))
+        self.load().current.get("main").is_some_and(|c| c.version != on && c.just_landed(now))
     }
 
     pub(crate) fn live_top(&self, on: &str) -> String {
@@ -2079,6 +2094,42 @@ mod tests {
         let (status, _) = promote_as(&base, &cookie, "v812").await;
         assert_eq!((status, hit.load(std::sync::atomic::Ordering::SeqCst)), (StatusCode::OK, 2), "after a failed run the same version can be sent again");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_last_deploy_decides_what_is_a_repeat_not_the_pages() {
+        let sent: Vec<String> = slots::decide(Some(Who::Owner("gh:billy")), Ask::Promote { version: "v901", voice: false }, &slots::merge_flags(&Default::default())).unwrap().services;
+        let main = |version: &str, ago: i64| json!({ "version": version, "by": "auto", "at": at_ago(ago), "services": sent, "came_from": "v902" });
+        let with = |mut record: Value, key: &str| {
+            record[key] = json!(true);
+            record
+        };
+        for (name, record, pages, voice, runs) in [
+            ("pages lag after v902", main("v902", 5), Some("v901"), false, true),
+            ("pages stay behind for an hour", main("v902", 3600), Some("v901"), false, true),
+            ("a repeat", main("v901", 3600), Some("v901"), false, false),
+            ("a repeat while pages lag", main("v901", 5), Some("v902"), false, false),
+            ("a repeat with no pages yet", main("v901", 5), None, false, false),
+            ("voice added right after", main("v901", 5), Some("v902"), true, true),
+            ("something else moved main within the minute", main("v901", 5), Some("v903"), false, true),
+            ("main moved outside stats since", main("v901", 3600), Some("v902"), false, true),
+            ("no record, pages say so", Value::Null, Some("v901"), false, false),
+            ("no record, pages on another", Value::Null, Some("v902"), false, true),
+            ("the last run failed", with(main("v901", 5), "failed"), Some("v901"), false, true),
+            ("the last run timed out", with(main("", 5), "timed_out"), Some("v901"), false, true),
+            ("the last run was cut off", with(main("", 900), "pending"), Some("v901"), false, true),
+        ] {
+            let dir = test_dir(&format!("repeat-{}", name.replace(' ', "-")));
+            let state = if record.is_null() { json!({}) } else { json!({ "current": { "main": record } }) };
+            std::fs::write(dir.join("slot-state.json"), state.to_string()).unwrap();
+            let (runner, hit) = counting_runner(Duration::ZERO).await;
+            let on: Released = Arc::new(move |_: String| Box::pin(async move { Seen { released: Ok(()), main_on: pages.map(str::to_owned) } }));
+            let (base, cookie) = owner_app_with(dir.clone(), &runner, Some(on)).await;
+            let (status, body) = promote_voice(&base, &cookie, "v901", voice).await;
+            let want = if runs { (StatusCode::OK, None, 1) } else { (StatusCode::CONFLICT, Some("main is already on v901"), 0) };
+            assert_eq!((status, body["error"].as_str(), hit.load(std::sync::atomic::Ordering::SeqCst)), want, "{name}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[tokio::test]

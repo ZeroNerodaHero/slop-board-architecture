@@ -6078,6 +6078,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_person_can_move_live_back_while_the_pages_still_name_the_version_before() {
+        let fake = site("v902", "v901");
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, "back-while-pages-lag");
+        slots_again(&mut app, &dir, &base);
+        app.versions.lock().await.list = vec![json!({ "release": "v902" }), json!({ "release": "v901" })];
+        app.slots.set_released(released_gate(app.clone()));
+        let pages = |v: &str| History { agent: Some(json!({ "pages": { "current": "ccccccc", "version": v } })), ..Default::default() };
+        app.metrics.lock().await.insert("prod".into(), pages("v901"));
+        live_tick(&app, &mut ready("v902")).await;
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("promoted v902 from v901"));
+        assert_eq!(by_hand(&app, "v901").await, 200, "v902 was deployed last, so v901 is a real move back");
+        assert_eq!(sent_to_main(&fake), ["v902 auto", "v901 hand"]);
+        app.metrics.lock().await.insert("prod".into(), pages("v902"));
+        assert_eq!(by_hand(&app, "v901").await, 409, "v901 twice in a row is a repeat, also while the pages say v902");
+        app.metrics.lock().await.insert("prod".into(), pages("v901"));
+        assert_eq!(by_hand(&app, "v901").await, 409, "and once they caught up");
+        assert_eq!(sent_to_main(&fake).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn a_state_file_from_the_build_before_still_holds_a_promoted_version() {
         let fake = site("v902", "v901");
         let base = fake_site(fake.clone()).await;
