@@ -368,6 +368,83 @@ test('a failed direct message that did arrive is not given back', async () => {
   await tidy()
 })
 
+const posted = (id: number, text: string, images: string[] = [], from = 'ann') => flushSync(() => append('bob', { id, from, text, at: 1, images, reply: null }))
+const rest = (ms = 900) => new Promise((next) => setTimeout(next, ms))
+
+test('a failed direct message in the box goes away once it turns out to be posted', async (t) => {
+  const freed: string[] = []
+  t.mock.method(URL, 'revokeObjectURL', (url: string) => void freed.push(url))
+  await (await out('saved after all', 'photo'))(true)
+  assert.equal(box().value, 'saved after all')
+  posted(9100, 'someone else')
+  posted(9101, 'saved after all', ['photo'], 'bob')
+  await rest(50)
+  assert.equal(box().value, 'saved after all')
+  posted(9102, 'saved after all', ['photo'])
+  await until(() => box().value === '')
+  assert.deepEqual(pictures(), [])
+  assert.ok(freed.includes('blob:photo'))
+  await rest()
+  assert.equal(box().value, '')
+  assert.equal(keys.length, 1)
+  await tidy()
+})
+
+test('a direct message posted before its send failed leaves the box', async () => {
+  const answer = await out('heard first')
+  posted(9110, 'heard first')
+  await rest(50)
+  assert.equal(box().value, 'heard first')
+  await answer(true)
+  await until(() => box().value === '')
+  await tidy()
+})
+
+test('a failed direct message changed or typed again stays when the first one is posted', async () => {
+  await (await out('first words'))(true)
+  type('first words, and more')
+  posted(9120, 'first words')
+  await rest(50)
+  assert.equal(box().value, 'first words, and more')
+  await tidy()
+  await (await out('lol'))(true)
+  type('')
+  type('lol')
+  posted(9121, 'lol')
+  await rest(50)
+  assert.equal(box().value, 'lol')
+  await tidy()
+})
+
+test('one posted direct message takes only one of two failed ones with the same words', async () => {
+  const answer = await out('twice')
+  type('next words')
+  await answer(true)
+  type('twice')
+  lost = true
+  await press()
+  lost = false
+  assert.equal(box().value, 'twice')
+  posted(9130, 'twice')
+  await until(() => box().value === '')
+  await until(() => box().value === 'twice')
+  await rest(50)
+  assert.equal(box().value, 'twice')
+  await tidy()
+})
+
+test('an untouched direct message set aside and posted meanwhile does not come back', async () => {
+  await (await out('for ann only'))(true)
+  flushSync(() => store.set(meAtom, 'dan'))
+  await rest(50)
+  assert.equal(box().value, '')
+  posted(9140, 'for ann only')
+  flushSync(() => store.set(meAtom, 'ann'))
+  await rest()
+  assert.equal(box().value, '')
+  await tidy()
+})
+
 test('a failed direct message follows a friend who changed their name', async () => {
   const answer = await out('for bob', 'photo')
   await answer(true)

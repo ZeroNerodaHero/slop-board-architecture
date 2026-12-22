@@ -95,7 +95,7 @@ import { EASE_OUT_CLASS } from '@/infra/motion';
 import { isMascot, type Mascot as MascotKind, mascotSaid } from '@/infra/mascot';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
 import { BOX_REST_MS, type BoxedLine, type FailedLine, failedLinesAtom, keepFailed, nextTurn, takeFailed } from '@/infra/failed-lines';
-import { keepKey, takeKey } from '@/infra/send-key';
+import { holdsKey, keepKey, takeKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ATTACH_ACCEPT, pasteFiles, splitFiles } from '@/shared-components/ChatAttach';
@@ -991,11 +991,11 @@ export function FriendChat() {
       }
       const back = backs.current[peer];
       if (!back) return;
-      const key = takeKey(dmPlace(peer), dmSign(peer, back.who, box)) ?? crypto.randomUUID();
+      const key = takeKey(dmPlace(peer), dmSign(peer, back.who, box));
       delete backs.current[peer];
       dmAttach(peer).take();
       fillBox(peer, null);
-      keepFailed({ ...back, ...box, ...settledAttached(box), key, place: dmPlace(to), after: null });
+      keepFailed({ ...back, ...box, ...settledAttached(box), key: key ?? crypto.randomUUID(), place: dmPlace(to), after: key ? back.after : null });
     },
     [boxOf, fillBox]
   );
@@ -1032,6 +1032,18 @@ export function FriendChat() {
     }, BOX_REST_MS);
     return () => clearTimeout(timer);
   }, [name, me, boxEmpty, recording, sendingFor, failed, fillBox]);
+
+  useEffect(() => {
+    const back = name ? backs.current[name] : undefined;
+    if (!name || !back || back.who !== me || sendingFor !== null) return;
+    const [here, box] = [dmPlace(name), boxOf(name)];
+    const sign = dmSign(name, back.who, box);
+    if (!holdsKey(here, sign, back.key) || !dmArrived(name, { ...back, ...box })) return;
+    takeKey(here, sign);
+    delete backs.current[name];
+    releaseAttached(dmAttach(name).take());
+    fillBox(name, null);
+  }, [name, me, sendingFor, thread?.lines, boxOf, fillBox]);
 
   const emotes = useEmoteComplete({ value: draft, onChange: (next) => setDraft(next), input, id: 'friend-chat-emotes' });
   const mentions = useMentionComplete({ value: draft, onChange: (next) => setDraft(next), input, id: 'friend-chat-mentions', emotes, ctx: null, first: dm });

@@ -476,7 +476,10 @@ export function lastDmId(name: string): string | null {
 export function dmArrived(name: string, line: FailedLine): boolean {
   const { after } = line;
   if (!after) return false;
-  return (store.get(dmThreadsAtom)[name]?.lines ?? []).some((said) => !said.sealed && said.from === line.who && !sentHere.has(said.id) && said.id > Number(after) && saidAs(line, said));
+  const sent = { ...line, text: trimBlankLines(line.text) };
+  const posted = store.get(dmThreadsAtom)[name]?.lines.find((said) => !said.sealed && said.from === line.who && !sentHere.has(said.id) && said.id > Number(after) && saidAs(sent, said));
+  if (posted) sentHere.add(posted.id);
+  return posted !== undefined;
 }
 
 export async function sendDm(

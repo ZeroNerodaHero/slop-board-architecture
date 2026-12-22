@@ -51,6 +51,11 @@ export function takeKey(place: string, what: unknown): string | null {
   return lost[at]!.key;
 }
 
+export function holdsKey(place: string, what: unknown, key: string): boolean {
+  const sign = JSON.stringify(what);
+  return (lostIn.get(place) ?? []).some((one) => one.sign === sign && one.key === key);
+}
+
 export function letGo(place: string) {
   lostIn.delete(place);
 }
