@@ -228,6 +228,8 @@ struct TargetState {
     errors_status: Option<String>,
     errors_at: Option<DateTime<Utc>>,
     errors_from: Option<String>,
+    storage: crate::monitor_checks::Watch,
+    services: BTreeMap<String, crate::monitor_checks::Watch>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -600,6 +602,14 @@ fn with_api(p: &mut Probe, api: Probe) {
     }
 }
 
+fn storage_answer(p: &Probe) -> Option<bool> {
+    p.body.as_ref().filter(|_| p.ok)?.get("s3")?.as_bool()
+}
+
+fn storage_owner(cfg: &Config, t: &Target) -> String {
+    cfg.targets.first().filter(|_| t.fleet).unwrap_or(t).name.clone()
+}
+
 fn apply(t: &mut TargetState, p: Probe, now: DateTime<Utc>, down_after: u32) -> Vec<String> {
     let who = t.name.clone();
     apply_as(t, &who, p, now, down_after)
@@ -690,7 +700,7 @@ fn push_event(t: &mut TargetState, at: DateTime<Utc>, kind: &str, text: String) 
     }
 }
 
-fn human(secs: u64) -> String {
+pub(crate) fn human(secs: u64) -> String {
     let (d, h, m, s) = (secs / 86400, secs % 86400 / 3600, secs % 3600 / 60, secs % 60);
     match (d, h, m) {
         (0, 0, 0) => format!("{s}s"),
@@ -1305,22 +1315,26 @@ async fn check_loop(app: App) {
             let api = if t.fleet { fleet_api_url(&t.url) } else { None };
             set.spawn(async move {
                 let (mut p, path) = probe(&client, &url, &first).await;
+                let mut storage = storage_answer(&p);
                 if let Some(api) = api.filter(|_| p.ok) {
-                    with_api(&mut p, health_at(&client, &api, POLL_PATH).await);
+                    let answer = health_at(&client, &api, POLL_PATH).await;
+                    storage = storage_answer(&answer);
+                    with_api(&mut p, answer);
                 }
-                (i, p, Some(path))
+                (i, p, Some(path), storage)
             });
         }
         let probes = targets.len();
         for (i, t) in app.cfg.probes.iter().enumerate() {
             let (client, url) = (app.reach.clone(), t.url.clone());
-            set.spawn(async move { (probes + i, reach(&client, &url).await, None) });
+            set.spawn(async move { (probes + i, reach(&client, &url).await, None, None) });
         }
         let mut alerts = vec![];
         let mut reached = vec![];
+        let mut stored: HashMap<String, bool> = HashMap::new();
         {
             let mut store = app.store.lock().await;
-            while let Some(Ok((i, p, path))) = set.join_next().await {
+            while let Some(Ok((i, p, path, storage))) = set.join_next().await {
                 if i >= probes {
                     let t = &app.cfg.probes[i - probes];
                     reached.push((t.name.clone(), probe_timing(&t.url, &p), p.reason.clone(), p.latency_ms));
@@ -1331,10 +1345,17 @@ async fn check_loop(app: App) {
                 if t.status == Status::Off {
                     continue;
                 }
+                if let Some(up) = storage {
+                    *stored.entry(storage_owner(&app.cfg, &targets[i])).or_insert(true) &= up;
+                }
                 if p.ok {
                     t.health_path = path.map(str::to_owned);
                 }
                 alerts.extend(apply(t, p, now, app.cfg.down_after));
+            }
+            for t in store.targets.iter_mut() {
+                let answer = stored.get(&t.name).copied();
+                alerts.extend(crate::monitor_checks::storage(&mut t.storage, &t.name, answer, now, app.cfg.down_after));
             }
             if let Err(e) = save(&store, &app.cfg.data_dir).await {
                 log::error!("could not write {}: {e}", app.cfg.data_dir.join(STORE_FILE).display());
@@ -1429,6 +1450,7 @@ async fn metrics_loop(app: App) {
         let now = Utc::now();
         let mut changes = vec![];
         let mut wanted = vec![];
+        let mut looks = vec![];
         {
             let mut m = app.metrics.lock().await;
             for (name, result) in results {
@@ -1444,6 +1466,7 @@ async fn metrics_loop(app: App) {
                     Ok(answer) => {
                         let mut samples = answer.samples;
                         samples.sort_by_key(|s| s.at);
+                        looks.push((name.clone(), crate::monitor_checks::looks(&samples)));
                         let lines = erroring_lines(&samples);
                         if !lines.is_empty() {
                             wanted.push((name.clone(), lines));
@@ -1473,6 +1496,9 @@ async fn metrics_loop(app: App) {
                 alerts.push(text);
             }
         }
+        for (name, looks) in looks {
+            alerts.extend(service_alerts(&app, &name, &looks).await);
+        }
         for text in alerts {
             log::warn!("{text}");
             alert(&app, &text).await;
@@ -1484,6 +1510,22 @@ async fn metrics_loop(app: App) {
             saved = Instant::now();
         }
     }
+}
+
+async fn service_alerts(app: &App, name: &str, looks: &[crate::monitor_checks::Look]) -> Vec<String> {
+    let mut store = app.store.lock().await;
+    let Some(t) = store.targets.iter_mut().find(|t| t.name == name) else { return vec![] };
+    if t.status != Status::Up {
+        crate::monitor_checks::box_away(&mut t.services, looks);
+        return vec![];
+    }
+    let alerts = crate::monitor_checks::services(&mut t.services, name, looks, app.cfg.down_after);
+    if !alerts.is_empty() {
+        if let Err(e) = save(&store, &app.cfg.data_dir).await {
+            log::error!("could not write {}: {e}", app.cfg.data_dir.join(STORE_FILE).display());
+        }
+    }
+    alerts
 }
 
 fn push_is_fresh(pushed_at: Option<DateTime<Utc>>, now: DateTime<Utc>, every: Duration) -> bool {
@@ -1542,6 +1584,7 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
     stamp_link(&mut samples, body.link, received);
     let acked = samples.last().map(|s| s.at);
     let lines = erroring_lines(&samples);
+    let looks = crate::monitor_checks::looks(&samples);
     let (change, heat) = {
         let mut m = app.metrics.lock().await;
         let h = m.entry(name.clone()).or_default();
@@ -1568,6 +1611,15 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
     if let Some((_, text)) = heat {
         let app = app.clone();
         tokio::spawn(async move { alert(&app, &text).await });
+    }
+    {
+        let (app, name) = (app.clone(), name.clone());
+        tokio::spawn(async move {
+            for text in service_alerts(&app, &name, &looks).await {
+                log::warn!("{text}");
+                alert(&app, &text).await;
+            }
+        });
     }
     if !lines.is_empty() {
         let app = app.clone();
@@ -6349,6 +6401,124 @@ mod tests {
         let Json(v) = state(State(app)).await;
         let why = v["targets"][1]["errors_status"].as_str().unwrap();
         assert!(why.contains("hub") && why.contains("401") && !why.contains("ADMIN_NAMES"), "{why}");
+    }
+
+    async fn fake_webhook() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        let got = Arc::new(std::sync::Mutex::new(vec![]));
+        let keep = got.clone();
+        let hook = post(move |Json(b): Json<Value>| {
+            let keep = keep.clone();
+            async move {
+                keep.lock().unwrap().push(b["content"].as_str().unwrap_or("").to_owned());
+                StatusCode::NO_CONTENT
+            }
+        });
+        (serve(Router::new().route("/hook", hook)).await, got)
+    }
+
+    fn alerting(hook: &str, targets: Vec<Target>, every: Duration) -> App {
+        let mut app = gated(Gate::new());
+        let cfg = Arc::get_mut(&mut app.cfg).unwrap();
+        cfg.webhook = Some(format!("{hook}/hook"));
+        cfg.check_every = every;
+        cfg.data_dir = std::env::temp_dir().join(format!("monitor-alerts-{}", crate::github_gate::random_hex()));
+        std::fs::create_dir_all(&cfg.data_dir).unwrap();
+        cfg.targets = targets.iter().filter(|t| !t.fleet).cloned().collect();
+        app.store = Arc::new(Mutex::new(reconcile(Store::default(), &targets, &[])));
+        app.targets = Arc::new(std::sync::RwLock::new(Arc::new(targets)));
+        app
+    }
+
+    async fn after_rounds(polls: &std::sync::atomic::AtomicUsize, n: usize) {
+        let from = polls.load(std::sync::atomic::Ordering::SeqCst);
+        for _ in 0..400 {
+            if polls.load(std::sync::atomic::Ordering::SeqCst) >= from + n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the monitor stopped polling");
+    }
+
+    #[tokio::test]
+    async fn storage_down_for_three_polls_posts_one_alert_and_one_when_it_is_back() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let (hook, got) = fake_webhook().await;
+        let (s3, polls) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)));
+        let (up, seen) = (s3.clone(), polls.clone());
+        let site = serve(Router::new().route(
+            "/api/health",
+            get(move || {
+                seen.fetch_add(1, Ordering::SeqCst);
+                let s3 = up.load(Ordering::SeqCst);
+                async move { Json(json!({ "ok": true, "postgres": true, "redis": true, "pages": false, "s3": s3 })) }
+            }),
+        ))
+        .await;
+        let prod = Target { name: "prod".into(), url: site, token: None, off: false, fleet: false };
+        let app = alerting(&hook, vec![prod], Duration::from_millis(100));
+        let looping = tokio::spawn(check_loop(app.clone()));
+        after_rounds(&polls, 4).await;
+        assert!(got.lock().unwrap().is_empty());
+        s3.store(false, Ordering::SeqCst);
+        after_rounds(&polls, 8).await;
+        assert_eq!(*got.lock().unwrap(), vec!["prod storage DOWN: pictures and uploads fail"]);
+        s3.store(true, Ordering::SeqCst);
+        after_rounds(&polls, 8).await;
+        looping.abort();
+        let said = got.lock().unwrap().clone();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[1].starts_with("prod storage UP after "), "{said:?}");
+        let Json(v) = state(State(app.clone())).await;
+        assert_eq!((v["targets"][0]["status"].as_str(), v["targets"][0]["events"].as_array().map(Vec::len)), (Some("up"), Some(1)), "the page gets nothing new");
+        assert!(v["targets"][0].get("storage").is_none() && v["targets"][0].get("services").is_none());
+        std::fs::remove_dir_all(&app.cfg.data_dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_pushed_chat_events_or_voice_check_that_fails_three_times_posts_one_alert_each() {
+        let (hook, got) = fake_webhook().await;
+        let node = Target { name: "pc1".into(), url: "http://10.66.7.2:4300".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true };
+        let app = alerting(&hook, vec![node], Duration::from_secs(15));
+        app.store.lock().await.targets[0].status = Status::Up;
+        let base = serve(push_router(app.clone())).await;
+        let start = Utc::now() - TimeDelta::seconds(600);
+        let c = quick(false);
+        for i in 0..12i64 {
+            let ok = !(3..8).contains(&i);
+            let when = start + TimeDelta::seconds(i * 15);
+            let containers: Vec<Value> = ["chat", "events", "voice"]
+                .iter()
+                .map(|s| {
+                    let run = if ok { json!({ "at": when, "ok": true, "status": 200, "ms": 2 }) } else { json!({ "at": when, "ok": false, "status": 503, "ms": 2, "error": "answered 503" }) };
+                    json!({ "name": s, "service": s, "state": "running", "up_since": start - TimeDelta::hours(1), "restarts": 0, "api": { "from": "agent", "path": "/health", "every_secs": 15, "runs": [run] } })
+                })
+                .collect();
+            let body = json!({ "sent_at": when, "samples": [{ "at": when, "host": {}, "containers": containers }] });
+            let res = c.post(format!("{base}/push")).bearer_auth("node-token-0123456789").json(&body).send().await.unwrap();
+            assert_eq!(res.status(), 200);
+        }
+        for _ in 0..80 {
+            if got.lock().unwrap().len() >= 6 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut said = got.lock().unwrap().clone();
+        said.sort();
+        assert_eq!(
+            said,
+            vec![
+                "pc1 chat DOWN: answered 503",
+                "pc1 chat UP after 1m 15s",
+                "pc1 events DOWN: answered 503",
+                "pc1 events UP after 1m 15s",
+                "pc1 voice DOWN: answered 503",
+                "pc1 voice UP after 1m 15s",
+            ]
+        );
+        std::fs::remove_dir_all(&app.cfg.data_dir).unwrap();
     }
 
     #[test]
