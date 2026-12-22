@@ -24,6 +24,7 @@ import { useAtomValue } from 'jotai';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
+import { keptBy } from '@/app/explore/kept-by';
 import { AutomodSection } from '@/app/explore/AutomodSection';
 import { EmotesSection } from '@/app/explore/EmotesSection';
 import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
@@ -1475,7 +1476,10 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     setSaving(true);
     try {
       await run(async () => {
-        if (orders && [...open.roles].sort().join(' ') !== [...was.roles].sort().join(' ')) await api.setChannelRoles(server, open.from, open.roles);
+        if (orders && [...open.roles].sort().join(' ') !== [...was.roles].sort().join(' ')) {
+          const done = await api.setChannelRoles(server, open.from, open.roles);
+          patchRoom(server, (now) => ({ ...now, roles: keptBy(now.roles, open.from, done.roles) }));
+        }
         if (orders && !isVoice(item) && open.cooldown !== was.cooldown) await api.setChannelCooldown(server, open.from, open.cooldown);
         if (clean !== open.from) await editChannel(server, open.from, { name: clean });
         refocus.current = at;

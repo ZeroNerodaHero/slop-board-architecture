@@ -759,11 +759,14 @@ in `muted` (a moderator's mute, voice.rs `server_mute`) says `muted: true`.
 takes it (`groups::clean_color`). Appearance, like the about line. The `color` fact repaints
 the room, and the lists the page has, at once.
 
-`fn role_json`: One role as the room, the list and the `role` fact say it. `channels` is the ones kept to it,
-`cooldown` the seconds its holders wait between lines (0: none).
+`fn role_json`: One role as the room, the list and a save's answer say it. `channels` is the ones kept to it that
+the asker sees, `cooldown` the seconds its holders wait between lines (0: none).
+
+`fn role_fact`: The `role` fact: one frame for everyone in the room, so it says only that the channels
+kept to the role changed (`channels_changed`), and a page asks the room for its own.
 
 `async fn roles_of`: The group's roles, oldest first: the id is a uuid and says nothing about the order. Each
-with the channels kept to it, by name, and its cooldown.
+with the channels kept to it that are in `seen` (`groups::visible_channels` of the asker), by name, and its cooldown.
 
 `async fn holders_of`: Who holds each role, by the name they have now: `{"<role id>": [name, …]}`, a role nobody
 holds left out. The whole group's, not a roster page's, so a line's speaker past the pages
@@ -776,7 +779,7 @@ channel (`general` until renamed: everyone's), each once. Sorted, as `roles_of` 
 
 `async fn keep_channels`: The channels kept to a role, replaced by `channels` as far as the shaper sees: a channel kept
 to the role that the shaper cannot see stays kept, since the body could not have named it.
-→ the role's channels as they stand after. Within the caller's transaction.
+→ whether the role's channels changed. Within the caller's transaction.
 
 `async fn update_role`: `PUT /api/groups/:group/roles/:id`: the role replaced whole, name included: a rename is
 this, since the id is what the role is known by. The same reach as making it. `channels`

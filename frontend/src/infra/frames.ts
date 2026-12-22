@@ -41,9 +41,10 @@ export type GroupChange =
   | {
       what: 'role';
       role: HeldRole & { perms: { appearance: boolean; roles: boolean; channels: boolean; kick: boolean; ban: boolean }; channels?: string[]; cooldown?: number };
+      channels_changed?: boolean;
     }
   | { what: 'timeout'; who: string; until: number | null }
-  | { what: 'unrole'; id: string }
+  | { what: 'unrole'; id: string; channels_changed?: boolean }
   | { what: 'held'; who: string; role: HeldRole }
   | { what: 'unheld'; who: string; id: string }
   | { what: 'owner'; who: string; owner: boolean }
