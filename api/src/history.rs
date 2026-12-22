@@ -118,7 +118,7 @@ fn flag_on(raw: Option<&str>) -> bool {
 }
 
 pub(crate) async fn store(
-    db: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     room: &str,
     id: &str,
     (speaker, user_id): (&str, Option<Uuid>),

@@ -1393,14 +1393,14 @@ const TIMED_OUT: &str = "timed out";
 const COOLDOWN: &str = "cooldown";
 const CHANNEL_COOLDOWN: &str = "channel cooldown";
 
-type Membership = (bool, bool, Option<i64>, i32, i32, bool, bool, Option<i64>);
+type Membership = (bool, bool, Option<i64>, i32, i32, bool, bool, Option<i64>, Option<Uuid>);
 type Cooldowns = Vec<(String, i64, &'static str)>;
 
 fn filter_skips(owner: bool, bypass: bool) -> bool {
     owner || bypass
 }
 
-async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin: bool) -> Result<(bool, Cooldowns, Option<i64>), Refused> {
+async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin: bool) -> Result<(bool, Cooldowns, Option<i64>, Option<Uuid>), Refused> {
     let standing: Result<Option<Membership>, sqlx::Error> = sqlx::query_as(
         "SELECT m.owner,
                 EXISTS (SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
@@ -1413,7 +1413,8 @@ async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin:
                 EXISTS (SELECT 1 FROM groups g WHERE g.name = $2 AND g.shield_id IS NOT NULL),
                 EXISTS (SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
                          WHERE rm.user_id = $1 AND r.group_name = $2 AND (r.perms & $4) <> 0),
-                (SELECT a.version FROM group_automod a WHERE a.group_name = $2 AND a.enabled)
+                (SELECT a.version FROM group_automod a WHERE a.group_name = $2 AND a.enabled),
+                (SELECT c.uid FROM channels c WHERE c.server = $2 AND c.name = $3)
          FROM memberships m WHERE m.user_id = $1 AND m.group_name = $2",
     )
     .bind(id)
@@ -1422,7 +1423,7 @@ async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin:
     .bind(crate::group_mod::FILTER)
     .fetch_optional(db)
     .await;
-    let (owner, manages, timed_out, role_secs, channel_secs, shielded, bypass, automod) = match standing {
+    let (owner, manages, timed_out, role_secs, channel_secs, shielded, bypass, automod, uid) = match standing {
         Ok(Some(standing)) => standing,
         Ok(None) => return Err("join the server first".into()),
         Err(e) => {
@@ -1442,7 +1443,7 @@ async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin:
         cooldowns.push((format!("cdc:{server}/{channel}:{id}"), i64::from(channel_secs) * 1000, CHANNEL_COOLDOWN));
     }
     let watched = automod.filter(|_| !filter_skips(owner, bypass));
-    Ok((shielded, cooldowns, watched))
+    Ok((shielded, cooldowns, watched, uid))
 }
 
 async fn screen(s: &ChatState, server: &str, id: Uuid, version: i64, text: &str) -> Result<Option<String>, Refused> {
@@ -1502,7 +1503,7 @@ async fn spend_cooldowns(redis: &Redis, room: &str, cooldowns: &Cooldowns) -> Re
 }
 
 pub(crate) async fn may_say(db: &PgPool, redis: &Redis, server: &str, channel: &str, id: Uuid, admin: bool) -> Result<(), Refused> {
-    let (_, cooldowns, _) = say_standing(db, server, channel, id, admin).await?;
+    let (_, cooldowns, _, _) = say_standing(db, server, channel, id, admin).await?;
     spend_cooldowns(redis, &format!("{server}/{channel}"), &cooldowns).await
 }
 
@@ -1542,7 +1543,8 @@ async fn said_before(s: ChatState, room: String, me: Uuid, made: serde_json::Val
 pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>, saved: &Saved) -> Result<Said, Refused> {
     let id = w.user_id;
     let channel = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
-    let (shielded, cooldowns, automod) = say_standing(&s.db, server, channel, id, s.is_admin(Some(w))).await?;
+    let (shielded, cooldowns, automod, channel_uid) = say_standing(&s.db, server, channel, id, s.is_admin(Some(w))).await?;
+    let Some(channel_uid) = channel_uid else { return Err("chat is busy, try again".into()) };
     if shielded {
         return Err(crate::shield_groups::SHIELDED.into());
     }
@@ -1641,7 +1643,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
     let named = mentions.clone();
     if s.persist {
         if let Some(id) = &id {
-            remember(s, room, id, w, text, images, (vid.as_deref(), aud.as_deref()), reply, mentions);
+            remember(s, (room, channel_uid), id, w, text, images, (vid.as_deref(), aud.as_deref()), reply, mentions);
         }
     }
     if let Some(line) = &id {
@@ -2120,7 +2122,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
 }
 
 #[allow(clippy::too_many_arguments)]
-fn remember(s: &ChatState, room: &str, id: &str, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<Reply>, mentions: Vec<String>) {
+fn remember(s: &ChatState, (room, channel): (&str, Uuid), id: &str, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<Reply>, mentions: Vec<String>) {
     let db = s.db.clone();
     let room = room.to_owned();
     let id = id.to_owned();
@@ -2134,11 +2136,13 @@ fn remember(s: &ChatState, room: &str, id: &str, w: &Who, text: &str, images: &[
     let held = PendingInsert::hold();
     tokio::spawn(async move {
         let _held = held;
-        let inserted = tokio::time::timeout(
-            Duration::from_secs(2),
-            history::store(&db, &room, &id, (&speaker, Some(user_id)), &text, image.as_deref(), (video.as_deref(), audio.as_deref()), true, &groups, reply.as_ref(), &mentions),
-        )
-        .await;
+        let insert = async {
+            let mut tx = db.begin().await?;
+            let room = crate::set_aside::room_now(&mut tx, &room, channel).await?;
+            history::store(&mut *tx, &room, &id, (&speaker, Some(user_id)), &text, image.as_deref(), (video.as_deref(), audio.as_deref()), true, &groups, reply.as_ref(), &mentions).await?;
+            tx.commit().await
+        };
+        let inserted = tokio::time::timeout(Duration::from_secs(2), insert).await;
         match inserted {
             Ok(Ok(())) => {}
             Ok(Err(e)) => log::warn!("{room}: history: {e}"),
@@ -2360,7 +2364,7 @@ pub(crate) fn room_key(name: &str) -> String {
     format!("chat:{name}")
 }
 
-fn react_key(name: &str) -> String {
+pub(crate) fn react_key(name: &str) -> String {
     format!("chatr:{name}")
 }
 
@@ -3406,7 +3410,12 @@ mod tests {
     }
 
     async fn rig() -> Rig {
-        let (state, stop) = test_state().await;
+        rig_of(false).await
+    }
+
+    async fn rig_of(persist: bool) -> Rig {
+        let (mut state, stop) = test_state().await;
+        state.persist = persist;
         let (pool, redis) = (state.db.clone(), state.redis.clone());
         let limits = crate::ratelimit::ByIp { redis: redis.clone(), rule: crate::ratelimit::chat_rule };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -4070,6 +4079,176 @@ mod tests {
             ws.send(Sent::text(frame.to_string())).await.unwrap();
         }
         heard(&mut ws, Duration::from_millis(1200)).await.into_iter().find(|f| f["type"] == "ack" || f["type"] == "nack").expect("an answer")
+    }
+
+    struct Desk {
+        rig: Rig,
+        api: String,
+        server: String,
+        cookie: String,
+        user: Uuid,
+    }
+
+    impl Desk {
+        async fn open(tag: &str) -> Desk {
+            let rig = rig_of(true).await;
+            let state = crate::test_state(rig.pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let api = format!("http://{}/api/groups", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, crate::router(state)).await.unwrap() });
+            let server = format!("{tag}{}{}", std::process::id(), rand::random::<u16>());
+            sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'DK', '#5865f2')").bind(&server).execute(&rig.pool).await.unwrap();
+            sqlx::query("INSERT INTO channels (server, name, home) VALUES ($1, 'general', true)").bind(&server).execute(&rig.pool).await.unwrap();
+            let (user, cookie) = talker(&rig.pool, &server, tag).await;
+            sqlx::query("UPDATE memberships SET owner = true WHERE user_id = $1").bind(user).execute(&rig.pool).await.unwrap();
+            Desk { rig, api, server, cookie, user }
+        }
+
+        fn room(&self, channel: &str) -> String {
+            format!("{}/{channel}", self.server)
+        }
+
+        async fn ask(&self, method: reqwest::Method, path: &str, body: serde_json::Value) -> u16 {
+            let ask = reqwest::Client::new().request(method, format!("{}/{}/{path}", self.api, self.server)).header("cookie", &self.cookie);
+            ask.json(&body).send().await.unwrap().status().as_u16()
+        }
+
+        async fn add(&self, channel: &str, kind: &str) -> u16 {
+            self.ask(reqwest::Method::POST, "channels", serde_json::json!({ "name": channel, "kind": kind })).await
+        }
+
+        async fn rename(&self, from: &str, to: &str) -> u16 {
+            self.ask(reqwest::Method::PUT, &format!("channels/{from}"), serde_json::json!({ "name": to })).await
+        }
+
+        async fn remove(&self, channel: &str) -> u16 {
+            self.ask(reqwest::Method::DELETE, &format!("channels/{channel}"), serde_json::json!({})).await
+        }
+
+        async fn say(&self, channel: &str, text: &str) -> String {
+            let said = rt_say(&self.rig, &self.room(channel), &self.cookie, text, None).await;
+            assert_eq!(said["type"], "ack", "{said}");
+            let id = said["id"].as_str().unwrap().to_owned();
+            for _ in 0..40 {
+                if self.rows(&id).await.len() == 1 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            reactions::set_line(&self.rig.pool, &self.room(channel), &id, self.user, "🔥", true).await.unwrap();
+            id
+        }
+
+        async fn rows(&self, id: &str) -> Vec<String> {
+            let mine = format!("{}/", self.server);
+            sqlx::query_scalar("SELECT channel FROM chat_lines WHERE id = $1 AND starts_with(channel, $2)").bind(id).bind(mine).fetch_all(&self.rig.pool).await.unwrap()
+        }
+
+        async fn reads(&self, channel: &str) -> [Vec<String>; 4] {
+            let get = |path: String| latest_of(&self.rig, Box::leak(path.into_boxed_str()), Some(&self.cookie));
+            let room = self.room(channel);
+            let (_, _, latest) = get(format!("/chat/{room}/before")).await;
+            let (_, _, before) = get(format!("/chat/{room}/before?id=9999999999999-0")).await;
+            let (_, _, found) = get(format!("/chat/{room}/search?q=words%20channel:{channel}")).await;
+            let messages: serde_json::Value =
+                reqwest::Client::new().get(format!("{}/{}/messages", self.api, self.server)).header("cookie", &self.cookie).send().await.unwrap().json().await.unwrap();
+            let messages = serde_json::json!({ "lines": messages[channel] });
+            [ids_of(&latest), ids_of(&before), ids_of(&found), ids_of(&messages)]
+        }
+
+        async fn close(self) {
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&self.server).execute(&self.rig.pool).await.unwrap();
+            sqlx::query("DELETE FROM users WHERE id = $1").bind(self.user).execute(&self.rig.pool).await.unwrap();
+        }
+    }
+
+    fn all(id: &str) -> [Vec<String>; 4] {
+        std::array::from_fn(|_| vec![id.to_owned()])
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_new_channel_starts_empty_whatever_its_name_was_used_for() {
+        let desk = Desk::open("nce").await;
+        assert_eq!(desk.add("plans", "text").await, 201);
+        let first = desk.say("plans", "first words").await;
+        assert_eq!(desk.reads("plans").await, all(&first));
+        assert_eq!(desk.remove("plans").await, 204);
+        assert_eq!(desk.add("plans", "text").await, 201);
+        assert_eq!(desk.reads("plans").await, <[Vec<String>; 4]>::default());
+        let second = desk.say("plans", "second words").await;
+        assert_eq!(desk.reads("plans").await, all(&second));
+        let kept = desk.rows(&first).await;
+        assert!(kept.len() == 1 && kept[0].starts_with(&format!("{}~", desk.room("plans"))), "{kept:?}");
+        let reacted: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_reactions WHERE channel = $1").bind(&kept[0]).fetch_one(&desk.rig.pool).await.unwrap();
+        assert_eq!(reacted, 1, "the reactions go with the line");
+        let (_, path) = kept[0].split_once('/').unwrap();
+        assert_eq!(latest_of(&desk.rig, &format!("/chat/{}/{path}/before", desk.server), Some(&desk.cookie)).await.0, 400);
+        let mut r = desk.rig.redis.clone();
+        let keys: Vec<String> = redis::cmd("KEYS").arg(format!("aside:chat:{}~*", desk.room("plans"))).query_async(&mut r).await.unwrap();
+        assert_eq!(keys.len(), 1);
+        let ttl: i64 = r.ttl(&keys[0]).await.unwrap();
+        assert!(ttl > 0 && ttl <= ROOM_TTL_SECS, "{ttl}");
+        desk.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_renamed_channel_brings_its_own_lines_and_no_others() {
+        let desk = Desk::open("rno").await;
+        for channel in ["old", "mine"] {
+            assert_eq!(desk.add(channel, "text").await, 201);
+        }
+        let old = desk.say("old", "old words").await;
+        let mine = desk.say("mine", "my words").await;
+        assert_eq!(desk.remove("old").await, 204);
+        let left = history::store(&desk.rig.pool, &desk.room("old"), &mine, ("someone", None), "left words", None, (None, None), false, &[], None, &[]).await;
+        left.unwrap();
+        assert_eq!(desk.rename("mine", "old").await, 200, "a line under the name with the same id is no collision");
+        assert_eq!(desk.reads("old").await, all(&mine));
+        let reacted: Vec<String> = sqlx::query_scalar("SELECT channel FROM chat_reactions WHERE line_id = $1 AND user_id = $2").bind(&mine).bind(desk.user).fetch_all(&desk.rig.pool).await.unwrap();
+        assert_eq!(reacted, [desk.room("old")]);
+        assert_eq!(desk.rows(&old).await.len(), 1);
+        assert_eq!(desk.rename("old", "mine").await, 200);
+        assert_eq!(desk.reads("mine").await, all(&mine));
+        assert_eq!(desk.add("old", "text").await, 201);
+        assert_eq!(desk.reads("old").await, <[Vec<String>; 4]>::default());
+        assert_eq!(desk.rename("general", "lobby").await, 200);
+        assert_eq!(desk.add("general", "voice").await, 201);
+        desk.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_row_written_late_follows_its_channel() {
+        let desk = Desk::open("rwl").await;
+        assert_eq!(desk.add("plans", "text").await, 201);
+        let pool = &desk.rig.pool;
+        let plans = desk.room("plans");
+        let uid: Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = 'plans'").bind(&desk.server).fetch_one(pool).await.unwrap();
+        let late = |id: &'static str| {
+            let (pool, plans) = (pool.clone(), plans.clone());
+            async move {
+                let mut tx = pool.begin().await.unwrap();
+                let room = crate::set_aside::room_now(&mut tx, &plans, uid).await.unwrap();
+                history::store(&mut *tx, &room, id, ("someone", None), "late words", None, (None, None), false, &[], None, &[]).await.unwrap();
+                tx.commit().await.unwrap();
+            }
+        };
+        let mut tx = desk.rig.pool.begin().await.unwrap();
+        sqlx::query("UPDATE channels SET name = 'moved' WHERE uid = $1").bind(uid).execute(&mut *tx).await.unwrap();
+        let waiting = tokio::spawn(late("1729000000001-0"));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!waiting.is_finished(), "a row waits for a rename under way");
+        tx.commit().await.unwrap();
+        waiting.await.unwrap();
+        assert_eq!(desk.rows("1729000000001-0").await, [desk.room("moved")]);
+        assert_eq!(desk.remove("moved").await, 204);
+        assert_eq!(desk.add("plans", "text").await, 201);
+        late("1729000000002-0").await;
+        assert_eq!(desk.rows("1729000000002-0").await, [crate::set_aside::aside(&plans, uid)]);
+        assert_eq!(desk.reads("plans").await, <[Vec<String>; 4]>::default());
+        desk.close().await;
     }
 
     async fn kept_in(rig: &Rig, room: &str) -> usize {

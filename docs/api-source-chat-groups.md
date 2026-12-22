@@ -252,6 +252,8 @@ answer and this socket (or across a drop, on the reconnect). Lines go out as `me
 channel added since.
 
 `fn remember`: The row for a line redis already accepted. Its own task: the socket goes back to the room.
+The row goes where the channel is by then (set_aside.rs `room_now`, by the channel's `uid`): under its new name
+after a rename, set aside when it is gone.
 
 `async fn last_id`: The newest id in a room's stream, "0-0" for an empty room, None when redis does not answer.
 
@@ -295,6 +297,22 @@ isolates (2066-2069), byte order mark. Not the zero-width (non-)joiner: emoji
 sequences and several scripts spell with those.
 
 `fn is_combining`: The combining diacritical mark blocks.
+
+## `api/src/set_aside.rs`
+
+Where the lines of a channel that is gone go: kept, under a room no channel can have.
+
+`fn aside`: `<server>/<channel>~<uid>`: a channel's name has no `~`.
+
+`async fn move_rows`: `chat_lines`, `chat_reactions` and `chat_embeds` from one room to another.
+
+`async fn room_now`: The room a row for channel `uid` belongs in now. It holds the channel's row (`FOR KEY SHARE`), so it
+waits for a rename or a delete under way. The channel's row is locked before its lines, here as in a rename and a delete.
+
+`async fn move_stream`: `RENAMENX`: the stream keeps its expiry and never lands on another one.
+
+`async fn free_name`: Sets aside whatever is under a room's name: the rows, and in redis the lines and the reactions stream,
+under `aside:chat:…` and `aside:chatr:…`. Called with the name's `channels` row held, so nobody else can take the name.
 
 ## `api/src/chat_images.rs`
 
@@ -1138,7 +1156,9 @@ each kind counted on its own (`add_channel`).
 `async fn add_channel`: The channel itself, last in the order: 403 `<kind> channels: <cap> at most` when the server
 has its kind's cap already (`channels_full`; each kind counts only its own), 409 `name taken`.
 The group's row is held while it counts and adds, so two adds at once cannot both slip under
-the cap. Every way a channel is made after the group's first two comes through here.
+the cap. Every way a channel is made after the group's first two comes through here. A new channel starts empty,
+whatever its name was used for before: `free_name` (set_aside.rs) runs before the commit, and when it fails no
+channel is made. `make_group` does the same for the first two.
 
 `async fn set_channel_cooldown`: `PUT /api/groups/:group/channels/:channel/cooldown` `{ seconds }`: a member waits that long
 between their lines in this channel (docs/groups.md), 0 (off) to an hour; beside a role's
@@ -1159,15 +1179,16 @@ under its new name). The name goes through the door a new channel's does (the na
 history words, 409 for one the server has). Everything that knows the channel by its name
 follows it in one transaction: the row, the mutes, pins and voice stays on it (the foreign
 keys cascade), the inbox rows for its lines (`notifications.channel`) and the lines kept for
-search (`chat_lines.channel`); then the chat's stream in redis is renamed, so the history reads
-on, and whoever sits in a voice one is seated under the new name. → the channel as the room
+search with their reactions and link cards (`move_rows`); the chat's stream in redis is renamed before the commit,
+so the history reads on, and a rename that cannot move it changes nothing. What the new name was used for before is
+set aside first (`free_name`). A change goes through even when the caller hangs up. Then whoever sits in a voice one is seated under the new name. → the channel as the room
 lists it; a `channel_renamed` fact (`channel` the old name, `name` the new) when the name
 changed, then a `channel_about` fact (`channel`, `about`) when the line did, to every open
 room that sees the channel. A page on the channel moves to the new address. Nothing changed is 200 and nothing.
 
 `async fn delete_channel`: `DELETE /api/groups/:group/channels/:channel`: who made the channel, who made the server,
 or an admin. The home channel (`general`, under whatever name it has now) stays, and so does
-the server's last voice channel. The `unchannel` fact goes to who saw the channel, read from the
+the server's last voice channel. Its kept lines are set aside in the same transaction (docs/chat.md "kept lines"). The `unchannel` fact goes to who saw the channel, read from the
 roles it was kept to, which go in the same transaction (`seers_by_role`).
 
 `pub`: The channels of `server` this account has muted (docs/notifications.md): none of their

@@ -59,6 +59,7 @@ mod notify;
 mod pages_scan;
 mod send_once;
 mod sensors;
+mod set_aside;
 mod og;
 mod share;
 mod shield;
