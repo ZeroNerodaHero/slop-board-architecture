@@ -6,6 +6,7 @@ frontend/dist/
 .env
 .deployed
 .deploy.lock
+.kept-*
 .roll.lock
 .slot-*.lock
 .runner-follow.json
