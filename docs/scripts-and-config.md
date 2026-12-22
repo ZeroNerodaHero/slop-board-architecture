@@ -343,6 +343,8 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 - BUILD stays the commit, not the release: it is what the image was built from, and /api/health says the release from the database (api/src/release.rs), so an image that did not change between two releases is the same image under two tags (at `- uses: docker/build-push-action@v6`)
 - links the package to this repo on github; the version is on the image for `docker image inspect` (at `labels: |`)
 - the git tag, last: only once all three images are in the registry under v<n>, so the tag never names a release that is not there. a failed image leaves no tag, and the next run takes the same number again, over the half-pushed set (at `release:`)
+- before anything is published, `refuse an old commit` fetches main and the tags and stops the job when the run's commit is not on main, when a later release already includes it, or when it does not include the newest release on main (a branch commit that was just merged): a re-run of an old run would otherwise get the next number, and beta and live follow the highest number. a commit no release includes yet still releases, also while newer merges wait, and a re-run of the newest release keeps its number. to go back to an older version, deploy that version; do not re-run its images run. github re-runs a run with the workflow file of its own commit, so runs from before this check do not have it, and github lets a run be re-run for 30 days (at `- name: refuse an old commit`)
+- it starts only when both image jobs succeeded: a job stopped by its time limit counts as cancelled, not failed (at `needs: [rust, pages]`)
 
 ## shell comments inside YAML
 

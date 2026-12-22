@@ -244,7 +244,7 @@ jobs:
 
   release:
     needs: [rust, pages]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && needs.rust.result == 'success' && needs.pages.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -253,7 +253,36 @@ jobs:
     outputs:
       version: ${{ steps.publish.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - *checkout
+
+      - name: refuse an old commit
+        run: |
+          set -euo pipefail
+          refuse() { echo "::error::not released, nothing was published: $1"; exit 1; }
+          includes() {
+            local rc=0
+            git merge-base --is-ancestor "$2" "$1" || rc=$?
+            [ "$rc" -le 1 ] || refuse "could not compare $here with main, run this again"
+            return "$rc"
+          }
+          highest() { sed 's/^v//' | grep -E '^[1-9][0-9]*$' | sort -n | tail -1 || true; }
+          git fetch -q origin '+refs/heads/main:refs/remotes/origin/main' '+refs/tags/v*:refs/tags/v*'
+          here="${GITHUB_SHA:0:7}"
+
+          main=refs/remotes/origin/main
+          includes "$main" "$GITHUB_SHA" || refuse "$here is not on main"
+
+          tags="$(git tag --list 'v*' --merged "$main")"
+          holding="$(git tag --list 'v*' --merged "$main" --contains "$GITHUB_SHA")"
+          last="$(printf '%s\n' "$tags" | highest)"
+          newest="$(printf '%s\n' "$holding" | highest)"
+          if [ -n "$newest" ]; then
+            at="$(git rev-parse "refs/tags/v$newest^{commit}")"
+            [ "$at" = "$GITHUB_SHA" ] || refuse "v$newest already includes $here and is newer, so this would put old code out as the newest version"
+            [ "$newest" = "$last" ] || refuse "$here is v$newest and v$last is already out"
+          fi
+          [ -z "$last" ] || includes "$GITHUB_SHA" "refs/tags/v$last" || refuse "v$last is out and $here does not include it"
+          echo "$here is on main and includes the newest release"
 
       - uses: imjasonh/setup-crane@v0.7
 
