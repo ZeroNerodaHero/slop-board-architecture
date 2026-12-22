@@ -65,6 +65,7 @@ const COOL_C: f64 = 85.0;
 const HOT_FOR: TimeDelta = TimeDelta::seconds(120);
 const PUSH_MAX_BYTES: usize = 8 << 20;
 const PUSH_KEEP: usize = 240;
+const CLOCK_AHEAD_MAX: TimeDelta = TimeDelta::minutes(5);
 const CONTAINER_SERIES: [&str; 7] = ["cpu_pct", "mem_bytes", "rx_bps", "tx_bps", "read_bps", "write_bps", "pids"];
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -275,6 +276,29 @@ struct History {
     pushed_at: Option<DateTime<Utc>>,
     hot_since: Option<DateTime<Utc>>,
     hot: bool,
+    #[serde(skip)]
+    clock_ahead: bool,
+}
+
+fn refuse_ahead(samples: &mut Vec<Sample>, received: DateTime<Utc>) -> Option<TimeDelta> {
+    let most = samples.iter().map(|s| s.at).max()? - received;
+    samples.retain(|s| s.at - received <= CLOCK_AHEAD_MAX);
+    (most > CLOCK_AHEAD_MAX).then_some(most)
+}
+
+fn only_ahead(samples: &[Sample], ahead: Option<TimeDelta>) -> Option<String> {
+    ahead.filter(|_| samples.is_empty()).map(|by| format!("its clock is {} ahead of the monitor's", human(by.num_seconds().max(0) as u64)))
+}
+
+fn resend_from(h: &History, received: DateTime<Utc>) -> DateTime<Utc> {
+    h.latest.as_ref().map(|l| l.at).filter(|at| *at - received <= CLOCK_AHEAD_MAX).unwrap_or(DateTime::UNIX_EPOCH)
+}
+
+fn note_ahead(h: &mut History, name: &str, ahead: Option<TimeDelta>) {
+    if let Some(by) = ahead.filter(|_| !h.clock_ahead) {
+        log::warn!("{name} sent samples from {} ahead of this clock; those are refused", human(by.num_seconds().max(0) as u64));
+    }
+    h.clock_ahead = ahead.is_some();
 }
 
 fn heat_check(h: &mut History, name: &str) -> Option<(&'static str, String)> {
@@ -1471,12 +1495,18 @@ async fn metrics_loop(app: App) {
         let mut looks = vec![];
         {
             let mut m = app.metrics.lock().await;
-            for (name, result) in results {
+            for (name, mut result) in results {
                 let has_token = targets.iter().any(|t| t.name == name && t.token.is_some());
                 let Some(h) = m.get_mut(&name) else { continue };
                 h.checked_at = Some(now);
+                let mut unusable = None;
+                if let Ok(answer) = result.as_mut() {
+                    let ahead = refuse_ahead(&mut answer.samples, now);
+                    note_ahead(h, &name, ahead);
+                    unusable = only_ahead(&answer.samples, ahead);
+                }
                 if has_token {
-                    if let Some(change) = agent_check(h, &name, result.as_ref().map(|_| ()).map_err(String::as_str), app.cfg.down_after) {
+                    if let Some(change) = agent_check(h, &name, result.as_ref().map_err(String::as_str).and_then(|_| unusable.as_deref().map_or(Ok(()), Err)), app.cfg.down_after) {
                         changes.push((name.clone(), change));
                     }
                 }
@@ -1598,11 +1628,13 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "token refused" }))).into_response();
     };
     let mut samples = body.samples;
+    let ahead = refuse_ahead(&mut samples, received);
     samples.sort_by_key(|s| s.at);
     let extra = samples.len().saturating_sub(PUSH_KEEP);
     samples.drain(..extra);
     stamp_link(&mut samples, body.link, received);
-    let acked = samples.last().map(|s| s.at);
+    let unusable = only_ahead(&samples, ahead);
+    let mut acked = samples.last().map(|s| s.at);
     let lines = erroring_lines(&samples);
     let looks = crate::monitor_checks::looks(&samples);
     let (change, heat) = {
@@ -1610,6 +1642,10 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
         let h = m.entry(name.clone()).or_default();
         h.checked_at = Some(received);
         h.pushed_at = Some(received);
+        note_ahead(h, &name, ahead);
+        if unusable.is_some() {
+            acked = Some(resend_from(h, received));
+        }
         for s in samples {
             h.add(s);
         }
@@ -1617,8 +1653,9 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
             h.agent = body.agent;
         }
         h.status = None;
-        (agent_check(h, &name, Ok(()), app.cfg.down_after), heat_check(h, &name))
+        (agent_check(h, &name, unusable.as_deref().map_or(Ok(()), Err), app.cfg.down_after), heat_check(h, &name))
     };
+    let mut agent_said = None;
     if change.is_some() || heat.is_some() {
         let _round = app.round.lock().await;
         let mut store = app.store.lock().await;
@@ -1627,9 +1664,10 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
                 push_event(t, received, kind, text.clone());
                 log::info!("{text}");
             }
+            agent_said = change.map(|(_, text)| text);
         }
     }
-    if let Some((_, text)) = heat {
+    for text in agent_said.into_iter().chain(heat.map(|(_, text)| text)) {
         let app = app.clone();
         tokio::spawn(async move { alert(&app, &text).await });
     }
@@ -7243,6 +7281,129 @@ mod tests {
         let series = h.series(0);
         assert_eq!(series["host"]["net_ms"].as_array().and_then(|a| a.last()).and_then(Value::as_f64), Some(18.0));
         assert_eq!(series["host"]["server_ms"].as_array().and_then(|a| a.last()).and_then(Value::as_f64), Some(2.5));
+    }
+
+    #[tokio::test]
+    async fn a_pushed_sample_from_a_clock_that_runs_ahead_does_not_stop_the_charts() {
+        let app = gated(Gate::new());
+        let node = Target { name: "thinkpad".into(), url: "http://10.66.7.2:4300".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true };
+        *app.targets.write().unwrap() = Arc::new(vec![node]);
+        let base = serve(push_router(app.clone())).await;
+        let c = quick(false);
+        let push = async |samples: Value| {
+            let res = c.post(format!("{base}/push")).bearer_auth("node-token-0123456789").json(&json!({ "link": { "rtt_ms": 36.0 }, "samples": samples })).send().await.unwrap();
+            assert_eq!(res.status(), 200);
+            res.json::<crate::agent::PushReply>().await.unwrap()
+        };
+        let start = Utc::now() - TimeDelta::seconds(90);
+        let ahead = start + TimeDelta::days(1);
+        let far = |cpu: f64| json!({ "at": ahead, "host": { "cpu_pct": cpu } });
+
+        let reply = push(json!([far(99.0)])).await;
+        assert_eq!(reply.acked, Some(DateTime::UNIX_EPOCH), "an agent told nothing takes its own newest sample as received and sends nothing until that time");
+        for i in 0..5 {
+            let at = start + TimeDelta::seconds(i * 15);
+            let reply = push(json!([far(99.0), { "at": at, "host": { "cpu_pct": i as f64 } }])).await;
+            assert_eq!(reply.acked, Some(at), "only what was kept is received");
+        }
+        let near = Utc::now() + TimeDelta::seconds(60);
+        assert_eq!(push(json!([{ "at": near, "host": { "cpu_pct": 5.0 } }])).await.acked, Some(near), "a clock a minute ahead is still charted");
+        assert_eq!(push(json!([])).await.acked, None);
+
+        let m = app.metrics.lock().await;
+        let h = &m["thinkpad"];
+        assert_eq!(h.series(0)["host"]["cpu_pct"], json!([0.0, 1.0, 2.0, 3.0, 4.0, 5.0]));
+        assert_eq!(h.latest.as_ref().map(|s| s.at), Some(near));
+        assert_eq!(h.latest.as_ref().and_then(|s| s.link.as_ref()).and_then(|l| l.rtt_ms), Some(36.0), "the link goes on the newest sample that is kept");
+    }
+
+    #[tokio::test]
+    async fn an_agent_whose_clock_runs_ahead_once_sends_every_sample_after_it() {
+        let app = gated(Gate::new());
+        let node = Target { name: "thinkpad".into(), url: "http://10.66.7.2:4300".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true };
+        *app.targets.write().unwrap() = Arc::new(vec![node]);
+        let base = serve(push_router(app.clone())).await;
+        let c = quick(false);
+        let mut ring = vec![Utc::now() - TimeDelta::seconds(15)];
+        let mut acked: Option<DateTime<Utc>> = None;
+        let mut taken_at = None;
+        for i in 0..12 {
+            ring.extend(taken_at.take());
+            let samples: Vec<Value> = ring.iter().filter(|at| acked.is_none_or(|a| **at > a)).map(|at| json!({ "at": at })).collect();
+            taken_at = Some(Utc::now() + if i == 0 { TimeDelta::days(1) } else { TimeDelta::zero() });
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            let res = c.post(format!("{base}/push")).bearer_auth("node-token-0123456789").json(&json!({ "samples": samples })).send().await.unwrap();
+            acked = res.json::<crate::agent::PushReply>().await.unwrap().acked;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let m = app.metrics.lock().await;
+        assert_eq!(m["thinkpad"].latest.as_ref().map(|s| s.at), ring.last().copied(), "a sample taken before the last answer but finished after it still arrives");
+        assert_eq!(m["thinkpad"].tiers[2].iter().map(|p| p.n).sum::<u32>() as usize, ring.len() - 1);
+        assert!(!m["thinkpad"].agent_down);
+    }
+
+    #[tokio::test]
+    async fn a_machine_that_only_sends_samples_from_ahead_is_told_as_agent_down_once_and_up_when_right() {
+        let (hook, told) = fake_webhook().await;
+        let mut app = gated(Gate::new());
+        Arc::get_mut(&mut app.cfg).unwrap().webhook = Some(format!("{hook}/hook"));
+        let node = Target { name: "prod".into(), url: "http://127.0.0.1:9".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true };
+        *app.targets.write().unwrap() = Arc::new(vec![node]);
+        app.store.lock().await.targets[0].status = Status::Up;
+        let base = serve(push_router(app.clone())).await;
+        let c = quick(false);
+        let push = async |at: DateTime<Utc>| {
+            let res = c.post(format!("{base}/push")).bearer_auth("node-token-0123456789").json(&json!({ "samples": [{ "at": at }] })).send().await.unwrap();
+            assert_eq!(res.status(), 200);
+        };
+        for i in 0..5 {
+            push(Utc::now() + TimeDelta::minutes(20) + TimeDelta::seconds(i)).await;
+            assert_eq!(app.metrics.lock().await["prod"].agent_down, i >= 2);
+        }
+        push(Utc::now()).await;
+        assert!(!app.metrics.lock().await["prod"].agent_down);
+        for _ in 0..200 {
+            if told.lock().unwrap().len() >= 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut said = told.lock().unwrap().clone();
+        said.sort();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].starts_with("prod agent DOWN: its clock is ") && said[0].ends_with(" ahead of the monitor's"), "{said:?}");
+        assert_eq!(said[1], "prod agent UP");
+    }
+
+    #[tokio::test]
+    async fn a_pulled_sample_from_a_clock_that_runs_ahead_does_not_stop_the_charts() {
+        let start = Utc::now() - TimeDelta::seconds(90);
+        let asked = Arc::new(std::sync::atomic::AtomicI64::new(0));
+        let count = asked.clone();
+        let agent = serve(Router::new().route(
+            "/api/metrics",
+            get(move || {
+                let i = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst).min(4);
+                async move { Json(json!({ "samples": [{ "at": start + TimeDelta::days(1), "host": { "cpu_pct": 99.0 } }, { "at": start + TimeDelta::seconds(i * 15), "host": { "cpu_pct": i as f64 } }] })) }
+            }),
+        ))
+        .await;
+        let mut app = gated(Gate::new());
+        Arc::get_mut(&mut app.cfg).unwrap().metrics_every = Duration::from_millis(20);
+        *app.targets.write().unwrap() = Arc::new(vec![Target { name: "prod".into(), url: agent, token: Some("t".into()), off: false, fleet: false }]);
+        app.metrics.lock().await.insert("prod".into(), History::default());
+        let pulling = tokio::spawn(metrics_loop(app.clone()));
+        for _ in 0..500 {
+            if asked.load(std::sync::atomic::Ordering::SeqCst) > 6 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        pulling.abort();
+        let m = app.metrics.lock().await;
+        assert_eq!(m["prod"].series(0)["host"]["cpu_pct"], json!([0.0, 1.0, 2.0, 3.0, 4.0]));
+        assert_eq!(m["prod"].latest.as_ref().map(|s| s.at), Some(start + TimeDelta::seconds(60)));
     }
 
     #[tokio::test]
