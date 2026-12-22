@@ -105,7 +105,9 @@ pull_admin_log() (
       exit 0
     fi
     "${SSH[@]}" 'sudo docker exec admin-api tar -C /var/lib/admin-audit -cf - .' | gzip -1 > "$file" || continue
-    listed="$(tar -tzf "$file")" && [ -n "$listed" ] || continue
+    tar -tzf "$file" >/dev/null || continue
+    ending="$(gzip -dc "$file" | tail -c 1024 | LC_ALL=C tr '\0' 0)" || continue
+    [ "$ending" = "$(printf '%01024d' 0)" ] || continue
     mv "$file" "$DIR/$stamp/admin-audit.tar.gz" && exit 0
   done
   exit 1

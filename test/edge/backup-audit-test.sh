@@ -59,6 +59,7 @@ case "$*" in
       no-container) echo "Error response from daemon: No such container: admin-api" >&2; exit 1 ;;
       copy-cut) tar -C "$FAKE_NODE/full" -cf - . | head -c 700; drop ;;
       copy-short) tar -C "$FAKE_NODE/full" -cf - . | head -c 700; exit 0 ;;
+      copy-half) tar -C "$FAKE_NODE/full" -cf - . | head -c 512; exit 0 ;;
       copy-junk) echo junk; exit 0 ;;
       copy-nothing) exit 0 ;;
       copy-hang) tar -C "$FAKE_NODE/full" -cf - . | head -c 700; hang ;;
@@ -155,7 +156,7 @@ for mode in ask-blip copy-blip; do
   is_eq "two dropped connections: $mode: waits" "$(slept)" "10 10 "
 done
 
-for mode in ask-drop ask-cut no-container copy-cut copy-short copy-junk copy-nothing; do
+for mode in ask-drop ask-cut no-container copy-cut copy-short copy-half copy-junk copy-nothing; do
   echo "the log cannot be copied: $mode"
   night "$mode"
   only_the_log_failed "$mode"
