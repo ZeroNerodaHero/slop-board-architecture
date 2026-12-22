@@ -25,6 +25,9 @@ browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/* ─ n
   internal `:8081` (voice's own redeem, attached, left and beat, the ones with no forwarding headers, go on
   without `X-Forwarded-For`, which the api refuses on them). voice listens on `10.66.7.1:7881` too, so the node's api reaches it at `VOICE_URL`.
   `FLEET_SCALE_REALTIME=1`, because the edge has no chat or events of its own.
+  `FLEET_HUB_HAS_SERVICES=0` for the same reason: fleet counts the edge's own api, chat and events as down
+  without asking for them, so only the node is checked. To run an api on the edge by hand (`--profile core`), put
+  `FLEET_HUB_HAS_SERVICES=1` in `.env` and `docker compose up -d --no-deps fleet` first, or fleet never routes to it.
 - `frontend/Caddyfile.edge`: the edge's caddy. `scripts/deploy.sh` picks it when `COMPOSE_FILE` has
   `fleet/edge.yml`.
 - `frontend/edge-cache/default.conf`: nginx in front of caddy `:8081` for signed-out reads. The directory is

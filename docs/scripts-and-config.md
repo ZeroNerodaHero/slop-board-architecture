@@ -238,6 +238,7 @@ read by `fleet` on the hub (`fleet/hub.yml` passes it from `.env`), not in `.env
 | variable | default | what it is |
 |---|---|---|
 | `FLEET_SCALE_REALTIME` | (empty) | `1` lets fleet route `chat` and `events` to nodes. off by default. a room's count and the chat send bucket are shared through redis, so two chat instances agree (docs/rolling-deploys.md, A8 and A9); turn it on once `test/fleet/roll-test.sh` has passed on linux with chat on two instances and the hub runs that build: `FLEET_SCALE_REALTIME=1` in `.env`, `docker compose up -d fleet`, then on the node `sudo ./scripts/slop-node --services api,chat,events --start` (`--replicas chat=2,events=2` for more). off again: remove the line, `docker compose up -d fleet`. the hub's own `CHAT_REPLICAS` and `EVENTS_REPLICAS` are routed either way |
+| `FLEET_HUB_HAS_SERVICES` | (empty) | `0` says this hub runs no api, chat or events of its own: fleet counts them as down without a request or a dns lookup, and routes, `/routes` and the maintenance page act as they do for services that never answer. anything else checks them every 2 s. only `fleet/edge.yml` passes it, as `0` unless `.env` says otherwise |
 
 set by compose or by hand, never in `.env`:
 
