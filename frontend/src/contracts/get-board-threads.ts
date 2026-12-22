@@ -11,6 +11,6 @@ export interface GetBoardThreadsResponse {
   boards: BoardThreads[]
 }
 
-export function getBoardThreads(): Promise<GetBoardThreadsResponse> {
-  return request<GetBoardThreadsResponse>('GET', '/api/board-threads')
+export function getBoardThreads(seen = 0): Promise<GetBoardThreadsResponse> {
+  return request<GetBoardThreadsResponse>('GET', `/api/board-threads${seen > 0 ? `?seen=${seen}` : ''}`)
 }

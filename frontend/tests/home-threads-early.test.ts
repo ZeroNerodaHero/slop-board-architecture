@@ -239,7 +239,7 @@ test('a reply and a thread posted after the early answer are on home', async () 
   listed()
   await settle()
   assert.deepEqual(shown, { 'tech/a': 2, 'art/b': 0, 'art/c': 0 })
-  assert.deepEqual([...asked].sort(), [ALL, BOARDS, `${ownList('art')}?seen=${ids + 11}`, `${ownList('tech')}?seen=${ids + 10}`])
+  assert.deepEqual([...asked].sort(), [ALL, `${ALL}?seen=${ids + 11}`, BOARDS])
 })
 
 test('a reply made just before home opened is on it though the early answer is an old copy', async () => {

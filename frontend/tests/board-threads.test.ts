@@ -9,6 +9,7 @@ globalThis.location = { origin: 'http://localhost', pathname: '/board' } as Loca
 const { QueriesObserver, QueryClient } = await import('@tanstack/query-core')
 const { getBoardThreads } = await import('../src/contracts/get-board-threads.ts')
 const { everyThread, freshRound, sharedThreads } = await import('../src/app/board/lists.ts')
+const { newestCard } = await import('../src/app/board/patch.ts')
 const { ApiError } = await import('../src/infra/api.ts')
 
 type Answer = { status: number; body?: unknown } | 'drop'
@@ -68,7 +69,7 @@ function load(boards: string[], client = new QueryClient()) {
   const filled = (board: string) => client.getQueryData(key(board)) !== undefined
   const observer = new QueriesObserver<Card[]>(
     client,
-    boards.map((board) => ({ queryKey: key(board), queryFn: () => sharedThreads(board, filled), retry: retryUnlessMissing, retryDelay: 1, staleTime: Infinity }))
+    boards.map((board) => ({ queryKey: key(board), queryFn: () => sharedThreads(board, newestCard((client.getQueryData(key(board)) ?? []) as Parameters<typeof newestCard>[0]), filled), retry: retryUnlessMissing, retryDelay: 1, staleTime: Infinity }))
   )
   const stop = observer.subscribe(() => {})
   const off = () => {
@@ -83,10 +84,11 @@ async function settled(client: InstanceType<typeof QueryClient>) {
   while (client.isFetching() > 0) await new Promise((done) => setTimeout(done, 5))
 }
 
-test('the shared lists ask one route with no query', async () => {
-  serve({ [ALL]: { status: 200, body: { boards: [] } } })
+test('the shared lists ask one route, with a query only once something was seen', async () => {
+  serve({ [ALL]: { status: 200, body: { boards: [] } }, [`${ALL}?seen=7`]: { status: 200, body: { boards: [] } } })
   assert.deepEqual(await getBoardThreads(), { boards: [] })
-  assert.deepEqual(calls, [ALL])
+  assert.deepEqual(await getBoardThreads(7), { boards: [] })
+  assert.deepEqual(calls, [ALL, `${ALL}?seen=7`])
 })
 
 test('a first fill of several boards makes one shared request and nothing else', async () => {
@@ -166,24 +168,25 @@ test('a failing later page retries on the board route, not the shared one', asyn
   page.off()
 })
 
-test('one board refetched, retried or tried again asks only its own route', async () => {
+test('one board refetched, retried or tried again asks only its own route, and all of them together ask the shared one', async () => {
   serve({ ...OWN, [ALL]: { status: 200, body: { boards: [{ slug: 'meta', threads: [card('meta', 'm')], next: null }] } }, [TECH]: FAIL })
   const page = load(['tech', 'meta'])
   await settled(page.client)
   assert.deepEqual([asked(ALL), asked(TECH)], [1, 4])
-  routes = { ...OWN, [ALL]: SHARED }
+  routes = { ...OWN, [`${META}?seen=1`]: OWN[META], [`${ALL}?seen=1`]: SHARED }
   calls.length = 0
   freshRound()
   await page.client.refetchQueries({ queryKey: key('tech') })
   await page.client.refetchQueries({ queryKey: key('meta') })
+  assert.deepEqual(calls, [TECH, `${META}?seen=1`])
   await page.client.invalidateQueries({ queryKey: ['board'] })
   await settled(page.client)
-  assert.deepEqual([asked(ALL), asked(TECH), asked(META)], [0, 2, 2])
+  assert.deepEqual(calls, [TECH, `${META}?seen=1`, `${ALL}?seen=1`])
   page.off()
 })
 
 test('an older shared answer never replaces a newer fetch or a live update', async () => {
-  serve({ ...OWN, [ALL]: SHARED })
+  serve({ [`${META}?seen=1`]: OWN[META], [ALL]: SHARED })
   const client = new QueryClient()
   client.setQueryData(key('meta'), [card('meta', 'm')])
   let release: () => void = () => {}
@@ -206,7 +209,7 @@ test('an older shared answer never replaces a newer fetch or a live update', asy
   assert.deepEqual(slugs(meta.data('meta')), ['live', 'm'])
   assert.deepEqual(slugs(page.data('tech')), ['a'])
   assert.deepEqual(slugs(page.data('news')), ['n'])
-  assert.deepEqual([asked(ALL), asked(TECH), asked(META)], [1, 0, 1])
+  assert.deepEqual([asked(ALL), asked(TECH), asked(`${META}?seen=1`)], [1, 0, 1])
   page.off()
   meta.off()
 })
@@ -221,9 +224,9 @@ test('one board alone never asks the shared route', async () => {
   page.off()
 })
 
-test('only the index and home first fill through the shared lists', () => {
+test('only the index and home fill through the shared lists', () => {
   const data = readFileSync(new URL('../src/app/board/data.ts', import.meta.url), 'utf8')
-  for (const text of ['threadsQuery(board.slug, true, firstFill)', 'sharedThreads(board, filled)', 'Promise<ThreadCard[]> = everyThread', 'queryFn: () => listThreads(board, load)', '...threadsQuery(board, listed),', 'freshRound()'])
+  for (const text of ['threadsQuery(board.slug, true, together)', 'sharedThreads(board, seen, filled)', 'Promise<ThreadCard[]> = everyThread', 'queryFn: () => listThreads(board, load)', '...threadsQuery(board, listed),', 'freshRound()'])
     assert.ok(data.includes(text), text)
   assert.ok(!data.includes('getThreads('))
 })
