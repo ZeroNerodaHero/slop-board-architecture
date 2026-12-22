@@ -60,6 +60,10 @@ compose() {
 if [ "$op" = rollback ]; then
   tag="rollback-$version"
   docker image inspect "$repo:$tag" >/dev/null 2>&1 || tag="$version"
+  half_made="$(docker ps -aq --filter label=com.docker.compose.project=monitor --filter label=com.docker.compose.service=monitor --filter status=created || true)"
+  if [ -n "$half_made" ]; then
+    compose "$tag" "$version" up -d --no-deps --no-build monitor || true
+  fi
   compose "$tag" "$version" up -d --no-deps --no-build --force-recreate monitor
   exit 0
 fi

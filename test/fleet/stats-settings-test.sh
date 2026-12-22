@@ -24,6 +24,8 @@ printf '%s\n' "$*" >> "$FAKE_LOG"
 case " $* " in
   " inspect --format "*) echo sha256:old ;;
   *" up --dry-run "*) echo "Container monitor Recreate" ;;
+  " ps -aq "*) [ -z "${HALF_MADE:-}" ] || echo abc123 ;;
+  *" --no-build monitor ") [ -z "${HALF_MADE:-}" ] || exit 1 ;;
 esac
 exit 0
 SH
@@ -100,6 +102,13 @@ write_env 'STATS_GITHUB_ALLOWED_IDS=notanid'
 : > "$FAKE_LOG"
 out="$(cd "$D/repo" && DEPLOY_LOCK_HELD=1 PATH="$D/bin:$PATH" scripts/stats-follow.sh rollback v900 v901 2>&1)" && rc=0 || rc=$?
 is_eq "a rollback is never held" "$rc" 0
+is_eq "a rollback with nothing half made brings it up once" "$(grep -c ' up ' "$FAKE_LOG")" 1
+: > "$FAKE_LOG"
+(cd "$D/repo" && HALF_MADE=1 DEPLOY_LOCK_HELD=1 PATH="$D/bin:$PATH" scripts/stats-follow.sh rollback v900 v901) >/dev/null 2>&1 && rc=0 || rc=$?
+is_eq "a rollback after a cut swap goes on when the first try fails" "$rc" 0
+is_eq "it lets compose clear the half made container first" "$(grep ' up ' "$FAKE_LOG" | sed 's/.* up //')" "-d --no-deps --no-build monitor
+-d --no-deps --no-build --force-recreate monitor"
+lacks "a rollback removes nothing itself" "$(cat "$FAKE_LOG")" "rm "
 has "a rollback makes a new container, so a late stop of the old one does not end it" "$(cat "$FAKE_LOG")" "--force-recreate monitor"
 
 echo

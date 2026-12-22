@@ -322,12 +322,11 @@ async fn swap(runner: &Runner, ask: &Ask) -> Run {
     let mut back = Err("it did not run".to_owned());
     for _ in 0..ROLLBACK_TRIES {
         back = match script(&runner.root, "rollback", &ask.from, &ask.version, runner.limit.unwrap_or(ROLLBACK_LIMIT)).await {
-            Ok(ended) if ended.code == 0 => Ok(()),
+            Ok(ended) if ended.code == 0 => healthy(runner, &ask.from, &ask.sign_ins).await,
             Ok(ended) => Err(ended.stopped.unwrap_or_else(|| format!("exit {}", ended.code))),
             Err(e) => Err(e),
         };
         if back.is_ok() {
-            back = healthy(runner, &ask.from, &ask.sign_ins).await;
             break;
         }
     }
@@ -488,6 +487,16 @@ mod tests {
         let done = settled(&base).await;
         assert_eq!((done["status"].as_str(), done["error"].as_str()), (Some("rolled back"), Some("the switch stopped after 2 seconds without finishing")), "{done}");
         assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "swap v901 v900\nrollback v900 v901\nrollback v900 v901\n", "a rollback that fails is tried once more");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_rollback_that_leaves_no_healthy_monitor_is_tried_once_more() {
+        let root = fake_root("unhealthy", 1);
+        let base = runner_at(&root, &monitor_health(Arc::new(Mutex::new("v901"))).await).await;
+        assert_eq!(ask_runner(&base).await.0, 202);
+        assert_eq!(settled(&base).await["status"].as_str(), Some("rollback failed"));
+        assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "swap v901 v900 1\nrollback v900 v901 1\nrollback v900 v901 1\n");
         let _ = std::fs::remove_dir_all(&root);
     }
 

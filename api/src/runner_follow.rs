@@ -466,8 +466,11 @@ pub(crate) async fn swap(s: &Swap) -> Option<Last> {
         Ok(()) => return done("ok", ""),
         Err(why) => why,
     };
-    if !named && says(s, &client(), &s.from).await.is_ok() {
-        return done("failed", &format!("{NAME} was not removed, it goes on and {NEXT} takes over when it ends"));
+    if !named {
+        return match says(s, &client(), &s.from).await {
+            Ok(()) => done("failed", &format!("{NAME} was not removed, it goes on and {NEXT} takes over when it ends")),
+            Err(_) => done("rollback failed", &format!("{why}; {NAME} was not removed, {NEXT} stays to take over")),
+        };
     }
     let back = match stand_by(s, &s.old_image) {
         Ok(()) => take_over(s, &s.from).await.0,
@@ -780,6 +783,10 @@ mod tests {
         let ran = runs(&root);
         assert_eq!(ran[..4], TAKES_OVER);
         assert!(ran[4..].iter().all(|l| l.starts_with("rename ")), "nothing is removed while a removal may still land: {ran:?}");
+        s.url = "http://127.0.0.1:9/".into();
+        std::fs::remove_file(root.join("calls")).unwrap();
+        assert_eq!(swap(&s).await.unwrap().action, "rollback failed");
+        assert!(runs(&root)[4..].iter().all(|l| l.starts_with("rename ")), "nor when the old one is dead");
         let _ = std::fs::remove_dir_all(&root);
     }
 
