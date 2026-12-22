@@ -190,9 +190,17 @@ impl IntoResponse for ApiError {
 
 impl From<sqlx::Error> for ApiError {
     fn from(e: sqlx::Error) -> Self {
+        if unstorable_value(&e) {
+            log::info!("postgres refused a value: {e}");
+            return Self::new(StatusCode::BAD_REQUEST, "database error");
+        }
         log::error!("postgres: {e}");
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, "database error")
     }
+}
+
+fn unstorable_value(err: &sqlx::Error) -> bool {
+    err.as_database_error().and_then(|e| e.code()).is_some_and(|code| matches!(&*code, "22021" | "22008"))
 }
 
 pub(crate) fn unique_violation(err: &sqlx::Error) -> bool {
@@ -795,6 +803,77 @@ mod tests {
         assert_eq!(wrong.status(), StatusCode::FORBIDDEN);
         let long = put_user(State(s), Name("billy".into()), Me(None), Ok(Json(BioBody { bio: "x".repeat(MAX_BIO_CHARS + 1) }))).await.err().expect("refused");
         assert_eq!(long.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn text_or_a_time_postgres_cannot_hold_is_a_bad_request() {
+        use base64::Engine;
+        for key in ["BOARD_ANON_KEY", "BOARD_POSTER_KEY"] {
+            if env::var(key).is_err() {
+                env::set_var(key, "board-test-key-0123456789");
+            }
+        }
+        let mut s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        s.ops_token = Some("admin-test-token".into());
+        let db = s.db.clone();
+        let run = std::process::id();
+        let (name, other) = (format!("nul-me-{run}"), format!("nul-other-{run}"));
+        let me = crate::auth::tests::row(&db, &name, Some("h")).await;
+        let peer = crate::auth::tests::row(&db, &other, Some("h")).await;
+        let token = format!("{run:064x}");
+        sqlx::query("INSERT INTO logins (token_hash, user_id, name, expires_at) VALUES (sha256(convert_to($1, 'UTF8')), $2, $3, now() + interval '1 day')").bind(&token).bind(me).bind(&name).execute(&db).await.unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router(s)).await.unwrap() });
+
+        let far = -1_000_000_000_000_000_000_i64;
+        let id = uuid::Uuid::nil();
+        let b64 = |text: String| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(text);
+        let (pair, card) = (b64(format!("{far}:{id}")), b64(format!("0:0:{far}:{id}")));
+        let nul = "a\0b";
+        let asks = [
+            ("GET", "/api/boards/a%00b/threads".to_owned(), Value::Null),
+            ("GET", "/api/boards/a%00b/archive".to_owned(), Value::Null),
+            ("GET", "/api/boards/random/threads/%00".to_owned(), Value::Null),
+            ("GET", "/api/boards/random/threads/%00/mine".to_owned(), Value::Null),
+            ("POST", "/api/boards/random/threads/%00/views".to_owned(), Value::Null),
+            ("GET", format!("/api/boards/random/threads?cursor={card}"), Value::Null),
+            ("GET", format!("/api/boards/random/archive?cursor={pair}"), Value::Null),
+            ("GET", "/api/feed?board=a%00b".to_owned(), Value::Null),
+            ("PUT", "/api/me/watches/random/%00".to_owned(), json!({})),
+            ("PUT", "/api/me/board-filters/boards/%00".to_owned(), Value::Null),
+            ("DELETE", "/api/me/board-filters/boards/%00".to_owned(), Value::Null),
+            ("DELETE", "/api/me/board-filters/words/%00".to_owned(), Value::Null),
+            ("PUT", "/api/me/board-filters/threads/random/%00".to_owned(), Value::Null),
+            ("PUT", "/api/me/board-filters".to_owned(), json!({ "hiddenBoards": [nul], "words": [], "hiddenThreads": [] })),
+            ("GET", "/api/profile/a%00b".to_owned(), Value::Null),
+            ("GET", "/api/profile/a%00b/diary".to_owned(), Value::Null),
+            ("GET", format!("/api/profile/{name}/diary?cursor={pair}"), Value::Null),
+            ("GET", format!("/api/dm/{other}/search?q=a%00b"), Value::Null),
+            ("POST", "/api/admin/boards".to_owned(), json!({ "slug": format!("nul{run}"), "title": nul })),
+            ("PATCH", "/api/admin/boards/random".to_owned(), json!({ "note": nul })),
+            ("POST", "/api/admin/news".to_owned(), json!({ "title": nul })),
+            ("POST", "/api/admin/board-bans".to_owned(), json!({ "user": other, "reason": nul })),
+        ];
+        let http = reqwest::Client::new();
+        let mut wrong = Vec::new();
+        for (method, path, body) in asks {
+            let mut ask = http.request(method.parse().unwrap(), format!("{base}{path}")).header("cookie", format!("login={token}")).bearer_auth("admin-test-token");
+            if !body.is_null() {
+                ask = ask.json(&body);
+            }
+            let res = ask.send().await.unwrap();
+            if res.status() != StatusCode::BAD_REQUEST {
+                wrong.push(format!("{method} {path}: {} {}", res.status(), res.text().await.unwrap()));
+            }
+        }
+        server.abort();
+        let broke = ApiError::from(sqlx::query("SELECT 1 / 0").execute(&db).await.unwrap_err());
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me, peer]).execute(&db).await.unwrap();
+        assert_eq!(broke.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(wrong.is_empty(), "not a 400:\n{}", wrong.join("\n"));
     }
 
     #[tokio::test]
