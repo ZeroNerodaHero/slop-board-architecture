@@ -26,7 +26,8 @@ export function JoinPage() {
   const preview = current ? got.preview : null;
   const error = current ? got.error : '';
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [sentAs, setSentAs] = useState<string | null>(null);
+  const sent = !!me && sentAs === me;
 
   useEffect(() => {
     let live = true;
@@ -46,7 +47,7 @@ export function JoinPage() {
     try {
       const answer = await groupApi.joinByCode(code);
       if (answer?.pending) {
-        setSent(true);
+        setSentAs(me ?? null);
         return;
       }
       reconnectChat();

@@ -13,9 +13,10 @@ import { getMine, getThread, viewThread } from '@/contracts/get-thread'
 import { getArchive } from '@/contracts/get-threads'
 import type { Board, BoardCounts, BoardPostRemoved, FeedPost, Post, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
-import { meAtom } from '@/infra/atoms/auth-atoms'
+import { meAtom, viewerIs } from '@/infra/atoms/auth-atoms'
 import { eventsPhaseAtom, holdTopic, onEvents } from '@/infra/events'
 import type { ServerFrame } from '@/infra/frames'
+import { dropOnSignChange } from '@/infra/private-read'
 import { queryClient } from '@/infra/query-client'
 import { listenTopic, onRtFrame, rtFresh } from '@/infra/rt/client'
 import type { RtFrame } from '@/infra/rt/wire'
@@ -351,9 +352,11 @@ export function useThreadPosts(board: string, slug: string) {
   }
 }
 
+dropOnSignChange({ predicate: ({ queryKey }) => queryKey[0] === 'board' && queryKey[2] === 'mine' })
+
 export function useMine(board: string, slug: string): Set<number> {
   const me = useAtomValue(meAtom)
-  const query = useQuery({ queryKey: [...boardKeys.mine(board, slug), me ?? ''], queryFn: () => getMine(board, slug), enabled: !!board && !!slug })
+  const query = useQuery({ queryKey: [...boardKeys.mine(board, slug), me ?? ''], queryFn: () => getMine(board, slug), enabled: () => !!board && !!slug && viewerIs(me) })
   return new Set(query.data?.postIds ?? [])
 }
 

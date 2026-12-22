@@ -2,12 +2,16 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
 
 import { type ClientError, type Health, api, messageOf, statusOf } from '@/infra/api';
+import { viewerSure } from '@/infra/atoms/auth-atoms';
+import { resetOnSignChange } from '@/infra/private-read';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
 import { NoticeDialog } from '@/shared-components/NoticeDialog';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { cn } from '@/utils/cn';
 import { useTabTitle } from '@/infra/use-tab-title';
+
+resetOnSignChange({ predicate: ({ queryKey: [kind] }) => kind === 'errors' || kind === 'site-jannies' });
 
 const POLL_MS = 10_000;
 const KINDS = ['all', 'crash', 'error', 'rejection', 'soft', 'api'] as const;
@@ -149,7 +153,7 @@ function Row({ e, now }: { e: ClientError; now: number }) {
 
 function SiteJannies() {
   const client = useQueryClient();
-  const list = useQuery({ queryKey: ['site-jannies'], queryFn: api.siteJannies, retry: false });
+  const list = useQuery({ queryKey: ['site-jannies'], queryFn: api.siteJannies, enabled: viewerSure, retry: false });
   const [adding, setAdding] = useState('');
   const [status, setStatus] = useState('');
   const run = async (what: () => Promise<unknown>) => {
@@ -230,6 +234,7 @@ export function AdminPage() {
   const errors = useQuery({
     queryKey: ['errors', kind],
     queryFn: () => api.errors(kind === 'all' ? undefined : kind),
+    enabled: viewerSure,
     refetchInterval: (q) => (STOP_POLLING.includes(statusOf(q.state.error) ?? 0) ? false : POLL_MS),
     retry: false
   });

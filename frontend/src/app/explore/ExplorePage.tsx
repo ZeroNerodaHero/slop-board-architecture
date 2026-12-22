@@ -8,7 +8,7 @@ import { createAs, privateOwned, shownSections } from '@/app/explore/empty-state
 import { EmptyBand } from '@/app/explore/EmptyBand';
 import { featuredGroup, GROUP_SORTS, type GroupSort, sortGroups } from '@/app/home/arrange';
 import { api, groupBanner, groupMatches, groupWords, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
-import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { meAtom, openAuthDialog, viewerSure } from '@/infra/atoms/auth-atoms';
 import { joinErrorAtom, joinGroup } from '@/infra/atoms/groups-atoms';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
@@ -40,7 +40,7 @@ const FEATURED_CHANNELS_PHONE = 2;
 
 export function ExplorePage() {
   useTabTitle('groups');
-  const query = useQuery({ queryKey: ['explore'], queryFn: api.explore });
+  const query = useQuery({ queryKey: ['explore'], queryFn: api.explore, enabled: viewerSure });
   const me = useAtomValue(meAtom);
   const [text, setText] = useState('');
   const [making, setMaking] = useState<string | null>(null);

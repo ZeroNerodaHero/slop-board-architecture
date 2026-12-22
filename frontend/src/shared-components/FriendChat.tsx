@@ -32,8 +32,8 @@ import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 
 import { type DmLine } from '@/infra/api';
-import { meAtom } from '@/infra/atoms/auth-atoms';
-import { type Attached, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, refusedPictures, releaseAttached, settledAttached } from '@/infra/chat-attach';
+import { meAtom, onViewerChange } from '@/infra/atoms/auth-atoms';
+import { anyAttached, type Attached, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, refusedPictures, releaseAttached, settledAttached } from '@/infra/chat-attach';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatBox as Box, keepDmBox, keptDmBox } from '@/infra/atoms/chat-layout-atoms';
 import {
@@ -45,6 +45,7 @@ import {
   dmActiveAtom,
   dmArrived,
   dmAttach,
+  dmAttachPeers,
   dmJumpAtom,
   dmKey,
   dmMovedAtom,
@@ -972,13 +973,15 @@ export function FriendChat() {
   }, []);
 
   const fillBox = useCallback((peer: string, box: { text: string; reply: DmLine | null } | null) => {
-    setDrafts((prev) => ({ ...prev, [peer]: box?.text ?? '' }));
-    setReplies((prev) => ({ ...prev, [peer]: box?.reply ?? null }));
+    const [text, reply] = [box?.text ?? '', box?.reply ?? null];
+    latest.current = { drafts: { ...latest.current.drafts, [peer]: text }, replies: { ...latest.current.replies, [peer]: reply } };
+    setDrafts((prev) => ({ ...prev, [peer]: text }));
+    setReplies((prev) => ({ ...prev, [peer]: reply }));
   }, []);
 
   const setAside = useCallback(
-    (peer: string, to: string) => {
-      const box = boxOf(peer);
+    (peer: string, to: string, unsent?: Pick<BoxedLine, 'turn' | 'who' | 'after'>) => {
+      let box = boxOf(peer);
       const out = going.current;
       if (out?.boxed && !out.aside && out.peer === peer) {
         out.aside = true;
@@ -987,10 +990,12 @@ export function FriendChat() {
         dmAttach(peer).lift(out.line);
         delete backs.current[peer];
         if (box.text === out.line.text) fillBox(peer, null);
-        return;
+        if (!unsent) return;
+        box = boxOf(peer);
+        if (box.reply === out.line.reply) box.reply = null;
       }
-      const back = backs.current[peer];
-      if (!back) return;
+      const back = backs.current[peer] ?? unsent;
+      if (!back || (back === unsent && !box.text && !box.reply && !anyAttached(box))) return;
       const key = takeKey(dmPlace(peer), dmSign(peer, back.who, box));
       delete backs.current[peer];
       dmAttach(peer).take();
@@ -1000,14 +1005,18 @@ export function FriendChat() {
     [boxOf, fillBox]
   );
 
-  useLayoutEffect(
-    () => () => {
-      const peers = new Set(Object.keys(backs.current));
+  useLayoutEffect(() => {
+    const unsent = me ? { turn: nextTurn(), who: me } : undefined;
+    return () => {
+      const { drafts, replies } = latest.current;
+      const peers = new Set([...Object.keys(backs.current), ...Object.keys(drafts), ...Object.keys(replies), ...dmAttachPeers()]);
       if (going.current) peers.add(going.current.peer);
-      for (const peer of peers) setAside(peer, peer);
-    },
-    [me, setAside]
-  );
+      for (const peer of peers) setAside(peer, peer, unsent);
+    };
+  }, [me, setAside]);
+
+  const { cancel } = recorder;
+  useEffect(() => onViewerChange(cancel), [cancel]);
 
   useLayoutEffect(() => {
     if (renamed) setAside(renamed.from, renamed.to);
@@ -1315,8 +1324,13 @@ export function FriendChat() {
     }
     if (composerState.kind === 'blocked' || composerState.kind === 'busy') return;
     const asked = Date.now();
+    const who = store.get(meAtom);
     setSendingFor(forThread);
     await into.settle();
+    if (store.get(meAtom) !== who) {
+      setSendingFor(null);
+      return;
+    }
     const error = into.errorOf();
     if (error) {
       setSendingFor(null);

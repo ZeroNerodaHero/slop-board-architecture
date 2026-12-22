@@ -680,6 +680,8 @@ function sealingFor(name: string): Sealing | null {
   };
 }
 
+export const dmAttachPeers = () => [...dmAttachments.keys()];
+
 export function dmAttach(name: string): Attachments {
   let attach = dmAttachments.get(name);
   if (!attach) {

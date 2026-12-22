@@ -18,7 +18,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
-import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { meAtom, onViewerChange, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { CHAT_TIER, type ChatLine, type ChatRoom, chars, MAX_CHAT_CHARS, MAX_CHAT_IMAGES, serverChat } from '@/infra/atoms/chat-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { roleColorsAtom } from '@/infra/atoms/room-atoms';
@@ -1035,6 +1035,8 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
     room.setRecording(recording);
     return () => room.setRecording(false);
   }, [room, recording]);
+  const { cancel } = recorder;
+  useEffect(() => onViewerChange(cancel), [cancel]);
 
   function sendVoice(clip: RecordedClip) {
     room.attach.addVoice(clip.blob, clip.durationMs, clip.peaks);

@@ -41,17 +41,21 @@ export function loadShieldPasskeys(): Promise<ShieldPasskey[] | null> {
     store.set(shieldPasskeysAtom, null);
     return Promise.resolve(null);
   }
-  passkeysAsked ??= api
+  if (passkeysAsked) return passkeysAsked;
+  const id = store.get(myIdAtom);
+  const asked: Promise<ShieldPasskey[] | null> = api
     .shieldPasskeys()
     .then((r) => {
+      if (store.get(myIdAtom) !== id) return null;
       store.set(shieldPasskeysAtom, r.passkeys);
       return r.passkeys;
     })
     .catch(() => store.get(shieldPasskeysAtom))
     .finally(() => {
-      passkeysAsked = null;
+      if (passkeysAsked === asked) passkeysAsked = null;
     });
-  return passkeysAsked;
+  passkeysAsked = asked;
+  return asked;
 }
 
 export const openUnlockSheet = () => {
@@ -107,6 +111,8 @@ function boot() {
   if (id === bootedFor) return;
   bootedFor = id;
   askedFor = null;
+  passkeysAsked = null;
+  store.set(shieldMeAtom, null);
   store.set(shieldPasskeysAtom, null);
   store.set(shieldOfferAtom, null);
   closeShieldSetup();

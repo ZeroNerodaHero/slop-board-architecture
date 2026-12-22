@@ -2,11 +2,12 @@ import { atom } from 'jotai';
 
 import { favoritesFirst, favoritesInOrder } from '@/app/home/arrange';
 import { api, type Explore, type Group, type NewGroup, type Server, messageOf } from '@/infra/api';
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, onViewerChange } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
 import { roomAtom } from '@/infra/atoms/room-atoms';
+import { resetOnSignChange } from '@/infra/private-read';
 import { queryClient } from '@/infra/query-client';
 import { NO_DRAFT_KEPT_MS, sendKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
@@ -168,11 +169,27 @@ let serversStamp = 0;
 let serversAt = 0;
 export const SERVERS_FRESH_MS = 10_000;
 
+resetOnSignChange({ queryKey: ['explore'] });
+
+let groupsStamp = 0;
+onViewerChange(() => {
+  groupsStamp += 1;
+  store.set(
+    groupsAtom,
+    store.get(groupsAtom).filter((g) => !g.mine)
+  );
+  store.set(groupsLoadedAtom, undefined);
+});
+
 export async function loadGroups(): Promise<void> {
+  const stamp = groupsStamp;
   try {
-    store.set(groupsAtom, await api.groups());
+    const groups = await api.groups();
+    if (stamp !== groupsStamp) return;
+    store.set(groupsAtom, groups);
     store.set(groupsLoadedAtom, true);
   } catch (err) {
+    if (stamp !== groupsStamp) return;
     store.set(groupsLoadedAtom, false);
     store.set(groupsStatusAtom, `not loaded: ${messageOf(err)}`);
   }

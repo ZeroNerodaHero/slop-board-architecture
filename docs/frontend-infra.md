@@ -238,7 +238,8 @@ by the `storage` event, and one that slept through it compares the mark when it 
 restored by the back button, before anything on the page asks again. A sign-out makes the other
 tabs forget the login at once. A sign-in only makes a tab with a name ask who is signed in now
 (`viewerChanged`, on `sameViewer`), so it never signs another tab out; until that is known the
-private reads (`private-read.ts`) wait. A tab that changes this way clears the kept private
+private reads (`private-read.ts`) wait. The groups page follows the account the same way
+(`resetOnSignChange`, `onViewerChange` in `auth-atoms.ts`). A tab that changes this way clears the kept private
 message keys only while they are its own account's (`wipe(owner)`), so one that wakes late leaves
 the next account's alone.
 
