@@ -77,11 +77,20 @@ pub(crate) struct Last {
     pub(crate) at: String,
     #[serde(default)]
     pub(crate) error: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) bad: String,
 }
 
 impl Last {
     pub(crate) fn new(action: &str, version: &str, from: &str, error: &str) -> Last {
-        Last { action: action.into(), version: version.into(), from: from.into(), at: chrono::Utc::now().to_rfc3339(), error: error.into() }
+        Last { action: action.into(), version: version.into(), from: from.into(), at: chrono::Utc::now().to_rfc3339(), error: error.into(), bad: String::new() }
+    }
+
+    fn undone(&self) -> Option<(&str, &str)> {
+        match self.action.as_str() {
+            "rolled back" | "rollback failed" => Some((&self.version, &self.action)),
+            _ => Some((self.bad.as_str(), "rolled back")).filter(|(bad, _)| !bad.is_empty()),
+        }
     }
 }
 
@@ -91,7 +100,11 @@ pub(crate) fn read_last(root: &Path) -> Last {
 
 pub(crate) fn write_last(root: &Path, last: &Last) {
     let tmp = root.join(format!("{RECORD}.tmp"));
-    let body = serde_json::to_vec(last).unwrap_or_default();
+    let mut last = last.clone();
+    if last.action != "ok" {
+        last.bad = read_last(root).undone().map(|(bad, _)| bad.to_owned()).unwrap_or_default();
+    }
+    let body = serde_json::to_vec(&last).unwrap_or_default();
     if let Err(e) = std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, root.join(RECORD))) {
         log::warn!("could not write {RECORD}: {e}");
     }
@@ -157,11 +170,15 @@ impl Follow {
         if rollback || !(op == "promote" || (op == "slot" && slot == FOLLOWER)) {
             return None;
         }
-        let picked = pick(self.on, &self.env_file, root, &self.own, version, &read_last(root)).and_then(|()| match changed(root, &self.own, version) {
+        let last = read_last(root);
+        let differs = |from: &str, now: String| match changed(root, from, version) {
             Ok(true) => Ok(()),
-            Ok(false) => Err(format!("current {}, {version} has no runner change", self.own)),
-            Err(e) => Err(format!("could not compare {} to {version} ({e}), waits for a newer tag", self.own)),
-        });
+            Ok(false) => Err(format!("{now}, {version} has no runner change")),
+            Err(e) => Err(format!("could not compare {from} to {version} ({e}), waits for a newer tag")),
+        };
+        let picked = pick(self.on, &self.env_file, root, &self.own, version, &last)
+            .and_then(|()| differs(&self.own, format!("current {}", self.own)))
+            .and_then(|()| last.undone().map_or(Ok(()), |(bad, how)| differs(bad, format!("{bad} {how}"))));
         match picked {
             Ok(()) => {
                 self.set_status(format!("replacing {} with {version}", self.own));
@@ -190,6 +207,9 @@ pub(crate) fn pick(on: bool, env_file: &str, root: &Path, own: &str, version: &s
     let Some(n) = vnum(version) else { return Err(format!("not a v tag {version}")) };
     if on >= n {
         return Err(format!("current {own}"));
+    }
+    if let Some((bad, how)) = last.undone().filter(|(bad, _)| vnum(bad).is_some_and(|b| n <= b)) {
+        return Err(format!("{bad} {how}, waits for a newer tag"));
     }
     if last.version == version && !matches!(last.action.as_str(), "ok" | "started") {
         return Err(format!("{version} {}, waits for a newer tag", last.action));
@@ -304,6 +324,27 @@ fn still_asked(root: &Path, version: &str, from: &str) -> bool {
     last.action == "started" && last.version == version && last.from == from
 }
 
+fn is_bare_id(image: &str) -> bool {
+    let hex = image.strip_prefix("sha256:").unwrap_or(image);
+    !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn next_image(bin: &Path, seen: &Seen, version: &str, limit: Duration) -> Result<String, String> {
+    if !is_bare_id(&seen.image) {
+        return Ok(image_at(&seen.image, version));
+    }
+    let asks = "{{range .RepoTags}}{{println .}}{{end}}{{range .RepoDigests}}{{println .}}{{end}}";
+    let names = docker(bin, &["image".into(), "inspect".into(), "-f".into(), asks.into(), seen.id.clone()], limit).map_err(|e| format!("could not read the image of {NAME}, {e}, nothing changed"))?;
+    let ours = format!("nodentity-slots-runner:{version}");
+    let mut found: Vec<String> = names.lines().map(|name| image_at(name.trim(), version)).filter(|image| image.rsplit('/').next() == Some(ours.as_str())).collect();
+    found.sort();
+    found.dedup();
+    match found.as_slice() {
+        [image] => Ok(image.clone()),
+        _ => Err(format!("the image of {NAME} has no single nodentity-slots-runner repository, needs a hand recreate, nothing changed")),
+    }
+}
+
 fn launch(f: &Follow, root: &Path, version: &str) -> Result<(), String> {
     let root_s = root.to_str().unwrap_or_default();
     if !runs_version(&f.docker, NAME, &f.own, f.step) && runs_version(&f.docker, NEXT, &f.own, f.step) {
@@ -313,7 +354,7 @@ fn launch(f: &Follow, root: &Path, version: &str) -> Result<(), String> {
     }
     let inspect = docker(&f.docker, &["inspect".into(), "-f".into(), "{{.Config.Image}}|{{.Image}}|{{.HostConfig.NetworkMode}}|{{.HostConfig.RestartPolicy.Name}}|{{json .HostConfig.Binds}}".into(), NAME.into()], f.step)?;
     let seen = shape(&inspect, root_s)?;
-    let new_image = image_at(&seen.image, version);
+    let new_image = next_image(&f.docker, &seen, version, f.step)?;
     docker(&f.docker, &["pull".into(), "-q".into(), new_image.clone()], f.pull).map_err(|e| format!("could not pull {new_image}, {e}"))?;
     let mut args: Vec<String> = ["run", "-d", "--rm", "--name", HELPER, "--network", "host", "--log-opt", "max-size=10m", "--log-opt", "max-file=3"].map(String::from).to_vec();
     args.extend(["-v".into(), format!("{SOCKET}:{SOCKET}")]);
@@ -665,6 +706,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn after_a_rollback_only_a_newer_tag_with_another_runner_is_tried() {
+        let root = dir("bad-tag");
+        tagged(&root);
+        for (path, tag) in [("chat.rs", "v907"), ("checkout-release.sh", "v908"), ("chat.rs", "v909")] {
+            std::fs::write(root.join("api/src").join(path), tag).unwrap();
+            git(&root, &["commit", "-qam", tag]);
+            git(&root, &["tag", tag]);
+        }
+        let f = follow(PathBuf::from("docker"));
+        let goes = |version: &str| f.consider(&root, "slot", "beta", version, false).is_some();
+        let status = || f.view(&root, false)["status"].as_str().unwrap().to_owned();
+        for undone in ["rolled back", "rollback failed"] {
+            write_last(&root, &Last::new(undone, "v906", "v903", "x"));
+            assert!(!goes("v906"));
+            assert_eq!(status(), format!("v906 {undone}, waits for a newer tag"));
+            assert!(!goes("v907"), "v907 has the runner of v906");
+            assert_eq!(status(), format!("v906 {undone}, v907 has no runner change"));
+            assert_eq!(read_last(&root).version, "v906");
+            assert!(!goes("v910"), "no such tag");
+            assert_eq!(status(), "could not compare v903 to v910 (git diff failed), waits for a newer tag");
+            assert!(goes("v908"));
+            write_last(&root, &Last::new("failed", "v908", "v903", "could not pull"));
+            assert!(!goes("v906") && !goes("v907"), "a failed pull of v908 does not clear v906");
+            assert!(goes("v909"), "a failed pull says nothing about the runner");
+        }
+        write_last(&root, &Last::new("rolled back", "v907", "v903", "x"));
+        assert!(!goes("v906"), "a later promote of an older tag");
+        assert_eq!(status(), "v907 rolled back, waits for a newer tag");
+        write_last(&root, &Last::new("ok", "v908", "v903", ""));
+        write_last(&root, &Last::new("failed", "v906", "v903", "could not pull"));
+        assert!(!goes("v906"));
+        assert!(goes("v907"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn the_runner_pulls_the_new_image_and_starts_the_helper_with_the_docs_shape() {
         let root = dir("launch");
@@ -846,6 +923,51 @@ mod tests {
         let done = swap(&s).await.unwrap();
         assert_eq!(done.action, "rollback failed", "{done:?}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn docker_with_images(root: &Path, config_image: &str, images: &str) -> PathBuf {
+        let r = root.to_str().unwrap();
+        let seen = format!("{config_image}|sha256:abc|host|unless-stopped|[\"/var/run/docker.sock:/var/run/docker.sock\",\"{r}:{r}\",\"/etc/slots-runner/ssh:/root/.ssh:ro\"]");
+        fake_docker(root, "");
+        docker_that(root, &format!("[[ \"$*\" = *Binds* ]] && echo '{seen}'\n[[ \"$*\" = 'image inspect '*' sha256:abc' ]] && {{ {images}; }}\n[[ \"$*\" = 'pull -q sha256:'* ]] && exit 1\nexit 0"))
+    }
+
+    #[tokio::test]
+    async fn a_runner_that_was_rolled_back_still_goes_to_the_next_version() {
+        let root = dir("after-rollback");
+        let s = swap_for(&root, runner_answers(Arc::new(Mutex::new("v903"))).await);
+        assert_eq!(swap(&s).await.unwrap().action, "rolled back");
+        let old = runs(&root)[5].rsplit(' ').next().unwrap().to_owned();
+        assert_eq!(old, "sha256:abc");
+        for config_image in [old.as_str(), "abc"] {
+            for images in ["echo ghcr.io/o/other:v1; echo ghcr.io/o/nodentity-slots-runner:v903; echo ghcr.io/o/nodentity-slots-runner@sha256:ab", "echo ghcr.io/o/nodentity-slots-runner@sha256:ab"] {
+                std::fs::remove_file(root.join("calls")).unwrap();
+                let f = follow(docker_with_images(&root, config_image, images));
+                assert_eq!(launch(&f, &root, "v907"), Ok(()));
+                let ran = runs(&root);
+                assert_eq!(ran[ran.len() - 2], "pull -q ghcr.io/o/nodentity-slots-runner:v907");
+                let calls = std::fs::read_to_string(root.join("calls")).unwrap();
+                assert!(calls.lines().last().unwrap().contains(" runner-follow ghcr.io/o/nodentity-slots-runner:v907 sha256:abc v907 v903 "), "{calls}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_runner_whose_repository_is_not_known_is_left_as_it_is() {
+        for (images, why) in [
+            ("true", "no single nodentity-slots-runner repository"),
+            ("echo ghcr.io/o/other:v903; echo ghcr.io/o/not-nodentity-slots-runner:v903", "no single nodentity-slots-runner repository"),
+            ("echo ghcr.io/o/nodentity-slots-runner:v903; echo ghcr.io/p/nodentity-slots-runner:v903", "no single nodentity-slots-runner repository"),
+            ("exit 1", "docker image failed"),
+        ] {
+            let root = dir("no-repository");
+            let f = follow(docker_with_images(&root, "sha256:abc", images));
+            let e = launch(&f, &root, "v907").unwrap_err();
+            assert!(e.contains(why) && e.ends_with("nothing changed"), "{e}");
+            assert!(runs(&root).iter().all(|l| l.starts_with("inspect ") || l.starts_with("image inspect ")), "nothing pulled, started or removed");
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     #[tokio::test]
