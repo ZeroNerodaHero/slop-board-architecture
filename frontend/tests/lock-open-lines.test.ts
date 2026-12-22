@@ -50,6 +50,35 @@ const localStorage = {
 }
 
 type Row = Record<string, unknown>
+const sockets: Socket[] = []
+class Socket {
+  readyState = 0
+  onopen: (() => void) | null = null
+  onmessage: ((e: { data: string }) => void) | null = null
+  onclose: ((e: { code: number }) => void) | null = null
+  onerror: (() => void) | null = null
+  constructor() {
+    sockets.push(this)
+    setTimeout(() => {
+      if (this.readyState === 3) return
+      this.readyState = 1
+      this.onopen?.()
+    }, 1)
+  }
+  hear(frame: Row) {
+    if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify(frame) })
+  }
+  send(raw: string) {
+    const frame = JSON.parse(raw) as Row
+    if (frame.type === 'hello') this.hear({ type: 'ready', v: 1, beat: 25_000 })
+    if (frame.type === 'sub') this.hear({ type: 'subbed', rev: frame.rev, topics: frame.topics, refused: [], evicted: [] })
+  }
+  close() {
+    if (this.readyState === 3) return
+    this.readyState = 3
+    this.onclose?.({ code: 1006 })
+  }
+}
 type Disk = Map<string, Map<string, unknown>>
 let disk: Disk = new Map()
 const answer = <T>(result: T, tx?: { oncomplete?: (() => void) | null }) => {
@@ -87,10 +116,7 @@ Object.assign(globalThis, {
   location: new URL('http://localhost/'),
   document: page,
   localStorage,
-  WebSocket: class {
-    close() {}
-    send() {}
-  },
+  WebSocket: Socket,
   IDBKeyRange: { bound: (lo: string, hi: string) => ({ lo, hi }) },
   indexedDB: {
     databases: async () => [{ name: 'shield' }],
@@ -138,6 +164,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   const thread = rows.filter((r) => (r.id as number) < before && !r.gone).slice(-PAGE)
   await hold?.(path + url.search, method)
   if (failing?.(path, method)) return Response.json({ error: 'no' }, { status: 503 })
+  if (path.includes('/rt/ticket')) return Response.json({ ticket: 'a'.repeat(32), ttl: 30 })
   if (path === '/api/me') return Response.json({ id: who.id, name: who.name })
   if (path === '/api/login') return Response.json({ id: who.id, name: who.name })
   if (path === '/api/shield/config')
@@ -182,6 +209,7 @@ async function open() {
   const sealed = await src<typeof import('../src/infra/sealed-urls.ts')>('sealed-urls.ts')
   const chat = await src<typeof import('../src/infra/atoms/chat-atoms.ts')>('atoms/chat-atoms.ts')
   const crypto = await src<typeof import('../src/infra/shield/dm-crypto.ts')>('shield/dm-crypto.ts')
+  const events = await src<typeof import('../src/infra/events.ts')>('events.ts')
   const profile = await src<typeof import('../src/infra/atoms/profile-atoms.ts')>('atoms/profile-atoms.ts')
   profile.followLogin()
   const states: string[] = []
@@ -199,6 +227,7 @@ async function open() {
     sealed,
     chat,
     crypto,
+    events,
     store,
     states,
     state: () => store.get(state.shieldStateAtom),
@@ -465,6 +494,140 @@ test('a quote that cannot be asked for is not called deleted, and comes with the
     assert.equal(said.includes('deleted'), false)
   } finally {
     globalThis.fetch = real
+  }
+})
+
+const reads = { thread: 0, older: 0 }
+const countReads = () => {
+  Object.assign(reads, { thread: 0, older: 0 })
+  hold = (url, method) => {
+    if (method === 'GET' && url === '/api/dm/ben') reads.thread++
+    if (method === 'GET' && url.startsWith('/api/dm/ben?before=')) reads.older++
+    return null
+  }
+}
+const olderFails = () => {
+  const real = globalThis.fetch
+  let down = true
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    const answer = await real(url, init)
+    if (down && String(url).includes('/api/dm/ben?before=')) throw new TypeError('offline')
+    return answer
+  }) as typeof fetch
+  return { mend: () => (down = false), restore: () => (globalThis.fetch = real) }
+}
+const connect = async (tab: Tab) => {
+  tab.events.startEvents()
+  await until(() => tab.store.get(tab.events.eventsPhaseAtom) === 'open', 'never connected')
+  tab.dms.selectDm('ben')
+  await settle()
+}
+const reconnect = async (tab: Tab) => {
+  const links = sockets.length
+  const asked = reads.thread
+  sockets.at(-1)!.close()
+  for (let i = 0; i < 500 && !(sockets.length > links && reads.thread > asked); i++) await new Promise((done) => setTimeout(done, 10))
+  assert.equal(reads.thread, asked + 1, 'the thread was not read again once')
+  await until(() => tab.store.get(tab.dms.dmThreadsAtom).ben?.loaded === true, 'the thread never came')
+  await settle(200)
+}
+
+test('a quote whose older page failed comes when the connection returns, without a new line', async () => {
+  await longThread(1)
+  countReads()
+  const older = olderFails()
+  try {
+    const { tab, said } = await firstUnlock(LAST)
+    await allOpen(tab)
+    await connect(tab)
+    assert.deepEqual(tab.line(LAST)?.reply, { id: 1, waiting: true })
+    assert.equal(reads.older, 1)
+    const ids = tab.lines().map((l) => l.id)
+    older.mend()
+    await reconnect(tab)
+    assert.equal(tab.line(LAST)?.reply?.text, 'the first word')
+    assert.equal(reads.older, 2)
+    assert.deepEqual(tab.lines().map((l) => l.id), ids)
+    assert.deepEqual(said, ['nothing yet', 'the first word'])
+    await reconnect(tab)
+    assert.equal(reads.older, 2)
+  } finally {
+    older.restore()
+  }
+})
+
+test('an older page that keeps failing is asked for once per reconnect, whatever number of quotes wait for it', async () => {
+  await longThread(1)
+  await say(LAST + 1, ANN, BEN, textInner('another answer', { reply: { id: 2 } }))
+  await say(LAST + 2, ANN, BEN, textInner('one more', { reply: { id: 3 } }))
+  countReads()
+  const older = olderFails()
+  try {
+    const { tab } = await firstUnlock(LAST)
+    await allOpen(tab)
+    await connect(tab)
+    assert.equal(reads.older, 1)
+    for (const times of [2, 3, 4]) {
+      await reconnect(tab)
+      assert.equal(reads.older, times)
+      assert.deepEqual([LAST, LAST + 1, LAST + 2].map((id) => tab.line(id)?.reply?.waiting), [true, true, true])
+    }
+    older.mend()
+    await reconnect(tab)
+    assert.equal(reads.older, 5)
+    assert.deepEqual([LAST, LAST + 1, LAST + 2].map((id) => tab.line(id)?.reply?.text), ['the first word', 'word 2', 'word 3'])
+  } finally {
+    older.restore()
+  }
+})
+
+test('a quote whose older page failed is not asked for while locked, and comes with the unlock', async () => {
+  await longThread(1)
+  countReads()
+  const older = olderFails()
+  try {
+    const { tab } = await firstUnlock(LAST)
+    await allOpen(tab)
+    await connect(tab)
+    assert.equal(reads.older, 1)
+    older.mend()
+    await tab.shield.lockShield()
+    await reconnect(tab)
+    assert.equal(reads.older, 1)
+    assert.ok(tab.lines().every((l) => l.lock === 'locked' && !l.reply))
+    await tab.shield.unlockShield(ANN.phrase)
+    await until(() => tab.line(LAST)?.reply?.text === 'the first word', 'never came with the unlock')
+    assert.equal(reads.older, 2)
+  } finally {
+    older.restore()
+  }
+})
+
+test('a quote whose older page failed is not asked for by another account', async () => {
+  await longThread(1)
+  countReads()
+  const older = olderFails()
+  try {
+    const { tab } = await firstUnlock(LAST)
+    tab.store.sub(tab.auth.meAtom, tab.dms.closeAllDms)
+    await allOpen(tab)
+    await connect(tab)
+    assert.deepEqual(tab.line(LAST)?.reply, { id: 1, waiting: true })
+    assert.equal(reads.older, 1)
+    older.mend()
+    await tab.auth.logout()
+    cookie = CAT
+    await tab.auth.login('cat', 'password')
+    await until(() => tab.store.get(tab.auth.myIdAtom) === CAT.id, 'cat never came in')
+    assert.equal(await tab.shield.unlockShield(CAT.phrase), 'ok')
+    await tab.dms.loadDms()
+    tab.dms.selectDm('ben')
+    await settle(200)
+    await reconnect(tab)
+    assert.equal(reads.older, 1)
+    assert.equal(JSON.stringify([tab.lines(), tab.last()]).includes('the first word'), false)
+  } finally {
+    older.restore()
   }
 })
 
