@@ -1,5 +1,7 @@
 import type { GroupBadge } from '@/infra/api'
 
+export const SEND_TIMEOUT_MS = 30_000
+
 export interface Board {
   slug: string
   title: string
