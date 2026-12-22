@@ -1029,19 +1029,24 @@ async fn set_channel_roles(
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't say who sees a channel"));
     }
     let me = Shaper { owner: held.owner, admin, perms: held.perms };
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM channels WHERE server = $1 AND name = $2)")
-        .bind(&group)
-        .bind(&channel)
-        .fetch_one(&s.db)
-        .await?;
-    if !exists {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
-    }
+    let no_such_channel = || ApiError::new(StatusCode::NOT_FOUND, "no such channel");
+    let uid: Option<uuid::Uuid> =
+        sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&group).bind(&channel).fetch_optional(&s.db).await?;
+    let uid = uid.ok_or_else(no_such_channel)?;
     let mut roles = body.roles;
     roles.sort();
     roles.dedup();
     let mut tx = s.db.begin().await?;
     hold_keeps(&mut tx, &group).await?;
+    let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM channels WHERE uid = $1 AND server = $2 AND name = $3 FOR KEY SHARE")
+        .bind(uid)
+        .bind(&group)
+        .bind(&channel)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if there.is_none() {
+        return Err(no_such_channel());
+    }
     let known: Vec<(uuid::Uuid, i32)> = sqlx::query_as("SELECT id, perms FROM roles WHERE group_name = $1 AND id = ANY($2)")
         .bind(&group)
         .bind(&roles)
@@ -3004,6 +3009,25 @@ mod tests {
                 .collect()
         }
 
+        async fn waiting(&self, holder: i32, n: i64) {
+            for _ in 0..200 {
+                let now: i64 = sqlx::query_scalar(
+                    "WITH RECURSIVE behind AS (
+                         SELECT $1 AS pid UNION SELECT a.pid FROM pg_stat_activity a JOIN behind b ON b.pid = ANY(pg_blocking_pids(a.pid))
+                     ) SELECT count(*) - 1 FROM behind",
+                )
+                .bind(holder)
+                .fetch_one(&self.db)
+                .await
+                .unwrap();
+                if now >= n {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            panic!("{n} should wait");
+        }
+
         async fn done(self) {
             self.server.abort();
             sqlx::query("DELETE FROM groups WHERE name = $1").bind(&self.group).execute(&self.db).await.unwrap();
@@ -3187,41 +3211,20 @@ mod tests {
             let mut hold = k.db.begin().await.unwrap();
             hold_keeps(&mut hold, &k.group).await.unwrap();
             let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
-            let waiting = |n: i64| {
-                let db = k.db.clone();
-                async move {
-                    for _ in 0..200 {
-                        let now: i64 = sqlx::query_scalar(
-                            "WITH RECURSIVE behind AS (
-                                 SELECT $1 AS pid UNION SELECT a.pid FROM pg_stat_activity a JOIN behind b ON b.pid = ANY(pg_blocking_pids(a.pid))
-                             ) SELECT count(*) - 1 FROM behind",
-                        )
-                        .bind(holder)
-                        .fetch_one(&db)
-                        .await
-                        .unwrap();
-                        if now >= n {
-                            return;
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                    }
-                    panic!("{n} should wait for the group");
-                }
-            };
             let keep = async {
                 if first == "delete" {
-                    waiting(1).await;
+                    k.waiting(holder, 1).await;
                 }
                 k.send("PUT", "owner", "/channels/both/roles", only_helpers.clone()).await.0
             };
             let delete = async {
                 if first == "keep" {
-                    waiting(1).await;
+                    k.waiting(holder, 1).await;
                 }
                 k.send("DELETE", "shaper", &gone, json!({})).await.0
             };
             let release = async {
-                waiting(2).await;
+                k.waiting(holder, 2).await;
                 hold.commit().await.unwrap();
             };
             let (kept, deleted, ()) = tokio::join!(keep, delete, release);
@@ -3230,6 +3233,77 @@ mod tests {
             assert_eq!(left, [if first == "keep" { helpers } else { staff }], "{first} first");
         }
         k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channels_roles_its_rename_and_its_delete_take_turns() {
+        let k = keeps("rct").await;
+        let [staff, helpers] = [k.roles["staff"], k.roles["helpers"]];
+        let mut wrong = Vec::new();
+        for (first, second, want, left) in [
+            ("keep", "rename", (StatusCode::OK, StatusCode::OK), Some(("moved", helpers))),
+            ("keep", "delete", (StatusCode::OK, StatusCode::NO_CONTENT), None),
+            ("rename", "keep", (StatusCode::OK, StatusCode::NOT_FOUND), Some(("moved", staff))),
+            ("rename", "delete", (StatusCode::OK, StatusCode::NOT_FOUND), Some(("moved", staff))),
+            ("delete", "keep", (StatusCode::NO_CONTENT, StatusCode::NOT_FOUND), None),
+            ("delete", "rename", (StatusCode::NO_CONTENT, StatusCode::NOT_FOUND), None),
+        ] {
+            sqlx::query("DELETE FROM channels WHERE server = $1 AND name IN ('staff', 'moved')").bind(&k.group).execute(&k.db).await.unwrap();
+            sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'staff')").bind(&k.group).execute(&k.db).await.unwrap();
+            sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'staff', $2)").bind(&k.group).bind(staff).execute(&k.db).await.unwrap();
+            let mut hold = k.db.begin().await.unwrap();
+            let holder: i32 =
+                sqlx::query_scalar("SELECT pg_backend_pid() FROM channel_roles WHERE server = $1 AND channel = 'staff' FOR UPDATE").bind(&k.group).fetch_one(&mut *hold).await.unwrap();
+            let ask = |what: &'static str| {
+                let k = &k;
+                async move {
+                    match what {
+                        "keep" => k.send("PUT", "owner", "/channels/staff/roles", json!({ "roles": [helpers] })).await.0,
+                        "rename" => k.send("PUT", "owner", "/channels/staff", json!({ "name": "moved" })).await.0,
+                        _ => k.send("DELETE", "owner", "/channels/staff", json!({})).await.0,
+                    }
+                }
+            };
+            let late = async {
+                k.waiting(holder, 1).await;
+                ask(second).await
+            };
+            let release = async {
+                k.waiting(holder, 2).await;
+                hold.commit().await.unwrap();
+            };
+            let (one, two, ()) = tokio::join!(ask(first), late, release);
+            let there: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 AND name IN ('staff', 'moved')").bind(&k.group).fetch_all(&k.db).await.unwrap();
+            let kept: Vec<(String, uuid::Uuid)> = k.all_kept().await.into_iter().filter(|(channel, _)| channel != "both").collect();
+            let left: Vec<(String, uuid::Uuid)> = left.into_iter().map(|(channel, role)| (channel.to_owned(), role)).collect();
+            if (one, two) != want || kept != left || there.len() != left.len() {
+                wrong.push(format!("{first} then {second}: {one} and {two}, channels {there:?}, kept {kept:?}"));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_that_takes_the_name_first_keeps_its_own_roles() {
+        let k = keeps("rcn").await;
+        let kept = k.all_kept().await.into_iter().filter(|(channel, _)| channel == "both").map(|(_, role)| role).collect::<Vec<_>>();
+        let mut hold = k.db.begin().await.unwrap();
+        hold_keeps(&mut hold, &k.group).await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+        let swap = async {
+            k.waiting(holder, 1).await;
+            for (from, to) in [("staff", "old"), ("both", "staff")] {
+                sqlx::query("UPDATE channels SET name = $3 WHERE server = $1 AND name = $2").bind(&k.group).bind(from).bind(to).execute(&k.db).await.unwrap();
+            }
+            hold.commit().await.unwrap();
+        };
+        let ((status, _), ()) = tokio::join!(k.send("PUT", "owner", "/channels/staff/roles", json!({ "roles": [] })), swap);
+        let now = k.all_kept().await.into_iter().filter(|(channel, _)| channel == "staff").map(|(_, role)| role).collect::<Vec<_>>();
+        k.done().await;
+        assert_eq!((status, now), (StatusCode::NOT_FOUND, kept));
     }
 
     #[tokio::test]
