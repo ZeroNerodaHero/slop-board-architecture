@@ -40,7 +40,7 @@ const DEPLOYS_FULL_EVERY: Duration = Duration::from_secs(600);
 const VERSIONS_FRESH: Duration = Duration::from_secs(600);
 const FOLLOW_EVERY: Duration = Duration::from_secs(10);
 const NEXT_TAG_TRIES: u32 = 4;
-const COMPARE_RETRY: Duration = Duration::from_secs(600);
+const MAIN_COMMITS: usize = 100;
 const VERSIONS_KEEP: usize = 300;
 const VERSIONS_RECHECK: Duration = Duration::from_secs(30);
 const VERSIONS_RETRY: Duration = Duration::from_secs(60);
@@ -180,6 +180,7 @@ struct App {
     tickets: Arc<crate::monitor_mod::Tickets>,
     deploy_log: Arc<Mutex<DeployCache>>,
     versions: Arc<Mutex<VersionCache>>,
+    repo: Arc<Mutex<crate::monitor_git::Repo>>,
     slots: Arc<crate::slot_ctl::Ctl>,
     follow_alerts: Arc<crate::monitor_follow_alerts::Alerts>,
     wake: Arc<Wake>,
@@ -547,7 +548,7 @@ fn probe_timing(url: &str, p: &Probe) -> timings::Timing {
     }
 }
 
-fn error_text(e: &reqwest::Error) -> String {
+pub(crate) fn error_text(e: &reqwest::Error) -> String {
     if e.is_timeout() {
         return format!("no answer in {}s", PROBE_TIMEOUT.as_secs());
     }
@@ -2208,8 +2209,6 @@ async fn deploys(State(app): State<App>, q: Result<Query<DeploysQuery>, axum::ex
 struct VersionCache {
     forced: Option<Instant>,
     next_tries: Option<(String, u32)>,
-    compared: Option<(String, String, Instant, Result<Vec<String>, String>)>,
-    stats_compared: Option<(String, String, Instant, Result<crate::stats_follow::Change, String>)>,
     list: Vec<Value>,
     at: Option<DateTime<Utc>>,
     error: String,
@@ -2221,7 +2220,9 @@ async fn versions(app: &App) -> Vec<Value> {
 
 async fn refresh_versions(app: &App) -> bool {
     let Some(base) = app.cfg.versions_from.as_deref() else { return false };
-    let got = tokio::time::timeout(VERSIONS_TIMEOUT, pull_versions(&app.hooks, base)).await.unwrap_or_else(|_| Err("no answer in time".into()));
+    let mut repo = app.repo.lock().await;
+    let got = pull_versions(&mut repo, &app.hooks, base).await;
+    repo.failed = got.is_err().then(Instant::now);
     let mut c = app.versions.lock().await;
     match got {
         Ok(list) => {
@@ -2236,6 +2237,34 @@ async fn refresh_versions(app: &App) -> bool {
             false
         }
     }
+}
+
+async fn first_versions(app: &App) {
+    let loaded = app.versions.lock().await.at.is_some();
+    if loaded {
+        return;
+    }
+    let rested = rested(app).await;
+    let loaded = app.versions.lock().await.at.is_some();
+    if !loaded && rested {
+        refresh_versions(app).await;
+    }
+}
+
+async fn rested(app: &App) -> bool {
+    let failed = app.repo.lock().await.failed;
+    failed.is_none_or(|at| at.elapsed() >= VERSIONS_RETRY)
+}
+
+async fn github_limit(app: &App) -> Option<String> {
+    Some(app.versions.lock().await.error.clone()).filter(|e| e.starts_with(crate::monitor_git::LIMIT))
+}
+
+fn no_compare(from: &str, to: &str, e: &str, then: &str) -> String {
+    if e.contains(crate::monitor_git::LIMIT) {
+        return format!("{to} waits, {}", &e[e.find(crate::monitor_git::LIMIT).unwrap_or(0)..]);
+    }
+    format!("could not compare {from} to {to} ({e}){then}")
 }
 
 async fn versions_loop(app: App) {
@@ -2397,18 +2426,18 @@ async fn main_on(app: &App) -> Option<String> {
     versions(app).await.iter().find(|v| v["commit"].as_str().is_some_and(|c| c.starts_with(&build))).and_then(|v| v["release"].as_str()).map(str::to_owned)
 }
 
-async fn github_json(client: &reqwest::Client, url: &str) -> Result<Value, String> {
-    let res = client.get(url).header(reqwest::header::USER_AGENT, "stats.nodentity.xyz").header(reqwest::header::ACCEPT, "application/vnd.github+json").send().await.map_err(|e| error_text(&e))?;
-    if !res.status().is_success() {
-        return Err(res.status().as_u16().to_string());
+async fn pull_versions(repo: &mut crate::monitor_git::Repo, client: &reqwest::Client, base: &str) -> Result<Vec<Value>, String> {
+    match repo.versions(client, &git_of(base), MAIN_COMMITS).await {
+        Ok((tags, commits)) => return Ok(versions_of(&tags, &commits)),
+        Err(why) => log::warn!("versions over git: {why}, asking the api"),
     }
-    res.json::<Value>().await.map_err(|e| format!("bad json: {e}"))
-}
-
-async fn pull_versions(client: &reqwest::Client, base: &str) -> Result<Vec<Value>, String> {
-    let tags = github_json(client, &format!("{base}/git/matching-refs/tags/v")).await?;
-    let commits = github_json(client, &format!("{base}/commits?sha=main&per_page=100")).await?;
-    Ok(versions_of(&tags, &commits))
+    let asked = async {
+        let tags = repo.api_json(client, &format!("{base}/git/matching-refs/tags/v")).await?;
+        let commits = repo.api_json(client, &format!("{base}/commits?sha=main&per_page={MAIN_COMMITS}")).await?;
+        repo.learn_tags(&tags);
+        Ok(versions_of(&tags, &commits))
+    };
+    tokio::time::timeout(VERSIONS_TIMEOUT, asked).await.unwrap_or_else(|_| Err("no answer in time".into()))
 }
 
 fn versions_of(tags: &Value, commits: &Value) -> Vec<Value> {
@@ -2496,12 +2525,11 @@ async fn release_images_there(client: &reqwest::Client, registry: &str, owner: &
 }
 
 async fn follow_check(app: &App, owner: &str) -> (String, String, bool) {
-    if app.versions.lock().await.at.is_none() {
-        refresh_versions(app).await;
-    }
+    first_versions(app).await;
     if let Some(next) = next_tag(&versions(app).await) {
-        if release_images_there(&app.hooks, &app.cfg.registry, owner, &next).await && tag_there(app, &next).await && next_tag_wanted(app, &next).await {
-            refresh_versions(app).await;
+        let wanted = next_tag_wanted(app, &next).await && rested(app).await;
+        if wanted && release_images_there(&app.hooks, &app.cfg.registry, owner, &next).await && tag_there(app, &next).await && refresh_versions(app).await {
+            next_tag_tried(app, &next).await;
         }
     }
     let list = versions(app).await;
@@ -2513,7 +2541,7 @@ async fn follow_check(app: &App, owner: &str) -> (String, String, bool) {
         Ok(want) => want,
         Err(why) => {
             app.slots.set_waiting("");
-            return (why, latest, false);
+            return (with_limit(app, why).await, latest, false);
         }
     };
     match missing_images(&app.hooks, &app.cfg.registry, owner, &want).await {
@@ -2554,28 +2582,16 @@ fn git_of(versions_from: &str) -> String {
     }
 }
 
-fn pkt_line(line: &str) -> String {
-    format!("{:04x}{line}\n", line.len() + 5)
-}
-
 async fn tag_there(app: &App, tag: &str) -> bool {
     let Some(base) = app.cfg.versions_from.as_deref() else { return false };
-    let want = format!("refs/tags/{tag}");
-    let body = format!("{}{}0001{}0000", pkt_line("command=ls-refs"), pkt_line("object-format=sha1"), pkt_line(&format!("ref-prefix {want}")));
-    let asked = app
-        .hooks
-        .post(format!("{}/git-upload-pack", git_of(base)))
-        .header(reqwest::header::USER_AGENT, "git/2 stats.nodentity.xyz")
-        .header("Git-Protocol", "version=2")
-        .header(reqwest::header::CONTENT_TYPE, "application/x-git-upload-pack-request")
-        .body(body)
-        .send();
-    let Ok(Ok(res)) = tokio::time::timeout(VERSIONS_TIMEOUT, asked).await else { return false };
-    if !res.status().is_success() {
-        return false;
+    crate::monitor_git::tag_there(&app.hooks, &git_of(base), tag).await
+}
+
+async fn with_limit(app: &App, status: String) -> String {
+    match github_limit(app).await {
+        Some(limit) if status.starts_with("current ") => format!("{status}, {limit}"),
+        _ => status,
     }
-    let text = res.text().await.unwrap_or_default();
-    text.lines().any(|l| l.split_whitespace().nth(1) == Some(want.as_str()))
 }
 
 fn next_tag(list: &[Value]) -> Option<String> {
@@ -2584,16 +2600,16 @@ fn next_tag(list: &[Value]) -> Option<String> {
 }
 
 async fn next_tag_wanted(app: &App, next: &str) -> bool {
+    !matches!(&app.versions.lock().await.next_tries, Some((v, n)) if v == next && *n >= NEXT_TAG_TRIES)
+}
+
+async fn next_tag_tried(app: &App, next: &str) {
     let mut c = app.versions.lock().await;
     let tries = match &c.next_tries {
         Some((v, n)) if v == next => *n,
         _ => 0,
     };
-    if tries >= NEXT_TAG_TRIES {
-        return false;
-    }
     c.next_tries = Some((next.to_owned(), tries + 1));
-    true
 }
 
 async fn follow_migrations(app: &App, want: &str) -> Result<Vec<String>, String> {
@@ -2603,19 +2619,14 @@ async fn follow_migrations(app: &App, want: &str) -> Result<Vec<String>, String>
     if !crate::live_follow::newer(want, &live) {
         return Ok(vec![]);
     }
-    let known = app.versions.lock().await.compared.as_ref().filter(|(l, w, at, got)| *l == live && *w == want && (got.is_ok() || at.elapsed() < COMPARE_RETRY)).map(|(_, _, _, got)| got.clone());
-    if let Some(got) = known {
-        return got;
-    }
-    let got = follow_compare(app, &live, want).await;
-    app.versions.lock().await.compared = Some((live, want.to_owned(), Instant::now(), got.clone()));
-    got
+    follow_compare(app, &live, want).await
 }
 
 async fn follow_compare(app: &App, live: &str, want: &str) -> Result<Vec<String>, String> {
     use crate::live_follow::short_name;
     match migration_diff(app, live, want, api_migration).await {
-        Err(e) => Err(format!("{want} waits, could not compare {live} to {want} ({e})")),
+        Err(e) if e.contains(crate::monitor_git::LIMIT) => Err(no_compare(live, want, &e, "")),
+        Err(e) => Err(format!("{want} waits, {}", no_compare(live, want, &e, ""))),
         Ok((_, Some((_, detail)))) => {
             let on = app.slots.slot_on(crate::slot_ctl::FOLLOWER).unwrap_or_else(|| "its build".into());
             Err(format!("held {want} ({detail}), beta stays on {on}"))
@@ -2738,12 +2749,9 @@ async fn live_version(app: &App) -> Option<String> {
     api_health(&app.hooks, &app.cfg.live.live_url).await.ok().as_ref().and_then(health_version)
 }
 
-async fn github_raw(client: &reqwest::Client, url: &str) -> Result<String, String> {
-    let res = client.get(url).header(reqwest::header::USER_AGENT, "stats.nodentity.xyz").header(reqwest::header::ACCEPT, "application/vnd.github.raw").send().await.map_err(|e| error_text(&e))?;
-    if !res.status().is_success() {
-        return Err(res.status().as_u16().to_string());
-    }
-    res.text().await.map_err(|e| e.to_string())
+async fn compare(app: &App, from: &str, to: &str) -> Result<Value, String> {
+    let base = app.cfg.versions_from.as_deref().ok_or("VERSIONS_REPO is off")?;
+    app.repo.lock().await.compare(&app.hooks, &git_of(base), base, from, to).await
 }
 
 async fn live_diff(app: &App, from: &str, to: &str) -> Result<(crate::live_follow::Diff, Option<(String, String)>), String> {
@@ -2757,7 +2765,8 @@ fn api_migration(path: &str) -> bool {
 async fn migration_diff(app: &App, from: &str, to: &str, counts: fn(&str) -> bool) -> Result<(crate::live_follow::Diff, Option<(String, String)>), String> {
     use crate::live_follow::{not_additive, path_ok, short_name};
     let base = app.cfg.versions_from.as_deref().ok_or("VERSIONS_REPO is off")?;
-    let diff = crate::live_follow::diff_of(&github_json(&app.hooks, &format!("{base}/compare/{from}...{to}")).await?);
+    let compared = compare(app, from, to).await?;
+    let diff = crate::live_follow::diff_of(&compared);
     if let Some(why) = &diff.unchecked {
         return Ok((crate::live_follow::Diff { unchecked: diff.unchecked.clone(), ..Default::default() }, Some((why.clone(), why.clone()))));
     }
@@ -2766,7 +2775,7 @@ async fn migration_diff(app: &App, from: &str, to: &str, counts: fn(&str) -> boo
         if status != "added" || !path_ok(&path) {
             return Ok((diff, Some((format!("{name} was {status}"), format!("{path} was {status}, only new migration files are additive")))));
         }
-        let sql = github_raw(&app.hooks, &format!("{base}/contents/{path}?ref={to}")).await.map_err(|e| format!("{path}: {e}"))?;
+        let sql = app.repo.lock().await.file(&app.hooks, &git_of(base), base, &compared, &path, to).await.map_err(|e| format!("{path}: {e}"))?;
         if let Some(what) = not_additive(&sql) {
             return Ok((diff, Some((format!("{name} not additive"), format!("{path}: {what}")))));
         }
@@ -2929,7 +2938,7 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
         Some(d) => (d, None),
         None => match live_diff(app, &from, &version).await {
             Ok(d) => d,
-            Err(e) => return (format!("could not compare {from} to {version} ({e}), tries again"), version, from, false),
+            Err(e) => return (no_compare(&from, &version, &e, ", tries again"), version, from, false),
         },
     };
     if held.is_none() {
@@ -3018,17 +3027,6 @@ async fn stats_tick(app: &App) {
     follow_alerts(app, None);
 }
 
-async fn stats_change(app: &App, from: &str, to: &str) -> Result<crate::stats_follow::Change, String> {
-    let known = app.versions.lock().await.stats_compared.as_ref().filter(|(f, t, at, got)| f == from && t == to && (got.is_ok() || at.elapsed() < COMPARE_RETRY)).map(|(_, _, _, got)| got.clone());
-    if let Some(got) = known {
-        return got;
-    }
-    let base = app.cfg.versions_from.as_deref().ok_or("VERSIONS_REPO is off")?;
-    let got = github_json(&app.hooks, &format!("{base}/compare/{from}...{to}")).await.map(|c| crate::stats_follow::change_of(&c));
-    app.versions.lock().await.stats_compared = Some((from.to_owned(), to.to_owned(), Instant::now(), got.clone()));
-    got
-}
-
 fn stats_waits_for(app: &App, latest: &str) -> Option<&'static str> {
     if !app.slots.deploys_idle() {
         return Some("a deploy in flight");
@@ -3059,19 +3057,18 @@ async fn stats_check(app: &App) -> (String, String, bool) {
         "held" if last.from == build => Some(format!("held {} ({}), needs a hand deploy", last.version, last.error)),
         _ => None,
     };
-    if app.versions.lock().await.at.is_none() {
-        refresh_versions(app).await;
-    }
+    first_versions(app).await;
     let Some(latest) = versions(app).await.first().and_then(|v| v["release"].as_str()).map(str::to_owned) else {
-        return ("no version tags yet".into(), String::new(), false);
+        let why = app.versions.lock().await.error.clone();
+        return (if why.is_empty() { "no version tags yet".into() } else { format!("no version tags ({why})") }, String::new(), false);
     };
     let want = match crate::stats_follow::pick(&build, &latest, &last) {
         Ok(want) => want,
-        Err(why) => return (ended.unwrap_or(why), latest, false),
+        Err(why) => return (with_limit(app, ended.unwrap_or(why)).await, latest, false),
     };
-    let change = match stats_change(app, &build, &want).await {
-        Ok(c) => c,
-        Err(e) => return (format!("could not compare {build} to {want} ({e}), tries again"), want, false),
+    let change = match compare(app, &build, &want).await {
+        Ok(c) => crate::stats_follow::change_of(&c),
+        Err(e) => return (no_compare(&build, &want, &e, ", tries again"), want, false),
     };
     let agents = if change.agents { ", agents need a hand deploy" } else { "" };
     if let Some(why) = &change.unchecked {
@@ -3576,6 +3573,7 @@ pub async fn run() -> anyhow::Result<()> {
         github,
         deploy_log: Arc::default(),
         versions: Arc::default(),
+        repo: Arc::default(),
         slots: crate::slot_ctl::ctl(
             cfg.data_dir.clone(),
             std::env::var("SLOTS_DEPLOY_TOKEN").unwrap_or_default(),
@@ -4422,7 +4420,7 @@ mod tests {
             let calls = calls.clone();
             async move {
                 calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let out: String = tags.lock().unwrap().iter().map(|n| format!("refs/tags/v{n}")).filter(|r| body.contains(&format!("ref-prefix {r}\n"))).map(|r| pkt_line(&format!("{:040x} {r}", 1))).collect();
+                let out: String = tags.lock().unwrap().iter().map(|n| format!("refs/tags/v{n}")).filter(|r| body.contains(&format!("ref-prefix {r}\n"))).map(|r| crate::monitor_git::pkt_line(&format!("{:040x} {r}", 1))).collect();
                 format!("{out}0000")
             }
         })
@@ -6104,12 +6102,12 @@ mod tests {
         let tags = Arc::new(std::sync::Mutex::new(vec!["v823".to_owned(), "v824".to_owned()]));
         let up = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let gh = fake_github(tags, up.clone(), Arc::default()).await;
-        let got = pull_versions(&quick(false), &format!("{gh}/repos/o/r")).await.unwrap();
+        let got = pull_versions(&mut crate::monitor_git::Repo::default(), &quick(false), &format!("{gh}/repos/o/r")).await.unwrap();
         assert_eq!(got.iter().map(|x| x["release"].as_str().unwrap()).collect::<Vec<_>>(), vec!["v824", "v823"]);
         up.store(false, std::sync::atomic::Ordering::SeqCst);
-        assert!(pull_versions(&quick(false), &format!("{gh}/repos/o/r")).await.is_err());
+        assert!(pull_versions(&mut crate::monitor_git::Repo::default(), &quick(false), &format!("{gh}/repos/o/r")).await.is_err());
         let down = serve(Router::new()).await;
-        assert!(pull_versions(&quick(false), &format!("{down}/repos/o/r")).await.is_err());
+        assert!(pull_versions(&mut crate::monitor_git::Repo::default(), &quick(false), &format!("{down}/repos/o/r")).await.is_err());
     }
 
     #[tokio::test]
@@ -6532,6 +6530,7 @@ mod tests {
             tickets: Arc::default(),
             deploy_log: Arc::default(),
             versions: Arc::default(),
+            repo: Arc::default(),
             slots: crate::slot_ctl::ctl(std::env::temp_dir().join(format!("monitor-slots-{}", std::process::id())), String::new(), String::new(), String::new(), None, quick(false)),
             follow_alerts: Arc::default(),
             wake: Arc::default(),
@@ -7443,5 +7442,262 @@ mod tests {
         assert_eq!(human(125), "2m 05s");
         assert_eq!(human(3600 * 4 + 60 * 12), "4h 12m");
         assert_eq!(human(86400 * 3 + 3600 * 4), "3d 4h");
+    }
+
+    struct Burst {
+        repo: crate::monitor_git::fake_git::Shared,
+        live: Arc<std::sync::Mutex<Vec<String>>>,
+        busy: Arc<std::sync::atomic::AtomicBool>,
+        sent: Arc<std::sync::Mutex<Vec<String>>>,
+        base: String,
+        dir: PathBuf,
+    }
+
+    impl Burst {
+        async fn new(name: &str) -> Burst {
+            use crate::monitor_git::fake_git;
+            let repo = fake_git::repo(name);
+            repo.lock().unwrap().commit("start (#1)", &[("api/src/monitor.rs", "a"), ("api/migrations/0001-a.sql", "CREATE TABLE a (b INT);")], Some("v900"));
+            let live = Arc::new(std::sync::Mutex::new(vec!["v900".to_owned()]));
+            let busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let sent = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+            let (r1, r2, r3) = (repo.clone(), repo.clone(), repo.clone());
+            let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let (l1, l2, b, s) = (live.clone(), live.clone(), busy.clone(), sent.clone());
+            let live_page = move || {
+                let (live, asked) = (l1.clone(), asked.clone());
+                async move {
+                    let on = live.lock().unwrap().clone();
+                    let i = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Json(json!({ "ok": true, "build_version": on[i % on.len()], "boards": [{ "slug": "b" }] }))
+                }
+            };
+            let run = move |Json(body): Json<Value>| {
+                let (live, busy, sent) = (l2.clone(), b.clone(), s.clone());
+                async move {
+                    if busy.load(std::sync::atomic::Ordering::SeqCst) {
+                        return StatusCode::LOCKED.into_response();
+                    }
+                    let version = body["version"].as_str().unwrap_or("").to_owned();
+                    let to = if body["op"] == "promote" { "live" } else { "beta" };
+                    sent.lock().unwrap().push(format!("{to} {version}"));
+                    if to == "live" {
+                        *live.lock().unwrap() = vec![version];
+                    }
+                    Json(json!({ "ok": true })).into_response()
+                }
+            };
+            let image = move |axum::extract::Path((_, _, tag)): axum::extract::Path<(String, String, String)>| {
+                let repo = r3.clone();
+                async move {
+                    let tags = fake_git::git(&repo.lock().unwrap().dir, &["tag"]);
+                    if tags.lines().any(|t| t == tag) { StatusCode::OK } else { StatusCode::NOT_FOUND }
+                }
+            };
+            let base = serve(
+                Router::new()
+                    .route("/repos/o/r/{*rest}", get(move |uri: axum::http::Uri| fake_git::api(r1.clone(), uri)))
+                    .route("/o/r.git/git-upload-pack", post(move |body: axum::body::Bytes| fake_git::upload_pack(r2.clone(), body)))
+                    .route("/token", get(|| async { Json(json!({ "token": "anon" })) }))
+                    .route("/v2/{owner}/{image}/manifests/{tag}", get(image))
+                    .route("/live/", get(live_page.clone()))
+                    .route("/live/{*rest}", get(live_page))
+                    .route("/beta/{*rest}", get(|| async { Json(json!({ "ok": true })) }))
+                    .route("/run", post(run)),
+            )
+            .await;
+            let dir = std::env::temp_dir().join(format!("monitor-burst-{name}-{}", crate::github_gate::random_hex()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "v900", "by": "auto", "at": "2026-12-18T14:00:00+00:00" } } }).to_string()).unwrap();
+            Burst { repo, live, busy, sent, base, dir }
+        }
+
+        fn stats(&self, version: &str) -> App {
+            let mut app = gated(Gate::new());
+            {
+                let cfg = Arc::get_mut(&mut app.cfg).unwrap();
+                cfg.versions_from = Some(format!("{}/repos/o/r", self.base));
+                cfg.registry = self.base.clone();
+                cfg.follow = true;
+                cfg.version = version.into();
+                cfg.live = LiveCfg { on: true, beta_url: format!("{}/beta", self.base), live_url: format!("{}/live", self.base), every: LIVE_EVERY, settle: Duration::ZERO, tries: 2 };
+            }
+            app.slots = crate::slot_ctl::ctl(self.dir.clone(), String::new(), format!("{}/run", self.base), "runner-token-0123456789abcdef0123".into(), None, quick(false));
+            app.slots.set_follow(true);
+            app.slots.set_live_on(true);
+            app.slots.set_stats_on(true);
+            app
+        }
+
+        fn says(&self, app: &App) -> [String; 3] {
+            [app.slots.follow_status(), app.slots.live_status(), app.slots.stats_status()].map(|s| s["status"].as_str().unwrap_or("").to_owned())
+        }
+
+        fn api_calls(&self) -> usize {
+            self.repo.lock().unwrap().api.len()
+        }
+
+        fn done(self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+            let _ = std::fs::remove_dir_all(&self.repo.lock().unwrap().dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn twenty_merges_in_an_hour_all_reach_beta_and_live() {
+        let b = Burst::new("twenty").await;
+        let mut app = b.stats("v900");
+        let mut want = vec![];
+        for n in 901..=920 {
+            let tag = format!("v{n}");
+            let mut files = vec![("frontend/src/main.tsx".to_owned(), tag.clone())];
+            if n % 4 == 0 {
+                files.push((format!("api/migrations/{n}-a.sql"), format!("CREATE TABLE t{n} (b INT);")));
+            }
+            let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+            b.repo.lock().unwrap().commit(&format!("change {n} (#{n})"), &files, Some(&tag));
+            if n == 910 {
+                app = b.stats("v900");
+            }
+            if n % 3 == 0 {
+                refresh_versions(&app).await;
+            }
+            let settled = b.live.lock().unwrap().clone();
+            b.busy.store(true, std::sync::atomic::Ordering::SeqCst);
+            if n > 901 {
+                *b.live.lock().unwrap() = vec![format!("v{}", n - 2), format!("v{}", n - 1)];
+            }
+            for _ in 0..6 {
+                follow_tick(&app, "o").await;
+            }
+            stats_tick(&app).await;
+            *b.live.lock().unwrap() = settled;
+            b.busy.store(false, std::sync::atomic::Ordering::SeqCst);
+            follow_tick(&app, "o").await;
+            live_tick(&app, &mut ready(&tag)).await;
+            stats_tick(&app).await;
+            want.extend([format!("beta {tag}"), format!("live {tag}")]);
+            println!("BURST {tag}: {} github api calls so far, {:?}", b.api_calls(), b.says(&app));
+            assert_eq!(*b.sent.lock().unwrap(), want, "{:?} after {} github api calls", b.says(&app), b.api_calls());
+        }
+        assert_eq!(b.api_calls(), 0, "git answers everything the followers ask: {:?}", b.repo.lock().unwrap().api);
+        assert_eq!(b.says(&app)[2], "current v900, v920 has no stats change");
+        b.done();
+    }
+
+    async fn minute(app: &App, on: &str) {
+        for i in 0..6 {
+            follow_tick(app, "o").await;
+            live_tick(app, &mut ready(on)).await;
+            if i % 3 == 0 {
+                stats_tick(app).await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_used_up_limit_keeps_the_list_says_so_and_waits_for_the_reset() {
+        let b = Burst::new("limit").await;
+        let app = b.stats("v900");
+        follow_tick(&app, "o").await;
+        assert_eq!(b.says(&app)[0], "current v900");
+        {
+            let mut r = b.repo.lock().unwrap();
+            r.git_down = Some(500);
+            r.budget = 0;
+        }
+        assert!(!refresh_versions(&app).await);
+        minute(&app, "v900").await;
+        assert_eq!(b.api_calls(), 1, "one refusal, then no more until the reset");
+        assert_eq!(versions(&app).await.len(), 1, "the last good list stays");
+        let [beta, _, stats] = b.says(&app);
+        for s in [&beta, &stats] {
+            assert!(s.starts_with("current v900, github limit until ") && s.ends_with('Z'), "{s}");
+            assert!(s.split_whitespace().count() <= 8, "{s}");
+        }
+        let new = b.stats("v900");
+        minute(&new, "v900").await;
+        assert_eq!(b.api_calls(), 2, "a restart while limited asks once, not 15 times a minute");
+        let [beta, _, stats] = b.says(&new);
+        for s in [&beta, &stats] {
+            assert!(s.starts_with("no version tags (github limit until ") && s.split_whitespace().count() <= 8, "{s}");
+        }
+        assert!(b.sent.lock().unwrap().is_empty());
+        b.done();
+    }
+
+    #[tokio::test]
+    async fn a_compare_the_limit_refuses_waits_and_nothing_goes_out_unchecked() {
+        let b = Burst::new("unchecked").await;
+        let app = b.stats("v900");
+        b.repo.lock().unwrap().commit("drop (#2)", &[("api/src/monitor.rs", "b"), ("api/migrations/0002-b.sql", "DROP TABLE a;")], Some("v901"));
+        assert!(refresh_versions(&app).await);
+        {
+            let mut r = b.repo.lock().unwrap();
+            r.git_down = Some(500);
+            r.budget = 0;
+        }
+        app.slots.put_on_for_test("beta", "v901");
+        live_tick(&app, &mut ready("v901")).await;
+        app.slots.put_on_for_test("beta", "v900");
+        app.repo.lock().await.error_for = Duration::ZERO;
+        minute(&app, "v901").await;
+        assert!(b.sent.lock().unwrap().is_empty(), "{:?}", b.sent.lock().unwrap());
+        for s in [&b.says(&app)[0], &b.says(&app)[2]] {
+            assert!(s.starts_with("v901 waits, github limit until ") && s.split_whitespace().count() <= 8, "{s}");
+        }
+        assert_eq!(b.api_calls(), 1);
+        b.repo.lock().unwrap().git_down = None;
+        follow_tick(&app, "o").await;
+        assert!(b.says(&app)[0].starts_with("held v901 ("), "{:?}", b.says(&app));
+        assert!(b.sent.lock().unwrap().is_empty(), "a migration that is not additive still holds");
+        b.done();
+    }
+
+    #[tokio::test]
+    async fn an_older_list_never_moves_anything_back() {
+        let b = Burst::new("older").await;
+        let app = b.stats("v900");
+        b.repo.lock().unwrap().commit("two (#2)", &[("a", "2")], Some("v901"));
+        follow_tick(&app, "o").await;
+        live_tick(&app, &mut ready("v901")).await;
+        assert_eq!(*b.sent.lock().unwrap(), ["beta v901", "live v901"]);
+        {
+            let r = b.repo.lock().unwrap();
+            crate::monitor_git::fake_git::git(&r.dir, &["tag", "-d", "v901"]);
+        }
+        assert!(refresh_versions(&app).await);
+        assert_eq!(versions(&app).await[0]["release"], "v900");
+        minute(&app, "v900").await;
+        assert_eq!(*b.sent.lock().unwrap(), ["beta v901", "live v901"]);
+        b.done();
+    }
+
+    #[tokio::test]
+    async fn a_github_that_only_fails_is_asked_about_once_a_minute() {
+        let b = Burst::new("fails").await;
+        let app = b.stats("v900");
+        follow_tick(&app, "o").await;
+        b.repo.lock().unwrap().commit("two (#2)", &[("api/migrations/0002-b.sql", "CREATE TABLE c (d INT);")], Some("v901"));
+        b.repo.lock().unwrap().fetch_down = true;
+        b.repo.lock().unwrap().api_down = true;
+        for _ in 0..12 {
+            follow_tick(&app, "o").await;
+        }
+        assert_eq!(b.api_calls(), 1, "a tag whose list does not load waits a minute: {:?}", b.repo.lock().unwrap().api);
+        b.repo.lock().unwrap().fetch_down = false;
+        b.repo.lock().unwrap().api_down = false;
+        assert!(refresh_versions(&app).await);
+        b.repo.lock().unwrap().blobs_down = true;
+        b.repo.lock().unwrap().api_down = true;
+        let before = b.api_calls();
+        minute(&app, "v901").await;
+        assert_eq!(b.api_calls(), before + 1, "a migration that cannot be read waits a minute too: {:?}", b.repo.lock().unwrap().api);
+        assert!(b.sent.lock().unwrap().is_empty(), "and is never skipped");
+        b.repo.lock().unwrap().blobs_down = false;
+        app.repo.lock().await.error_for = Duration::ZERO;
+        follow_tick(&app, "o").await;
+        assert_eq!(*b.sent.lock().unwrap(), ["beta v901"], "{:?}", b.says(&app));
+        b.done();
     }
 }
