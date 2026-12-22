@@ -1106,7 +1106,7 @@ const dropAll = async (ctx, names) => {
     return 'gone';
   });
 
-  await step('manage stays open when the channel behind it goes, deleted there or by someone else; a member is told no such channel; a deleted group closes it', async () => {
+  await step('manage, share and the add and edit channel windows stay open when the channel behind them goes, deleted there or by someone else; a member is told no such channel; a deleted group closes it', async () => {
     const up = await manager.post('/api/signup', { data: { name: MANAGER, password: PW } });
     expect(up.status() === 201, `signup got ${up.status()}`);
     const made = await manager.post('/api/groups', { data: { name: 'stay' + RUN, badge: 'stay', color: '#f2cc60' } });
@@ -1164,13 +1164,64 @@ const dropAll = async (ctx, names) => {
     await q.waitForSelector('#chat[data-phase="open"]', { timeout: 10000 });
     expect(!(await q.$('#group-manage')), 'manage came back by itself');
 
+    for (const [name, kind] of [['lounge', 'voice'], ['kept', 'text']])
+      expect((await manager.post(`/api/groups/${at}/channels`, { data: { name, kind } })).status() === 201, `adding ${name} failed`);
+    const windows = [
+      { what: 'share', opener: '#group-share-open', dialog: '#group-share-dialog' },
+      { what: 'add voice channel', opener: '#group-voice-add', dialog: '#voice-make', typed: 'newvoice' },
+      { what: 'edit voice channel', opener: '#group-voice-edit-lounge', dialog: '#channel-edit', typed: 'lounge2' },
+      { what: 'add channel', opener: '#group-channel-add', dialog: '#channel-make', typed: 'newtext' },
+      { what: 'edit channel', opener: '#channel-edit-kept', dialog: '#channel-edit', typed: 'kept2' },
+      { what: 'edit the deleted channel', opener: '#channel-edit-behind5', dialog: '#channel-edit', typed: 'late', refused: true }
+    ];
+    const faults = [];
+    for (const [i, { what, opener, dialog, typed, refused }] of windows.entries()) {
+      const behind = `behind${i}`;
+      expect((await manager.post(`/api/groups/${at}/channels`, { data: { name: behind } })).status() === 201, `adding ${behind} failed`);
+      await q.click(`#group-channel-${behind}`);
+      await q.waitForURL((u) => u.pathname === `/groups/${at}/${behind}`, { timeout: 10000 });
+      await q.click(opener);
+      await q.waitForSelector(`${dialog}[open]`, { timeout: 5000 });
+      if (typed) {
+        await q.fill(`${dialog}-name`, typed);
+        await q.fill(`${dialog}-about`, `${typed} words`);
+      }
+      await q.evaluate((sel) => (window.__window = document.querySelector(sel)), dialog);
+      const words = () => q.evaluate((sel) => ['name', 'about'].map((box) => document.querySelector(`${sel}-${box}`)?.value).join(), dialog);
+      const holds = async () => (await q.evaluate(() => window.__window.isConnected && window.__window.open)) && (!typed || (await words()) === `${typed},${typed} words`);
+      expect((await member.delete(`/api/groups/${at}/channels/${behind}`)).status() === 204, `the member could not delete ${behind}`);
+      await told(q);
+      const kept = await holds();
+      if (!kept) faults.push(`${what} closed`);
+      if (kept && refused) {
+        await q.click(`${dialog}-submit`);
+        const notice = await q.waitForSelector(`${dialog}-status`, { timeout: 5000 });
+        expect((await notice.textContent()).includes('no such channel'), `${what} said "${await notice.textContent()}"`);
+        await q.keyboard.press('Escape');
+        await q.waitForSelector(`${dialog}-status`, { state: 'detached', timeout: 5000 });
+        if (!(await holds())) faults.push(`${what} lost its words once refused`);
+      }
+      if (kept) {
+        await q.keyboard.press('Escape');
+        await q.waitForSelector(dialog, { state: 'detached', timeout: 5000 });
+      }
+      await q.click('text=back to #general');
+      await q.waitForSelector('#chat[data-phase="open"]', { timeout: 10000 });
+      if (await q.$(dialog)) {
+        faults.push(`${what} came back by itself`);
+        await q.keyboard.press('Escape');
+        await q.waitForSelector(dialog, { state: 'detached', timeout: 5000 });
+      }
+    }
+    expect(faults.length === 0, faults.join('; '));
+
     await manage();
     expect((await manager.delete(`/api/groups/${at}`)).status() === 204, 'deleting the group failed');
     await q.waitForSelector('#group-gone', { timeout: 10000 });
     expect(!(await q.$('#group-manage')), 'manage outlived its group');
     await q.context().close();
     await m.context().close();
-    return 'open after both deletes, gone with the group';
+    return 'open after every delete, words kept, gone with the group';
   });
 
   await step('home and /groups offer create under the cap; the dialog makes one and lands on it; manage: private, a role added, renamed and deleted in its editor; a channel added from the list\'s dialog, moved up, renamed, kept to a role, slowed and deleted on the channels tab; at the cap neither makes another; the tab lists it with leave and on the card, delete it', async () => {
