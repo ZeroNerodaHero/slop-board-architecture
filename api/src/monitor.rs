@@ -166,6 +166,7 @@ struct App {
     machines: Arc<std::sync::RwLock<HashMap<String, Machine>>>,
     rolls: Arc<std::sync::RwLock<Value>>,
     store: Arc<Mutex<Store>>,
+    round: Arc<Mutex<()>>,
     metrics: Arc<Mutex<HashMap<String, History>>>,
     faults: Arc<Mutex<crate::fault_log::Log>>,
     started: Instant,
@@ -1279,6 +1280,7 @@ async fn fleet_loop(app: App, mut tracker: FleetTracker) {
         let now = Utc::now();
         let names = box_names(&want, &app.cfg);
         {
+            let _round = app.round.lock().await;
             let mut store = app.store.lock().await;
             let stored = std::mem::take(&mut *store);
             *store = reconcile(stored, &want, &app.cfg.probes);
@@ -1309,6 +1311,7 @@ async fn check_loop(app: App) {
     loop {
         tick.tick().await;
         let now = Utc::now();
+        let round = app.round.lock().await;
         let targets = app.targets();
         let paths: HashMap<String, Option<String>> = app.store.lock().await.targets.iter().map(|t| (t.name.clone(), t.health_path.clone())).collect();
         let mut set = JoinSet::new();
@@ -1331,12 +1334,16 @@ async fn check_loop(app: App) {
             let (client, url) = (app.reach.clone(), t.url.clone());
             set.spawn(async move { (probes + i, reach(&client, &url).await, None, None) });
         }
+        let mut answers = vec![];
+        while let Some(Ok(answer)) = set.join_next().await {
+            answers.push(answer);
+        }
         let mut alerts = vec![];
         let mut reached = vec![];
         let mut stored: HashMap<String, bool> = HashMap::new();
         {
             let mut store = app.store.lock().await;
-            while let Some(Ok((i, p, path, storage))) = set.join_next().await {
+            for (i, p, path, storage) in answers {
                 if i >= probes {
                     let t = &app.cfg.probes[i - probes];
                     reached.push((t.name.clone(), probe_timing(&t.url, &p), p.reason.clone(), p.latency_ms));
@@ -1363,6 +1370,7 @@ async fn check_loop(app: App) {
                 log::error!("could not write {}: {e}", app.cfg.data_dir.join(STORE_FILE).display());
             }
         }
+        drop(round);
         if !reached.is_empty() {
             let mut m = app.metrics.lock().await;
             let mut log = app.faults.lock().await;
@@ -1413,8 +1421,12 @@ async fn collect_errors(app: &App, plan: Vec<(String, Vec<ApiSource>)>) {
         set.spawn(async move { (name, pull_errors_from(&sources, &fleet, &boxes).await) });
     }
     let now = Utc::now();
+    let mut results = vec![];
+    while let Some(Ok(r)) = set.join_next().await {
+        results.push(r);
+    }
     let mut store = app.store.lock().await;
-    while let Some(Ok((name, result))) = set.join_next().await {
+    for (name, result) in results {
         let Some(t) = store.targets.iter_mut().find(|s| s.name == name) else { continue };
         t.errors_at = Some(now);
         match result {
@@ -1488,6 +1500,7 @@ async fn metrics_loop(app: App) {
         }
         let mut alerts = vec![];
         if !changes.is_empty() {
+            let _round = app.round.lock().await;
             let mut store = app.store.lock().await;
             for (name, (kind, text)) in changes {
                 let Some(t) = store.targets.iter_mut().find(|t| t.name == name) else { continue };
@@ -1515,6 +1528,7 @@ async fn metrics_loop(app: App) {
 }
 
 async fn service_alerts(app: &App, name: &str, looks: &[crate::monitor_checks::Look]) -> Vec<String> {
+    let _round = app.round.lock().await;
     let mut store = app.store.lock().await;
     let Some(t) = store.targets.iter_mut().find(|t| t.name == name) else { return vec![] };
     if t.status != Status::Up {
@@ -1602,6 +1616,7 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
         (agent_check(h, &name, Ok(()), app.cfg.down_after), heat_check(h, &name))
     };
     if change.is_some() || heat.is_some() {
+        let _round = app.round.lock().await;
         let mut store = app.store.lock().await;
         if let Some(t) = store.targets.iter_mut().find(|t| t.name == name && t.status == Status::Up) {
             for (kind, text) in change.iter().chain(heat.iter()) {
@@ -3508,6 +3523,7 @@ pub async fn run() -> anyhow::Result<()> {
         machines: Arc::new(std::sync::RwLock::new(tracker.machines())),
         rolls: Arc::default(),
         store: Arc::new(Mutex::new(store)),
+        round: Arc::default(),
         metrics: Arc::new(Mutex::new(metrics)),
         faults: Arc::new(Mutex::new(faults)),
         started: Instant::now(),
@@ -5813,6 +5829,130 @@ mod tests {
         assert!(why.starts_with("eve-thinkpad-t490: 401: token refused. the node's token") && why.contains("; ovh-edge: 401: token refused. OPS_TOKENS here"), "{why}");
     }
 
+    struct SilentBox {
+        url: String,
+        asked: Arc<tokio::sync::Notify>,
+        answer: Arc<tokio::sync::Notify>,
+    }
+
+    async fn silent_box() -> SilentBox {
+        let (asked, answer) = (Arc::new(tokio::sync::Notify::new()), Arc::new(tokio::sync::Notify::new()));
+        let wait = {
+            let (asked, answer) = (asked.clone(), answer.clone());
+            move || {
+                let (asked, answer) = (asked.clone(), answer.clone());
+                async move {
+                    asked.notify_one();
+                    answer.notified().await;
+                    Json(json!({ "ok": true }))
+                }
+            }
+        };
+        let url = serve(Router::new().route("/api/health", get(wait.clone())).route("/api/errors", get(wait)).route("/api/metrics", get(|| async { StatusCode::INTERNAL_SERVER_ERROR }))).await;
+        SilentBox { url, asked, answer }
+    }
+
+    fn watching(name: &str, targets: Vec<Target>) -> (App, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("monitor-round-{name}-{}", crate::github_gate::random_hex()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = gated(Gate::new());
+        Arc::get_mut(&mut app.cfg).unwrap().data_dir = dir.clone();
+        app.store = Arc::new(Mutex::new(reconcile(Store::default(), &targets, &[])));
+        app.metrics = Arc::new(Mutex::new(targets.iter().map(|t| (t.name.clone(), History::default())).collect()));
+        app.targets = Arc::new(std::sync::RwLock::new(Arc::new(targets)));
+        (app, dir)
+    }
+
+    async fn page_data(app: &App) -> Value {
+        let Json(v) = state(State(app.clone())).await;
+        let _ = machines(State(app.clone())).await;
+        let _ = series(State(app.clone()), Query(SeriesQuery { target: "prod".into(), range: None })).await;
+        v
+    }
+
+    async fn until(app: &App, what: &str, done: impl Fn(&TargetState) -> bool) {
+        for _ in 0..500 {
+            if done(&app.store.lock().await.targets[0]) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("never happened: {what}");
+    }
+
+    #[tokio::test]
+    async fn the_page_data_answers_while_a_silent_box_is_checked() {
+        let silent = silent_box().await;
+        let (app, dir) = watching("health", vec![tgt("prod", &silent.url)]);
+        let check = tokio::spawn(check_loop(app.clone()));
+        silent.asked.notified().await;
+        let v = tokio::time::timeout(Duration::from_secs(1), page_data(&app)).await.expect("the page data waits for the silent box");
+        assert_eq!((v["targets"][0]["failures"].as_u64(), v["targets"][0]["checked_at"].is_null()), (Some(0), true), "answered before the check ended");
+        until(&app, "the check's result", |t| t.failures == 1 && t.reason.as_deref().is_some_and(|r| r.starts_with("no answer")) && t.recent.len() == 1).await;
+        check.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_page_data_answers_while_a_silent_box_is_asked_for_its_reports() {
+        let silent = silent_box().await;
+        let (app, dir) = watching("errors", vec![Target { token: Some("t".into()), ..tgt("prod", &silent.url) }]);
+        let errors = tokio::spawn(errors_loop(app.clone()));
+        silent.asked.notified().await;
+        let v = tokio::time::timeout(Duration::from_secs(1), page_data(&app)).await.expect("the page data waits for the silent box");
+        assert!(v["targets"][0]["errors_at"].is_null(), "answered before the pull ended");
+        until(&app, "the pull's result", |t| t.errors_at.is_some() && t.errors_status.is_some()).await;
+        errors.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_box_that_goes_down_is_one_alert_not_one_more_for_its_agent() {
+        let silent = silent_box().await;
+        let (app, dir) = watching("agent", vec![Target { token: Some("t".into()), ..tgt("prod", &silent.url) }]);
+        {
+            let mut store = app.store.lock().await;
+            (store.targets[0].status, store.targets[0].failures) = (Status::Up, 2);
+            app.metrics.lock().await.get_mut("prod").unwrap().agent_failures = 2;
+        }
+        let check = tokio::spawn(check_loop(app.clone()));
+        silent.asked.notified().await;
+        let metrics = tokio::spawn(metrics_loop(app.clone()));
+        until(&app, "the box is down", |t| t.status == Status::Down).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(app.metrics.lock().await["prod"].agent_down, "the agent's third failure is counted");
+        let kinds: Vec<String> = app.store.lock().await.targets[0].events.iter().map(|e| e.kind.clone()).collect();
+        assert_eq!(kinds, vec!["down"]);
+        check.abort();
+        metrics.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_machine_that_moves_during_a_check_does_not_get_the_old_address_s_answer() {
+        let silent = silent_box().await;
+        let list = serve(Router::new().route("/", get(|| async { Json(json!([{ "name": "node", "url": "http://127.0.0.2:4300", "token": "t", "state": "online" }])) }))).await;
+        let node = Target { fleet: true, ..tgt("node", &silent.url.replace("127.0.0.1", "localhost")) };
+        let (mut app, dir) = watching("moved", vec![node]);
+        {
+            let cfg = Arc::get_mut(&mut app.cfg).unwrap();
+            cfg.targets = vec![];
+            cfg.targets_url = Some(list);
+            cfg.targets_token = Some("t".into());
+            cfg.fleet_net = Net::parse("127.0.0.0/8").unwrap();
+        }
+        let check = tokio::spawn(check_loop(app.clone()));
+        silent.asked.notified().await;
+        let fleet = tokio::spawn(fleet_loop(app.clone(), FleetTracker::default()));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        silent.answer.notify_one();
+        until(&app, "checked and moved", |t| t.checked_at.is_some() && t.url == "http://127.0.0.2:4300").await;
+        assert_eq!(app.store.lock().await.targets[0].health_path, None, "the new address is asked from scratch");
+        check.abort();
+        fleet.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_page_gets_the_rows_only_when_its_copy_is_old() {
         let mut c = DeployCache::default();
@@ -5867,6 +6007,7 @@ mod tests {
             machines: Arc::default(),
             rolls: Arc::default(),
             store: Arc::new(Mutex::new(Store { targets: vec![t], probes: vec![] })),
+            round: Arc::default(),
             metrics: Arc::default(),
             faults: Arc::default(),
             started: Instant::now(),
