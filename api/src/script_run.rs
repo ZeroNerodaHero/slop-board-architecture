@@ -16,6 +16,7 @@ const BUILT_ON_THE_NODE: [&str; 3] = ["admin-web", "admin-api", "blog"];
 
 pub(crate) struct Ran {
     pub(crate) status: Option<ExitStatus>,
+    pub(crate) stdout: Vec<u8>,
     pub(crate) stderr: Vec<u8>,
     pub(crate) stopped: bool,
 }
@@ -126,7 +127,7 @@ pub(crate) fn run(cmd: &mut Command, limit: Duration, grace: Duration) -> std::i
     }
     let mut child = cmd.spawn()?;
     let leader = child.id() as i32;
-    let (said, _) = drain(child.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?);
+    let (said, stdout) = drain(child.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?);
     let (warned, stderr) = drain(child.stderr.take().ok_or(std::io::ErrorKind::BrokenPipe)?);
     let deadline = Instant::now() + limit;
     let mut stopped = false;
@@ -145,8 +146,8 @@ pub(crate) fn run(cmd: &mut Command, limit: Duration, grace: Duration) -> std::i
         std::thread::sleep(POLL);
     }
     let status = if exited(leader) { Some(child.wait()?) } else { None };
-    let stderr = stderr.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    Ok(Ran { status, stderr, stopped })
+    let kept = |of: &Mutex<Vec<u8>>| of.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    Ok(Ran { status, stdout: kept(&stdout), stderr: kept(&stderr), stopped })
 }
 
 #[cfg(test)]
@@ -170,7 +171,7 @@ mod tests {
     #[test]
     fn a_script_that_ends_keeps_its_status_and_all_its_output() {
         let ran = run(&mut bash("head -c 300000 /dev/zero; head -c 300000 /dev/zero | tr '\\0' x >&2; exit 75"), Duration::from_secs(60), GRACE).unwrap();
-        assert_eq!((ran.status.and_then(|s| s.code()), ran.stopped, ran.stderr.len()), (Some(75), false, 300_000));
+        assert_eq!((ran.status.and_then(|s| s.code()), ran.stopped, ran.stdout.len(), ran.stderr.len()), (Some(75), false, 300_000, 300_000));
         let ran = run(&mut bash("(sleep 1; echo late >&2) & exit 0"), Duration::from_secs(60), GRACE).unwrap();
         assert_eq!((ran.status.map(|s| s.success()), text(&ran).as_str()), (Some(true), "late"), "it waits for a child that still writes, as before");
         assert!(run(&mut Command::new("/nowhere/slot-apply.sh"), Duration::from_secs(60), GRACE).is_err());

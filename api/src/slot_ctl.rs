@@ -1430,7 +1430,12 @@ pub(crate) fn runner_router_with(token: String, root: PathBuf, health_url: Strin
 
 #[cfg(test)]
 fn runner_router_within(token: String, root: PathBuf, limit: Duration) -> Router {
-    runner_app(token, root, crate::stats_follow::HEALTH_URL.into(), crate::stats_follow::SWAP_WAIT, crate::stats_follow::HEALTH_EVERY, crate::runner_follow::Follow::off(), Some(limit))
+    stats_router_within(token, root, crate::stats_follow::HEALTH_URL.into(), crate::stats_follow::SWAP_WAIT, limit)
+}
+
+#[cfg(test)]
+pub(crate) fn stats_router_within(token: String, root: PathBuf, health_url: String, wait: Duration, limit: Duration) -> Router {
+    runner_app(token, root, health_url, wait, Duration::from_millis(50), crate::runner_follow::Follow::off(), Some(limit))
 }
 
 fn runner_app(token: String, root: PathBuf, health_url: String, wait: Duration, every: Duration, follow: crate::runner_follow::Follow, limit: Option<Duration>) -> Router {
@@ -1460,7 +1465,7 @@ pub(crate) struct Runner {
     pub(crate) every: Duration,
     pub(crate) http: reqwest::Client,
     pub(crate) follow: Arc<crate::runner_follow::Follow>,
-    limit: Option<Duration>,
+    pub(crate) limit: Option<Duration>,
 }
 
 impl Runner {

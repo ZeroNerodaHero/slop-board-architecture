@@ -60,7 +60,11 @@ compose() {
 if [ "$op" = rollback ]; then
   tag="rollback-$version"
   docker image inspect "$repo:$tag" >/dev/null 2>&1 || tag="$version"
-  compose "$tag" "$version" up -d --no-deps --no-build monitor
+  half_made="$(docker ps -aq --filter label=com.docker.compose.project=monitor --filter label=com.docker.compose.service=monitor --filter status=created || true)"
+  if [ -n "$half_made" ]; then
+    compose "$tag" "$version" up -d --no-deps --no-build monitor || true
+  fi
+  compose "$tag" "$version" up -d --no-deps --no-build --force-recreate monitor
   exit 0
 fi
 
@@ -85,4 +89,10 @@ if [ "$names" != "Container $container" ] || ! printf '%s\n' "$plan" | grep -q '
   exit 3
 fi
 
+if [[ "${SLOT_STOP_AT:-}" =~ ^[1-9][0-9]{0,11}$ ]] && [ $((SLOT_STOP_AT - $(date +%s))) -lt 300 ]; then
+  echo "too little time left before the runner stops this swap, nothing changed" >&2
+  exit 3
+fi
+
+echo "switching $container to $version"
 compose "$version" "$version" up -d --no-deps --no-build monitor

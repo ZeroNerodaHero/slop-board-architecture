@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::live_follow::vnum;
+use crate::script_run;
 use crate::slot_ctl::{deploy_lock, Runner, BUSY};
 
 pub(crate) const HEALTH_URL: &str = "http://127.0.0.1:3002/health";
@@ -18,6 +19,9 @@ pub(crate) const SIGN_INS: [&str; 1] = ["github"];
 const GITHUB_FILES_CAP: usize = 300;
 const NOTHING_CHANGED: i32 = 3;
 const DEPLOY_LOCKED: i32 = 75;
+const ROLLBACK_LIMIT: Duration = Duration::from_secs(5 * 60);
+const ROLLBACK_TRIES: usize = 2;
+const SWITCHING: &str = "switching monitor to ";
 const BAD_SETTINGS: [(i32, &str); 3] = [
     (4, "STATS_GITHUB_CLIENT_ID is empty"),
     (5, "STATS_GITHUB_CLIENT_SECRET is empty"),
@@ -223,33 +227,44 @@ async fn checkout(root: &Path, version: &str) -> Result<(), String> {
     tokio::task::spawn_blocking(move || crate::slot_ctl::checkout_release(&root, &version)).await.map_err(|_| "the edge checkout did not move, nothing ran".to_owned())?
 }
 
-async fn script(root: &Path, op: &str, version: &str, from: &str) -> Result<i32, String> {
+struct Ended {
+    code: i32,
+    stopped: Option<String>,
+    switching: bool,
+}
+
+async fn script(root: &Path, op: &str, version: &str, from: &str, limit: Duration) -> Result<Ended, String> {
     let script = root.join("scripts").join("stats-follow.sh");
     let root: PathBuf = root.to_owned();
     let label = format!("stats-follow {op} {version} {from}");
     let args = [op.to_owned(), version.to_owned(), from.to_owned()];
-    let out = tokio::task::spawn_blocking(move || {
+    let ran = tokio::task::spawn_blocking(move || {
         let safe = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
-        std::process::Command::new(&script)
-            .args(&args)
+        let stop_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default() + limit;
+        let mut cmd = std::process::Command::new(&script);
+        cmd.args(&args)
             .env("DEPLOY_LOCK_HELD", "1")
+            .env("SLOT_STOP_AT", stop_at.as_secs().to_string())
             .env_remove("SLOTS_RUNNER_TOKEN")
             .env_remove("SLOTS_DEPLOY_TOKEN")
             .env("GIT_CONFIG_COUNT", "1")
             .env("GIT_CONFIG_KEY_0", "safe.directory")
             .env("GIT_CONFIG_VALUE_0", &safe)
-            .current_dir(&root)
-            .stdin(std::process::Stdio::null())
-            .output()
+            .current_dir(&root);
+        script_run::run(&mut cmd, limit, script_run::GRACE)
     })
     .await
     .map_err(|_| "the script did not run".to_owned())?
     .map_err(|_| "the script did not run".to_owned())?;
-    let code = out.status.code().unwrap_or(-1);
-    if code != 0 {
-        log::warn!("{label} failed ({}): {}", out.status, crate::slot_ctl::tail(&out.stderr));
+    let code = ran.status.and_then(|s| s.code()).unwrap_or(-1);
+    let stopped = ran.stopped.then(|| script_run::stopped_after(limit));
+    if let Some(why) = &stopped {
+        log::error!("{label} {why}: {}", crate::slot_ctl::tail(&ran.stderr));
+    } else if code != 0 {
+        log::warn!("{label} failed ({code}): {}", crate::slot_ctl::tail(&ran.stderr));
     }
-    Ok(code)
+    let switching = String::from_utf8_lossy(&ran.stdout).lines().any(|l| l.starts_with(SWITCHING));
+    Ok(Ended { code, stopped, switching })
 }
 
 async fn healthy(runner: &Runner, build: &str, kept: &[String]) -> Result<(), String> {
@@ -282,25 +297,39 @@ async fn swap(runner: &Runner, ask: &Ask) -> Run {
     if let Err(e) = checkout(&runner.root, &ask.version).await {
         return done("failed", &e);
     }
-    let why = match script(&runner.root, "swap", &ask.version, &ask.from).await {
+    let ended = match script(&runner.root, "swap", &ask.version, &ask.from, runner.limit.unwrap_or(script_run::LIMIT)).await {
         Err(e) => return done("failed", &e),
-        Ok(NOTHING_CHANGED) => return done("failed", "stopped before the switch, nothing changed"),
-        Ok(DEPLOY_LOCKED) => return done("failed", "another deploy is running"),
-        Ok(code) if bad_setting(code).is_some() => return done("held", bad_setting(code).unwrap_or_default()),
-        Ok(0) => match healthy(runner, &ask.version, &ask.sign_ins).await {
+        Ok(ended) => ended,
+    };
+    if let Some(why) = &ended.stopped {
+        if ended.code == NOTHING_CHANGED || (!ended.switching && healthy(runner, &ask.from, &ask.sign_ins).await.is_ok()) {
+            return done("failed", &format!("{why}, nothing changed"));
+        }
+    }
+    let why = match ended.code {
+        NOTHING_CHANGED => return done("failed", "stopped before the switch, nothing changed"),
+        DEPLOY_LOCKED => return done("failed", "another deploy is running"),
+        code if bad_setting(code).is_some() => return done("held", bad_setting(code).unwrap_or_default()),
+        0 => match healthy(runner, &ask.version, &ask.sign_ins).await {
             Ok(()) => return done("ok", ""),
             Err(why) => why,
         },
-        Ok(code) => format!("the switch failed ({code})"),
+        code => ended.stopped.map(|why| format!("the switch {why}")).unwrap_or_else(|| format!("the switch failed ({code})")),
     };
     if let Err(e) = checkout(&runner.root, &ask.from).await {
         log::warn!("stats rollback to {} runs the {} scripts: {e}", ask.from, ask.version);
     }
-    let back = match script(&runner.root, "rollback", &ask.from, &ask.version).await {
-        Ok(0) => healthy(runner, &ask.from, &ask.sign_ins).await,
-        Ok(code) => Err(format!("exit {code}")),
-        Err(e) => Err(e),
-    };
+    let mut back = Err("it did not run".to_owned());
+    for _ in 0..ROLLBACK_TRIES {
+        back = match script(&runner.root, "rollback", &ask.from, &ask.version, runner.limit.unwrap_or(ROLLBACK_LIMIT)).await {
+            Ok(ended) if ended.code == 0 => healthy(runner, &ask.from, &ask.sign_ins).await,
+            Ok(ended) => Err(ended.stopped.unwrap_or_else(|| format!("exit {}", ended.code))),
+            Err(e) => Err(e),
+        };
+        if back.is_ok() {
+            break;
+        }
+    }
     match back {
         Ok(()) => done("rolled back", &why),
         Err(e) => done("rollback failed", &format!("{why}; rollback to {} failed: {e}", ask.from)),
@@ -422,13 +451,81 @@ mod tests {
         listen(crate::slot_ctl::runner_router_with(TOKEN.into(), root.to_owned(), format!("{health}/health"), Duration::from_millis(600), Duration::from_millis(50))).await
     }
 
+    fn hung_root(name: &str, script: &str) -> PathBuf {
+        let root = fake_root(name, 0);
+        std::fs::write(root.join("scripts").join("stats-follow.sh"), format!("#!/bin/bash\necho \"$1 $2 $3\" >> ran\n{script}\n")).unwrap();
+        root
+    }
+
+    async fn runner_within(root: &Path, health: &str, secs: u64) -> String {
+        listen(crate::slot_ctl::stats_router_within(TOKEN.into(), root.to_owned(), format!("{health}/health"), Duration::from_millis(600), Duration::from_secs(secs))).await
+    }
+
+    #[tokio::test]
+    async fn a_hung_swap_is_stopped_and_the_runner_takes_the_next_one() {
+        let root = hung_root("hung", "[ \"$2\" = v901 ] || exit 0\necho $$ >> pids\nsleep 25 & echo $! >> pids; wait");
+        let base = runner_within(&root, &monitor_health(Arc::new(Mutex::new("v900"))).await, 2).await;
+        assert_eq!(ask_runner(&base).await.0, 202);
+        let done = settled(&base).await;
+        assert_eq!((done["status"].as_str(), done["error"].as_str()), (Some("failed"), Some("stopped after 2 seconds without finishing, nothing changed")), "{done}");
+        assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "swap v901 v900\n", "the old monitor still answers, so it is left alone");
+        for pid in std::fs::read_to_string(root.join("pids")).unwrap().lines() {
+            let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+            let stat = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            assert!(stat.is_empty() || stat.starts_with('Z'), "{pid} is still there: {stat}");
+        }
+        assert!(deploy_lock(&root).unwrap().is_some(), ".deploy.lock is free again");
+        assert_eq!(ask_runner(&base).await.0, 202, "the runner is free again");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_swap_stopped_in_the_middle_of_the_switch_brings_the_old_monitor_back() {
+        let root = hung_root("midway", "if [ $1 = rollback ]; then [ -e tried ] && exit 0; touch tried; exit 1; fi\necho \"switching monitor to $2\"\nsleep 25");
+        let base = runner_within(&root, &monitor_health(Arc::new(Mutex::new("v900"))).await, 2).await;
+        assert_eq!(ask_runner(&base).await.0, 202);
+        let done = settled(&base).await;
+        assert_eq!((done["status"].as_str(), done["error"].as_str()), (Some("rolled back"), Some("the switch stopped after 2 seconds without finishing")), "{done}");
+        assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "swap v901 v900\nrollback v900 v901\nrollback v900 v901\n", "a rollback that fails is tried once more");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_rollback_that_leaves_no_healthy_monitor_is_tried_once_more() {
+        let root = fake_root("unhealthy", 1);
+        let base = runner_at(&root, &monitor_health(Arc::new(Mutex::new("v901"))).await).await;
+        assert_eq!(ask_runner(&base).await.0, 202);
+        assert_eq!(settled(&base).await["status"].as_str(), Some("rollback failed"));
+        assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "swap v901 v900 1\nrollback v900 v901 1\nrollback v900 v901 1\n");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_hung_rollback_ends_too() {
+        let root = hung_root("both", "echo \"switching monitor to $2\"\nsleep 25");
+        let base = runner_within(&root, &monitor_health(Arc::new(Mutex::new("v900"))).await, 1).await;
+        assert_eq!(ask_runner(&base).await.0, 202);
+        let done = settled(&base).await;
+        assert_eq!(done["status"].as_str(), Some("rollback failed"), "{done}");
+        assert!(deploy_lock(&root).unwrap().is_some(), ".deploy.lock is free again");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_script_says_when_it_starts_to_switch() {
+        let text = include_str!("../../scripts/stats-follow.sh");
+        let said = text.find("echo \"switching $container to $version\"\ncompose \"$version\" \"$version\" up -d").expect("the line comes right before the switch");
+        assert!(text[..said].contains("container=monitor\n") && text[..said].contains("SLOT_STOP_AT"));
+        assert_eq!(SWITCHING, "switching monitor to ");
+    }
+
     async fn ask_runner(base: &str) -> (u16, Value) {
         let res = reqwest::Client::new().post(format!("{base}/stats")).bearer_auth(TOKEN).json(&json!({ "version": "v901", "from": "v900", "sign_ins": ["github"] })).send().await.unwrap();
         (res.status().as_u16(), res.json().await.unwrap_or(json!({})))
     }
 
     async fn settled(base: &str) -> Value {
-        for _ in 0..100 {
+        for _ in 0..240 {
             let v: Value = reqwest::Client::new().get(format!("{base}/stats")).bearer_auth(TOKEN).send().await.unwrap().json().await.unwrap();
             if v["status"] != "started" {
                 return v;
