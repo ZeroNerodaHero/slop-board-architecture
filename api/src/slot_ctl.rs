@@ -1461,10 +1461,18 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     Ok(Json(body))
 }
 
-pub(crate) fn deploy_lock(root: &Path) -> Result<Option<std::fs::File>, std::io::Error> {
+pub(crate) struct DeployLock(pub(crate) std::fs::File);
+
+impl Drop for DeployLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+pub(crate) fn deploy_lock(root: &Path) -> Result<Option<DeployLock>, std::io::Error> {
     let file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(root.join(".deploy.lock"))?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
+        Ok(()) => Ok(Some(DeployLock(file))),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(e)) => Err(e),
     }
@@ -2168,6 +2176,18 @@ mod tests {
         assert!(pids.lines().all(|p| !alive(p)), "nothing of the stopped script is left");
         assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "slot alpha v12\nslot alpha v13\n");
         assert!(deploy_lock(&root).unwrap().is_some(), ".deploy.lock is free again");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_deploy_lock_is_free_even_while_a_forked_child_still_has_it_open() {
+        let root = test_dir("lock-copy");
+        let held = deploy_lock(&root).unwrap().unwrap();
+        let copy = held.0.try_clone().unwrap();
+        assert!(deploy_lock(&root).unwrap().is_none());
+        drop(held);
+        assert!(deploy_lock(&root).unwrap().is_some());
+        drop(copy);
         let _ = std::fs::remove_dir_all(&root);
     }
 

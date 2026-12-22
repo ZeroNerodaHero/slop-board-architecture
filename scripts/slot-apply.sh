@@ -68,6 +68,15 @@ node_target() {
   [ -n "$dir" ] || dir="STREAM/slop-stream-architecture"
 }
 
+to_the_end() {
+  local run="$1" lock="${2:-}" secs="${3:-0}" turn="" with=""
+  if [ -n "$lock" ]; then
+    turn="! command -v flock >/dev/null 2>&1 || flock -w $secs 9 || echo 'an earlier run still holds $lock after ${secs}s, going on' >&2; "
+    with=" 9>>$lock"
+  fi
+  printf 'o=$(mktemp) && { ( %s{ %s; } >"$o" 2>"$o.err" 9>&- )%s; rc=$?; cat "$o"; cat "$o.err" >&2; rm -f "$o" "$o.err"; exit $rc; }' "$turn" "$run" "$with"
+}
+
 prefetch() {
   local images name
   images="$(read_env IMAGES)"
@@ -95,7 +104,7 @@ if [ "$op" = slot ]; then
     exit 2
   fi
   prefetch pages api </dev/null >/dev/null 2>&1 &
-  exec ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "cd $(printf '%q' "$dir") && sudo ./scripts/slot-up.sh $(printf '%q' "$slot") $(printf '%q' "$version")"
+  exec ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "cd $(printf '%q' "$dir") && $(to_the_end "sudo ./scripts/slot-up.sh $(printf '%q' "$slot") $(printf '%q' "$version")" ".slot-$slot.lock" 60)"
 fi
 
 edge=()
@@ -214,7 +223,7 @@ side_deploy() {
       node_checkout || return 1
       pulled=1
     fi
-    node_ssh "cd $(printf '%q' "$dir") && $(side_steps "$what" "sudo ")"
+    node_ssh "cd $(printf '%q' "$dir") && $(to_the_end "$(side_steps "$what" "sudo ")")"
   else
     bash -c "$(side_steps "$what" "")"
   fi
@@ -257,5 +266,5 @@ if [ -z "$to" ]; then
 fi
 
 csv="$(IFS=,; echo "${roll[*]}")"
-node_ssh "cd $(printf '%q' "$dir") && sudo ./scripts/slop-node --tag $(printf '%q' "$version") --roll $(printf '%q' "$csv")"
+node_ssh "cd $(printf '%q' "$dir") && $(to_the_end "sudo ./scripts/slop-node --tag $(printf '%q' "$version") --roll $(printf '%q' "$csv")" .roll.lock 300)"
 finish

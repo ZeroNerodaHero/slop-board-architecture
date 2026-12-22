@@ -200,7 +200,7 @@ SLOT_FROM=v810 SLOT_ROLLBACK=1 apply promote main v809 frontend api >/dev/null 2
 is_eq "a rollback checks out the older tag on the node first" "$(grep -m2 '^ssh' "$D/log" | sed 's/^ssh cd STREAM\/x && //' | paste -sd '|' -)" "bash -s -- $C809|sudo ./scripts/slop-node --pull v809"
 reset nodepull
 SLOT_FROM=v809 apply promote main v810 admin-api >/dev/null 2>&1 || bad "admin alone"
-is_eq "admin alone checks out the tag before it builds" "$(grep -m2 '^ssh' "$D/log" | sed 's/^ssh cd STREAM\/x && //' | paste -sd '|' -)" "bash -s -- $C810|sudo ./scripts/deploy.sh admin keep v809 && sudo ./scripts/deploy.sh admin deploy"
+is_eq "admin alone checks out the tag before it builds" "$(grep -m2 '^ssh' "$D/log" | sed -E 's/^ssh cd STREAM\/x && //; s/^o=.*\{ (sudo .*); \} >.*/\1/' | paste -sd '|' -)" "bash -s -- $C810|sudo ./scripts/deploy.sh admin keep v809 && sudo ./scripts/deploy.sh admin deploy"
 
 echo "== the node runs git as itself, never under sudo"
 git clone -q --bare "$A" "$D/origin.git"
@@ -276,6 +276,60 @@ if command -v flock >/dev/null 2>&1; then
   apply promote main v810 frontend >/dev/null 2>&1 || bad "the lock is free again"
 else
   echo "  skip the deploy lock checks: no flock here"
+fi
+
+echo "== the node finishes a roll, a slot and a build after the runner stops its ssh"
+C="$D/cut"
+mkdir -p "$C/bin" "$C/home/STREAM/x/scripts"
+cat > "$C/work" <<'SH'
+#!/usr/bin/env bash
+set -e
+case "$*" in *--pull*|*keep*) exit 0 ;; esac
+echo "$1 $2 in" >> "$CUT_LOG"
+for i in 1 2 3; do echo "line $i"; echo "warn $i" >&2; sleep 0.3; done
+echo "$1 $2 out" >> "$CUT_LOG"
+[ ! -e "$FAKE_STATE/workfails" ] || exit 7
+SH
+chmod +x "$C/work"
+for f in slop-node slot-up.sh deploy.sh; do cp "$C/work" "$C/home/STREAM/x/scripts/$f"; done
+printf '#!/usr/bin/env bash\nexec "$@"\n' > "$C/bin/sudo"
+cat > "$C/bin/ssh" <<'SH'
+#!/usr/bin/env bash
+last="${*: -1}"
+cd "$CUT_HOME"
+case "$last" in
+  *"bash -s"*) exit 0 ;;
+  *--pull*) exec bash -c "$last" ;;
+esac
+[ -e "$FAKE_STATE/cut" ] || exec bash -c "$last"
+bash -c "$last" 2>&1 < /dev/null | true
+SH
+chmod +x "$C/bin/sudo" "$C/bin/ssh"
+cutapply() { (cd "$A" && PATH="$C/bin:$D/bin:$PATH" FAKE_STATE="$D/state" FAKE_LOG="$D/log" CUT_LOG="$C/log" CUT_HOME="$C/home" DEPLOY_LOCK_HELD=1 SLOT_FROM="${from:-}" ./scripts/slot-apply.sh "$@"); }
+reset nodepull cut; : > "$C/log"
+cutapply promote main v810 api chat >/dev/null 2>&1 || true
+is_eq "a roll" "$(cat "$C/log" | paste -sd '|' -)" "--tag v810 in|--tag v810 out"
+: > "$C/log"
+cutapply slot beta v810 api >/dev/null 2>&1 || true
+is_eq "a slot" "$(cat "$C/log" | paste -sd '|' -)" "beta v810 in|beta v810 out"
+: > "$C/log"
+from=v809 cutapply promote main v810 admin-web >/dev/null 2>&1 || true
+is_eq "an admin build" "$(cat "$C/log" | paste -sd '|' -)" "admin deploy in|admin deploy out"
+reset nodepull; : > "$C/log"
+code=0; cutapply promote main v810 api > "$D/o" 2> "$D/e" || code=$?
+is_eq "an uncut roll still says how it went" "$code $(grep -c '^line' "$D/o") $(grep -c '^warn' "$D/e")" "0 3 3"
+reset nodepull workfails
+code=0; cutapply slot beta v810 api > "$D/o" 2> "$D/e" || code=$?
+is_eq "and keeps its exit code and its errors" "$code $(grep -c '^warn' "$D/e")" "7 3"
+if command -v flock >/dev/null 2>&1; then
+  reset nodepull; : > "$C/log"
+  cutapply promote main v809 api >/dev/null 2>&1 & one=$!
+  sleep 0.6
+  cutapply promote main v810 api >/dev/null 2>&1 || true
+  wait "$one" || true
+  is_eq "two rolls take turns" "$(sed -E 's/.*(in|out)$/\1/' "$C/log" | xargs)" "in out in out"
+else
+  echo "  skip the roll lock check: no flock here"
 fi
 
 echo "== slot-up.sh pulls both images before the env file"
