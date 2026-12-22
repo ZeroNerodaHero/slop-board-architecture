@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::github_gate::{Editor, GitHubGate};
+use crate::live_follow::newer;
 use crate::script_run;
 use crate::slots::{self, Ask, Deny, Flag, Plan, Who};
 
@@ -27,6 +28,8 @@ const AUTO: &str = "auto";
 const MOVE_SEEN_SECS: i64 = 60;
 const DEPLOY_LOCKED: i32 = 75;
 const LIVE_RECHECKS: u32 = 3;
+const OWED_TRIES: u32 = 4;
+const OWED_AGAIN: chrono::TimeDelta = chrono::TimeDelta::days(1);
 const CHECKOUT: &str = include_str!("checkout-release.sh");
 
 pub(crate) struct Seen {
@@ -102,6 +105,46 @@ struct LiveCheck {
     from: String,
     #[serde(default)]
     at: String,
+}
+
+type Owed = std::collections::BTreeMap<String, Debt>;
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
+struct Debt {
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    tries: u32,
+    #[serde(default)]
+    sent: String,
+    #[serde(default)]
+    at: String,
+    #[serde(default)]
+    done: bool,
+    #[serde(default)]
+    carried: bool,
+    #[serde(default)]
+    kept_unsure: bool,
+}
+
+impl Debt {
+    fn tried(&mut self, side: &str) {
+        self.sent.clear();
+        self.at = chrono::Utc::now().to_rfc3339();
+        self.tries = self.tries.saturating_add(1);
+        if self.tries == OWED_TRIES {
+            log::error!("live follows beta: {side} is still owed since {} after {} tries, now sent once a day", self.version, self.tries);
+        }
+    }
+}
+
+fn owed_or_none<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Owed, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(from)?).unwrap_or_default())
+}
+
+fn sides_of(services: &[String]) -> Vec<&'static str> {
+    let named = |names: &[&str]| services.iter().any(|s| names.contains(&s.as_str()));
+    [("admin", named(&["admin-web", "admin-api"])), ("blog", named(&["blog"]))].into_iter().filter(|(_, sent)| *sent).map(|(side, _)| side).collect()
 }
 
 #[derive(Clone, Default)]
@@ -203,9 +246,74 @@ struct Disk {
     stats: crate::stats_follow::Run,
     #[serde(default)]
     stats_check: Check,
+    #[serde(default, deserialize_with = "owed_or_none")]
+    owed: Owed,
 }
 
 impl Disk {
+    fn owe(&mut self, plan: &Plan, rollback: bool) {
+        let sides = sides_of(&plan.services);
+        if rollback {
+            for side in sides {
+                if let Some(debt) = self.owed.get_mut(side) {
+                    debt.done = false;
+                }
+            }
+            return;
+        }
+        self.owed.retain(|_, debt| !debt.done);
+        for side in sides {
+            let debt = self.owed.entry(side.to_owned()).and_modify(|debt| debt.kept_unsure = true).or_insert_with(|| Debt { version: plan.version.clone(), ..Debt::default() });
+            debt.sent = plan.version.clone();
+            if newer(&debt.version, &plan.version) {
+                debt.version = plan.version.clone();
+            }
+        }
+    }
+
+    fn settle_owed(&mut self, plan: &Plan, missed: &[&str]) {
+        for side in sides_of(&plan.services) {
+            let Some(debt) = self.owed.get_mut(side) else { continue };
+            if missed.contains(&side) {
+                debt.tried(side);
+            } else if plan.op == "promote" || debt.version == plan.version || newer(&plan.version, &debt.version) {
+                debt.tries = 0;
+                debt.done = true;
+            }
+        }
+    }
+
+    fn rolled_back(&mut self, plan: &Plan, missed: &[&str]) {
+        for side in sides_of(&plan.services) {
+            let Some(debt) = self.owed.get_mut(side).filter(|_| !missed.contains(&side)) else { continue };
+            if !debt.kept_unsure {
+                self.owed.remove(side);
+            } else if newer(&debt.version, &plan.version) {
+                debt.version = plan.version.clone();
+            }
+        }
+    }
+
+    fn run_ended(&mut self, plan: &Plan, rollback: bool, error: &str) {
+        let missed = if error.is_empty() { Some(vec![]) } else { steps_missed(error) };
+        match missed {
+            Some(missed) if rollback => self.rolled_back(plan, &missed),
+            Some(missed) => self.settle_owed(plan, &missed),
+            None if error == REFUSED && !rollback => {
+                for side in sides_of(&plan.services) {
+                    if let Some(debt) = self.owed.get_mut(side) {
+                        debt.sent.clear();
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn carried(&self, side: &str) -> bool {
+        self.owed.get(side).is_some_and(|debt| debt.carried)
+    }
+
     fn raise_live_top(&mut self, version: &str) -> bool {
         let higher = vnum(version).is_some_and(|v| vnum(&self.live_top).is_none_or(|top| v > top));
         if higher {
@@ -672,6 +780,7 @@ enum RunError {
 
 pub(crate) const BUSY: &str = "runner is busy with an earlier run";
 pub(crate) const UNREACHABLE: &str = "runner is unreachable";
+const REFUSED: &str = "runner refused";
 const TIMED_OUT: &str = "timed out, may still finish";
 
 #[allow(clippy::too_many_arguments)]
@@ -684,7 +793,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
     }
     let kept = plan.op == "slot" || plan.op == "promote";
     let disk = ctl.load();
-    let (before, top_before) = (disk.current.get(&plan.slot).cloned(), disk.live_top);
+    let (before, top_before, owed_before) = (disk.current.get(&plan.slot).cloned(), disk.live_top, disk.owed);
     let _running = kept.then(|| {
         let mut marks = ctl.marks.lock().unwrap_or_else(|e| e.into_inner());
         marks.running = Some(plan.slot.clone());
@@ -702,6 +811,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
         ctl.save(&start, |disk| {
             if plan.op == "promote" {
                 disk.raise_live_top(&asked);
+                disk.owe(&plan, extra.rollback);
             }
             disk.current.insert(slot, Current { version: String::new(), by: who, at: chrono::Utc::now().to_rfc3339(), pending: true, asked, ..Current::default() });
         });
@@ -723,10 +833,13 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                 let services = plan.services.clone();
                 let who = by.clone();
                 ctl.save(&event, |disk| {
+                    if plan.op == "promote" {
+                        disk.run_ended(&plan, extra.rollback, "");
+                    }
                     disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), services, came_from: before.map(|c| c.version).unwrap_or_default(), ..Current::default() });
                 });
             } else {
-                ctl.audit(&event);
+                ctl.save(&event, |disk| disk.settle_owed(&plan, &[]));
             }
             if plan.op == "promote" {
                 ctl.promoted(&plan);
@@ -742,6 +855,9 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                 ctl.save(&event, |disk| {
                     if plan.op == "promote" && disk.live_top == plan.version {
                         disk.live_top = top_before;
+                    }
+                    if plan.op == "promote" {
+                        disk.owed = owed_before;
                     }
                     match before {
                         Some(cur) => {
@@ -787,6 +903,9 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                     before.map(|c| c.version).filter(|v| vnum(v).is_some()).unwrap_or_default()
                 };
                 ctl.save(&event, |disk| {
+                    if plan.op == "promote" {
+                        disk.run_ended(&plan, extra.rollback, &error);
+                    }
                     disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), failed: !timed_out, timed_out, asked, ..Current::default() });
                 });
             } else {
@@ -841,7 +960,7 @@ async fn call_runner(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunErr
         return Err(RunError::Busy);
     }
     if !res.status().is_success() {
-        let error = res.json::<Value>().await.ok().and_then(|b| b["error"].as_str().map(str::to_owned)).filter(|e| !e.is_empty() && e.len() <= 200).unwrap_or_else(|| "runner refused".into());
+        let error = res.json::<Value>().await.ok().and_then(|b| b["error"].as_str().map(str::to_owned)).filter(|e| !e.is_empty() && e.len() <= 200).unwrap_or_else(|| REFUSED.into());
         return Err(RunError::Failed(error));
     }
     let body = res.json::<Value>().await.unwrap_or_default();
@@ -1128,6 +1247,27 @@ impl Ctl {
         live_services(&slots::merge_flags(&self.load().flags), admin, blog)
     }
 
+    pub(crate) fn with_owed(&self, admin: bool, blog: bool, live: &str, now: chrono::DateTime<chrono::Utc>) -> (bool, bool) {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        let before = disk.owed.clone();
+        let [admin, blog] = [("admin", admin), ("blog", blog)].map(|(side, changed)| {
+            let Some(debt) = disk.owed.get_mut(side).filter(|debt| !debt.done) else { return changed };
+            if debt.sent == live {
+                debt.tried(side);
+            }
+            if changed {
+                debt.tries = 0;
+            }
+            debt.carried = !changed;
+            changed || debt.tries < OWED_TRIES || time_of(&debt.at).is_none_or(|at| now - at >= OWED_AGAIN)
+        });
+        if disk.owed != before {
+            self.write_disk(&disk);
+        }
+        (admin, blog)
+    }
+
     pub(crate) fn beta_replacing(&self, now: chrono::DateTime<chrono::Utc>, grace_secs: i64) -> bool {
         match self.marks.lock().unwrap_or_else(|e| e.into_inner()).replacing {
             Some((_, None)) => true,
@@ -1153,6 +1293,14 @@ impl Ctl {
         let _held = self.hold();
         let mut disk = self.read_disk();
         disk.current.insert(slot.to_owned(), Current { version: version.to_owned(), by: AUTO.into(), at: chrono::Utc::now().to_rfc3339(), failed: true, ..Current::default() });
+        self.write_disk(&disk);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn owed_a_day_ago_for_test(&self, side: &str) {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        disk.owed.get_mut(side).unwrap().at = (chrono::Utc::now() - OWED_AGAIN).to_rfc3339();
         self.write_disk(&disk);
     }
 
@@ -1199,8 +1347,10 @@ impl Ctl {
         let disk = self.load();
         let last = disk.live;
         let failed = matches!(last.action.as_str(), "failed" | "timed out" | "rolled back" | "rollback failed");
+        let owed: std::collections::BTreeMap<&str, &str> = disk.owed.iter().filter(|(_, debt)| !debt.done).map(|(side, debt)| (side.as_str(), debt.version.as_str())).collect();
         json!({
             "slot": "main",
+            "owed": owed,
             "on": on,
             "status": disk.live_check.status,
             "version": disk.live_check.version,
@@ -1376,6 +1526,7 @@ async fn run_live_turn(ctl: &Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, v
         }
     }
     let disk = ctl.load();
+    let (admin, blog) = (admin && !(rollback && disk.carried("admin")), blog && !(rollback && disk.carried("blog")));
     let plan = Plan { op: "promote", slot: "main".into(), version: version.to_owned(), services: live_services(&slots::merge_flags(&disk.flags), admin, blog) };
     if !slots::validate_exec(&plan) {
         return Promoted::Refused(format!("{version} is not a version the runner takes"));
@@ -1579,7 +1730,7 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     }
     if !status.success() {
         log::warn!("slot-apply {} failed ({}): {}", label, status, tail(&stderr));
-        let error = String::from_utf8_lossy(&stderr).lines().rev().find_map(steps_missed).map_or_else(|| "runner refused".into(), |steps| format!("{MAIN_DONE}{}{MISSED}", steps.join(" ")));
+        let error = String::from_utf8_lossy(&stderr).lines().rev().find_map(steps_missed).map_or_else(|| REFUSED.into(), |steps| format!("{MAIN_DONE}{}{MISSED}", steps.join(" ")));
         return Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": error }))));
     }
     log::info!("slot-apply {} ok in {} ms", label, started.elapsed().as_millis());
@@ -2570,6 +2721,42 @@ mod tests {
         let ok = audit.lines().position(|l| l.contains("\"status\":\"ok\"") && l.contains("\"op\":\"main\""));
         assert!(started.is_some() && started < ok, "the start is audited before the run");
         assert!(state_of(&dir)["current"]["main"].is_null(), "the token's main op still keeps no record");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_token_deploy_of_admin_pays_what_is_owed_unless_it_is_an_older_version() {
+        let dir = test_dir("tokenowed");
+        let debts = json!({ "admin": { "version": "v902", "tries": 4 }, "blog": { "version": "v902", "tries": 1, "at": at_ago(60) } });
+        std::fs::write(dir.join("slot-state.json"), json!({ "owed": debts }).to_string()).unwrap();
+        let (runner, _) = counting_runner(Duration::ZERO).await;
+        let base = listen(app(dir.clone(), &runner)).await;
+        let ctl = ctl(dir.clone(), String::new(), String::new(), String::new(), None, http());
+        for (version, services, want) in [("v901", json!(["admin-web", "admin-api"]), json!({ "admin": "v902", "blog": "v902" })), ("v903", json!(["stats"]), json!({ "admin": "v902", "blog": "v902" })), ("v903", json!(["admin-api"]), json!({ "blog": "v902" }))] {
+            let (status, _) = post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "main", "version": version, "services": services })).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(ctl.live_status()["owed"], want, "{version} {services}");
+        }
+        assert_eq!(ctl.with_owed(false, false, "v954", chrono::Utc::now()), (false, true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_state_file_from_an_older_or_a_newer_stats_is_read_and_owes_nothing_by_itself() {
+        let dir = test_dir("owedfile");
+        let ctl = ctl(dir.clone(), String::new(), String::new(), String::new(), None, http());
+        let failed = json!({ "action": "failed", "version": "v954", "from": "v953", "services": ["frontend", "admin-web", "admin-api", "blog"] });
+        for owed in [None, Some(json!(null)), Some(json!(["admin"])), Some(json!({ "admin": 3 })), Some(json!({}))] {
+            let mut file = json!({ "live": failed, "live_top": "v954", "current": { "main": { "version": "v954", "by": "auto", "at": "" } } });
+            if let Some(owed) = &owed {
+                file["owed"] = owed.clone();
+            }
+            std::fs::write(dir.join("slot-state.json"), file.to_string()).unwrap();
+            assert_eq!(ctl.with_owed(false, false, "v954", chrono::Utc::now()), (false, false), "{owed:?}");
+            assert_eq!((ctl.live_state().version.as_str(), ctl.slot_on("main").as_deref()), ("v954", Some("v954")), "{owed:?}");
+        }
+        std::fs::write(dir.join("slot-state.json"), json!({ "live_top": "v954", "from_later": [1], "owed": { "admin": { "version": "v960", "tries": 1, "from_later": true } } }).to_string()).unwrap();
+        assert_eq!((ctl.with_owed(false, false, "v954", chrono::Utc::now()), ctl.load().live_top.as_str()), ((true, false), "v954"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

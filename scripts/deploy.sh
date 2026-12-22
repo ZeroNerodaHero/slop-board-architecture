@@ -26,9 +26,15 @@ locks_deploys() {
   esac
   return 0
 }
+LOCK_WAIT=0
+if [ "${1:-}" = --lock-wait ]; then
+  [[ "${2:-}" =~ ^[0-9]{1,4}$ ]] || die "usage: ./scripts/deploy.sh --lock-wait <seconds> <command>"
+  LOCK_WAIT="$2"
+  shift 2
+fi
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ -z "${DEPLOY_LOCK_HELD:-}" ] && have flock && locks_deploys "$@"; then
   exec 9>"$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.deploy.lock"
-  flock -n 9 || die "another deploy is running (.deploy.lock); try again when it ends"
+  flock -w "$LOCK_WAIT" 9 || die "another deploy is running (.deploy.lock); try again when it ends"
   export DEPLOY_LOCK_HELD=1
 fi
 

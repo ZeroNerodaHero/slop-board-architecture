@@ -205,14 +205,25 @@ prune_edge() {
   [ "${#edge[@]}" -eq 0 ] || ./scripts/deploy.sh prune >/dev/null 2>&1 || true
 }
 
+lock_wait() {
+  local left=1200
+  if [[ "${SLOT_STOP_AT:-}" =~ ^[1-9][0-9]{0,11}$ ]]; then
+    left=$((SLOT_STOP_AT - $(date +%s)))
+  fi
+  left=$(((left - 600) / 2))
+  [ "$left" -le 300 ] || left=300
+  [ "$left" -ge 0 ] || left=0
+  printf '%s' "$left"
+}
+
 side_steps() {
-  local what="$1" run="$2"
+  local what="$1" run="$2./scripts/deploy.sh --lock-wait $(lock_wait)"
   if [ "$rollback" = 1 ]; then
-    printf '%s./scripts/deploy.sh %s rollback %q' "$run" "$what" "$version"
+    printf '%s./scripts/deploy.sh %s rollback %q' "$2" "$what" "$version"
   elif [ -n "$from" ]; then
-    printf '%s./scripts/deploy.sh %s keep %q && %s./scripts/deploy.sh %s deploy' "$run" "$what" "$from" "$run" "$what"
+    printf '%s %s keep %q && %s %s deploy' "$run" "$what" "$from" "$run" "$what"
   else
-    printf '%s./scripts/deploy.sh %s deploy' "$run" "$what"
+    printf '%s %s deploy' "$run" "$what"
   fi
 }
 

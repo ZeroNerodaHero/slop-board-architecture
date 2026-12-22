@@ -3059,10 +3059,11 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
         app.slots.audit_live("hold", &version, "held", &detail);
         return (format!("held {version} ({detail}) until someone promotes it"), version, from, false);
     }
-    let services = app.slots.live_plan(diff.admin, diff.blog);
+    let (admin, blog) = app.slots.with_owed(diff.admin, diff.blog, &from, now);
+    let services = app.slots.live_plan(admin, blog);
     app.slots.write_live(live_record("started", &version, &from, "", services.clone(), ("", "")));
     let _checking = app.slots.checking_live();
-    match crate::slot_ctl::run_live(&app.slots, &version, &from, diff.admin, diff.blog, false).await {
+    match crate::slot_ctl::run_live(&app.slots, &version, &from, admin, blog, false).await {
         Promoted::Busy => {
             app.slots.write_live(state);
             return (format!("runner busy, {version} waits"), version, from, false);
@@ -5357,6 +5358,221 @@ mod tests {
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
         posts.lock().unwrap().clone()
+    }
+
+    async fn next_live(app: &App, fake: &Arc<std::sync::Mutex<FakeSite>>, version: &str, path: &str, answer: Option<(bool, u16, u64)>) -> Vec<String> {
+        {
+            let mut f = fake.lock().unwrap();
+            f.beta = version.into();
+            f.files = vec![file(path, "modified")];
+            f.answers.extend(answer);
+            f.refusal = Some(if path.starts_with("blog/") { "the main deploy is done but blog did not deploy" } else { "the main deploy is done but admin did not deploy" });
+            f.runs.clear();
+        }
+        app.slots.put_on_for_test(crate::slot_ctl::FOLLOWER, version);
+        live_tick(app, &mut ready(version)).await;
+        fake.lock().unwrap().runs.first().map(sent_services).unwrap_or_default()
+    }
+
+    async fn refused_live(app: &App, fake: &Arc<std::sync::Mutex<FakeSite>>, version: &str, moved: bool) -> Vec<String> {
+        {
+            let mut f = fake.lock().unwrap();
+            f.beta = version.into();
+            f.files = vec![file("api/src/main.rs", "modified")];
+            f.answers.push_back((moved, 503, 0));
+            f.refusal = None;
+            f.runs.clear();
+        }
+        app.slots.put_on_for_test(crate::slot_ctl::FOLLOWER, version);
+        live_tick(app, &mut ready(version)).await;
+        fake.lock().unwrap().runs.first().map(sent_services).unwrap_or_default()
+    }
+
+    const STEP_FAILED: Option<(bool, u16, u64)> = Some((true, 503, 0));
+
+    #[tokio::test]
+    async fn an_admin_or_blog_step_that_failed_goes_again_with_the_next_version_until_it_works() {
+        for (path, service) in [(ADMIN, "admin-web"), ("blog/web/index.html", "blog")] {
+            let fake = site("v902", "v901");
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = live_app(&fake, &base, &format!("owed-{service}"));
+            let sent = next_live(&app, &fake, "v902", path, STEP_FAILED).await;
+            assert!(sent.contains(&service.to_owned()), "{sent:?}");
+            assert_eq!(app.slots.live_status()["last"]["action"].as_str(), Some("failed"));
+            assert_eq!(fake.lock().unwrap().live, "v902", "the main site is on the new version");
+            let sent = next_live(&app, &fake, "v903", API, None).await;
+            assert!(sent.contains(&service.to_owned()), "v903 was sent with {sent:?}, {service} stays on v901");
+            assert!(!sent.contains(&"blog".to_owned()) || !sent.contains(&"admin-web".to_owned()), "only the owed one: {sent:?}");
+            let sent = next_live(&app, &fake, "v904", API, None).await;
+            assert!(!sent.is_empty() && !sent.contains(&service.to_owned()), "it worked with v903, v904 was sent with {sent:?}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    fn owed(app: &App) -> Value {
+        app.slots.live_status()["owed"].clone()
+    }
+
+    const ADMIN: &str = "admin/web/Caddyfile";
+    const API: &str = "api/src/main.rs";
+
+    #[tokio::test]
+    async fn an_owed_step_that_keeps_failing_lets_live_move_and_then_goes_once_a_day_until_admin_changes() {
+        let fake = site("v902", "v901");
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "owed-cap");
+        let mut with_admin = vec![];
+        for n in 902..908 {
+            let version = format!("v{n}");
+            let path = if n == 902 { ADMIN } else { API };
+            let sent = next_live(&app, &fake, &version, path, if n < 906 { STEP_FAILED } else { None }).await;
+            with_admin.push(sent.contains(&"admin-web".to_owned()));
+            assert_eq!(fake.lock().unwrap().live, version, "live moves on");
+            live_tick(&app, &mut ready(&version)).await;
+            assert_eq!(fake.lock().unwrap().runs.len(), 1, "one run per version");
+        }
+        assert_eq!(with_admin, [true, true, true, true, false, false]);
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("current v907, beta v907 is not newer"));
+        assert_eq!(owed(&app), json!({ "admin": "v902" }), "it stays on record");
+        assert_eq!(app.slots.with_owed(false, false, "v907", Utc::now() + TimeDelta::hours(23)), (false, false));
+        assert_eq!(app.slots.with_owed(false, false, "v907", Utc::now() + TimeDelta::hours(25)), (true, false));
+        assert!(next_live(&app, &fake, "v908", ADMIN, STEP_FAILED).await.contains(&"admin-web".to_owned()));
+        assert!(next_live(&app, &fake, "v909", API, None).await.contains(&"admin-web".to_owned()), "a new change gets its own tries");
+        assert_eq!(owed(&app), json!({}));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn tries_count_while_versions_are_rolled_back_and_a_daily_try_is_kept_until_admin_ran() {
+        let fake = site("v902", "v901");
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "owed-daily");
+        next_live(&app, &fake, "v902", ADMIN, STEP_FAILED).await;
+        fake.lock().unwrap().news_down = true;
+        let mut with_admin = vec![];
+        for n in 903..908 {
+            with_admin.push(next_live(&app, &fake, &format!("v{n}"), API, if n < 906 { STEP_FAILED } else { None }).await.contains(&"admin-web".to_owned()));
+            assert_eq!(fake.lock().unwrap().live, "v902", "v{n} is rolled back");
+        }
+        assert_eq!(with_admin, [true, true, true, false, false]);
+        fake.lock().unwrap().news_down = false;
+        app.slots.owed_a_day_ago_for_test("admin");
+        assert!(refused_live(&app, &fake, "v908", false).await.contains(&"admin-web".to_owned()));
+        assert!(next_live(&app, &fake, "v909", API, STEP_FAILED).await.contains(&"admin-web".to_owned()), "v908 stopped before admin");
+        assert!(!next_live(&app, &fake, "v910", API, None).await.contains(&"admin-web".to_owned()), "that was today's try");
+        app.slots.owed_a_day_ago_for_test("admin");
+        assert!(next_live(&app, &fake, "v911", API, None).await.contains(&"admin-web".to_owned()));
+        assert_eq!(owed(&app), json!({}));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn only_the_step_the_runner_names_is_owed() {
+        let fake = site("v902", "v901");
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "owed-named");
+        next_live(&app, &fake, "v902", ADMIN, None).await;
+        for (version, said, want) in [("v903", "the main deploy is done but cache did not deploy", json!({})), ("v904", "the main deploy is done but cache blog did not deploy", json!({ "blog": "v904" }))] {
+            {
+                let mut f = fake.lock().unwrap();
+                f.beta = version.into();
+                f.files = vec![file(ADMIN, "modified"), file("blog/web/index.html", "modified")];
+                f.answers.push_back((true, 503, 0));
+                f.refusal = Some(said);
+            }
+            app.slots.put_on_for_test(crate::slot_ctl::FOLLOWER, version);
+            live_tick(&app, &mut ready(version)).await;
+            assert_eq!(owed(&app), want, "{said}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_run_that_never_got_to_admin_uses_up_no_try() {
+        let fake = site("v902", "v901");
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "owed-main-first");
+        next_live(&app, &fake, "v902", ADMIN, STEP_FAILED).await;
+        for n in 903..909 {
+            let moved = n % 2 == 0;
+            let sent = refused_live(&app, &fake, &format!("v{n}"), moved).await;
+            assert!(sent.contains(&"admin-web".to_owned()), "v{n}: {sent:?}");
+        }
+        assert!(next_live(&app, &fake, "v909", API, None).await.contains(&"admin-web".to_owned()));
+        assert_eq!(owed(&app), json!({}));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_rollback_leaves_no_new_debt_and_does_not_take_an_owed_step_back() {
+        let fake = site("v902", "v901");
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "owed-back");
+        let pages = |down: bool| fake.lock().unwrap().news_down = down;
+        let sent_back = || sent_services(fake.lock().unwrap().runs.last().unwrap()).contains(&"admin-web".to_owned());
+        pages(true);
+        assert!(next_live(&app, &fake, "v902", ADMIN, None).await.contains(&"admin-web".to_owned()));
+        assert!(sent_back());
+        assert_eq!((fake.lock().unwrap().live.clone(), owed(&app)), ("v901".to_owned(), json!({})), "admin is back on v901 with the rest");
+        pages(false);
+        assert!(!next_live(&app, &fake, "v903", API, None).await.contains(&"admin-web".to_owned()), "the admin change was taken out again");
+
+        next_live(&app, &fake, "v904", ADMIN, STEP_FAILED).await;
+        pages(true);
+        assert!(next_live(&app, &fake, "v905", API, None).await.contains(&"admin-web".to_owned()));
+        assert_eq!(fake.lock().unwrap().runs.len(), 2);
+        assert!(!sent_back(), "admin is the same in v904 and v905, so it stays");
+        assert_eq!((fake.lock().unwrap().live.clone(), owed(&app)), ("v904".to_owned(), json!({})));
+        pages(false);
+        assert!(!next_live(&app, &fake, "v906", API, None).await.contains(&"admin-web".to_owned()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_rollback_that_missed_admin_leaves_it_owed_also_after_the_next_rollback() {
+        let fake = site("v902", "v901");
+        {
+            let mut f = fake.lock().unwrap();
+            f.news_down = true;
+            f.answers.push_back((true, 200, 0));
+        }
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "owed-missed-back");
+        next_live(&app, &fake, "v902", ADMIN, STEP_FAILED).await;
+        assert_eq!(app.slots.live_status()["last"]["action"].as_str(), Some("rolled back"));
+        assert_eq!((fake.lock().unwrap().live.clone(), owed(&app)), ("v901".to_owned(), json!({ "admin": "v902" })));
+        next_live(&app, &fake, "v903", ADMIN, None).await;
+        assert_eq!(app.slots.live_status()["last"]["action"].as_str(), Some("rolled back"));
+        assert_eq!(owed(&app), json!({ "admin": "v901" }), "what was kept for v901 may be v902");
+        fake.lock().unwrap().news_down = false;
+        assert!(next_live(&app, &fake, "v904", API, None).await.contains(&"admin-web".to_owned()), "the admin change was taken out again");
+        assert_eq!(owed(&app), json!({}));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_busy_runner_or_a_stats_restart_keeps_what_is_owed() {
+        let fake = site("v902", "v901");
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = live_app(&fake, &base, "owed-busy");
+        next_live(&app, &fake, "v902", ADMIN, Some((false, 423, 0))).await;
+        assert_eq!(owed(&app), json!({}), "nothing ran");
+        next_live(&app, &fake, "v902", ADMIN, STEP_FAILED).await;
+        for _ in 0..6 {
+            next_live(&app, &fake, "v903", API, Some((false, 423, 0))).await;
+        }
+        assert_eq!((fake.lock().unwrap().runs.len(), owed(&app)), (0, json!({ "admin": "v902" })), "busy answers use up no tries");
+
+        fake.lock().unwrap().answers.push_back((true, 200, 60_000));
+        let cut = tokio::time::timeout(Duration::from_millis(300), next_live(&app, &fake, "v903", API, None)).await;
+        assert!(cut.is_err());
+        let mut again = live_app(&fake, &base, "owed-busy-spare").0;
+        again.slots = crate::slot_ctl::ctl(dir.clone(), DEPLOY_TOKEN.into(), format!("{base}/run"), "runner-token-0123456789abcdef0123".into(), None, quick(false));
+        fake.lock().unwrap().live = "v903".into();
+        assert_eq!(owed(&again), json!({ "admin": "v902" }), "nobody saw how v903 ended");
+        assert!(next_live(&again, &fake, "v904", API, None).await.contains(&"admin-web".to_owned()));
+        assert_eq!(owed(&again), json!({}));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
