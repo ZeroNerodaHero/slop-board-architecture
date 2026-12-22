@@ -273,6 +273,12 @@ copies the s3 data. When the main dump itself fails, the older partial folder st
 power loss) leaves a hidden `.<date>.part` instead, which nothing removes.
 `test/edge/backup-partial-test.sh` checks this.
 
+A run that takes longer than an hour (`SLOP_BACKUP_LIMIT`, `0` for no limit) is stopped with everything it started and
+ends like any other stopped run, with exit 124, so the service shows `failed` and the next night runs. A backup that is
+already whole when the hour is up is still put in place. A run that ignores the stop for a minute is killed (137). The
+limit is in the script: `slop-backup.service` and `slop-backup.timer` were made by hand on the edge and are not in the
+repo. `test/fleet/backup-limit-test.sh` checks this.
+
 Restore on a fresh node:
 
 ```

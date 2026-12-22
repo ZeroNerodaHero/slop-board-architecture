@@ -3,6 +3,7 @@ set -euo pipefail
 
 HOST="${SLOP_BACKUP_HOST:-thinkpad}"
 DIR="${SLOP_BACKUP_DIR:-/srv/backups}"
+LIMIT="${SLOP_BACKUP_LIMIT:-1h}"
 KEEP_DAYS="${SLOP_BACKUP_KEEP_DAYS:-14}"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 "$HOST")
 
@@ -28,6 +29,7 @@ pull a backup of the data node (database, debug and blog databases, s3 bucket) o
 
   ./scripts/backup-pull.sh          one backup into $DIR/<date>, keeps $KEEP_DAYS days
   SLOP_BACKUP_HOST=thinkpad         ssh host of the data node (its user runs sudo docker without a password)
+  SLOP_BACKUP_LIMIT=1h              a run that takes longer is stopped and fails
   SLOP_BACKUP_DIR=/srv/backups      where backups go
 
 if it stops after the nodentity dump, the finished dumps stay in $DIR/partial-<date>, latest does not move and it exits non-zero
@@ -38,6 +40,11 @@ USAGE
 esac
 
 mkdir -p "$DIR"
+if [ -z "${SLOP_BACKUP_LIMITED:-}" ] && command -v timeout >/dev/null 2>&1; then
+  export SLOP_BACKUP_LIMITED=1
+  exec timeout -v -k 1m "$LIMIT" bash "$0" </dev/null
+fi
+trap 'trap "" TERM INT HUP; exit 143' TERM INT HUP
 stamp="$(date +%Y%m%d-%H%M%S)"
 part="$DIR/.$stamp.part"
 
@@ -78,6 +85,7 @@ drop_older_partials
 gzip -t "$part/unfinished-s3.tar.gz" || die "s3.tar.gz is broken"
 mv "$part/unfinished-s3.tar.gz" "$part/s3.tar.gz"
 
+trap '' TERM INT HUP
 trap - EXIT
 mv "$part" "$DIR/$stamp"
 ln -sfn "$DIR/$stamp" "$DIR/latest"
