@@ -43,6 +43,8 @@ export interface Thread {
   lines: DmLine[];
   loaded: boolean;
   start: boolean;
+  heard?: number;
+  seam?: number;
   shield?: DmShield;
   keys?: DmKeys;
   keysChanged?: boolean;
@@ -88,6 +90,7 @@ export const dmNoticeAtom = atom<DmNotice | null>(null);
 export const dmPromptAtom = atom<Record<string, DmPrompt>>({});
 
 export const dmResultsAtom = atom<{ name: string; query: string; lines: DmLine[] } | null>(null);
+export const dmReadingAtom = atom<string | null>(null);
 export const dmJumpAtom = atom<{ name: string; id: number; n: number } | null>(null);
 let jumps = 0;
 let asks = 0;
@@ -95,6 +98,7 @@ let asks = 0;
 let restoredFor: string | null = null;
 
 const loading = new Set<string>();
+let links = 0;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function find(name: string): Dm | undefined {
@@ -336,24 +340,42 @@ export async function loadThread(name: string): Promise<void> {
   await fetchThread(name);
 }
 
+const lastHeard = (thread: Thread | undefined) => thread?.seam ?? thread?.heard;
+
 async function fetchThread(name: string): Promise<void> {
   if (loading.has(name)) return;
   const me = store.get(meAtom);
+  const link = links;
+  const held = (store.get(dmThreadsAtom)[name]?.lines ?? []).map((l) => l.id);
   loading.add(name);
   if (store.get(dmThreadsAtom)[name]?.failed) patchThread(name, { failed: false });
   try {
     const answer = await api.dmThread(name);
-    const lines = answer.lines.map(lineOf);
+    let lines = answer.lines.map(lineOf);
+    let whole = lines.length < PAGE;
     if (store.get(meAtom) !== me) return;
+    const apart = () => !whole && lines[0]!.id > (lastHeard(store.get(dmThreadsAtom)[name]) ?? Infinity);
+    while (apart() && store.get(dmReadingAtom) === name) {
+      const older = (await api.dmThread(name, lines[0]!.id)).lines.map(lineOf);
+      if (store.get(meAtom) !== me) return;
+      whole = older.length < PAGE;
+      lines = [...older, ...lines];
+    }
+    const from = apart() ? lines[0]!.id : 0;
+    const early = link !== links;
     setThread(name, (prev) => ({
       ...prev,
-      lines: merge(prev?.lines ?? [], lines),
-      loaded: true,
-      start: lines.length < PAGE,
+      lines: merge((prev?.lines ?? []).filter((l) => l.id >= from), lines),
+      loaded: !early,
+      start: whole,
       failed: false,
+      heard: Math.max(prev?.heard ?? 0, lines.at(-1)?.id ?? 0),
+      seam: early ? prev?.seam : undefined,
       ...(answer.shield ? { shield: answer.shield } : {}),
       ...(answer.keys ? { keys: answer.keys } : {})
     }));
+    const there = new Set(lines.map((l) => l.id));
+    for (const id of held) if (!there.has(id) && (whole || id >= lines[0]!.id)) dropDmLine(name, id);
     if (answer.keys) void checkPeerKey(name, answer.keys.them);
     openThread(name);
     if (viewing(name)) markRead(name);
@@ -363,8 +385,13 @@ async function fetchThread(name: string): Promise<void> {
     const failed = store.get(dmThreadsAtom)[name];
     if (failed?.loaded || failed?.lines.length) showDmNotice(`could not load the chat: ${messageOf(err)}`);
   } finally {
-    loading.delete(name);
+    doneLoading(name, link);
   }
+}
+
+function doneLoading(name: string, link: number) {
+  loading.delete(name);
+  if (link !== links && store.get(dmActiveAtom) === name) void loadThread(name);
 }
 
 export async function loadOlderDm(name: string): Promise<boolean> {
@@ -372,23 +399,30 @@ export async function loadOlderDm(name: string): Promise<boolean> {
   const oldest = thread?.lines[0];
   if (!thread?.loaded || thread.start || !oldest || loading.has(name)) return false;
   const me = store.get(meAtom);
+  const link = links;
   loading.add(name);
   try {
     const lines = (await api.dmThread(name, oldest.id)).lines.map(lineOf);
     if (store.get(meAtom) !== me) return false;
-    setThread(name, (prev) => ({ ...prev, lines: merge(lines, prev?.lines ?? []), loaded: true, start: lines.length < PAGE }));
+    setThread(name, (prev) => ({ ...prev, lines: merge(lines, prev?.lines ?? []), loaded: prev?.loaded ?? false, start: lines.length < PAGE }));
     openThread(name);
     return lines.length > 0;
   } catch (err) {
     showDmNotice(`could not load older lines: ${messageOf(err)}`);
     return false;
   } finally {
-    loading.delete(name);
+    doneLoading(name, link);
   }
 }
 
-export function append(name: string, line: DmLine) {
-  setThread(name, (prev) => ({ ...prev, lines: merge(prev?.lines ?? [], [line]), loaded: prev?.loaded ?? false, start: prev?.start ?? false }));
+export function append(name: string, line: DmLine, heard = 0) {
+  setThread(name, (prev) => ({
+    ...prev,
+    lines: merge(prev?.lines ?? [], [line]),
+    loaded: prev?.loaded ?? false,
+    start: prev?.start ?? false,
+    ...(heard > (prev?.heard ?? 0) ? { heard } : {})
+  }));
 }
 
 export async function sendMascot(name: string, mascot: Mascot): Promise<string | null> {
@@ -969,7 +1003,7 @@ function arrived(frame: {
     void loadDms();
   }
   const line = lineOf(frame);
-  append(peer, line);
+  append(peer, line, line.id);
   if (line.notice === 'shield_on' || line.notice === 'shield_off') patchShield(peer, { on: line.notice === 'shield_on', by: line.from, at: line.at });
   if (line.sealed) openThread(peer);
   if (frame.from === me) return;
@@ -1031,8 +1065,9 @@ onEvents((event) => {
     if (event.phase !== 'open') return;
     if (linkWasOpen && store.get(meAtom)) {
       void loadDms();
+      links++;
       const threads = store.get(dmThreadsAtom);
-      store.set(dmThreadsAtom, Object.fromEntries(Object.entries(threads).map(([name, t]) => [name, { ...t, loaded: false }])));
+      store.set(dmThreadsAtom, Object.fromEntries(Object.entries(threads).map(([name, t]) => [name, { ...t, loaded: false, seam: lastHeard(t) ?? 0 }])));
       const active = store.get(dmActiveAtom);
       if (active) void loadThread(active);
     }

@@ -73,7 +73,9 @@ import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
+import { backTo, type Place, placeIn } from '@/infra/keep-place';
 import { keepFocus, userScrolling, watchScrollIntent } from '@/infra/keyboard';
+import { store } from '@/infra/store';
 import { cn } from '@/utils/cn';
 
 const PEEK_MS = 300;
@@ -648,6 +650,7 @@ const ChatLog = memo(function ChatLog({
   const unhook = useRef<(() => void) | null>(null);
   const aim = useRef<string | null>(null);
   const aimTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const kept = useRef<Place | null>(null);
   const lastTop = useRef(0);
   const snapFrame = useRef(0);
   const touch = useTouchChat();
@@ -837,6 +840,35 @@ const ChatLog = memo(function ChatLog({
       list.style.transform = '';
     };
   }, [pre]);
+
+  useEffect(
+    () =>
+      store.sub(room.droppedAtom, () => {
+        const el = scroller.current;
+        kept.current = el && !following.current && !aim.current ? placeIn(el) : null;
+      }),
+    [room]
+  );
+
+  useLayoutEffect(() => {
+    const place = kept.current;
+    const el = scroller.current;
+    kept.current = null;
+    if (!place || !el) return;
+    let frame = 0;
+    const moved = new MutationObserver(() => backTo(el, place));
+    const fix = (passes: number) => {
+      backTo(el, place);
+      if (passes > 0) frame = requestAnimationFrame(() => fix(passes - 1));
+      else moved.disconnect();
+    };
+    moved.observe(el, { attributes: true, childList: true, subtree: true });
+    fix(4);
+    return () => {
+      cancelAnimationFrame(frame);
+      moved.disconnect();
+    };
+  }, [lines]);
 
   useEffect(() => {
     const plan = room.takeScrollPlan();

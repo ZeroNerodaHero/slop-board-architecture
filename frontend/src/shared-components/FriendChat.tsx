@@ -52,6 +52,7 @@ import {
   dmOpenAtom,
   dmPlace,
   dmPromptAtom,
+  dmReadingAtom,
   dmResultsAtom,
   dmSign,
   dmThreadsAtom,
@@ -144,6 +145,7 @@ import { SealedMedia } from '@/shared-components/shield/SealedMedia';
 import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
 import { SealedRaw } from '@/shared-components/shield/SealedRaw';
 import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
+import { backTo, type Place, placeIn } from '@/infra/keep-place';
 import { cantGrab } from '@/infra/modal-guard';
 
 type DmFailed = FailedLine<DmLine>;
@@ -917,6 +919,7 @@ export function FriendChat() {
   const [fresh, setFresh] = useState(0);
   const hold = useRef(0);
   const prepending = useRef(false);
+  const anchor = useRef<Place>([]);
   const sentJump = useRef<string | null>(null);
   const shownThread = useRef<string | undefined>(undefined);
   const oldestShown = useRef<number | undefined>(undefined);
@@ -1127,6 +1130,12 @@ export function FriendChat() {
     oldestShown.current = oldest;
   }, [lines.length, name, open]);
 
+  const held = thread?.lines;
+  useLayoutEffect(() => {
+    if (log.current && !stuck.current) backTo(log.current, anchor.current);
+    anchor.current = [];
+  }, [held]);
+
   useLayoutEffect(() => {
     const el = log.current;
     if (!el || !jump || jump.name !== name || jump.n === jumped.current) return;
@@ -1144,6 +1153,20 @@ export function FriendChat() {
   }, [searching]);
 
   useBottomPin(log, stuck, `${name}:${open}`);
+
+  useEffect(
+    () =>
+      store.sub(dmThreadsAtom, () => {
+        anchor.current = log.current && !stuck.current ? placeIn(log.current) : [];
+      }),
+    []
+  );
+
+  const reading = open && paused && name ? name : null;
+  useEffect(() => {
+    store.set(dmReadingAtom, reading);
+    return () => store.set(dmReadingAtom, null);
+  }, [reading]);
 
   const touch = useTouchChat();
   const logGap = useCallback(() => {
