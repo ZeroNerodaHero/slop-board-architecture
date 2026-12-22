@@ -8,6 +8,19 @@ SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 "$HOST")
 
 die() { printf 'backup-pull: %s\n' "$*" >&2; exit 1; }
 
+has_db() {
+  local answer try
+  for try in 1 2 3; do
+    [ "$try" = 1 ] || sleep 10
+    answer="$("${SSH[@]}" "sudo docker exec database psql -U nodentity -d nodentity -tAc \"SELECT count(*) FROM pg_database WHERE datname = '$1'\"")" || continue
+    case "$answer" in
+      1) return 0 ;;
+      0) return 1 ;;
+    esac
+  done
+  die "could not find out if the $1 database exists"
+}
+
 case "${1:-}" in
   -h|--help)
     cat <<USAGE
@@ -31,10 +44,10 @@ trap 'rm -rf "$part"' EXIT
 
 "${SSH[@]}" 'sudo docker exec database pg_dump -U nodentity -Fc nodentity' > "$part/nodentity.dump" || die "pg_dump nodentity failed"
 [ "$(head -c 5 "$part/nodentity.dump")" = PGDMP ] || die "nodentity.dump is not a postgres dump"
-if "${SSH[@]}" 'sudo docker exec database psql -U nodentity -d nodentity -tAc "SELECT 1 FROM pg_database WHERE datname = '"'"'debug'"'"'"' | grep -q 1; then
+if has_db debug; then
   "${SSH[@]}" 'sudo docker exec database pg_dump -U nodentity -Fc debug' > "$part/debug.dump" || die "pg_dump debug failed"
 fi
-if "${SSH[@]}" 'sudo docker exec database psql -U nodentity -d nodentity -tAc "SELECT 1 FROM pg_database WHERE datname = '"'"'blog'"'"'"' | grep -q 1; then
+if has_db blog; then
   "${SSH[@]}" 'sudo docker exec database pg_dump -U nodentity -Fc blog' > "$part/blog.dump" || die "pg_dump blog failed"
 fi
 "${SSH[@]}" 'sudo docker exec s3 tar -C /data -cf - .' | gzip -1 > "$part/s3.tar.gz" || die "copying the s3 data failed"

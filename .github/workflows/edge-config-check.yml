@@ -8,6 +8,7 @@ on:
       - 'frontend/edge-cache/**'
       - 'fleet/edge.yml'
       - 'scripts/deploy.sh'
+      - 'scripts/backup-pull.sh'
       - 'test/edge/**'
       - 'test/fleet/edge-cache-sync-test.sh'
       - '.github/workflows/edge-config-check.yml'
@@ -19,6 +20,7 @@ on:
       - 'frontend/edge-cache/**'
       - 'fleet/edge.yml'
       - 'scripts/deploy.sh'
+      - 'scripts/backup-pull.sh'
       - 'test/edge/**'
       - 'test/fleet/edge-cache-sync-test.sh'
       - '.github/workflows/edge-config-check.yml'
@@ -37,5 +39,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - run: bash test/fleet/edge-cache-sync-test.sh
+
+      - run: bash test/edge/backup-dbs-test.sh
 
       - run: bash test/edge/edge-config-test.sh

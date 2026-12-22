@@ -261,7 +261,9 @@ the node as `wg-gcp` until GCP is gone: `sudo systemctl disable --now wg-quick@w
 
 `slop-backup.timer` on the edge (03:17 America/Chicago, `systemctl list-timers slop-backup.timer`)
 runs `scripts/backup-pull.sh` as `debian`. It pulls `nodentity.dump`, `debug.dump` (pg_dump `-Fc`) and `s3.tar.gz` into `/srv/backups/<date>`, keeps
-14 days, `/srv/backups/latest` is the newest. Restore on a fresh node:
+14 days, `/srv/backups/latest` is the newest. The `debug` and `blog` databases are skipped only when the node
+answers that they do not exist. When the question itself fails three times, 10 seconds apart, the run fails and
+`latest` stays where it was. `test/edge/backup-dbs-test.sh` checks this. Restore on a fresh node:
 
 ```
 cat nodentity.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d nodentity --clean --if-exists'
