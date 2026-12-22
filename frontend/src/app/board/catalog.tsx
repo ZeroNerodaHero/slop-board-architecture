@@ -127,7 +127,7 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
             </span>
           </Tooltip>
         )}
-        <span>{card.subject}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{card.subject}</span>
       </span>
       {lines.length > 0 && (
         <span className="mt-0.5 block max-h-[4.8em] overflow-hidden text-xs leading-[1.2] text-textPrimary">
