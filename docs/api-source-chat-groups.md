@@ -8,7 +8,8 @@ The about files (docs/about.md) and the html cleaner the about blocks share. A p
 clip or a track goes up on its own (`PUT /api/users/<name>/about-file?type=`) and a block
 names it by id; `GET /api/users/<name>/about-file/<id>` serves its bytes from the bucket,
 cached for a year. The kind is sniffed from the bytes (`sniffed`, `sniff_file`), not trusted
-from the name, and every upload goes through image moderation. A name has `FILES_MAX` files.
+from the name, and every upload goes through image moderation. A name has `FILES_MAX` files
+in use, and `FILES_STORED_MAX` with the unused ones that are kept a day for the editor's undo.
 
 `const MAX_IMAGE`, `MAX_VIDEO`, `MAX_SOUND`: A picture 2 MB, a clip 12 MB, a track 8 MB.
 
