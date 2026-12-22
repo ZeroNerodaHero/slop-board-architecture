@@ -188,7 +188,7 @@ if [ "${#edge[@]}" -gt 0 ]; then
   want=()
   case "$seen" in *" frontend "*) want+=(pages) ;; esac
   case "$seen" in *" api "*|*" stats "*) want+=(api) ;; esac
-  prefetch ${want[@]+"${want[@]}"} &
+  prefetch ${want[@]+"${want[@]}"} 9>&- &
   prefetching=$!
 fi
 pulled=0
