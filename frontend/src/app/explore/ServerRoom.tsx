@@ -664,6 +664,10 @@ export function ServerPage({ server }: { server: string }) {
     else store.set(channelRenamedAtom, null);
   }, [renamed, channel]);
 
+  const [manageUp, setManageUp] = useState(false);
+  const manageStays = managing && (found || manageUp);
+  if (manageUp !== manageStays) setManageUp(manageStays);
+
   const missing = room !== null && !found;
   const wasMissing = useRef(false);
   useEffect(() => {
@@ -1121,13 +1125,13 @@ export function ServerPage({ server }: { server: string }) {
               )}
             </SwipeDrawer>
           )}
-          {managing && <ManageDialog server={server} channel={channel} room={room} me={me ?? null} onClose={() => setManaging(false)} />}
           {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
           {addingVoice && <ChannelDialog server={server} channels={room.channels ?? []} kind="voice" onClose={() => setAddingVoice(false)} />}
           {editingVoice && <ChannelDialog server={server} channels={room.channels ?? []} editing={editingVoice} onClose={() => setEditingVoice(null)} />}
           <GroupModHost server={server} />
         </>
       )}
+      {manageStays && <ManageDialog server={server} channel={channel} room={room} me={me ?? null} onClose={() => setManaging(false)} />}
     </PageFrame>
   );
   return mobile ? <div className={PHONE_SHELL}>{page}</div> : page;
