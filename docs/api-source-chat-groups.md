@@ -202,11 +202,14 @@ one, but waits on its roles' like anyone. The pictures must be ones the api kept
 then the line and the room's ttl in one atomic round trip (a room whose first line landed
 but whose expire did not would otherwise live forever), and the row for history on its own
 task. A reply's line must be in the same room (`reply_to`). `Err` is what the socket hears,
-and the line is not kept.
+and the line is not kept. The channel is held while redis takes the line (set_aside.rs `hold`, by the
+`uid` read with the membership), so a rename waits for the line or the line for the rename: it lands in the
+channel's stream under the name it has then, and is refused when the channel is gone.
 
 `pub`: A line out of a room for good (group_mod.rs `delete_message`): out of redis and postgres,
 its reactions with it (its pictures stay in the bucket), and a `del` into the room's reactions
-stream, which every chat process's reader turns into a `delete` frame for its sockets.
+stream, which every chat process's reader turns into a `delete` frame for its sockets. The caller holds the
+channel (set_aside.rs `hold`), so a rename at the same moment does not bring the line back.
 
 `async fn reply_to`: The line a reply answers, by its id, from this room only: redis while the stream has it, else
 the kept rows (history.rs `line_at`). Another room's id, a junk one, or a line long gone with
@@ -308,6 +311,11 @@ Where the lines of a channel that is gone go: kept, under a room no channel can 
 
 `async fn room_now`: The room a row for channel `uid` belongs in now. It holds the channel's row (`FOR KEY SHARE`), so it
 waits for a rename or a delete under way. The channel's row is locked before its lines, here as in a rename and a delete.
+
+`async fn hold`: A channel by its `uid`, held the same way until `Held.tx` ends, with the room it is now; None when it
+is gone. Whatever is written by room name goes inside it: a line (chat.rs `accept`), a reaction (`react`), a deleted
+line (`remove_line`), a hidden link card (unfurl.rs `hide_line`). Ask only `Held.tx` while it is open, not the pool:
+enough holders waiting for a second connection would wait on each other.
 
 `async fn move_stream`: `RENAMENX`: the stream keeps its expiry and never lands on another one.
 

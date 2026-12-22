@@ -1907,7 +1907,7 @@ async fn member_messages(State(s): State<AppState>, Path((group, name)): Path<(S
 struct Removable {
     group: String,
     channel: String,
-    room: String,
+    held: crate::set_aside::Held,
     id: String,
     line: crate::chat::Line,
 }
@@ -1920,6 +1920,8 @@ async fn removable(s: &AppState, who: &crate::auth::Account, group: &str, channe
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
     }
     let id = crate::history::stream_id(id)?;
+    let uid: Option<uuid::Uuid> = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&group).bind(&channel).fetch_optional(&s.db).await?;
+    let Some(uid) = uid else { return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel")) };
     let room = format!("{group}/{channel}");
     let mut r = s.redis.clone();
     let Some(line) = crate::history::line_at(&s.db, &mut r, &room, &id).await? else {
@@ -1936,7 +1938,11 @@ async fn removable(s: &AppState, who: &crate::auth::Account, group: &str, channe
         return Err(no_power());
     }
     paced(s, who.id).await?;
-    Ok(Removable { group, channel, room, id, line })
+    let Some(held) = crate::set_aside::hold(&s.db, uid).await? else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
+    };
+    let channel = held.room.split_once('/').map_or(channel, |(_, name)| name.to_owned());
+    Ok(Removable { group, channel, held, id, line })
 }
 
 async fn sealed_touch(s: &AppState, who: &crate::auth::Account, group: &str, channel: &str, id: i64) -> Result<crate::shield_groups::SealedAt, ApiError> {
@@ -1962,8 +1968,8 @@ async fn hide_embed(State(s): State<AppState>, Path((group, channel, id)): Path<
         log::info!("{}: hid the embed on sealed line {id} in #{} of {}", who.name, at.channel, at.server);
         return Ok(StatusCode::NO_CONTENT);
     }
-    let Removable { group, channel, room, id, line } = removable(&s, &who, &group, &channel, &id).await?;
-    crate::unfurl::hide_line(&s.db, &mut s.redis.clone(), &room, &id).await?;
+    let Removable { group, channel, held, id, line } = removable(&s, &who, &group, &channel, &id).await?;
+    crate::unfurl::hide_line(held, &mut s.redis.clone(), &id).await?;
     log::info!("{}: hid the embed on {}'s line {id} in #{channel} of {group}", who.name, line.from);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1976,15 +1982,15 @@ async fn delete_message(State(s): State<AppState>, Path((group, channel, id)): P
         log::info!("{}: deleted sealed line {id} in #{} of {}", who.name, at.channel, at.server);
         return Ok(StatusCode::NO_CONTENT);
     }
-    let Removable { group, channel, room, id, line } = removable(&s, &who, &group, &channel, &id).await?;
+    let Removable { group, channel, mut held, id, line } = removable(&s, &who, &group, &channel, &id).await?;
     let mut r = s.redis.clone();
     let unpinned = sqlx::query("DELETE FROM channel_pins WHERE server = $1 AND channel = $2 AND message_id = $3")
         .bind(&group)
         .bind(&channel)
         .bind(&id)
-        .execute(&s.db)
+        .execute(&mut *held.tx)
         .await?;
-    crate::chat::remove_line(&s.db, &mut r, &room, &id).await?;
+    crate::chat::remove_line(held, &mut r, &id).await?;
     if unpinned.rows_affected() > 0 {
         groups::tell_channel(&s, &group, &channel, "unpin", json!({ "channel": channel, "id": id })).await;
     }

@@ -78,19 +78,18 @@ async fn lock_line(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, line: &str) -
     Ok(())
 }
 
-pub(crate) async fn set_line(db: &PgPool, room: &str, line: &str, user: Uuid, emoji: &str, on: bool) -> Result<Set, sqlx::Error> {
+pub(crate) async fn set_line_in(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, room: &str, line: &str, user: Uuid, emoji: &str, on: bool) -> Result<Set, sqlx::Error> {
     if !on {
         let gone = sqlx::query("DELETE FROM chat_reactions WHERE channel = $1 AND line_id = $2 AND emoji = $3 AND user_id = $4")
             .bind(room)
             .bind(line)
             .bind(emoji)
             .bind(user)
-            .execute(db)
+            .execute(&mut **tx)
             .await?;
         return Ok(if gone.rows_affected() > 0 { Set::Changed } else { Set::Same });
     }
-    let mut tx = db.begin().await?;
-    lock_line(&mut tx, &format!("{room} {line}")).await?;
+    lock_line(tx, &format!("{room} {line}")).await?;
     let added = sqlx::query(
         "INSERT INTO chat_reactions (channel, line_id, emoji, user_id)
          SELECT $1, $2, $3, $4
@@ -103,9 +102,8 @@ pub(crate) async fn set_line(db: &PgPool, room: &str, line: &str, user: Uuid, em
     .bind(emoji)
     .bind(user)
     .bind(MAX_KINDS)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await?;
     if added.rows_affected() > 0 {
         return Ok(Set::Changed);
     }
@@ -114,9 +112,17 @@ pub(crate) async fn set_line(db: &PgPool, room: &str, line: &str, user: Uuid, em
         .bind(line)
         .bind(emoji)
         .bind(user)
-        .fetch_one(db)
+        .fetch_one(&mut **tx)
         .await?;
     Ok(if mine { Set::Same } else { Set::TooMany })
+}
+
+#[cfg(test)]
+pub(crate) async fn set_line(db: &PgPool, room: &str, line: &str, user: Uuid, emoji: &str, on: bool) -> Result<Set, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let set = set_line_in(&mut tx, room, line, user, emoji, on).await?;
+    tx.commit().await?;
+    Ok(set)
 }
 
 pub(crate) async fn set_dm(db: &PgPool, dm: i64, user: Uuid, emoji: &str, on: bool) -> Result<Set, sqlx::Error> {
