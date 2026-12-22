@@ -20,7 +20,7 @@ import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } 
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import type { SealedState } from '@/infra/shield/dm-logic';
 import { BOX_REST_MS, type BoxedLine, type FailedLine, keepFailed, moveFailed, nextTurn, takeFailed } from '@/infra/failed-lines';
-import { keepKey, letGo, type SendKey, sendKey, takeKey } from '@/infra/send-key';
+import { holdsKey, keepKey, letGo, type SendKey, sendKey, takeKey } from '@/infra/send-key';
 import type { SealedMedia } from '@/infra/shield/inner';
 import type { PictureSizes } from '@/infra/picture-size';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
@@ -147,6 +147,13 @@ export function chars(text: string): number {
 }
 
 const rooms = new Map<string, ChatRoom>();
+const mineIn = new Map<string, Set<string>>();
+
+function mineOf(key: string): Set<string> {
+  let mine = mineIn.get(key);
+  if (!mine) mineIn.set(key, (mine = new Set()));
+  return mine;
+}
 
 function pressChat(topic: string) {
   if (rtHolds(topic)) return;
@@ -224,7 +231,7 @@ export class ChatRoom {
   private inFlight: InFlight[] = [];
   private sent = 0;
   private acked = new Map<string, string>();
-  private mine = new Set<string>();
+  private readonly mine: Set<string>;
   private back: BoxedLine | null = null;
   private sealedOut: InFlight | null = null;
   private still = 0;
@@ -250,6 +257,7 @@ export class ChatRoom {
   constructor(key: string, server: string) {
     this.key = key;
     this.server = server;
+    this.mine = mineOf(key);
     this.bucket = { tokens: CHAT_TIER.burst, at: Date.now() };
     const lines = this.linesAtom;
     const pending = this.pendingAtom;
@@ -340,7 +348,6 @@ export class ChatRoom {
     this.unwatch?.();
     this.unwatch = null;
     if (this.resting) clearTimeout(this.resting);
-    this.mine.clear();
     store.set(this.linesAtom, []);
     store.set(this.loadedAtom, false);
     store.set(this.draftAtom, '');
@@ -630,8 +637,10 @@ export class ChatRoom {
       rtPerfAnswer(key, answer.type === 'ack');
       if (answer.type === 'ack') {
         sending.sent();
-        if (!this.inFlight.includes(sent)) this.reached(sending.key);
-        else if (typeof answer.id === 'string') this.onAck(key, answer.id, typeof answer.text === 'string' ? answer.text : null, answer.again === true);
+        if (!this.inFlight.includes(sent)) {
+          if (typeof answer.id === 'string') this.mine.add(answer.id);
+          this.reached(sending.key);
+        } else if (typeof answer.id === 'string') this.onAck(key, answer.id, typeof answer.text === 'string' ? answer.text : null, answer.again === true);
         return;
       }
       const at = this.inFlight.findIndex((one) => one.key === key);
@@ -839,6 +848,7 @@ export class ChatRoom {
     const echoed = this.inFlight.splice(at, 1)[0]!;
     releaseAttached(echoed);
     this.dropPending(echoed.key);
+    this.dropPosted();
     if (!seen) void this.fillGap();
   }
 
@@ -861,6 +871,7 @@ export class ChatRoom {
       else {
         this.appendLine(line);
         if (sent >= 0) this.toLatest();
+        this.dropPosted();
       }
     } else if (msg.type === 'react' && typeof msg.id === 'string' && typeof msg.emoji === 'string' && typeof msg.who === 'string') {
       this.applyReact(tagged, msg.id, msg.emoji, msg.who, msg.on === true);
@@ -1071,7 +1082,7 @@ export class ChatRoom {
     const box = this.box();
     const key = takeKey(this.key, signOf(back.who, back.place, box));
     this.emptyBox();
-    keepFailed({ ...back, ...box, ...settledAttached(box), key: key ?? crypto.randomUUID(), after: null });
+    keepFailed({ ...back, ...box, ...settledAttached(box), key: key ?? crypto.randomUUID(), after: key ? back.after : null });
   }
 
   private reached(key: string) {
@@ -1091,10 +1102,20 @@ export class ChatRoom {
     return true;
   }
 
+  private dropPosted() {
+    const back = this.back;
+    if (!back) return;
+    const box = this.box();
+    if (!holdsKey(this.key, signOf(back.who, back.place, box), back.key)) return;
+    if (this.arrived({ ...back, ...box, text: trimBlankLines(box.text) })) this.dropBack(back.key);
+  }
+
   private arrived(line: FailedLine): boolean {
     const { after } = line;
     if (!after || this.inFlight.some((one) => one.place === line.place && one.text === line.text)) return false;
-    return this.liveTail().some((said) => !said.sealed && said.from === line.who && !this.mine.has(said.id) && compareIds(said.id, after) > 0 && saidAs(line, said));
+    const posted = this.liveTail().find((said) => !said.sealed && said.from === line.who && !this.mine.has(said.id) && compareIds(said.id, after) > 0 && saidAs(line, said));
+    if (posted) this.mine.add(posted.id);
+    return posted !== undefined;
   }
 
   showChannel(next: string) {
@@ -1139,6 +1160,7 @@ export class ChatRoom {
       this.dropDeleted(name, fresh, asked?.held.get(name));
     }
     store.set(this.loadedAtom, true);
+    this.dropPosted();
     this.sendSince();
   }
 

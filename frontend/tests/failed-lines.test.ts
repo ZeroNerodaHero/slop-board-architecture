@@ -493,6 +493,160 @@ test('a failed line waits out a moment when the page does not know who it is', a
   again()
 })
 
+const cutSaved = async (room: Room, text: string) => {
+  mode = 'mute'
+  await say(room, text)
+  sockets.at(-1)!.answer(said.at(-1)!)
+  sockets.at(-1)!.close()
+  await until(() => store.get(room.draftAtom) === text)
+  mode = 'ok'
+}
+const shown = (room: Room, count: number) => until(() => store.get(room.linesAtom).length === count)
+
+test('a line back in the box goes away once it turns out to be posted', async (t) => {
+  const { room, leave } = await enter()
+  const freed: string[] = []
+  t.mock.method(URL, 'revokeObjectURL', (url: string) => void freed.push(url))
+  attach(room, 'posted')
+  await cutSaved(room, 'saved after all')
+  assert.deepEqual(box(room).pictures, ['posted'])
+  await shown(room, 1)
+  assert.deepEqual(box(room), EMPTY)
+  assert.ok(freed.includes('blob:posted'))
+  await settle(900)
+  assert.deepEqual(box(room), EMPTY)
+  assert.deepEqual(saved('general'), ['saved after all'])
+  leave()
+})
+
+test('a line back in the box goes away when a fresh page holds it', async () => {
+  const { room, leave } = await enter()
+  mode = 'refuse'
+  await say(room, 'on the page')
+  await until(() => store.get(room.draftAtom) === 'on the page')
+  room.seedChannels({ general: [{ id: '9000-0', from: 'ann', text: 'on the page', at: 1, groups: [], images: [] } as never] })
+  assert.deepEqual(box(room), EMPTY)
+  leave()
+})
+
+test('a line changed in the box stays when the first one turns out to be posted', async () => {
+  const { room, leave } = await enter()
+  await cutSaved(room, 'first words')
+  room.setDraft('first words, and more')
+  await shown(room, 1)
+  assert.equal(store.get(room.draftAtom), 'first words, and more')
+  leave()
+})
+
+test('a line typed again in the box stays when the first one turns out to be posted', async () => {
+  const { room, leave } = await enter()
+  await cutSaved(room, 'lol')
+  room.setDraft('')
+  room.setDraft('lol')
+  await shown(room, 1)
+  assert.equal(store.get(room.draftAtom), 'lol')
+  leave()
+})
+
+for (const [what, from, topic] of [
+  ['someone else', 'bob', 'general'],
+  ['the same person in another channel', 'ann', 'side']
+] as const) {
+  test(`a line in the box stays when ${what} says the same`, async () => {
+    const { room, leave } = await enter()
+    mode = 'cut'
+    await say(room, 'hello')
+    await until(() => store.get(room.draftAtom) === 'hello')
+    kept.push({ id: '9000-0', key: 'other', from, text: 'hello', images: [], topic: `chat:${room.server}/${topic}` })
+    mode = 'ok'
+    await ready(room)
+    await settle(50)
+    assert.equal(store.get(room.draftAtom), 'hello')
+    leave()
+  })
+}
+
+test('the same words that did go out leave the failed ones in the box, also after coming back to the group', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  await say(room, 'lol')
+  await say(room, 'lol')
+  const second = { id: '9000-0', key: said[1]!.key, from: 'ann', text: 'lol', images: [], topic: said[1]!.topic }
+  kept.push(second)
+  sockets.at(-1)!.hear({ type: 'ack', rid: said[1]!.rid, id: second.id })
+  await settle()
+  sockets.at(-1)!.line(second)
+  await shown(room, 1)
+  mode = 'ok'
+  room.setDraft('x')
+  sockets.at(-1)!.close()
+  await ready(room)
+  room.setDraft('')
+  await until(() => store.get(room.draftAtom) === 'lol')
+  room.seedChannels({ general: store.get(room.linesAtom) })
+  assert.equal(store.get(room.draftAtom), 'lol')
+  leave()
+  await settle(150)
+  const back = serverChat(room.server)
+  const out = back.join()
+  back.showChannel('general')
+  back.seedChannels({ general: kept.map(lineOf) as never })
+  await settle(900)
+  assert.equal(store.get(back.draftAtom), 'lol')
+  out()
+})
+
+test('one posted line takes only one of two failed ones with the same words', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  await say(room, 'lol')
+  await say(room, 'lol')
+  sockets.at(-1)!.answer(said[0]!)
+  sockets.at(-1)!.close()
+  await until(() => store.get(room.draftAtom) === 'lol')
+  mode = 'ok'
+  await shown(room, 1)
+  assert.equal(store.get(room.draftAtom), '')
+  await until(() => store.get(room.draftAtom) === 'lol')
+  await room.send()
+  await until(() => kept.length === 2)
+  leave()
+})
+
+test('an untouched line that is posted while another channel is open does not come back', async () => {
+  const { room, leave } = await enter()
+  await cutSaved(room, 'saved after all')
+  room.showChannel('side')
+  assert.deepEqual(box(room), EMPTY)
+  await ready(room)
+  await settle(50)
+  room.showChannel('general')
+  await settle(900)
+  assert.deepEqual(box(room), EMPTY)
+  leave()
+})
+
+test('a changed line is given back after another channel, though the first one is posted', async () => {
+  const { room, leave } = await enter()
+  mode = 'cut'
+  await say(room, 'lol')
+  await until(() => store.get(room.draftAtom) === 'lol')
+  room.setDraft('')
+  room.setDraft('lol')
+  mode = 'ok'
+  await ready(room)
+  mode = 'refuse'
+  await room.send()
+  await until(() => store.get(room.draftAtom) === 'lol')
+  room.setDraft('lol!')
+  room.showChannel('side')
+  kept.push({ id: '9000-0', key: 'other', from: 'ann', text: 'lol!', images: [], topic: `chat:${room.server}/general` })
+  sockets.at(-1)!.line(kept[0]!)
+  room.showChannel('general')
+  assert.equal(store.get(room.draftAtom), 'lol!')
+  leave()
+})
+
 test('the not sent line shows as long as before', async (t) => {
   const { room, leave } = await enter()
   mode = 'mute'
