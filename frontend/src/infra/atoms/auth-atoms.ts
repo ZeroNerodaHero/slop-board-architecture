@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { api, ApiError, type MeInfo, messageOf, type OAuthProvider } from '@/infra/api';
 import { renameFailed } from '@/infra/failed-lines';
-import { loginChangedSince, tellLogin } from '@/infra/login-mark';
+import { lastLogin, loginChangedSince, tellLogin } from '@/infra/login-mark';
 import { retryDelay } from '@/infra/rt/wire';
 import { sessionGoneWith } from '@/infra/session-check';
 import { wipe as wipeShield } from '@/infra/shield/db';
@@ -27,6 +27,7 @@ export const authBusyAtom = atom(false);
 export const authErrorAtom = atom('');
 
 const WHO_WAIT_MS = 10_000;
+const LEAVE_TRIES = 4;
 
 let asked: Promise<void> | null = null;
 let turn = 0;
@@ -194,24 +195,56 @@ export async function register(name: string, password: string, turnstileToken?: 
   }
 }
 
-export async function logout(): Promise<void> {
-  try {
-    await api.logout();
-  } catch {
+let leaving: { all: boolean; done: Promise<boolean> } | null = null;
+let leaves = 0;
+
+const loginGone = (): Promise<boolean> =>
+  api.me(WHO_WAIT_MS).then(
+    (r) => r.name === null,
+    (err: unknown) => err instanceof ApiError && err.status === 401
+  );
+
+async function askedToLeave(ask: (timeoutMs: number) => Promise<unknown>): Promise<boolean> {
+  const from = turn;
+  const login = lastLogin();
+  const mine = leaves;
+  const overtaken = () => from !== turn || login !== lastLogin() || mine !== leaves;
+  for (let failures = 1; ; failures++) {
+    try {
+      await ask(WHO_WAIT_MS);
+      return true;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return true;
+    }
+    if (overtaken()) return false;
+    if (failures === LEAVE_TRIES) return (await loginGone()) && !overtaken();
+    await new Promise((done) => setTimeout(done, retryDelay(failures, Math.random)));
+    if (overtaken()) return false;
   }
-  tellLogin('out');
-  await wipeShield();
-  clearMe(null);
 }
 
-export async function logoutAll(): Promise<void> {
-  try {
-    await api.logoutAll();
-  } catch {
-  }
-  tellLogin('out');
-  forgetMe();
+function leave(all: boolean): Promise<boolean> {
+  if (leaving && (leaving.all || !all)) return leaving.done;
+  const mine = ++leaves;
+  const done = askedToLeave(all ? api.logoutAll : api.logout)
+    .then(async (out) => {
+      if (!out) return false;
+      tellLogin('out');
+      if (all) void wipeShield();
+      else await wipeShield();
+      clearMe(null);
+      return true;
+    })
+    .finally(() => {
+      if (mine === leaves) leaving = null;
+    });
+  leaving = { all, done };
+  return done;
 }
+
+export const logout = (): Promise<boolean> => leave(false);
+
+export const logoutAll = (): Promise<boolean> => leave(true);
 
 export function clearAuthError() {
   store.set(authErrorAtom, '');

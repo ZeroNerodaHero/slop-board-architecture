@@ -123,7 +123,7 @@ function LogoutButton() {
       .then((w) => {
         if (w === 'none' || w === 'toast') {
           if (w === 'toast') store.set(logoutToastAtom, PASSKEY_TOAST);
-          return logout().then(() => identityChanged());
+          return logout().then((left) => left && identityChanged());
         }
         store.set(logoutWarnKindAtom, w);
         store.set(logoutWarningAtom, true);
