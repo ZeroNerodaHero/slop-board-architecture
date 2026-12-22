@@ -26,6 +26,7 @@ jobs:
           - platform: windows-latest
             args: --bundles nsis
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 

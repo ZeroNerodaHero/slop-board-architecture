@@ -12,7 +12,8 @@ on:
       - 'test/fleet/release-record-test.sh'
       - 'test/fleet/pull-first-test.sh'
       - 'test/fleet/backup-limit-test.sh'
-      - '.github/workflows/deploy-script-check.yml'
+      - 'test/fleet/workflow-timeouts-test.sh'
+      - '.github/workflows/**'
   push:
     branches: [main]
     paths:
@@ -25,7 +26,8 @@ on:
       - 'test/fleet/release-record-test.sh'
       - 'test/fleet/pull-first-test.sh'
       - 'test/fleet/backup-limit-test.sh'
-      - '.github/workflows/deploy-script-check.yml'
+      - 'test/fleet/workflow-timeouts-test.sh'
+      - '.github/workflows/**'
 
 concurrency:
   group: deploy-script-check-${{ github.ref }}
@@ -37,6 +39,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -49,3 +52,5 @@ jobs:
       - run: bash test/fleet/checkout-release-test.sh
 
       - run: bash test/fleet/backup-limit-test.sh
+
+      - run: bash test/fleet/workflow-timeouts-test.sh

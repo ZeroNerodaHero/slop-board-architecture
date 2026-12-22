@@ -27,6 +27,7 @@ jobs:
       matrix:
         app: [admin, blog]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: ${{ matrix.app }}/web
@@ -51,6 +52,7 @@ jobs:
       matrix:
         app: [admin, blog]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: ${{ matrix.app }}/api
