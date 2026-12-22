@@ -33,6 +33,7 @@ case "$cmd" in
   *'-Fc debug'*) printf PGDMP-debug; hang debug ;;
   *'-Fc blog'*) printf PGDMP-blog; hang blog ;;
   *'s3 tar'*) printf tarbytes; hang s3 ;;
+  *'docker volume ls -q'*) echo end-of-list ;;
   *) echo "unexpected: $cmd" >&2; exit 9 ;;
 esac
 FAKE

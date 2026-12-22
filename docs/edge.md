@@ -272,7 +272,7 @@ the node as `wg-gcp` until GCP is gone: `sudo systemctl disable --now wg-quick@w
 ## backups
 
 `slop-backup.timer` on the edge (03:17 America/Chicago, `systemctl list-timers slop-backup.timer`)
-runs `scripts/backup-pull.sh` as `debian`. It pulls `nodentity.dump`, `debug.dump` (pg_dump `-Fc`) and `s3.tar.gz` into `/srv/backups/<date>`, keeps
+runs `scripts/backup-pull.sh` as `debian`. It pulls `nodentity.dump`, `debug.dump`, `blog.dump` (pg_dump `-Fc`), `s3.tar.gz` and `admin-audit.tar.gz` into `/srv/backups/<date>`, keeps
 14 days, `/srv/backups/latest` is the newest. The `debug` and `blog` databases are skipped only when the node
 answers that they do not exist. When the question itself fails three times, 10 seconds apart, the run fails and
 `latest` stays where it was. `test/edge/backup-dbs-test.sh` checks this.
@@ -284,6 +284,14 @@ so failing every night cannot fill the disk: a run removes the older one as soon
 copies the s3 data. When the main dump itself fails, the older partial folder stays. A run killed outright (`kill -9`,
 power loss) leaves a hidden `.<date>.part` instead, which nothing removes.
 `test/edge/backup-partial-test.sh` checks this.
+
+`admin-audit.tar.gz` is the admin log, the `admin_admin-audit` volume (`docs/admin.md`), read with `tar` inside the running
+`admin-api` container. It is copied last, after the rest is in place as `/srv/backups/<date>` and `latest` points there. When it
+cannot be copied in three tries, 10 seconds apart, or the hour is up, the rest stays a complete backup and old ones are
+removed as on any night. The run still exits non-zero, so the service shows `failed`, and `last-ok` (below) does not move, so
+stats shows the backup as `old` after 26 hours and posts its alert. An empty volume gives an archive without files. A node
+without the volume is no failure: there is no archive and the log says so. The settings file (`.env`) is not in the backup.
+`test/edge/backup-audit-test.sh` checks this.
 
 A run that takes longer than an hour (`SLOP_BACKUP_LIMIT`, `0` for no limit) is stopped with everything it started and
 ends like any other stopped run, with exit 124, so the service shows `failed` and the next night runs. A backup that is
@@ -314,6 +322,7 @@ Restore on a fresh node:
 ```
 cat nodentity.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d nodentity --clean --if-exists'
 cat s3.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i s3 tar -C /data -xf -'
+cat admin-audit.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i admin-api tar -C /var/lib/admin-audit -xf -'
 ```
 
 ## slots

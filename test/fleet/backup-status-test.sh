@@ -21,6 +21,7 @@ case "$cmd" in
   *'-Fc debug'*) printf PGDMP-debug ;;
   *'-Fc blog'*) printf PGDMP-blog ;;
   *'s3 tar'*) printf tarbytes; [ -z "${FAKE_FAIL:-}" ] || exit 1 ;;
+  *'docker volume ls -q'*) echo end-of-list ;;
   *) echo "unexpected: $cmd" >&2; exit 9 ;;
 esac
 FAKE

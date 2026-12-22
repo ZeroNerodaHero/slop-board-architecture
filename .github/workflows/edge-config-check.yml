@@ -49,6 +49,8 @@ jobs:
 
       - run: bash test/edge/backup-partial-test.sh
 
+      - run: bash test/edge/backup-audit-test.sh
+
       - run: bash test/edge/edge-config-test.sh
 
       - run: bash test/edge/admin-blog-html-test.sh

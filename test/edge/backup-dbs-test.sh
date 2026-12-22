@@ -52,6 +52,7 @@ case "$*" in
   "docker exec database psql -U nodentity -d nodentity -tAc SELECT "*" FROM pg_database WHERE datname = 'blog'") question blog ;;
   "docker exec database pg_dump -U nodentity -Fc "*) dump "$sql" ;;
   "docker exec s3 tar -C /data -cf - .") printf 'files' ;;
+  "docker volume ls -q") ;;
   *) echo "unexpected command on the node: $*" >&2; exit 99 ;;
 esac
 SH
