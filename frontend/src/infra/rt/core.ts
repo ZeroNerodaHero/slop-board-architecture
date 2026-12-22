@@ -67,7 +67,7 @@ export type ToCore =
   | { kind: 'bye' }
   | { kind: 'ask'; rid: string; ask: Ask }
   | { kind: 'fill'; since: Record<string, string> }
-  | { kind: 'fresh'; topic: string }
+  | { kind: 'fresh'; topics: string[] }
   | { kind: 'identify' }
   | { kind: 'debug'; on: boolean };
 
@@ -207,7 +207,7 @@ export class RtCore {
           this.fill(msg.since);
           break;
         case 'fresh':
-          this.fresh.add(normalTopic(msg.topic));
+          for (const topic of msg.topics) this.fresh.add(normalTopic(topic));
           this.sendSub(false);
           break;
         case 'identify':

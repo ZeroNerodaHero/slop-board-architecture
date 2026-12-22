@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::auth::{whoami, whoami_readonly, Account};
 use crate::chat::{self, ChatState, Event, Joined, Lease, Line, React, Unknown, Who};
 use crate::events::{Frame, Seat};
+use crate::newest::Newest;
 use crate::socket::{first_text, frame_of, ping, send, send_frame, Beat, Heartbeat, PING_EVERY, SEND_TIMEOUT};
 use crate::valid_name;
 
@@ -28,6 +29,7 @@ pub(crate) const OUT_QUEUE: usize = 1024;
 pub(crate) const MAX_CHAT_TOPICS: usize = 16;
 pub(crate) const MAX_PER_WILDCARD: usize = 64;
 pub(crate) const MAX_PRESENCE: usize = 1000;
+const MAX_BOARD_ASKS: usize = 16;
 pub(crate) const NEW_TOPICS_PER_MIN: u32 = 60;
 pub(crate) const SUB_FRAMES_PER_MIN: u32 = 120;
 pub(crate) const RATE_WINDOW: Duration = Duration::from_secs(60);
@@ -171,6 +173,11 @@ pub(crate) enum RtOut<'a> {
         topic: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
         missed: Option<u64>,
+    },
+    Newest {
+        topic: &'a str,
+        #[serde(flatten)]
+        newest: &'a Newest,
     },
     Behind,
     Beat {
@@ -468,6 +475,11 @@ impl Topics {
 
     fn groups(&self) -> Vec<Topic> {
         self.events.iter().filter(|t| matches!(t, Topic::Group(_))).cloned().collect()
+    }
+
+    fn asked_boards(&self, fresh: &[String]) -> HashSet<Topic> {
+        let held = |t: &Topic| matches!(t, Topic::Board(_)) && self.events.contains(t);
+        fresh.iter().filter_map(|raw| Topic::parse(raw)).filter(held).take(MAX_BOARD_ASKS).collect()
     }
 
     pub(crate) fn evicted(&self) -> Vec<String> {
@@ -874,7 +886,21 @@ impl Conn {
         self.refresh_wildcards(&mut refused, &sub.fresh).await;
         self.prune();
         self.replay(socket, &sub.since).await?;
-        self.subbed(socket, refused).await
+        self.subbed(socket, refused).await?;
+        for t in self.topics.asked_boards(&sub.fresh) {
+            self.tell_newest(t);
+        }
+        Ok(())
+    }
+
+    fn tell_newest(&self, t: Topic) {
+        let Topic::Board(board) = &t else { return };
+        let (board, topic, s, out) = (board.clone(), t.key(), self.s.clone(), self.out.clone());
+        tokio::spawn(async move {
+            if let Some(newest) = s.newest.newest(&s.db, &board).await {
+                out.put(frame_of(&RtOut::Newest { topic: &topic, newest: &newest }));
+            }
+        });
     }
 
     async fn subbed(&self, socket: &mut WebSocket, mut refused: Vec<Refusal>) -> Result<(), Broken> {
@@ -1151,6 +1177,19 @@ mod tests {
     }
 
     #[test]
+    fn only_a_held_board_topic_is_asked_for_its_newest_post() {
+        let now = Instant::now();
+        let mut t = Topics::new(now);
+        t.plan(&topics(&["board:feed", "board:b:t", "presence:ann", "group:cats"]), now);
+        let fresh = topics(&["board:feed", "Board:B:T", "board:b:t", "board:b:other", "presence:ann", "group:cats", "chat:cats/*", "junk"]);
+        assert_eq!(t.asked_boards(&fresh), ["board:feed", "board:b:t"].iter().filter_map(|raw| Topic::parse(raw)).collect());
+        assert!(t.asked_boards(&[]).is_empty());
+        let many: Vec<String> = (0..40).map(|i| format!("board:b:t{i}")).collect();
+        t.plan(&many, now);
+        assert_eq!(t.asked_boards(&many).len(), MAX_BOARD_ASKS);
+    }
+
+    #[test]
     fn sixty_new_topics_a_minute() {
         let now = Instant::now();
         let mut t = Topics::new(now);
@@ -1365,6 +1404,9 @@ mod tests {
             json!({"type":"nack","rid":"r2","error":"turn off your vpn to post. you can still read.","code":"vpn"})
         );
         assert_eq!(serde_json::to_value(RtOut::Behind).unwrap(), json!({"type":"behind"}));
+        assert_eq!(serde_json::to_value(RtOut::Newest { topic: "board:b:t", newest: &Newest::Post(7) }).unwrap(), json!({"type":"newest","topic":"board:b:t","post":7}));
+        let boards = Newest::Boards([("b".to_owned(), 7)].into());
+        assert_eq!(serde_json::to_value(RtOut::Newest { topic: "board:feed", newest: &boards }).unwrap(), json!({"type":"newest","topic":"board:feed","boards":{"b":7}}));
         assert_eq!(serde_json::to_value(RtOut::Gap { topic: "chat:a", missed: None }).unwrap(), json!({"type":"gap","topic":"chat:a"}));
         match serde_json::from_str::<In>(r#"{"type":"sub","rev":2,"topics":["chat:a"],"since":{"chat:a":"1-0"}}"#).unwrap() {
             In::Sub(s) => assert_eq!((s.rev, s.since.get("chat:a").map(String::as_str)), (2, Some("1-0"))),

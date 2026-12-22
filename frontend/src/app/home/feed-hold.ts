@@ -1,13 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
-import { boardKeys, FRAMED, useFeedEvents } from '@/app/board/data'
+import { boardKeys, FEED_MAX, FRAMED, loadFeed, useFeedEvents } from '@/app/board/data'
 import { prependFeed } from '@/app/board/patch'
-import { getFeed, type GetFeedResponse } from '@/contracts/get-feed'
+import type { GetFeedResponse } from '@/contracts/get-feed'
 import type { FeedPost } from '@/contracts/model'
 import { queryClient } from '@/infra/query-client'
 
-const FEED_MAX = 72
 const NO_POSTS: FeedPost[] = []
 
 let hover = false
@@ -42,7 +41,7 @@ export function useFeedHeld(): boolean {
 }
 
 export function useFeedPosts(): FeedPost[] {
-  return useQuery({ queryKey: boardKeys.feed, queryFn: getFeed, ...FRAMED }).data?.posts ?? NO_POSTS
+  return useQuery({ queryKey: boardKeys.feed, queryFn: loadFeed, ...FRAMED }).data?.posts ?? NO_POSTS
 }
 
 export function useHeldFeed() {

@@ -91,6 +91,10 @@ function cardOf(post: FeedPost): ThreadCard {
   }
 }
 
+export function newestCard(cards: readonly ThreadCard[]): number {
+  return cards.reduce((newest, card) => Math.max(newest, card.opNum || 0, ...(card.last ?? []).map((item) => item.no)), 0)
+}
+
 function lastOf(card: ThreadCard, post: FeedPost): LastReply[] | undefined {
   if (!card.last) return card.last
   const reply: LastReply = { no: post.postId, name: post.author?.name ?? null, at: post.at, text: post.text, thumb: post.images[0]?.src ?? null }

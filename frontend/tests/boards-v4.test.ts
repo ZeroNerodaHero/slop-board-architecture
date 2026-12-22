@@ -46,7 +46,7 @@ test('home has one layout and no query string flag', () => {
 })
 
 test('the home feed is the api feed, held while hovered and fed by board:feed', () => {
-  assert.match(feedHold, /queryFn: getFeed, \.\.\.FRAMED \}/)
+  assert.match(feedHold, /queryFn: loadFeed, \.\.\.FRAMED \}/)
   assert.match(feedHold, /useFeedEvents\(/)
   assert.match(feedHold, /if \(hover\) queued = \[post, \.\.\.queued\]/)
   assert.match(home, /useHeldFeed\(\)/)
@@ -56,7 +56,7 @@ test('the home feed is the api feed, held while hovered and fed by board:feed', 
   assert.match(data, /dropFeedPost\(data, frame\.postId\)\)\n  return frame\.postId/)
   assert.match(feedHold, /queued = queued\.filter\(\(post\) => post\.postId !== postId\)/)
   assert.match(read('app/board/index-page.tsx'), /useFeedFrames\(\)/)
-  assert.match(data, /onBoardFrames\(\['board:feed'\]/)
+  assert.match(data, /const topics = slug \? \['board:feed', `board:\$\{board\}:\$\{slug\}`\] : \['board:feed'\]/)
   assert.match(data, /`board:\$\{board\}:\$\{slug\}`/)
   assert.match(data, /if \(opened\) for/)
   assert.match(read('app/board/stage.tsx'), /useBoardEvents\(slug, thread\)/)
@@ -66,8 +66,8 @@ test('the home feed is the api feed, held while hovered and fed by board:feed', 
   assert.match(data, /'board_post_removed'/)
   assert.match(data, /'board_thread_state'/)
   assert.doesNotMatch(data.replace(/if \(opened\) for[^\n]*/, ''), /invalidateQueries/)
-  assert.match(data, /bumpCards\(cards, frame\)/)
-  assert.match(data, /pruneCards\(cards, slots\)/)
+  assert.match(data, /bumpCards\(cards, post\)/)
+  assert.match(data, /pruneCards\(next, slots\)/)
   assert.match(data, /dropAhead\(board, slug, frame\.postId\)/)
   assert.match(data, /framedSince\(cached, arrivals, since\)/)
   assert.match(data, /applyCounts\(data, heldCounts\)/)
