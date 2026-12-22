@@ -2597,7 +2597,12 @@ async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
         media::purge(Kind::Audio, audio);
     }
     audit("post.delete", &actor, &format!("post={post_id}"));
-    publish(&s, "board_post_removed", &slug, &thread, json!({ "board": slug, "slug": thread, "postId": post_id })).await;
+    let mut frame = json!({ "board": slug, "slug": thread, "postId": post_id, "images": image_ids.len() });
+    match last_replies(&s.db, &[found.id]).await {
+        Ok(mut last) => frame["last"] = json!(last.remove(&found.id).unwrap_or_default()),
+        Err(e) => log::warn!("removed post {post_id}: last replies not read: {}", e.1),
+    }
+    publish(&s, "board_post_removed", &slug, &thread, frame).await;
     publish_counts(&s, &slug).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }

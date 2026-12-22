@@ -3,7 +3,7 @@ import type { InfiniteData } from '@tanstack/react-query'
 import { postLead } from '@/app/board/lead'
 import type { GetFeedResponse } from '@/contracts/get-feed'
 import type { GetThreadResponse } from '@/contracts/get-thread'
-import type { BoardThreadState, FeedPost, LastReply, Post, Thread, ThreadCard } from '@/contracts/model'
+import type { BoardPostRemoved, BoardThreadState, FeedPost, LastReply, Post, Thread, ThreadCard } from '@/contracts/model'
 
 export type ThreadPages = InfiniteData<GetThreadResponse, number>
 
@@ -124,12 +124,30 @@ export function stateCards(cards: ThreadCard[] | undefined, state: BoardThreadSt
   return placed(cards, { ...card, sticky: state.sticky, sunk: state.sunk })
 }
 
-export function unpostCards(cards: ThreadCard[] | undefined, slug: string, post: Post): ThreadCard[] | undefined {
-  return cards?.map((card) =>
-    card.slug === slug
-      ? { ...card, replies: Math.max(0, card.replies - 1), images: Math.max(0, card.images - post.images.length), last: card.last?.filter((item) => item.no !== post.id) }
-      : card
-  )
+export interface Removal {
+  frame: BoardPostRemoved
+  images: number
+}
+
+type Removals = ReadonlyMap<number, Removal>
+
+function lastLeft(held: LastReply[] | undefined, sent: readonly LastReply[], removals: Removals): LastReply[] | undefined {
+  const newest = sent.at(-1)?.no ?? 0
+  return held && [...sent, ...held.filter((item) => item.no > newest)].filter((item) => !removals.has(item.no)).slice(-LAST_REPLIES)
+}
+
+function unpost(card: ThreadCard, { frame, images }: Removal, removals: Removals): ThreadCard {
+  return { ...card, replies: Math.max(0, card.replies - 1), images: Math.max(0, card.images - images), last: lastLeft(card.last, frame.last ?? [], removals) }
+}
+
+export function unpostCards(cards: ThreadCard[] | undefined, postId: number, removals: Removals): ThreadCard[] | undefined {
+  const removal = removals.get(postId)
+  if (!removal || !cards?.some((card) => card.slug === removal.frame.slug)) return cards
+  return cards.map((card) => (card.slug === removal.frame.slug ? unpost(card, removal, removals) : card))
+}
+
+export function leaveRemoved(cards: ThreadCard[], removals: Removals): ThreadCard[] {
+  return cards.map((card) => (card.last ?? []).flatMap((item) => removals.get(item.no) ?? []).reduce((now, removal) => unpost(now, removal, removals), card))
 }
 
 export function pruneCards(cards: ThreadCard[], slots: number): ThreadCard[] {
