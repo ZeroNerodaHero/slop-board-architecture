@@ -917,7 +917,12 @@ bans list is the ban power's.
 `async fn list_bans`: `GET /api/groups/:group/bans?q=&cursor=&limit=`: who is banned, newest ban first, with the
 reason and who banned them, paged the same way.
 
-`pub`: True when this account is banned from the group. Join asks.
+`pub`: True when this account is banned from the group. Join asks, and `groups::add_member` asks again
+inside its transaction.
+
+`pub`: Puts someone out and on the ban list in one transaction (`put_ban`). It takes the lock on their
+memberships first (`groups::hold_memberships`), then the group's row, then the account rows, and only then
+their membership, so a ban and a join take turns and a rename going on at the same time is waited for.
 
 `pub`: The powers that moderate a member: kick (and with it a timeout, a line's delete, a voice
 mute and a disconnect) and ban. A member's lines (`member_messages`) are for either.
@@ -1099,7 +1104,8 @@ colour; 403 while the login owns as many groups as `GROUPS_PER_OWNER` allows; 40
 taken` when eight draws of the digits were all taken.
 
 `async fn join`: `POST /api/groups/:group/join`: 204, also when already in it. 401 for nobody, 404 for no
-such group, 403 past the cap. Whoever joins starts with no roles in the group (`add_member`).
+such group, 403 past the cap or when banned. Whoever joins starts with no roles in the group. Every way in
+ends in `add_member`, which holds the account's memberships (`hold_memberships`) and reads the bans under it.
 
 `async fn leave`: `POST /api/groups/:group/leave`: 204, also when not in it. 401 for nobody. 403 when this
 login is the only owner and someone else is still in it: name another one first. The last

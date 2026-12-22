@@ -1476,19 +1476,24 @@ type Removed = (bool, Option<i64>);
 
 async fn put_out(db: &sqlx::PgPool, group: &str, user: uuid::Uuid, by: Option<uuid::Uuid>) -> Result<Option<Removed>, sqlx::Error> {
     let mut tx = db.begin().await?;
-    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR NO KEY UPDATE").bind(group).execute(&mut *tx).await?;
-    if owns(&mut tx, group, user).await? == Some(true) {
+    hold_keeps(&mut tx, group).await?;
+    let removed = put_out_in(&mut tx, group, user, by).await?;
+    tx.commit().await?;
+    Ok(removed)
+}
+
+async fn put_out_in(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &str, user: uuid::Uuid, by: Option<uuid::Uuid>) -> Result<Option<Removed>, sqlx::Error> {
+    if owns(&mut *tx, group, user).await? == Some(true) {
         let by_an_owner = match by {
-            Some(by) if by != user => owns(&mut tx, group, by).await? == Some(true),
+            Some(by) if by != user => owns(&mut *tx, group, by).await? == Some(true),
             _ => false,
         };
         if !by_an_owner {
             return Ok(None);
         }
     }
-    let removed = crate::shield_groups::remove_in(&mut tx, user, group).await?;
-    drop_roles(&mut *tx, group, user).await?;
-    tx.commit().await?;
+    let removed = crate::shield_groups::remove_in(tx, user, group).await?;
+    drop_roles(&mut **tx, group, user).await?;
     Ok(Some(removed))
 }
 
@@ -1670,9 +1675,12 @@ pub(crate) async fn put_ban(
     by: Option<uuid::Uuid>,
     reason: &str,
 ) -> Result<bool, sqlx::Error> {
-    let Some((_, rotate)) = put_out(db, group, user, by).await? else { return Ok(false) };
-    sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(db).await?;
     let mut tx = db.begin().await?;
+    groups::hold_memberships(&mut tx, user).await?;
+    hold_keeps(&mut tx, group).await?;
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 OR id = $2 ORDER BY id FOR KEY SHARE").bind(user).bind(by).execute(&mut *tx).await?;
+    let Some((_, rotate)) = put_out_in(&mut tx, group, user, by).await? else { return Ok(false) };
+    sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(&mut *tx).await?;
     sqlx::query(
         "INSERT INTO bans (group_name, user_id, by_id, reason) VALUES ($1, $2, $3, $4)
          ON CONFLICT (group_name, user_id) DO UPDATE SET by_id = $3, reason = $4, banned_at = now()",
@@ -1760,7 +1768,7 @@ async fn unban(State(s): State<AppState>, Path((group, name)): Path<(String, Str
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(crate) async fn banned(db: &sqlx::PgPool, user: uuid::Uuid, group: &str) -> Result<bool, sqlx::Error> {
+pub(crate) async fn banned<'e>(db: impl sqlx::PgExecutor<'e>, user: uuid::Uuid, group: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bans WHERE group_name = $1 AND user_id = $2)").bind(group).bind(user).fetch_one(db).await
 }
 
@@ -3934,5 +3942,150 @@ mod tests {
             sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         }
         sqlx::query("DELETE FROM users WHERE id = $1").bind(al).execute(&pool).await.unwrap();
+    }
+
+    async fn waits_on(pool: &sqlx::PgPool, holder: i32) -> bool {
+        for _ in 0..500 {
+            if sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))").bind(holder).fetch_one(pool).await.unwrap() {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn banning_and_joining_a_group_take_turns() {
+        use crate::auth::tests::{row, test_db};
+        use crate::auth::Account;
+        use crate::shield_groups::{approve_core, approve_open, redeem_core, Fail, WrapsBody};
+        let pool = test_db().await;
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let s = crate::test_state(wide, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let mut people = Vec::new();
+        for who in ["own", "new"] {
+            let name = format!("btt{run}-{who}");
+            people.push(Account { id: row(&pool, &name, Some("h")).await, name });
+        }
+        let [owner, comer] = <[Account; 2]>::try_from(people).ok().unwrap();
+        let mut bad: Vec<String> = Vec::new();
+        for (i, (way_in, first, automod)) in ["join", "invite", "request", "appeal"]
+            .into_iter()
+            .flat_map(|way| ["ban", "join"].map(|first| (way, first)))
+            .flat_map(|(way, first)| [false, true].map(|automod| (way, first, automod)))
+            .enumerate()
+        {
+            let case = format!("{way_in}, {first} first, automod {automod}");
+            let group = format!("btt{run}-{i}");
+            let sealed = matches!(way_in, "invite" | "request");
+            sqlx::query("INSERT INTO groups (name, badge, color, public, shield_id, shield_epoch) VALUES ($1, 'BTT', '#5865f2', $2, $3, $4)")
+                .bind(&group)
+                .bind(!sealed)
+                .bind(sealed.then(|| uuid::Uuid::from_u128(rand::random())))
+                .bind(sealed.then_some(1))
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, true)").bind(&owner.name).bind(&group).bind(owner.id).execute(&pool).await.unwrap();
+            let code = format!("{:022}", u64::from(run) * 100 + i as u64);
+            if way_in == "invite" {
+                sqlx::query("INSERT INTO group_invites (code, group_name, created_by) VALUES ($1, $2, $3)").bind(&code).bind(&group).bind(owner.id).execute(&pool).await.unwrap();
+            }
+            if matches!(way_in, "request" | "appeal") {
+                sqlx::query("INSERT INTO group_join_requests (group_name, user_id, ip_banned) VALUES ($1, $2, $3)").bind(&group).bind(comer.id).bind(!sealed).execute(&pool).await.unwrap();
+            }
+            let mut held_open = pool.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *held_open).await.unwrap();
+            let hold = match first {
+                "ban" => "INSERT INTO bans (group_name, user_id) SELECT $1, id FROM users WHERE id = $2",
+                _ => "INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2",
+            };
+            sqlx::query(hold).bind(&group).bind(comer.id).execute(&mut *held_open).await.unwrap();
+            let banning = {
+                let (s, group, owner, comer) = (s.clone(), group.clone(), owner.clone(), comer.clone());
+                async move {
+                    if automod {
+                        return put_ban(&s.db, &s.redis, &group, (comer.id, &comer.name), None, "automod").await.map(|done| assert!(done)).map_err(ApiError::from);
+                    }
+                    ban(State(s), Path(group), Me(Some(owner)), Ok(Json(BanIn { name: comer.name, reason: String::new() }))).await.map(|_| ())
+                }
+            };
+            let joining = {
+                let (s, group, owner, comer) = (s.clone(), group.clone(), owner.clone(), comer.clone());
+                async move {
+                    let done = match way_in {
+                        "join" => return groups::join(State(s), Path(group), Me(Some(comer)), HeaderMap::new()).await.map(|_| ()),
+                        "invite" => redeem_core(&s.db, &code, &comer, "?", 500).await.map(|_| ()),
+                        "request" => approve_core(&s.db, &group, owner.id, &comer.name, &WrapsBody { wraps: Vec::new() }, 500).await.map(|_| ()),
+                        _ => approve_open(&s.db, &group, owner.id, &comer.name).await.map(|_| ()),
+                    };
+                    done.map_err(|e| match e {
+                        Fail::Api(e) => e,
+                        Fail::No(r) => panic!("{r:?}"),
+                    })
+                }
+            };
+            let (banned_now, joined) = if first == "ban" {
+                let banning = tokio::spawn(banning);
+                assert!(waits_on(&pool, holder).await, "{case}: the ban is about to be written");
+                let joining = tokio::spawn(joining);
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                held_open.rollback().await.unwrap();
+                (banning.await.unwrap(), joining.await.unwrap())
+            } else {
+                let joining = tokio::spawn(joining);
+                assert!(waits_on(&pool, holder).await, "{case}: the join is about to be written");
+                let banning = tokio::spawn(banning);
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                held_open.rollback().await.unwrap();
+                (banning.await.unwrap(), joining.await.unwrap())
+            };
+            let banned_now = banned_now.map_err(|e| e.message().to_owned());
+            let joined = joined.map_err(|e| (e.status(), e.message().to_owned()));
+            let words = if matches!(way_in, "join" | "invite") { "you are banned" } else { "they are banned" };
+            let fits = if first == "ban" { Err((StatusCode::FORBIDDEN, words.to_owned())) } else { Ok(()) };
+            let left: i64 = sqlx::query_scalar("SELECT count(*) FROM group_join_requests WHERE group_name = $1").bind(&group).fetch_one(&pool).await.unwrap();
+            let (on_the_list, member) = (banned(&pool, comer.id, &group).await.unwrap(), groups::member(&pool, comer.id, &group).await.unwrap());
+            if banned_now != Ok(()) || joined != fits || left != 0 || !on_the_list || member {
+                bad.push(format!("{case}: ban {banned_now:?}, join {joined:?}, {left} requests, banned {on_the_list}, member {member}"));
+            }
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        }
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![owner.id, comer.id]).execute(&pool).await.unwrap();
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn banning_someone_who_is_renaming_does_not_deadlock() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(4).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let s = crate::test_state(wide, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let group = format!("brn{run}");
+        let name = format!("brn{run}-al");
+        let al = row(&pool, &name, Some("h")).await;
+        let bo = row(&pool, &format!("brn{run}-bo"), Some("h")).await;
+        two_owner_group(&pool, &group, [al, bo]).await;
+        hand_back(&pool, &group, al).await;
+        let mut renaming = pool.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM users WHERE id = $1 FOR UPDATE").bind(al).fetch_one(&mut *renaming).await.unwrap();
+        let banning = {
+            let (s, group, name) = (s.clone(), group.clone(), name.clone());
+            tokio::spawn(async move { put_ban(&s.db, &s.redis, &group, (al, &name), Some(bo), "").await })
+        };
+        assert!(waits_on(&pool, holder).await);
+        let renamed = sqlx::query("UPDATE users SET name = $2 WHERE id = $1").bind(al).bind(format!("{name}2")).execute(&mut *renaming).await.map(|_| ());
+        let kept = renaming.commit().await;
+        let done = banning.await.unwrap();
+        let after = (banned(&pool, al, &group).await.unwrap(), groups::member(&pool, al, &group).await.unwrap());
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![al, bo]).execute(&pool).await.unwrap();
+        assert!(renamed.is_ok() && kept.is_ok(), "{renamed:?}");
+        assert!(matches!(done, Ok(true)), "{done:?}");
+        assert_eq!(after, (true, false));
     }
 }
