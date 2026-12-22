@@ -716,3 +716,176 @@ test('a direct message still waiting for its photo is not sent by the next accou
   await until(() => box().value === 'from ann')
   await tidy()
 })
+
+const holdNext = () => {
+  let free: () => void = nothing
+  hold = new Promise((done) => (free = done))
+  return async (fails: boolean) => {
+    lost = fails
+    free()
+    await settle(50)
+    lost = false
+  }
+}
+async function carried(text: string) {
+  const upload = await speaking(text)
+  as('dan')
+  as('ann')
+  return async (id: string) => {
+    const answer = holdNext()
+    const before = keys.length
+    upload.finish(id)
+    await until(() => keys.length === before + 1)
+    return answer
+  }
+}
+async function pressHeld(text: string) {
+  type(text)
+  const answer = holdNext()
+  const before = keys.length
+  submit()
+  await until(() => keys.length === before + 1)
+  return answer
+}
+const drained = async () => {
+  hold = null
+  for (let i = 0; i < 4; i += 1) {
+    await tidy()
+    flushSync(() => dmAttach('bob').removeVoice())
+  }
+  assert.equal(box().value, '')
+}
+
+for (const first of ['the other is saved', 'it fails'] as const) {
+  test(`a direct message that fails next to another one to the same friend keeps its own key when ${first} first`, async () => {
+    const answerA = await (await carried('message a'))('k1')
+    const answerB = await pressHeld('message b')
+    assert.notEqual(keys[0], keys[1])
+    if (first === 'it fails') await answerA(true)
+    await answerB(false)
+    if (first === 'the other is saved') await answerA(true)
+    hold = null
+    type('message c')
+    await press()
+    await until(() => box().value === 'message a')
+    await press()
+    assert.deepEqual(
+      bodies.map((body) => body.text),
+      ['message a', 'message b', 'message c', 'message a']
+    )
+    assert.equal(keys[3], keys[0])
+    assert.equal(new Set(keys).size, 3)
+    await drained()
+  })
+}
+
+test('two failed direct messages to one friend are each tried again as themselves', async () => {
+  const answerA = await (await carried('message a'))('k2')
+  const answerB = await pressHeld('message b')
+  type('next words')
+  await answerA(true)
+  const retryA = store.get(dmNoticeAtom)!.retry!
+  await answerB(true)
+  const retryB = store.get(dmNoticeAtom)!.retry!
+  hold = null
+  for (const retry of [retryB, retryA]) {
+    const before = keys.length
+    flushSync(() => retry())
+    await until(() => keys.length === before + 1 && idle())
+  }
+  assert.deepEqual(
+    bodies.map((body) => body.text),
+    ['message a', 'message b', 'message b', 'message a']
+  )
+  assert.deepEqual(keys.slice(2), [keys[1], keys[0]])
+  assert.equal(box().value, 'next words')
+  await drained()
+})
+
+test('typing lets go of the direct message in the box, not of another one on its way', async () => {
+  const finishA = await carried('message a')
+  const answerB = await pressHeld('message b')
+  const answerA = await finishA('k3')
+  type('')
+  type('message b')
+  await answerB(true)
+  await answerA(false)
+  hold = null
+  await press()
+  assert.equal(bodies[2]!.text, 'message b')
+  assert.notEqual(keys[2], keys[0])
+  assert.notEqual(keys[2], keys[1])
+  await drained()
+})
+
+test('a direct message on its way when the account changes keeps its own key', async () => {
+  const finishA = await carried('message a')
+  const answerB = await pressHeld('message b')
+  const answerA = await finishA('k4')
+  as('dan')
+  await answerA(true)
+  await answerB(false)
+  hold = null
+  as('ann')
+  await until(() => box().value !== '')
+  assert.equal(box().value, 'message a')
+  await press()
+  assert.equal(keys[2], keys[1])
+  await rest()
+  assert.equal(box().value, '')
+  await drained()
+})
+
+test('two failed direct messages with the same words keep a key each', async () => {
+  const answerA = await out('same words')
+  type('next words')
+  await answerA(true)
+  const retryA = store.get(dmNoticeAtom)!.retry!
+  type('same words')
+  lost = true
+  await press()
+  lost = false
+  flushSync(() => retryA())
+  await until(() => keys.length === 3 && idle())
+  assert.equal(keys[2], keys[0])
+  await press()
+  assert.equal(keys[3], keys[1])
+  await drained()
+})
+
+test('a failed direct message with a voice message added gets a new key, also when set aside', async () => {
+  as('ann')
+  await tidy()
+  await lose()
+  uploads.length = 0
+  dmAttach('bob').addVoice(new Blob(['voice']), 1000)
+  await until(() => uploads.length === 1)
+  submit()
+  await settle(20)
+  as('dan')
+  as('ann')
+  uploads[0]!.finish('k5')
+  await until(() => keys.length === 2)
+  assert.equal(bodies.at(-1)!.audio, 'k5')
+  assert.notEqual(keys[1], keys[0])
+  await drained()
+})
+
+test('a direct message that fails after the account changed leaves its key to itself', async () => {
+  as('ann')
+  await tidy()
+  const answerA = await out('same words')
+  type('next words')
+  await answerA(true)
+  const answerB = await pressHeld('same words')
+  as('dan')
+  await answerB(true)
+  hold = null
+  as('ann')
+  for (const own of [0, 1]) {
+    await until(() => box().value === 'same words')
+    await press()
+    assert.equal(keys.at(-1), keys[own])
+  }
+  await drained()
+})

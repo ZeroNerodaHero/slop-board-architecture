@@ -37,6 +37,7 @@ import { anyAttached, attachedKeys, type Attached, attachError as attachedError,
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatBox as Box, keepDmBox, keptDmBox } from '@/infra/atoms/chat-layout-atoms';
 import {
+  boxKey,
   clearDmNotice,
   clearDmPrompt,
   clearDmResults,
@@ -47,7 +48,6 @@ import {
   dmAttach,
   dmAttachPeers,
   dmJumpAtom,
-  dmKey,
   dmMovedAtom,
   dmNoticeAtom,
   dmOpenAtom,
@@ -96,7 +96,7 @@ import { EASE_OUT_CLASS } from '@/infra/motion';
 import { isMascot, type Mascot as MascotKind, mascotSaid } from '@/infra/mascot';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
 import { BOX_REST_MS, type BoxedLine, type FailedLine, failedLinesAtom, keepFailed, nextTurn, stillHolds, takeFailed, typedSince } from '@/infra/failed-lines';
-import { holdsKey, keepKey, takeKey } from '@/infra/send-key';
+import { holdsKey, keepKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ATTACH_ACCEPT, pasteFiles, splitFiles } from '@/shared-components/ChatAttach';
@@ -150,7 +150,7 @@ import { backTo, type Place, placeIn } from '@/infra/keep-place';
 import { cantGrab } from '@/infra/modal-guard';
 
 type DmFailed = FailedLine<DmLine>;
-type Out = { peer: string; line: DmFailed; boxed: boolean; aside: boolean; replaced: boolean; keys: ReadonlySet<string>; held: Attached | null; uploading: boolean };
+type Out = { peer: string; line: DmFailed; sending: SendKey | null; boxed: boolean; aside: boolean; replaced: boolean; keys: ReadonlySet<string>; held: Attached | null; uploading: boolean };
 
 const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const MIN_W = 300;
@@ -986,10 +986,9 @@ export function FriendChat() {
       const out = going.current;
       for (const one of carried.current) if (one.peer === peer) one.peer = to;
       if (out?.uploading && out.peer === peer) {
-        const key = takeKey(dmPlace(peer), dmSign(peer, out.line.who, { ...out.line, ...dmAttach(peer).pick(out.keys) })) ?? crypto.randomUUID();
         out.aside = true;
         out.peer = to;
-        out.line = { ...out.line, key };
+        out.line = { ...out.line, key: crypto.randomUUID() };
         out.held = dmAttach(peer).carry(out.keys);
         carried.current.push(out);
         going.current = null;
@@ -1001,7 +1000,8 @@ export function FriendChat() {
       }
       if (out?.boxed && !out.aside && out.peer === peer) {
         out.aside = true;
-        out.line = { ...out.line, key: dmKey(peer), place: dmPlace(to) };
+        out.line = { ...out.line, key: out.sending?.key ?? crypto.randomUUID(), place: dmPlace(to) };
+        out.sending?.drop();
         keepFailed(out.line);
         dmAttach(peer).lift(out.line);
         delete backs.current[peer];
@@ -1341,7 +1341,7 @@ export function FriendChat() {
     const asked = Date.now();
     const now = boxOf(forThread);
     const line: DmFailed = { ...now, turn: backs.current[forThread]?.turn ?? nextTurn(), who: store.get(meAtom) ?? '', place: dmPlace(forThread), key: '', after: lastDmId(forThread) };
-    const out: Out = { peer: forThread, line, boxed: true, aside: false, replaced: false, keys: new Set(attachedKeys(now)), held: null, uploading: true };
+    const out: Out = { peer: forThread, line, sending: null, boxed: true, aside: false, replaced: false, keys: new Set(attachedKeys(now)), held: null, uploading: true };
     going.current = out;
     setSendingFor(forThread);
     await into.settle(() => out.held ?? into.pick(out.keys));
@@ -1378,7 +1378,6 @@ export function FriendChat() {
       if (mine && error) showDmNotice(error);
       return;
     }
-    keepKey(line.place, dmSign(out.peer, line.who, line), line.key);
     await deliver({ ...out, line, boxed: false, aside: false, held: null }, asked);
   }
 
@@ -1392,7 +1391,7 @@ export function FriendChat() {
     const { peer, line, boxed } = out;
     if (boxed || !going.current) going.current = out;
     sentJump.current = peer;
-    const error = await sendDm(peer, line.text, idsOf(line.pictures), line.reply?.id ?? null, line.video?.video?.id ?? null, line.voice?.audio?.id ?? null, sealedParts(line));
+    const error = await sendDm(peer, line.text, idsOf(line.pictures), line.reply?.id ?? null, line.video?.video?.id ?? null, line.voice?.audio?.id ?? null, sealedParts(line), (what) => (out.sending = boxed ? boxKey(peer, what) : ownKey(line.key)));
     if (going.current === out) {
       going.current = null;
       setSendingFor(null);
@@ -1411,7 +1410,7 @@ export function FriendChat() {
       if (!out.replaced) setDrafts((prev) => ({ ...prev, [peer]: typedSince(prev[peer] ?? '', line.text) }));
       return;
     }
-    const key = dmKey(peer);
+    const key = out.sending?.key ?? (line.key || crypto.randomUUID());
     const now = latest.current.drafts[peer] ?? '';
     if (boxed && (now === line.text || !out.replaced)) {
       backs.current[peer] = { ...line, key };
@@ -1437,9 +1436,8 @@ export function FriendChat() {
       showDmNotice(refused.error ?? 'that picture did not go up');
       return;
     }
-    keepKey(dmPlace(peer), dmSign(peer, line.who, line), key);
     setSendingFor(peer);
-    void deliver({ peer, line, boxed: false, aside: false, replaced: false, keys: new Set(), held: null, uploading: false }, Date.now());
+    void deliver({ peer, line, sending: null, boxed: false, aside: false, replaced: false, keys: new Set(), held: null, uploading: false }, Date.now());
   }
 
   function unpause() {

@@ -38,6 +38,11 @@ export function sendKey(place: string, what: unknown, keptMs = Infinity): SendKe
   };
 }
 
+export function ownKey(key: string): SendKey {
+  const nothing = () => undefined;
+  return { key, sent: nothing, lost: nothing, drop: nothing };
+}
+
 export function keepKey(place: string, what: unknown, key: string) {
   lostIn.set(place, [...(lostIn.get(place) ?? []), { sign: JSON.stringify(what), key, until: Infinity }]);
 }
