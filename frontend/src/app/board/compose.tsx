@@ -66,7 +66,7 @@ import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
 import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms'
 import { asAccountAt, chipWords, PostAsChanged, postAsChanged, type PostAsBody, readPostAs, type Shown, shownOf, strand, subscribePostAs, togglePostAs } from '@/app/board/post-as'
 import { chipClassName, type ChipSize } from '@/app/board/post-as-chip'
-import { sendKeyOf } from '@/app/board/send-key'
+import { letGoKeys, sendKeyOf } from '@/app/board/send-key'
 import { store } from '@/infra/store'
 import { trimBlankLines } from '@/infra/code-text'
 import { identityChanged, myAvatarVersionAtom } from '@/infra/atoms/profile-atoms'
@@ -491,6 +491,12 @@ function useDraft({
   useLayoutEffect(() => {
     openId.current = saveId
   }, [saveId])
+  const written = useRef({ id: saveId, own: sign.own })
+  useLayoutEffect(() => {
+    const was = written.current
+    written.current = { id: saveId, own: sign.own }
+    if (was.id === saveId && was.own !== sign.own) letGoKeys(saveId)
+  }, [saveId, sign.own])
 
   const lift = (savedId: string, list: Held[]) => {
     if (typeof store.get(meAtom) !== 'string') return
@@ -646,7 +652,7 @@ function useDraft({
     const pressed = shown
     const remembered = files.some((item) => item.id || hasUpload(item.key)) || (!!clip && voice?.clip === clip)
     const kept = draftId
-    const { key, sent } = sendKeyOf({ mode, board, slug: place?.slug, subject, text, files: files.map((item) => item.key), voice: clip?.blob ?? null, replyTo, as: pressed })
+    const { key, sent } = sendKeyOf({ draft: saveId, mode, board, slug: place?.slug, subject, text, files: files.map((item) => item.key), voice: clip?.blob ?? null, replyTo, as: pressed })
     try {
       const saved = await send(clip, false, pressed, key).catch((err: unknown) => {
         if (!remembered || !STALE_UPLOAD.has(errorCodeOf(err) ?? '')) throw err

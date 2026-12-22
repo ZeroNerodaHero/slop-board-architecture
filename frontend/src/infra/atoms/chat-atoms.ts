@@ -18,7 +18,7 @@ import { censoredAs, fromWire, picturesOf } from '@/infra/chat-wire';
 import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } from '@/infra/composer-state';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import type { SealedState } from '@/infra/shield/dm-logic';
-import { type SendKey, sendKey } from '@/infra/send-key';
+import { letGo, type SendKey, sendKey } from '@/infra/send-key';
 import type { SealedMedia } from '@/infra/shield/inner';
 import type { PictureSizes } from '@/infra/picture-size';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
@@ -318,7 +318,9 @@ export class ChatRoom {
   }
 
   setDraft(raw: string) {
-    store.set(this.draftAtom, [...raw].slice(0, MAX_CHAT_CHARS + 50).join(''));
+    const text = [...raw].slice(0, MAX_CHAT_CHARS + 50).join('');
+    if (text !== store.get(this.draftAtom)) letGo(this.key);
+    store.set(this.draftAtom, text);
   }
 
   addPictures(files: File[]) {
@@ -558,7 +560,7 @@ export class ChatRoom {
     const key = `pending-${++this.sent}`;
     const topic = chatTopicOf(`${this.server}/${this.channel}`);
     rtPerfSay(key, undefined, topic);
-    const sending = sendKey(topic, [store.get(meAtom), text, images, video?.id, audio?.id, reply?.id]);
+    const sending = sendKey(this.key, [store.get(meAtom), topic, text, images, video?.id, audio?.id, reply?.id]);
     void rtAsk({ ...say, type: 'say', topic, key: sending.key }).then((answer) => {
       rtPerfAnswer(key, answer.type === 'ack');
       if (answer.type === 'ack') {
@@ -627,7 +629,7 @@ export class ChatRoom {
     store.set(this.replyAtom, null);
     store.set(this.sendingAtom, true);
     const sealed = [...taken.pictures, taken.video, taken.voice].map((one) => one?.sealed);
-    const sending = sendKey(chatTopicOf(`${this.server}/${channel}`), [store.get(meAtom), 'sealed', text, sealed, reply?.id]);
+    const sending = sendKey(this.key, [store.get(meAtom), 'sealed', channel, text, sealed, reply?.id]);
     try {
       const error = await seal.send(channel, text, reply, taken, sending.key);
       if (!error) {
@@ -636,8 +638,7 @@ export class ChatRoom {
         this.toLatest();
         return;
       }
-      sending.lost();
-      if (!store.get(this.draftAtom)) store.set(this.draftAtom, text);
+      this.putBack(text, sending);
       store.set(this.replyAtom, reply);
       this.attach.restore(taken);
       if (error !== VPN_WORDS) this.showNotice(error);
@@ -886,19 +887,23 @@ export class ChatRoom {
     setTimeout(() => this.dropPending(key), FAILED_SHOWN_MS);
   }
 
+  private putBack(text: string, sending: SendKey) {
+    if (store.get(this.draftAtom)) return sending.drop();
+    sending.lost();
+    store.set(this.draftAtom, text);
+  }
+
   private keepForVpn(lost: InFlight | undefined) {
     if (!lost) return;
-    lost.sending.lost();
     this.dropPending(lost.key);
-    if (lost.text && !store.get(this.draftAtom)) store.set(this.draftAtom, lost.text);
+    this.putBack(lost.text, lost.sending);
     this.attach.restore(lost);
     if (lost.reply && !store.get(this.replyAtom)) store.set(this.replyAtom, lost.reply);
   }
 
   private restore(lost: InFlight, error: string | null) {
-    lost.sending.lost();
     this.failPending(lost.key);
-    if (lost.text && !store.get(this.draftAtom)) store.set(this.draftAtom, lost.text);
+    this.putBack(lost.text, lost.sending);
     this.attach.restore(lost, error && isPictureRefusal(error) ? error : null);
     if (lost.reply && error !== 'no such line' && !store.get(this.replyAtom)) store.set(this.replyAtom, lost.reply);
   }

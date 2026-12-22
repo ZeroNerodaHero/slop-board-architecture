@@ -17,7 +17,7 @@ globalThis.fetch = (async (_input: string | URL | Request, init: RequestInit = {
   return new Response(JSON.stringify({ post: { id: 1 }, thread: { slug: 's' } }), { status: 201 })
 }) as typeof fetch
 
-const base = { mode: 'reply' as const, board: 'tech', slug: 'fan', subject: '', text: 'hi', files: [] as string[], voice: null, as: null }
+const base = { draft: 'reply:tech:fan', mode: 'reply' as const, board: 'tech', slug: 'fan', subject: '', text: 'hi', files: [] as string[], voice: null, as: null }
 
 async function press(write: typeof base & { replyTo?: number; voice?: Blob | null }) {
   const { key, sent } = sendKeyOf(write)

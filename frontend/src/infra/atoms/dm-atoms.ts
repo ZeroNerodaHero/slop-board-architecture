@@ -19,7 +19,7 @@ import { type Mascot, MASCOT_WORDS, mascotOf } from '@/infra/mascot';
 import { onEvents } from '@/infra/events';
 import { MOBILE_QUERY } from '@/infra/mobile';
 import { sizesOf } from '@/infra/picture-size';
-import { sendKey } from '@/infra/send-key';
+import { letGo, NO_DRAFT_KEPT_MS, type SendKey, sendKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
 
@@ -390,7 +390,7 @@ export function append(name: string, line: DmLine) {
 }
 
 export async function sendMascot(name: string, mascot: Mascot): Promise<string | null> {
-  const sending = sendKey(`dm:${name}`, [store.get(meAtom), 'mascot', mascot]);
+  const sending = sendKey(`mood:${name}`, [store.get(meAtom), mascot], NO_DRAFT_KEPT_MS);
   try {
     const line = await api.mascotDm(name, mascot, sending.key);
     sending.sent();
@@ -402,6 +402,13 @@ export async function sendMascot(name: string, mascot: Mascot): Promise<string |
     showDmNotice(error);
     return error;
   }
+}
+
+const inBox = new Map<string, SendKey>();
+
+export function letGoDm(name: string) {
+  letGo(`dm:${name}`);
+  inBox.get(name)?.drop();
 }
 
 export async function sendDm(
@@ -421,6 +428,7 @@ export async function sendDm(
   if (route === 'refuse') return refused(NO_MEDIA);
   if (route === 'sealed' ? plainMedia : sealedMedia) return refused(RESEND);
   const sending = sendKey(`dm:${name}`, [store.get(meAtom), route, text, images, reply, video, audio, parts]);
+  inBox.set(name, sending);
   if (route === 'sealed') {
     const failed = await sendSealed(name, text, reply, parts, sending.key);
     if (failed) sending.lost();

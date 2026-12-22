@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { beforeEach, test } from 'node:test'
+import { after, beforeEach, test } from 'node:test'
 
 await import('./alias.ts')
 
@@ -10,6 +10,7 @@ const asked: Asked[] = []
 const said: Frame[] = []
 const kept: { id: string; key: unknown; text: unknown; topic: unknown }[] = []
 let lost = false
+let mute = false
 let ids = 0
 const sockets: Socket[] = []
 
@@ -44,6 +45,7 @@ class Socket {
     const had = kept.find((one) => one.key === frame.key)
     const one = had ?? { id: `${++ids}-0`, key: frame.key, text: frame.text, topic: frame.topic }
     if (!had) kept.push(one)
+    if (mute) return
     if (lost) return this.close()
     this.hear({ type: 'ack', rid: frame.rid, id: one.id, ...(had ? { again: true } : {}) })
     if (!had) this.line(one)
@@ -174,6 +176,118 @@ test('a chat line sent again after the socket dropped is one line, and leaves no
   assert.notEqual(said[2]!.key, said[0]!.key, 'saying it again on purpose is a new line')
   assert.equal(store.get(room.linesAtom).length, 2)
   leave()
+})
+
+const type = (room: ReturnType<typeof serverChat>, text: string) => {
+  room.setDraft('')
+  for (let i = 1; i <= text.length; i++) room.setDraft(text.slice(0, i))
+}
+
+for (const [what, letGo] of [
+  ['emptied', (room: ReturnType<typeof serverChat>) => room.setDraft('')],
+  ['changed', (room: ReturnType<typeof serverChat>) => room.setDraft('ok then')]
+] as const) {
+  test(`a chat line typed again after the put back one was ${what} is a new line`, async () => {
+    startRt()
+    const room = serverChat(`let-go-${what}`)
+    const leave = room.join()
+    room.showChannel('talk')
+    await until(() => store.get(room.phaseAtom) === 'open')
+    const from = said.length
+    type(room, 'ok')
+    lost = true
+    await room.send()
+    await until(() => store.get(room.draftAtom) === 'ok')
+    lost = false
+    await until(() => store.get(room.phaseAtom) === 'open' && store.get(room.linesAtom).length === 1)
+    letGo(room)
+    room.showChannel('other')
+    room.showChannel('talk')
+    type(room, 'ok')
+    await room.send()
+    await until(() => said.length === from + 2)
+    await settle()
+    assert.notEqual(said[from + 1]!.key, said[from]!.key)
+    assert.deepEqual(store.get(room.linesAtom).map((line) => line.text), ['ok', 'ok'])
+    leave()
+  })
+}
+
+test('a put back chat line keeps its key over a channel switch, and one typed while it was out does not', async () => {
+  startRt()
+  const room = serverChat('switch')
+  const leave = room.join()
+  room.showChannel('talk')
+  await until(() => store.get(room.phaseAtom) === 'open')
+  const from = said.length
+  const open = () => until(() => store.get(room.phaseAtom) === 'open')
+  type(room, 'ok')
+  lost = true
+  await room.send()
+  await until(() => store.get(room.draftAtom) === 'ok')
+  lost = false
+  await open()
+  room.showChannel('other')
+  room.showChannel('talk')
+  mute = true
+  await room.send()
+  await until(() => said.length === from + 2)
+  type(room, 'ok')
+  mute = false
+  sockets.at(-1)!.close()
+  await until(() => store.get(room.pendingAtom).every((line) => line.pending !== 'sending'))
+  await open()
+  await room.send()
+  await until(() => said.length === from + 3)
+  assert.equal(said[from + 1]!.key, said[from]!.key)
+  assert.notEqual(said[from + 2]!.key, said[from]!.key)
+  leave()
+})
+
+test('an encrypted group line keeps its key while put back, and loses it once let go', async () => {
+  const room = serverChat('sealed')
+  const leave = room.join()
+  room.showChannel('talk')
+  const keys: string[] = []
+  let failed: string | null = 'lost'
+  room.seal = {
+    send: async (_channel, _text, _reply, _taken, key) => {
+      keys.push(key)
+      return failed
+    },
+    older: async () => ({ lines: [], next: null }),
+    react: () => undefined,
+    sealing: () => null
+  }
+  type(room, 'ok')
+  await room.send()
+  assert.equal(store.get(room.draftAtom), 'ok')
+  await room.send()
+  assert.equal(keys[1], keys[0])
+  type(room, 'ok')
+  failed = null
+  await room.send()
+  assert.notEqual(keys[2], keys[0])
+  assert.equal(store.get(room.draftAtom), '')
+  leave()
+})
+
+for (const [what, send] of [
+  ['a mood', () => sendMascot('bob', 'wave')],
+  ['a group', () => createGroup({ ...GROUP, name: 'late' })]
+] as const) {
+  test(`${what} sent again long after a lost answer is a new one`, async (t) => {
+    lost = true
+    await send()
+    lost = false
+    const now = Date.now()
+    t.mock.method(Date, 'now', () => now + 5 * 60_000)
+    await send()
+    assert.equal(new Set(keysOf()).size, 2)
+  })
+}
+
+after(() => {
   for (const socket of sockets) socket.close()
   setTimeout(() => process.exit(process.exitCode ?? 0), 300).unref()
 })

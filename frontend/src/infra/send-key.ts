@@ -2,17 +2,21 @@ export interface SendKey {
   key: string;
   sent: () => void;
   lost: () => void;
+  drop: () => void;
 }
 
-const lostIn = new Map<string, { sign: string; key: string }[]>();
+export const NO_DRAFT_KEPT_MS = 60_000;
 
-export function sendKey(place: string, what: unknown): SendKey {
+const lostIn = new Map<string, { sign: string; key: string; until: number }[]>();
+
+export function sendKey(place: string, what: unknown, keptMs = Infinity): SendKey {
   const sign = JSON.stringify(what);
-  const lost = lostIn.get(place) ?? [];
+  const lost = (lostIn.get(place) ?? []).filter((one) => one.until > Date.now());
   const at = lost.findIndex((one) => one.sign === sign);
   const again = at >= 0 ? lost.splice(at, 1)[0]! : null;
+  if (again) lostIn.set(place, lost);
   const older = again ? [] : [...lost];
-  const mine = again ?? { sign, key: crypto.randomUUID() };
+  const key = again?.key ?? crypto.randomUUID();
   let open = true;
   const close = () => {
     const was = open;
@@ -20,7 +24,7 @@ export function sendKey(place: string, what: unknown): SendKey {
     return was;
   };
   return {
-    key: mine.key,
+    key,
     sent: () => {
       if (!close()) return;
       const left = (lostIn.get(place) ?? []).filter((one) => !older.includes(one));
@@ -28,7 +32,12 @@ export function sendKey(place: string, what: unknown): SendKey {
       else lostIn.delete(place);
     },
     lost: () => {
-      if (close()) lostIn.set(place, [...(lostIn.get(place) ?? []), { ...mine }]);
-    }
+      if (close()) lostIn.set(place, [...(lostIn.get(place) ?? []), { sign, key, until: Date.now() + keptMs }]);
+    },
+    drop: () => void close()
   };
+}
+
+export function letGo(place: string) {
+  lostIn.delete(place);
 }

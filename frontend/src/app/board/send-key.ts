@@ -1,4 +1,5 @@
 export interface Sending {
+  draft: string
   mode: 'thread' | 'reply'
   board: string
   slug?: string
@@ -10,7 +11,7 @@ export interface Sending {
   as: string | null
 }
 
-const unsent = new Map<string, string>()
+const unsent = new Map<string, Map<string, string>>()
 const voices = new WeakMap<Blob, string>()
 
 function voiceId(blob: Blob): string {
@@ -25,7 +26,12 @@ function signOf({ mode, board, slug, subject, text, files, voice, replyTo, as }:
 
 export function sendKeyOf(sending: Sending): { key: string; sent: () => void } {
   const sign = signOf(sending)
-  const key = unsent.get(sign) ?? crypto.randomUUID()
-  unsent.set(sign, key)
-  return { key, sent: () => void unsent.delete(sign) }
+  const kept = unsent.get(sending.draft) ?? new Map<string, string>()
+  const key = kept.get(sign) ?? crypto.randomUUID()
+  unsent.set(sending.draft, kept.set(sign, key))
+  return { key, sent: () => void kept.delete(sign) }
+}
+
+export function letGoKeys(draft: string) {
+  unsent.delete(draft)
 }

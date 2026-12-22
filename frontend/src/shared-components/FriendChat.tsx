@@ -53,6 +53,7 @@ import {
   dmsAtom,
   hideDmEmbed,
   hideDms,
+  letGoDm,
   loadOlderDm,
   loadThread,
   markRead,
@@ -1128,7 +1129,9 @@ export function FriendChat() {
   if (!open) return null;
 
   function setDraft(text: string) {
-    if (name) setDrafts((prev) => ({ ...prev, [name]: text }));
+    if (!name) return;
+    if (text !== draft) letGoDm(name);
+    setDrafts((prev) => ({ ...prev, [name]: text }));
   }
 
   function closeSearch() {
