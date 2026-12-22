@@ -248,6 +248,21 @@ assert [replicas.port_of(s, 1) for s in replicas.REPLICABLE] == [4000, 4100, 410
 assert replicas.port_of("api", 9) is None and replicas.port_of("voice", 2) is None
 PY2
 
+check "a drain outlasts the failed checks caddy needs: the default grace, and the one --force sets" python3 -B - "$ROOT/scripts/fleet" "$ROOT/api/src" <<'PY2'
+import re, sys
+sys.path.insert(0, sys.argv[1])
+import node
+fleet = open(sys.argv[2] + "/fleet.rs").read()
+active = re.search(r'fn health_checks\(.*?"active": \{(.*?)\}', fleet, re.S).group(1)
+def num(key):
+    return int(re.search(rf'"{key}": ([\d_]+)', active).group(1).replace("_", ""))
+need = (num("interval") * num("fails") + num("timeout")) / 1e9
+default = float(re.search(r"const DRAIN_GRACE: Duration = Duration::from_secs\((\d+)\);", open(sys.argv[2] + "/socket.rs").read()).group(1))
+assert default >= need, f"DRAIN_GRACE {default} < {need}"
+assert float(node.FORCE_GRACE) >= need, f"FORCE_GRACE {node.FORCE_GRACE} < {need}"
+assert max(default, float(node.FORCE_GRACE)) + 10 <= node.DRAIN_SECS, "no room left to finish before docker kills it"
+PY2
+
 echo "== rolls: one instance at a time through fleet"
 R="$T/rnode"
 S="$T/rstate"
@@ -448,7 +463,7 @@ check "fleet down: the roll stops before anything restarts" sh -c "printf '%s' \
 refuse "no recreate" grep -q -- '--force-recreate' "$T/rdocker.log"
 : > "$T/rdocker.log"
 check "--force rolls without fleet" env SLOP_FLEET_PORT=1 SLOP_NODE_DIR="$R" FAKE_STATE="$S" FAKE_LOG="$T/rdocker.log" SLOP_ROLL_FILE="$T/roll.json" SLOP_NODE_HEALTH="http://127.0.0.1:$FPORT/health/{service}/{i}" SLOP_ROLL_TIMES="drain_api=0,drain=0,ready=1.5,soak=0,poll=0.1" python3 -B "$ROOT/scripts/fleet/node.py" --roll api --force
-is_eq "on the instance's own drain, 7s of grace" "$(grep -c '^env TAG=.* DRAIN_GRACE=7$' "$T/rdocker.log")" 3
+is_eq "and gives each new container 12s of grace for its own stop" "$(grep -c '^env TAG=.* DRAIN_GRACE=12$' "$T/rdocker.log")" 3
 
 : > "$T/rdocker.log"
 check "restart is a roll of one" env SLOP_NODE_DIR="$R" SLOP_FLEET_PORT="$FPORT" FAKE_STATE="$S" FAKE_LOG="$T/rdocker.log" SLOP_ROLL_FILE="$T/roll.json" SLOP_NODE_HEALTH="http://127.0.0.1:$FPORT/health/{service}/{i}" SLOP_ROLL_TIMES="drain_api=0,drain=0,ready=1.5,soak=0,poll=0.1" python3 -B - "$ROOT/scripts/fleet" <<'PY2'

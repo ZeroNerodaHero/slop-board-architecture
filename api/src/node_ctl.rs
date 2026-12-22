@@ -20,8 +20,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::fleet_sign::{self, Nonces, Signed};
 
 const DOCKER_TIMEOUT: Duration = Duration::from_secs(10);
-const STOP_GRACE_SECS: u64 = 10;
-const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(STOP_GRACE_SECS * 2 + 10);
+const STOP_GRACE_SECS: u64 = 30;
+const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(STOP_GRACE_SECS + 10);
 const MAX_BODY: usize = 4 * 1024;
 pub(crate) const SHELL: &[&str] = &["/bin/sh"];
 const HELLO_EVERY: Duration = Duration::from_secs(10);
@@ -459,6 +459,14 @@ pub async fn run() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_leaves_room_for_the_drain_and_answers_before_fleet_gives_up() {
+        let room = crate::socket::DRAIN_GRACE + crate::socket::DRAIN_LIMIT + crate::socket::SEND_TIMEOUT;
+        assert!(Duration::from_secs(STOP_GRACE_SECS) >= room, "docker would kill an app before its sockets hear the close");
+        assert!(LIFECYCLE_TIMEOUT > Duration::from_secs(STOP_GRACE_SECS));
+        assert!(LIFECYCLE_TIMEOUT < crate::fleet::CTL_TIMEOUT);
+    }
 
     #[test]
     fn a_shell_only_opens_in_app_services_without_the_docker_socket() {

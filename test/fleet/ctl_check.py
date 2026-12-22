@@ -39,7 +39,7 @@ def headers(method, path, body=b"", ts=None, nonce=None, secret=SECRET):
 
 
 def call(method, path, h=None, source="127.0.0.1", body=b""):
-    c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=20, source_address=(source, 0))
+    c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=45, source_address=(source, 0))
     c.request(method, path, body=body if method == "POST" else None, headers=h if h is not None else headers(method, path, body))
     r = c.getresponse()
     raw = r.read()
