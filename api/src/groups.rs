@@ -948,6 +948,29 @@ pub(crate) async fn visible_text_channels(db: &PgPool, server: &str, user: Optio
     sqlx::query_scalar(&sql).bind(server).bind(user).bind(admin).fetch_all(db).await
 }
 
+pub(crate) async fn text_channels_seen_by(
+    db: &PgPool,
+    server: &str,
+    people: &[crate::chat_access::Person],
+) -> Result<HashMap<crate::chat_access::Person, crate::chat_access::Seen>, sqlx::Error> {
+    let sql = format!(
+        "SELECT p.n, c.name FROM unnest($2::uuid[], $3::bool[]) WITH ORDINALITY AS p(uid, admin, n)
+         JOIN channels c ON c.server = $1 AND c.kind = 'text' WHERE {} AND {}",
+        sees_sql("p.uid", "p.admin"),
+        shield_sql("p.uid", "p.admin")
+    );
+    let ids: Vec<Option<Uuid>> = people.iter().map(|(id, _)| *id).collect();
+    let admins: Vec<bool> = people.iter().map(|(_, admin)| *admin).collect();
+    let rows: Vec<(i64, String)> = sqlx::query_as(&sql).bind(server).bind(ids).bind(admins).fetch_all(db).await?;
+    let mut seen = vec![std::collections::HashSet::new(); people.len()];
+    for (n, channel) in rows {
+        if let Some(channels) = usize::try_from(n - 1).ok().and_then(|n| seen.get_mut(n)) {
+            channels.insert(channel);
+        }
+    }
+    Ok(people.iter().copied().zip(seen.into_iter().map(std::sync::Arc::new)).collect())
+}
+
 pub(crate) fn shield_sql(user: &str, admin: &str) -> String {
     format!(
         "({admin}

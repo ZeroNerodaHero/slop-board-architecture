@@ -53,6 +53,16 @@ the cookie at the upgrade decides who it is at first. a login or a logout in tha
 
 every chat room a socket follows is a `Lease` in the room's set plus a forwarder task, kept together in one value; dropping it (a topic leaves the set, the socket closes, the task panics or is aborted) gives the room back and stops the forwarder. the events side is the socket's `Seat`. counts are read off the sets. each line is serialized once, by the room's reader, and the same bytes go to every `/rt` subscriber; each events fact is serialized once for all its sockets.
 
+## open sockets follow access
+
+who may see a channel is checked when a socket joins it, and again after every change that may end it (`api/src/chat_access.rs`). it covers `/rt` and the older `/chat/<server>/<channel>` and `/chat/<server>/*`.
+
+- **what asks for a check.** the `group` and `group_tell` facts on the `events` stream: `left`, `banned`, `deleted`, `role`, `unrole`, `unheld`, `owner`, `shield`, `unchannel`, `channel_renamed`. only a group some socket here reads is checked.
+- **one query per group.** it answers for every person reading that group on this process (500 people a query), however many sockets each has. groups are checked one at a time, changed ones first. a socket whose person still sees its channels does nothing. one that seems to lose a channel asks the database once itself, so an answer that crossed with a new role ends nothing.
+- **the safety net.** every group read here is checked every 60s (`CHECK_EVERY`), for a fact that was never written or heard.
+- **a database error** ends nothing and is not an answer: that group is asked about again every 2s until it is answered.
+- **what the socket hears.** `/rt`: a topic it may no longer see at all is `refused` in a `subbed` it did not ask for, with the last `rev`; under `chat:<server>/*` the one channel just stops. `/chat/<server>/<channel>`: `no such channel`, then the close. `/chat/<server>/*`: the channel stops; `not a server` and the close when the group is gone. frames of that channel still queued for the socket are not sent.
+
 ## the browser side
 
 the only socket a page opens for chat, presence, groups, boards and the pushes. a group owner's own room still uses `/chat/...`. the events process still serves `/events` for `test/presence.js`, `test/groups.js` and other raw-socket tests until it is retired.

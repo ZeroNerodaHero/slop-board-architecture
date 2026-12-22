@@ -12,6 +12,7 @@ mod cf_purge;
 mod channel_count;
 mod csp_report;
 mod chat;
+mod chat_access;
 mod chat_audio;
 mod chat_images;
 mod chat_media_sweep;

@@ -16,6 +16,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::auth::{whoami, whoami_readonly, Account};
+use crate::chat_access::Pass;
 use crate::chat::{self, ChatState, Event, Joined, Lease, Line, React, Unknown, Who};
 use crate::events::{Frame, Seat};
 use crate::newest::Newest;
@@ -99,6 +100,13 @@ impl Topic {
         }
     }
 
+    fn server(&self) -> Option<&str> {
+        match self {
+            Topic::Channel(server, _) | Topic::Every(server) => Some(server),
+            _ => None,
+        }
+    }
+
     fn room(&self) -> Option<RoomRef> {
         match self {
             Topic::Channel(server, channel) => Some(RoomRef { room: format!("{server}/{channel}"), server: server.clone() }),
@@ -117,8 +125,20 @@ pub(crate) struct RoomRef {
     pub(crate) server: String,
 }
 
+impl RoomRef {
+    fn channel(&self) -> Option<&str> {
+        self.room.strip_prefix(self.server.as_str())?.strip_prefix('/')
+    }
+}
+
 pub(crate) fn wildcard_rooms(server: &str, channels: Vec<String>) -> Vec<RoomRef> {
     channels.into_iter().take(MAX_PER_WILDCARD).map(|channel| RoomRef { room: format!("{server}/{channel}"), server: server.to_owned() }).collect()
+}
+
+fn chat_room_of(frame: &str) -> Option<&str> {
+    let (_, rest) = frame.strip_prefix("{\"type\":\"")?.split_once('"')?;
+    let (room, _) = rest.strip_prefix(",\"topic\":\"chat:")?.split_once('"')?;
+    Some(room)
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -444,6 +464,17 @@ impl Topics {
         }
     }
 
+    fn losing(&self, server: &str, seen: &HashSet<String>) -> Vec<Topic> {
+        let lost = |r: &RoomRef| r.server == server && !r.channel().is_some_and(|channel| seen.contains(channel));
+        self.chat.iter().filter(|(_, e)| e.rooms.iter().any(lost)).map(|(t, _)| t.clone()).collect()
+    }
+
+    fn narrow(&mut self, t: &Topic, rooms: &[RoomRef]) {
+        if let Some(e) = self.chat.get_mut(t) {
+            e.rooms.retain(|r| rooms.contains(r));
+        }
+    }
+
     fn stale_wildcards(&self, now: Instant, fresh: &[String]) -> Vec<Topic> {
         let asked: HashSet<Topic> = fresh.iter().filter_map(|raw| Topic::parse(raw)).collect();
         self.chat
@@ -557,9 +588,18 @@ struct Conn {
     peeks: HashSet<Topic>,
     gate: SubGate,
     vpn: crate::vpn::Once,
+    pass: Pass,
 }
 
 type Broken = ();
+
+fn unless_down(e: &crate::ApiError, words: &'static str) -> &'static str {
+    if e.status().is_server_error() {
+        BUSY
+    } else {
+        words
+    }
+}
 
 pub(crate) fn routes() -> Router<ChatState> {
     Router::new().route("/rt", get(ws)).route("/rt/ticket", post(ticket))
@@ -659,6 +699,7 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
     let behind = out.behind.clone();
     let refresh = s.gateway.refreshes();
     let mut shutdown = s.shutdown.clone();
+    let pass = s.gateway.access().pass((account, account.is_some_and(|id| s.is_admin_id(id))));
     let mut conn = Conn {
         s,
         out,
@@ -672,12 +713,20 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
         peeks: HashSet::new(),
         gate: SubGate::new(now),
         vpn: crate::vpn::Once::default(),
+        pass,
     };
     let mut beat = Heartbeat::standard();
     loop {
+        let mut refused = Vec::new();
+        conn.heed(&mut refused).await;
+        if !refused.is_empty() && conn.subbed(&mut socket, refused).await.is_err() {
+            break;
+        }
         let wake = conn.gate.wake();
         tokio::select! {
+            _ = conn.pass.rung() => {}
             f = rx.recv() => match f {
+                Some(f) if !conn.carries(&f) => {}
                 Some(f) => if send_frame(&mut socket, f).await.is_err() { break; },
                 None => break,
             },
@@ -773,7 +822,7 @@ impl Conn {
         let (user, admin) = self.viewer();
         match t {
             Topic::Channel(server, channel) => {
-                let (server, room) = crate::groups::channel_room(&self.s.db, server, channel).await.map_err(|_| NO_SUCH_CHANNEL)?;
+                let (server, room) = crate::groups::channel_room(&self.s.db, server, channel).await.map_err(|e| unless_down(&e, NO_SUCH_CHANNEL))?;
                 let channel = room.strip_prefix(server.as_str()).and_then(|rest| rest.strip_prefix('/')).unwrap_or("").to_owned();
                 match crate::groups::may_see_text(&self.s.db, &server, &channel, user, admin).await {
                     Ok(true) => Ok(vec![RoomRef { room, server }]),
@@ -785,7 +834,7 @@ impl Conn {
                 }
             }
             Topic::Every(server) => {
-                let server = chat::server_of(&self.s.db, server).await.map_err(|_| "not a server")?;
+                let server = chat::server_of(&self.s.db, server).await.map_err(|e| unless_down(&e, "not a server"))?;
                 match crate::groups::visible_text_channels(&self.s.db, &server, user, admin).await {
                     Ok(channels) => Ok(wildcard_rooms(&server, channels)),
                     Err(e) => {
@@ -795,6 +844,32 @@ impl Conn {
                 }
             }
             _ => Err(NO_SUCH_TOPIC),
+        }
+    }
+
+    fn follow(&mut self, t: &Topic) {
+        if let Some(server) = t.server() {
+            self.pass.follow(server);
+        }
+    }
+
+    fn carries(&self, frame: &str) -> bool {
+        chat_room_of(frame).is_none_or(|room| self.rooms.contains_key(room))
+    }
+
+    async fn heed(&mut self, refused: &mut Vec<Refusal>) {
+        for (server, seen) in self.pass.news() {
+            for t in self.topics.losing(&server, &seen) {
+                match self.resolve(&t).await {
+                    Ok(rooms) => self.topics.narrow(&t, &rooms),
+                    Err(BUSY) => self.pass.ask_again(&server),
+                    Err(why) => {
+                        self.topics.drop_chat(&t);
+                        refused.push(Refusal::of(&t, why));
+                    }
+                }
+                self.prune();
+            }
         }
     }
 
@@ -814,6 +889,7 @@ impl Conn {
         let needed = self.topics.rooms();
         self.rooms.retain(|room, _| needed.contains_key(room));
         self.speaking.retain(|room, _| needed.contains_key(room));
+        self.pass.keep_only(&needed.values().map(|r| r.server.clone()).collect());
         let counted = self.topics.counted_rooms(&self.peeks);
         for (room, held) in &self.rooms {
             held.lease.set_peek(!counted.contains(room));
@@ -825,6 +901,7 @@ impl Conn {
         if returning && !self.topics.has_room() {
             return;
         }
+        self.follow(&t);
         let rooms = match self.resolve(&t).await {
             Ok(rooms) => rooms,
             Err(why) => {
@@ -848,6 +925,7 @@ impl Conn {
     }
 
     async fn recheck(&mut self, t: Topic, refused: &mut Vec<Refusal>) {
+        self.follow(&t);
         match self.resolve(&t).await {
             Ok(rooms) => {
                 let peek = self.peeks.contains(&t);
@@ -885,7 +963,7 @@ impl Conn {
         }
         self.refresh_wildcards(&mut refused, &sub.fresh).await;
         self.prune();
-        self.replay(socket, &sub.since).await?;
+        self.replay(socket, &sub.since, &mut refused).await?;
         self.subbed(socket, refused).await?;
         for t in self.topics.asked_boards(&sub.fresh) {
             self.tell_newest(t);
@@ -919,7 +997,7 @@ impl Conn {
         send(socket, &reply).await.map_err(|_| ())
     }
 
-    async fn replay(&self, socket: &mut WebSocket, since: &HashMap<String, String>) -> Result<(), Broken> {
+    async fn replay(&mut self, socket: &mut WebSocket, since: &HashMap<String, String>, refused: &mut Vec<Refusal>) -> Result<(), Broken> {
         let (viewer, _) = self.viewer();
         for (raw, id) in since {
             let Some(room) = Topic::parse(raw).and_then(|t| t.room()) else { continue };
@@ -929,9 +1007,13 @@ impl Conn {
             let topic = chat_topic(&room.room);
             let lines = chat::after(&self.s, &room.room, id, viewer).await;
             for line in &lines {
+                self.heed(refused).await;
+                if !self.rooms.contains_key(&room.room) {
+                    break;
+                }
                 send(socket, &RtOut::Message { topic: &topic, line }).await.map_err(|_| ())?;
             }
-            if lines.len() >= chat::FILL_LIMIT {
+            if lines.len() >= chat::FILL_LIMIT && self.rooms.contains_key(&room.room) {
                 send(socket, &RtOut::Gap { topic: &topic, missed: None }).await.map_err(|_| ())?;
             }
         }
@@ -1017,6 +1099,7 @@ impl Conn {
             Err(why) => return send(socket, &RtOut::Authed { ok: false, name: None, error: Some(why) }).await.map_err(|_| ()),
         };
         self.me = Ok(account.clone());
+        self.pass.is(self.viewer());
         self.speaking.clear();
         let id = account.as_ref().map(|a| a.id);
         let name = account.map(|a| a.name);

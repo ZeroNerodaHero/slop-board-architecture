@@ -21,6 +21,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 use uuid::Uuid;
 
 use crate::auth::{client_ip, whoami};
+use crate::chat_access::Pass;
 use crate::chat_images::Sizes;
 use crate::groups::{badges_of, Badge};
 use crate::events::Frame;
@@ -40,6 +41,7 @@ pub(crate) const SLOW_DOWN: &str = "slow down";
 pub(crate) const MAX_SOCKETS_PER_IP: usize = 8;
 const MAX_CHAT_SOCKETS_PER_IP: usize = 32;
 const EVERY_CHANNEL: &str = "*";
+const NO_SUCH_CHANNEL: &str = crate::rt::NO_SUCH_CHANNEL;
 pub(crate) const FILL_LIMIT: usize = 100;
 
 #[derive(Clone)]
@@ -927,6 +929,25 @@ pub(crate) async fn with_faces<'a>(db: &PgPool, lines: impl IntoIterator<Item = 
     }
 }
 
+async fn shut_out(s: &ChatState, pass: &mut Pass, server: &str, channel: &str, who: &Option<Who>) -> bool {
+    let person = (viewer_of(who), s.is_admin(who.as_ref()));
+    pass.is(person);
+    for (_, seen) in pass.news() {
+        if seen.contains(channel) {
+            continue;
+        }
+        match crate::groups::may_see_text(&s.db, server, channel, person.0, person.1).await {
+            Ok(true) => {}
+            Ok(false) => return true,
+            Err(e) => {
+                log::warn!("{server}/{channel}: cannot read the channel's roles: {e}");
+                pass.ask_again(server);
+            }
+        }
+    }
+    false
+}
+
 async fn handle(s: ChatState, name: String, server: String, ip: String, headers: HeaderMap, mut socket: WebSocket) {
     let Some(first) = first_text(&mut socket).await else { return };
     let Ok(In::Hello(hello)) = serde_json::from_str::<In>(&first) else {
@@ -940,10 +961,12 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
     };
     let channel = name.strip_prefix(server.as_str()).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
     let user = who.as_ref().map(|w| w.user_id);
+    let mut pass = s.gateway.access().pass((user, s.is_admin(who.as_ref())));
+    pass.follow(&server);
     match crate::groups::may_see_text(&s.db, &server, channel, user, s.is_admin(who.as_ref())).await {
         Ok(true) => {}
         Ok(false) => {
-            let _ = send(&mut socket, &Out::Error { error: "no such channel" }).await;
+            let _ = send(&mut socket, &Out::Error { error: NO_SUCH_CHANNEL }).await;
             return;
         }
         Err(e) => {
@@ -970,6 +993,11 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                 continue;
             }
             last_seen = id;
+            if shut_out(&s, &mut pass, &server, channel, &who).await {
+                let _ = send(&mut socket, &Out::Error { error: NO_SUCH_CHANNEL }).await;
+                failed = true;
+                break;
+            }
             if send(&mut socket, &Out::Message(&line)).await.is_err() {
                 failed = true;
                 break;
@@ -990,7 +1018,12 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
     let mut shutdown = s.shutdown.clone();
     let mut vpn = crate::vpn::Once::default();
     loop {
+        if shut_out(&s, &mut pass, &server, channel, &who).await {
+            let _ = send(&mut socket, &Out::Error { error: NO_SUCH_CHANNEL }).await;
+            break;
+        }
         tokio::select! {
+            _ = pass.rung() => {}
             event = rx.recv() => match event {
                 Ok(Event::Line(line, frame, _)) => {
                     let id = id_parts(&line.id);
@@ -1745,16 +1778,54 @@ fn notify_line(s: &ChatState, server: &str, room: &str, actor: Uuid, text: &str,
 
 type Tagged = (Arc<str>, Result<Event, u64>);
 
-async fn follow(s: &ChatState, server: &str, channel: &str, ip: &str, tx: &mpsc::Sender<Tagged>, joined: &mut Vec<Arc<str>>, leases: &mut Vec<Lease>) -> bool {
-    if joined.iter().any(|c| c.as_ref() == channel) {
+struct Followed {
+    channel: Arc<str>,
+    task: tokio::task::JoinHandle<()>,
+    _lease: Lease,
+}
+
+impl Drop for Followed {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn follows(joined: &[Followed], channel: &str) -> bool {
+    joined.iter().any(|f| f.channel.as_ref() == channel)
+}
+
+async fn server_gone(s: &ChatState, pass: &mut Pass, server: &str, who: &Option<Who>, joined: &mut Vec<Followed>) -> bool {
+    let person = (viewer_of(who), s.is_admin(who.as_ref()));
+    pass.is(person);
+    for (_, seen) in pass.news() {
+        if joined.iter().all(|f| seen.contains(f.channel.as_ref())) {
+            continue;
+        }
+        match crate::groups::visible_text_channels(&s.db, server, person.0, person.1).await {
+            Ok(channels) => {
+                joined.retain(|f| channels.iter().any(|c| c == f.channel.as_ref()));
+                if channels.is_empty() && server_of(&s.db, server).await.is_err_and(|e| e.status() == axum::http::StatusCode::NOT_FOUND) {
+                    return true;
+                }
+            }
+            Err(e) => {
+                log::warn!("{server}: cannot list the channels: {e}");
+                pass.ask_again(server);
+            }
+        }
+    }
+    false
+}
+
+async fn follow(s: &ChatState, server: &str, channel: &str, ip: &str, tx: &mpsc::Sender<Tagged>, joined: &mut Vec<Followed>) -> bool {
+    if follows(joined, channel) {
         return true;
     }
     let Some(Joined { mut rx, lease }) = s.join(&format!("{server}/{channel}"), ip).await else { return false };
-    leases.push(lease);
     let channel: Arc<str> = channel.into();
-    joined.push(channel.clone());
+    let tag = channel.clone();
     let tx = tx.clone();
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         loop {
             let event = tokio::select! {
                 _ = tx.closed() => return,
@@ -1764,11 +1835,12 @@ async fn follow(s: &ChatState, server: &str, channel: &str, ip: &str, tx: &mpsc:
                     Err(broadcast::error::RecvError::Closed) => return,
                 },
             };
-            if tx.send((channel.clone(), event)).await.is_err() {
+            if tx.send((tag.clone(), event)).await.is_err() {
                 return;
             }
         }
     });
+    joined.push(Followed { channel, task, _lease: lease });
     true
 }
 
@@ -1816,6 +1888,8 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
         None => "somebody (database down, reading only)".to_owned(),
     };
 
+    let mut pass = s.gateway.access().pass((viewer_of(&who), s.is_admin(who.as_ref())));
+    pass.follow(&server);
     let channels: Vec<String> = match crate::groups::visible_text_channels(&s.db, &server, who.as_ref().map(|w| w.user_id), s.is_admin(who.as_ref())).await {
         Ok(channels) => channels,
         Err(e) => {
@@ -1825,10 +1899,9 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
         }
     };
     let (tx, mut rx) = mpsc::channel::<Tagged>(crate::rt::OUT_QUEUE);
-    let mut joined: Vec<Arc<str>> = Vec::new();
-    let mut leases: Vec<Lease> = Vec::new();
+    let mut joined: Vec<Followed> = Vec::new();
     for channel in &channels {
-        if !follow(&s, &server, channel, &ip, &tx, &mut joined, &mut leases).await {
+        if !follow(&s, &server, channel, &ip, &tx, &mut joined).await {
             let _ = send(&mut socket, &Out::Error { error: "too many tabs" }).await;
             return;
         }
@@ -1839,9 +1912,17 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
     let mut beat = Heartbeat::standard();
     let mut shutdown = s.shutdown.clone();
     let mut vpn = crate::vpn::Once::default();
+    let mut gone = false;
     loop {
+        gone = gone || server_gone(&s, &mut pass, &server, &who, &mut joined).await;
+        if gone {
+            let _ = send(&mut socket, &Out::Error { error: "not a server" }).await;
+            break;
+        }
         tokio::select! {
+            _ = pass.rung() => {}
             tagged = rx.recv() => match tagged {
+                Some((channel, _)) if !joined.iter().any(|f| Arc::ptr_eq(&f.channel, &channel)) => {}
                 Some((channel, Ok(Event::Line(line, ..)))) => {
                     let id = id_parts(&line.id);
                     if last_seen.get(&channel).is_some_and(|seen| id <= *seen) { continue; }
@@ -1889,7 +1970,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                 match serde_json::from_str::<In>(&text) {
                     Ok(In::Since { since }) => {
                         for (channel, id) in since {
-                            let Some(channel) = joined.iter().find(|c| c.as_ref() == channel).cloned() else { continue };
+                            let Some(channel) = joined.iter().map(|f| &f.channel).find(|c| c.as_ref() == channel).cloned() else { continue };
                             if !is_stream_id(&id) { continue; }
                             let floor = id_parts(&id);
                             if last_seen.get(&channel).is_some_and(|seen| *seen >= floor) { continue; }
@@ -1899,15 +1980,17 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             for line in after(&s, &room, &id, viewer_of(&who)).await {
                                 let id = id_parts(&line.id);
                                 if last_seen.get(&channel).is_some_and(|seen| id <= *seen) { continue; }
+                                gone = server_gone(&s, &mut pass, &server, &who, &mut joined).await;
+                                if gone || !follows(&joined, &channel) { break; }
                                 last_seen.insert(channel.clone(), id);
                                 if send(&mut socket, &Out::ChannelMessage { channel: &channel, line: &line }).await.is_err() { failed = true; break; }
                             }
-                            if failed { break; }
+                            if failed || gone { break; }
                         }
                     }
                     Ok(In::Join { channel }) => {
                         let channel = channel.trim().to_lowercase();
-                        if joined.iter().any(|c| c.as_ref() == channel) { continue; }
+                        if follows(&joined, &channel) { continue; }
                         if who.is_none() {
                             match identify(&s, &name, &headers).await {
                                 Ok(w) => who = Some(w),
@@ -1929,12 +2012,12 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                         let user = Some(user);
                         let seen = crate::groups::channel_names(&server, &channel).is_ok()
                             && crate::groups::may_see_text(&s.db, &server, &channel, user, s.is_admin(who.as_ref())).await.unwrap_or(false);
-                        if seen && !follow(&s, &server, &channel, &ip, &tx, &mut joined, &mut leases).await {
+                        if seen && !follow(&s, &server, &channel, &ip, &tx, &mut joined).await {
                             let _ = send(&mut socket, &Out::Error { error: "too many tabs" }).await;
                         }
                     }
                     Ok(In::React { id, emoji, on, channel }) => {
-                        let Some(channel) = channel.map(|c| c.trim().to_lowercase()).filter(|c| joined.iter().any(|j| j.as_ref() == c)) else {
+                        let Some(channel) = channel.map(|c| c.trim().to_lowercase()).filter(|c| follows(&joined, c)) else {
                             let _ = send(&mut socket, &Out::ReactRefused { error: "say which channel", react: &id, wait: None }).await;
                             continue;
                         };
@@ -1945,7 +2028,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                         }
                     }
                     Ok(In::Say { text, image, images, video, audio, channel, reply }) => {
-                        let Some(channel) = channel.map(|c| c.trim().to_lowercase()).filter(|c| joined.iter().any(|j| j.as_ref() == c)) else {
+                        let Some(channel) = channel.map(|c| c.trim().to_lowercase()).filter(|c| follows(&joined, c)) else {
                             let _ = send(&mut socket, &Out::Error { error: "say which channel" }).await;
                             continue;
                         };
@@ -3542,6 +3625,322 @@ mod tests {
         assert!(missed > 0, "a paused reader had all {} lines queued for it", got.len());
         assert_eq!(got.len() + missed, SAID, "every line arrives or is counted as missed");
         assert!(got.windows(2).all(|w| w[0] < w[1]), "in order, once each");
+    }
+
+    struct Club {
+        rig: Rig,
+        api: SocketAddr,
+        name: String,
+        staffers: Uuid,
+        others: Uuid,
+        cookies: HashMap<&'static str, String>,
+        names: HashMap<&'static str, String>,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    enum Kind {
+        One,
+        Every,
+        RtOne,
+        RtEvery,
+    }
+
+    const KINDS: [Kind; 4] = [Kind::One, Kind::Every, Kind::RtOne, Kind::RtEvery];
+
+    async fn club(tag: &str) -> Club {
+        use crate::auth::tests::row;
+
+        let rig = rig().await;
+        let shield = crate::shield::Config::default();
+        let state = crate::test_state(rig.pool.clone(), shield).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = listener.local_addr().unwrap();
+        let app = crate::groups::routes().merge(crate::group_mod::routes()).with_state(state);
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let run = std::process::id();
+        let name = format!("{tag}{run}");
+        let mut cookies = HashMap::new();
+        let mut names = HashMap::new();
+        let mut ids = HashMap::new();
+        for who in ["owner", "ann", "bob", "cy"] {
+            let login = format!("{who}{tag}{run}");
+            let id = row(&rig.pool, &login, Some("h")).await;
+            cookies.insert(who, cookie_of(&rig.pool, id, &login).await);
+            names.insert(who, login);
+            ids.insert(who, id);
+        }
+        sqlx::query("INSERT INTO groups (name, badge, color, created_by_id) VALUES ($1, 'C', '#ffffff', $2)").bind(&name).bind(ids["owner"]).execute(&rig.pool).await.unwrap();
+        for (i, channel) in ["general", "staff", "lounge"].iter().enumerate() {
+            sqlx::query("INSERT INTO channels (server, name, created_by_id, position, kind, home) VALUES ($1, $2, $3, $4, 'text', $5)")
+                .bind(&name)
+                .bind(channel)
+                .bind(ids["owner"])
+                .bind(i as i32)
+                .bind(i == 0)
+                .execute(&rig.pool)
+                .await
+                .unwrap();
+        }
+        for (who, id) in &ids {
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, $4)").bind(&names[who]).bind(&name).bind(id).bind(*who == "owner").execute(&rig.pool).await.unwrap();
+        }
+        let mut roles = Vec::new();
+        for (role, holders) in [("staffers", vec!["ann", "bob"]), ("others", vec!["cy"])] {
+            let id: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, $2, '#ffffff') RETURNING id").bind(&name).bind(role).fetch_one(&rig.pool).await.unwrap();
+            sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'staff', $2)").bind(&name).bind(id).execute(&rig.pool).await.unwrap();
+            for who in holders {
+                sqlx::query("INSERT INTO role_members (user_id, role_id) VALUES ($1, $2)").bind(ids[who]).bind(id).execute(&rig.pool).await.unwrap();
+            }
+            roles.push(id);
+        }
+        Club { rig, api, name, staffers: roles[0], others: roles[1], cookies, names }
+    }
+
+    impl Club {
+        async fn act_as(&self, who: &str, method: &str, path: &str, body: serde_json::Value) {
+            let url = format!("http://{}/api/groups/{}{path}", self.api, self.name);
+            let res = reqwest::Client::new().request(method.parse().unwrap(), url).header("cookie", &self.cookies[who]).json(&body).send().await.unwrap();
+            let status = res.status();
+            assert!(status.is_success(), "{method} {path}: {status} {}", res.text().await.unwrap_or_default());
+        }
+
+        async fn act(&self, method: &str, path: &str, body: serde_json::Value) {
+            self.act_as("owner", method, path, body).await;
+        }
+
+        async fn open(&self, kind: Kind, who: &str, channel: &str) -> Client {
+            use futures_util::SinkExt;
+            use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+            let path = match kind {
+                Kind::One => format!("/chat/{}/{channel}", self.name),
+                Kind::Every => format!("/chat/{}/{EVERY_CHANNEL}", self.name),
+                Kind::RtOne | Kind::RtEvery => "/rt".to_owned(),
+            };
+            let mut ask = format!("ws://{}{path}", self.rig.addr).into_client_request().unwrap();
+            ask.headers_mut().insert("cookie", self.cookies[who].parse().unwrap());
+            let (mut ws, _) = tokio_tungstenite::connect_async(ask).await.unwrap();
+            ws.send(Message::text(r#"{"type":"hello"}"#)).await.unwrap();
+            if let Some(topic) = self.topic(kind, channel) {
+                ws.send(Message::text(serde_json::json!({ "type": "sub", "rev": 1, "topics": [topic] }).to_string())).await.unwrap();
+            }
+            ws
+        }
+
+        fn topic(&self, kind: Kind, channel: &str) -> Option<String> {
+            match kind {
+                Kind::RtOne => Some(format!("chat:{}/{channel}", self.name)),
+                Kind::RtEvery => Some(format!("chat:{}/{EVERY_CHANNEL}", self.name)),
+                _ => None,
+            }
+        }
+
+        async fn open_all(&self, who: &str, channel: &str) -> Vec<(Kind, Client)> {
+            let mut open = Vec::new();
+            for kind in KINDS {
+                open.push((kind, self.open(kind, who, channel).await));
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            open
+        }
+
+        async fn say(&self, channel: &str, text: &str) -> String {
+            let room = format!("{}/{channel}", self.name);
+            say_in(&self.rig.redis, &room, &[("from", "bob"), ("text", text), ("v", "0")]).await
+        }
+
+        async fn stir(&self, channel: &str, text: &str) {
+            let room = format!("{}/{channel}", self.name);
+            let id = self.say(channel, text).await;
+            let fields = [("l", id.as_str()), ("e", "🔥"), ("w", "bob"), ("on", "1")];
+            let _: String = self.rig.redis.clone().xadd(react_key(&room), "*", &fields).await.unwrap();
+            publish_embed(&mut self.rig.redis.clone(), &room, &id, None).await.unwrap();
+            let _: String = self.rig.redis.clone().xadd(react_key(&room), "*", &[("del", id.as_str())]).await.unwrap();
+        }
+
+        fn about(&self, frame: &serde_json::Value, kind: Kind, channel: &str) -> bool {
+            match kind {
+                Kind::One => true,
+                Kind::Every => frame["channel"] == channel,
+                Kind::RtOne | Kind::RtEvery => frame["topic"] == format!("chat:{}/{channel}", self.name),
+            }
+        }
+
+        fn told(&self, kind: Kind, channel: &str, frames: &[serde_json::Value], gone: bool) -> bool {
+            let error = |words: &str| frames.last() == Some(&serde_json::json!({ "type": "error", "error": words }));
+            let refused = |words: &str| {
+                let topic = self.topic(kind, channel).unwrap();
+                let said = serde_json::json!({ "type": "subbed", "rev": 1, "topics": [], "refused": [{ "topic": topic, "error": words }], "evicted": [] });
+                frames.last() == Some(&said)
+            };
+            match kind {
+                Kind::One => error("no such channel"),
+                Kind::RtOne => refused("no such channel"),
+                Kind::Every if gone => error("not a server"),
+                Kind::RtEvery if gone => refused("not a server"),
+                Kind::Every | Kind::RtEvery => frames.iter().all(|f| f["type"] != "error" && f["type"] != "subbed"),
+            }
+        }
+
+        async fn ends(&self, who: &str, channel: &str, gone: bool, change: impl std::future::Future<Output = ()>) {
+            let mut open = self.open_all(who, channel).await;
+            self.stir(channel, "before").await;
+            for (kind, ws) in &mut open {
+                let frames = heard(ws, Duration::from_millis(300)).await;
+                let mine: Vec<serde_json::Value> = frames.into_iter().filter(|f| self.about(f, *kind, channel)).collect();
+                assert_eq!(texts(&mine), vec!["before"], "{kind:?} hears the channel first: {mine:?}");
+            }
+            change.await;
+            let mut wrong = Vec::new();
+            for (kind, ws) in &mut open {
+                let frames = heard(ws, Duration::from_millis(500)).await;
+                if !self.told(*kind, channel, &frames, gone) {
+                    wrong.push(format!("{kind:?} was told {frames:?}"));
+                }
+            }
+            self.stir(channel, "after").await;
+            for (kind, ws) in &mut open {
+                let after: Vec<serde_json::Value> = every_frame(ws, Duration::from_millis(500)).await.into_iter().filter(|f| self.about(f, *kind, channel)).collect();
+                if !after.is_empty() {
+                    wrong.push(format!("{kind:?} still hears {} frames of the channel", after.len()));
+                }
+            }
+            assert!(wrong.is_empty(), "{channel}: {wrong:#?}");
+        }
+
+        async fn done(self) {
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&self.name).execute(&self.rig.pool).await.unwrap();
+            sqlx::query("DELETE FROM users WHERE name = ANY($1)").bind(self.names.values().cloned().collect::<Vec<_>>()).execute(&self.rig.pool).await.unwrap();
+        }
+    }
+
+    async fn every_frame(ws: &mut Client, within: Duration) -> Vec<serde_json::Value> {
+        use futures_util::StreamExt;
+        let mut frames = Vec::new();
+        let until = tokio::time::Instant::now() + within;
+        while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(until, ws.next()).await {
+            if let tokio_tungstenite::tungstenite::Message::Text(text) = frame {
+                frames.push(serde_json::from_str(&text).unwrap());
+            }
+        }
+        frames
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn open_sockets_follow_a_role_taken_away() {
+        let c = club("unheld").await;
+        let path = format!("/roles/{}/members/{}", c.staffers, c.names["ann"]);
+        let mut every = Vec::new();
+        for kind in [Kind::Every, Kind::RtEvery] {
+            every.push((kind, c.open(kind, "ann", "staff").await));
+        }
+        c.ends("ann", "staff", false, c.act("DELETE", &path, serde_json::json!({}))).await;
+        c.say("lounge", "still here").await;
+        for (kind, ws) in &mut every {
+            let frames = heard(ws, Duration::from_millis(500)).await;
+            assert_eq!(texts(&frames), vec!["before", "still here"], "{kind:?}: only the lost channel ends");
+        }
+        c.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn open_sockets_follow_a_kick() {
+        let c = club("kick").await;
+        c.ends("ann", "staff", false, c.act("POST", "/kick", serde_json::json!({ "name": c.names["ann"] }))).await;
+        c.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn open_sockets_follow_a_channel_limited_to_roles() {
+        let c = club("limit").await;
+        c.ends("cy", "lounge", false, c.act("PUT", "/channels/lounge/roles", serde_json::json!({ "roles": [c.staffers] }))).await;
+        c.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn open_sockets_follow_a_ban_and_a_leave() {
+        let c = club("banleave").await;
+        c.ends("ann", "staff", false, c.act("POST", "/ban", serde_json::json!({ "name": c.names["ann"] }))).await;
+        c.ends("bob", "staff", false, c.act_as("bob", "POST", "/leave", serde_json::json!({}))).await;
+        c.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn open_sockets_follow_a_role_deleted_or_with_less_say() {
+        let c = club("role").await;
+        c.ends("ann", "staff", false, c.act("DELETE", &format!("/roles/{}", c.staffers), serde_json::json!({}))).await;
+        sqlx::query("UPDATE roles SET perms = $2 WHERE id = $1").bind(c.others).bind(crate::group_mod::CHANNELS).execute(&c.rig.pool).await.unwrap();
+        let (kept,): (Uuid,) = sqlx::query_as("INSERT INTO roles (group_name, name, color) VALUES ($1, 'inner', '#ffffff') RETURNING id").bind(&c.name).fetch_one(&c.rig.pool).await.unwrap();
+        sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'lounge', $2)").bind(&c.name).bind(kept).execute(&c.rig.pool).await.unwrap();
+        let less = serde_json::json!({ "name": "others", "color": "#ffffff", "perms": {}, "channels": ["staff"] });
+        c.ends("cy", "lounge", false, c.act("PUT", &format!("/roles/{}", c.others), less)).await;
+        c.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn open_sockets_follow_a_channel_and_a_group_deleted() {
+        let c = club("gone").await;
+        c.ends("ann", "lounge", false, c.act("DELETE", "/channels/lounge", serde_json::json!({}))).await;
+        c.ends("ann", "staff", true, c.act("DELETE", "", serde_json::json!({}))).await;
+        c.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_person_who_keeps_access_misses_nothing_while_others_lose_it() {
+        let c = club("keeps").await;
+        let mut kept = c.open_all("bob", "staff").await;
+        let mut admin = c.open_all("owner", "staff").await;
+        let mut said = Vec::new();
+        for n in 0..60 {
+            match n {
+                10 => c.act("DELETE", &format!("/roles/{}/members/{}", c.staffers, c.names["ann"]), serde_json::json!({})).await,
+                20 => c.act("POST", "/kick", serde_json::json!({ "name": c.names["ann"] })).await,
+                30 => c.act("PUT", "/channels/staff/roles", serde_json::json!({ "roles": [c.staffers] })).await,
+                40 => c.act("DELETE", &format!("/roles/{}", c.others), serde_json::json!({})).await,
+                50 => c.act("DELETE", "/channels/lounge", serde_json::json!({})).await,
+                _ => {}
+            }
+            let text = format!("line {n}");
+            c.say("staff", &text).await;
+            said.push(text);
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        for (kind, ws) in kept.iter_mut().chain(admin.iter_mut()) {
+            let frames = heard(ws, Duration::from_millis(700)).await;
+            assert_eq!(texts(&frames), said, "{kind:?}: every line, once, in order");
+            assert!(frames.iter().all(|f| f["type"] != "error"), "{kind:?}");
+            assert!(frames.iter().filter(|f| f["type"] == "ready" || f["type"] == "subbed").count() <= 2, "{kind:?}: no second answer to its set");
+        }
+        c.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn lines_still_queued_when_access_ends_are_not_sent() {
+        const SAID: usize = 900;
+        let c = club("queued").await;
+        let mut open = vec![(Kind::Every, c.open(Kind::Every, "ann", "staff").await), (Kind::RtEvery, c.open(Kind::RtEvery, "ann", "staff").await)];
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let pad = "x".repeat(20_000);
+        for n in 0..SAID {
+            c.say("staff", &format!("{n} {pad}")).await;
+        }
+        c.act("POST", "/kick", serde_json::json!({ "name": c.names["ann"] })).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        for (kind, ws) in &mut open {
+            let frames = heard(ws, Duration::from_secs(3)).await;
+            let got = texts(&frames).len();
+            println!("{kind:?}: {got} of {SAID} had left before the cut");
+            assert!(got > 0 && got < SAID, "{kind:?}: {got} lines");
+            assert!(frames.iter().all(|f| f["type"] != "behind"), "{kind:?}");
+        }
+        c.done().await;
     }
 
     fn account_who(name: &str, id: Uuid) -> Who {
