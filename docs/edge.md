@@ -69,15 +69,17 @@ Every promote and rollback that names `cache` applies `frontend/edge-cache/defau
 `./scripts/deploy.sh cache`, after the node roll (`deploy.sh --pull` does the same when the file changed). By hand it
 is the same command. It:
 
-- runs `nginx -t` in the running container. A file nginx rejects stops there, and nginx goes on with the settings it has.
-- runs `docker compose up -d --no-deps cache`, which starts a cache that is down and recreates one whose container
-  settings in `fleet/edge.yml` changed. Then the file is tested in a one-off container first.
+- runs `nginx -t`, in the running container, or in a one-off one when the container settings in `fleet/edge.yml`
+  changed. A file nginx rejects stops there, and nginx goes on with the settings it has.
+- runs `docker compose up -d --no-deps cache`, which recreates a container whose settings changed.
 - reloads nginx, unless it runs this file already. nginx cannot say what it loaded, so after a reload that took, the
   checksum of the files and the ids and start times of nginx's processes go to `/run/edge-cache.loaded` in the
   container. Anything else that loads settings (a reload by hand, a restart) starts other processes, so the note no
   longer fits and the next run reloads. The first run on a new container always reloads once.
 - recreates the container when nginx kept its old processes 10 seconds after the reload. That happens for a change
   nginx takes only on a start, such as `levels` in `proxy_cache_path`.
+- fails when nginx does not answer `/edge-health` on 8080 afterwards.
+- changes nothing when the runner stops the run within 5 minutes.
 
 A cache step that fails does not hold back the roll, admin or blog. The run then ends with `the main deploy is done but
 cache did not deploy` and counts as failed, since live would otherwise read as deployed on settings nobody runs. The

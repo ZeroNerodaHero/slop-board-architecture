@@ -870,7 +870,7 @@ cache_loaded() {
 cache_took() {
   local old now="" n
   old="$(cache_workers "$1")"
-  [ -n "$old" ] || return 0
+  [ -n "$old" ] || return 1
   for n in $(seq 1 20); do
     now="$(cache_state)"
     if [ -n "$(cache_workers "$now")" ] && ! grep -qxF -- "$old" <<< "$now"; then
@@ -881,7 +881,16 @@ cache_took() {
     fi
     sleep 0.5
   done
-  [ -z "$(cache_workers "$now")" ]
+  return 1
+}
+
+cache_answers() {
+  local n
+  for n in $(seq 1 10); do
+    if "${DOCKER[@]}" compose exec -T cache wget -q -T 3 -O /dev/null http://127.0.0.1:8080/edge-health >/dev/null 2>&1; then return 0; fi
+    sleep 0.5
+  done
+  die "nginx runs $EDGE_CACHE_CONF but does not answer /edge-health on 8080, so signed-out reads fail. fix the file, then deploy again"
 }
 
 cache_as_composed() {
@@ -902,30 +911,38 @@ try_cache_conf() {
 }
 
 sync_cache() {
-  local status mounted out state id
+  local status mounted out state id now n
   read -r status _ <<< "$(container_state cache)"
   if [ "$status" = running ] \
      && mounted="$("${DOCKER[@]}" compose exec -T cache cat /etc/nginx/conf.d/default.conf 2>/dev/null)" \
      && [ "$mounted" = "$(cat "$EDGE_CACHE_CONF")" ]; then
-    if ! out="$("${DOCKER[@]}" compose exec -T cache nginx -t 2>&1)"; then
+    if ! cache_as_composed; then
+      try_cache_conf
+    elif ! out="$("${DOCKER[@]}" compose exec -T cache nginx -t 2>&1)"; then
       printf '%s\n' "$out" >&2
       die "nginx rejected $EDGE_CACHE_CONF (its words above) and keeps the config it has. fix the file, then deploy again"
     fi
-    cache_as_composed || try_cache_conf
     id="$(cache_id)"
     "${DOCKER[@]}" compose up -d --no-deps cache
-    if [ "$(cache_id)" != "$id" ]; then
+    now="$(cache_id)"
+    if [ -n "$id" ] && [ -n "$now" ] && [ "$now" != "$id" ]; then
       CACHE_SWAPPED=1
       say "the edge cache's container settings changed, so compose recreated it with $EDGE_CACHE_CONF"
       return 0
     fi
-    state="$(cache_state)"
+    for n in $(seq 1 10); do
+      state="$(cache_state)"
+      [ -z "$(cache_workers "$state")" ] || break
+      sleep 0.5
+    done
     if cache_loaded "$state"; then
+      cache_answers
       note "the edge cache already runs $EDGE_CACHE_CONF"
       return 0
     fi
     "${DOCKER[@]}" compose exec -T cache nginx -s reload
     if cache_took "$state"; then
+      cache_answers
       say "the edge cache reloaded $EDGE_CACHE_CONF"
       return 0
     fi
@@ -1635,6 +1652,7 @@ cache_only() {
     note "no edge cache here (COMPOSE_FILE has no fleet/edge.yml)"
     return 0
   fi
+  time_to_change
   sync_cache
   [ "$CACHE_SWAPPED" = 0 ] || check_swapped cache
 }

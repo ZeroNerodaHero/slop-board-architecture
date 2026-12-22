@@ -62,13 +62,14 @@ first="$(id)"
 
 echo "== a promote with new settings"
 put two
-docker exec cache sh -c 'end=$(($(date +%s) + 6)); while [ "$(date +%s)" -lt "$end" ]; do wget -q -T 2 -O - http://127.0.0.1:8080/edge-health || echo lost; done' > "$D/seen" 2>/dev/null &
+docker exec cache sh -c 'while [ ! -e /run/asked-enough ]; do wget -q -T 2 -O - http://127.0.0.1:8080/edge-health || echo lost; done' > "$D/seen" 2>/dev/null &
 asking=$!
 sleep 1
 apply v900
 is_eq "ends well" "$code" 0
 is_eq "nginx runs the new settings" "$(says)" two
 is_eq "in the same container" "$(id)" "$first"
+docker exec cache touch /run/asked-enough
 wait "$asking" || true
 is_eq "no request was lost meanwhile" "$(sort -u "$D/seen" | xargs)" "one two"
 
@@ -104,6 +105,32 @@ apply v903
 is_eq "ends well" "$code" 0
 is_eq "nginx runs the new file" "$(says)" three
 isnt "in a new container" "$(id)" "$first"
+
+echo "== a file that needs a mount from the same release"
+second="$(id)"
+mkdir -p frontend/edge-extra
+echo '# extra' > frontend/edge-extra/x.conf
+awk '{ print } /- edge-cache:\/var\/cache\/edge/ { print "      - ./frontend/edge-extra:/etc/nginx/extra:ro" }' fleet/edge.yml > "$D/edge.yml"
+cp "$D/edge.yml" fleet/edge.yml
+put extra
+printf 'include /etc/nginx/extra/x.conf;\n' >> "$CONF"
+apply v903
+is_eq "ends well" "$code" 0
+is_eq "nginx runs it" "$(says)" extra
+isnt "in a container with the mount" "$(id)" "$second"
+
+echo "== a file nginx takes but that stops it answering"
+put deaf
+sed -i.bak 's/listen 8080;/listen 8081;/' "$CONF"
+rm -f "$CONF.bak"
+apply v903
+is_eq "fails the run" "$code" 1
+has "and says why" "$out" "does not answer /edge-health"
+apply v903
+is_eq "and the next one, although nginx runs that file" "$code" 1
+put three
+apply v903
+is_eq "a good file brings it back" "$code $(says)" "0 three"
 
 echo "== a reload by hand in between"
 apply v904
