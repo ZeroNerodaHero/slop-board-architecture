@@ -64,7 +64,7 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
   const keep = () => store.set(logoutWarningAtom, false);
   const out = () => {
     keep();
-    void logout().then(() => identityChanged());
+    void logout().then((left) => left && identityChanged());
   };
   const add = () => {
     setSaid('');
@@ -274,7 +274,7 @@ function LoggedIn({ me }: { me: string }) {
                     closeUserModal();
                     store.set(logoutToastAtom, PASSKEY_TOAST);
                   }
-                  return logout().then(() => identityChanged());
+                  return logout().then((left) => left && identityChanged());
                 })
                 .finally(() => setLoggingOut(false));
             }}
@@ -298,7 +298,7 @@ function LoggedIn({ me }: { me: string }) {
             onYes={() => {
               setLeaving(true);
               void logoutAll()
-                .then(() => identityChanged())
+                .then((left) => left && identityChanged())
                 .finally(() => {
                   setLeaving(false);
                   setSure(false);

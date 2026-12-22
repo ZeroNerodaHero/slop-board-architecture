@@ -39,13 +39,19 @@ let cookie = NOBODY
 let failing = ''
 let asks: string[] = []
 let held: { url: string; go: () => void }[] | null = null
+let script: ((url: string, reach: () => void) => Response | Promise<Response> | null) | null = null
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input)
   asks.push(url)
   if (failing && url.startsWith(failing)) throw new TypeError('failed to fetch')
   if (url === '/api/login') cookie = (JSON.parse(String(init?.body)) as { name: string }).name === 'bob' ? BOB : ANN
-  if (url === '/api/logout' || url === '/api/logout-all' || url === '/api/logout/all') cookie = NOBODY
+  const reach = () => {
+    if (url === '/api/logout' || url === '/api/logout-all' || url === '/api/logout/all') cookie = NOBODY
+  }
+  const scripted = script?.(url, reach)
+  if (scripted) return scripted
+  reach()
   const body = JSON.stringify(url === '/api/name' ? { name: 'anna', renamed_at: null } : cookie)
   const line = held
   if (line) await new Promise<void>((go) => line.push({ url, go }))
@@ -83,6 +89,7 @@ beforeEach(() => {
   failing = ''
   asks = []
   held = null
+  script = null
   delete window.__bootMe
 })
 
@@ -100,13 +107,156 @@ for (const [name, leave] of [
   })
 }
 
-test('signing out reaches the other tabs of this browser: no answer', async () => {
+const LEAVES = [
+  ['log out', 'logout', '/api/logout'],
+  ['log out all', 'logoutAll', '/api/logout-all']
+] as const
+
+const says = (status: number, body: unknown = { error: 'no' }) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+const cut = () => Promise.reject(new TypeError('failed to fetch'))
+const tries = (url: string) => asks.filter((ask) => ask === url).length
+
+async function quickly<T>(run: (pauses: number[]) => Promise<T>, between?: () => unknown): Promise<T> {
+  const real = globalThis.setTimeout
+  const pauses: number[] = []
+  globalThis.setTimeout = ((done: () => void, ms = 0) => {
+    pauses.push(ms)
+    return real(async () => {
+      await between?.()
+      done()
+    }, 0)
+  }) as typeof setTimeout
+  try {
+    return await run(pauses)
+  } finally {
+    globalThis.setTimeout = real
+  }
+}
+
+for (const [name, leave, path] of LEAVES) {
+  for (const [why, answer] of [
+    ['cut off', cut],
+    ['503', () => says(503)],
+    ['429', () => says(429)]
+  ] as const) {
+    test(`${name} that never works leaves every tab signed in: ${why}`, async () => {
+      const one = await open(ANN)
+      const two = await open(ANN)
+      script = (url) => (url === path ? answer() : null)
+      const [left, pauses] = await quickly(async (waits) => [await one.auth[leave](), waits])
+      await settle()
+      assert.deepEqual([one.me(), one.id(), one.names], ['ann', 'id-ann', ['ann']])
+      assert.deepEqual([two.me(), two.id(), two.names], ['ann', 'id-ann', ['ann']])
+      assert.equal(kept.get(KEY), undefined)
+      assert.deepEqual([left, tries(path), pauses.length], [false, 4, 3])
+      assert.ok(pauses.reduce((sum, ms) => sum + ms, 0) < 3000, String(pauses))
+    })
+
+    test(`${name} works on a later try: ${why}`, async () => {
+      const one = await open(ANN)
+      const two = await open(ANN)
+      script = (url) => (url === path && tries(path) < 3 ? answer() : null)
+      const seen: unknown[] = []
+      await quickly(
+        async () => assert.equal(await one.auth[leave](), true),
+        () => void seen.push(one.me(), two.me(), kept.get(KEY))
+      )
+      await settle()
+      assert.deepEqual(seen, ['ann', 'ann', undefined, 'ann', 'ann', undefined])
+      assert.deepEqual([one.me(), one.id(), two.me(), two.id()], [null, null, null, null])
+      assert.deepEqual(one.names, ['ann', null])
+    })
+  }
+
+  test(`${name} works at once with one request`, async () => {
+    const one = await open(ANN)
+    asks = []
+    await quickly(async (pauses) => {
+      assert.equal(await one.auth[leave](), true)
+      assert.deepEqual(pauses, [])
+    })
+    assert.deepEqual(asks, [path])
+    assert.equal(one.me(), null)
+  })
+
+  test(`${name} counts a login that is already gone`, async () => {
+    const one = await open(ANN)
+    const two = await open(ANN)
+    script = (url) => (url === path ? says(401) : null)
+    cookie = NOBODY
+    assert.equal(await one.auth[leave](), true)
+    await settle()
+    assert.deepEqual([tries(path), one.me(), two.me()], [1, null, null])
+  })
+
+  test(`${name} that got there but never answered counts`, async () => {
+    const one = await open(ANN)
+    const two = await open(ANN)
+    script = (url, reach) => {
+      if (url !== path) return null
+      reach()
+      return cut()
+    }
+    await quickly(async () => assert.equal(await one.auth[leave](), true))
+    await settle()
+    assert.deepEqual([one.me(), two.me()], [null, null])
+  })
+
+  test(`${name} pressed twice asks once and tells once`, async () => {
+    const one = await open(ANN)
+    let told = 0
+    heard.addEventListener('storage', () => told++)
+    script = (url) => (url === path && tries(path) < 2 ? cut() : null)
+    await quickly(async () => assert.deepEqual(await Promise.all([one.auth[leave](), one.auth[leave]()]), [true, true]))
+    assert.deepEqual([tries(path), told, one.me()], [2, 1, null])
+  })
+
+  test(`${name} can be pressed again after it failed`, async () => {
+    const one = await open(ANN)
+    script = (url) => (url === path ? cut() : null)
+    await quickly(async () => assert.equal(await one.auth[leave](), false))
+    script = null
+    assert.equal(await one.auth[leave](), true)
+    assert.equal(one.me(), null)
+  })
+
+  test(`${name} stops trying once another tab signs in as someone else`, async () => {
+    const one = await open(ANN)
+    const two = await open(NOBODY)
+    cookie = ANN
+    script = (url) => (url === path ? cut() : null)
+    await quickly(
+      async () => assert.equal(await one.auth[leave](), false),
+      async () => {
+        script = null
+        if (cookie === ANN) await two.auth.login('bob', 'password')
+      }
+    )
+    await settle()
+    assert.deepEqual([tries(path), cookie.name, one.me(), two.me()], [1, 'bob', 'bob', 'bob'])
+  })
+
+  test(`${name} stops trying once another tab signed out`, async () => {
+    const one = await open(ANN)
+    const two = await open(ANN)
+    script = (url) => (url === path ? cut() : null)
+    await quickly(
+      async () => assert.equal(await one.auth[leave](), false),
+      async () => {
+        script = null
+        await two.auth[leave]()
+      }
+    )
+    await settle()
+    assert.deepEqual([tries(path), one.me(), two.me()], [2, null, null])
+  })
+}
+
+test('log out all takes over from a log out that is still trying', async () => {
   const one = await open(ANN)
-  const two = await open(ANN)
-  failing = '/api/'
-  await one.auth.logout()
-  await settle()
-  assert.deepEqual([one.me(), two.me()], [null, null])
+  script = (url) => (url === '/api/logout' ? cut() : null)
+  await quickly(async () => assert.deepEqual(await Promise.all([one.auth.logout(), one.auth.logoutAll(), one.auth.logout()]), [false, true, true]))
+  assert.deepEqual([tries('/api/logout'), tries('/api/logout-all'), one.me()], [1, 1, null])
 })
 
 for (const [name, wake] of [

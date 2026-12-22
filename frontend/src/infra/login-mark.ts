@@ -16,6 +16,11 @@ let seen: Mark = read() ?? { in: '0', out: '0' };
 
 export const loginChangedSince = (at: number): boolean => parseInt(seen.in) >= at || parseInt(seen.out) >= at;
 
+export const lastLogin = (): string => {
+  const now = read() ?? seen;
+  return `${now.in} ${now.out}`;
+};
+
 export function tellLogin(change: LoginChange): void {
   seen = { ...(read() ?? seen), [change]: `${Date.now()}.${Math.random().toString(36).slice(2)}` };
   try {
