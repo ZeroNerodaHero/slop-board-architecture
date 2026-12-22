@@ -99,17 +99,13 @@ fn grants(owner: bool, admin: bool, perms: i32, bit: i32) -> bool {
     owner || admin || perms & bit != 0
 }
 
-async fn held(db: &sqlx::PgPool, user: uuid::Uuid, group: &str) -> Result<Held, sqlx::Error> {
-    let owner: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2 AND owner)")
-        .bind(user)
-        .bind(group)
-        .fetch_one(db)
-        .await?;
-    let perms: i32 = sqlx::query_scalar(
-        "SELECT COALESCE(bit_or(r.perms), 0)::int FROM role_members rm
-         JOIN roles r ON r.id = rm.role_id
-         JOIN memberships hm ON hm.user_id = rm.user_id AND hm.group_name = r.group_name
-         WHERE rm.user_id = $1 AND r.group_name = $2",
+async fn held<'e>(db: impl sqlx::PgExecutor<'e>, user: uuid::Uuid, group: &str) -> Result<Held, sqlx::Error> {
+    let (owner, perms): (bool, i32) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2 AND owner),
+                (SELECT COALESCE(bit_or(r.perms), 0)::int FROM role_members rm
+                 JOIN roles r ON r.id = rm.role_id
+                 JOIN memberships hm ON hm.user_id = rm.user_id AND hm.group_name = r.group_name
+                 WHERE rm.user_id = $1 AND r.group_name = $2)",
     )
     .bind(user)
     .bind(group)
@@ -155,7 +151,11 @@ impl Shaper {
 }
 
 async fn shaper(s: &AppState, who: uuid::Uuid, group: &str) -> Result<Shaper, ApiError> {
-    let held = held(&s.db, who, group).await?;
+    shaper_in(&s.db, s, who, group).await
+}
+
+async fn shaper_in<'e>(db: impl sqlx::PgExecutor<'e>, s: &AppState, who: uuid::Uuid, group: &str) -> Result<Shaper, ApiError> {
+    let held = held(db, who, group).await?;
     let admin = s.admins.iter().any(|a| a.id == who);
     if !(held.owner || admin || held.perms & ROLES != 0) {
         return Err(no_power());
@@ -174,7 +174,7 @@ fn not_an_owner(me: &Shaper, target_is_owner: bool) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn role_perms(db: &sqlx::PgPool, group: &str, id: uuid::Uuid) -> Result<i32, ApiError> {
+async fn role_perms<'e>(db: impl sqlx::PgExecutor<'e>, group: &str, id: uuid::Uuid) -> Result<i32, ApiError> {
     let perms: Option<i32> = sqlx::query_scalar("SELECT perms FROM roles WHERE id = $1 AND group_name = $2").bind(id).bind(group).fetch_optional(db).await?;
     perms.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such role"))
 }
@@ -787,13 +787,19 @@ fn channel_list(raw: &[String]) -> Result<Vec<String>, ApiError> {
     Ok(channels)
 }
 
-async fn kept_channels(s: &AppState, group: &str, me: &Shaper, who: uuid::Uuid, raw: &[String]) -> Result<Vec<(String, uuid::Uuid)>, ApiError> {
+async fn kept_channels<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    group: &str,
+    me: &Shaper,
+    who: uuid::Uuid,
+    raw: &[String],
+) -> Result<Vec<(String, uuid::Uuid)>, ApiError> {
     let channels = channel_list(raw)?;
     if channels.is_empty() {
         return Ok(Vec::new());
     }
     let sql = format!("SELECT c.name, c.uid, c.home, {} FROM channels c WHERE c.server = $1 AND c.name = ANY($4)", groups::sees_sql("$2", "$3"));
-    let found: Vec<(String, uuid::Uuid, bool, bool)> = sqlx::query_as(&sql).bind(group).bind(who).bind(me.admin).bind(&channels).fetch_all(&s.db).await?;
+    let found: Vec<(String, uuid::Uuid, bool, bool)> = sqlx::query_as(&sql).bind(group).bind(who).bind(me.admin).bind(&channels).fetch_all(db).await?;
     let mut kept = Vec::with_capacity(channels.len());
     for name in channels {
         match found.iter().find(|(n, ..)| *n == name) {
@@ -876,12 +882,17 @@ async fn create_role(
     if !me.reaches(perms) {
         return Err(out_of_reach());
     }
-    let channels = kept_channels(&s, &group, &me, who.id, &body.channels).await?;
+    let channels = kept_channels(&s.db, &group, &me, who.id, &body.channels).await?;
     let mut tx = s.db.begin().await?;
     let Some(id) = add_role(&mut tx, &group, &name, &color, perms, cooldown).await? else {
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     };
     hold_channels(&mut tx, &group, &channels).await?;
+    let me = shaper_in(&mut *tx, &s, who.id, &group).await?;
+    if !me.reaches(perms) {
+        return Err(out_of_reach());
+    }
+    kept_channels(&mut *tx, &group, &me, who.id, &body.channels).await?;
     let channels: Vec<String> = channels.into_iter().map(|(name, _)| name).collect();
     keep_channels(&mut tx, &group, id, &channels).await?;
     tx.commit().await?;
@@ -995,6 +1006,10 @@ async fn delete_role(State(s): State<AppState>, Path((group, id)): Path<(String,
     }
     let mut tx = s.db.begin().await?;
     hold_keeps(&mut tx, &group).await?;
+    let me = shaper_in(&mut *tx, &s, who.id, &group).await?;
+    if !me.reaches(role_perms(&mut *tx, &group, id).await?) {
+        return Err(out_of_reach());
+    }
     if alone_keeps_unseen(&mut tx, id, who.id, me.admin).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "this role keeps a channel you can't see"));
     }
@@ -1020,6 +1035,18 @@ fn changed_roles(was: &[uuid::Uuid], now: &[uuid::Uuid]) -> Vec<uuid::Uuid> {
     changed
 }
 
+async fn channel_keeper(db: &mut sqlx::PgConnection, s: &AppState, who: uuid::Uuid, group: &str) -> Result<Shaper, ApiError> {
+    if owns(db, group, who).await?.is_none() {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
+    }
+    let held = held(db, who, group).await?;
+    let admin = s.admins.iter().any(|a| a.id == who);
+    if !grants(held.owner, admin, held.perms, CHANNELS) {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't say who sees a channel"));
+    }
+    Ok(Shaper { owner: held.owner, admin, perms: held.perms })
+}
+
 async fn set_channel_roles(
     State(s): State<AppState>,
     Path((group, channel)): Path<(String, String)>,
@@ -1035,15 +1062,7 @@ async fn set_channel_roles(
     if found.is_some_and(|(_, home)| home) {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("#{channel} is everyone's")));
     }
-    if !groups::member(&s.db, who.id, &group).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
-    }
-    let held = held(&s.db, who.id, &group).await?;
-    let admin = s.admins.iter().any(|a| a.id == who.id);
-    if !(held.owner || admin || held.perms & CHANNELS != 0) {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't say who sees a channel"));
-    }
-    let me = Shaper { owner: held.owner, admin, perms: held.perms };
+    channel_keeper(&mut *s.db.acquire().await?, &s, who.id, &group).await?;
     let no_such_channel = || ApiError::new(StatusCode::NOT_FOUND, "no such channel");
     let (uid, _) = found.ok_or_else(no_such_channel)?;
     let mut roles = body.roles;
@@ -1051,6 +1070,7 @@ async fn set_channel_roles(
     roles.dedup();
     let mut tx = s.db.begin().await?;
     hold_keeps(&mut tx, &group).await?;
+    let me = channel_keeper(&mut tx, &s, who.id, &group).await?;
     let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM channels WHERE uid = $1 AND server = $2 AND name = $3 FOR KEY SHARE")
         .bind(uid)
         .bind(&group)
@@ -1119,6 +1139,7 @@ async fn give_role(
     not_an_owner(&me, owner)?;
     let mut tx = s.db.begin().await?;
     hold_keeps(&mut tx, &group).await?;
+    let me = shaper_in(&mut *tx, &s, who.id, &group).await?;
     let role: Option<(String, String, i32)> =
         sqlx::query_as("SELECT name, color, perms FROM roles WHERE id = $1 AND group_name = $2").bind(id).bind(&group).fetch_optional(&mut *tx).await?;
     let Some((role_name, color, perms)) = role else {
@@ -1127,9 +1148,7 @@ async fn give_role(
     if !me.reaches(perms) {
         return Err(out_of_reach());
     }
-    if owns(&mut tx, &group, user).await?.is_none() {
-        return Err(not_in_the_group());
-    }
+    not_an_owner(&me, owns(&mut tx, &group, user).await?.ok_or_else(not_in_the_group)?)?;
     let given = sqlx::query("INSERT INTO role_members (role_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(id).bind(user).execute(&mut *tx).await?;
     tx.commit().await?;
     if given.rows_affected() > 0 {
@@ -3438,6 +3457,78 @@ mod tests {
         }
         k.done().await;
         sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn making_a_role_checks_its_channels_under_the_lock() {
+        const LET_GO: &str = "DELETE FROM role_members rm USING roles r, users u WHERE r.id = rm.role_id AND u.id = rm.user_id AND r.group_name = $1 AND r.name IN ('shapers', 'keepers') AND u.name LIKE '%-shaper'";
+        const GONE: &str = "DELETE FROM memberships WHERE group_name = $1 AND name LIKE '%-shaper'";
+        const LESS: &str = "UPDATE roles SET perms = perms & ~8 WHERE group_name = $1 AND name = 'shapers'";
+        let no_power = (StatusCode::FORBIDDEN, "you can't do that here");
+        let past_reach = (StatusCode::FORBIDDEN, "that role carries a power you don't hold");
+        let mut wrong = Vec::new();
+        for (i, (what, change, want)) in [
+            ("make", "UPDATE channel_roles cr SET role_id = r.id FROM roles r WHERE cr.server = $1 AND cr.channel = 'staff' AND r.group_name = $1 AND r.name = 'helpers'", (StatusCode::NOT_FOUND, "no such channel: staff")),
+            ("make open", "INSERT INTO channel_roles (server, channel, role_id) SELECT $1, 'open', id FROM roles WHERE group_name = $1 AND name = 'helpers'", (StatusCode::NOT_FOUND, "no such channel: open")),
+            ("make", LET_GO, no_power),
+            ("make", GONE, no_power),
+            ("make", LESS, past_reach),
+            ("give", LET_GO, no_power),
+            ("give", GONE, no_power),
+            ("give", LESS, past_reach),
+            ("give", "UPDATE memberships SET owner = true WHERE group_name = $1 AND name LIKE '%-member'", (StatusCode::FORBIDDEN, "a role can't touch an owner")),
+            ("delete", LET_GO, no_power),
+            ("delete", GONE, no_power),
+            ("delete", LESS, past_reach),
+            ("keep", LET_GO, (StatusCode::FORBIDDEN, "you can't say who sees a channel")),
+            ("keep", GONE, (StatusCode::FORBIDDEN, "join the server first")),
+            ("keep", LESS, past_reach),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let k = keeps(&format!("rul{i}x")).await;
+            k.hold("shaper", k.roles["staff"]).await;
+            if what == "keep" {
+                k.hold("shaper", k.roles["keepers"]).await;
+            }
+            sqlx::query("UPDATE roles SET perms = perms | $2 WHERE group_name = $1 AND name IN ('shapers', 'helpers')").bind(&k.group).bind(KICK).execute(&k.db).await.unwrap();
+            sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'open')").bind(&k.group).execute(&k.db).await.unwrap();
+            let state = "SELECT jsonb_build_array(
+                (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM roles r WHERE r.group_name = $1),
+                (SELECT jsonb_agg(to_jsonb(cr) ORDER BY cr.channel, cr.role_id) FROM channel_roles cr WHERE cr.server = $1),
+                (SELECT jsonb_agg(to_jsonb(rm) - 'at' ORDER BY rm.role_id, rm.user_id) FROM role_members rm JOIN roles r ON r.id = rm.role_id WHERE r.group_name = $1))::text";
+            let mut hold = k.db.begin().await.unwrap();
+            hold_keeps(&mut hold, &k.group).await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+            let changed = sqlx::query(change).bind(&k.group).execute(&mut *hold).await.unwrap().rows_affected();
+            assert!(changed > 0, "{what}: {change}");
+            let before: String = sqlx::query_scalar(state).bind(&k.group).fetch_one(&mut *hold).await.unwrap();
+            let helpers = k.roles["helpers"];
+            let make = |channel: &str| json!({ "name": "made", "color": "#ffffff", "perms": { "kick": true }, "channels": [channel] });
+            let member = k.group.clone() + "-member";
+            let ask = async {
+                match what {
+                    "make" => k.send("POST", "shaper", "/roles", make("staff")).await,
+                    "make open" => k.send("POST", "shaper", "/roles", make("open")).await,
+                    "give" => k.send("POST", "shaper", &format!("/roles/{helpers}/members"), json!({ "name": member })).await,
+                    "delete" => k.send("DELETE", "shaper", &format!("/roles/{helpers}"), json!({})).await,
+                    _ => k.send("PUT", "shaper", "/channels/staff/roles", json!({ "roles": [helpers] })).await,
+                }
+            };
+            let release = async {
+                k.waiting(holder, 1).await;
+                hold.commit().await.unwrap();
+            };
+            let ((status, said), ()) = tokio::join!(ask, release);
+            let after: String = sqlx::query_scalar(state).bind(&k.group).fetch_one(&k.db).await.unwrap();
+            if (status, said["error"].as_str()) != (want.0, Some(want.1)) || after != before {
+                wrong.push(format!("{i} {what}: {status} {}, not {want:?}, unchanged {}", said["error"], after == before));
+            }
+            k.done().await;
+        }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
