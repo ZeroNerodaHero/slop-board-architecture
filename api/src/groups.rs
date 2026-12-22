@@ -17,6 +17,8 @@ use crate::chat::{clean_text, line_from, room_key, with_faces, Line};
 use crate::notify;
 use crate::presence;
 use crate::send_once::{self, Saved};
+use crate::set_aside::{aside, free_name, move_rows, move_stream, move_stream_back};
+use crate::timings::Redis;
 use crate::{valid_name, ApiError, ApiResult, AppState};
 
 const JOIN_SEGMENT: &str = "join";
@@ -643,6 +645,7 @@ fn default_public() -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn make_group(
     db: &PgPool,
+    redis: &Redis,
     maker: Uuid,
     maker_name: &str,
     title: &str,
@@ -702,6 +705,9 @@ pub(crate) async fn make_group(
         .fetch_optional(&mut *tx)
         .await?;
         if made.is_some() {
+            for channel in [GENERAL, VOICE_CHANNEL] {
+                free_name(&mut tx, redis, &format!("{slug}/{channel}")).await?;
+            }
             tx.commit().await?;
             return Ok((slug, tag));
         }
@@ -733,7 +739,7 @@ async fn new_group(s: AppState, me: Option<Account>, body: Result<Json<NewGroup>
     if reserved_group(&title) {
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     }
-    let (slug, tag) = make_group(&s.db, maker.id, &maker.name, &title, &badge, &color, &about, body.public, s.groups_per_owner).await?;
+    let (slug, tag) = make_group(&s.db, &s.redis, maker.id, &maker.name, &title, &badge, &color, &about, body.public, s.groups_per_owner).await?;
     saved.keep(&json!(slug)).await;
     if text_color.is_some() {
         sqlx::query("UPDATE groups SET text_color = $2 WHERE name = $1").bind(&slug).bind(&text_color).execute(&s.db).await?;
@@ -1357,7 +1363,7 @@ async fn create_channel(
     if !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't add a channel"));
     }
-    add_channel(&s.db, &server, &channel, &about, who.id, kind).await?;
+    add_channel(&s.db, &s.redis, &server, &channel, &about, who.id, kind).await?;
     log::info!("{}: added {kind} #{channel} to {server}", who.name);
     tell(&s, &server, "channel", json!({ "channel": { "name": channel, "about": about, "made_by": who.name, "cooldown": 0, "kind": kind, "user_limit": 0, "home": false } })).await;
     Ok((
@@ -1379,7 +1385,7 @@ fn channels_full(kind: &str, n: i64) -> Option<String> {
     (n >= cap).then(|| format!("{kind} channels: {cap} at most"))
 }
 
-async fn add_channel(db: &PgPool, server: &str, channel: &str, about: &str, by: Uuid, kind: &str) -> Result<(), ApiError> {
+async fn add_channel(db: &PgPool, redis: &Redis, server: &str, channel: &str, about: &str, by: Uuid, kind: &str) -> Result<(), ApiError> {
     let mut tx = db.begin().await?;
     sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR UPDATE").bind(server).execute(&mut *tx).await?;
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM channels WHERE server = $1 AND kind = $2").bind(server).bind(kind).fetch_one(&mut *tx).await?;
@@ -1401,6 +1407,7 @@ async fn add_channel(db: &PgPool, server: &str, channel: &str, about: &str, by: 
     if added.rows_affected() == 0 {
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     }
+    free_name(&mut tx, redis, &format!("{server}/{channel}")).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -1508,12 +1515,11 @@ async fn reaches_channel(db: &PgPool, who: Uuid, server: &str, channel: &str, ad
     Ok(server)
 }
 
-async fn edit_channel(
-    State(s): State<AppState>,
-    Path((group, channel)): Path<(String, String)>,
-    Me(me): Me,
-    body: Result<Json<ChannelEdit>, JsonRejection>,
-) -> ApiResult {
+async fn edit_channel(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me, body: Result<Json<ChannelEdit>, JsonRejection>) -> ApiResult {
+    even_if_hung_up(change_channel(s, group, channel, me, body)).await
+}
+
+async fn change_channel(s: AppState, group: String, channel: String, me: Option<Account>, body: Result<Json<ChannelEdit>, JsonRejection>) -> ApiResult {
     let who = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
     let (server, channel) = channel_names(&group, &channel)?;
@@ -1575,15 +1581,23 @@ async fn edit_channel(
     }
     if renaming {
         sqlx::query("UPDATE notifications SET channel = $2 WHERE kind IN ('chat', 'mention') AND channel = $1").bind(&old_room).bind(&new_room).execute(&mut *tx).await?;
-        sqlx::query("UPDATE chat_lines SET channel = $2 WHERE channel = $1").bind(&old_room).bind(&new_room).execute(&mut *tx).await?;
+        free_name(&mut tx, &s.redis, &new_room).await?;
+        move_rows(&mut tx, &old_room, &new_room).await?;
     }
     let voice = renaming && kind == CHANNEL_KINDS[1];
     if voice {
         crate::voice::rename_room(&s, &server, &channel, &name).await?;
+    } else if renaming {
+        if let Err(e) = move_stream(&s.redis, &old_room, &new_room).await {
+            move_stream_back(&s.redis, &new_room, &old_room).await;
+            return Err(e);
+        }
     }
     if let Err(e) = tx.commit().await {
         if voice {
             crate::voice::unrename_room(&s, &server, &channel, &name).await;
+        } else if renaming {
+            move_stream_back(&s.redis, &new_room, &old_room).await;
         }
         return Err(e.into());
     }
@@ -1591,15 +1605,6 @@ async fn edit_channel(
         if voice {
             if let Err(e) = crate::voice::follow_rename(&s, &server, &channel, &name).await {
                 log::warn!("{old_room}: the seats were not moved to {new_room}: {}", e.message());
-            }
-        } else {
-            let moved: Result<(), redis::RedisError> = redis::cmd("RENAME").arg(room_key(&old_room)).arg(room_key(&new_room)).query_async(&mut s.redis.clone()).await;
-            if let Err(e) = moved {
-                if e.to_string().contains("no such key") {
-                    log::debug!("{old_room}: no lines to move");
-                } else {
-                    log::warn!("{old_room}: the stream was not moved to {new_room}: {e}");
-                }
             }
         }
         log::info!("{}: renamed #{channel} in {server} to #{name}", who.name);
@@ -1632,17 +1637,20 @@ async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<
     }
     let mut tx = s.db.begin().await?;
     let roles: Vec<Uuid> = sqlx::query_scalar("DELETE FROM channel_roles WHERE server = $1 AND channel = $2 RETURNING role_id").bind(&server).bind(&channel).fetch_all(&mut *tx).await?;
-    let deleted = sqlx::query(
+    let deleted: Option<Uuid> = sqlx::query_scalar(
         "DELETE FROM channels c WHERE c.server = $1 AND c.name = $2
-         AND (c.kind <> 'voice' OR EXISTS (SELECT 1 FROM channels o WHERE o.server = $1 AND o.name <> $2 AND o.kind = 'voice'))",
+         AND (c.kind <> 'voice' OR EXISTS (SELECT 1 FROM channels o WHERE o.server = $1 AND o.name <> $2 AND o.kind = 'voice'))
+         RETURNING c.uid",
     )
     .bind(&server)
     .bind(&channel)
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    if deleted.rows_affected() == 0 {
+    let Some(uid) = deleted else {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "the last voice channel stays"));
-    }
+    };
+    let room = format!("{server}/{channel}");
+    move_rows(&mut tx, &room, &aside(&room, uid)).await?;
     tx.commit().await?;
     log::info!("{}: removed #{channel} from {server}", who.name);
     crate::voice::drop_channel_from_voice(&s, &server, Some(&channel)).await;
@@ -1792,6 +1800,19 @@ pub(crate) fn routes() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn test_redis() -> Redis {
+        crate::connect_redis(&std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into())).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn make_group(db: &PgPool, maker: Uuid, name: &str, title: &str, badge: &str, color: &str, about: &str, public: bool, per_owner: i64) -> Result<(String, i32), ApiError> {
+        super::make_group(db, &test_redis().await, maker, name, title, badge, color, about, public, per_owner).await
+    }
+
+    async fn add_channel(db: &PgPool, server: &str, channel: &str, about: &str, by: Uuid, kind: &str) -> Result<(), ApiError> {
+        super::add_channel(db, &test_redis().await, server, channel, about, by, kind).await
+    }
 
     #[test]
     fn everyone_is_told_the_order_of_the_channels_they_see_and_no_other() {
@@ -2790,6 +2811,26 @@ mod tests {
         assert_ne!(theirs["name"], a["name"], "one key is one person's");
         assert_eq!(old_page, 2, "a page with no key makes each group");
         assert!(after_delete["name"].is_string() && after_delete["name"] != a["name"], "a deleted group can be made again");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_new_groups_first_channels_start_empty() {
+        let pool = crate::auth::tests::test_db().await;
+        let title = format!("nge{}", std::process::id());
+        let maker = crate::auth::tests::row(&pool, &title, Some("h")).await;
+        for channel in [GENERAL, VOICE_CHANNEL] {
+            let rooms: Vec<String> = (0..10_000).map(|tag| format!("{}/{channel}", tagged(&title, tag))).collect();
+            sqlx::query("INSERT INTO chat_lines (channel, id, at, seq, speaker, text, verified) SELECT r, '1-0', now(), 0, 'someone', 'words', false FROM unnest($1::text[]) r").bind(&rooms).execute(&pool).await.unwrap();
+        }
+        let (slug, _) = make_group(&pool, maker, &title, &title, "T", "#ffffff", "", true, 5).await.expect("made");
+        let count = |sql: &'static str| sqlx::query_scalar::<_, i64>(sql).bind(&slug).fetch_one(&pool);
+        let open = count("SELECT count(*) FROM chat_lines WHERE channel IN ($1 || '/general', $1 || '/voice')").await.unwrap();
+        let kept = count("SELECT count(*) FROM chat_lines WHERE starts_with(channel, $1 || '/')").await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&slug).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(maker).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM chat_lines WHERE starts_with(channel, $1)").bind(&title).execute(&pool).await.unwrap();
+        assert_eq!((open, kept), (0, 2));
     }
 
     #[tokio::test]
