@@ -168,7 +168,9 @@ caller's early return rolls the transaction back.
 pictures stay, because they point at the id. Once in RENAME_DAYS (but back onto a name held
 for this account at any time, `rename_wait`), with the password (a stolen cookie must not
 walk off with the name; an account with no password, made with a provider, has only its
-cookie). The old name is held HOLD_DAYS for this account. See docs/ids.md.
+cookie). The old name is held HOLD_DAYS for this account. See docs/ids.md. It holds the account's
+memberships (`groups::hold_memberships`) first, then the groups it made, then the account row, so no group
+of theirs is made in between.
 
 `pub`: A new random password for a name, printed once. The reset, since there is no
 email. Works on a name with no account too: it becomes one.

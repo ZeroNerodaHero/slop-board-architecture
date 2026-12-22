@@ -914,6 +914,26 @@ pub(crate) async fn redeem_core(db: &PgPool, code: &str, me: &Account, ip: &str,
     Ok((group, Redeemed::Joined))
 }
 
+fn they_are_banned() -> Fail {
+    err(StatusCode::FORBIDDEN, "they are banned")
+}
+
+async fn refuse_banned(db: &PgPool, user: Uuid, group: &str) -> Result<(), Fail> {
+    if !crate::group_mod::banned(db, user, group).await? {
+        return Ok(());
+    }
+    sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(db).await?;
+    Err(they_are_banned())
+}
+
+async fn let_in(db: &PgPool, user: Uuid, name: &str, group: &str) -> Result<(), Fail> {
+    match groups::add_member(db, user, name, group).await {
+        Ok(_) => Ok(()),
+        Err(e) if e.status() == StatusCode::FORBIDDEN => Err(they_are_banned()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub(crate) async fn approve_core(db: &PgPool, group: &str, me: Uuid, name: &str, body: &WrapsBody, max: i64) -> Result<(Uuid, usize), Fail> {
     let Some(now) = shielded(db, group).await? else { return Err(err(StatusCode::NOT_FOUND, NOT_PRIVATE)) };
     if !standing(db, me, group).await?.keeps() {
@@ -928,10 +948,7 @@ pub(crate) async fn approve_core(db: &PgPool, group: &str, me: Uuid, name: &str,
     .fetch_optional(db)
     .await?;
     let Some((user, kid, ip_banned)) = row else { return Err(err(StatusCode::NOT_FOUND, "no such request")) };
-    if crate::group_mod::banned(db, user, group).await? {
-        sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(db).await?;
-        return Err(err(StatusCode::FORBIDDEN, "they are banned"));
-    }
+    refuse_banned(db, user, group).await?;
     let wraps = match &kid {
         Some(kid) => {
             let (mine, ed) = my_key(db, me).await?;
@@ -948,7 +965,7 @@ pub(crate) async fn approve_core(db: &PgPool, group: &str, me: Uuid, name: &str,
     if groups::member_count(db, group).await? >= max {
         return Err(err(StatusCode::CONFLICT, format!("a private group holds {max} members at most")));
     }
-    groups::add_member(db, user, name, group).await?;
+    let_in(db, user, name, group).await?;
     let mut tx = db.begin().await?;
     insert_wraps(&mut tx, group, &wraps).await?;
     if ip_banned {
@@ -969,10 +986,7 @@ pub(crate) async fn approve_open(db: &PgPool, group: &str, me: Uuid, name: &str)
     .fetch_optional(db)
     .await?;
     let Some(user) = row else { return Err(err(StatusCode::NOT_FOUND, "no such request")) };
-    if crate::group_mod::banned(db, user, group).await? {
-        sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(db).await?;
-        return Err(err(StatusCode::FORBIDDEN, "they are banned"));
-    }
+    refuse_banned(db, user, group).await?;
     if at_cap(db, user).await? {
         return Err(Fail::Api(ApiError::new(StatusCode::CONFLICT, format!("they can be in up to {} groups", groups::GROUPS_PER_MEMBER)).code("group_limit")));
     }
@@ -980,7 +994,7 @@ pub(crate) async fn approve_open(db: &PgPool, group: &str, me: Uuid, name: &str)
     crate::ip_bans::exempt(&mut tx, group, user, me).await?;
     sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(&mut *tx).await?;
     tx.commit().await?;
-    groups::add_member(db, user, name, group).await?;
+    let_in(db, user, name, group).await?;
     Ok(user)
 }
 

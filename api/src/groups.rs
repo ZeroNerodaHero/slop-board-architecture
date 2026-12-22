@@ -373,9 +373,18 @@ pub(crate) async fn rename_group(db: &PgPool, group: &str, raw: &str) -> Result<
     Ok(Renamed { title, renamed_at: Some(at), slug: next })
 }
 
-async fn held_memberships(tx: &mut sqlx::PgConnection, user: Uuid) -> Result<i64, sqlx::Error> {
+pub(crate) async fn hold_memberships(tx: &mut sqlx::PgConnection, user: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))").bind(MEMBERSHIP_LOCK).bind(user).execute(&mut *tx).await?;
+    Ok(())
+}
+
+async fn held_memberships(tx: &mut sqlx::PgConnection, user: Uuid) -> Result<i64, sqlx::Error> {
+    hold_memberships(&mut *tx, user).await?;
     sqlx::query_scalar("SELECT count(*) FROM memberships WHERE user_id = $1").bind(user).fetch_one(&mut *tx).await
+}
+
+fn you_are_banned() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "you are banned")
 }
 
 fn too_many_groups() -> ApiError {
@@ -399,6 +408,9 @@ pub(crate) async fn add_member(db: &PgPool, user: Uuid, name: &str, group: &str)
     let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM groups WHERE name = $1 FOR KEY SHARE").bind(group).fetch_optional(&mut *tx).await?;
     if there.is_none() {
         return Err(no_such_group());
+    }
+    if crate::group_mod::banned(&mut *tx, user, group).await? {
+        return Err(you_are_banned());
     }
     let done = sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
         .bind(name)
@@ -762,7 +774,7 @@ async fn new_group(s: AppState, me: Option<Account>, body: Result<Json<NewGroup>
     Ok((StatusCode::CREATED, Json(group_json((slug.clone(), badge, color, about, Some(maker.name.clone()), 1, true, body.public, Some(title), Some(tag), None, None, false, false, text_color, slug)))))
 }
 
-async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: axum::http::HeaderMap) -> Result<axum::response::Response, ApiError> {
+pub(crate) async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: axum::http::HeaderMap) -> Result<axum::response::Response, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let group = group_name(&group)?;
     let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM groups WHERE name = $1)").bind(&group).fetch_one(&s.db).await?;
@@ -778,7 +790,7 @@ async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
     if crate::group_mod::banned(&s.db, me.id, &group).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "you are banned"));
+        return Err(you_are_banned());
     }
     crate::ip_bans::gate(&s.db, &group, me.id, &crate::auth::client_ip(&headers), "join").await?;
     if let Some(asked) = crate::shield_groups::join_instead(&s, &me, &group).await? {

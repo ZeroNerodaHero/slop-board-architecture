@@ -707,6 +707,7 @@ async fn change_name(
     }
 
     let mut tx = s.db.begin().await?;
+    crate::groups::hold_memberships(&mut tx, me.id).await?;
     sqlx::query("SELECT 1 FROM groups WHERE created_by = ANY($1) ORDER BY name FOR NO KEY UPDATE").bind([me.name.as_str(), new.as_str()].as_slice()).execute(&mut *tx).await?;
     let last: Option<Option<DateTime<Utc>>> = sqlx::query_scalar("SELECT renamed_at FROM users WHERE id = $1 FOR UPDATE")
         .bind(me.id)
@@ -1176,5 +1177,52 @@ pub(crate) mod tests {
             assert!(renamed.is_ok(), "renaming: {:?}", renamed.map_err(|e| e.message().to_owned()));
             assert_eq!(maker_now, Some(now));
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn banning_in_a_group_made_while_its_maker_renames_does_not_deadlock() {
+        let pool = test_db().await;
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(6).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let s = crate::test_state(wide, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let (was, now, other) = (format!("bnm{run}-a"), format!("bnm{run}-b"), format!("bnm{run}-c"));
+        let mut ids = [Uuid::from_u128(rand::random()), Uuid::from_u128(rand::random())];
+        ids.sort();
+        let [member, maker] = ids;
+        for (id, name) in [(maker, &was), (member, &other)] {
+            sqlx::query("INSERT INTO users (id, name) VALUES ($1, $2)").bind(id).bind(name).execute(&pool).await.unwrap();
+        }
+        let pause = || tokio::time::sleep(std::time::Duration::from_millis(400));
+        let mut maker_held = s.db.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE").bind(maker).execute(&mut *maker_held).await.unwrap();
+        let renaming = {
+            let (s, me) = (s.clone(), Account { id: maker, name: was.clone() });
+            tokio::spawn(async move { change_name(State(s), HeaderMap::new(), Me(Some(me)), Ok(Json(NameChange { name: now, password: Default::default() }))).await.map(|_| ()) })
+        };
+        pause().await;
+        let making = crate::groups::make_group(&s.db, &s.redis, maker, &was, "bnm", "T", "#ffffff", "", true, 5);
+        let mut banning = None;
+        let mut member_held = pool.begin().await.unwrap();
+        if let Ok(made) = tokio::time::timeout(std::time::Duration::from_secs(1), making).await {
+            let group = made.unwrap().0;
+            crate::groups::add_member(&s.db, member, &other, &group).await.unwrap();
+            sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE").bind(member).execute(&mut *member_held).await.unwrap();
+            let (s, other) = (s.clone(), other.clone());
+            banning = Some(tokio::spawn(async move { crate::group_mod::put_ban(&s.db, &s.redis, &group, (member, &other), Some(maker), "").await }));
+            pause().await;
+        }
+        maker_held.rollback().await.unwrap();
+        pause().await;
+        member_held.rollback().await.unwrap();
+        let renamed = renaming.await.unwrap().map_err(|e| e.message().to_owned());
+        let done = match banning {
+            Some(banning) => banning.await.unwrap(),
+            None => Ok(true),
+        };
+        sqlx::query("DELETE FROM groups WHERE created_by_id = $1").bind(maker).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![maker, member]).execute(&pool).await.unwrap();
+        assert_eq!(renamed, Ok(()));
+        assert!(matches!(done, Ok(true)), "{done:?}");
     }
 }
