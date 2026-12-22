@@ -11,6 +11,8 @@ const WATCHED: [&str; 4] = [API, "chat", "events", "voice"];
 const MOST_INSTANCES: u8 = 8;
 const WHY_CHARS: usize = 160;
 const START_GRACE: TimeDelta = TimeDelta::seconds(90);
+const LOOP_AFTER: TimeDelta = TimeDelta::seconds(180);
+const NEVER_STARTED_AFTER: TimeDelta = TimeDelta::minutes(10);
 const CLOCK_MOVED_BACK: TimeDelta = TimeDelta::hours(2);
 const STORAGE_WHY: &str = "pictures and uploads fail";
 const LOOP_WHY: &str = "it keeps restarting";
@@ -21,7 +23,7 @@ pub(crate) type Said = (&'static str, String);
 pub(crate) enum Seen {
     Failed(String),
     Stopped(String),
-    Restarted,
+    Waiting(&'static str, TimeDelta),
     Unknown,
     Ok,
 }
@@ -30,7 +32,7 @@ impl Seen {
     fn rank(&self) -> u8 {
         match self {
             Seen::Failed(_) | Seen::Stopped(_) => 0,
-            Seen::Restarted => 1,
+            Seen::Waiting(..) => 1,
             Seen::Unknown => 2,
             Seen::Ok => 3,
         }
@@ -50,7 +52,7 @@ pub(crate) struct Watch {
     back: Option<DateTime<Utc>>,
     failures: u32,
     good: u32,
-    restarted: Option<DateTime<Utc>>,
+    waiting: Option<DateTime<Utc>>,
     down: bool,
     why: String,
 }
@@ -68,18 +70,18 @@ impl Watch {
                 }
                 self.good = self.good.saturating_add(1);
                 self.failures = 0;
-                self.restarted = None;
+                self.waiting = None;
             }
             Seen::Unknown => {
                 self.good = 0;
                 self.failures = 0;
-                self.restarted = None;
+                self.waiting = None;
             }
-            Seen::Restarted => {
+            Seen::Waiting(why, most) => {
                 self.good = 0;
-                let first = *self.restarted.get_or_insert(at);
-                if at - first >= START_GRACE {
-                    self.fail(first, LOOP_WHY);
+                let first = *self.waiting.get_or_insert(at);
+                if at - first >= *most {
+                    self.fail(first, why);
                 }
             }
             Seen::Failed(why) | Seen::Stopped(why) => self.fail(at, why),
@@ -114,8 +116,9 @@ fn instance_of(role: &str, name: &str) -> bool {
 }
 
 fn look_at(name: &str, c: &Container, at: DateTime<Utc>) -> Seen {
+    let is_api = instance_of(API, name);
     if c.state == "created" && c.exit_code.unwrap_or(0) == 0 {
-        return Seen::Unknown;
+        return if is_api { Seen::Waiting("its container never started", NEVER_STARTED_AFTER) } else { Seen::Unknown };
     }
     if c.state != "running" {
         return Seen::Stopped(format!("its container is {}", c.state));
@@ -123,10 +126,10 @@ fn look_at(name: &str, c: &Container, at: DateTime<Utc>) -> Seen {
     let young = c.up_since.is_some_and(|up| at - up < START_GRACE);
     let restarted = c.restarts.unwrap_or(0) > 0;
     let Some(run) = c.api.as_ref().and_then(|a| a.runs.first()) else {
-        return match (instance_of(API, name), young && restarted) {
-            (false, _) => Seen::Unknown,
-            (true, true) => Seen::Restarted,
-            (true, false) => Seen::Ok,
+        return match is_api {
+            false => Seen::Unknown,
+            true if young && restarted && c.up_since.is_some_and(|up| up <= at) => Seen::Waiting(LOOP_WHY, LOOP_AFTER),
+            true => Seen::Ok,
         };
     };
     if run.ok {
@@ -166,7 +169,7 @@ pub(crate) fn looks(samples: &[Sample]) -> Vec<Look> {
 pub(crate) fn services(watches: &mut BTreeMap<String, Watch>, name: &str, looks: &[Look], in_a_row: u32) -> Vec<Said> {
     for look in looks {
         for (service, seen) in &look.services {
-            if matches!(seen, Seen::Ok | Seen::Failed(_) | Seen::Restarted) && !watches.contains_key(service) {
+            if matches!(seen, Seen::Ok | Seen::Failed(_)) && !watches.contains_key(service) {
                 watches.insert(service.clone(), Watch::default());
             }
         }
@@ -438,6 +441,37 @@ mod tests {
             let steady: Vec<Sample> = (240..300).map(|i| sample(i * 15, three(api("api-2", 3590, 400)))).collect();
             assert_eq!(feed(&mut w, &steady).len(), 1);
         }
+    }
+
+    #[test]
+    fn two_crashes_of_an_api_close_together_are_quiet() {
+        for apart in [15, 30, 60, 75, 85] {
+            let mut w = BTreeMap::new();
+            feed(&mut w, &[sample(0, three(api("api-2", -3600, 0)))]);
+            let second = 10 + apart;
+            let after: Vec<Sample> = (1..60).map(|i| i * 15).map(|t| sample(t, three(if t < second { api("api-2", 10, 1) } else { api("api-2", second, 2) }))).collect();
+            assert!(feed(&mut w, &after).is_empty(), "{apart} s apart");
+        }
+    }
+
+    #[test]
+    fn a_clock_set_back_after_a_crash_is_not_an_outage() {
+        let mut w = BTreeMap::new();
+        let ahead: Vec<Sample> = (0..20).map(|i| sample(3600 + i * 15, three(api("api-2", 3500, 1)))).collect();
+        assert!(feed(&mut w, &ahead).is_empty());
+        for w in [&mut w, &mut BTreeMap::new()] {
+            assert!(feed(w, &(20..600).map(|i| sample(i * 15, three(api("api-2", 3500, 1)))).collect::<Vec<_>>()).is_empty());
+        }
+    }
+
+    #[test]
+    fn an_api_that_a_cut_off_roll_never_started_is_told_once() {
+        let mut w = BTreeMap::new();
+        feed(&mut w, &[sample(0, three(api("api-2", -3600, 0)))]);
+        assert!(feed(&mut w, &(1..=40).map(|i| sample(i * 15, three(state("api-2", "created")))).collect::<Vec<_>>()).is_empty(), "ten minutes to start");
+        assert_eq!(feed(&mut w, &(41..400).map(|i| sample(i * 15, three(state("api-2", "created")))).collect::<Vec<_>>()), vec!["pc1 api-2 DOWN: its container never started"]);
+        let mut fresh = BTreeMap::new();
+        assert!(feed(&mut fresh, &(0..400).map(|i| sample(i * 15, vec![state("api-2", "created")])).collect::<Vec<_>>()).is_empty());
     }
 
     #[test]

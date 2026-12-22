@@ -1614,7 +1614,8 @@ async fn service_alerts(app: &App, name: &str, looks: &[crate::monitor_checks::L
         crate::monitor_checks::box_away(&mut t.services, looks);
         return vec![];
     }
-    let said = if t.failures > 0 {
+    let box_going_down = t.failures > 0 && t.failures + 1 >= app.cfg.down_after;
+    let said = if box_going_down {
         crate::monitor_checks::services(&mut t.services, name, &crate::monitor_checks::without_apis(looks), app.cfg.down_after)
     } else {
         crate::monitor_checks::services(&mut t.services, name, looks, app.cfg.down_after)
@@ -7778,10 +7779,10 @@ mod tests {
         app.store.lock().await.targets[0].status = Status::Up;
         let all = |from: i64, state: &'static str| (from..from + 8).map(move |i| Sample { at: at(i * 15), containers: ["api", "api-2", "api-3"].map(|s| app_container(s, state)).to_vec(), ..Default::default() });
         say_samples(&app, all(0, "running")).await;
-        app.store.lock().await.targets[0].failures = 1;
+        app.store.lock().await.targets[0].failures = 2;
         assert!(say_samples(&app, all(8, "exited")).await.is_empty() && event_lines(&app).await.is_empty(), "the box's own line says it");
-        app.store.lock().await.targets[0].failures = 0;
-        assert_eq!(say_samples(&app, all(16, "exited")).await.len(), 3);
+        app.store.lock().await.targets[0].failures = 1;
+        assert_eq!(say_samples(&app, all(16, "exited")).await.len(), 3, "one missed check hides nothing");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

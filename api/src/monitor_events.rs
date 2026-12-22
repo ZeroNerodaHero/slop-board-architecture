@@ -9,18 +9,20 @@ const TEXT_CHARS: usize = 300;
 const DEPLOY_TAKES: TimeDelta = TimeDelta::minutes(5);
 const TOLD_WITHIN: TimeDelta = TimeDelta::seconds(60);
 const RESTARTS_A_BUILD: usize = 3;
-const SHARES: [Share; 5] = [
+const SHARES: [Share; 6] = [
     Share { keep: 50, show: 0 },
     Share { keep: 15, show: 1 },
     Share { keep: 25, show: 3 },
+    Share { keep: 20, show: 3 },
     Share { keep: 30, show: 4 },
-    Share { keep: 80, show: 10 },
+    Share { keep: 60, show: 10 },
 ];
 const ROUTINE: usize = 0;
 const HEAT: usize = 1;
 const RESTART: usize = 2;
-const TROUBLE: usize = 3;
-const OUTAGE: usize = 4;
+const PART: usize = 3;
+const TROUBLE: usize = 4;
+const OUTAGE: usize = 5;
 
 struct Share {
     keep: usize,
@@ -40,6 +42,7 @@ impl Event {
     fn share(&self) -> usize {
         match self.kind.as_str() {
             "down" | "up" | "off" | "on" => OUTAGE,
+            "service-down" | "service-up" => PART,
             "cpu-hot" | "cpu-cool" => HEAT,
             "restart" if self.unplanned => RESTART,
             "restart" | "build" => ROUTINE,
@@ -181,10 +184,10 @@ mod tests {
 
     #[test]
     fn a_flood_of_one_kind_leaves_the_others_their_share() {
-        for (flood, share) in [("down", 80), ("agent-down", 30), ("restart", 25), ("cpu-hot", 15), ("build", 50), ("from-a-newer-stats", 30)] {
+        for (flood, share) in [("down", 60), ("service-down", 20), ("agent-down", 30), ("restart", 25), ("cpu-hot", 15), ("build", 50), ("from-a-newer-stats", 30)] {
             let mut list = VecDeque::new();
             for i in 0..100 {
-                for kind in ["down", "agent-down", "restart", "cpu-hot", "build"] {
+                for kind in ["down", "service-down", "agent-down", "restart", "cpu-hot", "build"] {
                     push(&mut list, at(i * 3600 + if kind == "build" { 1800 } else { 0 }), kind, format!("{kind} {i}"));
                 }
             }
@@ -194,7 +197,7 @@ mod tests {
             }
             let held = |kind: &str| list.iter().filter(|e| e.kind == kind && !e.text.starts_with("flood")).count();
             assert_eq!(list.iter().filter(|e| e.text.starts_with("flood")).count(), share, "{flood}");
-            for (kind, least) in [("down", 40), ("agent-down", 25), ("restart", 20), ("cpu-hot", 15), ("build", 40)] {
+            for (kind, least) in [("down", 40), ("service-down", 15), ("agent-down", 25), ("restart", 20), ("cpu-hot", 15), ("build", 40)] {
                 assert!(kind == flood || held(kind) >= least || (flood == "from-a-newer-stats" && kind == "agent-down"), "{flood} left {} {kind}", held(kind));
             }
             assert_eq!(list.back().unwrap().text, "flood 4999");
@@ -332,10 +335,12 @@ mod tests {
     }
 
     #[test]
-    fn a_part_that_flaps_for_days_pushes_out_no_outage_of_the_box() {
+    fn a_part_that_flaps_for_days_pushes_out_no_other_trouble() {
         let mut list = VecDeque::new();
         push(&mut list, at(0), "down", "pc1 DOWN: no answer in 5s".into());
         push(&mut list, at(300), "up", "pc1 UP after 5m 00s".into());
+        push(&mut list, at(400), "agent-down", "pc1 agent DOWN: 502".into());
+        push(&mut list, at(500), "roll", "roll api 2/3 rolled-back (instance 2) aaa1".into());
         for i in 0..2_000 {
             push(&mut list, at(600 + i * 90), ["service-down", "service-up"][i as usize % 2], "pc1 api-2".into());
             if i % 5 == 0 {
@@ -343,7 +348,8 @@ mod tests {
             }
         }
         let page = shown(&list);
-        assert_eq!((count(&page, "down"), count(&page, "up")), (1, 1));
+        assert_eq!((count(&page, "down"), count(&page, "up"), count(&page, "agent-down")), (1, 1, 1));
+        assert!(page.iter().any(|e| e.text.contains(" rolled-back ")));
         assert!(count(&page, "service-down") >= 2);
     }
 
