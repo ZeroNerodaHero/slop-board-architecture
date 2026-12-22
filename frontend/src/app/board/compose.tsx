@@ -63,6 +63,7 @@ import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
 import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms'
 import { asAccountAt, chipWords, PostAsChanged, postAsChanged, type PostAsBody, readPostAs, type Shown, shownOf, strand, subscribePostAs, takeStranded, togglePostAs } from '@/app/board/post-as'
 import { chipClassName, type ChipSize } from '@/app/board/post-as-chip'
+import { sendKeyOf } from '@/app/board/send-key'
 import { store } from '@/infra/store'
 import { trimBlankLines } from '@/infra/code-text'
 import { identityChanged, myAvatarVersionAtom } from '@/infra/atoms/profile-atoms'
@@ -317,6 +318,7 @@ function useDraft({
   take,
   keep,
   place,
+  replyTo,
   subject = '',
   images = MAX_CHAT_IMAGES,
   single = false,
@@ -328,10 +330,11 @@ function useDraft({
   take: TakeToken
   keep?: string
   place?: DraftPlace | null
+  replyTo?: number
   subject?: string
   images?: number
   single?: boolean
-  onSend: (draft: Draft, postAs: () => Promise<PostAsBody>) => Promise<unknown>
+  onSend: (draft: Draft, postAs: () => Promise<PostAsBody>, key: string) => Promise<unknown>
 }) {
   const account = useAccount()
   const me = useAtomValue(meAtom)
@@ -535,11 +538,11 @@ function useDraft({
     return made
   }
 
-  const send = async (clip: RecordedClip | null, fresh: boolean, pressed: Shown) => {
+  const send = async (clip: RecordedClip | null, fresh: boolean, pressed: Shown, key: string) => {
     const made: { kind: string; id: string }[] = []
     for (const item of files) made.push({ kind: item.kind, id: await upload(item, fresh) })
     const audioId = clip ? await uploadClip(clip, fresh) : undefined
-    return onSend({ text: text.trim(), ...orderBody(made), audioId }, () => asAccountAt({ board, pressed, me: () => store.get(meAtom), onStale: freshMe }))
+    return onSend({ text: text.trim(), ...orderBody(made), audioId }, () => asAccountAt({ board, pressed, me: () => store.get(meAtom), onStale: freshMe }), key)
   }
 
   const publish = async (clip: RecordedClip | null) => {
@@ -563,8 +566,9 @@ function useDraft({
     const pressed = shown
     const remembered = files.some((item) => item.id || hasUpload(item.key)) || (!!clip && voice?.clip === clip)
     const kept = draftId
+    const { key, sent } = sendKeyOf({ mode, board, slug: place?.slug, subject, text, files: files.map((item) => item.key), voice: clip?.blob ?? null, replyTo, as: pressed })
     try {
-      const later = await send(clip, false, pressed).catch((err: unknown) => {
+      const later = await send(clip, false, pressed, key).catch((err: unknown) => {
         if (!remembered || !STALE_UPLOAD.has(errorCodeOf(err) ?? '')) throw err
         forgetUploads(files.map((item) => item.key))
         if (files.some((item) => !isFile(item.file))) {
@@ -573,8 +577,9 @@ function useDraft({
         }
         setFiles((prev) => prev.map((held) => ({ ...held, id: null })))
         setVoice(null)
-        return send(clip, true, pressed)
+        return send(clip, true, pressed, key)
       })
+      sent()
       if (clip) recorder.discard()
       if (kept) dropDraft(kept)
       forgetUploads(files.map((item) => item.key))
@@ -693,10 +698,10 @@ function BoardComposer({
   onClearReply?: () => void
   keep?: string
   place?: DraftPlace
-  onSend: (draft: Draft, postAs: () => Promise<PostAsBody>) => Promise<unknown>
+  onSend: (draft: Draft, postAs: () => Promise<PostAsBody>, key: string) => Promise<unknown>
 }) {
   const { account, me, shown, stored, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, starFile, moveFile, over } =
-    useDraft({ mode, board, seed, take, keep, place, onSend })
+    useDraft({ mode, board, seed, take, keep, place, replyTo: reply?.id, onSend })
   const textRef = useRef<ComposerElement | null>(null)
   const trayOpen = files.length > 0
   const strip = useStrip(files, moveFile)
@@ -971,8 +976,8 @@ export function NewThreadDialog({
     subject,
     images: THREAD_IMAGES,
     single: true,
-    onSend: async (sent, postAs) => {
-      const made = await openThread(board, { subject: subject.trim(), ...sent, turnstileToken: await human.take(), ...(await postAs()) })
+    onSend: async (sent, postAs, key) => {
+      const made = await openThread(board, { subject: subject.trim(), ...sent, turnstileToken: await human.take(), ...(await postAs()) }, key)
       void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
       void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
       onClose()
@@ -1708,8 +1713,8 @@ export function ReplyComposer({
       onClearReply={onClearReply}
       keep={`${board}:${slug}`}
       place={place}
-      onSend={async (draft, postAs) => {
-        const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take(), ...(await postAs()) })
+      onSend={async (draft, postAs, key) => {
+        const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take(), ...(await postAs()) }, key)
         takePost(board, slug, made.post)
         void queryClient.invalidateQueries({ queryKey: boardKeys.mine(board, slug) })
         return here.current ? onSent() : null

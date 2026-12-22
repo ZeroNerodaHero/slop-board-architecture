@@ -67,7 +67,7 @@ async function reply(board: string, pressed: string | null, wait: () => Promise<
     imageIds: [],
     turnstileToken: await wait().then(() => 'tok'),
     ...(await asAccountAt({ board, pressed, me: () => me }))
-  })
+  }, 'key-1')
 }
 
 async function thread(board: string, pressed: string | null, wait: () => Promise<void> = async () => {}) {
@@ -77,7 +77,7 @@ async function thread(board: string, pressed: string | null, wait: () => Promise
     imageIds: ['i'],
     turnstileToken: await wait().then(() => 'tok'),
     ...(await asAccountAt({ board, pressed, me: () => me }))
-  })
+  }, 'key-1')
 }
 
 function pressedOf(board: string) {
@@ -333,13 +333,13 @@ const compose = readFileSync(new URL('../src/app/board/compose.tsx', import.meta
 test('the composers take asAccount and asName only from the check, last, after the token', () => {
   assert.equal(compose.match(/\.\.\.\(await postAs\(\)\)/g)?.length, 2)
   assert.doesNotMatch(compose, /asAccount:|asName:/)
-  assert.match(compose, /postReply\(board, slug, \{ \.\.\.draft, replyTo: reply\?\.id, turnstileToken: await take\(\), \.\.\.\(await postAs\(\)\) \}\)/)
-  assert.match(compose, /openThread\(board, \{ subject: subject\.trim\(\), \.\.\.sent, turnstileToken: await human\.take\(\), \.\.\.\(await postAs\(\)\) \}\)/)
+  assert.match(compose, /postReply\(board, slug, \{ \.\.\.draft, replyTo: reply\?\.id, turnstileToken: await take\(\), \.\.\.\(await postAs\(\)\) \}, key\)/)
+  assert.match(compose, /openThread\(board, \{ subject: subject\.trim\(\), \.\.\.sent, turnstileToken: await human\.take\(\), \.\.\.\(await postAs\(\)\) \}, key\)/)
   assert.match(compose, /asAccountAt\(\{ board, pressed, me: \(\) => store\.get\(meAtom\), onStale: freshMe \}\)/)
   assert.match(compose, /const freshMe = \(\) => void reloadMe\(\)\.then\(identityChanged\)/)
   assert.match(compose, /const pressed = shown\n/)
-  assert.match(compose, /send\(clip, false, pressed\)/)
-  assert.match(compose, /send\(clip, true, pressed\)/)
+  assert.match(compose, /send\(clip, false, pressed, key\)/)
+  assert.match(compose, /send\(clip, true, pressed, key\)/)
   assert.doesNotMatch(compose, /localStorage|useState\(\(\) => readPostAs/)
 })
 
@@ -431,7 +431,7 @@ test('the api refusing a changed account reads as who you post as changed', asyn
   const realFetch = globalThis.fetch
   globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'who you post as changed', code: 'post_as_changed' }), { status: 409 })) as typeof fetch
   try {
-    await assert.rejects(postReply('tech', 'slug', { text: 'hi', imageIds: [], asAccount: true, asName: 'beta-user' }), (err: unknown) => postAsChanged(err) && !(err instanceof PostAsChanged))
+    await assert.rejects(postReply('tech', 'slug', { text: 'hi', imageIds: [], asAccount: true, asName: 'beta-user' }, 'key-1'), (err: unknown) => postAsChanged(err) && !(err instanceof PostAsChanged))
   } finally {
     globalThis.fetch = realFetch
   }

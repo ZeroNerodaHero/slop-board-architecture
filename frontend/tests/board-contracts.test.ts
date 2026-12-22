@@ -109,16 +109,18 @@ test('thread page pages forward from the op by post id, and asks which posts are
 
 test('open thread and reply send the WriteBody', async () => {
   serve({ thread: { slug: 'fan-curve-abc123', subject: 'fan curve', posts: [POST] }, post: POST })
-  const made = await openThread('tech', { subject: 'fan curve', text: 'hi', imageIds: ['img-1'], fileId: 'f-1', audioId: undefined, asAccount: false, turnstileToken: 'tok' })
+  const made = await openThread('tech', { subject: 'fan curve', text: 'hi', imageIds: ['img-1'], fileId: 'f-1', audioId: undefined, asAccount: false, turnstileToken: 'tok' }, 'key-1')
   const call = only()
   assert.equal(call.method, 'POST')
   assert.equal(call.url, '/api/boards/tech/threads')
+  assert.equal(call.headers['idempotency-key'], 'key-1')
   assert.equal(call.headers['content-type'], 'application/json')
   assert.deepEqual(call.body, { subject: 'fan curve', text: 'hi', imageIds: ['img-1'], fileId: 'f-1', asAccount: false, turnstileToken: 'tok' })
   assert.equal(made.thread.slug, 'fan-curve-abc123')
 
   serve({ post: { ...POST, id: 24012, op: false, replyTo: 24011 }, closed: false, sunk: true })
-  const sent = await postReply('tech', 'fan-curve-abc123', { text: '>>24011', imageIds: [], replyTo: 24011, audioId: 'a-1' })
+  const sent = await postReply('tech', 'fan-curve-abc123', { text: '>>24011', imageIds: [], replyTo: 24011, audioId: 'a-1' }, 'key-2')
+  assert.equal(only().headers['idempotency-key'], 'key-2')
   assert.equal(only().url, '/api/boards/tech/threads/fan-curve-abc123/posts')
   assert.deepEqual(only().body, { text: '>>24011', imageIds: [], replyTo: 24011, audioId: 'a-1' })
   assert.equal(sent.post.id, 24012)
