@@ -9,7 +9,7 @@ import { groupPath } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { GroupMark } from '@/shared-components/GroupMark';
-import { homeGroups } from '@/infra/atoms/home-atoms';
+import { trendingQuery } from '@/infra/atoms/home-atoms';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
@@ -150,10 +150,8 @@ function GroupRow({ server, eager }: { server: TrendingGroup; eager: boolean }) 
   );
 }
 
-const PEOPLE_POLL_MS = 10_000;
-
 function Groups({ rows: fit }: { rows: number }) {
-  const query = useQuery({ queryKey: ['trending'], queryFn: homeGroups, refetchInterval: PEOPLE_POLL_MS });
+  const query = useQuery(trendingQuery);
   const phone = useIsMobile();
   const [skeletonCount] = useState(groupsSkeletonCount);
   const failedHeight = Math.max(skeletonCount, 1) * 72 - 8;

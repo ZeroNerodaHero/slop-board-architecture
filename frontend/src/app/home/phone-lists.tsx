@@ -10,7 +10,7 @@ import type { Board } from '@/contracts/model'
 import { groupWords, type TrendingGroup } from '@/infra/api'
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms'
 import { joinErrorAtom, joinGroup } from '@/infra/atoms/groups-atoms'
-import { homeGroups } from '@/infra/atoms/home-atoms'
+import { trendingQuery } from '@/infra/atoms/home-atoms'
 import { groupPath } from '@/infra/group-slugs'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { GroupMark } from '@/shared-components/GroupMark'
@@ -20,7 +20,6 @@ import { Bone, Skeleton } from '@/shared-components/Skeleton'
 import { cn } from '@/utils/cn'
 import { compactCount, counted } from '@/utils/count'
 
-const PEOPLE_POLL_MS = 10_000
 const ROW_FOCUS = 'rounded-card focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue'
 const JOIN = 'h-11 w-[72px] shrink-0 px-0 text-[13px]'
 
@@ -96,7 +95,7 @@ export function PhoneBoards() {
 }
 
 export function usePhoneGroups() {
-  const query = useQuery({ queryKey: ['trending'], queryFn: homeGroups, refetchInterval: PEOPLE_POLL_MS })
+  const query = useQuery(trendingQuery)
   const groups = useMemo(() => query.data?.groups.filter((group) => group.public !== false), [query.data])
   return { groups, failed: !!query.error && !query.data, retry: () => void query.refetch() }
 }

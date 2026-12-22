@@ -276,7 +276,14 @@ export async function joinGroup(name: string): Promise<{ pending: boolean } | nu
 }
 
 export function leaveGroup(name: string): Promise<boolean> {
-  return act('left', () => api.leaveGroup(name), true);
+  return act(
+    'left',
+    async () => {
+      await api.leaveGroup(name);
+      void queryClient.invalidateQueries({ queryKey: ['trending'] });
+    },
+    true
+  );
 }
 
 export function setPrimaryGroup(name: string, on: boolean): Promise<boolean> {
