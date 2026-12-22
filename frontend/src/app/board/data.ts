@@ -168,6 +168,7 @@ export function useArchive(board: string, on: boolean) {
 
 const ahead = new Map<string, Post[]>()
 const arrivals = new Map<number, number>()
+const removedIds = new Set<number>()
 let frames = 0
 
 function aheadKey(board: string, slug: string): string {
@@ -232,7 +233,7 @@ export function useThreadPosts(board: string, slug: string) {
   }
   return {
     board: last?.board ?? null,
-    thread: last ? { ...last.thread, posts: pages.flatMap((page) => page.thread.posts) } : null,
+    thread: last ? { ...last.thread, posts: pages.flatMap((page) => page.thread.posts).filter((post) => !removedIds.has(post.id)) } : null,
     missing: isMissing(query.error),
     failure: failed(query),
     retry: query.refetch,
@@ -302,6 +303,7 @@ function feedFrame(frame: ServerFrame): FeedPost | null {
 
 function removedFrame(frame: ServerFrame): number | null {
   if (frame.type !== 'board_post_removed') return null
+  removedIds.add(frame.postId)
   queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, (data) => dropFeedPost(data, frame.postId))
   return frame.postId
 }

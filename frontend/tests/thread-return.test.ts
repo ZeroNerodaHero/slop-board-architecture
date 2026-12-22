@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { afterEach, test } from 'node:test'
+import { afterEach, mock, test } from 'node:test'
 
 await import('./alias.ts')
 
@@ -13,11 +13,24 @@ const box = Object.assign(new EventTarget(), { nodeType: 1, nodeName: 'DIV', tag
 Object.assign(globalThis, { window: globalThis, document: page, HTMLIFrameElement: class {} })
 const { createRoot } = await import('react-dom/client')
 
+const port = { onmessage: null as ((event: { data: unknown }) => void) | null, start() {}, postMessage() {}, close() {} }
+Object.assign(globalThis, { __BUILD__: 'test', addEventListener() {}, removeEventListener() {}, SharedWorker: class { port = port } })
+const { startEvents } = await import('../src/infra/events.ts')
+mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+startEvents()
+mock.timers.reset()
+
+function removedLive(slug: string, postId: number) {
+  assert.ok(port.onmessage)
+  port.onmessage({ data: { kind: 'frame', frame: { type: 'board_post_removed', board: 'tech', slug, postId } } })
+}
+
 const PAGE = 200
 const server = new Map<string, number[]>()
 const asked: string[] = []
 let edge: ((path: string) => number[] | undefined) | null = null
 let broken = false
+let onItsWay: Promise<void> | null = null
 
 const post = (id: number) => ({ id, text: `post ${id}`, at: id, op: id === 1, images: [], audio: null, file: null, reply: null })
 
@@ -33,7 +46,9 @@ function answer(path: string): Response {
 globalThis.fetch = (async (path: string) => {
   asked.push(path)
   if (broken) return new Response('{"error":"down"}', { status: 404 })
-  return answer(path)
+  const made = answer(path)
+  await onItsWay
+  return made
 }) as typeof fetch
 
 let shown: number[] | null = null
@@ -73,6 +88,7 @@ async function open(slug: string | null) {
 afterEach(async () => {
   edge = null
   broken = false
+  onItsWay = null
   await open(null)
   queryClient.clear()
 })
@@ -149,4 +165,47 @@ test('the first visit asks once and names no post', async () => {
   await open('fresh')
   assert.deepEqual(asked, ['/api/boards/tech/threads/fresh?after=0'])
   assert.ok(queryClient.getQueryData(boardKeys.thread('tech', 'fresh')))
+})
+
+test('a reply removed while the thread is being asked for again stays gone', async () => {
+  server.set('a', [2001, 2002, 2003]).set('b', [10])
+  await open('a')
+  await open('b')
+  let land = () => {}
+  onItsWay = new Promise((done) => (land = done))
+  const back = open('a')
+  while (asked.length === 0 || !shown?.includes(2003)) await new Promise((done) => setTimeout(done, 1))
+  removedLive('a', 2003)
+  land()
+  await back
+  assert.equal(asked.length, 1)
+  assert.deepEqual(shown, [2001, 2002])
+})
+
+test('a shared copy from before a removal does not bring that reply back', async () => {
+  server.set('a', [2101, 2102, 2103]).set('b', [10])
+  await open('a')
+  await open('b')
+  removedLive('a', 2103)
+  edge = (path) => (path.includes('/a?') ? [2101, 2102, 2103] : undefined)
+  await open('a')
+  assert.equal(asked.length, 1)
+  assert.deepEqual(shown, [2101, 2102])
+})
+
+test('a long thread loads on past a removed reply that ends a page, without one that was waiting', async () => {
+  const long = Array.from({ length: 250 }, (_, i) => 3001 + i)
+  server.set('a', long).set('b', [10])
+  await open('a')
+  takePost('tech', 'a', post(3251))
+  await open('b')
+  removedLive('a', 3200)
+  removedLive('a', 3251)
+  await open('a')
+  assert.equal(shown?.length, 199)
+  asked.length = 0
+  assert.equal(await view.loadToEnd(), null)
+  await rest()
+  assert.deepEqual(asked, ['/api/boards/tech/threads/a?after=3200'])
+  assert.deepEqual(shown, long.filter((id) => id !== 3200))
 })
