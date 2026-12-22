@@ -209,3 +209,20 @@ test('a long thread loads on past a removed reply that ends a page, without one 
   assert.deepEqual(asked, ['/api/boards/tech/threads/a?after=3200'])
   assert.deepEqual(shown, long.filter((id) => id !== 3200))
 })
+
+test('a reload to the end that hangs gives way to the next one', async () => {
+  const long = Array.from({ length: 500 }, (_, i) => 5001 + i)
+  server.set('a', long)
+  await open('a')
+  asked.length = 0
+  onItsWay = new Promise(() => {})
+  const hung = view.loadToEnd()
+  await new Promise((done) => setTimeout(done, 20))
+  onItsWay = null
+  assert.equal(await view.loadToEnd(), null)
+  assert.equal(await hung, null)
+  await rest()
+  const path = '/api/boards/tech/threads/a?after='
+  assert.deepEqual(asked, [`${path}5200`, `${path}5200`, `${path}5400`])
+  assert.deepEqual(shown, long)
+})

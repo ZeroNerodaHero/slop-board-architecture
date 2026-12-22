@@ -720,7 +720,7 @@ export type ShieldMe = { key: ShieldKey | null; history: string[]; logins: numbe
 export type ShieldKeyBody = { kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number };
 
 export const api = {
-  me: () => request<MeInfo>('GET', '/api/me'),
+  me: (timeoutMs?: number) => request<MeInfo>('GET', '/api/me', undefined, { timeoutMs }),
   shieldConfig: () => request<ShieldConfig>('GET', '/api/shield/config', undefined, { report: false }),
   shieldMe: () => request<ShieldMe>('GET', '/api/shield/me', undefined, { report: false }),
   putShieldKeys: (body: ShieldKeyBody) => request<{ key: ShieldKey }>('PUT', '/api/shield/keys', body, { report: false }),
