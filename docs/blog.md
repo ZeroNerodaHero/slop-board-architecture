@@ -11,6 +11,8 @@ browser ─ Cloudflare (blog CNAME, proxied) ─ edge caddy ─ wg ─ data node
 - `frontend/Caddyfile.edge`: `https://blog.nodentity.xyz` → `{$BLOG_UPSTREAM:10.66.7.2:4701}`.
 - `blog/docker-compose.yml`: `blog-web` listens on `BLOG_BIND` (tunnel address); `blog-api` has no published port, on `nodentity_default` with `database` and `s3`.
 - Routes: `/` post index, `/<slug>` post (SPA), `/feed.xml` RSS, `/api/posts`, `/media/*`.
+- `/api/health` asks Postgres (`SELECT 1`, 1.5 s at most): 200 `ok`, or 503 `database not answering`. Only docker's health checks read it, and docker does not restart or stop an unhealthy container, so a database pause shows as `unhealthy` and clears by itself.
+- Each query waits up to 3 s for a database connection, then the request answers 503 `database busy`. A save makes two in turn, and only the second one writes. At startup `blog-api` still waits up to 30 s for Postgres before it exits and docker starts it again.
 
 ## admin
 

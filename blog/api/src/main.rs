@@ -8,7 +8,10 @@ mod s3;
 
 use std::env;
 use std::net::SocketAddr;
+use std::time::Duration;
 
+use axum::extract::State;
+use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::Router;
 use sqlx::postgres::PgPoolOptions;
@@ -21,8 +24,27 @@ pub struct App {
     pub public_url: String,
 }
 
-async fn health() -> &'static str {
-    "ok"
+const HEALTH_LIMIT: Duration = Duration::from_millis(1500);
+const DB_WAIT: Duration = Duration::from_secs(3);
+
+async fn health(State(app): State<App>) -> (StatusCode, &'static str) {
+    match tokio::time::timeout(HEALTH_LIMIT, sqlx::query("SELECT 1").execute(&app.db)).await {
+        Ok(Ok(_)) => return (StatusCode::OK, "ok"),
+        Ok(Err(e)) => log::warn!("health: {e}"),
+        Err(_) => log::warn!("health: no answer from postgres in {HEALTH_LIMIT:?}"),
+    }
+    (StatusCode::SERVICE_UNAVAILABLE, "database not answering")
+}
+
+fn serving_pool(url: &str) -> sqlx::PgPool {
+    PgPoolOptions::new().max_connections(8).acquire_timeout(DB_WAIT).connect_lazy(url).expect("DATABASE_URL")
+}
+
+async fn open_db(url: &str) -> sqlx::PgPool {
+    let starting = PgPoolOptions::new().max_connections(1).connect(url).await.expect("postgres");
+    schema::ensure(&starting).await.expect("migrations");
+    starting.close().await;
+    serving_pool(url)
 }
 
 #[cfg(test)]
@@ -35,24 +57,8 @@ pub fn test_app() -> App {
     }
 }
 
-#[tokio::main]
-async fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    let db_url = env::var("DATABASE_URL").expect("DATABASE_URL");
-    let port: u16 = env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(4800);
-    let admin_token = env::var("BLOG_ADMIN_TOKEN").expect("BLOG_ADMIN_TOKEN");
-    let public_url = env::var("BLOG_PUBLIC_URL").unwrap_or_else(|_| "https://blog.nodentity.xyz".into());
-    let db = PgPoolOptions::new().max_connections(8).connect(&db_url).await.expect("postgres");
-    schema::ensure(&db).await.expect("migrations");
-    let s3 = s3::from_env().expect("s3 env");
-    s3::ensure(&s3).await;
-    let app = App {
-        db,
-        s3,
-        admin_token,
-        public_url: public_url.trim_end_matches('/').to_owned(),
-    };
-    let router = Router::new()
+fn router(app: App) -> Router {
+    Router::new()
         .route("/api/health", get(health))
         .route("/api/posts", get(posts::public_list))
         .route("/api/posts/{slug}", get(posts::public_one))
@@ -71,14 +77,99 @@ async fn main() {
         .route("/api/admin/preview", post(posts::admin_preview))
         .route("/api/admin/media", media::upload_route())
         .route("/api/admin/media/{*key}", get(media::serve_admin))
-        .with_state(app);
+        .with_state(app)
+}
+
+#[tokio::main]
+async fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let db_url = env::var("DATABASE_URL").expect("DATABASE_URL");
+    let port: u16 = env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(4800);
+    let admin_token = env::var("BLOG_ADMIN_TOKEN").expect("BLOG_ADMIN_TOKEN");
+    let public_url = env::var("BLOG_PUBLIC_URL").unwrap_or_else(|_| "https://blog.nodentity.xyz".into());
+    let db = open_db(&db_url).await;
+    let s3 = s3::from_env().expect("s3 env");
+    s3::ensure(&s3).await;
+    let app = App {
+        db,
+        s3,
+        admin_token,
+        public_url: public_url.trim_end_matches('/').to_owned(),
+    };
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
     log::info!("blog api on {addr}");
-    axum::serve(listener, router)
+    axum::serve(listener, router(app))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await
         .expect("serve");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    const CLOSED: &str = "postgres://pl-nobody@127.0.0.1:1/pl-none";
+
+    async fn silent_database() -> (tokio::net::TcpListener, String) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("postgres://pl-nobody@{}/pl-none", listener.local_addr().unwrap());
+        (listener, url)
+    }
+
+    async fn ask(url: &str, path: &str) -> (u16, String, Duration) {
+        let mut app = test_app();
+        app.db = serving_pool(url);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router(app)).await.unwrap() });
+        let started = Instant::now();
+        let res = reqwest::get(format!("http://{addr}{path}")).await.unwrap();
+        let status = res.status().as_u16();
+        let body = res.text().await.unwrap();
+        server.abort();
+        (status, body, started.elapsed())
+    }
+
+    #[tokio::test]
+    async fn health_is_503_when_the_database_is_gone() {
+        let (status, body, took) = ask(CLOSED, "/api/health").await;
+        assert_eq!(status, 503, "{body}");
+        assert!(took < Duration::from_millis(2500), "{took:?}");
+    }
+
+    #[tokio::test]
+    async fn health_is_503_when_the_database_accepts_but_never_answers() {
+        let (_held, url) = silent_database().await;
+        let (status, body, took) = ask(&url, "/api/health").await;
+        assert_eq!(status, 503, "{body}");
+        assert!(took < Duration::from_millis(2500), "{took:?}");
+    }
+
+    #[tokio::test]
+    async fn reads_give_up_on_a_gone_database_in_seconds() {
+        let (_held, silent) = silent_database().await;
+        let (closed_posts, silent_posts, feed) = tokio::join!(ask(CLOSED, "/api/posts"), ask(&silent, "/api/posts"), ask(CLOSED, "/feed.xml"));
+        for (status, body, took) in [closed_posts, silent_posts, feed] {
+            assert_eq!(status, 503, "{body}");
+            assert!(took < Duration::from_secs(5), "{took:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn startup_still_waits_for_a_database_that_comes_late() {
+        let waited = tokio::time::timeout(Duration::from_secs(6), open_db(CLOSED)).await;
+        assert!(waited.is_err(), "gave up on the database");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn health_is_ok_with_a_database() {
+        let url = env::var("TEST_DATABASE_URL").unwrap();
+        let (status, body, _) = ask(&url, "/api/health").await;
+        assert_eq!((status, body.as_str()), (200, "ok"));
+    }
 }
