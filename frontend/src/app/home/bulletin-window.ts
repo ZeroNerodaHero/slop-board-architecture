@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
 
-import { boardColor, useBoards, useEveryBoardThreads } from '@/app/board/data'
+import { boardColor, useBoards, useEveryBoardThreads, useThreadsEarly } from '@/app/board/data'
 import { type BulletinItem, type BulletinLayout, bulletinFrame, type BulletinShow, bulletinView, classifiedThreads, composeBulletin, FRAME, liveLayout } from '@/app/home/bulletin-service'
 import { useFeedPosts } from '@/app/home/feed-hold'
 import type { Board } from '@/contracts/model'
@@ -58,6 +58,7 @@ function useWaited(ms: number, start: boolean, round: number): boolean {
 export function useBulletinSource(): BulletinSource {
   const listed = useBoards()
   const boards = listed.data?.boards
+  useThreadsEarly(!!boards)
   const threads = useEveryBoardThreads(boards ?? NO_BOARDS)
   const feed = useFeedPosts()
   const pool = useMemo(
