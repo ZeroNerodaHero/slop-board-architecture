@@ -737,7 +737,7 @@ other, and a page holds a role open while its name changes under it.
 `const MAX_BANNER`: The banner is 2560x640, the room's width on a sharp screen; a photo at that size needs the room.
 
 `pub`: What this login may do here. An owner may do all of it. A site admin may do the listed
-powers too, and still cannot name an owner: that check does not call this.
+powers too, and still cannot name an owner: that check does not call this. A role counts only while its holder is in the group (`held`).
 
 `struct Shaper`: Who is shaping a role, and what they hold. See `shaper`.
 
@@ -796,7 +796,7 @@ kept to the role changed (`channels_changed`), and a page asks the room for its 
 with the channels kept to it that are in `seen` (`groups::visible_channels` of the asker), by name, and its cooldown.
 
 `async fn holders_of`: Who holds each role, by the name they have now: `{"<role id>": [name, …]}`, a role nobody
-holds left out. The whole group's, not a roster page's, so a line's speaker past the pages
+holds left out. A holder is listed while they are in the group. The whole group's, not a roster page's, so a line's speaker past the pages
 loaded so far still wears their role's colour in the chat (docs/groups.md).
 
 `async fn kept_channels`: The channels a new role's body names, cleaned, as the shaper may put them: each a channel of the
@@ -1106,9 +1106,12 @@ or `/chat/vip/by/alice` would be a room and a search at once.
 
 `pub`: The sql for "this viewer sees channel `c`" (docs/groups.md): a channel kept to no role is
 everyone's; one kept to roles (`channel_roles`) is seen by whoever holds one of them; an
-owner, the channels power and a site admin see every channel. `c` is the `channels` row in
+owner, the channels power and a site admin see every channel. A role counts only while its holder is in the group. `c` is the `channels` row in
 the query this goes into, `user` the placeholder of the viewer's id (null for nobody) and
 `admin` the placeholder of whether they are a site admin.
+
+`pub`: `member_sees_sql`: the same as `sees_sql`, for a query whose `user` is already a row of the
+group's `memberships`, so it is not asked again.
 
 `pub`: The channels of `server` this viewer sees (`sees_sql`), by name, in their order. What the
 room, the messages and the server's chat socket go by.

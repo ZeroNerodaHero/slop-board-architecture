@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::auth::Me;
 use crate::group_mod::{allows, CHANNELS};
-use crate::groups::{channel_names, may_see, member, sees_sql, tell};
+use crate::groups::{channel_names, may_see, member, member_sees_sql, tell};
 use crate::{ApiError, ApiResult, AppState};
 
 const GRANT_TTL: u64 = 30;
@@ -350,7 +350,7 @@ async fn kept_to(db: &sqlx::PgPool, server: &str, channel: &str) -> Result<(Opti
     let sql = format!(
         "SELECT m.user_id FROM memberships m JOIN channels c ON c.server = m.group_name
          WHERE m.group_name = $1 AND c.name = $2 AND {}",
-        sees_sql("m.user_id", "false")
+        member_sees_sql("m.user_id", "false")
     );
     let seers: Vec<Uuid> = sqlx::query_scalar(&sql).bind(server).bind(channel).fetch_all(db).await?;
     Ok((kept, seers))
