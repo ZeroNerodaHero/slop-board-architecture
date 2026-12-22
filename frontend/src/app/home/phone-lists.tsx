@@ -126,7 +126,7 @@ function JoinButton({ group, title }: { group: TrendingGroup; title: string }) {
     setBusy(false)
   }
   return (
-    <Button size="sm" className={cn(JOIN, 'relative')} aria-label={asked ? `asked to join ${title}` : `join ${title}`} disabled={busy || asked} aria-busy={busy} onClick={() => void join()}>
+    <Button size="sm" className={cn(JOIN, 'relative z-10')} aria-label={asked ? `asked to join ${title}` : `join ${title}`} disabled={busy || asked} aria-busy={busy} onClick={() => void join()}>
       {asked ? 'asked' : 'join'}
     </Button>
   )

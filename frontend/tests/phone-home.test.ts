@@ -53,3 +53,9 @@ test('no view on the phone home starts a thread', () => {
     assert.doesNotMatch(read(path), /new thread|new-thread/, path)
   }
 })
+
+test('the join button on a group row sits above the row link', () => {
+  const src = read('app/home/phone-lists.tsx')
+  assert.match(src, /<Button [^>]*className=\{cn\(JOIN, 'relative z-10'\)\}[^>]*aria-label=\{asked \? `asked to join/)
+  assert.match(src, /cn\(JOIN, 'pointer-events-none relative'\)/)
+})
