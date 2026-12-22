@@ -45,6 +45,7 @@ mod schema;
 mod moderate;
 mod github_gate;
 mod monitor;
+mod monitor_backup;
 mod monitor_checks;
 mod monitor_follow_alerts;
 mod monitor_gate;

@@ -5,6 +5,8 @@ HOST="${SLOP_BACKUP_HOST:-thinkpad}"
 DIR="${SLOP_BACKUP_DIR:-/srv/backups}"
 LIMIT="${SLOP_BACKUP_LIMIT:-1h}"
 KEEP_DAYS="${SLOP_BACKUP_KEEP_DAYS:-14}"
+STATUS_DIR="${SLOP_BACKUP_STATUS_DIR:-}"
+if [ -z "$STATUS_DIR" ] && [ "${DIR%/}" = /srv/backups ]; then STATUS_DIR=/srv/backup-status; fi
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 "$HOST")
 
 die() { printf 'backup-pull: %s\n' "$*" >&2; exit 1; }
@@ -31,6 +33,9 @@ pull a backup of the data node (database, debug and blog databases, s3 bucket) o
   SLOP_BACKUP_HOST=thinkpad         ssh host of the data node (its user runs sudo docker without a password)
   SLOP_BACKUP_LIMIT=1h              a run that takes longer is stopped and fails
   SLOP_BACKUP_DIR=/srv/backups      where backups go
+  SLOP_BACKUP_STATUS_DIR=/srv/backup-status
+                                    last-ok in it holds the time of the last whole backup, for stats.
+                                    with another SLOP_BACKUP_DIR it is not written unless this is set
 
 if it stops after the nodentity dump, the finished dumps stay in $DIR/partial-<date>, latest does not move and it exits non-zero
 USAGE
@@ -73,6 +78,19 @@ keep_finished() {
   printf 'backup-pull: this backup is not complete, the finished dumps are in %s\n' "$DIR/partial-$stamp" >&2 || true
 }
 
+mark_whole() (
+  trap '' PIPE
+  umask 022
+  if [ -z "$STATUS_DIR" ]; then
+    printf 'backup-pull: not the usual folder and no SLOP_BACKUP_STATUS_DIR, so stats does not see this backup\n' >&2
+  elif ! { mkdir -p "$STATUS_DIR" &&
+    [ ! -d "$STATUS_DIR/last-ok" ] &&
+    date -u +%Y-%m-%dT%H:%M:%SZ > "$STATUS_DIR/.last-ok.new" &&
+    mv -f "$STATUS_DIR/.last-ok.new" "$STATUS_DIR/last-ok"; }; then
+    printf 'backup-pull: this backup is whole, but its time could not be written to %s, so stats does not see it\n' "$STATUS_DIR" >&2
+  fi
+)
+
 rm -rf "$part"
 mkdir -m 0700 "$part"
 trap keep_finished EXIT
@@ -89,5 +107,6 @@ trap '' TERM INT HUP
 trap - EXIT
 mv "$part" "$DIR/$stamp"
 ln -sfn "$DIR/$stamp" "$DIR/latest"
+mark_whole || true
 find "$DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' -mtime +"$KEEP_DAYS" -exec rm -rf {} +
 printf '%s %s\n' "$DIR/$stamp" "$(du -sh "$DIR/$stamp" | cut -f1)"

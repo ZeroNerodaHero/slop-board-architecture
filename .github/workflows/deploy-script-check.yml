@@ -12,6 +12,8 @@ on:
       - 'test/fleet/release-record-test.sh'
       - 'test/fleet/pull-first-test.sh'
       - 'test/fleet/backup-limit-test.sh'
+      - 'test/fleet/backup-status-test.sh'
+      - 'monitor/beside-app.yml'
       - 'test/fleet/workflow-timeouts-test.sh'
       - '.github/workflows/**'
   push:
@@ -26,6 +28,8 @@ on:
       - 'test/fleet/release-record-test.sh'
       - 'test/fleet/pull-first-test.sh'
       - 'test/fleet/backup-limit-test.sh'
+      - 'test/fleet/backup-status-test.sh'
+      - 'monitor/beside-app.yml'
       - 'test/fleet/workflow-timeouts-test.sh'
       - '.github/workflows/**'
 
@@ -52,5 +56,7 @@ jobs:
       - run: bash test/fleet/checkout-release-test.sh
 
       - run: bash test/fleet/backup-limit-test.sh
+
+      - run: bash test/fleet/backup-status-test.sh
 
       - run: bash test/fleet/workflow-timeouts-test.sh
