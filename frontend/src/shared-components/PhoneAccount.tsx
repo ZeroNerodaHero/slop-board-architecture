@@ -1,6 +1,6 @@
 import { RiArrowLeftSLine, RiArrowRightSLine, RiCloseLine, RiLogoutBoxRLine, RiNotification3Line, RiSettings3Line } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { lazy, type ReactNode, Suspense, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { incomingAsks } from '@/contracts/ask';
@@ -11,6 +11,7 @@ import { searchQueryAtom, setSearchQuery } from '@/infra/atoms/follow-atoms';
 import { toggleNotifications, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
 import { dmUnreadAtom } from '@/infra/atoms/unread-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
+import { CodePartGate, codePart } from '@/infra/code-part';
 import { useAsks } from '@/infra/use-asks';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
@@ -20,7 +21,9 @@ import { useLogout } from '@/shared-components/useLogout';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 
-const PhoneFriends = lazy(() => import('@/shared-components/PhoneFriends').then((m) => ({ default: m.PhoneFriends })));
+const PhoneFriends = codePart(() => import('@/shared-components/PhoneFriends').then((m) => m.PhoneFriends));
+
+export const loadPhoneFriends = PhoneFriends.load;
 
 const CELL =
   'rounded-card outline-none active:bg-backgroundSecondary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue';
@@ -222,9 +225,9 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
             inputClassName="h-[calc(2.75rem-2px)] pl-10"
           />
         </div>
-        <Suspense fallback={<FollowingSkeleton side="left" open />}>
+        <CodePartGate fallback={<FollowingSkeleton side="left" open />}>
           <PhoneFriends open={shown} onPick={onClose} />
-        </Suspense>
+        </CodePartGate>
       </div>
       {!me && <GuestRequests />}
       <div id="user-drawer-tools" className={cn('grid shrink-0 border-t border-primaryStroke', me ? 'grid-cols-3' : 'grid-cols-1', FIND_HIDES)}>

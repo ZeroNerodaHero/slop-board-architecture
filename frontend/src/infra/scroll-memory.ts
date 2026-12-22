@@ -27,7 +27,7 @@ function load(): Map<string, number> {
 
 const tops = load();
 let last: Location | null = null;
-let wanted: { key: string; to: Landing } | null = null;
+let wanted: { key: string; to: Landing; first: boolean } | null = null;
 let chase = 0;
 let quit = () => {};
 
@@ -77,13 +77,14 @@ function keep(): void {
 export function noteScroll(next: Location, action: Action): void {
   if (last && last.key !== next.key) keep();
   const to = topFor(last, next, action, (key) => tops.get(key));
+  const first = last === null;
   last = next;
-  wanted = to === null ? null : { key: next.key, to };
+  wanted = to === null ? null : { key: next.key, to, first };
 }
 
 export function landScroll(key: string, find: () => { y: number; final: boolean } | null = markTop): void {
   if (wanted?.key !== key) return;
-  const { to } = wanted;
+  const { to, first } = wanted;
   wanted = null;
   quit();
   let tries = to === 'mark' ? SETTLE_TRIES : TRIES;
@@ -108,7 +109,8 @@ export function landScroll(key: string, find: () => { y: number; final: boolean 
     } else if (--waits <= 0) return stop();
     chase = requestAnimationFrame(step);
   };
-  step();
+  if (first) chase = requestAnimationFrame(step);
+  else step();
 }
 
 export function trackScroll(router: Routed): void {

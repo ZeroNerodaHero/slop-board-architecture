@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { memo, useEffect } from 'react';
+import { useAtomValue } from 'jotai';
+import { memo, useEffect, useState } from 'react';
 
 import { CARD, CARD_LINK } from '@/app/home/cards';
 import { api, type Person } from '@/infra/api';
+import { followsSettledAtom } from '@/infra/atoms/follow-atoms';
 import { FollowButton } from '@/shared-components/FollowButton';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { PersonRow } from '@/shared-components/PersonRow';
@@ -13,6 +15,7 @@ import { useTabTitle } from '@/infra/use-tab-title';
 const POLL_MS = 10_000;
 const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3';
 const GUESS = 8;
+const FOLLOWS_WAIT_MS = 400;
 
 const PersonTile = memo(function PersonTile({ person: p }: { person: Person }) {
   return (
@@ -46,6 +49,14 @@ export function PeoplePage() {
   useTabTitle('people');
   useNoIndex();
   const people = useQuery({ queryKey: ['people'], queryFn: api.people, refetchInterval: POLL_MS });
+  const settled = useAtomValue(followsSettledAtom);
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setDrawn(true), FOLLOWS_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const waiting = people.isPending || (people.isSuccess && !settled && !drawn);
+  if (!waiting && !drawn) setDrawn(true);
   const list = people.data ?? [];
   const here = list.filter((p) => p.presence !== 'offline').length;
   return (
@@ -54,7 +65,8 @@ export function PeoplePage() {
       title="people"
       titleId="people-title"
       aside={
-        people.data && (
+        people.data &&
+        !waiting && (
           <span className="flex items-center gap-2 text-base text-textSecondary">
             <span id="people-count">{list.length}</span>
             {here > 0 && (
@@ -70,7 +82,7 @@ export function PeoplePage() {
       }
     >
       <section id="people" aria-labelledby="people-title">
-        {people.isPending ? (
+        {waiting ? (
           <Skeleton id="people-loading" className={GRID}>
             {Array.from({ length: GUESS }, (_, i) => (
               <div key={i} className={cn(CARD, 'flex items-center gap-3 p-3')}>

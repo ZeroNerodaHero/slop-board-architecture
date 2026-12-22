@@ -60,11 +60,6 @@ const prefetcherLoaders: Record<PrefetchRoute['kind'], () => Promise<unknown>> =
   group: () => import('@/infra/atoms/room-atoms')
 };
 
-export function loadFirstPage(): Promise<unknown> | null {
-  const route = prefetchRouteOf(location.pathname);
-  return route ? pageLoaders[route.kind]() : null;
-}
-
 export function warmOverlays(): void {
   let done = false;
   const load = () => {

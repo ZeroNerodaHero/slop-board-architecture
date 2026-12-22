@@ -15,6 +15,7 @@ import { panelSideAtom, perfModeAtom } from '@/infra/atoms/settings-atoms';
 import { logoutToastAtom, shieldSetupAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
 import { userModalOpenAtom } from '@/infra/atoms/user-modal-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
+import { CodePartGate, codePart } from '@/infra/code-part';
 import { keyIn, pathIn, slugIn } from '@/infra/group-slug-map';
 import { groupSlugsAtom } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
@@ -22,9 +23,10 @@ import { cleanName } from '@/infra/names';
 import { loadHomePage, loadServerPage } from '@/infra/prefetch';
 import { trackBackTrails } from '@/infra/back-trail';
 import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
+import { useWhoWait } from '@/infra/use-who-wait';
 import { IpBannedDialog } from '@/shared-components/IpBannedDialog';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
-import { UserPanel } from '@/shared-components/UserPanel';
+import { loadFriends, UserPanel } from '@/shared-components/UserPanel';
 import { FriendManager } from '@/shared-components/FriendManager';
 import { VpnDialog } from '@/shared-components/VpnDialog';
 import { WhenUsed } from '@/shared-components/WhenUsed';
@@ -181,9 +183,9 @@ function Shell() {
       >
         <UserPanel />
         <div className="relative min-w-0 flex-1">
-          <Suspense fallback={null}>
+          <CodePartGate>
             <Outlet />
-          </Suspense>
+          </CodePartGate>
         </div>
         <FriendChatWhenUsed />
         <NotificationsWhenUsed />
@@ -210,22 +212,22 @@ function Shell() {
   );
 }
 
-const HomePage = lazy(() => loadHomePage().then((m) => ({ default: m.HomePage })));
-const BoardStage = lazy(() => import('@/app/board/stage').then((m) => ({ default: m.BoardStage })));
-const BoardIndex = lazy(() => import('@/app/board/index-page').then((m) => ({ default: m.BoardIndex })));
-const NewsPage = lazy(() => import('@/app/home/NewsPage').then((m) => ({ default: m.NewsPage })));
-const NewsPostPage = lazy(() => import('@/app/home/NewsPostPage').then((m) => ({ default: m.NewsPostPage })));
-const ExplorePage = lazy(() => import('@/app/explore/ExplorePage').then((m) => ({ default: m.ExplorePage })));
-const ServerPage = lazy(() => loadServerPage().then((m) => ({ default: m.ServerPage })));
-const AuthPage = lazy(() => import('@/app/auth/AuthPage').then((m) => ({ default: m.AuthPage })));
-const OAuthPage = lazy(() => import('@/app/auth/OAuthPage').then((m) => ({ default: m.OAuthPage })));
-const PeoplePage = lazy(() => import('@/app/people/PeoplePage').then((m) => ({ default: m.PeoplePage })));
-const AdminPage = lazy(() => import('@/app/admin/AdminPage').then((m) => ({ default: m.AdminPage })));
-const JoinPage = lazy(() => import('@/app/join/JoinPage').then((m) => ({ default: m.JoinPage })));
-const LinkPage = lazy(() => import('@/app/link/LinkPage').then((m) => ({ default: m.LinkPage })));
-const AboutMePage = lazy(() => import('@/app/about-me/AboutMePage').then((m) => ({ default: m.AboutMePage })));
-const FleetPage = lazy(() => import('@/app/fleet/FleetPage').then((m) => ({ default: m.FleetPage })));
-const ProfilePage = lazy(() => import('@/app/profile/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const HomePage = codePart(() => loadHomePage().then((m) => m.HomePage));
+const BoardStage = codePart(() => import('@/app/board/stage').then((m) => m.BoardStage));
+const BoardIndex = codePart(() => import('@/app/board/index-page').then((m) => m.BoardIndex));
+const NewsPage = codePart(() => import('@/app/home/NewsPage').then((m) => m.NewsPage));
+const NewsPostPage = codePart(() => import('@/app/home/NewsPostPage').then((m) => m.NewsPostPage));
+const ExplorePage = codePart(() => import('@/app/explore/ExplorePage').then((m) => m.ExplorePage));
+const ServerPage = codePart(() => loadServerPage().then((m) => m.ServerPage));
+const AuthPage = codePart(() => import('@/app/auth/AuthPage').then((m) => m.AuthPage));
+const OAuthPage = codePart(() => import('@/app/auth/OAuthPage').then((m) => m.OAuthPage));
+const PeoplePage = codePart(() => import('@/app/people/PeoplePage').then((m) => m.PeoplePage));
+const AdminPage = codePart(() => import('@/app/admin/AdminPage').then((m) => m.AdminPage));
+const JoinPage = codePart(() => import('@/app/join/JoinPage').then((m) => m.JoinPage));
+const LinkPage = codePart(() => import('@/app/link/LinkPage').then((m) => m.LinkPage));
+const AboutMePage = codePart(() => import('@/app/about-me/AboutMePage').then((m) => m.AboutMePage));
+const FleetPage = codePart(() => import('@/app/fleet/FleetPage').then((m) => m.FleetPage));
+const ProfilePage = codePart(() => import('@/app/profile/ProfilePage').then((m) => m.ProfilePage));
 
 function useDesktopScrollSnap() {
   const mobile = useIsMobile();
@@ -237,6 +239,12 @@ function useDesktopScrollSnap() {
       root.style.scrollSnapType = '';
     };
   }, [mobile]);
+}
+
+function HomeRoute() {
+  const phone = useIsMobile();
+  const waiting = useWhoWait();
+  return phone && waiting ? null : <HomePage />;
 }
 
 function BoardRoute() {
@@ -259,32 +267,36 @@ function ServerRoute() {
 export const router = createBrowserRouter([
   {
     path: '/fleet',
+    handle: FleetPage.load,
     errorElement: <CrashPage />,
     element: (
-      <Suspense fallback={null}>
+      <CodePartGate>
         <FleetPage />
-      </Suspense>
+      </CodePartGate>
     )
   },
   {
     path: '/about-me/:name',
+    handle: AboutMePage.load,
     errorElement: <CrashPage />,
     element: (
-      <Suspense fallback={null}>
+      <CodePartGate>
         <AboutMePage />
-      </Suspense>
+      </CodePartGate>
     )
   },
   {
+    handle: loadFriends,
     element: <Shell />,
     errorElement: <CrashPage />,
     children: [
-      { path: '/', element: <HomePage /> },
-      { path: '/news', element: <NewsPage /> },
-      { path: '/news/:slug', element: <NewsPostPage /> },
-      { path: '/board', element: <BoardIndex /> },
+      { path: '/', handle: HomePage.load, element: <HomeRoute /> },
+      { path: '/news', handle: NewsPage.load, element: <NewsPage /> },
+      { path: '/news/:slug', handle: NewsPostPage.load, element: <NewsPostPage /> },
+      { path: '/board', handle: BoardIndex.load, element: <BoardIndex /> },
       {
         path: '/board/:board',
+        handle: BoardStage.load,
         element: <BoardRoute />,
         children: [
           { index: true, element: null },
@@ -292,19 +304,25 @@ export const router = createBrowserRouter([
           { path: ':slug', element: null }
         ]
       },
-      { path: '/groups', element: <ExplorePage /> },
-      { path: '/groups/:server/:channel?', element: <ServerRoute /> },
-      { path: '/login', element: <AuthPage mode="login" /> },
-      { path: '/signup', element: <AuthPage mode="signup" /> },
-      { path: '/oauth', element: <OAuthPage /> },
-      { path: '/people', element: <PeoplePage /> },
-      { path: '/profile/:name', element: <ProfilePage /> },
-      { path: '/join/:code', element: <JoinPage /> },
-      { path: '/link', element: <LinkPage /> },
-      { path: '/admin', element: <AdminPage /> },
+      { path: '/groups', handle: ExplorePage.load, element: <ExplorePage /> },
+      { path: '/groups/:server/:channel?', handle: ServerPage.load, element: <ServerRoute /> },
+      { path: '/login', handle: AuthPage.load, element: <AuthPage mode="login" /> },
+      { path: '/signup', handle: AuthPage.load, element: <AuthPage mode="signup" /> },
+      { path: '/oauth', handle: OAuthPage.load, element: <OAuthPage /> },
+      { path: '/people', handle: PeoplePage.load, element: <PeoplePage /> },
+      { path: '/profile/:name', handle: ProfilePage.load, element: <ProfilePage /> },
+      { path: '/join/:code', handle: JoinPage.load, element: <JoinPage /> },
+      { path: '/link', handle: LinkPage.load, element: <LinkPage /> },
+      { path: '/admin', handle: AdminPage.load, element: <AdminPage /> },
       { path: '*', element: <NotFoundPage /> }
     ]
   }
 ]);
 trackBackTrails(router);
 trackScroll(router);
+
+export function loadFirstPage(): Promise<unknown> | undefined {
+  const parts = router.state.matches.flatMap(({ route }) => (route.handle ? [(route.handle as () => Promise<unknown>)()] : []));
+  for (const part of parts) part.catch(() => undefined);
+  return parts.at(-1);
+}
