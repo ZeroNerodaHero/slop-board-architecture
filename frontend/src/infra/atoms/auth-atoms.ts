@@ -1,6 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type MeInfo, messageOf, type OAuthProvider } from '@/infra/api';
+import { renameFailed } from '@/infra/failed-lines';
 import { loginChangedSince, tellLogin } from '@/infra/login-mark';
 import { retryDelay } from '@/infra/rt/wire';
 import { sessionGoneWith } from '@/infra/session-check';
@@ -261,8 +262,10 @@ export async function renameMe(name: string, password: string): Promise<boolean>
   store.set(renameBusyAtom, true);
   store.set(renameStatusAtom, '');
   const from = turn;
+  const was = store.get(meAtom);
   try {
     const r = await api.rename(name.trim().toLowerCase(), password);
+    if (was) renameFailed(was, r.name);
     if (from !== turn) return false;
     store.set(renamedAtAtom, r.renamed_at);
     store.set(meAtom, r.name);

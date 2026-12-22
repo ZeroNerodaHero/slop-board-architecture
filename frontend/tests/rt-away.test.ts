@@ -204,6 +204,51 @@ test('a line that never got an answer goes back in the box, and goes again under
   assert.equal(grey(), 0);
 });
 
+test('a line that failed because the page was away waits for an empty box, whole and in its own channel', async () => {
+  const photo = { key: 'photo', file: new File(['x'], 'x.png'), previewUrl: 'blob:photo', status: 'ready' as const, id: 'photo' };
+  store.set(room.picturesAtom, [photo]);
+  await send('lost while away');
+  const { key } = says().at(-1)!;
+  room.setDraft('next words');
+  leave();
+  back();
+  await pass(11_000);
+  assert.equal(grey(), 0);
+  assert.equal(store.get(room.draftAtom), 'next words');
+  assert.deepEqual(store.get(room.readyIdsAtom), []);
+  room.showChannel('side');
+  room.setDraft('');
+  await pass(2_000);
+  assert.equal(store.get(room.draftAtom), '');
+  const before = says().length;
+  room.showChannel('general');
+  await settle();
+  assert.equal(store.get(room.draftAtom), 'lost while away');
+  assert.deepEqual(store.get(room.readyIdsAtom), ['photo']);
+  assert.equal(says().length, before, 'nothing goes out by itself');
+  await room.send();
+  await settle();
+  assert.equal(says().at(-1)!.key, key);
+  socket().hear({ ...line(++ids, 'lost while away', 'amy'), images: ['photo'] });
+  await settle();
+  assert.equal(grey(), 0);
+});
+
+test('a line that failed because the page was away, but turns up later, is not given back', async () => {
+  room.seedChannels({ general: [] });
+  await send('late but there');
+  room.setDraft('next words');
+  leave();
+  back();
+  await pass(11_000);
+  live('late but there', 'amy');
+  await settle();
+  room.setDraft('');
+  await pass(2_000);
+  assert.equal(store.get(room.draftAtom), '');
+  assert.equal(lines().filter((text) => text === 'late but there').length, 1);
+});
+
 test('a line sent before the page knows who it is waits, and goes out once', async () => {
   let go = () => {};
   await pass(10_000);

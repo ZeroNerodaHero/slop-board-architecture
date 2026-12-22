@@ -214,5 +214,6 @@ test('the ack carries the censored text to the pending line', () => {
   assert.match(wire, /type: 'ack';\s*rid: string;\s*id\?: string;\s*text\?: string;/);
   assert.match(atoms, /this\.onAck\(key, answer\.id, typeof answer\.text === 'string' \? answer\.text : null, answer\.again === true\)/);
   assert.match(atoms, /if \(censored !== null\) this\.censorPending\(at, censored\);/);
-  assert.match(atoms, /censoredAs\(p\.text, said\)/);
+  assert.match(atoms, /saidAs\(p, msg\)/);
+  assert.match(src('infra/chat-said.ts'), /censoredAs\(sent\.text, tokensAsTyped\(line\.text \?\? ''\)\)/);
 });

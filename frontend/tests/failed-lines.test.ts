@@ -1,0 +1,515 @@
+import assert from 'node:assert/strict'
+import { after, beforeEach, test } from 'node:test'
+
+await import('./alias.ts')
+
+type Frame = Record<string, unknown>
+type Kept = { id: string; key: unknown; from: string; text: unknown; images: unknown; topic: unknown }
+
+const said: Frame[] = []
+const kept: Kept[] = []
+let mode: 'ok' | 'cut' | 'cut-saved' | 'mute' | 'refuse' = 'ok'
+let ids = 0
+let known = 'ann'
+const sockets: Socket[] = []
+
+const lineOf = (one: Kept) => ({ id: one.id, from: one.from, text: one.text, at: 1, verified: true, groups: [], avatar: null, images: one.images ?? [] })
+
+class Socket {
+  readyState = 0
+  onopen: (() => void) | null = null
+  onmessage: ((e: { data: string }) => void) | null = null
+  onclose: ((e: { code: number }) => void) | null = null
+  onerror: (() => void) | null = null
+  constructor() {
+    sockets.push(this)
+    setTimeout(() => {
+      this.readyState = 1
+      this.onopen?.()
+    }, 1)
+  }
+  hear(frame: Frame) {
+    if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify(frame) })
+  }
+  line(one: Kept) {
+    this.hear({ type: 'message', topic: one.topic, ...lineOf(one) })
+  }
+  answer(frame: Frame) {
+    const had = kept.find((one) => one.key === frame.key)
+    const one = had ?? { id: `${++ids}-0`, key: frame.key, from: store.get(meAtom) ?? '', text: frame.text, images: frame.images, topic: frame.topic }
+    if (!had) kept.push(one)
+    return () => {
+      this.hear({ type: 'ack', rid: frame.rid, id: one.id, ...(had ? { again: true } : {}) })
+      if (!had) this.line(one)
+    }
+  }
+  send(raw: string) {
+    const frame = JSON.parse(raw) as Frame
+    if (frame.type === 'hello') this.hear({ type: 'ready', v: 1, beat: 25_000 })
+    if (frame.type === 'sub') {
+      this.hear({ type: 'subbed', rev: frame.rev, topics: frame.topics, refused: [], evicted: [] })
+      for (const one of kept) this.line(one)
+    }
+    if (frame.type !== 'say') return
+    said.push(frame)
+    if (mode === 'mute') return
+    if (mode === 'refuse') return this.hear({ type: 'nack', rid: frame.rid, error: 'chat is busy, try again' })
+    if (mode === 'cut') return this.close()
+    const tell = this.answer(frame)
+    if (mode === 'cut-saved') return this.close()
+    tell()
+  }
+  close() {
+    if (this.readyState === 3) return
+    this.readyState = 3
+    this.onclose?.({ code: 1006 })
+  }
+}
+
+const target = new EventTarget()
+Object.assign(globalThis, {
+  __BUILD__: 'test',
+  WebSocket: Socket,
+  window: Object.assign(target, { location: new URL('http://localhost/'), matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }) }),
+  location: new URL('http://localhost/'),
+  document: Object.assign(new EventTarget(), { visibilityState: 'visible', documentElement: { classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined }, style: { setProperty: () => undefined }, dataset: {} } })
+})
+globalThis.fetch = (async (input: string | URL | Request) => {
+  if (String(input).includes('/rt/ticket')) return Response.json({ ticket: 'a'.repeat(32), ttl: 30 })
+  if (String(input).endsWith('/api/me')) return Response.json({ id: '1', name: known, held: [] })
+  if (/\/groups\/[^/]+\/messages/.test(String(input))) return Response.json({})
+  return Response.json([])
+}) as typeof fetch
+
+const { store } = await import('../src/infra/store.ts')
+const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+const { startRt } = await import('../src/infra/rt/client.ts')
+const { startEvents } = await import('../src/infra/events.ts')
+const { renameFailed, takeFailed } = await import('../src/infra/failed-lines.ts')
+await import('../src/infra/atoms/profile-atoms.ts')
+
+store.set(meAtom, 'ann')
+startEvents()
+
+const settle = (ms = 20) => new Promise((done) => setTimeout(done, ms))
+const until = async (ok: () => boolean) => {
+  for (let i = 0; i < 400 && !ok(); i++) await settle(10)
+  assert.ok(ok(), 'waited too long')
+}
+type Room = ReturnType<typeof serverChat>
+
+let rooms = 0
+async function enter(channel = 'general') {
+  startRt()
+  const room = serverChat(`room-${++rooms}`)
+  const leave = room.join()
+  room.showChannel(channel)
+  await until(() => store.get(room.phaseAtom) === 'open')
+  room.seedChannels({ [channel]: [] })
+  return { room, leave }
+}
+const ready = (room: Room) => until(() => store.get(room.phaseAtom) === 'open')
+const box = (room: Room) => ({ text: store.get(room.draftAtom), pictures: store.get(room.readyIdsAtom), reply: store.get(room.replyAtom)?.id ?? null })
+const EMPTY = { text: '', pictures: [] as string[], reply: null }
+const picture = (id: string) => ({ key: `key-${id}`, file: new File(['x'], 'x.png'), previewUrl: `blob:${id}`, status: 'ready' as const, id })
+const attach = (room: Room, id: string) => store.set(room.picturesAtom, [picture(id)])
+const say = (room: Room, text: string) => {
+  room.setDraft(text)
+  return room.send()
+}
+const saved = (channel: string) => kept.filter((one) => String(one.topic).endsWith(`/${channel}`)).map((one) => one.text)
+
+beforeEach(() => {
+  mode = 'ok'
+  said.length = 0
+  kept.length = 0
+})
+
+test('a line that failed while the next one was being typed comes back once the box is empty', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  await say(room, 'AAA important')
+  room.setDraft('typing the next')
+  sockets.at(-1)!.close()
+  await ready(room)
+  assert.equal(store.get(room.draftAtom), 'typing the next')
+  mode = 'ok'
+  await room.send()
+  await until(() => store.get(room.draftAtom) === 'AAA important')
+  await settle(50)
+  assert.deepEqual(saved('general'), ['typing the next'], 'nothing goes out by itself')
+  leave()
+})
+
+test('several failed lines come back one by one in the order they were written', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  await say(room, 'one')
+  await say(room, 'two')
+  await say(room, 'three')
+  sockets.at(-1)!.close()
+  await ready(room)
+  mode = 'ok'
+  for (const text of ['one', 'two', 'three']) {
+    await until(() => store.get(room.draftAtom) === text)
+    room.setDraft('')
+  }
+  await settle(900)
+  assert.deepEqual(box(room), EMPTY)
+  leave()
+})
+
+test('a failed photo message comes back with its words, and never goes with the next message', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  attach(room, 'photo')
+  await say(room, 'photo words')
+  room.setDraft('next words')
+  sockets.at(-1)!.close()
+  await ready(room)
+  assert.deepEqual(box(room), { text: 'next words', pictures: [], reply: null })
+  mode = 'ok'
+  await room.send()
+  await until(() => kept.length === 1)
+  assert.equal(kept[0]!.images, undefined)
+  await until(() => store.get(room.draftAtom) === 'photo words')
+  assert.deepEqual(box(room), { text: 'photo words', pictures: ['photo'], reply: null })
+  leave()
+})
+
+test('words wait too when only a photo is in the box', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  attach(room, 'old')
+  await say(room, 'old words')
+  attach(room, 'new')
+  sockets.at(-1)!.close()
+  await ready(room)
+  assert.deepEqual(box(room), { text: '', pictures: ['new'], reply: null })
+  room.removePicture('key-new')
+  await until(() => store.get(room.draftAtom) === 'old words')
+  assert.deepEqual(box(room).pictures, ['old'])
+  leave()
+})
+
+test('a failed line only goes back into the channel it was written in', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  attach(room, 'secret')
+  await say(room, 'for general only')
+  room.showChannel('side')
+  sockets.at(-1)!.close()
+  await ready(room)
+  assert.deepEqual(box(room), EMPTY)
+  mode = 'ok'
+  await room.send()
+  assert.equal(kept.length, 0)
+  room.showChannel('general')
+  assert.deepEqual(box(room), { text: 'for general only', pictures: ['secret'], reply: null })
+  leave()
+})
+
+test('a line already back in the box stays with its channel, also after an edit', async () => {
+  const { room, leave } = await enter()
+  mode = 'cut'
+  await say(room, 'for general only')
+  await until(() => store.get(room.draftAtom) === 'for general only')
+  mode = 'ok'
+  await ready(room)
+  room.showChannel('side')
+  assert.deepEqual(box(room), EMPTY)
+  room.showChannel('general')
+  assert.equal(store.get(room.draftAtom), 'for general only')
+  room.setDraft('for general only, edited')
+  room.showChannel('side')
+  assert.deepEqual(box(room), EMPTY)
+  room.showChannel('general')
+  assert.equal(store.get(room.draftAtom), 'for general only, edited')
+  leave()
+})
+
+test('a failed line follows its channel when that is renamed', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  await say(room, 'hello')
+  room.showChannel('side')
+  sockets.at(-1)!.close()
+  await ready(room)
+  room.moveChannelLines('general', 'lobby')
+  room.showChannel('lobby')
+  assert.equal(store.get(room.draftAtom), 'hello')
+  leave()
+})
+
+test('a failed reply comes back as a reply, and never takes over the next one', async () => {
+  const { room, leave } = await enter()
+  const quote = (id: string) => ({ id, from: 'bob', text: 'q', groups: [], at: 1, images: [] }) as never
+  mode = 'mute'
+  room.setReply(quote('7-0'))
+  await say(room, 'answer to seven')
+  room.setReply(quote('8-0'))
+  sockets.at(-1)!.close()
+  await ready(room)
+  assert.deepEqual(box(room), { text: '', pictures: [], reply: '8-0' })
+  room.setReply(null)
+  await until(() => store.get(room.draftAtom) === 'answer to seven')
+  assert.equal(box(room).reply, '7-0')
+  leave()
+})
+
+test('leaving the group and coming back still finds the failed line', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  attach(room, 'kept')
+  await say(room, 'still sending')
+  leave()
+  await settle(150)
+  mode = 'ok'
+  const back = serverChat(room.server)
+  assert.notEqual(back, room)
+  const out = back.join()
+  back.showChannel('general')
+  await until(() => store.get(back.draftAtom) === 'still sending')
+  assert.deepEqual(box(back).pictures, ['kept'])
+  assert.equal(kept.length, 0)
+  out()
+})
+
+test('a line whose answer comes after leaving the group did go out, and is not given back', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  await say(room, 'made it')
+  leave()
+  await settle(150)
+  sockets.at(-1)!.answer(said[0]!)()
+  await settle()
+  mode = 'ok'
+  const back = serverChat(room.server)
+  const out = back.join()
+  back.showChannel('general')
+  await settle(50)
+  assert.deepEqual(box(back), EMPTY)
+  out()
+})
+
+test('a waiting line the server turns out to have is not given back', async () => {
+  const { room, leave } = await enter()
+  mode = 'cut-saved'
+  await say(room, 'saved after all')
+  room.setDraft('typing')
+  mode = 'ok'
+  await ready(room)
+  await until(() => store.get(room.linesAtom).length === 1)
+  room.setDraft('')
+  await settle(900)
+  assert.deepEqual(box(room), EMPTY)
+  assert.deepEqual(saved('general'), ['saved after all'])
+  leave()
+})
+
+test('the same words sent again on purpose do not eat the failed ones', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  await say(room, 'lol')
+  room.setDraft('lol')
+  sockets.at(-1)!.close()
+  await ready(room)
+  mode = 'ok'
+  await room.send()
+  await until(() => store.get(room.linesAtom).length === 1)
+  await until(() => store.get(room.draftAtom) === 'lol')
+  await room.send()
+  await until(() => kept.length === 2)
+  assert.equal(said[2]!.key, said[0]!.key, 'the first one keeps its key while it waits')
+  assert.notEqual(said[1]!.key, said[0]!.key)
+  leave()
+})
+
+test('a second press right after a send does not send what came back', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  await say(room, 'failed one')
+  room.setDraft('next')
+  sockets.at(-1)!.close()
+  await ready(room)
+  mode = 'ok'
+  await Promise.all([room.send(), room.send()])
+  await room.send()
+  await until(() => kept.length > 0)
+  await settle(100)
+  assert.deepEqual(saved('general'), ['next'])
+  leave()
+})
+
+test('a line that comes back never joins a voice message being recorded', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  await say(room, 'words')
+  room.setRecording(true)
+  sockets.at(-1)!.close()
+  await ready(room)
+  assert.deepEqual(box(room), EMPTY)
+  room.setRecording(false)
+  await until(() => store.get(room.draftAtom) === 'words')
+  leave()
+})
+
+test('nothing comes back while a cleared message is still being sent', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  await say(room, 'failed one')
+  room.setDraft('next')
+  sockets.at(-1)!.close()
+  await ready(room)
+  await until(() => store.get(room.pendingAtom).some((line) => line.pending === 'failed'))
+  mode = 'ok'
+  const going = room.send()
+  room.setDraft('')
+  await going
+  await settle(50)
+  assert.equal(kept.length, 0)
+  await until(() => store.get(room.draftAtom) === 'failed one')
+  assert.equal(kept.length, 0)
+  leave()
+})
+
+for (const [what, next] of [
+  ['switching accounts', 'cat'],
+  ['signing out', null]
+] as const) {
+  for (const when of ['while it is sending', 'while it waits', 'while it is in the box'] as const) {
+    test(`a failed line stays with its account after ${what} ${when}`, async () => {
+      const { room, leave } = await enter()
+      mode = 'mute'
+      attach(room, 'mine')
+      await say(room, 'from ann')
+      if (when === 'while it waits') {
+        room.setDraft('x')
+        sockets.at(-1)!.close()
+        await ready(room)
+        room.setDraft('')
+      }
+      if (when === 'while it is in the box') {
+        sockets.at(-1)!.close()
+        await until(() => store.get(room.draftAtom) === 'from ann')
+        await ready(room)
+      }
+      store.set(meAtom, next)
+      const again = room.join()
+      room.showChannel('general')
+      sockets.at(-1)!.close()
+      await settle(900)
+      assert.deepEqual(box(room), EMPTY)
+      store.set(meAtom, 'ann')
+      const home = room.join()
+      await until(() => store.get(room.draftAtom) === 'from ann')
+      assert.deepEqual(box(room).pictures, ['mine'])
+      assert.equal(kept.length, 0)
+      home()
+      again()
+      leave()
+    })
+  }
+}
+
+test('an encrypted line goes back whole, into its own channel', async () => {
+  const { room, leave } = await enter()
+  let fail: (error: string | null) => void = () => undefined
+  room.seal = {
+    send: () => new Promise((done) => (fail = done)),
+    older: async () => ({ lines: [], next: null }),
+    react: () => undefined,
+    sealing: () => null
+  }
+  attach(room, 'sealed')
+  const going = say(room, 'secret')
+  await settle()
+  room.showChannel('side')
+  room.setDraft('for side')
+  fail('lost')
+  await going
+  assert.deepEqual(box(room), { text: 'for side', pictures: [], reply: null })
+  room.setDraft('')
+  room.showChannel('general')
+  assert.deepEqual(box(room), { text: 'secret', pictures: ['sealed'], reply: null })
+  leave()
+})
+
+test('a failed line follows a name changed in another tab', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  await say(room, 'old name')
+  room.setDraft('next')
+  sockets.at(-1)!.close()
+  await ready(room)
+  await until(() => sockets.at(-1)!.readyState === 1)
+  await settle()
+  known = 'anna'
+  sockets.at(-1)!.hear({ type: 'renamed', name: 'ann', to: 'anna' })
+  await until(() => store.get(meAtom) === 'anna')
+  const again = room.join()
+  leave()
+  room.setDraft('')
+  await until(() => store.get(room.draftAtom) === 'old name')
+  again()
+  known = 'ann'
+  store.set(meAtom, 'ann')
+})
+
+test('a line sent under a name someone else had before stays with the one who sent it', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  await say(room, 'before the rename')
+  renameFailed('ann', 'anna')
+  room.setDraft('next')
+  sockets.at(-1)!.close()
+  await ready(room)
+  assert.equal(takeFailed((line) => line.text === 'before the rename')?.who, 'anna')
+  await say(room, 'from the new ann')
+  await until(() => sockets.at(-1)!.readyState === 1)
+  sockets.at(-1)!.close()
+  await until(() => store.get(room.draftAtom) === 'from the new ann')
+  leave()
+})
+
+test('a failed line waits out a moment when the page does not know who it is', async () => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  await say(room, 'still mine')
+  room.setDraft('next')
+  sockets.at(-1)!.close()
+  await ready(room)
+  store.set(meAtom, undefined)
+  const unknown = room.join()
+  leave()
+  room.setDraft('')
+  await settle(900)
+  assert.equal(store.get(room.draftAtom), '')
+  store.set(meAtom, 'ann')
+  const again = room.join()
+  unknown()
+  assert.equal(store.get(room.draftAtom), 'still mine')
+  again()
+})
+
+test('the not sent line shows as long as before', async (t) => {
+  const { room, leave } = await enter()
+  mode = 'mute'
+  await say(room, 'AAA')
+  room.setDraft('next')
+  sockets.at(-1)!.close()
+  await until(() => store.get(room.pendingAtom).some((line) => line.pending === 'failed'))
+  const from = Date.now()
+  await until(() => store.get(room.pendingAtom).length === 0 || Date.now() - from > 3900)
+  await until(() => store.get(room.pendingAtom).length === 0)
+  const shown = Date.now() - from
+  assert.ok(shown > 5500 && shown < 7500, `shown for ${shown} ms`)
+  t.diagnostic(`shown for ${shown} ms`)
+  leave()
+})
+
+after(() => {
+  for (const socket of sockets) socket.close()
+  setTimeout(() => process.exit(process.exitCode ?? 0), 300).unref()
+})

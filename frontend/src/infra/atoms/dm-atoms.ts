@@ -6,8 +6,9 @@ import { shieldConfigAtom, shieldDmsAtom, shieldStateAtom, unlockSheetAtom } fro
 import { keepDmWindow, keptDmWindow } from '@/infra/atoms/chat-layout-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
 import type { Presence } from '@/infra/atoms/presence-atoms';
-import { Attachments, type Sealing, wordsOf } from '@/infra/chat-attach';
+import { type Attached, Attachments, idsOf, type Sealing, wordsOf } from '@/infra/chat-attach';
 import { audioOf, type ChatAudio } from '@/infra/chat-audio';
+import { saidAs } from '@/infra/chat-said';
 import { trimBlankLines } from '@/infra/code-text';
 import { clampWords, type DmPrompt, FLASH_MS } from '@/infra/composer-state';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
@@ -19,6 +20,7 @@ import { type Mascot, MASCOT_WORDS, mascotOf } from '@/infra/mascot';
 import { onEvents } from '@/infra/events';
 import { MOBILE_QUERY } from '@/infra/mobile';
 import { sizesOf } from '@/infra/picture-size';
+import { type FailedLine, moveFailed } from '@/infra/failed-lines';
 import { letGo, NO_DRAFT_KEPT_MS, type SendKey, sendKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
@@ -411,6 +413,38 @@ export function letGoDm(name: string) {
   inBox.get(name)?.drop();
 }
 
+export const dmPlace = (name: string) => `dm:${name}`;
+export const dmMovedAtom = atom<{ from: string; to: string } | null>(null);
+const sentHere = new Set<number>();
+
+export function dmKey(name: string): string {
+  return inBox.get(name)?.key ?? crypto.randomUUID();
+}
+
+export function sealedParts({ pictures, video, voice }: Attached): SealedParts {
+  return { images: pictures.flatMap((p) => (p.sealed ? [p.sealed] : [])), video: video?.sealed ?? null, audio: voice?.sealed ?? null };
+}
+
+function routeOf(name: string, media: boolean) {
+  return sendRoute(!!store.get(dmThreadsAtom)[name]?.shield?.on, media, store.get(shieldMediaAtom), !plainHere(store.get(shieldStateAtom)));
+}
+
+export function dmSign(name: string, who: string, { text, reply, ...taken }: Attached & { text: string; reply: DmLine | null }): unknown[] {
+  const route = routeOf(name, taken.pictures.length > 0 || !!taken.video || !!taken.voice);
+  return [who, route, trimBlankLines(text), idsOf(taken.pictures), reply?.id ?? null, taken.video?.video?.id ?? null, taken.voice?.audio?.id ?? null, sealedParts(taken)];
+}
+
+export function lastDmId(name: string): string | null {
+  const thread = store.get(dmThreadsAtom)[name];
+  return thread?.loaded ? String(thread.lines.at(-1)?.id ?? 0) : null;
+}
+
+export function dmArrived(name: string, line: FailedLine): boolean {
+  const { after } = line;
+  if (!after) return false;
+  return (store.get(dmThreadsAtom)[name]?.lines ?? []).some((said) => !said.sealed && said.from === line.who && !sentHere.has(said.id) && said.id > Number(after) && saidAs(line, said));
+}
+
 export async function sendDm(
   name: string,
   raw: string,
@@ -420,14 +454,16 @@ export async function sendDm(
   audio: string | null = null,
   parts: SealedParts | null = null
 ): Promise<string | null> {
+  inBox.delete(name);
   const text = trimBlankLines(raw);
+  const me = store.get(meAtom);
   const plainMedia = images.length > 0 || !!video || !!audio;
   const sealedMedia = !!parts && (parts.images.length > 0 || !!parts.video || !!parts.audio);
   if (!text && !plainMedia && !sealedMedia) return 'nothing to say';
-  const route = sendRoute(!!store.get(dmThreadsAtom)[name]?.shield?.on, plainMedia || sealedMedia, store.get(shieldMediaAtom), !plainHere(store.get(shieldStateAtom)));
+  const route = routeOf(name, plainMedia || sealedMedia);
   if (route === 'refuse') return refused(NO_MEDIA);
   if (route === 'sealed' ? plainMedia : sealedMedia) return refused(RESEND);
-  const sending = sendKey(`dm:${name}`, [store.get(meAtom), route, text, images, reply, video, audio, parts]);
+  const sending = sendKey(dmPlace(name), [me, route, text, images, reply, video, audio, parts]);
   inBox.set(name, sending);
   if (route === 'sealed') {
     const failed = await sendSealed(name, text, reply, parts, sending.key);
@@ -438,7 +474,8 @@ export async function sendDm(
   try {
     const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio, route === 'unsealed', sending.key);
     sending.sent();
-    append(name, lineOf(line));
+    sentHere.add(line.id);
+    if (store.get(meAtom) === me) append(name, lineOf(line));
     return null;
   } catch (err) {
     sending.lost();
@@ -881,6 +918,8 @@ function retarget(fromId: string, peer: string) {
   const prior = dms.find((d) => d.id === fromId && d.name !== peer);
   if (!prior) return;
   const old = prior.name;
+  store.set(dmMovedAtom, { from: old, to: peer });
+  moveFailed(dmPlace(old), dmPlace(peer));
   const threads = store.get(dmThreadsAtom);
   const moved = threads[old];
   if (moved) {

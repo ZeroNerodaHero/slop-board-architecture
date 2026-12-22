@@ -19,7 +19,7 @@ registerHooks({
     return next(/^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}.ts` : specifier, context)
   },
   load(url, context, next) {
-    if (url.endsWith('/shield/dm-crypto.ts')) return { format: 'module', source: 'export const sendSealed = (...asked) => globalThis.sealed(...asked)', shortCircuit: true }
+    if (url.endsWith('/shield/dm-crypto.ts')) return { format: 'module', source: 'export const sendSealed = (...asked) => globalThis.sealed(...asked); export const forgetKeys = () => undefined', shortCircuit: true }
     if (!url.endsWith('.tsx')) return next(url, context)
     const probe = Object.entries(PROBES).find(([name]) => url.endsWith(name))?.[1]
     if (probe) return { format: 'module', source: probe, shortCircuit: true }
@@ -105,11 +105,14 @@ Object.assign(globalThis, {
 
 
 const keys: (string | null)[] = []
+const bodies: { text?: string; images?: string[] }[] = []
+const spoken: { id: number; from: string; text: string }[] = []
 let lost = false
 let hold: Promise<void> | null = null
 globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
-  if (init.method !== 'POST' || !String(input).startsWith('/api/dm/')) return Response.json({ lines: [] })
+  if (init.method !== 'POST' || !String(input).startsWith('/api/dm/')) return Response.json({ lines: spoken.map((one) => ({ to: 'bob', at: 1, images: [], reply: null, ...one })) })
   keys.push(new Headers(init.headers).get('idempotency-key'))
+  bodies.push(JSON.parse(String(init.body)))
   await hold
   if (lost) throw new TypeError('Failed to fetch')
   return Response.json({ id: keys.length, from: 'ann', to: 'bob', text: 'ok', at: 1, images: [], reply: null }, { status: 201 })
@@ -133,7 +136,7 @@ const { createRoot } = await import('react-dom/client')
 const { MemoryRouter } = await import('react-router-dom')
 const { FriendChat } = await import('../src/shared-components/FriendChat.tsx')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { openDm, patchShield, selectDm } = await import('../src/infra/atoms/dm-atoms.ts')
+const { append, closeAllDms, dmActiveAtom, dmAttach, dmMovedAtom, dmNoticeAtom, openDm, patchShield, selectDm } = await import('../src/infra/atoms/dm-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 
@@ -242,3 +245,177 @@ test('an encrypted direct message keeps its key while left alone, and gets a new
   }
   flushSync(() => patchShield('bob', { on: false }))
 })
+
+const picture = (id: string) => ({ key: `key-${id}`, file: new File(['x'], 'x.png'), previewUrl: `blob:${id}`, status: 'ready' as const, id })
+const attach = (...ids: string[]) => flushSync(() => store.set(dmAttach('bob').picturesAtom, ids.map(picture)))
+const pictures = () => store.get(dmAttach('bob').readyIdsAtom)
+
+async function out(text: string, ...ids: string[]) {
+  keys.length = 0
+  bodies.length = 0
+  if (ids.length) attach(...ids)
+  type(text)
+  let free: () => void = nothing
+  hold = new Promise((done) => (free = done))
+  submit()
+  await until(() => keys.length === 1)
+  return async (fails: boolean) => {
+    lost = fails
+    free()
+    hold = null
+    await until(idle)
+    lost = false
+  }
+}
+const tidy = async () => {
+  type('')
+  attach()
+  await new Promise((next) => setTimeout(next, 800))
+}
+
+test('a direct message that failed while other words were typed comes back whole, once the box is empty', async () => {
+  const answer = await out('old words', 'photo')
+  type('next words')
+  await answer(true)
+  assert.equal(box().value, 'next words')
+  assert.deepEqual(pictures(), [])
+  await press()
+  assert.equal(bodies[1]!.text, 'next words')
+  assert.equal(bodies[1]!.images?.length ?? 0, 0)
+  await until(() => box().value === 'old words')
+  assert.deepEqual(pictures(), ['photo'])
+  assert.equal(keys.length, 2, 'nothing goes out by itself')
+  await press()
+  assert.equal(keys[2], keys[0])
+  await tidy()
+})
+
+test('a photo without words never goes out with the words typed after it', async () => {
+  const answer = await out('', 'alone')
+  type('next words')
+  await answer(true)
+  assert.deepEqual(pictures(), [])
+  type('')
+  await until(() => pictures().length === 1)
+  assert.equal(box().value, '')
+  await tidy()
+})
+
+test('words added to a direct message on its way stay with it when it fails', async () => {
+  const answer = await out('hello', 'photo')
+  type('hello there')
+  await answer(true)
+  assert.equal(box().value, 'hello there')
+  assert.deepEqual(pictures(), ['photo'])
+  await tidy()
+  assert.equal(box().value, '')
+})
+
+test('new words that happen to hold the old ones do not swallow them', async () => {
+  const answer = await out('ok', 'photo')
+  for (const text of ['l', 'lo', 'loo', 'look']) type(text)
+  await answer(true)
+  assert.equal(box().value, 'look')
+  assert.deepEqual(pictures(), [])
+  type('')
+  await until(() => box().value === 'ok')
+  assert.deepEqual(pictures(), ['photo'])
+  await tidy()
+})
+
+test('trying a direct message again after switching accounts sends nothing', async () => {
+  const answer = await out('from ann')
+  type('next words')
+  await answer(true)
+  const { retry } = store.get(dmNoticeAtom)!
+  type('')
+  flushSync(() => store.set(meAtom, 'dan'))
+  flushSync(() => closeAllDms())
+  flushSync(() => openDm(person('bob')))
+  flushSync(() => retry!())
+  await new Promise((next) => setTimeout(next, 100))
+  assert.equal(keys.length, 1)
+  flushSync(() => store.set(meAtom, 'ann'))
+  flushSync(() => closeAllDms())
+  flushSync(() => openDm(person('bob')))
+  await until(() => box().value === 'from ann')
+  await tidy()
+})
+
+test('trying a direct message again sends that one, not the words typed since', async () => {
+  const answer = await out('old words', 'photo')
+  type('next words')
+  await answer(true)
+  assert.ok(store.get(dmNoticeAtom)?.retry)
+  flushSync(() => store.get(dmNoticeAtom)!.retry!())
+  await until(() => keys.length === 2 && idle())
+  assert.equal(bodies[1]!.text, 'old words')
+  assert.deepEqual(bodies[1]!.images, ['photo'])
+  assert.equal(keys[1], keys[0])
+  assert.equal(box().value, 'next words')
+  await tidy()
+  assert.equal(box().value, '')
+})
+
+test('a failed direct message that did arrive is not given back', async () => {
+  const answer = await out('made it')
+  type('next words')
+  flushSync(() => append('bob', { id: 9000, from: 'ann', text: 'made it', at: 1, images: [], reply: null }))
+  await answer(true)
+  type('')
+  await new Promise((next) => setTimeout(next, 900))
+  assert.equal(box().value, '')
+  await tidy()
+})
+
+test('a failed direct message follows a friend who changed their name', async () => {
+  const answer = await out('for bob', 'photo')
+  await answer(true)
+  flushSync(() => store.set(dmMovedAtom, { from: 'bob', to: 'bobby' }))
+  assert.equal(box().value, '')
+  flushSync(() => openDm(person('bobby')))
+  await until(() => box().value === 'for bob')
+  assert.deepEqual(store.get(dmAttach('bobby').readyIdsAtom), ['photo'])
+  type('')
+  flushSync(() => dmAttach('bobby').clear())
+  flushSync(() => openDm(person('bob')))
+  await tidy()
+})
+
+test('a direct message waits in its own thread', async () => {
+  flushSync(() => openDm(person('cat')))
+  flushSync(() => openDm(person('bob')))
+  const answer = await out('for bob')
+  type('')
+  flushSync(() => selectDm('cat'))
+  await answer(true)
+  await new Promise((next) => setTimeout(next, 800))
+  assert.equal(store.get(dmActiveAtom), 'cat')
+  assert.equal(box().value, '')
+  flushSync(() => selectDm('bob'))
+  await until(() => box().value === 'for bob')
+  await tidy()
+})
+
+for (const when of ['while it is sending', 'while it is in the box', 'after its answer came'] as const) {
+  test(`a failed direct message stays with its account ${when}`, async () => {
+    const answer = await out('from ann', 'mine')
+    if (when === 'while it is in the box') await answer(true)
+    flushSync(() => store.set(meAtom, 'dan'))
+    flushSync(() => closeAllDms())
+    flushSync(() => openDm(person('bob')))
+    if (when !== 'while it is in the box') await answer(when === 'while it is sending')
+    await new Promise((next) => setTimeout(next, 800))
+    assert.equal(box().value, '')
+    assert.deepEqual(pictures(), [])
+    flushSync(() => store.set(meAtom, 'ann'))
+    flushSync(() => closeAllDms())
+    flushSync(() => openDm(person('bob')))
+    if (when === 'after its answer came') await new Promise((next) => setTimeout(next, 800))
+    else await until(() => box().value === 'from ann')
+    assert.deepEqual(pictures(), when === 'after its answer came' ? [] : ['mine'])
+    assert.equal(box().value, when === 'after its answer came' ? '' : 'from ann')
+    assert.equal(keys.length, 1)
+    await tidy()
+  })
+}
