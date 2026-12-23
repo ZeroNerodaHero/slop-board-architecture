@@ -1487,34 +1487,44 @@ async fn screen(s: &ChatState, server: &str, id: Uuid, version: i64, text: &str)
     }
 }
 
+const SPEND: &str = r#"
+local left = {}
+local free = true
+for i, key in ipairs(KEYS) do
+  left[i] = redis.call('PTTL', key)
+  if left[i] > 0 then free = false end
+end
+if free then
+  for i, key in ipairs(KEYS) do
+    redis.call('SET', key, '1', 'PX', ARGV[i])
+  end
+end
+return left
+"#;
+
 async fn spend_cooldowns(redis: &Redis, room: &str, cooldowns: &Cooldowns) -> Result<(), Refused> {
     if cooldowns.is_empty() {
         return Ok(());
     }
-    let mut r = redis.clone();
-    let mut look = redis::pipe();
+    let mut spend = redis::cmd("EVAL");
+    spend.arg(SPEND).arg(cooldowns.len());
     for (key, _, _) in cooldowns {
-        look.cmd("PTTL").arg(key);
+        spend.arg(key);
     }
-    let left: Vec<i64> = match look.query_async(&mut r).await {
+    for (_, ms, _) in cooldowns {
+        spend.arg(*ms);
+    }
+    let left: Vec<i64> = match spend.query_async(&mut redis.clone()).await {
         Ok(left) => left,
         Err(e) => {
             log::warn!("{room}: cooldown: {e}");
             return Err("chat is down, try again".into());
         }
     };
-    if let Some((ms, words)) = cooldowns.iter().zip(&left).filter(|(_, ms)| **ms > 0).map(|((_, _, words), ms)| (*ms, *words)).max() {
-        return Err(Refused::Wait(words, ms as u64));
+    match cooldowns.iter().zip(&left).filter(|(_, ms)| **ms > 0).map(|((_, _, words), ms)| (*ms, *words)).max() {
+        Some((ms, words)) => Err(Refused::Wait(words, ms as u64)),
+        None => Ok(()),
     }
-    let mut set = redis::pipe();
-    for (key, ms, _) in cooldowns {
-        set.cmd("SET").arg(key).arg("1").arg("PX").arg(*ms).ignore();
-    }
-    if let Err(e) = set.query_async::<()>(&mut r).await {
-        log::warn!("{room}: cooldown: {e}");
-        return Err("chat is down, try again".into());
-    }
-    Ok(())
 }
 
 pub(crate) async fn may_say(db: &PgPool, redis: &Redis, server: &str, channel: &str, id: Uuid, admin: bool) -> Result<(), Refused> {
@@ -5169,5 +5179,26 @@ mod tests {
             said,
             [(&ann_name, "from ann"), (&bob_name, "old page"), (&renamed, "old name"), (&renamed, "new name")].map(|(from, text)| (from.clone(), text.to_owned()))
         );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn lines_sent_at_once_spend_one_cooldown() {
+        let redis = crate::connect_redis(&std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into())).await;
+        let run = format!("{}-{}", std::process::id(), crate::presence::now_ms());
+        let role = (format!("cd:t:{run}"), 60_000, COOLDOWN);
+        let channel = (format!("cdc:t/c:{run}"), 30_000, CHANNEL_COOLDOWN);
+        let both: Cooldowns = vec![role.clone(), channel.clone()];
+        let tries = futures_util::future::join_all((0..20).map(|_| spend_cooldowns(&redis, "t/c", &both))).await;
+        assert_eq!(tries.iter().filter(|t| t.is_ok()).count(), 1);
+        for refused in tries.into_iter().filter_map(Result::err) {
+            assert!(matches!(refused, Refused::Wait(COOLDOWN, ms) if ms > 30_000 && ms <= 60_000));
+        }
+        let mut r = redis.clone();
+        let _: () = r.del(&role.0).await.unwrap();
+        assert!(matches!(spend_cooldowns(&redis, "t/c", &both).await, Err(Refused::Wait(CHANNEL_COOLDOWN, _))));
+        let spent: bool = r.exists(&role.0).await.unwrap();
+        assert!(!spent, "a refused line spends nothing");
+        let _: () = r.del(&channel.0).await.unwrap();
     }
 }
