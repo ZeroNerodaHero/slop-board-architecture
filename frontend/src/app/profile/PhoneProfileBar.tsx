@@ -2,6 +2,7 @@ import { RiArrowLeftLine, RiPencilLine } from '@remixicon/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { BioReader, useCut } from '@/app/profile/PhoneBio';
 import { BELL, MyPicture, PhonePicture } from '@/app/profile/ProfileHeader';
 import type { PhoneBack } from '@/infra/back-trail';
 import { Button } from '@/shared-components/Button';
@@ -10,7 +11,9 @@ import { useProfileCard } from '@/shared-components/ProfilePopup';
 import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 
-const WORDS = 'relative ml-0.5 mr-1.5 flex h-9 min-w-0 flex-1 flex-col justify-center';
+export const WORDS = 'relative ml-0.5 mr-1.5 flex h-9 min-w-0 flex-1 flex-col justify-center';
+export const NAME = 'truncate text-[0.9375rem] font-semibold leading-[1.125rem]';
+export const BIO = 'truncate text-left text-[0.8125rem] leading-[1.125rem] text-textSecondary';
 const SLOT = 'rounded-control empty:bg-backgroundTertiary';
 
 function Bar({ back, children }: { back: PhoneBack; children?: ReactNode }) {
@@ -55,6 +58,9 @@ function PersonLoading({ name }: { name: string }) {
 function Person({ name, mine, avatar, state }: { name: string; mine: boolean; avatar: number | null; state: PhoneProfileBarProps['state'] }) {
   const loading = state === 'loading';
   const { card, presence, failed, gone, retry } = useProfileCard(name);
+  const bio = card?.bio;
+  const [line, setLine] = useState<HTMLElement | null>(null);
+  const cut = useCut(line, bio);
   useEffect(() => {
     if (loading && failed) retry();
   }, [loading]);
@@ -71,14 +77,15 @@ function Person({ name, mine, avatar, state }: { name: string; mine: boolean; av
         </span>
       )}
       <div className={WORDS}>
-        <h1 id="profile-title" className="truncate text-[0.9375rem] font-semibold leading-[1.125rem]">
+        <h1 id="profile-title" className={NAME}>
           {name}
         </h1>
-        {card?.bio && (
-          <p id="profile-line" dir="auto" className="truncate text-left text-[0.8125rem] leading-[1.125rem] text-textSecondary">
-            {card.bio}
+        {bio && (
+          <p ref={setLine} id="profile-line" dir="auto" className={BIO}>
+            {bio}
           </p>
         )}
+        {bio && cut && <BioReader name={name} bio={bio} />}
       </div>
     </>
   );
@@ -145,7 +152,7 @@ export function PhoneProfileBar({ name, back, state, known, mine, avatar, pendin
     <Bar back={back}>
       {state === 'gone' ? (
         <div className={WORDS}>
-          <h1 id="profile-title" className="truncate text-[0.9375rem] font-semibold leading-[1.125rem]">
+          <h1 id="profile-title" className={NAME}>
             {name}
           </h1>
         </div>

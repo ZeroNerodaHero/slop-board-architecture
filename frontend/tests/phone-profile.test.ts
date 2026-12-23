@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { type AboutPage, shownBlocks, withoutSocials } from '../src/infra/about-blocks.ts';
+import { STACK_IDS } from '../src/infra/window-stack.ts';
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
 const page = read('app/profile/ProfilePage.tsx');
@@ -54,7 +55,8 @@ test('the draft mark ends where the phone screen ends', () => {
 
 test('the phone bar follows the text size', () => {
   assert.doesNotMatch(bar, /(?:text|leading|h)-\[[\d.]+px\]/);
-  assert.equal(bar.match(/text-\[0\.9375rem\] font-semibold leading-\[1\.125rem\]/g)?.length, 2);
+  assert.match(bar, /NAME = 'truncate text-\[0\.9375rem\] font-semibold leading-\[1\.125rem\]'/);
+  assert.equal(bar.match(/id="profile-title" className=\{NAME\}/g)?.length, 2);
   assert.match(bar, /text-\[0\.8125rem\] leading-\[1\.125rem\]/);
   assert.match(bar, /ref=\{startRef\} className=\{`h-\[calc\(2\.75rem\+2px\)\]/);
 });
@@ -63,4 +65,28 @@ test('the phone bar keeps the edit slot after a failed load, and a face waits fo
   assert.match(bar, /\(state === 'page' \|\| state === 'failed'\) && <EditButton/);
   assert.match(bar, /\{real && <PhonePicture/);
   assert.match(bar, /id="profile-line" dir="auto"/);
+});
+
+test('a cut bio opens whole in a stacked panel, a bio that fits is no button', () => {
+  const bio = read('app/profile/PhoneBio.tsx');
+  assert.ok(STACK_IDS.includes('profile-bio'));
+  assert.match(bio, /useStackedWindow\(root, 'profile-bio'\)/);
+  assert.match(bio, /useSheetBack\(onClose\)/);
+  assert.match(bio, /e\.key !== 'Escape'/);
+  assert.match(bio, /onClick=\{onClose\} className="absolute inset-0"/);
+  assert.match(bio, /opener\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(bio, /line\.scrollWidth > line\.clientWidth/);
+  assert.doesNotMatch(bio, /Socials|GroupLink|role="tab|line-clamp|truncate|zIndex|\bz-/);
+  assert.match(bar, /\{bio && cut && <BioReader name=\{name\} bio=\{bio\} \/>\}/);
+  assert.match(bar, /id="profile-line" dir="auto" className=\{BIO\}>\s*\{bio\}\s*<\/p>/);
+});
+
+test('the mobile preview draws the phone profile without tabs or socials', () => {
+  const preview = read('shared-components/about/AboutPreview.tsx');
+  const sample = read('app/profile/PhoneProfileSample.tsx');
+  assert.doesNotMatch(preview, /PHONE_TAB|'socials'/);
+  assert.match(preview, /<PhoneBarSample /);
+  assert.match(preview, /<PhoneCardSample /);
+  assert.match(preview, /meta: withoutSocials\(doc\.meta\)/);
+  for (const part of ['WORDS', 'NAME', 'BIO', 'CARD', 'ACTION', '<PhonePicture ', '<Facts ']) assert.ok(sample.includes(part), part);
 });
