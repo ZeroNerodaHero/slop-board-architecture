@@ -369,6 +369,16 @@ when two messages land at once; a read one stays, it is history.
 `async fn dm_row`, `async fn mention_rows`: Hold the account rows of the people written to (`FOR NO KEY UPDATE`,
 by id), so two writes to one inbox take turns. Not `FOR UPDATE`: a row of `notifications` points at both
 accounts, so two people writing to each other would each wait for the other, and a ban would wait too.
+`mention_rows` holds the channel first (`FOR KEY SHARE`, by uid): nothing is written for a channel that is gone, and
+the row carries the name the channel has now.
+
+`async fn drop_room`: The `chat` and `mention` rows of a room go, locked by id: a deleted channel's, and what an older
+channel left under a name that is taken again. Gives back the ids by login, for `tell_gone` after the commit.
+
+`async fn rename_room`: The rows follow a renamed channel; what the new name still had goes first. Both rooms' rows are
+locked together by id.
+
+`async fn tell_gone`: One `notify_removed` fact for all of them, so every open page drops its own.
 
 `pub`: `reader` read their thread with `peer` (dms.rs `mark_read`): what `peer` wrote is not news
 any more. The `dm_read` fact that follows the mark tells the reader's other devices.

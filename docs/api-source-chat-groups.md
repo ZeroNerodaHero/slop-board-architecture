@@ -1253,7 +1253,7 @@ room that sees the channel. A page on the channel moves to the new address. Noth
 `async fn delete_channel`: `DELETE /api/groups/:group/channels/:channel`: who made the channel, who made the server,
 or an admin. The home channel (`general`, under whatever name it has now) stays, and so does
 the server's last voice channel. The group's row is held first (`hold_keeps`), so two deletes sent at once take turns
-and the later one counts what is left. Its kept lines are set aside in the same transaction (docs/chat.md "kept lines"). The `unchannel` fact goes to who saw the channel, read from the
+and the later one counts what is left. Its kept lines are set aside in the same transaction (docs/chat.md "kept lines"). Its inbox rows go there too (notify.rs `drop_room`). The `unchannel` fact goes to who saw the channel, read from the
 roles it was kept to, which go in the same transaction (`seers_by_role`).
 
 `pub`: The channels of `server` this account has muted (docs/notifications.md), out of `seen`, the ones it

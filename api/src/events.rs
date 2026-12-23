@@ -976,6 +976,14 @@ impl Gateway {
                 self.tell(&[&name], Out::NotifyRead { name: name.clone(), id }).await;
             }
             "notify_removed" => {
+                if let Some(to) = entry.get::<String>("to") {
+                    for (login, ids) in serde_json::from_str::<HashMap<String, Vec<i64>>>(&to).unwrap_or_default() {
+                        for id in ids {
+                            self.tell(&[&login], Out::NotifyRemoved { name: login.clone(), id }).await;
+                        }
+                    }
+                    return;
+                }
                 let Some(id): Option<i64> = entry.get("id") else { return };
                 self.tell(&[&name], Out::NotifyRemoved { name: name.clone(), id }).await;
             }
@@ -1666,6 +1674,35 @@ mod tests {
         let redis_url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
         let gateway = Gateway::new(one, s.redis.clone(), redis::Client::open(redis_url).unwrap(), shutdown, Vec::new());
         (s.db, gateway, stop)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn rows_gone_together_are_told_to_their_owners_alone() {
+        let (_db, g, _stop) = on_one_connection().await;
+        let names = ["a", "b", "c"].map(|who| format!("evr{}-{who}", std::process::id()));
+        let mut open = Vec::new();
+        for name in &names {
+            let (tx, rx) = mpsc::channel(OUT_QUEUE);
+            open.push((g.sit(tx, Arc::new(Notify::new()), Some(name.clone()), None).await, rx));
+        }
+        let to = serde_json::json!({ &names[0]: [4, 7], &names[1]: [5] }).to_string();
+        let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
+        for (k, v) in [("type", "notify_removed"), ("name", ""), ("to", to.as_str())] {
+            entry.map.insert(k.into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+        }
+        g.deliver(entry).await;
+        let heard: Vec<Vec<(String, i64)>> = open
+            .iter_mut()
+            .map(|(_, rx)| {
+                std::iter::from_fn(|| rx.try_recv().ok())
+                    .map(|frame| serde_json::from_str::<Value>(&frame).unwrap())
+                    .filter(|frame| frame["type"] == "notify_removed")
+                    .map(|frame| (frame["name"].as_str().unwrap().to_owned(), frame["id"].as_i64().unwrap()))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(heard, [vec![(names[0].clone(), 4), (names[0].clone(), 7)], vec![(names[1].clone(), 5)], vec![]]);
     }
 
     #[tokio::test]
