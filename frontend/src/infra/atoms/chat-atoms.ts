@@ -21,7 +21,7 @@ import { fromWire } from '@/infra/chat-wire';
 import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } from '@/infra/composer-state';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { lockedLine, type SealedState } from '@/infra/shield/dm-logic';
-import { BOX_REST_MS, type BoxedLine, type FailedLine, keepFailed, moveFailed, nextTurn, stillHolds, takeFailed, typedSince } from '@/infra/failed-lines';
+import { BOX_REST_MS, type BoxedLine, type FailedLine, keepFailed, leftVoicesAtom, moveFailed, nextTurn, stillHolds, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
 import { holdsKey, keepKey, letGo, newKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { CHANNEL_COOLDOWN, isWriter, movedWait, NO_WAITS, type SendWaits, waitIn, withWait, type Writer } from '@/infra/send-waits';
 import type { SealedMedia } from '@/infra/shield/inner';
@@ -330,15 +330,29 @@ export class ChatRoom {
     if (!rooms.has(this.key)) rooms.set(this.key, this);
     if (this.leaving) clearTimeout(this.leaving);
     this.leaving = null;
-    this.unwatch ??= store.sub(this.emptyAtom, () => {
-      if (!store.get(this.emptyAtom)) return;
-      this.back = null;
-      this.refillSoon();
-    });
+    this.unwatch ??= this.watchBox();
     this.open();
     this.takeIn();
     this.refill();
     return () => this.leave(token);
+  }
+
+  private watchBox(): () => void {
+    const offs = [
+      store.sub(this.emptyAtom, () => {
+        if (!store.get(this.emptyAtom)) return;
+        this.back = null;
+        this.refillSoon();
+      }),
+      store.sub(leftVoicesAtom, () => {
+        if (!this.voiceWaits()) this.refillSoon();
+      })
+    ];
+    return () => offs.forEach((off) => off());
+  }
+
+  private voiceWaits(): boolean {
+    return voiceWaits(store.get(meAtom) ?? '', this.placeOf(this.channel));
   }
 
   private leave(token: symbol) {
@@ -793,7 +807,7 @@ export class ChatRoom {
   }
 
   private takeIn() {
-    if (this.pressed || this.recording || store.get(this.sendingAtom) || !store.get(this.emptyAtom)) return;
+    if (this.pressed || this.recording || this.voiceWaits() || store.get(this.sendingAtom) || !store.get(this.emptyAtom)) return;
     const me = store.get(meAtom);
     const out = this.carried.find((one) => one.who === me && one.channel === this.channel && !one.due);
     if (!out?.held) return;
@@ -1286,6 +1300,7 @@ export class ChatRoom {
       store.set(this.replyAtom, own.reply);
       return;
     }
+    if (this.voiceWaits()) return;
     const here = this.placeOf(this.channel);
     const line = takeFailed((one) => one.who === me && one.place === here);
     if (!line) return;
