@@ -627,19 +627,24 @@ impl Gateway {
         }
     }
 
-    async fn word(&self, name: &str, want_status: bool) -> (Presence, Status) {
+    async fn word(&self, name: &str, want_status: bool) -> Result<(Presence, Status), (Presence, Status)> {
         let mut r = self.redis.clone();
-        let here = presence::here(&mut r, name).await.unwrap_or(false);
-        let status = if want_status || here {
-            presence::status_of(&self.db, name).await.unwrap_or_default()
-        } else {
-            Status::default()
-        };
-        (presence::derive(here, status), status)
+        let here = presence::here(&mut r, name).await;
+        let seen = *here.as_ref().unwrap_or(&false);
+        let status = if want_status || seen { presence::status_of(&self.db, name).await } else { Ok(Status::default()) };
+        let set = *status.as_ref().unwrap_or(&Status::default());
+        let word = (presence::derive(seen, set), set);
+        match (here, status) {
+            (Ok(_), Ok(_)) => Ok(word),
+            (here, status) => {
+                log::warn!("{name}: cannot read who is here: {:?} {:?}", here.err(), status.err());
+                Err(word)
+            }
+        }
     }
 
     async fn push(&self, name: &str) {
-        let (word, status) = self.word(name, true).await;
+        let Ok((word, status)) = self.word(name, true).await else { return };
         let mut s = self.registry.lock();
         let watchers: Vec<SocketId> = s.watchers.get(name).into_iter().flatten().copied().collect();
         let own: Vec<SocketId> = s.own.get(name).into_iter().flatten().copied().collect();
@@ -791,7 +796,7 @@ impl Gateway {
     }
 
     async fn tell_word(&self, id: SocketId, name: &str) {
-        let (word, _) = self.word(name, false).await;
+        let Ok((word, _)) = self.word(name, false).await else { return };
         let mut s = self.registry.lock();
         if let Some(e) = s.by_id.get_mut(&id) {
             if e.watching.contains(name) && e.told.get(name) != Some(&word) {
@@ -817,7 +822,7 @@ impl Gateway {
     }
 
     async fn tell_me(&self, id: SocketId, name: &str) {
-        let (word, status) = self.word(name, true).await;
+        let (word, status) = self.word(name, true).await.unwrap_or_else(|guess| guess);
         let mut s = self.registry.lock();
         if let Some(e) = s.by_id.get_mut(&id) {
             if e.me != Some((word, status)) {
@@ -1586,5 +1591,36 @@ mod tests {
         assert_eq!(back["what"], "joined");
         assert_eq!(back["who"], "alice");
         assert_eq!(back["members"], 3);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_invisible_person_is_not_called_online_when_the_database_fails() {
+        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let one = crate::db_pool::options().max_connections(1).acquire_timeout(Duration::from_millis(200)).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let name = format!("evi-{}", std::process::id());
+        let id = crate::auth::tests::row(&s.db, &name, Some("h")).await;
+        sqlx::query("UPDATE users SET status = 'invisible' WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
+        let (_stop, shutdown) = watch::channel(false);
+        let redis_url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+        let g = Gateway::new(one, s.redis.clone(), redis::Client::open(redis_url).unwrap(), shutdown, Vec::new());
+        g.mark_first("evi:1", &name).await;
+        let (tx, mut rx) = mpsc::channel(OUT_QUEUE);
+        let seat = g.sit(tx, Arc::new(Notify::new()), None, None).await;
+        let mut heard = Vec::new();
+        g.subscribe(&seat, &name).await;
+        let held = g.db.acquire().await.unwrap();
+        g.push(&name).await;
+        drop(held);
+        g.push(&name).await;
+        while let Ok(frame) = rx.try_recv() {
+            let frame: Value = serde_json::from_str(&frame).unwrap();
+            if frame["type"] == "presence" {
+                heard.push(frame["presence"].as_str().unwrap().to_owned());
+            }
+        }
+        g.mark_last("evi:1", &name).await;
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
+        assert_eq!(heard, ["offline"]);
     }
 }
