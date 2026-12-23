@@ -37,6 +37,7 @@ if [ "$asked" -lt "${FAKE_ANSWERS_AT:-1}" ]; then
 fi
 case " $* " in
   *" http://127.0.0.1:${FAKE_PORT:-4701}/api/posts "*) printf '[]' ;;
+  *" http://127.0.0.1:${FAKE_PORT:-4701}/api/health "*) [ "$asked" -ge "${FAKE_STORAGE_AT:-1}" ] || exit 22; printf 'ok' ;;
   *) exit 7 ;;
 esac
 SH
@@ -82,16 +83,27 @@ for step in deploy "rollback v900"; do
   echo "== $step, a blog with no posts"
   run ./scripts/blog.sh $step
   is_eq "it passes" "$code" 0
-  is_eq "one answer is enough" "$asked" 1
-  has "it asks for the posts, not the health" "$log" "http://127.0.0.1:4701/api/posts"
-  has "every try has a time limit" "$log" "-m 3"
-  is_eq "it asks only after the containers are started" "$(sed -nE 's/.*( up -d|^curl).*/\1/p' "$D/log" | xargs)" "up -d curl"
+  is_eq "it asks once for the posts, then once for the health" "$(sed -nE 's/^curl .*(\/api\/[a-z]+).*/\1/p' "$D/log" | xargs)" "/api/posts /api/health"
+  is_eq "every try has a time limit" "$(grep -c '^curl .*-m 3 ' "$D/log")" 2
+  is_eq "it asks only after the containers are started" "$(sed -nE 's/.*( up -d|^curl).*/\1/p' "$D/log" | xargs)" "up -d curl curl"
   nothing_undone "$step"
 
   echo "== $step, a blog that needs a while"
   run env FAKE_ANSWERS_AT=5 ./scripts/blog.sh $step
   is_eq "it passes" "$code" 0
-  is_eq "it asked until the answer came" "$asked" 5
+  is_eq "it asked until the answers came" "$asked" 6
+
+  echo "== $step, a blog that serves posts without storage"
+  run env FAKE_STORAGE_AT=999 ./scripts/blog.sh $step
+  is_eq "it fails" "$code" 1
+  is_eq "it tried 60 times" "$(grep -c '^sleep 2$' "$D/log")" 60
+  has "it says what is wrong" "$out" "blog serves its posts on http://127.0.0.1:4701, but its health is not ok"
+  has "it shows the blog's log" "$out" "blog-api panicked at start"
+  nothing_undone "$step"
+
+  echo "== $step, storage that comes back during the wait"
+  run env FAKE_STORAGE_AT=7 ./scripts/blog.sh $step
+  is_eq "it passes" "$code" 0
 
   echo "== $step, docker cannot start it"
   run env FAKE_UP_FAILS=1 ./scripts/blog.sh $step

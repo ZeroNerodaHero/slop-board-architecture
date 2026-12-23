@@ -11,7 +11,8 @@ browser ─ Cloudflare (blog CNAME, proxied) ─ edge caddy ─ wg ─ data node
 - `frontend/Caddyfile.edge`: `https://blog.nodentity.xyz` → `{$BLOG_UPSTREAM:10.66.7.2:4701}`.
 - `blog/docker-compose.yml`: `blog-web` listens on `BLOG_BIND` (tunnel address); `blog-api` has no published port, on `nodentity_default` with `database` and `s3`.
 - Routes: `/` post index, `/<slug>` post (SPA), `/feed.xml` RSS, `/api/posts`, `/media/*`.
-- `/api/health` asks Postgres (`SELECT 1`, 1.5 s at most): 200 `ok`, or 503 `database not answering`. Only docker's health checks read it, and docker does not restart or stop an unhealthy container, so a database pause shows as `unhealthy` and clears by itself.
+- `/api/health` asks Postgres (`SELECT 1`) and storage (`HEAD` of the bucket) side by side, 1.5 s at most: 200 `ok`, or 503 `database not answering` or `storage not answering`. At an outside `BLOG_S3_ENDPOINT` a 403 counts as an answer, since a key may be allowed to use pictures but not to look at the bucket. Docker's health checks and `scripts/blog.sh` read it. Docker does not restart or stop an unhealthy container, so a pause shows as `unhealthy` and clears by itself.
+- Without storage the posts, the list and the feed are served; only pictures and uploads answer 503. That is also so after a restart: `blog-api` opens its port at once and looks for its bucket every 2 s in the background, and makes it if it is missing.
 - Each query waits up to 3 s for a database connection, then the request answers 503 `database busy`. A save makes two in turn, and only the second one writes. At startup `blog-api` still waits up to 30 s for Postgres before it exits and docker starts it again.
 
 ## admin
@@ -29,7 +30,7 @@ On the data node, from the repo:
 ./scripts/deploy.sh admin
 ```
 
-`blog.sh` creates `BLOG_DB_PASSWORD` and `BLOG_ADMIN_TOKEN` in `.env` if missing, creates database `blog` and role `blog`, builds `blog-api` and `blog-web`, starts the stack. `deploy` and `rollback` then ask `/api/posts` on `BLOG_BIND:BLOG_PORT` up to 60 times, 2 s apart, and exit 1 with the last log lines when the blog never answers; an empty list counts as an answer. Nothing is stopped or put back when that happens. `test/fleet/blog-wait-test.sh` checks this with a fake docker. Reload edge caddy after `Caddyfile.edge` changes.
+`blog.sh` creates `BLOG_DB_PASSWORD` and `BLOG_ADMIN_TOKEN` in `.env` if missing, creates database `blog` and role `blog`, builds `blog-api` and `blog-web`, starts the stack. `deploy` and `rollback` then ask `/api/posts` and `/api/health` on `BLOG_BIND:BLOG_PORT` up to 60 times, 2 s apart, and exit 1 with the last log lines when the two never answer 200 in the same try; an empty list counts as an answer. So a blog without storage serves its posts, but its deploy or promote counts as failed. Nothing is stopped or put back when that happens. `test/fleet/blog-wait-test.sh` checks this with a fake docker. Reload edge caddy after `Caddyfile.edge` changes.
 
 ## moving to another host
 
