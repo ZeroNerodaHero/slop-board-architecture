@@ -94,9 +94,10 @@ test('closing the account page clears the search even before the list code is th
   assert.doesNotMatch(read('shared-components/PhoneFriends.tsx'), /setSearchQuery/);
 });
 
-test('a folded heading on the account page is brought back into view, and a short list holds no blank space', () => {
+test('a folded heading or a row tapped as the search ends is brought back into view, and a short list holds no blank space', () => {
   const account = read('shared-components/PhoneAccount.tsx');
-  assert.match(account, /useLayoutEffect\(\(\) => \{\s+showHeading\(folding\.current\);\s+folding\.current = null;\s+\}, \[folds\]\);/);
-  assert.match(account, /page\.scrollTop \+= rows\.getBoundingClientRect\(\)\.top - was;\s+if \(seen\) showHeading\(at\);/);
+  assert.match(account, /useLayoutEffect\(\(\) => \{\s+if \(folding\.current\?\.hasAttribute\('aria-expanded'\)\) showWhole\(folding\.current\);\s+folding\.current = null;\s+\}, \[folds\]\);/);
+  assert.match(account, /page\.scrollTop \+= rows\.getBoundingClientRect\(\)\.top - was;\s+if \(seen\) showWhole\(at\);/);
+  assert.match(account, /const showWhole = \(at: Element \| null\) => \{\s+const page = body\.current;\s+if \(!page \|\| !at\?\.isConnected\) return;/);
   assert.doesNotMatch(account, /minHeight/);
 });
