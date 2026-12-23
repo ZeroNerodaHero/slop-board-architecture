@@ -454,7 +454,7 @@ async fn clear_ask(tx: &mut sqlx::PgConnection, user: Uuid, group: &str) -> Resu
     Ok(gone.rows_affected() > 0)
 }
 
-pub(crate) async fn set_favorite(db: &PgPool, user: Uuid, group: &str, on: bool) -> Result<(), ApiError> {
+async fn may_favorite(db: &PgPool, user: Uuid, group: &str) -> Result<(), ApiError> {
     let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM groups WHERE name = $1)").bind(group).fetch_one(db).await?;
     if !exists {
         return Err(no_such_group());
@@ -462,8 +462,13 @@ pub(crate) async fn set_favorite(db: &PgPool, user: Uuid, group: &str, on: bool)
     if !member(db, user, group).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "join it first"));
     }
+    Ok(())
+}
+
+pub(crate) async fn set_favorite(db: &PgPool, user: Uuid, group: &str, on: bool) -> Result<(), ApiError> {
+    may_favorite(db, user, group).await?;
     if on {
-        sqlx::query(
+        let kept = sqlx::query(
             "INSERT INTO user_group_favorites (user_id, group_name)
              SELECT user_id, group_name FROM memberships WHERE user_id = $1 AND group_name = $2
              ON CONFLICT DO NOTHING",
@@ -471,7 +476,11 @@ pub(crate) async fn set_favorite(db: &PgPool, user: Uuid, group: &str, on: bool)
         .bind(user)
         .bind(group)
         .execute(db)
-        .await?;
+        .await;
+        if kept.as_ref().is_err_and(|e| crate::refused_by(e) == Some("user_group_favorites_user_id_group_name_fkey")) {
+            may_favorite(db, user, group).await?;
+        }
+        kept?;
     } else {
         sqlx::query("DELETE FROM user_group_favorites WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).execute(db).await?;
     }
