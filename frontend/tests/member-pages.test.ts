@@ -66,14 +66,19 @@ let pages: Ask[] = []
 let roomAsks: Ask[] = []
 
 const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
-const inOrder = () => [...everyone].sort((a, b) => Number(b.owner) - Number(a.owner) || (order === 'newest' ? b.joined - a.joined : 0) || a.name.localeCompare(b.name))
+const byPlace = (a: Row, b: Row) =>
+  Number(b.owner) - Number(a.owner) || (order === 'newest' ? b.joined - a.joined : order === 'oldest' ? a.joined - b.joined : 0) || (a.name < b.name ? -1 : Number(a.name > b.name))
+const inOrder = () => [...everyone].sort(byPlace)
+const served = (list: Row[]) => list.map((r) => ({ ...r, joined: Math.round(r.joined) }))
+const cursorOf = (r: Row) => `${Number(r.owner)}.${Math.round(r.joined * 1e6)}.${r.name}`
+function placeOf(cursor: string): Row {
+  const [owner, joined, ...name] = cursor.split('.')
+  return row(name.join('.'), { owner: owner === '1', joined: Number(joined) / 1e6 })
+}
 function cut(limit: number, from: string | null) {
-  const all = inOrder()
-  const at = from ? (JSON.parse(from) as Row) : null
-  const rest = at ? [...all.filter((r) => r.name !== at.name), at].sort((a, b) => Number(b.owner) - Number(a.owner) || (order === 'newest' ? b.joined - a.joined : 0) || a.name.localeCompare(b.name)) : all
-  const start = at ? rest.findIndex((r) => r.name === at.name) + 1 : 0
-  const members = rest.slice(start, start + limit)
-  return { members, next: start + limit < rest.length ? JSON.stringify(members.at(-1)) : null }
+  const rest = from ? inOrder().filter((r) => byPlace(r, placeOf(from)) > 0) : inOrder()
+  const members = rest.slice(0, limit)
+  return { members: served(members), next: limit < rest.length ? cursorOf(members.at(-1)!) : null }
 }
 function held(list: Ask[], body: string, hold: boolean, after: string | null): Promise<Response> | Response {
   const who = account
@@ -152,7 +157,7 @@ async function secondPage() {
   await more()
   assert.equal(pages.length, 1)
 }
-const asServed = (count: number) => JSON.parse(JSON.stringify(inOrder().slice(0, count))) as Row[]
+const asServed = (count: number) => served(inOrder().slice(0, count))
 
 store.set(meAtom, 'ann')
 startEvents()
@@ -368,4 +373,100 @@ test('the link comes back while the next page loads: the room is asked for once 
   await pages[1]!.answer()
   assert.equal(find(on), undefined)
   assert.deepEqual([pages.length, roomAsks.length], [2, 2])
+})
+
+const last = m(39)
+async function untilTheEnd() {
+  holds = false
+  while (store.get(roomAtom)?.roster_next) await more()
+  assert.deepEqual(shown(), served(inOrder()))
+  assert.equal(roomAsks.length, 1)
+}
+async function leaves(who: string) {
+  everyone = without(who)
+  await tell({ what: 'left', who, by: 'kick', members: everyone.length })
+}
+async function comes(who: string, joined: number) {
+  everyone = [...everyone, row(who, { joined })]
+  await tell({ what: 'joined', who, avatar: null, joined: Math.round(joined), members: everyone.length })
+}
+
+for (const by of ['name', 'newest', 'oldest'] as const) {
+  const setUp = () => {
+    order = by
+    everyone = Array.from({ length: 50 }, (_, i) => row(m(i), { joined: by === 'newest' ? 500 - i : 100 + i }))
+  }
+
+  for (const read of ['before', 'between', 'after'] as const)
+    test(`by ${by}, the last of a page is kicked and let in again while it loads, the page read ${read}: everyone is listed once`, async () => {
+      setUp()
+      await arrive()
+      holds = true
+      if (read === 'before') await more()
+      everyone = without(last)
+      if (read === 'between') await more()
+      everyone = [...everyone, row(last, { joined: 900 })]
+      if (read === 'after') await more()
+      await tell({ what: 'left', who: last, by: 'kick', members: 49 })
+      await tell({ what: 'joined', who: last, avatar: null, joined: 900, members: 50 })
+      await pages[0]!.answer()
+      await untilTheEnd()
+      assert.equal(pages.length, 2)
+    })
+
+  test(`by ${by}, the last one loaded is kicked and let in again with nothing loading: everyone is listed once`, async () => {
+    setUp()
+    await arrive()
+    await more()
+    assert.equal(people().at(-1), last)
+    await leaves(last)
+    await comes(last, 900)
+    await untilTheEnd()
+    assert.equal(pages.length, 2)
+  })
+
+  test(`by ${by}, someone new comes in where the last ones loaded were: everyone is listed once`, async () => {
+    setUp()
+    await arrive()
+    await more()
+    await leaves(last)
+    await leaves(m(38))
+    await comes('m38b', 900)
+    await untilTheEnd()
+    assert.equal(pages.length, 2)
+  })
+
+  test(`by ${by}, an owner stops being one and belongs where the last one loaded was: everyone is listed once`, async () => {
+    setUp()
+    everyone = [...everyone, row('m37b', { owner: true, joined: by === 'newest' ? 462.6 : 137.4 })]
+    await arrive()
+    await more()
+    assert.equal(people().at(-1), m(38))
+    await leaves(m(38))
+    everyone = edit('m37b', { owner: false })
+    await tell({ what: 'owner', who: 'm37b', owner: false })
+    await untilTheEnd()
+    assert.equal(pages.length, 2)
+  })
+}
+
+test('by newest, someone comes in the same second as the last one loaded: everyone is listed once', async () => {
+  order = 'newest'
+  everyone = Array.from({ length: 50 }, (_, i) => row(m(i), { joined: 900 }))
+  await arrive()
+  await comes('zoe', 900.25)
+  while (store.get(roomAtom)?.roster_next) await more()
+  assert.deepEqual(people().sort(), everyone.map((r) => r.name).sort())
+})
+
+test('by name, someone the server sorts before the last one loaded and the browser after them: everyone is listed once', async () => {
+  everyone = [...Array.from({ length: 39 }, (_, i) => row(m(i))), row('m39_'), ...Array.from({ length: 10 }, (_, i) => row(m(40 + i)))]
+  await arrive()
+  await more()
+  assert.equal(people().at(-1), 'm39_')
+  await comes('m391', 900)
+  holds = false
+  await more()
+  assert.deepEqual(people().sort(), everyone.map((r) => r.name).sort())
+  assert.equal(store.get(roomAtom)?.roster_next, null)
 })
