@@ -1,8 +1,9 @@
 import { atom } from 'jotai';
 
 import { favoritesFirst, favoritesInOrder } from '@/app/home/arrange';
+import { askAgain } from '@/infra/ask-again';
 import { api, type Explore, type Group, type NewGroup, type Server, messageOf, onGroupEdit } from '@/infra/api';
-import { meAtom, onViewerChange, untilViewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
@@ -177,13 +178,18 @@ export const SERVERS_FRESH_MS = 10_000;
 
 const EXPLORE = ['explore'];
 let exploreEdits = 0;
+let exploreDoubts = 0;
 let exploreViewers = 0;
 let askingExplore: { mark: string; answer: Promise<Explore> } | null = null;
 let heldExplore: { mark: string; found: Explore; at: number } | null = null;
 
-const exploreMark = () => `${exploreEdits} ${groupsMark()}`;
+const exploreKnown = () => `${exploreEdits} ${groupsMark()}`;
+const exploreMark = () => `${exploreDoubts} ${exploreKnown()}`;
 const exploreEdited = () => {
   exploreEdits += 1;
+};
+const exploreDoubted = () => {
+  exploreDoubts += 1;
 };
 
 function freshExplore() {
@@ -195,16 +201,20 @@ function freshExplore() {
 function askExplore(): Promise<Explore> {
   const mark = exploreMark();
   if (askingExplore?.mark === mark) return askingExplore.answer;
+  const known = exploreKnown();
   const viewer = exploreViewers;
   const newest = () => {
     if (viewer !== exploreViewers) throw new Error('another account');
     return freshExplore()?.found ?? askExplore();
   };
   const answer: Promise<Explore> = api
-    .explore()
+    .explore(serversAgain.missing())
     .then(
       (found) => {
-        if (mark !== exploreMark()) return newest();
+        if (mark !== exploreMark()) {
+          if (known === exploreKnown() && viewerSure() && store.get(meAtom) && store.get(myServersAtom) === undefined) showServers(found, 0);
+          return newest();
+        }
         heldExplore = { mark, found, at: Date.now() };
         return found;
       },
@@ -232,7 +242,7 @@ onViewerChange(() => {
 });
 store.sub(viewerUnsureAtom, exploreEdited);
 store.sub(roomAtom, () => {
-  if (store.get(roomAtom)) exploreEdited();
+  if (store.get(roomAtom)) exploreDoubted();
 });
 
 resetOnSignChange({ queryKey: EXPLORE });
@@ -318,23 +328,40 @@ function showServers(found: Explore, at: number) {
   followGroups();
 }
 
+const SERVERS_TRIES = 5;
+const serversAgain = askAgain(
+  () => void loadServers(),
+  () => !!store.get(meAtom) && viewerSure(),
+  SERVERS_TRIES
+);
+store.sub(viewerUnsureAtom, () => {
+  if (viewerSure()) serversAgain.returned();
+});
+
 export function loadServers(maxAgeMs = 0): Promise<void> {
   if (maxAgeMs > 0) {
     if (serversAt > 0 && Date.now() - serversAt < maxAgeMs) return Promise.resolve();
     const held = freshExplore();
     if (held) {
+      if (!askingServers) serversAgain.stop();
       showServers(held.found, held.at);
       return Promise.resolve();
     }
   }
   if (!askingServers) {
     const stamp = serversStamp;
+    serversAgain.asking();
     askingServers = askExplore()
       .then((found) => {
-        if (stamp === serversStamp) showServers(found, Date.now());
+        if (stamp !== serversStamp) return;
+        serversAgain.stop();
+        showServers(found, Date.now());
       })
-      .catch(() => {
-        if (stamp === serversStamp && store.get(myServersAtom) === undefined) store.set(myServersAtom, []);
+      .catch((err: unknown) => {
+        if (stamp !== serversStamp) return;
+        const missing = store.get(myServersAtom) === undefined;
+        if (missing) store.set(myServersAtom, []);
+        if (!(missing || serversAgain.missing()) || !serversAgain.missed(err)) serversAgain.stop();
       })
       .finally(() => {
         if (stamp === serversStamp) askingServers = null;
@@ -395,7 +422,7 @@ async function catchUp(): Promise<void> {
   const turn = ++linkReturns;
   const asks = groupsAsks;
   const since = Date.now();
-  exploreEdited();
+  exploreDoubted();
   serversAt = 0;
   await new Promise((done) => setTimeout(done, Math.random() * CHECK_SPREAD_MS));
   await untilViewerSure();
@@ -423,6 +450,7 @@ export function forgetMyServers() {
   serversStamp += 1;
   askingServers = null;
   serversAt = 0;
+  serversAgain.stop();
   store.set(myServersAtom, undefined);
   store.set(publicServersAtom, undefined);
 }

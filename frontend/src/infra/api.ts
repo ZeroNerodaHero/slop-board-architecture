@@ -866,7 +866,7 @@ export const api = {
     );
     return seen && same ? seen : { pages, tag };
   },
-  explore: () => request<Explore>('GET', '/api/explore').then(learnedExplore),
+  explore: (again = false) => request<Explore>('GET', '/api/explore', undefined, { report: !again }).then(learnedExplore),
   trendingGroups: () => request<Trending>('GET', '/api/groups/trending'),
   createChannel: (server: string, name: string, about = '', kind: ChannelKind = 'text') =>
     request<Channel>('POST', `/api/groups/${encodeURIComponent(server)}/channels`, { name, about, kind }),
