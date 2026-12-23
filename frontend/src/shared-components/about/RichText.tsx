@@ -106,9 +106,11 @@ function resize(root: HTMLElement, level: number): boolean {
   return false;
 }
 
-function putBack(root: HTMLElement, html: string) {
+function takeBack(root: HTMLElement, html: string, further: boolean) {
   const restore = keptSpot(root);
-  root.innerHTML = html;
+  document.execCommand('undo');
+  if (further && htmlToMarkdown(root.innerHTML).length <= MD_MAX) return;
+  if (root.innerHTML !== html) root.innerHTML = html;
   restore();
 }
 
@@ -117,6 +119,22 @@ function fitText(root: HTMLElement, at: Parameters<typeof gapAt>[1], text: strin
   const [before = '', after = ''] = copy.innerHTML.split(`<!--${GAP}-->`);
   const [open = '', close = ''] = line.innerHTML.split(`<!--${GAP}-->`);
   return fitGap(text, { before, line: close + open, after });
+}
+
+function cutCommit(root: HTMLElement, text: string) {
+  const at = caretText();
+  if (!at || !text || !root.contains(at[0])) return;
+  const [node, end] = at;
+  const start = end - text.length;
+  const plain = (s: string) => s.replace(/\u00a0/g, ' ');
+  if (start < 0 || plain(node.data.slice(start, end)) !== plain(text)) return;
+  const r = document.createRange();
+  r.setStart(node, start);
+  r.setEnd(node, end);
+  const cut = fitText(root, r, text);
+  if (!cut) return;
+  window.getSelection()?.setBaseAndExtent(node, start, node, end);
+  document.execCommand('insertText', false, cut);
 }
 
 type Spot = { x: number; y: number; min: number; max: number };
@@ -169,19 +187,31 @@ export function RichText({
   const ref = useRef<HTMLDivElement>(null);
   const last = useRef<string | null>(null);
   const good = useRef('');
+  const composing = useRef(false);
+  const undoing = useRef(false);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [state, setState] = useState<ToolState>(NO_TOOLS);
-  const emit = (composing = false) => {
+  const tooLong = (next: string) => next.length > Math.max(MD_MAX, htmlToMarkdown(good.current).length);
+  const emit = (later = false, further = false) => {
     const el = ref.current;
-    if (!el) return;
-    const next = htmlToMarkdown(el.innerHTML);
-    if (next.length > MD_MAX) {
-      if (composing) return;
-      if (next.length > Math.max(MD_MAX, htmlToMarkdown(good.current).length)) putBack(el, good.current);
-      else good.current = el.innerHTML;
-      return;
+    if (!el || undoing.current) return;
+    let next = htmlToMarkdown(el.innerHTML);
+    if (composing.current) {
+      if (next.length > MD_MAX) return;
+    } else {
+      if (tooLong(next)) {
+        if (later) {
+          setTimeout(() => emit(false, further));
+          return;
+        }
+        undoing.current = true;
+        takeBack(el, good.current, further);
+        undoing.current = false;
+        next = htmlToMarkdown(el.innerHTML);
+      }
+      good.current = el.innerHTML;
+      if (next.length > MD_MAX) return;
     }
-    good.current = el.innerHTML;
     if (next === last.current) return;
     last.current = next;
     onChange(next);
@@ -192,6 +222,7 @@ export function RichText({
     const el = ref.current;
     if (!el || last.current === md) return;
     last.current = md;
+    composing.current = false;
     el.innerHTML = markdownToHtml(kit === 'marks' ? boldHeads(md) : md);
     good.current = el.innerHTML;
   }, [md, kit]);
@@ -201,6 +232,7 @@ export function RichText({
     if (!el || !editable) return;
     const cap = (e: InputEvent) => {
       if (!e.inputType.startsWith('insert') || !e.cancelable) return;
+      if (composing.current && e.inputType === 'insertFromComposition') return;
       const breaks = e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak';
       const data = breaks ? '\n' : (e.data ?? e.dataTransfer?.getData('text/plain') ?? '');
       const spot = e.getTargetRanges()[0] ?? spotIn(el);
@@ -266,9 +298,17 @@ export function RichText({
           const native = e.nativeEvent as InputEvent;
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
           else if (native.inputType === 'insertText' && native.data && KIT_KEYS[kit].includes(native.data)) inlineShortcut(kit);
-          emit(native.isComposing);
+          emit(true, native.inputType === 'historyUndo');
         }}
-        onCompositionEnd={() => emit()}
+        onCompositionStart={() => {
+          composing.current = true;
+        }}
+        onCompositionEnd={(e) => {
+          const el = e.currentTarget;
+          if (tooLong(htmlToMarkdown(el.innerHTML))) cutCommit(el, e.data);
+          composing.current = false;
+          emit(true);
+        }}
         onKeyDown={(e) => {
           const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
           const k = e.key.toLowerCase();
