@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
 import { asksChanged, asksStale } from '@/infra/atoms/ask-atoms';
-import { meAtom, onViewerChange, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, onViewerChange, untilViewerSure, viewerSure } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom } from '@/infra/atoms/chat-atoms';
 import { dmActiveAtom, dmOpenAtom } from '@/infra/atoms/dm-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
@@ -12,7 +12,7 @@ import { store } from '@/infra/store';
 
 export const KEEP = 30;
 
-const SAVE_WAIT_MS = 10_000;
+export const SAVE_WAIT_MS = 10_000;
 
 const ALL_ON: NotifySettings = { follow: true, dm: true, chat: true, mention: true };
 
@@ -192,18 +192,7 @@ function settleUnsaved(sent: ReadonlyMap<NotificationKind, boolean>): boolean {
   return settled.length > 0;
 }
 
-function untilViewerSure(): Promise<void> {
-  if (viewerSure()) return Promise.resolve();
-  return new Promise((done) => {
-    const stop = store.sub(viewerUnsureAtom, () => {
-      if (!viewerSure()) return;
-      stop();
-      done();
-    });
-  });
-}
-
-function whyNotSaved(err: unknown): string {
+export function whyNotSaved(err: unknown): string {
   return err instanceof DOMException ? 'could not reach the server' : messageOf(err);
 }
 
