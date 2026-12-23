@@ -28,7 +28,7 @@ const localStorage = {
 let heard = new EventTarget()
 let page = new EventTarget()
 const tell = (type: string) => heard.dispatchEvent(new Event(type))
-const window = { addEventListener: (type: string, run: () => void) => heard.addEventListener(type, run), location: { href: 'http://localhost/' } }
+const window = { addEventListener: (type: string, run: () => void) => heard.addEventListener(type, run), location: { href: 'http://localhost/' }, localStorage }
 const document = { visibilityState: 'visible', addEventListener: (type: string, run: () => void) => page.addEventListener(type, run) }
 const reports: string[] = []
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'test', sendBeacon: (_: string, body: string) => reports.push(body) > 0 } })
@@ -50,6 +50,7 @@ let cookie = NOBODY
 let failure: (() => Response) | null = null
 let asks: number[] = []
 let profiles = 0
+let follows: string[] = []
 let line: (() => void)[] | null = null
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -63,6 +64,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return new Response(null, { status: 204 })
   }
   if (url.startsWith('/api/users/')) profiles++
+  if (/follow/.test(url) && init?.method !== 'GET') follows.push(`${init?.method} ${url}`)
   if (url === '/api/name') {
     cookie = { ...cookie, name: (JSON.parse(String(init?.body)) as { name: string }).name }
     return says(200, { ...cookie, renamed_at: null })
@@ -104,6 +106,7 @@ async function start(who: Me, down: (() => Response) | null = null) {
   const src = (file: string) => import(new URL(`../src/infra/${file}${tab}`, import.meta.url).href)
   const auth = (await src('atoms/auth-atoms.ts')) as typeof import('../src/infra/atoms/auth-atoms.ts')
   const profile = (await src('atoms/profile-atoms.ts')) as typeof import('../src/infra/atoms/profile-atoms.ts')
+  const friends = (await src('atoms/follow-atoms.ts')) as typeof import('../src/infra/atoms/follow-atoms.ts')
   const { store } = (await src('store.ts')) as typeof import('../src/infra/store.ts')
   profile.followLogin()
   auth.askOnReturn?.()
@@ -112,7 +115,7 @@ async function start(who: Me, down: (() => Response) | null = null) {
   let asked = false
   const loaded = auth.loadMe().then(() => void (asked = true))
   await settle()
-  return { auth, names, loaded, asked: () => asked, me: () => store.get(auth.meAtom), id: () => store.get(auth.myIdAtom) }
+  return { auth, friends, note: () => store.get(friends.followNoteAtom), names, loaded, asked: () => asked, me: () => store.get(auth.meAtom), id: () => store.get(auth.myIdAtom) }
 }
 async function open(who: Me, down: (() => Response) | null = null) {
   const one = await start(who, down)
@@ -145,6 +148,8 @@ beforeEach(() => {
   asks = []
   reports.length = 0
   profiles = 0
+  follows = []
+  failure = null
   line = null
   delete (window as { __bootMe?: Promise<Response> }).__bootMe
 })
@@ -569,3 +574,111 @@ test('a name that is not known yet is not taken for another account', async () =
   await pass(1_000)
   assert.notEqual(same, false)
 })
+
+for (const refreshes of [1, 2]) {
+  test(`a refresh answered in time never undoes a new name: ${refreshes === 1 ? 'the refresh' : 'the ask after a hung one'}`, async () => {
+    const one = await open(ANN)
+    const held: (() => void)[] = []
+    line = held
+    void one.auth.reloadMe()
+    if (refreshes === 2) await pass(12_000)
+    assert.equal(held.length, refreshes)
+    line = null
+    assert.equal(await one.auth.renameMe('anna', 'password'), true)
+    await release(held)
+    await pass(300_000)
+    assert.deepEqual([one.me(), one.id(), one.names], ['anna', 'id-ann', ['ann', 'anna']])
+  })
+}
+
+test('the ask after a slow first answer never undoes a new name', async () => {
+  const one = await openHung(ANN)
+  const second: (() => void)[] = []
+  line = second
+  await pass(12_000)
+  assert.equal(second.length, 1)
+  await release(one.first)
+  assert.equal(await one.auth.renameMe('anna', 'password'), true)
+  await release(second)
+  await pass(300_000)
+  assert.deepEqual([one.me(), one.names], ['anna', ['ann', 'anna']])
+})
+
+for (const [what, down] of [...FAILURES, ['a 401', () => says(401, { error: 'no' })]] as typeof FAILURES) {
+  test(`a refresh that fails after a rename keeps the new name: ${what}`, async () => {
+    const one = await open(ANN)
+    const held: (() => void)[] = []
+    line = held
+    failure = down
+    void one.auth.reloadMe()
+    await settle()
+    line = null
+    failure = null
+    assert.equal(await one.auth.renameMe('anna', 'password'), true)
+    await release(held)
+    await pass(300_000)
+    assert.deepEqual([one.me(), one.names], ['anna', ['ann', 'anna']])
+  })
+}
+
+test('a refresh that hangs through a rename still ends, and the next one counts', async () => {
+  const one = await open(ANN)
+  line = []
+  let ended = false
+  void one.auth.reloadMe().then(() => (ended = true))
+  line = null
+  assert.equal(await one.auth.renameMe('anna', 'password'), true)
+  await pass(12_000)
+  assert.deepEqual([one.me(), ended], ['anna', true])
+  cookie = { id: 'id-ann', name: 'annette' }
+  await one.auth.reloadMe()
+  assert.deepEqual(one.names, ['ann', 'anna', 'annette'])
+})
+
+const GUEST_LIST = JSON.stringify([{ name: 'cat', at: '2026-01-01T00:00:00.000Z' }])
+
+for (const [press, name, note] of [
+  ['follow', 'bob', 'not followed: could not reach the server'],
+  ['unfollow', 'cat', 'not unfollowed: could not reach the server']
+] as const) {
+  test(`${press} while the name is unknown touches nothing and says so`, async () => {
+    kept.set('follows', GUEST_LIST)
+    const one = await openHung(ANN)
+    line = []
+    const pressed = one.friends[press](name)
+    await pass(10_050)
+    assert.equal(one.me(), undefined)
+    assert.deepEqual([await pressed, one.note(), kept.get('follows'), follows], [false, note, GUEST_LIST, []])
+  })
+
+  test(`${press} while another tab switches account touches nothing and says so`, async () => {
+    kept.set('follows', GUEST_LIST)
+    const one = await open(ANN)
+    const held: (() => void)[] = []
+    line = held
+    void one.auth.reloadMe()
+    const pressed = one.friends[press](name)
+    void one.auth.askWhoAfresh()
+    held[0]!()
+    await settle()
+    assert.equal(one.me(), undefined)
+    assert.deepEqual([await pressed, one.note(), kept.get('follows'), follows], [false, note, GUEST_LIST, []])
+  })
+
+  test(`${press} waits for a slow name and reaches the account`, async () => {
+    kept.set('follows', GUEST_LIST)
+    const one = await openHung(ANN)
+    const pressed = one.friends[press](name)
+    await pass(5_000)
+    await release(one.first)
+    assert.deepEqual([await pressed, one.note(), kept.get('follows'), follows.length], [true, '', GUEST_LIST, 1])
+  })
+
+  test(`${press} of a guest stays in this browser`, async () => {
+    kept.set('follows', GUEST_LIST)
+    const one = await open(NOBODY)
+    assert.deepEqual([await one.friends[press](name), one.note(), follows], [true, '', []])
+    const names = (JSON.parse(kept.get('follows')!) as { name: string }[]).map((f) => f.name)
+    assert.deepEqual(names, press === 'follow' ? ['bob', 'cat'] : [])
+  })
+}

@@ -132,8 +132,10 @@ export function loadMe(): Promise<void> {
     const again = misses > 0;
     const giveUp = new AbortController();
     let late = false;
+    const renamedSince = () => asked === mine && order <= outdated;
     const miss = (err: unknown) => {
       if (from !== turn || asked !== mine) return;
+      if (renamedSince()) return forgetMisses();
       const answeredMeanwhile = again && misses === 0;
       if (answeredMeanwhile && mayRecover(err)) return;
       if (!late) store.set(meAtom, null);
@@ -153,14 +155,15 @@ export function loadMe(): Promise<void> {
       .then((r) => {
         const known = store.get(meAtom);
         if (from !== turn) return;
+        if (renamedSince()) return forgetMisses();
         if (late ? order <= outdated || login !== lastLogin() : asked !== mine && known !== undefined) return;
         if (known === null && login !== lastLogin()) {
           asked = null;
           return loadMe();
         }
         const back = misses > 0 && r.name !== null;
-        outdated = Math.max(outdated, order);
         setMeInfo(r);
+        outdated = Math.max(outdated, order);
         store.set(meAtom, r.name);
         forgetMisses();
         if (back) for (const run of nameBack) run();

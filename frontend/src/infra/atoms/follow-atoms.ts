@@ -131,10 +131,17 @@ function markPeek(name: string, following: boolean) {
   store.set(peeksAtom, { ...peeks, [name]: { ...had, card: { ...had.card, followers, following } } });
 }
 
+const UNREACHED = 'could not reach the server';
+
 export async function follow(name: string): Promise<boolean> {
   store.set(followNoteAtom, '');
   await loadMe();
-  if (!store.get(meAtom)) return followAsGuest(name);
+  const me = store.get(meAtom);
+  if (me === null) return followAsGuest(name);
+  if (me === undefined) {
+    store.set(followNoteAtom, `not followed: ${UNREACHED}`);
+    return false;
+  }
   try {
     await api.follow(name);
   } catch (err) {
@@ -157,7 +164,12 @@ export async function follow(name: string): Promise<boolean> {
 export async function unfollow(name: string): Promise<boolean> {
   store.set(followNoteAtom, '');
   await loadMe();
-  if (!store.get(meAtom)) return unfollowAsGuest(name);
+  const me = store.get(meAtom);
+  if (me === null) return unfollowAsGuest(name);
+  if (me === undefined) {
+    store.set(followNoteAtom, `not unfollowed: ${UNREACHED}`);
+    return false;
+  }
   try {
     await api.unfollow(name);
   } catch (err) {
