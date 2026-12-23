@@ -46,3 +46,21 @@ test('the phone bar keeps one height and holds the slots of the editor', () => {
   assert.match(bar, /ref=\{startRef\}/);
   assert.match(bar, /ref=\{endRef\}/);
 });
+
+test('the draft mark ends where the phone screen ends', () => {
+  assert.match(bar, /items-center bg-backgroundSecondary pl-0\.5 pr-0\.5/);
+  assert.match(bar, /id="about-edit-draft"\s+aria-hidden\s+className="absolute -right-\[calc\(0\.125rem\+1px\)\]/);
+});
+
+test('the phone bar follows the text size', () => {
+  assert.doesNotMatch(bar, /(?:text|leading|h)-\[[\d.]+px\]/);
+  assert.equal(bar.match(/text-\[0\.9375rem\] font-semibold leading-\[1\.125rem\]/g)?.length, 2);
+  assert.match(bar, /text-\[0\.8125rem\] leading-\[1\.125rem\]/);
+  assert.match(bar, /ref=\{startRef\} className=\{`h-\[calc\(2\.75rem\+2px\)\]/);
+});
+
+test('the phone bar keeps the edit slot after a failed load, and a face waits for a real person', () => {
+  assert.match(bar, /\(state === 'page' \|\| state === 'failed'\) && <EditButton/);
+  assert.match(bar, /\{real && <PhonePicture/);
+  assert.match(bar, /id="profile-line" dir="auto"/);
+});

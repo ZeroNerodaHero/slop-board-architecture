@@ -158,6 +158,7 @@ export function AboutEditor({
   const zoomRef = useRef(1);
   const [preview, setPreview] = useState(false);
   const bar = useAboutBar();
+  const keepNotice = bar?.compact === true;
   const [changed, setChangedState] = useState(Boolean(start.changed));
   const changedRef = useRef(Boolean(start.changed));
   const setChanged = useCallback((next: boolean) => {
@@ -256,7 +257,7 @@ export function AboutEditor({
           const page = await api.saveAboutDraft(name, list.map(wireBlock), at, keptPcols);
           setChanged(page.changed ?? true);
           setUnsaved(false);
-          setStatus('');
+          setStatus((s) => (keepNotice && s !== NOT_SAVED ? s : ''));
           return true;
         } catch {
           setUnsaved(true);
@@ -268,7 +269,7 @@ export function AboutEditor({
       saving.current = run;
       return run;
     },
-    [name, setChanged, setUnsaved]
+    [name, keepNotice, setChanged, setUnsaved]
   );
 
   const flush = useCallback(async () => {
@@ -1631,7 +1632,7 @@ export function AboutEditor({
   const barEnd = compact ? (
     <>
       <span id="about-draft" role="status" className="sr-only">
-        {quiet && sending ? 'saving…' : sayNow}
+        {sayNow}
       </span>
       {doneButton}
     </>
@@ -1753,7 +1754,7 @@ export function AboutEditor({
           onNo={() => setWiping(false)}
         />
       )}
-      {compact && !unsaved && <TextNotice id="about-status-notice" text={status} onClose={() => setStatus('')} />}
+      {compact && status !== NOT_SAVED && <TextNotice id="about-status-notice" text={status} onClose={() => setStatus('')} />}
       {presetError && <NoticeDialog id="about-preset-error" title={presetError} onClose={() => setPresetError('')} />}
       <input ref={pictureInput} id="about-picture-file" type="file" accept="image/*,video/mp4,video/webm" className="hidden" onChange={(e) => void onPicture(e)} />
     </div>
