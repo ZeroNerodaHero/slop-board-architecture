@@ -72,10 +72,18 @@ async fn before_channel(
     Ok(json_lines(&s, &room, me, lines).await)
 }
 
+const AFTER_ALL: &str = "253402300799999-0";
+
 async fn page(s: &ChatState, room: &str, id: Option<&str>) -> Result<Vec<Line>, ApiError> {
     match id {
         Some(id) => older(s, room, &stream_id(id)?).await,
-        None => Ok(crate::chat::latest(s, room).await?),
+        None => {
+            let live = crate::chat::latest(s, room).await?;
+            if live.is_empty() && s.persist {
+                return older(s, room, AFTER_ALL).await;
+            }
+            Ok(live)
+        }
     }
 }
 

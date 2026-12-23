@@ -3531,6 +3531,32 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn a_channel_redis_let_go_of_still_shows_its_kept_lines() {
+        use crate::auth::tests::row;
+
+        let run = std::process::id();
+        let ann = format!("qui{run}");
+        let mut seen = Vec::new();
+        for persist in [true, false] {
+            let rig = rig_of(persist).await;
+            let id = row(&rig.pool, &ann, Some("h")).await;
+            sqlx::query("INSERT INTO groups (name, badge, color, created_by_id) VALUES ($1, 'S', '#ffffff', $2)").bind(&ann).bind(id).execute(&rig.pool).await.unwrap();
+            sqlx::query("INSERT INTO channels (server, name, created_by_id, position, kind, home) VALUES ($1, 'general', $2, 0, 'text', true)").bind(&ann).bind(id).execute(&rig.pool).await.unwrap();
+            let room = format!("{ann}/general");
+            for (line, text) in [("1700000000000-0", "one"), ("1700000000001-0", "two")] {
+                crate::history::store(&rig.pool, &room, line, (&ann, Some(id)), text, None, (None, None), true, &[], None, &[]).await.unwrap();
+            }
+            let (status, _, answer) = latest_of(&rig, &format!("/chat/{room}/before"), None).await;
+            seen.push((status, ids_of(&answer).len()));
+            sqlx::query("DELETE FROM chat_lines WHERE channel = $1").bind(&room).execute(&rig.pool).await.unwrap();
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&ann).execute(&rig.pool).await.unwrap();
+            sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&rig.pool).await.unwrap();
+        }
+        assert_eq!(seen, [(200, 2), (200, 0)]);
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn the_latest_lines_come_over_http_with_the_sockets_rules() {
         use crate::auth::tests::row;
 
