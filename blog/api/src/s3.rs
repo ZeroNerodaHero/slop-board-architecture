@@ -156,24 +156,8 @@ pub async fn ensure(store: &Store) {
             store.endpoint,
             store.bucket
         );
-        loop {
-            match head_bucket(store).await {
-                Ok(status) if (200..300).contains(&status) => {
-                    log::info!("s3: bucket {} is there", store.bucket);
-                    return;
-                }
-                Ok(404) => match create_bucket(store).await {
-                    Ok(()) => {
-                        log::info!("s3: created bucket {}", store.bucket);
-                        return;
-                    }
-                    Err(e) => log::warn!("s3: could not create bucket {}: {e}", store.bucket),
-                },
-                Ok(status) => log::warn!("s3: bucket {} answered {status}", store.bucket),
-                Err(e) => log::warn!("s3 not ready: {e}"),
-            }
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
+        tokio::spawn(set_up(store.clone()));
+        return;
     }
     log::info!("s3: {}, bucket {}", store.endpoint, store.bucket);
     match tokio::time::timeout(OPTIONAL_PROBE, head_bucket(store)).await {
@@ -187,6 +171,27 @@ pub async fn ensure(store: &Store) {
         Ok(Ok(status)) => log::warn!("s3: bucket {} answered {status}", store.bucket),
         Ok(Err(e)) => log::warn!("s3: {e}"),
         Err(_) => log::warn!("s3: no answer in {}ms", OPTIONAL_PROBE.as_millis()),
+    }
+}
+
+async fn set_up(store: Store) {
+    loop {
+        match head_bucket(&store).await {
+            Ok(status) if (200..300).contains(&status) => {
+                log::info!("s3: bucket {} is there", store.bucket);
+                return;
+            }
+            Ok(404) => match create_bucket(&store).await {
+                Ok(()) => {
+                    log::info!("s3: created bucket {}", store.bucket);
+                    return;
+                }
+                Err(e) => log::warn!("s3: could not create bucket {}: {e}", store.bucket),
+            },
+            Ok(status) => log::warn!("s3: bucket {} answered {status}", store.bucket),
+            Err(e) => log::warn!("s3 not ready: {e}"),
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
 }
 
@@ -702,6 +707,50 @@ mod tests {
         assert!(check_key("/a").is_err());
         assert!(check_key("a/").is_err());
         assert!(check_key("").is_err());
+    }
+
+    fn hangs_up(socket: &std::net::TcpListener) -> tokio::task::JoinHandle<()> {
+        let listener = tokio::net::TcpListener::from_std(socket.try_clone().unwrap()).unwrap();
+        tokio::spawn(async move { while listener.accept().await.is_ok() {} })
+    }
+
+    fn empty_storage(socket: std::net::TcpListener) -> tokio::task::JoinHandle<()> {
+        let held = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let answer = move |method: axum::http::Method, uri: axum::http::Uri| async move {
+            let mut held = held.lock().unwrap();
+            let path = uri.path().to_owned();
+            if method == axum::http::Method::PUT && (path == "/nodentity" || held.contains(&"/nodentity".to_owned())) {
+                held.push(path);
+            } else if !held.contains(&path) {
+                return axum::http::StatusCode::NOT_FOUND;
+            }
+            axum::http::StatusCode::OK
+        };
+        let listener = tokio::net::TcpListener::from_std(socket).unwrap();
+        tokio::spawn(async move { axum::serve(listener, axum::Router::new().fallback(answer)).await.unwrap() })
+    }
+
+    #[tokio::test]
+    async fn a_start_without_storage_goes_on_and_picks_it_up_when_it_comes() {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let store = Store { local: true, ..Store::for_test(&format!("http://{}", socket.local_addr().unwrap())) };
+        let down = hangs_up(&socket);
+        tokio::time::timeout(Duration::from_secs(4), ensure(&store)).await.expect("the start waits for storage, so the blog opens no port");
+        assert!(!ready(&store).await);
+        assert!(get(&store, "a.jpg").await.is_err());
+        down.abort();
+        let _ = down.await;
+        let serving = empty_storage(socket);
+        for _ in 0..80 {
+            if ready(&store).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        put(&store, "a.jpg", b"x", "image/jpeg").await.expect("storage is back and nothing made the bucket");
+        assert!(get(&store, "a.jpg").await.unwrap().is_some());
+        serving.abort();
     }
 
     #[tokio::test]
