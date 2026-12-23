@@ -2817,3 +2817,237 @@ test('a copy whose time cannot be told or noted never keeps the editor from open
     assert.equal(calls.filter((c) => c.url.endsWith('/draft')).length, 1);
   }
 });
+
+async function typedOverQueued(change: (two: Awaited<ReturnType<Tab['edit']>>) => void) {
+  const one = await openTab();
+  const old = await one.edit();
+  const saves: (() => void)[] = [];
+  held = saves;
+  old.set(true, 'a', 'one');
+  await wait(5);
+  old.set(true, 'a', 'one', 'two');
+  await wait(5);
+  const [first] = saves.splice(0);
+  const two = await (await openTab()).edit();
+  assert.deepEqual(shownIn(two), ['a', 'one', 'two']);
+  const [second] = saves.splice(0);
+  await wait(5);
+  change(two);
+  await wait(5);
+  first!();
+  await wait(5);
+  await settle();
+  const [queued] = saves.splice(0);
+  return { two, saves, second: second!, queued: queued! };
+}
+
+for (const [what, want] of [
+  ['typed', ['a', 'one', 'two', 'three']],
+  ['discarded', ['a']]
+] as const) {
+  for (const then of ['stays open', 'is closed at once'] as const) {
+    test(`what was ${what} last goes over an older edit another tab sends later, and the tab ${then}`, async () => {
+      const { two, saves, second, queued } = await typedOverQueued((e) => e.set(true, ...want));
+      queued();
+      await wait(5);
+      await settle();
+      assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+      if (then === 'stays open') {
+        held = null;
+        second();
+        await wait(5);
+        await settle();
+        await letGo(saves);
+        assert.equal(two.desk.unsaved, false);
+      } else {
+        held = null;
+        assert.deepEqual(shownIn(await (await openTab()).edit()), [...want]);
+        await settle();
+      }
+      assert.deepEqual(idsOf(draft), [...want]);
+      assert.deepEqual(keptIds(), []);
+    });
+  }
+}
+
+test('a press on retry in another tab after the typing is not gone over', async () => {
+  const { e: old } = await failedEdit('a', 'one');
+  const saves: (() => void)[] = [];
+  held = saves;
+  const two = await (await openTab()).edit();
+  two.set(true, 'a', 'one', 'two');
+  await wait(5);
+  held = null;
+  assert.equal(await old.desk.flush(), true);
+  assert.deepEqual(idsOf(draft), ['a', 'one']);
+  await letGo(saves);
+  assert.deepEqual(idsOf(draft), ['a', 'one']);
+  assert.equal(two.desk.unsaved, true);
+  assert.equal(await two.desk.flush(), true);
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+});
+
+test('what another device saved after the typing is not gone over, also behind an older edit of this one', async () => {
+  const { two, second, queued } = await typedOverQueued((e) => e.set(true, 'a', 'one', 'two', 'three'));
+  queued();
+  await wait(5);
+  draft = doc('a', 'theirs');
+  setMark('phone-1');
+  held = null;
+  second();
+  await wait(5);
+  await settle();
+  assert.deepEqual(idsOf(draft), ['a', 'theirs']);
+  assert.equal(two.desk.unsaved, true);
+  assert.deepEqual(shownIn(await (await openTab()).edit()), ['a', 'theirs']);
+});
+
+test('an older edit kept again after a newer one was saved is not taken for the last one typed', async () => {
+  const one = await (await openTab()).edit();
+  const saves: (() => void)[] = [];
+  held = saves;
+  one.set(true, 'a', 'one');
+  await wait(5);
+  one.set(true, 'a', 'one', 'two');
+  await wait(5);
+  const [first] = saves.splice(0);
+  const two = await (await openTab()).edit();
+  await letGo(saves);
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+  const drafts: (() => void)[] = [];
+  reads = drafts;
+  const third = await openTab();
+  const again = third.edit();
+  await settle();
+  reads = null;
+  held = null;
+  two.set(true, 'a', 'one', 'two', 'three');
+  await wait(5);
+  await settle();
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two', 'three']);
+  held = saves;
+  first!();
+  await wait(5);
+  await settle();
+  assert.deepEqual(keptIds().map(([, ids]) => ids), [['a', 'one', 'two']]);
+  held = null;
+  await letGo(drafts);
+  assert.deepEqual(shownIn(await again), ['a', 'one', 'two', 'three']);
+  await letGo(saves);
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two', 'three']);
+});
+
+test('a press that waits for a save of its own is not gone over by what another tab typed before it', async () => {
+  const old = await (await openTab()).edit();
+  const saves: (() => void)[] = [];
+  held = saves;
+  old.set(true, 'a', 'one');
+  await wait(5);
+  old.set(true, 'a', 'one', 'two');
+  await wait(5);
+  const [first] = saves.splice(0);
+  const other = await openTab();
+  const two = await other.edit();
+  const [second] = saves.splice(0);
+  await wait(5);
+  two.set(true, 'a', 'three');
+  await wait(5);
+  first!();
+  await wait(5);
+  await settle();
+  const pressed = old.desk.flush();
+  held = null;
+  await letGo(saves.splice(0));
+  assert.equal(await pressed, true);
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+  second!();
+  await wait(5);
+  await settle();
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+  assert.equal(two.desk.unsaved, true);
+  await other.hide();
+  assert.deepEqual(shownIn(await (await openTab()).edit()), ['a', 'one', 'two']);
+});
+
+for (const how of ['presses retry', 'types'] as const) {
+  test(`who ${how} after the clock was set back is not gone over by what another tab typed before`, async () => {
+    const real = Date.now;
+    try {
+      const two = await (await openTab()).edit();
+      const { e: old } = await failedEdit('a', 'one');
+      const saves: (() => void)[] = [];
+      held = saves;
+      two.set(true, 'a', 'two');
+      await wait(5);
+      Date.now = () => real() - 60_000;
+      held = null;
+      if (how === 'types') old.set(true, 'a', 'one', 'more');
+      assert.equal(await old.desk.flush(), true);
+      const want = how === 'types' ? ['a', 'one', 'more'] : ['a', 'one'];
+      assert.deepEqual(idsOf(draft), want);
+      await letGo(saves);
+      assert.deepEqual(idsOf(draft), want);
+      assert.equal(two.desk.unsaved, true);
+      Date.now = () => real() + 1000;
+      assert.deepEqual(shownIn(await (await openTab()).edit()), want);
+      await settle();
+      assert.deepEqual(idsOf(draft), want);
+    } finally {
+      Date.now = real;
+    }
+  });
+}
+
+test('a picture that lands after its editor was left is not gone over by the copy that editor was opened from', async () => {
+  const { tab, e: old } = await failedEdit('a', 'one');
+  const copy = disk.get('about-edit:id-ann:3')!;
+  const two = await (await openTab()).edit();
+  await settle();
+  assert.deepEqual(idsOf(draft), ['a', 'one']);
+  await wait(5);
+  let landed: (got: { file: number } | null) => void = () => undefined;
+  const part = { file: 7 };
+  const run = two.desk.carry('one', () => new Promise((done) => (landed = done)));
+  two.close();
+  await settle();
+  landed(part);
+  await run;
+  await settle();
+  assert.equal(draft!.blocks[1]!.file, 7);
+  old.close();
+  await tab.hide();
+  disk.set('about-edit:id-ann:3', copy);
+  await settle();
+  const back = await (await openTab()).edit();
+  assert.equal(back.desk.latest.current[1]!.file, 7);
+  await settle();
+  assert.equal(draft!.blocks[1]!.file, 7);
+});
+
+test('what is typed after publish was pressed in another tab stays, however late that publish goes out', async () => {
+  const one = await openTab();
+  const old = await one.edit();
+  const saves: (() => void)[] = [];
+  held = saves;
+  old.set(true, 'a', 'one');
+  await wait(5);
+  const two = await (await openTab()).edit();
+  await wait(5);
+  const [first, second] = saves.splice(0);
+  const pressed = old.desk.flush(true);
+  await wait(5);
+  two.set(true, 'a', 'one', 'two');
+  await wait(5);
+  first!();
+  assert.equal(await pressed, true);
+  held = null;
+  await old.desk.goLive((screen, turn) => apiPublish(screen, turn) as never);
+  assert.deepEqual(idsOf(live), ['a', 'one']);
+  second!();
+  await wait(5);
+  await settle();
+  await letGo(saves);
+  assert.equal(two.desk.unsaved, false);
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+  assert.deepEqual(idsOf(live), ['a', 'one']);
+});

@@ -9,6 +9,7 @@ const FOUND = 'about-edit-found';
 const LEAVING = 'about-edit-leaving';
 const SENT_PREFIX = 'about-sent:';
 const SENT_DESKS = 50;
+const SENT_TIMES = 100;
 const OLDER_LEAVING = 'about-kept-leaving';
 const KEPT_DAYS = 30;
 const KEPT_MS = KEPT_DAYS * 86_400_000;
@@ -139,12 +140,53 @@ export function sentFrom(id: string): Record<string, number> {
   }
 }
 
-export function noteSent(id: string, desk: string, n: number): void {
+const isTimed = (row: unknown): row is [string, number, number] => Array.isArray(row) && typeof row[0] === 'string' && Number.isSafeInteger(row[1]) && typeof row[2] === 'number';
+
+function sentTimes(id: string): [string, number, number][] {
+  try {
+    const times = rawIn(SENT_PREFIX + id)?.times;
+    return Array.isArray(times) ? times.filter(isTimed) : [];
+  } catch {
+    return [];
+  }
+}
+
+export const mostOf = (...all: Record<string, number>[]): Record<string, number> => {
+  const most: Record<string, number> = {};
+  for (const own of all) for (const [desk, n] of Object.entries(own)) most[desk] = Math.max(most[desk] ?? 0, n);
+  return most;
+};
+
+export function sentBefore(id: string, at: number, own: Record<string, number>): Record<string, number> {
+  const others = sentTimes(id).filter(([desk, n]) => n > (own[desk] ?? 0));
+  return others.some(([, , typed]) => typed > at) ? own : mostOf(own, ...others.map(([desk, n]) => ({ [desk]: n })));
+}
+
+export function noteSent(id: string, desk: string, n: number, typed: number): void {
   try {
     const { [desk]: _, ...rest } = sentFrom(id);
     const own = Object.fromEntries([...Object.entries(rest), [desk, n]].slice(-SENT_DESKS));
-    localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ at: Date.now(), own }));
+    localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ at: Date.now(), own, times: [...sentTimes(id), [desk, n, typed]].slice(-SENT_TIMES) }));
   } catch {}
+}
+
+export function notePress(id: string, desk: string, at: number): void {
+  try {
+    const raw = rawIn(SENT_PREFIX + id);
+    const times = sentTimes(id);
+    const last = times.findLastIndex(([key]) => key === desk);
+    if (raw && last >= 0) localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ ...raw, times: times.map((row, i) => (i === last ? [desk, row[1], Math.max(row[2], at)] : row)) }));
+  } catch {}
+}
+
+export function afterKept(id: string): number {
+  const now = Date.now();
+  try {
+    const typed = rawIn(keyOf(id))?.at;
+    return typeof typed === 'number' ? Math.max(now, typed + 1) : now;
+  } catch {
+    return now;
+  }
 }
 
 function madeOn(raw: Raw): MadeOn | null {
@@ -171,11 +213,13 @@ function editIn(key: string): KeptCopy | null {
 
 export function keptOf(id: string, name: string): KeptCopy[] {
   const rank = (key: string) => [`${OLDER_PREFIX}${id}:${name}`, `${OLDER_PREFIX}${id}:`, keyOf(id)].indexOf(key);
+  const known = (edit: KeptCopy) => (edit.key === keyOf(id) && edit.dated ? { ...edit, own: sentBefore(id, edit.at, edit.own) } : edit);
   try {
     const all = keptKeys().filter((key) => isOf(key, id));
     return all
       .map(editIn)
       .filter((edit) => edit !== null)
+      .map(known)
       .sort((a, b) => b.at - a.at || rank(b.key) - rank(a.key));
   } catch {
     return [];
