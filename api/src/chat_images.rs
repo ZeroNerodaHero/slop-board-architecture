@@ -243,8 +243,7 @@ async fn new_thumb(s: &AppState, id: Uuid, original: &[u8], side: u32) -> Option
     let key = thumb_key(id, side);
     let Ok(Ok(turn)) = tokio::time::timeout(THUMB_WAIT, THUMBS.acquire()).await else { return None };
     let source = original.to_vec();
-    let drawn = tokio::task::spawn_blocking(move || draw_thumb(&source, side)).await;
-    drop(turn);
+    let drawn = crate::encoding::holding(turn, move || draw_thumb(&source, side)).await;
     let drawn = match drawn {
         Ok(Ok(drawn)) => drawn?,
         Ok(Err(why)) => {

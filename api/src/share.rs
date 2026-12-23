@@ -1562,7 +1562,7 @@ where
     if let Some(hit) = kept_card(asked, &spot) {
         return hit;
     }
-    let Ok(Ok(_turn)) = tokio::time::timeout(RENDER_WAIT, RENDERING.acquire()).await else {
+    let Ok(Ok(turn)) = tokio::time::timeout(RENDER_WAIT, RENDERING.acquire()).await else {
         return stand_in(&spot.stand);
     };
     if let Some(card) = recall(&spot.key) {
@@ -1574,12 +1574,12 @@ where
         }
     }
     let format = spot.format;
-    match tokio::task::spawn_blocking(move || make().and_then(|img| encode(&img, format))).await {
-        Ok(Ok(card)) if spot.whole => {
+    match tokio::task::spawn_blocking(move || make().and_then(|img| encode(&img, format)).map(|card| (card, turn))).await {
+        Ok(Ok((card, _turn))) if spot.whole => {
             keep(spot.key.clone(), spot.stand.clone(), card.clone());
             card_out(&spot.key, &card, spot.cache)
         }
-        Ok(Ok(card)) => card_out(&format!("{}:partial", spot.key), &card, STAND_IN_CACHE),
+        Ok(Ok((card, _turn))) => card_out(&format!("{}:partial", spot.key), &card, STAND_IN_CACHE),
         Ok(Err(e)) => {
             log::error!("share card {}: {e}", spot.key);
             stand_in(&spot.stand)
