@@ -19,10 +19,22 @@ import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
-const GHOST = 'h-9 w-9 border-transparent bg-transparent text-textSecondary hover:border-transparent hover:bg-backgroundTertiary hover:text-textPrimary';
+export const GHOST = 'h-9 w-9 border-transparent bg-transparent text-textSecondary hover:border-transparent hover:bg-backgroundTertiary hover:text-textPrimary';
 const PICTURE =
   'relative flex size-8 shrink-0 rounded-avatar transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100';
+const PHONE_PICTURE =
+  'flex size-11 shrink-0 items-center justify-center rounded-avatar focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue';
+export const BELL = cn(GHOST, '[&>span]:right-[3px] [&>span]:top-[3px] [&>svg]:size-[18px]');
 const CHOICE_WORD: Record<PresenceChoice, string> = { online: 'online', dnd: 'do not disturb', invisible: 'appear offline' };
+
+export function PhonePicture({ name, version, presence, labelled = false }: { name: string; version: number | null; presence?: Presence; labelled?: boolean }) {
+  return (
+    <span className="relative flex shrink-0">
+      <Face name={name} version={version} className="size-9 text-base" />
+      {presence && <PresenceSquare status={presence} labelled={labelled} className="border-backgroundSecondary" />}
+    </span>
+  );
+}
 
 function PictureFace({ name, version, presence }: { name: string; version: number | null; presence?: Presence }) {
   return (
@@ -33,7 +45,7 @@ function PictureFace({ name, version, presence }: { name: string; version: numbe
   );
 }
 
-function MyPicture({ name, avatar }: { name: string; avatar: number | null }) {
+export function MyPicture({ name, avatar, phone = false }: { name: string; avatar: number | null; phone?: boolean }) {
   const custom = useAtomValue(myCustomAvatarAtom);
   const presence = useAtomValue(myPresenceAtom);
   const choice = useAtomValue(presenceChoiceAtom);
@@ -79,10 +91,10 @@ function MyPicture({ name, avatar }: { name: string; avatar: number | null }) {
         tipText={`you · ${PRESENCE_WORD[presence]}`}
         fromLeft
         items={items}
-        className={PICTURE}
+        className={phone ? PHONE_PICTURE : PICTURE}
         menuClassName="min-w-48"
       >
-        <PictureFace name={name} version={avatar} presence={presence} />
+        {phone ? <PhonePicture name={name} version={avatar} presence={presence} /> : <PictureFace name={name} version={avatar} presence={presence} />}
       </MenuButton>
       {picking && <AvatarDialog name={name} version={avatar} custom={custom} onClose={() => setPicking(false)} />}
       {notice && <NoticeDialog id="profile-status-error" {...noticeParts(notice)} onClose={() => setNotice('')} />}
@@ -214,7 +226,7 @@ export function ProfileHeader(props: ProfileHeaderProps) {
       <div>{editing && <div ref={startRef} className="flex h-[38px] min-w-[164px]" />}</div>
       <div className="flex items-center justify-end gap-2">
         <span className={cn('flex shrink-0', mine === undefined && 'invisible')}>
-          <NotificationsBell className={cn(GHOST, '[&>span]:right-[3px] [&>span]:top-[3px] [&>svg]:size-[18px]')} />
+          <NotificationsBell className={BELL} />
         </span>
         {editing && <div ref={endRef} className="flex h-9 min-w-[215px] bubble:min-w-[219px] shrink-0 justify-end gap-2" />}
         {mine && !editing && <EditButton state={state} pending={pending} onEdit={onEdit} focus={edited} />}

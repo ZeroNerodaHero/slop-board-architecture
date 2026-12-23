@@ -1,9 +1,9 @@
-import { RiPencilLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
 import { PhoneProfile, PhoneProfileLoading, ProfileEmpty } from '@/app/profile/PhoneProfile';
+import { PhoneProfileBar } from '@/app/profile/PhoneProfileBar';
 import { ProfileHeader } from '@/app/profile/ProfileHeader';
 import { type AboutPage, shownBlocks } from '@/infra/about-blocks';
 import { api, isMissingPage } from '@/infra/api';
@@ -18,9 +18,7 @@ import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { NoSuchUser } from '@/shared-components/NoSuchUser';
 import { PageFrame } from '@/shared-components/PageFrame';
-import { PhoneBar } from '@/shared-components/PhoneBar';
 import { useProfileCard } from '@/shared-components/ProfilePopup';
-import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'gone' } | { kind: 'failed' };
@@ -56,19 +54,14 @@ function PhoneBody({ name, mine, editing, page, children }: { name: string; mine
   const peek = useProfileCard(name);
   if (!peek.card && !peek.failed && !peek.gone && !editing) return <PhoneProfileLoading />;
   return (
-    <PhoneProfile
-      name={name}
-      mine={mine}
-      editing={editing}
-      peek={peek}
-      avatar={peek.card?.avatar ?? page.avatar}
-      joined={page.joined}
-      followers={page.followers}
-      socials={page.socials}
-    >
+    <PhoneProfile name={name} mine={mine} editing={editing} peek={peek} joined={page.joined} followers={page.followers}>
       {children}
     </PhoneProfile>
   );
+}
+
+function withoutSocials(page: AboutPage): AboutPage {
+  return { ...page, socials: { ...page.socials, links: [] } };
 }
 
 function Nothing({ name, avatar }: { name: string; avatar: number | null }) {
@@ -86,7 +79,6 @@ function Loaded({
   mine,
   editing,
   setEditing,
-  pending,
   setPending,
   onPage
 }: {
@@ -95,42 +87,13 @@ function Loaded({
   mine: boolean;
   editing: boolean;
   setEditing: (on: boolean) => void;
-  pending: boolean;
   setPending: (on: boolean) => void;
   onPage: (page: AboutPage) => void;
 }) {
   const mobile = useIsMobile();
-  const editRef = useRef<HTMLButtonElement | null>(null);
-  const wasEditing = useRef(editing);
-  useEffect(() => {
-    if (wasEditing.current && !editing) editRef.current?.focus();
-    wasEditing.current = editing;
-  }, [editing]);
   if (!mine && shownBlocks(page.blocks, page.socials.links.length).length === 0) return mobile ? <ProfileEmpty /> : <Nothing name={name} avatar={page.avatar} />;
   return (
-    <>
-      {mobile && mine && !editing && (
-        <div className="flex justify-end pb-3">
-          <Tooltip content={pending ? 'draft not published' : null}>
-            <Button
-              id="about-edit"
-              ref={editRef}
-              size="sm"
-              className="relative gap-1.5"
-              aria-label={pending ? 'edit about, draft waiting' : 'edit about'}
-              onClick={() => setEditing(true)}
-            >
-              <RiPencilLine size={14} aria-hidden />
-              edit about
-              {pending && (
-                <span id="about-edit-draft" aria-hidden className="absolute -right-1 -top-1 size-2.5 rounded-control border-2 border-background bg-amber-400" />
-              )}
-            </Button>
-          </Tooltip>
-        </div>
-      )}
-      <About name={name} start={page} edit={mine} editing={mine && editing} onEditing={setEditing} onPending={setPending} onPage={onPage} id={`profile-${name}`} />
-    </>
+    <About name={name} start={page} edit={mine} editing={mine && editing} onEditing={setEditing} onPending={setPending} onPage={onPage} id={`profile-${name}`} />
   );
 }
 
@@ -145,7 +108,7 @@ function Body({ name }: { name: string }) {
   const [start, setStart] = useState<HTMLElement | null>(null);
   const [end, setEnd] = useState<HTMLElement | null>(null);
   const [note, setNote] = useState<HTMLElement | null>(null);
-  const bar = useMemo(() => ({ start, end, note, compact: false }), [start, end, note]);
+  const bar = useMemo(() => ({ start, end, note, compact: mobile }), [start, end, note, mobile]);
   const [wasMine, setWasMine] = useState(mine);
   if (wasMine !== mine) {
     setWasMine(mine);
@@ -159,9 +122,19 @@ function Body({ name }: { name: string }) {
       titleId="profile-title"
       wide
       phoneBar={
-        <PhoneBar back={back}>
-          <span className="ml-auto font-code text-[10.5px] text-textTertiary">{mine ? 'your profile' : 'profile'}</span>
-        </PhoneBar>
+        <PhoneProfileBar
+          name={name}
+          back={back}
+          state={load.kind}
+          known={me !== undefined}
+          mine={mine}
+          avatar={load.kind === 'page' ? load.page.avatar : null}
+          pending={pending}
+          editing={editing && mine}
+          onEdit={() => setEditing(true)}
+          startRef={setStart}
+          endRef={setEnd}
+        />
       }
       deskBar={
         <ProfileHeader
@@ -192,11 +165,21 @@ function Body({ name }: { name: string }) {
             me !== undefined &&
             (mobile ? (
               <PhoneBody key={String(mine)} name={name} mine={mine} editing={editing && mine} page={load.page}>
-                <Loaded name={name} page={load.page} mine={mine} editing={editing && mine} setEditing={setEditing} pending={pending} setPending={setPending} onPage={published} />
+                <AboutBar value={bar}>
+                  <Loaded
+                    name={name}
+                    page={mine ? load.page : withoutSocials(load.page)}
+                    mine={mine}
+                    editing={editing && mine}
+                    setEditing={setEditing}
+                    setPending={setPending}
+                    onPage={published}
+                  />
+                </AboutBar>
               </PhoneBody>
             ) : (
               <AboutBar key={String(mine)} value={bar}>
-                <Loaded name={name} page={load.page} mine={mine} editing={editing && mine} setEditing={setEditing} pending={pending} setPending={setPending} onPage={published} />
+                <Loaded name={name} page={load.page} mine={mine} editing={editing && mine} setEditing={setEditing} setPending={setPending} onPage={published} />
               </AboutBar>
             ))}
           {load.kind === 'gone' && <NoSuchUser id="profile-gone" />}

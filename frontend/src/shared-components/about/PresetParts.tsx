@@ -96,7 +96,6 @@ export function SplitPublish({
   onSave,
   name,
   meta,
-  compact = false,
   caret,
   items,
   className,
@@ -107,7 +106,6 @@ export function SplitPublish({
   onSave: (i: number) => void;
   name: string;
   meta: PageMeta;
-  compact?: boolean;
   caret?: string;
   items?: MenuItem[];
   className?: string;
@@ -126,7 +124,7 @@ export function SplitPublish({
         className={splitSide(
           buttonClassName(
             'primary',
-            cn('relative -ml-px h-auto min-h-0 w-7 px-0 py-0 border-l-black/20 hover:border-l-black/20 max-md:min-h-0 bubble:w-8', compact && 'w-9 bubble:w-10', caret),
+            cn('relative -ml-px h-auto min-h-0 w-7 px-0 py-0 border-l-black/20 hover:border-l-black/20 max-md:min-h-0 bubble:w-8', caret),
             'sm'
           ),
           'r'
