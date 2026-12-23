@@ -7,13 +7,13 @@ use axum::extract::{FromRequest, OriginalUri, Path, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde_json::json;
-use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::auth::{self, Me};
 use crate::automod::{self, Banned};
 use crate::boards::{self, HeldFile, Poster};
 use crate::chat_videos::{self, RunError, Scratch};
+use crate::encoding::{sender, Line};
 use crate::media::{self, Kind};
 use crate::moderate::{self, Passed, UploadKind};
 use crate::pictures::{self, WEBP};
@@ -42,7 +42,7 @@ const PDFINFO_TIMEOUT: Duration = Duration::from_secs(15);
 const RENDER_TIMEOUT: Duration = Duration::from_secs(60);
 const NAME_MAX: usize = 120;
 
-static PDF_JOBS: Semaphore = Semaphore::const_new(2);
+pub(crate) static PDF_JOBS: Line = Line::of("pdf");
 
 #[derive(Debug, PartialEq)]
 enum Sniffed {
@@ -182,9 +182,9 @@ fn pdf_prepare(bytes: &[u8], render_frames: bool) -> Result<PdfReady, PdfFault> 
     Ok(PdfReady { pages, frames })
 }
 
-async fn pdf_ready(body: Bytes, render_frames: bool) -> Result<PdfReady, ApiError> {
+async fn pdf_ready(body: Bytes, render_frames: bool, sender: &str) -> Result<PdfReady, ApiError> {
     let down = || boards::coded(StatusCode::SERVICE_UNAVAILABLE, PDF_CHECKS_DOWN, "file_checks_down");
-    let job = crate::finish::while_here(PDF_JOBS.acquire()).await.and_then(Result::ok).ok_or_else(down)?;
+    let job = PDF_JOBS.place(sender, body.len()).await?;
     match crate::encoding::holding(job, move || pdf_prepare(&body, render_frames)).await {
         Ok(Ok(ready)) => Ok(ready),
         Ok(Err(PdfFault::Refused(why))) => Err(boards::coded(StatusCode::BAD_REQUEST, why, "bad_file")),
@@ -327,7 +327,7 @@ async fn put_and_record(s: &AppState, claim: &Claim<'_>, file: &HeldFile, sha: &
 }
 
 async fn store_video(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<HeldFile, ApiError> {
-    let ready = chat_videos::process_board(body).await?;
+    let ready = chat_videos::process_board(body, &sender(claim.poster.account, claim.ip)).await?;
     let video_sha = media::sha256_hex(&ready.video);
     let poster_sha = media::sha256_hex(&ready.poster);
     if moderate::known_bad(&s.db, &video_sha).await? || moderate::known_bad(&s.db, &poster_sha).await? {
@@ -408,7 +408,7 @@ async fn store_pdf(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<HeldF
     if moderate::known_bad(&s.db, &sha).await? {
         return Err(refused());
     }
-    let ready = pdf_ready(body.clone(), moderate::enabled()).await?;
+    let ready = pdf_ready(body.clone(), moderate::enabled(), &sender(claim.poster.account, claim.ip)).await?;
     let up = moderate::Upload { kind: UploadKind::BoardPdf, who: claim.poster.account, ip: Some(claim.ip), mime: PDF, key: None, sha: Some(&sha) };
     let passed = moderate::check_frames(s, up, &body, ready.frames).await?;
     refuse_unless_clean(passed)?;
@@ -553,7 +553,7 @@ async fn fetch(s: &AppState, id: Uuid, key: &str, range: Option<(u64, u64)>) -> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn mp4_box(kind: &[u8; 4], inside: &[u8]) -> Vec<u8> {
@@ -563,7 +563,7 @@ mod tests {
         out
     }
 
-    fn mp4() -> Vec<u8> {
+    pub(crate) fn mp4() -> Vec<u8> {
         let mut mvhd = vec![0u8; 20];
         mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
         mvhd[16..20].copy_from_slice(&5000u32.to_be_bytes());
