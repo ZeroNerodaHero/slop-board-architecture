@@ -1,8 +1,11 @@
 import { atom } from 'jotai';
 
 import { api, cleanSearch, type Followed, isMissingPage, messageOf, nameMatches, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, type UserCard } from '@/infra/api';
-import { loadMe, meAtom, onViewerChange } from '@/infra/atoms/auth-atoms';
+import { askAgain } from '@/infra/ask-again';
+import { loadMe, meAtom, onViewerChange, refusedForMs, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { PRESENCE_RANK } from '@/infra/atoms/presence-atoms';
+import { onEvents } from '@/infra/events';
+import { lastLogin } from '@/infra/login-mark';
 import { isValidName } from '@/infra/names';
 import { store } from '@/infra/store';
 import { storedAtom } from '@/infra/stored-atom';
@@ -24,8 +27,11 @@ export const searchQueryAtom = atom('');
 export interface SearchAnswer {
   hits: SearchHit[];
   settled: boolean;
+  failed?: boolean;
 }
 export const searchResultsAtom = atom<SearchAnswer>({ hits: [], settled: true });
+
+const TRIES = 5;
 
 const SEARCH_WAIT_MS = 200;
 const SEARCH_FRESH_MS = 30_000;
@@ -49,33 +55,68 @@ onViewerChange(() => {
 });
 
 let asking: Promise<void> | null = null;
+const followingAgain = askAgain(
+  () => void askFollowing(),
+  () => !!store.get(meAtom) && viewerSure(),
+  TRIES
+);
+const searchAgain = askAgain(
+  () => void search(cleanSearch(store.get(searchQueryAtom))),
+  () => cleanSearch(store.get(searchQueryAtom)) !== '',
+  TRIES
+);
+
+function askNow() {
+  followingAgain.returned();
+  searchAgain.returned();
+}
+
+onEvents((event) => {
+  if (event.type === 'link' && event.phase === 'open') askNow();
+});
+store.sub(viewerUnsureAtom, () => {
+  if (viewerSure()) followingAgain.returned();
+});
 
 export function loadFollowing(): Promise<void> {
   const me = store.get(meAtom);
   if (me === undefined) return Promise.resolve();
   if (me === null) return loadGuestFollowing();
-  if (!asking) {
-    store.set(followingFailedAtom, false);
-    const promise: Promise<void> = api
-      .following()
-      .then((list) => {
-        if (asking !== promise || store.get(meAtom) !== me) return;
-        store.set(loginFollowingAtom, list);
-      })
-      .catch(() => {
-        if (asking !== promise || store.get(meAtom) !== me) return;
-        store.set(followingFailedAtom, true);
-      })
-      .finally(() => {
-        if (asking === promise) asking = null;
-      });
-    asking = promise;
-  }
-  return asking;
+  store.set(followingFailedAtom, false);
+  if (asking) return asking;
+  followingAgain.stop();
+  return askFollowing();
+}
+
+function askFollowing(): Promise<void> {
+  const me = store.get(meAtom);
+  const login = lastLogin();
+  const again = followingAgain.missing();
+  followingAgain.asking();
+  const promise: Promise<void> = api
+    .following(again)
+    .then((list) => {
+      if (asking !== promise || store.get(meAtom) !== me) return;
+      if (login !== lastLogin() || !viewerSure()) throw new Error('login changed');
+      followingAgain.stop();
+      store.set(followingFailedAtom, false);
+      store.set(loginFollowingAtom, list);
+    })
+    .catch((err: unknown) => {
+      if (asking !== promise || store.get(meAtom) !== me) return;
+      store.set(followingFailedAtom, true);
+      if (!followingAgain.missed(err)) followingAgain.stop();
+    })
+    .finally(() => {
+      if (asking === promise) asking = null;
+    });
+  asking = promise;
+  return promise;
 }
 
 export function forgetFollowing() {
   asking = null;
+  followingAgain.stop();
   store.set(loginFollowingAtom, undefined);
   store.set(followingFailedAtom, false);
   store.set(guestAskedAtom, false);
@@ -196,7 +237,7 @@ function order(hits: SearchHit[], q: string): SearchHit[] {
   );
 }
 
-function recall(q: string): boolean {
+function recall(q: string, failed = false): boolean {
   if (!q) {
     store.set(searchResultsAtom, { hits: [], settled: true });
     return true;
@@ -217,7 +258,7 @@ function recall(q: string): boolean {
       break;
     }
   }
-  store.set(searchResultsAtom, { hits: order(hits, q), settled: false });
+  store.set(searchResultsAtom, { hits: order(hits, q), settled: false, failed });
   return false;
 }
 
@@ -225,6 +266,7 @@ export function setSearchQuery(raw: string) {
   store.set(searchQueryAtom, raw);
   window.clearTimeout(searchTimer);
   searchTimer = undefined;
+  searchAgain.stop();
   const q = cleanSearch(raw);
   if (recall(q)) return;
   searchTimer = window.setTimeout(() => void search(q), SEARCH_WAIT_MS);
@@ -232,8 +274,10 @@ export function setSearchQuery(raw: string) {
 
 async function search(q: string): Promise<void> {
   const from = viewer;
+  const again = searchAgain.missing();
+  searchAgain.asking();
   try {
-    const hits = await api.search(q);
+    const hits = await api.search(q, again);
     if (from !== viewer) return;
     const now = Date.now();
     for (const [letters, answer] of answers) {
@@ -241,9 +285,14 @@ async function search(q: string): Promise<void> {
     }
     answers.set(q, { hits, at: now });
     const held = cleanSearch(store.get(searchQueryAtom));
-    if (held === q || !store.get(searchResultsAtom).settled) recall(held);
-  } catch {
-    if (from === viewer && cleanSearch(store.get(searchQueryAtom)) === q) store.set(searchResultsAtom, { hits: [], settled: true });
+    const shown = store.get(searchResultsAtom);
+    if (held === q) searchAgain.stop();
+    if (held === q || !shown.settled) recall(held, held !== q && shown.failed);
+  } catch (err) {
+    const shown = store.get(searchResultsAtom);
+    if (from !== viewer || shown.settled || cleanSearch(store.get(searchQueryAtom)) !== q) return;
+    if (!searchAgain.missed(err)) searchAgain.stop();
+    if (!searchAgain.waiting() || refusedForMs(err) > 0) store.set(searchResultsAtom, { ...shown, failed: true });
   }
 }
 

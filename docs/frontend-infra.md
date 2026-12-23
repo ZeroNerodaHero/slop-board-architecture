@@ -73,7 +73,13 @@ asks again behind it. Search goes to `GET /api/search` a beat after the last let
 (`setSearchQuery`), and what it answered is kept a short while, so letters it has seen, or
 more letters than an answer that was complete, are shown without asking. What the person
 card needs past what its row holds (a chat line's speaker: the word and the status) comes
-from `GET /api/users/:name` when a card shows, kept a short while per name. A guest
+from `GET /api/users/:name` when a card shows, kept a short while per name. An ask for the list
+or a search that fails (cut, 429, 5xx) is not an answer: `ask-again.ts` asks again, five tries in
+all with growing waits, never from a hidden page, for letters that changed or for an account that
+left, and once more when the connection, the network or the focus is back. Until the list is known a
+phone profile keeps the loading shape of its two buttons, and a search says `searching`, then
+`could not load` with `try again` when the tries ran out or the api said to wait. A list asked for
+before the login changed, in this tab or another, is dropped. A guest
 follows too, in this browser alone (the last part of this file): the names are kept here,
 localstorage like the nick, and told to nobody, and how each of them is comes from that
 same profile read, a name each.

@@ -594,13 +594,23 @@ function groupHits(mine: Server[], others: Server[], query: string): Server[] {
 
 export function Results({ side, open, onPick, gap, className }: ListProps & { gap: number; className?: string }) {
   const query = useAtomValue(searchQueryAtom);
-  const { hits, settled } = useAtomValue(searchResultsAtom);
+  const { hits, settled, failed } = useAtomValue(searchResultsAtom);
   const following = useAtomValue(followingAtom);
   const mine = useAtomValue(myServersAtom);
   const others = useAtomValue(publicServersAtom);
   const letters = query.trim().toLowerCase();
   const groups = useMemo(() => groupHits(mine ?? [], others ?? [], letters), [mine, others, letters]);
   if (groups.length === 0 && hits.length === 0) {
+    if (failed) {
+      return (
+        <div id="friends-search-failed" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-3 text-center max-md:py-12">
+          <p className="text-sm text-textSecondary">could not load</p>
+          <Button id="friends-search-retry" size="sm" onClick={() => setSearchQuery(query)}>
+            try again
+          </Button>
+        </div>
+      );
+    }
     return <p className={cn(NOTE, 'text-textTertiary')}>{settled ? 'nothing called that' : 'searching'}</p>;
   }
   const known = new Map((following ?? []).map((f) => [f.name, f] as const));
