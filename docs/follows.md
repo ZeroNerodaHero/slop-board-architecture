@@ -81,7 +81,7 @@ WITH named AS (
 INSERT INTO follows (follower_id, followed_id) SELECT $1, id FROM named ON CONFLICT DO NOTHING RETURNING followed_id
 ```
 
-a row back means it happened, and only then does the fact go to redis. unfollow is `DELETE … RETURNING followed_id`, the same way. `ON DELETE CASCADE` on both sides: no account is deleted today, but a row that goes takes its edges with it rather than leaving them dangling, and a rename onto a free name (`ids.md`) moves that name's edges to the renamer before the free row goes.
+a row back means it happened, and only then does the fact go to redis. unfollow is `DELETE … RETURNING followed_id`, the same way. `ON DELETE CASCADE` on both sides: no account is deleted today, but a row that goes takes its edges with it rather than leaving them dangling, and a rename onto a free name (`ids.md`) moves that name's edges to the renamer before the free row goes. it holds the free row while it does, so a follow of that name waits and lands on the renamer. an unfollow that waited looks the name up once more, so it lands there too.
 
 ## the push
 

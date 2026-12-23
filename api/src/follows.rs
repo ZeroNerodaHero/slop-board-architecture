@@ -164,7 +164,8 @@ async fn unfollow(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> Re
     crate::auth::limit(&s, &format!("rl:follow:name:{}", me.name), CHURN_WINDOW_SECS, CHURN_PER_HOUR, "too many changes. wait an hour").await?;
     if unfollow_named(&s.db, me.id, &name).await? {
         log::info!("{}: unfollows {name}", me.name);
-    } else if let Some(now) = auth::renamed_to(&s.db, &name).await? {
+    } else {
+        let now = auth::renamed_to(&s.db, &name).await?.unwrap_or(name);
         if unfollow_named(&s.db, me.id, &now).await? {
             log::info!("{}: unfollows {now}", me.name);
         }
