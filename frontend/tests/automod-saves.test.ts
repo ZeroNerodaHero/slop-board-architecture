@@ -71,6 +71,7 @@ type Save = { group: string; body: Settings; go: (ok?: boolean) => Promise<void>
 const START: Settings = { enabled: true, mode: 'block', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 5 }
 let kept: Record<string, Settings> = {}
 let saves: Save[] = []
+let slowly: Promise<void> | null = null
 let limits: { ms: number; end: AbortController }[] = []
 
 const ended = AbortSignal.timeout(1)
@@ -89,7 +90,11 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const group = /\/api\/groups\/(\w+)\/automod$/.exec(String(input))?.[1]
   if (!group) return reply({})
-  if (init?.method !== 'PUT') return reply(kept[group])
+  if (init?.method !== 'PUT') {
+    const now = reply(kept[group])
+    await slowly
+    return now
+  }
   const body = JSON.parse(String(init.body)) as Settings
   const ok = await new Promise<boolean>((done, fail) => {
     init?.signal?.addEventListener('abort', () => fail(init.signal?.reason))
@@ -125,6 +130,17 @@ const SAME = { enabled: true, mode: 'block', window: 10, ban: 5 }
 let leave: () => void = nothing
 let show: (server: string) => Promise<void> = async () => undefined
 
+async function open(server: string) {
+  for (const id of Object.keys(seen)) delete seen[id]
+  const root = createRoot(nodeOf('div') as unknown as Element)
+  show = async (to) => {
+    flushSync(() => root.render(createElement(Provider, { store }, createElement(AutomodSection, { server: to }))))
+    await settle()
+  }
+  leave = () => flushSync(() => root.unmount())
+  await show(server)
+}
+
 async function finish(last = false) {
   for (let i = 0; i < 20; i++) {
     await settle()
@@ -140,14 +156,9 @@ beforeEach(async () => {
   saves = []
   limits = []
   store.set(meAtom, 'ann')
+  slowly = null
   store.set(viewerUnsureAtom, false)
-  const root = createRoot(nodeOf('div') as unknown as Element)
-  show = async (server) => {
-    flushSync(() => root.render(createElement(Provider, { store }, createElement(AutomodSection, { server }))))
-    await settle()
-  }
-  leave = () => flushSync(() => root.unmount())
-  await show('one')
+  await open('one')
 })
 afterEach(() => leave())
 
@@ -306,4 +317,117 @@ test('a save that never answers does not hold the next change', async () => {
   assert.deepEqual(saved(), { ...SAME, ban: 6, window: 11 })
   assert.deepEqual(shown(), saved())
   assert.equal(error(), '')
+})
+
+test('coming back while a save runs shows the change and saves the next one with it', async () => {
+  set('automod-ban', 6)
+  await settle()
+  leave()
+  await open('one')
+  assert.deepEqual(shown(), { ...SAME, ban: 6 })
+  set('automod-window', 11)
+  await settle()
+  assert.deepEqual(shown(), { ...SAME, ban: 6, window: 11 })
+  assert.equal(saves.length, 1)
+  await finish()
+  assert.deepEqual(saved(), { ...SAME, ban: 6, window: 11 })
+  assert.deepEqual(shown(), saved())
+  assert.equal(error(), '')
+})
+
+test('changes still waiting when the page closes are kept by a change made after coming back', async () => {
+  set('automod-ban', 6)
+  await settle()
+  set('automod-window', 11)
+  leave()
+  await open('one')
+  assert.deepEqual(shown(), { ...SAME, ban: 6, window: 11 })
+  set('automod-enabled', false)
+  await settle()
+  assert.equal(saves.length, 1)
+  await finish(true)
+  assert.deepEqual(saved(), { ...SAME, enabled: false, ban: 6, window: 11 })
+  assert.deepEqual(shown(), saved())
+})
+
+test('a save that fails after coming back shows what the server has and says so', async () => {
+  set('automod-ban', 6)
+  await settle()
+  leave()
+  await open('one')
+  assert.deepEqual(shown(), { ...SAME, ban: 6 })
+  await saves.shift()!.go(false)
+  assert.deepEqual(shown(), SAME)
+  assert.equal(error(), 'server is down')
+  assert.equal(saves.length, 0)
+})
+
+test('settings asked for before a save ends never replace it', async () => {
+  set('automod-ban', 6)
+  await settle()
+  leave()
+  let answer = nothing as () => void
+  slowly = new Promise((done) => (answer = done))
+  await open('one')
+  await finish()
+  answer()
+  await settle()
+  assert.equal(saved().ban, 6)
+  assert.deepEqual(shown(), saved())
+})
+
+test('coming back after the saves ended asks the server again', async () => {
+  set('automod-ban', 6)
+  await settle()
+  leave()
+  await finish()
+  kept.one = { ...kept.one!, window_minutes: 42 }
+  await open('one')
+  assert.deepEqual(shown(), { ...SAME, ban: 6, window: 42 })
+})
+
+test('another group opened while a save runs has its own settings and saves', async () => {
+  set('automod-ban', 6)
+  await settle()
+  leave()
+  await open('two')
+  assert.deepEqual(shown(), saved('two'))
+  set('automod-window', 98)
+  await settle()
+  assert.deepEqual(saves.map((s) => s.group), ['one', 'two'])
+  await saves.shift()!.go(false)
+  assert.equal(error(), '')
+  await finish()
+  assert.deepEqual(saved('one'), SAME)
+  assert.deepEqual(saved('two'), { ...SAME, mode: 'censor', window: 98 })
+  assert.deepEqual(shown(), saved('two'))
+})
+
+test('another account opening the group never gets the changes of the first', async () => {
+  set('automod-ban', 6)
+  await settle()
+  set('automod-window', 11)
+  leave()
+  store.set(meAtom, 'bob')
+  await open('one')
+  assert.deepEqual(shown(), SAME)
+  await saves.shift()!.go(false)
+  assert.equal(saves.length, 0)
+  assert.equal(error(), '')
+  assert.deepEqual(shown(), SAME)
+})
+
+test('the same account back while its save runs picks its changes up', async () => {
+  set('automod-ban', 6)
+  await settle()
+  leave()
+  store.set(meAtom, null)
+  store.set(meAtom, 'ann')
+  await open('one')
+  set('automod-window', 11)
+  await settle()
+  assert.equal(saves.length, 1)
+  await finish()
+  assert.deepEqual(saved(), { ...SAME, ban: 6, window: 11 })
+  assert.deepEqual(shown(), saved())
 })

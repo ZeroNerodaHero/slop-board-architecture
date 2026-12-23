@@ -51,14 +51,39 @@ export function lengthOf(seconds: number): Length | null {
 }
 
 interface Saves {
+  server: string;
   me: string | null | undefined;
   kept: GroupAutomodSettings | null;
   waiting: Partial<GroupAutomodSettings>;
-  running: boolean;
+  show: ((settings: GroupAutomodSettings, why: string) => void) | null;
 }
+
+const running = new Set<Saves>();
 
 function notYetSent(waiting: Partial<GroupAutomodSettings>, sent: Partial<GroupAutomodSettings>): Partial<GroupAutomodSettings> {
   return Object.fromEntries(Object.entries(waiting).filter(([key, value]) => sent[key as keyof GroupAutomodSettings] !== value));
+}
+
+async function save(mine: Saves, from: GroupAutomodSettings) {
+  let kept = from;
+  let why = '';
+  running.add(mine);
+  while (Object.keys(mine.waiting).length > 0) {
+    await untilViewerSure();
+    if (store.get(meAtom) !== mine.me) break;
+    const sent = mine.waiting;
+    try {
+      kept = await api.putGroupAutomod(mine.server, { ...kept, ...sent }, SAVE_WAIT_MS);
+      mine.kept = kept;
+      mine.waiting = notYetSent(mine.waiting, sent);
+    } catch (err) {
+      if (mine.waiting !== sent) continue;
+      mine.waiting = {};
+      why = whyNotSaved(err);
+    }
+  }
+  running.delete(mine);
+  if (store.get(meAtom) === mine.me) mine.show?.(kept, why);
 }
 
 const wordKey = (w: GroupBannedWord) => w.normalized;
@@ -83,18 +108,24 @@ export function AutomodSection({ server }: { server: string }) {
 
   useEffect(() => {
     let live = true;
-    const mine: Saves = { me, kept: null, waiting: {}, running: false };
+    const mine: Saves = [...running].find((s) => s.server === server && s.me === me) ?? { server, me, kept: null, waiting: {}, show: null };
     saves.current = mine;
-    api.groupAutomod(server).then(
+    mine.show = (got, why) => {
+      setSettings(got);
+      if (why) setError(why);
+    };
+    const known = mine.kept ? Promise.resolve(mine.kept) : api.groupAutomod(server);
+    known.then(
       (got) => {
         if (!live) return;
-        mine.kept = got;
-        setSettings(got);
+        mine.kept ??= got;
+        setSettings({ ...mine.kept, ...mine.waiting });
       },
       () => live && setFailed(true)
     );
     return () => {
       live = false;
+      mine.show = null;
     };
   }, [server, me]);
 
@@ -103,31 +134,7 @@ export function AutomodSection({ server }: { server: string }) {
     if (!mine?.kept) return;
     mine.waiting = { ...mine.waiting, ...part };
     setSettings({ ...mine.kept, ...mine.waiting });
-    if (!mine.running) void save(mine, mine.kept);
-  }
-
-  async function save(mine: Saves, from: GroupAutomodSettings) {
-    let kept = from;
-    let why = '';
-    mine.running = true;
-    while (Object.keys(mine.waiting).length > 0) {
-      await untilViewerSure();
-      if (store.get(meAtom) !== mine.me) break;
-      const sent = mine.waiting;
-      try {
-        kept = await api.putGroupAutomod(server, { ...kept, ...sent }, SAVE_WAIT_MS);
-        mine.kept = kept;
-        mine.waiting = notYetSent(mine.waiting, sent);
-      } catch (err) {
-        if (mine.waiting !== sent) continue;
-        mine.waiting = {};
-        why = whyNotSaved(err);
-      }
-    }
-    mine.running = false;
-    if (saves.current !== mine || store.get(meAtom) !== mine.me) return;
-    setSettings(kept);
-    if (why) setError(why);
+    if (!running.has(mine)) void save(mine, mine.kept);
   }
 
   const term = draft.trim();
