@@ -62,6 +62,8 @@ function followed(name: string, turn: number, log: readonly Move[]): string {
   return now;
 }
 
+export const nameNow = (name: string, turn: number): string => followed(name, turn, renames);
+
 export const takeSeat = (who: string, place: string): Seat => ({ who, place, turn: nextTurn() });
 
 export const seatIs = (seat: Seat, who: string, place: string): boolean => followed(seat.who, seat.turn, renames) === who && followed(seat.place, seat.turn, moves) === place;

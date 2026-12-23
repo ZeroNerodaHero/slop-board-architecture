@@ -1,0 +1,497 @@
+import assert from 'node:assert/strict'
+import { after, beforeEach, test } from 'node:test'
+
+await import('./alias.ts')
+
+type Frame = Record<string, unknown>
+
+const said: { from: string; to: string; text: string }[] = []
+const refused: Frame[] = []
+const slow = new Map<string, number>()
+const spent = new Map<string, number>()
+const quiet = new Map<string, number>()
+let roleSlow = 0
+let ids = 0
+let deaf = false
+let holdAnswers: (() => void)[] | null = null
+let holdRoom: Promise<void> | null = null
+const sockets: Socket[] = []
+
+const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false }
+let channels = ['general', 'slow', 'side']
+const member = (name: string) => ({ name, owner: false, avatar: null, joined: 1, roles: [], ...(quiet.has(name) ? { timeout: Math.round(quiet.get(name)! / 1000) } : {}) })
+const roomNow = () => ({
+  name: 'club', badge: 'clb', color: '#f2cc60', about: '', members: 2, mine: true, owner: false, icon: null, banner: null, member_order: 'name',
+  perms: PERMS, roles: [], channels: channels.map((name) => ({ name, about: '', home: name === 'general', cooldown: slow.get(name) ?? 0, kind: 'text' })),
+  roster: [member('ann'), member('cat')], roster_next: null, holders: {}
+})
+
+class Socket {
+  readyState = 0
+  onopen: (() => void) | null = null
+  onmessage: ((e: { data: string }) => void) | null = null
+  onclose: ((e: { code: number }) => void) | null = null
+  onerror: (() => void) | null = null
+  constructor() {
+    sockets.push(this)
+    setTimeout(() => {
+      this.readyState = 1
+      this.onopen?.()
+    }, 1)
+  }
+  hear(frame: Frame) {
+    if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify(frame) })
+  }
+  answer(frame: Frame) {
+    const from = store.get(meAtom) ?? ''
+    const to = String(frame.topic).split('/').at(-1)!
+    const now = Date.now()
+    const nack = (error: string, wait: number) => {
+      const answer = { type: 'nack', rid: frame.rid, error, wait }
+      refused.push(answer)
+      return () => this.hear(answer)
+    }
+    const out = (quiet.get(from) ?? 0) - now
+    if (out > 0) return nack('timed out', out)
+    const gates = [
+      { key: `cd:${from}`, ms: roleSlow, words: 'cooldown' },
+      { key: `cdc:${to}:${from}`, ms: slow.get(to) ?? 0, words: 'channel cooldown' }
+    ].filter((gate) => gate.ms > 0)
+    const [longest] = gates.map((gate) => ({ ...gate, left: (spent.get(gate.key) ?? 0) - now })).filter((gate) => gate.left > 0).sort((a, b) => b.left - a.left)
+    if (longest) return nack(longest.words, longest.left)
+    for (const gate of gates) spent.set(gate.key, now + gate.ms)
+    const id = `${++ids}-0`
+    said.push({ from, to, text: String(frame.text) })
+    return () => {
+      this.hear({ type: 'ack', rid: frame.rid, id })
+      this.hear({ type: 'message', topic: frame.topic, id, from, text: frame.text, at: 1, verified: true, groups: [], avatar: null, images: [] })
+    }
+  }
+  send(raw: string) {
+    const frame = JSON.parse(raw) as Frame
+    if (frame.type === 'hello') this.hear({ type: 'ready', v: 1, beat: 25_000 })
+    if (frame.type === 'sub') this.hear({ type: 'subbed', rev: frame.rev, topics: frame.topics, refused: [], evicted: [] })
+    if (frame.type !== 'say') return
+    const tell = this.answer(frame)
+    if (holdAnswers) holdAnswers.push(tell)
+    else tell()
+  }
+  close() {
+    if (this.readyState === 3) return
+    this.readyState = 3
+    this.onclose?.({ code: 1006 })
+  }
+}
+
+const uploads: Upload[] = []
+class Upload {
+  upload: { onprogress?: (e: unknown) => void } = {}
+  status = 0
+  responseText = ''
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  open() {}
+  setRequestHeader() {}
+  getResponseHeader() {
+    return null
+  }
+  send() {
+    uploads.push(this)
+  }
+  finish(id: string) {
+    this.status = 201
+    this.responseText = JSON.stringify({ id, duration_ms: 1000 })
+    this.onload?.()
+  }
+}
+
+const target = new EventTarget()
+Object.assign(globalThis, {
+  __BUILD__: 'test',
+  WebSocket: Socket,
+  XMLHttpRequest: Upload,
+  innerHeight: 800,
+  window: Object.assign(target, { innerHeight: 800, location: new URL('http://localhost/'), matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }) }),
+  location: new URL('http://localhost/'),
+  document: Object.assign(new EventTarget(), { visibilityState: 'visible', documentElement: { classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined }, style: { setProperty: () => undefined }, dataset: {} } })
+})
+
+let known: string | null = 'ann'
+let meDown = false
+globalThis.fetch = (async (input: string | URL | Request) => {
+  const path = String(input)
+  if (path.includes('/rt/ticket')) return Response.json({ ticket: 'a'.repeat(32), ttl: 30 })
+  if (path.endsWith('/api/me')) {
+    if (meDown) throw new TypeError('Failed to fetch')
+    return Response.json({ id: '1', name: known, held: [] })
+  }
+  if (/\/groups\/[^/]+\/messages/.test(path)) return Response.json({})
+  if (path.includes('/api/groups/club?')) {
+    const answer = roomNow()
+    await holdRoom
+    return Response.json(answer)
+  }
+  return Response.json([])
+}) as typeof fetch
+
+const { store } = await import('../src/infra/store.ts')
+const { meAtom, reloadMe } = await import('../src/infra/atoms/auth-atoms.ts')
+const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+const { enterRoom, leaveRoom, reloadRoom, roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
+const { startEvents } = await import('../src/infra/events.ts')
+await import('../src/infra/atoms/profile-atoms.ts')
+
+store.set(meAtom, 'ann')
+startEvents()
+
+type Room = ReturnType<typeof serverChat>
+
+const settle = (ms = 20) => new Promise((done) => setTimeout(done, ms))
+const until = async (ok: () => boolean) => {
+  for (let i = 0; i < 400 && !ok(); i++) await settle(10)
+  assert.ok(ok(), 'waited too long')
+}
+const waits = (room: Room) => Math.ceil(Math.max(0, store.get(room.waitAtom) - Date.now()) / 1000)
+const lines = () => said.map((one) => `${one.to}: ${one.text}`)
+const hear = async (change: Frame) => {
+  sockets.at(-1)!.hear({ type: 'group', group: 'club', ...change })
+  await settle()
+}
+const lift = async (who: string) => {
+  quiet.delete(who)
+  if (!deaf) await hear({ what: 'timeout', who, until: null })
+}
+const say = async (room: Room, text: string) => {
+  room.setDraft('')
+  room.setDraft(text)
+  await room.send()
+  await settle()
+}
+const speak = async (room: Room, text: string) => {
+  const before = uploads.length
+  room.attach.addVoice(new Blob(['voice']), 1000)
+  await until(() => uploads.length === before + 1)
+  room.setDraft(text)
+  return { upload: uploads.at(-1)!, going: room.send() }
+}
+
+async function enter(channel = 'general') {
+  enterRoom('club')
+  const room = serverChat('club')
+  room.showChannel(channel)
+  await until(() => store.get(room.phaseAtom) === 'open' && store.get(roomAtom) !== null)
+  await settle()
+  return room
+}
+
+beforeEach(async () => {
+  leaveRoom()
+  await settle(150)
+  for (const map of [slow, spent, quiet]) map.clear()
+  roleSlow = 0
+  deaf = false
+  holdAnswers = null
+  holdRoom = null
+  meDown = false
+  channels = ['general', 'slow', 'side']
+  known = 'ann'
+  store.set(meAtom, 'ann')
+  said.length = 0
+  refused.length = 0
+})
+after(() => {
+  leaveRoom()
+  for (const socket of sockets) socket.close()
+  setTimeout(() => process.exit(process.exitCode ?? 0), 300).unref()
+})
+
+const slowedDown = async () => {
+  slow.set('slow', 60_000)
+  const room = await enter('slow')
+  await say(room, 'one')
+  await say(room, 'two')
+  assert.equal(refused.at(-1)?.error, 'channel cooldown')
+  assert.equal(waits(room), 60)
+  return room
+}
+const timedOut = async (ms = 3_600_000, channel = 'general') => {
+  quiet.set('ann', Date.now() + ms)
+  const room = await enter(channel)
+  await say(room, 'hush')
+  assert.equal(refused.at(-1)?.error, 'timed out')
+  assert.equal(waits(room), Math.ceil(ms / 1000))
+  room.setDraft('')
+  return room
+}
+
+test('a cooldown in one channel leaves the others free', async () => {
+  const room = await slowedDown()
+  room.showChannel('general')
+  assert.equal(waits(room), 0)
+  await say(room, 'hello')
+  assert.deepEqual(lines(), ['slow: one', 'general: hello'])
+  assert.equal(store.get(room.draftAtom), '')
+})
+
+test('a cooldown still counts when its channel is opened again', async () => {
+  const room = await slowedDown()
+  room.showChannel('general')
+  room.showChannel('slow')
+  assert.equal(waits(room), 60)
+  await say(room, 'too soon')
+  assert.deepEqual(lines(), ['slow: one'])
+  assert.equal(refused.length, 1, 'the page holds it without asking')
+})
+
+test('a cooldown answered after moving on stays with the channel the line was for', async () => {
+  slow.set('slow', 60_000)
+  const room = await enter('slow')
+  await say(room, 'one')
+  holdAnswers = []
+  await say(room, 'two')
+  room.showChannel('general')
+  const shook = store.get(room.shakeAtom)
+  for (const tell of holdAnswers.splice(0)) tell()
+  holdAnswers = null
+  await settle()
+  assert.equal(waits(room), 0)
+  assert.equal(store.get(room.shakeAtom), shook)
+  await say(room, 'free')
+  assert.deepEqual(lines(), ['slow: one', 'general: free'])
+  room.showChannel('slow')
+  assert.equal(waits(room), 60)
+  assert.equal(store.get(room.draftAtom), 'two')
+})
+
+test('a renamed channel keeps its wait, and its old name is free', async () => {
+  const room = await slowedDown()
+  channels = ['general', 'calm', 'side']
+  await hear({ what: 'channel_renamed', channel: 'slow', name: 'calm' })
+  assert.equal(store.get(room.channelAtom), 'calm')
+  assert.equal(waits(room), 60)
+  room.showChannel('general')
+  assert.equal(waits(room), 0)
+  room.showChannel('calm')
+  assert.equal(waits(room), 60)
+  room.showChannel('slow')
+  assert.equal(waits(room), 0)
+})
+
+test('a channel deleted and made again does not start with the old wait', async () => {
+  const room = await slowedDown()
+  room.showChannel('general')
+  await hear({ what: 'unchannel', channel: 'slow' })
+  room.showChannel('slow')
+  assert.equal(waits(room), 0)
+})
+
+test('a role cooldown and a timeout hold every channel', async () => {
+  roleSlow = 30_000
+  const room = await enter()
+  await say(room, 'one')
+  await say(room, 'two')
+  assert.equal(refused.at(-1)?.error, 'cooldown')
+  room.showChannel('side')
+  assert.equal(waits(room), 30)
+  leaveRoom()
+  await settle(150)
+  roleSlow = 0
+  const again = await timedOut()
+  again.showChannel('side')
+  assert.equal(waits(again), 3600)
+})
+
+test('three quick lines hold every channel, as before', async () => {
+  const room = await enter()
+  for (const text of ['1', '2', '3', '4']) await say(room, text)
+  assert.equal(said.length, 3)
+  room.showChannel('side')
+  assert.ok(waits(room) > 0)
+})
+
+test('a lifted timeout stops counting and the next line goes out', async () => {
+  const room = await timedOut()
+  await lift('ann')
+  assert.equal(waits(room), 0)
+  await say(room, 'back')
+  assert.deepEqual(lines(), ['general: back'])
+})
+
+test('a timeout lifted for someone else, or one just set, changes nothing here', async () => {
+  const room = await timedOut()
+  await hear({ what: 'timeout', who: 'cat', until: null })
+  await hear({ what: 'timeout', who: 'ann', until: Math.round(quiet.get('ann')! / 1000) })
+  assert.equal(waits(room), 3600)
+})
+
+test('lifting a timeout leaves a cooldown running', async () => {
+  const room = await slowedDown()
+  quiet.set('ann', Date.now() + 3_600_000)
+  room.showChannel('side')
+  await say(room, 'hush')
+  assert.equal(waits(room), 3600)
+  room.showChannel('slow')
+  await lift('ann')
+  assert.equal(waits(room), 60)
+  room.showChannel('general')
+  assert.equal(waits(room), 0)
+})
+
+test('a timeout lifted while the page was cut off stops counting once the room is read again', async () => {
+  const room = await timedOut()
+  deaf = true
+  await reloadRoom()
+  assert.equal(waits(room), 3600, 'still timed out')
+  await lift('ann')
+  assert.equal(waits(room), 3600)
+  await reloadRoom()
+  assert.equal(waits(room), 0)
+})
+
+test('a room read before the timeout does not end it', async () => {
+  const room = await enter()
+  let give = () => {}
+  holdRoom = new Promise((done) => (give = done))
+  const reading = reloadRoom()
+  await settle()
+  quiet.set('ann', Date.now() + 3_600_000)
+  await say(room, 'hush')
+  assert.equal(waits(room), 3600)
+  give()
+  await reading
+  assert.equal(waits(room), 3600)
+})
+
+test('the server still has the last word after a timeout is lifted', async () => {
+  const room = await timedOut()
+  await lift('ann')
+  quiet.set('ann', Date.now() + 120_000)
+  await until(() => store.get(room.draftAtom) === 'hush')
+  await room.send()
+  await settle()
+  assert.ok(waits(room) > 115 && waits(room) <= 120)
+  assert.deepEqual(lines(), [])
+  await until(() => store.get(room.draftAtom) === 'hush')
+})
+
+test('lines held back by a timeout go out at once when it is lifted, in order and once', async () => {
+  const room = await timedOut(9000)
+  const first = await speak(room, 'first')
+  room.showChannel('side')
+  room.showChannel('general')
+  room.showChannel('side')
+  first.upload.finish('v1')
+  await settle(50)
+  assert.deepEqual(lines(), [])
+  room.showChannel('general')
+  const second = await speak(room, 'second')
+  room.showChannel('side')
+  second.upload.finish('v2')
+  await settle(50)
+  assert.deepEqual(lines(), [])
+  await lift('ann')
+  assert.deepEqual(lines(), ['general: first', 'general: second'])
+  await Promise.all([first.going, second.going])
+  await settle(100)
+  assert.deepEqual(lines(), ['general: first', 'general: second'])
+})
+
+test('a line typed right after the lift goes out behind the one held back', async () => {
+  const room = await timedOut(9000)
+  const held = await speak(room, 'held')
+  room.showChannel('side')
+  held.upload.finish('v4')
+  await settle(50)
+  room.showChannel('general')
+  room.setDraft('typed after')
+  quiet.delete('ann')
+  sockets.at(-1)!.hear({ type: 'group', group: 'club', what: 'timeout', who: 'ann', until: null })
+  await room.send()
+  await held.going
+  await settle(50)
+  assert.deepEqual(lines(), ['general: held', 'general: typed after'])
+})
+
+test('a held back line waits for its own channel only', async () => {
+  const room = await enter('slow')
+  slow.set('slow', 2000)
+  await say(room, 'one')
+  await say(room, 'two')
+  assert.equal(waits(room), 2)
+  room.setDraft('')
+  const held = await speak(room, 'held')
+  room.showChannel('general')
+  held.upload.finish('v3')
+  await settle()
+  await say(room, 'free')
+  assert.deepEqual(lines(), ['slow: one', 'general: free'])
+  await held.going
+  await settle()
+  assert.deepEqual(lines(), ['slow: one', 'general: free', 'slow: held'])
+})
+
+for (const [what, next] of [
+  ['switching accounts', 'cat'],
+  ['signing out', null]
+] as const) {
+  test(`after ${what} nobody sees the last account's wait`, async () => {
+    const room = await slowedDown()
+    store.set(meAtom, next)
+    const again = room.join()
+    assert.equal(waits(room), 0)
+    await settle(50)
+    assert.equal(waits(room), 0)
+    if (next) {
+      await until(() => store.get(room.phaseAtom) === 'open')
+      room.setDraft('')
+      await say(room, 'from cat')
+      assert.deepEqual(said.at(-1), { from: 'cat', to: 'slow', text: 'from cat' })
+    }
+    store.set(meAtom, 'ann')
+    const home = room.join()
+    again()
+    await until(() => store.get(room.phaseAtom) === 'open')
+    room.setDraft('')
+    await say(room, 'ann again')
+    assert.ok(waits(room) > 50, 'her own cooldown still runs')
+    assert.deepEqual(said.filter((one) => one.text === 'ann again'), [])
+    home()
+  })
+
+  test(`an answer still on its way at ${what} holds nobody else`, async () => {
+    slow.set('slow', 60_000)
+    const room = await enter('slow')
+    await say(room, 'one')
+    holdAnswers = []
+    await say(room, 'two')
+    store.set(meAtom, next)
+    const again = room.join()
+    for (const tell of holdAnswers.splice(0)) tell()
+    holdAnswers = null
+    await settle(50)
+    assert.equal(waits(room), 0)
+    again()
+  })
+}
+
+test('the wait stays while the page asks who it is, and when that fails', async () => {
+  const room = await slowedDown()
+  store.set(meAtom, undefined)
+  assert.equal(waits(room), 60)
+  meDown = true
+  await reloadMe().catch(() => undefined)
+  await settle(50)
+  if (store.get(meAtom) === null) assert.equal(waits(room), 0)
+  meDown = false
+  store.set(meAtom, 'ann')
+  assert.equal(waits(room), 60)
+})
+
+test('the wait follows its account through a rename', async () => {
+  const room = await slowedDown()
+  await until(() => sockets.at(-1)!.readyState === 1)
+  known = 'anna'
+  sockets.at(-1)!.hear({ type: 'renamed', name: 'ann', to: 'anna' })
+  await until(() => store.get(meAtom) === 'anna')
+  assert.ok(waits(room) > 50)
+})

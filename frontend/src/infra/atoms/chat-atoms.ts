@@ -23,6 +23,7 @@ import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { lockedLine, type SealedState } from '@/infra/shield/dm-logic';
 import { BOX_REST_MS, type BoxedLine, type FailedLine, keepFailed, moveFailed, nextTurn, stillHolds, takeFailed, typedSince } from '@/infra/failed-lines';
 import { holdsKey, keepKey, letGo, newKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
+import { CHANNEL_COOLDOWN, isWriter, movedWait, NO_WAITS, type SendWaits, waitIn, withWait, type Writer } from '@/infra/send-waits';
 import type { SealedMedia } from '@/infra/shield/inner';
 import type { PictureSizes } from '@/infra/picture-size';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
@@ -107,7 +108,7 @@ export const CHAT_TIER = { burst: 3, window: 10_000, words: '3 lines in 10 secon
 
 const NOTICE_WORDS: Record<string, string> = {
   cooldown: 'your role has a cooldown between lines',
-  'channel cooldown': 'this channel has a cooldown between lines',
+  [CHANNEL_COOLDOWN]: 'this channel has a cooldown between lines',
   'timed out': 'you are timed out here',
   'no such line': 'that line is gone, reply not sent',
   'you are banned from this chat': 'you are banned from this chat'
@@ -237,7 +238,8 @@ export class ChatRoom {
   readonly readyIdsAtom = this.attach.readyIdsAtom;
   readonly sendingAtom: PrimitiveAtom<boolean> = atom(false);
   readonly noticeAtom: PrimitiveAtom<ComposerFlash | null> = atom<ComposerFlash | null>(null);
-  readonly waitAtom: PrimitiveAtom<number> = atom(0);
+  private readonly waitsAtom: PrimitiveAtom<SendWaits> = atom<SendWaits>(NO_WAITS);
+  readonly waitAtom: Atom<number> = atom((get) => waitIn(get(this.waitsAtom), this.placeOf(get(this.channelAtom)), get(meAtom)));
   readonly shakeAtom: PrimitiveAtom<number> = atom(0);
   readonly resultsAtom: PrimitiveAtom<ChatLine[] | null> = atom<ChatLine[] | null>(null);
   readonly resultsForAtom: PrimitiveAtom<string> = atom('');
@@ -271,6 +273,7 @@ export class ChatRoom {
   private pressed: Pressed | null = null;
   private carried: Pressed[] = [];
   private parked: Parked[] = [];
+  private resters = new Set<() => void>();
   private recording = false;
   private resting: ReturnType<typeof setTimeout> | null = null;
   private unwatch: (() => void) | null = null;
@@ -396,7 +399,7 @@ export class ChatRoom {
     store.set(this.replyAtom, null);
     store.set(this.flashAtom, null);
     this.clearNotice();
-    store.set(this.waitAtom, 0);
+    store.set(this.waitsAtom, NO_WAITS);
     store.set(this.pendingAtom, []);
     this.me = null;
     this.tails = new Map();
@@ -709,17 +712,29 @@ export class ChatRoom {
       if (!this.live()) return this.notSent(out, 'chat is down, try again', () => void this.send(true));
       if (long) return this.notSent(out, 'too long');
       if (!out.channel) return this.notSent(out);
-      const held = store.get(this.waitAtom) - Date.now();
+      const held = waitIn(store.get(this.waitsAtom), this.placeOf(out.channel), me) - Date.now();
       const wait = held > 0 ? held : this.takeToken();
       if (wait <= 0) return this.post(out, box);
       if (!out.held) {
         this.notSent(out);
-        return this.refuse(wait);
+        return held > 0 ? this.shake() : this.refuse(out, 'slow down', this.placeOf(out.channel), wait);
       }
       if (wait > CHAT_TIER.window) return this.notSent(out, 'slow down');
       out.due = true;
-      await new Promise((done) => setTimeout(done, wait));
+      await this.rest(wait);
     }
+  }
+
+  private rest(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.resters.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      this.resters.add(done);
+    });
   }
 
   private live(): boolean {
@@ -833,7 +848,7 @@ export class ChatRoom {
       if (!lost && answer.error === 'no answer') return;
       if (lost) this.restore(lost, answer.error);
       if (sent.place !== this.placeOf(this.channel) && chatErrorAction(answer.error) === 'hang-up') this.showNotice(answer.error);
-      else this.onError(answer.error, answer.wait, typeof this.me === 'string' ? this.me : null, false);
+      else this.onError(answer.error, answer.wait, typeof this.me === 'string' ? this.me : null, sent);
     });
     if (left) return;
     const line: ChatLine = {
@@ -964,9 +979,24 @@ export class ChatRoom {
     return Math.ceil(((1 - b.tokens) * window) / burst);
   }
 
-  private refuse(wait: number) {
-    store.set(this.waitAtom, Date.now() + wait);
+  private refuse(writer: Writer, error: string, place: string, wait: number) {
+    store.set(this.waitsAtom, withWait(store.get(this.waitsAtom), writer, error, place, Date.now() + wait));
+    if (error !== CHANNEL_COOLDOWN || place === this.placeOf(this.channel)) this.shake();
+  }
+
+  private shake() {
     store.set(this.shakeAtom, store.get(this.shakeAtom) + 1);
+  }
+
+  timeoutEnd(): number {
+    return store.get(this.waitsAtom).timeout;
+  }
+
+  liftTimeout(end = this.timeoutEnd()) {
+    const waits = store.get(this.waitsAtom);
+    if (waits.timeout === 0 || waits.timeout !== end) return;
+    store.set(this.waitsAtom, { ...waits, timeout: 0 });
+    for (const done of this.resters) done();
   }
 
   private connect() {
@@ -983,6 +1013,7 @@ export class ChatRoom {
       const pending = store.get(this.pendingAtom);
       if (pending.length > 0) store.set(this.pendingAtom, pending.filter((line) => line.from === (known ?? '')));
     }
+    if (!isWriter(store.get(this.waitsAtom), known)) store.set(this.waitsAtom, NO_WAITS);
     this.me = known;
     store.set(this.phaseAtom, 'connecting');
     rtPerfBegin(topic, 'mount');
@@ -1159,22 +1190,25 @@ export class ChatRoom {
     if (fresh) this.seedChannels(fresh.pages, fresh);
   }
 
-  private onError(error: string, wait: number | undefined, me: string | null, unmatched = true) {
+  private onError(error: string, wait: number | undefined, me: string | null, sent?: InFlight) {
     const action = chatErrorAction(error);
     const refused = action === 'recheck';
     const gone = action === 'hang-up';
     this.showNotice(NOTICE_WORDS[error] ?? error, refused || gone ? 8000 : 3000);
-    if (error === 'slow down') {
+    const about = sent ?? this.inFlight[0] ?? { who: me ?? '', turn: nextTurn(), place: this.placeOf(this.channel) };
+    const viewer = store.get(meAtom);
+    const mine = isWriter(about, viewer === undefined ? this.me : viewer);
+    if (mine && error === 'slow down') {
       const ms = typeof wait === 'number' && wait > 0 ? wait : CHAT_TIER.window / CHAT_TIER.burst;
       this.bucket = {
         tokens: Math.max(0, 1 - (ms * CHAT_TIER.burst) / CHAT_TIER.window),
         at: Date.now()
       };
-      this.refuse(ms);
+      this.refuse(about, error, about.place, ms);
     }
-    if (error in NOTICE_WORDS && typeof wait === 'number' && wait > 0) this.refuse(wait);
+    if (error in NOTICE_WORDS && typeof wait === 'number' && wait > 0 && mine) this.refuse(about, error, about.place, wait);
     if (
-      unmatched &&
+      !sent &&
       /slow down|cooldown|timed out|banned|chat is (busy|down)|no such line|image rejected|never checked|picture/.test(
         error
       )
@@ -1389,6 +1423,7 @@ export class ChatRoom {
   dropChannel(name: string) {
     this.tails.delete(name);
     this.seams.delete(name);
+    store.set(this.waitsAtom, movedWait(store.get(this.waitsAtom), this.placeOf(name), null));
   }
 
   moveChannelLines(from: string, to: string) {
@@ -1398,6 +1433,7 @@ export class ChatRoom {
     if (tail) this.tails.set(to, tail);
     const [was, place] = [this.placeOf(from), this.placeOf(to)];
     moveFailed(was, place);
+    store.set(this.waitsAtom, movedWait(store.get(this.waitsAtom), was, place));
     for (const sent of [...this.inFlight, ...this.sealedOut]) if (sent.place === was) sent.place = place;
     for (const out of [...this.carried, ...this.parked, this.pressed]) if (out?.channel === from) out.channel = to;
     if (this.back?.place === was) {
