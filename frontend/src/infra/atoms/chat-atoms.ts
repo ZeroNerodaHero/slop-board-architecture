@@ -22,7 +22,7 @@ import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } 
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { lockedLine, type SealedState } from '@/infra/shield/dm-logic';
 import { BOX_REST_MS, type BoxedLine, type FailedLine, keepFailed, moveFailed, nextTurn, stillHolds, takeFailed, typedSince } from '@/infra/failed-lines';
-import { holdsKey, keepKey, letGo, type SendKey, sendKey, takeKey } from '@/infra/send-key';
+import { holdsKey, keepKey, letGo, newKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import type { SealedMedia } from '@/infra/shield/inner';
 import type { PictureSizes } from '@/infra/picture-size';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
@@ -876,8 +876,7 @@ export class ChatRoom {
     const place = this.placeOf(out.channel);
     const last = this.tailOf(out.channel).findLast((line) => !line.sealed);
     const sign = signOf(who, place, box);
-    if (out.key) keepKey(this.key, sign, out.key);
-    const sent = { ...box, text: trimBlankLines(box.text), key, who, place, turn: out.turn, after: store.get(this.loadedAtom) ? (last?.id ?? '0-0') : null, sending: sendKey(this.key, sign) };
+    const sent = { ...box, text: trimBlankLines(box.text), key, who, place, turn: out.turn, after: store.get(this.loadedAtom) ? (last?.id ?? '0-0') : null, sending: out.key ? ownKey(out.key) : newKey(this.key, sign) };
     if (!out.held) this.liftPressed(out);
     return sent;
   }

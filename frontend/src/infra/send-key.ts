@@ -13,10 +13,17 @@ export function sendKey(place: string, what: unknown, keptMs = Infinity): SendKe
   const sign = JSON.stringify(what);
   const lost = (lostIn.get(place) ?? []).filter((one) => one.until > Date.now());
   const at = lost.findIndex((one) => one.sign === sign);
-  const again = at >= 0 ? lost.splice(at, 1)[0]! : null;
-  if (again) lostIn.set(place, lost);
-  const older = again ? [] : [...lost];
-  const key = again?.key ?? crypto.randomUUID();
+  if (at < 0) return newKey(place, what, keptMs);
+  const [again] = lost.splice(at, 1);
+  lostIn.set(place, lost);
+  return holdKey(place, sign, again!.key, [], keptMs);
+}
+
+export function newKey(place: string, what: unknown, keptMs = Infinity): SendKey {
+  return holdKey(place, JSON.stringify(what), crypto.randomUUID(), [...(lostIn.get(place) ?? [])], keptMs);
+}
+
+function holdKey(place: string, sign: string, key: string, older: unknown[], keptMs: number): SendKey {
   let open = true;
   const close = () => {
     const was = open;
