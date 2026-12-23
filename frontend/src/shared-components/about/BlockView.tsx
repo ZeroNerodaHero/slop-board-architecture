@@ -151,7 +151,8 @@ function Shell({
   children,
   pad = true,
   fit,
-  guide = false
+  guide = false,
+  className
 }: {
   b: AboutBlock;
   name: string;
@@ -159,6 +160,7 @@ function Shell({
   pad?: boolean;
   fit?: TextFit;
   guide?: boolean;
+  className?: string;
 }) {
   const paint = look(b, b.fill !== 'none', b.fill === 'card');
   const style: CSSProperties =
@@ -179,7 +181,8 @@ function Shell({
         b.fill === 'image' && b.bg === 0 && 'border-primaryStroke bg-backgroundTertiary',
         pad && b.fill !== 'none' && !fit && 'p-3',
         fit?.className,
-        paint.className
+        paint.className,
+        className
       )}
     >
       {guide && fit && (
@@ -698,21 +701,25 @@ function Stats({ b, name, meta }: { b: AboutBlock; name: string; meta: PageMeta 
   const joined = joinedWord(meta.joined);
   if (joined) figures.push([joined, 'joined']);
   return (
-    <Shell b={b} name={name}>
-      <dl className={cn('flex min-h-0 flex-1 flex-wrap items-center gap-x-6 gap-y-2', JUSTIFY[b.align])}>
-        {figures.map(([value, word]) => (
-          <div key={word} className="flex min-w-0 flex-col">
-            <dt className="order-2 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-textTertiary">{word}</dt>
-            <dd className="order-1 whitespace-nowrap text-xl font-extrabold tabular-nums text-textPrimary">{value}</dd>
+    <div className="h-full min-w-0 md:max-xl:[container-type:inline-size]">
+      <Shell b={b} name={name} className={b.fill === 'none' ? undefined : 'md:max-xl:px-[min(12px,max(6cqw,17cqw_-_7.5px))]'}>
+        <dl className={cn('flex min-h-0 flex-1 flex-wrap items-center gap-x-6 gap-y-2', JUSTIFY[b.align])}>
+          {figures.map(([value, word]) => (
+            <div key={word} className="flex min-w-0 flex-col">
+              <dt className="order-2 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-textTertiary md:max-xl:text-[length:min(10px,13cqw)]">
+                {word}
+              </dt>
+              <dd className="order-1 whitespace-nowrap text-xl font-extrabold tabular-nums text-textPrimary md:max-xl:text-[length:min(1.25rem,17cqw)]">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        {b.socials && meta.socials.links.length > 0 && (
+          <div className={cn('flex', JUSTIFY[b.align])}>
+            <Chips name={name} meta={meta} />
           </div>
-        ))}
-      </dl>
-      {b.socials && meta.socials.links.length > 0 && (
-        <div className={cn('flex', JUSTIFY[b.align])}>
-          <Chips name={name} meta={meta} />
-        </div>
-      )}
-    </Shell>
+        )}
+      </Shell>
+    </div>
   );
 }
 
