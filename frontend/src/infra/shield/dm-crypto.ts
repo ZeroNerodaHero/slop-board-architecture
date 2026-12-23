@@ -121,9 +121,11 @@ async function takeKeys(name: string, keys: { me: unknown; them: unknown }) {
 }
 
 async function remember(name: string, id: number, at: number, mid: string, inner: Inner | null) {
+  const same = accountStays();
   const signer = shieldSigner();
   if (!signer) return;
   const book = await seenBook(signer.userId);
+  if (!same()) return;
   seenAdd(book, mid, id);
   void keepSeen(signer.userId, book);
   const place = placeOf(name);
@@ -156,6 +158,7 @@ export async function sendSealed(name: string, text: string, reply: number | nul
   const video = (parts?.video ?? null) as Inner['video'];
   const audio = (parts?.audio ?? null) as Inner['audio'];
   let embed = await cardFor(name, words);
+  if (!same()) return NOT_LOADED;
   const fit = fitBlobs({ images: images.length, video: !!video, poster: !!video?.poster, audio: !!audio, preview: !!embed?.image });
   if (!fit) return refused('too many files');
   if (embed?.image && !fit.preview) {
@@ -167,20 +170,26 @@ export async function sendSealed(name: string, text: string, reply: number | nul
   try {
     sealed = (await sealDm(signer, them, inner)).wire;
   } catch (err) {
-    return refused(messageOf(err));
+    return same() ? refused(messageOf(err)) : NOT_LOADED;
   }
+  if (!same()) return NOT_LOADED;
   try {
     const answer = await api.sendSealedDm(name, sealed, blobsOf(inner), key, as);
+    if (!same()) return null;
     await remember(name, answer.id, answer.at, midOf(answer.sealed) ?? sealed.mid, inner);
-    append(name, { ...lineOf(answer), ...unlessLocked({ ...(await shownOf(name, inner, signer.userId)), lock: 'ok' }) });
+    if (!same()) return null;
+    const shown = await shownOf(name, inner, signer.userId);
+    if (!same()) return null;
+    append(name, { ...lineOf(answer), ...unlessLocked({ ...shown, lock: 'ok' }) });
     void fillQuotes(name);
     return null;
   } catch (err) {
+    if (!same()) return NOT_LOADED;
     loginRefused(err);
     const changed = err instanceof ApiError ? keysChangedOf(err.data) : null;
     if (!changed) return refused(messageOf(err));
     await takeKeys(name, changed);
-    return refused(KEYS_CHANGED);
+    return same() ? refused(KEYS_CHANGED) : NOT_LOADED;
   }
 }
 
@@ -263,6 +272,7 @@ async function peerKeyFor(name: string): Promise<PublicKey | 'changed' | null> {
 }
 
 export async function shieldOff(name: string): Promise<string | null> {
+  const same = accountStays();
   const signer = shieldSigner();
   if (!signer) return UNLOCK_FIRST;
   try {
@@ -270,11 +280,14 @@ export async function shieldOff(name: string): Promise<string | null> {
     if (!them) return NO_PEER_KEY;
     if (them === 'changed') return CHECK_CODE;
     const { wire } = await sealDm(signer, them, controlInner('off'));
+    if (!same()) return NOT_LOADED;
     const answer = await api.offDmShield(name, wire);
+    if (!same()) return null;
     patchShield(name, { on: answer.on, by: answer.by, at: answer.at });
     if (answer.id !== null) await remember(name, answer.id, answer.at ?? Date.now(), wire.mid, null);
     return null;
   } catch (err) {
+    if (!same()) return NOT_LOADED;
     const changed = err instanceof ApiError ? keysChangedOf(err.data) : null;
     if (changed) await takeKeys(name, changed);
     return changed ? TRY_AGAIN : messageOf(err);

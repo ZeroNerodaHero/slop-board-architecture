@@ -123,10 +123,12 @@ let on = false
 let asked = false
 let refusesEvery = false
 let failing: ((path: string) => boolean) | null = null
-let hold: ((path: string) => Promise<unknown> | null) | null = null
+let hold: ((path: string, method: string) => Promise<unknown> | null) | null = null
 let answers: ((path: string) => Response | null) | null = null
 let calls: string[] = []
 let sentFor: string[] = []
+let lines: Record<string, unknown[]> = {}
+let media = false
 
 const did = (what: string) => calls.filter((call) => call === what).length
 const ACCEPT = 'PUT /api/dm/ben/shield'
@@ -137,14 +139,14 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   const method = init.method ?? 'GET'
   const who = cookie
   calls.push(`${method} ${path}`)
-  await hold?.(path)
+  await hold?.(path, method)
   if (failing?.(path)) return Response.json({ error: 'try later' }, { status: 503 })
   const said = answers?.(path)
   if (said) return said
   if (path.includes('/rt/ticket')) return Response.json({ ticket: 'a'.repeat(32), ttl: 30 })
   if (path === '/api/me' || path === '/api/login') return Response.json({ id: who.id, name: who.name })
   if (path === '/api/shield/config')
-    return Response.json({ enabled: { keys: true, dms: true, media: false, groups: false, unfurl: false, passkeys: false, link: false, optin: true }, allowed: true, moderation_keys: [], rp_id: 'localhost' })
+    return Response.json({ enabled: { keys: true, dms: true, media, groups: false, unfurl: false, passkeys: false, link: false, optin: true }, allowed: true, moderation_keys: [], rp_id: 'localhost' })
   if (path === '/api/shield/me') return Response.json({ key: who.wire, history: [], logins: 1 })
   if (path === '/api/shield/keys/ben') return bensKey ? Response.json(bensKey) : Response.json({ error: 'no private messaging yet' }, { status: 404 })
   if (path === '/api/dms') return Response.json([{ id: BEN.id, name: 'ben', avatar: null, verified: true, bio: '', presence: 'online', unread: 0 }, { id: DAN, name: 'dan', avatar: null, verified: true, bio: '', presence: 'online', unread: 0 }])
@@ -162,7 +164,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
     return Response.json({ id: 50 + sentFor.length, from: who.name, to: 'ben', text: '', at: Date.now(), images: [], reply: null, sealed }, { status: 201 })
   }
   if (path === '/api/dm/ben')
-    return Response.json({ name: 'ben', friends: true, lines: [], shield: { on, by: null, at: null, optin: true, pending: asked ? { by: 'ben', at: 1 } : null }, keys: { me: who.wire.kid, them: bensKey } })
+    return Response.json({ name: 'ben', friends: true, lines: lines[who.name] ?? [], shield: { on, by: null, at: null, optin: true, pending: asked ? { by: 'ben', at: 1 } : null }, keys: { me: who.wire.kid, them: bensKey } })
   return Response.json({})
 }) as typeof fetch
 
@@ -232,6 +234,8 @@ beforeEach(async () => {
   answers = null
   calls = []
   sentFor = []
+  lines = {}
+  media = false
 })
 
 after(() => setTimeout(() => process.exit(), 50).unref())
@@ -820,4 +824,156 @@ for (const [what, ends] of [
     go()
     assert.equal(await tab.send(), null)
     assert.deepEqual(sentFor, [BEN.wire.kid])
+  })
+
+const NOT_LOADED = 'could not load the chat'
+const CHAT = '/api/dm/ben'
+const row = (id: number, from: string, text: string, more: Frame = {}) => ({ id, from, to: from === 'ben' ? cookie.name : 'ben', text, at: id, images: [], reply: null, ...more })
+const file = (mime: string) => ({ id: '55555555-5555-4555-8555-555555555555', key: 'k'.repeat(43), iv: 'i'.repeat(16), sha256: 'a'.repeat(64), mime, bytes: 9, token: 'token' })
+const picture = { images: [file('image/webp')], video: null, audio: null }
+const voice = { images: [], video: null, audio: { ...file('audio/webm'), duration_ms: 900, peaks: [1, 2] } }
+const cached = () => [...(disk.get('cache') ?? [])]
+const keysChanged = () => Response.json({ error: 'keys changed', keys: { me: ANN.wire, them: BEN.wire } }, { status: 409 })
+const later = () => Response.json({ error: 'try later' }, { status: 503 })
+
+type Opened = Awaited<ReturnType<typeof open>>
+interface Ask {
+  what: string
+  path: string
+  press: (tab: Opened) => Promise<unknown> | void
+  shield?: boolean
+  yes?: () => Response
+}
+const mine = (tab: Opened) => tab.thread()!.lines.find((line) => line.id === 7)!
+const sealedAsks: Ask[] = [
+  { what: 'a private message', path: CHAT, shield: true, press: (tab) => tab.dms.sendDm('ben', 'hello') },
+  { what: 'a private picture', path: CHAT, shield: true, press: (tab) => tab.dms.sendDm('ben', '', [], null, null, null, picture) },
+  { what: 'a private voice message', path: CHAT, shield: true, press: (tab) => tab.dms.sendDm('ben', '', [], null, null, null, voice) }
+]
+const asks: Ask[] = [
+  ...sealedAsks,
+  { what: 'a readable message', path: CHAT, press: (tab) => tab.dms.sendDm('ben', 'hello') },
+  { what: 'a readable picture', path: CHAT, press: (tab) => tab.dms.sendDm('ben', '', ['55555555-5555-4555-8555-555555555555']) },
+  { what: 'a readable voice message', path: CHAT, press: (tab) => tab.dms.sendDm('ben', '', [], null, null, '55555555-5555-4555-8555-555555555555') },
+  { what: 'a mood', path: CHAT, press: (tab) => tab.dms.sendMascot('ben', 'wave'), yes: () => Response.json(row(60, 'ann', '', { mascot: 'wave' }), { status: 201 }) },
+  { what: 'a nudge', path: `${SHIELD}/nudge`, press: (tab) => tab.dms.nudgeShield('ben'), yes: () => Response.json(row(60, 'ann', 'nudge'), { status: 201 }) },
+  { what: 'an ask for private chat', path: `${SHIELD}/request`, press: (tab) => tab.dms.askShield('ben'), yes: () => Response.json({ pending: { by: 'ann', at: 5 } }) },
+  { what: 'an ask taken back', path: `${SHIELD}/cancel`, press: (tab) => tab.dms.dropShieldAsk('ben', 'cancel') },
+  { what: 'private chat turned off in settings', path: `${SHIELD}/off`, shield: true, press: (tab) => tab.dms.turnOffChatShield('ben'), yes: () => Response.json({ on: false, by: 'ann', at: 5, id: 60 }) },
+  { what: 'a reaction', path: `${CHAT}/react`, press: (tab) => tab.dms.reactDm('ben', mine(tab), 'wave'), yes: () => Response.json({ id: 7, reactions: [] }) },
+  { what: 'a hidden link card', path: `${CHAT}/embed/hide`, press: (tab) => tab.dms.hideDmEmbed('ben', mine(tab)) },
+  { what: 'a deleted message', path: `${CHAT}/delete`, press: (tab) => tab.dms.deleteDm('ben', mine(tab)) },
+  { what: 'old messages deleted', path: `${CHAT}/delete-plaintext`, press: (tab) => tab.dms.deleteMyPlaintext('ben') }
+]
+
+async function pressed({ path, press, shield = false }: Ask) {
+  bensKey = OLD_BEN.wire
+  on = shield
+  media = true
+  lines = { ann: [row(7, 'ann', 'from ann')], cat: [row(8, 'ben', 'hi cat'), row(9, 'cat', 'hi ben')] }
+  const tab = await open()
+  const { wait, open: go } = gate()
+  let held = false
+  hold = (asked, method) => {
+    if (asked !== path || method === 'GET' || held) return null
+    held = true
+    return wait
+  }
+  const done = press(tab)
+  await until(() => held, 'never sent')
+  hold = null
+  asked = false
+  return { tab, done, go }
+}
+
+async function landsNowhere(tab: Opened, done: unknown, go: () => void, path: string, says: (() => Response) | undefined) {
+  const was = tab.thread()
+  const last = tab.store.get(tab.dms.dmsAtom)
+  const kept = cached()
+  if (says) answers = (asks) => (asks === path ? says() : null)
+  go()
+  const result = await done
+  await settle()
+  answers = null
+  assert.deepEqual([tab.thread(), tab.words(), tab.prompt(), tab.store.get(tab.dms.dmsAtom)], [was, undefined, undefined, last])
+  assert.deepEqual(cached(), kept)
+  return result
+}
+
+for (const ask of asks)
+  for (const [answer, says] of [
+    ['yes', ask.yes],
+    ['a refusal', later]
+  ] as const)
+    test(`an answer belongs to the account that asked: ${ask.what}, ${answer}`, async () => {
+      const { tab, done, go } = await pressed(ask)
+      await catComesIn(tab, BEN.wire)
+      await landsNowhere(tab, done, go, ask.path, says)
+    })
+
+for (const ask of sealedAsks) {
+  test(`an answer belongs to the account that asked: ${ask.what}, keys changed`, async () => {
+    const { tab, done, go } = await pressed(ask)
+    await catComesIn(tab, OLD_BEN.wire)
+    const pins = new Map(disk.get('peers'))
+    assert.equal(await landsNowhere(tab, done, go, ask.path, keysChanged), NOT_LOADED)
+    assert.deepEqual(disk.get('peers'), pins)
+  })
+
+  test(`an answer belongs to the account that asked: ${ask.what}, signed out`, async () => {
+    const { tab, done, go } = await pressed(ask)
+    await tab.auth.logout()
+    await settle()
+    assert.equal(await landsNowhere(tab, done, go, ask.path, undefined), null)
+    assert.equal(tab.thread(), undefined)
+  })
+
+  for (const [when, breaks] of [
+    ['still locked', false],
+    ['with the refresh failing', true]
+  ] as const)
+    test(`an answer belongs to the account that asked: ${ask.what}, the next account ${when}`, async () => {
+      const { tab, done, go } = await pressed(ask)
+      await tab.auth.logout()
+      cookie = CAT
+      if (breaks) failing = (path) => path !== '/api/login' && path !== CHAT
+      await tab.auth.login('cat', 'password')
+      if (!breaks) await until(() => tab.store.get(tab.state.shieldStateAtom) === 'locked', 'the shield never loaded for cat')
+      tab.dms.openDmWith('ben')
+      await until(() => !!tab.thread()?.loaded, 'the chat never loaded')
+      await settle()
+      assert.equal(await landsNowhere(tab, done, go, ask.path, undefined), null)
+    })
+}
+
+test('an answer belongs to the account that asked: a search finds only its own words', async () => {
+  const { tab, done, go } = await pressed(sealedAsks[0]!)
+  await catComesIn(tab, BEN.wire)
+  await landsNowhere(tab, done, go, CHAT, undefined)
+  const { searchHere } = await tab.src<typeof import('../src/infra/shield/dm-crypto.ts')>('shield/dm-crypto.ts')
+  assert.deepEqual(await searchHere('ben', 'hello'), [])
+})
+
+test('an answer belongs to the account that asked: a key that moved', async () => {
+  const tab = await shielded()
+  const { wait, open: go } = gate()
+  hold = (path) => (path === '/api/shield/keys/ben' ? wait : null)
+  tab.socket.hear({ type: 'shield_keys', name: 'ben', user_id: BEN.id, kid: BEN.wire.kid })
+  await until(() => did(BENS_KEY) === 1, 'never asked for their key')
+  hold = null
+  await catComesIn(tab, BEN.wire)
+  await landsNowhere(tab, null, go, BENS_KEY, undefined)
+  assert.equal(tab.thread()?.keys?.me, CAT.wire.kid)
+})
+
+for (const ask of asks.slice(0, 8))
+  test(`an answer still lands for the account that asked: ${ask.what}`, async () => {
+    const { tab, done, go } = await pressed(ask)
+    const { yes } = ask
+    if (yes) answers = (path) => (path === ask.path ? yes() : null)
+    go()
+    assert.ok([null, true].includes((await done) as null | true))
+    assert.equal(tab.thread()?.lines.length, 2)
+    assert.equal(tab.thread()?.lines.at(-1)?.from, 'ann')
+    if (ask.shield) assert.equal(cached().length, 1)
   })

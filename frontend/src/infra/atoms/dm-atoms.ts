@@ -590,17 +590,23 @@ export function append(name: string, line: DmLine, heard = 0) {
   }));
 }
 
+const accountStays = () => {
+  const account = store.get(accountAtom);
+  return () => store.get(accountAtom) === account;
+};
+
 export async function sendMascot(name: string, mascot: Mascot): Promise<string | null> {
+  const same = accountStays();
   const me = store.get(meAtom);
   const sending = sendKey(`mood:${name}`, [me, mascot], NO_DRAFT_KEPT_MS);
   try {
     const line = await api.mascotDm(name, mascot, sending.key, me ?? '');
     sending.sent();
-    append(name, lineOf(line));
+    if (same()) append(name, lineOf(line));
     return null;
   } catch (err) {
     sending.lost();
-    return refusedBy(err);
+    return same() ? refusedBy(err) : NOT_LOADED;
   }
 }
 
@@ -786,6 +792,7 @@ export async function sendDm(
     return null;
   } catch (err) {
     sending.lost();
+    if (store.get(accountAtom) !== account) return NOT_LOADED;
     const error = refusedBy(err);
     if (err instanceof ApiError && err.status === 409 && store.get(shieldDmsAtom) && viewerSure()) void fetchThread(name);
     return error;
@@ -863,22 +870,26 @@ function shieldAnswer(name: string, err: unknown): boolean {
 }
 
 export async function askShield(name: string): Promise<boolean> {
+  const same = accountStays();
   try {
     const answer = await api.askDmShield(name);
-    patchShield(name, { pending: answer.pending });
+    if (same()) patchShield(name, { pending: answer.pending });
     return true;
   } catch (err) {
+    if (!same()) return false;
     if (!shieldAnswer(name, err)) refused(messageOf(err));
     return false;
   }
 }
 
 export async function dropShieldAsk(name: string, how: 'cancel' | 'decline'): Promise<boolean> {
+  const same = accountStays();
   try {
     await (how === 'cancel' ? api.cancelDmShield(name) : api.declineDmShield(name));
-    patchShield(name, { pending: null });
+    if (same()) patchShield(name, { pending: null });
     return true;
   } catch (err) {
+    if (!same()) return false;
     refused(messageOf(err));
     if (err instanceof ApiError && err.status === 404) patchShield(name, { pending: null });
     return false;
@@ -908,12 +919,13 @@ function shieldAskOn(frame: ShieldReqFrame) {
 }
 
 export async function nudgeShield(name: string): Promise<boolean> {
+  const same = accountStays();
   try {
     const line = await api.nudgeDmShield(name, store.get(meAtom) ?? '');
-    if (line) append(name, lineOf(line));
+    if (line && same()) append(name, lineOf(line));
     return true;
   } catch (err) {
-    refusedBy(err);
+    if (same()) refusedBy(err);
     return false;
   }
 }
@@ -1081,14 +1093,15 @@ export async function openDmLine(name: string, id: number): Promise<boolean> {
 }
 
 export async function reactDm(name: string, line: DmLine, emoji: string): Promise<void> {
+  const same = accountStays();
   const me = store.get(meAtom);
   const on = !(line.reactions ?? []).some((r) => r.emoji === emoji && reacted(r, me));
   try {
     const answer = await api.reactDm(name, line.id, emoji, on, me ?? '');
     const reactions = reactionsOf(answer.reactions);
-    touchLine(name, line.id, () => reactions);
+    if (same()) touchLine(name, line.id, () => reactions);
   } catch (err) {
-    refusedBy(err);
+    if (same()) refusedBy(err);
   }
 }
 
@@ -1119,9 +1132,11 @@ function embeddedOn(frame: { id: number; from: string; to: string; embed?: unkno
 }
 
 export function hideDmEmbed(peer: string, line: DmLine) {
+  const same = accountStays();
   const was = line.embed ?? null;
   setDmEmbed(peer, line.id, null);
   api.hideDmEmbed(peer, line.id).catch((err: unknown) => {
+    if (!same()) return;
     if (openNow(line) === line) setDmEmbed(peer, line.id, was);
     else hearLine(peer, line.id, (l) => ({ ...l, embedHidden: false }));
     showDmNotice(messageOf(err));
@@ -1167,6 +1182,7 @@ function dropDmLine(name: string, id: number) {
 }
 
 export async function deleteDm(name: string, line: DmLine): Promise<void> {
+  const same = accountStays();
   const thread = store.get(dmThreadsAtom)[name];
   const results = store.get(dmResultsAtom);
   const last = find(name)?.last;
@@ -1174,6 +1190,7 @@ export async function deleteDm(name: string, line: DmLine): Promise<void> {
   try {
     await api.deleteDm(name, line.id);
   } catch (err) {
+    if (!same()) return;
     if (thread && store.get(dmThreadsAtom)[name]) {
       const now = store.get(dmThreadsAtom)[name]!;
       const was = new Map(thread.lines.map((l) => [l.id, l]));
@@ -1210,12 +1227,14 @@ function dropDmLines(name: string, ids: ReadonlySet<number>) {
 }
 
 export async function deleteMyPlaintext(name: string): Promise<boolean> {
+  const same = accountStays();
   try {
     await api.deleteDmPlaintext(name);
   } catch (err) {
-    showDmNotice(`could not delete them: ${messageOf(err)}`);
+    if (same()) showDmNotice(`could not delete them: ${messageOf(err)}`);
     return false;
   }
+  if (!same()) return true;
   const me = store.get(meAtom);
   const thread = store.get(dmThreadsAtom)[name];
   if (me && thread) dropDmLines(name, new Set(thread.lines.filter((l) => isMyPlaintext(l, me)).map((l) => l.id)));
@@ -1386,6 +1405,7 @@ function keysMoved(frame: { name: string; user_id: string; kid: string | null })
   }
   const thread = store.get(dmThreadsAtom)[frame.name];
   if (!thread) return;
+  const same = accountStays();
   const mine = thread.keys?.me ?? null;
   if (!frame.kid) {
     patchThread(frame.name, { keys: { me: mine, them: null } });
@@ -1395,10 +1415,13 @@ function keysMoved(frame: { name: string; user_id: string; kid: string | null })
   api
     .shieldKeysOf(frame.name)
     .then((them) => {
+      if (!same()) return;
       patchThread(frame.name, { keys: { me: mine, them } });
       return checkPeerKey(frame.name, them);
     })
-    .catch(() => patchThread(frame.name, { keys: { me: mine, them: null } }));
+    .catch(() => {
+      if (same()) patchThread(frame.name, { keys: { me: mine, them: null } });
+    });
 }
 
 let linkWasOpen = false;
