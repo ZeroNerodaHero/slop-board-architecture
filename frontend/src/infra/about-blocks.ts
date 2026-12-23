@@ -972,7 +972,7 @@ export function moved<T>(list: readonly T[], from: number, to: number): T[] {
   return next;
 }
 
-export function withoutSocials(page: AboutPage): AboutPage {
+export function withoutSocials<T extends Pick<AboutPage, 'socials'>>(page: T): T {
   return { ...page, socials: { ...page.socials, links: [] } };
 }
 

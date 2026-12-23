@@ -2,20 +2,21 @@ import { RiCheckLine, RiCloseLine, RiExternalLinkLine, RiFileCopyLine, RiGlobalL
 import { type KeyboardEvent, type MouseEvent, type ReactNode, type SyntheticEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import type { AboutBlock } from '@/infra/about-blocks';
+import { ProfileEmpty } from '@/app/profile/PhoneProfile';
+import { PhoneBarSample, PhoneCardSample } from '@/app/profile/PhoneProfileSample';
+import { type AboutBlock, shownBlocks, withoutSocials } from '@/infra/about-blocks';
 import type { PresetSlots } from '@/infra/about-presets';
 import { copyText } from '@/infra/copy-text';
 import { useIsMobile } from '@/infra/mobile';
 import { About } from '@/shared-components/About';
 import { Button, buttonClassName } from '@/shared-components/Button';
-import { Face } from '@/shared-components/Face';
 import { ProfileCard, type ProfilePeek, useProfileCard } from '@/shared-components/ProfilePopup';
 import { Segmented } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
-import { AboutDoc } from './AboutDoc';
+import { AboutDoc, type AboutDocValue } from './AboutDoc';
 import { TOOL } from './tool';
 import type { PressHandlers } from './usePressGuard';
 import type { PageMeta } from './BlockView';
@@ -27,9 +28,6 @@ const VIEWS: readonly { value: PreviewView; label: string }[] = [
   { value: 'profile', label: 'profile' },
   { value: 'phone', label: 'mobile' }
 ];
-const PHONE_TABS = ['about', 'socials'] as const;
-const PHONE_TAB =
-  '-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-semibold leading-tight bubble:mb-0 bubble:min-h-10 bubble:rounded-control bubble:border-b-0';
 const FOCUSABLE = 'button:not(:disabled), a[href], [tabindex="0"]';
 const DEAD = 'a, button, [role=button], [role=tab], [role=link], input, textarea, label, summary, [tabindex]';
 const SITE = 'https://nodentity.xyz';
@@ -60,34 +58,25 @@ function ReadOnly({ children, className }: { children: ReactNode; className?: st
   );
 }
 
-function PhoneView({ name, peek }: { name: string; peek: ProfilePeek }) {
+function PhoneView({ name, peek, doc }: { name: string; peek: ProfilePeek; doc: AboutDocValue }) {
+  const visited = useMemo(() => ({ ...doc, meta: withoutSocials(doc.meta) }), [doc]);
   return (
     <div
       id="about-preview-phone"
       className="mx-auto flex h-full max-h-[780px] w-[390px] max-w-full flex-col overflow-hidden rounded-panel border border-primaryStroke bg-background max-md:max-h-none max-md:rounded-none max-md:border-0"
     >
-      <div className="flex shrink-0 items-center gap-2 border-b border-primaryStroke px-3 py-2">
-        <Face name={name} version={peek.card?.avatar ?? null} className="h-8 w-8 text-sm" />
-        <span className="min-w-0 truncate text-sm font-semibold">{name}</span>
-      </div>
+      <PhoneBarSample name={name} avatar={doc.meta.avatar} peek={peek} />
       <div id="about-preview-phone-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <ReadOnly>
-          <div className="flex border-b border-primaryStroke px-1 bubble:border-transparent">
-            {PHONE_TABS.map((t) => (
-              <span
-                key={t}
-                className={cn(
-                  PHONE_TAB,
-                  'flex items-center',
-                  t === 'about' ? 'border-primaryBlue text-textPrimary bubble:bg-backgroundTertiary' : 'border-transparent text-textSecondary'
-                )}
-              >
-                {t}
-              </span>
-            ))}
-          </div>
-          <div className="px-4 pb-4 pt-4">
-            <About name={name} id="about-preview-phone-about" />
+          <PhoneCardSample peek={peek} joined={doc.meta.joined} followers={doc.meta.followers} />
+          <div className="p-3">
+            {shownBlocks(visited.blocks, 0).length === 0 ? (
+              <ProfileEmpty />
+            ) : (
+              <AboutDoc.Provider value={visited}>
+                <About name={name} id="about-preview-phone-about" />
+              </AboutDoc.Provider>
+            )}
           </div>
         </ReadOnly>
       </div>
@@ -298,7 +287,7 @@ export function AboutPreview({
             )}
           >
             {view === 'phone' ? (
-              <PhoneView name={name} peek={peek} />
+              <PhoneView name={name} peek={peek} doc={doc} />
             ) : (
               <ProfileView name={name} peek={peek} avatar={meta.avatar} />
             )}

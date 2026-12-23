@@ -11,11 +11,19 @@ import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { cn } from '@/utils/cn';
 import { monthOf } from '@/utils/since';
 
-const CARD = 'flex flex-col gap-3 border-b border-primaryStroke px-4 py-3.5';
-const ACTION = 'h-11 min-w-0 flex-1 px-2 text-[13px]';
+export const CARD = 'flex flex-col gap-3 border-b border-primaryStroke px-4 py-3.5';
+export const ACTION = 'h-11 min-w-0 flex-1 px-2 text-[13px]';
 
-const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+export const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const shortMonth = (iso: string) => monthOf(iso).replace(/^(\w{3})\w*/, '$1');
+
+export function Facts({ id, since, count }: { id?: string; since?: string | null; count?: string | null }) {
+  return (
+    <p id={id} className="h-4 truncate font-code text-xs text-textTertiary">
+      {[since && `joined ${shortMonth(since)}`, count].filter(Boolean).join(' · ')}
+    </p>
+  );
+}
 
 export function ProfileEmpty() {
   return <p className="px-5 py-10 text-center font-code text-xs text-textTertiary">nothing here yet</p>;
@@ -99,18 +107,13 @@ export function PhoneProfile({ name, mine, editing, peek, joined, followers, chi
   const friend = friends.find((f) => f.name === name);
   const since = card?.joined_at ?? joined;
   const fans = card?.followers ?? followers;
-  const facts = [
-    since && `joined ${shortMonth(since)}`,
-    mine ? following && counted(friends.length, 'friend') : typeof fans === 'number' && counted(fans, 'follower')
-  ].filter(Boolean);
+  const count = mine ? following && counted(friends.length, 'friend') : typeof fans === 'number' ? counted(fans, 'follower') : null;
 
   return (
     <div className={cn(!editing && '-mx-4')}>
       {!editing && (
         <div id="profile-card" className={CARD}>
-          <p id="profile-facts" className="h-4 truncate font-code text-xs text-textTertiary">
-            {facts.join(' · ')}
-          </p>
+          <Facts id="profile-facts" since={since} count={count} />
           <div className="flex gap-2">
             {mine ? (
               <>
