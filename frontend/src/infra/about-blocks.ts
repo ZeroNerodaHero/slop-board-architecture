@@ -535,13 +535,20 @@ export function readingOrder<T extends Rect>(blocks: readonly T[]): T[] {
   return [...blocks].sort((a, b) => a.row - b.row || a.col - b.col);
 }
 
-export function rescaled<T extends Rect & { id: string }>(blocks: readonly T[], from: number, to: number): T[] {
+export type Round = { w: (n: number) => number; h: (n: number) => number };
+const NEAREST: Round = { w: Math.round, h: Math.round };
+
+export function sizeIn(b: Pick<Rect, 'w' | 'h'>, from: number, to: number, round = NEAREST): Pick<Rect, 'w' | 'h'> {
+  const k = to / from;
+  return { w: Math.min(to, Math.max(1, round.w(b.w * k))), h: Math.min(hMax(to), Math.max(1, round.h(b.h * k))) };
+}
+
+export function rescaled<T extends Rect & { id: string }>(blocks: readonly T[], from: number, to: number, round = NEAREST): T[] {
   if (from === to) return [...blocks];
   const k = to / from;
   const placed: T[] = [];
   for (const b of readingOrder(blocks)) {
-    const w = Math.min(to, Math.max(1, Math.round(b.w * k)));
-    const h = Math.min(hMax(to), Math.max(1, Math.round(b.h * k)));
+    const { w, h } = sizeIn(b, from, to, round);
     const r = { ...b, w, h, col: Math.min(to - w + 1, Math.max(1, Math.round((b.col - 1) * k) + 1)), row: Math.max(1, Math.round((b.row - 1) * k) + 1) };
     while (r.row + h - 1 <= rowsMax(to) && placed.some((p) => overlaps(p, r))) r.row += 1;
     if (fits(placed, r, to)) {

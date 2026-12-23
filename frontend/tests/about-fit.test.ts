@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { type AboutBlock, fits } from '../src/infra/about-blocks.ts';
-import { asSaved, drawnOf, NONE_TALLER, onlyMoves, sameTaller, split } from '../src/infra/about-fit.ts';
+import { asSaved, drawnOf, NONE_TALLER, onlyMoves, regridded, sameTaller, split } from '../src/infra/about-fit.ts';
 
 const block = (id: string, col: number, row: number, w: number, h: number) => ({ id, kind: 'text', col, row, w, h }) as unknown as AboutBlock;
 const heights = (list: AboutBlock[]) => list.map((b) => b.h).join();
@@ -60,4 +60,27 @@ test('a box the person sizes is no longer drawn taller, the others are', () => {
   ]);
   assert.deepEqual([...asSaved(taller, 'a')], [['b', 5]]);
   assert.equal(asSaved(taller, 'c'), taller);
+});
+
+test('a grid size change keeps the drawn heights, or every block when they no longer fit', () => {
+  const page = (n: number, h: number) => Array.from({ length: n * 2 }, (_, i) => block(`b${i}`, 1 + (i % 2) * 8, 1 + Math.floor(i / 2) * 7, 8, h));
+  const short = regridded(page(4, 5), page(4, 7), 16, 32);
+  assert.deepEqual([short.fitted, new Set(short.blocks.map((b) => b.h))], [true, new Set([14])]);
+  const tall = regridded(page(22, 5), page(22, 7), 16, 8);
+  assert.deepEqual([tall.fitted, tall.blocks.length], [false, 44]);
+  assert.ok(tall.blocks.every((b) => b.w === 4 && b.h === 3));
+});
+
+test('no block is lost or crushed when a tall page goes to the large grid and then to the small one', () => {
+  for (const [n, h, apart, w] of [
+    [22, 7, 7, 8],
+    [30, 5, 5, 8],
+    [22, 7, 7, 7]
+  ] as const) {
+    const page = Array.from({ length: n * 2 }, (_, i) => block(`b${i}`, 1 + (i % 2) * w, 1 + Math.floor(i / 2) * apart, w, h));
+    const large = regridded(page, page, 16, 32).blocks;
+    const small = regridded(large, large, 32, 8).blocks;
+    assert.equal(small.length, n * 2);
+    assert.ok(small.every((b) => b.w >= 3 && b.h >= Math.floor(h / 2)));
+  }
 });

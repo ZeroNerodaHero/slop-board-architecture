@@ -19,7 +19,7 @@ const STUBS: Record<string, string> = {
   'about/PageView.tsx': 'export const PageView = ({ blocks }) => { globalThis.seen.page = blocks.map((b) => b.id).join(); return null };',
   'about/PresetParts.tsx': 'export const splitSide = (name) => name; export const SplitPublish = ({ children }) => { globalThis.seen.button = children.props; return null };',
   'about/AboutPreview.tsx': 'export const AboutPreview = () => null;',
-  'about/AboutSettings.tsx': 'export const AboutSettings = () => null;',
+  'about/AboutSettings.tsx': 'export const AboutSettings = ({ onDensity }) => { Object.assign(globalThis.seen, { grid: onDensity }); return null };',
   'about/EditorCell.tsx': 'export const EditorCell = ({ b, h }) => { Object.assign(globalThis.seen, { size: h.patch }); globalThis.seen.drawn.push(`${b.id} ${b.h}`); return null };',
   'shared-components/NoticeDialog.tsx': 'export const NoticeDialog = () => null; export const TextNotice = ({ text }) => { globalThis.seen.notice = text; return null };',
   'shared-components/Tooltip.tsx': 'export const Tooltip = ({ content, children }) => { if (typeof content === "string" && content.startsWith("not published")) globalThis.seen.notice = content; return children };',
@@ -48,7 +48,7 @@ await import('./alias.ts');
 
 type Button = { disabled: boolean; 'aria-busy': boolean; onClick: (e: unknown) => void };
 const nothing = () => undefined;
-const seen = { phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null, drawn: [] as string[], size: nothing as (id: string, part: Partial<AboutBlock>) => void };
+const seen = { phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null, drawn: [] as string[], grid: nothing as (to: 'small' | 'normal' | 'large') => void, size: nothing as (id: string, part: Partial<AboutBlock>) => void };
 const turns = new Set<() => void>();
 const disk = new Map<string, string>();
 class Watcher {
@@ -282,4 +282,18 @@ test('a box drawn taller that is made too small is drawn at that size before it 
   assert.deepEqual([two[0], two.at(-1)], ['two 3', full]);
   assert.equal(`two ${desk.latest.current[1]!.h}`, full);
   assert.equal(desk.past.length, 1);
+});
+
+test('a grid size change starts from the boxes as they are drawn, and saves them in one step', async () => {
+  await opened(false);
+  const drawn = () => ['one', 'two'].map((id) => Number(seen.drawn.findLast((line) => line.startsWith(`${id} `))!.split(' ')[1]));
+  const before = drawn();
+  assert.ok(before.every((h) => h > 2));
+  flushSync(() => seen.grid('large'));
+  await settle();
+  assert.ok(drawn().every((h, i) => h >= before[i]! * 2));
+  assert.equal(drawn().join(), heights());
+  assert.equal(desk.past.length, 1);
+  await rested();
+  assert.deepEqual([sent.length, draft?.cols, draft?.blocks.map((b) => b.h).join()], [1, 32, heights()]);
 });

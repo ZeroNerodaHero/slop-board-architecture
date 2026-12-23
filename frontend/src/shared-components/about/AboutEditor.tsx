@@ -50,7 +50,6 @@ import {
   occupant,
   readingOrder,
   rectOf,
-  rescaled,
   starterBlock,
   startRows,
   unitPx,
@@ -61,7 +60,7 @@ import {
   without
 } from '@/infra/about-blocks';
 import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
-import { asSaved, drawnOf, NONE_TALLER, onlyMoves, sameTaller, split, type Taller } from '@/infra/about-fit';
+import { asSaved, drawnOf, NONE_TALLER, onlyMoves, regridded, sameTaller, split, type Taller } from '@/infra/about-fit';
 import { finish, finishWord, NOT_PUBLISHED, NOT_SAVED } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
@@ -181,6 +180,7 @@ export function AboutEditor({
   const { latest, latestCols } = desk;
   const mine = useRef(new Set<string>());
   const [refit, setRefit] = useState(0);
+  const fitWidth = useRef(0);
   const drawing = useRef({ saved, cols, taller, blocks });
   useLayoutEffect(() => {
     drawing.current = { saved, cols, taller, blocks };
@@ -435,9 +435,11 @@ export function AboutEditor({
     const from = latestCols.current;
     if (to === from) return;
     switches.current += 1;
-    mine.current.clear();
+    const next = regridded(latest.current, drawn(), from, to);
+    mine.current = new Set(next.fitted ? next.blocks.map((b) => b.id) : []);
+    setTaller(NONE_TALLER);
     record(`density:${switches.current}`);
-    apply(rescaled(latest.current, from, to), to);
+    apply(next.blocks, to);
     if (sel) reveal.current = sel;
   };
   const removeAll = () => {
@@ -1131,7 +1133,8 @@ export function AboutEditor({
     if (width === 0 || resizing || movingRef.current || press.current) return;
     const g = gridRef.current;
     if (!g) return;
-    const pt = pitchOf(g.getBoundingClientRect().width / zoomRef.current);
+    fitWidth.current = g.getBoundingClientRect().width;
+    const pt = pitchOf(fitWidth.current / zoomRef.current);
     const gap = gapFor(latestCols.current);
     const list = latest.current;
     const boxes = drawn().flatMap((shown, i) => {
@@ -1166,6 +1169,10 @@ export function AboutEditor({
     setTaller((was) => (sameTaller(was, fit.drawn) ? was : fit.drawn));
     if (fit.saved.size > 0) apply(list.map((b) => (fit.saved.has(b.id) ? { ...b, h: fit.saved.get(b.id) ?? b.h } : b)));
   }, [saved, cols, width, resizing, moving, refit]);
+  useLayoutEffect(() => {
+    if (gridWidth === 0 || getComputedStyle(document.documentElement).overflowY === 'hidden') return;
+    if (Math.abs(fitWidth.current - gridWidth) >= 0.5) setRefit((n) => n + 1);
+  }, [gridWidth]);
 
   const cellOf = (id: string) => gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"] > [role=button]`);
 
