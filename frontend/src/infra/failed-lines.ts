@@ -19,7 +19,28 @@ export const BOX_REST_MS = 700;
 
 export const failedLinesAtom = atom<FailedLine[]>([]);
 
-const renames: { from: string; to: string; turn: number }[] = [];
+export interface Seat {
+  who: string;
+  place: string;
+  turn: number;
+}
+
+export interface LeftVoice {
+  blob: Blob;
+  durationMs: number;
+  peaks?: number[];
+}
+
+export const leftVoicesAtom = atom<(Seat & { voice: LeftVoice })[]>([]);
+
+interface Move {
+  from: string;
+  to: string;
+  turn: number;
+}
+
+const renames: Move[] = [];
+const moves: Move[] = [];
 let turns = 0;
 
 export const nextTurn = () => ++turns;
@@ -35,9 +56,38 @@ export function typedSince(now: string, words: string): string {
   return has.startsWith(said) ? has.slice(said.length).trimStart() : has.slice(0, -said.length).trimEnd();
 }
 
+function followed(name: string, turn: number, log: readonly Move[]): string {
+  let now = name;
+  for (const one of log) if (one.from === now && turn <= one.turn) now = one.to;
+  return now;
+}
+
+export const takeSeat = (who: string, place: string): Seat => ({ who, place, turn: nextTurn() });
+
+export const seatIs = (seat: Seat, who: string, place: string): boolean => followed(seat.who, seat.turn, renames) === who && followed(seat.place, seat.turn, moves) === place;
+
+export function leaveVoice({ who, place, turn }: Seat, { blob, durationMs, peaks }: LeftVoice) {
+  store.set(leftVoicesAtom, [...store.get(leftVoicesAtom), { who, place, turn, voice: { blob, durationMs, peaks } }]);
+}
+
+function lookAgain() {
+  const left = store.get(leftVoicesAtom);
+  if (left.length > 0) store.set(leftVoicesAtom, [...left]);
+}
+
+export function takeVoice(who: string, place: string): LeftVoice | null {
+  const left = store.get(leftVoicesAtom);
+  const one = left.find((seat) => seatIs(seat, who, place));
+  if (!one) return null;
+  store.set(
+    leftVoicesAtom,
+    left.filter((other) => other !== one)
+  );
+  return one.voice;
+}
+
 export function keepFailed(line: FailedLine) {
-  let who = line.who;
-  for (const one of renames) if (one.from === who && line.turn <= one.turn) who = one.to;
+  const who = followed(line.who, line.turn, renames);
   store.set(failedLinesAtom, [...store.get(failedLinesAtom), { ...line, who }].sort((a, b) => a.turn - b.turn));
 }
 
@@ -53,6 +103,9 @@ export function takeFailed(pick: (line: FailedLine) => boolean): FailedLine | nu
 }
 
 export function moveFailed(from: string, to: string) {
+  if (from === to) return;
+  moves.push({ from, to, turn: turns });
+  lookAgain();
   const lines = store.get(failedLinesAtom);
   if (lines.some((line) => line.place === from))
     store.set(
@@ -64,6 +117,7 @@ export function moveFailed(from: string, to: string) {
 export function renameFailed(from: string, to: string) {
   if (from === to) return;
   renames.push({ from, to, turn: turns });
+  lookAgain();
   store.set(
     failedLinesAtom,
     store.get(failedLinesAtom).map((line) => (line.who === from ? { ...line, who: to } : line))

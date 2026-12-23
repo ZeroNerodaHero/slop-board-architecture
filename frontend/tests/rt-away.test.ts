@@ -217,12 +217,15 @@ test('a line that failed because the page was away waits for an empty box, whole
   assert.equal(store.get(room.draftAtom), 'next words');
   assert.deepEqual(store.get(room.readyIdsAtom), []);
   room.showChannel('side');
-  room.setDraft('');
+  assert.equal(store.get(room.draftAtom), '');
   await pass(2_000);
   assert.equal(store.get(room.draftAtom), '');
   const before = says().length;
   room.showChannel('general');
   await settle();
+  assert.equal(store.get(room.draftAtom), 'next words');
+  room.setDraft('');
+  await pass(2_000);
   assert.equal(store.get(room.draftAtom), 'lost while away');
   assert.deepEqual(store.get(room.readyIdsAtom), ['photo']);
   assert.equal(says().length, before, 'nothing goes out by itself');

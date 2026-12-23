@@ -6,7 +6,7 @@ import { shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { chatErrorAction } from '@/infra/session-check';
 import { encodeEmotes, tokensAsTyped } from '@/infra/emotes';
 import { writerChanged } from '@/infra/page-account';
-import { attachedKeys, type Attached, attachError, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, refusedPictures, releaseAttached, type Sealing, settledAttached, sizesOfPictures, wordsOf } from '@/infra/chat-attach';
+import { anyAttached, attachedKeys, type Attached, attachError, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, refusedPictures, releaseAttached, type Sealing, settledAttached, sizesOfPictures, wordsOf } from '@/infra/chat-attach';
 import type { ChatAudio } from '@/infra/chat-audio';
 import { saidAs } from '@/infra/chat-said';
 import { trimBlankLines } from '@/infra/code-text';
@@ -155,6 +155,10 @@ interface Pressed {
   due: boolean;
 }
 
+interface Parked extends Pick<Pressed, 'who' | 'channel' | 'turn' | 'text' | 'reply'> {
+  held: Attached;
+}
+
 interface RtHold {
   topic: string;
   release: Release;
@@ -266,6 +270,7 @@ export class ChatRoom {
   private sealedOut = new Set<InFlight>();
   private pressed: Pressed | null = null;
   private carried: Pressed[] = [];
+  private parked: Parked[] = [];
   private recording = false;
   private resting: ReturnType<typeof setTimeout> | null = null;
   private unwatch: (() => void) | null = null;
@@ -377,6 +382,7 @@ export class ChatRoom {
 
   private close() {
     this.unbox();
+    this.unpark(store.get(meAtom) ?? null);
     for (const out of this.carried) out.topic ??= acquireTopic(this.every);
     this.hangUp();
     this.unwatch?.();
@@ -972,6 +978,7 @@ export class ChatRoom {
     const topic = this.every;
     if (this.me !== known) {
       this.unbox();
+      this.unpark(null);
       this.since = nextTurn();
       const pending = store.get(this.pendingAtom);
       if (pending.length > 0) store.set(this.pendingAtom, pending.filter((line) => line.from === (known ?? '')));
@@ -1231,6 +1238,14 @@ export class ChatRoom {
   private refill() {
     if (this.pressed || this.recording || !this.channel || this.joins.size === 0 || !store.get(this.emptyAtom)) return;
     const me = store.get(meAtom);
+    const own = this.parked.find((one) => one.who === me && one.channel === this.channel);
+    if (own) {
+      this.parked = this.parked.filter((one) => one !== own);
+      this.attach.put(own.held);
+      store.set(this.draftAtom, own.text);
+      store.set(this.replyAtom, own.reply);
+      return;
+    }
     const here = this.placeOf(this.channel);
     const line = takeFailed((one) => one.who === me && one.place === here);
     if (!line) return;
@@ -1295,11 +1310,30 @@ export class ChatRoom {
     return posted !== undefined;
   }
 
+  private park() {
+    const who = this.me;
+    const { text, reply, ...attached } = this.box();
+    if (!this.channel || typeof who !== 'string' || (!text && !anyAttached(attached))) return;
+    const held = this.attach.carry(new Set(attachedKeys(attached)));
+    this.emptyBox();
+    this.parked.push({ who, channel: this.channel, turn: nextTurn(), text, reply, held });
+  }
+
+  private unpark(dropFor: string | null) {
+    for (const { who, channel, turn, text, reply, held } of this.parked.splice(0)) {
+      this.attach.landed(held);
+      if (who === dropFor) releaseAttached(held);
+      else keepFailed({ text, reply, ...settledAttached(held), who, place: this.placeOf(channel), turn, key: crypto.randomUUID(), after: null });
+    }
+  }
+
   showChannel(next: string) {
     shownServer = this.key;
     store.set(chatChannelAtom, next);
     if (next === this.channel) return;
     this.unbox();
+    this.park();
+    this.recording = false;
     if (this.channel) this.tails.set(this.channel, this.liveTail());
     this.channel = next;
     store.set(this.channelAtom, next);
@@ -1365,7 +1399,7 @@ export class ChatRoom {
     const [was, place] = [this.placeOf(from), this.placeOf(to)];
     moveFailed(was, place);
     for (const sent of [...this.inFlight, ...this.sealedOut]) if (sent.place === was) sent.place = place;
-    for (const out of [...this.carried, this.pressed]) if (out?.channel === from) out.channel = to;
+    for (const out of [...this.carried, ...this.parked, this.pressed]) if (out?.channel === from) out.channel = to;
     if (this.back?.place === was) {
       const key = takeKey(this.key, signOf(this.back.who, was, this.box()));
       this.back = { ...this.back, place };
