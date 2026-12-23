@@ -499,7 +499,7 @@ export function groupBanner(name: string, version: number | null | undefined, cu
 
 export type TrendingGroup = Pick<
   Server,
-  'name' | 'slug' | 'title' | 'tag' | 'badge' | 'color' | 'text_color' | 'icon' | 'banner' | 'public' | 'members' | 'mine'
+  'name' | 'slug' | 'title' | 'tag' | 'badge' | 'color' | 'text_color' | 'about' | 'icon' | 'banner' | 'public' | 'members' | 'mine'
 > & {
   score: number;
 };

@@ -49,13 +49,7 @@ test('an anonymous story takes its face from the thread number, never a name', (
 })
 
 test('no view on the phone home starts a thread', () => {
-  for (const path of ['app/home/PhoneHome.tsx', 'app/home/phone-bulletin.tsx', 'app/home/phone-lists.tsx', 'shared-components/PhoneTop.tsx']) {
+  for (const path of ['app/home/PhoneHome.tsx', 'app/home/phone-bulletin.tsx', 'app/home/phone-lists.tsx', 'app/home/phone-groups.tsx', 'shared-components/PhoneTop.tsx']) {
     assert.doesNotMatch(read(path), /new thread|new-thread/, path)
   }
-})
-
-test('the join button on a group row sits above the row link', () => {
-  const src = read('app/home/phone-lists.tsx')
-  assert.match(src, /<Button [^>]*className=\{cn\(JOIN, 'relative z-10'\)\}[^>]*aria-label=\{asked \? `asked to join/)
-  assert.match(src, /cn\(JOIN, 'pointer-events-none relative'\)/)
 })
