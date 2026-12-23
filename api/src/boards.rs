@@ -2907,24 +2907,31 @@ async fn admin_news_create(State(s): State<AppState>, headers: HeaderMap, body: 
 async fn admin_news_patch(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, body: Result<Json<NewsWrite>, JsonRejection>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
     let Json(body) = body?;
+    let title = body.title.as_deref().map(str::trim);
+    if title.is_some_and(str::is_empty) {
+        return Err(coded(StatusCode::BAD_REQUEST, "bad news", "bad_news"));
+    }
     if let Some(href) = body.href.as_deref().filter(|h| !h.is_empty()) {
         if !href_ok(href) {
             return Err(coded(StatusCode::BAD_REQUEST, "bad link", "bad_href"));
         }
     }
-    sqlx::query(
+    let done = sqlx::query(
         "UPDATE site_news SET
             title = COALESCE($2, title), body = COALESCE($3, body), href = CASE WHEN $4 = '' THEN NULL ELSE COALESCE($4, href) END,
             published_at = CASE WHEN $5::bool IS NULL THEN published_at WHEN $5 THEN COALESCE(published_at, now()) ELSE NULL END
          WHERE id = $1",
     )
     .bind(id)
-    .bind(body.title.as_deref())
+    .bind(title)
     .bind(body.body.as_deref())
     .bind(body.href.as_deref())
     .bind(body.publish)
     .execute(&s.db)
     .await?;
+    if done.rows_affected() == 0 {
+        return Err(coded(StatusCode::NOT_FOUND, "no such news", "not_found"));
+    }
     audit("news.patch", &actor, &format!("id={id}"));
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
@@ -4344,6 +4351,16 @@ mod tests {
         let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut r, crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
         let lists = after.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some("board_list")).count();
         assert!(lists >= 3, "each archive and restore tells board:feed the list changed, got {lists}");
+
+        let edit = |title: Option<&str>| Ok(Json(NewsWrite { slug: None, title: title.map(str::to_owned), body: None, href: None, publish: None }));
+        assert_eq!(admin_news_patch(State(s.clone()), ops(), Path(Uuid::nil()), edit(Some("x"))).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+        let news: Uuid = sqlx::query_scalar("INSERT INTO site_news (slug, title, actor) VALUES ($1, 'kept', 'ops') RETURNING id").bind(&slug).fetch_one(&db).await.unwrap();
+        assert_eq!(admin_news_patch(State(s.clone()), ops(), Path(news), edit(Some("  "))).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(admin_news_patch(State(s.clone()), ops(), Path(news), edit(None)).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT title FROM site_news WHERE id = $1").bind(news).fetch_one(&db).await.unwrap(), "kept");
+        assert_eq!(admin_news_patch(State(s.clone()), ops(), Path(news), edit(Some(" new "))).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT title FROM site_news WHERE id = $1").bind(news).fetch_one(&db).await.unwrap(), "new");
+        sqlx::query("DELETE FROM site_news WHERE id = $1").bind(news).execute(&db).await.unwrap();
 
         assert_eq!(admin_unban(State(s.clone()), ops(), Path(Uuid::nil())).await.unwrap_err().status(), StatusCode::NOT_FOUND);
         let ban: Uuid = sqlx::query_scalar("INSERT INTO board_bans (poster_hash, reason, actor) VALUES ($1, 'x', 'ops') RETURNING id").bind(format!("chk{run}").into_bytes()).fetch_one(&db).await.unwrap();
