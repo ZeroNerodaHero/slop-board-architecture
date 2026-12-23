@@ -21,6 +21,15 @@ let holding = false
 let rows: Record<string, Settings> = {}
 let asks: Ask[] = []
 let saves: { who: string; body: Settings }[] = []
+let limits: { ms: number; end: AbortController }[] = []
+
+const ended = AbortSignal.timeout(1)
+while (!ended.aborted) await new Promise((done) => setTimeout(done, 1))
+AbortSignal.timeout = (ms) => {
+  const end = new AbortController()
+  limits.push({ ms, end })
+  return end.signal
+}
 
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
@@ -30,7 +39,12 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const who = cookie
   const method = init?.method ?? 'GET'
   const body = init?.body ? (JSON.parse(String(init.body)) as Settings) : null
-  const status = holding ? await new Promise<number>((done) => asks.push({ method, who, body, go: (code = 200) => done(code) })) : 200
+  const status = holding
+    ? await new Promise<number>((done, fail) => {
+        asks.push({ method, who, body, go: (code = 200) => done(code) })
+        init?.signal?.addEventListener('abort', () => fail(init.signal?.reason))
+      })
+    : 200
   if (status !== 200) return answer(status, { error: 'server is down' })
   if (!body) return answer(200, { settings: rows[who], items: [] })
   saves.push({ who, body })
@@ -59,6 +73,19 @@ async function next(method: string, status?: number): Promise<Ask> {
   return ask
 }
 
+async function hang(method: string): Promise<Ask> {
+  await settle()
+  const ask = asks.shift()
+  assert.ok(ask, `no ${method} asked`)
+  assert.equal(ask.method, method)
+  return ask
+}
+
+async function timeUp() {
+  limits.at(-1)?.end.abort(ended.reason)
+  await settle()
+}
+
 async function finish() {
   for (let i = 0; i < 20; i++) {
     await settle()
@@ -84,6 +111,7 @@ beforeEach(async () => {
   rows = { ann: { ...ON }, bob: { ...ON } }
   asks = []
   saves = []
+  limits = []
   await signIn('ann')
   holding = true
 })
@@ -296,6 +324,67 @@ test('a switch waits while the account is checked and is saved once it is the sa
   await finish()
   assert.deepEqual(saves, [])
   store.set(viewerUnsureAtom, false)
+  await finish()
+  assert.deepEqual(rows.ann, { ...ON, dm: false, follow: false })
+  assert.deepEqual(shown(), rows.ann)
+})
+
+for (const [what, method] of [['read', 'GET'], ['write', 'PUT']] as const) {
+  test(`a ${what} that never answers is a failed save and the next switch is still sent`, async () => {
+    click('dm', false)
+    if (method === 'PUT') await next('GET')
+    await hang(method)
+    click('follow', false)
+    assert.deepEqual(shown(), { ...ON, dm: false, follow: false })
+    await timeUp()
+    assert.deepEqual(shown(), { ...ON, follow: false })
+    assert.equal(note(), 'not saved: could not reach the server')
+    await finish()
+    assert.deepEqual(rows.ann, { ...ON, follow: false })
+    assert.deepEqual(shown(), rows.ann)
+  })
+}
+
+for (const [what, method] of [['read', 'GET'], ['write', 'PUT']] as const) {
+  test(`a lone switch whose ${what} never answers goes back and is not sent again`, async () => {
+    click('dm', false)
+    if (method === 'PUT') await next('GET')
+    await hang(method)
+    await timeUp()
+    assert.deepEqual(shown(), ON)
+    assert.equal(note(), 'not saved: could not reach the server')
+    assert.equal(asks.length, 0)
+    click('chat', false)
+    assert.equal(note(), '')
+    await finish()
+    assert.deepEqual(rows.ann, { ...ON, chat: false })
+  })
+}
+
+test('only a save has a time limit, 10 seconds for its read and 10 for its write', async () => {
+  const loaded = inbox.loadNotifications()
+  await next('GET')
+  await loaded
+  assert.deepEqual(limits, [])
+  click('dm', false)
+  await settle()
+  store.set(viewerUnsureAtom, true)
+  await next('GET')
+  assert.deepEqual(limits.map((l) => l.ms), [10_000])
+  store.set(viewerUnsureAtom, false)
+  await finish()
+  assert.deepEqual(limits.map((l) => l.ms), [10_000, 10_000, 10_000])
+  assert.equal(rows.ann?.dm, false)
+})
+
+test('a write that reaches the server after its time is up shows with the next save', async () => {
+  click('dm', false)
+  await next('GET')
+  await hang('PUT')
+  await timeUp()
+  assert.deepEqual(shown(), ON)
+  rows.ann = { ...ON, dm: false }
+  click('follow', false)
   await finish()
   assert.deepEqual(rows.ann, { ...ON, dm: false, follow: false })
   assert.deepEqual(shown(), rows.ann)

@@ -12,6 +12,8 @@ import { store } from '@/infra/store';
 
 export const KEEP = 30;
 
+const SAVE_WAIT_MS = 10_000;
+
 const ALL_ON: NotifySettings = { follow: true, dm: true, chat: true, mention: true };
 
 function inRoom(n: Pick<Notification, 'kind'>): boolean {
@@ -201,6 +203,10 @@ function untilViewerSure(): Promise<void> {
   });
 }
 
+function whyNotSaved(err: unknown): string {
+  return err instanceof DOMException ? 'could not reach the server' : messageOf(err);
+}
+
 async function saveUnsaved(): Promise<void> {
   const mine = unsaved;
   while (mine.size > 0) {
@@ -208,17 +214,17 @@ async function saveUnsaved(): Promise<void> {
     if (unsaved !== mine) return;
     let sent = new Map(mine);
     try {
-      const { settings } = await api.notifications();
+      const { settings } = await api.notifications(SAVE_WAIT_MS);
       if (unsaved !== mine) return;
       if (!viewerSure()) continue;
       sent = new Map(mine);
-      const saved = await api.saveNotifySettings(withUnsaved(withEveryKind(settings)));
+      const saved = await api.saveNotifySettings(withUnsaved(withEveryKind(settings)), SAVE_WAIT_MS);
       if (unsaved !== mine) return;
       savedSettings = withEveryKind(saved);
       settleUnsaved(sent);
     } catch (err) {
       if (unsaved !== mine) return;
-      if (settleUnsaved(sent)) store.set(notifySettingsNoteAtom, `not saved: ${messageOf(err)}`);
+      if (settleUnsaved(sent)) store.set(notifySettingsNoteAtom, `not saved: ${whyNotSaved(err)}`);
     }
     showSettings();
   }
