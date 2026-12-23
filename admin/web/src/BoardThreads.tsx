@@ -8,6 +8,7 @@ import { categoriesOf } from './Boards';
 import { BoardSheet, type Edits, sheetState, ThreadBan } from './BoardForms';
 import { cn } from './cn';
 import { boardPath, linkClick } from './nav';
+import { readSaved, save } from './saved';
 import { Button, buttonClass, Chip, ExternalLink, LoadFailed, Tooltip } from './ui';
 
 const ARCHIVED: Record<NonNullable<BoardThread['archiveReason']>, string> = { cap: 'full', end: 'ended', admin: 'deleted' };
@@ -39,15 +40,15 @@ const STEP = 16;
 const clampWidth = (w: number) => Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, w)));
 
 function savedWidth(): number {
-  const w = Number(localStorage.getItem(WIDTH_KEY));
+  const w = Number(readSaved(WIDTH_KEY));
   return Number.isFinite(w) && w > 0 ? clampWidth(w) : WIDTH_START;
 }
 
 function useSheetLayout() {
   const [width, setWidth] = useState(savedWidth);
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1');
-  useEffect(() => localStorage.setItem(WIDTH_KEY, String(width)), [width]);
-  useEffect(() => localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0'), [collapsed]);
+  const [collapsed, setCollapsed] = useState(() => readSaved(COLLAPSED_KEY) === '1');
+  useEffect(() => save(WIDTH_KEY, String(width)), [width]);
+  useEffect(() => save(COLLAPSED_KEY, collapsed ? '1' : '0'), [collapsed]);
   return { width, setWidth, collapsed, setCollapsed };
 }
 
