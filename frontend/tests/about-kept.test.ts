@@ -639,6 +639,143 @@ test('a login that ended by itself keeps the edit for the same account only', as
   }
 });
 
+type Tab = Awaited<ReturnType<typeof openTab>>;
+
+const loginEnds: Record<string, (tab: Tab) => Promise<void>> = {
+  'was asked about again': async (tab) => void tab.auth.askWhoAfresh(),
+  'ended by itself': async (tab) => tab.auth.forgetMe(),
+  'was ended by a pressed log out': async (tab) => void (await tab.auth.logout())
+};
+
+async function leftBehind(end: (tab: Tab) => Promise<void>) {
+  const tab = await openTab();
+  const old = await tab.edit();
+  old.set(false, 'a', 'old');
+  await end(tab);
+  old.close();
+  await settle();
+  cookie = ANN;
+  await tab.auth.login('ann', 'password');
+  await settle();
+  calls = [];
+  return { tab, old };
+}
+
+async function publishNew(tab: Tab) {
+  const next = await tab.edit();
+  next.set(false, 'a', 'new');
+  assert.equal(await next.desk.flush(), true);
+  await next.desk.goLive(async () => {
+    live = draft ?? live;
+    draft = null;
+    return pageOf(live);
+  });
+  next.close();
+  await settle();
+  calls = [];
+}
+
+for (const [how, end] of Object.entries(loginEnds)) {
+  test(`an editor left when the login ${how} never saves over what came after`, async () => {
+    const { tab } = await leftBehind(end);
+    await publishNew(tab);
+    await tab.hide();
+    assert.deepEqual(puts().map((c) => c.blocks), []);
+    assert.equal(draft, null);
+    assert.deepEqual(idsOf(live), ['a', 'new']);
+  });
+}
+
+test('an edit left when the login ended waits on the device and is put back', async () => {
+  const { tab } = await leftBehind(loginEnds['ended by itself']!);
+  await tab.hide();
+  assert.deepEqual(keptIds(), [['about-kept:id-ann:', ['a', 'old']]]);
+  const back = await tab.edit();
+  assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'old']);
+  assert.deepEqual(idsOf(draft), ['a', 'old']);
+  assert.deepEqual(keptIds(), []);
+});
+
+test('an edit a pressed log out dropped is not sent after the next login', async () => {
+  const { tab } = await leftBehind(loginEnds['was ended by a pressed log out']!);
+  await tab.hide();
+  assert.equal(puts().length, 0);
+  assert.equal(draft, null);
+});
+
+test('an edit left when the login ended is never sent for another account', async () => {
+  const { tab } = await leftBehind(loginEnds['ended by itself']!);
+  tab.auth.forgetMe();
+  cookie = BOB;
+  await tab.auth.login('bob', 'password');
+  await settle();
+  await tab.hide();
+  assert.equal(puts().length, 0);
+  assert.deepEqual(keptIds(), []);
+});
+
+test('an edit the device could not store is sent after the login is back', async () => {
+  full = true;
+  const { tab } = await leftBehind(loginEnds['ended by itself']!);
+  await tab.hide();
+  assert.deepEqual(idsOf(draft), ['a', 'old']);
+});
+
+test('an edit the device could not store never goes over what came after', async () => {
+  full = true;
+  const here = await leftBehind(loginEnds['ended by itself']!);
+  await publishNew(here.tab);
+  await here.tab.hide();
+  assert.equal(puts().length, 0);
+  assert.equal(draft, null);
+
+  const elsewhere = await leftBehind(loginEnds['ended by itself']!);
+  draft = doc('a', 'theirs');
+  await elsewhere.tab.hide();
+  assert.equal(puts().length, 0);
+  assert.deepEqual(idsOf(draft), ['a', 'theirs']);
+});
+
+test('an edit the device could not store is not sent beside a newer save on its way', async () => {
+  full = true;
+  const { tab } = await leftBehind(loginEnds['ended by itself']!);
+  const next = await tab.edit();
+  held = [];
+  next.set(false, 'a', 'new');
+  const saved = next.desk.flush();
+  await tab.hide();
+  const go = held;
+  held = null;
+  go.forEach((run) => run());
+  assert.equal(await saved, true);
+  await settle();
+  assert.deepEqual(puts().map((c) => c.blocks), [['a', 'new']]);
+  assert.deepEqual(idsOf(draft), ['a', 'new']);
+});
+
+test('an edit made over a running save and left when the login ended never goes over what came after', async () => {
+  full = true;
+  const tab = await openTab();
+  const old = await tab.edit();
+  held = [];
+  old.set(false, 'a', 'first');
+  await tab.hide();
+  old.set(false, 'a', 'old');
+  tab.auth.forgetMe();
+  old.close();
+  await settle();
+  const go = held;
+  held = null;
+  go.forEach((run) => run());
+  await settle();
+  await tab.auth.login('ann', 'password');
+  await settle();
+  await publishNew(tab);
+  await tab.hide();
+  assert.equal(puts().length, 0);
+  assert.equal(draft, null);
+});
+
 test('a rename keeps the edit and leaves no copy under the old name', async () => {
   await failedEdit('a', 'mine');
   const back = await (await openTab({ id: 'id-ann', name: 'annie' })).edit();

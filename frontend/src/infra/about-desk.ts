@@ -110,6 +110,8 @@ export class AboutDesk {
   private listening = false;
   private passed = false;
   private unsure = false;
+  private stored = false;
+  private away = false;
 
   constructor(name: string, draft: AboutPage, live: AboutPage, kept: KeptEdit | null = null) {
     this.name = name;
@@ -160,7 +162,7 @@ export class AboutDesk {
     const id = this.keeper();
     if (id === null || newest.get(this.name) !== this) return;
     if (!edited && this.keptElsewhere()) return;
-    writeKept(id, { by: this.by, at: this.editedAt, blocks: this.latest.current.map(wireBlock), cols: this.latestCols.current, base: this.base, sent: this.sent, pubs: this.pubs });
+    this.stored = writeKept(id, { by: this.by, at: this.editedAt, blocks: this.latest.current.map(wireBlock), cols: this.latestCols.current, base: this.base, sent: this.sent, pubs: this.pubs });
   }
 
   private unkeep(): void {
@@ -202,6 +204,7 @@ export class AboutDesk {
     this.dirty = true;
     this.sending = true;
     this.changed = true;
+    this.stored = false;
     this.keep(true);
     this.wait(now ? 0 : SAVE_WAIT_MS);
     this.tell();
@@ -423,8 +426,16 @@ export class AboutDesk {
   }
 
   private leave(): void {
-    if (!this.mine()) return this.stopTimer();
-    if (this.dirty || (this.unsaved && !this.sending)) void this.put(this.unsaved);
+    if (!this.mine()) return this.setAside();
+    if (this.dirty || (this.unsaved && !this.sending)) void this.put(this.unsaved || this.away);
+  }
+
+  private setAside(): void {
+    this.stopTimer();
+    this.away = true;
+    if (!this.stored && this.out === loggedOut()) return;
+    this.dirty = false;
+    this.sending = false;
   }
 
   private ahead(): void {
@@ -448,7 +459,7 @@ export class AboutDesk {
     if (!this.mine()) return;
     const busy = lines.has(this.name);
     this.leave();
-    if (busy && this.sending && !this.unsaved && !this.unsure && this.wired !== this.latest.current) this.ahead();
+    if (busy && this.sending && !this.unsaved && !this.away && !this.unsure && this.wired !== this.latest.current) this.ahead();
   };
 
   private listen(): void {

@@ -57,11 +57,13 @@ export function dropKept(id: string, by?: string): void {
   } catch {}
 }
 
-export function writeKept(id: string, edit: KeptEdit): void {
+export function writeKept(id: string, edit: KeptEdit): boolean {
   try {
     localStorage.setItem(keyOf(id), JSON.stringify(edit));
+    return true;
   } catch {
     dropKept(id);
+    return false;
   }
 }
 
