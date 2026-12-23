@@ -194,9 +194,12 @@ kept with its timing (a GIF delay under 20 ms plays as 100 ms, as browsers do), 
 an animated webp that needs no resizing is kept the same way. A webp that was cut off (its own
 length, or a part that is drawn, runs past the end of the file) is refused with the 400 of any
 unreadable picture, `not a png, jpeg, gif or webp`, without decoding it (`pictures::is_cut_webp`);
-bytes after its end are dropped. The page looks first and says `can't read that picture`
-(`isCutWebp` in `frontend/src/infra/animated.ts`). Chat animations are shrunk to fit
-640x240 (the box a chat picture is drawn in), emotes are cut square to 128 px, everything else
+bytes after its end are dropped. A whole webp whose own length says up to 8 bytes too much (a writer
+that counts the 8 byte file head, or a last pad byte it did not write) is taken and stored with the
+right length: every part in it is whole, a picture part is there, and 8 bytes are too few to hold
+another frame. The page looks first and says `can't read that picture` (`isCutWebp` in
+`frontend/src/infra/animated.ts`). Chat animations are shrunk to fit 640x240 (the box a chat picture
+is drawn in), emotes are cut square to 128 px, everything else
 keeps its size. Avatars (96 px), group icons and banners (and the
 banner's cut sizes), chat video posters and link preview pictures are webp too. Their bucket keys
 keep the old `.jpg` names, so pictures stored before stay where they are and are served as

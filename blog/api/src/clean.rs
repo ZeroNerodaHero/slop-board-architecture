@@ -24,6 +24,8 @@ const WEBP_DRAWN: [&[u8; 4]; 7] = [b"VP8X", b"ICCP", b"ANIM", b"ANMF", b"ALPH", 
 const WEBP_FRAME_DRAWN: [&[u8; 4]; 3] = [b"ALPH", b"VP8 ", b"VP8L"];
 const WEBP_FRAME_HEAD: usize = 16;
 const WEBP_SMALLEST: usize = 20;
+const WEBP_PICTURE: [&[u8; 4]; 3] = [b"ANMF", b"VP8 ", b"VP8L"];
+const WEBP_MOST_OVERSTATED: usize = 8;
 const WEBP_EXIF_FLAG: u8 = 0x08;
 const WEBP_XMP_FLAG: u8 = 0x04;
 
@@ -83,20 +85,22 @@ fn cut_gif(b: &[u8]) -> bool {
 
 fn cut_webp(b: &[u8]) -> bool {
     let told = le32(b, 4).saturating_add(8);
-    if told > b.len() {
-        return true;
-    }
-    let b = if told >= WEBP_SMALLEST { &b[..told] } else { b };
+    let short = told.saturating_sub(b.len());
+    let b = if told >= WEBP_SMALLEST { &b[..told.min(b.len())] } else { b };
     let mut at = 12;
+    let mut end = 12;
+    let mut pictured = false;
     while at + 8 <= b.len() {
         let len = le32(b, at + 4);
-        let end = (at + 8).saturating_add(len);
+        end = (at + 8).saturating_add(len);
         if end > b.len() && WEBP_DRAWN.iter().any(|drawn| b[at..at + 4] == drawn[..]) {
             return true;
         }
+        pictured |= WEBP_PICTURE.iter().any(|kind| b[at..at + 4] == kind[..]);
         at = end.saturating_add(len % 2);
     }
-    false
+    let ends_whole = end == b.len() || at == b.len();
+    short > 0 && !(pictured && ends_whole && short <= WEBP_MOST_OVERSTATED)
 }
 
 struct Tiff<'a> {
@@ -889,5 +893,57 @@ pub(crate) mod tests {
             assert!(!is_cut(&s.sent, s.mime), "{}", s.name);
             assert!(!is_cut(&s.kept, s.mime), "{}", s.name);
         }
+    }
+
+    #[test]
+    fn a_whole_webp_whose_header_says_a_little_too_much_is_kept_with_the_right_length() {
+        let part = |kind: &[u8], body: &[u8]| joined(&[kind, &(body.len() as u32).to_le_bytes(), body, &[0][..body.len() % 2]]);
+        let riff = |parts: &[u8]| joined(&[b"RIFF", &(parts.len() as u32 + 4).to_le_bytes(), b"WEBP", parts]);
+        let frame = part(b"ANMF", &joined(&[&[0; 16], &part(b"VP8 ", &[7; 30])]));
+        let moving = riff(&joined(&[&part(b"VP8X", &[2, 0, 0, 0, 9, 0, 0, 9, 0, 0]), &part(b"ANIM", &[0; 6]), &frame, &frame]));
+        for whole in [moving, riff(&part(b"VP8 ", &[7; 31]))] {
+            for over in [1, 8] {
+                let mut sent = whole.clone();
+                sent[4..8].copy_from_slice(&((whole.len() - 8 + over) as u32).to_le_bytes());
+                assert!(!is_cut(&sent, "image/webp"), "{over} too many");
+                assert_eq!(clean(&sent, "image/webp"), whole, "{over} too many");
+            }
+        }
+    }
+
+    #[test]
+    fn a_header_that_says_too_much_never_hides_a_cut() {
+        let part = |kind: &[u8], body: &[u8]| joined(&[kind, &(body.len() as u32).to_le_bytes(), body, &[0][..body.len() % 2]]);
+        let picture = part(b"VP8 ", &[7; 30]);
+        let odd = part(b"VP8L", &[7; 31]);
+        let head = part(b"VP8X", &[2, 0, 0, 0, 9, 0, 0, 9, 0, 0]);
+        let frame = part(b"ANMF", &joined(&[&[0; 16], &picture]));
+        let odd_frame = part(b"ANMF", &[0; 47]);
+        let exif = part(b"EXIF", &[1; 26]);
+        let file = |parts: &[&[u8]]| joined(&[b"RIFF\0\0\0\0WEBP", &joined(parts)]);
+        let told = |bytes: &[u8], size: usize| joined(&[b"RIFF", &(size as u32).to_le_bytes(), &bytes[8..]]);
+        let says = |bytes: &[u8], over: usize| cut_webp(&told(bytes, bytes.len() - 8 + over));
+        for whole in [file(&[&picture]), file(&[&odd]), file(&[&head, &frame, &frame]), file(&[&head, &odd_frame]), file(&[&head, &picture, &exif])] {
+            for over in 0..=8 {
+                assert!(!says(&whole, over), "{over} too many");
+            }
+            assert!(says(&whole, 9));
+            assert!(says(&whole, u32::MAX as usize - whole.len()));
+            let padded = whole[whole.len() - 1] == 0;
+            for over in [0, 1, 8] {
+                for len in 12..whole.len() {
+                    let only_the_pad = padded && len == whole.len() - 1 && over < 8;
+                    assert_eq!(cut_webp(&told(&whole[..len], whole.len() - 8 + over)), !only_the_pad, "{len} of {}, {over} too many", whole.len());
+                }
+            }
+            for left in 1..8 {
+                assert!(says(&joined(&[&whole, &b"ANMF\x18\0\0"[..left]]), 1), "{left} bytes of the next part");
+            }
+        }
+        for unpictured in [file(&[]), file(&[&head]), file(&[&head, &part(b"ALPH", &[7; 10])]), file(&[&exif])] {
+            assert!(says(&unpictured, 1));
+        }
+        let unpadded = |over: usize| told(&file(&[&odd])[..12 + 8 + 31], 12 + 31 + over);
+        assert_eq!(clean(&unpadded(1), "image/webp"), told(&file(&[&odd]), 12 + 32));
     }
 }
