@@ -85,6 +85,13 @@ html {
   width: 6px;
   height: 6px;
 }
+@supports (font: -apple-system-body) {
+  @media (pointer: fine) {
+    :is(html, body)::-webkit-scrollbar {
+      width: min(6px, max(100vw - 768px, (768px - 100vw) * 6));
+    }
+  }
+}
 ::-webkit-scrollbar-track,
 ::-webkit-scrollbar-corner {
   background: transparent;
