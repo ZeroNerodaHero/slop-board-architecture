@@ -4057,6 +4057,42 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn a_text_channel_being_deleted_keeps_no_one_waiting_for_the_group() {
+        let k = keeps("rtd").await;
+        sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'long')").bind(&k.group).execute(&k.db).await.unwrap();
+        let muter = k.people.iter().find(|p| p.0 == "stranger").unwrap().1;
+        sqlx::query("INSERT INTO channel_mutes (user_id, server, channel) VALUES ($1, $2, 'long')").bind(muter).bind(&k.group).execute(&k.db).await.unwrap();
+        let mut hold = k.db.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+        sqlx::query("SELECT 1 FROM channel_mutes WHERE server = $1 FOR UPDATE").bind(&k.group).execute(&mut *hold).await.unwrap();
+        let member = format!("{}-member", k.group);
+        let writes = async {
+            k.waiting(holder, 1).await;
+            let mut waited = Vec::new();
+            for (what, method, who, path, body, want) in [
+                ("a role given", "POST", "owner", format!("/roles/{}/members", k.roles["helpers"]), json!({ "name": member }), StatusCode::NO_CONTENT),
+                ("a new channel", "POST", "owner", "/channels".to_owned(), json!({ "name": "fresh" }), StatusCode::CREATED),
+                ("a kick", "POST", "owner", "/kick".to_owned(), json!({ "name": member }), StatusCode::NO_CONTENT),
+                ("a leave", "POST", "helper", "/leave".to_owned(), json!({}), StatusCode::NO_CONTENT),
+            ] {
+                match tokio::time::timeout(std::time::Duration::from_secs(5), k.send(method, who, &path, body)).await {
+                    Ok((status, _)) if status == want => {}
+                    Ok((status, said)) => waited.push(format!("{what}: {status} {said}")),
+                    Err(_) => waited.push(format!("{what} waits for the delete")),
+                }
+            }
+            k.waiting(holder, 1).await;
+            hold.commit().await.unwrap();
+            waited
+        };
+        let ((gone, _), waited) = tokio::join!(k.send("DELETE", "owner", "/channels/long", json!({})), writes);
+        k.done().await;
+        assert!(waited.is_empty(), "{}", waited.join("\n"));
+        assert_eq!(gone, StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn the_first_filter_settings_and_a_word_added_at_once_are_both_kept() {
         let k = keeps("raw").await;
         let adder = k.people.iter().find(|p| p.0 == "owner").unwrap().1;
