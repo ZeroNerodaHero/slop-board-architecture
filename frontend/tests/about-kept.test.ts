@@ -41,6 +41,7 @@ let save: 'ok' | 'fail' | 'lost' | 'cut' | 'hang' = 'ok';
 let publish: 'ok' | 'fail' = 'ok';
 let calls: Call[] = [];
 let held: (() => void)[] | null = null;
+let onPublish: (() => void) | null = null;
 
 const block = (id: string, md = id, row = 1): AboutBlock =>
   ({ id, kind: 'text', col: 1, row, w: 4, h: 2, phone: 'full', fill: 'none', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'top', pad: 1, href: '', title: '', sub: '', md, file: 0, bg: 0 }) as unknown as AboutBlock;
@@ -63,7 +64,8 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   calls.push({ method, url, keepalive: init?.keepalive === true, blocks: idsOf(body) ?? [] });
   if (url.endsWith('/publish')) {
     if (publish === 'fail') return says({ error: 'no' }, 500);
-    live = draft ?? live;
+    onPublish?.();
+    live = body ? { cols: body.cols, blocks: body.blocks } : (draft ?? live);
     draft = null;
     return says({ ...pageOf(live), changed: false });
   }
@@ -135,6 +137,7 @@ beforeEach(() => {
   publish = 'ok';
   calls = [];
   held = null;
+  onPublish = null;
 });
 
 test('an edit is on the device at once and leaves it when the server has it', async () => {
@@ -765,6 +768,147 @@ test('a clock that was ahead does not cost the edit', async () => {
   assert.ok(at <= Date.now());
   const back = await (await openTab()).edit();
   assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'mine']);
+});
+
+async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk) {
+  const { finish, NOT_SAVED } = await import('../src/infra/about-finish.ts');
+  const { wireBlock } = await import('../src/infra/about-blocks.ts');
+  const { api } = await import('../src/infra/api.ts');
+  const text = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutEditor.tsx'), 'utf8');
+  const part = (name: string) => text.match(new RegExp(`  const ${name} = async \\([^)]*\\) => \\{\\n[\\s\\S]*?\\n {2}\\};`))?.[0] ?? '';
+  const seen = { closed: null as AboutPage | null, status: '' };
+  const world = {
+    desk,
+    finish,
+    NOT_SAVED,
+    UPLOAD_FAILED: 'upload failed',
+    api,
+    wireBlock,
+    name: desk.name,
+    keptPcols: desk.pcols,
+    publishing: false,
+    unsaved: desk.unsaved,
+    published: { current: null },
+    setPublishing: () => undefined,
+    setStatus: (word: string) => (seen.status = word),
+    onClose: (page: AboutPage | null) => (seen.closed = page)
+  };
+  const press = new Function(...Object.keys(world), `${part('flush')}\n${part('done')}\nreturn done();`);
+  await press(...Object.values(world));
+  await settle();
+  return seen;
+}
+
+test('publish puts live what is on the screen, not a draft saved elsewhere', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  e.set(true, 'a', 'ready');
+  await wait(5);
+  await settle();
+  draft = doc('a', 'half', 'secret');
+  const seen = await pressPublish(e.desk);
+  assert.deepEqual(idsOf(live), ['a', 'ready']);
+  assert.deepEqual(seen.closed?.blocks.map((b) => b.id), ['a', 'ready']);
+  assert.equal(draft, null);
+});
+
+test('a draft saved elsewhere between the save and the publish does not go live', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  e.set(true, 'a', 'ready');
+  await wait(5);
+  await settle();
+  onPublish = () => (draft = doc('a', 'half', 'secret'));
+  await pressPublish(e.desk);
+  assert.deepEqual(idsOf(live), ['a', 'ready']);
+});
+
+test('nothing is published when the screen could not be saved', async () => {
+  for (const mode of ['fail', 'cut', 'lost'] as const) {
+    const tab = await openTab();
+    live = doc('a');
+    draft = null;
+    save = 'ok';
+    const e = await tab.edit();
+    e.set(true, 'a', 'ready');
+    await wait(5);
+    await settle();
+    draft = doc('a', 'half', 'secret');
+    calls = [];
+    save = mode;
+    const seen = await pressPublish(e.desk);
+    assert.equal(calls.some((c) => c.url.endsWith('/publish')), false, mode);
+    assert.deepEqual(idsOf(live), ['a'], mode);
+    assert.deepEqual([seen.closed, seen.status, e.desk.unsaved, e.desk.sending], [null, 'not saved', true, false], mode);
+    save = 'ok';
+    assert.equal(await e.desk.flush(), true);
+    await pressPublish(e.desk);
+    assert.deepEqual(idsOf(live), ['a', 'ready'], mode);
+    e.close();
+    await settle();
+  }
+});
+
+test('publish sends one save, also when one is still running, and shows no new state', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  const line: (() => void)[] = [];
+  held = line;
+  e.set(true, 'a', 'ready');
+  await wait(5);
+  const pressed = pressPublish(e.desk);
+  await settle();
+  held = null;
+  line[0]!();
+  await pressed;
+  assert.equal(puts().length, 1);
+  assert.deepEqual(idsOf(live), ['a', 'ready']);
+
+  draft = doc('a', 'later');
+  const next = await tab.edit();
+  const states: unknown[] = [];
+  next.desk.open({ changed: () => states.push([next.desk.sending, next.desk.unsaved, next.desk.changed]), saved: () => states.push('saved'), place: () => undefined });
+  states.length = 0;
+  calls = [];
+  assert.equal(await next.desk.flush(true), true);
+  assert.equal(puts().length, 1);
+  assert.deepEqual([...new Set(states.map((s) => JSON.stringify(s)))], ['[false,false,true]']);
+});
+
+test('publish shows the live page when the same page was already published elsewhere', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  e.set(true, 'a', 'ready');
+  await wait(5);
+  await settle();
+  live = draft!;
+  draft = null;
+  const seen = await pressPublish(e.desk);
+  assert.deepEqual(seen.closed?.blocks.map((b) => b.id), ['a', 'ready']);
+});
+
+test('done with nothing to publish leaves a draft saved elsewhere alone', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  draft = doc('a', 'half');
+  calls = [];
+  await pressPublish(e.desk);
+  assert.deepEqual(calls, []);
+  assert.deepEqual([idsOf(draft), idsOf(live)], [['a', 'half'], ['a']]);
+});
+
+test('publish in an editor of the account before sends nothing', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  e.set(true, 'a', 'secret');
+  await wait(5);
+  await settle();
+  cookie = { id: 'id-new', name: 'ann' };
+  await tab.auth.reloadMe();
+  calls = [];
+  const seen = await pressPublish(e.desk);
+  assert.deepEqual(calls.filter((c) => c.method !== 'GET'), []);
+  assert.equal(seen.closed, null);
 });
 
 test('the code that keeps edits has no way to publish', () => {

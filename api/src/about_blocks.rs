@@ -841,7 +841,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/users/{name}/about-blocks", get(get_published).put(put_draft).layer(DefaultBodyLimit::max(MAX_DOC)))
         .route("/api/users/{name}/about-blocks/draft", get(get_draft))
-        .route("/api/users/{name}/about-blocks/publish", post(publish))
+        .route("/api/users/{name}/about-blocks/publish", post(publish).layer(DefaultBodyLimit::max(MAX_DOC)))
         .route("/api/users/{name}/about-blocks/presets", get(get_presets))
         .route("/api/users/{name}/about-blocks/presets/{slot}", put(put_preset).delete(delete_preset).layer(DefaultBodyLimit::max(MAX_DOC)))
 }
@@ -921,15 +921,22 @@ async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Re
     draft_answer(&s, &name, &l).await
 }
 
-async fn publish(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
+async fn publish(State(s): State<AppState>, Name(name): Name, me: Me, body: Result<Option<Json<DraftBody>>, JsonRejection>) -> ApiResult {
+    let body = body.map_err(|_| bad("bad json body"))?.map(|Json(b)| b);
     let row = crate::auth::may_act_as(&name, &me)?.id;
+    if body.as_ref().is_some_and(|b| b.blocks.len() > BLOCKS_MAX) {
+        return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
+    }
     let who = name.clone();
     let (l, stale) = locked(&s.db, &name, move |conn| {
         Box::pin(async move {
             let l = load(conn, &who).await?;
-            let (draft, _) = pages(&l);
+            let page = match body {
+                Some(b) => draft_doc(b, &l.have)?,
+                None => doc_of(pages(&l).0),
+            };
             let used = kept_by_blocks(conn, &who).await?;
-            let doc = serde_json::to_value(doc_of(draft)).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not publish the page"))?;
+            let doc = serde_json::to_value(page).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not publish the page"))?;
             sqlx::query("UPDATE users SET about_published = $2, about_draft = NULL, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
             let stale = sweep(conn, &who, &used).await?;
             let l = load(conn, &who).await?;
@@ -1964,10 +1971,41 @@ mod tests {
         assert_eq!(shown(save(Some(1)).await.expect("the undo").0), Some(1));
 
         save(None).await.expect("deleted again");
-        publish(State(s.clone()), Name(name.clone()), me()).await.expect("published without it");
+        publish(State(s.clone()), Name(name.clone()), me(), Ok(None)).await.expect("published without it");
         assert_eq!(shown(save(Some(1)).await.expect("the undo after a publish").0), Some(1));
 
         sqlx::query("DELETE FROM about_files WHERE name = $1").bind(&name).execute(&s.db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn publish_puts_the_sent_page_live_not_the_stored_draft() {
+        use crate::auth::{tests::{row, test_db}, Account, Me};
+
+        let s = crate::test_state(test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let name = format!("absent{}", std::process::id());
+        let id = row(&s.db, &name, Some("h")).await;
+        let me = || Me(Some(Account { id, name: name.clone() }));
+        let body = |md: &str, w: i64| -> DraftBody {
+            serde_json::from_value(json!({ "cols": 16, "blocks": [{ "id": "a", "kind": "text", "md": md, "col": 1, "row": 1, "w": w, "h": 3 }] })).unwrap()
+        };
+        let save = |md: &'static str| put_draft(State(s.clone()), Name(name.clone()), me(), Ok(Json(body(md, 4))));
+        let send = |sent: Option<DraftBody>| publish(State(s.clone()), Name(name.clone()), me(), Ok(sent.map(Json)));
+        let live = || async { get_published(State(s.clone()), Name(name.clone())).await.expect("the page").0["blocks"][0]["md"].clone() };
+
+        save("half secret").await.expect("a draft from elsewhere");
+        let Json(out) = send(Some(body("ready", 4))).await.expect("published");
+        assert_eq!((out["blocks"][0]["md"].clone(), out["changed"].clone()), (json!("ready"), json!(false)));
+        assert_eq!(live().await, json!("ready"));
+
+        save("half secret").await.expect("another draft");
+        assert!(send(Some(body("off the grid", 99))).await.is_err());
+        assert_eq!(live().await, json!("ready"));
+
+        send(None).await.expect("an older page sends nothing");
+        assert_eq!(live().await, json!("half secret"));
+
         sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
     }
 }

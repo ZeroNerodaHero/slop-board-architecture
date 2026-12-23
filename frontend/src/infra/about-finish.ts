@@ -10,7 +10,7 @@ export type Finished =
 
 export type FinishSteps = {
   uploads?: () => Promise<boolean>;
-  flush: () => Promise<void>;
+  flush: (again: boolean) => Promise<void>;
   changed: () => boolean;
   publish: () => Promise<AboutPage>;
   live: AboutPage | null;
@@ -33,11 +33,11 @@ export async function finish(steps: FinishSteps): Promise<Finished> {
     return { close: false, status: notPublished(err) };
   }
   try {
-    await steps.flush();
+    await steps.flush(asked);
   } catch {
     return { close: false, status: NOT_SAVED };
   }
-  if (!steps.changed()) return { close: true, live: steps.live };
+  if (!asked && !steps.changed()) return { close: true, live: steps.live };
   if (landed && !asked) return { close: true, live: steps.live, draft: true };
   try {
     return { close: true, live: await steps.publish() };
