@@ -1,7 +1,7 @@
 import { useAtomValue } from 'jotai';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
-import { type AboutPage, shownBlocks } from '@/infra/about-blocks';
+import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
 import { api } from '@/infra/api';
 import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
 import { Button } from '@/shared-components/Button';
@@ -22,6 +22,7 @@ interface AboutProps {
   id?: string;
   start?: AboutPage;
   onPage?: (page: AboutPage) => void;
+  hideSocials?: boolean;
 }
 
 export function About(props: AboutProps) {
@@ -48,11 +49,15 @@ function AboutDraft({ name, id, doc }: { name: string; id?: string; doc: AboutDo
   );
 }
 
-function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id, start, onPage }: AboutProps) {
+function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id, start, onPage, hideSocials = false }: AboutProps) {
   const box = id ?? `about-${name}`;
   const [loaded, setPage] = useState<AboutPage | null>(start ?? null);
   const fresh = useAtomValue(savedSocialsAtom)[name];
-  const page = useMemo(() => (loaded && fresh ? { ...loaded, socials: fresh } : loaded), [loaded, fresh]);
+  const page = useMemo(() => {
+    if (!loaded) return null;
+    if (hideSocials) return withoutSocials(loaded);
+    return fresh ? { ...loaded, socials: fresh } : loaded;
+  }, [loaded, fresh, hideSocials]);
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
   const [draft, setDraft] = useState<AboutPage | null>(null);
@@ -189,6 +194,13 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
 
   if (shown.length === 0) {
     if (!edit) {
+      if (hideSocials && page.blocks.length > 0) {
+        return (
+          <p id={box} className="text-sm text-textSecondary">
+            nothing here yet
+          </p>
+        );
+      }
       return (
         <p id={box} className="text-sm text-textSecondary">
           {name} hasn't made a page yet.

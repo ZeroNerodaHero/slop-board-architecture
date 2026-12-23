@@ -157,6 +157,7 @@ export function ProfileCard({
   const friend = useAtomValue(followingAtom)?.find((f) => f.name === name && f.mutual);
   const mine = useAtomValue(myNameAtom) === name;
   const mobile = useIsMobile();
+  const shownTab = mobile ? 'about' : tab;
   const heardUid = useHeardUid(name);
 
   const verified = card?.verified ?? target.verified;
@@ -269,37 +270,44 @@ export function ProfileCard({
           </p>
         ) : !card ? (
           <Skeleton id="profile-popup-loading" label={`loading ${name}`} className="flex flex-col gap-3">
-            <Bone className="h-9 w-64 max-w-full" />
+            <Bone className="h-9 w-64 max-w-full max-md:hidden" />
             <Bone className="h-4 w-3/4" />
             <Bone className="h-4 w-1/2" />
           </Skeleton>
         ) : (
           <>
             <div id="profile-popup-tabs">
-              <div role="tablist" aria-label="about them" onKeyDown={roveTabs} className="flex gap-1 border-b border-primaryStroke bubble:border-transparent">
-                {POPUP_TABS.map((t) => {
-                  const on = t === tab;
-                  return (
-                    <button
-                      key={t}
-                      id={`profile-popup-tab-${t}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={on}
-                      aria-controls={on ? `profile-popup-panel-${t}` : undefined}
-                      tabIndex={on ? 0 : -1}
-                      onClick={() => setTab(t)}
-                      className={cn(TAB, on ? TAB_ON : TAB_OFF)}
-                    >
-                      {t}
-                    </button>
-                  );
-                })}
-              </div>
-              <div id={`profile-popup-panel-${tab}`} role="tabpanel" aria-labelledby={`profile-popup-tab-${tab}`} className="pt-4">
-                {tab === 'about' ? (
+              {!mobile && (
+                <div role="tablist" aria-label="about them" onKeyDown={roveTabs} className="flex gap-1 border-b border-primaryStroke bubble:border-transparent">
+                  {POPUP_TABS.map((t) => {
+                    const on = t === tab;
+                    return (
+                      <button
+                        key={t}
+                        id={`profile-popup-tab-${t}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={on}
+                        aria-controls={on ? `profile-popup-panel-${t}` : undefined}
+                        tabIndex={on ? 0 : -1}
+                        onClick={() => setTab(t)}
+                        className={cn(TAB, on ? TAB_ON : TAB_OFF)}
+                      >
+                        {t}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div
+                id={`profile-popup-panel-${shownTab}`}
+                role={mobile ? undefined : 'tabpanel'}
+                aria-labelledby={mobile ? undefined : `profile-popup-tab-${shownTab}`}
+                className="md:pt-4"
+              >
+                {shownTab === 'about' ? (
                   <Suspense fallback={null}>
-                    <About key={name} name={name} id="profile-popup-about" />
+                    <About key={name} name={name} id="profile-popup-about" hideSocials={mobile && !mine} />
                   </Suspense>
                 ) : (
                   <div className="flex flex-col gap-3">

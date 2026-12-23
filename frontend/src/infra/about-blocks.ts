@@ -972,6 +972,10 @@ export function moved<T>(list: readonly T[], from: number, to: number): T[] {
   return next;
 }
 
+export function withoutSocials(page: AboutPage): AboutPage {
+  return { ...page, socials: { ...page.socials, links: [] } };
+}
+
 export function shownBlocks<T extends AboutBlock>(blocks: readonly T[], socials: number): T[] {
   return blocks.filter((b) => !isBlank(b, socials));
 }

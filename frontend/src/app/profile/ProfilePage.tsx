@@ -5,7 +5,7 @@ import { useParams } from 'react-router-dom';
 import { PhoneProfile, PhoneProfileLoading, ProfileEmpty } from '@/app/profile/PhoneProfile';
 import { PhoneProfileBar } from '@/app/profile/PhoneProfileBar';
 import { ProfileHeader } from '@/app/profile/ProfileHeader';
-import { type AboutPage, shownBlocks } from '@/infra/about-blocks';
+import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
 import { api, isMissingPage } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { usePhoneBack } from '@/infra/back-trail';
@@ -58,10 +58,6 @@ function PhoneBody({ name, mine, editing, page, children }: { name: string; mine
       {children}
     </PhoneProfile>
   );
-}
-
-function withoutSocials(page: AboutPage): AboutPage {
-  return { ...page, socials: { ...page.socials, links: [] } };
 }
 
 function Nothing({ name, avatar }: { name: string; avatar: number | null }) {

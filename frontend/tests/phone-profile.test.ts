@@ -3,9 +3,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { type AboutPage, shownBlocks, withoutSocials } from '../src/infra/about-blocks.ts';
+
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
 const page = read('app/profile/ProfilePage.tsx');
 const body = read('app/profile/PhoneProfile.tsx');
+const popup = read('shared-components/ProfilePopup.tsx');
+const about = read('shared-components/About.tsx');
 const bar = read('app/profile/PhoneProfileBar.tsx');
 
 test('a phone profile has no tab row, socials or groups', () => {
@@ -14,7 +18,20 @@ test('a phone profile has no tab row, socials or groups', () => {
 
 test("a phone never draws somebody else's socials", () => {
   assert.match(page, /page=\{mine \? load\.page : withoutSocials\(load\.page\)\}/);
-  assert.match(page, /socials: \{ \.\.\.page\.socials, links: \[\] \}/);
+  const socials = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'https://github.com/example', label: '' }] };
+  const full = { blocks: [{ id: 'a', kind: 'socials' }], socials } as unknown as AboutPage;
+  const bare = withoutSocials(full);
+  assert.deepEqual(bare.socials, { ...socials, links: [] });
+  assert.deepEqual(shownBlocks(bare.blocks, bare.socials.links.length), []);
+  assert.equal(full.socials.links.length, 1);
+});
+
+test('the phone profile sheet has no tabs and hides their socials', () => {
+  assert.match(popup, /shownTab = mobile \? 'about' : tab/);
+  assert.match(popup, /\{!mobile && \(\s*<div role="tablist"/);
+  assert.match(popup, /\{shownTab === 'about' \? \(/);
+  assert.match(popup, /id="profile-popup-about" hideSocials=\{mobile && !mine\}/);
+  assert.match(about, /if \(hideSocials\) return withoutSocials\(loaded\)/);
 });
 
 test('the phone bar shows the status as the square on the picture', () => {
