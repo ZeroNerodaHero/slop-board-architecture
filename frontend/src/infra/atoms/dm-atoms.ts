@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type DmKeys, type DmLine, type DmShield, type DmShieldPending, type DmThread, messageOf, type ShieldKey } from '@/infra/api';
-import { loginRefused, meAtom, onViewerChange, untilViewerSure, viewerSure } from '@/infra/atoms/auth-atoms';
+import { accountAtom, loginRefused, meAtom, onOwnRename, untilViewerSure, viewerSure } from '@/infra/atoms/auth-atoms';
 import { openUnlockSheet, shieldConfigAtom, shieldDmsAtom, shieldLocksAtom, shieldStateAtom, shieldStill, unlockSheetAtom, untilShieldStill } from '@/infra/atoms/shield-state';
 import { keepDmWindow, keptDmWindow } from '@/infra/atoms/chat-layout-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
@@ -22,7 +22,7 @@ import { eventsSteady, onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
 import { MOBILE_QUERY } from '@/infra/mobile';
 import { sizesOf } from '@/infra/picture-size';
-import { type FailedLine, moveFailed } from '@/infra/failed-lines';
+import { type FailedLine, firstName, moveFailed } from '@/infra/failed-lines';
 import { holdsKey, letGo, NO_DRAFT_KEPT_MS, type SendKey, sendKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { applyReaction, type Reaction, reacted, reactionsOf, redoReaction } from '@/shared-components/reaction-list';
@@ -294,6 +294,44 @@ export async function loadDms(): Promise<void> {
   if (gone) void loadDms();
 }
 
+function renamedLine(line: DmLine, was: string, now: string): DmLine {
+  const name = (one: string) => (one === was ? now : one);
+  return {
+    ...line,
+    from: name(line.from),
+    ...(line.reply?.from === was ? { reply: { ...line.reply, from: now } } : {}),
+    ...(line.reactions ? { reactions: line.reactions.map((one) => ({ ...one, who: one.who.map(name) })) } : {})
+  };
+}
+
+function sinceRenamed(lines: DmLine[], was: string | null | undefined): DmLine[] {
+  const now = store.get(meAtom);
+  return was && now && was !== now ? lines.map((line) => renamedLine(line, was, now)) : lines;
+}
+
+function askThreadsAgain() {
+  const threads = store.get(dmThreadsAtom);
+  store.set(dmThreadsAtom, Object.fromEntries(Object.entries(threads).map(([name, t]) => [name, { ...t, loaded: false, seam: lastHeard(t) ?? 0 }])));
+  const active = store.get(dmActiveAtom);
+  if (active) void loadThread(active);
+}
+
+onOwnRename((was, now) => {
+  links++;
+  const kept = keptDmWindow(was);
+  if (kept) keepDmWindow({ ...kept, me: now });
+  if (restoredFor === was) restoredFor = now;
+  const renamed = (line: DmLine) => renamedLine(line, was, now);
+  store.set(dmThreadsAtom, Object.fromEntries(Object.entries(store.get(dmThreadsAtom)).map(([name, t]) => [name, { ...t, lines: t.lines.map(renamed) }])));
+  store.set(
+    dmsAtom,
+    store.get(dmsAtom).map((d) => (d.last ? { ...d, last: renamed(d.last) } : d))
+  );
+  const results = store.get(dmResultsAtom);
+  if (results) store.set(dmResultsAtom, { ...results, lines: results.lines.map(renamed) });
+  askThreadsAgain();
+});
+
 function restoreDmWindow(me: string) {
   restoredFor = me;
   const kept = keptDmWindow(me);
@@ -436,12 +474,13 @@ function newerShield(prev: DmShield | undefined, was: DmShield | undefined, answ
 async function fetchThread(name: string, quiet = false): Promise<void> {
   if (loading.get(name)?.late === false) return;
   const me = store.get(meAtom);
+  const account = store.get(accountAtom);
   const link = links;
   const held = (store.get(dmThreadsAtom)[name]?.lines ?? []).map((l) => l.id);
   const asked = moment();
   const was = store.get(dmThreadsAtom)[name]?.shield;
   const load = startLoad(name);
-  const passed = () => store.get(meAtom) !== me || loading.get(name) !== load;
+  const passed = () => store.get(accountAtom) !== account || loading.get(name) !== load;
   const late = lateDms.open();
   if (store.get(dmThreadsAtom)[name]?.failed) patchThread(name, { failed: false });
   try {
@@ -467,7 +506,7 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
     const early = link !== links;
     setThread(name, (prev) => ({
       ...prev,
-      lines: merge((prev?.lines ?? []).filter((l) => l.id >= from), late.redo(lines)),
+      lines: merge((prev?.lines ?? []).filter((l) => l.id >= from), late.redo(sinceRenamed(lines, me))),
       loaded: !early,
       start: whole,
       failed: false,
@@ -507,13 +546,14 @@ export async function loadOlderDm(name: string): Promise<boolean> {
   const oldest = thread?.lines[0];
   if (!thread?.loaded || thread.start || !oldest || loading.has(name)) return false;
   const me = store.get(meAtom);
+  const account = store.get(accountAtom);
   const link = links;
   const load = startLoad(name);
   const late = lateDms.open();
   try {
     const lines = (await api.dmThread(name, oldest.id)).lines.map(lineOf);
-    if (store.get(meAtom) !== me || loading.get(name) !== load) return false;
-    setThread(name, (prev) => ({ ...prev, lines: merge(late.redo(lines), prev?.lines ?? []), loaded: prev?.loaded ?? false, start: lines.length < PAGE }));
+    if (store.get(accountAtom) !== account || loading.get(name) !== load) return false;
+    setThread(name, (prev) => ({ ...prev, lines: merge(late.redo(sinceRenamed(lines, me)), prev?.lines ?? []), loaded: prev?.loaded ?? false, start: lines.length < PAGE }));
     openThread(name);
     return lines.length > 0;
   } catch (err) {
@@ -609,7 +649,7 @@ async function learnRoute(name: string, media: boolean): Promise<Route> {
   let over = false;
   let stop = () => undefined as void;
   const cut = new Promise<never>((_, fail) => {
-    const quit = onViewerChange(() => fail(new Error(NOT_LOADED)));
+    const quit = store.sub(accountAtom, () => fail(new Error(NOT_LOADED)));
     const timer = setTimeout(() => {
       const load = loading.get(name);
       if (load) load.late = true;
@@ -647,7 +687,7 @@ type Boxed = Attached & { text: string; reply: DmLine | null };
 export const dmHolds = (name: string, who: string, box: Boxed, key: string): boolean => ROUTES.some((route) => holdsKey(dmPlace(name), dmSign(name, who, box, route), key));
 
 export function dmSign(name: string, who: string, { text, reply, ...taken }: Boxed, route = routeOf(name, anyAttached({ ...taken, voice: taken.voice ?? null }))): unknown[] {
-  return [who, route, trimBlankLines(text), idsOf(taken.pictures), reply?.id ?? null, taken.video?.video?.id ?? null, taken.voice?.audio?.id ?? null, sealedParts(taken)];
+  return [firstName(who), route, trimBlankLines(text), idsOf(taken.pictures), reply?.id ?? null, taken.video?.video?.id ?? null, taken.voice?.audio?.id ?? null, sealedParts(taken)];
 }
 
 export function lastDmId(name: string): string | null {
@@ -676,6 +716,8 @@ export async function sendDm(
 ): Promise<string | null> {
   const text = trimBlankLines(raw);
   const me = store.get(meAtom);
+  const signer = me && firstName(me);
+  const account = store.get(accountAtom);
   const plainMedia = images.length > 0 || !!video || !!audio;
   const sealedMedia = !!parts && (parts.images.length > 0 || !!parts.video || !!parts.audio);
   if (!text && !plainMedia && !sealedMedia) return 'nothing to say';
@@ -683,31 +725,32 @@ export async function sendDm(
   let route = knownRoute(name, media);
   if (!route) {
     const held = (words: () => string): string => {
-      keyFor([me, routeOf(name, media), text, images, reply, video, audio, parts]).lost();
+      keyFor([signer, routeOf(name, media), text, images, reply, video, audio, parts]).lost();
       return words();
     };
     try {
       route = await learnRoute(name, media);
     } catch (err) {
-      return store.get(meAtom) === me ? held(() => refusedBy(err)) : NOT_LOADED;
+      return store.get(accountAtom) === account ? held(() => refusedBy(err)) : NOT_LOADED;
     }
-    if (store.get(meAtom) !== me) return NOT_LOADED;
+    if (store.get(accountAtom) !== account) return NOT_LOADED;
     if (route === 'unsealed') return held(() => holdLocked(name));
   }
   if (route === 'refuse') return refused(NO_MEDIA);
   if (route === 'sealed' ? plainMedia : sealedMedia) return refused(RESEND);
-  const sending = keyFor([me, route, text, images, reply, video, audio, parts]);
+  const sending = keyFor([signer, route, text, images, reply, video, audio, parts]);
+  const as = store.get(meAtom) ?? '';
   if (route === 'sealed') {
-    const failed = await sendSealed(name, text, reply, parts, sending.key, me ?? '');
+    const failed = await sendSealed(name, text, reply, parts, sending.key, as);
     if (failed) sending.lost();
     else sending.sent();
     return failed;
   }
   try {
-    const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio, route === 'unsealed', sending.key, me ?? '');
+    const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio, route === 'unsealed', sending.key, as);
     sending.sent();
     sentHere.add(line.id);
-    if (store.get(meAtom) === me) append(name, lineOf(line));
+    if (store.get(accountAtom) === account) append(name, { ...lineOf(line), from: store.get(meAtom) ?? line.from });
     return null;
   } catch (err) {
     sending.lost();
@@ -919,10 +962,18 @@ export const dmAttachPeers = () => [...dmAttachments.keys()];
 export function dmAttach(name: string): Attachments {
   let attach = dmAttachments.get(name);
   if (!attach) {
-    attach = new Attachments(() => 'dm', showDmNotice, () => sealingFor(name));
+    const made: Attachments = new Attachments(() => 'dm', showDmNotice, () => sealingFor([...dmAttachments].find(([, one]) => one === made)?.[0] ?? name));
+    attach = made;
     dmAttachments.set(name, attach);
   }
   return attach;
+}
+
+export function moveDmAttach(from: string, to: string) {
+  const attach = dmAttachments.get(from);
+  if (!attach?.any()) return;
+  dmAttachments.delete(from);
+  dmAttachments.set(to, attach);
 }
 
 export function markRead(name: string) {
@@ -943,14 +994,15 @@ export async function searchDm(name: string, raw: string): Promise<void> {
   if (!q) return;
   const ask = ++asks;
   const me = store.get(meAtom);
-  const stale = () => ask !== asks || store.get(meAtom) !== me;
+  const account = store.get(accountAtom);
+  const stale = () => ask !== asks || store.get(accountAtom) !== account;
   const late = lateDms.open();
   try {
     const [server, local] = await Promise.all([api.searchDm(name, q).then((r) => r.lines.map(lineOf)), searchHere(name, q)]);
     if (stale()) return;
     const byId = new Map<number, DmLine>();
     for (const line of [...server, ...local]) byId.set(line.id, line);
-    const lines = late.redo([...byId.values()].sort((a, b) => b.id - a.id)).map(openNow);
+    const lines = sinceRenamed(late.redo([...byId.values()].sort((a, b) => b.id - a.id)), me).map(openNow);
     store.set(dmResultsAtom, { name, query: q, lines });
   } catch (err) {
     if (stale()) return;
@@ -1327,10 +1379,7 @@ onEvents((event) => {
     if (linkWasOpen) links++;
     if (linkWasOpen && store.get(meAtom)) {
       void loadDms();
-      const threads = store.get(dmThreadsAtom);
-      store.set(dmThreadsAtom, Object.fromEntries(Object.entries(threads).map(([name, t]) => [name, { ...t, loaded: false, seam: lastHeard(t) ?? 0 }])));
-      const active = store.get(dmActiveAtom);
-      if (active) void loadThread(active);
+      askThreadsAgain();
     }
     linkWasOpen = true;
   }

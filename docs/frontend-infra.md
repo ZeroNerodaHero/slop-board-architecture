@@ -252,8 +252,12 @@ A new name is not a new account. `accountAtom` in `auth-atoms.ts` counts account
 someone signs in, signs out or another account answers, and stays put when the same account is renamed, here or in
 another tab. The group page and the recorder follow it, so a rename keeps the open group, the words typed and a voice
 message half recorded, while another account starts afresh. A tab takes the new name from the `renamed` event itself, so
-a failed `/api/me` right after it never looks like a sign-out. The open group is asked for again behind the page
-(`onOwnRename`).
+a failed `/api/me` right after it never looks like a sign-out. The open group and the open direct message chats are asked
+for again behind the page (`onOwnRename`), and the lines already on screen take the new name at once.
+
+The direct message window follows `accountAtom` too: only another account closes it (`closeAllDms`). When a friend is
+renamed, the words, files, reply and recording for them move to the chat of the new name (`dmMovedAtom`, `moveDmAttach`),
+or wait for that box to be empty when it already has something.
 
 ## `shield/lock-mark.ts`
 

@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai';
 import { lazy, Suspense, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
-import { loadMe, loadOAuthProviders, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { accountAtom, loadMe, loadOAuthProviders, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { closeAllDms, loadDms } from '@/infra/atoms/dm-atoms';
 import { forgetFollowing, friendsOpenAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
 import { forgetMyServers, loadGroups, loadMyServers, myGroupsAtom } from '@/infra/atoms/groups-atoms';
@@ -117,6 +117,7 @@ export function DrawerOpener() {
 
 export function UserPanel() {
   const me = useAtomValue(meAtom);
+  const account = useAtomValue(accountAtom);
   const myName = useAtomValue(myNameAtom);
   const avatar = useAtomValue(myAvatarVersionAtom);
   const presence = useAtomValue(myPresenceAtom);
@@ -134,10 +135,11 @@ export function UserPanel() {
     void loadMe().then(loadMyProfile);
   }, []);
 
+  useEffect(() => closeAllDms(), [account]);
+
   useEffect(() => {
     forgetFollowing();
     forgetMyServers();
-    closeAllDms();
     forgetNotifications();
     if (me !== undefined) {
       void loadOAuthProviders();
@@ -149,7 +151,7 @@ export function UserPanel() {
       void loadDms();
       void loadNotifications();
     }
-  }, [me]);
+  }, [me, account]);
 
   useEffect(() => {
     store.set(friendsOpenAtom, false);
