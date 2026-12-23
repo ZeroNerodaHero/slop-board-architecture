@@ -38,6 +38,7 @@ export interface Peek {
 }
 export const peeksAtom = atom<Record<string, Peek>>({});
 export const goneNamesAtom = atom<Record<string, true>>({});
+export const peeksForgottenAtom = atom(0);
 const PEEK_FRESH_MS = 30_000;
 const peeking = new Map<string, Promise<void>>();
 
@@ -82,6 +83,7 @@ export function forgetFollowing() {
   setSearchQuery('');
   store.set(peeksAtom, {});
   store.set(goneNamesAtom, {});
+  store.set(peeksForgottenAtom, (n) => n + 1);
 }
 
 export function loadPeek(name: string): Promise<void> {
