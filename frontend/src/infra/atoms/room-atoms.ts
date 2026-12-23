@@ -282,6 +282,12 @@ function pickUpLines(server: string): void {
   void loadLines();
 }
 
+function putLinesAway(room: GroupRoom): void {
+  const chat = findServerChat(room.name);
+  for (const c of room.channels ?? []) if (!isVoice(c)) chat?.emptyChannel(c.name, c.uid);
+  store.set(pinsTickAtom, store.get(pinsTickAtom) + 1);
+}
+
 const loads = new Set<{ heard: GroupChange[]; crossed: boolean }>();
 
 async function loadRoom(): Promise<void> {
@@ -304,6 +310,7 @@ async function loadRoom(): Promise<void> {
     const joined = before?.name === server && room.public === false && room.mine && !before.mine;
     const opened = before?.name === server && !reads(before) && reads(room);
     const again = (joined || opened) && !room.shield;
+    const closed = before?.name === server && reads(before) && !reads(room) && !room.shield;
     if (again) awaitLines(room);
     store.set(roomAtom, room);
     store.set(roomErrorAtom, '');
@@ -314,6 +321,7 @@ async function loadRoom(): Promise<void> {
       reconcileChannels(server, before.channels ?? [], room.channels ?? [], remade);
       if (again) pickUpLines(server);
       else if (joined) void loadLines();
+      else if (closed) putLinesAway(room);
     }
   } catch (err) {
     if (mine !== attempt) return;
@@ -544,10 +552,13 @@ function apply(change: GroupChange): void {
       store.set(roomAtom, { ...room, color: change.color, text_color: change.text_color === undefined ? room.text_color : change.text_color });
       return;
     case 'access': {
-      const again = change.public && !room.mine && !room.admin && !room.shield;
-      if (again) awaitLines(room);
+      const outside = !room.mine && !room.admin && !room.shield;
+      if (outside && change.public) awaitLines(room);
       store.set(roomAtom, { ...room, public: change.public });
-      if (again) pickUpLines(room.name);
+      if (!outside) return;
+      if (change.public) pickUpLines(room.name);
+      else putLinesAway(room);
+      void loadRoom();
       return;
     }
     case 'adult':

@@ -182,7 +182,8 @@ const goPrivate = async () => {
       live().topics = live().topics.filter((t) => t !== every())
       live().hear({ type: 'subbed', rev: live().subs.at(-1)!.rev, topics: live().topics, refused: [{ topic: every(), error: 'no such channel' }], evicted: [] })
     }
-  } else fact({ what: 'access', public: false })
+  }
+  fact({ what: 'access', public: false })
   await settle()
 }
 const goPublic = () => {
@@ -243,9 +244,13 @@ for (const how of ['keeps the topic with no channels', 'refuses the topic'] as c
       refuses = how === 'refuses the topic'
       await open(who)
       assert.equal(await hears('before'), true)
+      chat().setDraft('half a line')
       await goPrivate()
-      assert.equal(store.get(roomAtom)?.public, true)
+      assert.equal(store.get(roomAtom)?.public, false)
+      assert.equal(shows(), 'members only')
       assert.equal(await hears('meanwhile'), false)
+      assert.equal(shows(), 'members only')
+      assert.equal(store.get(chat().draftAtom), 'half a line')
       goPublic()
       await until(() => texts().includes('meanwhile'), 'the line said meanwhile did not come')
       assert.equal(await hears('fresh'), true)
@@ -273,6 +278,35 @@ for (const how of ['keeps the topic with no channels', 'refuses the topic'] as c
     assert.equal(await hears('fresh'), true)
     assert.equal(await says('hello'), true)
   })
+
+for (const what of ['left', 'banned'] as const)
+  test(`a member who ${what === 'left' ? 'left or was kicked' : 'was banned'} with the page open reads no more, and all of it again after joining`, async () => {
+    members.add('cat')
+    isPublic = false
+    await open('cat')
+    assert.equal(shows(), 'line 1, line 2')
+    members.delete('cat')
+    live().follows = false
+    fact({ what, who: 'cat', members: members.size, reason: '' })
+    await until(() => shows() === 'members only', 'the lines stayed')
+    assert.equal(await hears('meanwhile'), false)
+    members.add('cat')
+    tellJoined('cat')
+    await until(() => shows() === 'line 1, line 2, meanwhile', 'the lines did not come back')
+    assert.equal(await hears('fresh'), true)
+  })
+
+test('a member who left a public group reads on', async () => {
+  members.add('cat')
+  await open('cat')
+  const before = store.get(chat().linesAtom)
+  members.delete('cat')
+  fact({ what: 'left', who: 'cat', members: members.size })
+  await settle(80)
+  assert.equal(store.get(roomAtom)?.mine, false)
+  assert.equal(store.get(chat().linesAtom), before)
+  assert.equal(await hears('fresh'), true)
+})
 
 for (const [when, waits] of [['before', true], ['after', false]] as const)
   test(`the page's own join asks no more than it did, the fact read ${when} the answer`, async () => {

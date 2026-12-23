@@ -13,7 +13,7 @@ use crate::timings::Redis;
 use redis::streams::{StreamId, StreamReadOptions, StreamReadReply};
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 use tokio::sync::{mpsc, watch, Mutex, Notify};
 use uuid::Uuid;
@@ -83,8 +83,9 @@ fn parse_ids(raw: &str) -> Vec<i64> {
     raw.split(',').filter_map(|id| id.parse().ok()).collect()
 }
 
-fn regate_around(what: &str) -> (bool, bool) {
+fn regate_around(what: &str, data: &Map<String, Value>) -> (bool, bool) {
     match what {
+        "access" if data.get("public") == Some(&Value::Bool(false)) => (false, true),
         "access" | "adult" | "joined" | "shield" => (true, false),
         "left" | "banned" | "deleted" => (false, true),
         _ => (false, false),
@@ -1002,7 +1003,7 @@ impl Gateway {
                     })
                     .unwrap_or_default();
                 let to = Audience::of(entry.get("only"), entry.get("except"));
-                let (before, after) = regate_around(&what);
+                let (before, after) = regate_around(&what, &data);
                 if before {
                     self.regate(&name, None).await;
                 }
@@ -1537,17 +1538,20 @@ mod tests {
 
     #[test]
     fn a_change_of_who_may_watch_is_checked_on_the_right_side_of_its_fact() {
-        assert_eq!(regate_around("adult"), (true, false));
-        assert_eq!(regate_around("access"), (true, false));
-        assert_eq!(regate_around("shield"), (true, false));
-        assert_eq!(regate_around("epoch"), (false, false));
-        assert_eq!(regate_around("sealed"), (false, false));
-        assert_eq!(regate_around("joined"), (true, false));
-        assert_eq!(regate_around("left"), (false, true));
-        assert_eq!(regate_around("banned"), (false, true));
-        assert_eq!(regate_around("deleted"), (false, true));
-        assert_eq!(regate_around("voice"), (false, false));
-        assert_eq!(regate_around("held"), (false, false));
+        let none = Map::new();
+        let fact = |public: bool| Map::from_iter([("public".to_owned(), Value::Bool(public))]);
+        assert_eq!(regate_around("adult", &none), (true, false));
+        assert_eq!(regate_around("access", &fact(true)), (true, false));
+        assert_eq!(regate_around("access", &fact(false)), (false, true));
+        assert_eq!(regate_around("shield", &none), (true, false));
+        assert_eq!(regate_around("epoch", &none), (false, false));
+        assert_eq!(regate_around("sealed", &none), (false, false));
+        assert_eq!(regate_around("joined", &none), (true, false));
+        assert_eq!(regate_around("left", &none), (false, true));
+        assert_eq!(regate_around("banned", &none), (false, true));
+        assert_eq!(regate_around("deleted", &none), (false, true));
+        assert_eq!(regate_around("voice", &none), (false, false));
+        assert_eq!(regate_around("held", &none), (false, false));
     }
 
     #[test]
