@@ -11,7 +11,6 @@ const WATCHED: [&str; 4] = [API, "chat", "events", "voice"];
 const MOST_INSTANCES: u8 = 8;
 const WHY_CHARS: usize = 160;
 const START_GRACE: TimeDelta = TimeDelta::seconds(90);
-const ROLL_GIVES_UP_AFTER: TimeDelta = TimeDelta::seconds(150);
 const LOOP_AFTER: TimeDelta = TimeDelta::seconds(180);
 const NEVER_STARTED_AFTER: TimeDelta = TimeDelta::minutes(10);
 const CLOCK_MOVED_BACK: TimeDelta = TimeDelta::hours(2);
@@ -25,20 +24,21 @@ pub(crate) type Said = (&'static str, String);
 pub(crate) enum Seen {
     Failed(String),
     Stopped(String),
-    Unwell,
+    Unwell(Option<DateTime<Utc>>),
     Waiting(&'static str, TimeDelta),
-    Starting,
+    Unsettled,
     Unknown,
+    Answers(DateTime<Utc>),
     Ok,
 }
 
 impl Seen {
     fn rank(&self) -> u8 {
         match self {
-            Seen::Failed(_) | Seen::Stopped(_) | Seen::Unwell => 0,
+            Seen::Failed(_) | Seen::Stopped(_) | Seen::Unwell(_) => 0,
             Seen::Waiting(..) => 1,
-            Seen::Starting | Seen::Unknown => 2,
-            Seen::Ok => 3,
+            Seen::Unsettled | Seen::Unknown => 2,
+            Seen::Answers(_) | Seen::Ok => 3,
         }
     }
 }
@@ -59,6 +59,8 @@ pub(crate) struct Watch {
     waiting: Option<DateTime<Utc>>,
     down: bool,
     why: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answered: Option<DateTime<Utc>>,
 }
 
 impl Watch {
@@ -67,8 +69,11 @@ impl Watch {
             return;
         }
         self.at = Some(at);
+        if let Seen::Answers(started) = seen {
+            self.answered = Some(*started);
+        }
         match seen {
-            Seen::Ok => {
+            Seen::Answers(_) | Seen::Ok => {
                 if self.good == 0 {
                     self.back = Some(at);
                 }
@@ -76,11 +81,9 @@ impl Watch {
                 self.failures = 0;
                 self.waiting = None;
             }
-            Seen::Starting | Seen::Unknown => {
-                self.good = 0;
-                self.failures = 0;
-                self.waiting = None;
-            }
+            Seen::Unsettled | Seen::Unknown => self.start_over(),
+            Seen::Unwell(Some(started)) if self.answered != Some(*started) && at - *started < NEVER_STARTED_AFTER => self.start_over(),
+            Seen::Unwell(_) => self.fail(at, UNWELL_WHY),
             Seen::Waiting(why, most) => {
                 self.good = 0;
                 let first = *self.waiting.get_or_insert(at);
@@ -89,8 +92,13 @@ impl Watch {
                 }
             }
             Seen::Failed(why) | Seen::Stopped(why) => self.fail(at, why),
-            Seen::Unwell => self.fail(at, UNWELL_WHY),
         }
+    }
+
+    fn start_over(&mut self) {
+        self.good = 0;
+        self.failures = 0;
+        self.waiting = None;
     }
 
     fn fail(&mut self, since: DateTime<Utc>, why: &str) {
@@ -131,14 +139,20 @@ fn look_at(name: &str, c: &Container, at: DateTime<Utc>) -> Seen {
     let young = c.up_since.is_some_and(|up| at - up < START_GRACE);
     let restarted = c.restarts.unwrap_or(0) > 0;
     let Some(run) = c.api.as_ref().and_then(|a| a.runs.first()) else {
-        let age = c.up_since.map(|up| at - up).filter(|age| *age >= TimeDelta::zero());
-        return match (is_api, c.health.as_deref()) {
-            (false, _) => Seen::Unknown,
-            (true, _) if restarted && age.is_some_and(|age| age < START_GRACE) => Seen::Waiting(LOOP_WHY, LOOP_AFTER),
-            (true, Some("starting")) => Seen::Starting,
-            (true, Some("unhealthy")) if !restarted && age.is_some_and(|age| age < ROLL_GIVES_UP_AFTER) => Seen::Starting,
-            (true, Some("unhealthy")) => Seen::Unwell,
-            (true, _) => Seen::Ok,
+        if !is_api {
+            return Seen::Unknown;
+        }
+        let Some(started) = c.up_since else {
+            return Seen::Unsettled;
+        };
+        if young && restarted && started <= at {
+            return Seen::Waiting(LOOP_WHY, LOOP_AFTER);
+        }
+        return match c.health.as_deref() {
+            Some("starting") => Seen::Unsettled,
+            Some("unhealthy") => Seen::Unwell((!restarted).then_some(started)),
+            Some(_) if c.check.as_ref().is_some_and(|check| check.failing_streak > 0) => Seen::Unsettled,
+            _ => Seen::Answers(started),
         };
     };
     if run.ok {
@@ -178,7 +192,7 @@ pub(crate) fn looks(samples: &[Sample]) -> Vec<Look> {
 pub(crate) fn services(watches: &mut BTreeMap<String, Watch>, name: &str, looks: &[Look], in_a_row: u32) -> Vec<Said> {
     for look in looks {
         for (service, seen) in &look.services {
-            if matches!(seen, Seen::Ok | Seen::Failed(_) | Seen::Unwell | Seen::Starting) && !watches.contains_key(service) {
+            if matches!(seen, Seen::Ok | Seen::Answers(_) | Seen::Failed(_) | Seen::Unwell(_) | Seen::Unsettled) && !watches.contains_key(service) {
                 watches.insert(service.clone(), Watch::default());
             }
         }
@@ -194,8 +208,8 @@ pub(crate) fn without_apis(looks: &[Look]) -> Vec<Look> {
     looks.iter().map(|l| Look { at: l.at, services: others(l) }).collect()
 }
 
-pub(crate) fn without_unwell(looks: &[Look]) -> Vec<Look> {
-    let others = |l: &Look| l.services.iter().filter(|(_, seen)| **seen != Seen::Unwell).map(|(name, seen)| (name.clone(), seen.clone())).collect();
+pub(crate) fn without_unwell(looks: &[Look], until: DateTime<Utc>) -> Vec<Look> {
+    let others = |l: &Look| l.services.iter().filter(|(_, seen)| l.at > until || !matches!(seen, Seen::Unwell(_))).map(|(name, seen)| (name.clone(), seen.clone())).collect();
     looks.iter().map(|l| Look { at: l.at, services: others(l) }).collect()
 }
 
@@ -434,7 +448,7 @@ mod tests {
         let mut w = BTreeMap::new();
         let said = feed(&mut w, &(0..480).map(|i| {
             let up = i * 15 / 1800 * 1800;
-            let health = if i < 4 { "healthy" } else if i * 15 - up < 60 { "starting" } else { "unhealthy" };
+            let health = if i < 4 { "healthy" } else if up > 0 && i * 15 - up < 60 { "starting" } else { "unhealthy" };
             sample(i * 15, three(feels(health, api("api-2", if up == 0 { -3600 } else { up }, 0))))
         }).collect::<Vec<_>>());
         assert_eq!(said, vec!["pc1 api-2 DOWN: it runs but fails its health check"]);
@@ -470,11 +484,39 @@ mod tests {
     }
 
     #[test]
-    fn a_new_api_that_never_answers_is_told_once_a_roll_would_have_given_up() {
+    fn a_new_api_is_told_after_ten_minutes_without_one_answer_and_at_once_when_it_did_answer() {
+        let new = |i: i64, health: &str| sample(i * 15, three(feels(health, api("api-2", 0, 0))));
         let mut w = BTreeMap::new();
-        let new = |secs: i64| sample(secs, three(feels(if secs < 60 { "starting" } else { "unhealthy" }, api("api-2", 0, 0))));
-        assert!(feed(&mut w, &(0..12).map(|i| new(i * 15)).collect::<Vec<_>>()).is_empty());
-        assert_eq!(feed(&mut w, &(12..240).map(|i| new(i * 15)).collect::<Vec<_>>()), vec!["pc1 api-2 DOWN: it runs but fails its health check"]);
+        assert!(feed(&mut w, &(0..42).map(|i| new(i, if i < 4 { "starting" } else { "unhealthy" })).collect::<Vec<_>>()).is_empty(), "a long migration");
+        let mut slow = w.clone();
+        assert!(feed(&mut slow, &(42..80).map(|i| new(i, "healthy")).collect::<Vec<_>>()).is_empty());
+        assert_eq!(feed(&mut w, &(42..240).map(|i| new(i, "unhealthy")).collect::<Vec<_>>()), vec!["pc1 api-2 DOWN: it runs but fails its health check"]);
+        let mut w = BTreeMap::new();
+        assert_eq!(feed(&mut w, &(0..9).map(|i| new(i, if i < 6 { "healthy" } else { "unhealthy" })).collect::<Vec<_>>()).len(), 1);
+    }
+
+    #[test]
+    fn an_api_that_answers_now_and_then_is_one_outage() {
+        for every in 2..30 {
+            let mut w = BTreeMap::new();
+            let said = feed(&mut w, &(0..960).map(|i| {
+                let streak = i as u64 % every;
+                let health = if i > 3 && streak > 2 { "unhealthy" } else { "healthy" };
+                let check = Some(crate::agent::Check { failing_streak: streak, ..Default::default() });
+                sample(i * 15, three(Container { check, ..feels(health, api("api-2", -3600, 0)) }))
+            }).collect::<Vec<_>>());
+            assert_eq!(said.len(), (every > 5) as usize, "one answer in {every}: {said:?}");
+        }
+    }
+
+    #[test]
+    fn an_api_docker_would_not_describe_is_neither_down_nor_back() {
+        let mut w = BTreeMap::new();
+        let bare = || Container { up_since: None, restarts: None, ..api("api-2", 0, 0) };
+        assert!(feed(&mut w, &(0..20).map(|i| sample(i * 15, three(bare()))).collect::<Vec<_>>()).is_empty());
+        let sick = |i: i64| sample(i * 15, three(feels("unhealthy", api("api-2", -3600, 0))));
+        assert_eq!(feed(&mut w, &(20..30).map(sick).collect::<Vec<_>>()).len(), 1);
+        assert!(feed(&mut w, &(30..40).map(|i| sample(i * 15, three(bare()))).chain((40..50).map(sick)).collect::<Vec<_>>()).is_empty());
     }
 
     #[test]
