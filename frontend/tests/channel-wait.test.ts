@@ -16,13 +16,16 @@ let deaf = false
 let holdAnswers: (() => void)[] | null = null
 let holdRoom: Promise<void> | null = null
 let roomDown = false
+let ahead = 0
+let dated = true
 let crew: string[] = []
 const sockets: Socket[] = []
 
+const serverSecond = (at: number) => Math.round((at - ahead) / 1000)
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false }
 const crewRole = () => ({ id: 'r1', name: 'crew', color: '#ffffff', perms: PERMS, channels: [], cooldown: Math.round(roleSlow / 1000) })
 let channels = ['general', 'slow', 'side']
-const member = (name: string) => ({ name, owner: false, avatar: null, joined: 1, roles: crew.includes(name) ? [{ id: 'r1', name: 'crew', color: '#ffffff' }] : [], ...(quiet.has(name) ? { timeout: Math.round(quiet.get(name)! / 1000) } : {}) })
+const member = (name: string) => ({ name, owner: false, avatar: null, joined: 1, roles: crew.includes(name) ? [{ id: 'r1', name: 'crew', color: '#ffffff' }] : [], ...(quiet.has(name) ? { timeout: serverSecond(quiet.get(name)!) } : {}) })
 const roomNow = () => ({
   name: 'club', badge: 'clb', color: '#f2cc60', about: '', members: 2, mine: true, owner: false, icon: null, banner: null, member_order: 'name',
   perms: PERMS, roles: [crewRole()], channels: channels.map((name) => ({ name, about: '', home: name === 'general', cooldown: slow.get(name) ?? 0, kind: 'text' })),
@@ -131,9 +134,10 @@ globalThis.fetch = (async (input: string | URL | Request) => {
   if (/\/groups\/[^/]+\/messages/.test(path)) return Response.json({})
   if (path.includes('/api/groups/club?')) {
     const answer = roomNow()
+    const headers: Record<string, string> = dated ? { date: new Date(Date.now() - ahead).toUTCString() } : {}
     await holdRoom
     if (roomDown) throw new TypeError('Failed to fetch')
-    return Response.json(answer)
+    return Response.json(answer, { headers })
   }
   return Response.json([])
 }) as typeof fetch
@@ -171,7 +175,7 @@ const say = async (room: Room, text: string) => {
   await room.send()
   await settle()
 }
-const now = () => Math.round(Date.now() / 1000)
+const now = () => serverSecond(Date.now())
 const near = (room: Room, seconds: number) => {
   const left = waits(room)
   assert.ok(Math.abs(left - seconds) <= 1, `counts ${left} s, not ${seconds} s`)
@@ -216,6 +220,8 @@ beforeEach(async () => {
   holdAnswers = null
   holdRoom = null
   roomDown = false
+  ahead = 0
+  dated = true
   crew = []
   meDown = false
   channels = ['general', 'slow', 'side']
@@ -345,7 +351,7 @@ test('a lifted timeout stops counting and the next line goes out', async () => {
 test('a timeout lifted for someone else, or one just set, changes nothing here', async () => {
   const room = await timedOut()
   await hear({ what: 'timeout', who: 'cat', until: null })
-  await hear({ what: 'timeout', who: 'ann', until: Math.round(quiet.get('ann')! / 1000) })
+  await hear({ what: 'timeout', who: 'ann', until: serverSecond(quiet.get('ann')!) })
   assert.equal(waits(room), 3600)
 })
 
@@ -739,4 +745,82 @@ test("another account's news leaves the last account's wait alone, also when the
   assert.equal(waits(room), 0)
   store.set(meAtom, 'ann')
   assert.equal(waits(room), 3600)
+})
+
+for (const [clock, ms] of [
+  ['5 minutes ahead', 300_000],
+  ['5 minutes behind', -300_000],
+  ['3 seconds ahead', 3000],
+  ['3 seconds behind', -3000],
+  ['a day ahead', 86_400_000]
+] as const) {
+  test(`with the device clock ${clock}, an unchanged timeout keeps its wait`, async () => {
+    ahead = ms
+    const room = await timedOut(60_000)
+    await reloadRoom()
+    near(room, 60)
+    await hear({ what: 'timeout', who: 'ann', until: serverSecond(quiet.get('ann')!) })
+    near(room, 60)
+    await reloadRoom()
+    near(room, 60)
+    assert.equal(refused.length, 1)
+  })
+
+  test(`with the device clock ${clock}, a timeout made shorter or longer counts the new time`, async () => {
+    ahead = ms
+    const room = await timedOut(600_000)
+    await timeoutNow('ann', 60)
+    near(room, 60)
+    await timeoutNow('ann', 1200)
+    near(room, 1200)
+    await lift('ann')
+    assert.equal(waits(room), 0)
+  })
+
+  test(`with the device clock ${clock}, a timeout changed while the page was cut off counts the new time once the room is read again`, async () => {
+    ahead = ms
+    const room = await timedOut(600_000)
+    quiet.set('ann', Date.now() + 60_000)
+    await reloadRoom()
+    near(room, 60)
+    quiet.set('ann', Date.now() + 1_200_000)
+    await reloadRoom()
+    near(room, 1200)
+    quiet.delete('ann')
+    await reloadRoom()
+    assert.equal(waits(room), 0)
+  })
+}
+
+test('two clocks that move apart while the page is open are measured again by the next room read', async () => {
+  ahead = 300_000
+  const room = await timedOut(600_000)
+  ahead = 0
+  await reloadRoom()
+  near(room, 600)
+  await timeoutNow('ann', 60)
+  near(room, 60)
+})
+
+test('a slow room read keeps an unchanged timeout', async () => {
+  ahead = 300_000
+  const room = await timedOut(60_000)
+  const give = heldRoom()
+  const reading = reloadRoom()
+  await settle(2500)
+  give()
+  await reading
+  near(room, 58)
+})
+
+test('with no server time to go by, the page asks the server instead of holding a line too long', async () => {
+  ahead = -300_000
+  dated = false
+  const room = await timedOut(60_000)
+  await reloadRoom()
+  assert.equal(waits(room), 0)
+  await say(room, 'still out')
+  assert.equal(refused.length, 2)
+  near(room, 60)
+  assert.deepEqual(lines(), [])
 })

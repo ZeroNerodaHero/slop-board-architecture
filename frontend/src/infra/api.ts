@@ -15,6 +15,7 @@ import { pageAccount, writerChanged } from '@/infra/page-account';
 import type { PictureSizes } from '@/infra/picture-size';
 import type { NotificationKind, Presence, PresenceChoice } from '@/infra/frames';
 import { report } from '@/infra/report';
+import { heardServerTime } from '@/infra/server-clock';
 import type { DmNotice, SealedState } from '@/infra/shield/dm-logic';
 import type { DmWire } from '@/infra/shield/envelope';
 import type { SealedMedia } from '@/infra/shield/inner';
@@ -588,6 +589,7 @@ interface RequestOptions {
   signal?: AbortSignal;
   headers?: Record<string, string>;
   keepalive?: boolean;
+  tellsTime?: boolean;
 }
 
 const LINES_WAIT_MS = 30_000;
@@ -619,6 +621,7 @@ function tellingEdits<T>(method: string, path: string, answer: Promise<T>): Prom
 
 export async function request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
   const raw = body instanceof Blob;
+  const asked = Date.now();
   const res = fetch(path, {
     method,
     headers: { ...(body === undefined ? {} : { 'content-type': raw ? body.type : 'application/json' }), ...pageAccount(method), ...options.headers },
@@ -627,6 +630,7 @@ export async function request<T>(method: string, path: string, body?: unknown, o
     cache: options.cache,
     keepalive: options.keepalive
   });
+  if (options.tellsTime) res.then(({ headers }) => heardServerTime(asked, headers.get('date'))).catch(() => undefined);
   return tellingEdits(method, path, answerOf<T>(method, path, res, options));
 }
 
@@ -803,7 +807,9 @@ export const api = {
   unfavoriteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}/favorite`),
   deleteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}`).finally(tellGroupsChanged),
   group: (name: string, roster?: number) =>
-    request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`).then(learnedOne),
+    request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`, undefined, { tellsTime: true }).then(
+      learnedOne
+    ),
   groupMessages: (name: string, limit?: number, again = false) =>
     linesInTime((timeoutMs) =>
       request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages${limit === undefined ? '' : `?limit=${limit}`}`, undefined, {
