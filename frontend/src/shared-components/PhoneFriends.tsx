@@ -30,7 +30,7 @@ const ROW = cn(PHONE_ROW, 'gap-3 px-[13px]');
 
 function AccountSection({ id, word, note, folded, onFold, children }: { id: string; word: string; note: string; folded: boolean; onFold: () => void; children: ReactNode }) {
   return (
-    <section aria-labelledby={`${id}-head`}>
+    <section aria-labelledby={`${id}-head`} className="group/list">
       <h2 id={`${id}-head`}>
         <button
           id={`${id}-fold`}
@@ -38,7 +38,7 @@ function AccountSection({ id, word, note, folded, onFold, children }: { id: stri
           aria-expanded={!folded}
           aria-controls={id}
           onClick={onFold}
-          className="group/fold relative flex h-[34px] w-full items-end gap-2 px-3.5 pb-1.5 font-code text-[11px] leading-[14px] text-textTertiary outline-none after:absolute after:inset-x-0 after:-top-2.5 after:bottom-0 after:content-['']"
+          className="group/fold flex h-[34px] w-full group-first/list:h-[26px] items-end gap-2 px-3.5 pb-1.5 font-code text-[11px] leading-[14px] text-textTertiary outline-none"
         >
           <span className="font-medium text-textSecondary group-focus-visible/fold:text-primaryBlue">{word}</span>
           {note}

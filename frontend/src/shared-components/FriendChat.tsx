@@ -549,6 +549,16 @@ function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; lab
   const { drag, full, sizing, up, grip, tap } = sheet;
   const layer = useRef<HTMLDivElement | null>(null);
   useStackedWindow(layer, 'dm');
+  const box = useRef<HTMLElement | null>(null);
+  const [opener] = useState(() => document.activeElement);
+  useEffect(() => {
+    box.current?.focus({ preventScroll: true });
+    return () => {
+      const now = document.activeElement;
+      if (now && now !== document.body) return;
+      if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected && !opener.matches('input, textarea, [contenteditable]')) opener.focus({ preventScroll: true });
+    };
+  }, [opener]);
   const pulled = full ? 0 : Math.max(0, drag ?? 0);
   const shown = up ? 1 - Math.min(1, pulled / Math.max(1, window.innerHeight / 2)) : 0;
   return createPortal(
@@ -560,14 +570,16 @@ function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; lab
         style={{ backgroundColor: `rgb(0 0 0 / ${shown * SHEET_DIM})` }}
       />
       <section
+        ref={box}
         id="friend-chat"
         role="dialog"
         aria-modal
+        tabIndex={-1}
         aria-label={label}
         data-with={name}
         data-size={full ? 'full' : 'half'}
         className={cn(
-          'absolute inset-x-0 bottom-0 flex flex-col overflow-x-hidden rounded-t-panel border-t border-secondaryStroke bg-backgroundSecondary pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-base text-textPrimary',
+          'absolute inset-x-0 bottom-0 flex flex-col overflow-x-hidden rounded-t-panel border-t outline-none border-secondaryStroke bg-backgroundSecondary pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-base text-textPrimary',
           drag === null && cn(sizing ? 'transition-[transform,height]' : 'transition-transform', SHEET_SLIDE)
         )}
         style={{ height: sheetHeight(full, drag ?? 0), transform: up ? `translateY(${pulled}px)` : 'translateY(100%)' }}

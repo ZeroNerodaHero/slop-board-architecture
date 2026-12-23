@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 
 import { type AskRequest, incomingAsks, leftWords, outgoingAsks } from '@/contracts/ask';
 import { messageOf } from '@/infra/api';
-import { hideDms } from '@/infra/atoms/dm-atoms';
+import { chatsFirstAtom, hideDms } from '@/infra/atoms/dm-atoms';
 import { followingAtom, followingFailedAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
 import { acceptRequest, cancelRequest, declineRequest } from '@/infra/friend-asks';
 import { useAsks } from '@/infra/use-asks';
@@ -28,6 +28,7 @@ export function ChatList() {
   const asks = useAsks().data;
   const following = useAtomValue(followingAtom);
   const failed = useAtomValue(followingFailedAtom);
+  const chatsFirst = useAtomValue(chatsFirstAtom);
   const chats = useChats();
   const incoming = incomingAsks(asks);
   const outgoing = outgoingAsks(asks);
@@ -43,9 +44,9 @@ export function ChatList() {
       .finally(() => setBusy(null));
   };
 
-  return (
-    <div id="friend-chat-pick" className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-      <PhoneSection id="friend-list-incoming" word="friend requests" note={`${incoming.length} new`} first>
+  const requests = (
+    <>
+      <PhoneSection id="friend-list-incoming" word="friend requests" note={`${incoming.length} new`} first={!chatsFirst}>
         {incoming.map((ask) => (
           <li key={ask.id} id={`friend-in-${ask.id}`} className={ASK_ROW}>
             {ask.from ? (
@@ -87,39 +88,48 @@ export function ChatList() {
           ))}
         </PhoneSection>
       )}
-      {chats.length > 0 ? (
-        <PhoneSection id="friend-chat-recent" word="recent chats">
-          {chats.map((c) => (
-            <ChatRow key={c.name} id={`friend-chat-pick-${c.name}`} chat={c} />
-          ))}
-        </PhoneSection>
-      ) : following === undefined && failed ? (
-        <div id="friend-chat-pick-failed" className="flex flex-col items-center gap-3 p-6">
-          <p className="text-sm text-textSecondary">could not load</p>
-          <Button id="friend-chat-pick-retry" size="sm" onClick={() => void loadFollowing()}>
-            try again
-          </Button>
-        </div>
-      ) : following === undefined ? (
-        <Skeleton id="friend-chat-pick-loading" className="flex flex-col">
-          {Array.from({ length: 3 }, (_, i) => (
-            <div key={i} className="flex h-12 items-center gap-2.5 px-3">
-              <Bone className="h-8 w-8 rounded-avatar" />
-              <Bone className="h-3.5 w-24" />
-            </div>
-          ))}
-        </Skeleton>
-      ) : friends.length > 0 ? (
-        <PhoneSection id="friend-chat-friends" word="friends">
-          {friends.map((f) => (
-            <ChatRow key={f.name} id={`friend-chat-pick-${f.name}`} chat={{ id: '', name: f.name, avatar: f.avatar, verified: f.verified, bio: f.bio, presence: f.presence, unread: 0 }} />
-          ))}
-        </PhoneSection>
-      ) : (
-        <p id="friend-chat-pick-empty" className="border-t border-primaryStroke px-5 py-10 text-center font-code text-xs text-textTertiary">
-          no chats yet
-        </p>
-      )}
+    </>
+  );
+  const recent =
+    chats.length > 0 ? (
+      <PhoneSection id="friend-chat-recent" word="recent chats" first={chatsFirst}>
+        {chats.map((c) => (
+          <ChatRow key={c.name} id={`friend-chat-pick-${c.name}`} chat={c} />
+        ))}
+      </PhoneSection>
+    ) : following === undefined && failed ? (
+      <div id="friend-chat-pick-failed" className="flex flex-col items-center gap-3 p-6">
+        <p className="text-sm text-textSecondary">could not load</p>
+        <Button id="friend-chat-pick-retry" size="sm" onClick={() => void loadFollowing()}>
+          try again
+        </Button>
+      </div>
+    ) : following === undefined ? (
+      <Skeleton id="friend-chat-pick-loading" className="flex flex-col">
+        {Array.from({ length: 3 }, (_, i) => (
+          <div key={i} className="flex h-12 items-center gap-2.5 px-3">
+            <Bone className="h-8 w-8 rounded-avatar" />
+            <Bone className="h-3.5 w-24" />
+          </div>
+        ))}
+      </Skeleton>
+    ) : friends.length > 0 ? (
+      <PhoneSection id="friend-chat-friends" word="friends" first={chatsFirst}>
+        {friends.map((f) => (
+          <ChatRow key={f.name} id={`friend-chat-pick-${f.name}`} chat={{ id: '', name: f.name, avatar: f.avatar, verified: f.verified, bio: f.bio, presence: f.presence, unread: 0 }} />
+        ))}
+      </PhoneSection>
+    ) : (
+      <p id="friend-chat-pick-empty" className="border-t border-primaryStroke px-5 py-10 text-center font-code text-xs text-textTertiary">
+        no chats yet
+      </p>
+    );
+
+  return (
+    <div id="friend-chat-pick" className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      {!chatsFirst && requests}
+      {recent}
+      {chatsFirst && requests}
       <TextNotice id="friend-chat-pick-error" text={error} onClose={() => setError('')} />
     </div>
   );

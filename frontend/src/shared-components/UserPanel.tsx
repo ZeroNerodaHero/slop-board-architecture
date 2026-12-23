@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { accountAtom, loadMe, loadOAuthProviders, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { closeAllDms, loadDms } from '@/infra/atoms/dm-atoms';
+import { closeAllDms, dmOpenAtom, loadDms } from '@/infra/atoms/dm-atoms';
 import { forgetFollowing, friendsOpenAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
 import { forgetMyServers, loadGroups, loadMyServers, myGroupsAtom } from '@/infra/atoms/groups-atoms';
 import { forgetNotifications, loadNotifications } from '@/infra/atoms/notification-atoms';
@@ -127,6 +127,7 @@ export function UserPanel() {
   const { pathname } = useLocation();
   const panel = useRef<HTMLElement | null>(null);
   const friendsOpen = useAtomValue(friendsOpenAtom);
+  const chatting = useAtomValue(dmOpenAtom);
   const leaving = useRef<number | null>(null);
   const hovered = useRef(false);
   const parked = useRef(false);
@@ -317,6 +318,7 @@ export function UserPanel() {
         id="user-drawer"
         side="right"
         open={friendsOpen}
+        covered={chatting}
         onOpenChange={(to) => store.set(friendsOpenAtom, to)}
         label="your account"
         className="w-full border-l-0"

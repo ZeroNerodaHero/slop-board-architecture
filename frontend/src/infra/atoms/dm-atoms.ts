@@ -84,6 +84,7 @@ export const dmsAtom = atom<Dm[]>([]);
 export const shieldedDmsAtom = atom((get) => get(dmsAtom).filter((d) => d.shieldOn));
 export const dmActiveAtom = atom<string | null>(null);
 export const dmOpenAtom = atom(false);
+export const chatsFirstAtom = atom(false);
 export const dmThreadsAtom = atom<Record<string, Thread>>({});
 export interface DmNotice {
   words: string;
@@ -209,9 +210,18 @@ export function showDms() {
   if (active) selectDm(active);
 }
 
-export function openChats() {
+function openList(chatsFirst: boolean) {
+  store.set(chatsFirstAtom, chatsFirst);
   store.set(dmActiveAtom, null);
   store.set(dmOpenAtom, true);
+}
+
+export function openChats() {
+  openList(false);
+}
+
+export function openDmList() {
+  openList(true);
 }
 
 export function hideDms() {

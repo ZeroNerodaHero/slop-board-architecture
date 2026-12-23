@@ -18,6 +18,7 @@ const SLIDE = `duration-200 ${EASE_OUT_CLASS} motion-reduce:transition-none`;
 interface SwipeDrawerProps {
   side: DrawerSide;
   open: boolean;
+  covered?: boolean;
   onOpenChange: (open: boolean) => void;
   label: string;
   id?: string;
@@ -25,7 +26,7 @@ interface SwipeDrawerProps {
   children: (shown: boolean) => ReactNode;
 }
 
-export function SwipeDrawer({ side, open, onOpenChange, label, id, className, children }: SwipeDrawerProps) {
+export function SwipeDrawer({ side, open, covered = false, onOpenChange, label, id, className, children }: SwipeDrawerProps) {
   const root = useRef<HTMLDivElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
@@ -165,10 +166,10 @@ export function SwipeDrawer({ side, open, onOpenChange, label, id, className, ch
         ref={panel}
         id={id}
         role="dialog"
-        aria-modal={open}
+        aria-modal={open && !covered}
         aria-label={label}
         tabIndex={-1}
-        inert={!shown}
+        inert={!shown || covered}
         className={cn(
           'absolute inset-y-0 flex w-[90%] flex-col bg-background pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-base text-textPrimary outline-none',
           side === 'left'
