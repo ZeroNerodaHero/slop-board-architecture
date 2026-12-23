@@ -90,6 +90,7 @@ export class AboutDesk {
   past: Snap[] = [];
   future: Snap[] = [];
   changed: boolean;
+  live: Snap;
   unsaved = false;
   sending = false;
   private readonly by = Math.random().toString(36).slice(2);
@@ -109,12 +110,13 @@ export class AboutDesk {
   private passed = false;
   private unsure = false;
 
-  constructor(name: string, draft: AboutPage, kept: KeptEdit | null = null) {
+  constructor(name: string, draft: AboutPage, live: AboutPage, kept: KeptEdit | null = null) {
     this.name = name;
     this.pcols = draft.pcols;
     this.changed = Boolean(draft.changed);
+    this.live = live;
     this.base = printOf(draft);
-    this.pubs = draft.changed ? [] : [this.base];
+    this.pubs = [printOf(live)];
     const cols = colsOf((kept ?? draft).cols);
     this.latestCols = { current: cols };
     this.latest = { current: gridded((kept ?? draft).blocks, cols) };
@@ -297,19 +299,18 @@ export class AboutDesk {
     try {
       const page = await send();
       this.pubs = [base, printOf(page)];
+      this.live = page;
       return page;
     } catch (err) {
       api.aboutBlocks(this.name).then(
-        (live) => (this.pubs = [printOf(live)]),
+        (live) => {
+          this.pubs = [printOf(live)];
+          this.live = live;
+        },
         () => undefined
       );
       throw err;
     }
-  }
-
-  knowLive(live: AboutPage): void {
-    this.pubs = [...this.pubs, printOf(live)];
-    if (this.dirty || this.unsaved) this.keep(false);
   }
 
   carry(id: string, send: (carry: Carry) => Promise<FilePart | null>): Promise<void> {
@@ -495,20 +496,12 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const id = store.get(meAtom) === name ? store.get(myIdAtom) : null;
   if (id === null && store.get(meAtom) === name && anyKept()) throw new Error('could not open the editor');
   const kept = id === null ? null : readKept(id);
-  if (id === null || !kept) {
-    const draft = await api.aboutDraft(name);
-    check();
-    const desk = new AboutDesk(name, draft);
-    if (desk.changed) api.aboutBlocks(name).then((live) => desk.knowLive(live), () => undefined);
-    return desk;
-  }
   const [draft, live] = await Promise.all([api.aboutDraft(name), api.aboutBlocks(name)]);
   check();
+  if (id === null || !kept) return new AboutDesk(name, draft, live);
   const still = store.get(meAtom) === name && store.get(myIdAtom) === id ? readKept(id) : null;
-  if (still && foundIn(still, draft, live) === 'ours') return new AboutDesk(name, draft, still);
+  if (still && foundIn(still, draft, live) === 'ours') return new AboutDesk(name, draft, live, still);
   if (!still && store.get(meAtom) === name) return readDesk(name, wanted);
   if (still) dropKept(id);
-  const desk = new AboutDesk(name, draft);
-  desk.knowLive(live);
-  return desk;
+  return new AboutDesk(name, draft, live);
 }

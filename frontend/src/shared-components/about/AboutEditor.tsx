@@ -60,7 +60,7 @@ import {
   wireBlock,
   without
 } from '@/infra/about-blocks';
-import type { AboutDesk, DeskWatch, Snap } from '@/infra/about-desk';
+import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
 import { finish, finishWord, NOT_PUBLISHED, NOT_SAVED } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
@@ -143,13 +143,11 @@ export function AboutEditor({
   name,
   desk,
   meta,
-  live,
   onClose
 }: {
   name: string;
   desk: AboutDesk;
   meta: PageMeta;
-  live: Snap;
   onClose: (live: AboutPage | null, draft: boolean) => void;
 }) {
   const [cols, setCols] = useState(desk.latestCols.current);
@@ -391,6 +389,7 @@ export function AboutEditor({
   };
   const discard = () => {
     saveNow.current = true;
+    const { live } = desk;
     const back = gridded(live.blocks, live.cols).map((b) => ({ ...b }));
     record();
     apply(back, live.cols);

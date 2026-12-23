@@ -175,7 +175,6 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
             name={name}
             desk={draft}
             meta={page}
-            live={page}
             onClose={(live, left) => {
               held?.set(null);
               setDraft(null);
