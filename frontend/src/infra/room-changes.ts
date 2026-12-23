@@ -20,6 +20,8 @@ export function sortChannels(channels: Channel[], order: string[]): Channel[] {
   return [...named, ...channels.filter((c) => !at.has(c.name))];
 }
 
+const leavesOut = (room: GroupRoom, order: string[]): boolean => (room.channels ?? []).some((c) => !order.includes(c.name));
+
 export function withoutKept(roles: GroupRole[], channel: string): GroupRole[] {
   return roles.map((role) => (role.channels?.includes(channel) ? { ...role, channels: role.channels.filter((c) => c !== channel) } : role));
 }
@@ -92,6 +94,7 @@ export function withGroupChange(room: GroupRoom, change: GroupChange, me: Me): G
     case 'channel_cooldown':
       return { ...room, channels: (room.channels ?? []).map((c) => (c.name === change.channel ? { ...c, cooldown: change.cooldown } : c)) };
     case 'channel_order':
+      if (leavesOut(room, change.order)) return room;
       return { ...room, channels: sortChannels(room.channels ?? [], change.order) };
     case 'about':
       return { ...room, about: change.about };
@@ -199,6 +202,8 @@ export function mustAsk(room: GroupRoom, change: GroupChange, me: Me): 'room' | 
       return orNot(isMe(change.name, me));
     case 'shield':
       return 'room';
+    case 'channel_order':
+      return orNot(leavesOut(room, change.order));
     case 'access':
       return orNot(isOutside(room));
     case 'role': {

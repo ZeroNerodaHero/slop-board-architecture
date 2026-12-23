@@ -1564,34 +1564,31 @@ async fn reorder_channels(State(s): State<AppState>, Path(group): Path<String>, 
     if !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't move the channels"));
     }
-    let current: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 ORDER BY position, created_at, name").bind(&server).fetch_all(&s.db).await?;
-    let mut order: Vec<String> = Vec::with_capacity(current.len());
+    let known: HashMap<String, Uuid> = sqlx::query_as("SELECT name, uid FROM channels WHERE server = $1").bind(&server).fetch_all(&s.db).await?.into_iter().collect();
+    let mut asked: Vec<Uuid> = Vec::with_capacity(known.len());
     for raw in &body.order {
         let name = raw.trim().to_lowercase();
-        if !current.contains(&name) {
+        let Some(uid) = known.get(&name) else {
             return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("no such channel: {raw}")));
-        }
-        if order.contains(&name) {
+        };
+        if asked.contains(uid) {
             return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("{name} is named twice")));
         }
-        order.push(name);
+        asked.push(*uid);
     }
-    let rest: Vec<String> = current.into_iter().filter(|name| !order.contains(name)).collect();
-    order.extend(rest);
-    let positions: Vec<i32> = (0..order.len() as i32).collect();
     let mut tx = s.db.begin().await?;
     crate::group_mod::hold_keeps(&mut tx, &server).await?;
-    hold_channels(&mut tx, &server, &order.iter().map(String::as_str).collect::<Vec<_>>()).await?;
-    sqlx::query(
-        "UPDATE channels c SET position = o.position
-         FROM unnest($2::text[], $3::int[]) AS o(name, position)
-         WHERE c.server = $1 AND c.name = o.name",
-    )
-    .bind(&server)
-    .bind(&order)
-    .bind(&positions)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("SELECT 1 FROM channels WHERE server = $1 ORDER BY uid FOR NO KEY UPDATE").bind(&server).execute(&mut *tx).await?;
+    let mut current: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT uid, name FROM channels WHERE server = $1 ORDER BY position, created_at, name").bind(&server).fetch_all(&mut *tx).await?;
+    current.sort_by_key(|(uid, _)| asked.iter().position(|a| a == uid).unwrap_or(asked.len()));
+    let (uids, order): (Vec<Uuid>, Vec<String>) = current.into_iter().unzip();
+    let positions: Vec<i32> = (0..uids.len() as i32).collect();
+    sqlx::query("UPDATE channels c SET position = o.position FROM unnest($1::uuid[], $2::int[]) AS o(uid, position) WHERE c.uid = o.uid")
+        .bind(&uids)
+        .bind(&positions)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     log::info!("{}: put the channels of {server} in order: {}", who.name, order.join(", "));
     if let Err(e) = tell_order(&s, &server, &order).await {
@@ -2404,7 +2401,7 @@ mod tests {
                 tokio::spawn(async move {
                     let order = ["jokes", "slow", "memes", "general"].map(str::to_owned).to_vec();
                     let done = reorder_channels(State(it.s.clone()), Path(it.group.clone()), it.me(), Ok(Json(ChannelOrder { order }))).await;
-                    done.map(|_| ()).map_err(|e| (e.status().as_u16(), e.message().to_owned()))
+                    done.map(|Json(said)| said["order"].clone()).map_err(|e| (e.status().as_u16(), e.message().to_owned()))
                 })
             };
             let renames = || {
@@ -2415,18 +2412,20 @@ mod tests {
                     done.map(|_| ()).map_err(|e| (e.status().as_u16(), e.message().to_owned()))
                 })
             };
-            let first = if reorder_first { reorders() } else { renames() };
+            let early = if reorder_first { (Some(reorders()), None) } else { (None, Some(renames())) };
             until_waiting_on(&it.s.db, pid).await;
             let first_pid: i32 = sqlx::query_scalar("SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))").bind(pid).fetch_one(&it.s.db).await.unwrap();
-            let second = if reorder_first { renames() } else { reorders() };
+            let (reordering, renaming) = (early.0.unwrap_or_else(reorders), early.1.unwrap_or_else(renames));
             let _ = tokio::time::timeout(std::time::Duration::from_secs(2), until_waiting_on(&it.s.db, first_pid)).await;
             held.rollback().await.unwrap();
-            let (first, second) = (first.await.unwrap(), second.await.unwrap());
-            let (reordered, renamed) = if reorder_first { (first, second) } else { (second, first) };
-            let names: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 ORDER BY uid").bind(&it.group).fetch_all(&it.s.db).await.unwrap();
+            let (reordered, renamed) = (reordering.await.unwrap(), renaming.await.unwrap());
+            let names: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 ORDER BY position, created_at, name").bind(&it.group).fetch_all(&it.s.db).await.unwrap();
             let taken = to == "jokes";
             let answer = if taken { Err((409, "name taken".to_owned())) } else { Ok(()) };
-            if reordered != Ok(()) || renamed != answer || names.contains(&"memes".to_owned()) != taken || names.len() != 4 {
+            let asked = |last: &str| ["jokes", "slow", last, "general"].map(str::to_owned).to_vec();
+            let want = asked(if taken { "memes" } else { to });
+            let said = reordered.as_ref().is_ok_and(|said| *said == json!(want) || (reorder_first && *said == json!(asked("memes"))));
+            if !said || renamed != answer || names != want {
                 wrong.push(format!("reorder first {reorder_first}, to {to}: reorder {reordered:?}, rename {renamed:?}, channels {names:?}"));
             }
             std::sync::Arc::into_inner(it).unwrap().end().await;

@@ -178,13 +178,14 @@ export async function setPinned(server: string, channel: string, id: string, on:
 export async function setChannelOrder(server: string, order: string[]): Promise<void> {
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
+  const mine = attempt;
   const was = room.channels ?? [];
   store.set(roomAtom, { ...room, channels: sortChannels(was, order) });
   try {
     await api.setChannelOrder(server, order);
   } catch (err) {
     const current = store.get(roomAtom);
-    if (current && current.name === server)
+    if (mine === attempt && current) {
       store.set(roomAtom, {
         ...current,
         channels: sortChannels(
@@ -192,6 +193,8 @@ export async function setChannelOrder(server: string, order: string[]): Promise<
           was.map((c) => c.name)
         )
       });
+      void loadRoom();
+    }
     throw err;
   }
 }
