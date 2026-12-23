@@ -11,19 +11,24 @@ type Watch = { run: () => void; on: boolean };
 
 async function computer(local = false) {
   const watches: Watch[] = [];
-  const frames: (() => void)[] = [];
+  const frames = new Map<number, () => void>();
   const heard = new Set<() => void>();
+  const scrolls: unknown[] = [];
+  let last = 0;
   const nothing = () => undefined;
   const box: Record<string, unknown> = { nodeType: 1, nodeName: 'DIV', tagName: 'DIV', namespaceURI: 'http://www.w3.org/1999/xhtml', addEventListener: nothing, removeEventListener: nothing, childNodes: [], textContent: '' };
-  const root = { clientWidth: 794 };
+  const root = { clientWidth: 794, getBoundingClientRect: () => ({ width: root.clientWidth }) };
+  const page = { height: 5000, getBoundingClientRect: () => ({ height: page.height }) };
+  const lines = new Set<unknown>();
+  const body = { style: { maxWidth: '', minHeight: '' }, appendChild: (line: unknown) => lines.add(line), removeChild: (line: unknown) => lines.delete(line) };
   const win = {
     innerWidth: 800,
     HTMLIFrameElement: class {},
-    scrollY: 0,
-    end: 5000,
-    scrollTo: ({ top }: { top: number }) => (win.scrollY = Math.min(top, win.end)),
-    addEventListener: (kind: string, run: () => void) => kind === 'scroll' && heard.add(run),
-    removeEventListener: (kind: string, run: () => void) => kind === 'scroll' && heard.delete(run)
+    scrollY: 600,
+    scrollTo: (...to: unknown[]) => scrolls.push(to),
+    scrollBy: (...to: unknown[]) => scrolls.push(to),
+    addEventListener: (kind: string, run: () => void) => kind === 'resize' && heard.add(run),
+    removeEventListener: (kind: string, run: () => void) => kind === 'resize' && heard.delete(run)
   };
   const el = {
     getBoundingClientRect: () => ({ width: (root.clientWidth - 236) / (local ? 2 : 1) }),
@@ -32,20 +37,14 @@ async function computer(local = false) {
     }
   } as unknown as HTMLElement;
   let overflowY = 'scroll';
-  const doc = { nodeType: 9, documentElement: root, addEventListener: nothing, removeEventListener: nothing, activeElement: null, defaultView: win };
-  box.ownerDocument = doc;
-  Object.assign(globalThis, {
-    IS_REACT_ACT_ENVIRONMENT: true,
-    window: win,
-    document: doc,
-    getComputedStyle: () => ({ overflowY }),
-    requestAnimationFrame: (run: () => void) => frames.push(run),
-    cancelAnimationFrame: nothing,
-    ResizeObserver: class {
+  const createLine = () => ({ style: { cssText: '' } });
+  const opens: Watch[] = [];
+  const watched = (list: Watch[]) =>
+    class {
       watch: Watch;
       constructor(run: () => void) {
         this.watch = { run, on: false };
-        watches.push(this.watch);
+        list.push(this.watch);
       }
       observe() {
         this.watch.on = true;
@@ -53,7 +52,22 @@ async function computer(local = false) {
       disconnect() {
         this.watch.on = false;
       }
-    }
+    };
+  const doc = { nodeType: 9, documentElement: root, body, getElementById: () => page, createElement: createLine, addEventListener: nothing, removeEventListener: nothing, activeElement: null, defaultView: win };
+  box.ownerDocument = doc;
+  Object.assign(globalThis, {
+    IS_REACT_ACT_ENVIRONMENT: true,
+    window: win,
+    document: doc,
+    getComputedStyle: () => ({ overflowY }),
+    requestAnimationFrame: (run: () => void) => {
+      last += 1;
+      frames.set(last, run);
+      return last;
+    },
+    cancelAnimationFrame: (id: number) => frames.delete(id),
+    MutationObserver: watched(opens),
+    ResizeObserver: watched(watches)
   });
   const seen = { width: 0 };
   const tell = (width: number) => {
@@ -67,53 +81,116 @@ async function computer(local = false) {
   };
   const tree = createRoot(box as unknown as HTMLElement);
   await act(async () => tree.render(createElement(Probe)));
-  const scroll = (to: number) => {
-    win.scrollY = to;
-    heard.forEach((run) => run());
+  const tellAll = (list: Watch[]) => act(async () => list.filter((w) => w.on).forEach((w) => w.run()));
+  const measure = () => tellAll(watches);
+  const draw = () => {
+    const due = [...frames.values()];
+    frames.clear();
+    due.forEach((run) => run());
   };
-  const measure = () => act(async () => watches.filter((w) => w.on).forEach((w) => w.run()));
   const dialog = async (open: boolean) => {
     overflowY = open ? 'hidden' : 'scroll';
     root.clientWidth = open ? win.innerWidth : win.innerWidth - 6;
-    scroll(0);
+    await tellAll(opens);
     await measure();
   };
-  return { win, root, frames, seen, scroll, measure, dialog, tree, heard, watches };
+  const glimpse = async () => {
+    overflowY = 'hidden';
+    await tellAll(opens);
+    overflowY = 'scroll';
+    await tellAll(opens);
+  };
+  return { win, root, page, style: body.style, lines, frames, scrolls, seen, measure, draw, dialog, glimpse, tree, heard, watches: () => [...watches, ...opens] };
 }
 
-test('a dialog that takes the scrollbar away leaves the editor where it was', async () => {
+test('the page is held at its width with the scrollbar, dialog or not', async () => {
   const c = await computer();
-  c.scroll(600);
+  assert.equal(c.style.maxWidth, '794px');
   await c.dialog(true);
-  assert.equal(c.win.scrollY, 600);
+  assert.equal(c.style.maxWidth, '794px');
   await c.dialog(false);
-  assert.equal(c.win.scrollY, 600);
-  c.win.scrollY = 0;
-  c.frames.at(-1)?.();
-  assert.equal(c.win.scrollY, 600);
+  assert.equal(c.style.maxWidth, '794px');
 });
 
-test('a shorter page ends at its end', async () => {
+test('the page cannot get shorter for a moment while the scrollbar is gone', async () => {
   const c = await computer();
-  c.scroll(1200);
+  assert.equal(c.style.minHeight, '');
   await c.dialog(true);
-  c.win.end = 549;
+  assert.equal(c.style.minHeight, '5000px');
   await c.dialog(false);
-  assert.equal(c.win.scrollY, 549);
+  c.page.height = 40;
+  c.draw();
+  assert.equal(c.style.minHeight, '5000px');
+  c.draw();
+  assert.equal(c.style.minHeight, '5000px');
+  c.draw();
+  assert.equal(c.style.minHeight, '');
+  assert.equal(c.frames.size, 0);
 });
 
-test('a resized window, and a page scrolled on purpose, are left alone', async () => {
+test('a dialog closed before the page is measured holds the height too', async () => {
   const c = await computer();
-  c.scroll(600);
-  c.win.innerWidth = 700;
-  c.root.clientWidth = 694;
-  c.win.scrollY = 40;
+  await c.glimpse();
+  assert.equal(c.style.minHeight, '5000px');
+  for (let i = 0; i < 3; i += 1) c.draw();
+  assert.equal(c.style.minHeight, '');
+  assert.equal(c.frames.size, 0);
+});
+
+test('the width stays held when the scrollbar comes back late', async () => {
+  const c = await computer();
+  await c.dialog(true);
+  await c.dialog(false);
+  c.root.clientWidth = c.win.innerWidth;
   await c.measure();
-  assert.equal(c.win.scrollY, 40);
-  c.scroll(40);
-  c.scroll(12);
+  assert.equal(c.style.maxWidth, '794px');
+});
+
+test('a page that changes behind a dialog is followed', async () => {
+  const c = await computer();
   await c.dialog(true);
-  assert.equal(c.win.scrollY, 12);
+  c.page.height = 1200;
+  c.draw();
+  assert.equal(c.style.minHeight, '1200px');
+  c.page.height = 7000;
+  c.draw();
+  assert.equal(c.style.minHeight, '7000px');
+  assert.equal(c.frames.size, 1);
+});
+
+test('the scroll is never written, so no other scroll is undone', async () => {
+  const c = await computer();
+  for (const open of [true, false, true, false]) {
+    await c.dialog(open);
+    c.win.scrollY = open ? 0 : 4000;
+    await c.measure();
+    c.draw();
+    c.draw();
+  }
+  assert.deepEqual(c.scrolls, []);
+});
+
+test('a resized window lets the page out, with a dialog open too', async () => {
+  const c = await computer();
+  c.win.innerWidth = 1000;
+  c.root.clientWidth = 994;
+  c.heard.forEach((run) => run());
+  assert.equal(c.style.maxWidth, '994px');
+  await c.dialog(true);
+  c.win.innerWidth = 900;
+  c.root.clientWidth = 900;
+  c.heard.forEach((run) => run());
+  assert.equal(c.style.maxWidth, '894px');
+});
+
+test('a scrollbar that takes no room holds nothing', async () => {
+  const c = await computer();
+  c.root.clientWidth = c.win.innerWidth;
+  await c.measure();
+  await c.glimpse();
+  assert.equal(c.style.maxWidth, '');
+  assert.equal(c.style.minHeight, '');
+  assert.equal(c.frames.size, 0);
 });
 
 test('the editor keeps its layout while a dialog is open, and follows a real resize', async () => {
@@ -130,11 +207,24 @@ test('the editor keeps its layout while a dialog is open, and follows a real res
   assert.equal(c.seen.width, 764);
 });
 
-test('nothing is watched once the editor is gone', async () => {
+test('a scrollbar that goes without a dialog changes the width', async () => {
   const c = await computer();
+  c.root.clientWidth = c.win.innerWidth;
+  await c.measure();
+  assert.equal(c.seen.width, 564);
+});
+
+test('nothing is held or watched once the page is gone', async () => {
+  const c = await computer();
+  await c.dialog(true);
+  assert.equal(c.lines.size, 1);
   await act(async () => c.tree.unmount());
+  c.draw();
+  assert.deepEqual(c.style, { maxWidth: '', minHeight: '' });
+  assert.equal(c.lines.size, 0);
   assert.equal(c.heard.size, 0);
-  assert.ok(c.watches.every((w) => !w.on));
+  assert.equal(c.frames.size, 0);
+  assert.ok(c.watches().every((w) => !w.on));
 });
 
 test('a page that is only read keeps its place and its layout too', () => {
@@ -155,7 +245,8 @@ test('a page that is only read measures its own width, not the scaled one', asyn
   assert.equal(c.seen.width, 764);
 });
 
-test('the editor uses both', () => {
+test('the editor keeps its layout, and leaves the hold to the page it is on', () => {
   const editor = readFileSync(new URL('../src/shared-components/about/AboutEditor.tsx', import.meta.url), 'utf8');
-  assert.match(editor, /const width = useSteadyWidth\(frame\);\n\s+useBarShift\(\);/);
+  assert.match(editor, /const width = useSteadyWidth\(frame\);/);
+  assert.doesNotMatch(editor, /useBarShift\(/);
 });
