@@ -127,8 +127,8 @@ const cells = (page) =>
     await step(`${label}: a visitor sees the grid read only`, async () => {
       const { context, page } = await open(browser, 'someone', viewport, mobile);
       const list = await cells(page);
-      expect(list.length === 5, `cells ${JSON.stringify(list)}`);
-      expect((await page.locator('#profile-billy [data-kind="socials"] a').count()) === 1, 'the links block has no link');
+      expect(list.length === (mobile ? 4 : 5), `cells ${JSON.stringify(list)}`);
+      expect((await page.locator('#profile-billy [data-kind="socials"] a').count()) === (mobile ? 0 : 1), 'the links block is wrong for a visitor');
       expect((await page.locator('#about-edit, #socials-edit, #about-editor').count()) === 0, 'edit controls for a visitor');
       const img = await page.locator('#profile-billy img').first().evaluate((el) => el.complete && el.naturalWidth > 0);
       expect(img, 'image did not load');

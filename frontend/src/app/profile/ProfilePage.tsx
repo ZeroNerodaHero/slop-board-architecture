@@ -5,7 +5,7 @@ import { useParams } from 'react-router-dom';
 import { PhoneProfile, PhoneProfileLoading, ProfileEmpty } from '@/app/profile/PhoneProfile';
 import { PhoneProfileBar } from '@/app/profile/PhoneProfileBar';
 import { ProfileHeader } from '@/app/profile/ProfileHeader';
-import { type AboutPage, shownBlocks } from '@/infra/about-blocks';
+import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
 import { api, isMissingPage } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { usePhoneBack } from '@/infra/back-trail';
@@ -60,10 +60,6 @@ function PhoneBody({ name, mine, editing, page, children }: { name: string; mine
   );
 }
 
-function withoutSocials(page: AboutPage): AboutPage {
-  return { ...page, socials: { ...page.socials, links: [] } };
-}
-
 function Nothing({ name, avatar }: { name: string; avatar: number | null }) {
   return (
     <div className="flex flex-col items-center gap-3 py-16 text-center">
@@ -93,7 +89,17 @@ function Loaded({
   const mobile = useIsMobile();
   if (!mine && shownBlocks(page.blocks, page.socials.links.length).length === 0) return mobile ? <ProfileEmpty /> : <Nothing name={name} avatar={page.avatar} />;
   return (
-    <About name={name} start={page} edit={mine} editing={mine && editing} onEditing={setEditing} onPending={setPending} onPage={onPage} id={`profile-${name}`} />
+    <About
+      name={name}
+      start={page}
+      edit={mine}
+      editing={mine && editing}
+      onEditing={setEditing}
+      onPending={setPending}
+      onPage={onPage}
+      id={`profile-${name}`}
+      hideSocials={mobile && !mine}
+    />
   );
 }
 
