@@ -1219,7 +1219,8 @@ has its kind's cap already (`channels_full`; each kind counts only its own), 409
 The group's row is held while it counts and adds, so two adds at once cannot both slip under
 the cap. Every way a channel is made after the group's first two comes through here. A new channel starts empty,
 whatever its name was used for before: `free_name` (set_aside.rs) runs before the commit, and when it fails no
-channel is made. `make_group` does the same for the first two.
+channel is made. `make_group` does the same for the first two. Answers with the new row's `uid`, which the
+`channel` fact carries.
 
 `async fn set_channel_cooldown`: `PUT /api/groups/:group/channels/:channel/cooldown` `{ seconds }`: a member waits that long
 between their lines in this channel (docs/groups.md), 0 (off) to an hour; beside a role's

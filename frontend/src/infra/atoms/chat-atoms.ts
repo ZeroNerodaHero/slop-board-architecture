@@ -1505,10 +1505,11 @@ export class ChatRoom {
     store.set(this.waitsAtom, movedWait(store.get(this.waitsAtom), this.placeOf(name), null));
   }
 
-  emptyChannel(name: string) {
+  emptyChannel(name: string, uid?: string) {
     this.dropChannel(name);
     this.hear(name, () => []);
-    this.uids.delete(name);
+    if (uid) this.uids.set(name, uid);
+    else this.uids.delete(name);
     this.sealNext.delete(name);
     if (name === this.channel) {
       this.resetHistory();

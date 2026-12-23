@@ -79,7 +79,7 @@ every change to a group is one `group` entry on the `events` stream (`presence::
 | `left` | `who`, `by` (`leave` or `kick`), `members` | `POST .../leave`, `POST .../kick` |
 | `banned` | `who`, `reason`, `members` | `POST .../ban` |
 | `unbanned` | `who` | `DELETE .../bans/:name` |
-| `channel` | `channel: { name, about, made_by, cooldown }` | `POST .../channels` |
+| `channel` | `channel: { name, about, made_by, cooldown, kind, user_limit, home, uid }` (`uid`: the new channel's own, as the room lists it) | `POST .../channels` |
 | `channel_cooldown` | `channel`, `cooldown` (seconds; 0 none) | `PUT .../channels/:channel/cooldown` |
 | `unchannel` | `channel` (the name) | `DELETE .../channels/:channel` |
 | `channel_renamed` | `channel` (the old name), `name` (the new) | `PUT .../channels/:channel` with a new `name` |

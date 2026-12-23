@@ -21,7 +21,7 @@ export type GroupChange =
   | { what: 'unbanned'; who: string }
   | {
       what: 'channel';
-      channel: { name: string; about: string; made_by: string | null; cooldown?: number; kind?: 'text' | 'voice'; user_limit?: number; home?: boolean };
+      channel: { name: string; about: string; made_by: string | null; cooldown?: number; kind?: 'text' | 'voice'; user_limit?: number; home?: boolean; uid?: string };
     }
   | { what: 'unchannel'; channel: string }
   | { what: 'channel_cooldown'; channel: string; cooldown: number }

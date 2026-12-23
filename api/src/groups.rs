@@ -1436,9 +1436,9 @@ async fn create_channel(
     if !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't add a channel"));
     }
-    add_channel(&s.db, &s.redis, &server, &channel, &about, who.id, kind).await?;
+    let uid = add_channel(&s.db, &s.redis, &server, &channel, &about, who.id, kind).await?;
     log::info!("{}: added {kind} #{channel} to {server}", who.name);
-    tell(&s, &server, "channel", json!({ "channel": { "name": channel, "about": about, "made_by": who.name, "cooldown": 0, "kind": kind, "user_limit": 0, "home": false } })).await;
+    tell(&s, &server, "channel", json!({ "channel": { "name": channel, "about": about, "made_by": who.name, "cooldown": 0, "kind": kind, "user_limit": 0, "home": false, "uid": uid } })).await;
     Ok((
         StatusCode::CREATED,
         Json(json!({ "name": channel, "about": about, "home": false, "can_delete": true, "can_edit": true, "made_by": who.name, "cooldown": 0, "kind": kind, "user_limit": 0 })),
@@ -1458,34 +1458,34 @@ fn channels_full(kind: &str, n: i64) -> Option<String> {
     (n >= cap).then(|| format!("{kind} channels: {cap} at most"))
 }
 
-async fn add_channel(db: &PgPool, redis: &Redis, server: &str, channel: &str, about: &str, by: Uuid, kind: &str) -> Result<(), ApiError> {
+async fn add_channel(db: &PgPool, redis: &Redis, server: &str, channel: &str, about: &str, by: Uuid, kind: &str) -> Result<Uuid, ApiError> {
     let mut tx = db.begin().await?;
     sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR UPDATE").bind(server).execute(&mut *tx).await?;
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM channels WHERE server = $1 AND kind = $2").bind(server).bind(kind).fetch_one(&mut *tx).await?;
     if let Some(full) = channels_full(kind, n) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, full));
     }
-    let added = sqlx::query(
+    let added: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO channels (server, name, about, created_by_id, position, kind)
          SELECT $1, $2, $3, $4, COALESCE(max(position), -1) + 1, $5 FROM channels WHERE server = $1
-         ON CONFLICT DO NOTHING",
+         ON CONFLICT DO NOTHING RETURNING uid",
     )
     .bind(server)
     .bind(channel)
     .bind(about)
     .bind(by)
     .bind(kind)
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    if added.rows_affected() == 0 {
+    let Some(uid) = added else {
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
-    }
+    };
     let room = format!("{server}/{channel}");
     let gone = notify::drop_room(&mut tx, &room).await?;
     free_name(&mut tx, redis, &room).await?;
     tx.commit().await?;
     notify::tell_gone(redis, &gone).await;
-    Ok(())
+    Ok(uid)
 }
 
 #[derive(Deserialize)]
@@ -1921,7 +1921,7 @@ mod tests {
         super::make_group(db, &test_redis().await, maker, name, title, badge, color, about, public, per_owner).await
     }
 
-    async fn add_channel(db: &PgPool, server: &str, channel: &str, about: &str, by: Uuid, kind: &str) -> Result<(), ApiError> {
+    async fn add_channel(db: &PgPool, server: &str, channel: &str, about: &str, by: Uuid, kind: &str) -> Result<Uuid, ApiError> {
         super::add_channel(db, &test_redis().await, server, channel, about, by, kind).await
     }
 
@@ -2548,6 +2548,46 @@ mod tests {
 
     async fn count_of(pool: &PgPool, server: &str, kind: &str) -> i64 {
         sqlx::query_scalar("SELECT count(*) FROM channels WHERE server = $1 AND kind = $2").bind(server).bind(kind).fetch_one(pool).await.unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_new_channel_is_told_with_its_stored_uid() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let (group, name) = (format!("cuid{run}"), format!("cuid{run}-own"));
+        let owner = row(&pool, &name, Some("h")).await;
+        group_with(&pool, owner, &group, 1, 1).await;
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, true)").bind(&name).bind(&group).bind(owner).execute(&pool).await.unwrap();
+        let s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let mut redis = s.redis.clone();
+        let last: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut redis, crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+        let since = last.ids.first().map_or_else(|| "0-0".to_owned(), |e| e.id.clone());
+
+        let mut stored = Vec::new();
+        for (channel, kind) in [("clips", "text"), ("talk", "voice"), ("clips", "text")] {
+            sqlx::query("DELETE FROM channels WHERE server = $1 AND name = $2").bind(&group).bind(channel).execute(&pool).await.unwrap();
+            let body = NewChannel { name: channel.into(), about: String::new(), kind: Some(kind.into()) };
+            let me = Me(Some(crate::auth::Account { id: owner, name: name.clone() }));
+            let (status, _) = create_channel(State(s.clone()), Path(group.clone()), me, Ok(Json(body))).await.expect("made");
+            assert_eq!(status, StatusCode::CREATED);
+            let uid: Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&group).bind(channel).fetch_one(&pool).await.unwrap();
+            stored.push((json!(channel), json!(uid)));
+        }
+
+        let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut redis, crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+        let told: Vec<(Value, Value)> = after
+            .ids
+            .iter()
+            .filter(|e| e.get::<String>("name").as_deref() == Some(group.as_str()) && e.get::<String>("what").as_deref() == Some("channel"))
+            .map(|e| serde_json::from_str::<Value>(&e.get::<String>("data").unwrap()).unwrap()["channel"].clone())
+            .map(|c| (c["name"].clone(), c["uid"].clone()))
+            .collect();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(owner).execute(&pool).await.unwrap();
+        assert_eq!(told, stored);
+        assert_ne!(stored[0].1, stored[2].1, "made again is another channel");
     }
 
     #[tokio::test]
