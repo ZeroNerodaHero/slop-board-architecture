@@ -63,12 +63,20 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return new Response(null, { status: 204 })
   }
   if (url.startsWith('/api/users/')) profiles++
+  if (url === '/api/name') {
+    cookie = { ...cookie, name: (JSON.parse(String(init?.body)) as { name: string }).name }
+    return says(200, { ...cookie, renamed_at: null })
+  }
   if (url !== '/api/me') return says(200, {})
   asks.push(Date.now())
   const said = cookie
   const failed = failure
   const waiting = line
-  if (waiting) await new Promise<void>((go) => waiting.push(go))
+  if (waiting)
+    await new Promise<void>((go, stop) => {
+      waiting.push(go)
+      init?.signal?.addEventListener('abort', () => stop(init.signal!.reason))
+    })
   return failed ? failed() : says(200, said)
 }) as typeof fetch
 
@@ -89,7 +97,7 @@ const release = async (held: (() => void)[]) => {
 }
 
 let count = 0
-async function open(who: Me, down: (() => Response) | null = null) {
+async function start(who: Me, down: (() => Response) | null = null) {
   cookie = who
   failure = down
   const tab = `?tab=r${count++}`
@@ -101,9 +109,24 @@ async function open(who: Me, down: (() => Response) | null = null) {
   auth.askOnReturn?.()
   const names: (string | null | undefined)[] = []
   store.sub(auth.meAtom, () => names.push(store.get(auth.meAtom)))
-  await auth.loadMe()
+  let asked = false
+  const loaded = auth.loadMe().then(() => void (asked = true))
   await settle()
-  return { auth, names, me: () => store.get(auth.meAtom), id: () => store.get(auth.myIdAtom) }
+  return { auth, names, loaded, asked: () => asked, me: () => store.get(auth.meAtom), id: () => store.get(auth.myIdAtom) }
+}
+async function open(who: Me, down: (() => Response) | null = null) {
+  const one = await start(who, down)
+  await one.loaded
+  await settle()
+  return one
+}
+async function openHung(who: Me) {
+  const first: (() => void)[] = []
+  line = first
+  const one = await start(who)
+  line = null
+  assert.deepEqual([one.me(), asks.length], [undefined, 1])
+  return { ...one, first }
 }
 async function openMissed(who: Me, down: () => Response = cut) {
   const one = await open(who, down)
@@ -123,6 +146,7 @@ beforeEach(() => {
   reports.length = 0
   profiles = 0
   line = null
+  delete (window as { __bootMe?: Promise<Response> }).__bootMe
 })
 afterEach(() => mock.timers.reset())
 
@@ -352,4 +376,196 @@ test('a follow pressed while it waits shares the ask and stops the timer', async
   assert.deepEqual([one.me(), asks.length], ['ann', 3])
   await pass(300_000)
   assert.equal(asks.length, 3)
+})
+
+for (const early of [false, true]) {
+  const which = early ? "the early one from the page's head" : 'the first ask'
+  test(`${which} is given up after 10 seconds and asked again`, async () => {
+    if (early) Object.assign(window, { __bootMe: new Promise<Response>(() => undefined) })
+    line = []
+    const one = await start(ANN)
+    line = null
+    assert.equal(asks.length, early ? 0 : 1)
+    asks = []
+    await pass(9_900)
+    assert.deepEqual([one.me(), one.asked(), asks.length], [undefined, false, 0])
+    await pass(2_000)
+    assert.deepEqual([one.me(), one.id(), one.names, one.asked(), asks.length], ['ann', 'id-ann', ['ann'], true, 1])
+    assert.ok(profiles > 0)
+    await pass(300_000)
+    assert.equal(asks.length, 1)
+  })
+}
+
+test('an ask that is answered in time is not asked again', async () => {
+  const one = await openHung(ANN)
+  await pass(9_900)
+  await release(one.first)
+  await pass(300_000)
+  assert.deepEqual([one.names, asks.length], [['ann'], 1])
+})
+
+test('asks that all hang never look signed out, and coming back asks again', async () => {
+  const one = await openHung(ANN)
+  line = []
+  await pass(900_000)
+  assert.deepEqual([one.me(), one.names, asks.length], [undefined, [], 10])
+  line = null
+  tell('focus')
+  await pass(3_000)
+  assert.deepEqual([one.names, asks.length], [['ann'], 11])
+})
+
+test('a slow first answer still counts while the next ask hangs', async () => {
+  const one = await openHung(ANN)
+  line = []
+  await pass(12_000)
+  assert.equal(asks.length, 2)
+  await release(one.first)
+  assert.deepEqual([one.me(), one.id()], ['ann', 'id-ann'])
+  await pass(300_000)
+  assert.deepEqual([one.names, asks.length], [['ann'], 2])
+})
+
+test('a slow first answer is not undone when the next ask fails', async () => {
+  const one = await openHung(ANN)
+  const second: (() => void)[] = []
+  line = second
+  failure = cut
+  await pass(12_000)
+  assert.equal(second.length, 1)
+  await release(one.first)
+  await release(second)
+  await pass(300_000)
+  assert.deepEqual([one.names, asks.length], [['ann'], 2])
+})
+
+test('a slow first answer never undoes a newer one', async () => {
+  const one = await openHung(ANN)
+  cookie = NOBODY
+  await pass(12_000)
+  assert.deepEqual(one.names, [null])
+  await release(one.first)
+  await pass(300_000)
+  assert.deepEqual([one.me(), one.id(), one.names, asks.length], [null, null, [null], 2])
+})
+
+test('the next ask has the last word over a slow first answer', async () => {
+  const one = await openHung(ANN)
+  const second: (() => void)[] = []
+  line = second
+  cookie = NOBODY
+  await pass(12_000)
+  await release(one.first)
+  await release(second)
+  assert.deepEqual([one.me(), one.id()], [null, null])
+})
+
+for (const slow of [false, true]) {
+  const when = slow ? 'after the limit' : 'before the limit'
+  test(`a hung first ask never overwrites a sign-in here: ${when}`, async () => {
+    const one = await openHung(ANN)
+    line = []
+    if (slow) await pass(12_000)
+    line = null
+    assert.equal(await one.auth.login('bob', 'password'), true)
+    asks = []
+    await pass(12_000)
+    await release(one.first)
+    await pass(300_000)
+    assert.deepEqual([one.me(), one.id(), one.names, asks.length], ['bob', 'id-bob', ['bob'], 0])
+  })
+
+  test(`a hung first ask never brings back an account that signed out in another tab: ${when}`, async () => {
+    const two = await open(ANN)
+    asks = []
+    const one = await openHung(ANN)
+    line = []
+    if (slow) await pass(12_000)
+    line = null
+    await two.auth.logout()
+    await pass(12_000)
+    await release(one.first)
+    await pass(300_000)
+    assert.deepEqual([one.me(), one.id(), two.me()], [null, null, null])
+    assert.ok(!one.names.includes('ann'))
+  })
+
+  for (const heardOf of [true, false]) {
+    test(`a hung first ask never shows the account before a switch: ${when}, ${heardOf ? 'heard' : 'asleep'}`, async () => {
+      const one = await openHung(ANN)
+      line = []
+      if (slow) await pass(12_000)
+      cookie = BOB
+      kept.set('login-mark', `${Date.now()}.x 0`)
+      if (heardOf) tell('storage')
+      await pass(12_000)
+      await release(one.first)
+      await pass(30_000)
+      assert.deepEqual([one.me(), one.id(), one.names], ['bob', 'id-bob', ['bob']])
+    })
+  }
+}
+
+test('a hung first ask never overwrites a login that came from another page', async () => {
+  const one = await openHung(ANN)
+  cookie = BOB
+  line = []
+  void one.auth.newLogin()
+  await pass(12_000)
+  await release(one.first)
+  await pass(15_000)
+  assert.deepEqual([one.me(), one.id(), one.names], ['bob', 'id-bob', ['bob']])
+})
+
+test('a refresh that hangs keeps the name, and its slow answer counts', async () => {
+  const one = await open(ANN)
+  const held: (() => void)[] = []
+  line = held
+  cookie = { id: 'id-ann', name: 'anna' }
+  void one.auth.reloadMe()
+  await pass(9_900)
+  assert.equal(held.length, 1)
+  await pass(2_000)
+  assert.deepEqual([one.me(), held.length], ['ann', 2])
+  await release([held[0]!])
+  assert.deepEqual(one.names, ['ann', 'anna'])
+})
+
+test('a refresh that hangs never undoes a new name', async () => {
+  const one = await open(ANN)
+  const held: (() => void)[] = []
+  line = held
+  void one.auth.reloadMe()
+  await pass(12_000)
+  line = null
+  assert.equal(await one.auth.renameMe('anna', 'password'), true)
+  await release([held[0]!])
+  assert.equal(one.me(), 'anna')
+})
+
+test('signing out while a refresh hangs stays signed out', async () => {
+  const one = await open(ANN)
+  const held: (() => void)[] = []
+  line = held
+  void one.auth.reloadMe()
+  await pass(12_000)
+  line = null
+  assert.equal(await one.auth.logout(), true)
+  await release(held)
+  await pass(300_000)
+  assert.deepEqual([one.me(), one.id(), one.names], [null, null, ['ann', null]])
+})
+
+test('a name that is not known yet is not taken for another account', async () => {
+  const one = await openHung(ANN)
+  line = []
+  await pass(10_050)
+  let same: boolean | null | undefined
+  void one.auth.sameViewer().then((is) => (same = is))
+  await pass(9_950)
+  line = null
+  cookie = ANN
+  await pass(1_000)
+  assert.notEqual(same, false)
 })

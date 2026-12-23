@@ -731,7 +731,7 @@ export type ShieldKeyBody = { kid: string; x25519: string; ed25519: string; bind
 
 export const api = {
   me: (timeoutMs?: number) => request<MeInfo>('GET', '/api/me', undefined, { timeoutMs }),
-  meAgain: (timeoutMs: number) => request<MeInfo>('GET', '/api/me', undefined, { timeoutMs, report: false }),
+  meAgain: (signal: AbortSignal) => request<MeInfo>('GET', '/api/me', undefined, { signal, report: false }),
   shieldConfig: () => request<ShieldConfig>('GET', '/api/shield/config', undefined, { report: false }),
   shieldMe: () => request<ShieldMe>('GET', '/api/shield/me', undefined, { report: false }),
   putShieldKeys: (body: ShieldKeyBody) => request<{ key: ShieldKey }>('PUT', '/api/shield/keys', body, { report: false }),
