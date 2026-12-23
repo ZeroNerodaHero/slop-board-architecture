@@ -2435,7 +2435,9 @@ async fn inspect_post(State(s): State<AppState>, headers: HeaderMap, Path((slug,
 async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, post_id)): Path<(String, String, i64)>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
     let found = find_thread(&s, &slug, &thread).await?;
-    let row: Option<(bool, Uuid, Option<Uuid>)> = sqlx::query_as("SELECT is_op, id, audio_id FROM board_posts WHERE thread_id = $1 AND public_id = $2").bind(found.id).bind(post_id).fetch_optional(&s.db).await?;
+    let mut tx = s.db.begin().await?;
+    sqlx::query("SELECT 1 FROM board_threads WHERE id = $1 FOR UPDATE").bind(found.id).execute(&mut *tx).await?;
+    let row: Option<(bool, Uuid, Option<Uuid>)> = sqlx::query_as("SELECT is_op, id, audio_id FROM board_posts WHERE thread_id = $1 AND public_id = $2").bind(found.id).bind(post_id).fetch_optional(&mut *tx).await?;
     let Some((is_op, post, audio)) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such post", "not_found")) };
     if is_op {
         return Err(coded(StatusCode::CONFLICT, "delete the thread", "cannot_delete_op"));
@@ -2444,26 +2446,25 @@ async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
         "SELECT c.id, c.mime FROM board_post_images i JOIN chat_images c ON c.id = i.image_id WHERE i.post_id = $1 ORDER BY i.position",
     )
     .bind(post)
-    .fetch_all(&s.db)
+    .fetch_all(&mut *tx)
     .await?;
     let audio_mime: Option<String> = match audio {
-        Some(id) => sqlx::query_scalar("SELECT mime FROM chat_audio WHERE id = $1").bind(id).fetch_optional(&s.db).await?,
+        Some(id) => sqlx::query_scalar("SELECT mime FROM chat_audio WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?,
         None => None,
     };
     let file: Option<(Uuid, Option<String>, Option<Uuid>, Option<Uuid>)> =
-        sqlx::query_as("SELECT id, s3_key, video_id, poster FROM board_post_files WHERE post_id = $1").bind(post).fetch_optional(&s.db).await?;
+        sqlx::query_as("SELECT id, s3_key, video_id, poster FROM board_post_files WHERE post_id = $1").bind(post).fetch_optional(&mut *tx).await?;
     let file_id = file.as_ref().map(|f| f.0);
     let file_key = file.as_ref().and_then(|f| f.1.clone());
     let video: Option<(Uuid, String)> = match file.as_ref().and_then(|f| f.2) {
-        Some(id) => sqlx::query_scalar("SELECT mime FROM chat_videos WHERE id = $1").bind(id).fetch_optional(&s.db).await?.map(|mime| (id, mime)),
+        Some(id) => sqlx::query_scalar("SELECT mime FROM chat_videos WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?.map(|mime| (id, mime)),
         None => None,
     };
     let poster: Option<(Uuid, String)> = match file.as_ref().and_then(|f| f.3) {
-        Some(id) => sqlx::query_scalar("SELECT mime FROM chat_images WHERE id = $1").bind(id).fetch_optional(&s.db).await?.map(|mime| (id, mime)),
+        Some(id) => sqlx::query_scalar("SELECT mime FROM chat_images WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?.map(|mime| (id, mime)),
         None => None,
     };
     let image_ids: Vec<Uuid> = images.iter().map(|(id, _)| *id).collect();
-    let mut tx = s.db.begin().await?;
     sqlx::query("INSERT INTO board_post_removals (public_id, thread_id, image_id, audio_id, file_id, actor) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(post_id)
         .bind(found.id)
@@ -5870,6 +5871,34 @@ mod tests {
         sqlx::query("DELETE FROM board_post_images WHERE post_id IN (SELECT p.id FROM board_posts p JOIN board_threads t ON t.id = p.thread_id WHERE t.board_id = $1)").bind(board).execute(&s.db).await.unwrap();
         drop_boards(&s.db, &[board]).await;
         sqlx::query("DELETE FROM users WHERE id = $1").bind(me).execute(&s.db).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn db_a_reply_removed_twice_at_once_is_missing_the_second_time() {
+        let s = send_state().await;
+        let (board, slug, tid) = send_place(&s.db, "rmv").await;
+        let hash = format!("rmv-{}", std::process::id()).into_bytes();
+        sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, $2, 'r1')").bind(tid).bind(&hash).execute(&s.db).await.unwrap();
+        let mut posts = Vec::new();
+        for body in ["goes", "stays"] {
+            posts.push(sqlx::query_scalar::<_, i64>("INSERT INTO board_posts (thread_id, poster_hash, anon, body) VALUES ($1, $2, 'r1', $3) RETURNING public_id").bind(tid).bind(&hash).bind(body).fetch_one(&s.db).await.unwrap());
+        }
+        sqlx::query("UPDATE board_threads SET reply_count = 2 WHERE id = $1").bind(tid).execute(&s.db).await.unwrap();
+        let mut hold = s.db.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM board_threads WHERE id = $1 FOR UPDATE").bind(tid).execute(&mut *hold).await.unwrap();
+        let mut set = tokio::task::JoinSet::new();
+        for _ in 0..2 {
+            set.spawn(delete_post(State(s.clone()), ops(), Path((slug.clone(), "here".into(), posts[0]))));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        hold.commit().await.unwrap();
+        let mut said: Vec<u16> = set.join_all().await.into_iter().map(|r| r.map_or_else(|e| e.status(), |r| r.status()).as_u16()).collect();
+        said.sort_unstable();
+        let replies: i32 = sqlx::query_scalar("SELECT reply_count FROM board_threads WHERE id = $1").bind(tid).fetch_one(&s.db).await.unwrap();
+        sqlx::query("DELETE FROM board_post_removals WHERE thread_id = $1").bind(tid).execute(&s.db).await.unwrap();
+        drop_send(&s, board, None).await;
+        assert_eq!((said, replies), (vec![204, 404], 1));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
