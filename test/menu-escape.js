@@ -57,7 +57,21 @@ async function open(browser, engine, { width, height, phone }, path) {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
   });
-  await context.routeWebSocket(/.*/, () => {});
+  const live = { sockets: [], said: 0 };
+  await context.routeWebSocket(/.*/, (socket) => {
+    live.sockets.push(socket);
+    socket.onMessage((raw) => {
+      const { type, rev, topics = [] } = JSON.parse(raw);
+      if (type === 'hello') socket.send(JSON.stringify({ type: 'ready', v: 1, beat: 20000 }));
+      if (type === 'sub') socket.send(JSON.stringify({ type: 'subbed', rev, topics }));
+    });
+  });
+  const say = () => {
+    live.said += 1;
+    const text = `news ${live.said}`;
+    live.sockets.at(-1).send(JSON.stringify({ ...lines[0], type: 'message', topic: 'chat:slop/general', id: `${Date.now()}-${live.said}`, at: Date.now(), text }));
+    return text;
+  };
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
@@ -68,7 +82,7 @@ async function open(browser, engine, { width, height, phone }, path) {
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   await page.goto(`${BASE}${path}`, { waitUntil: 'load' });
-  return { context, page };
+  return { context, page, say };
 }
 
 const look = (page) =>
@@ -163,7 +177,8 @@ const rest = (page) =>
   page.evaluate(() => ({
     gap: Math.round(window.list.scrollHeight - window.list.scrollTop - window.list.clientHeight),
     bar: !!document.querySelector('#chat-latest'),
-    paused: !!document.querySelector('#chat-latest[data-paused]')
+    paused: !!document.querySelector('#chat-latest[data-paused]'),
+    count: document.querySelector('#chat-latest')?.dataset.count
   }));
 
 async function follows(page, when) {
@@ -176,11 +191,121 @@ async function follows(page, when) {
 async function stays(page, move) {
   await follows(page, 'to begin with');
   await move();
-  expect(!(await look(page)).seen, 'the button never left the view');
+  const before = await look(page);
+  expect(!before.seen, 'the button never left the view');
   await follows(page, 'in the lower window');
   await page.keyboard.press('Escape');
   await wait(800);
+  const { places } = await look(page);
+  expect(places === before.places, `scrolled from ${before.places} to ${places}`);
   await follows(page, 'after escape');
+}
+
+async function lands(page, say, times) {
+  await choose(page, MORE, 'end');
+  await page.keyboard.press('Escape');
+  for (const after of times) {
+    await page.evaluate((s) => {
+      const edge = window.list.getBoundingClientRect().top;
+      window.target = [...window.list.querySelectorAll(s)].find((b) => b.getBoundingClientRect().top > edge + 1);
+      window.target.focus({ preventScroll: true });
+    }, MORE);
+    await page.keyboard.press('Enter');
+    await page.locator('[role=menu]').waitFor();
+    for (let n = 0; n < 8 && (await look(page)).seen; n += 1) {
+      say();
+      await wait(350);
+    }
+    await wait(700);
+    expect(!(await look(page)).seen, 'the button never left the view');
+    await follows(page, 'before escape');
+    const at = await page.evaluate(() => Math.round(scrollY));
+    if (after < 0) {
+      say();
+      await wait(-after);
+    }
+    await page.keyboard.press('Escape');
+    if (after >= 0) {
+      await wait(after);
+      say();
+    }
+    await wait(900);
+    await follows(page, `after escape with a message at ${after} ms`);
+    const now = await page.evaluate(() => Math.round(scrollY));
+    expect(now === at, `the page went from ${at} to ${now}`);
+    const text = say();
+    await wait(500);
+    await follows(page, `one message after escape with a message at ${after} ms`);
+    expect(await page.evaluate((t) => window.list.innerText.includes(t), text), 'the next message is not shown');
+  }
+}
+
+async function left(page, say) {
+  await choose(page, MORE, 'end');
+  await wheelUp(page);
+  await page.keyboard.press('Escape');
+  await wait(800);
+  const now = await look(page);
+  expect(now.seen && now.ring, `the button is not back at ${now.top}`);
+  const before = await rest(page);
+  expect(before.gap > 48, `the chat is only ${before.gap} from its end`);
+  say();
+  say();
+  await wait(700);
+  const after = await look(page);
+  expect(after.top === now.top, `new messages moved the button from ${now.top} to ${after.top}`);
+  const { paused, count } = await rest(page);
+  expect(paused && count === '2', `the bar counts ${count}, paused ${paused}`);
+}
+
+const nextFrames = (page, run) =>
+  page.evaluate((body) => {
+    window.addEventListener(
+      'keydown',
+      () => {
+        let n = 0;
+        const step = new Function('n', body);
+        const tick = () => {
+          n += 1;
+          step(n);
+          if (n < 10) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      },
+      { capture: true, once: true }
+    );
+  }, run);
+
+async function atOnce(page) {
+  await choose(page, MORE, 'middle');
+  await wheelUp(page);
+  await nextFrames(page, 'if (n === 2) window.early = window.target.getBoundingClientRect().top');
+  await page.keyboard.press('Escape');
+  await wait(800);
+  const now = await look(page);
+  const early = Math.round(await page.evaluate(() => window.early));
+  expect(now.seen, `the button is out of view at ${now.top}`);
+  expect(early === now.top, `two frames after escape the button was at ${early}, and rests at ${now.top}`);
+}
+
+async function lateRows(page) {
+  await choose(page, MORE, 'middle');
+  await wheelUp(page);
+  await nextFrames(page, "if (n === 4) { window.list.style.overflowAnchor = 'none'; window.list.querySelector('[data-line-actions]').parentElement.style.paddingTop = '900px'; }");
+  await page.keyboard.press('Escape');
+  await wait(800);
+  const now = await look(page);
+  expect(now.seen, `a row that grew late left the button at ${now.top}`);
+}
+
+async function movedOn(page) {
+  await choose(page, MORE, 'middle');
+  await wheelUp(page);
+  await nextFrames(page, 'if (n === 1) { document.activeElement.blur(); window.list.scrollTop = 40; }');
+  await page.keyboard.press('Escape');
+  await wait(800);
+  const top = await page.evaluate(() => Math.round(window.list.scrollTop));
+  expect(top === 40, `the list went to ${top} after the focus had moved on`);
 }
 
 const lower = (page, width) => async () => {
@@ -195,6 +320,11 @@ const CASES = {
   'chat, in view': ['/groups/slop', (page) => choose(page, MORE, 'end').then(() => still(page))],
   'chat, scrolled away': ['/groups/slop', (page) => choose(page, MORE, 'end').then(() => away(page, () => wheelUp(page)))],
   'chat at its end, the window gets lower': ['/groups/slop', (page, size) => choose(page, MORE, 'end').then(() => stays(page, lower(page, size.width)))],
+  'chat at its end, a message lands with escape': ['/groups/slop', (page, size, say) => lands(page, say, [-30, 0, 40, 100])],
+  'chat, scrolled up by hand, messages land after escape': ['/groups/slop', (page, size, say) => left(page, say)],
+  'thread, the button is back at once': ['/board/g/t1-g', atOnce],
+  'thread, a row grows late': ['/board/g/t1-g', lateRows],
+  'thread, the focus moves on': ['/board/g/t1-g', movedOn],
   'profile picture at 700': [
     '/profile/billy',
     async (page) => {
@@ -216,9 +346,9 @@ const CASES = {
     await Promise.all(
       many(LANES, async () => {
         for (let job = jobs.shift(); job; job = jobs.shift()) {
-          const { context, page } = await open(browser, engine, job.size, job.path);
+          const { context, page, say } = await open(browser, engine, job.size, job.path);
           try {
-            await job.run(page, job.size);
+            await job.run(page, job.size, say);
             console.log(`PASS  ${job.name}`);
           } catch (e) {
             failed += 1;

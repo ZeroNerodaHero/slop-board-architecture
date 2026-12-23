@@ -779,7 +779,7 @@ const ChatLog = memo(function ChatLog({
       el.addEventListener('touchstart', grab, { passive: true });
       el.addEventListener('pointerdown', grab);
       el.addEventListener('scroll', hold, { passive: true });
-      const unwatch = watchScrollIntent(el);
+      const unwatch = watchScrollIntent(el, () => following.current);
       unhook.current = () => {
         unwatch();
         el.removeEventListener('scroll', hold);

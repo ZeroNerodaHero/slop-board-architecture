@@ -1,4 +1,4 @@
-import { noteScrollUp, watchesScroll } from '@/infra/keyboard';
+import { followsEnd, noteScrollUp } from '@/infra/keyboard';
 
 const SLACK = 1;
 const FRAMES = 6;
@@ -43,19 +43,15 @@ function offBy(el: Element, box: Element): { top: number; left: number } | null 
   return top || left ? { top, left } : null;
 }
 
-function restsAtEnd(box: Element): boolean {
-  return watchesScroll(box) && box.scrollHeight - box.scrollTop - box.clientHeight <= SLACK;
-}
-
-function bringBack(el: Element, boxes: Element[]) {
+function bringBack(el: Element, boxes: Element[], follow: Set<Element>) {
   for (const box of boxes) {
     const by = offBy(el, box);
     if (!by) continue;
-    const rests = restsAtEnd(box);
-    if (!rests) noteScrollUp(box);
-    const top = rests ? Math.max(0, by.top) : by.top;
-    if (!top && !by.left) continue;
-    box.scrollTo({ top: box.scrollTop + top, left: box.scrollLeft + by.left, behavior: 'instant' });
+    const follows = follow.has(box);
+    if (!follows) noteScrollUp(box);
+    const top = follows ? Math.max(0, by.top) : by.top;
+    if (top || by.left) box.scrollTo({ top: box.scrollTop + top, left: box.scrollLeft + by.left, behavior: 'instant' });
+    if (top !== by.top) return;
   }
 }
 
@@ -64,9 +60,11 @@ export function focusBack(el: HTMLElement | null) {
   el.focus({ preventScroll: true });
   const boxes = boxesAround(el);
   if (!boxes.some((box) => offBy(el, box))) return;
+  const follow = new Set<Element>();
   const look = (left: number) => {
     if (document.activeElement !== el) return;
-    bringBack(el, boxes);
+    for (const box of boxes) if (followsEnd(box)) follow.add(box);
+    bringBack(el, boxes, follow);
     if (left > 0) requestAnimationFrame(() => look(left - 1));
   };
   look(FRAMES);
