@@ -87,7 +87,7 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(name
     let text: Vec<String> = channel_rows.iter().filter(|r| r.get::<String, _>("kind") == "text").map(|r| r.get::<String, _>("name")).collect();
     let mut pipe = redis::pipe();
     for c in &text {
-        pipe.cmd("XRANGE").arg(format!("chat:{name}/{c}")).arg("-").arg("+").arg("COUNT").arg(KEEP_LINES);
+        pipe.cmd("XREVRANGE").arg(format!("chat:{name}/{c}")).arg("+").arg("-").arg("COUNT").arg(KEEP_LINES);
     }
     let mut redis = app.redis.clone();
     let kept: Vec<Vec<(String, Vec<String>)>> = if text.is_empty() { vec![] } else { pipe.query_async(&mut redis).await? };
