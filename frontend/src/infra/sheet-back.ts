@@ -1,0 +1,60 @@
+const KEY = 'mobileSheet';
+
+const stack: { dismiss: () => void }[] = [];
+let listening = false;
+let leaving = false;
+
+const marked = () => Boolean((window.history.state as Record<string, unknown> | null)?.[KEY]);
+
+function mark() {
+  if (!marked()) window.history.pushState({ ...(window.history.state as object | null), [KEY]: true }, '');
+}
+
+function onPop() {
+  if (leaving) {
+    if (marked()) return;
+    leaving = false;
+    if (stack.length > 0) mark();
+    return;
+  }
+  if (marked()) {
+    if (stack.length === 0) window.history.back();
+    return;
+  }
+  const top = stack.pop();
+  if (!top) return;
+  top.dismiss();
+  if (stack.length > 0) mark();
+}
+
+function listen() {
+  if (listening) return;
+  window.addEventListener('popstate', onPop);
+  listening = true;
+}
+
+export function installSheetBack() {
+  listen();
+  if (!marked()) return;
+  if (window.history.length < 2) {
+    window.history.replaceState({ ...(window.history.state as object), [KEY]: undefined }, '');
+    return;
+  }
+  leaving = true;
+  window.history.back();
+}
+
+export function holdBack(entry: { dismiss: () => void }): () => void {
+  listen();
+  stack.push(entry);
+  mark();
+  return () => {
+    const at = stack.indexOf(entry);
+    if (at < 0) return;
+    stack.splice(at, 1);
+    if (stack.length > 0) return;
+    window.setTimeout(() => {
+      if (stack.length === 0 && !leaving && marked()) window.history.back();
+    }, 0);
+  };
+}

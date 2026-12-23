@@ -2,6 +2,7 @@ import { type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, use
 
 import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { EASE_OUT } from '@/infra/motion';
+import { holdBack } from '@/infra/sheet-back';
 import { cn } from '@/utils/cn';
 
 export const SHEET_SNAP = 0.3;
@@ -135,46 +136,6 @@ export function SheetGrab({ onDismiss, tall = false, className }: { onDismiss: (
   );
 }
 
-const KEY = 'mobileSheet';
-
-const stack: { dismiss: () => void }[] = [];
-let listening = false;
-
-const marked = () => Boolean((window.history.state as Record<string, unknown> | null)?.[KEY]);
-
-function mark() {
-  if (!marked()) window.history.pushState({ ...(window.history.state as object | null), [KEY]: true }, '');
-}
-
-function onPop() {
-  if (marked()) {
-    if (stack.length === 0) window.history.back();
-    return;
-  }
-  const top = stack.pop();
-  if (!top) return;
-  top.dismiss();
-  if (stack.length > 0) mark();
-}
-
-function hold(entry: { dismiss: () => void }): () => void {
-  if (!listening) {
-    window.addEventListener('popstate', onPop);
-    listening = true;
-  }
-  stack.push(entry);
-  mark();
-  return () => {
-    const at = stack.indexOf(entry);
-    if (at < 0) return;
-    stack.splice(at, 1);
-    if (stack.length > 0) return;
-    window.setTimeout(() => {
-      if (stack.length === 0 && marked()) window.history.back();
-    }, 0);
-  };
-}
-
 export function useSheetBack(dismiss: () => void, up = true) {
   const mobile = useIsMobile();
   const latest = useRef(dismiss);
@@ -183,7 +144,7 @@ export function useSheetBack(dismiss: () => void, up = true) {
   });
   useEffect(() => {
     if (!up || !mobile || !window.matchMedia(MOBILE_QUERY).matches) return;
-    return hold({ dismiss: () => latest.current() });
+    return holdBack({ dismiss: () => latest.current() });
   }, [up, mobile]);
 }
 
