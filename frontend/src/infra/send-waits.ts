@@ -1,4 +1,5 @@
 import { nameNow } from '@/infra/failed-lines';
+import { clockGap } from '@/infra/server-clock';
 
 export type Writer = { who: string; turn: number };
 
@@ -42,8 +43,11 @@ export function withWait(waits: SendWaits, { who, turn }: Writer, error: string,
 function timeoutNow(mine: number, server: number | null | undefined): number {
   if (server === undefined || mine <= Date.now()) return mine;
   if (server === null) return 0;
+  const gap = clockGap();
+  if (!gap) return 0;
   const end = server * 1000;
-  return Math.abs(end - mine) <= SAME_END_MS ? mine : end;
+  if (mine >= end + gap.least - SAME_END_MS && mine <= end + gap.most + SAME_END_MS) return mine;
+  return gap.least <= 0 && gap.most >= 0 ? end : end + (gap.least + gap.most) / 2;
 }
 
 function cooledNow(mine: number, seconds: number | undefined): number {
