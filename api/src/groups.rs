@@ -489,7 +489,7 @@ pub(crate) async fn owner_cap<'e>(db: impl sqlx::PgExecutor<'e>, user: Uuid, def
     sqlx::query_scalar("SELECT COALESCE((SELECT groups_cap::bigint FROM users WHERE id = $1), $2)").bind(user).bind(default).fetch_one(db).await
 }
 
-pub(crate) async fn groups_owned(db: &PgPool, user: Uuid) -> Result<i64, sqlx::Error> {
+pub(crate) async fn groups_owned<'e>(db: impl sqlx::PgExecutor<'e>, user: Uuid) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT count(*) FROM memberships WHERE user_id = $1 AND owner").bind(user).fetch_one(db).await
 }
 
