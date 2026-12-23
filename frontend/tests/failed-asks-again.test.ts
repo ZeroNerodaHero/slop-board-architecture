@@ -89,6 +89,12 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
     if (waiting) await new Promise<void>((go) => waiting.push(go))
     return says(200, null)
   }
+  if (path === '/api/anon-requests/7/accept' && who) {
+    friendsOf[who] = [...friendsOf[who]!, 'eve']
+    const waiting = postLine
+    if (waiting) await new Promise<void>((go) => waiting.push(go))
+    return says(200, { name: 'eve' })
+  }
   if (!/^\/api\/(following|search)/.test(path)) return says(200, path === '/api/dms' ? [] : path === '/api/me' ? { name: who } : {})
   asks.push({ path, at: Date.now() })
   const me = who
@@ -116,6 +122,8 @@ const { QueryClientProvider } = await import('@tanstack/react-query')
 const { startEvents } = await import('../src/infra/events.ts')
 const { meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { follow, followingAtom, followingFailedAtom, forgetFollowing, loadFollowing, searchResultsAtom, setSearchQuery, unfollow } = await import('../src/infra/atoms/follow-atoms.ts')
+const { acceptRequest } = await import('../src/infra/friend-asks.ts')
+const { closeAllDms, dmActiveAtom, dmOpenAtom } = await import('../src/infra/atoms/dm-atoms.ts')
 const { tellLogin } = await import('../src/infra/login-mark.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
@@ -147,9 +155,11 @@ const see = async (state: 'visible' | 'hidden') => {
 const become = (name: string | null) => {
   who = name
   store.set(meAtom, name)
+  closeAllDms()
   forgetFollowing()
   if (name) void loadFollowing()
 }
+const chat = () => (store.get(dmOpenAtom) ? store.get(dmActiveAtom) : null)
 const friends = () => store.get(followingAtom)?.map((f) => f.name)
 const gaps = () => asks.slice(1).map((ask, i) => ask.at - asks[i]!.at)
 
@@ -613,5 +623,89 @@ for (const [what, start] of [
     link(true)
     await pass(100)
     assert.equal(asks.length, 6)
+  })
+}
+
+test('a friend accepted while an older list is still loading is in the list', async () => {
+  const old = hold()
+  void loadFollowing()
+  await settle()
+  line = null
+  const accepting = acceptRequest('7')
+  await settle()
+  await release(old)
+  await accepting
+  assert.deepEqual(friends(), ['cat', 'eve'])
+  assert.equal(chat(), 'eve')
+  assert.equal(asks.length, 2)
+  await pass(60_000)
+  assert.equal(asks.length, 2)
+})
+
+test('a friend accepted with no list loading asks for the list once', async () => {
+  await loadFollowing()
+  await acceptRequest('7')
+  assert.deepEqual(friends(), ['cat', 'eve'])
+  assert.equal(chat(), 'eve')
+  await pass(60_000)
+  assert.equal(asks.length, 2)
+})
+
+test('a friend accepted while the list fails shows once the list is back', async () => {
+  const old = hold()
+  void loadFollowing()
+  await settle()
+  line = null
+  failure = down
+  const accepting = acceptRequest('7')
+  await settle()
+  await release(old)
+  await accepting
+  assert.equal(friends(), undefined)
+  assert.equal(chat(), 'eve')
+  failure = null
+  await pass(5_000)
+  assert.deepEqual(friends(), ['cat', 'eve'])
+})
+
+for (const [next, list] of [
+  ['bob', ['dan']],
+  [null, []]
+] as const) {
+  const to = next ? 'another account' : 'nobody'
+  test(`an accept answered after a switch to ${to} asks for no list and opens no chat`, async () => {
+    await loadFollowing()
+    const posts = (postLine = [] as (() => void)[])
+    const accepting = acceptRequest('7')
+    await settle()
+    const held = hold()
+    become(next)
+    await settle()
+    const before = asks.length
+    for (const go of posts) go()
+    await settle()
+    await release(held)
+    await accepting
+    await pass(60_000)
+    assert.deepEqual(friends(), list)
+    assert.equal(chat(), null)
+    assert.equal(asks.length, before)
+  })
+
+  test(`a list asked for by an accept and answered after a switch to ${to} is dropped and opens no chat`, async () => {
+    await loadFollowing()
+    const held = hold()
+    const accepting = acceptRequest('7')
+    await settle()
+    line = null
+    become(next)
+    await settle()
+    const before = asks.length
+    await release(held)
+    await accepting
+    await pass(60_000)
+    assert.deepEqual(friends(), list)
+    assert.equal(chat(), null)
+    assert.equal(asks.length, before)
   })
 }
