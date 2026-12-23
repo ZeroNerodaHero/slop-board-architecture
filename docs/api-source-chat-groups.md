@@ -844,7 +844,7 @@ new role is never kept to another channel that took the name.
 `async fn kept_and_seen`: The channels kept to a role that this login sees (`groups::sees_sql`), by name.
 
 `async fn hold_keeps`: Holds the group's row to the end of the transaction, so a channel's save, a role's
-delete, a role given, a channel's delete, the channels' order, the word filter's settings and someone leaving take turns in one group. Taken first, before any role, channel or filter row, as the other group writes do.
+delete, a role given, a voice channel's delete, the channels' order, the word filter's settings and someone leaving take turns in one group. Taken first, before any role, channel or filter row, as the other group writes do.
 `FOR NO KEY UPDATE`, so a join, a warn or a word taken off, whose rows point at the group, does not wait for it, and no line does.
 
 `async fn alone_keeps_unseen`: Whether some channel is kept to this role alone and this login does not see it.
@@ -1252,8 +1252,8 @@ room that sees the channel. A page on the channel moves to the new address. Noth
 
 `async fn delete_channel`: `DELETE /api/groups/:group/channels/:channel`: who made the channel, who made the server,
 or an admin. The home channel (`general`, under whatever name it has now) stays, and so does
-the server's last voice channel. The group's row is held first (`hold_keeps`), so two deletes sent at once take turns
-and the later one counts what is left. Its kept lines are set aside in the same transaction (docs/chat.md "kept lines"). Its inbox rows go there too (notify.rs `drop_room`). The `unchannel` fact goes to who saw the channel, read from the
+the server's last voice channel. For a voice channel the group's row is held first (`hold_keeps`), so two deletes sent at once take turns
+and the later one counts what is left. A text channel's delete holds only its own channel: moving its lines can take seconds, and no one leaving, kicked or given a role waits for that. Its kept lines are set aside in the same transaction (docs/chat.md "kept lines"). Its inbox rows go there too (notify.rs `drop_room`). The `unchannel` fact goes to who saw the channel, read from the
 roles it was kept to, which go in the same transaction (`seers_by_role`).
 
 `pub`: The channels of `server` this account has muted (docs/notifications.md), out of `seen`, the ones it

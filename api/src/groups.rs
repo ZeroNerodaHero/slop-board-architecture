@@ -1706,12 +1706,12 @@ async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<
     let who = me.ok_or_else(not_logged_in)?;
     let (server, channel) = channel_names(&group, &channel)?;
     let server = reaches_channel(&s.db, who.id, &server, &channel, s.admins.iter().any(|a| a.id == who.id)).await?;
-    let row: Option<(Option<Uuid>, bool, Uuid)> = sqlx::query_as("SELECT created_by_id, home, uid FROM channels WHERE server = $1 AND name = $2")
+    let row: Option<(Option<Uuid>, bool, Uuid, String)> = sqlx::query_as("SELECT created_by_id, home, uid, kind FROM channels WHERE server = $1 AND name = $2")
         .bind(&server)
         .bind(&channel)
         .fetch_optional(&s.db)
         .await?;
-    let Some((made_channel, home, uid)) = row else {
+    let Some((made_channel, home, uid, kind)) = row else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
     };
     if home {
@@ -1720,13 +1720,15 @@ async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<
     if made_channel != Some(who.id) && !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "not your channel"));
     }
-    even_if_hung_up(delete_channel_and_tell(s, server, channel, uid, who.name)).await?;
+    even_if_hung_up(delete_channel_and_tell(s, server, channel, (uid, kind), who.name)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn delete_channel_and_tell(s: AppState, server: String, channel: String, uid: Uuid, by: String) -> Result<(), ApiError> {
+async fn delete_channel_and_tell(s: AppState, server: String, channel: String, (uid, kind): (Uuid, String), by: String) -> Result<(), ApiError> {
     let mut tx = s.db.begin().await?;
-    crate::group_mod::hold_keeps(&mut tx, &server).await?;
+    if kind == CHANNEL_KINDS[1] {
+        crate::group_mod::hold_keeps(&mut tx, &server).await?;
+    }
     let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM channels WHERE uid = $1 AND server = $2 AND name = $3 FOR UPDATE")
         .bind(uid)
         .bind(&server)
