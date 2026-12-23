@@ -86,10 +86,13 @@ const MAX_LOADED = 2000;
 const OLDER_RETRY_MS = 3000;
 const LEAVE_MS = 100;
 
-interface Fresh {
-  pages: Record<string, ChatLine[]>;
+interface HeldLines {
   held: Map<string, Set<string>>;
   seams: Map<string, string>;
+}
+
+interface Fresh extends HeldLines {
+  pages: Record<string, ChatLine[]>;
 }
 
 function chatPath(room: string): string {
@@ -1155,10 +1158,13 @@ export class ChatRoom {
   private async freshPages(): Promise<Fresh | null> {
     const link = this.rt;
     const me = store.get(meAtom);
-    const held = new Map([...this.tails.keys(), this.channel].map((name) => [name, this.heldIn(name)]));
-    const seams = new Map(this.seams);
+    const before = this.heldLines();
     const pages = await api.groupMessages(this.server).catch(() => null);
-    return pages && link && this.rt === link && store.get(meAtom) === me ? { pages, held, seams } : null;
+    return pages && link && this.rt === link && store.get(meAtom) === me ? { pages, ...before } : null;
+  }
+
+  heldLines(): HeldLines {
+    return { held: new Map([...this.tails.keys(), this.channel].map((name) => [name, this.heldIn(name)])), seams: new Map(this.seams) };
   }
 
   private heldIn(channel: string): Set<string> {
@@ -1380,7 +1386,7 @@ export class ChatRoom {
     this.refill();
   }
 
-  seedChannels(pages: Record<string, ChatLine[]>, asked?: Fresh) {
+  seedChannels(pages: Record<string, ChatLine[]>, asked?: HeldLines) {
     for (const [name, raw] of Object.entries(pages)) {
       const seam = this.seams.get(name);
       if (seam !== asked?.seams.get(name)) continue;
