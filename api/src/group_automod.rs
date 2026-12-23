@@ -333,13 +333,13 @@ pub(crate) async fn punish(db: &sqlx::PgPool, redis: &crate::timings::Redis, gro
     .bind(st.window_minutes)
     .fetch_one(db)
     .await?;
-    let out = verdict(&st, count);
+    let mut out = verdict(&st, count);
     if matches!(out, Verdict::Warned { .. }) {
         log::info!("automod warned {user} in {group} ({count})");
         return Ok(out);
     }
     let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_one(db).await?;
-    match out {
+    match &mut out {
         Verdict::Banned => {
             if crate::group_mod::put_ban(db, redis, group, (user, &name), None, "automod").await? {
                 crate::voice::ask_drop(&mut redis.clone(), group, user).await;
@@ -348,11 +348,12 @@ pub(crate) async fn punish(db: &sqlx::PgPool, redis: &crate::timings::Redis, gro
                 log::info!("automod spared {name} in {group}: they own it now");
             }
         }
-        Verdict::TimedOut(_) => {
-            if crate::group_mod::time_out(db, redis, group, (user, &name), i64::from(st.timeout_seconds), None, &format!("automod: {count} warns")).await?.is_none() {
+        Verdict::TimedOut(wait) => {
+            let Some(left) = crate::group_mod::time_out(db, redis, group, (user, &name), i64::from(st.timeout_seconds), None, &format!("automod: {count} warns")).await? else {
                 log::info!("automod spared {name} in {group}: they own it now");
                 return Ok(Verdict::Warned { count, of: None });
-            }
+            };
+            *wait = left.max(0) as u64;
             crate::voice::ask_drop(&mut redis.clone(), group, user).await;
             log::info!("automod timed {name} out of {group} after {count} warns");
         }

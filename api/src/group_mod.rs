@@ -1648,10 +1648,15 @@ pub(crate) async fn time_out(
     if spares(&mut tx, group, user, by).await? {
         return Ok(None);
     }
-    let until: i64 = sqlx::query_scalar(
+    let (until, wait): (i64, i64) = sqlx::query_as(
         "INSERT INTO timeouts (group_name, user_id, until, by_id, reason) VALUES ($1, $2, now() + make_interval(secs => $3), $4, $5)
-         ON CONFLICT (group_name, user_id) DO UPDATE SET until = EXCLUDED.until, by_id = EXCLUDED.by_id, reason = EXCLUDED.reason
-         RETURNING (EXTRACT(EPOCH FROM until))::bigint",
+         ON CONFLICT (group_name, user_id) DO UPDATE SET (until, by_id, reason) = (
+             SELECT CASE WHEN held THEN timeouts.until ELSE EXCLUDED.until END,
+                    CASE WHEN held THEN timeouts.by_id ELSE EXCLUDED.by_id END,
+                    CASE WHEN held THEN timeouts.reason ELSE EXCLUDED.reason END
+             FROM (SELECT $4::uuid IS NULL AND timeouts.until > EXCLUDED.until AS held) longer
+         )
+         RETURNING (EXTRACT(EPOCH FROM until))::bigint, (EXTRACT(EPOCH FROM until - now()) * 1000)::bigint",
     )
     .bind(group)
     .bind(user)
@@ -1662,7 +1667,7 @@ pub(crate) async fn time_out(
     .await?;
     tx.commit().await?;
     crate::presence::publish_group(&mut redis.clone(), group, "timeout", &json!({ "who": name, "until": until })).await;
-    Ok(Some(until))
+    Ok(Some(wait))
 }
 
 async fn lift_timeout(State(s): State<AppState>, Path((group, name)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -3710,6 +3715,89 @@ mod tests {
         }
         k.done().await;
         assert!(wrong.is_empty(), "{} rounds wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_word_filter_never_cuts_a_longer_timeout_short() {
+        use crate::automod::{Banned, Matcher, Mode, Settings};
+        use crate::group_automod::Verdict;
+        let k = keeps("lng").await;
+        let id = |who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+        let (member, name) = (id("member"), format!("{}-member", k.group));
+        let week = 7 * 24 * 60 * 60;
+        let filter = |timeout_seconds| {
+            let st = Settings { mode: Mode::Block, warns_before_timeout: 1, window_minutes: 10, timeout_seconds, warns_before_ban: 0 };
+            let matcher = Matcher::new(&[Banned { word: "badword".into(), normalized: "badword".into() }], st, 1);
+            let (db, redis, group) = (k.db.clone(), k.redis.clone(), k.group.clone());
+            async move {
+                match crate::group_automod::punish(&db, &redis, &group, member, &matcher, "badword").await.unwrap() {
+                    Verdict::TimedOut(ms) => ms as i64 / 1000,
+                    other => panic!("{other:?}"),
+                }
+            }
+        };
+        let kept = || async {
+            let (left, until, by, reason): (i64, i64, Option<uuid::Uuid>, String) =
+                sqlx::query_as("SELECT EXTRACT(EPOCH FROM until - now())::bigint, EXTRACT(EPOCH FROM until)::bigint, by_id, reason FROM timeouts WHERE group_name = $1 AND user_id = $2")
+                    .bind(&k.group)
+                    .bind(member)
+                    .fetch_one(&k.db)
+                    .await
+                    .unwrap();
+            let news: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange_all(&mut k.redis.clone(), crate::presence::EVENTS_KEY).await.unwrap();
+            let told = news.ids.iter().rev().find(|e| e.get::<String>("name").as_deref() == Some(k.group.as_str())).unwrap();
+            let told: Value = serde_json::from_str(&told.get::<String>("data").unwrap()).unwrap();
+            (left, by, reason, told["until"] == json!(until))
+        };
+        let near = |left: i64, want: i64| (want - 30..=want).contains(&left);
+        let mut wrong = Vec::new();
+        let mut check = |what: &str, waits: Option<i64>, (left, by, reason, told): (i64, Option<uuid::Uuid>, String, bool), want: (i64, Option<uuid::Uuid>, &str)| {
+            if !near(left, want.0) || waits.is_some_and(|w| !near(w, want.0)) || (by, reason.as_str()) != (want.1, want.2) || !told {
+                wrong.push(format!("{what}: {left}s left, the sender waits {waits:?}, by {by:?}, {reason:?}, pages told the kept end {told}"));
+            }
+        };
+        let by_hand = |seconds: i64, reason: &'static str| k.send("POST", "owner", "/timeout", json!({ "name": name, "seconds": seconds, "reason": reason }));
+
+        assert_eq!(by_hand(week, "spam").await.0, StatusCode::NO_CONTENT);
+        let waits = filter(60).await;
+        check("a week by hand, then the filter's minute", Some(waits), kept().await, (week, Some(id("owner")), "spam"));
+
+        assert_eq!(by_hand(600, "calmer").await.0, StatusCode::NO_CONTENT);
+        check("a moderator shortens it", None, kept().await, (600, Some(id("owner")), "calmer"));
+
+        let waits = filter(3600).await;
+        check("the filter's hour is longer", Some(waits), kept().await, (3600, None, "automod: 2 warns"));
+        let waits = filter(60).await;
+        check("the filter's own hour, then its minute", Some(waits), kept().await, (3600, None, "automod: 2 warns"));
+
+        assert_eq!(by_hand(60, "enough").await.0, StatusCode::NO_CONTENT);
+        check("a moderator shortens the filter's", None, kept().await, (60, Some(id("owner")), "enough"));
+
+        sqlx::query("DELETE FROM timeouts WHERE group_name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+        let mut hold = k.db.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+        sqlx::query("INSERT INTO timeouts (group_name, user_id, until, by_id, reason) VALUES ($1, $2, now() + make_interval(secs => $3), $4, 'raid')")
+            .bind(&k.group)
+            .bind(member)
+            .bind(week as f64)
+            .bind(id("owner"))
+            .execute(&mut *hold)
+            .await
+            .unwrap();
+        let save = async {
+            k.waiting(holder, 1).await;
+            hold.commit().await.unwrap();
+        };
+        let (waits, ()) = tokio::join!(filter(60), save);
+        check("both at the same moment", Some(waits), kept().await, (week, Some(id("owner")), "raid"));
+
+        sqlx::query("UPDATE timeouts SET until = now() - interval '1 second' WHERE group_name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+        let waits = filter(60).await;
+        check("an ended timeout holds nothing", Some(waits), kept().await, (60, None, "automod: 5 warns"));
+
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[tokio::test]
