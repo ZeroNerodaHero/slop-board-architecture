@@ -64,7 +64,7 @@ export function PhoneTop({ children }: { children: ReactNode }) {
     <div className="shrink-0">
       <header className="relative flex h-[calc(3.5rem+var(--safe-top,0px))] items-stretch bg-background pt-[var(--safe-top,0px)]">
         {children}
-        <div id="phone-you" className="flex w-14 shrink-0 items-center justify-center border-l border-primaryStroke pb-[5px]">
+        <div id="phone-you" className="flex w-14 shrink-0 items-center justify-center pb-[5px] pl-px">
           <You />
         </div>
       </header>
