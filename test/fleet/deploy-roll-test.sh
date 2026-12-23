@@ -178,10 +178,13 @@ caddy reload
 fleet kick
 fleet kick"
 for s in api chat events; do
+  asked=""
+  [ "$s" != api ] || asked="
+fleet roll done api-2 1/1"
   want="$want
 fleet roll restarting $s 1/1
 fleet replicas $s 2
-up -d --no-deps --no-build $s-2
+up -d --no-deps --no-build $s-2$asked
 fleet roll restarting $s 1/1
 up -d --no-deps --no-build --force-recreate $s
 fleet roll done $s 1/1

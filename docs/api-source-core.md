@@ -621,9 +621,10 @@ One s3 bucket.
 
 `S3_ENDPOINT=off` (or empty) is the seaweedfs container in docker-compose: `http://s3:8333`,
 bucket from `S3_BUCKET`, login `nodentity` / `nodentity-s3`. Those two are the literals on
-the `s3` service, not `S3_ACCESS_KEY`. Startup waits until the bucket answers, the
-same way postgres is waited on. The container creates the bucket; a missing one is
-created here too.
+the `s3` service, not `S3_ACCESS_KEY`. A start tries the bucket first
+and goes on without it when nothing answers, or after 5s (`START_WITHIN`) when storage
+answers but isn't ready; `set_up` keeps trying every 2s until it is found. The container
+creates the bucket; a missing one is created here too.
 
 A url is someone else's bucket (aws, r2, another s3). The key and secret are
 required, the bucket is not created here, and a miss is a warning: the api still
@@ -632,10 +633,19 @@ wants virtual-hosted. Profile pictures are `avatars/<name>.jpg`.
 
 `const LOCAL_ENDPOINT`: Same literals as `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` on the `s3` service.
 
-`pub`: Create the container's bucket if it is missing, and do not return until it answers.
+`pub`: Create the container's bucket if it is missing. Without storage the api still starts,
+says `s3: false`, and picks storage up when it comes, with no restart.
 A real endpoint is checked once: a miss is logged and the api still starts.
 
-`pub`: 2xx from a HEAD of the bucket, inside the caller's timeout.
+`pub`: 2xx from a HEAD of the bucket inside 1.25s (`HEALTH_PROBE`), less than fleet's 1.5s for a
+whole health answer, so storage that hangs does not take the api out of rotation.
+
+`async fn no_key`: A 404 means a missing key only once the bucket was seen. Before that it is
+an error, so a picture is not called missing, and a sweep does not forget it, because the
+bucket is not made yet.
+
+`pub async fn wait`: Until the bucket was seen, or this long. Link previews wait 30s for it at a start,
+so a card made right after a reboot keeps its picture.
 
 `pub`: `Ok(None)` is a missing key.
 

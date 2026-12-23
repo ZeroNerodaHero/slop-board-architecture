@@ -2437,6 +2437,7 @@ mod tests {
                     files.insert(key, body);
                     StatusCode::OK.into_response()
                 }
+                _ if key.is_empty() => StatusCode::OK.into_response(),
                 _ => match files.get(&key) {
                     Some(bytes) => bytes.clone().into_response(),
                     None => (StatusCode::NOT_FOUND, "<Error><Code>NoSuchKey</Code></Error>").into_response(),
@@ -2448,6 +2449,7 @@ mod tests {
         let mut store = s3::from_env().unwrap();
         store.endpoint = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, axum::Router::new().fallback(answer)).await.unwrap() });
+        assert!(s3::ready(&store).await);
         (store, kept, puts)
     }
 

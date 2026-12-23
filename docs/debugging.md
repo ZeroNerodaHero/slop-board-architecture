@@ -68,8 +68,8 @@ flowchart LR
 
 - 200 when postgres and redis answer, 503 otherwise, like before. `deploy.sh` and the image healthchecks still key on the status.
 - `version` is the release the last `deploy.sh` run that ended well recorded (`v13`; `v12+a1f05a2` for a tree past the last tag), `deployed_at` when; both `null` before the first. the postgres probe is that very read (the newest row of `deploys`), so a `version` is also proof the database answers. `build` stays the commit the api image was built from: the two differ by design, and `v13` with `build d668007` reads "release 13, whose api is the image from d668007".
-- the probes run concurrently, and the optional ones (debug database, the bucket) are capped at 1.5s each, so the answer fits inside the image healthcheck's 3s timeout.
-- `s3` is whether a `HEAD` of the bucket answered 2xx inside 1.5s. `s3_endpoint` is `http://s3:8333` while `S3_ENDPOINT` is `off`, otherwise the url in `.env`; `s3_bucket` is the bucket name. not part of `ok`: a bucket the api cannot reach does not 503 the site. the container's login is not in this answer.
+- the probes run concurrently, and the optional ones (debug database, the bucket) are capped, at 1.5s and 1.25s, so the answer fits inside the image healthcheck's 3s timeout.
+- `s3` is whether a `HEAD` of the bucket answered 2xx inside 1.25s. an api that starts without storage answers with `s3: false` and says `true` once the bucket is there, with no restart. `s3_endpoint` is `http://s3:8333` while `S3_ENDPOINT` is `off`, otherwise the url in `.env`; `s3_bucket` is the bucket name. not part of `ok`: a bucket the api cannot reach does not 503 the site. the container's login is not in this answer.
 - `errors_dropped`: how many reports the rate limit refused in the current 10-minute window. a number that climbs is a page in a loop somewhere.
 - `emotes` is the count of group emotes (`null` when it took over 1.5s), `pages` whether the published pages have an `index.html`. neither is part of `ok`.
 - `draining: true` shows up, and `ok` goes false with a 503, while the api is draining for a restart.

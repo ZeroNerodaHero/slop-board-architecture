@@ -3004,6 +3004,17 @@ async fn beta_pages(client: &reqwest::Client, base: &str) -> Result<(), String> 
     Ok(())
 }
 
+async fn lost_storage(app: &App, beta: &Value) -> bool {
+    let c = &app.cfg.live;
+    if beta["s3"].as_bool() != Some(false) {
+        return false;
+    }
+    tokio::time::sleep(c.settle).await;
+    let (beta, live) = tokio::join!(api_health(&app.hooks, &c.beta_url), api_health(&app.hooks, &c.live_url));
+    let storage = |health: Result<Value, String>| health.ok().and_then(|h| h["s3"].as_bool());
+    storage(beta) == Some(false) && storage(live) == Some(true)
+}
+
 async fn live_tick(app: &App, watch: &mut crate::live_follow::Watch) {
     let checked = live_check(app, watch, Utc::now()).await;
     live_checked(app, checked);
@@ -3038,8 +3049,9 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
     use crate::live_follow::{newer, Beta, Step};
     use crate::slot_ctl::Promoted;
     let mut beta = match api_health(&app.hooks, &app.cfg.live.beta_url).await {
-        Ok(_) => match (beta_pages(&app.hooks, &app.cfg.live.beta_url).await, app.slots.slot_on(crate::slot_ctl::FOLLOWER)) {
+        Ok(health) => match (beta_pages(&app.hooks, &app.cfg.live.beta_url).await, app.slots.slot_on(crate::slot_ctl::FOLLOWER)) {
             (Err(e), _) => Beta { trouble: Some(format!("beta {e}")), ..Beta::default() },
+            (Ok(()), _) if lost_storage(app, &health).await => Beta { trouble: Some("beta has no storage, live has it".into()), ..Beta::default() },
             (Ok(()), Some(v)) => Beta { version: Some(v), ..Beta::default() },
             (Ok(()), None) => Beta { trouble: Some("no beta deploy on record".into()), ..Beta::default() },
         },
@@ -5247,6 +5259,8 @@ mod tests {
         beta: String,
         beta_down: bool,
         beta_health: Option<String>,
+        beta_s3: std::collections::VecDeque<bool>,
+        live_s3: Option<bool>,
         live: String,
         stuck: bool,
         news_down: bool,
@@ -5274,8 +5288,9 @@ mod tests {
         let beta = move || {
             let s = s.clone();
             async move {
-                let f = s.lock().unwrap();
-                if f.beta_down { (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false }))) } else { (StatusCode::OK, Json(json!({ "ok": true, "build_version": f.beta_health.as_ref().unwrap_or(&f.beta) }))) }
+                let mut f = s.lock().unwrap();
+                let s3 = if f.beta_s3.len() > 1 { f.beta_s3.pop_front() } else { f.beta_s3.front().copied() };
+                if f.beta_down { (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false }))) } else { (StatusCode::OK, Json(json!({ "ok": true, "s3": s3, "build_version": f.beta_health.as_ref().unwrap_or(&f.beta) }))) }
             }
         };
         let s = site.clone();
@@ -5284,7 +5299,7 @@ mod tests {
             async move {
                 let f = s.lock().unwrap();
                 let sick = f.sick_on == Some(f.live.as_str());
-                (if sick { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::OK }, Json(json!({ "ok": !sick, "build_version": f.live })))
+                (if sick { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::OK }, Json(json!({ "ok": !sick, "s3": f.live_s3, "build_version": f.live })))
             }
         };
         let node = site.clone();
@@ -6422,6 +6437,29 @@ mod tests {
         assert!(fake.lock().unwrap().runs.is_empty());
         assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (slot-beta-backend is unhealthy), its 1m start again"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_beta_that_lost_storage_waits_only_while_live_has_it() {
+        for (name, beta, live, goes) in [
+            ("broken", vec![false], Some(true), false),
+            ("outage", vec![false], Some(false), true),
+            ("blip", vec![false, true], Some(true), true),
+            ("fine", vec![true], Some(true), true),
+            ("old-live", vec![false], None, true),
+        ] {
+            let fake = site("v902", "v901");
+            fake.lock().unwrap().beta_s3 = beta.into();
+            fake.lock().unwrap().live_s3 = live;
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = live_app(&fake, &base, &format!("storage-{name}"));
+            live_tick(&app, &mut ready("v902")).await;
+            assert_eq!(!fake.lock().unwrap().runs.is_empty(), goes, "{name}");
+            if !goes {
+                assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (beta has no storage, live has it), its 1m start again"));
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[tokio::test]

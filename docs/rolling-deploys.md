@@ -126,7 +126,7 @@ to put the hub first again: `sudo slop-fleet-hub priority eve-thinkpad-t490 back
    - finishes requests in flight.
    - closes every websocket with 1001.
    - exits.
-5. **wait for ready.** the orchestrator polls the instance's own health on its own port (`http://<NODE_IP>:<port>/api/health` or `/health`) until it answers ok with the new `build`, for at most 90s. then it asks fleet: `POST /node/roll {..."phase":"done"}`. fleet probes the instance right there (2 passes, 1s apart, the same `read_probe`), clears `draining`, pushes it back into caddy and answers `{"ok":true,"healthy":true}`. it answers 409 if it can't see it healthy within 15s.
+5. **wait for ready.** the orchestrator polls the instance's own health on its own port (`http://<NODE_IP>:<port>/api/health` or `/health`) until it answers ok with the new `build`, for at most 90s. then it asks fleet: `POST /node/roll {..."phase":"done"}`. fleet probes the instance right there (2 passes, 1s apart, the same `read_probe`), clears `draining`, pushes it back into caddy and answers `{"ok":true,"healthy":true}`. it answers 409 if it can't see it healthy within 15s, or if an api says `s3: false` all that time while another api says `true`.
 6. **soak and count.** the orchestrator waits 3s more and checks the instance is still healthy (flapping is caught here, not on the next instance). then it moves the counter to `k/N` and goes to the next instance.
 
 **when an instance doesn't come back.** a timeout in step 5 or 6, a crash loop, or a fleet 409 on `done` all lead to the same thing:
