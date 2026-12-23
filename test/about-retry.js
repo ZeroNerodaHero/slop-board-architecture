@@ -1,9 +1,11 @@
-const { chromium } = require('playwright');
+const playwright = require('playwright');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const UID = '00000000-0000-0000-0000-000000000001';
 const SAVE_MS = 300;
 const CLEAR_MS = 1000;
 const LANES = Number(process.env.LANES || 6);
+const ENGINE = process.env.ENGINE || 'chromium';
+const ONLY = new RegExp(process.env.ONLY || '');
 const block = (id, col) => ({
   id, kind: 'text', col, row: 1, w: 5, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
   font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md: 'words', file: 0, bg: 0
@@ -87,7 +89,8 @@ async function twice(browser, view, by, gap) {
     const r = await page.locator('#about-retry-save').boundingBox();
     const x = r.x + r.width / 2;
     const y = r.y + r.height / 2;
-    const press = by === 'touch' ? () => page.touchscreen.tap(x, y) : by === 'mouse' ? () => page.mouse.click(x, y) : () => page.keyboard.press('Enter');
+    const click = () => page.evaluate(() => document.querySelector('#about-done, #about-retry-save').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })));
+    const press = by === 'touch' ? () => page.touchscreen.tap(x, y) : by === 'mouse' ? () => page.mouse.click(x, y) : by === 'assistive click' ? click : () => page.keyboard.press('Enter');
     if (by === 'enter' || by === 'hold') await page.locator('#about-retry-save').focus();
     if (by === 'hold') {
       for (let i = 0; i < 40; i += 1) {
@@ -115,8 +118,13 @@ async function twice(browser, view, by, gap) {
       expect((await boxes(page)) === before, 'the row moved');
       await wait(CLEAR_MS + 200);
       expect((await page.locator('#about-done').getAttribute('aria-disabled')) === null, 'publish never came back');
+      api.sent.length = 0;
+      await press();
+      await wait(500);
+      expect(api.sent.join() === 'publish', `a press on publish sent ${api.sent.join() || 'nothing'}`);
+      return 'saved only, then a new press published';
     }
-    return published ? 'a new press after a clear second published' : 'saved only';
+    return 'a new press after a clear second published';
   } finally {
     await context.close();
   }
@@ -240,7 +248,7 @@ async function focus(browser, view) {
   const { context, page } = await open(browser, view);
   try {
     await page.locator('#about-save-preset').focus();
-    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press(ENGINE === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab');
     const out = await page.evaluate(() => {
       const b = document.activeElement;
       const own = getComputedStyle(b);
@@ -256,13 +264,13 @@ async function focus(browser, view) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await playwright[ENGINE].launch();
   const shapes = (process.env.SHAPES || 'block,soft,bubble').split(',');
-  const views = shapes.flatMap((shape) => [768, 800, 1280, 390].map((width) => ({ shape, width, phone: width === 390, touch: false })));
+  const views = shapes.flatMap((shape) => [ENGINE === 'webkit' ? 774 : 768, 800, 1280, 390].map((width) => ({ shape, width, phone: width === 390, touch: false })));
   const jobs = [];
   for (const view of views) {
     const label = `${view.shape} ${view.width}`;
-    for (const by of view.phone ? ['touch', 'enter'] : ['mouse', 'touch', 'enter']) for (const gap of [300, 800, 1500]) jobs.push([`${label}: ${by} twice, ${gap} ms apart`, () => twice(browser, view, by, gap)]);
+    for (const by of [...(view.phone ? [] : ['mouse']), 'touch', 'enter', 'assistive click']) for (const gap of [300, 800, 1500]) jobs.push([`${label}: ${by} twice, ${gap} ms apart`, () => twice(browser, view, by, gap)]);
     jobs.push([`${label}: enter held`, () => twice(browser, view, 'hold', 0)]);
     for (const how of ['mouse held, enter tapped', 'enter held in the preview']) jobs.push([`${label}: ${how}`, () => mixed(browser, view, how)]);
     for (const by of view.phone ? ['touch', 'enter'] : ['mouse', 'touch', 'enter'])
@@ -270,11 +278,13 @@ async function focus(browser, view) {
     jobs.push([`${label}: focus on publish`, () => focus(browser, view)]);
     if (!view.phone) jobs.push([`${label}: save words`, () => words(browser, view)]);
   }
+  const wanted = jobs.filter(([name]) => ONLY.test(name));
+  expect(wanted.length, `no test is called ${ONLY}`);
   let failed = 0;
   await Promise.all(
     Array.from({ length: LANES }, async () => {
-      while (jobs.length) {
-        const [name, run] = jobs.shift();
+      while (wanted.length) {
+        const [name, run] = wanted.shift();
         try {
           console.log(`PASS  ${name.padEnd(46)} ${await run()}`);
         } catch (e) {

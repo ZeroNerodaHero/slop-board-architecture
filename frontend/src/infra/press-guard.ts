@@ -12,6 +12,7 @@ export class PressGuard {
   private keyAt = 0;
   private down = new Set<PressBy>();
   private left = new Set<PressBy>();
+  private lifted: PressBy | null = null;
   private began = new Map<PressBy, 'retry' | 'go' | 'off'>();
 
   setFailed(failed: boolean, now: number) {
@@ -36,13 +37,14 @@ export class PressGuard {
   }
 
   end(by: PressBy, now: number) {
+    if (by !== 'keys' && this.began.has(by)) this.lifted = by;
     if (this.down.delete(by)) this.since = now;
   }
 
   endAll(now: number) {
     if (this.down.size > 0) this.since = now;
     this.down.clear();
-    this.began.clear();
+    this.began.delete('keys');
   }
 
   leave(by: PressBy) {
@@ -51,8 +53,10 @@ export class PressGuard {
 
   take(by: PressBy, now: number): PressMeans {
     this.settle(now);
-    const began = this.began.get(by) ?? this.unseen(by);
-    this.began.delete(by);
+    const pressed = by === 'keys' ? by : (this.lifted ?? by);
+    const began = this.began.get(pressed) ?? this.unseen();
+    this.began.delete(pressed);
+    if (by !== 'keys') this.lifted = null;
     if (this.locked) this.restart(now);
     if (this.failed) return began === 'retry' ? 'retry' : null;
     return began === 'go' && !this.locked ? 'go' : null;
@@ -65,10 +69,10 @@ export class PressGuard {
     return this.down.size > 0 ? null : this.since + CLEAR_MS - now;
   }
 
-  private unseen(by: PressBy): 'retry' | 'go' | 'off' {
+  private unseen(): 'retry' | 'go' | 'off' {
     if (this.failed) return 'retry';
     if (!this.wary) return 'go';
-    return by === 'keys' && !this.locked && this.down.size === 0 ? 'go' : 'off';
+    return !this.locked && this.down.size === 0 ? 'go' : 'off';
   }
 
   private restart(now: number) {
