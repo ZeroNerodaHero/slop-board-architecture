@@ -59,3 +59,13 @@ test('signed in or still loading, the header cell has no log in button', () => {
   assert.doesNotMatch(draw(), /user-drawer-open/);
   assert.equal(cells.length, 0);
 });
+
+test('no line is drawn beside the picture or the log in button', () => {
+  for (const me of ['ann', null, undefined]) {
+    store.set(meAtom, me);
+    const cell = /<div id="phone-you" class="([^"]*)"/.exec(draw())?.[1] ?? '';
+    assert.match(cell, /\bw-14\b/);
+    assert.match(cell, /\bpl-px\b/);
+    assert.doesNotMatch(cell, /border|divide/);
+  }
+});
