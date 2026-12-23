@@ -382,11 +382,18 @@ answer that comes earlier.
 `struct Room`: The files arriving now, per api process, by the size they announce. `OWN_KB` is one visitor's share
 (an account, or an address without one): ten of the biggest pictures and one of the biggest files. `ALL_KB` is
 everybody's, and `SMALL_ONLY_KB` of it is kept for files of at most `SMALL_BYTES` (encoding.rs). Past either, the
-answer is 503 `try again`. A file that has its place is read to its end however slow it is.
+answer is 503 `try again`. While there is room, a file that has its place is read to its end however slow it is.
+
+`fn make_room`: A place is given up when others need it and the file hardly moves. When the next file does not fit in
+everybody's room, files that have been arriving for `TIME_TO_GET_GOING` (60 s) at under `HARDLY_MOVES` (4 KB/s) on
+average give up their place, the slowest first and only as many as needed. A big file takes the place of big ones
+before small ones. If that would not make enough room, nobody gives up a place and the next file gets the 503. A file
+past its sender's own share never takes a place from another. A file that gave up its place is answered like one that
+went silent, and nothing of it is kept.
 
 `fn announced`: A size that is missing or makes no sense counts as `BIGGEST`, a bit more than any route takes.
 
-The place is free as soon as the file is there, too big, broken off or silent (finish.rs). From then on the lines of
+The place is free as soon as the file is there, too big, broken off, silent (finish.rs) or given up. From then on the lines of
 encoding.rs count it.
 
 ## `api/src/encoding.rs`

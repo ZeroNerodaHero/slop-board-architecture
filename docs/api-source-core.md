@@ -312,7 +312,7 @@ rest of it moves to a task of its own and runs to the end.
 - **a body cut short** is an error, never a shorter body, so half an upload is refused.
 - **a body that goes silent** ends the same way: no byte for `LONGEST_SILENCE` (30s), or for
   `LONGEST_SILENCE_AT_A_STOP` (10s) once the api was told to stop. Every part that arrives starts the time again, so a
-  slow upload that keeps sending is never ended. Only the time spent waiting for the next part counts, not the time a
+  slow upload that keeps sending is not ended here (arriving.rs may give its place to others). Only the time spent waiting for the next part counts, not the time a
   route takes before it reads.
 - **a wait for a turn** that goes through `while_here` ends when the caller leaves, and its place is free at once: the
   lines of encoding.rs (pictures, videos, voice messages, pdfs), frame sampling, password hashing. A new queue in a
