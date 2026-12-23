@@ -11,9 +11,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0007-ask-and-voice-indexes", include_str!("../migrations/0007-ask-and-voice-indexes.sql")),
     ("0008-board-file-after-ten-pictures", include_str!("../migrations/0008-board-file-after-ten-pictures.sql")),
     ("0009-notifications-channel-index", include_str!("../migrations/0009-notifications-channel-index.sql")),
+    ("0010-about-draft-stamp", include_str!("../migrations/0010-about-draft-stamp.sql")),
 ];
 
-const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &["0009-notifications-channel-index"];
+const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &["0009-notifications-channel-index", "0010-about-draft-stamp"];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
     locked(db, MIGRATIONS, false).await.map(|_| ())
@@ -285,6 +286,8 @@ mod tests {
         assert_eq!(refused(&[*ten_pictures]).as_deref(), Some("0008-board-file-after-ten-pictures is not additive (set local lock_timeout), nothing applied"));
         let channels = MIGRATIONS.iter().find(|(n, _)| *n == "0009-notifications-channel-index").unwrap();
         assert_eq!(refused(&[*channels]), None);
+        let stamps = MIGRATIONS.iter().find(|(n, _)| *n == "0010-about-draft-stamp").unwrap();
+        assert_eq!(refused(&[*stamps]), None);
     }
 
     #[test]

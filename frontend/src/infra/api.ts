@@ -593,6 +593,11 @@ interface RequestOptions {
   heard?: () => void;
 }
 
+export interface DraftTurn {
+  stamp: string;
+  over?: string[];
+}
+
 const LINES_WAIT_MS = 30_000;
 const TIMED_OUT = ['TimeoutError', 'AbortError'];
 
@@ -1029,10 +1034,10 @@ export const api = {
   saveBio: (name: string, bio: string) => request<{ name: string; bio: string }>('PUT', `/api/users/${name}`, { bio }),
   aboutBlocks: (name: string, timeoutMs?: number) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`, undefined, { timeoutMs }).then(withCols),
   aboutDraft: (name: string, timeoutMs?: number) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/draft`, undefined, { timeoutMs }).then(withCols),
-  saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols?: number, options: RequestOptions = {}) =>
-    request<AboutPage>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }, options).then(withCols),
-  publishAbout: (name: string, blocks: AboutBlock[], cols: number, pcols?: number, timeoutMs?: number) =>
-    request<AboutPage>('POST', `/api/users/${encodeURIComponent(name)}/about-blocks/publish`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }, { timeoutMs }).then(withCols),
+  saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols: number | undefined, turn: DraftTurn, options: RequestOptions = {}) =>
+    request<AboutPage>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }), ...turn }, options).then(withCols),
+  publishAbout: (name: string, blocks: AboutBlock[], cols: number, pcols: number | undefined, turn: DraftTurn, timeoutMs?: number) =>
+    request<AboutPage>('POST', `/api/users/${encodeURIComponent(name)}/about-blocks/publish`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }), ...turn }, { timeoutMs }).then(withCols),
   aboutPresets: (name: string) => request<unknown>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/presets`).then(slotsOf),
   saveAboutPreset: (name: string, slot: number, blocks: AboutBlock[], cols: number, pcols?: number) =>
     request<unknown>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks/presets/${slot}`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(

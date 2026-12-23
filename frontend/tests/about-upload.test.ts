@@ -28,7 +28,9 @@ const localStorage = {
   removeItem: (key: string) => void disk.delete(key)
 };
 
-type Doc = { cols: number; blocks: AboutBlock[] };
+const stamped = process.env.ABOUT_STAMPS === '1';
+let stamps = stamped;
+type Doc = { cols: number; blocks: AboutBlock[]; stamp?: string; over?: string[] };
 type Call = { method: string; url: string; keepalive: boolean; blocks: string[] };
 const ANN = { id: 'id-ann', name: 'ann' };
 const BOB = { id: 'id-bob', name: 'bob' };
@@ -47,7 +49,17 @@ const doc = (...ids: string[]): Doc => ({ cols: 16, blocks: ids.map((id, i) => b
 const idsOf = (d: Doc | null) => d?.blocks.map((b) => (b.file ? `${b.id}:${b.file}` : b.id)) ?? null;
 const says = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const pageOf = (d: Doc): AboutPage => ({ ...d, avatar: null, socials: { links: [] } }) as unknown as AboutPage;
-const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null && JSON.stringify(draft) !== JSON.stringify(live) });
+let made = 0;
+let refusals = 0;
+let age = 0;
+let answers: (() => void)[] | null = null;
+const marks = new WeakMap<Doc, string>();
+const version = () => {
+  const now = draft ?? live;
+  if (!marks.has(now)) marks.set(now, `server${++made}`);
+  return marks.get(now)!;
+};
+const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null && JSON.stringify(draft) !== JSON.stringify(live), ...(stamps ? { version: version() } : {}) });
 
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const method = init?.method ?? 'GET';
@@ -64,7 +76,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
     if (publish === 'fail') return says({ error: 'no' }, 500);
     live = draft ?? live;
     draft = null;
-    return says({ ...pageOf(live), changed: false });
+    return says({ ...pageOf(live), changed: false, ...(stamps ? { version: version() } : {}) });
   }
   if (url.endsWith('/draft')) {
     const answer = draftSays();
@@ -76,9 +88,16 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (held) await new Promise<void>((go) => held?.push(go));
   if (mode === 'cut') throw new TypeError('failed to fetch');
   if (mode === 'fail') return says({ error: 'nope' }, 500);
+  if (stamps && body!.over && !body!.over.includes(version()) && body!.stamp !== version()) {
+    refusals += 1;
+    return says({ error: 'the draft changed since', code: 'draft_moved', version: version(), age }, 409);
+  }
   draft = { cols: body!.cols, blocks: body!.blocks };
+  if (stamps && body!.stamp) marks.set(draft, body!.stamp);
   if (mode === 'lost') throw new TypeError('failed to fetch');
-  return draftSays();
+  const answer = draftSays();
+  if (answers) await new Promise<void>((go) => answers?.push(go));
+  return answer;
 }) as typeof fetch;
 
 const settle = async () => {
@@ -155,6 +174,10 @@ const replaced = (desk: Desk, page: Doc) => {
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 beforeEach(() => {
+  stamps = stamped;
+  refusals = 0;
+  age = 0;
+  answers = null;
   disk.clear();
   full = false;
   live = doc('a');
@@ -297,10 +320,77 @@ test('uploads that end together all land in the newer draft', async () => {
   assert.deepEqual(idsOf(draft), ['a:1', 'b:2', 'c:3', 'newer']);
 });
 
+for (const first of ['an edit', 'another picture']) {
+  test(`a picture waiting behind ${first} whose answer is slow never goes over a newer draft`, async () => {
+    live = doc('a', 'b');
+    const e = await (await openTab()).edit();
+    const a = uploading(e.desk, 'a');
+    const b = uploading(e.desk, 'b');
+    const slow: (() => void)[] = [];
+    answers = slow;
+    if (first === 'an edit') e.set(false, 'a', 'b', 'typed');
+    e.close();
+    await settle();
+    if (first === 'another picture') a.end(1);
+    await settle();
+    assert.equal(slow.length, 1);
+    draft = { cols: 16, blocks: [...draft!.blocks, block('phone')] };
+    age = 60_000;
+    b.end(2);
+    await settle();
+    answers = null;
+    slow[0]!();
+    if (first === 'an edit') a.end(null);
+    await Promise.all([a.done, b.done]);
+    assert.deepEqual(idsOf(draft), first === 'an edit' ? ['a', 'b:2', 'typed', 'phone'] : ['a:1', 'b:2', 'phone']);
+  });
+}
+
+for (const newer of [false, true]) test(`a picture that lands after a publish of another device's draft leaves that draft in place${newer ? ', the api changed to stamps meanwhile' : ''}`, { skip: stamped }, async () => {
+  const e = await (await openTab()).edit();
+  const up = uploading(e.desk, 'a');
+  e.set(true, 'a', 'mine');
+  await wait(5);
+  await settle();
+  draft = doc('a', 'phone');
+  stamps = newer;
+  await e.desk.goLive(async () => (await (await fetch('/api/users/ann/about-blocks/publish', { method: 'POST' })).json()) as AboutPage);
+  e.close();
+  await settle();
+  up.end(9);
+  await up.done;
+  assert.deepEqual(idsOf(draft), ['a:9', 'phone']);
+});
+
+test('a landing refused after a switch of account asks for nothing more', { skip: !stamped }, async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  const up = uploading(e.desk, 'a');
+  e.close();
+  await settle();
+  draft = doc('a', 'phone');
+  const slow: (() => void)[] = [];
+  held = slow;
+  up.end(9);
+  await settle();
+  assert.equal(slow.length, 1);
+  await tab.auth.logout();
+  cookie = BOB;
+  await tab.auth.login('bob', 'x');
+  held = null;
+  calls = [];
+  slow[0]!();
+  await up.done;
+  await settle();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(idsOf(draft), ['a', 'phone']);
+});
+
 test('a newer draft without the block, or with another picture in it, is left alone', async () => {
   for (const theirs of [doc('other'), { cols: 16, blocks: [block('a', 'a', 1, 5)] }]) {
     draft = null;
     calls = [];
+    refusals = 0;
     const e = await (await openTab()).edit();
     const up = uploading(e.desk, 'a');
     e.close();
@@ -308,7 +398,7 @@ test('a newer draft without the block, or with another picture in it, is left al
     draft = theirs;
     up.end(77);
     await up.done;
-    assert.equal(puts().length, 0);
+    assert.equal(puts().length - refusals, 0);
   }
 });
 
@@ -384,6 +474,7 @@ test('an unsaved edit of another tab is not lost to a finished upload', async ()
 });
 
 test('hiding the page while a landing checks for a newer draft sends nothing unchecked', async () => {
+  refusals = 0;
   const tab = await openTab();
   const e = await tab.edit();
   const up = uploading(e.desk, 'a');
@@ -395,7 +486,7 @@ test('hiding the page while a landing checks for a newer draft sends nothing unc
   up.end(77);
   await settle();
   await tab.hide();
-  assert.equal(puts().length, 0);
+  assert.equal(puts().length - refusals, 0);
   reading = null;
   slow.forEach((go) => go());
   await up.done;
@@ -556,6 +647,7 @@ test('an account change while the landing reads the draft writes nothing', async
   reading = slow;
   up.end(77);
   await settle();
+  const sentBefore = puts().length;
   await tab.auth.logout();
   cookie = BOB;
   await tab.auth.login('bob', 'x');
@@ -563,6 +655,7 @@ test('an account change while the landing reads the draft writes nothing', async
   slow.forEach((go) => go());
   await up.done;
   await settle();
-  assert.equal(puts().length, 0);
+  assert.equal(puts().length, sentBefore);
+  assert.equal(sentBefore, stamps ? 1 : 0);
   assert.deepEqual(keptIds(), []);
 });

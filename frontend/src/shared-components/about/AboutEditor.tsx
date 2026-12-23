@@ -237,6 +237,10 @@ export function AboutEditor({
   };
 
   useEffect(() => {
+    if (asking) desk.beforeDiscard();
+  }, [asking, desk]);
+
+  useEffect(() => {
     if (dropOn === null) return;
     const reset = () => setDropOn(null);
     window.addEventListener('drop', reset);
@@ -471,7 +475,7 @@ export function AboutEditor({
       },
       changed: () => desk.changed,
       publish: async () => {
-        const page = await desk.goLive((screen, timeoutMs) => api.publishAbout(name, screen.blocks.map(wireBlock), screen.cols, keptPcols, timeoutMs));
+        const page = await desk.goLive((screen, turn, timeoutMs) => api.publishAbout(name, screen.blocks.map(wireBlock), screen.cols, keptPcols, turn, timeoutMs));
         published.current = page;
         return page;
       },

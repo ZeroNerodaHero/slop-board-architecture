@@ -31,30 +31,45 @@ const localStorage = {
 };
 
 type Doc = { cols: number; blocks: AboutBlock[] };
-type Call = { method: string; url: string; keepalive: boolean; blocks: string[] };
+type Turn = { stamp?: string; over?: string[] };
+type Call = { method: string; url: string; keepalive: boolean; blocks: string[]; turn: Turn };
 const ANN = { id: 'id-ann', name: 'ann' };
 const BOB = { id: 'id-bob', name: 'bob' };
 let cookie: { id: string | null; name: string | null } = ANN;
 let live: Doc;
 let draft: Doc | null;
 let save: 'ok' | 'fail' | 'lost' | 'cut' | 'hang' = 'ok';
-let publish: 'ok' | 'fail' | 'hang' = 'ok';
+let publish: 'ok' | 'fail' | 'hang' | 'lost' = 'ok';
 let stalled: (() => void)[] | null = null;
 let calls: Call[] = [];
 let held: (() => void)[] | null = null;
+let answers: (() => void)[] | null = null;
 let onPublish: (() => void) | null = null;
 
 const block = (id: string, md = id, row = 1): AboutBlock =>
   ({ id, kind: 'text', col: 1, row, w: 4, h: 2, phone: 'full', fill: 'none', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'top', pad: 1, href: '', title: '', sub: '', md, file: 0, bg: 0 }) as unknown as AboutBlock;
 const doc = (...ids: string[]): Doc => ({ cols: 16, blocks: ids.map((id, i) => block(id, id, 1 + i * 2)) });
 const idsOf = (d: Doc | null) => d?.blocks.map((b) => b.id) ?? null;
+let cleaned = (blocks: AboutBlock[]) => blocks;
 const says = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const pageOf = (d: Doc): AboutPage => ({ ...d, avatar: null, socials: { links: [] } }) as unknown as AboutPage;
-const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null && JSON.stringify(draft) !== JSON.stringify(live) });
+let stamps = true;
+let age = 0;
+let made = 0;
+let mark: { draft: Doc | null; live: Doc | null; version: string } = { draft: null, live: null, version: '' };
+const setMark = (version: string) => {
+  mark = { draft, live, version };
+};
+const version = () => {
+  if (mark.draft !== draft || mark.live !== live) setMark(`~elsewhere${++made}`);
+  return mark.version;
+};
+const refused = (turn: Turn) => (stamps && turn.over && !turn.over.includes(version()) && turn.stamp !== version() ? says({ error: 'the draft changed since', code: 'draft_moved', version: version(), age }, 409) : null);
+const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null && JSON.stringify(draft) !== JSON.stringify(live), ...(stamps ? { version: version(), owner: cookie.id } : {}) });
 
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const method = init?.method ?? 'GET';
-  const body = typeof init?.body === 'string' && init.body.startsWith('{') ? (JSON.parse(init.body) as Doc) : null;
+  const body = typeof init?.body === 'string' && init.body.startsWith('{') ? (JSON.parse(init.body) as Doc & Turn) : null;
   if (url === '/api/me') return says(cookie);
   if (url === '/api/login') return says({ name: cookie.name });
   if (url === '/api/logout') {
@@ -62,15 +77,19 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
     return says(null);
   }
   if (!url.startsWith('/api/users/')) return says({});
-  calls.push({ method, url, keepalive: init?.keepalive === true, blocks: idsOf(body) ?? [] });
+  calls.push({ method, url, keepalive: init?.keepalive === true, blocks: body?.blocks ? (idsOf(body) ?? []) : [], turn: { stamp: body?.stamp, over: body?.over } });
   if (url.endsWith('/publish')) {
     if (publish === 'hang') return new Promise((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal?.reason)));
     if (stalled) await new Promise<void>((go) => stalled?.push(go));
     if (publish === 'fail') return says({ error: 'no' }, 500);
     onPublish?.();
-    live = body ? { cols: body.cols, blocks: body.blocks } : (draft ?? live);
+    const moved = refused(body ?? {});
+    if (moved) return moved;
+    live = body?.blocks ? { cols: body.cols, blocks: body.blocks } : (draft ?? { ...live });
     draft = null;
-    return says({ ...pageOf(live), changed: false });
+    setMark(body?.stamp ?? `server${++made}`);
+    if (publish === 'lost') throw new TypeError('failed to fetch');
+    return draftSays();
   }
   if (url.endsWith('/draft')) return draftSays();
   if (method === 'GET') return says(pageOf(live));
@@ -79,9 +98,16 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (mode === 'hang') return new Promise((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal?.reason)));
   if (mode === 'cut') throw new TypeError('failed to fetch');
   if (mode === 'fail') return says({ error: 'nope' }, 500);
-  draft = { cols: body!.cols, blocks: body!.blocks };
+  const moved = refused(body!);
+  if (moved) return moved;
+  if (!stamps || body!.stamp !== version()) {
+    draft = { cols: body!.cols, blocks: cleaned(body!.blocks) };
+    setMark(body!.stamp ?? `server${++made}`);
+  }
   if (mode === 'lost') throw new TypeError('failed to fetch');
-  return draftSays();
+  const said = draftSays();
+  if (answers) await new Promise<void>((go) => answers?.push(go));
+  return said;
 }) as typeof fetch;
 
 const settle = async () => {
@@ -134,6 +160,12 @@ async function openTab(who = ANN) {
   };
   return { auth, desks, edit, hide, idsSeen };
 }
+const apiPublish = async (screen: Doc, turn: Turn) => {
+  const res = await fetch('/api/users/ann/about-blocks/publish', { method: 'POST', body: JSON.stringify({ ...screen, ...turn }) });
+  if (res.ok) return (await res.json()) as AboutPage;
+  const { ApiError } = (await import(new URL(`../src/infra/api.ts?tab=k${tabs - 1}`, import.meta.url).href)) as typeof import('../src/infra/api.ts');
+  throw new ApiError('refused', res.status, await res.json());
+};
 const puts = () => calls.filter((c) => c.method === 'PUT');
 const keptIds = () => [...disk].filter(([k]) => k.startsWith('about-kept:')).map(([k, v]) => [k, idsOf(JSON.parse(v) as Doc)] as const);
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -146,9 +178,13 @@ beforeEach(() => {
   save = 'ok';
   publish = 'ok';
   stalled = null;
+  answers = null;
   calls = [];
   held = null;
   onPublish = null;
+  stamps = true;
+  age = 0;
+  cleaned = (blocks) => blocks;
 });
 
 test('an edit is on the device at once and leaves it when the server has it', async () => {
@@ -242,10 +278,10 @@ test('a draft saved later elsewhere wins on the next visit, on leaving and on hi
   const { tab, e } = await failedEdit('a', 'mine');
   draft = doc('a', 'theirs');
   await tab.hide();
-  assert.equal(puts().length, 0);
+  assert.deepEqual(idsOf(draft), ['a', 'theirs']);
   e.close();
   await settle();
-  assert.equal(puts().length, 0);
+  assert.deepEqual(idsOf(draft), ['a', 'theirs']);
   assert.deepEqual(keptIds(), []);
   await failedEdit('a', 'mine');
   draft = doc('a', 'newer');
@@ -271,11 +307,7 @@ test('an edit made after this editor published is still put back', async () => {
   e.set(true, 'a', 'b');
   await wait(5);
   assert.equal(await e.desk.flush(), true);
-  await e.desk.goLive(async () => {
-    live = draft ?? live;
-    draft = null;
-    return pageOf(live);
-  });
+  await e.desk.goLive(apiPublish);
   save = 'fail';
   e.set(true, 'a', 'b', 'c');
   await wait(5);
@@ -474,7 +506,6 @@ test('a new edit on top of a failed save does not overwrite a newer draft', asyn
     if (way === 'leave') e.close();
     await wait(10);
     await settle();
-    assert.equal(puts().length, 0, way);
     assert.deepEqual(idsOf(draft), ['a', 'theirs'], way);
     assert.equal(e.desk.unsaved, true);
     assert.equal(e.desk.sending, false);
@@ -484,6 +515,7 @@ test('a new edit on top of a failed save does not overwrite a newer draft', asyn
 test('retry is a press and still saves', async () => {
   const { e } = await failedEdit('a', 'mine');
   draft = doc('a', 'theirs');
+  age = 60_000;
   assert.equal(await e.desk.flush(), true);
   assert.deepEqual(idsOf(draft), ['a', 'mine']);
 });
@@ -988,6 +1020,35 @@ test('an editor that opened before the new account id came files nothing under t
   }
 });
 
+for (const kept of ['with stamps', 'by the build before stamps'])
+  for (const me of ['answers', 'is down'])
+    test(`an edit kept ${kept} never reaches the account that has the name now, /api/me ${me}`, async () => {
+      const { tab, e } = await failedEdit('a', 'secret');
+      e.close();
+      await settle();
+      if (kept !== 'with stamps') {
+        const { printOf } = tab.desks;
+        disk.set('about-kept:id-ann:', JSON.stringify({ by: 'x', at: Date.now(), ...doc('a', 'secret'), base: 'p:', sent: [], whole: [], prints: [`p:${printOf(doc('a'))}`] }));
+      }
+      cookie = { id: 'id-other', name: 'ann' };
+      draft = null;
+      save = 'ok';
+      calls = [];
+      const real = globalThis.fetch;
+      if (me === 'is down') globalThis.fetch = ((url: string, init?: RequestInit) => (url === '/api/me' ? Promise.resolve(says({ error: 'busy' }, 503)) : real(url, init))) as typeof fetch;
+      try {
+        const other = await tab.edit('ann');
+        assert.deepEqual(other.desk.latest.current.map((b) => b.id), ['a']);
+        assert.equal(puts().length, 0);
+        assert.equal(draft, null);
+        globalThis.fetch = real;
+        await tab.auth.reloadMe();
+        assert.deepEqual(keptIds(), []);
+      } finally {
+        globalThis.fetch = real;
+      }
+    });
+
 test('a clock that was ahead does not cost the edit', async () => {
   await failedEdit('a', 'mine');
   const kept = JSON.parse(disk.get('about-kept:id-ann:')!) as object;
@@ -1002,7 +1063,7 @@ test('a clock that was ahead does not cost the edit', async () => {
 async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk) {
   const { finish, NOT_SAVED } = await import('../src/infra/about-finish.ts');
   const { wireBlock } = await import('../src/infra/about-blocks.ts');
-  const { api } = await import('../src/infra/api.ts');
+  const { api } = (await import(new URL(`../src/infra/api.ts?tab=k${tabs - 1}`, import.meta.url).href)) as typeof import('../src/infra/api.ts');
   const text = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutEditor.tsx'), 'utf8');
   const part = (name: string) => text.match(new RegExp(`  const ${name} = async \\([^)]*\\) => \\{\\n[\\s\\S]*?\\n {2}\\};`))?.[0] ?? '';
   const seen = { closed: null as AboutPage | null, draft: false, status: '' };
@@ -1037,21 +1098,34 @@ test('publish puts live what is on the screen, not a draft saved elsewhere', asy
   await wait(5);
   await settle();
   draft = doc('a', 'half', 'secret');
+  age = 60_000;
   const seen = await pressPublish(e.desk);
   assert.deepEqual(idsOf(live), ['a', 'ready']);
   assert.deepEqual(seen.closed?.blocks.map((b) => b.id), ['a', 'ready']);
   assert.equal(draft, null);
 });
 
-test('a draft saved elsewhere between the save and the publish does not go live', async () => {
-  const tab = await openTab();
-  const e = await tab.edit();
-  e.set(true, 'a', 'ready');
-  await wait(5);
-  await settle();
-  onPublish = () => (draft = doc('a', 'half', 'secret'));
-  await pressPublish(e.desk);
-  assert.deepEqual(idsOf(live), ['a', 'ready']);
+test('a draft saved elsewhere between the save and the publish does not go live and is not lost', async () => {
+  for (const known of [true, false]) {
+    live = doc('a');
+    draft = null;
+    stamps = known;
+    const e = await (await openTab()).edit();
+    e.set(true, 'a', 'ready');
+    await wait(5);
+    await settle();
+    onPublish = () => (draft = doc('a', 'half', 'secret'));
+    const seen = await pressPublish(e.desk);
+    assert.deepEqual(idsOf(live), known ? ['a'] : ['a', 'ready']);
+    assert.deepEqual(idsOf(draft), known ? ['a', 'half', 'secret'] : null);
+    onPublish = null;
+    if (!known) continue;
+    assert.deepEqual([seen.closed, e.desk.unsaved], [null, true]);
+    age = 60_000;
+    assert.equal(await e.desk.flush(), true);
+    await pressPublish(e.desk);
+    assert.deepEqual(idsOf(live), ['a', 'ready']);
+  }
 });
 
 test('nothing is published when the screen could not be saved', async () => {
@@ -1065,6 +1139,7 @@ test('nothing is published when the screen could not be saved', async () => {
     await wait(5);
     await settle();
     draft = doc('a', 'half', 'secret');
+    age = 60_000;
     calls = [];
     save = mode;
     const seen = await pressPublish(e.desk);
@@ -1075,6 +1150,101 @@ test('nothing is published when the screen could not be saved', async () => {
     assert.equal(await e.desk.flush(), true);
     await pressPublish(e.desk);
     assert.deepEqual(idsOf(live), ['a', 'ready'], mode);
+    e.close();
+    await settle();
+  }
+});
+
+test('a save stuck before a reload is refused when it arrives over newer ones', async () => {
+  const e = await (await openTab()).edit();
+  const line: (() => void)[] = [];
+  held = line;
+  e.set(true, 'a', 'stuck');
+  await wait(5);
+  held = null;
+  const back = await (await openTab()).edit();
+  assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'stuck']);
+  back.set(true, 'a', 'stuck', 'newer');
+  await wait(5);
+  await settle();
+  line[0]!();
+  await settle();
+  assert.deepEqual(idsOf(draft), ['a', 'stuck', 'newer']);
+  await back.desk.goLive(apiPublish);
+  assert.deepEqual(idsOf(live), ['a', 'stuck', 'newer']);
+});
+
+test('an edit is known again whatever the server did to its text', async () => {
+  cleaned = (blocks) => blocks.map((b) => ({ ...b, md: b.md.slice(0, 1) }));
+  const e = await (await openTab()).edit();
+  save = 'lost';
+  e.set(true, 'a', 'zalgo');
+  await wait(5);
+  await settle();
+  save = 'fail';
+  e.set(true, 'a', 'zalgo', 'next');
+  await wait(5);
+  await settle();
+  save = 'ok';
+  const back = await (await openTab()).edit();
+  assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'zalgo', 'next']);
+  assert.deepEqual(idsOf(draft), ['a', 'zalgo', 'next']);
+});
+
+test('a saved edit whose answer was lost is dropped without sending, and stays discarded', async () => {
+  for (const discarded of [false, true]) {
+    disk.clear();
+    draft = null;
+    save = 'lost';
+    const e = await (await openTab()).edit();
+    e.set(true, 'a', 'b');
+    await wait(5);
+    await settle();
+    assert.equal(keptIds().length, 1);
+    save = 'ok';
+    if (discarded) draft = { ...live };
+    calls = [];
+    const back = await (await openTab()).edit();
+    assert.deepEqual(back.desk.latest.current.map((b) => b.id), discarded ? ['a'] : ['a', 'b']);
+    assert.equal(puts().length, 0);
+    assert.deepEqual(keptIds(), []);
+  }
+});
+
+test('a window that failed once does not undo a discard made in another, on leaving or hiding', async () => {
+  for (const way of ['leave', 'hide'] as const) {
+    disk.clear();
+    draft = null;
+    const { tab, e } = await failedEdit('a', 'mine');
+    const other = await (await openTab()).edit();
+    assert.deepEqual(idsOf(draft), ['a', 'mine']);
+    other.set(true, 'a');
+    await wait(5);
+    await settle();
+    if (way === 'leave') e.close();
+    else await tab.hide();
+    await settle();
+    assert.deepEqual(idsOf(draft), ['a'], way);
+  }
+});
+
+test('a fresh edit still goes over a save made elsewhere before it, not over one made after', async () => {
+  for (const [ms, want] of [
+    [60_000, ['a', 'mine']],
+    [0, ['a', 'theirs']]
+  ] as const) {
+    draft = null;
+    const e = await (await openTab()).edit();
+    draft = doc('a', 'theirs');
+    age = ms;
+    e.set(true, 'a', 'mine');
+    await wait(5);
+    await settle();
+    assert.deepEqual(idsOf(draft), want);
+    assert.equal(e.desk.unsaved, ms === 0);
+    age = 60_000;
+    if (ms === 0) assert.equal(await e.desk.flush(), true);
+    assert.deepEqual(idsOf(draft), ['a', 'mine']);
     e.close();
     await settle();
   }
@@ -1114,6 +1284,7 @@ test('publish shows the live page when the same page was already published elsew
   await settle();
   live = draft!;
   draft = null;
+  age = 60_000;
   const seen = await pressPublish(e.desk);
   assert.deepEqual(seen.closed?.blocks.map((b) => b.id), ['a', 'ready']);
 });
@@ -1142,6 +1313,190 @@ test('publish in an editor of the account before sends nothing', async () => {
   assert.equal(seen.closed, null);
 });
 
+test('a publish is refused when the draft is no longer the one shown, and a press on retry saves it', async () => {
+  const e = await (await openTab()).edit();
+  e.set(true, 'a', 'mine');
+  assert.equal(await e.desk.flush(), true);
+  draft = doc('a', 'theirs');
+  age = 60_000;
+  await assert.rejects(e.desk.goLive(apiPublish));
+  assert.deepEqual([e.desk.unsaved, idsOf(live)], [true, ['a']]);
+  assert.equal(await e.desk.flush(), true);
+  await e.desk.goLive(apiPublish);
+  assert.deepEqual(idsOf(live), ['a', 'mine']);
+});
+
+test('a publish whose answer was lost is known as this editor and can be pressed again', async () => {
+  const e = await (await openTab()).edit();
+  e.set(true, 'a', 'b');
+  assert.equal(await e.desk.flush(), true);
+  publish = 'lost';
+  await assert.rejects(e.desk.goLive(apiPublish));
+  publish = 'ok';
+  await e.desk.goLive(apiPublish);
+  assert.deepEqual(idsOf(live), ['a', 'b']);
+  e.set(true, 'a', 'b', 'c');
+  assert.equal(await e.desk.flush(), true);
+  assert.deepEqual(idsOf(draft), ['a', 'b', 'c']);
+});
+
+test('an older api that knows no stamps keeps working, and so does the change to a newer one', async () => {
+  stamps = false;
+  const e = await (await openTab()).edit();
+  e.set(true, 'a', 'b');
+  assert.equal(await e.desk.flush(), true);
+  await failedEdit('a', 'b', 'c');
+  const back = await (await openTab()).edit();
+  assert.deepEqual(idsOf(draft), ['a', 'b', 'c']);
+  stamps = true;
+  back.set(true, 'a', 'b', 'c', 'd');
+  assert.equal(await back.desk.flush(), true);
+  assert.deepEqual(idsOf(draft), ['a', 'b', 'c', 'd']);
+  back.set(true, 'a', 'e');
+  assert.equal(await back.desk.flush(), true);
+  assert.ok(puts().at(-1)!.turn.over);
+});
+
+test('a copy the build before stamps kept is still put back', async () => {
+  const { printOf } = (await openTab()).desks;
+  const old = { by: 'x', at: Date.now(), ...doc('a', 'mine'), base: printOf(doc('a')), sent: [], pubs: [printOf(doc('a'))] };
+  disk.set('about-kept:id-ann:', JSON.stringify(old));
+  const back = await (await openTab()).edit();
+  assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'mine']);
+  assert.deepEqual(idsOf(draft), ['a', 'mine']);
+});
+
+test('a stuck press or a second try never goes over a save made elsewhere after it', async () => {
+  for (const pressed of [true, false]) {
+    disk.clear();
+    draft = null;
+    age = 0;
+    const e = pressed ? (await failedEdit('a', 'mine')).e : await (await openTab()).edit();
+    const line: (() => void)[] = [];
+    held = line;
+    if (pressed) void e.desk.flush();
+    else {
+      draft = doc('a', 'before');
+      age = 60_000;
+      e.set(true, 'a', 'mine');
+    }
+    await wait(5);
+    if (!pressed) {
+      line[0]!();
+      await settle();
+      assert.equal(line.length, 2);
+    }
+    await wait(30);
+    draft = doc('a', 'after');
+    age = 15;
+    line.at(-1)!();
+    held = null;
+    await settle();
+    assert.deepEqual(idsOf(draft), ['a', 'after']);
+    assert.equal(e.desk.unsaved, true);
+    age = 60_000;
+    assert.equal(await e.desk.flush(), true);
+    assert.deepEqual(idsOf(draft), ['a', 'mine']);
+    e.close();
+    await settle();
+  }
+});
+
+test('a press that had to wait its turn counts from the press', async () => {
+  const { e } = await failedEdit('a', 'mine');
+  const line: (() => void)[] = [];
+  held = line;
+  e.set(true, 'a', 'mine', 'more');
+  await wait(5);
+  const pressed = e.desk.flush();
+  await wait(30);
+  draft = doc('a', 'after');
+  age = 15;
+  line[0]!();
+  held = null;
+  assert.equal(await pressed, false);
+  assert.deepEqual(idsOf(draft), ['a', 'after']);
+  assert.equal(e.desk.unsaved, true);
+});
+
+test('an api that goes back to a build without stamps still puts the edit back', async () => {
+  for (const landed of [false, true]) {
+    disk.clear();
+    draft = null;
+    stamps = true;
+    save = 'ok';
+    const e = await (await openTab()).edit();
+    if (landed) {
+      stamps = false;
+      save = 'lost';
+      e.set(true, 'a', 'landed');
+      await wait(5);
+      await settle();
+    }
+    save = 'fail';
+    e.set(true, 'a', 'mine');
+    await wait(5);
+    await settle();
+    save = 'ok';
+    stamps = false;
+    const back = await (await openTab()).edit();
+    assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'mine']);
+    assert.deepEqual(idsOf(draft), ['a', 'mine']);
+  }
+});
+
+test('a publish answered after a later save does not take the editor back', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  e.set(true, 'a', 'b');
+  assert.equal(await e.desk.flush(), true);
+  let answer = () => undefined as void;
+  const live1 = e.desk.goLive(async (screen, turn) => {
+    const page = await apiPublish(screen, turn);
+    await new Promise<void>((go) => (answer = go));
+    return page;
+  });
+  await settle();
+  e.set(true, 'a', 'b', 'c');
+  await tab.hide();
+  await settle();
+  assert.deepEqual(idsOf(draft), ['a', 'b', 'c']);
+  answer();
+  await live1;
+  save = 'fail';
+  e.set(true, 'a', 'b', 'c', 'd');
+  await wait(5);
+  await settle();
+  save = 'ok';
+  const back = await (await openTab()).edit();
+  assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'b', 'c', 'd']);
+});
+
+test('discard after a publish that landed late goes to the page that is live', async () => {
+  const e = await (await openTab()).edit();
+  e.set(true, 'a', 'b');
+  assert.equal(await e.desk.flush(), true);
+  await assert.rejects(
+    e.desk.goLive(async () => {
+      throw new Error('no answer');
+    })
+  );
+  await settle();
+  assert.deepEqual(e.desk.live.blocks.map((b) => b.id), ['a']);
+  live = draft!;
+  draft = null;
+  e.desk.beforeDiscard();
+  await settle();
+  assert.deepEqual(e.desk.live.blocks.map((b) => b.id), ['a', 'b']);
+  age = 60_000;
+  assert.equal(await e.desk.flush(true), true);
+  await e.desk.goLive(apiPublish);
+  calls = [];
+  e.desk.beforeDiscard();
+  await settle();
+  assert.deepEqual(calls, []);
+});
+
 test('the code that keeps edits has no way to publish', () => {
   for (const file of ['about-desk.ts', 'about-kept.ts']) {
     const text = readFileSync(join(import.meta.dirname, '../src/infra', file), 'utf8');
@@ -1161,7 +1516,8 @@ async function editedWhilePublishing() {
   calls = [];
   const pressed = pressPublish(e.desk);
   await settle();
-  assert.equal(calls.filter((c) => c.url.endsWith('/publish')).length, 1);
+  const sent = calls.filter((c) => c.url.endsWith('/publish'));
+  assert.equal(sent.length, 1);
   calls = [];
   e.set(true, 'a', 'ready', 'more');
   await wait(5);
@@ -1173,7 +1529,7 @@ async function editedWhilePublishing() {
     await settle();
     return seen;
   };
-  return { tab, e, answer };
+  return { tab, e, answer, stamp: sent[0].turn.stamp! };
 }
 
 test('an edit made while publish runs is saved after it and kept on the device until then', async () => {
@@ -1250,10 +1606,190 @@ test('leaving or hiding the page while publish runs does not lose the edit', asy
   }
 });
 
+test('a save sent ahead of its publish never undoes the press, and the edit is on the device until it is saved again', async () => {
+  const { tab, answer } = await editedWhilePublishing();
+  await tab.hide();
+  await settle();
+  assert.deepEqual([idsOf(draft), keptIds().length], [['a', 'ready', 'more'], 1]);
+  save = 'fail';
+  await answer();
+  assert.deepEqual([idsOf(live), idsOf(draft)], [['a', 'ready'], null]);
+  assert.deepEqual(keptIds()[0]?.[1], ['a', 'ready', 'more']);
+  save = 'ok';
+  const back = await (await openTab()).edit();
+  assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'ready', 'more']);
+  assert.deepEqual(idsOf(draft), ['a', 'ready', 'more']);
+});
+
+test('the copy stays while a publish runs, also when the save sent ahead is answered before the publish goes again', async () => {
+  for (const known of [true, false]) {
+    stamps = known;
+    live = doc('a');
+    draft = null;
+    const { tab, answer } = await editedWhilePublishing();
+    const slow: (() => void)[] = (answers = []);
+    await tab.hide();
+    assert.equal(slow.length, 1);
+    slow.forEach((go) => go());
+    answers = null;
+    await settle();
+    assert.deepEqual(keptIds()[0]?.[1], ['a', 'ready', 'more']);
+    await answer();
+    assert.deepEqual([idsOf(live), idsOf(draft), keptIds()], [['a', 'ready'], ['a', 'ready', 'more'], []]);
+  }
+});
+
+test('with an api without stamps the edit comes back when the page dies right after its publish', async () => {
+  stamps = false;
+  const { tab } = await editedWhilePublishing();
+  await tab.hide();
+  live = doc('a', 'ready');
+  draft = null;
+  const back = await (await openTab()).edit();
+  assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'ready', 'more']);
+});
+
+test('with an api without stamps an older save that lands after the one sent ahead does not lose the edit', async () => {
+  stamps = false;
+  const tab = await openTab();
+  const e = await tab.edit();
+  const line: (() => void)[] = [];
+  held = line;
+  e.set(false, 'a', 'one');
+  await tab.hide();
+  held = null;
+  e.set(false, 'a', 'one', 'two');
+  await tab.hide();
+  assert.equal(puts().length, 2);
+  assert.deepEqual(keptIds()[0]?.[1], ['a', 'one', 'two']);
+  draft = doc('a', 'one');
+  const back = await (await openTab()).edit();
+  assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'one', 'two']);
+});
+
+test('an editor opened again behind a slow save or publish knows both as its own', async () => {
+  for (const known of [true, false]) {
+    for (const slow of ['save', 'publish'] as const) {
+      stamps = known;
+      live = doc('a');
+      draft = null;
+      const tab = await openTab();
+      const e = await tab.edit();
+      const line: (() => void)[] = [];
+      if (slow === 'save') held = line;
+      e.set(true, 'a', 'b');
+      await wait(5);
+      await settle();
+      if (slow === 'publish') {
+        stalled = line;
+        void pressPublish(e.desk);
+        await settle();
+      }
+      e.set(false, 'a', 'b', 'c');
+      e.close();
+      await settle();
+      const two = await tab.edit();
+      held = null;
+      stalled = null;
+      line.forEach((go) => go());
+      await wait(30);
+      await settle();
+      assert.equal(two.desk.unsaved, false, slow);
+      two.set(true, 'a', 'b', 'c', 'd');
+      await wait(30);
+      await settle();
+      assert.deepEqual([idsOf(draft), two.desk.unsaved, keptIds()], [['a', 'b', 'c', 'd'], false, []], slow);
+      two.close();
+    }
+  }
+});
+
+test('a save of an editor left behind never goes over one of the editor opened after it', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  const line: (() => void)[] = [];
+  held = line;
+  e.set(true, 'a', 'b');
+  await wait(5);
+  e.close();
+  const two = await tab.edit();
+  held = null;
+  two.set(true, 'a', 'new');
+  await tab.hide();
+  const over = puts().at(-1)!.turn.over!;
+  assert.ok(over.includes(puts()[0].turn.stamp!));
+  draft = doc('a', 'new');
+  setMark(puts().at(-1)!.turn.stamp!);
+  line.forEach((go) => go());
+  await wait(30);
+  await settle();
+  assert.deepEqual(idsOf(draft), ['a', 'new']);
+});
+
+test('a save never names more versions than the api takes', async () => {
+  const tab = await openTab();
+  for (let visit = 0; visit < 2; visit++) {
+    const e = await tab.edit();
+    save = 'fail';
+    for (let i = 0; i < 60; i++) {
+      e.set(true, 'a', `b${visit}${i}`);
+      await wait(1);
+      await settle();
+    }
+    e.close();
+    await settle();
+  }
+  const most = Math.max(...puts().map((c) => c.turn.over?.length ?? 0));
+  assert.ok(most > 40 && most <= 64, String(most));
+  save = 'ok';
+  assert.deepEqual((await tab.edit()).desk.latest.current.map((b) => b.id), ['a', 'b159']);
+});
+
+test('a refused publish is not sent again once the login ended', async () => {
+  const { tab, answer } = await editedWhilePublishing();
+  await tab.hide();
+  await tab.auth.logout();
+  cookie = ANN;
+  await tab.auth.reloadMe();
+  calls = [];
+  await answer();
+  assert.equal(calls.filter((c) => c.url.endsWith('/publish')).length, 0);
+  assert.deepEqual(idsOf(live), ['a']);
+});
+
+test('time the computer slept counts for how old a press is', async () => {
+  const e = await (await openTab()).edit();
+  const line: (() => void)[] = [];
+  held = line;
+  e.set(true, 'a', 'b');
+  await wait(5);
+  draft = doc('a', 'theirs');
+  version();
+  age = 3_600_000;
+  const real = Date.now;
+  Date.now = () => real() + 7_200_000;
+  held = null;
+  line.forEach((go) => go());
+  await wait(5);
+  await settle();
+  Date.now = real;
+  assert.deepEqual(idsOf(draft), ['a', 'theirs']);
+});
+
+test('a publish that another device was faster than is refused and not sent again', async () => {
+  const { answer } = await editedWhilePublishing();
+  draft = doc('a', 'theirs');
+  const seen = await answer();
+  assert.equal(seen.closed, null);
+  assert.deepEqual([idsOf(live), idsOf(draft)], [['a'], ['a', 'theirs']]);
+  assert.equal(calls.filter((c) => c.url.endsWith('/publish')).length, 0);
+});
+
 test('an edit whose page closed while publish ran is put back on the next visit', async () => {
-  await editedWhilePublishing();
+  const { stamp } = await editedWhilePublishing();
   live = draft!;
   draft = null;
+  setMark(stamp);
   const back = await (await openTab()).edit();
   assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'ready', 'more']);
   assert.deepEqual([idsOf(live), idsOf(draft)], [['a', 'ready'], ['a', 'ready', 'more']]);
