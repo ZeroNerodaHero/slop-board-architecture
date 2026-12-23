@@ -1,6 +1,6 @@
 import { api, ApiError, type DmLine, type DmReply, messageOf, type ShieldKey } from '@/infra/api';
 import { loginRefused, meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
-import { append, dmResultsAtom, dmsAtom, dmThreadsAtom, find, lineOf, patchLine, patchShield, patchThread, type SealedParts, setDmPrompt, showDmNotice } from '@/infra/atoms/dm-atoms';
+import { append, dmActiveAtom, dmResultsAtom, dmsAtom, dmThreadsAtom, find, lineOf, patchLine, patchShield, patchThread, type SealedParts, setDmPrompt, showDmNotice } from '@/infra/atoms/dm-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import { loadShield, shieldCacheKey, shieldSigner } from '@/infra/atoms/shield-atoms';
 import { openUnlockSheet, shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
@@ -26,14 +26,28 @@ const NO_PEER_KEY = "they haven't set up private messaging";
 const CHECK_CODE = 'keys changed. check the safety code';
 const KEY_WAIT_MS = 10_000;
 
-function refused(error: string, name?: string): string {
+function refused(error: string, name?: string, show: (words: string) => void = showDmNotice): string {
   if (name && error === UNLOCK_FIRST) {
     setDmPrompt(name, 'unlock');
     openUnlockSheet();
   }
   else if (name && error === NO_PEER_KEY) setDmPrompt(name, 'nudge');
-  else showDmNotice(error);
+  else show(error);
   return error;
+}
+
+const accountStays = () => {
+  const myId = store.get(myIdAtom);
+  return () => store.get(myIdAtom) === myId;
+};
+
+let keyChanges = 0;
+const keyChangedAt = new Map<string, number>();
+
+async function pinKey(key: PublicKey) {
+  const pinned = await pinPeer(key);
+  if (pinned.pin === 'changed') keyChangedAt.set(key.userId, ++keyChanges);
+  return pinned;
 }
 
 const asKey = (x: unknown): ShieldKey | null => (x && typeof x === 'object' && typeof (x as ShieldKey).kid === 'string' && typeof (x as ShieldKey).user_id === 'string' ? (x as ShieldKey) : null);
@@ -110,7 +124,8 @@ export async function sendSealed(name: string, text: string, reply: number | nul
   }
 }
 
-export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'nudge' | 'failed'> {
+export async function toggleShield(name: string, on: boolean, show = showDmNotice): Promise<'ok' | 'nudge' | 'failed'> {
+  const same = accountStays();
   const signer = shieldSigner();
   if (!signer) {
     refused(UNLOCK_FIRST, name);
@@ -121,10 +136,12 @@ export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'n
   try {
     const { wire } = await sealDm(signer, them, controlInner(on ? 'on' : 'off'));
     const answer = await api.setDmShield(name, on, wire);
+    if (!same()) return 'failed';
     patchShield(name, { on: answer.on, by: answer.by, at: answer.at });
     await remember(name, answer.id, answer.at ?? Date.now(), wire.mid, null);
     return 'ok';
   } catch (err) {
+    if (!same()) return 'failed';
     if (err instanceof ApiError && (err.data as { nudge?: unknown } | null)?.nudge === true) {
       const keys = store.get(dmThreadsAtom)[name]?.keys;
       patchThread(name, { keys: { me: keys?.me ?? null, them: null } });
@@ -132,15 +149,18 @@ export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'n
     }
     const changed = err instanceof ApiError ? keysChangedOf(err.data) : null;
     if (changed) await takeKeys(name, changed);
-    refused(changed ? 'keys changed. try again' : messageOf(err));
+    if (same()) refused(changed ? 'keys changed. try again' : messageOf(err), undefined, show);
     return 'failed';
   }
 }
 
 export async function acceptShield(name: string): Promise<boolean> {
-  const myId = store.get(myIdAtom);
-  const same = () => store.get(myIdAtom) === myId;
-  const first = await toggleShield(name, true);
+  const same = accountStays();
+  const from = keyChanges;
+  const show = (words: string) => {
+    if (store.get(dmActiveAtom) === name) showDmNotice(words);
+  };
+  const first = await toggleShield(name, true, show);
   if (first !== 'nudge' || !same()) return first === 'ok';
   try {
     const them = await api.shieldKeysOf(name, KEY_WAIT_MS);
@@ -150,19 +170,19 @@ export async function acceptShield(name: string): Promise<boolean> {
       refused(NO_PEER_KEY, name);
       return false;
     }
-    const { pin, verified } = await pinPeer(key);
+    const { verified } = await pinKey(key);
     if (!same()) return false;
-    const changed = pin === 'changed';
+    const changed = (keyChangedAt.get(key.userId) ?? 0) > from;
     patchThread(name, { keys: { me: store.get(dmThreadsAtom)[name]?.keys?.me ?? null, them }, verified, ...(changed ? { keysChanged: true } : {}) });
     if (changed) {
-      refused(CHECK_CODE);
+      refused(CHECK_CODE, undefined, show);
       return false;
     }
   } catch (err) {
-    if (same()) refused(err instanceof ApiError && err.status === 404 ? NO_PEER_KEY : messageOf(err), name);
+    if (same()) refused(err instanceof ApiError && err.status === 404 ? NO_PEER_KEY : messageOf(err), name, show);
     return false;
   }
-  const again = await toggleShield(name, true);
+  const again = await toggleShield(name, true, show);
   if (again === 'nudge' && same()) refused(NO_PEER_KEY, name);
   return again === 'ok';
 }
@@ -173,7 +193,7 @@ async function peerKeyFor(name: string): Promise<PublicKey | 'changed' | null> {
   const them = (await api.dmThread(name)).keys?.them;
   const key = them ? fromWire(them) : null;
   if (!key || key.userId !== them?.user_id) return null;
-  return (await pinPeer(key)).pin === 'changed' ? 'changed' : key;
+  return (await pinKey(key)).pin === 'changed' ? 'changed' : key;
 }
 
 export async function shieldOff(name: string): Promise<string | null> {
@@ -210,8 +230,9 @@ export async function checkPeerKey(name: string, them: ShieldKey | null) {
     patchThread(name, { keys: { me: keys?.me ?? null, them: null } });
     return;
   }
-  const pinned = await pinPeer(key).catch(() => null);
-  if (!pinned) return;
+  const same = accountStays();
+  const pinned = await pinKey(key).catch(() => null);
+  if (!pinned || !same()) return;
   patchThread(name, { verified: pinned.verified, ...(pinned.pin === 'changed' ? { keysChanged: true } : {}) });
 }
 
