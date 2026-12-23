@@ -1,4 +1,4 @@
-import { type AboutBlock, biggest } from './about-blocks.ts';
+import { type AboutBlock, biggest, rescaled, type Round, sizeIn } from './about-blocks.ts';
 
 export type Taller = ReadonlyMap<string, number>;
 
@@ -33,4 +33,31 @@ export function split(taller: Taller, mine: ReadonlySet<string>): { saved: Talle
 
 export function onlyMoves(part: Partial<AboutBlock>): boolean {
   return Object.keys(part).every((key) => key === 'col' || key === 'row');
+}
+
+const ROUNDS: Round[] = [
+  { w: Math.round, h: Math.round },
+  { w: Math.round, h: Math.floor },
+  { w: Math.floor, h: Math.floor }
+];
+
+function whole(list: AboutBlock[], from: number, to: number, round?: Round): AboutBlock[] | null {
+  const blocks = rescaled(list, from, to, round);
+  const at = new Map(blocks.map((b) => [b.id, b]));
+  const kept = list.every((b) => {
+    const now = at.get(b.id);
+    const { w, h } = sizeIn(b, from, to, round);
+    return now !== undefined && now.w === w && now.h === h;
+  });
+  return kept ? blocks : null;
+}
+
+export function regridded(saved: AboutBlock[], drawn: AboutBlock[], from: number, to: number): { blocks: AboutBlock[]; fitted: boolean } {
+  const fitted = whole(drawn, from, to);
+  if (fitted) return { blocks: fitted, fitted: true };
+  for (const round of ROUNDS) {
+    const blocks = whole(saved, from, to, round);
+    if (blocks) return { blocks, fitted: false };
+  }
+  return { blocks: rescaled(saved, from, to), fitted: false };
 }
