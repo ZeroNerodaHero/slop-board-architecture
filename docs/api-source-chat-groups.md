@@ -1502,6 +1502,16 @@ The disconnect is sent whatever `voiceof` says. The voice server drops their pee
 their seat leaves the room here at once rather than at its `left`. Never fails the caller:
 a voice server that does not answer is a warning, and the seat goes from the room anyway.
 
+`pub`: `ask_drop`: asks an api to take `user` out of voice in `server`, from a process with no
+VOICE_SECRET: the word filter's timeout and ban (group_automod.rs `punish`), which run in the
+chat process. Puts a `DropAsk` on the redis list `DROPS`. A redis that refuses it is a warning.
+
+`pub`: `hear_drops`: every api instance waits on `DROPS` and carries out what it takes
+(`drop_asked`). Never runs while voice is off.
+
+`async fn came_back`: Whether the seat is newer than the order and its holder may be in the channel
+again: an order that waited for an api does not end the call of someone whose timeout is over.
+
 `const VOICE_MOD`: The powers that moderate voice: kick (docs/groups.md) or the voice power, which says so.
 
 `async fn server_mute`: `POST /api/groups/:group/voice-mute {name, muted}`: a moderator's mute on `name`'s mic in this
