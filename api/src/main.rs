@@ -17,6 +17,7 @@ mod chat_audio;
 mod chat_images;
 mod chat_media_sweep;
 mod chat_videos;
+mod db_pool;
 mod debug;
 mod deploy_log;
 mod dm_calls;
@@ -115,7 +116,7 @@ use axum::{Json, Router};
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
+use sqlx::postgres::{PgConnectOptions, PgPool};
 use sqlx::ConnectOptions;
 use tokio::time::sleep;
 
@@ -445,7 +446,7 @@ fn routes(state: AppState) -> Router {
 }
 
 async fn connect_postgres(url: &str) -> PgPool {
-    let options = PgPoolOptions::new()
+    let options = db_pool::options()
         .max_connections(8)
         .acquire_timeout(Duration::from_secs(5));
     let connect: PgConnectOptions = url.parse().expect("bad DATABASE_URL");

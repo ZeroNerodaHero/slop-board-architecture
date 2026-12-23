@@ -940,7 +940,7 @@ pub(crate) mod tests {
 
     pub(crate) async fn test_db() -> PgPool {
         let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL: the postgres to run this against");
-        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect(&url).await.expect("connect");
+        let pool = crate::db_pool::options().max_connections(2).connect(&url).await.expect("connect");
         crate::schema::ensure(&pool).await.expect("schema");
         pool
     }

@@ -226,7 +226,8 @@ line must be the room's to put one on (`history::line_at`, the reply's check: re
 kept rows), never to take one off. A change goes into the room's reactions stream, and every
 reader of the room fans it out; one that was so already says nothing. `Err` is what the socket hears.
 
-`const NOTIFY_LIMIT`: The inbox rows for a channel's line are written within this long, or not at all.
+`const NOTIFY_LIMIT`: The inbox rows for a channel's line are written within this long, or not at all. Two seconds longer than
+`notify::CHAT_ROWS_LIMIT`, the limit those rows keep themselves.
 
 `fn notify_line`: The inbox rows for a line in a server's channel (notify.rs `channel_line`), once redis has it:
 one unread row a channel for every other member who keeps the kind and has not muted the

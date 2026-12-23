@@ -5,6 +5,7 @@ mod blog;
 mod boards;
 mod cache;
 mod cap;
+mod db_pool;
 mod github;
 mod group;
 mod ipmod;
@@ -28,7 +29,6 @@ use axum::{Json, Router};
 use redis::aio::ConnectionManager;
 use serde::Deserialize;
 use serde_json::json;
-use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 
 use crate::accounts::{Level, Site, NO_ACCESS};
@@ -289,8 +289,8 @@ async fn main() {
     let audit_path = PathBuf::from(env::var("ADMIN_AUDIT_FILE").unwrap_or_else(|_| "/var/lib/admin-audit/actions.jsonl".into()));
     let rw_url = env::var("ADMIN_RW_DATABASE_URL").expect("ADMIN_RW_DATABASE_URL");
     let groups_per_owner = cap::default_from(env::var("GROUPS_PER_OWNER").ok().as_deref());
-    let db = PgPoolOptions::new().max_connections(4).connect(&db_url).await.expect("connect to postgres");
-    let rw = PgPoolOptions::new().max_connections(1).connect_lazy(&rw_url).expect("admin_rw url");
+    let db = db_pool::options().max_connections(4).connect(&db_url).await.expect("connect to postgres");
+    let rw = db_pool::options().max_connections(1).connect_lazy(&rw_url).expect("admin_rw url");
     let client = redis::Client::open(redis_url).expect("redis url");
     let redis = ConnectionManager::new(client).await.expect("connect to redis");
     accounts::warm();
@@ -363,7 +363,7 @@ async fn cli(args: &[String]) -> i32 {
         eprintln!("no DATABASE_URL");
         return 2;
     };
-    let (rw, ro) = match (PgPoolOptions::new().max_connections(1).connect(&rw_url).await, PgPoolOptions::new().max_connections(1).connect(&ro_url).await) {
+    let (rw, ro) = match (db_pool::options().max_connections(1).connect(&rw_url).await, db_pool::options().max_connections(1).connect(&ro_url).await) {
         (Ok(rw), Ok(ro)) => (rw, ro),
         (Err(e), _) | (_, Err(e)) => {
             eprintln!("could not reach the database: {e}");
@@ -393,7 +393,7 @@ pub(crate) fn test_app() -> (App, PathBuf) {
     let dir = env::temp_dir().join(format!("admin-test-{}", github::random_hex()));
     std::fs::create_dir_all(&dir).unwrap();
     let nowhere = "postgres://pl-nobody@127.0.0.1:1/pl-none";
-    let db = PgPoolOptions::new().max_connections(1).connect_lazy(nowhere).unwrap();
+    let db = db_pool::options().max_connections(1).connect_lazy(nowhere).unwrap();
     let redis = ConnectionManager::new_lazy_with_config(redis::Client::open("redis://127.0.0.1:1").unwrap(), redis::aio::ConnectionManagerConfig::new()).unwrap();
     let kv = github::Kv::memory();
     let login = Login::from_vars(Some(format!("pl-user-{}", &github::random_hex()[..8])), Some(github::random_hex()));
@@ -448,7 +448,7 @@ mod tests {
 
     #[tokio::test]
     async fn health_is_503_when_the_database_is_gone() {
-        let db = PgPoolOptions::new().max_connections(4).connect_lazy("postgres://pl-nobody@127.0.0.1:1/pl-none").unwrap();
+        let db = db_pool::options().max_connections(4).connect_lazy("postgres://pl-nobody@127.0.0.1:1/pl-none").unwrap();
         let (status, body, took) = ask_health(db).await;
         assert_eq!(status, 503, "{body}");
         assert!(took < Duration::from_millis(2500), "{took:?}");
@@ -458,7 +458,7 @@ mod tests {
     async fn health_is_503_when_the_database_accepts_but_never_answers() {
         let held = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("postgres://pl-nobody@{}/pl-none", held.local_addr().unwrap());
-        let (status, body, took) = ask_health(PgPoolOptions::new().max_connections(4).connect_lazy(&url).unwrap()).await;
+        let (status, body, took) = ask_health(db_pool::options().max_connections(4).connect_lazy(&url).unwrap()).await;
         assert_eq!(status, 503, "{body}");
         assert!(took < Duration::from_millis(2500), "{took:?}");
     }
@@ -467,7 +467,7 @@ mod tests {
     #[ignore]
     async fn health_is_ok_with_a_database() {
         let url = env::var("TEST_DATABASE_URL").unwrap();
-        let (status, body, _) = ask_health(PgPoolOptions::new().max_connections(4).connect_lazy(&url).unwrap()).await;
+        let (status, body, _) = ask_health(db_pool::options().max_connections(4).connect_lazy(&url).unwrap()).await;
         assert_eq!((status, body.as_str()), (200, "ok"));
     }
 

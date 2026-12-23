@@ -10,7 +10,7 @@ use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use sqlx::postgres::{PgPool, PgPoolOptions};
+use sqlx::postgres::PgPool;
 use sqlx::Executor;
 use uuid::Uuid;
 
@@ -59,7 +59,7 @@ pub(crate) async fn connect(main: &PgPool, url: &str) -> Option<PgPool> {
         log::info!("no DEBUG_DATABASE_URL: error reports go to the log only");
         return None;
     }
-    let pool = PgPoolOptions::new()
+    let pool = crate::db_pool::options()
         .max_connections(2)
         .acquire_timeout(Duration::from_secs(1))
         .connect_lazy(url)

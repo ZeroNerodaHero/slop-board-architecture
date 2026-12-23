@@ -1836,7 +1836,7 @@ pub(crate) async fn react(s: &ChatState, room: &str, server: &str, w: &Who, id: 
     Ok(())
 }
 
-const NOTIFY_LIMIT: Duration = Duration::from_secs(5);
+const NOTIFY_LIMIT: Duration = crate::notify::CHAT_ROWS_LIMIT.saturating_add(Duration::from_secs(2));
 
 fn notify_line(s: &ChatState, server: &str, room: &str, actor: Uuid, text: &str, mentions: Vec<String>) {
     let Some(channel) = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')) else { return };

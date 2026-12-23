@@ -1,3 +1,4 @@
+mod db_pool;
 mod md;
 mod media;
 mod posts;
@@ -14,7 +15,6 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::Router;
-use sqlx::postgres::PgPoolOptions;
 
 #[derive(Clone)]
 pub struct App {
@@ -37,11 +37,11 @@ async fn health(State(app): State<App>) -> (StatusCode, &'static str) {
 }
 
 fn serving_pool(url: &str) -> sqlx::PgPool {
-    PgPoolOptions::new().max_connections(8).acquire_timeout(DB_WAIT).connect_lazy(url).expect("DATABASE_URL")
+    db_pool::options().max_connections(8).acquire_timeout(DB_WAIT).connect_lazy(url).expect("DATABASE_URL")
 }
 
 async fn open_db(url: &str) -> sqlx::PgPool {
-    let starting = PgPoolOptions::new().max_connections(1).connect(url).await.expect("postgres");
+    let starting = db_pool::options().max_connections(1).connect(url).await.expect("postgres");
     schema::ensure(&starting).await.expect("migrations");
     starting.close().await;
     serving_pool(url)
@@ -50,7 +50,7 @@ async fn open_db(url: &str) -> sqlx::PgPool {
 #[cfg(test)]
 pub fn test_app() -> App {
     App {
-        db: PgPoolOptions::new().connect_lazy("postgres://localhost/blog").unwrap(),
+        db: db_pool::options().connect_lazy("postgres://localhost/blog").unwrap(),
         s3: s3::test_store(),
         admin_token: "key".into(),
         public_url: "https://blog.test".into(),
