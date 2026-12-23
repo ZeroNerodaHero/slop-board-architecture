@@ -43,7 +43,7 @@ the default suite is listed in `scripts/test.sh`: auth, groups, follows, dms, no
 
 `fleet/release-record-test.sh` runs `deploy.sh`'s release record against a fake docker: an edge `frontend api` deploy checks only `frontend`, `fleet` and `agent`, the row goes through `fleet` on the edge and `api` on a hub with the tag's commit, a duplicate adds nothing, a failed or hung record is loud and leaves the deploy good, and `deploy.sh release v<n>` records alone. No docker needed.
 
-`fleet/workflow-timeouts-test.sh` reads every file in `.github/workflows` and fails on a job without its own `timeout-minutes` under GitHub's 6-hour default, so a hung job cannot hold its queue all day. It needs ruby and nothing else.
+`fleet/workflow-timeouts-test.sh` reads every file in `.github/workflows` and fails on a job without its own `timeout-minutes` under GitHub's 6-hour default, so a hung job cannot hold its queue all day. It also fails on a `cache-to` without a short `timeout` and `ignore-error=true`, on one that shares its build with the push, and on one that no `timeout` command stops, and it runs the two upload steps of `images.yml` against a fake docker whose cache hangs or fails: the images still go out, and each upload repeats the build that was pushed. It needs ruby and `timeout`, no docker.
 
 `fleet/old-rerun-test.sh` takes the release job's steps out of `.github/workflows/images.yml` and runs them against a throwaway git remote and a fake registry: normal merges, two quick merges and the merge after a cancelled run release as before, a re-run of an old run publishes nothing and says why, and the release job waits when an image job failed or timed out. It needs git, ruby and bash 4 or newer (`STEP_BASH=<path>` names one on a mac).
 
