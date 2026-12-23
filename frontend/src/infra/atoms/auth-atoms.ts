@@ -354,6 +354,7 @@ export function newLogin(): Promise<void> {
 function signedIn(name: string) {
   tellLogin('in');
   turn += 1;
+  store.set(myIdAtom, null);
   known = null;
   forgetMisses();
   store.set(meAtom, name);

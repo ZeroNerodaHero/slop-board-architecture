@@ -759,6 +759,40 @@ test('an editor opened before the account id is known never writes over the kept
   assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'mine']);
 });
 
+test('an editor opened right after another account logs in never takes the edit of the account before', async () => {
+  live = doc();
+  const { tab, e } = await failedEdit('secret');
+  assert.deepEqual(keptIds(), [['about-kept:id-ann:', ['secret']]]);
+  const real = globalThis.fetch;
+  let release = () => undefined as void;
+  const gate = new Promise<void>((go) => (release = go));
+  try {
+    globalThis.fetch = ((url: string, init?: RequestInit) => (url === '/api/me' ? Promise.resolve(says({ error: 'busy' }, 503)) : real(url, init))) as typeof fetch;
+    await tab.auth.reloadMe();
+    e.close();
+    cookie = BOB;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url === '/api/me') await gate;
+      return real(url, init);
+    }) as typeof fetch;
+    assert.equal(await tab.auth.login('bob', 'password'), true);
+    const opened = tab.edit('bob');
+    await settle();
+    assert.equal(puts().length, 0);
+    assert.equal(keptIds().length, 1);
+    release();
+    const bob = await opened;
+    assert.deepEqual(bob.desk.latest.current, []);
+    assert.equal(bob.desk.changed, false);
+    assert.equal(puts().length, 0);
+    assert.equal(draft, null);
+    assert.deepEqual(keptIds(), []);
+  } finally {
+    release();
+    globalThis.fetch = real;
+  }
+});
+
 test('a clock that was ahead does not cost the edit', async () => {
   await failedEdit('a', 'mine');
   const kept = JSON.parse(disk.get('about-kept:id-ann:')!) as object;
