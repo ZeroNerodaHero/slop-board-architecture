@@ -20,6 +20,15 @@ browser ─ Cloudflare (blog CNAME, proxied) ─ edge caddy ─ wg ─ data node
 
 The **blog** tab on admin.nodentity.xyz (editors only): list, Markdown editor with side preview, toolbar, autosave, image upload (file, drag, paste). It calls `/api/blog/*` on admin-api, which proxies to `blog-api` with `BLOG_ADMIN_TOKEN`.
 
+How the editor keeps text (`admin/web/src/blog-saves.ts`, tests in `admin/web/tests/`):
+
+- Each post has one line of requests: read, save, publish, delete. A save waits for the one before it and then sends the newest text, also after a failure or after 60 s without an answer (admin-api gives up on `blog-api` after 30 s).
+- Opening a post reads it again (10 s at most). Fields the author already changed stay, the others follow the server. Saves wait for that read.
+- Publish sends unsaved text first, and does not publish when that save fails.
+- Leaving a post or the blog tab saves at once. Hiding or closing the page, and logging out, replace a running older save with the newest text. Up to 60 KB of it outlives the page (`keepalive`); a longer text may not arrive when the page closes at that moment.
+- Text that could not be saved stays in the memory of the page, for the same account only, and is back when the post is opened again. It is sent by itself only if nobody changed the same field since.
+- Two people with the same post open still overwrite each other: the server does not check what a save started from.
+
 Env on **admin** and **blog** must share the same `BLOG_ADMIN_TOKEN`. On admin-api set `BLOG_API_URL=http://blog-api:4800` when both stacks run on the same Docker network.
 
 ## deploy (current box)
