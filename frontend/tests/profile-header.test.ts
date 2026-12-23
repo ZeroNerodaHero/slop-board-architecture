@@ -26,7 +26,7 @@ test('the header keeps one height and reserves its slots', () => {
 
 test('only your own profile has edit about, and focus returns to it', () => {
   assert.match(header, /\{mine && !editing && <EditButton/);
-  assert.match(header, /if \(focus\) ref\.current\?\.focus\(\)/);
+  assert.match(header, /if \(focus\) ref\.current\?\.focus\(\{ preventScroll: true \}\)/);
 });
 
 test('a draft in the header is an outline on publish, with its word kept for screen readers', () => {
