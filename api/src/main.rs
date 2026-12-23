@@ -291,7 +291,7 @@ async fn health(State(s): State<AppState>) -> Response {
             }
         },
         debug::dropped(&s),
-        async { tokio::time::timeout(OPTIONAL_PROBE, s3::ready(&s.s3)).await.unwrap_or(false) },
+        s3::ready(&s.s3),
         async { tokio::time::timeout(OPTIONAL_PROBE, emotes::total(&s.db)).await.ok().flatten() },
         release::pages_published(),
     );
@@ -753,7 +753,11 @@ async fn run_role() {
     vpn::start(state.db.clone(), &redis_url);
     tokio::spawn(chat_media_sweep::sweep(state.clone()));
     tokio::spawn(trending::refresh_loop(state.clone()));
-    unfurl::spawn_worker(state.clone(), redis_url.clone());
+    let links = state.clone();
+    tokio::spawn(async move {
+        s3::wait(&links.s3, Duration::from_secs(30)).await;
+        unfurl::spawn_worker(links, redis_url);
+    });
     axum::serve(listener, router(state))
         .with_graceful_shutdown(drain_on_signal())
         .await

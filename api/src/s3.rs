@@ -1,8 +1,11 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
+use tokio::sync::oneshot;
 
 use crate::OPTIONAL_PROBE;
 
@@ -10,6 +13,10 @@ const LOCAL_ENDPOINT: &str = "http://s3:8333";
 const LOCAL_ACCESS_KEY: &str = "nodentity";
 const LOCAL_SECRET_KEY: &str = "nodentity-s3";
 const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const CONNECT_WITHIN: Duration = Duration::from_secs(3);
+const START_WITHIN: Duration = Duration::from_secs(5);
+const TRY_EVERY: Duration = Duration::from_secs(2);
+const HEALTH_PROBE: Duration = Duration::from_millis(1250);
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -23,6 +30,12 @@ pub(crate) struct Store {
     secret_key: String,
     path_style: bool,
     local: bool,
+    found: Arc<AtomicBool>,
+}
+
+enum Miss {
+    NoAnswer(String),
+    NotYet(String),
 }
 
 struct Target {
@@ -44,6 +57,7 @@ pub(crate) fn from_env() -> Result<Store, String> {
     }
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
+        .connect_timeout(CONNECT_WITHIN)
         .build()
         .expect("http client");
     Ok(Store {
@@ -55,6 +69,7 @@ pub(crate) fn from_env() -> Result<Store, String> {
         secret_key: config.secret_key,
         path_style: config.path_style,
         local: config.local,
+        found: Arc::new(AtomicBool::new(!config.local)),
     })
 }
 
@@ -142,24 +157,12 @@ pub(crate) async fn ensure(store: &Store) {
             store.endpoint,
             store.bucket
         );
-        loop {
-            match head_bucket(store).await {
-                Ok(status) if (200..300).contains(&status) => {
-                    log::info!("s3: bucket {} is there", store.bucket);
-                    return;
-                }
-                Ok(404) => match create_bucket(store).await {
-                    Ok(()) => {
-                        log::info!("s3: created bucket {}", store.bucket);
-                        return;
-                    }
-                    Err(e) => log::warn!("s3: could not create bucket {}: {e}", store.bucket),
-                },
-                Ok(status) => log::warn!("s3: bucket {} answered {status}", store.bucket),
-                Err(e) => log::warn!("s3 not ready: {e}"),
-            }
-            tokio::time::sleep(Duration::from_secs(2)).await;
+        let (tell, told) = oneshot::channel();
+        tokio::spawn(set_up(store.clone(), tell));
+        if !matches!(tokio::time::timeout(START_WITHIN, told).await, Ok(Ok(true))) {
+            log::warn!("s3: starting without it. pictures and uploads fail until it answers");
         }
+        return;
     }
     log::info!("s3: {}, bucket {}", store.endpoint, store.bucket);
     match tokio::time::timeout(OPTIONAL_PROBE, head_bucket(store)).await {
@@ -176,8 +179,70 @@ pub(crate) async fn ensure(store: &Store) {
     }
 }
 
+async fn set_up(store: Store, tell: oneshot::Sender<bool>) {
+    let mut tell = Some(tell);
+    let mut said = String::new();
+    loop {
+        let (answered, why) = match find_bucket(&store).await {
+            Ok(how) => {
+                log::info!("s3: {how} {}", store.bucket);
+                if let Some(tell) = tell.take() {
+                    let _ = tell.send(true);
+                }
+                return;
+            }
+            Err(Miss::NotYet(why)) => (true, why),
+            Err(Miss::NoAnswer(why)) => (false, why),
+        };
+        if why != said {
+            log::warn!("{why}");
+            said = why;
+        }
+        if let Some(tell) = tell.take_if(|_| !answered) {
+            let _ = tell.send(false);
+        }
+        tokio::time::sleep(TRY_EVERY).await;
+    }
+}
+
+async fn find_bucket(store: &Store) -> Result<&'static str, Miss> {
+    let how = match head_bucket(store).await {
+        Ok(status) if (200..300).contains(&status) => "found bucket",
+        Ok(404) => match create_bucket(store).await {
+            Ok(()) => "created bucket",
+            Err(e) => return Err(Miss::NotYet(format!("s3: could not create bucket {}: {e}", store.bucket))),
+        },
+        Ok(status) => return Err(Miss::NotYet(format!("s3: bucket {} answered {status}", store.bucket))),
+        Err(e) => return Err(Miss::NoAnswer(format!("s3 not ready: {e}"))),
+    };
+    store.found.store(true, Ordering::Relaxed);
+    Ok(how)
+}
+
 pub(crate) async fn ready(store: &Store) -> bool {
-    matches!(head_bucket(store).await, Ok(status) if (200..300).contains(&status))
+    tokio::time::timeout(HEALTH_PROBE, bucket_answers(store)).await.unwrap_or(false)
+}
+
+async fn bucket_answers(store: &Store) -> bool {
+    let there = matches!(head_bucket(store).await, Ok(status) if (200..300).contains(&status));
+    if there {
+        store.found.store(true, Ordering::Relaxed);
+    }
+    there
+}
+
+pub(crate) async fn wait(store: &Store, most: Duration) {
+    let until = tokio::time::Instant::now() + most;
+    while !store.found.load(Ordering::Relaxed) && tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+fn no_key(store: &Store, found: bool, status: u16) -> Result<bool, String> {
+    if status != 404 || found {
+        return Ok(status == 404);
+    }
+    Err(format!("s3: bucket {} is not there yet", store.bucket))
 }
 
 pub(crate) async fn put(
@@ -200,9 +265,10 @@ pub(crate) async fn put(
 
 pub(crate) async fn get(store: &Store, key: &str) -> Result<Option<Vec<u8>>, String> {
     check_key(key)?;
+    let found = store.found.load(Ordering::Relaxed);
     let res = send(store, "GET", Some(key), b"", None).await?;
     let status = res.status().as_u16();
-    if status == 404 {
+    if no_key(store, found, status)? {
         return Ok(None);
     }
     if (200..300).contains(&status) {
@@ -220,9 +286,10 @@ pub(crate) async fn get(store: &Store, key: &str) -> Result<Option<Vec<u8>>, Str
 
 pub(crate) async fn get_range(store: &Store, key: &str, start: u64, end: u64) -> Result<Option<Vec<u8>>, String> {
     check_key(key)?;
+    let found = store.found.load(Ordering::Relaxed);
     let res = send_with(store, "GET", Some(key), b"", None, Some(format!("bytes={start}-{end}"))).await?;
     let status = res.status().as_u16();
-    if status == 404 {
+    if no_key(store, found, status)? {
         return Ok(None);
     }
     if status == 206 || status == 200 {
@@ -242,9 +309,10 @@ pub(crate) async fn get_range(store: &Store, key: &str, start: u64, end: u64) ->
 
 pub(crate) async fn delete(store: &Store, key: &str) -> Result<(), String> {
     check_key(key)?;
+    let found = store.found.load(Ordering::Relaxed);
     let res = send(store, "DELETE", Some(key), b"", None).await?;
     let status = res.status().as_u16();
-    if status == 404 || (200..300).contains(&status) {
+    if (200..300).contains(&status) || no_key(store, found, status)? {
         return Ok(());
     }
     Err(format!(
@@ -615,6 +683,7 @@ mod tests {
             secret_key: c.secret_key,
             path_style: c.path_style,
             local: c.local,
+            found: Arc::default(),
         };
         let t = store.target(Some("a b/c")).unwrap();
         assert_eq!(t.url, "http://s3:8333/nodentity/a%20b/c");
@@ -645,6 +714,7 @@ mod tests {
             secret_key: c.secret_key,
             path_style: c.path_style,
             local: c.local,
+            found: Arc::default(),
         };
         let t = store.target(Some("dir/file.txt")).unwrap();
         assert_eq!(
@@ -689,10 +759,9 @@ mod tests {
             secret_key: LOCAL_SECRET_KEY.into(),
             path_style: true,
             local: true,
+            found: Arc::default(),
         };
-        if head_bucket(&store).await.unwrap() == 404 {
-            create_bucket(&store).await.unwrap();
-        }
+        assert!(find_bucket(&store).await.is_ok());
         let key = format!("roundtrip-{}", std::process::id());
         put(&store, &key, b"hello", "text/plain").await.unwrap();
         assert_eq!(
@@ -701,5 +770,117 @@ mod tests {
         );
         delete(&store, &key).await.unwrap();
         assert!(get(&store, &key).await.unwrap().is_none());
+    }
+
+    type Buckets = Arc<std::sync::Mutex<Vec<String>>>;
+
+    fn local_store(port: u16) -> Store {
+        let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(10)).build().unwrap();
+        Store {
+            http,
+            endpoint: format!("http://127.0.0.1:{port}"),
+            bucket: "nodentity".into(),
+            region: "us-east-1".into(),
+            access_key: LOCAL_ACCESS_KEY.into(),
+            secret_key: LOCAL_SECRET_KEY.into(),
+            path_style: true,
+            local: true,
+            found: Arc::default(),
+        }
+    }
+
+    fn a_port() -> (std::net::TcpListener, Store) {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let store = local_store(socket.local_addr().unwrap().port());
+        (socket, store)
+    }
+
+    fn hangs_up(socket: &std::net::TcpListener) -> tokio::task::JoinHandle<()> {
+        let listener = tokio::net::TcpListener::from_std(socket.try_clone().unwrap()).unwrap();
+        tokio::spawn(async move { while listener.accept().await.is_ok() {} })
+    }
+
+    fn empty_storage(socket: std::net::TcpListener, slow: Duration) -> (Buckets, tokio::task::JoinHandle<()>) {
+        let made = Buckets::default();
+        let held = made.clone();
+        let answer = move |method: axum::http::Method, uri: axum::http::Uri| {
+            let held = held.clone();
+            async move {
+                tokio::time::sleep(slow).await;
+                let path = uri.path().trim_matches('/').to_owned();
+                let mut held = held.lock().unwrap();
+                let bucket = held.iter().any(|b| b == "nodentity");
+                if method == axum::http::Method::PUT && (bucket || path == "nodentity") {
+                    held.push(path);
+                    return axum::http::StatusCode::OK;
+                }
+                if bucket && held.contains(&path) { axum::http::StatusCode::OK } else { axum::http::StatusCode::NOT_FOUND }
+            }
+        };
+        let listener = tokio::net::TcpListener::from_std(socket).unwrap();
+        let serving = tokio::spawn(async move { axum::serve(listener, axum::Router::new().fallback(answer)).await.unwrap() });
+        (made, serving)
+    }
+
+    #[tokio::test]
+    async fn a_start_without_storage_goes_on_and_picks_it_up_when_it_comes() {
+        let (socket, store) = a_port();
+        let down = hangs_up(&socket);
+        tokio::time::timeout(Duration::from_secs(4), ensure(&store)).await.expect("the start waits for storage, so the api opens no port");
+        assert!(!ready(&store).await, "health says storage is there while it is not");
+        assert!(get(&store, "avatars/a.jpg").await.is_err());
+        down.abort();
+        let _ = down.await;
+        let (made, serving) = empty_storage(socket, Duration::ZERO);
+        for _ in 0..80 {
+            if ready(&store).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(ready(&store).await, "storage is back and nothing picked it up");
+        assert_eq!(*made.lock().unwrap(), ["nodentity"], "the bucket is made once");
+        put(&store, "avatars/a.jpg", b"x", "image/jpeg").await.unwrap();
+        assert!(get(&store, "avatars/a.jpg").await.unwrap().is_some());
+        assert_eq!(get(&store, "avatars/b.jpg").await, Ok(None));
+        serving.abort();
+        let _ = serving.await;
+    }
+
+    #[tokio::test]
+    async fn a_start_with_slow_storage_waits_for_its_bucket() {
+        let (socket, store) = a_port();
+        let (_, serving) = empty_storage(socket, Duration::from_millis(900));
+        ensure(&store).await;
+        put(&store, "avatars/a.jpg", b"x", "image/jpeg").await.expect("the first picture after a start");
+        serving.abort();
+    }
+
+    #[tokio::test]
+    async fn storage_that_never_answers_holds_neither_the_start_nor_health() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let store = local_store(listener.local_addr().unwrap().port());
+        let started = std::time::Instant::now();
+        ensure(&store).await;
+        assert!(started.elapsed() < START_WITHIN + Duration::from_secs(1), "{:?}", started.elapsed());
+        let asked = std::time::Instant::now();
+        assert!(!ready(&store).await);
+        assert!(asked.elapsed() < Duration::from_millis(1400), "fleet gives a health answer 1.5 s: {:?}", asked.elapsed());
+    }
+
+    #[tokio::test]
+    async fn a_missing_bucket_is_not_a_missing_picture() {
+        let (socket, store) = a_port();
+        let (made, serving) = empty_storage(socket, Duration::ZERO);
+        assert!(get(&store, "avatars/a.jpg").await.is_err());
+        assert!(get_range(&store, "avatars/a.jpg", 0, 1).await.is_err());
+        assert!(delete(&store, "avatars/a.jpg").await.is_err(), "a sweep would forget a picture it never deleted");
+        made.lock().unwrap().push("nodentity".into());
+        assert!(get(&store, "avatars/a.jpg").await.is_err(), "storage is still waking up");
+        assert!(ready(&store).await);
+        assert_eq!(get(&store, "avatars/a.jpg").await, Ok(None));
+        assert_eq!(delete(&store, "avatars/a.jpg").await, Ok(()));
+        serving.abort();
     }
 }

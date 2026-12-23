@@ -539,7 +539,7 @@ echo "== node compose file"
 if [ -n "$REAL_DOCKER" ] && "$REAL_DOCKER" compose version >/dev/null 2>&1; then
   printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\nNODE_OPS_TOKEN=t\n' > "$T/compose.env"
   "$REAL_DOCKER" compose -p nodentity --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -f "$ROOT/fleet/node.yml" --env-file "$T/compose.env" config --format json > "$T/config.json"
-  check "api finds s3 on the hub: the api waits for the bucket before it listens, and s3 is the hub's container" python3 -B - "$T/config.json" <<'PY2'
+  check "api finds s3 on the hub: s3 is the hub's container, and without it the node's api has no pictures" python3 -B - "$T/config.json" <<'PY2'
 import json, sys
 svc = json.load(open(sys.argv[1]))["services"]
 hosts = svc["api"].get("extra_hosts") or []

@@ -1235,7 +1235,7 @@ roll_service() {
     fi
     write_replicas "$s"
     "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} "$s-2"
-    if ! wait_instance "$s-2"; then
+    if ! wait_instance "$s-2" || { [ "$s" = api ] && ! hub_done "$(roll_body "$rid" api 2 1 1 done)"; }; then
       "${DOCKER[@]}" compose logs --no-log-prefix --tail 30 "$s-2" 2>/dev/null || true
       "${DOCKER[@]}" rm -f "$s-2" >/dev/null 2>&1 || true
       hub_count "$s" 1 >/dev/null
