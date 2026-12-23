@@ -17,11 +17,11 @@ const AT_ONCE: usize = 2;
 const WAITING_KB: usize = 128 * 1024;
 const SMALL_ONLY_KB: usize = 8 * 1024;
 const OWN_KB: usize = WAITING_KB / 2;
-const SMALL_BYTES: usize = 1024 * 1024;
+pub(crate) const SMALL_BYTES: usize = 1024 * 1024;
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 const ASIDE_WAIT: Duration = Duration::from_secs(10);
 const BUSY: &str = "too many pictures right now, try again";
-const TRY_AGAIN: &str = "try again";
+pub(crate) const TRY_AGAIN: &str = "try again";
 const LOST: &str = "could not read the picture";
 
 static UPLOADS: Line = Line::new(AT_ONCE, WAITING_KB, LONGEST_WAIT);

@@ -2,9 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody, JsonRejection};
-use axum::extract::{DefaultBodyLimit, FromRequest, Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
@@ -21,6 +20,7 @@ use sha2::Sha256;
 use sqlx::{FromRow, Postgres, Row, Transaction};
 use uuid::Uuid;
 
+use crate::arriving::Arriving;
 use crate::auth::{self, Account, Me};
 use crate::board_files;
 use crate::chat::{self, Peaks};
@@ -1783,8 +1783,8 @@ async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
         gate_out(&s, &headers, &ip, turnstile_header(&headers)).await?;
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
-    let body: Result<Bytes, BytesRejection> = crate::timings::received("POST", "/api/board-images", Bytes::from_request(req, &s)).await;
-    let body = match body {
+    let file = Arriving(req).counted(&crate::encoding::sender(poster.account, &ip)).await?;
+    let body = match crate::timings::received("POST", "/api/board-images", file.all()).await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "image too big")),
         Err(_) => return Err(coded(StatusCode::BAD_REQUEST, "bad body", "bad_body")),
@@ -1846,8 +1846,7 @@ async fn upload_audio(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
         gate_out(&s, &headers, &ip, turnstile_header(&headers)).await?;
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
-    let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
-    let body = match body {
+    let body = match Arriving(req).counted(&crate::encoding::sender(poster.account, &ip)).await?.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "voice message too big. 2 mb at most")),
         Err(_) => return Err(coded(StatusCode::BAD_REQUEST, "bad body", "bad_body")),
@@ -3524,6 +3523,7 @@ async fn anon_reveal(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
 
 #[cfg(test)]
 mod tests {
+    use axum::extract::FromRequest;
     use redis::AsyncCommands;
 
     use super::*;

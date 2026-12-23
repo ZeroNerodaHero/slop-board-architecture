@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+use crate::arriving::Arriving;
 use crate::auth::{Account, Me};
 use crate::moderate::{self, UploadKind};
 use crate::shield::{self, Signer};
@@ -426,22 +427,25 @@ struct CheckQuery {
     place: String,
 }
 
-async fn check(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Result<Query<CheckQuery>, QueryRejection>, body: Result<Bytes, BytesRejection>) -> Result<Response, ApiError> {
-    let me = shield::gate(&s, me, s.shield.media)?;
-    let Query(q) = q?;
-    let kind = q.kind.as_deref().and_then(BlobKind::checked_by_query).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "bad kind"))?;
-    checked(&s, &me, &headers, kind, &q.place, body).await
+async fn check(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Result<Query<CheckQuery>, QueryRejection>, mut file: Arriving) -> Result<Response, ApiError> {
+    let allowed = async {
+        let me = shield::gate(&s, me, s.shield.media)?;
+        let Query(q) = q?;
+        let kind = q.kind.as_deref().and_then(BlobKind::checked_by_query).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "bad kind"))?;
+        Ok((me, q.place, kind))
+    };
+    let (me, place, kind) = file.once(allowed).await?;
+    checked(&s, &me, &headers, kind, &place, file).await
 }
 
-async fn check_video(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Result<Query<CheckQuery>, QueryRejection>, body: Result<Bytes, BytesRejection>) -> Result<Response, ApiError> {
-    let me = shield::gate(&s, me, s.shield.media)?;
-    let Query(q) = q?;
-    checked(&s, &me, &headers, BlobKind::Video, &q.place, body).await
+async fn check_video(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Result<Query<CheckQuery>, QueryRejection>, mut file: Arriving) -> Result<Response, ApiError> {
+    let (me, place) = file.once(async { Ok((shield::gate(&s, me, s.shield.media)?, q?.0.place)) }).await?;
+    checked(&s, &me, &headers, BlobKind::Video, &place, file).await
 }
 
-async fn checked(s: &AppState, me: &Account, headers: &HeaderMap, kind: BlobKind, place: &str, body: Result<Bytes, BytesRejection>) -> Result<Response, ApiError> {
-    let signer = s.shield.signer.as_ref().ok_or_else(shield::not_found)?;
-    let body = body_of(kind, body)?;
+async fn checked(s: &AppState, me: &Account, headers: &HeaderMap, kind: BlobKind, place: &str, mut file: Arriving) -> Result<Response, ApiError> {
+    let signer = file.once(async { s.shield.signer.as_ref().ok_or_else(shield::not_found) }).await?;
+    let body = body_of(kind, file.counted(&me.id.to_string()).await?.all().await)?;
     let len = body.len();
     let place = resolve_place(s, me, place).await?;
     let ip = crate::ratelimit::forwarded_ip(headers);
@@ -525,15 +529,19 @@ struct BlobQuery {
     token: String,
 }
 
-async fn put_blob(State(s): State<AppState>, Me(me): Me, q: Result<Query<BlobQuery>, QueryRejection>, body: Result<Bytes, BytesRejection>) -> Result<Response, ApiError> {
-    let me = shield::gate(&s, me, s.shield.media)?;
-    let Query(q) = q?;
-    let id = Uuid::parse_str(q.id.trim()).ok().filter(|id| !id.is_nil()).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "bad id"))?;
-    let tid = q.token.trim();
-    if B64U.decode(tid).map(|t| t.len()) != Ok(16) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, NO_TICKET));
-    }
-    let body = match body {
+async fn put_blob(State(s): State<AppState>, Me(me): Me, q: Result<Query<BlobQuery>, QueryRejection>, mut file: Arriving) -> Result<Response, ApiError> {
+    let allowed = async {
+        let me = shield::gate(&s, me, s.shield.media)?;
+        let Query(q) = q?;
+        let id = Uuid::parse_str(q.id.trim()).ok().filter(|id| !id.is_nil()).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "bad id"))?;
+        if B64U.decode(q.token.trim()).map(|t| t.len()) != Ok(16) {
+            return Err(ApiError::new(StatusCode::BAD_REQUEST, NO_TICKET));
+        }
+        Ok((me, id, q.token))
+    };
+    let (me, id, token) = file.once(allowed).await?;
+    let tid = token.trim();
+    let body = match file.counted(&me.id.to_string()).await?.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, WRONG_SIZE)),
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),

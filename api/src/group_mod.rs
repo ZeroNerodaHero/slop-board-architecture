@@ -11,6 +11,7 @@ use image::{ImageFormat, ImageReader, Limits};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::arriving::Arriving;
 use crate::auth::Me;
 use crate::chat::clean_text;
 use crate::groups;
@@ -2226,11 +2227,16 @@ async fn get_icon(State(s): State<AppState>, Path(group): Path<String>, RawQuery
     crate::media::versioned_cache(read_picture(&s, &group, &icon_key(&group), "icon_at").await, q.as_deref())
 }
 
-async fn put_icon(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> ApiResult {
+async fn owner_of(s: &AppState, me: Option<crate::auth::Account>, group: &str) -> Result<(crate::auth::Account, String), ApiError> {
     let who = me.ok_or_else(login)?;
-    let group = server(&s.db, &group).await?;
-    need_owner(&s, who.id, &group).await?;
-    let body = picked(body, MAX_ICON, crate::pictures::Fit::Square(ICON_SIDE), MAX_STORED_ANIMATED_ICON_BYTES)?;
+    let group = server(&s.db, group).await?;
+    need_owner(s, who.id, &group).await?;
+    Ok((who, group))
+}
+
+async fn put_icon(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: HeaderMap, mut file: Arriving) -> ApiResult {
+    let (who, group) = file.once(owner_of(&s, me, &group)).await?;
+    let body = picked(file.counted(&who.id.to_string()).await?.all().await, MAX_ICON, crate::pictures::Fit::Square(ICON_SIDE), MAX_STORED_ANIMATED_ICON_BYTES)?;
     let version = write_picture(&s, who, &headers, crate::moderate::UploadKind::GroupIcon, &group, &icon_key(&group), "icon_at", body).await?;
     groups::tell(&s, &group, "icon", json!({ "icon": version })).await;
     Ok(Json(json!({ "icon": version })))
@@ -2420,11 +2426,9 @@ async fn get_banner(State(s): State<AppState>, Path(group): Path<String>, RawQue
     }
 }
 
-async fn put_banner(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> ApiResult {
-    let who = me.ok_or_else(login)?;
-    let group = server(&s.db, &group).await?;
-    need_owner(&s, who.id, &group).await?;
-    let body = picked(body, MAX_BANNER, crate::pictures::Fit::Cover(ANIMATED_BANNER.0, ANIMATED_BANNER.1), MAX_STORED_ANIMATED_BANNER_BYTES)?;
+async fn put_banner(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: HeaderMap, mut file: Arriving) -> ApiResult {
+    let (who, group) = file.once(owner_of(&s, me, &group)).await?;
+    let body = picked(file.counted(&who.id.to_string()).await?.all().await, MAX_BANNER, crate::pictures::Fit::Cover(ANIMATED_BANNER.0, ANIMATED_BANNER.1), MAX_STORED_ANIMATED_BANNER_BYTES)?;
     let before = banner_version(&s.db, &group).await?;
     let version = write_picture(&s, who, &headers, crate::moderate::UploadKind::GroupBanner, &group, &banner_key(&group), "banner_at", body).await?;
     for old in before.into_iter().chain([version]) {
