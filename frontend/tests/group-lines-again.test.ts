@@ -269,6 +269,19 @@ test('a page whose group did not load either stops asking for lines nobody can s
   assert.equal(asks.length, 1)
 })
 
+test('the group and its lines both fail once: both are asked for once more and shown', async () => {
+  failure = down
+  roomFailure = down
+  await enter()
+  failure = null
+  roomFailure = null
+  await pass(3_000)
+  assert.equal(store.get(roomErrorAtom), '')
+  assert.deepEqual(texts(), ['line 1', 'line 2', 'line 3'])
+  await pass(120_000)
+  assert.equal(asks.length, 2)
+})
+
 test('a line said while the lines are missing stays, and the older ones land above it', async () => {
   failure = down
   await enter()

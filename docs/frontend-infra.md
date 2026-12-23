@@ -179,7 +179,11 @@ stored (`replayChanges` in `room-changes.ts`, which also holds what each fact do
 `withGroupChange`). What a fact alone cannot settle (`mustAsk`: the login's own membership or
 roles, a role's channels, a group opened or closed to an outsider, a long list in a new order)
 asks the room once more after the answer landed, however many such facts came. An answer older
-than one that already landed, or for the account before, is dropped. An ask for the lines that
+than one that already landed, or for the account before, is dropped. A first ask for the room that
+fails (cut, 429, 5xx) shows its error words and is asked again the way the lines are (below), while
+nothing else for the room is running; a 4xx is an answer and is left alone. While it is unsure who is
+logged in (`viewerUnsureAtom`) nothing is asked again and an answer to a second ask is thrown away. Once the room
+is in, lines that had failed or been refused with it are asked for again. An ask for the lines that
 fails (cut,
 429, 5xx) is not an empty channel: the chat keeps its loading look and `ask-again.ts` asks
 again, after a growing wait with some chance in it (30 s at most), at once when the
