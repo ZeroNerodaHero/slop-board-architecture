@@ -384,8 +384,9 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   board is added or removed or the page is opened again. A picture that fails gives way to the next newest of that board
   (the eight newest are tried), then the strip draws the bury of the thread number. A board whose list failed offers try
   again in the strip. The tile and the strip each keep their own tries (`picture-tries.ts`): failed pictures are asked for once
-  more when the browser is online again, the tab is back in view or a board is tapped, on top of what is drawn, so a drawn picture
-  never goes away for one that fails. The tile, strip and site pictures are asked for once the page starts to come into view (`page-shown.ts`).
+  more when a board is tapped, and at 0, 2, 6 and 15 seconds after the browser is online again or the tab is back in view
+  (`picture-moments.ts`), then not until the next such moment. A try goes on top of what is drawn, so a drawn picture never goes
+  away for one that fails. The tile, strip and site pictures are asked for once the page starts to come into view (`page-shown.ts`).
 - The groups page (`phone-groups.tsx`) is a two-column deck of cards in trending order. A card is two siblings in a column: the
   link that opens the group, then join. Neither is inside or over the other, so a tap can only do one of the two. `joined` is a
   mark, not a control: leaving is done in the group. It still takes its own taps, because a phone gives a tap on a dead area to
