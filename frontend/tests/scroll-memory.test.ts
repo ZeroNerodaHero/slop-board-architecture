@@ -123,3 +123,28 @@ test('back to a page left lower comes back there once it is tall enough', () => 
   tick();
   assert.equal(page.scrollY, 1200);
 });
+
+test('a step to the entry the page is already on keeps the place it is about to return to', () => {
+  page.max = 5000;
+  noteScroll(at('/people', 'long'), 'PUSH');
+  landScroll('long');
+  tick();
+  page.scrollY = 900;
+  noteScroll(at('/news', 'news'), 'PUSH');
+  landScroll('news');
+  tick();
+  assert.equal(page.scrollY, 0);
+  noteScroll(at('/people', 'long'), 'POP');
+  noteScroll(at('/people', 'long'), 'POP');
+  landScroll('long');
+  tick();
+  assert.equal(page.scrollY, 900);
+});
+
+test('a step to the same entry after the page has landed does not move it again', () => {
+  page.scrollY = 1400;
+  noteScroll(at('/people', 'long'), 'POP');
+  landScroll('long');
+  tick();
+  assert.equal(page.scrollY, 1400);
+});
