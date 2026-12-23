@@ -7,6 +7,7 @@ use axum::Json;
 use rand::RngCore;
 use serde_json::json;
 
+use crate::clean;
 use crate::posts::ApiError;
 use crate::s3::{self, Store};
 use crate::App;
@@ -61,6 +62,7 @@ pub async fn upload(State(app): State<App>, headers: HeaderMap, body: axum::body
     rand::thread_rng().fill_bytes(&mut raw);
     let name = hex(&raw);
     let key = format!("{name}.{ext}");
+    let body = clean::clean(&body, mime);
     s3::put(&app.s3, &key, &body, mime).await.map_err(|e| {
         log::error!("s3 put: {e}");
         ApiError::Busy
@@ -137,11 +139,15 @@ mod tests {
     }
 
     async fn spawn_upload_server() -> String {
+        spawn_upload_server_with(s3::from_env().unwrap()).await
+    }
+
+    async fn spawn_upload_server_with(s3: Store) -> String {
         let app = App {
             db: sqlx::postgres::PgPoolOptions::new()
                 .connect_lazy("postgres://blog@127.0.0.1:1/blog")
                 .unwrap(),
-            s3: s3::from_env().unwrap(),
+            s3,
             admin_token: "secret".into(),
             public_url: "http://localhost".into(),
         };
@@ -177,5 +183,28 @@ mod tests {
         assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
         let text = res.text().await.unwrap();
         assert!(text.contains("image too big"), "{text}");
+    }
+
+    async fn spawn_storage() -> (Store, std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>) {
+        let held = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let put = held.clone();
+        let storage = axum::Router::new().fallback(move |body: axum::body::Bytes| async move { put.lock().unwrap().push(body.to_vec()) }).layer(DefaultBodyLimit::disable());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let store = Store::for_test(&format!("http://{}", listener.local_addr().unwrap()));
+        tokio::spawn(async move { axum::serve(listener, storage).await.unwrap() });
+        (store, held)
+    }
+
+    #[tokio::test]
+    async fn an_uploaded_picture_is_saved_clean() {
+        let (store, held) = spawn_storage().await;
+        let url = spawn_upload_server_with(store).await;
+        for sample in crate::clean::tests::samples() {
+            let res = reqwest::Client::new().post(&url).header("x-blog-admin-token", "secret").body(sample.sent).send().await.unwrap();
+            assert_eq!(res.status(), reqwest::StatusCode::OK, "{}", sample.name);
+            let saved = held.lock().unwrap().pop().unwrap();
+            assert!(!crate::clean::tests::noted(&saved), "{}", sample.name);
+            assert!(saved == sample.kept, "{}", sample.name);
+        }
     }
 }

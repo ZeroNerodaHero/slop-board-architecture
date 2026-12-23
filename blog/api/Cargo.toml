@@ -8,6 +8,7 @@ anyhow = "1"
 axum = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
 env_logger = "0.11"
+flate2 = "1"
 hmac = "0.12"
 log = "0.4"
 pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
