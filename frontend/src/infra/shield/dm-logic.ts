@@ -18,6 +18,7 @@ export const MEDIA_REMOVED = 'media removed';
 export const MAX_BLOBS = 14;
 
 export const PRIVATE_PREVIEW = 'private message';
+export const UNLOCK_FIRST = 'unlock private messages first';
 export const NO_MEDIA = 'no media in private chats yet';
 export const KEYS_CHANGED = 'keys changed. tap send again';
 

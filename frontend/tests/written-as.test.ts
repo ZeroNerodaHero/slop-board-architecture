@@ -81,7 +81,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   }
   if (/\/groups\/[^/]+\/messages/.test(path)) return Response.json({})
   if (path.includes('/shield/config')) return Response.json({ enabled: {} })
-  if (!init.method || init.method === 'GET') return Response.json([])
+  if (!init.method || init.method === 'GET') return Response.json(path.startsWith('/api/dm/') ? { lines: [] } : [])
   const body = JSON.parse(String(init.body ?? '{}')) as Frame
   calls.push({ path, body })
   if (body.as !== undefined && body.as !== cookie) return Response.json(CHANGED, { status: 409 })

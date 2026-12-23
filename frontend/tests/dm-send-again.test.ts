@@ -111,7 +111,11 @@ const bodies: { text?: string; images?: string[]; audio?: string; reply?: number
 const spoken: { id: number; from: string; text: string }[] = []
 let lost = false
 let hold: Promise<void> | null = null
+let load: Promise<void> | null = null
+let away = false
 globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+  if (init.method !== 'POST') await load
+  if (away && init.method !== 'POST') throw new TypeError('Failed to fetch')
   if (init.method !== 'POST' || !String(input).startsWith('/api/dm/')) return Response.json({ lines: spoken.map((one) => ({ to: 'bob', at: 1, images: [], reply: null, ...one })) })
   keys.push(new Headers(init.headers).get('idempotency-key'))
   bodies.push(JSON.parse(String(init.body)))
@@ -268,6 +272,42 @@ test('an encrypted direct message keeps its key while left alone, and gets a new
     assert.notEqual(sealedKeys[1], sealedKeys[0])
   }
   flushSync(() => patchShield('bob', { on: false }))
+})
+
+test('a direct message waits in the box until its conversation has loaded', async () => {
+  keys.length = 0
+  let free: () => void = nothing
+  load = new Promise((done) => (free = done))
+  flushSync(() => openDm(person('dot')))
+  type('first words')
+  submit()
+  await new Promise((next) => setTimeout(next, 50))
+  assert.deepEqual([keys.length, box().value, idle()], [0, 'first words', false])
+  free()
+  load = null
+  await until(() => keys.length === 1 && idle())
+  assert.equal(box().value, '')
+  flushSync(() => selectDm('bob'))
+})
+
+test('a direct message whose conversation did not load stays in the box, and trying again sends it', async () => {
+  keys.length = 0
+  bodies.length = 0
+  away = true
+  flushSync(() => openDm(person('eve')))
+  type('kept words')
+  submit()
+  await until(() => idle() && !!store.get(dmNoticeAtom)?.retry)
+  assert.deepEqual([keys.length, box().value], [0, 'kept words'])
+  away = false
+  const { retry } = store.get(dmNoticeAtom)!
+  flushSync(() => selectDm('bob'))
+  flushSync(() => retry!())
+  await until(() => keys.length === 1 && idle())
+  assert.equal(bodies[0]!.text, 'kept words')
+  flushSync(() => selectDm('eve'))
+  assert.equal(box().value, '')
+  flushSync(() => selectDm('bob'))
 })
 
 const picture = (id: string) => ({ key: `key-${id}`, file: new File(['x'], 'x.png'), previewUrl: `blob:${id}`, status: 'ready' as const, id })
