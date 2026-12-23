@@ -34,6 +34,7 @@ const EVENTS_KEPT: usize = 200;
 const ROLL_STALE_SECS: i64 = 600;
 const TAKE_BACK_WITHIN: Duration = Duration::from_secs(20);
 const DONE_WITHIN: Duration = Duration::from_secs(15);
+const STORAGE_ASKS: usize = 3;
 pub(crate) const HUB_MACHINE: &str = "hub";
 const ROLL_PHASES: &[&str] = &["restarting", "removing", "done", "rolled-back"];
 
@@ -254,6 +255,15 @@ pub(crate) struct DrainLease {
     pub(crate) roll: String,
     pub(crate) since: i64,
     pub(crate) until: i64,
+    #[serde(flatten)]
+    pub(crate) before: StorageBefore,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub(crate) struct StorageBefore {
+    pub(crate) had_storage: Option<bool>,
+    pub(crate) only_storage: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -947,7 +957,7 @@ struct Ready {
     storage: bool,
 }
 
-async fn instance_ready(app: &App, url: &str, others: &[String]) -> Ready {
+async fn instance_ready(app: &App, url: &str, others: &[String], before: &StorageBefore) -> Ready {
     let deadline = tokio::time::Instant::now() + DONE_WITHIN;
     let mut seen = Vec::new();
     let mut build = None;
@@ -958,7 +968,8 @@ async fn instance_ready(app: &App, url: &str, others: &[String]) -> Ready {
             build = p.build;
         }
         seen.push(p.ok);
-        storage = storage || (p.ok && (p.storage != Some(false) || !any_has_storage(app, others).await));
+        let had_none = before.had_storage == Some(false);
+        storage = storage || (p.ok && (p.storage != Some(false) || had_none || (!before.only_storage && !any_has_storage(app, others).await)));
         let healthy = passed_twice(&seen);
         if (healthy && storage) || tokio::time::Instant::now() >= deadline {
             return Ready { healthy, build, storage };
@@ -982,21 +993,23 @@ fn other_instances(f: &Fleet, reg: &[Node], cfg: &Config, s: &Svc, url: &str) ->
     hub.chain(nodes).filter(|u| u != url).collect()
 }
 
-async fn holds_last_storage(app: &App, reg: &[Node], machine: &str, r: &RollReq, s: &Svc, url: &str) -> bool {
-    if s.name != "api" {
-        return false;
-    }
-    let others = {
-        let f = app.fleet.lock().await;
-        if f.drains.contains_key(&drain_key(machine, &r.service, r.i)) {
-            return false;
+async fn storage_before(app: &App, url: &str, others: &[String]) -> StorageBefore {
+    let (mut own, mut rest) = (Vec::new(), Vec::new());
+    for ask in 0..STORAGE_ASKS {
+        if ask > 0 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        other_instances(&f, reg, &app.cfg, s, url)
-    };
-    let asks = others.iter().map(|url| probe(&app.http, url, None));
-    let (own, others) = tokio::join!(probe(&app.http, url, None), futures_util::future::join_all(asks));
-    let any = |storage| others.iter().any(|p| p.storage == Some(storage));
-    own.storage == Some(true) && any(false) && !any(true)
+        let asks = others.iter().map(|url| probe(&app.http, url, None));
+        let (mine, theirs) = tokio::join!(probe(&app.http, url, None), futures_util::future::join_all(asks));
+        own.push(mine.storage);
+        rest.extend(theirs.iter().map(|p| p.storage));
+        if own.contains(&Some(true)) && (others.is_empty() || rest.contains(&Some(true))) {
+            break;
+        }
+    }
+    let had = own.contains(&Some(true));
+    let had_none = !had && own.iter().filter(|s| **s == Some(false)).count() > 1;
+    StorageBefore { had_storage: (had || had_none).then_some(had), only_storage: had && rest.contains(&Some(false)) && !rest.contains(&Some(true)) }
 }
 
 async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Response {
@@ -1009,7 +1022,6 @@ async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Re
         Err(r) => return r,
     };
     let Some(s) = svc(&r.service) else { return refuse(StatusCode::BAD_REQUEST, "unknown service") };
-    let t = now();
     let key = format!("{machine}/{}", r.service);
     let url = match ip {
         Some(ip) => match port_of(s.name, r.i) {
@@ -1018,9 +1030,18 @@ async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Re
         },
         None => hub_probe_url(&s, r.i, &app.cfg.hub_probe_hosts),
     };
-    if r.phase == "restarting" && holds_last_storage(app, &reg, machine, &r, &s, &url).await {
-        return (StatusCode::CONFLICT, Json(json!({ "ok": false, "error": format!("draining {} on {machine} would leave no {} with storage", check_key(&r.service, r.i), r.service) }))).into_response();
-    }
+    let to_ask = if r.phase == "restarting" && s.name == "api" {
+        let f = app.fleet.lock().await;
+        let fresh = !f.lost && f.may_drain(&reg, app.cfg.scale_realtime, machine, &r.service, r.i) == Ok(true);
+        fresh.then(|| other_instances(&f, &reg, &app.cfg, &s, &url))
+    } else {
+        None
+    };
+    let before = match to_ask {
+        Some(others) => storage_before(app, &url, &others).await,
+        None => StorageBefore::default(),
+    };
+    let t = now();
     if matches!(r.phase.as_str(), "restarting" | "removing") {
         let mut f = app.fleet.lock().await;
         if f.lost {
@@ -1034,7 +1055,7 @@ async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Re
             }
         };
         if fresh {
-            f.drains.insert(drain_key(machine, &r.service, r.i), DrainLease { machine: machine.to_owned(), service: r.service.clone(), i: r.i, roll: r.roll.clone(), since: t, until: t + LEASE_SECS });
+            f.drains.insert(drain_key(machine, &r.service, r.i), DrainLease { machine: machine.to_owned(), service: r.service.clone(), i: r.i, roll: r.roll.clone(), since: t, until: t + LEASE_SECS, before });
         }
         let roll = f.rolls.entry(key).or_default();
         if roll.id != r.roll || roll.machine.is_empty() {
@@ -1061,8 +1082,14 @@ async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Re
     if !registered {
         return (StatusCode::CONFLICT, Json(json!({ "ok": false, "error": format!("{} isn't registered on {machine}", check_key(&r.service, r.i)) }))).into_response();
     }
-    let others = if r.phase == "done" { other_instances(&*app.fleet.lock().await, &reg, &app.cfg, &s, &url) } else { vec![] };
-    let Ready { healthy, build, storage } = instance_ready(app, &url, &others).await;
+    let (others, before) = if r.phase == "done" {
+        let f = app.fleet.lock().await;
+        let before = f.drains.get(&drain_key(machine, &r.service, r.i)).map(|d| d.before.clone()).unwrap_or_default();
+        (other_instances(&f, &reg, &app.cfg, &s, &url), before)
+    } else {
+        Default::default()
+    };
+    let Ready { healthy, build, storage } = instance_ready(app, &url, &others, &before).await;
     let mut f = app.fleet.lock().await;
     let roll = f.rolls.entry(key).or_default();
     if roll.machine.is_empty() {
@@ -1078,7 +1105,8 @@ async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Re
         return (StatusCode::CONFLICT, Json(json!({ "ok": false, "healthy": false, "error": format!("not healthy within {}s: the drain stays until done or its lease", DONE_WITHIN.as_secs()) }))).into_response();
     }
     if !storage {
-        let why = format!("{} has no storage while another {} has it", check_key(&r.service, r.i), r.service);
+        let name = check_key(&r.service, r.i);
+        let why = if before.only_storage { format!("{name} was the only {} with storage and came back without it", r.service) } else { format!("{name} has no storage while another {} has it", r.service) };
         roll.error = Some(why.clone());
         drop(f);
         save(app).await;
@@ -2100,7 +2128,7 @@ mod tests {
     }
 
     fn lease(f: &mut Fleet, machine: &str, service: &str, i: u8, until: i64) {
-        f.drains.insert(drain_key(machine, service, i), DrainLease { machine: machine.into(), service: service.into(), i, roll: "r1".into(), since: 0, until });
+        f.drains.insert(drain_key(machine, service, i), DrainLease { machine: machine.into(), service: service.into(), i, roll: "r1".into(), since: 0, until, before: StorageBefore::default() });
     }
 
     #[test]
@@ -2500,9 +2528,23 @@ mod tests {
         serde_json::from_value(json!({ "roll": "r1", "service": "api", "i": i, "k": 1, "n": 3, "phase": phase })).unwrap()
     }
 
-    async fn storage_by_port(answers: BTreeMap<u16, Option<bool>>) -> reqwest::Client {
+    type Says = &'static [Option<bool>];
+    type Answers = Arc<std::sync::Mutex<BTreeMap<u16, (Says, usize)>>>;
+
+    const HAS: Says = &[Some(true)];
+    const NONE: Says = &[Some(false)];
+    const SILENT: Says = &[None];
+
+    fn say(answers: &Answers, by_instance: [Says; 3]) {
+        *answers.lock().unwrap() = [4000, 4012, 4013].into_iter().zip(by_instance.map(|says| (says, 0))).collect();
+    }
+
+    async fn storage_by_port(answers: Answers) -> reqwest::Client {
         let answer = move |uri: Uri| {
-            let s3 = answers.get(&uri.port_u16().unwrap_or(80)).copied().flatten();
+            let s3 = answers.lock().unwrap().get_mut(&uri.port_u16().unwrap_or(80)).and_then(|(says, asked)| {
+                *asked += 1;
+                says[(*asked - 1).min(says.len() - 1)]
+            });
             async move { Json(json!({ "ok": true, "s3": s3, "build": "v1" })) }
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2511,36 +2553,129 @@ mod tests {
         reqwest::Client::builder().timeout(PROBE_TIMEOUT).proxy(reqwest::Proxy::http(proxy).unwrap()).build().unwrap()
     }
 
+    async fn three_apis(name: &str, by_instance: [Says; 3]) -> (std::path::PathBuf, App, Answers) {
+        let dir = scratch(&format!("storage-{name}"));
+        let answers = Answers::default();
+        say(&answers, by_instance);
+        let app = edge_app(&dir, Some("0"), storage_by_port(answers.clone()).await);
+        app.fleet.lock().await.nodes.insert("pc1".into(), with_instances(&["api"], &[("api", 3)], &["api", "api-2", "api-3"]));
+        (dir, app, answers)
+    }
+
+    async fn asked(app: &App, i: u8, phase: &str) -> (StatusCode, Value) {
+        let r = roll_step(app, "pc1", Some("node.fake"), step(i, phase)).await;
+        (r.status(), serde_json::from_slice(&axum::body::to_bytes(r.into_body(), MAX_BODY).await.unwrap()).unwrap())
+    }
+
     #[tokio::test]
     async fn a_rolled_api_without_storage_is_refused_only_while_another_has_it() {
         let cases = [
-            ("broken", [Some(true), Some(false), Some(true)], "done", StatusCode::CONFLICT),
-            ("last-old", [Some(false), Some(false), Some(true)], "done", StatusCode::CONFLICT),
-            ("outage", [Some(false), Some(false), Some(false)], "done", StatusCode::OK),
-            ("fine", [Some(true), Some(true), Some(true)], "done", StatusCode::OK),
-            ("others-lost-it", [Some(false), Some(true), Some(false)], "done", StatusCode::OK),
-            ("says-nothing", [Some(true), None, Some(true)], "done", StatusCode::OK),
-            ("back-to-old", [Some(true), Some(false), Some(true)], "rolled-back", StatusCode::OK),
-            ("last-with-it", [Some(false), Some(true), Some(false)], "restarting", StatusCode::CONFLICT),
-            ("one-more-has-it", [Some(false), Some(true), Some(true)], "restarting", StatusCode::OK),
-            ("none-has-it", [Some(false), Some(false), Some(false)], "restarting", StatusCode::OK),
-            ("others-silent", [None, Some(true), None], "restarting", StatusCode::OK),
+            ("broken", [HAS, NONE, HAS], "done", StatusCode::CONFLICT),
+            ("last-old", [NONE, NONE, HAS], "done", StatusCode::CONFLICT),
+            ("outage", [NONE, NONE, NONE], "done", StatusCode::OK),
+            ("fine", [HAS, HAS, HAS], "done", StatusCode::OK),
+            ("others-lost-it", [NONE, HAS, NONE], "done", StatusCode::OK),
+            ("says-nothing", [HAS, SILENT, HAS], "done", StatusCode::OK),
+            ("back-to-old", [HAS, NONE, HAS], "rolled-back", StatusCode::OK),
+            ("last-with-it", [NONE, HAS, NONE], "restarting", StatusCode::OK),
+            ("one-more-has-it", [NONE, HAS, HAS], "restarting", StatusCode::OK),
+            ("none-has-it", [NONE, NONE, NONE], "restarting", StatusCode::OK),
+            ("others-silent", [SILENT, HAS, SILENT], "restarting", StatusCode::OK),
         ];
-        let runs = cases.map(|(name, [one, two, three], phase, want)| async move {
-            let dir = scratch(&format!("storage-{name}"));
-            let http = storage_by_port([(4000, one), (4012, two), (4013, three)].into()).await;
-            let app = edge_app(&dir, Some("0"), http);
-            app.fleet.lock().await.nodes.insert("pc1".into(), with_instances(&["api"], &[("api", 3)], &["api", "api-2", "api-3"]));
-            let r = roll_step(&app, "pc1", Some("node.fake"), step(2, phase)).await;
-            assert_eq!(r.status(), want, "{name}");
-            let said: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), MAX_BODY).await.unwrap()).unwrap();
+        let runs = cases.map(|(name, by_instance, phase, want)| async move {
+            let (dir, app, _) = three_apis(name, by_instance).await;
+            let (status, said) = asked(&app, 2, phase).await;
+            assert_eq!(status, want, "{name}");
             if want == StatusCode::CONFLICT {
-                let why = if phase == "done" { "api-2 has no storage while another api has it" } else { "draining api-2 on pc1 would leave no api with storage" };
-                assert_eq!(said["error"], json!(why), "{name}");
+                assert_eq!(said["error"], json!("api-2 has no storage while another api has it"), "{name}");
             }
             let _ = std::fs::remove_dir_all(&dir);
         });
         futures_util::future::join_all(runs).await;
+    }
+
+    #[tokio::test]
+    async fn a_roll_stops_only_at_the_api_that_lost_storage() {
+        const OK: StatusCode = StatusCode::OK;
+        const NO: StatusCode = StatusCode::CONFLICT;
+        const BLINKS: Says = &[Some(false), Some(false), Some(false), Some(true), Some(false)];
+        const ONE_SLOW: Says = &[Some(false), Some(true)];
+        let cases = [
+            ("only-holder-kept-it", 1, [HAS, NONE, NONE], [HAS, NONE, NONE], OK),
+            ("only-holder-lost-it", 1, [HAS, NONE, NONE], [NONE, NONE, NONE], NO),
+            ("repaired", 2, [HAS, NONE, NONE], [HAS, HAS, NONE], OK),
+            ("not-repaired", 2, [HAS, NONE, HAS], [HAS, NONE, HAS], OK),
+            ("broken-build", 2, [HAS, HAS, HAS], [HAS, NONE, HAS], NO),
+            ("one-slow-answer-is-not-none", 2, [HAS, ONE_SLOW, HAS], [HAS, NONE, HAS], NO),
+            ("others-slow-once", 2, [ONE_SLOW, HAS, ONE_SLOW], [NONE, NONE, NONE], OK),
+            ("died-in-the-middle", 2, [HAS, HAS, HAS], [NONE, NONE, NONE], OK),
+            ("outage", 2, [NONE, NONE, NONE], [NONE, NONE, NONE], OK),
+            ("flapping", 2, [HAS, HAS, HAS], [HAS, BLINKS, HAS], OK),
+            ("only-holder-flapping", 2, [NONE, HAS, NONE], [NONE, BLINKS, NONE], OK),
+            ("said-nothing-before", 2, [HAS, SILENT, HAS], [HAS, NONE, HAS], NO),
+        ];
+        let runs = cases.map(|(name, i, before, after, want)| async move {
+            let (dir, app, answers) = three_apis(name, before).await;
+            let began = std::time::Instant::now();
+            let (drained, why) = asked(&app, i, "restarting").await;
+            assert!(began.elapsed() < Duration::from_secs(10), "{name}: the callers wait 30 s");
+            say(&answers, after);
+            let (done, said) = asked(&app, i, "done").await;
+            if done == NO {
+                let back = asked(&app, i, "rolled-back").await;
+                assert_eq!(back.0, OK, "{name}: {}", back.1);
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+            let wrong = ((drained, done) != (OK, want)).then(|| format!("{name}: restarting {drained} {why}, done {done} {said}"));
+            (said, wrong)
+        });
+        let (said, wrong): (Vec<Value>, Vec<Option<String>>) = futures_util::future::join_all(runs).await.into_iter().unzip();
+        assert_eq!(wrong.into_iter().flatten().collect::<Vec<_>>(), Vec::<String>::new());
+        assert_eq!(said[1]["error"], json!("api was the only api with storage and came back without it"));
+        assert_eq!(said[4]["error"], json!("api-2 has no storage while another api has it"));
+    }
+
+    #[tokio::test]
+    async fn a_drain_keeps_what_was_true_when_it_began() {
+        let (dir, app, answers) = three_apis("asked-again", [NONE, HAS, NONE]).await;
+        let noted = || async { load(&dir).drains["pc1/api-2"].before.clone() };
+        let only = StorageBefore { had_storage: Some(true), only_storage: true };
+        assert_eq!(asked(&app, 2, "restarting").await.0, StatusCode::OK);
+        assert_eq!(noted().await, only);
+        say(&answers, [HAS, NONE, HAS]);
+        assert_eq!(asked(&app, 2, "restarting").await.0, StatusCode::OK);
+        assert_eq!(noted().await, only, "asked again after the restart");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_older_and_a_newer_fleet_read_each_others_drains() {
+        #[derive(Serialize, Deserialize)]
+        struct OlderLease {
+            machine: String,
+            service: String,
+            i: u8,
+            roll: String,
+            since: i64,
+            until: i64,
+        }
+        #[derive(Serialize, Deserialize)]
+        struct OlderFleet {
+            drains: BTreeMap<String, OlderLease>,
+        }
+        let dir = scratch("older-lease");
+        let mut f = Fleet::default();
+        lease(&mut f, "pc1", "api", 2, 1000);
+        f.drains.get_mut("pc1/api-2").unwrap().before = StorageBefore { had_storage: Some(true), only_storage: true };
+        write_state(&dir, &serde_json::to_vec(&f).unwrap()).unwrap();
+        assert_eq!(load(&dir).drains, f.drains);
+        let older: OlderFleet = serde_json::from_slice(&std::fs::read(dir.join(STATE_FILE)).unwrap()).unwrap();
+        assert_eq!(older.drains["pc1/api-2"].until, 1000);
+        write_state(&dir, &serde_json::to_vec(&older).unwrap()).unwrap();
+        let back = load(&dir);
+        assert!(!back.lost && back.draining("pc1", "api", 2));
+        assert_eq!(back.drains["pc1/api-2"].before, StorageBefore::default(), "no note, so done asks the others");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     async fn edge_with_caddy(dir: &Path) -> App {
