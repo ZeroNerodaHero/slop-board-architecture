@@ -88,7 +88,7 @@ globalThis.fetch = (async (input: string | URL | Request) => {
   if (line) await new Promise<void>((done) => line.push(done))
   if (down) return Response.json({ error: 'down' }, { status: 503 })
   if (path.startsWith('/api/users/none')) return Response.json({ error: 'no such user' }, { status: 404 })
-  if (/^\/api\/users\/\w+$/.test(path)) return Response.json({ name: path.split('/').at(-1), followers: me === 'ann' ? 1 : 2, presence: 'offline', verified: true, avatar: null, following: me === 'ann' })
+  if (/^\/api\/users\/\w+$/.test(path)) return Response.json({ name: path.split('/').at(-1), followers: me === 'ann' ? 1 : me === 'bob' ? 3 : 2, presence: 'offline', verified: true, avatar: null, following: me === 'ann' })
   if (path.startsWith('/api/users/')) return Response.json({ blocks: [], cols: 12, meta: {}, socials: { links: [] }, avatar: null, joined: '2026-01-01T00:00:00Z', followers: 1 })
   return Response.json({})
 }) as typeof fetch
@@ -158,8 +158,8 @@ for (const panelFirst of [false, true]) {
   for (const [what, name, next, then] of [
     ['logging out on a profile', 'cat', null, 'cat theirs 2'],
     ['logging out on your own profile', 'ann', null, 'ann theirs 2'],
-    ['switching account on a profile', 'cat', 'bob', 'cat theirs 2'],
-    ['switching to the account of the profile', 'bob', 'bob', 'bob mine 2']
+    ['switching account on a profile', 'cat', 'bob', 'cat theirs 3'],
+    ['switching to the account of the profile', 'bob', 'bob', 'bob mine 3']
   ] as const) {
     test(`${what} on a phone shows its card again, ${order}`, async () => {
       mount(name, ProfilePage, panelFirst)
