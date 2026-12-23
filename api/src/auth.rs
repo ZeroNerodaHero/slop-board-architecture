@@ -1379,7 +1379,7 @@ pub(crate) mod tests {
         let mut member_held = pool.begin().await.unwrap();
         if let Ok(made) = tokio::time::timeout(std::time::Duration::from_secs(1), making).await {
             let group = made.unwrap().0;
-            crate::groups::add_member(&s.db, member, &other, &group).await.unwrap();
+            crate::groups::add_member(&s.db, member, &group).await.unwrap();
             sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE").bind(member).execute(&mut *member_held).await.unwrap();
             let (s, other) = (s.clone(), other.clone());
             banning = Some(tokio::spawn(async move { crate::group_mod::put_ban(&s.db, &s.redis, &group, (member, &other), Some(maker), "").await }));

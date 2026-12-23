@@ -4202,11 +4202,11 @@ mod tests {
                 .unwrap();
         }
         sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&name).bind(&groups[1]).bind(who).execute(&pool).await.unwrap();
-        assert!(groups::add_member(&pool, who, &name, &groups[0]).await.unwrap());
+        assert!(groups::add_member(&pool, who, &groups[0]).await.unwrap().joined);
         assert_eq!(held(&pool, who, &groups[0]).await.unwrap().perms, 0);
         assert_eq!(held(&pool, who, &groups[1]).await.unwrap().perms, KICK);
         sqlx::query("INSERT INTO role_members (role_id, user_id) SELECT id, $2 FROM roles WHERE group_name = $1").bind(&groups[0]).bind(who).execute(&pool).await.unwrap();
-        assert!(!groups::add_member(&pool, who, &name, &groups[0]).await.unwrap());
+        assert!(!groups::add_member(&pool, who, &groups[0]).await.unwrap().joined);
         assert_eq!(held(&pool, who, &groups[0]).await.unwrap().perms, KICK, "joining again while in it takes nothing");
         sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(&groups).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&pool).await.unwrap();

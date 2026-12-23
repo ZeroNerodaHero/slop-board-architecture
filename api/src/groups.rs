@@ -391,31 +391,44 @@ fn too_many_groups() -> ApiError {
     ApiError::new(StatusCode::CONFLICT, format!("you can be in up to {GROUPS_PER_MEMBER} groups")).code("group_limit")
 }
 
+pub(crate) async fn hold_to_ask(tx: &mut sqlx::PgConnection, user: Uuid, group: &str) -> Result<bool, ApiError> {
+    hold_memberships(&mut *tx, user).await?;
+    hold_group(&mut *tx, group).await?;
+    if member(&mut *tx, user, group).await? {
+        return Ok(false);
+    }
+    if crate::group_mod::banned(&mut *tx, user, group).await? {
+        return Err(you_are_banned());
+    }
+    Ok(true)
+}
+
+async fn hold_group(tx: &mut sqlx::PgConnection, group: &str) -> Result<(), ApiError> {
+    let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM groups WHERE name = $1 FOR KEY SHARE").bind(group).fetch_optional(&mut *tx).await?;
+    there.map(|_| ()).ok_or_else(no_such_group)
+}
+
+#[derive(Debug)]
 pub(crate) struct Added {
+    pub(crate) name: String,
     pub(crate) joined: bool,
     pub(crate) had_asked: bool,
 }
 
-pub(crate) async fn add_member(db: &PgPool, user: Uuid, name: &str, group: &str) -> Result<bool, ApiError> {
+pub(crate) async fn add_member(db: &PgPool, user: Uuid, group: &str) -> Result<Added, ApiError> {
     let mut tx = db.begin().await?;
-    let added = add_member_in(&mut tx, user, name, group).await?;
+    let added = add_member_in(&mut tx, user, group).await?;
     tx.commit().await?;
-    Ok(added.joined)
+    Ok(added)
 }
 
-pub(crate) async fn add_member_in(tx: &mut sqlx::PgConnection, user: Uuid, name: &str, group: &str) -> Result<Added, ApiError> {
+pub(crate) async fn add_member_in(tx: &mut sqlx::PgConnection, user: Uuid, group: &str) -> Result<Added, ApiError> {
     let held = held_memberships(&mut *tx, user).await?;
-    let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM groups WHERE name = $1 FOR KEY SHARE").bind(group).fetch_optional(&mut *tx).await?;
-    if there.is_none() {
-        return Err(no_such_group());
-    }
-    let already: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2)")
-        .bind(user)
-        .bind(group)
-        .fetch_one(&mut *tx)
-        .await?;
-    if already {
-        return Ok(Added { joined: false, had_asked: clear_ask(&mut *tx, user, group).await? });
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_optional(&mut *tx).await?;
+    let name = name.ok_or_else(not_logged_in)?;
+    hold_group(&mut *tx, group).await?;
+    if member(&mut *tx, user, group).await? {
+        return Ok(Added { name, joined: false, had_asked: clear_ask(&mut *tx, user, group).await? });
     }
     if held >= GROUPS_PER_MEMBER {
         return Err(too_many_groups());
@@ -424,7 +437,7 @@ pub(crate) async fn add_member_in(tx: &mut sqlx::PgConnection, user: Uuid, name:
         return Err(you_are_banned());
     }
     let done = sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
-        .bind(name)
+        .bind(&name)
         .bind(group)
         .bind(user)
         .execute(&mut *tx)
@@ -433,7 +446,7 @@ pub(crate) async fn add_member_in(tx: &mut sqlx::PgConnection, user: Uuid, name:
     if joined {
         crate::group_mod::drop_roles(&mut *tx, group, user).await?;
     }
-    Ok(Added { joined, had_asked: clear_ask(&mut *tx, user, group).await? })
+    Ok(Added { name, joined, had_asked: clear_ask(&mut *tx, user, group).await? })
 }
 
 async fn clear_ask(tx: &mut sqlx::PgConnection, user: Uuid, group: &str) -> Result<bool, sqlx::Error> {
@@ -811,10 +824,10 @@ pub(crate) async fn join(State(s): State<AppState>, Path(group): Path<String>, M
     if let Some(asked) = crate::shield_groups::join_instead(&s, &me, &group).await? {
         return Ok(asked);
     }
-    if !add_member(&s.db, me.id, &me.name, &group).await? {
+    let Added { name, joined: true, .. } = add_member(&s.db, me.id, &group).await? else {
         return Ok(StatusCode::NO_CONTENT.into_response());
-    }
-    log::info!("{}: joined {group}", me.name);
+    };
+    log::info!("{name}: joined {group}");
     crate::trending::bump(&s.redis, &group, crate::trending::Event::Join);
     let row: Option<(Option<i64>, i64)> = sqlx::query_as(
         "SELECT (EXTRACT(EPOCH FROM st.avatar_at))::bigint, (EXTRACT(EPOCH FROM m.joined_at))::bigint
@@ -826,7 +839,7 @@ pub(crate) async fn join(State(s): State<AppState>, Path(group): Path<String>, M
     .await?;
     let (avatar, joined) = row.unwrap_or((None, 0));
     let members = member_count(&s.db, &group).await?;
-    tell(&s, &group, "joined", json!({ "who": me.name, "avatar": avatar, "joined": joined, "members": members })).await;
+    tell(&s, &group, "joined", json!({ "who": name, "avatar": avatar, "joined": joined, "members": members })).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -1060,7 +1073,7 @@ pub(crate) async fn channel_room(db: &PgPool, server: &str, channel: &str) -> Re
     Ok((server, room))
 }
 
-pub(crate) async fn member(db: &PgPool, user: Uuid, group: &str) -> Result<bool, sqlx::Error> {
+pub(crate) async fn member<'e>(db: impl sqlx::PgExecutor<'e>, user: Uuid, group: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2)")
         .bind(user)
         .bind(group)
@@ -2142,7 +2155,7 @@ mod tests {
             .unwrap();
         let member = row(&pool, &format!("nsm{run}"), Some("h")).await;
         let stranger = row(&pool, &format!("nss{run}"), Some("h")).await;
-        assert!(add_member(&pool, member, &format!("nsm{run}"), &nsfw).await.unwrap());
+        assert!(add_member(&pool, member, &nsfw).await.unwrap().joined);
         let names = |rows: Vec<GroupRow>| rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
         for who in [None, Some(stranger)] {
             let listed = names(listed(&pool, who).await.unwrap());
@@ -2158,7 +2171,7 @@ mod tests {
         assert!(mine.iter().any(|r| r.name == nsfw && r.mine), "a member keeps it in yours");
         assert!(listed(&pool, Some(member)).await.unwrap().iter().any(|r| r.0 == nsfw && r.6));
         assert_eq!(crate::group_mod::server(&pool, &nsfw).await.unwrap(), nsfw, "the address opens it");
-        assert!(add_member(&pool, stranger, &format!("nss{run}"), &nsfw).await.unwrap(), "anyone with the address joins");
+        assert!(add_member(&pool, stranger, &nsfw).await.unwrap().joined, "anyone with the address joins");
         assert!(member_count(&pool, &nsfw).await.unwrap() == 2);
         sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(vec![nsfw, plain]).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![member, stranger]).execute(&pool).await.unwrap();
@@ -2550,12 +2563,12 @@ mod tests {
         let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
         let groups = bare_groups(&pool, &prefix, 101).await;
         for group in &groups[..99] {
-            assert!(add_member(&pool, who, &name, group).await.unwrap());
+            assert!(add_member(&pool, who, group).await.unwrap().joined);
         }
-        assert!(add_member(&pool, who, &name, &groups[99]).await.expect("the 100th"));
+        assert!(add_member(&pool, who, &groups[99]).await.expect("the 100th").joined);
         assert_eq!(memberships_of(&pool, who).await, 100);
-        assert!(!add_member(&pool, who, &name, &groups[0]).await.expect("already in it"));
-        is_group_limit(add_member(&pool, who, &name, &groups[100]).await.expect_err("the 101st"));
+        assert!(!add_member(&pool, who, &groups[0]).await.expect("already in it").joined);
+        is_group_limit(add_member(&pool, who, &groups[100]).await.expect_err("the 101st"));
         is_group_limit(make_group(&pool, who, &name, &format!("{prefix}made"), "T", "#ffffff", "", true, 2).await.expect_err("making one is joining one"));
         assert_eq!(memberships_of(&pool, who).await, 100);
         assert!(crate::shield_groups::remove(&pool, who, &groups[0]).await.unwrap().0);
@@ -2620,19 +2633,18 @@ mod tests {
         let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
         let groups = bare_groups(&pool, &prefix, 120).await;
         for group in &groups[..95] {
-            add_member(&pool, who, &name, group).await.unwrap();
+            add_member(&pool, who, group).await.unwrap();
         }
         let mut set = tokio::task::JoinSet::new();
         for group in groups[95..].iter().cloned() {
             let db = wide.clone();
-            let name = name.clone();
-            set.spawn(async move { add_member(&db, who, &name, &group).await });
+            set.spawn(async move { add_member(&db, who, &group).await });
         }
         let (mut joined, mut refused) = (0, 0);
         while let Some(done) = set.join_next().await {
             match done.unwrap() {
-                Ok(true) => joined += 1,
-                Ok(false) => panic!("not in these yet"),
+                Ok(Added { joined: true, .. }) => joined += 1,
+                Ok(_) => panic!("not in these yet"),
                 Err(err) => {
                     is_group_limit(err);
                     refused += 1;
@@ -2668,8 +2680,8 @@ mod tests {
         assert_eq!(err.status(), StatusCode::FORBIDDEN);
         assert_eq!(set_favorite(&pool, who, &format!("{prefix}none"), true).await.expect_err("no group").status(), StatusCode::NOT_FOUND);
         assert_eq!(favorites(groups[0].clone()).await, 0);
-        add_member(&pool, who, &name, &groups[0]).await.unwrap();
-        add_member(&pool, who, &name, &groups[1]).await.unwrap();
+        add_member(&pool, who, &groups[0]).await.unwrap();
+        add_member(&pool, who, &groups[1]).await.unwrap();
         set_favorite(&pool, who, &groups[0], true).await.expect("a member");
         set_favorite(&pool, who, &groups[0], true).await.expect("twice is once");
         assert_eq!(favorites(groups[0].clone()).await, 1);
@@ -2679,7 +2691,7 @@ mod tests {
         assert!(crate::shield_groups::remove(&pool, who, &groups[0]).await.unwrap().0);
         assert_eq!(favorites(groups[0].clone()).await, 0, "leaving drops the favorite");
         assert_eq!(set_favorite(&pool, who, &groups[0], true).await.expect_err("left").status(), StatusCode::FORBIDDEN);
-        add_member(&pool, who, &name, &groups[0]).await.unwrap();
+        add_member(&pool, who, &groups[0]).await.unwrap();
         assert_eq!(favorites(groups[0].clone()).await, 0, "rejoining starts unstarred");
         clean_up(&pool, &prefix, who).await;
     }
@@ -2694,7 +2706,7 @@ mod tests {
         let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
         let groups = bare_groups(&pool, &prefix, 4).await;
         for group in &groups {
-            add_member(&pool, who, &name, group).await.unwrap();
+            add_member(&pool, who, group).await.unwrap();
         }
         let primary = || {
             let pool = pool.clone();
@@ -2849,7 +2861,7 @@ mod tests {
         let owner = crate::auth::tests::row(&pool, &mine, Some("hash")).await;
         let guest = crate::auth::tests::row(&pool, &theirs, Some("hash")).await;
         let (group, _) = make_group(&pool, owner, &mine, &format!("{prefix}g"), "T", "#ffffff", "", true, 5).await.expect("made");
-        assert!(add_member(&pool, guest, &theirs, &group).await.unwrap());
+        assert!(add_member(&pool, guest, &group).await.unwrap().joined);
         let mut approving = pool.begin().await.unwrap();
         sqlx::query("SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2 FOR KEY SHARE").bind(guest).bind(&group).execute(&mut *approving).await.unwrap();
         let leaving = {
@@ -2879,12 +2891,12 @@ mod tests {
         let last = crate::auth::tests::row(&pool, &last_name, Some("hash")).await;
         let (group, _) = make_group(&pool, maker, &maker_name, &format!("{prefix}g"), "T", "#ffffff", "", true, 5).await.expect("made");
         sqlx::query("DELETE FROM memberships WHERE group_name = $1").bind(&group).execute(&pool).await.unwrap();
-        assert!(add_member(&pool, last, &last_name, &group).await.unwrap());
+        assert!(add_member(&pool, last, &group).await.unwrap().joined);
         let mut renaming = pool.begin().await.unwrap();
         sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE").bind(maker).execute(&mut *renaming).await.unwrap();
         let joining = {
-            let (wide, group, name) = (wide.clone(), group.clone(), maker_name.clone());
-            tokio::spawn(async move { add_member(&wide, maker, &name, &group).await })
+            let (wide, group) = (wide.clone(), group.clone());
+            tokio::spawn(async move { add_member(&wide, maker, &group).await })
         };
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         let leaving = {
@@ -2895,7 +2907,7 @@ mod tests {
         let renamed = sqlx::query("UPDATE users SET name = $2 WHERE id = $1").bind(maker).bind(format!("{maker_name}2")).execute(&mut *renaming).await;
         assert!(renamed.is_ok(), "{renamed:?}");
         renaming.rollback().await.unwrap();
-        assert!(joining.await.unwrap().expect("joined"));
+        assert!(joining.await.unwrap().expect("joined").joined);
         assert!(leaving.await.unwrap().expect("left").gone);
         let after = standing_of(&pool, &group).await;
         clean_up(&pool, &prefix, maker).await;

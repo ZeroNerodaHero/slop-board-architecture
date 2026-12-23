@@ -809,8 +809,12 @@ pub(crate) async fn at_cap(db: &PgPool, user: Uuid) -> Result<bool, sqlx::Error>
     Ok(held >= groups::GROUPS_PER_MEMBER)
 }
 
-pub(crate) async fn request_join(s: &AppState, me: &Account, group: &str, invite: Option<&str>, note: &str) -> Result<(), sqlx::Error> {
+pub(crate) async fn request_join(s: &AppState, me: &Account, group: &str, invite: Option<&str>, note: &str) -> Result<bool, ApiError> {
     let note: String = note.trim().chars().take(MAX_NOTE_CHARS).collect();
+    let mut tx = s.db.begin().await?;
+    if !groups::hold_to_ask(&mut tx, me.id, group).await? {
+        return Ok(false);
+    }
     sqlx::query(
         "INSERT INTO group_join_requests (group_name, user_id, invite_code, note) VALUES ($1, $2, $3, $4)
          ON CONFLICT (group_name, user_id) DO UPDATE SET invite_code = COALESCE(EXCLUDED.invite_code, group_join_requests.invite_code), note = EXCLUDED.note",
@@ -819,11 +823,12 @@ pub(crate) async fn request_join(s: &AppState, me: &Account, group: &str, invite
     .bind(me.id)
     .bind(invite)
     .bind(&note)
-    .execute(&s.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     log::info!("{}: asked to join {group}", me.name);
     tell_keepers(s, group, "join_request", json!({ "name": me.name }), None).await;
-    Ok(())
+    Ok(true)
 }
 
 pub(crate) async fn join_instead(s: &AppState, me: &Account, group: &str) -> Result<Option<Response>, ApiError> {
@@ -836,7 +841,9 @@ pub(crate) async fn join_instead(s: &AppState, me: &Account, group: &str) -> Res
     if at_cap(&s.db, me.id).await? {
         return Err(ApiError::new(StatusCode::CONFLICT, format!("you can be in up to {} groups", groups::GROUPS_PER_MEMBER)).code("group_limit"));
     }
-    request_join(s, me, group, None, "").await?;
+    if !request_join(s, me, group, None, "").await? {
+        return Ok(Some(StatusCode::NO_CONTENT.into_response()));
+    }
     Ok(Some((StatusCode::ACCEPTED, Json(json!({ "pending": true }))).into_response()))
 }
 
@@ -846,7 +853,7 @@ pub(crate) async fn joined_with_keys(s: &AppState, group: &str, who: &str) {
 
 #[derive(Debug)]
 pub(crate) enum Redeemed {
-    Joined,
+    Joined(String),
     Pending,
     Member,
 }
@@ -886,13 +893,17 @@ pub(crate) async fn redeem_core(db: &PgPool, code: &str, me: &Account, ip: &str,
     if auto && groups::member_count(db, &group).await? >= max {
         return Err(err(StatusCode::CONFLICT, format!("a private group holds {max} members at most")));
     }
+    let mut tx = db.begin().await?;
+    if !groups::hold_to_ask(&mut tx, me.id, &group).await? {
+        return Ok((group, Redeemed::Member));
+    }
     let used: Option<bool> = sqlx::query_scalar(
         "UPDATE group_invites SET uses = uses + 1
          WHERE code = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND (max_uses IS NULL OR uses < max_uses)
          RETURNING auto_approve",
     )
     .bind(code)
-    .fetch_optional(db)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some(auto) = used else { return Err(err(StatusCode::GONE, "that invite is used up")) };
     if !auto {
@@ -905,12 +916,14 @@ pub(crate) async fn redeem_core(db: &PgPool, code: &str, me: &Account, ip: &str,
         .bind(me.id)
         .bind(code)
         .bind(&note)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         return Ok((group, Redeemed::Pending));
     }
-    groups::add_member(db, me.id, &me.name, &group).await?;
-    Ok((group, Redeemed::Joined))
+    let added = groups::add_member_in(&mut tx, me.id, &group).await?;
+    tx.commit().await?;
+    Ok((group, Redeemed::Joined(added.name)))
 }
 
 fn they_are_banned() -> Fail {
@@ -930,10 +943,8 @@ fn no_such_request() -> Fail {
 }
 
 async fn let_in(tx: &mut sqlx::PgConnection, group: &str, user: Uuid, by: Uuid, ip_banned: bool) -> Result<String, Fail> {
-    groups::hold_memberships(&mut *tx, user).await?;
-    let name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_optional(&mut *tx).await?;
-    let name = name.ok_or_else(no_such_request)?;
-    let added = groups::add_member_in(&mut *tx, user, &name, group).await.map_err(|e| match e.status() {
+    let added = groups::add_member_in(&mut *tx, user, group).await.map_err(|e| match e.status() {
+        StatusCode::UNAUTHORIZED => no_such_request(),
         StatusCode::FORBIDDEN => they_are_banned(),
         StatusCode::CONFLICT => Fail::Api(ApiError::new(StatusCode::CONFLICT, format!("they can be in up to {} groups", groups::GROUPS_PER_MEMBER)).code("group_limit")),
         _ => e.into(),
@@ -944,7 +955,7 @@ async fn let_in(tx: &mut sqlx::PgConnection, group: &str, user: Uuid, by: Uuid, 
     if ip_banned {
         crate::ip_bans::exempt(&mut *tx, group, user, by).await?;
     }
-    Ok(name)
+    Ok(added.name)
 }
 
 pub(crate) async fn approve_core(db: &PgPool, group: &str, me: Uuid, name: &str, body: &WrapsBody, max: i64) -> Result<(String, usize), Fail> {
@@ -1367,11 +1378,11 @@ async fn redeem(State(s): State<AppState>, Path(code): Path<String>, Me(me): Me,
     let (group, how) = redeem_core(&s.db, code.trim(), &me, &crate::auth::client_ip(&headers), s.shield.group_max).await?;
     match how {
         Redeemed::Member => ok(json!({ "joined": true, "group": group })),
-        Redeemed::Joined => {
+        Redeemed::Joined(name) => {
             let members = groups::member_count(&s.db, &group).await?;
-            groups::tell(&s, &group, "joined", json!({ "who": me.name, "members": members })).await;
-            joined_with_keys(&s, &group, &me.name).await;
-            log::info!("{}: joined {group} by invite", me.name);
+            groups::tell(&s, &group, "joined", json!({ "who": name, "members": members })).await;
+            joined_with_keys(&s, &group, &name).await;
+            log::info!("{name}: joined {group} by invite");
             ok(json!({ "joined": true, "group": group }))
         }
         Redeemed::Pending => {
@@ -2327,7 +2338,7 @@ mod tests {
         #[ignore]
         async fn getting_in_another_way_clears_the_appeal() {
             let a = asked_past_a_ban("w").await;
-            assert!(groups::add_member(&a.pool, a.guest.id, &a.guest.name, &a.group).await.unwrap());
+            assert!(groups::add_member(&a.pool, a.guest.id, &a.group).await.unwrap().joined);
             let left = a.left().await;
             a.drop().await;
             assert_eq!(left, (true, 0, 0));
@@ -2351,6 +2362,152 @@ mod tests {
             let left = a.left().await;
             a.drop().await;
             assert_eq!((filed.unwrap(), left), (false, (true, 0, 0)));
+        }
+
+        struct Sealed {
+            s: AppState,
+            watch: PgPool,
+            group: String,
+            keeper: Uuid,
+            guest: Account,
+            code: String,
+        }
+
+        async fn sealed(tag: &str) -> Sealed {
+            let watch = test_db().await;
+            let s = crate::test_state(test_db().await, crate::shield::Config::from_vars(|k| (k == "SHIELD_GROUPS").then(|| "1".to_owned()))).await;
+            let group = format!("seal{tag}{}", std::process::id());
+            let (boss, name) = (format!("{group}-k"), format!("{group}-g"));
+            let keeper = row(&s.db, &boss, Some("hash")).await;
+            let guest = Account { id: row(&s.db, &name, Some("hash")).await, name };
+            sqlx::query("INSERT INTO groups (name, badge, color, public, shield_id, shield_epoch) VALUES ($1, 'SEA', '#5865f2', false, $2, 1)").bind(&group).bind(Uuid::from_u128(rand::random())).execute(&s.db).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, true)").bind(&boss).bind(&group).bind(keeper).execute(&s.db).await.unwrap();
+            let code = invite_code();
+            sqlx::query("INSERT INTO group_invites (code, group_name, created_by, auto_approve) VALUES ($1, $2, $3, false)").bind(&code).bind(&group).bind(keeper).execute(&s.db).await.unwrap();
+            Sealed { s, watch, group, keeper, guest, code }
+        }
+
+        impl Sealed {
+            async fn ask(&self, way: &str) -> (StatusCode, Value) {
+                let (s, me) = (State(self.s.clone()), Me(Some(self.guest.clone())));
+                let res = match way {
+                    "join" => groups::join(s, Path(self.group.clone()), me, HeaderMap::new()).await.unwrap_or_else(|e| e.into_response()),
+                    "invite" => redeem(s, Path(self.code.clone()), me, HeaderMap::new(), Ok(Json(NoteBody { note: "hi".to_owned() }))).await.unwrap_or_else(|e| e.into_response()),
+                    _ => match crate::ip_bans::file_appeal(&self.s.db, &self.group, self.guest.id).await {
+                        Ok(_) => StatusCode::ACCEPTED.into_response(),
+                        Err(e) => e.into_response(),
+                    },
+                };
+                let status = res.status();
+                let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+                (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+            }
+
+            async fn ask_while(&self, way: &str, sql: &str) -> (StatusCode, Value) {
+                let mut first = self.watch.begin().await.unwrap();
+                groups::hold_memberships(&mut first, self.guest.id).await.unwrap();
+                let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM groups WHERE name = $1 FOR UPDATE").bind(&self.group).fetch_one(&mut *first).await.unwrap();
+                sqlx::query(sql).bind(&self.group).bind(self.guest.id).execute(&mut *first).await.unwrap();
+                let finish = async {
+                    until_waiting_on(&self.watch, pid).await;
+                    first.commit().await.unwrap();
+                };
+                tokio::join!(self.ask(way), finish).0
+            }
+
+            async fn left(&self) -> (i64, i32, usize) {
+                let asks: i64 = sqlx::query_scalar("SELECT count(*) FROM group_join_requests WHERE group_name = $1").bind(&self.group).fetch_one(&self.watch).await.unwrap();
+                let uses: i32 = sqlx::query_scalar("SELECT uses FROM group_invites WHERE code = $1").bind(&self.code).fetch_one(&self.watch).await.unwrap();
+                let events: redis::streams::StreamRangeReply = redis::cmd("XRANGE").arg(crate::presence::EVENTS_KEY).arg("-").arg("+").query_async(&mut self.s.redis.clone()).await.unwrap();
+                let told = events.ids.iter().filter(|e| {
+                    let said = format!("{:?}", e.map);
+                    said.contains("join_request") && said.contains(&self.group)
+                });
+                (asks, uses, told.count())
+            }
+
+            async fn drop(self) {
+                sqlx::query("DELETE FROM groups WHERE name = $1").bind(&self.group).execute(&self.watch).await.unwrap();
+                sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![self.keeper, self.guest.id]).execute(&self.watch).await.unwrap();
+            }
+        }
+
+        const GETS_IN: &str = "INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2";
+        const IS_BANNED: &str = "INSERT INTO bans (group_name, user_id) VALUES ($1, $2)";
+
+        #[tokio::test]
+        #[ignore]
+        async fn an_ask_from_someone_who_just_got_in_is_not_filed() {
+            let mut got = Vec::new();
+            for way in ["join", "invite"] {
+                let a = sealed(&format!("m{way}")).await;
+                let said = a.ask_while(way, GETS_IN).await;
+                let fits = match way {
+                    "join" => (StatusCode::NO_CONTENT, Value::Null),
+                    _ => (StatusCode::OK, json!({ "joined": true, "group": a.group })),
+                };
+                got.push((way, said == fits, said, a.left().await));
+                a.drop().await;
+            }
+            assert!(got.iter().all(|g| g.1 && g.3 == (0, 0, 0)), "{got:#?}");
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn an_ask_from_someone_who_was_just_banned_is_not_filed() {
+            let mut got = Vec::new();
+            for way in ["join", "invite", "appeal"] {
+                let a = sealed(&format!("b{way}")).await;
+                let said = a.ask_while(way, IS_BANNED).await;
+                got.push((way, said, a.left().await));
+                a.drop().await;
+            }
+            assert!(got.iter().all(|g| g.1 == (StatusCode::FORBIDDEN, json!({ "error": "you are banned" })) && g.2 == (0, 0, 0)), "{got:#?}");
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn an_ask_nobody_answered_yet_is_filed_and_told() {
+            let mut got = Vec::new();
+            for way in ["join", "invite"] {
+                let a = sealed(&format!("a{way}")).await;
+                let said = a.ask(way).await.0;
+                got.push((way, said, a.left().await));
+                a.drop().await;
+            }
+            assert_eq!(got, [("join", StatusCode::ACCEPTED, (1, 0, 1)), ("invite", StatusCode::ACCEPTED, (1, 1, 1))]);
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn getting_in_during_a_rename_uses_the_new_name() {
+            let mut got = Vec::new();
+            for way in ["join", "invite"] {
+                let a = sealed(&format!("r{way}")).await;
+                let now = format!("{}2", a.guest.name);
+                match way {
+                    "join" => sqlx::query("UPDATE groups SET shield_id = NULL, shield_epoch = NULL, public = true WHERE name = $1").bind(&a.group),
+                    _ => sqlx::query("UPDATE group_invites SET auto_approve = true WHERE group_name = $1").bind(&a.group),
+                }
+                .execute(&a.watch)
+                .await
+                .unwrap();
+                let mut renaming = a.watch.begin().await.unwrap();
+                groups::hold_memberships(&mut renaming, a.guest.id).await.unwrap();
+                let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM users WHERE id = $1 FOR UPDATE").bind(a.guest.id).fetch_one(&mut *renaming).await.unwrap();
+                sqlx::query("UPDATE users SET name = $2 WHERE id = $1").bind(a.guest.id).bind(&now).execute(&mut *renaming).await.unwrap();
+                let rename = async {
+                    until_waiting_on(&a.watch, pid).await;
+                    renaming.commit().await.unwrap();
+                };
+                let (said, ()) = tokio::join!(a.ask(way), rename);
+                let called: Option<String> = sqlx::query_scalar("SELECT name FROM memberships WHERE group_name = $1 AND user_id = $2").bind(&a.group).bind(a.guest.id).fetch_optional(&a.watch).await.unwrap();
+                let events: redis::streams::StreamRangeReply = redis::cmd("XRANGE").arg(crate::presence::EVENTS_KEY).arg("-").arg("+").query_async(&mut a.s.redis.clone()).await.unwrap();
+                let told = events.ids.iter().map(|e| format!("{:?}", e.map)).any(|e| e.contains("joined") && e.contains(&a.group) && e.contains(&now));
+                got.push((way, said.0.is_success() && called == Some(now) && told, said, called, told));
+                a.drop().await;
+            }
+            assert!(got.iter().all(|g| g.1), "{got:#?}");
         }
 
         async fn share_core(db: &PgPool, group: &str, me: Uuid) -> Result<InviteRow, Fail> {
@@ -2422,7 +2579,7 @@ mod tests {
             let spent: i32 = sqlx::query_scalar("SELECT uses FROM group_invites WHERE code = $1").bind(&full).fetch_one(&r.pool).await.unwrap();
             assert_eq!(spent, 0, "a join refused for size spends no use");
             let once = make(Some(1), true).await;
-            assert!(matches!(redeem_core(&r.pool, &once, &carol, "?", 500).await.unwrap().1, Redeemed::Joined));
+            assert!(matches!(redeem_core(&r.pool, &once, &carol, "?", 500).await.unwrap().1, Redeemed::Joined(_)));
             assert!(matches!(redeem_core(&r.pool, &once, &carol, "?", 500).await.unwrap().1, Redeemed::Member), "a member opening the invite again is told so");
             assert!(standing(&r.pool, carol.id, &r.group).await.unwrap().member);
             assert_eq!(pending_of(&r.pool, &r.group, 1).await.unwrap().iter().map(|p| p.1).collect::<Vec<_>>(), vec![carol.id], "carol waits for a keeper's wrap");
