@@ -92,7 +92,8 @@ async function openTab(who = ANN) {
   const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
   const world = () => Object.assign(globalThis, { window, document, localStorage, location: new URL('http://localhost/'), __BUILD__: 'test' });
   world();
-  const src = (file: string) => import(new URL(`../src/infra/${file}?tab=k${tabs}`, import.meta.url).href);
+  const tag = `k${tabs}`;
+  const src = (file: string) => import(new URL(`../src/infra/${file}?tab=${tag}`, import.meta.url).href);
   const desks = (await src('about-desk.ts')) as typeof import('../src/infra/about-desk.ts');
   const auth = (await src('atoms/auth-atoms.ts')) as typeof import('../src/infra/atoms/auth-atoms.ts');
   tabs += 1;
@@ -122,7 +123,13 @@ async function openTab(who = ANN) {
     await settle();
     document.visibilityState = 'visible';
   };
-  return { auth, desks, edit, hide };
+  const idsSeen = async () => {
+    const { store } = (await src('store.ts')) as typeof import('../src/infra/store.ts');
+    const ids = [store.get(auth.myIdAtom)];
+    store.sub(auth.myIdAtom, () => void ids.push(store.get(auth.myIdAtom)));
+    return ids;
+  };
+  return { auth, desks, edit, hide, idsSeen };
 }
 const puts = () => calls.filter((c) => c.method === 'PUT');
 const keptIds = () => [...disk].filter(([k]) => k.startsWith('about-kept:')).map(([k, v]) => [k, idsOf(JSON.parse(v) as Doc)] as const);
@@ -757,6 +764,87 @@ test('an editor opened before the account id is known never writes over the kept
   globalThis.fetch = real;
   const back = await tab.edit();
   assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'mine']);
+});
+
+async function loginAfterLostMe(who: typeof ANN, tab: Awaited<ReturnType<typeof openTab>>) {
+  const real = globalThis.fetch;
+  let release = () => undefined as void;
+  const gate = new Promise<void>((go) => (release = go));
+  globalThis.fetch = ((url: string, init?: RequestInit) => (url === '/api/me' ? Promise.resolve(says({ error: 'busy' }, 503)) : real(url, init))) as typeof fetch;
+  await tab.auth.reloadMe();
+  cookie = who;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (url === '/api/me') await gate;
+    return real(url, init);
+  }) as typeof fetch;
+  assert.equal(await tab.auth.login(who.name, 'password'), true);
+  return () => {
+    release();
+    globalThis.fetch = real;
+  };
+}
+
+test('an editor opened right after another account logs in never takes the edit of the account before', async () => {
+  live = doc();
+  const { tab, e } = await failedEdit('secret');
+  assert.deepEqual(keptIds(), [['about-kept:id-ann:', ['secret']]]);
+  const ids = await tab.idsSeen();
+  const release = await loginAfterLostMe(BOB, tab);
+  e.close();
+  try {
+    const opened = tab.edit('bob');
+    await settle();
+    assert.deepEqual(ids, ['id-ann']);
+    assert.equal(puts().length, 0);
+    assert.equal(keptIds().length, 1);
+    release();
+    const bob = await opened;
+    assert.deepEqual(ids, ['id-ann', 'id-bob']);
+    assert.deepEqual(bob.desk.latest.current, []);
+    assert.equal(bob.desk.changed, false);
+    assert.equal(puts().length, 0);
+    assert.equal(draft, null);
+    assert.deepEqual(keptIds(), []);
+  } finally {
+    release();
+  }
+});
+
+test('the same account logging in again keeps its id all along and gets its edit back', async () => {
+  const { tab, e } = await failedEdit('a', 'mine');
+  const ids = await tab.idsSeen();
+  const release = await loginAfterLostMe(ANN, tab);
+  e.close();
+  try {
+    const opened = tab.edit();
+    await settle();
+    release();
+    const back = await opened;
+    assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'mine']);
+    assert.deepEqual(ids, ['id-ann']);
+  } finally {
+    release();
+  }
+});
+
+test('an editor that opened before the new account id came files nothing under the old one and still saves', async () => {
+  const tab = await openTab();
+  const release = await loginAfterLostMe(BOB, tab);
+  try {
+    const bob = await tab.edit('bob');
+    save = 'fail';
+    bob.set(false, 'a', 'early');
+    assert.deepEqual(keptIds(), []);
+    release();
+    await settle();
+    bob.set(false, 'a', 'later');
+    assert.deepEqual(keptIds(), [['about-kept:id-bob:', ['a', 'later']]]);
+    save = 'ok';
+    assert.equal(await bob.desk.flush(true), true);
+    assert.deepEqual(idsOf(draft), ['a', 'later']);
+  } finally {
+    release();
+  }
 });
 
 test('a clock that was ahead does not cost the edit', async () => {

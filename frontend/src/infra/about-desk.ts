@@ -2,7 +2,7 @@ import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/i
 import { pushed, stepped } from '@/infra/about-presets';
 import { anyKept, dropKept, type KeptEdit, readKept, writeKept } from '@/infra/about-kept';
 import { api } from '@/infra/api';
-import { meAtom, myIdAtom, refreshMeInfo } from '@/infra/atoms/auth-atoms';
+import { idOfThisLogin, meAtom, myIdAtom, refreshMeInfo } from '@/infra/atoms/auth-atoms';
 import { lastLogin } from '@/infra/login-mark';
 import { store } from '@/infra/store';
 
@@ -96,7 +96,7 @@ export class AboutDesk {
   finishing = false;
   private readonly by = Math.random().toString(36).slice(2);
   private readonly from: string | undefined;
-  private id = store.get(myIdAtom);
+  private id = idOfThisLogin();
   private out = loggedOut();
   private base: string;
   private sent: string[] = [];
@@ -138,8 +138,8 @@ export class AboutDesk {
 
   private mine(): boolean {
     const id = store.get(myIdAtom);
-    this.id ??= id;
-    return store.get(meAtom) === this.name && (id === null || id === this.id);
+    this.id ??= idOfThisLogin();
+    return store.get(meAtom) === this.name && (id === null || this.id === null || id === this.id);
   }
 
   private own(): boolean {
@@ -147,7 +147,7 @@ export class AboutDesk {
   }
 
   private keeper(): string | null {
-    return this.own() ? store.get(myIdAtom) : null;
+    return this.own() && this.id !== null ? store.get(myIdAtom) : null;
   }
 
   private keptElsewhere(): boolean {
@@ -516,14 +516,14 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   };
   if (lines.has(name)) await lineDone(name);
   check();
-  if (store.get(myIdAtom) === null) await Promise.race([refreshMeInfo(), new Promise((done) => setTimeout(done, anyKept() ? KEPT_ID_WAIT_MS : ID_WAIT_MS))]);
-  const id = store.get(meAtom) === name ? store.get(myIdAtom) : null;
+  if (idOfThisLogin() === null) await Promise.race([refreshMeInfo(), new Promise((done) => setTimeout(done, anyKept() ? KEPT_ID_WAIT_MS : ID_WAIT_MS))]);
+  const id = store.get(meAtom) === name ? idOfThisLogin() : null;
   if (id === null && store.get(meAtom) === name && anyKept()) throw new Error('could not open the editor');
   const kept = id === null ? null : readKept(id);
   const [draft, live] = await Promise.all([api.aboutDraft(name), api.aboutBlocks(name)]);
   check();
   if (id === null || !kept) return new AboutDesk(name, draft, live);
-  const still = store.get(meAtom) === name && store.get(myIdAtom) === id ? readKept(id) : null;
+  const still = store.get(meAtom) === name && idOfThisLogin() === id ? readKept(id) : null;
   if (still && foundIn(still, draft, live) === 'ours') return new AboutDesk(name, draft, live, still);
   if (!still && store.get(meAtom) === name) return readDesk(name, wanted);
   if (still) dropKept(id);
