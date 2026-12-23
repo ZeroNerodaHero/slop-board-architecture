@@ -8,6 +8,7 @@ const STRIPE = 14;
 const OUTLINE_PX = 3;
 const STAMPS = 16;
 const CUT = 7;
+const KEPT_FIGURES = 32;
 
 export type BuryPal = readonly [skin: number, hair: number, clothes: number, bg: number];
 
@@ -132,6 +133,7 @@ function cutout(pal: BuryPal): HTMLCanvasElement | null {
   const img = ctx.createImageData(N, N);
   img.data.set(buryPixels(pal));
   ctx.putImageData(img, 0, 0);
+  if (cutouts.size >= KEPT_FIGURES) cutouts.delete(cutouts.keys().next().value!);
   cutouts.set(key, c);
   return c;
 }
