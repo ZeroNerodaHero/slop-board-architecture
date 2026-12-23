@@ -1592,7 +1592,7 @@ record_release() {
     note "no release to record: no v<n> tag reaches HEAD (the action makes one per push to main it builds). /api/health says \"version\": null"
     return 0
   fi
-  local commit out svc=api subject by code=0
+  local commit out svc=api subject by applied code=0
   local -a limit=()
   commit="$(release_commit)"
   subject=""
@@ -1601,7 +1601,13 @@ record_release() {
   by="${by:-${SUDO_USER:-${USER:-$(id -un 2>/dev/null || true)}}}"
   if is_edge; then svc=fleet; fi
   ! have timeout || limit=(timeout "$RECORD_TIMEOUT")
-  out="$(${limit[@]+"${limit[@]}"} "${DOCKER[@]}" compose exec -T -e RUST_LOG=warn -e DEPLOY_SUBJECT="$subject" -e DEPLOYED_BY="$by" "$svc" api release "$RELEASE" "$commit" 2>&1)" || code=$?
+  out="$(${limit[@]+"${limit[@]}"} "${DOCKER[@]}" compose exec -T -e RUST_LOG=warn,api::schema=info -e DEPLOY_SUBJECT="$subject" -e DEPLOYED_BY="$by" "$svc" api release "$RELEASE" "$commit" 2>&1)" || code=$?
+  applied="$(printf '%s\n' "$out" | sed -n 's/^.*\] migration \([A-Za-z0-9._-]*\) applied$/\1/p' | paste -sd ' ' -)"
+  if [ -n "$applied" ]; then
+    note "migrations applied by the release step: $applied"
+  elif [ "$code" = 0 ]; then
+    note "migrations applied by the release step: none"
+  fi
   if [ "$code" = 0 ]; then
     case "$out" in
       *"already recorded"*) note "release $RELEASE ${commit:0:8} is already the newest row: nothing added" ;;

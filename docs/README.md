@@ -4,7 +4,7 @@ nodentity is an anonymous boards forum, with groups, dms and voice beside the bo
 
 the code carries no comments (`.cursor/rules/no-comments.mdc`). where a file's reasons used to be written in it, they are in the source notes at the end of this list.
 
-the database starts from one migration, `api/migrations/0001-baseline.sql`, applied by the api at boot to an empty database. a change to the tables is a new `api/migrations/NNNN-what.sql`, applied at the api's next boot, no reset (`api/migrations/README.md`). a `migrate-<n>` left in a topic file (the history block in `groups.md`) is the order things were built in, not a file.
+the database starts from one migration, `api/migrations/0001-baseline.sql`, applied by the api at boot to an empty database. a change to the tables is a new `api/migrations/NNNN-what.sql`, applied at the next deploy, by its release step or by the first new api, no reset (`api/migrations/README.md`). a `migrate-<n>` left in a topic file (the history block in `groups.md`) is the order things were built in, not a file.
 
 ## the product and the whole
 

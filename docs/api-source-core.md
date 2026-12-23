@@ -649,7 +649,8 @@ a restart would lose it. See docs/debugging.md, "health".
 `pub`: The newest deploy: its release and when. None on a box no deploy.sh run has finished on.
 
 `pub`: `api release <version> [commit]`: one more row. The version is `v<n>`, or `v<n>+<commit>`
-for a tree past the last tag (deploy.sh says which); any short printable word is taken.
+for a tree past the last tag (deploy.sh says which); any short printable word is taken. The waiting
+migrations are applied first (api/migrations/README.md).
 
 ## `api/src/s3.rs`
 
@@ -786,7 +787,7 @@ non-2xx, an answer that does not parse) is refused like a bad one.
 
 ### `api/migrations/0001-baseline.sql`
 
-- The baseline: the whole database. The api applies it at boot like every migration (listed in api/src/schema.rs `MIGRATIONS`). Do not edit it: a change to the tables is a new migration, which reaches an existing database at its next boot, no reset. (at `CREATE EXTENSION pg_trgm WITH SCHEMA public;`)
+- The baseline: the whole database. The api applies it at boot, or `api release` does before the row, like every migration (listed in api/src/schema.rs `MIGRATIONS`). Do not edit it: a change to the tables is a new migration, which reaches an existing database at the next deploy, no reset. (at `CREATE EXTENSION pg_trgm WITH SCHEMA public;`)
 
 ### `api/src/monitor.html`
 
