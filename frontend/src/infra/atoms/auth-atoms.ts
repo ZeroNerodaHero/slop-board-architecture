@@ -100,6 +100,32 @@ export async function signOutIfGone(): Promise<boolean> {
   return gone;
 }
 
+let endAsks = 0;
+
+export async function signOutOnceGone(): Promise<void> {
+  const from = turn;
+  const login = lastLogin();
+  const mine = ++endAsks;
+  const overtaken = () => !store.get(meAtom) || from !== turn || login !== lastLogin() || mine !== endAsks;
+  for (let failures = 0; ; ) {
+    if (leaving) await leaving.done.catch(() => false);
+    if (overtaken()) return;
+    const gone = await saysNobody();
+    if (overtaken()) return;
+    if (leaving) continue;
+    if (gone) forgetMe();
+    if (gone !== null) return;
+    failures += 1;
+    await new Promise((done) => setTimeout(done, retryDelay(failures, Math.random)));
+  }
+}
+
+export function loginRefused(err: unknown): void {
+  if (!(err instanceof ApiError)) return;
+  writerChanged(err.data);
+  if (err.status === 401) void signOutOnceGone();
+}
+
 export async function sameViewer(): Promise<boolean | null> {
   if (store.get(meAtom) === undefined) await loadMe();
   const name = store.get(meAtom);
@@ -218,10 +244,10 @@ export async function register(name: string, password: string, turnstileToken?: 
 let leaving: { all: boolean; done: Promise<boolean> } | null = null;
 let leaves = 0;
 
-const loginGone = (): Promise<boolean> =>
+const saysNobody = (): Promise<boolean | null> =>
   api.me(WHO_WAIT_MS).then(
     (r) => r.name === null,
-    (err: unknown) => err instanceof ApiError && err.status === 401
+    (err: unknown) => (err instanceof ApiError && err.status === 401 ? true : null)
   );
 
 async function askedToLeave(ask: (timeoutMs: number) => Promise<unknown>): Promise<boolean> {
@@ -237,7 +263,7 @@ async function askedToLeave(ask: (timeoutMs: number) => Promise<unknown>): Promi
       if (err instanceof ApiError && err.status === 401) return true;
     }
     if (overtaken()) return false;
-    if (failures === LEAVE_TRIES) return (await loginGone()) && !overtaken();
+    if (failures === LEAVE_TRIES) return (await saysNobody()) === true && !overtaken();
     await new Promise((done) => setTimeout(done, retryDelay(failures, Math.random)));
     if (overtaken()) return false;
   }

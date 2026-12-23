@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, messageOf } from '@/infra/api';
-import { askWhoAfresh, meAtom, onWriterChanged, reloadMe, viewerChanged } from '@/infra/atoms/auth-atoms';
+import { askWhoAfresh, meAtom, onWriterChanged, reloadMe, signOutOnceGone, viewerChanged } from '@/infra/atoms/auth-atoms';
 import { refaceLines } from '@/infra/atoms/chat-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import type { AvatarPick } from '@/infra/avatar-pick';
@@ -141,6 +141,7 @@ export function followLogin() {
 }
 
 onEvents((event) => {
+  if (event.type === 'me' && event.name === null) void signOutOnceGone();
   if (event.type !== 'renamed' || event.name !== store.get(meAtom)) return;
   renameFailed(event.name, event.to);
   void reloadMe().then(identityChanged);

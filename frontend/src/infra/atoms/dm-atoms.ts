@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type DmKeys, type DmLine, type DmShield, type DmShieldPending, messageOf, type ShieldKey } from '@/infra/api';
-import { meAtom, viewerSure, writerChanged } from '@/infra/atoms/auth-atoms';
+import { loginRefused, meAtom, viewerSure } from '@/infra/atoms/auth-atoms';
 import { shieldConfigAtom, shieldDmsAtom, shieldLocksAtom, shieldStateAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
 import { keepDmWindow, keptDmWindow } from '@/infra/atoms/chat-layout-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
@@ -524,7 +524,7 @@ export async function sendDm(
 }
 
 function refusedBy(err: unknown): string {
-  if (err instanceof ApiError) writerChanged(err.data);
+  loginRefused(err);
   return refused(messageOf(err));
 }
 
