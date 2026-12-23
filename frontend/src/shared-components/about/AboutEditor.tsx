@@ -61,7 +61,7 @@ import {
   without
 } from '@/infra/about-blocks';
 import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
-import { asSaved, drawnOf, NONE_TALLER, onlyMoves, regridded, sameTaller, split, type Taller } from '@/infra/about-fit';
+import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
 import { finish, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
@@ -185,6 +185,7 @@ export function AboutEditor({
   const { latest, latestCols } = desk;
   const mine = useRef(new Set<string>());
   const [refit, setRefit] = useState(0);
+  const refitNow = useCallback(() => setRefit((n) => n + 1), []);
   const fitWidth = useRef(0);
   const drawing = useRef({ saved, cols, taller, blocks });
   useLayoutEffect(() => {
@@ -378,9 +379,16 @@ export function AboutEditor({
 
   const patch = (id: string, part: Partial<AboutBlock>) => {
     if (!onlyMoves(part)) mine.current.add(id);
-    const h = part.h ?? (part.w === undefined ? undefined : drawn().find((b) => b.id === id)?.h);
+    const was = latest.current.find((b) => b.id === id);
+    const shown = drawn().find((b) => b.id === id)?.h;
+    const asked = part.h ?? (part.w === undefined ? undefined : shown);
+    const h = was && shown !== undefined && asked !== undefined ? savedHeight(was, shown, asked) : asked;
     const all = h === undefined ? part : { ...part, h };
-    if (h !== undefined) setTaller((was) => asSaved(was, id));
+    if (h !== undefined) setTaller((now) => asSaved(now, id));
+    if (was && growsHereOnly(was) && Object.entries(all).every(([key, value]) => was[key as keyof AboutBlock] === value)) {
+      refitNow();
+      return;
+    }
     touch((list) => list.map((b) => (b.id === id ? { ...b, ...all, html: undefined } : b)), `patch:${id}:${Object.keys(part).sort().join()}`);
   };
   const settle = (b: AboutBlock, to: Rect) => {
@@ -472,7 +480,9 @@ export function AboutEditor({
     if (to === from) return;
     letGo();
     switches.current += 1;
-    const next = regridded(latest.current, drawn(), from, to);
+    const list = latest.current;
+    const fitted = drawn().map((b, i) => (growsHereOnly(b) ? (list[i] ?? b) : b));
+    const next = regridded(list, fitted, from, to);
     mine.current = new Set(next.fitted ? next.blocks.map((b) => b.id) : []);
     setTaller(NONE_TALLER);
     record(`density:${switches.current}`);
@@ -1125,7 +1135,7 @@ export function AboutEditor({
       if (grid.hasPointerCapture(p.pointer)) grid.releasePointerCapture(p.pointer);
       const m = movingRef.current;
       setMoving(null);
-      if (late.current) setRefit((n) => n + 1);
+      if (late.current) refitNow();
       if (!p.live || !m) return;
       if (!commit) {
         setSay('move cancelled');
@@ -1187,8 +1197,9 @@ export function AboutEditor({
     if (width === 0 || resizing || movingRef.current || press.current) return;
     const g = gridRef.current;
     if (!g) return;
-    fitWidth.current = g.getBoundingClientRect().width;
-    const pt = pitchOf(fitWidth.current / zoomRef.current);
+    const trueWidth = g.getBoundingClientRect().width;
+    fitWidth.current = gridWidth;
+    const pt = pitchOf(trueWidth / zoomRef.current);
     const gap = gapFor(latestCols.current);
     const list = latest.current;
     const boxes = drawn().flatMap((shown, i) => {
@@ -1200,6 +1211,7 @@ export function AboutEditor({
     const size = (el: HTMLElement, h: number) => {
       el.style.height = `${h * pt - gap}px`;
     };
+    if (boxes.some(({ b }) => clips(b))) g.dataset.fitting = '';
     for (const { b, el, held } of boxes) if (held) size(el, b.h);
     const need = new Map<string, number>();
     for (let left = boxes; left.length > 0; ) {
@@ -1218,15 +1230,31 @@ export function AboutEditor({
       left = grew.map(({ box }) => box);
     }
     for (const { el } of boxes) el.style.height = '';
-    const fit = split(need, mine.current);
+    delete g.dataset.fitting;
+    const fit = split(need, new Set(list.filter((b) => mine.current.has(b.id) && !growsHereOnly(b)).map((b) => b.id)));
     mine.current.clear();
     setTaller((was) => (sameTaller(was, fit.drawn) ? was : fit.drawn));
     if (fit.saved.size > 0) apply(list.map((b) => (fit.saved.has(b.id) ? { ...b, h: fit.saved.get(b.id) ?? b.h } : b)));
+    if (Math.abs(trueWidth - gridWidth) < 0.5) return;
+    const again = window.requestAnimationFrame(() => {
+      if (Math.abs(g.getBoundingClientRect().width - trueWidth) >= 0.5) refitNow();
+    });
+    return () => window.cancelAnimationFrame(again);
   }, [saved, cols, width, resizing, moving, refit]);
   useLayoutEffect(() => {
     if (gridWidth === 0 || getComputedStyle(document.documentElement).overflowY === 'hidden') return;
-    if (Math.abs(fitWidth.current - gridWidth) >= 0.5) setRefit((n) => n + 1);
-  }, [gridWidth]);
+    if (Math.abs(fitWidth.current - gridWidth) >= 0.5) refitNow();
+  }, [gridWidth, refitNow]);
+  useEffect(() => {
+    let open = true;
+    const arrived = () => {
+      if (open) refitNow();
+    };
+    for (const face of document.fonts) if (face.status !== 'loaded') face.loaded.then(arrived, () => undefined);
+    return () => {
+      open = false;
+    };
+  }, [refitNow]);
 
   const cellOf = (id: string) => gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"] > [role=button]`);
 
