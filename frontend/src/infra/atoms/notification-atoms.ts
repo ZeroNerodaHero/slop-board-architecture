@@ -48,6 +48,8 @@ let readTo = 0;
 
 let removedDuring = new Set<number>();
 
+let goneIds = new Set<number>();
+
 export function loadNotifications(): Promise<void> {
   const me = store.get(meAtom);
   if (!me) {
@@ -97,6 +99,7 @@ export function forgetNotifications() {
   pending = [];
   readTo = 0;
   removedDuring = new Set();
+  goneIds = new Set();
   forgetUnsaved();
   savedSettings = ALL_ON;
   store.set(notificationsAtom, undefined);
@@ -328,6 +331,7 @@ function arrived(frame: {
 }) {
   if (!store.get(meAtom)) return;
   if (frame.kind === 'friend_ask') asksChanged();
+  if (goneIds.has(frame.id)) return;
   const list = store.get(notificationsAtom);
   const row = rowOf(frame);
   if (inRoom(row) && row.read) {
@@ -416,6 +420,7 @@ function readElsewhere(frame: { name: string; id: number }) {
 function removedElsewhere(frame: { name: string; id: number }) {
   if (frame.name !== store.get(meAtom)) return;
   asksStale();
+  goneIds.add(frame.id);
   dropRow(frame.id);
 }
 
