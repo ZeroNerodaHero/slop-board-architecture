@@ -1721,6 +1721,7 @@ async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<
 
 async fn delete_channel_and_tell(s: AppState, server: String, channel: String, uid: Uuid, by: String) -> Result<(), ApiError> {
     let mut tx = s.db.begin().await?;
+    crate::group_mod::hold_keeps(&mut tx, &server).await?;
     let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM channels WHERE uid = $1 AND server = $2 AND name = $3 FOR UPDATE")
         .bind(uid)
         .bind(&server)

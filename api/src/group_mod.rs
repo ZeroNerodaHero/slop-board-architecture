@@ -3723,6 +3723,40 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn two_who_delete_the_last_voice_channels_at_once_leave_one() {
+        let k = keeps("rlv").await;
+        let (gone, refused) = ((StatusCode::NO_CONTENT, None), (StatusCode::FORBIDDEN, Some("the last voice channel stays".to_owned())));
+        let mut wrong = Vec::new();
+        for (kind, more, second, left) in [("voice", vec![], refused, vec!["two"]), ("voice", vec!["three"], gone.clone(), vec!["three"]), ("text", vec![], gone.clone(), vec![])] {
+            sqlx::query("DELETE FROM channels WHERE server = $1 AND NOT home").bind(&k.group).execute(&k.db).await.unwrap();
+            let names = [vec!["one", "two"], more].concat();
+            sqlx::query("INSERT INTO channels (server, name, kind) SELECT $1, unnest($2::text[]), $3").bind(&k.group).bind(&names).bind(kind).execute(&k.db).await.unwrap();
+            let muter = k.people.iter().find(|p| p.0 == "member").unwrap().1;
+            sqlx::query("INSERT INTO channel_mutes (user_id, server, channel) VALUES ($1, $2, 'one'), ($1, $2, 'two')").bind(muter).bind(&k.group).execute(&k.db).await.unwrap();
+            let mut hold = k.db.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+            sqlx::query("SELECT 1 FROM channel_mutes WHERE server = $1 FOR UPDATE").bind(&k.group).execute(&mut *hold).await.unwrap();
+            let late = async {
+                k.waiting(holder, 1).await;
+                k.send("DELETE", "keeper", "/channels/two", json!({})).await
+            };
+            let release = async {
+                k.waiting(holder, 2).await;
+                hold.commit().await.unwrap();
+            };
+            let (one, two, ()) = tokio::join!(k.send("DELETE", "owner", "/channels/one", json!({})), late, release);
+            let said = [one, two].map(|(status, body)| (status, body["error"].as_str().map(str::to_owned)));
+            let now: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 AND NOT home ORDER BY name").bind(&k.group).fetch_all(&k.db).await.unwrap();
+            if said != [gone.clone(), second] || now != left {
+                wrong.push(format!("{kind}, one and two of {names:?} deleted at once: {said:?}, and {now:?} stay, not {left:?}"));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn the_first_filter_settings_and_a_word_added_at_once_are_both_kept() {
         let k = keeps("raw").await;
         let adder = k.people.iter().find(|p| p.0 == "owner").unwrap().1;
