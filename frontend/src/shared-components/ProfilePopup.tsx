@@ -4,7 +4,7 @@ import { lazy, type RefObject, Suspense, useEffect, useLayoutEffect, useMemo, us
 import { Link, useLocation } from 'react-router-dom';
 
 import { openDm } from '@/infra/atoms/dm-atoms';
-import { followingAtom, goneNamesAtom, loadPeek, peeksAtom } from '@/infra/atoms/follow-atoms';
+import { followingAtom, goneNamesAtom, loadPeek, peeksAtom, peeksForgottenAtom } from '@/infra/atoms/follow-atoms';
 import { presencesAtom } from '@/infra/atoms/presence-atoms';
 import { myNameAtom } from '@/infra/atoms/profile-atoms';
 import { closeProfilePopup, profilePopupAtom, type ProfilePopupTarget } from '@/infra/atoms/profile-popup-atoms';
@@ -45,6 +45,7 @@ export function useProfileCard(name: string) {
   const [failed, setFailed] = useState(false);
   const card = useAtomValue(peeksAtom)[name]?.card;
   const gone = useAtomValue(goneNamesAtom)[name] === true;
+  const forgotten = useAtomValue(peeksForgottenAtom);
   const heard = useAtomValue(presencesAtom).get(name);
   const [trusted, setTrusted] = useState(() => wantsPresence(name));
 
@@ -52,12 +53,12 @@ export function useProfileCard(name: string) {
     if (failed) return;
     let left = false;
     void loadPeek(name).then(() => {
-      if (!left && !store.get(peeksAtom)[name] && !store.get(goneNamesAtom)[name]) setFailed(true);
+      if (!left && store.get(peeksForgottenAtom) === forgotten && !store.get(peeksAtom)[name] && !store.get(goneNamesAtom)[name]) setFailed(true);
     });
     return () => {
       left = true;
     };
-  }, [name, failed]);
+  }, [name, failed, forgotten]);
 
   useTopic(`presence:${name}`);
   useEffect(
