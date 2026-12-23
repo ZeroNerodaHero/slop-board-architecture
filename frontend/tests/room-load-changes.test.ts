@@ -524,3 +524,118 @@ test('an answer for the account before is not shown even before the page starts 
   await asks[0]!.answer()
   assert.equal(shown(), null)
 })
+
+const phase = (now: string) => port.onmessage?.({ data: { kind: 'phase', phase: now } })
+const comesBack: [string, () => Promise<void>][] = [
+  ['opens again', async () => {
+    phase('closed')
+    await settle()
+    link()
+    await settle()
+  }],
+  ['resumes', async () => {
+    port.onmessage?.({ data: { kind: 'resumed' } })
+    await settle()
+  }]
+]
+
+const back = comesBack[0]![1]
+
+for (const [how, back] of comesBack) {
+  test(`the link ${how} during the first answer: that answer shows at once and one newer answer stays`, async () => {
+    await arrive(true)
+    truth = { ...truth, about: 'new words' }
+    const old = asks[0]!
+    await back()
+    assert.equal(asks.length, 1)
+    truth = { ...truth, about: 'newest words' }
+    await back()
+    await back()
+    await old.answer()
+    assert.equal(shown()?.about, 'old words')
+    assert.equal(asks.length, 2)
+    await asks[1]!.answer()
+    assert.equal(shown()?.about, 'newest words')
+    await settle(60_000)
+    assert.equal(asks.length, 2)
+  })
+
+  test(`the link ${how} during a first answer that fails: asked once more`, async () => {
+    await arrive(true)
+    await back()
+    await asks[0]!.fail(500)
+    assert.equal(asks.length, 2)
+    await asks[1]!.answer()
+    assert.equal(shown()?.about, 'old words')
+    assert.equal(store.get(roomErrorAtom), '')
+    assert.equal(asks.length, 2)
+  })
+}
+
+test('the link comes back during a first answer and every ask fails: asked twice, not forever', async () => {
+  await arrive(true)
+  await back()
+  await asks[0]!.fail(500)
+  await asks[1]!.fail(500)
+  await settle(60_000)
+  assert.equal(asks.length, 2)
+  assert.equal(store.get(roomErrorAtom), 'down')
+})
+
+test('the link comes back and a channel is renamed during the first answer: asked once more', async () => {
+  await arrive(true)
+  await back()
+  await happens({ what: 'channel_renamed', channel: 'side', name: 'aside' }, { channels: [channel('general'), channel('aside'), channel('talk', { kind: 'voice' })] })
+  await asks[0]!.answer()
+  await asks[1]!.answer()
+  assert.deepEqual(names(), ['general', 'aside', 'talk'])
+  assert.equal(asks.length, 2)
+})
+
+test('with the link open all along a group asks once', async () => {
+  await arrive(true)
+  await asks[0]!.answer()
+  await settle(60_000)
+  assert.equal(asks.length, 1)
+})
+
+test('the link comes back during the first answer, then the reader leaves: the old answer is dropped and nothing more is asked', async () => {
+  await arrive(true)
+  await back()
+  leaveRoom()
+  await asks[0]!.answer()
+  assert.equal(shown(), null)
+  assert.equal(asks.length, 1)
+})
+
+test('the link comes back during the first answer, then another group is opened: only that group shows, asked once', async () => {
+  await arrive(true)
+  const old = asks[0]!
+  await back()
+  server = `club${++rooms}`
+  truth = fullRoom(server)
+  asks = []
+  await arrive(true)
+  await old.answer()
+  assert.equal(shown(), null)
+  await asks[0]!.answer()
+  assert.equal(shown()?.name, server)
+  assert.equal(asks.length, 1)
+})
+
+test('the link comes back during the first answer, then the account changes: the old answer is dropped', async () => {
+  seenBy = mineOf
+  await arrive(true)
+  await back()
+  account = 'bob'
+  store.set(meAtom, 'bob')
+  await asks[0]!.answer()
+  assert.equal(shown(), null)
+  assert.equal(asks.length, 1)
+  leaveRoom()
+  enterRoom(server)
+  await settle()
+  await asks[1]!.answer()
+  assert.equal(shown()?.about, 'for bob')
+  assert.equal(asks.length, 2)
+})
