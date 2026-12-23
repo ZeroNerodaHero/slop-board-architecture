@@ -701,15 +701,15 @@ function Stats({ b, name, meta }: { b: AboutBlock; name: string; meta: PageMeta 
   const joined = joinedWord(meta.joined);
   if (joined) figures.push([joined, 'joined']);
   return (
-    <div className="h-full min-w-0 min-[560px]:max-xl:[container-type:inline-size]">
-      <Shell b={b} name={name} className={b.fill === 'none' ? undefined : 'min-[560px]:max-xl:px-[min(12px,max(6cqw,17cqw_-_7.5px))]'}>
+    <div className="h-full min-w-0 min-[560px]:max-[1273px]:[container-type:inline-size]">
+      <Shell b={b} name={name} className={b.fill === 'none' ? undefined : 'min-[560px]:max-[1273px]:px-[min(12px,max(6cqw,17cqw_-_7.5px))]'}>
         <dl className={cn('flex min-h-0 flex-1 flex-wrap items-center gap-x-6 gap-y-2', JUSTIFY[b.align])}>
           {figures.map(([value, word]) => (
             <div key={word} className="flex min-w-0 flex-col">
-              <dt className="order-2 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-textTertiary min-[560px]:max-xl:whitespace-normal min-[560px]:max-xl:text-[11px] min-[560px]:max-xl:[overflow-wrap:anywhere] min-[560px]:max-xl:[@container(max-width:92px)]:normal-case min-[560px]:max-xl:[@container(max-width:92px)]:tracking-normal">
+              <dt className="order-2 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-textTertiary min-[560px]:max-[1273px]:whitespace-normal min-[560px]:max-[1273px]:text-[11px] min-[560px]:max-[1273px]:[overflow-wrap:anywhere] min-[560px]:max-[1273px]:[@container(max-width:92px)]:normal-case min-[560px]:max-[1273px]:[@container(max-width:92px)]:tracking-normal">
                 {word}
               </dt>
-              <dd className="order-1 whitespace-nowrap text-xl font-extrabold tabular-nums text-textPrimary min-[560px]:max-xl:whitespace-normal min-[560px]:max-xl:text-[length:max(11px,min(1.25rem,15.5cqw))] min-[560px]:max-xl:[overflow-wrap:anywhere]">
+              <dd className="order-1 whitespace-nowrap text-xl font-extrabold tabular-nums text-textPrimary min-[560px]:max-[1273px]:whitespace-normal min-[560px]:max-[1273px]:text-[length:max(11px,min(1.25rem,15.5cqw))] min-[560px]:max-[1273px]:[overflow-wrap:anywhere]">
                 {value}
               </dd>
             </div>
