@@ -272,6 +272,17 @@ pub(crate) fn router(app: App) -> Router {
         .with_state(app)
 }
 
+async fn asked_to_stop() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut term = signal(SignalKind::terminate()).expect("sigterm handler");
+    let mut int = signal(SignalKind::interrupt()).expect("sigint handler");
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = int.recv() => {}
+    }
+    log::info!("shutting down");
+}
+
 #[tokio::main]
 async fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -329,9 +340,7 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
     log::info!("admin api on {addr}");
     axum::serve(listener, router(app))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(asked_to_stop())
         .await
         .expect("serve");
 }
@@ -444,6 +453,23 @@ mod tests {
         server.abort();
         std::fs::remove_dir_all(dir).unwrap();
         (status, body, started.elapsed())
+    }
+
+    #[tokio::test]
+    async fn docker_stop_lets_the_open_request_finish() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let slow = Router::new().route("/", get(|| async {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            "done"
+        }));
+        let server = tokio::spawn(async move { axum::serve(listener, slow).with_graceful_shutdown(asked_to_stop()).await.unwrap() });
+        let open = tokio::spawn(async move { reqwest::get(format!("http://{addr}/")).await.unwrap().text().await.unwrap() });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let sent = std::process::Command::new("kill").args(["-TERM", &std::process::id().to_string()]).status().unwrap();
+        assert!(sent.success());
+        assert_eq!(open.await.unwrap(), "done");
+        tokio::time::timeout(Duration::from_secs(3), server).await.expect("still running after the stop").unwrap();
     }
 
     #[tokio::test]
