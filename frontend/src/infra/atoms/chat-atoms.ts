@@ -86,6 +86,7 @@ const KEEP_LINES = 500;
 const FAILED_SHOWN_MS = 6000;
 const RETRY_SEND_MS = 5000;
 const OLDER_PAGE = 50;
+const NEWEST_PAGE = 100;
 const MAX_LOADED = 2000;
 const OLDER_RETRY_MS = 3000;
 const LEAVE_MS = 100;
@@ -109,6 +110,14 @@ interface Seam {
 
 interface Fresh extends Asked {
   pages: Record<string, ChatLine[]>;
+  first?: Record<string, ChatLine[]>;
+}
+
+interface Doubts {
+  ids: string[];
+  short: boolean;
+  first: boolean;
+  missed: string[];
 }
 
 function chatPath(room: string): string {
@@ -118,6 +127,7 @@ function chatPath(room: string): string {
     .join('/');
 }
 
+const justAfter = (id: string) => id.replace(/\d+$/, (seq) => String(Number(seq) + 1));
 const latestPath = (name: string) => `/chat/${chatPath(name)}/before`;
 
 const EVERY_CHANNEL = '*';
@@ -326,6 +336,13 @@ export class ChatRoom {
     () => store.get(this.phaseAtom) === 'open' && store.get(this.loadedAtom)
   );
 
+  private doubts = new Map<string, Doubts>();
+  private doubtRun = {};
+  private readonly doubtAgain = askAgain(
+    () => void this.checkDoubts(),
+    () => store.get(this.phaseAtom) === 'open'
+  );
+
   private scrollPlan: ScrollPlan = null;
   private following = true;
   private spot: LineSpot | null = null;
@@ -487,6 +504,7 @@ export class ChatRoom {
     this.wasOpen = false;
     this.uncheckedTo = 0;
     this.unchecked = undefined;
+    this.dropDoubts();
     this.channel = '';
     store.set(this.channelAtom, '');
     if (shownServer === this.key) {
@@ -1081,6 +1099,7 @@ export class ChatRoom {
       if (!this.onlyRenamed()) this.unbox();
       this.unpark(null);
       this.unchecked = undefined;
+      this.dropDoubts();
       this.since = nextTurn();
       const pending = store.get(this.pendingAtom);
       if (pending.length > 0) store.set(this.pendingAtom, pending.filter((line) => line.from === (known ?? '')));
@@ -1235,6 +1254,7 @@ export class ChatRoom {
     const me = store.get(meAtom);
     const passed = () => !link || this.rt !== link || store.get(meAtom) !== me;
     let seen = this.unchecked;
+    const first = this.wasOpen ? undefined : seen?.pages;
     this.unchecked = undefined;
     for (;;) {
       const again = this.freshAgain.missing();
@@ -1250,7 +1270,7 @@ export class ChatRoom {
         if (outgrown) continue;
         if (asked.late.crossed() && !this.outdone(asked.order)) continue;
         if (asked.order === this.freshAsk) this.freshAgain.stop();
-        return asked.late.crossed() ? null : { pages, ...asked };
+        return asked.late.crossed() ? null : { pages, first, ...asked };
       } catch (err) {
         if (!passed() && asked.order === this.freshAsk && (this.outdone(asked.order) || !this.freshAgain.missed(err))) this.freshAgain.stop();
         return null;
@@ -1324,13 +1344,81 @@ export class ChatRoom {
     if (this.wasOpen) for (const channel of [...this.tails.keys(), this.channel]) this.markSeam(channel);
   }
 
-  private dropDeleted(channel: string, page: ChatLine[], held: Set<string> | undefined) {
-    const first = page[0];
-    if (!first || !held || this.sealNext.get(channel)) return;
+  private dropDeleted(channel: string, page: ChatLine[], asked: (AskedAt & Pick<Fresh, 'first'>) | undefined) {
+    const held = asked?.held.get(channel);
+    if (!held || this.sealNext.get(channel)) return;
+    const first = page[0]?.id;
     const there = new Set(page.map((line) => line.id));
-    const gone = [...held].filter((id) => !there.has(id) && compareIds(id, first.id) >= 0);
+    const missing = [...held].filter((id) => !there.has(id));
+    const within = (id: string) => first !== undefined && compareIds(id, first) >= 0;
+    this.dropLines(channel, missing.filter(within));
+    const begun = asked?.first && !(this.pinned && channel === this.channel) ? new Set(asked.first[channel]?.map((line) => line.id)) : held;
+    const ids = missing.filter((id) => !within(id) && begun.has(id));
+    this.doubts.delete(channel);
+    if (ids.length === 0) return;
+    this.doubts.set(channel, { ids, short: page.length < NEWEST_PAGE, first: asked?.first !== undefined, missed: [] });
+  }
+
+  private dropLines(channel: string, gone: string[]) {
     if (channel === this.channel && store.get(this.linesAtom).some((line) => gone.includes(line.id))) store.set(this.droppedAtom, store.get(this.droppedAtom) + 1);
     for (const id of gone) this.removeLine(id, channel);
+  }
+
+  private dropDoubts() {
+    this.doubts.clear();
+    this.doubtRun = {};
+    this.doubtAgain.stop();
+  }
+
+  private nextDoubt(but: Set<string>): { channel: string; newest: string } | null {
+    for (const [channel, { ids, short, first }] of this.doubts) {
+      const now = channel === this.channel ? short || this.pinned || !this.following : short && first;
+      if (but.has(channel) || !now) continue;
+      const held = this.heldIn(channel);
+      const left = ids.filter((id) => held.has(id));
+      if (left.length > 0) return { channel, newest: left.reduce((a, b) => (compareIds(a, b) > 0 ? a : b)) };
+      this.doubts.delete(channel);
+    }
+    return null;
+  }
+
+  private startDoubts() {
+    if (this.nextDoubt(new Set())) void this.checkDoubts();
+  }
+
+  private async checkDoubts() {
+    const run = (this.doubtRun = {});
+    const wanted = () => this.doubtRun === run;
+    const failed = new Set<string>();
+    let miss: unknown;
+    for (let next = this.nextDoubt(failed); next; next = this.nextDoubt(failed)) {
+      const { channel, newest } = next;
+      this.doubtAgain.asking();
+      try {
+        const lines = await chatGet(`/chat/${chatPath(`${this.server}/${channel}`)}/before?id=${encodeURIComponent(justAfter(newest))}`, wanted);
+        if (!wanted()) return;
+        this.settleDoubts(channel, lines);
+      } catch (err) {
+        if (!wanted()) return;
+        failed.add(channel);
+        miss = err;
+      }
+    }
+    if (failed.size === 0 || !this.doubtAgain.missed(miss)) this.doubtAgain.stop();
+  }
+
+  private settleDoubts(channel: string, lines: ChatLine[]) {
+    const doubts = this.doubts.get(channel);
+    if (!doubts) return;
+    const there = new Set(lines.map((line) => line.id));
+    const oldest = lines.length < OLDER_PAGE ? undefined : lines[0]?.id;
+    const reached = (id: string) => oldest === undefined || compareIds(id, oldest) >= 0;
+    const missed = doubts.ids.filter((id) => reached(id) && !there.has(id));
+    const gone = missed.filter((id) => doubts.missed.includes(id));
+    this.dropLines(channel, gone);
+    const ids = doubts.ids.filter((id) => !gone.includes(id) && !(reached(id) && there.has(id)));
+    if (ids.length > 0) this.doubts.set(channel, { ...doubts, ids, missed });
+    else this.doubts.delete(channel);
   }
 
   private async fillGap() {
@@ -1530,9 +1618,10 @@ export class ChatRoom {
     store.set(this.linesAtom, this.tails.get(next) ?? []);
     this.takeIn();
     this.refill();
+    if (this.doubts.has(next)) this.startDoubts();
   }
 
-  seedChannels(pages: Record<string, ChatLine[]>, asked?: Asked) {
+  seedChannels(pages: Record<string, ChatLine[]>, asked?: Asked & Pick<Fresh, 'first'>) {
     const named = Object.entries(pages);
     const order = asked?.order ?? ++asks;
     if (named.length > 0) this.lands(order);
@@ -1560,8 +1649,9 @@ export class ChatRoom {
         this.showMerged(this.merge(name, near, shown, this.shownCap()));
       }
       if (name === this.channel) this.countNewer(shown);
-      this.dropDeleted(name, fresh, asked?.held?.get(name));
+      this.dropDeleted(name, fresh, asked);
     }
+    this.startDoubts();
     store.set(this.loadedAtom, true);
     this.dropPosted();
     this.sendSince();
@@ -1585,6 +1675,7 @@ export class ChatRoom {
   dropChannel(name: string) {
     this.tails.delete(name);
     this.seams.delete(name);
+    this.doubts.delete(name);
     this.filed.set(name, ++asks);
     this.renameAwaited(name, null);
     store.set(this.waitsAtom, movedWait(store.get(this.waitsAtom), this.placeOf(name), null));
@@ -1643,6 +1734,10 @@ export class ChatRoom {
     const seam = this.seams.get(from);
     this.seams.delete(from);
     if (seam) this.seams.set(to, seam);
+    const doubts = this.doubts.get(from);
+    this.doubts.delete(from);
+    this.doubts.delete(to);
+    if (doubts) this.doubts.set(to, doubts);
     const filed = this.filed.get(from);
     this.filed.delete(from);
     if (filed === undefined) this.filed.delete(to);
@@ -1683,9 +1778,10 @@ export class ChatRoom {
         const tail = this.tails.get(channel);
         if (tail) this.tails.set(channel, wear(tail));
       }
-      this.dropDeleted(channel, raw, asked.held?.get(channel));
+      this.dropDeleted(channel, raw, asked);
     }
     if (!loaded || Object.keys(unheard).length > 0) this.seedChannels(unheard, asked);
+    else this.startDoubts();
   }
 
   private lacks(channel: string, page: ChatLine[]): boolean {
@@ -1753,11 +1849,13 @@ export class ChatRoom {
   }
 
   private hold() {
-    if (this.following) {
+    const held = this.following;
+    if (held) {
       this.keepLoaded();
       this.readTo = this.liveTail().at(-1) ?? null;
     }
     this.following = false;
+    if (held && this.doubts.has(this.channel)) this.startDoubts();
   }
 
   private count(lines: ChatLine[]) {
@@ -2063,7 +2161,8 @@ async function linesOf(response: Promise<Response>, heard: () => void): Promise<
     if (res.ok) throw err instanceof SyntaxError ? new Error('no answer') : err;
   }
   if (!res.ok) throw new Error(data?.error || `http ${res.status}`);
-  return (data?.lines ?? []).map(fromWire);
+  if (!data?.lines) throw new Error('no answer');
+  return data.lines.map(fromWire);
 }
 
 function quoteOf(line: ChatLine): ChatReply {
