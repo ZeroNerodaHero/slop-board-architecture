@@ -3,6 +3,7 @@ import type { AboutPage } from "./about-blocks.ts";
 export type FinishWord = "publish" | "done";
 
 export const NOT_SAVED = "not saved";
+export const NOT_PUBLISHED = "not published";
 
 export type Finished =
   { close: true; live: AboutPage | null } | { close: false; status: string };
@@ -19,7 +20,7 @@ export function finishWord(changed: boolean): FinishWord {
 }
 
 export function notPublished(err: unknown): string {
-  return `not published: ${err instanceof Error && err.message ? err.message : "could not publish"}`;
+  return `${NOT_PUBLISHED}: ${err instanceof Error && err.message ? err.message : "could not publish"}`;
 }
 
 export async function finish(steps: FinishSteps): Promise<Finished> {

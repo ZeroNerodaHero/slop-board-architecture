@@ -2,6 +2,7 @@ import { RiCheckLine, RiImageLine, RiPencilLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 
+import { textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { myPresenceAtom, type Presence, PRESENCE_CHOICES, PRESENCE_TEXT, PRESENCE_WORD, type PresenceChoice, presenceChoiceAtom, presenceChoiceNoteAtom, setPresenceChoice } from '@/infra/atoms/presence-atoms';
 import { loadMyProfile, myCustomAvatarAtom } from '@/infra/atoms/profile-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
@@ -21,7 +22,7 @@ import { cn } from '@/utils/cn';
 
 export const GHOST = 'h-9 w-9 border-transparent bg-transparent text-textSecondary hover:border-transparent hover:bg-backgroundTertiary hover:text-textPrimary';
 const PICTURE =
-  'relative flex size-8 shrink-0 rounded-avatar transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100 [&:hover>:first-child]:outline [&:hover>:first-child]:outline-1 [&:hover>:first-child]:outline-secondaryStroke';
+  'relative flex size-8 shrink-0 rounded-avatar transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100 [@media(hover:hover)]:[&:hover>:first-child]:outline [@media(hover:hover)]:[&:hover>:first-child]:outline-1 [@media(hover:hover)]:[&:hover>:first-child]:outline-secondaryStroke';
 const PHONE_PICTURE =
   'flex size-11 shrink-0 items-center justify-center rounded-avatar focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue';
 export const BELL = cn(GHOST, '[&>span]:right-[3px] [&>span]:top-[3px] [&>svg]:size-[18px]');
@@ -211,8 +212,9 @@ export function ProfileHeader(props: ProfileHeaderProps) {
   const { name, mine, state, editing, pending, onEdit, startRef, endRef } = props;
   const [edited, setEdited] = useState(false);
   if (editing && !edited) setEdited(true);
+  const tight = useAtomValue(textSizeAtom) > 100 && editing;
   return (
-    <div className="grid h-16 grid-cols-[minmax(0,1fr)_auto_minmax(min-content,1fr)] items-center gap-3 rounded-panel border border-primaryStroke bg-backgroundSecondary px-[11px] bubble:border-transparent">
+    <div className={cn('grid h-16 grid-cols-[minmax(0,1fr)_auto_minmax(min-content,1fr)] items-center gap-3 rounded-panel border border-primaryStroke bg-backgroundSecondary px-[11px] bubble:border-transparent', tight && 'max-[960px]:gap-[12px]')}>
       <div className="flex min-w-0 items-center gap-2.5">
         <HomeLink arrow className={GHOST} />
         {state === 'gone' ? (
@@ -221,12 +223,12 @@ export function ProfileHeader(props: ProfileHeaderProps) {
           <Person {...props} />
         )}
       </div>
-      <div>{editing && <div ref={startRef} className="flex h-[38px] min-w-[164px]" />}</div>
+      <div>{editing && <div ref={startRef} className={cn('flex h-[38px] min-w-[164px]', tight && 'max-[960px]:min-w-0')} />}</div>
       <div className="flex items-center justify-end gap-2">
         <span className={cn('flex shrink-0', mine === undefined && 'invisible')}>
-          <NotificationsBell className={BELL} />
+          <NotificationsBell className={cn(BELL, tight && 'max-[960px]:w-[36px]')} />
         </span>
-        {editing && <div ref={endRef} className="flex h-9 min-w-[215px] bubble:min-w-[219px] shrink-0 justify-end gap-2" />}
+        {editing && <div ref={endRef} className={cn('flex h-9 min-w-[215px] bubble:min-w-[219px] shrink-0 justify-end gap-2', tight && 'max-[960px]:min-w-0 max-[960px]:bubble:min-w-0')} />}
         {mine && !editing && <EditButton state={state} pending={pending} onEdit={onEdit} focus={edited} />}
       </div>
     </div>

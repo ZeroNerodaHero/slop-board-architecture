@@ -1,4 +1,5 @@
 import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiCloseLine, RiDeleteBinLine, RiEyeLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
+import { useAtomValue } from 'jotai';
 import {
   type ChangeEvent,
   type CSSProperties,
@@ -60,12 +61,13 @@ import {
   without
 } from '@/infra/about-blocks';
 import type { AboutDesk, Snap } from '@/infra/about-desk';
-import { finish, finishWord, NOT_SAVED } from '@/infra/about-finish';
+import { finish, finishWord, NOT_PUBLISHED, NOT_SAVED } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
 import { isHeic } from '@/infra/heic';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
+import { shapeAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { ABOUT_PICTURE_MAX, fitPicture, type PictureSpec } from '@/infra/picture';
 import { uploadBusy, useUploads } from '@/infra/upload';
 import { Button, buttonClassName } from '@/shared-components/Button';
@@ -1374,7 +1376,9 @@ export function AboutEditor({
   const publishWord = publishing ? 'publishing…' : finishWord(changed);
   const compact = bar?.compact === true;
   const inBar = bar !== null && !compact;
-  const tool = !bar ? TOOL : compact ? PHONE_SEG_TOOL : SEG_TOOL;
+  const shape = useAtomValue(shapeAtom);
+  const tight = useAtomValue(textSizeAtom) > 100 && inBar;
+  const tool = !bar ? TOOL : compact ? PHONE_SEG_TOOL : cn(SEG_TOOL, tight && 'max-[960px]:w-[36px]');
   const segLine = inBar && <span aria-hidden className="w-px shrink-0 self-stretch bg-secondaryStroke" />;
   const act = 'px-2.5 py-1 text-xs';
   const zoomWord = zoom ? 'fit to screen' : 'zoom in';
@@ -1454,7 +1458,7 @@ export function AboutEditor({
     <Button
       id="about-preview"
       size="sm"
-      className={inBar ? 'h-9 w-24 shrink-0 gap-1.5 px-0 py-0 text-[13px] font-medium' : act}
+      className={inBar ? cn('h-9 w-24 shrink-0 gap-1.5 px-0 py-0 text-[13px] font-medium', tight && 'max-[960px]:w-[68px] max-[960px]:[&>svg]:hidden') : act}
       aria-haspopup="dialog"
       aria-expanded={preview}
       onClick={() => setPreview(true)}
@@ -1475,7 +1479,7 @@ export function AboutEditor({
       onSave={savePreset}
       name={name}
       meta={meta}
-      caret={compact ? 'w-[34px] bubble:w-[34px] max-[359px]:w-[30px] max-[359px]:bubble:w-[30px]' : inBar ? 'w-7 bubble:w-8' : undefined}
+      caret={compact ? 'w-[34px] bubble:w-[34px] max-[359px]:w-[30px] max-[359px]:bubble:w-[30px]' : inBar ? cn('w-7 bubble:w-8', tight && 'max-[960px]:w-[28px] max-[960px]:bubble:w-[32px]') : undefined}
       className={
         bar
           ? cn(
@@ -1497,7 +1501,7 @@ export function AboutEditor({
         className={splitSide(
           buttonClassName(
             'primary',
-            compact ? 'h-11 w-[68px] shrink-0 whitespace-nowrap px-0 py-0 text-[13px] font-medium max-[359px]:w-[60px]' : inBar ? 'h-9 w-[5.25rem] shrink-0 whitespace-nowrap px-0 py-0 text-[13px] font-medium' : act,
+            compact ? 'h-11 w-[68px] shrink-0 whitespace-nowrap px-0 py-0 text-[13px] font-medium max-[359px]:w-[60px]' : inBar ? cn('h-9 w-[5.25rem] shrink-0 whitespace-nowrap px-0 py-0 text-[13px] font-medium', tight && 'max-[960px]:w-[80px]') : act,
             'sm'
           ),
           'l'
@@ -1546,6 +1550,8 @@ export function AboutEditor({
     </span>
   );
   const quiet = sayNow === 'draft' || !sayNow;
+  const apart = tight || shape === 'bubble';
+  const reason = apart && sayNow.startsWith(NOT_PUBLISHED) ? sayNow.slice(NOT_PUBLISHED.length) : '';
   const barNote = (
     <>
       {(quiet || unsaved) && sending && (
@@ -1554,8 +1560,15 @@ export function AboutEditor({
         </span>
       )}
       <Tooltip content={quiet || (unsaved && sending) ? null : sayNow}>
-        <span id="about-draft" role="status" className={quiet || (unsaved && sending) ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', unsaved ? 'shrink-0' : 'grow basis-[5.5rem]')}>
-          {sayNow}
+        <span id="about-draft" role="status" className={quiet || (unsaved && sending) ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', unsaved ? 'shrink-0' : cn('grow basis-[92.5px]', reason && (tight ? 'flex' : 'max-[775px]:flex')))}>
+          {reason ? (
+            <>
+              <span className="shrink-0">{NOT_PUBLISHED}</span>
+              <span className="min-w-0 truncate">{reason}</span>
+            </>
+          ) : (
+            sayNow
+          )}
         </span>
       </Tooltip>
     </>
@@ -1614,7 +1627,8 @@ export function AboutEditor({
           cols={cols}
           meta={meta}
           changed={changed}
-          busy={publishing || unsaved || finger.held}
+          busy={publishing || unsaved}
+          held={finger.held}
           publishWord={publishWord}
           presets={presets}
           onSavePreset={savePreset}
