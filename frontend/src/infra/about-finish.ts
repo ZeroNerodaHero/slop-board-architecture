@@ -6,9 +6,10 @@ export const NOT_SAVED = "not saved";
 export const NOT_PUBLISHED = "not published";
 
 export type Finished =
-  { close: true; live: AboutPage | null } | { close: false; status: string };
+  { close: true; live: AboutPage | null; draft?: true } | { close: false; status: string };
 
 export type FinishSteps = {
+  uploads?: () => Promise<boolean>;
   flush: () => Promise<void>;
   changed: () => boolean;
   publish: () => Promise<AboutPage>;
@@ -24,12 +25,20 @@ export function notPublished(err: unknown): string {
 }
 
 export async function finish(steps: FinishSteps): Promise<Finished> {
+  const asked = steps.changed();
+  let landed = false;
+  try {
+    landed = (await steps.uploads?.()) ?? false;
+  } catch (err: unknown) {
+    return { close: false, status: notPublished(err) };
+  }
   try {
     await steps.flush();
   } catch {
     return { close: false, status: NOT_SAVED };
   }
   if (!steps.changed()) return { close: true, live: steps.live };
+  if (landed && !asked) return { close: true, live: steps.live, draft: true };
   try {
     return { close: true, live: await steps.publish() };
   } catch (err: unknown) {

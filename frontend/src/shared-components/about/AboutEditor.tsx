@@ -60,7 +60,7 @@ import {
   wireBlock,
   without
 } from '@/infra/about-blocks';
-import type { AboutDesk, Snap } from '@/infra/about-desk';
+import type { AboutDesk, DeskWatch, Snap } from '@/infra/about-desk';
 import { finish, finishWord, NOT_PUBLISHED, NOT_SAVED } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
@@ -69,7 +69,7 @@ import { isHeic } from '@/infra/heic';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { shapeAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { ABOUT_PICTURE_MAX, fitPicture, type PictureSpec } from '@/infra/picture';
-import { uploadBusy, useUploads } from '@/infra/upload';
+import { UPLOAD_FAILED, uploadBusy, useUploads } from '@/infra/upload';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -182,6 +182,7 @@ export function AboutEditor({
   const focusTo = useRef<string | null>(null);
   const reveal = useRef<string | null>(null);
   const saveNow = useRef(false);
+  const placed = useRef<DeskWatch['place'] | null>(null);
   const pictureFor = useRef<string | null>(null);
   const pictureInput = useRef<HTMLInputElement | null>(null);
   const [dropOn, setDropOn] = useState<string | null>(null);
@@ -261,7 +262,8 @@ export function AboutEditor({
         },
         saved: () => {
           setStatus((s) => (keepNotice && s !== NOT_SAVED ? s : ''));
-        }
+        },
+        place: (id, part) => placed.current?.(id, part)
       }),
     [desk, keepNotice]
   );
@@ -341,6 +343,9 @@ export function AboutEditor({
 
   const patch = (id: string, part: Partial<AboutBlock>) =>
     touch((list) => list.map((b) => (b.id === id ? { ...b, ...part, html: undefined } : b)), `patch:${id}:${Object.keys(part).sort().join()}`);
+  useLayoutEffect(() => {
+    placed.current = patch;
+  });
 
   const addAt = (kind: BlockKind, rect: Rect): AboutBlock | null => {
     if (latest.current.length >= BLOCKS_MAX) {
@@ -449,7 +454,14 @@ export function AboutEditor({
     if (publishing || unsaved) return;
     setPublishing(true);
     const out = await finish({
-      flush,
+      uploads: () =>
+        desk.settled().catch(() => {
+          throw new Error(UPLOAD_FAILED);
+        }),
+      flush: async () => {
+        if (desk.unsaved) throw new Error(NOT_SAVED);
+        await flush();
+      },
       changed: () => desk.changed,
       publish: async () => {
         const page = await desk.goLive(() => api.publishAbout(name));
@@ -459,34 +471,33 @@ export function AboutEditor({
       live: published.current
     });
     if (out.close) {
-      onClose(out.live, false);
+      onClose(out.live, out.draft === true);
       return;
     }
     setPublishing(false);
     setStatus(out.status);
   };
-  const upload = async (kind: FileKind, file: File, key: string): Promise<number | null> => {
-    if (kind === 'video') {
-      const sent = await uploads.run(key, null, async (onProgress) => api.saveAboutFile(name, kind, file, onProgress));
-      return sent ? sent.id : null;
-    }
-    const preview = (await isHeic(file)) ? null : file;
-    const saved = await uploads.run(key, preview, async (onProgress) => api.saveAboutFile(name, kind, await fitPicture(file, ABOUT_PICTURE_MAX), onProgress));
-    return saved ? saved.id : null;
-  };
+  const carryFile = (kind: FileKind, id: string, file: File) =>
+    desk.carry(id, async (carry) => {
+      const video = kind === 'video';
+      const preview = video || (await isHeic(file)) ? null : file;
+      const saved = await uploads.run(`${id}:file`, preview, (onProgress) =>
+        carry(async (seen) =>
+          api.saveAboutFile(name, kind, video ? file : await fitPicture(file, ABOUT_PICTURE_MAX), (sent) => {
+            seen();
+            onProgress(sent);
+          })
+        )
+      );
+      return saved && { file: saved.id, video };
+    });
   const pickPicture = (id: string) => {
     setSel(id);
     pictureFor.current = id;
     pictureInput.current?.click();
   };
-  const placePicture = async (id: string, file: File) => {
-    const saved = await upload('image', file, `${id}:file`);
-    if (saved !== null) patch(id, { file: saved, video: false });
-  };
-  const placeVideo = async (id: string, file: File) => {
-    const saved = await upload('video', file, `${id}:file`);
-    if (saved !== null) patch(id, { file: saved, video: true });
-  };
+  const placePicture = (id: string, file: File) => carryFile('image', id, file);
+  const placeVideo = (id: string, file: File) => carryFile('video', id, file);
   const placeMedia = (id: string, file: File) => (isVideoFile(file) ? placeVideo(id, file) : placePicture(id, file));
   const onPicture = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

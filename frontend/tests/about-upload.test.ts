@@ -1,0 +1,469 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { beforeEach, test } from 'node:test';
+
+import type { AboutBlock, AboutPage } from '../src/infra/about-blocks.ts';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    const found = next(specifier, context);
+    const tab = context.parentURL?.match(/\?tab=\w+$/)?.[0];
+    return tab && found.url.includes('/frontend/src/') && !found.url.includes('?') ? { ...found, url: found.url + tab } : found;
+  }
+});
+await import('./alias.ts');
+
+const disk = new Map<string, string>();
+let full = false;
+const localStorage = {
+  get length() {
+    return disk.size;
+  },
+  key: (i: number) => [...disk.keys()][i] ?? null,
+  getItem: (key: string) => disk.get(key) ?? null,
+  setItem: (key: string, value: string) => {
+    if (full) throw new Error('full');
+    disk.set(key, value);
+  },
+  removeItem: (key: string) => void disk.delete(key)
+};
+
+type Doc = { cols: number; blocks: AboutBlock[] };
+type Call = { method: string; url: string; keepalive: boolean; blocks: string[] };
+const ANN = { id: 'id-ann', name: 'ann' };
+const BOB = { id: 'id-bob', name: 'bob' };
+let cookie: { id: string | null; name: string | null } = ANN;
+let live: Doc;
+let draft: Doc | null;
+let save: 'ok' | 'fail' | 'lost' | 'cut' = 'ok';
+let publish: 'ok' | 'fail' = 'ok';
+let calls: Call[] = [];
+let held: (() => void)[] | null = null;
+let reading: (() => void)[] | null = null;
+
+const block = (id: string, md = id, row = 1, file = 0): AboutBlock =>
+  ({ id, kind: 'text', col: 1, row, w: 4, h: 2, phone: 'full', fill: 'none', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'top', pad: 1, href: '', title: '', sub: '', md, file, bg: 0 }) as unknown as AboutBlock;
+const doc = (...ids: string[]): Doc => ({ cols: 16, blocks: ids.map((id, i) => block(id, id, 1 + i * 2)) });
+const idsOf = (d: Doc | null) => d?.blocks.map((b) => (b.file ? `${b.id}:${b.file}` : b.id)) ?? null;
+const says = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const pageOf = (d: Doc): AboutPage => ({ ...d, avatar: null, socials: { links: [] } }) as unknown as AboutPage;
+const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null && JSON.stringify(draft) !== JSON.stringify(live) });
+
+globalThis.fetch = (async (url: string, init?: RequestInit) => {
+  const method = init?.method ?? 'GET';
+  const body = typeof init?.body === 'string' && init.body.startsWith('{') ? (JSON.parse(init.body) as Doc) : null;
+  if (url === '/api/me') return says(cookie);
+  if (url === '/api/login') return says({ name: cookie.name });
+  if (url === '/api/logout') {
+    cookie = { id: null, name: null };
+    return says(null);
+  }
+  if (!url.startsWith('/api/users/')) return says({});
+  calls.push({ method, url, keepalive: init?.keepalive === true, blocks: idsOf(body) ?? [] });
+  if (url.endsWith('/publish')) {
+    if (publish === 'fail') return says({ error: 'no' }, 500);
+    live = draft ?? live;
+    draft = null;
+    return says({ ...pageOf(live), changed: false });
+  }
+  if (url.endsWith('/draft')) {
+    const answer = draftSays();
+    if (reading) await new Promise<void>((go) => reading?.push(go));
+    return answer;
+  }
+  if (method === 'GET') return says(pageOf(live));
+  const mode = save;
+  if (held) await new Promise<void>((go) => held?.push(go));
+  if (mode === 'cut') throw new TypeError('failed to fetch');
+  if (mode === 'fail') return says({ error: 'nope' }, 500);
+  draft = { cols: body!.cols, blocks: body!.blocks };
+  if (mode === 'lost') throw new TypeError('failed to fetch');
+  return draftSays();
+}) as typeof fetch;
+
+const settle = async () => {
+  for (let i = 0; i < 25; i++) await new Promise((done) => setImmediate(done));
+};
+
+let tabs = 0;
+async function openTab(who = ANN) {
+  cookie = who;
+  const window = new EventTarget();
+  const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const world = () => Object.assign(globalThis, { window, document, localStorage, location: new URL('http://localhost/'), __BUILD__: 'test' });
+  world();
+  const src = (file: string) => import(new URL(`../src/infra/${file}?tab=k${tabs}`, import.meta.url).href);
+  const desks = (await src('about-desk.ts')) as typeof import('../src/infra/about-desk.ts');
+  const auth = (await src('atoms/auth-atoms.ts')) as typeof import('../src/infra/atoms/auth-atoms.ts');
+  tabs += 1;
+  await auth.loadMe();
+  const edit = async (name = who.name) => {
+    world();
+    const desk = await desks.openDesk(name);
+    const close = desk.open({
+      changed: () => undefined,
+      saved: () => undefined,
+      place: (id, part) => {
+        desk.remember(true);
+        desk.edit(desk.latest.current.map((b) => (b.id === id ? { ...b, ...part } : b)), 16, true);
+      }
+    });
+    await settle();
+    return {
+      desk,
+      close,
+      set: (now: boolean, ...ids: string[]) => {
+        world();
+        desk.remember(true);
+        desk.edit(doc(...ids).blocks, 16, now);
+      }
+    };
+  };
+  const hide = async () => {
+    world();
+    window.dispatchEvent(new Event('pagehide'));
+    document.visibilityState = 'hidden';
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    document.visibilityState = 'visible';
+  };
+  return { auth, desks, edit, hide };
+}
+type Tab = Awaited<ReturnType<typeof openTab>>;
+const puts = () => calls.filter((c) => c.method === 'PUT');
+const keptIds = () => [...disk].filter(([k]) => k.startsWith('about-kept:')).map(([k, v]) => [k, idsOf(JSON.parse(v) as Doc)] as const);
+type Desk = import('../src/infra/about-desk.ts').AboutDesk;
+const uploading = (desk: Desk, id: string) => {
+  let end: (file: number | null) => void = () => undefined;
+  const file = new Promise<number | null>((done) => (end = done));
+  const done = desk.carry(id, (carry) => carry(async () => file).then((n) => (n === null ? null : { file: n, video: false })));
+  return { done, end };
+};
+const went = async (desk: Desk) => {
+  let said: boolean | 'lost' | null = null;
+  void desk.settled().then((landed) => (said = landed), () => (said = 'lost'));
+  await settle();
+  return () => said;
+};
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+beforeEach(() => {
+  disk.clear();
+  full = false;
+  live = doc('a');
+  draft = null;
+  save = 'ok';
+  publish = 'ok';
+  calls = [];
+  held = null;
+  reading = null;
+});
+
+test('publish waits for a running upload and the saved draft names the picture', async () => {
+  const e = await (await openTab()).edit();
+  const up = uploading(e.desk, 'a');
+  const said = await went(e.desk);
+  assert.equal(said(), null);
+  up.end(77);
+  await settle();
+  assert.equal(said(), true);
+  assert.equal(await e.desk.flush(), true);
+  assert.deepEqual(idsOf(draft), ['a:77']);
+});
+
+test('publish does not wait without an upload, for a deleted block or after a failed one', async () => {
+  live = doc('a', 'b');
+  const e = await (await openTab()).edit();
+  assert.equal((await went(e.desk))(), false);
+  const gone = uploading(e.desk, 'b');
+  e.set(true, 'a');
+  assert.equal((await went(e.desk))(), false);
+  const failed = uploading(e.desk, 'a');
+  failed.end(null);
+  await failed.done;
+  assert.equal((await went(e.desk))(), false);
+  gone.end(5);
+  await settle();
+  assert.equal(await e.desk.flush(), true);
+  assert.deepEqual(idsOf(draft), ['a']);
+});
+
+test('an upload that fails while publish waits stops that press, the next one goes on', async () => {
+  const e = await (await openTab()).edit();
+  const up = uploading(e.desk, 'a');
+  const said = await went(e.desk);
+  up.end(null);
+  await settle();
+  assert.equal(said(), 'lost');
+  assert.equal((await went(e.desk))(), false);
+});
+
+test('an endless upload gives publish back and its late answer changes nothing', async (t) => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const up = uploading(e.desk, 'a');
+  const said = await went(e.desk);
+  for (let ms = 0; ms < tab.desks.QUIET_MS; ms += 1000) {
+    assert.equal(said(), null);
+    t.mock.timers.tick(1000);
+    await settle();
+  }
+  assert.equal(said(), 'lost');
+  assert.equal((await went(e.desk))(), false);
+  up.end(77);
+  await up.done;
+  assert.deepEqual(idsOf({ cols: 16, blocks: e.desk.latest.current }), ['a']);
+});
+
+test('a slow upload that keeps moving is waited for', async (t) => {
+  const e = await (await openTab()).edit();
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let move = (): void => undefined;
+  let end = (): void => undefined;
+  void e.desk.carry('a', (carry) =>
+    carry(async (seen) => {
+      move = seen;
+      await new Promise<void>((done) => (end = done));
+      return { file: 77, video: false };
+    })
+  );
+  const said = await went(e.desk);
+  for (let s = 0; s < 120; s++) {
+    if (s % 20 === 0) move();
+    t.mock.timers.tick(1000);
+    await settle();
+  }
+  assert.equal(said(), null);
+  end();
+  await settle();
+  assert.equal(said(), true);
+});
+
+test('the newest picture of a block wins, in any order of answers', async () => {
+  const e = await (await openTab()).edit();
+  const first = uploading(e.desk, 'a');
+  const second = uploading(e.desk, 'a');
+  second.end(2);
+  first.end(1);
+  await Promise.all([first.done, second.done]);
+  assert.deepEqual(idsOf({ cols: 16, blocks: e.desk.latest.current }), ['a:2']);
+});
+
+test('an upload that ends after leaving lands in the draft, and never live', async () => {
+  live = doc('a', 'b');
+  const e = await (await openTab()).edit();
+  const one = uploading(e.desk, 'a');
+  const two = uploading(e.desk, 'b');
+  e.set(false, 'a', 'b', 'c');
+  e.close();
+  await settle();
+  one.end(1);
+  two.end(2);
+  await Promise.all([one.done, two.done]);
+  assert.deepEqual(idsOf(draft), ['a:1', 'b:2', 'c']);
+  assert.deepEqual(idsOf(live), ['a', 'b']);
+  assert.deepEqual(keptIds(), []);
+});
+
+test('an upload that ends after leaving lands in the newer draft, not over it', async () => {
+  const e = await (await openTab()).edit();
+  const up = uploading(e.desk, 'a');
+  e.set(false, 'a', 'old');
+  e.close();
+  await settle();
+  draft = doc('a', 'newer');
+  up.end(77);
+  await up.done;
+  assert.deepEqual(idsOf(draft), ['a:77', 'newer']);
+});
+
+test('uploads that end together all land in the newer draft', async () => {
+  live = doc('a', 'b', 'c');
+  const e = await (await openTab()).edit();
+  const ups = ['a', 'b', 'c'].map((id) => uploading(e.desk, id));
+  e.close();
+  await settle();
+  draft = doc('a', 'b', 'c', 'newer');
+  ups.forEach((up, i) => up.end(i + 1));
+  await Promise.all(ups.map((up) => up.done));
+  assert.deepEqual(idsOf(draft), ['a:1', 'b:2', 'c:3', 'newer']);
+});
+
+test('a newer draft without the block, or with another picture in it, is left alone', async () => {
+  for (const theirs of [doc('other'), { cols: 16, blocks: [block('a', 'a', 1, 5)] }]) {
+    draft = null;
+    calls = [];
+    const e = await (await openTab()).edit();
+    const up = uploading(e.desk, 'a');
+    e.close();
+    await settle();
+    draft = theirs;
+    up.end(77);
+    await up.done;
+    assert.equal(puts().length, 0);
+  }
+});
+
+test('an upload that ends in a reopened editor lands there', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  const up = uploading(e.desk, 'a');
+  e.close();
+  await settle();
+  const back = await tab.edit();
+  back.set(false, 'a', 'typed');
+  assert.equal((await went(back.desk))(), null);
+  up.end(77);
+  await up.done;
+  assert.deepEqual(idsOf({ cols: 16, blocks: back.desk.latest.current }), ['a:77', 'typed']);
+  assert.equal(await back.desk.flush(), true);
+  assert.deepEqual(idsOf(draft), ['a:77', 'typed']);
+});
+
+test('an upload that ends while the editor is being reopened is in the reopened editor', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  const up = uploading(e.desk, 'a');
+  e.close();
+  await settle();
+  const slow: (() => void)[] = [];
+  reading = slow;
+  const opening = tab.edit();
+  await settle();
+  assert.equal(slow.length, 1);
+  reading = null;
+  up.end(77);
+  await settle();
+  slow[0]!();
+  const back = await opening;
+  await up.done;
+  assert.deepEqual(idsOf({ cols: 16, blocks: back.desk.latest.current }), ['a:77']);
+  back.set(true, 'a', 'b');
+  await wait(5);
+  await settle();
+  assert.equal(back.desk.unsaved, false);
+});
+
+test('a picture whose save failed after leaving is back on the next visit', async () => {
+  const e = await (await openTab()).edit();
+  const up = uploading(e.desk, 'a');
+  e.close();
+  await settle();
+  save = 'fail';
+  up.end(77);
+  await up.done;
+  save = 'ok';
+  assert.deepEqual(keptIds(), [['about-kept:id-ann:', ['a:77']]]);
+  await (await openTab()).edit();
+  await settle();
+  assert.deepEqual(idsOf(draft), ['a:77']);
+});
+
+test('an unsaved edit of another tab is not lost to a finished upload', async () => {
+  const one = await (await openTab()).edit();
+  const up = uploading(one.desk, 'a');
+  one.close();
+  await settle();
+  const two = await (await openTab()).edit();
+  save = 'fail';
+  two.set(true, 'a', 'theirs');
+  await wait(5);
+  await settle();
+  save = 'ok';
+  up.end(77);
+  await up.done;
+  assert.deepEqual(idsOf(draft), ['a:77', 'theirs']);
+});
+
+test('hiding the page while a landing checks for a newer draft sends nothing unchecked', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  const up = uploading(e.desk, 'a');
+  e.close();
+  await settle();
+  draft = doc('a', 'newer');
+  const slow: (() => void)[] = [];
+  reading = slow;
+  up.end(77);
+  await settle();
+  await tab.hide();
+  assert.equal(puts().length, 0);
+  reading = null;
+  slow.forEach((go) => go());
+  await up.done;
+  assert.deepEqual(idsOf(draft), ['a:77', 'newer']);
+});
+
+for (const [how, leave] of [
+  ['signed out', async (tab: Tab) => tab.auth.logout()],
+  ['signed out and in again', async (tab: Tab) => {
+    await tab.auth.logout();
+    cookie = ANN;
+    await tab.auth.login('ann', 'x');
+  }],
+  ['switched to another account', async (tab: Tab) => {
+    await tab.auth.logout();
+    cookie = BOB;
+    await tab.auth.login('bob', 'x');
+  }],
+  ['switched with the refresh failing', async (tab: Tab) => {
+    await tab.auth.logout();
+    cookie = BOB;
+    await tab.auth.login('bob', 'x');
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url === '/api/me') throw new TypeError('failed to fetch');
+      return real(url, init);
+    }) as typeof fetch;
+    await tab.auth.reloadMe();
+    globalThis.fetch = real;
+  }],
+  ['the name now another account', async (tab: Tab) => {
+    cookie = { id: 'id-other', name: 'ann' };
+    await tab.auth.reloadMe();
+  }],
+  ['signed out in another tab', async () => {
+    await (await openTab()).auth.logout();
+  }]
+] as const) {
+  for (const closed of [true, false]) {
+    test(`${how}: an upload still running writes and reads nothing, editor ${closed ? 'left' : 'open'}`, async () => {
+      const tab = await openTab();
+      const e = await tab.edit();
+      const up = uploading(e.desk, 'a');
+      if (closed) e.close();
+      await settle();
+      await leave(tab);
+      await settle();
+      calls = [];
+      up.end(77);
+      await up.done;
+      await settle();
+      assert.deepEqual(calls, []);
+      assert.deepEqual(keptIds(), []);
+      assert.equal(draft, null);
+    });
+  }
+}
+
+test('an account change while the landing reads the draft writes nothing', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  const up = uploading(e.desk, 'a');
+  e.close();
+  await settle();
+  const slow: (() => void)[] = [];
+  reading = slow;
+  up.end(77);
+  await settle();
+  await tab.auth.logout();
+  cookie = BOB;
+  await tab.auth.login('bob', 'x');
+  reading = null;
+  slow.forEach((go) => go());
+  await up.done;
+  await settle();
+  assert.equal(puts().length, 0);
+  assert.deepEqual(keptIds(), []);
+});

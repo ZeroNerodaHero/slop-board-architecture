@@ -1,0 +1,166 @@
+const playwright = require('playwright');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINE = process.env.ENGINE || 'chromium';
+const ONLY = new RegExp(process.env.ONLY || '');
+const UID = '00000000-0000-0000-0000-000000000001';
+const HELD_MS = 1500;
+const PIC = 'tttttttttt2';
+const block = (id, col, kind = 'text') => ({
+  id, kind, col, row: 1, w: 5, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
+  font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md: kind === 'text' ? 'words' : '', file: 0, bg: 0
+});
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+const until = async (cond, what) => {
+  for (let i = 0; i < 400; i += 1) {
+    if (await cond()) return;
+    await wait(50);
+  }
+  throw new Error(`never: ${what}`);
+};
+const files = (doc) => (doc ? doc.blocks.map((b) => b.file).join() : 'none');
+
+async function open(browser, phone) {
+  const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(() => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+  });
+  const host = new URL(BASE).host;
+  await context.routeWebSocket(/.*/, () => {});
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  const start = { cols: 16, pcols: 3, blocks: [block('tttttttttt1', 1), block(PIC, 6, 'image'), block('tttttttttt3', 11)] };
+  const api = { live: start, draft: null, sent: [], uploadFails: false };
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const req = route.request();
+    const p = new URL(req.url()).pathname;
+    const put = req.method() === 'PUT';
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+    const page = (doc) => ({ ...doc, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] } });
+    const draft = () => ({ ...page(api.draft || api.live), changed: api.draft !== null && JSON.stringify(api.draft) !== JSON.stringify(api.live) });
+    if (p === '/api/me') return json({ id: UID, name: 'billy', renamed_at: null, has_password: true, held: [], oauth_verified: true });
+    if (p === '/api/users/billy') return json({ name: 'billy', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
+    if (p === '/api/users/billy/about-file' && put) {
+      api.sent.push('upload');
+      await wait(HELD_MS);
+      api.sent.push('uploaded');
+      return api.uploadFails ? json({ error: 'down' }, 503) : json({ id: 77, type: 'image', src: '' });
+    }
+    if (p === '/api/users/billy/about-blocks' && put) {
+      const { blocks, cols, pcols } = req.postDataJSON();
+      api.draft = { blocks, cols, pcols };
+      api.sent.push(`save ${files(api.draft)}`);
+      return json(draft());
+    }
+    if (p === '/api/users/billy/about-blocks/publish') {
+      api.live = api.draft || api.live;
+      api.draft = null;
+      api.sent.push('publish');
+      return json({ ...page(api.live), changed: false });
+    }
+    if (p === '/api/users/billy/about-blocks/draft') return json(draft());
+    if (p === '/api/users/billy/about-blocks/presets') return json([null, null, null]);
+    if (p === '/api/users/billy/about-blocks') return json(page(api.live));
+    if (p === '/api/notifications') return json({ settings: {}, items: [] });
+    if (['/api/following', '/api/groups', '/api/dms'].includes(p)) return json([]);
+    return json(null, req.method() === 'GET' ? 404 : 403);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(20000);
+  await page.goto(`${BASE}/profile/billy`, { waitUntil: 'domcontentloaded' });
+  await page.locator('#about-edit').click();
+  await page.locator(`#about-canvas [data-block="${PIC}"]`).waitFor();
+  return { context, page, api, phone };
+}
+
+const upload = async ({ page, api }) => {
+  await page.evaluate(async (id) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 60;
+    canvas.height = 40;
+    canvas.getContext('2d').fillRect(0, 0, 60, 40);
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/png'));
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([blob], 'p.png', { type: 'image/png' }));
+    const el = document.querySelector(`#about-canvas [data-block="${id}"]`);
+    for (const type of ['dragover', 'drop']) el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+  }, PIC);
+  await until(() => api.sent.includes('upload'), 'the upload started');
+};
+const editText = async ({ page, api }) => {
+  await page.locator('#about-canvas [data-block="tttttttttt3"] > [role=button]').focus();
+  await page.keyboard.press('Delete');
+  await until(() => api.draft, 'the edit was saved');
+  await until(async () => (await page.locator('#about-done').textContent()) === 'publish', 'publish is on');
+};
+const closed = ({ page }) => until(async () => (await page.locator('#about-editor').count()) === 0, 'the editor closed');
+
+const tests = {
+  'publish waits for the picture': async (at) => {
+    await editText(at);
+    await upload(at);
+    await at.page.locator('#about-done').click();
+    await wait(200);
+    if (!at.phone) expect((await at.page.locator('#about-done').textContent()) === 'publishing…', 'publish does not say publishing…');
+    expect(!at.api.sent.includes('publish'), `published before the picture was there: ${at.api.sent}`);
+    await closed(at);
+    expect(files(at.api.live) === '0,77' && at.api.draft === null, `live ${files(at.api.live)}, draft ${files(at.api.draft)}`);
+  },
+  'a picture lands in the draft after leaving': async (at) => {
+    await upload(at);
+    await at.page.locator(at.phone ? '#phone-back' : '#home').first().click();
+    await closed(at);
+    await until(() => at.api.sent.includes('uploaded'), 'the upload ended');
+    await wait(1000);
+    expect(files(at.api.draft) === '0,77,0', `draft ${files(at.api.draft)}`);
+    expect(files(at.api.live) === '0,0,0', `live ${files(at.api.live)}`);
+    expect((await at.page.locator('[role=dialog]:not([inert]), [role=alertdialog]').count()) === 0, 'a dialog opened');
+  },
+  'a failed upload stops one press, not the next': async (at) => {
+    at.api.uploadFails = true;
+    await editText(at);
+    await upload(at);
+    await at.page.locator('#about-done').click();
+    await until(async () => (await at.page.locator('body').textContent()).includes('not published: upload failed'), 'the failure is said');
+    expect(!at.api.sent.includes('publish'), 'published without the picture');
+    if (at.phone) await at.page.locator('#about-status-notice button').last().click();
+    await until(async () => !(await at.page.locator('#about-done').isDisabled()), 'publish is back');
+    await at.page.locator('#about-done').click();
+    await closed(at);
+    expect(files(at.api.live) === '0,0', `live ${files(at.api.live)}`);
+  },
+  'done with a picture on its way keeps it as a draft': async (at) => {
+    await upload(at);
+    expect((await at.page.locator('#about-done').textContent()) === 'done', 'the button is not done');
+    await at.page.locator('#about-done').click();
+    await closed(at);
+    expect(!at.api.sent.includes('publish'), 'done published');
+    expect(files(at.api.draft) === '0,77,0', `draft ${files(at.api.draft)}`);
+  }
+};
+
+(async () => {
+  const browser = await playwright[ENGINE].launch();
+  const jobs = [false, true].flatMap((phone) => Object.entries(tests).map(([name, run]) => [`${phone ? 'phone' : 'desktop'}: ${name}`, phone, run])).filter(([name]) => ONLY.test(name));
+  expect(jobs.length, `no test is called ${ONLY}`);
+  let failed = 0;
+  await Promise.all(
+    jobs.map(async ([name, phone, run]) => {
+      const at = await open(browser, phone).catch((e) => ({ broken: e }));
+      try {
+        if (at.broken) throw at.broken;
+        await run(at);
+        console.log(`PASS  ${name}`);
+      } catch (e) {
+        failed += 1;
+        console.log(`FAIL  ${name}: ${e.message.split('\n')[0]}`);
+      } finally {
+        await at.context?.close();
+      }
+    })
+  );
+  await browser.close();
+  process.exit(failed ? 1 : 0);
+})();
