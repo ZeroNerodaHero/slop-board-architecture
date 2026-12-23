@@ -24,7 +24,7 @@ const TEXT_CHARS: usize = 140;
 const MENTION_CHARS: usize = 120;
 const MENTION_WINDOW_SECS: i64 = 30;
 const MENTIONS_PER_PAIR: i64 = 1;
-const CHAT_ROWS_LIMIT: Duration = Duration::from_secs(5);
+pub(crate) const CHAT_ROWS_LIMIT: Duration = Duration::from_secs(5);
 const CHAT_ROWS_AT_ONCE: usize = 2;
 
 static CHAT_ROWS: Semaphore = Semaphore::const_new(CHAT_ROWS_AT_ONCE);

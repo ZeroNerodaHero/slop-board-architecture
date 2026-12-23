@@ -202,6 +202,19 @@ answer `private, no-store`, the edge never kept them, and the caller does not na
 `pub`: Purge `paths` (each starting `/`, query and all, as the page asks for it) from Cloudflare's
 cache, on a task of its own. Returns at once.
 
+## `api/src/db_pool.rs`
+
+Every pool of database connections starts here, so a connection always goes back to its pool clean. The admin and blog
+apis have the same file. A new pool is made with `db_pool::options()`; the test `every_pool_is_made_here` fails on one that
+is not.
+
+`pub(crate) fn options`: The pool settings to build on. On its way back, before anyone else can have it, each
+connection is asked by the server's own word whether anything is still open on it.
+
+`async fn leave_clean`: One round trip, which sqlx neither logs nor counts. Nothing open: `begin_with` answers `BeginFailed`
+and the connection goes back as it is. Something open: it is rolled back, never committed. No good answer: the
+connection is closed and the pool opens a new one when it needs it.
+
 ## `api/src/debug.rs`
 
 The pages' error reports, and the debug database they land in. See docs/debugging.md.
