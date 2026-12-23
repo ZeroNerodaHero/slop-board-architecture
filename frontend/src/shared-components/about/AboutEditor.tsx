@@ -159,7 +159,7 @@ export function AboutEditor({
   const bar = useAboutBar();
   const keepNotice = bar?.compact === true;
   const [changed, setChanged] = useState(desk.changed);
-  const [publishing, setPublishing] = useState(false);
+  const [publishing, setPublishing] = useState(desk.finishing);
   const [status, setStatus] = useState('');
   const uploads = useUploads();
   const cellUpload = (id: string) => [uploads.states[`${id}:file`], uploads.states[`${id}:bg`]].find(uploadBusy) ?? null;
@@ -257,11 +257,13 @@ export function AboutEditor({
           setChanged(desk.changed);
           setUnsaved(desk.unsaved);
           setSending(desk.sending);
+          setPublishing(desk.finishing);
         },
         saved: () => {
           setStatus((s) => (keepNotice && s !== NOT_SAVED ? s : ''));
         },
-        place: (id, part) => placed.current?.(id, part)
+        place: (id, part) => placed.current?.(id, part),
+        stopped: setStatus
       }),
     [desk, keepNotice]
   );
@@ -456,8 +458,8 @@ export function AboutEditor({
   };
 
   const done = async () => {
-    if (publishing || unsaved) return;
-    setPublishing(true);
+    if (desk.finishing || unsaved) return;
+    desk.finish();
     const out = await finish({
       uploads: () =>
         desk.settled().catch(() => {
@@ -479,8 +481,7 @@ export function AboutEditor({
       onClose(out.live, out.draft === true);
       return;
     }
-    setPublishing(false);
-    setStatus(out.status);
+    desk.stop(out.status);
   };
   const carryFile = (kind: FileKind, id: string, file: File) =>
     desk.carry(id, async (carry, dropped) => {

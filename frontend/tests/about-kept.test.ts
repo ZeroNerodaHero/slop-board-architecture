@@ -101,7 +101,7 @@ async function openTab(who = ANN) {
     world();
     const desk = await desks.openDesk(name);
     const seen = { saved: 0 };
-    const close = desk.open({ changed: () => undefined, saved: () => (seen.saved += 1) });
+    const close = desk.open({ changed: () => undefined, saved: () => (seen.saved += 1), place: () => undefined, stopped: () => undefined });
     await settle();
     return {
       desk,
@@ -412,7 +412,7 @@ test('a new editor on the same page takes over the blocks, the undo steps and th
   const e = await (await openTab()).edit();
   e.set(false, 'a', 'b');
   e.close();
-  const close = e.desk.open({ changed: () => undefined, saved: () => undefined });
+  const close = e.desk.open({ changed: () => undefined, saved: () => undefined, place: () => undefined, stopped: () => undefined });
   await settle();
   assert.equal(puts().length, 0);
   assert.equal(e.desk.past.length, 1);
@@ -786,12 +786,14 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
     wireBlock,
     name: desk.name,
     keptPcols: desk.pcols,
-    publishing: false,
     unsaved: desk.unsaved,
     published: { current: null },
-    setPublishing: () => undefined,
-    setStatus: (word: string) => (seen.status = word),
     onClose: (page: AboutPage | null) => (seen.closed = page)
+  };
+  const stop = desk.stop.bind(desk);
+  desk.stop = (why) => {
+    seen.status = why;
+    stop(why);
   };
   const press = new Function(...Object.keys(world), `${part('flush')}\n${part('done')}\nreturn done();`);
   await press(...Object.values(world));
@@ -867,7 +869,7 @@ test('publish sends one save, also when one is still running, and shows no new s
   draft = doc('a', 'later');
   const next = await tab.edit();
   const states: unknown[] = [];
-  next.desk.open({ changed: () => states.push([next.desk.sending, next.desk.unsaved, next.desk.changed]), saved: () => states.push('saved'), place: () => undefined });
+  next.desk.open({ changed: () => states.push([next.desk.sending, next.desk.unsaved, next.desk.changed]), saved: () => states.push('saved'), place: () => undefined, stopped: () => undefined });
   states.length = 0;
   calls = [];
   assert.equal(await next.desk.flush(true), true);

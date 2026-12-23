@@ -8,7 +8,7 @@ import { store } from '@/infra/store';
 
 export type Snap = { blocks: AboutBlock[]; cols: number };
 export type FilePart = Pick<AboutBlock, 'file' | 'video'>;
-export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void };
+export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void; stopped: (why: string) => void };
 export type Carry = <T>(send: (seen: () => void) => Promise<T>) => Promise<T>;
 type Carried = { desk: AboutDesk; id: string; was: number | undefined; seen: number; failed: boolean; dropped: boolean; quit: () => void; done: Promise<void> };
 type Found = 'same' | 'ours' | 'newer';
@@ -93,6 +93,7 @@ export class AboutDesk {
   live: Snap;
   unsaved = false;
   sending = false;
+  finishing = false;
   private readonly by = Math.random().toString(36).slice(2);
   private readonly from: string | undefined;
   private id = store.get(myIdAtom);
@@ -170,6 +171,17 @@ export class AboutDesk {
   private tell(): void {
     this.watch?.changed();
     this.listen();
+  }
+
+  finish(): void {
+    this.finishing = true;
+    this.tell();
+  }
+
+  stop(why: string): void {
+    this.finishing = false;
+    this.tell();
+    this.watch?.stopped(why);
   }
 
   private stopTimer(): void {

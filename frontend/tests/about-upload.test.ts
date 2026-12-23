@@ -106,7 +106,8 @@ async function openTab(who = ANN) {
       place: (id, part) => {
         desk.remember(true);
         desk.edit(desk.latest.current.map((b) => (b.id === id ? { ...b, ...part } : b)), 16, true);
-      }
+      },
+      stopped: () => undefined
     });
     await settle();
     return {
