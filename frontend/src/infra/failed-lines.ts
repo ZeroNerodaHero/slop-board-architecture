@@ -63,6 +63,8 @@ function followed(name: string, turn: number, log: readonly Move[]): string {
 }
 
 export const nameNow = (name: string, turn: number): string => followed(name, turn, renames);
+export const placeNow = (place: string, turn: number): string => followed(place, turn, moves);
+export const firstName = (name: string): string => renames.reduceRight((now, one) => (one.to === now ? one.from : now), name);
 
 export const takeSeat = (who: string, place: string): Seat => ({ who, place, turn: nextTurn() });
 

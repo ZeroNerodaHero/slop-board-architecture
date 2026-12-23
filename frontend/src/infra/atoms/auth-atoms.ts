@@ -36,9 +36,10 @@ store.sub(meAtom, () => {
   store.set(accountAtom, store.get(accountAtom) + 1);
 });
 
-const ownRenames = new Set<() => void>();
+type OwnRename = (was: string, now: string) => void;
+const ownRenames = new Set<OwnRename>();
 
-export function onOwnRename(run: () => void): () => void {
+export function onOwnRename(run: OwnRename): () => void {
   ownRenames.add(run);
   return () => ownRenames.delete(run);
 }
@@ -50,7 +51,7 @@ function takeName(name: string) {
   if (known?.name === was) known = { ...known, name };
   named = name;
   store.set(meAtom, name);
-  for (const run of ownRenames) run();
+  for (const run of ownRenames) run(was, name);
 }
 
 function setMeInfo(r: MeInfo) {

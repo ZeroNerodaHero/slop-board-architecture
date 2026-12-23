@@ -32,7 +32,7 @@ import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 
 import { type DmLine } from '@/infra/api';
-import { meAtom, onViewerChange } from '@/infra/atoms/auth-atoms';
+import { accountAtom, meAtom } from '@/infra/atoms/auth-atoms';
 import { anyAttached, attachedKeys, type Attached, attachError as attachedError, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, refusedPictures, releaseAttached, settledAttached } from '@/infra/chat-attach';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatBox as Box, keepDmBox, keptDmBox } from '@/infra/atoms/chat-layout-atoms';
@@ -68,6 +68,7 @@ import {
   loadOlderDm,
   loadThread,
   markRead,
+  moveDmAttach,
   nudgeShield,
   openDm,
   openDmLine,
@@ -98,7 +99,7 @@ import { COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { isMascot, type Mascot as MascotKind, mascotSaid } from '@/infra/mascot';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
-import { BOX_REST_MS, type BoxedLine, type FailedLine, failedLinesAtom, keepFailed, nextTurn, stillHolds, takeFailed, typedSince } from '@/infra/failed-lines';
+import { BOX_REST_MS, type BoxedLine, type FailedLine, failedLinesAtom, keepFailed, nameNow, nextTurn, placeNow, stillHolds, takeFailed, typedSince } from '@/infra/failed-lines';
 import { holdsKey, keepKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -863,6 +864,7 @@ function CallLine({ line }: { line: DmLine }) {
 }
 
 export function FriendChat() {
+  const account = useAtomValue(accountAtom);
   const me = useAtomValue(meAtom);
   const dmCall = useAtomValue(dmCallAtom);
   const callBusy = useAtomValue(dmCallBusyAtom);
@@ -975,7 +977,6 @@ export function FriendChat() {
   const carried = useRef<Out[]>([]);
   const backs = useRef<Record<string, BoxedLine>>({});
   const failed = useAtomValue(failedLinesAtom);
-  const renamed = useAtomValue(dmMovedAtom);
   const boxEmpty = !draft && !replyTo && pictures.length === 0 && !video && !voice;
 
   const boxOf = useCallback((peer: string): Attached & { text: string; reply: DmLine | null } => {
@@ -1035,6 +1036,30 @@ export function FriendChat() {
     [boxOf, fillBox, nowGoing]
   );
 
+  const moveBox = useCallback(
+    (from: string, to: string) => {
+      const out = fromBox(going.current, from);
+      const uploading = out?.uploading;
+      setAside(from, to);
+      const box = boxOf(from);
+      if (out && !uploading) {
+        if (!out.replaced) box.text = typedSince(box.text, out.line.text);
+        if (box.reply === out.line.reply) box.reply = null;
+      }
+      const holds = (one: ReturnType<typeof boxOf>) => one.text !== '' || one.reply !== null || anyAttached(one);
+      if (!holds(box)) return;
+      if (holds(boxOf(to))) {
+        const who = store.get(meAtom);
+        if (who) setAside(from, to, { turn: nextTurn(), who });
+        return;
+      }
+      moveDmAttach(from, to);
+      fillBox(to, box);
+      fillBox(from, null);
+    },
+    [setAside, boxOf, fillBox]
+  );
+
   useLayoutEffect(() => {
     const unsent = me ? { turn: nextTurn(), who: me } : undefined;
     return () => {
@@ -1043,14 +1068,19 @@ export function FriendChat() {
       for (const one of going.current) peers.add(one.peer);
       for (const peer of peers) setAside(peer, peer, unsent);
     };
-  }, [me, setAside]);
+  }, [account, setAside]);
 
   const { cancel } = recorder;
-  useEffect(() => onViewerChange(cancel), [cancel]);
+  useEffect(() => store.sub(accountAtom, cancel), [cancel]);
 
-  useLayoutEffect(() => {
-    if (renamed) setAside(renamed.from, renamed.to);
-  }, [renamed, setAside]);
+  useLayoutEffect(
+    () =>
+      store.sub(dmMovedAtom, () => {
+        const moved = store.get(dmMovedAtom);
+        if (moved) moveBox(moved.from, moved.to);
+      }),
+    [moveBox]
+  );
 
   useEffect(() => {
     if (!name || !boxEmpty || recording || sending) return;
@@ -1074,10 +1104,10 @@ export function FriendChat() {
 
   useEffect(() => {
     const back = name ? backs.current[name] : undefined;
-    if (!name || !back || back.who !== me || sending) return;
+    if (!name || !back || !me || nameNow(back.who, back.turn) !== me || sending) return;
     const [here, box] = [dmPlace(name), boxOf(name)];
     const sign = dmSign(name, back.who, box);
-    if (!holdsKey(here, sign, back.key) || !dmArrived(name, { ...back, ...box })) return;
+    if (!holdsKey(here, sign, back.key) || !dmArrived(name, { ...back, ...box, who: me })) return;
     takeKey(here, sign);
     delete backs.current[name];
     releaseAttached(dmAttach(name).take());
@@ -1102,9 +1132,9 @@ export function FriendChat() {
           : []
     }
   );
-  const [lastMe, setLastMe] = useState(me);
-  if (me !== lastMe) {
-    setLastMe(me);
+  const [lastAccount, setLastAccount] = useState(account);
+  if (account !== lastAccount) {
+    setLastAccount(account);
     setSearching(false);
     search.setQuery('');
     setReplies({});
@@ -1325,10 +1355,11 @@ export function FriendChat() {
     attachRef.current?.show('image');
   }
 
-  function sendVoice(clip: RecordedClip) {
-    if (!name || store.get(meAtom) !== me) return false;
-    dmAttach(name).addVoice(clip.blob, clip.durationMs, clip.peaks);
-    void send();
+  function sendVoice(clip: RecordedClip, pressed = nextTurn()) {
+    if (!name || store.get(accountAtom) !== account) return false;
+    const peer = dmPeerOf(placeNow(dmPlace(name), pressed));
+    dmAttach(peer).addVoice(clip.blob, clip.durationMs, clip.peaks);
+    void send(peer);
     return true;
   }
 
@@ -1337,7 +1368,8 @@ export function FriendChat() {
     attachRef.current?.close();
     if (!name) return;
     if (recorder.phase === 'recording') {
-      recorder.stopThen(sendVoice);
+      const pressed = nextTurn();
+      recorder.stopThen((clip) => sendVoice(clip, pressed));
       return;
     }
     const clip = recorder.phase === 'stopped' ? recorder.clip : null;
@@ -1345,18 +1377,18 @@ export function FriendChat() {
       dmAttach(name).addVoice(clip.blob, clip.durationMs, clip.peaks);
       recorder.discard();
     }
-    void send();
+    void send(name);
   }
 
-  async function send() {
-    if (!name || isGoing(name)) return;
-    if (!draft.trim() && !dmAttach(name).any()) return;
-    if ([...trimBlankLines(latest.current.drafts[name] ?? '')].length > MAX_CHARS) {
+  async function send(peer: string) {
+    if (isGoing(peer)) return;
+    if (!draft.trim() && !dmAttach(peer).any()) return;
+    if ([...trimBlankLines(latest.current.drafts[peer] ?? '')].length > MAX_CHARS) {
       showDmNotice('too long');
       return;
     }
     if (composerState.kind === 'blocked' || composerState.kind === 'busy') return;
-    if (await sendBox(name)) input.current?.focus();
+    if (await sendBox(peer)) input.current?.focus();
   }
 
   const isGoing = (peer: string) => going.current.some((one) => one.peer === peer && !one.held);
@@ -1369,7 +1401,7 @@ export function FriendChat() {
     const out: Out = { peer: forThread, line, sending: null, boxed: true, aside: false, replaced: false, keys: new Set(attachedKeys(now)), held: null, uploading: true };
     nowGoing([...going.current, out]);
     await into.settle(() => out.held ?? into.pick(out.keys));
-    if (!out.aside && store.get(meAtom) !== line.who) setAside(forThread, forThread);
+    if (!out.aside && store.get(meAtom) !== nameNow(line.who, line.turn)) setAside(forThread, forThread);
     out.uploading = false;
     out.line = { ...out.line, ...(out.held ?? into.pick(out.keys)) };
     const error = attachedError(out.line);
@@ -1394,7 +1426,7 @@ export function FriendChat() {
 
   async function sendCarried(out: Out, error: string | null, asked: number) {
     const line = { ...out.line, place: dmPlace(out.peer) };
-    const mine = store.get(meAtom) === line.who;
+    const mine = store.get(meAtom) === nameNow(line.who, line.turn);
     if (!mine || error) {
       keepFailed({ ...line, after: null });
       if (mine && error) showDmNotice(error);
