@@ -32,7 +32,7 @@ export const notifySettingsLoadedAtom = atom(false);
 export const notifySettingsNoteAtom = atom('');
 export const notificationsFailedAtom = atom(false);
 
-let asking: { me: string; promise: Promise<void>; crossed: boolean } | null = null;
+let asking: { me: string; promise: Promise<void>; crossed: boolean; again: boolean; reads: ((n: Notification) => boolean)[] } | null = null;
 
 let settingsGen = 0;
 
@@ -64,10 +64,7 @@ export function loadNotifications(): Promise<void> {
     .then(({ settings, items }) => {
       if (store.get(meAtom) !== me) return;
       if (asking?.promise !== promise) return;
-      if (asking.crossed) {
-        asking = null;
-        return loadNotifications();
-      }
+      if (asking.crossed || asking.reads.some((hit) => items.some(hit))) return askOnceMore();
       if (asked === settingsGen) {
         savedSettings = withEveryKind(settings);
         showSettings();
@@ -77,21 +74,35 @@ export function loadNotifications(): Promise<void> {
       const removed = removedDuring;
       pending = [];
       removedDuring = new Set();
-      store.set(
-        notificationsAtom,
-        foldIn(items.map(sealedRow), remembered).filter((n) => !removed.has(n.id))
-      );
+      const had = store.get(notificationsAtom);
+      const list = foldIn(items.map(sealedRow), remembered).filter((n) => !removed.has(n.id));
+      store.set(notificationsAtom, list);
+      if (had && list.some((n) => n.kind === 'friend_ask' && !had.some((h) => h.id === n.id))) asksChanged();
       readViewed();
+      if (asking.again) return askOnceMore();
     })
     .catch(() => {
       if (asking?.promise !== promise || store.get(meAtom) !== me) return;
       store.set(notificationsFailedAtom, true);
+      if (asking.again) return askOnceMore();
     })
     .finally(() => {
       if (asking?.promise === promise) asking = null;
     });
-  asking = { me, promise, crossed: false };
+  asking = { me, promise, crossed: false, again: false, reads: [] };
   return promise;
+}
+
+function askOnceMore(): Promise<void> {
+  asking = null;
+  return loadNotifications();
+}
+
+function linkOpened() {
+  const me = store.get(meAtom);
+  if (!me) return;
+  if (asking?.me === me) asking.again = true;
+  else if (linkWasOpen || store.get(notificationsAtom) || store.get(notificationsFailedAtom)) void loadNotifications();
 }
 
 export function forgetNotifications() {
@@ -424,27 +435,23 @@ function removedElsewhere(frame: { name: string; id: number }) {
   dropRow(frame.id);
 }
 
+function readWhere(hit: (n: Notification) => boolean) {
+  asking?.reads.push(hit);
+  const mark = (list: Notification[]) => (list.some(hit) ? list.map((n) => (hit(n) ? { ...n, read: true } : n)) : list);
+  pending = mark(pending);
+  const list = store.get(notificationsAtom);
+  if (list) store.set(notificationsAtom, mark(list));
+}
+
 function dmReadElsewhere(frame: { name: string; peer: string; peer_id?: string }) {
   if (frame.name !== store.get(meAtom)) return;
-  const list = store.get(notificationsAtom);
   const peerId = frame.peer_id || '';
-  const hit = (n: Notification) => n.kind === 'dm' && !n.read && (peerId ? n.actor === peerId : n.name === frame.peer);
-  if (!list?.some(hit)) return;
-  store.set(
-    notificationsAtom,
-    list.map((n) => (hit(n) ? { ...n, read: true } : n))
-  );
+  readWhere((n) => n.kind === 'dm' && !n.read && (peerId ? n.actor === peerId : n.name === frame.peer));
 }
 
 function chatReadElsewhere(frame: { name: string; channel: string }) {
   if (frame.name !== store.get(meAtom)) return;
-  const list = store.get(notificationsAtom);
-  const hit = (n: Notification) => inRoom(n) && !n.read && n.channel === frame.channel;
-  if (!list?.some(hit)) return;
-  store.set(
-    notificationsAtom,
-    list.map((n) => (hit(n) ? { ...n, read: true } : n))
-  );
+  readWhere((n) => inRoom(n) && !n.read && n.channel === frame.channel);
 }
 
 let linkWasOpen = false;
@@ -459,7 +466,7 @@ onEvents((event) => {
   } else if (event.type === 'link') {
     if (event.phase !== 'open') return;
     if (linkWasOpen) asksStale();
-    if (linkWasOpen && store.get(meAtom)) void loadNotifications();
+    linkOpened();
     linkWasOpen = true;
   }
 });
