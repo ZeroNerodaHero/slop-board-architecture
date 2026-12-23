@@ -53,7 +53,8 @@ function AboutDraft({ name, id, doc }: { name: string; id?: string; doc: AboutDo
 
 function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id, start, onPage, hideSocials = false, held }: AboutProps) {
   const box = id ?? `about-${name}`;
-  const [loaded, setPage] = useState<AboutPage | null>(start ?? null);
+  const [read, setPage] = useState<AboutPage | null>(null);
+  const loaded = start ?? read;
   const fresh = useAtomValue(savedSocialsAtom)[name];
   const page = useMemo(() => {
     if (!loaded) return null;
@@ -63,6 +64,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
   const [draft, setDraft] = useState<AboutDesk | null>(() => (editing ? (held?.get() ?? null) : null));
+  if (!editing && draft) setDraft(null);
   const [draftError, setDraftError] = useState('');
   const [draftTries, setDraftTries] = useState(0);
   const bar = useAboutBar();
@@ -177,7 +179,6 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
             meta={page}
             onClose={(live, left) => {
               held?.set(null);
-              setDraft(null);
               onPending?.(left);
               onEditing?.(false);
               if (live) {

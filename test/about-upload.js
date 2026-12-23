@@ -32,7 +32,7 @@ async function open(browser, phone) {
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   const start = { cols: 16, pcols: 3, blocks: [block('tttttttttt1', 1), block(PIC, 6, 'image'), block('tttttttttt3', 11)] };
-  const api = { live: start, draft: null, sent: [], uploadFails: false };
+  const api = { live: start, draft: null, sent: [], uploadFails: false, publishFails: false, publishMs: 0 };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname;
@@ -55,6 +55,9 @@ async function open(browser, phone) {
       return json(draft());
     }
     if (p === '/api/users/billy/about-blocks/publish') {
+      api.sent.push('publishing');
+      await wait(api.publishMs);
+      if (api.publishFails) return json({ error: 'down' }, 503);
       api.live = api.draft || api.live;
       api.draft = null;
       api.sent.push('publish');
@@ -100,6 +103,19 @@ const discard = async ({ page, phone }) => {
   await page.locator(phone ? '#about-more' : '#about-save-preset').click();
   await page.locator('#about-discard').click();
   await page.locator('#about-discard-confirm').getByRole('button', { name: 'discard', exact: true }).click();
+};
+const turn = async ({ page, phone }) => {
+  await page.setViewportSize(phone ? { width: 844, height: 390 } : { width: 700, height: 800 });
+  await until(async () => (await page.locator('#phone-profile-bar').count()) === (phone ? 0 : 1), 'the other layout is up');
+  await page.locator('#about-done').waitFor();
+};
+const waiting = async ({ page }) => {
+  const [busy, off] = await page.locator('#about-done').evaluate((el) => [el.getAttribute('aria-busy'), el.disabled]);
+  expect(busy === 'true' && off, `publish can be pressed again: busy ${busy}, off ${off}`);
+};
+const showsNew = async ({ page }) => {
+  const words = (await page.locator('#profile-billy').innerText()).split('words').length - 1;
+  expect(words === 1, `the page from before is shown: ${words} texts, not 1`);
 };
 const closed = ({ page }) => until(async () => (await page.locator('#about-editor').count()) === 0, 'the editor closed');
 
@@ -173,6 +189,48 @@ const tests = {
     at.api.sent.length = 0;
     await upload(at);
     await until(() => files(at.api.draft) === '0,77,0', 'the next picture lands');
+  },
+  'turning while publish waits for the picture': async (at) => {
+    await editText(at);
+    await upload(at);
+    await at.page.locator('#about-done').click();
+    await turn(at);
+    await waiting(at);
+    expect(!at.api.sent.includes('publishing'), `published before the picture was there: ${at.api.sent}`);
+    await closed(at);
+    expect(at.api.sent.filter((what) => what === 'publish').length === 1, `sent ${at.api.sent}`);
+    expect(files(at.api.live) === '0,77' && at.api.draft === null, `live ${files(at.api.live)}, draft ${files(at.api.draft)}`);
+    await showsNew(at);
+  },
+  'turning while publish is on its way shows the new page': async (at) => {
+    at.api.publishMs = HELD_MS;
+    await editText(at);
+    await at.page.locator('#about-done').click();
+    await until(() => at.api.sent.includes('publishing'), 'publish went out');
+    await turn(at);
+    await closed(at);
+    await showsNew(at);
+    await at.page.locator('#about-edit').click();
+    await at.page.locator('#about-canvas [data-block]').first().waitFor();
+    expect((await at.page.locator('#about-done').textContent()) === 'done', 'the next edit does not start fresh');
+    expect(!(await at.page.locator('#about-done').isDisabled()), 'the next edit cannot be closed');
+  },
+  'a publish that fails after turning says so': async (at) => {
+    at.api.publishMs = HELD_MS;
+    at.api.publishFails = true;
+    await editText(at);
+    await at.page.locator('#about-done').click();
+    await until(() => at.api.sent.includes('publishing'), 'publish went out');
+    await turn(at);
+    await waiting(at);
+    await until(async () => (await at.page.locator('body').textContent()).includes('not published: '), 'the failure is said');
+    if (!at.phone) await at.page.locator('#about-status-notice button').last().click();
+    at.api.publishFails = false;
+    await until(async () => !(await at.page.locator('#about-done').isDisabled()), 'publish is back');
+    await at.page.locator('#about-done').click();
+    await closed(at);
+    expect(files(at.api.live) === '0,0', `live ${files(at.api.live)}`);
+    await showsNew(at);
   },
   'a loaded preset drops the picture on its way': async (at) => {
     await upload(at);
