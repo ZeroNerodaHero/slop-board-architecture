@@ -122,7 +122,7 @@ pub(crate) mod tests {
     use axum::body::{to_bytes, Bytes};
     use axum::http::StatusCode;
     use axum::middleware::from_fn;
-    use axum::routing::{delete, get, post};
+    use axum::routing::{delete, get, post, MethodRouter};
     use axum::Router;
     use serde_json::{json, Value};
     use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt, DuplexStream};
@@ -263,7 +263,7 @@ pub(crate) mod tests {
         }
     }
 
-    struct Uploads {
+    pub(crate) struct Uploads {
         wires: UnboundedSender<DuplexStream>,
         server: JoinHandle<()>,
         stop: &'static Drain,
@@ -271,17 +271,21 @@ pub(crate) mod tests {
 
     impl Uploads {
         fn open() -> Uploads {
-            let stop: &'static Drain = Box::leak(Box::new(Drain::new()));
             let up = |body: Result<Bytes, axum::extract::rejection::BytesRejection>| async move {
                 body.map(|body| body.len().to_string()).map_err(|_| (StatusCode::BAD_REQUEST, "cut short"))
             };
-            let app = Router::new().route("/up", post(up)).layer(from_fn(move |req, next| writes_until(stop, req, next)));
+            Uploads::to(post(up))
+        }
+
+        pub(crate) fn to(up: MethodRouter) -> Uploads {
+            let stop: &'static Drain = Box::leak(Box::new(Drain::new()));
+            let app = Router::new().route("/up", up).layer(from_fn(move |req, next| writes_until(stop, req, next)));
             let (wires, waiting) = unbounded_channel();
             let server = tokio::spawn(async move { axum::serve(Wires(waiting), app).with_graceful_shutdown(stop.started()).await.unwrap() });
             Uploads { wires, server, stop }
         }
 
-        async fn begin(&self, len: usize, body: &[u8]) -> DuplexStream {
+        pub(crate) async fn begin(&self, len: usize, body: &[u8]) -> DuplexStream {
             let (mut here, there) = duplex(64 * 1024);
             self.wires.send(there).unwrap();
             here.write_all(format!("POST /up HTTP/1.1\r\nhost: here\r\ncontent-length: {len}\r\n\r\n").as_bytes()).await.unwrap();
@@ -290,7 +294,7 @@ pub(crate) mod tests {
         }
     }
 
-    async fn answer(wire: &mut DuplexStream) -> String {
+    pub(crate) async fn answer(wire: &mut DuplexStream) -> String {
         let mut got = String::new();
         tokio::time::timeout(Duration::from_secs(600), wire.read_to_string(&mut got)).await.expect("the upload is ended").unwrap();
         got
