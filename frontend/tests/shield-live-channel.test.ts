@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import { after, test } from 'node:test'
+
+registerHooks({
+  resolve(specifier, context, next) {
+    return next(/^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}.ts` : specifier, context)
+  },
+  load(url, context, next) {
+    if (/\/ChatEmbeds\.tsx/.test(url)) return { format: 'module', source: 'export const embedOf = () => null', shortCircuit: true }
+    return next(url, context)
+  }
+})
+await import('./alias.ts')
+
+const { openGroup, sealGroup } = await import('../src/infra/shield/envelope.ts')
+const { epochWire, wrapWire } = await import('../src/infra/shield/group-check.ts')
+const { createEpoch, wrapTo } = await import('../src/infra/shield/group-keys.ts')
+const { textInner } = await import('../src/infra/shield/inner.ts')
+const { derive, publicOf, toWire } = await import('../src/infra/shield/keys.ts')
+const { newPhrase } = await import('../src/infra/shield/phrase.ts')
+const { rawSigner } = await import('../src/infra/shield/primitives.ts')
+
+type Row = Record<string, unknown>
+const heard = new EventTarget()
+const kept = new Map<string, string>()
+const disk = new Map<string, Map<string, unknown>>()
+const answer = <T>(result: T, tx?: { oncomplete: (() => void) | null }) => {
+  const request = { result, onsuccess: null as (() => void) | null }
+  setImmediate(() => {
+    request.onsuccess?.()
+    setImmediate(() => tx?.oncomplete?.())
+  })
+  return request
+}
+const database = {
+  version: 1,
+  get objectStoreNames() {
+    return Object.assign([...disk.keys()], { contains: (name: string) => disk.has(name) })
+  },
+  createObjectStore: (name: string) => void disk.set(name, new Map()),
+  close: () => undefined,
+  transaction: () => {
+    const tx = {
+      oncomplete: null as (() => void) | null,
+      objectStore: (name: string) => {
+        const rows = disk.get(name)!
+        return {
+          get: (key: string) => answer(rows.get(key), tx),
+          put: (value: unknown, key: string) => answer(void rows.set(key, value), tx),
+          delete: (key: string) => answer(void rows.delete(key), tx),
+          clear: () => answer(rows.clear(), tx),
+          getAll: ({ lo, hi }: { lo: string; hi: string }) => answer([...rows].filter(([key]) => key >= lo && key <= hi).map(([, row]) => row), tx)
+        }
+      }
+    }
+    return tx
+  }
+}
+let topics: string[] = []
+const port = {
+  onmessage: null as ((e: { data: object }) => void) | null,
+  start() {},
+  close() {},
+  postMessage(msg: { kind: string; topics?: string[] }) {
+    if (msg.kind === 'set') topics = msg.topics ?? []
+  }
+}
+Object.assign(globalThis, {
+  __BUILD__: 'test',
+  window: globalThis,
+  document: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
+  innerHeight: 800,
+  location: new URL('http://local/groups/club'),
+  addEventListener: heard.addEventListener.bind(heard),
+  removeEventListener: heard.removeEventListener.bind(heard),
+  localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) },
+  SharedWorker: class {
+    port = port
+  },
+  IDBKeyRange: { bound: (lo: string, hi: string) => ({ lo, hi }) },
+  indexedDB: {
+    databases: async () => [{ name: 'shield' }],
+    open: () => {
+      const request = { result: database, onupgradeneeded: null as (() => void) | null, onsuccess: null as (() => void) | null }
+      setImmediate(() => {
+        request.onupgradeneeded?.()
+        request.onsuccess?.()
+      })
+      return request
+    }
+  }
+})
+const hear = (frame: object) => port.onmessage?.({ data: { kind: 'frame', frame } })
+
+const person = (name: string, id: string) => {
+  const phrase = newPhrase()
+  const keys = derive(phrase, id)
+  const pub = publicOf(keys, id, 1)
+  return { name, id, phrase, signer: rawSigner(keys, id), pub, wire: toWire(pub) }
+}
+const ANN = person('ann', '11111111-1111-4111-8111-111111111111')
+const BEN = person('ben', '22222222-2222-4222-8222-222222222222')
+const SID = '33333333-3333-4333-8333-333333333333'
+const GENERAL = '44444444-4444-4444-8444-444444444444'
+const CLIPS = '55555555-5555-4555-8555-555555555555'
+const { K, epoch } = await createEpoch(BEN.signer, SID, 1, 'create', [ANN.id, BEN.id], null)
+const wrap = wrapWire(await wrapTo(BEN.signer, ANN.pub, SID, 1, K))
+
+const sealedBy = async (n: number, text: string, cid: string, channel: string) => ({
+  id: `s${n}`, from: 'ben', from_id: BEN.id, verified: true, groups: [], avatar: null, at: Date.now(), reactions: [], channel,
+  sealed: (await sealGroup(BEN.signer, { sid: SID, cid, epoch: 1, K }, textInner(text))).wire
+})
+let posted: Row[] = []
+const members = [ANN, BEN].map((one) => ({ name: one.name, id: one.id, kid: one.wire.kid }))
+globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
+  const path = new URL(String(input), 'http://local').pathname
+  if (path === '/api/me') return Response.json({ id: ANN.id, name: 'ann' })
+  if (path === '/api/shield/config')
+    return Response.json({ enabled: { keys: true, dms: true, media: true, groups: true, unfurl: false, passkeys: false, link: false, optin: false }, allowed: true, moderation_keys: [], rp_id: 'local' })
+  if (path === '/api/shield/me') return Response.json({ key: ANN.wire, history: [], logins: 1 })
+  if (path === '/api/groups/club')
+    return Response.json({
+      name: 'club', badge: 'clb', color: '#f2cc60', about: '', members: 2, mine: true, owner: false, icon: null, banner: null, member_order: 'name',
+      perms: { appearance: false, roles: false, channels: true, kick: false, ban: false }, roles: [], roster: [], roster_next: null, holders: {},
+      channels: [{ name: 'general', uid: GENERAL, about: '', home: true, can_delete: false }],
+      shield: { id: SID, epoch: 1, rotate_since: null, keeper: false, keepers: [], pending_count: 0 }
+    })
+  if (path === '/api/groups/club/shield')
+    return Response.json({ shield_id: SID, epoch: 1, rotate_since: null, epochs: [epochWire(epoch)], my_wraps: [wrap], keepers: [], owners: ['ben'], keeper: false, members, pending: [], awaiting_keys: [] })
+  if (path === '/api/groups/club/shield/keys') return Response.json([ANN.wire, BEN.wire])
+  if (path.endsWith('/sealed') && init.method === 'POST') {
+    const body = JSON.parse(String(init.body)) as Row
+    posted.push(body)
+    return Response.json({ id: `s${100 + posted.length}`, from: 'ann', from_id: ANN.id, verified: true, groups: [], avatar: null, at: Date.now(), reactions: [], channel: path.split('/')[5], sealed: body.sealed }, { status: 201 })
+  }
+  if (path.endsWith('/sealed')) return Response.json({ lines: [], next: null })
+  if (path.endsWith('/messages')) return Response.json({ general: [] })
+  return Response.json({})
+}) as typeof fetch
+
+const { startEvents } = await import('../src/infra/events.ts')
+const { enterRoom } = await import('../src/infra/atoms/room-atoms.ts')
+const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+const { loadMe } = await import('../src/infra/atoms/auth-atoms.ts')
+const { shieldStateAtom } = await import('../src/infra/atoms/shield-state.ts')
+const { unlockShield } = await import('../src/infra/atoms/shield-atoms.ts')
+const { groupKeysAtom } = await import('../src/infra/atoms/shield-group-atoms.ts')
+const { send } = await import('../src/infra/shield/group-crypto.ts')
+const { store } = await import('../src/infra/store.ts')
+
+const until = async (what: () => boolean, why: () => string) => {
+  const end = Date.now() + 10_000
+  while (!what()) {
+    if (Date.now() > end) assert.fail(why())
+    await new Promise((done) => setTimeout(done, 5))
+  }
+}
+const chat = serverChat('club')
+const shown = () => store.get(chat.linesAtom).map((line) => `${line.lock}:${line.text}`)
+
+startEvents()
+await loadMe()
+await until(() => store.get(shieldStateAtom) === 'locked', () => store.get(shieldStateAtom))
+assert.equal(await unlockShield(ANN.phrase), 'ok')
+enterRoom('club')
+port.onmessage?.({ data: { kind: 'phase', phase: 'open' } })
+hear({ type: 'subbed', rev: 1, topics, refused: [], evicted: [] })
+await until(() => store.get(groupKeysAtom)?.state === 'ready', () => `keys: ${store.get(groupKeysAtom)?.state}`)
+hear({ type: 'group', group: 'club', what: 'channel', channel: { name: 'clips', uid: CLIPS, about: '', home: false, made_by: 'ben', cooldown: 0, kind: 'text' } })
+chat.showChannel('clips')
+
+after(() => setTimeout(() => process.exit(), 50).unref())
+
+test('a line said in an encrypted channel made while the page is open is opened', async () => {
+  hear({ type: 'group', group: 'club', what: 'sealed', channel: 'clips', line: await sealedBy(7, 'hello from ben', CLIPS, 'clips') })
+  await until(() => shown().length === 1 && !shown()[0]!.startsWith('pending'), () => shown().join())
+  assert.deepEqual(shown(), ['ok:hello from ben'])
+})
+
+test('a line can be sent in an encrypted channel made while the page is open, sealed for that channel', async () => {
+  assert.equal(await send('club', 'clips', 'hi ben', null, { pictures: [], video: null, voice: null } as never, 'k1', 'ann'), null)
+  assert.equal(posted.length, 1)
+  const read = await openGroup(posted[0]!.sealed as never, { sid: SID, cid: CLIPS, rowFrom: ANN.id, senderKey: async () => ANN.pub, epochKey: async () => K })
+  assert.equal(read.state, 'ok')
+  assert.ok(shown().includes('ok:hi ben'), shown().join())
+})

@@ -84,7 +84,7 @@ function reply(url: URL): Response {
 }
 
 const { startEvents } = await import('../src/infra/events.ts')
-const { enterRoom, leaveRoom, reloadLines, reloadRoom } = await import('../src/infra/atoms/room-atoms.ts')
+const { enterRoom, leaveRoom, reloadLines, reloadRoom, roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
@@ -109,10 +109,8 @@ const deleted = (name: string) => {
   remove(name)
   return tell({ what: 'unchannel', channel: name })
 }
-const remade = (name: string) => {
-  add(name)
-  return tell({ what: 'channel', channel: { name, about: '', home: false, made_by: 'ann', cooldown: 0, kind: 'text' } })
-}
+const told = (name: string, uid?: string) => tell({ what: 'channel', channel: { name, about: '', home: false, made_by: 'ann', cooldown: 0, kind: 'text', ...(uid ? { uid } : {}) } })
+const remade = (name: string) => told(name, add(name).uid)
 const say = async (name: string, text: string) => {
   const line = lineOf(++made * 1000, text)
   channels.find((one) => one.name === name)!.lines.push(line)
@@ -302,5 +300,84 @@ test('a renamed channel and a new one under its old name keep their own lines', 
   })
   assert.deepEqual(texts(), ['new one'])
   chat().showChannel('jokes')
+  assert.deepEqual(texts(), ['old one', 'old two', 'old three'])
+})
+
+const madeLive = async (name: string, sendsUid = true) => {
+  const { uid } = add(name)
+  await told(name, sendsUid ? uid : undefined)
+  chat().showChannel(name)
+  await say(name, 'live one')
+  assert.deepEqual(texts(), ['live one'])
+}
+const listed = (name: string) => store.get(roomAtom)?.channels?.find((one) => one.name === name)
+
+test('made live, then deleted and made again while the link was down: only the new lines show', async () => {
+  await madeLive('clips')
+  assert.equal(listed('clips')?.uid, channels.at(-1)!.uid)
+  await cut(() => {
+    remove('clips')
+    add('clips', 'new one')
+  })
+  assert.deepEqual(texts(), ['new one'])
+})
+
+test('made live, then made again with nothing said in it: empty after the dropped link', async () => {
+  await madeLive('clips')
+  await cut(() => {
+    remove('clips')
+    add('clips')
+  })
+  assert.deepEqual(texts(), [])
+  await say('clips', 'new one')
+  assert.deepEqual(texts(), ['new one'])
+})
+
+test('made live, then only a dropped link: the lines stay', async () => {
+  await madeLive('clips')
+  await cut(() => undefined)
+  assert.deepEqual(texts(), ['live one'])
+})
+
+test('made live, then renamed: the lines stay through a dropped link', async () => {
+  await madeLive('clips')
+  channels.at(-1)!.name = 'films'
+  await tell({ what: 'channel_renamed', channel: 'clips', name: 'films' })
+  assert.equal(listed('films')?.uid, channels.at(-1)!.uid)
+  await cut(() => undefined)
+  assert.deepEqual(texts(), ['live one'])
+})
+
+test('made live, renamed, then made again under the new name while the link was down: only the new lines show', async () => {
+  await madeLive('clips')
+  channels.at(-1)!.name = 'films'
+  await tell({ what: 'channel_renamed', channel: 'clips', name: 'films' })
+  await cut(() => {
+    remove('films')
+    add('films', 'new one')
+  })
+  assert.deepEqual(texts(), ['new one'])
+})
+
+test('a live channel from a server that sends no uid keeps its lines, and is known from the next load on', async () => {
+  await madeLive('clips', false)
+  assert.ok(listed('clips'))
+  assert.equal(listed('clips')?.uid, undefined)
+  await cut(() => undefined)
+  assert.deepEqual(texts(), ['live one'])
+  assert.equal(listed('clips')?.uid, channels.at(-1)!.uid)
+  await cut(() => {
+    remove('clips')
+    add('clips', 'new one')
+  })
+  assert.deepEqual(texts(), ['new one'])
+})
+
+test('a channel already listed when its event comes stays as it is', async () => {
+  const before = listed('memes')
+  await told('memes', 'another')
+  assert.equal(listed('memes'), before)
+  assert.deepEqual(texts(), ['old one', 'old two', 'old three'])
+  await cut(() => undefined)
   assert.deepEqual(texts(), ['old one', 'old two', 'old three'])
 })

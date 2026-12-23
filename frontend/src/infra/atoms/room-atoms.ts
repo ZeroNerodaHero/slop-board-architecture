@@ -467,7 +467,7 @@ function apply(change: GroupChange): void {
       const mine = about(change.channel.made_by ?? '');
       const can_edit = mine || room.perms.channels;
       store.set(roomAtom, { ...room, channels: [...channels, { ...change.channel, can_delete: !change.channel.home && can_edit, can_edit }] });
-      findServerChat(room.name)?.emptyChannel(change.channel.name);
+      findServerChat(room.name)?.emptyChannel(change.channel.name, change.channel.uid);
       if (!isVoice(change.channel)) findServerChat(room.name)?.followChannel();
       return;
     }
