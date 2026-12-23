@@ -83,7 +83,7 @@ test('a chat sheet opened by touch leaves no focus outline behind', () => {
 
 test('a list that was scrolled or tapped keeps its place when an empty account search ends', () => {
   const account = read('shared-components/PhoneAccount.tsx');
-  assert.match(account, /const at = tapped\.current;\s+const keep = at !== null \|\| page\.scrollTop > 0;[\s\S]*?const y = \(seen \?\? rows\)\.getBoundingClientRect\(\)\.top;\s+flushSync\(\(\) => setTyping\(false\)\);\s+if \(!keep\) return;/);
+  assert.match(account, /const at = tapped\.current;\s+const keep = at !== null \|\| page\.scrollTop > 0;[\s\S]*?const y = \(seen \?\? rows\)\.getBoundingClientRect\(\)\.top;[\s\S]*?flushSync\(\(\) => setTyping\(false\)\);\s+if \(!keep\) return;/);
   assert.match(account, /else put\(rows, y, false\);/);
   assert.match(account, /useLayoutEffect\(toTop, \[finding, searching\]\);/);
 });
@@ -97,9 +97,9 @@ test('a tapped heading stays under the finger, and the height held for it is let
   const account = read('shared-components/PhoneAccount.tsx');
   assert.match(account, /if \(!searching && \(finding \|\| at\.hasAttribute\('aria-expanded'\)\)\) hold\(0\);/);
   assert.match(account, /if \(at\?\.isConnected && at\.hasAttribute\('aria-expanded'\)\) put\(at, wholeAt\(at, at\.getBoundingClientRect\(\)\.top\), true\);\s+\}, \[folds\]\);/);
-  assert.match(account, /if \(seen\) put\(seen, wholeAt\(seen, y\), seen\.hasAttribute\('aria-expanded'\)\);/);
-  assert.match(account, /if \(page\.scrollTop <= 0 \|\| full >= need\) letGo\(\);/);
+  assert.match(account, /const pinned = seen !== null && pin\.current\?\.at === seen && closing\.current;[\s\S]*?if \(seen\) put\(seen, wholeAt\(seen, y\), pinned\);/);
+  assert.match(account, /if \(page\.scrollTop > 0 && fullOf\(rows\) < need\) rows\.style\.minHeight = /);
   assert.match(account, /if \(chatting && !finding\) letGo\(\);/);
   assert.match(account, /const reset = \(\) => \(held\.current \? toTop\(\) : letGo\(\)\);\s+if \(!shown\) reset\(\);\s+return reset;\s+\}, \[open, shown\]\);/);
-  assert.match(account, /onScroll=\{trim\}/);
+  assert.match(account, /onScroll=\{scrolled\}/);
 });
