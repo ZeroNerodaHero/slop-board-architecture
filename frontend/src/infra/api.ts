@@ -780,6 +780,8 @@ export const api = {
     request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`).then(learnedOne),
   groupMessages: (name: string, limit?: number) =>
     request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages${limit === undefined ? '' : `?limit=${limit}`}`),
+  groupMessagesAgain: (name: string, limit: number, timeoutMs: number) =>
+    request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages?limit=${limit}`, undefined, { timeoutMs, report: false }),
   explore: () => request<Explore>('GET', '/api/explore').then(learnedExplore),
   trendingGroups: () => request<Trending>('GET', '/api/groups/trending'),
   createChannel: (server: string, name: string, about = '', kind: ChannelKind = 'text') =>

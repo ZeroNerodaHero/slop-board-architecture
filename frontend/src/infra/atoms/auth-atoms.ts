@@ -80,9 +80,9 @@ function forgetMisses() {
   misses = 0;
 }
 
-const mayRecover = (err: unknown): boolean => !(err instanceof ApiError) || err.status === 429 || err.status >= 500;
+export const mayRecover = (err: unknown): boolean => !(err instanceof ApiError) || err.status === 429 || err.status >= 500;
 
-function refusedForMs(err: unknown): number {
+export function refusedForMs(err: unknown): number {
   const data = err instanceof ApiError ? err.data : null;
   const secs = data && typeof data === 'object' && 'retry_after' in data ? Number(data.retry_after) : 0;
   return secs > 0 ? Math.min(secs, LONGEST_REFUSAL_S) * 1000 : 0;

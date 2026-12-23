@@ -3,6 +3,7 @@ import { atom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 
 import { api, type Channel, type GroupMember, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf } from '@/infra/api';
+import { askAgain } from '@/infra/ask-again';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
 import { type ChatLine, findServerChat, serverChat, warmServerChat } from '@/infra/atoms/chat-atoms';
@@ -58,6 +59,7 @@ export const rosterMoreAtom = atom<'idle' | 'busy' | 'failed'>('idle');
 
 export const MEMBER_ROW_PX = 30;
 const LINE_PX = 22;
+const LINES_WAIT_MS = 30_000;
 const MIN_PAGE = 20;
 const MAX_PAGE = 100;
 
@@ -75,6 +77,7 @@ export function enterRoom(server: string): void {
   if (open) unwatchPresence(groupTopic(open));
   open = server;
   attempt++;
+  linesAgain.stop();
   lastRename = '';
   chatHold?.();
   chatHold = serverChat(server).join();
@@ -105,6 +108,7 @@ export function leaveRoom(): void {
   unwatchPresence(groupTopic(open));
   open = '';
   attempt++;
+  linesAgain.stop();
   chatHold?.();
   chatHold = null;
   store.set(roomAtom, null);
@@ -305,17 +309,34 @@ function sameNames(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((name) => b.includes(name));
 }
 
+let lineAsk = 0;
+const linesAgain = askAgain(
+  () => void loadLines(),
+  () => store.get(roomAtom) !== null || !store.get(roomErrorAtom)
+);
+
 async function loadLines(): Promise<void> {
   const server = open;
   const mine = attempt;
+  const me = store.get(meAtom);
+  const ask = ++lineAsk;
+  const chat = serverChat(server);
+  const again = linesAgain.missing();
+  const before = again ? chat.heldLines() : undefined;
+  const limit = pageFor(LINE_PX);
+  const stale = () => mine !== attempt || me !== store.get(meAtom);
+  linesAgain.asking();
   try {
-    const limit = pageFor(LINE_PX);
-    const lines = await (takePrefetched<Record<string, ChatLine[]>>(linesKey(server, limit))?.answer ?? api.groupMessages(server, limit));
-    if (mine !== attempt) return;
-    serverChat(server).seedChannels(lines);
-  } catch {
-    if (mine !== attempt) return;
-    serverChat(server).seedChannels({});
+    const lines = await (again
+      ? api.groupMessagesAgain(server, limit, LINES_WAIT_MS)
+      : (takePrefetched<Record<string, ChatLine[]>>(linesKey(server, limit))?.answer ?? api.groupMessages(server, limit)));
+    if (stale()) return;
+    chat.seedChannels(lines, before);
+    if (ask === lineAsk) linesAgain.stop();
+  } catch (err) {
+    if (stale() || ask !== lineAsk || linesAgain.missed(err)) return;
+    linesAgain.stop();
+    chat.seedChannels({});
   }
 }
 
@@ -572,5 +593,6 @@ onEvents((event) => {
     if (event.group === open) apply(event);
   } else if (event.type === 'link' && event.phase === 'open') {
     if (store.get(roomAtom)) void loadRoom();
+    linesAgain.returned();
   }
 });

@@ -155,7 +155,11 @@ change (someone joined, a channel was added, a role was given…) and
 this module patches the room in place. Changing channels asks nothing of anyone. The one
 pull behind the push: a change about the login itself (its own membership, powers or roles)
 asks the room again, since what it may see depends on them; and the socket coming back
-after a gap does too, since the facts of the gap are gone. Same shape as the other atom
+after a gap does too, since the facts of the gap are gone. An ask for the lines that fails (cut,
+429, 5xx) is not an empty channel: the chat keeps its loading look and `ask-again.ts` asks
+again, after a growing wait with some chance in it (30 s at most), at once when the
+connection, the network or the focus is back, and never from a hidden page or for a group
+that was left. Any other refusal is an answer. Same shape as the other atom
 modules: atoms for what renders, module handles, action functions.
 
 ## `atoms/settings-atoms.ts`
