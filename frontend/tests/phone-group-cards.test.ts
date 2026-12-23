@@ -99,10 +99,12 @@ Object.assign(globalThis, {
 
 const calls: string[] = []
 let pending = false
+let listDown = false
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const path = new URL(String(input instanceof Request ? input.url : input), 'http://localhost/').pathname
   const method = init?.method ?? 'GET'
   if (method !== 'GET') calls.push(`${method} ${path}`)
+  if (listDown && path === '/api/groups/trending') return new Response('{"error":"down"}', { status: 500 })
   const body = path === '/api/groups' ? [] : path === '/api/groups/trending' ? { updated_at: 0, groups: [] } : { pending }
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
 }) as typeof fetch
@@ -116,9 +118,10 @@ const { MemoryRouter, useLocation } = await import('react-router-dom')
 const { authDialogAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
-const { PhoneGroups } = await import('../src/app/home/phone-groups.tsx')
+const { trendingQuery } = await import('../src/infra/atoms/home-atoms.ts')
+const { PhoneGroups, usePhoneGroups } = await import('../src/app/home/phone-groups.tsx')
 
-const group = (name: string, mine: boolean) => ({ name, slug: name, title: name, tag: 7, badge: 'tag', color: '#3fb950', text_color: null, about: 'words', members: 3, public: true, mine, icon: null, banner: null, score: 1 })
+const group = (name: string, mine: boolean) => ({ name, slug: name, title: name, tag: 7, badge: 'tag', color: '#3fb950', text_color: null, about: 'words', members: 3, public: true, mine, icon: null, banner: null, score: mine ? 0 : 4 })
 const groups = [group('mine', true), group('open', false)]
 
 let at = ''
@@ -131,19 +134,23 @@ function Where() {
 }
 
 const inside = (node: FakeNode): FakeNode[] => [node, ...node.kids.flatMap(inside)]
-const words = (node: FakeNode): string => node.textContent + node.kids.map(words).join('')
+const words = (node: FakeNode): string => (node.nodeType === 3 ? String(node.nodeValue) : node.textContent) + node.kids.map(words).join('')
 
-function mount() {
+function Live() {
+  return createElement(PhoneGroups, usePhoneGroups())
+}
+
+function mount(live = false) {
   const box = nodeOf('div')
   const root = createRoot(box as unknown as Element)
-  const parts = [createElement(Where, { key: 'where' }), createElement(PhoneGroups, { key: 'groups', groups, failed: false, retry: nothing })]
+  const parts = [createElement(Where, { key: 'where' }), live ? createElement(Live, { key: 'groups' }) : createElement(PhoneGroups, { key: 'groups', groups, failed: false, retry: nothing })]
   flushSync(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, createElement(MemoryRouter, null, parts)))))
   const cards = inside(box).filter((node) => node.nodeName === 'LI')
   const tap = (target: FakeNode) => {
     const event = { type: 'click', target, button: 0, detail: 1, timeStamp: Date.now(), bubbles: true, cancelable: true, defaultPrevented: false, preventDefault: nothing, stopPropagation: nothing }
     for (const capture of [true, false]) for (const one of box.heard) if (one.type === 'click' && one.capture === capture) flushSync(() => one.run(event))
   }
-  return { cards, tap, close: () => flushSync(() => root.unmount()) }
+  return { box, cards, tap, close: () => flushSync(() => root.unmount()) }
 }
 const part = (card: FakeNode, name: string) => card.kids.find((kid) => kid.nodeName === name)
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
@@ -155,6 +162,8 @@ async function until(ok: () => boolean) {
 beforeEach(() => {
   calls.length = 0
   pending = false
+  listDown = false
+  queryClient.clear()
   at = ''
   flushSync(() => {
     store.set(meAtom, 'ann')
@@ -225,14 +234,58 @@ test('a tap on joined neither leaves nor opens', async () => {
   close()
 })
 
-test('the link and the button are siblings that never lie over each other', () => {
+test('a tap on join while it is busy or asked opens nothing', async () => {
+  pending = true
+  const { cards, tap, close } = mount()
+  const join = part(cards[1]!, 'BUTTON')!
+  tap(join)
+  tap(join)
+  await until(() => words(join) === 'asked')
+  tap(join)
+  await settle()
+  assert.deepEqual(calls, ['POST /api/groups/open/join'])
+  assert.equal(at, '/')
+  assert.equal(join.disabled, undefined)
+  assert.equal(join.marks['aria-disabled'], 'true')
+  close()
+})
+
+test('a join that worked stays joined when the list does not load again', async () => {
+  queryClient.setQueryData(trendingQuery.queryKey, { updated_at: 1, groups })
+  listDown = true
+  const { box, cards, tap, close } = mount(true)
+  tap(part(cards[1]!, 'BUTTON')!)
+  await until(() => !inside(box).some((node) => node.nodeName === 'BUTTON'))
+  await settle()
+  const now = inside(box).filter((node) => node.nodeName === 'LI')
+  assert.equal(words(part(now[1]!, 'SPAN')!), 'joined')
+  assert.match(words(box), /1 this week · 2 joined/)
+  close()
+})
+
+test('the card says its rank and its own line, and quiet groups are not counted', () => {
+  const { box, cards, close } = mount()
+  assert.equal(part(cards[0]!, 'A')!.marks['aria-label'], 'mine #0007, no.1, 3 members, joined, words')
+  assert.equal(part(cards[1]!, 'A')!.marks['aria-label'], 'open #0007, no.2, 3 members, words')
+  assert.match(words(box), /1 this week · 1 joined/)
+  close()
+})
+
+const COVERS = /^(?:absolute|fixed|sticky|relative|pointer-events-.*|z-.*|-?inset-.*|-?(?:top|bottom|left|right)-.*|-m.*|m[btlrxy]?-.*|-?translate-.*|before|after|float-.*|order-.*)$/
+const parts = (list: string) => list.split(/\s+/).flatMap((one) => one.split(/:(?![^[]*\])/))
+
+test('by class name, nothing can lay the link over join or switch join off (this test sees no layout)', () => {
+  for (const bad of ['absolute inset-x-0 inset-y-0 z-[1]', '-mb-11 pb-11', 'pointer-events-none', 'after:-inset-2']) assert.ok(parts(bad).some((one) => COVERS.test(one)), bad)
   const { cards, close } = mount()
   for (const card of cards) {
     const link = part(card, 'A')!
-    assert.deepEqual(inside(link).filter((node) => node.nodeName === 'BUTTON'), [])
+    assert.deepEqual(
+      inside(link).filter((node) => node.nodeName === 'BUTTON'),
+      []
+    )
     assert.equal(card.kids.length, 2)
+    for (const node of card.kids) assert.deepEqual(parts(node.marks.class ?? '').filter((one) => COVERS.test(one)), [])
   }
+  assert.equal(typeof part(cards[0]!, 'SPAN')!.onclick, 'function')
   close()
-  const src = readFileSync(new URL('../src/app/home/phone-groups.tsx', import.meta.url), 'utf8')
-  assert.doesNotMatch(src, /absolute inset-0|after:|before:|z-10/)
 })
