@@ -28,8 +28,12 @@ const SIDE = block('side', 11, 1, 6, SAVED_H, lines(8));
 const SMALL = block('small', 1, 14, 6, 2, 'small');
 const WIDE = block('tall', 1, 1, COLS, SAVED_H, lines(7));
 const PAGE = [TALL, SIDE, SMALL];
+const COLOURED = ['accent', 'image'].map((fill, i) => ({ ...[TALL, SIDE][i], fill }));
+const LONG = 'A rather long heading that needs two or three lines to fit in here and then some';
+const HEADINGS = Array.from({ length: 60 }, (_, i) => ({ ...block(`h${i}`, 1 + (i % 4) * 4, 1 + Math.floor(i / 4) * 9, 4, 2, ''), kind: 'heading', title: LONG.slice(0, 20 + i) }));
+const FONT_MS = 4000;
 
-async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest = false }) {
+async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest = false, lateFonts = false }) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
   const context = await browser.newContext({ ...(phone ? device : { viewport: { width, height: 1000 } }), serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
@@ -39,6 +43,11 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  if (lateFonts)
+    await context.route(/\.woff2$/, async (route) => {
+      await wait(FONT_MS);
+      await route.continue().catch(() => undefined);
+    });
   const live = { blocks, cols: COLS };
   const api = { saves: [], draft: null, savedAt: 0 };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
@@ -186,11 +195,11 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
     await at.whole('before anything is pressed');
   };
 
-  await page.goto(`${BASE}/profile/billy`, { waitUntil: 'load' });
+  await page.goto(`${BASE}/profile/billy`, { waitUntil: lateFonts ? 'commit' : 'load' });
   if (guest) return at;
   await page.locator('#about-edit:not([disabled])').click();
   await page.locator('#about-canvas [data-block]').first().waitFor();
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  if (!lateFonts) await page.evaluate(() => document.fonts.ready.then(() => undefined));
   return at;
 }
 
@@ -339,6 +348,30 @@ const CASES = {
       await at.unsaved('after a preview');
     }
   },
+  'words on a colour or a picture': {
+    blocks: COLOURED,
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      await at.whole('on a coloured block');
+      await at.unsaved('on a coloured block');
+    }
+  },
+  'fonts that arrive late': {
+    on: 'desktop',
+    width: 1000,
+    blocks: HEADINGS,
+    lateFonts: true,
+    run: async (at) => {
+      const early = await at.page.evaluate(() => [...document.fonts].filter((font) => font.status === 'loaded').map((font) => font.family));
+      expect(early.length === 0, `${early} is there before the page is measured`);
+      await wait(FONT_MS);
+      await at.page.evaluate(() => document.fonts.ready);
+      const short = (await at.still()).filter((b) => b.over > 1);
+      expect(short.length === 0, `${short.length} boxes are too short after the fonts arrive, the worst by ${Math.max(0, ...short.map((b) => b.over))} px`);
+      await at.unsaved('after the fonts arrive');
+      expect(await at.page.locator('#about-undo').isDisabled(), 'measuring again lights undo');
+    }
+  },
   'undo with the mouse held': {
     run: async (at) => {
       await at.taller('tall', 'side');
@@ -460,7 +493,7 @@ async function main() {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
         let at;
         try {
-          at = await open(browser, engine, { phone: job.where === 'phone', width: job.one.width, blocks: job.one.blocks });
+          at = await open(browser, engine, { phone: job.where === 'phone', width: job.one.width, blocks: job.one.blocks, lateFonts: job.one.lateFonts });
           await job.one.run(at, browser);
           expect(!at.errors.length, `page errors: ${at.errors}`);
           good += 1;

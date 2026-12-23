@@ -66,11 +66,14 @@ const NARROW = 800;
 const ROOMY = 1200;
 const PHONE = 390;
 const WORDS_PX = 200;
+let manyPx = WORDS_PX;
 const nothing = () => undefined;
 const seen: Seen = { wide: NARROW, cells: new Map(), buttons: new Map(), hand: null, gridDown: null, pick: null, duplicate: null, preview: null };
 const pitch = () => cellPx(seen.wide, COLS) + GAP;
-const layoutPitch = () => cellPx(seen.wide === PHONE ? NARROW : seen.wide, COLS) + GAP;
-const wordsPx = (b: AboutBlock) => (b.md === 'many words' ? WORDS_PX : 20);
+let jumped: number | null = null;
+const wideNow = () => jumped ?? seen.wide;
+const layoutPitch = () => cellPx(wideNow() === PHONE ? NARROW : wideNow(), COLS) + GAP;
+const wordsPx = (b: AboutBlock) => (b.md === 'many words' ? manyPx : 20);
 const rowsNeeded = (b: AboutBlock) => Math.ceil((wordsPx(b) + GAP) / layoutPitch());
 
 const watchers = new Set<() => void>();
@@ -135,8 +138,10 @@ const nodeOf = (name: string): Record<string, unknown> =>
     querySelectorAll: () => [],
     contains: () => false,
     hasAttribute: () => false,
-    getBoundingClientRect: () => ({ top: 0, left: 0, width: seen.wide, height: 40 * pitch() })
+    getBoundingClientRect: () => ({ top: 0, left: 0, width: wideNow(), height: 40 * pitch() })
   });
+const fontsToCome: (() => void)[] = [];
+const fontArrives = () => act(() => fontsToCome.shift()!());
 const page: Record<string, unknown> = {
   nodeType: 9,
   nodeName: '#document',
@@ -149,10 +154,12 @@ const page: Record<string, unknown> = {
   querySelector: () => null,
   querySelectorAll: () => [],
   getElementById: () => null,
-  visibilityState: 'visible'
+  visibilityState: 'visible',
+  fonts: []
 };
 Object.assign(page, { documentElement: { ...nodeOf('html'), classList: { toggle: nothing, add: nothing, remove: nothing } }, body: nodeOf('body') });
 const disk = new Map<string, string>();
+const frames: (() => void)[] = [];
 Object.assign(globalThis, {
   seen,
   window: globalThis,
@@ -182,7 +189,7 @@ Object.assign(globalThis, {
   innerWidth: 1280,
   innerHeight: 4000,
   scrollY: 0,
-  requestAnimationFrame: () => 0,
+  requestAnimationFrame: (run: () => void) => frames.push(run),
   cancelAnimationFrame: nothing
 });
 
@@ -291,6 +298,11 @@ const startsTaller = () => {
 
 beforeEach(() => {
   sent = [];
+  fontsToCome.length = 0;
+  page.fonts = [1, 2].map(() => ({ status: 'loading', loaded: new Promise<void>((done) => fontsToCome.push(done)) }));
+  frames.length = 0;
+  jumped = null;
+  manyPx = WORDS_PX;
   disk.clear();
   hears.clear();
   fitNodes.clear();
@@ -462,4 +474,35 @@ test('a redo with the mouse down brings the block back as tall as its words', as
   assert.deepEqual([saved('tall').w, saved('tall').h], [5, fitted]);
   assert.deepEqual([desk.past.length, desk.future.length], [1, 0]);
   wholeWords('after a redo with the mouse down');
+});
+
+const untouched = () => {
+  assert.deepEqual([saved('tall').h, desk.past.length, sent.length], [3, 0, 0], 'measuring again edits or saves the page');
+};
+
+test('a font that arrives late makes a box as tall as its words again', async () => {
+  await opened([tall(), small()]);
+  startsTaller();
+  const { h } = drawnAt('tall');
+  manyPx = WORDS_PX * 1.5;
+  await fontArrives();
+  assert.ok(drawnAt('tall').h > h, 'the box is not measured again');
+  wholeWords('after a late font');
+  untouched();
+});
+
+test('a window that jumps there and back in one frame leaves no box at the other size', async () => {
+  await opened([tall(), small()]);
+  startsTaller();
+  jumped = ROOMY;
+  frames.length = 0;
+  await fontArrives();
+  assert.equal(drawnAt('tall').h, 3, 'the words do not fit at the other width');
+  jumped = null;
+  await act(() => frames.splice(0).forEach((run) => run()));
+  wholeWords('after a jump there and back');
+  untouched();
+  frames.length = 0;
+  await fontArrives();
+  assert.equal(frames.length, 0, 'a steady width is measured on every frame');
 });

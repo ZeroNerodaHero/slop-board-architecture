@@ -177,7 +177,7 @@ function Shell({
         FONT[b.font],
         ALIGN[b.align],
         b.fill === 'card' && CARD,
-        (b.fill === 'accent' || b.fill === 'image') && 'overflow-hidden rounded-card border border-transparent bg-cover bg-center text-white [&_*]:text-inherit',
+        (b.fill === 'accent' || b.fill === 'image') && 'overflow-hidden rounded-card border border-transparent bg-cover bg-center text-white [&_*]:text-inherit [[data-fitting]_&]:overflow-visible',
         b.fill === 'image' && b.bg === 0 && 'border-primaryStroke bg-backgroundTertiary',
         pad && b.fill !== 'none' && !fit && 'p-3',
         fit?.className,

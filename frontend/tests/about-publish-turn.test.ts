@@ -84,7 +84,8 @@ const page: Record<string, unknown> = {
   querySelector: () => null,
   querySelectorAll: () => [],
   getElementById: () => null,
-  visibilityState: 'visible'
+  visibilityState: 'visible',
+  fonts: []
 };
 Object.assign(page, { documentElement: { ...nodeOf('html'), classList: { toggle: nothing, add: nothing, remove: nothing } }, body: nodeOf('body') });
 Object.assign(globalThis, {
