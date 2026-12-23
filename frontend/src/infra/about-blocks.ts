@@ -1,3 +1,4 @@
+import { fitInsert } from './composer-text.ts';
 import type { Socials } from './socials.ts';
 
 export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
@@ -1207,4 +1208,24 @@ export function capLines(s: string, max: number): string {
 
 export function capText(s: string, max: number): string {
   return [...s.replace(/[\r\n]+/g, ' ')].slice(0, max).join('');
+}
+
+export interface Gap {
+  before: string;
+  line: string;
+  after: string;
+}
+
+export function fitGap(text: string, gap: Gap): string {
+  const sizeWith = (cut: string) => htmlToMarkdown(gap.before + escapeAll(cut).split('\n').join(gap.line) + gap.after).length;
+  const whole = fitInsert('', 0, 0, text, Math.max(0, MD_MAX - sizeWith('')));
+  if (!whole || sizeWith(whole) <= MD_MAX) return whole;
+  let low = 0;
+  let high = whole.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (sizeWith(whole.slice(0, mid)) <= MD_MAX) low = mid;
+    else high = mid - 1;
+  }
+  return fitInsert('', 0, 0, whole, low);
 }
