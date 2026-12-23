@@ -160,17 +160,17 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
     held.current = false;
     if (body.current) body.current.scrollTop = 0;
   };
-  const showHeading = (at: Element | null) => {
+  const showWhole = (at: Element | null) => {
     const page = body.current;
-    if (!page || !at?.isConnected || !at.hasAttribute('aria-expanded')) return;
+    if (!page || !at?.isConnected) return;
     const area = page.getBoundingClientRect();
-    const heading = at.getBoundingClientRect();
-    if (heading.top < area.top) page.scrollTop -= Math.ceil(area.top - heading.top);
-    else if (heading.bottom > area.bottom) page.scrollTop += Math.ceil(heading.bottom - area.bottom);
+    const spot = at.getBoundingClientRect();
+    if (spot.top < area.top) page.scrollTop -= Math.ceil(area.top - spot.top);
+    else if (spot.bottom > area.bottom) page.scrollTop += Math.ceil(spot.bottom - area.bottom);
   };
   useLayoutEffect(toTop, [finding, searching]);
   useLayoutEffect(() => {
-    showHeading(folding.current);
+    if (folding.current?.hasAttribute('aria-expanded')) showWhole(folding.current);
     folding.current = null;
   }, [folds]);
   useLayoutEffect(() => {
@@ -205,7 +205,7 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
     if (!keep) return;
     held.current = true;
     page.scrollTop += rows.getBoundingClientRect().top - was;
-    if (seen) showHeading(at);
+    if (seen) showWhole(at);
   };
   const leave = () => {
     window.clearTimeout(leaving.current);
