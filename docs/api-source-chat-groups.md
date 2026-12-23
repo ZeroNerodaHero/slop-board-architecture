@@ -919,7 +919,9 @@ without, all of it and `None`.
 `async fn timeout`: `POST /api/groups/:group/timeout` `{ name, seconds, reason? }`: no line of `name`'s in the group's
 channels for that long (docs/groups.md): the chat refuses them with `timed out` and the wait.
 The kick power; a member (404), not yourself (400), an owner only by an owner (403); ten
-seconds to a week (400). Set again, the new end stands. A row of its own (`timeouts`), so
+seconds to a week (400). Set again by a moderator, the new end stands, sooner or later; the word filter's
+(`time_out` with no `by`) keeps a longer one that is running, whose end, reason and giver stay, and the sender is
+told the wait that is left on it. A row of its own (`timeouts`), so
 leaving and joining again does not end it; the expired rows of the group are swept here.
 `reason` is kept with it, a ban's rule. They are out of voice too, and kept out until it ends
 (voice.rs). A `timeout` fact carries `until`, unix seconds. 204.
