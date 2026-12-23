@@ -111,6 +111,10 @@ impl<'a> Tiff<'a> {
     }
 }
 
+pub fn draws_as_is(exif: &[u8], width: u32, height: u32) -> bool {
+    Tiff::open(exif).is_some_and(|tiff| tiff.turn().unwrap_or(1) == 1 && tiff.drawn_size().is_none_or(|size| size[4..] == [width, height]))
+}
+
 fn unprefixed(exif: &[u8]) -> &[u8] {
     if exif.starts_with(EXIF) {
         exif.get(EXIF_PREFIX..).unwrap_or_default()
@@ -478,7 +482,7 @@ fn webp(b: &[u8]) -> Vec<u8> {
 pub(crate) mod tests {
     use super::*;
 
-    const NOTE: &[u8] = b"LEFTOVER-BIT";
+    pub(crate) const NOTE: &[u8] = b"LEFTOVER-BIT";
 
     pub(crate) struct Sample {
         pub name: &'static str,
@@ -499,7 +503,7 @@ pub(crate) mod tests {
         out
     }
 
-    fn sized_exif(dpi: u32) -> Vec<u8> {
+    pub(crate) fn sized_exif(dpi: u32) -> Vec<u8> {
         let mut out = b"II*\0\x08\0\0\0\x05\0".to_vec();
         for (tag, kind, count, value) in [(0x10eu16, 2u16, 12u32, 90u32), (0x11a, 5, 1, 74), (0x11b, 5, 1, 82), (0x128, 3, 1, 2), (0x8769, 4, 1, 102)] {
             out.extend_from_slice(&tag.to_le_bytes());
@@ -515,7 +519,7 @@ pub(crate) mod tests {
         out
     }
 
-    fn turned(turn: u8) -> Vec<u8> {
+    pub(crate) fn turned(turn: u8) -> Vec<u8> {
         let mut out = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
         out.extend_from_slice(&[turn, 0, 0, 0, 0, 0, 0, 0]);
         out

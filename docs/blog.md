@@ -29,6 +29,15 @@ How the editor keeps text (`admin/web/src/blog-saves.ts`, tests in `admin/web/te
 - Text that could not be saved stays in the memory of the page, for the same account only, and is back when the post is opened again. It is sent by itself only if nobody changed the same field since.
 - Two people with the same post open still overwrite each other: the server does not check what a save started from.
 
+A PNG upload is also made into a lossless WebP (`blog/api/src/webp.rs`), and the smaller of the two is stored, so its address may end in `.webp`. The WebP has the same pixels, colours hidden under full transparency included, and the same colour profile; `blog-api` decodes it again and compares before storing it. It is made from the cleaned file and carries nothing besides the picture and its profile. One picture is converted at a time, off the async threads, and waiting plus converting takes about 8 s at most. The cleaned PNG is stored when that time runs out, when anything fails, and when the picture:
+
+- is not smaller as a WebP, is animated, has 16 bits per channel, is wider or taller than 16383 px, or has more than 10 million pixels (a 3840x2400 picture takes about 2 s and 350 MB while it is converted);
+- has half-transparent pixels, which Chrome rounds up to one level differently in a WebP than in a PNG;
+- has colours a WebP can't repeat: a profile that is not RGB, or `gAMA`, `cHRM` or `cICP` without an sRGB block or a profile;
+- is shown turned or at another size by the EXIF or XMP block the cleaning keeps, or holds any other block the code doesn't know.
+
+Pictures stored before this stay as they are.
+
 Env on **admin** and **blog** must share the same `BLOG_ADMIN_TOKEN`. On admin-api set `BLOG_API_URL=http://blog-api:4800` when both stacks run on the same Docker network.
 
 ## deploy (current box)
