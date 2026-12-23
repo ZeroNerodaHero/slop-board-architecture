@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { join } from 'node:path';
-import { beforeEach, test } from 'node:test';
+import { beforeEach, mock, test } from 'node:test';
 
 import type { AboutBlock, AboutPage } from '../src/infra/about-blocks.ts';
 
@@ -44,6 +44,7 @@ let stalled: (() => void)[] | null = null;
 let calls: Call[] = [];
 let held: (() => void)[] | null = null;
 let answers: (() => void)[] | null = null;
+let reads: (() => void)[] | null = null;
 let onPublish: (() => void) | null = null;
 
 const block = (id: string, md = id, row = 1): AboutBlock =>
@@ -91,7 +92,11 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
     if (publish === 'lost') throw new TypeError('failed to fetch');
     return draftSays();
   }
-  if (url.endsWith('/draft')) return draftSays();
+  if (url.endsWith('/draft')) {
+    const said = draftSays();
+    if (reads) await new Promise<void>((go) => reads?.push(go));
+    return said;
+  }
   if (method === 'GET') return says(pageOf(live));
   const mode = save;
   if (held) await new Promise<void>((go) => held?.push(go));
@@ -179,6 +184,7 @@ beforeEach(() => {
   publish = 'ok';
   stalled = null;
   answers = null;
+  reads = null;
   calls = [];
   held = null;
   onPublish = null;
@@ -2095,4 +2101,204 @@ test('a draft waits while its save runs or has failed, and not once it is publis
   e.close();
   await pressPublish((await tab.edit()).desk);
   assert.equal(await tab.desks.draftWaits('ann'), false);
+});
+
+const letGo = async (line: (() => void)[]) => {
+  line.splice(0).forEach((go) => go());
+  await wait(5);
+  await settle();
+};
+
+async function reopened(tab: Tab) {
+  const drafts: (() => void)[] = [];
+  reads = drafts;
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const again = tab.edit();
+    await settle();
+    assert.equal(drafts.length, 0);
+    mock.timers.tick(4000);
+    await settle();
+    assert.equal(drafts.length, 1);
+    return { drafts, again };
+  } finally {
+    mock.timers.reset();
+  }
+}
+
+async function reopenedBehindSaves(edits: string[][]) {
+  const tab = await openTab();
+  const old = await tab.edit();
+  const saves: (() => void)[] = [];
+  held = saves;
+  for (const ids of edits) {
+    old.set(true, ...ids);
+    await wait(5);
+  }
+  old.close();
+  await settle();
+  return { saves, ...(await reopened(tab)) };
+}
+
+const shownIn = (e: { desk: { latest: { current: AboutBlock[] } } }) => e.desk.latest.current.map((b) => b.id);
+
+for (const stored of [true, false]) {
+  test(`an editor opened again keeps edits saved while it read the draft, ${stored ? 'kept' : 'not kept'} on the device`, async () => {
+    full = !stored;
+    const { saves, drafts, again } = await reopenedBehindSaves([['a', 'one'], ['a', 'one', 'two']]);
+    await letGo(saves);
+    assert.deepEqual(idsOf(draft), ['a', 'one']);
+    assert.equal(saves.length, 1);
+    reads = null;
+    held = null;
+    await letGo(drafts);
+    await letGo(saves);
+    const back = await again;
+    assert.deepEqual(shownIn(back), ['a', 'one', 'two']);
+    back.set(true, ...shownIn(back), 'three');
+    await wait(5);
+    await settle();
+    assert.deepEqual(idsOf(draft), ['a', 'one', 'two', 'three']);
+    assert.deepEqual(keptIds(), []);
+  });
+}
+
+test('an editor opened again waits for a save on its way over an older one made elsewhere', async () => {
+  const tab = await openTab();
+  const old = await tab.edit();
+  draft = doc('a', 'theirs');
+  age = 60_000;
+  const saves: (() => void)[] = [];
+  held = saves;
+  old.set(true, 'a', 'mine');
+  await wait(5);
+  old.close();
+  await settle();
+  const { drafts, again } = await reopened(tab);
+  reads = null;
+  await letGo(drafts);
+  held = null;
+  await letGo(saves);
+  assert.deepEqual(shownIn(await again), ['a', 'mine']);
+  assert.deepEqual(idsOf(draft), ['a', 'mine']);
+});
+
+test('an editor opened again behind slow saves still shows a discard made elsewhere since', async () => {
+  const { saves, drafts, again } = await reopenedBehindSaves([['a', 'one'], ['a', 'one', 'two']]);
+  await letGo(saves);
+  draft = null;
+  age = 0;
+  reads = null;
+  held = null;
+  await letGo(saves);
+  await letGo(drafts);
+  assert.deepEqual(shownIn(await again), ['a']);
+  assert.equal(draft, null);
+  assert.deepEqual(keptIds(), []);
+});
+
+test('an editor opened again knows a repeated save another tab still has on its way', async () => {
+  const one = await (await openTab()).edit();
+  const saves: (() => void)[] = [];
+  held = saves;
+  one.set(true, 'a', 'one');
+  await wait(5);
+  const [first] = puts();
+  draft = doc('a', 'one');
+  setMark(first!.turn.stamp!);
+  const copy = JSON.parse(disk.get('about-edit:id-ann:2')!) as { sent: string[]; whole: string[] };
+  const repeat = 'repeat00';
+  disk.set('about-edit:id-ann:2', JSON.stringify({ ...copy, sent: [...copy.sent, repeat], whole: [...copy.whole, repeat] }));
+  held = null;
+  const two = await (await openTab()).edit();
+  assert.deepEqual(shownIn(two), ['a', 'one']);
+  assert.deepEqual(keptIds(), []);
+  draft = doc('a', 'one');
+  setMark(repeat);
+  two.set(true, 'a', 'one', 'two');
+  await wait(5);
+  await settle();
+  assert.equal(two.desk.unsaved, false);
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+  await letGo(saves);
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+});
+
+for (const how of ['another account logs in', 'a pressed log out', 'the second read fails'] as const) {
+  test(`an edit saved while the editor opens again stays with its account, ${how}`, async () => {
+    const tab = await openTab();
+    const old = await tab.edit();
+    const saves: (() => void)[] = [];
+    held = saves;
+    old.set(true, 'a', 'one');
+    await wait(5);
+    old.set(true, 'a', 'one', 'two');
+    old.close();
+    await settle();
+    const { drafts, again } = await reopened(tab);
+    const ended = again.then(shownIn, () => 'failed');
+    await letGo(saves);
+    calls = [];
+    if (how === 'another account logs in') {
+      tab.auth.forgetMe();
+      cookie = BOB;
+      await tab.auth.login('bob', 'password');
+    }
+    if (how === 'a pressed log out') await tab.auth.logout();
+    await settle();
+    held = null;
+    if (how === 'the second read fails') {
+      const fetched = globalThis.fetch;
+      let failed = 0;
+      globalThis.fetch = (async (url: string, init?: RequestInit) => {
+        if (!url.endsWith('/draft')) return fetched(url, init);
+        failed += 1;
+        throw new TypeError('failed to fetch');
+      }) as typeof fetch;
+      try {
+        await letGo(saves);
+        await letGo(drafts);
+        assert.equal(await ended, 'failed');
+        assert.ok(failed > 0);
+      } finally {
+        globalThis.fetch = fetched;
+      }
+      reads = null;
+      assert.deepEqual(shownIn(await tab.edit()), ['a', 'one', 'two']);
+      assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+      return;
+    }
+    reads = null;
+    await letGo(drafts);
+    const seen = await ended;
+    assert.ok(!seen.includes('two'), String(seen));
+    assert.deepEqual(puts(), []);
+    assert.deepEqual(keptIds(), []);
+    await letGo(saves);
+  });
+}
+
+test('a copy whose time cannot be told or noted never keeps the editor from opening', async () => {
+  for (const at of [undefined, Date.now() + 600_000]) {
+    full = false;
+    disk.clear();
+    draft = null;
+    await failedEdit('a', 'mine');
+    const { at: _, ...copy } = JSON.parse(disk.get('about-edit:id-ann:2')!) as { at: number };
+    disk.set('about-edit:id-ann:2', JSON.stringify({ ...copy, at }));
+    draft = doc('a', 'theirs');
+    full = true;
+    const tab = await openTab();
+    calls = [];
+    const clock = Date.now;
+    let ticks = 0;
+    Date.now = () => clock() + ++ticks;
+    try {
+      const opened = tab.desks.openDesk('ann', () => calls.length < 20);
+      assert.deepEqual((await opened).latest.current.map((b) => b.id), ['a', 'theirs']);
+    } finally {
+      Date.now = clock;
+    }
+    assert.equal(calls.filter((c) => c.url.endsWith('/draft')).length, 1);
+  }
 });
