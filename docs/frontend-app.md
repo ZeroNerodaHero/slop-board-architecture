@@ -357,6 +357,11 @@ a fixed shell: `PhoneTop`, the switcher, then three pages side by side that swip
   widened so that no cell is left empty.
 - An anonymous story's face is made from its thread number (`no.4812`, never a valid account name). A named story shows the
   name without a picture, because a thread card carries no avatar version.
+- The boards page (`phone-boards.tsx`) is the desktop treemap: `fit` in `treemap.ts` with the `PHONE` frame, which keeps
+  every tile at least 44px and grows the map when it has to. `DESK`, the default frame, is what the desktop column draws.
+  A tile's faint picture is the newest one among that board's thread cards, already loaded for the bulletin; a board with
+  none is plain. A tap on a tile only changes the strip under the map; the strip's button opens the board. The strip starts
+  on the board with the most threads and never closes.
 - The groups page (`phone-groups.tsx`) is a two-column deck of cards in trending order. A card is two siblings in a column: the
   link that opens the group, then join. Neither is inside or over the other, so a tap can only do one of the two. `joined` is a
   mark, not a control: leaving is done in the group. A group with no banner or icon gets the bury wall and bury mark of its name.
