@@ -66,18 +66,24 @@ export const keepSeen = (sender: string, book: SeenBook) => put('seen', sender, 
 
 export const forgetBooks = () => books.clear();
 
-export type Pinned = { kid: string; ed: string; x: string; first_seen: number; verified_kid: string | null };
+export type Pinned = { kid: string; ed: string; x: string; first_seen: number; verified_kid: string | null; untold?: boolean };
 
-export async function pinPeer(key: PublicKey): Promise<{ pin: 'first' | 'same' | 'changed'; verified: boolean }> {
+export async function pinPeer(key: PublicKey): Promise<{ pin: 'first' | 'same' | 'changed'; verified: boolean; untold: boolean }> {
   const kid = b64u.encode(key.kid);
   const had = await get<Pinned>('peers', key.userId);
-  if (had && had.kid === kid) return { pin: 'same', verified: had.verified_kid === kid };
-  await put('peers', key.userId, { kid, ed: b64u.encode(key.ed25519), x: b64u.encode(key.x25519), first_seen: Date.now(), verified_kid: null } satisfies Pinned);
-  return { pin: had ? 'changed' : 'first', verified: false };
+  if (had && had.kid === kid) return { pin: 'same', verified: had.verified_kid === kid, untold: had.untold === true };
+  await put('peers', key.userId, { kid, ed: b64u.encode(key.ed25519), x: b64u.encode(key.x25519), first_seen: Date.now(), verified_kid: null, untold: !!had } satisfies Pinned);
+  return { pin: had ? 'changed' : 'first', verified: false, untold: !!had };
 }
 
 export async function markVerified(userId: string, kid: string | null): Promise<void> {
   const had = await get<Pinned>('peers', userId);
   if (!had) return;
-  await put('peers', userId, { ...had, verified_kid: kid && had.kid === kid ? kid : null });
+  const sure = !!kid && had.kid === kid;
+  await put('peers', userId, { ...had, verified_kid: sure ? kid : null, untold: !sure && had.untold === true } satisfies Pinned);
+}
+
+export async function markTold(userId: string, kid: string): Promise<void> {
+  const had = await get<Pinned>('peers', userId);
+  if (had?.untold && had.kid === kid) await put('peers', userId, { ...had, untold: false } satisfies Pinned);
 }
