@@ -25,7 +25,7 @@ test('the draft chip shows only outside a bar and keeps its space when hidden', 
 
 test('done keeps one width when it turns into publish', () => {
   assert.match(editor, /compact \? 'h-11 w-\[68px\] shrink-0 [^']*max-\[359px\]:w-\[60px\]'/);
-  assert.match(editor, /inBar \? 'h-9 w-\[5\.25rem\] shrink-0/);
+  assert.match(editor, /inBar \? cn\('h-9 w-\[5\.25rem\] shrink-0/);
 });
 
 test('a phone bar says the draft to screen readers and shows a failed save in red', () => {

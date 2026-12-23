@@ -150,6 +150,7 @@ export function AboutPreview({
   meta,
   changed,
   busy,
+  held,
   publishWord,
   presets,
   onSavePreset,
@@ -164,6 +165,7 @@ export function AboutPreview({
   meta: PageMeta;
   changed: boolean;
   busy: boolean;
+  held: boolean;
   publishWord: string;
   presets: PresetSlots;
   onSavePreset: (i: number) => void;
@@ -210,13 +212,13 @@ export function AboutPreview({
   };
 
   const nothing = !changed;
-  const blocked = nothing || busy;
+  const blocked = nothing || busy || held;
   const publish = (
     <button
       id="about-preview-publish"
       type="button"
       aria-disabled={blocked}
-      aria-busy={busy && changed}
+      aria-busy={(busy || held) && changed}
       {...press}
       onClick={(e) => {
         if (!nothing) onPublish(e);

@@ -18,6 +18,14 @@ test('preview opens a stacked modal instead of swapping the editor', () => {
   assert.doesNotMatch(modal, /\btitle=|shadow|ring-|z-\d|zIndex|<select|^\s*\/\/|\{\/\*/m);
 });
 
+test('the quiet second after a retry holds back publish only', () => {
+  const editor = src('shared-components/about/AboutEditor.tsx');
+  assert.match(editor, /busy=\{publishing \|\| unsaved\}\s*held=\{finger\.held\}/);
+  const modal = src('shared-components/about/AboutPreview.tsx');
+  assert.match(modal, /const blocked = nothing \|\| busy \|\| held;/);
+  assert.match(modal, /disabled=\{busy \|\| !changed\}/);
+});
+
 test('preview shows the draft through the real about and profile parts', () => {
   const modal = src('shared-components/about/AboutPreview.tsx');
   assert.match(modal, /<AboutDoc\.Provider/);

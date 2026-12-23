@@ -18,7 +18,7 @@ test('the row under the header is gone', () => {
 });
 
 test('the header keeps one height and reserves its slots', () => {
-  assert.match(header, /"grid h-16 grid-cols-/);
+  assert.match(header, /'grid h-16 grid-cols-/);
   assert.match(header, /<Bone className="size-8 shrink-0 rounded-avatar" \/>/);
   assert.match(header, /<Bone className="h-9 w-\[118px\] shrink-0" \/>/);
   assert.match(header, /className="relative h-9 w-\[118px\] shrink-0/);
@@ -38,4 +38,22 @@ test('a draft in the header is an outline on publish, with its word kept for scr
 test('a failed save in the header offers retry where publish was', () => {
   assert.match(editor, /\{retrying \? 'retry' : compact \? finishWord\(changed\) : publishWord\}/);
   assert.match(editor, /const means = finger\.take\(e\);\s*if \(means === 'retry'\) retry\(\);\s*else if \(means === 'go' && !\(bar && e\.detail > 1\)\) void done\(\);/);
+});
+
+test('at a text size above 100 the narrow header gives its spare width to the save words', () => {
+  for (const file of [header, editor]) assert.match(file, /const tight = useAtomValue\(textSizeAtom\) > 100 &&/);
+  const sized = [...header.matchAll(/max-\[960px\]:/g), ...editor.matchAll(/max-\[960px\]:/g)].length;
+  const guarded = [...`${header}${editor}`.matchAll(/tight && '([^']+)'/g)].flatMap((m) => m[1]!.split(' '));
+  assert.equal(guarded.filter((c) => c.startsWith('max-[960px]:')).length, sized);
+  assert.equal(guarded.length, sized);
+});
+
+test('not published is never cut to make room for its reason', () => {
+  assert.match(editor, /<span className="shrink-0">\{NOT_PUBLISHED\}<\/span>\s*<span className="min-w-0 truncate">\{reason\}<\/span>/);
+  assert.match(editor, /grow basis-\[92\.5px\]/);
+});
+
+test('the picture outline needs a device that can hover', () => {
+  assert.doesNotMatch(header, /(?<!\[@media\(hover:hover\)\]:)\[&:hover/);
+  assert.match(header, /\[@media\(hover:hover\)\]:\[&:hover>:first-child\]:outline /);
 });
