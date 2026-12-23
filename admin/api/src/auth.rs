@@ -1,3 +1,5 @@
+use std::net::{IpAddr, Ipv6Addr};
+
 use axum::http::{header, HeaderMap, StatusCode};
 use rand::rngs::OsRng;
 use rand::RngCore;
@@ -185,8 +187,23 @@ pub(crate) fn client_ip(headers: &HeaderMap) -> String {
         .unwrap_or_else(|| "unknown".to_owned())
 }
 
+pub(crate) fn counted_as(ip: &str) -> String {
+    match ip.trim().parse() {
+        Ok(IpAddr::V4(v4)) => v4.to_string(),
+        Ok(IpAddr::V6(v6)) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => format!("{}/64", Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64))),
+        },
+        Err(_) => ip.to_owned(),
+    }
+}
+
+pub(crate) fn counted_ip(headers: &HeaderMap) -> String {
+    counted_as(&client_ip(headers))
+}
+
 fn fails_key(headers: &HeaderMap) -> String {
-    format!("adminsite:fails:{}", client_ip(headers))
+    format!("adminsite:fails:{}", counted_ip(headers))
 }
 
 pub(crate) fn name_fails_key(name: &str) -> String {
@@ -280,6 +297,16 @@ mod tests {
         assert_eq!(account_of("acct:nope:1"), None);
         assert_eq!(account_of(&format!("acct:{id}")), None);
         assert_eq!(account_of(&format!("acct:{id}:x")), None);
+    }
+
+    #[test]
+    fn admin_counts_one_ipv6_home_as_one_address() {
+        assert_eq!(counted_as("2001:db8:1:2::1"), "2001:db8:1:2::/64");
+        assert_eq!(counted_as("2001:DB8:1:2:ffff:1:2:3"), counted_as("2001:db8:1:2::1"));
+        assert_ne!(counted_as("2001:db8:1:3::1"), counted_as("2001:db8:1:2::1"));
+        assert_eq!(counted_as("203.0.113.9"), "203.0.113.9");
+        assert_eq!(counted_as("::ffff:203.0.113.9"), "203.0.113.9");
+        assert_eq!(counted_as("unknown"), "unknown");
     }
 
     #[test]
