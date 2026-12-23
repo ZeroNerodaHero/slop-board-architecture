@@ -183,10 +183,11 @@ for a banner) and keeps every frame. A still still goes through the crop dialog 
 **Stored as webp.** Every new picture is kept as a webp (`pictures::to_webp`, encoded with
 libwebp through `libwebp-sys`, built into the api binary, so the image needs no new package).
 A still is decoded (EXIF rotation applied) and encoded lossy at quality 82, with alpha only when
-it has see-through pixels; a still that is already a webp and needs no resizing is kept as sent.
+it has see-through pixels; a still that is already a webp and needs no resizing keeps its pixels as
+sent, without its EXIF, XMP and unknown parts (`pictures::bare_webp`; only a rotation is kept).
 An animation is decoded frame by frame and encoded as an animated webp at quality 75, every frame
 kept with its timing (a GIF delay under 20 ms plays as 100 ms, as browsers do), looping forever;
-an animated webp that needs no resizing is kept as sent. Chat animations are shrunk to fit
+an animated webp that needs no resizing is kept the same way. Chat animations are shrunk to fit
 640x240 (the box a chat picture is drawn in), emotes are cut square to 128 px, everything else
 keeps its size. Avatars (96 px), group icons and banners (and the
 banner's cut sizes), chat video posters and link preview pictures are webp too. Their bucket keys
