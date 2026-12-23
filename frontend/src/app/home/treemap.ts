@@ -138,26 +138,75 @@ export function floor(w: number): number {
   return Math.round(w * Math.min(1.05, Math.max(0.6, 0.6 + (W - w) / 100)))
 }
 
-function lay(groups: Listed[], w: number, h: number, least: number): Placed[] {
+export type Frame = {
+  label: number
+  edge: number
+  tap: number
+  tallest: number
+  keepAll: boolean
+  floor: (w: number) => number
+  wide: (board: Tile) => number
+  leasts: (groups: Listed[]) => number[]
+}
+
+const DESK: Frame = {
+  label: LABEL,
+  edge: EDGE,
+  tap: TAP,
+  tallest: TALLEST,
+  keepAll: false,
+  floor,
+  wide,
+  leasts: () => Array.from({ length: (MOST - LEAST) / STEP + 1 }, (_, at) => LEAST + at * STEP)
+}
+
+export const PHONE_GAP = 4
+export const PHONE_TILE_GAP = 2
+export const PHONE_HEIGHT = 402
+
+export const PHONE: Frame = {
+  label: 16,
+  edge: 8,
+  tap: 50 + PHONE_TILE_GAP,
+  tallest: 12,
+  keepAll: true,
+  floor: () => PHONE_HEIGHT + PHONE_GAP,
+  wide: (board) => Math.max(TAP, (board.slug.length + 2) * COUNT_CH * 11 + 16, compactCount(board.threads).length * COUNT_CH * 20 + 18) + PHONE_TILE_GAP,
+  leasts: (groups) => {
+    const most = Math.max(0, ...groups.flatMap((group) => group.boards.map((board) => board.threads)))
+    return [4, 8, 12, LEAST, 40, MOST, ...[most / 8, most / 4, most / 2, most].filter((least) => least > MOST)]
+  }
+}
+
+export function phoneTile(w: number, h: number, slug: string, threads: number): { big: boolean; slug: number } {
+  const count = compactCount(threads).length * COUNT_CH * 30 + 18
+  return { big: h >= 90 && w >= Math.max(88, count), slug: (slug.length + 2) * COUNT_CH * 13 + 16 <= w ? 13 : 11 }
+}
+
+function lay(groups: Listed[], w: number, h: number, least: number, frame: Frame): Placed[] {
   const sized = groups.map((group) => ({ ...group, v: group.boards.reduce((sum, board) => sum + weight(board.threads, least), 0) }))
   return squarify(sized, (group) => group.v, 0, 0, w, h).map(({ item, ...rect }) => ({
     ...rect,
     name: item.name,
-    boards: squarify(item.boards, (board) => weight(board.threads, least), 0, 0, rect.w - EDGE, rect.h - EDGE - LABEL)
+    boards: squarify(item.boards, (board) => weight(board.threads, least), 0, 0, rect.w - frame.edge, rect.h - frame.edge - frame.label)
   }))
 }
 
-function fits(placed: Placed[]): boolean {
-  return placed.every((group) => group.boards.every((box) => box.h >= TAP && box.w >= wide(box.item)))
+function fits(placed: Placed[], frame: Frame): boolean {
+  return placed.every((group) => group.boards.every((box) => box.h >= frame.tap && box.w >= frame.wide(box.item)))
 }
 
-export function fit(groups: Listed[], w: number): { h: number; groups: Placed[] } {
+export function fit(groups: Listed[], w: number, frame: Frame = DESK): { h: number; groups: Placed[] } {
+  const leasts = frame.leasts(groups)
+  const lowest = frame.floor(w)
+  const count = groups.reduce((sum, group) => sum + group.boards.length, 0)
+  const lost = (tried: Placed[]) => frame.keepAll && tried.reduce((sum, group) => sum + group.boards.length, 0) < count
   let placed: Placed[] = []
-  for (let h = floor(w); h <= w * TALLEST; h += STEP) {
-    for (let least = LEAST; least <= MOST; least += STEP) {
-      placed = lay(groups, w, h, least)
-      if (fits(placed)) return { h, groups: placed }
+  for (let h = lowest; h <= w * frame.tallest; h += STEP) {
+    for (const weighed of leasts) {
+      placed = lay(groups, w, h, weighed, frame)
+      if (!lost(placed) && fits(placed, frame)) return { h, groups: placed }
     }
   }
-  return { h: floor(w), groups: lay(groups, w, floor(w), LEAST) }
+  return { h: lowest, groups: lay(groups, w, lowest, LEAST, frame) }
 }

@@ -3,9 +3,9 @@ import { useNavigate, useNavigationType, useSearchParams } from 'react-router-do
 
 import { HOME_VIEWS, homePath, type RailMark, railAt, viewAt } from '@/app/home/front-page'
 import { useKeptTop } from '@/app/home/kept-top'
+import { PhoneBoards } from '@/app/home/phone-boards'
 import { PhoneBulletin } from '@/app/home/phone-bulletin'
 import { PhoneGroups, usePhoneGroups } from '@/app/home/phone-groups'
-import { PhoneBoards } from '@/app/home/phone-lists'
 import { PHONE_SHELL } from '@/infra/mobile'
 import { PhoneTop } from '@/shared-components/PhoneTop'
 import { cn } from '@/utils/cn'

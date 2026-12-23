@@ -4,7 +4,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { COUNT_CH, fit, floor, grouped, label, TAP, wide } = await import('../src/app/home/treemap.ts')
+const { COUNT_CH, fit, floor, grouped, label, PHONE, PHONE_GAP, PHONE_TILE_GAP, phoneTile, TAP, wide } = await import('../src/app/home/treemap.ts')
 
 const board = (slug: string, threads: number) => ({ slug, title: slug, hue: 0, slots: 0, threads, posts: 0, images: 0, archived: 0 })
 
@@ -129,4 +129,32 @@ test('the stats sit under the map as a fixed-height ledger whose numbers never c
   assert.match(side, /h-\[122px\]/)
   assert.match(side, /whitespace-nowrap text-right font-code text-\[13px\] tabular-nums/)
   assert.doesNotMatch(side, /HERO|truncate font-code text-xl/)
+})
+
+const names = ['random', 'pol', 'meta', 'tech', 'music', 'fit', 'ai', 'anime', 'games', 'auto', 'soc', 'diy', 'lit', 'photography', 'mechanical-keys', 'x']
+const kinds = ['misc', 'interests', 'japanese culture', 'video games', '']
+
+test('every phone tile is a tap wide and tall at every phone width, whatever the counts', () => {
+  let seed = 11
+  const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  for (let round = 0; round < 60; round++) {
+    const boards = names.slice(0, 1 + Math.floor(next() * names.length)).map((slug) => ({ ...board(slug, Math.floor(next() ** 4 * [10, 200, 20000][round % 3]!)), category: kinds[Math.floor(next() * kinds.length)] }))
+    for (const w of [300, 340, 370, 410, 747]) {
+      const laid = fit(grouped(boards), w + PHONE_GAP, PHONE)
+      const boxes = laid.groups.flatMap((group) => group.boards)
+      assert.equal(boxes.length, boards.length)
+      for (const box of boxes) {
+        const wh = `${box.item.slug} ${box.item.threads} at ${w}px is ${box.w}x${box.h} of ${boards.length}`
+        assert.ok(box.w - PHONE_TILE_GAP >= TAP && box.h - PHONE_TILE_GAP >= TAP, wh)
+        assert.ok(box.w >= PHONE.wide(box.item) && box.h >= PHONE.tap, wh)
+      }
+    }
+  }
+})
+
+test('a phone tile says threads and its latest words only when there is room', () => {
+  assert.deepEqual(phoneTile(200, 160, 'random', 42), { big: true, slug: 13 })
+  assert.equal(phoneTile(84, 95, 'music', 7).big, false)
+  assert.equal(phoneTile(90, 120, 'random', 12345).big, false)
+  assert.equal(phoneTile(80, 60, 'random-x', 1).slug, 11)
 })
