@@ -23,6 +23,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(2);
 const SYNC_EVERY: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 pub(crate) const CTL_TIMEOUT: Duration = Duration::from_secs(45);
+pub(crate) const CTL_STOP_TIMEOUT: Duration = Duration::from_secs(75);
 const CADDY_TIMEOUT: Duration = Duration::from_secs(5);
 const SERVERS: &str = "/config/apps/http/servers";
 pub(crate) const DOWN_AFTER: u32 = 3;

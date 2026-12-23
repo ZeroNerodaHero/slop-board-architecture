@@ -189,7 +189,7 @@ fleet roll restarting $s 1/1
 up -d --no-deps --no-build --force-recreate $s
 fleet roll done $s 1/1
 fleet roll removing $s-2 1/1
-stop -t 30 $s-2
+stop -t 48 $s-2
 rm -f $s-2
 fleet replicas $s 1"
 done
@@ -251,7 +251,7 @@ up -d --no-deps --no-build --force-recreate chat
 TAG=rollback
 fleet roll rolled-back chat 1/1
 fleet roll removing chat-2 1/1
-stop -t 30 chat-2
+stop -t 48 chat-2
 rm -f chat-2
 fleet replicas chat 1"
 is_eq "chat goes back to the old image id, the surge goes, events is never touched" "$(steps | sed -n '/restarting chat 1\/1/,$p')" "$want"

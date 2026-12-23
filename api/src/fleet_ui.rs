@@ -98,6 +98,9 @@ fn node(app: &App, name: &str) -> Result<(Node, String), Response> {
 
 async fn ctl(app: &App, n: &Node, secret: &str, method: Method, path: &str) -> Result<Value, Response> {
     let mut req = app.ctl_http.request(method.clone(), format!("http://{}:{}{}", n.ip, app.cfg.ctl_port, path));
+    if method == Method::POST {
+        req = req.timeout(fleet::CTL_STOP_TIMEOUT);
+    }
     for (k, v) in signed(secret, method.as_str(), path, b"") {
         req = req.header(k, v);
     }

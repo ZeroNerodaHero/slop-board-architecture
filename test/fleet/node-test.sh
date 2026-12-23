@@ -75,7 +75,7 @@ SH
 chmod +x "$T/bin/docker" "$T/bin/wg" "$T/bin/ss"
 cat > "$T/config.fake.json" <<'JSON'
 {"name":"nodentity","services":{
-"api":{"container_name":"api-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","restart":"unless-stopped","stop_grace_period":"40s","environment":{"DATABASE_URL":"postgres://nodentity:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/nodentity","MACHINE_NAME":"${NODE_NAME:?}","PORT":"4000"},"ports":["${NODE_IP:?}:4000:4000"],"networks":{"default":null},"volumes":[{"type":"volume","source":"pages-data","target":"/srv","read_only":true}],"extra_hosts":["s3=${HUB_IP:?}"],"build":{"context":"."}},
+"api":{"container_name":"api-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","restart":"unless-stopped","stop_grace_period":"48s","environment":{"DATABASE_URL":"postgres://nodentity:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/nodentity","MACHINE_NAME":"${NODE_NAME:?}","PORT":"4000"},"ports":["${NODE_IP:?}:4000:4000"],"networks":{"default":null},"volumes":[{"type":"volume","source":"pages-data","target":"/srv","read_only":true}],"extra_hosts":["s3=${HUB_IP:?}"],"build":{"context":"."}},
 "chat":{"container_name":"chat-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","command":["chat"],"environment":{"PORT":"4100","REDIS_URL":"redis://${HUB_IP:?}:6379/0"},"ports":["${NODE_IP:?}:4100:4100"],"networks":{"default":null},"depends_on":{"api":{"condition":"service_healthy"}}},
 "events":{"container_name":"events-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","command":["events"],"environment":{"PORT":"4100"},"ports":["${NODE_IP:?}:4101:4100"],"networks":{"default":null}},
 "agent":{"container_name":"agent-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","environment":{"TIMINGS_FROM":"api=http://api:9300,chat=http://chat:9300","HEALTH_FROM":"chat=http://chat:4100/health","COUNTS_FROM":"events=http://events:4100/online,chat=http://chat:4100/online"},"networks":{"default":null,"agent-dock":null}}
@@ -260,7 +260,7 @@ need = (num("interval") * num("fails") + num("timeout")) / 1e9
 default = float(re.search(r"const DRAIN_GRACE: Duration = Duration::from_secs\((\d+)\);", open(sys.argv[2] + "/socket.rs").read()).group(1))
 assert default >= need, f"DRAIN_GRACE {default} < {need}"
 assert float(node.FORCE_GRACE) >= need, f"FORCE_GRACE {node.FORCE_GRACE} < {need}"
-assert max(default, float(node.FORCE_GRACE)) + 10 <= node.DRAIN_SECS, "no room left to finish before docker kills it"
+assert max(default, float(node.FORCE_GRACE)) + 10 <= node.STOP_SECS, "no room left to finish before docker kills it"
 PY2
 
 echo "== rolls: one instance at a time through fleet"
@@ -483,10 +483,10 @@ refuse "with no fleet roll" grep -q 'fleet roll' "$T/rdocker.log"
 : > "$T/rdocker.log"
 check "--replicas api=1 --start" rnode --replicas api=1 --start
 want="fleet roll removing api-3 1/2
-stop -t 30 api-node9-3
+stop -t 48 api-node9-3
 rm -f api-node9-3
 fleet roll removing api-2 2/2
-stop -t 30 api-node9-2
+stop -t 48 api-node9-2
 rm -f api-node9-2"
 is_eq "drains and removes 3, then 2" "$(flog | grep -v '^env ')" "$want"
 check "then registers one" grep -qF 'fleet register {"replicas":{"api":1,"chat":1},"services":["agent","api","chat"]}' "$T/rdocker.log"
@@ -498,9 +498,9 @@ rm -f "$S/slow-api-node9-2"
 is_eq "stops and removes every api instance there is, and only those" "$(grep -E '^(stop|rm) ' "$T/rdocker.log" | sort)" "rm -f api-node9
 rm -f api-node9-2
 rm -f api-node9-3
-stop -t 30 api-node9
-stop -t 30 api-node9-2
-stop -t 30 api-node9-3"
+stop -t 48 api-node9
+stop -t 48 api-node9-2
+stop -t 48 api-node9-3"
 is_eq "none waits as exited for a slower one" "$(grep -E '^(stop|rm) ' "$T/rdocker.log" | tail -n 1)" "rm -f api-node9-2"
 is_eq "each is stopped before it is removed" "$(for c in api-node9 api-node9-2 api-node9-3; do grep -E "^(stop|rm) .* ?$c\$" "$T/rdocker.log" | cut -d' ' -f1; done | paste -sd ' ' -)" "stop rm stop rm stop rm"
 refuse "compose is not left to stop the rest of the stack" grep -qE '^compose .* stop ' "$T/rdocker.log"
@@ -516,7 +516,7 @@ touch "$S/fail-api-2" "$S/dead-api-2"
 out="$(rnode --roll api 2>&1 || true)"
 rm -f "$S/fail-api-2" "$S/dead-api-2" "$S/unhealthy-api-2"
 check "an instance neither image brings up is stopped" sh -c "printf '%s' \"\$1\" | grep -q 'it is stopped and stays drained'" _ "$out"
-check "by compose" grep -qE '^compose .* stop -t 30 api-2$' "$T/rdocker.log"
+check "by compose" grep -qE '^compose .* stop -t 48 api-2$' "$T/rdocker.log"
 refuse "and its container stays, so stats says it is down" grep -q '^rm ' "$T/rdocker.log"
 
 sed -i.bak 's/^NODE_SERVICES=.*/NODE_SERVICES=agent,agent-docker,api,chat,ctl-docker,events,node-ctl,redis-replica/' "$R/node.env"
@@ -527,11 +527,11 @@ rm -f "$S/stuck-events-node9"
 is_eq "chat and events go the same way" "$(grep '^rm ' "$T/rdocker.log" | sort)" "rm -f chat-node9
 rm -f events-node9"
 check "a container docker can't remove is said" sh -c "printf '%s' \"\$1\" | grep -q \"couldn't remove events-node9: Error: device busy\"" _ "$out"
-is_eq "a data service is only stopped" "$(grep -E '^compose .* stop ' "$T/rdocker.log" | sed 's/.* stop /stop /')" "stop -t 30 redis-replica"
+is_eq "a data service is only stopped" "$(grep -E '^compose .* stop ' "$T/rdocker.log" | sed 's/.* stop /stop /')" "stop -t 48 redis-replica"
 
 : > "$T/rdocker.log"
 check "--stop-all" rnode --stop-all
-check "stops everything through compose" grep -qE '^compose .* stop -t 30 .*api api-2 api-3' "$T/rdocker.log"
+check "stops everything through compose" grep -qE '^compose .* stop -t 48 .*api api-2 api-3' "$T/rdocker.log"
 refuse "and removes nothing" grep -q '^rm ' "$T/rdocker.log"
 unset FAKE_PS
 
@@ -561,12 +561,12 @@ sys.exit(0 if "127.0.0.1:2375/_ping" in test else 1)
 PY2
   : > "$T/empty.env"
   "$REAL_DOCKER" compose -p nodentity --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" --env-file "$T/empty.env" config --no-interpolate --format json > "$T/config-hubfile.json"
-  check "the hub's app services get 40s to drain, and nothing else changed its stop grace" python3 -B - "$T/config-hubfile.json" <<'PY2'
+  check "an api gets 48s to stop, chat and events 40s, and nothing else changed its stop grace" python3 -B - "$T/config-hubfile.json" <<'PY2'
 import json, sys
 svc = json.load(open(sys.argv[1]))["services"]
 graced = sorted(k for k, v in svc.items() if v.get("stop_grace_period"))
 print(graced, [svc[k]["stop_grace_period"] for k in graced])
-sys.exit(0 if graced == ["api", "chat", "events"] and all(svc[k]["stop_grace_period"] == "40s" for k in graced) else 1)
+sys.exit(0 if {k: svc[k]["stop_grace_period"] for k in graced} == {"api": "48s", "chat": "40s", "events": "40s"} else 1)
 PY2
   check "the _ping path is one the agent-docker acl lets through" grep -q '_ping' "$ROOT/fleet/agent-docker.cfg"
   python3 -B "$ROOT/scripts/fleet/replicas.py" --docker "$REAL_DOCKER" --node --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -f "$ROOT/fleet/node.yml" --env-file "$T/planted.env" --out "$T/replicas-real.json" api=3 chat=2 events=2 >/dev/null
