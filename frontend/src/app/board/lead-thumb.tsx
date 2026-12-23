@@ -1,6 +1,7 @@
 import { RiFilmLine, RiPlayFill } from '@remixicon/react'
 import { useState } from 'react'
 
+import { StillImage } from '@/app/board/still-image'
 import { type ThumbSide, thumbSrc } from '@/infra/thumb'
 import { cn } from '@/utils/cn'
 
@@ -27,6 +28,7 @@ export function LeadThumb({
   side,
   mark = 'md',
   eager = false,
+  still = false,
   className
 }: {
   src: string | null
@@ -34,16 +36,20 @@ export function LeadThumb({
   side?: ThumbSide
   mark?: LeadMark | null
   eager?: boolean
+  still?: boolean
   className?: string
 }) {
   const [broken, setBroken] = useState<string | null>(null)
   const shown = src !== null && src !== broken ? src : null
   if (!shown && !video) return null
+  const from = shown && side ? thumbSrc(shown, side) : shown
   return (
     <>
-      {shown ? (
+      {from && still ? (
+        <StillImage key={from} src={from} eager={eager} onError={() => setBroken(shown)} />
+      ) : from ? (
         <img
-          src={side ? thumbSrc(shown, side) : shown}
+          src={from}
           alt=""
           loading={eager ? 'eager' : 'lazy'}
           decoding="async"

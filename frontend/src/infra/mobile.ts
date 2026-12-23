@@ -16,6 +16,22 @@ export function useIsMobile(): boolean {
   );
 }
 
+const STILL_QUERY = '(prefers-reduced-motion: reduce)';
+
+function subscribeStill(changed: () => void): () => void {
+  const list = window.matchMedia(STILL_QUERY);
+  list.addEventListener('change', changed);
+  return () => list.removeEventListener('change', changed);
+}
+
+export function useReducedMotion(): boolean {
+  return useSyncExternalStore(
+    subscribeStill,
+    () => window.matchMedia(STILL_QUERY).matches,
+    () => false
+  );
+}
+
 export const TOUCH_CHAT_QUERY = `${MOBILE_QUERY}, (hover: none) and (pointer: coarse)`;
 
 function subscribeTouchChat(changed: () => void): () => void {

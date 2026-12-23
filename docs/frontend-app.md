@@ -362,7 +362,10 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   A tile's faint picture is the newest one among that board's thread cards, already loaded for the bulletin; a board with
   none is plain. A thread with a hidden word gives neither the picture nor the words, and until the hidden words are known
   no thread does. A tap on a tile only changes the strip under the map; the strip's button opens the board. The strip starts
-  on the board with the most threads and never closes.
+  on the board with the most threads and never closes; the chosen board is kept for the tab (`kept-board.ts`).
+  A busier board weighs more, and `bigTiles` gives the big number and the title to boards with at least a fifth of the
+  busiest one's threads. The frame also keeps a tile wide enough for its category's name. `StillImage` draws one frame of the
+  tile's picture, so an animated one does not move there.
 - The groups page (`phone-groups.tsx`) is a two-column deck of cards in trending order. A card is two siblings in a column: the
   link that opens the group, then join. Neither is inside or over the other, so a tap can only do one of the two. `joined` is a
   mark, not a control: leaving is done in the group. A group with no banner or icon gets the bury wall and bury mark of its name.

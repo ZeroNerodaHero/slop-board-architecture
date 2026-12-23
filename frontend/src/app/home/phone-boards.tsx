@@ -6,11 +6,13 @@ import { useBoards, useEveryBoardThreads } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { useFilters } from '@/app/board/prefs'
 import { allowedCards, type Latest, latestOf } from '@/app/home/board-latest'
+import { keepBoard, keptBoard } from '@/app/home/kept-board'
 import { Failed } from '@/app/home/phone-lists'
 import { place, tiles, totalRows, useWidth } from '@/app/home/side'
-import { fit, grouped, type Listed, PHONE, PHONE_GAP, PHONE_HEIGHT, PHONE_TILE_GAP, phoneTile, type Rect, type Tile, W } from '@/app/home/treemap'
+import { bigTiles, fit, grouped, type Listed, PHONE, PHONE_GAP, PHONE_HEIGHT, PHONE_TILE_GAP, type Rect, slugSize, type Tile, W } from '@/app/home/treemap'
 import type { GetBoardsResponse } from '@/contracts/get-boards'
 import type { Board } from '@/contracts/model'
+import { useReducedMotion } from '@/infra/mobile'
 import { buttonClassName } from '@/shared-components/Button'
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
@@ -27,9 +29,8 @@ function shrunk<T>(box: Rect<T>, by: number): CSSProperties {
   return place({ ...box, w: box.w - by, h: box.h - by })
 }
 
-function BoardTile({ box, latest, picked, onPick }: { box: Rect<Tile>; latest: Latest | null; picked: boolean; onPick: () => void }) {
+function BoardTile({ box, big, latest, picked, onPick }: { box: Rect<Tile>; big: boolean; latest: Latest | null; picked: boolean; onPick: () => void }) {
   const board = box.item
-  const look = phoneTile(box.w - PHONE_TILE_GAP, box.h - PHONE_TILE_GAP, board.slug, board.threads)
   return (
     <button
       type="button"
@@ -42,15 +43,15 @@ function BoardTile({ box, latest, picked, onPick }: { box: Rect<Tile>; latest: L
     >
       {latest?.image && (
         <span aria-hidden className={FAINT}>
-          <LeadThumb src={latest.image} side={320} mark={null} />
+          <LeadThumb src={latest.image} side={320} mark={null} still />
         </span>
       )}
-      <span aria-hidden className={cn('absolute right-2 top-1.5 text-right font-bold', look.big ? 'text-[30px] leading-none' : 'text-xl leading-none')}>
+      <span aria-hidden className={cn('absolute right-2 top-1.5 text-right font-bold', big ? 'text-[30px] leading-none' : 'text-xl leading-none')}>
         {compactCount(board.threads)}
-        {look.big && <span className="mt-1 block text-[9.5px] font-normal leading-none text-[hsl(var(--h)_14%_70%)]">{board.threads === 1 ? 'thread' : 'threads'}</span>}
+        {big && <span className="mt-1 block text-[9.5px] font-normal leading-none text-[hsl(var(--h)_14%_70%)]">{board.threads === 1 ? 'thread' : 'threads'}</span>}
       </span>
-      <span aria-hidden className="absolute bottom-[7px] left-2 right-1.5 leading-[1.1]" style={{ fontSize: look.slug }}>
-        {look.big && <span className="mb-1 block truncate font-sans text-[11px] leading-[1.2] text-white/80">{latest?.words ?? '\u00a0'}</span>}
+      <span aria-hidden className="absolute bottom-[7px] left-2 right-1.5 leading-[1.1]" style={{ fontSize: slugSize(box.w - PHONE_TILE_GAP, board.slug) }}>
+        {big && <span className="mb-1 block truncate font-sans text-[11px] leading-[1.2] text-white/80">{latest?.words ?? '\u00a0'}</span>}
         <span className="block truncate">/{board.slug}/</span>
       </span>
     </button>
@@ -61,6 +62,7 @@ function BoardMap({ groups, latest, picked, onPick }: { groups: Listed[]; latest
   const map = useRef<HTMLDivElement>(null)
   const width = useWidth(map) || W
   const laid = useMemo(() => fit(groups, width + PHONE_GAP, PHONE), [groups, width])
+  const big = useMemo(() => bigTiles(laid.groups), [laid])
   return (
     <div ref={map} id="home-boards-map" className="relative w-full overflow-hidden" style={{ height: laid.h - PHONE_GAP }}>
       {laid.groups.map((group) => (
@@ -75,7 +77,7 @@ function BoardMap({ groups, latest, picked, onPick }: { groups: Listed[]; latest
           </span>
           <div className="relative min-h-0 flex-1">
             {group.boards.map((box) => (
-              <BoardTile key={box.item.slug} box={box} latest={latest.get(box.item.slug) ?? null} picked={box.item.slug === picked} onPick={() => onPick(box.item.slug)} />
+              <BoardTile key={box.item.slug} box={box} big={big.has(box.item.slug)} latest={latest.get(box.item.slug) ?? null} picked={box.item.slug === picked} onPick={() => onPick(box.item.slug)} />
             ))}
           </div>
         </section>
@@ -86,12 +88,13 @@ function BoardMap({ groups, latest, picked, onPick }: { groups: Listed[]; latest
 
 function Peek({ board, latest, settled, hidden }: { board: Board; latest: Latest | null; settled: boolean; hidden: boolean }) {
   const thread = latest?.thread
+  const still = useReducedMotion()
   const waiting = !thread && board.threads > 0 && !settled
   const none = hidden ? 'no threads match' : board.threads > 0 ? 'threads did not load' : 'no threads yet'
   return (
     <div id="home-boards-peek" className="mt-1 flex h-[70px] items-center gap-2.5 max-[359px]:gap-2 rounded-card border border-primaryStroke bg-backgroundSecondary p-2">
       <span className="relative block h-[52px] w-[52px] max-[359px]:h-10 max-[359px]:w-10 shrink-0 overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary">
-        {thread && (thread.thumb || thread.video) && <LeadThumb key={thread.slug} src={thread.thumb} video={thread.video} side={160} mark="sm" />}
+        {thread && (thread.thumb || thread.video) && <LeadThumb key={thread.slug} src={thread.thumb} video={thread.video} side={160} mark="sm" still={still} />}
         {thread && !thread.thumb && !thread.video && <GeneratedAvatar name={`no.${thread.opNum}`} className="h-full w-full rounded-none border-0" />}
       </span>
       <span className="min-w-0 flex-1">
@@ -107,7 +110,7 @@ function Peek({ board, latest, settled, hidden }: { board: Board; latest: Latest
           )}
         </span>
       </span>
-      <Link id="home-boards-open" to={`/board/${board.slug}`} className={buttonClassName('secondary', 'h-11 max-w-[45%] shrink-0 px-3 text-[13px] max-[359px]:px-2', 'sm')}>
+      <Link id="home-boards-open" to={`/board/${board.slug}`} onClick={() => keepBoard(board.slug)} className={buttonClassName('secondary', 'h-11 max-w-[45%] shrink-0 px-3 text-[13px] max-[359px]:px-2', 'sm')}>
         <span className="truncate">open /{board.slug}/</span>
       </Link>
     </div>
@@ -140,19 +143,23 @@ function Loaded({ data }: { data: GetBoardsResponse }) {
   const { filters, ready } = useFilters()
   const latest = useMemo(() => new Map(lists.map(({ board, cards }) => [board.slug, ready ? latestOf(allowedCards(cards, filters)) : null])), [lists, filters, ready])
   const groups = useMemo(() => grouped(tiles(data)), [data])
-  const [asked, setAsked] = useState(() => biggest(boards))
-  const picked = boards.find((board) => board.slug === asked) ?? boards[0]
+  const [asked, setAsked] = useState(() => keptBoard() || biggest(boards))
+  const pick = (slug: string) => {
+    keepBoard(slug)
+    setAsked(slug)
+  }
+  const picked = boards.find((board) => board.slug === asked) ?? boards.find((board) => board.slug === biggest(boards))
   const newest = picked ? (latest.get(picked.slug) ?? null) : null
   const hidden = !newest && lists.some(({ board, cards }) => board.slug === picked?.slug && cards.length > 0)
   return (
     <>
-      <h2 className="flex h-[37px] items-end gap-2 px-0.5 pb-2 font-code text-[11px] leading-[15px] text-textTertiary">
+      <h2 className="flex h-[35px] items-end gap-2 px-0.5 pb-2 font-code text-[11px] leading-[15px] text-textTertiary">
         <b className="font-medium text-textSecondary">boards</b>
         <span className="truncate">
           {counted(boards.length, 'board', 'boards')} · {counted(data.totals.threads, 'thread', 'threads')}
         </span>
       </h2>
-      <BoardMap groups={groups} latest={latest} picked={picked?.slug ?? ''} onPick={setAsked} />
+      <BoardMap groups={groups} latest={latest} picked={picked?.slug ?? ''} onPick={pick} />
       {picked && <Peek board={picked} latest={newest} settled={settled && ready} hidden={hidden} />}
       <Totals data={data} />
     </>
@@ -164,7 +171,7 @@ export function PhoneBoards() {
   if (data) return <Loaded data={data} />
   if (failure) return <Failed id="home-boards-failed" words="boards did not load" retry={() => void retry()} />
   return (
-    <Skeleton id="home-boards-loading" className="pt-[37px]">
+    <Skeleton id="home-boards-loading" className="pt-[35px]">
       <div style={{ height: PHONE_HEIGHT }}>
         <Bone className="h-full w-full rounded-card" />
       </div>

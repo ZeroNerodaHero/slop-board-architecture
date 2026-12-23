@@ -4,7 +4,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { COUNT_CH, fit, floor, grouped, label, PHONE, PHONE_GAP, PHONE_TILE_GAP, phoneTile, TAP, wide } = await import('../src/app/home/treemap.ts')
+const { bigTiles, COUNT_CH, fit, floor, grouped, label, PHONE, PHONE_GAP, PHONE_TILE_GAP, slugSize, TAP, wide } = await import('../src/app/home/treemap.ts')
 
 const board = (slug: string, threads: number) => ({ slug, title: slug, hue: 0, slots: 0, threads, posts: 0, images: 0, archived: 0 })
 
@@ -152,9 +152,45 @@ test('every phone tile is a tap wide and tall at every phone width, whatever the
   }
 })
 
-test('a phone tile says threads and its latest words only when there is room', () => {
-  assert.deepEqual(phoneTile(200, 160, 'random', 42), { big: true, slug: 13 })
-  assert.equal(phoneTile(84, 95, 'music', 7).big, false)
-  assert.equal(phoneTile(90, 120, 'random', 12345).big, false)
-  assert.equal(phoneTile(80, 60, 'random-x', 1).slug, 11)
+const today = [
+  { ...board('meta', 0), category: 'misc' },
+  { ...board('random', 6), category: 'misc' },
+  { ...board('tech', 2), category: 'interests' },
+  { ...board('games', 0), category: 'video games' },
+  { ...board('auto', 0), category: 'interests' },
+  { ...board('anime', 0), category: 'japanese culture' },
+  { ...board('music', 0), category: 'interests' },
+  { ...board('soc', 0), category: 'other' },
+  { ...board('ai', 1), category: '' }
+]
+const picked = [['random', 'misc', 42], ['pol', 'misc', 11], ['meta', 'misc', 2], ['tech', 'interests', 18], ['music', 'interests', 7], ['fit', 'interests', 3], ['ai', 'other', 14], ['anime', 'japanese culture', 12], ['games', 'video games', 9]].map(
+  ([slug, category, threads]) => ({ ...board(String(slug), Number(threads)), category: String(category) })
+)
+
+test('a busier board in a category has the bigger phone tile, and a quieter one never reads bigger', () => {
+  for (const boards of [today, picked]) {
+    for (let w = 300; w <= 747; w += 3) {
+      const laid = fit(grouped(boards), w + PHONE_GAP, PHONE)
+      const big = bigTiles(laid.groups)
+      for (const group of laid.groups) {
+        for (const a of group.boards) for (const b of group.boards) if (a.item.threads > b.item.threads) assert.ok(a.w * a.h > b.w * b.h, `${a.item.slug} and ${b.item.slug} at ${w}px`)
+      }
+      for (const a of boards) for (const b of boards) if (big.has(a.slug) && !big.has(b.slug)) assert.ok(a.threads >= b.threads, `${a.slug} and ${b.slug} at ${w}px`)
+      assert.ok(big.has(boards === today ? 'random' : 'tech'), `${w}px`)
+      for (const one of boards) if (!one.threads || one.slug === 'meta') assert.ok(!big.has(one.slug), `${one.slug} at ${w}px`)
+    }
+  }
+})
+
+test('the phone map shows every category name in full', () => {
+  for (const boards of [today, picked]) {
+    for (let w = 300; w <= 410; w++) {
+      for (const group of fit(grouped(boards), w + PHONE_GAP, PHONE).groups) assert.ok(group.w - 18 >= group.name.length * COUNT_CH * 10, `${group.name} at ${w}px`)
+    }
+  }
+})
+
+test('a long address is written smaller on a narrow phone tile', () => {
+  assert.equal(slugSize(200, 'random'), 13)
+  assert.equal(slugSize(80, 'random-x'), 11)
 })
