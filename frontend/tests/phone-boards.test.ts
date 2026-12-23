@@ -68,3 +68,17 @@ test('a tap on a tile only peeks, and the strip is what opens the board', () => 
   assert.match(src, /<Link id="home-boards-open" to=\{`\/board\/\$\{board\.slug\}`\}/)
   for (const [, name] of src.matchAll(/<GeneratedAvatar name=\{([^}]+\})/g)) assert.equal(name, '`no.${thread.opNum}')
 })
+
+test('the picture behind a count stands still, and the one in the strip does when motion is reduced', () => {
+  const src = readFileSync(new URL('../src/app/home/phone-boards.tsx', import.meta.url), 'utf8')
+  assert.match(src, /<LeadThumb src=\{latest\.image\} [^>]*mark=\{null\} still \/>/)
+  assert.match(src, /const still = useReducedMotion\(\)/)
+  assert.match(src, /mark="sm" still=\{still\} \/>/)
+})
+
+test('the chosen board is kept for the way back', async () => {
+  const { keepBoard, keptBoard } = await import('../src/app/home/kept-board.ts')
+  assert.equal(keptBoard(), '')
+  keepBoard('music')
+  assert.equal(keptBoard(), 'music')
+})
