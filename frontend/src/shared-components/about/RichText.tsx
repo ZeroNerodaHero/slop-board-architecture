@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { boldHeads, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
+import { boldHeads, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
+import { fitInsert } from '@/infra/composer-text';
 import { cn } from '@/utils/cn';
 
 import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, type Tool, toolState, type ToolState } from './format';
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED } from './HtmlView';
+import { GAP, gapAt, keptSpot, spotIn } from './text-room';
 
 export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
 
@@ -104,6 +106,19 @@ function resize(root: HTMLElement, level: number): boolean {
   return false;
 }
 
+function putBack(root: HTMLElement, html: string) {
+  const restore = keptSpot(root);
+  root.innerHTML = html;
+  restore();
+}
+
+function fitText(root: HTMLElement, at: Parameters<typeof gapAt>[1], text: string): string {
+  const { copy, line } = gapAt(root, at);
+  const [before = '', after = ''] = copy.innerHTML.split(`<!--${GAP}-->`);
+  const [open = '', close = ''] = line.innerHTML.split(`<!--${GAP}-->`);
+  return fitGap(text, { before, line: close + open, after });
+}
+
 type Spot = { x: number; y: number; min: number; max: number };
 
 function FormatBar({ spot, state, link, onChange, kit }: { spot: Spot; state: ToolState; link: ReturnType<typeof useLinkEdit>; onChange: () => void; kit: Kit }) {
@@ -153,35 +168,49 @@ export function RichText({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const last = useRef<string | null>(null);
+  const good = useRef('');
   const [spot, setSpot] = useState<Spot | null>(null);
   const [state, setState] = useState<ToolState>(NO_TOOLS);
-  const emit = () => {
+  const emit = (composing = false) => {
     const el = ref.current;
     if (!el) return;
     const next = htmlToMarkdown(el.innerHTML);
-    if (next === last.current || next.length > MD_MAX) return;
+    if (next.length > MD_MAX) {
+      if (composing) return;
+      if (next.length > Math.max(MD_MAX, htmlToMarkdown(good.current).length)) putBack(el, good.current);
+      else good.current = el.innerHTML;
+      return;
+    }
+    good.current = el.innerHTML;
+    if (next === last.current) return;
     last.current = next;
     onChange(next);
   };
-  const link = useLinkEdit(emit);
+  const link = useLinkEdit(() => emit());
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || last.current === md) return;
     last.current = md;
     el.innerHTML = markdownToHtml(kit === 'marks' ? boldHeads(md) : md);
+    good.current = el.innerHTML;
   }, [md, kit]);
 
   useEffect(() => {
     const el = ref.current;
     if (!el || !editable) return;
     const cap = (e: InputEvent) => {
-      if (!e.inputType.startsWith('insert')) return;
-      const room = MD_MAX - (el.textContent ?? '').length + (window.getSelection()?.toString().length ?? 0);
-      const data = e.data ?? '';
-      if (room > 0 && data.length <= room) return;
+      if (!e.inputType.startsWith('insert') || !e.cancelable) return;
+      const breaks = e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak';
+      const data = breaks ? '\n' : (e.data ?? e.dataTransfer?.getData('text/plain') ?? '');
+      const spot = e.getTargetRanges()[0] ?? spotIn(el);
+      if (!data || !spot) return;
+      const cut = fitText(el, spot, data);
+      if (cut === data) return;
       e.preventDefault();
-      if (room > 0 && data) document.execCommand('insertText', false, data.slice(0, room));
+      if (!cut) return;
+      window.getSelection()?.setBaseAndExtent(spot.startContainer, spot.startOffset, spot.endContainer, spot.endOffset);
+      document.execCommand('insertText', false, cut);
     };
     el.addEventListener('beforeinput', cap);
     return () => el.removeEventListener('beforeinput', cap);
@@ -237,8 +266,9 @@ export function RichText({
           const native = e.nativeEvent as InputEvent;
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
           else if (native.inputType === 'insertText' && native.data && KIT_KEYS[kit].includes(native.data)) inlineShortcut(kit);
-          emit();
+          emit(native.isComposing);
         }}
+        onCompositionEnd={() => emit()}
         onKeyDown={(e) => {
           const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
           const k = e.key.toLowerCase();
@@ -271,16 +301,20 @@ export function RichText({
         }}
         onPaste={(e) => {
           e.preventDefault();
-          const room = MD_MAX - (e.currentTarget.textContent ?? '').length;
-          if (room <= 0) return;
+          const el = e.currentTarget;
+          const spot = spotIn(el);
+          if (!spot) return;
           const html = e.clipboardData.getData('text/html');
           const text = e.clipboardData.getData('text/plain');
-          if (html && kit === 'full') document.execCommand('insertHTML', false, markdownToHtml(htmlToMarkdown(html).slice(0, room)));
-          else document.execCommand('insertText', false, text.slice(0, room));
+          if (html && kit === 'full')
+            document.execCommand('insertHTML', false, markdownToHtml(fitInsert(htmlToMarkdown(el.innerHTML), 0, 0, htmlToMarkdown(html), MD_MAX)));
+          else document.execCommand('insertText', false, fitText(el, spot, text.replace(/\r\n?/g, '\n')));
         }}
         className={cn(RICH, EMPTY_HINT, editable && 'pointer-events-auto cursor-text select-text', className)}
       />
-      {editable && bar && (spot || link.linking) && <FormatBar spot={spot ?? { x: 0, y: 0, min: 0, max: 0 }} state={state} link={link} onChange={emit} kit={kit} />}
+      {editable && bar && (spot || link.linking) && (
+        <FormatBar spot={spot ?? { x: 0, y: 0, min: 0, max: 0 }} state={state} link={link} onChange={() => emit()} kit={kit} />
+      )}
     </>
   );
 }
