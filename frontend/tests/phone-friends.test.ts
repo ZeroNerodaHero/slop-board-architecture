@@ -47,7 +47,7 @@ test('a heading on the account page answers only over its own box, never over th
 
 test('while the account search is in use only the search box and its results are left under the bar', () => {
   const account = read('shared-components/PhoneAccount.tsx');
-  assert.match(account, /onFocus=\{\(\) => setFinding\(true\)\}/);
+  assert.match(account, /onFocus=\{enter\}/);
   assert.match(account, /data-finding=\{finding \|\| undefined\}/);
   assert.equal(account.match(/, FIND_HIDES\)/g)?.length, 5);
 });
@@ -59,8 +59,24 @@ test('unread dms opens the list with the chats above the requests', () => {
 });
 
 test('the account page takes no focus while a sheet is over it', () => {
-  assert.match(read('shared-components/UserPanel.tsx'), /covered=\{chatting\}/);
+  assert.match(read('shared-components/UserPanel.tsx'), /covered=\{chatting && sheetUp\}/);
   const drawer = read('shared-components/SwipeDrawer.tsx');
   assert.match(drawer, /aria-modal=\{open && !covered\}/);
   assert.match(drawer, /inert=\{!shown \|\| covered\}/);
+});
+
+test('an empty account search that is no longer in use gives the whole page back, after the tap that left it', () => {
+  const account = read('shared-components/PhoneAccount.tsx');
+  assert.match(account, /const finding = typing \|\| query\.trim\(\) !== '';/);
+  assert.match(account, /onBlur=\{leave\}/);
+  assert.match(account, /setTimeout\(\(\) => \{\s+if \(document\.activeElement\?\.id !== 'friends-search'\) setTyping\(false\);\s+\}, BLUR_GRACE_MS\)/);
+});
+
+test('results on the account page are no scroll box of their own, so a swipe on them moves the page', () => {
+  assert.match(read('shared-components/PhoneFriends.tsx'), /<Results [^>]*className="overflow-visible" \/>/);
+  assert.doesNotMatch(read('shared-components/Friends.tsx'), /<Results [^>]*className=/);
+});
+
+test('a chat sheet opened by touch leaves no focus outline behind', () => {
+  assert.match(chat, /opener\.focus\(\{ preventScroll: true \}\);\s+if \(!keyed && opener\.matches\(':focus-visible'\)\) opener\.blur\(\);/);
 });

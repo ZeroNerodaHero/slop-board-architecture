@@ -201,7 +201,7 @@ export function PhoneFriends({ open, onPick }: { open: boolean; onPick: () => vo
   const empty = !(on.has('friends') && friends.length > 0) && shown.every((s) => !s);
 
   let body: ReactNode;
-  if (searching) body = <Results side="left" open={open} onPick={onPick} gap={RESULTS_GAP} />;
+  if (searching) body = <Results side="left" open={open} onPick={onPick} gap={RESULTS_GAP} className="overflow-visible" />;
   else if (all === undefined && failed)
     body = (
       <div id="friends-failed" className="flex flex-col items-center justify-center gap-3 px-3 py-12 text-center">

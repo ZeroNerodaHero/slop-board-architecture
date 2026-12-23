@@ -63,6 +63,14 @@ test('the guest row steps aside for search results', () => {
   assert.equal(row(draw(null, 1)), undefined);
 });
 
+test('the page steps aside only while something is searched for', () => {
+  assert.doesNotMatch(draw('ann', 1), /data-finding/);
+  store.set(searchQueryAtom, 'bob');
+  assert.match(draw('ann', 1), /data-finding="true"/);
+  store.set(searchQueryAtom, '');
+  assert.doesNotMatch(draw('ann', 1), /data-finding/);
+});
+
 test('signed in, the count stays in its one place', () => {
   assert.equal(draw('ann', 2).match(/id="friends-manage"/g)?.length, 1);
 });
