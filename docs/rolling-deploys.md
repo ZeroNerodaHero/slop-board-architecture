@@ -117,6 +117,7 @@ to put the hub first again: `sudo slop-fleet-hub priority eve-thinkpad-t490 back
    - another instance of that service is already draining anywhere (one drain per service, fleet-wide).
    - draining this one would leave no healthy instance of the service outside it. the hub's `api:4000` counts while it is healthy.
    - the instance isn't registered.
+   storage is never a reason to refuse the drain. for an api fleet first notes on the lease whether it had storage and whether it was the only one, which takes up to 7s when some api has none (`docs/fleet.md`, Rolls).
    on yes it marks the instance `draining` (persisted in `fleet.json`, with a lease of 180s), drops it from caddy in the same push, and writes the event. the orchestrator waits and asks again on a 409, up to 2 minutes, then stops the roll with nothing restarted.
 3. **drain.** the orchestrator waits the service's drain time: 3s, enough for caddy to stop sending it new requests and sockets. requests in flight finish, and open sockets close, inside the process's own drain in step 4.
 4. **restart.** `docker compose up -d --no-deps --force-recreate <svc>-<i>` on the new image, with `stop_grace_period: 40s` on the app services. inside the process (see "in-process drain"), SIGTERM:
@@ -126,7 +127,7 @@ to put the hub first again: `sudo slop-fleet-hub priority eve-thinkpad-t490 back
    - finishes requests in flight.
    - closes every websocket with 1001.
    - exits.
-5. **wait for ready.** the orchestrator polls the instance's own health on its own port (`http://<NODE_IP>:<port>/api/health` or `/health`) until it answers ok with the new `build`, for at most 90s. then it asks fleet: `POST /node/roll {..."phase":"done"}`. fleet probes the instance right there (2 passes, 1s apart, the same `read_probe`), clears `draining`, pushes it back into caddy and answers `{"ok":true,"healthy":true}`. it answers 409 if it can't see it healthy within 15s, or if an api says `s3: false` all that time while another api says `true`.
+5. **wait for ready.** the orchestrator polls the instance's own health on its own port (`http://<NODE_IP>:<port>/api/health` or `/health`) until it answers ok with the new `build`, for at most 90s. then it asks fleet: `POST /node/roll {..."phase":"done"}`. fleet probes the instance right there (2 passes, 1s apart, the same `read_probe`), clears `draining`, pushes it back into caddy and answers `{"ok":true,"healthy":true}`. it answers 409 if it can't see it healthy within 15s, or if an api lost storage in the roll: it says `s3: false` all that time, it had storage before the drain (or fleet doesn't know), and either another api says `true` or it was the only one that had it. an api that had none before the drain passes, so a fix can reach it.
 6. **soak and count.** the orchestrator waits 3s more and checks the instance is still healthy (flapping is caught here, not on the next instance). then it moves the counter to `k/N` and goes to the next instance.
 
 **when an instance doesn't come back.** a timeout in step 5 or 6, a crash loop, or a fleet 409 on `done` all lead to the same thing:
