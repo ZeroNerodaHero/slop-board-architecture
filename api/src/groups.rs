@@ -391,23 +391,34 @@ fn too_many_groups() -> ApiError {
     ApiError::new(StatusCode::CONFLICT, format!("you can be in up to {GROUPS_PER_MEMBER} groups")).code("group_limit")
 }
 
+pub(crate) struct Added {
+    pub(crate) joined: bool,
+    pub(crate) had_asked: bool,
+}
+
 pub(crate) async fn add_member(db: &PgPool, user: Uuid, name: &str, group: &str) -> Result<bool, ApiError> {
     let mut tx = db.begin().await?;
-    let held = held_memberships(&mut tx, user).await?;
+    let added = add_member_in(&mut tx, user, name, group).await?;
+    tx.commit().await?;
+    Ok(added.joined)
+}
+
+pub(crate) async fn add_member_in(tx: &mut sqlx::PgConnection, user: Uuid, name: &str, group: &str) -> Result<Added, ApiError> {
+    let held = held_memberships(&mut *tx, user).await?;
+    let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM groups WHERE name = $1 FOR KEY SHARE").bind(group).fetch_optional(&mut *tx).await?;
+    if there.is_none() {
+        return Err(no_such_group());
+    }
     let already: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2)")
         .bind(user)
         .bind(group)
         .fetch_one(&mut *tx)
         .await?;
     if already {
-        return Ok(false);
+        return Ok(Added { joined: false, had_asked: clear_ask(&mut *tx, user, group).await? });
     }
     if held >= GROUPS_PER_MEMBER {
         return Err(too_many_groups());
-    }
-    let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM groups WHERE name = $1 FOR KEY SHARE").bind(group).fetch_optional(&mut *tx).await?;
-    if there.is_none() {
-        return Err(no_such_group());
     }
     if crate::group_mod::banned(&mut *tx, user, group).await? {
         return Err(you_are_banned());
@@ -422,8 +433,12 @@ pub(crate) async fn add_member(db: &PgPool, user: Uuid, name: &str, group: &str)
     if joined {
         crate::group_mod::drop_roles(&mut *tx, group, user).await?;
     }
-    tx.commit().await?;
-    Ok(joined)
+    Ok(Added { joined, had_asked: clear_ask(&mut *tx, user, group).await? })
+}
+
+async fn clear_ask(tx: &mut sqlx::PgConnection, user: Uuid, group: &str) -> Result<bool, sqlx::Error> {
+    let gone = sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(&mut *tx).await?;
+    Ok(gone.rows_affected() > 0)
 }
 
 pub(crate) async fn set_favorite(db: &PgPool, user: Uuid, group: &str, on: bool) -> Result<(), ApiError> {

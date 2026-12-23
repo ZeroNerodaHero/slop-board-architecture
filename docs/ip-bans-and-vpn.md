@@ -72,6 +72,8 @@ The manage window shows a `possible alt` chip with the tooltip "shares a network
 
 The request shows with an `ip banned` chip in the requests tab. In a private group that tab is the owners' and keepers'; in an open group it is whoever holds the ban power, and lists only ip banned requests. Approving one writes `group_ip_exempt (group, user, by)` and adds the member; from then on the gate lets that account in from any net in that group. Denying deletes the request.
 
+Approving is one transaction (`shield_groups::let_in`): the account's memberships are held first, then the group, as a rename and a ban do, and the name is read under that hold. If the person cannot be let in, nothing is written and the request stays: `409 group_limit` at the group cap, `403 they are banned`, `404` when the group or the request is gone. A member never has a request: whatever makes someone a member clears it in the same transaction (`groups::add_member_in`), and an appeal sent while they get in is not filed.
+
 ## whitelist
 
 `ip_allow` is the site-wide whitelist the admin site edits: a row is either a `cidr` or a `user_id`, never both, until `revoked_at`. The admin roles get it in `scripts/admin.sh`: `admin_ro` reads `group_ip_bans`, `ip_allow`, `ip_block_log` and `account_nets`; `admin_rw` reads, adds and revokes `ip_allow` rows and can lift a `group_ip_bans` row. Run `./scripts/deploy.sh admin role` after the api has applied the baseline.
