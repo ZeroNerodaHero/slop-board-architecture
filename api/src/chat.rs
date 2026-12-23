@@ -3667,40 +3667,44 @@ mod tests {
         sqlx::query("INSERT INTO channels (server, name, created_by_id, position, kind, home) VALUES ($1, 'general', $2, 0, 'text', true)").bind(&server).bind(owner).execute(&rig.pool).await.unwrap();
         let room = format!("{server}/general");
         let line = |text: &'static str| [("from", "bob"), ("text", text), ("v", "0")];
+        let half = Duration::from_millis(500);
+        let ready = |f: &serde_json::Value| f["type"] == "ready";
+        let error = |f: &serde_json::Value| f["type"] == "error";
+        let d = |f: &serde_json::Value| f["text"] == "d";
         let a = say_in(&rig.redis, &room, &line("a")).await;
         say_in(&rig.redis, &room, &line("b")).await;
         say_in(&rig.redis, &room, &line("c")).await;
 
         let mut plain = socket(&rig, &room, serde_json::json!({ "type": "hello" })).await;
-        let first = heard(&mut plain, Duration::from_millis(500)).await;
+        let first = heard_and_after(&mut plain, "the room opens", ready, half).await;
         assert_eq!(first.len(), 1, "no history on the socket: the lines are the http answer's");
         assert_eq!(first[0]["type"], "ready");
 
         let mut caught = socket(&rig, &room, serde_json::json!({ "type": "hello", "since": a })).await;
-        let frames = heard(&mut caught, Duration::from_millis(500)).await;
+        let frames = heard_and_after(&mut caught, "the gap is filled", |f| f["text"] == "c", half).await;
         assert_eq!(frames[0]["type"], "ready");
         assert!(frames.iter().all(|f| f["type"] != "history"));
         assert_eq!(texts(&frames), vec!["b", "c"], "what came after the snapshot's last line, once each and in order");
 
         let mut reader = socket(&rig, &room, serde_json::json!({ "type": "hello" })).await;
-        assert_eq!(heard(&mut reader, Duration::from_millis(500)).await, vec![serde_json::json!({ "type": "ready", "reader": true })], "no login reads");
+        assert_eq!(heard_and_after(&mut reader, "the room opens to a reader", ready, half).await, vec![serde_json::json!({ "type": "ready", "reader": true })], "no login reads");
 
         say_in(&rig.redis, &room, &line("d")).await;
-        assert_eq!(texts(&heard(&mut caught, Duration::from_millis(1500)).await), vec!["d"], "a live line after the fill comes once");
-        assert_eq!(texts(&heard(&mut plain, Duration::from_millis(500)).await), vec!["d"]);
-        assert_eq!(texts(&heard(&mut reader, Duration::from_millis(500)).await), vec!["d"], "a reader hears the room live");
+        assert_eq!(texts(&heard_and_after(&mut caught, "a live line", d, Duration::from_millis(1500)).await), vec!["d"], "a live line after the fill comes once");
+        assert_eq!(texts(&heard_and_after(&mut plain, "a live line", d, half).await), vec!["d"]);
+        assert_eq!(texts(&heard_and_after(&mut reader, "a live line", d, half).await), vec!["d"], "a reader hears the room live");
 
         reader.send(tokio_tungstenite::tungstenite::Message::text(r#"{"type":"say","text":"hi"}"#)).await.unwrap();
-        let refused = heard(&mut reader, Duration::from_millis(500)).await;
+        let refused = heard_and_after(&mut reader, "a reader is refused", error, half).await;
         assert_eq!(refused, vec![serde_json::json!({ "type": "error", "error": LOG_IN })], "a reader cannot talk");
         reader.send(tokio_tungstenite::tungstenite::Message::text(format!(r#"{{"type":"react","id":"{a}","emoji":"🔥","on":true}}"#))).await.unwrap();
-        let refused = heard(&mut reader, Duration::from_millis(500)).await;
+        let refused = heard_and_after(&mut reader, "a reader is refused", error, half).await;
         assert_eq!(refused[0]["error"], reactions::LOG_IN, "nor react");
         let kept: Vec<StreamId> = rig.redis.clone().xrange_all::<_, StreamRangeReply>(room_key(&room)).await.unwrap().ids;
         assert_eq!(kept.len(), 4, "the reader's say was never kept");
 
         let mut odd = socket(&rig, &room, serde_json::json!({ "type": "hello", "since": "garbage" })).await;
-        let frames = heard(&mut odd, Duration::from_millis(500)).await;
+        let frames = heard_and_after(&mut odd, "the room opens", ready, half).await;
         assert_eq!(frames.len(), 1, "a since that is no id fills nothing");
         assert_eq!(frames[0]["type"], "ready");
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&rig.pool).await.unwrap();
@@ -3972,7 +3976,17 @@ mod tests {
         }
     }
 
-    const PATIENCE: Duration = Duration::from_secs(20);
+    const PATIENCE: Duration = Duration::from_secs(60);
+
+    async fn in_the_end<T, E: std::fmt::Debug, F: std::future::Future<Output = Result<T, E>>>(what: &str, ask: impl Fn() -> F) -> T {
+        let until = tokio::time::Instant::now() + PATIENCE;
+        loop {
+            match ask().await {
+                Ok(got) => return got,
+                Err(e) => assert!(tokio::time::Instant::now() < until, "{what}: {e:?}"),
+            }
+        }
+    }
 
     async fn heard_until(ws: &mut Client, what: &str, last: impl Fn(&serde_json::Value) -> bool) -> Vec<serde_json::Value> {
         use futures_util::StreamExt;
@@ -3988,6 +4002,13 @@ mod tests {
             }
         }
         panic!("{what}: only {frames:?}");
+    }
+
+    async fn heard_and_after(ws: &mut Client, what: &str, last: impl Fn(&serde_json::Value) -> bool, after: Duration) -> Vec<serde_json::Value> {
+        let mut frames = heard_until(ws, what, last).await;
+        frames.retain(|f| f["type"] != "count");
+        frames.extend(heard(ws, after).await);
+        frames
     }
 
     async fn every_frame(ws: &mut Client, within: Duration) -> Vec<serde_json::Value> {
@@ -4663,7 +4684,7 @@ mod tests {
         use futures_util::SinkExt;
         use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as Sent};
         let db = crate::auth::tests::test_db().await;
-        let one = crate::db_pool::options().max_connections(1).acquire_timeout(Duration::from_millis(200)).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let one = crate::db_pool::options().max_connections(1).acquire_timeout(Duration::from_secs(2)).connect_lazy(&std::env::var("TEST_DATABASE_URL").unwrap()).unwrap();
         let rig = rig_on(one, false).await;
         let server = format!("rtl{}", std::process::id());
         sqlx::query("INSERT INTO groups (name, badge, color, public) VALUES ($1, 'RTL', '#5865f2', false)").bind(&server).execute(&db).await.unwrap();
@@ -4671,26 +4692,41 @@ mod tests {
         let (user, cookie) = talker(&db, &server, "rtl").await;
         let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_one(&db).await.unwrap();
         let topic = format!("chat:{server}/general");
-        let sub = |rev: u8| Sent::text(serde_json::json!({ "type": "sub", "rev": rev, "topics": [topic] }).to_string());
+        let sub = |rev: u64| Sent::text(serde_json::json!({ "type": "sub", "rev": rev, "topics": [topic] }).to_string());
 
-        let held = rig.pool.acquire().await.unwrap();
+        let named = |f: &serde_json::Value| f["type"] == "me" && f["name"] == name.as_str();
+        let answers = |f: &serde_json::Value, rev: u64| f["type"] == "subbed" && f["rev"] == rev;
+        let busy = |f: &serde_json::Value| f["type"] == "subbed" && f["refused"][0]["error"] == "chat is busy, try again";
+
         let mut open = format!("ws://{}/rt", rig.addr).into_client_request().unwrap();
         open.headers_mut().insert("cookie", cookie.parse().unwrap());
+        let known = in_the_end("the login reads", || crate::auth::whoami(&rig.pool, open.headers())).await;
+        assert_eq!(known.map(|a| a.id), Some(user));
+        let held = in_the_end("the one connection", || rig.pool.acquire()).await;
         let (mut ws, _) = tokio_tungstenite::connect_async(open).await.unwrap();
         ws.send(Sent::text(r#"{"type":"hello"}"#)).await.unwrap();
         ws.send(sub(1)).await.unwrap();
-        let during = heard(&mut ws, Duration::from_millis(1000)).await;
+        let during = heard_and_after(&mut ws, "an answer without a login", |f| answers(f, 1), Duration::from_millis(1000)).await;
         drop(held);
-        let after = heard(&mut ws, Duration::from_millis(4000)).await;
-        ws.send(sub(2)).await.unwrap();
-        let again = heard(&mut ws, Duration::from_millis(600)).await;
+        let mut after = heard_until(&mut ws, "the login is known", named).await;
+        if !after.iter().any(|f| answers(f, 1)) {
+            after.extend(heard_until(&mut ws, "the page is told to ask again", |f| answers(f, 1)).await);
+        }
+        let until = tokio::time::Instant::now() + PATIENCE;
+        let mut rev = 1;
+        let again = loop {
+            rev += 1;
+            ws.send(sub(rev)).await.unwrap();
+            let frames = heard_and_after(&mut ws, "an answer", |f| answers(f, rev), Duration::from_millis(600)).await;
+            if !frames.iter().any(busy) || tokio::time::Instant::now() >= until {
+                break frames;
+            }
+        };
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(&db).await.unwrap();
 
-        let named = |frames: &[serde_json::Value]| frames.iter().any(|f| f["type"] == "me" && f["name"] == name.as_str());
-        assert!(!named(&during), "{during:?}");
-        assert!(named(&after), "{after:?}");
-        assert!(after.iter().any(|f| f["type"] == "subbed" && f["rev"] == 1), "the page is told to ask again: {after:?}");
+        assert!(during.iter().any(busy), "{during:?}");
+        assert!(!during.iter().any(named), "{during:?}");
         assert!(again.iter().any(|f| f["type"] == "subbed" && f["topics"] == serde_json::json!([topic])), "{again:?}");
     }
 

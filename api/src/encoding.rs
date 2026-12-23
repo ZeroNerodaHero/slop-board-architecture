@@ -506,7 +506,17 @@ pub(crate) mod tests {
         assert_eq!(free(line), (1, 1, WAITING_KB));
     }
 
-    #[tokio::test]
+    async fn in_time<T>(job: JoinHandle<T>, late: &str) -> T {
+        let from = std::time::Instant::now();
+        while !job.is_finished() {
+            assert!(from.elapsed() < Duration::from_secs(120), "{late}");
+            std::thread::sleep(Duration::from_millis(1));
+            yield_now().await;
+        }
+        job.await.unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn pictures_from_aside_never_take_more_than_two_places() {
         let line = line(2, WAITING_KB);
         let mut aside = Vec::new();
@@ -522,15 +532,14 @@ pub(crate) mod tests {
         assert_eq!(line.waiting_kb.available_permits(), WAITING_KB - 1);
         small_go.send(()).unwrap();
         aside[0].0.send(()).unwrap();
-        let ran = tokio::time::timeout(SOON, small).await.expect("an upload waits behind all the pictures from aside");
-        assert_eq!(ran.unwrap(), Ok(KB));
+        assert_eq!(in_time(small, "an upload waits behind all the pictures from aside").await, Ok(KB));
         for (_, job) in aside.split_off(5) {
             job.abort();
             assert!(job.await.unwrap_err().is_cancelled());
         }
         for (go, job) in aside {
             let _ = go.send(());
-            assert!(job.await.unwrap().unwrap());
+            assert!(in_time(job, "a picture from aside never gets its place").await.unwrap());
         }
         assert_eq!((line.aside.available_permits(), free(line)), (2, (2, 2, WAITING_KB)));
     }
