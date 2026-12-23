@@ -1639,6 +1639,10 @@ async fn lift_timeout(State(s): State<AppState>, Path((group, name)): Path<(Stri
     if user == who.id {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "you can't lift your own timeout"));
     }
+    let admin = s.admins.iter().any(|a| a.id == who.id);
+    if !admin && is_owner(&s.db, user, &group).await? && !is_owner(&s.db, who.id, &group).await? {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "only an owner lifts an owner's timeout"));
+    }
     let lifted = sqlx::query("DELETE FROM timeouts WHERE group_name = $1 AND user_id = $2").bind(&group).bind(user).execute(&s.db).await?;
     if lifted.rows_affected() > 0 {
         log::info!("{}: lifted the timeout on {name} in {group}", who.name);
@@ -3421,6 +3425,76 @@ mod tests {
             if status != StatusCode::NO_CONTENT || left != 0 {
                 wrong.push(format!("{by} lifts it for {who}: {status}, {left}s left"));
             }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_owner_is_handled_by_an_owner_only() {
+        let k = keeps("oow").await;
+        let id = |who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+        let name = |who: &str| format!("{}-{who}", k.group);
+        let every = APPEARANCE | ROLES | CHANNELS | KICK | BAN | VOICE | EMOTES | FILTER;
+        let role: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'deputies', '#ffffff', $2) RETURNING id").bind(&k.group).bind(every).fetch_one(&k.db).await.unwrap();
+        k.hold("holder", role).await;
+        k.hold("owner", role).await;
+        sqlx::query("UPDATE memberships SET owner = true WHERE group_name = $1 AND user_id = $2").bind(&k.group).bind(id("keeper")).execute(&k.db).await.unwrap();
+        let standing = |who: &'static str| {
+            sqlx::query_as::<_, (i64, bool, bool, bool)>(
+                "SELECT COALESCE((SELECT EXTRACT(EPOCH FROM until - now())::bigint FROM timeouts WHERE group_name = $1 AND user_id = $2), 0),
+                        EXISTS (SELECT 1 FROM memberships WHERE group_name = $1 AND user_id = $2 AND owner),
+                        EXISTS (SELECT 1 FROM bans WHERE group_name = $1 AND user_id = $2),
+                        EXISTS (SELECT 1 FROM role_members WHERE role_id = $3 AND user_id = $2)",
+            )
+            .bind(&k.group)
+            .bind(id(who))
+            .bind(role)
+            .fetch_one(&k.db)
+        };
+        let time_out = |who: &'static str| {
+            let name = name(who);
+            let (db, redis, group, user, by) = (k.db.clone(), k.redis.clone(), k.group.clone(), id(who), id("keeper"));
+            async move { crate::group_mod::time_out(&db, &redis, &group, (user, &name), 3600, Some(by), "").await.unwrap() }
+        };
+        let lift = format!("/timeout/{}", name("owner"));
+        let mut wrong = Vec::new();
+
+        for (what, method, path, body) in [
+            ("lift", "DELETE", lift.clone(), Value::Null),
+            ("shorten", "POST", "/timeout".to_owned(), json!({ "name": name("owner"), "seconds": 10 })),
+            ("kick", "POST", "/kick".to_owned(), json!({ "name": name("owner") })),
+            ("ban", "POST", "/ban".to_owned(), json!({ "name": name("owner") })),
+            ("mute", "POST", "/voice-mute".to_owned(), json!({ "name": name("owner"), "muted": true })),
+            ("unmute", "POST", "/voice-mute".to_owned(), json!({ "name": name("owner"), "muted": false })),
+            ("disconnect", "POST", "/voice-disconnect".to_owned(), json!({ "name": name("owner") })),
+            ("give a role", "POST", format!("/roles/{}/members", k.roles["helpers"]), json!({ "name": name("owner") })),
+            ("take a role", "DELETE", format!("/roles/{role}/members/{}", name("owner")), Value::Null),
+            ("unseat", "DELETE", format!("/owners/{}", name("owner")), Value::Null),
+        ] {
+            time_out("owner").await;
+            let (status, said) = k.send(method, "holder", &path, body).await;
+            let now = standing("owner").await.unwrap();
+            if status != StatusCode::FORBIDDEN || now.0 < 3500 || (now.1, now.2, now.3) != (true, false, true) {
+                wrong.push(format!("a role may {what}: {status} {}, {now:?}", said["error"]));
+            }
+        }
+
+        for (by, who) in [("keeper", "owner"), ("admin", "owner"), ("holder", "member")] {
+            time_out(who).await;
+            let status = k.send("DELETE", by, &format!("/timeout/{}", name(who)), Value::Null).await.0;
+            let left = standing(who).await.unwrap().0;
+            if status != StatusCode::NO_CONTENT || left != 0 {
+                wrong.push(format!("{by} lifts it for {who}: {status}, {left}s left"));
+            }
+        }
+
+        let banned = k.send("POST", "keeper", "/ban", json!({ "name": name("owner") })).await.0;
+        let after = standing("owner").await.unwrap();
+        let unbanned = k.send("DELETE", "holder", &format!("/bans/{}", name("owner")), Value::Null).await.0;
+        if [banned, unbanned] != [StatusCode::NO_CONTENT; 2] || (after.1, after.2) != (false, true) {
+            wrong.push(format!("a ban ends owning, so a role may lift it: {banned} {after:?} {unbanned}"));
         }
         k.done().await;
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
