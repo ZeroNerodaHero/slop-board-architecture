@@ -325,12 +325,24 @@ const dropAll = async (ctx, names) => {
     expect((await q.$$('#chat-lines [data-id]')).length === 0, 'a stranger sees lines of a private group');
     await q.click('#group-join');
     await q.waitForFunction(() => [...document.querySelectorAll('#chat-lines [data-id]')].some((l) => l.textContent.includes('hi from a member')), null, { timeout: 10000 });
-    await q.context().close();
+    const reads = (on) => q.waitForFunction((want) => {
+      const box = document.querySelector('#chat-lines');
+      const here = box?.textContent.includes('hi from a member') ?? false;
+      return want ? here : !here && (box?.textContent.includes('members only. join to read.') ?? false);
+    }, on, { timeout: 10000 });
     const left = await guest.post(`/api/groups/${slug}/leave`);
+    await reads(false);
     const shown = await maker.put(`/api/groups/${slug}/access`, { data: { public: true } });
+    await reads(true);
+    await q.waitForSelector('#group-members-private', { state: 'detached', timeout: 10000 });
+    const again = await maker.put(`/api/groups/${slug}/access`, { data: { public: false } });
+    await reads(false);
+    await q.waitForSelector('#group-members-private', { state: 'attached', timeout: 10000 });
+    const open = await maker.put(`/api/groups/${slug}/access`, { data: { public: true } });
+    await q.context().close();
     await guest.dispose();
-    expect(left.status() === 204 && shown.status() === 200, `leaving got ${left.status()}, public again ${shown.status()}`);
-    return 'join to read, then the lines';
+    expect(left.status() === 204 && [shown, again, open].every((r) => r.status() === 200), `leaving got ${left.status()}, public, private, public ${shown.status()} ${again.status()} ${open.status()}`);
+    return 'join to read, then the lines; the page follows leaving, public and private';
   });
 
   await step('a watcher of group:<name> on the events socket hears a channel added, the channels put in order, one renamed, and one deleted', async () => {
