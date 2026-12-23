@@ -286,6 +286,80 @@ test('a discarded draft does not come back, even when the discard could not be s
   assert.deepEqual(keptIds(), []);
 });
 
+test('discard goes to the published page of the moment the editor opened', async () => {
+  const { gridded } = await import('../src/infra/about-blocks.ts');
+  const text = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutEditor.tsx'), 'utf8');
+  const body = text.match(/const discard = \(\) => \{\n([\s\S]*?)\n {2}\};/)?.[1] ?? '';
+  const press = new Function('desk', 'live', 'gridded', 'apply', 'saveNow', 'record', 'keepSel', `{${body}}`);
+  for (const waiting of [null, doc('a', 'draft')]) {
+    const tab = await openTab();
+    live = doc('a', 'old');
+    const loaded = pageOf(live);
+    live = doc('new1', 'new2');
+    draft = waiting;
+    const e = await tab.edit();
+    e.set(true, 'new1', 'mine');
+    await wait(5);
+    await settle();
+    const apply = (blocks: AboutBlock[], cols: number) => e.desk.edit(blocks, cols, true);
+    press(e.desk, loaded, gridded, apply, {}, () => undefined, () => undefined);
+    await wait(5);
+    await settle();
+    assert.deepEqual(idsOf(draft), ['new1', 'new2']);
+    assert.equal(e.desk.changed, false);
+    e.close();
+    await settle();
+  }
+});
+
+test('after a publish whose answer was lost, discard knows the page that went out', async () => {
+  const e = await (await openTab()).edit();
+  e.set(true, 'a', 'b');
+  await wait(5);
+  await settle();
+  await assert.rejects(
+    e.desk.goLive(async () => {
+      live = draft ?? live;
+      draft = null;
+      throw new TypeError('failed to fetch');
+    })
+  );
+  await settle();
+  assert.deepEqual(e.desk.live.blocks.map((b) => b.id), ['a', 'b']);
+});
+
+test('discard for the next account never holds the page of the one before', async () => {
+  live = doc('ann1');
+  const tab = await openTab();
+  let wanted = true;
+  const late = assert.rejects(tab.desks.openDesk('ann', () => wanted), /left/);
+  wanted = false;
+  await tab.auth.logout();
+  await late;
+  cookie = BOB;
+  live = doc('bob1');
+  await tab.auth.reloadMe();
+  const bob = await tab.edit('bob');
+  assert.deepEqual(bob.desk.live.blocks.map((b) => b.id), ['bob1']);
+  bob.close();
+  cookie = ANN;
+  live = doc('ann2');
+  await tab.auth.reloadMe();
+  const ann = await tab.edit('ann');
+  assert.deepEqual(ann.desk.live.blocks.map((b) => b.id), ['ann2']);
+  ann.close();
+});
+
+test('an editor whose published page cannot be read does not open', async () => {
+  const tab = await openTab();
+  draft = doc('a', 'draft');
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => (url.endsWith('/about-blocks') ? says({ error: 'down' }, 500) : real(url, init))) as typeof fetch;
+  await assert.rejects(tab.desks.openDesk('ann'));
+  globalThis.fetch = real;
+  assert.deepEqual((await tab.edit()).desk.live.blocks.map((b) => b.id), ['a']);
+});
+
 test('another account never reads or sends a kept edit, and it is cleared', async () => {
   await failedEdit('a', 'secret');
   assert.equal(keptIds().length, 1);
@@ -433,7 +507,7 @@ test('an editor load nobody waited for takes nothing from the open editor', asyn
   wanted = false;
   await assert.rejects(late);
   const e = await tab.edit();
-  new tab.desks.AboutDesk('ann', pageOf(live));
+  new tab.desks.AboutDesk('ann', pageOf(live), pageOf(live));
   save = 'fail';
   e.set(true, 'a', 'b');
   assert.equal(keptIds().length, 1);
