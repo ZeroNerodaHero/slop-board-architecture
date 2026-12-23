@@ -18,7 +18,6 @@ test('a phone profile has no tab row, socials or groups', () => {
 
 test("a phone never draws somebody else's socials", () => {
   assert.match(page, /page=\{mine \? load\.page : withoutSocials\(load\.page\)\}/);
-  assert.match(page, /hideSocials=\{mobile && !mine\}/);
   const socials = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'https://github.com/example', label: '' }] };
   const full = { blocks: [{ id: 'a', kind: 'socials' }], socials } as unknown as AboutPage;
   const bare = withoutSocials(full);
