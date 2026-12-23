@@ -13,6 +13,7 @@ export class PressGuard {
   private down = new Set<PressBy>();
   private left = new Set<PressBy>();
   private lifted: PressBy | null = null;
+  private presses = 0;
   private began = new Map<PressBy, 'retry' | 'go' | 'off'>();
 
   setFailed(failed: boolean, now: number) {
@@ -27,6 +28,7 @@ export class PressGuard {
     this.settle(now);
     if (this.locked && !this.failed && this.down.size === 0 && this.left.has(by)) this.locked = false;
     this.down.add(by);
+    if (by !== 'keys') this.presses += 1;
     if (by === 'keys') this.keyAt = now;
     this.began.set(by, this.failed ? 'retry' : this.locked ? 'off' : 'go');
     if (this.locked) this.restart(now);
@@ -51,14 +53,18 @@ export class PressGuard {
     if (this.locked && !this.failed && this.down.size === 0) this.left.add(by);
   }
 
-  take(by: PressBy, now: number): PressMeans {
+  take(by: PressBy, now: number, clicks = 1): PressMeans {
     this.settle(now);
     const pressed = by === 'keys' ? by : (this.lifted ?? by);
     const began = this.began.get(pressed) ?? this.unseen();
     this.began.delete(pressed);
-    if (by !== 'keys') this.lifted = null;
+    const repeated = clicks > 1 && this.presses < 2;
+    if (by !== 'keys') {
+      this.lifted = null;
+      this.presses = 0;
+    }
     if (this.locked) this.restart(now);
-    if (this.failed) return began === 'retry' ? 'retry' : null;
+    if (this.failed) return began === 'retry' && !repeated ? 'retry' : null;
     return began === 'go' && !this.locked ? 'go' : null;
   }
 

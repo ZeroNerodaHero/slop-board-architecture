@@ -1509,9 +1509,8 @@ export function AboutEditor({
         {...finger.on}
         onClick={(e) => {
           const means = finger.take(e);
-          if (bar && e.detail > 1) return;
           if (means === 'retry') retry();
-          else if (means === 'go') void done();
+          else if (means === 'go' && !(bar && e.detail > 1)) void done();
         }}
       >
         {retrying ? 'retry' : compact ? finishWord(changed) : publishWord}
