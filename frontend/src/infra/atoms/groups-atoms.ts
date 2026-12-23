@@ -8,6 +8,7 @@ import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { onEvents } from '@/infra/events';
+import { pressMark, withFavorite } from '@/infra/own-marks';
 import { lastLogin } from '@/infra/login-mark';
 import { resetOnSignChange } from '@/infra/private-read';
 import { queryClient } from '@/infra/query-client';
@@ -129,18 +130,19 @@ function markFavorite(name: string, favorite: boolean) {
   if (mine) store.set(myServersAtom, favoritesInOrder(mark(mine), fetchedRank));
   queryClient.setQueryData<Explore>(['explore'], (found) => found && { ...found, yours: mark(found.yours) });
   const room = store.get(roomAtom);
-  if (room?.name === name) store.set(roomAtom, { ...room, favorite });
+  if (room?.name === name && !!room.favorite !== favorite) store.set(roomAtom, withFavorite(room, favorite));
 }
 
 export async function setGroupFavorite(name: string, favorite: boolean): Promise<boolean> {
+  const settle = pressMark(name, null, favorite, !favorite);
   markFavorite(name, favorite);
-  try {
-    await (favorite ? api.favoriteGroup(name) : api.unfavoriteGroup(name));
-    return true;
-  } catch {
-    markFavorite(name, !favorite);
-    return false;
-  }
+  const kept = await (favorite ? api.favoriteGroup(name) : api.unfavoriteGroup(name)).then(
+    () => true,
+    () => false
+  );
+  const now = settle(kept);
+  if (now) markFavorite(name, now.on);
+  return kept;
 }
 
 let roomColor: { name: string; color: string; ink: string | null } | null = null;
