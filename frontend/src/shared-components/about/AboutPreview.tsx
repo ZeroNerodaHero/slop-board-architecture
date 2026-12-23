@@ -106,7 +106,7 @@ function LinkPill({ name }: { name: string }) {
     return () => window.clearTimeout(t);
   }, [copied]);
   return (
-    <div id="about-preview-link" className="flex min-w-0 max-w-[380px] flex-auto">
+    <div id="about-preview-link" className="flex min-w-[5.5rem] max-w-[380px] flex-1 bubble:min-w-[5.75rem]">
       <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-l-control border border-primaryStroke bg-backgroundSecondary pl-2.5 pr-3 bubble:pl-3">
         <RiGlobalLine size={14} aria-hidden className="shrink-0 text-textTertiary" />
         <span id="about-preview-link-text" className="min-w-0 truncate text-xs text-textSecondary">
@@ -297,7 +297,7 @@ export function AboutPreview({
         </AboutDoc.Provider>
         <footer
           id="about-preview-footer"
-          className="flex shrink-0 items-center gap-2 border-t border-primaryStroke px-3 py-2 max-md:pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-t border-primaryStroke px-3 py-2 max-md:pb-[max(0.5rem,env(safe-area-inset-bottom))]"
         >
           <LinkPill name={name} />
           <div className="ml-auto flex shrink-0 items-center gap-2">

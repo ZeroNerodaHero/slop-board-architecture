@@ -485,7 +485,8 @@ or flicked, it slides the rest of the way out and `onDismiss` takes it off. Anyt
 it springs back. The sheet is the nearest `[data-sheet]` up from the bar.
 
 `export function useSheetBack`: The browser's back button shuts this sheet or page while it is up, on a phone, instead of
-leaving the page under it. `dismiss` is how it shuts any other way (a dialog's `close()`).
+leaving the page under it. `dismiss` is how it shuts any other way (a dialog's `close()`). The history part is
+`frontend/src/infra/sheet-back.ts`, installed in `main.tsx`: a reload with a sheet open shows the page without the sheet and steps off the sheet's history entry, so the next back leaves the page.
 
 `export function focusOnOpen`: A dialog just opened with `showModal()`: the caret goes in its first box (`selector`) on a
 desktop. On a phone it does not: that raises the keyboard while the sheet is still sliding up,

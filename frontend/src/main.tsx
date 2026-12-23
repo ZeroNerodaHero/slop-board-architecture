@@ -13,6 +13,7 @@ import { installMobileKeyboard } from '@/infra/keyboard';
 import { installPrefetch, loadFirstPage, warmOverlays } from '@/infra/prefetch';
 import { queryClient } from '@/infra/query-client';
 import { installReporting, report } from '@/infra/report';
+import { installSheetBack } from '@/infra/sheet-back';
 import { inTauri } from '@/infra/update-check';
 import { router } from '@/router';
 import { installSaveShortcut } from '@/shared-components/useSaveShortcut';
@@ -30,6 +31,8 @@ applyStoredShape();
 installReporting();
 
 installChunkReload();
+
+installSheetBack();
 
 followLogin();
 
