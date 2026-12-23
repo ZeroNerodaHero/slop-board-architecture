@@ -34,6 +34,8 @@ import { ADD_KINDS, type BlockKind, cellPx, gapFor, kindWord, PICK_COLS, PICK_GR
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
+import { whileHeld } from './gesture';
+
 export const KIND_ICON: Record<BlockKind, ReactNode> = {
   heading: <RiHeading size={14} aria-hidden />,
   text: <RiText size={14} aria-hidden />,
@@ -524,24 +526,23 @@ export function Resizer({
   fits: (r: Rect) => boolean;
   onSize: (r: Rect) => void;
   onPreview: (r: Rect) => void;
-  onHeld: (on: boolean) => void;
+  onHeld: (stop: (() => void) | null) => void;
   big?: boolean;
 }) {
-  const grab = useRef<{ x: number; y: number; pitch: number; from: Rect; shown: Rect } | null>(null);
-  const [held, setHeldState] = useState(false);
-  const setHeld = (on: boolean) => {
-    setHeldState(on);
-    onHeld(on);
-  };
+  const grab = useRef<{ x: number; y: number; pitch: number; from: Rect; shown: Rect; button: HTMLButtonElement; off: () => void } | null>(null);
+  const [held, setHeld] = useState(false);
   const corner = edge.length === 2;
   const across = edge === 'e' || edge === 'w';
   const to = (dx: number, dy: number, from: Rect) => reach(from, edge, dx, dy, cols, maxH, rows, fits);
   const onPointerDown = (e: PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
     e.stopPropagation();
+    if (grab.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    grab.current = { x: e.clientX, y: e.clientY, pitch: pitch(), from: rect, shown: rect };
+    const stop = () => ending.current(false);
+    grab.current = { x: e.clientX, y: e.clientY, pitch: pitch(), from: rect, shown: rect, button: e.currentTarget, off: whileHeld(e.pointerId, stop) };
     setHeld(true);
+    onHeld(stop);
   };
   const onPointerMove = (e: PointerEvent<HTMLButtonElement>) => {
     const g = grab.current;
@@ -553,24 +554,31 @@ export function Resizer({
     if (big) buzz();
     onPreview(next);
   };
-  const end = (e: PointerEvent<HTMLButtonElement>) => {
+  const end = (keep: boolean) => {
     const g = grab.current;
+    if (!g) return;
     grab.current = null;
-    if (g && !same(g.shown, g.from)) {
-      if (e.type === 'pointerup') onSize(g.shown);
-      else {
-        if (!corner) e.currentTarget.setAttribute('aria-valuenow', String(across ? g.from.w : g.from.h));
-        onPreview(g.from);
-      }
+    g.off();
+    if (keep && !same(g.shown, g.from)) onSize(g.shown);
+    else {
+      if (!corner) g.button.setAttribute('aria-valuenow', String(across ? rect.w : rect.h));
+      onPreview(rect);
     }
     setHeld(false);
+    onHeld(null);
   };
+  const ending = useRef(end);
+  useLayoutEffect(() => {
+    ending.current = end;
+  });
+  useLayoutEffect(() => () => ending.current(false), []);
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
     const dx = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     const dy = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
     if (across ? !dx : !dy) return;
     e.preventDefault();
     e.stopPropagation();
+    end(false);
     const next = to(dx, dy, rect);
     if (!same(next, rect)) onSize(next);
   };
@@ -586,8 +594,9 @@ export function Resizer({
             tabIndex={-1}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
-            onPointerUp={end}
-            onPointerCancel={end}
+            onPointerUp={() => end(true)}
+            onPointerCancel={() => end(false)}
+            onLostPointerCapture={() => end(false)}
             className={cn(
               "relative size-3 touch-none rounded-control border border-primaryBlue bg-backgroundSecondary before:absolute before:content-['']",
               EDGE_CURSOR[edge],
@@ -607,8 +616,9 @@ export function Resizer({
             aria-valuenow={across ? rect.w : rect.h}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
-            onPointerUp={end}
-            onPointerCancel={end}
+            onPointerUp={() => end(true)}
+            onPointerCancel={() => end(false)}
+            onLostPointerCapture={() => end(false)}
             onKeyDown={onKeyDown}
             className={cn(
               "relative touch-none rounded-control border border-primaryBlue bg-primaryBlue before:absolute before:content-['']",

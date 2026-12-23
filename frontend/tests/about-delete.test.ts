@@ -110,7 +110,7 @@ test('a small block on the top row never puts its bar above the grid', () => {
 
 test('the trash clears the selection and delete keys remove the focused block', () => {
   const ed = src('shared-components/about/AboutEditor.tsx');
-  assert.match(ed, /const trash = \(id: string\) => \{\s*touch\(\(list\) => without\(list, id\)\);\s*setSel\(null\);\s*focusTo\.current = '';/);
+  assert.match(ed, /const trash = \(id: string\) => \{\s*letGo\(\);\s*touch\(\(list\) => without\(list, id\)\);\s*setSel\(null\);\s*focusTo\.current = '';/);
   assert.match(ed, /<BlockActions[\s\S]*?onRemove=\{\(\) => trash\(actBlock\.id\)\}/);
   assert.match(ed, /<BlockDock b=\{selBlock\}[\s\S]*?onRemove=\{\(\) => trash\(selBlock\.id\)\}/);
   assert.match(ed, /e\.key === 'Delete' \|\| e\.key === 'Backspace'\) && !e\.altKey && !e\.ctrlKey && !e\.metaKey && !e\.shiftKey && !modal && !sheet && !pick\)/);

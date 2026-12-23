@@ -420,3 +420,46 @@ test('an undo while a block is held leaves nothing of the change to save', async
   assert.deepEqual([desk.past.length, desk.future.length], [0, 1], 'undo is still lit, or redo is gone, after everything was undone');
   wholeWords('after an undo');
 });
+
+for (const lifted of [false, true])
+  test(`an undo with the mouse down ${lifted ? 'after' : 'before'} the block lifts leaves its box as tall as its words`, async () => {
+    await opened([tall(), small()]);
+    startsTaller();
+    await held('tall');
+    if (lifted) await until(() => !seen.cells.get('tall')!.on, 'a block held with the mouse lifts');
+    await key('tall', 'ArrowRight', { altKey: true, shiftKey: true });
+    await act(() => tell('keydown', { key: 'z', ctrlKey: true }));
+    await act(() => tell('pointerup', mouse(middle('tall').x, middle('tall').y)));
+    wholeWords('after an undo with the mouse down');
+    assert.equal(saved('tall').h, 3);
+    assert.deepEqual([desk.past.length, desk.future.length], [0, 1]);
+  });
+
+test('a key that moves a lifted block ends the drag, so there is one undo step', async () => {
+  await opened([tall(), small()]);
+  startsTaller();
+  const { row } = saved('small');
+  const { x, y } = middle('small');
+  await held('small');
+  await act(() => tell('pointermove', mouse(x + 8 * pitch(), y)));
+  await key('small', 'ArrowDown', { altKey: true });
+  await act(() => tell('pointerup', mouse(x + 8 * pitch(), y)));
+  assert.deepEqual([saved('small').col, saved('small').row], [1, row + 1], 'letting go drops the block after a key already moved it');
+  assert.equal(desk.past.length, 1);
+  wholeWords('after a key on a lifted block');
+});
+
+test('a redo with the mouse down brings the block back as tall as its words', async () => {
+  await opened([tall(), small()]);
+  startsTaller();
+  await held('tall');
+  await key('tall', 'ArrowLeft', { altKey: true, shiftKey: true });
+  const fitted = saved('tall').h;
+  assert.ok(fitted > 3, 'the block a person makes narrower is not saved as tall as its words');
+  await act(() => tell('keydown', { key: 'z', ctrlKey: true }));
+  await act(() => tell('keydown', { key: 'z', ctrlKey: true, shiftKey: true }));
+  await act(() => tell('pointerup', mouse(middle('tall').x, middle('tall').y)));
+  assert.deepEqual([saved('tall').w, saved('tall').h], [5, fitted]);
+  assert.deepEqual([desk.past.length, desk.future.length], [1, 0]);
+  wholeWords('after a redo with the mouse down');
+});
