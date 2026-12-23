@@ -8,6 +8,7 @@ import ts from 'typescript';
 
 import type { AboutBlock } from '../src/infra/about-blocks.ts';
 import { gapFor } from '../src/infra/about-blocks.ts';
+import type { CellHandlers } from '../src/shared-components/about/EditorCell.tsx';
 import type { DeskWatch } from '../src/infra/about-desk.ts';
 
 const BAR = 'import { createElement } from "react"; const bar = ({ editing, pending, onEdit, startRef, endRef, noteRef }) => { Object.assign(globalThis.seen, { edit: onEdit, pending }); return editing ? [createElement("div", { key: 1, ref: startRef }), createElement("div", { key: 2, ref: endRef }), createElement("div", { key: 3, ref: noteRef })] : null };';
@@ -20,7 +21,7 @@ const STUBS: Record<string, string> = {
   'about/PresetParts.tsx': 'export const splitSide = (name) => name; export const SplitPublish = ({ children }) => { globalThis.seen.button = children.props; return null };',
   'about/AboutPreview.tsx': 'export const AboutPreview = () => null;',
   'about/AboutSettings.tsx': 'export const AboutSettings = ({ onDensity }) => { Object.assign(globalThis.seen, { grid: onDensity }); return null };',
-  'about/EditorCell.tsx': 'export const EditorCell = ({ b, h }) => { Object.assign(globalThis.seen, { size: h.patch }); globalThis.seen.drawn.push(`${b.id} ${b.h}`); return null };',
+  'about/EditorCell.tsx': 'export const EditorCell = ({ b, h }) => { Object.assign(globalThis.seen, { size: h.patch, cell: h }); globalThis.seen.drawn.push(`${b.id} ${b.h}`); return null };',
   'shared-components/NoticeDialog.tsx': 'export const NoticeDialog = () => null; export const TextNotice = ({ text }) => { globalThis.seen.notice = text; return null };',
   'shared-components/Tooltip.tsx': 'export const Tooltip = ({ content, children }) => { if (typeof content === "string" && content.startsWith("not published")) globalThis.seen.notice = content; return children };',
   'shared-components/MenuButton.tsx': 'export const MenuButton = () => null;'
@@ -48,7 +49,7 @@ await import('./alias.ts');
 
 type Button = { disabled: boolean; 'aria-busy': boolean; onClick: (e: unknown) => void };
 const nothing = () => undefined;
-const seen = { phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null, drawn: [] as string[], grid: nothing as (to: 'small' | 'normal' | 'large') => void, size: nothing as (id: string, part: Partial<AboutBlock>) => void };
+const seen = { phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null, drawn: [] as string[], cell: null as CellHandlers | null, grid: nothing as (to: 'small' | 'normal' | 'large') => void, size: nothing as (id: string, part: Partial<AboutBlock>) => void };
 const turns = new Set<() => void>();
 const disk = new Map<string, string>();
 class Watcher {
@@ -296,4 +297,36 @@ test('a grid size change starts from the boxes as they are drawn, and saves them
   assert.equal(desk.past.length, 1);
   await rested();
   assert.deepEqual([sent.length, draft?.cols, draft?.blocks.map((b) => b.h).join()], [1, 32, heights()]);
+});
+
+const pressed = (key: string) => {
+  const at = {};
+  const e = { key, target: at, currentTarget: at, preventDefault: nothing, stopPropagation: nothing } as unknown as Parameters<CellHandlers['keyDown']>[0];
+  flushSync(() => seen.cell!.keyDown(e, desk.latest.current[1]!, true));
+};
+
+test('a block picked up and dropped in place makes no undo step, no edit and no save', async () => {
+  await opened(false);
+  pressed('m');
+  pressed('Enter');
+  await rested();
+  assert.deepEqual([desk.past.length, desk.changed, sent, kept()], [0, false, [], []]);
+  pressed('m');
+  pressed('ArrowDown');
+  pressed('Enter');
+  await rested();
+  assert.deepEqual([desk.past.length, desk.latest.current[1]!.row, sent.length], [1, 8, 1]);
+});
+
+test('Escape puts a picked up block down where it was', async () => {
+  await opened(false);
+  pressed('m');
+  pressed('ArrowDown');
+  pressed('Escape');
+  await rested();
+  assert.deepEqual([desk.past.length, desk.latest.current[1]!.row, sent], [0, 7, []]);
+  pressed('m');
+  pressed('Enter');
+  await settle();
+  assert.deepEqual([desk.past.length, desk.latest.current[1]!.row], [0, 7]);
 });

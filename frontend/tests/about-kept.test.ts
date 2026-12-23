@@ -342,7 +342,7 @@ test('discard goes to the published page of the moment the editor opened', async
   const { gridded } = await import('../src/infra/about-blocks.ts');
   const text = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutEditor.tsx'), 'utf8');
   const body = text.match(/const discard = \(\) => \{\n([\s\S]*?)\n {2}\};/)?.[1] ?? '';
-  const press = new Function('desk', 'live', 'gridded', 'apply', 'saveNow', 'record', 'keepSel', 'dropUploads', 'mine', `{${body}}`);
+  const press = new Function('desk', 'live', 'gridded', 'apply', 'saveNow', 'record', 'keepSel', 'dropUploads', 'mine', 'letGo', `{${body}}`);
   for (const waiting of [null, doc('a', 'draft')]) {
     const tab = await openTab();
     live = doc('a', 'old');
@@ -355,7 +355,7 @@ test('discard goes to the published page of the moment the editor opened', async
     await settle();
     const apply = (blocks: AboutBlock[], cols: number) => e.desk.edit(blocks, cols, true);
     const mine = { current: new Set(['new1']) };
-    press(e.desk, loaded, gridded, apply, {}, () => undefined, () => undefined, () => e.desk.dropUploads(), mine);
+    press(e.desk, loaded, gridded, apply, {}, () => undefined, () => undefined, () => e.desk.dropUploads(), mine, () => undefined);
     assert.equal(mine.current.size, 0);
     await wait(5);
     await settle();

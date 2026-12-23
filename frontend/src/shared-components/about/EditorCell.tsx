@@ -22,7 +22,7 @@ export type CellHandlers = {
   pitch: () => number;
   sizeTo: (id: string, r: Rect) => void;
   sizeFits: (id: string, r: Rect) => boolean;
-  sizeHeld: (id: string, held: boolean) => void;
+  sizeHeld: (id: string, stop: (() => void) | null) => void;
 };
 
 const NO_PATCH = () => undefined;
@@ -67,7 +67,7 @@ export const EditorCell = memo(function EditorCell({
   h: CellHandlers;
 }) {
   const room = roomW > 0 && roomH > 0;
-  const onHeld = (held: boolean) => h.sizeHeld(b.id, held);
+  const onHeld = (stop: (() => void) | null) => h.sizeHeld(b.id, stop);
   return (
     <div
       data-block={b.id}

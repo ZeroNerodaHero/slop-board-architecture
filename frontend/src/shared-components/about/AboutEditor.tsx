@@ -90,12 +90,13 @@ import { useSteadyWidth } from './useBarShift';
 import { usePressGuard } from './usePressGuard';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
-import { tapOpens } from './gesture';
+import { tapOpens, whileHeld } from './gesture';
 import { SplitPublish, splitSide } from './PresetParts';
 import { buzz, CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, KIND_ICON, MarkerLayer } from './GridParts';
 
 type Moving = { id: string; rect: Rect; bad: boolean; keys: boolean };
 type Press = { id: string; x: number; y: number; pointer: number; live: boolean; end: (commit: boolean) => void };
+const ENDS = ['pointerup', 'pointercancel', 'pointerdown'] as const;
 type Pick = { col: number; row: number; rect: Rect | null };
 type Paint = { rect: Rect; bad: boolean };
 
@@ -225,6 +226,14 @@ export function AboutEditor({
     setMovingState(m);
   }, []);
   const press = useRef<Press | null>(null);
+  const sizing = useRef<(() => void) | null>(null);
+  const late = useRef(false);
+  const letGo = () => {
+    sizing.current?.();
+    press.current?.end(false);
+    if (movingRef.current) setMoving(null);
+  };
+  useEffect(() => () => press.current?.end(false), []);
   const stray = useRef(Number.NEGATIVE_INFINITY);
   const dragged = useRef(Number.NEGATIVE_INFINITY);
   const [modal, setModal] = useState<string | null>(null);
@@ -309,6 +318,7 @@ export function AboutEditor({
 
   const keepSel = (list: AboutBlock[]) => setSel((s) => (s !== null && list.some((b) => b.id === s) ? s : (list[0]?.id ?? null)));
   const step = (way: 'undo' | 'redo') => {
+    letGo();
     const next = desk.step(way);
     if (!next) return;
     mine.current.clear();
@@ -367,7 +377,10 @@ export function AboutEditor({
     if (h !== undefined) setTaller((was) => asSaved(was, id));
     touch((list) => list.map((b) => (b.id === id ? { ...b, ...all, html: undefined } : b)), `patch:${id}:${Object.keys(part).sort().join()}`);
   };
-  const settle = (b: AboutBlock, to: Rect) => patch(b.id, to.w === b.w && to.h === b.h ? { col: to.col, row: to.row } : rectOf(to));
+  const settle = (b: AboutBlock, to: Rect) => {
+    if (to.w !== b.w || to.h !== b.h) patch(b.id, rectOf(to));
+    else if (to.col !== b.col || to.row !== b.row) patch(b.id, { col: to.col, row: to.row });
+  };
   useLayoutEffect(() => {
     placed.current = patch;
   });
@@ -404,6 +417,7 @@ export function AboutEditor({
     reveal.current = twin.id;
   };
   const remove = (id: string) => {
+    letGo();
     const order = readingOrder(blocks);
     const at = order.findIndex((b) => b.id === id);
     const next = order[at + 1]?.id ?? order[at - 1]?.id ?? null;
@@ -412,6 +426,7 @@ export function AboutEditor({
     focusTo.current = next ?? '';
   };
   const trash = (id: string) => {
+    letGo();
     touch((list) => without(list, id));
     setSel(null);
     focusTo.current = '';
@@ -421,6 +436,7 @@ export function AboutEditor({
     Object.keys(uploads.states).forEach(uploads.clear);
   };
   const discard = () => {
+    letGo();
     dropUploads();
     mine.current.clear();
     saveNow.current = true;
@@ -434,6 +450,7 @@ export function AboutEditor({
     const to = GRID_PRESETS[p];
     const from = latestCols.current;
     if (to === from) return;
+    letGo();
     switches.current += 1;
     const next = regridded(latest.current, drawn(), from, to);
     mine.current = new Set(next.fitted ? next.blocks.map((b) => b.id) : []);
@@ -444,6 +461,7 @@ export function AboutEditor({
   };
   const removeAll = () => {
     if (latest.current.length === 0) return;
+    letGo();
     saveNow.current = true;
     record();
     apply([]);
@@ -452,6 +470,7 @@ export function AboutEditor({
   const loadPreset = (i: number) => {
     const slot = presets[i];
     if (!slot) return;
+    letGo();
     const next = presetSnap(slot);
     dropUploads();
     mine.current.clear();
@@ -947,6 +966,15 @@ export function AboutEditor({
     setSay('dropped');
   };
 
+  const afterStop = (pointer: number) => {
+    const onNext = (ev: globalThis.PointerEvent) => {
+      if (ev.pointerId !== pointer) return;
+      if (ev.type !== 'pointerdown') dragged.current = ev.timeStamp;
+      for (const type of ENDS) window.removeEventListener(type, onNext, true);
+    };
+    for (const type of ENDS) window.addEventListener(type, onNext, true);
+  };
+
   const startMove = (e: PointerEvent<HTMLElement>, id: string) => {
     if (press.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -959,6 +987,7 @@ export function AboutEditor({
     const slow = e.pointerType !== 'touch';
     let timer: number | null = null;
     let frame = 0;
+    let up = false;
     const pressedAt = e.timeStamp;
     const longEnough = (at: number) => at - pressedAt >= LONG_PRESS;
     const footAt = (): Moving | null => {
@@ -1048,14 +1077,9 @@ export function AboutEditor({
     };
     const onUp = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== p.pointer) return;
+      up = true;
       if (p.live) dragged.current = ev.timeStamp;
       end(p.live && ev.type === 'pointerup');
-    };
-    const onKey = (ev: globalThis.KeyboardEvent) => {
-      if (ev.key !== 'Escape') return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      end(false);
     };
     const onTouch = (ev: TouchEvent) => {
       if (sole && ev.touches.length > 1) {
@@ -1067,18 +1091,19 @@ export function AboutEditor({
     const end = (commit: boolean) => {
       if (press.current !== p) return;
       press.current = null;
+      off();
+      if (p.live && !up) afterStop(p.pointer);
       if (timer !== null) window.clearTimeout(timer);
       window.cancelAnimationFrame(frame);
       setLifted(null);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
-      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('touchmove', onTouch);
       if (grid.hasPointerCapture(p.pointer)) grid.releasePointerCapture(p.pointer);
       const m = movingRef.current;
       setMoving(null);
-      if (mine.current.size > 0) setRefit((n) => n + 1);
+      if (late.current) setRefit((n) => n + 1);
       if (!p.live || !m) return;
       if (!commit) {
         setSay('move cancelled');
@@ -1097,10 +1122,10 @@ export function AboutEditor({
     };
     const p: Press = { id, x: e.clientX, y: e.clientY, pointer: e.pointerId, live: false, end };
     press.current = p;
+    const off = whileHeld(p.pointer, () => end(false));
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
-    window.addEventListener('keydown', onKey, true);
     window.addEventListener('touchmove', onTouch, { passive: false });
     if (held || slow) timer = window.setTimeout(lift, LONG_PRESS);
   };
@@ -1130,6 +1155,13 @@ export function AboutEditor({
   });
 
   useLayoutEffect(() => {
+    if (!movingRef.current?.keys) return;
+    setMoving(null);
+    setSay('move cancelled');
+  }, [width, setMoving]);
+
+  useLayoutEffect(() => {
+    late.current = Boolean(press.current);
     if (width === 0 || resizing || movingRef.current || press.current) return;
     const g = gridRef.current;
     if (!g) return;
@@ -1182,6 +1214,7 @@ export function AboutEditor({
     all[all.indexOf(from) + by]?.focus();
   };
   const openModal = (id: string) => {
+    letGo();
     setSel(id);
     setModal(id);
   };
@@ -1193,14 +1226,15 @@ export function AboutEditor({
 
   const cellKey = (e: KeyboardEvent<HTMLDivElement>, b: AboutBlock, on: boolean) => {
     if (e.target !== e.currentTarget) return;
-    if (e.key === 'Escape' && on) {
+    const step = ARROWS[e.key];
+    const cur = movingRef.current;
+    const picked = cur !== null && cur.keys && cur.id === b.id;
+    if (e.key === 'Escape' && on && !picked) {
       e.preventDefault();
       setSel(null);
       return;
     }
-    const step = ARROWS[e.key];
-    const cur = movingRef.current;
-    if ((cur && cur.keys && cur.id === b.id) || e.key === 'm' || (step && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey)) {
+    if (picked || e.key === 'm' || (step && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey)) {
       gripKey(e, b);
       return;
     }
@@ -1251,9 +1285,10 @@ export function AboutEditor({
     drawKnock(svgRef.current, id, r, geoRef.current);
   };
   const sizeFits = (id: string, r: Rect) => fitsIn(occOf(), r, id);
-  const sizeHeld = (id: string, held: boolean) => {
-    setResizing(held);
-    showPill(id, held);
+  const sizeHeld = (id: string, stop: (() => void) | null) => {
+    sizing.current = stop;
+    setResizing(stop !== null);
+    showPill(id, stop !== null);
   };
   const handlers: CellHandlers = {
     startMove,
