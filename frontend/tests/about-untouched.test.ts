@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { after, afterEach, beforeEach, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import ts from 'typescript';
+
+import type { AboutBlock } from '../src/infra/about-blocks.ts';
+import { gapFor } from '../src/infra/about-blocks.ts';
+import type { DeskWatch } from '../src/infra/about-desk.ts';
+
+const BAR = 'import { createElement } from "react"; const bar = ({ editing, pending, onEdit, startRef, endRef, noteRef }) => { Object.assign(globalThis.seen, { edit: onEdit, pending }); return editing ? [createElement("div", { key: 1, ref: startRef }), createElement("div", { key: 2, ref: endRef }), createElement("div", { key: 3, ref: noteRef })] : null };';
+const STUBS: Record<string, string> = {
+  'profile/PhoneProfile.tsx': 'export const PhoneProfileLoading = () => null; export const ProfileEmpty = () => null; export const PhoneProfile = ({ children }) => children;',
+  'profile/PhoneProfileBar.tsx': `${BAR} export const PhoneProfileBar = bar;`,
+  'profile/ProfileHeader.tsx': `${BAR} export const ProfileHeader = bar;`,
+  'shared-components/PageFrame.tsx': 'import { createElement, Fragment } from "react"; export const PageFrame = ({ phoneBar, deskBar, children }) => createElement(Fragment, null, globalThis.seen.phone ? phoneBar : deskBar, children);',
+  'about/PageView.tsx': 'export const PageView = ({ blocks }) => { globalThis.seen.page = blocks.map((b) => b.id).join(); return null };',
+  'about/PresetParts.tsx': 'export const splitSide = (name) => name; export const SplitPublish = ({ children }) => { globalThis.seen.button = children.props; return null };',
+  'about/AboutPreview.tsx': 'export const AboutPreview = () => null;',
+  'about/AboutSettings.tsx': 'export const AboutSettings = () => null;',
+  'about/EditorCell.tsx': 'export const EditorCell = ({ b, h }) => { Object.assign(globalThis.seen, { size: h.patch }); globalThis.seen.drawn.push(`${b.id} ${b.h}`); return null };',
+  'shared-components/NoticeDialog.tsx': 'export const NoticeDialog = () => null; export const TextNotice = ({ text }) => { globalThis.seen.notice = text; return null };',
+  'shared-components/Tooltip.tsx': 'export const Tooltip = ({ content, children }) => { if (typeof content === "string" && content.startsWith("not published")) globalThis.seen.notice = content; return children };',
+  'shared-components/MenuButton.tsx': 'export const MenuButton = () => null;'
+};
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.endsWith('/shared-components/About')) return next(`${specifier}.tsx`, context);
+    if (!/^\.{1,2}\//.test(specifier) || !context.parentURL?.includes('/src/') || /\.\w+$/.test(specifier)) return next(specifier, context);
+    try {
+      return next(`${specifier}.ts`, context);
+    } catch {
+      return next(`${specifier}.tsx`, context);
+    }
+  },
+  load(url, context, next) {
+    const stub = Object.keys(STUBS).find((end) => url.endsWith(`/${end}`));
+    if (stub) return { format: 'module', source: STUBS[stub]!, shortCircuit: true };
+    if (!url.endsWith('.tsx')) return next(url, context);
+    const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext };
+    return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true };
+  }
+});
+await import('./alias.ts');
+
+type Button = { disabled: boolean; 'aria-busy': boolean; onClick: (e: unknown) => void };
+const nothing = () => undefined;
+const seen = { phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null, drawn: [] as string[], size: nothing as (id: string, part: Partial<AboutBlock>) => void };
+const turns = new Set<() => void>();
+const disk = new Map<string, string>();
+class Watcher {
+  observe = nothing;
+  unobserve = nothing;
+  disconnect = nothing;
+}
+class Box {}
+const WORDS = 200;
+let centered = false;
+const GRID = 563;
+const boxOf = (id: string) => ({
+  style: { height: '' },
+  get clientHeight() {
+    const h = Number(seen.drawn.findLast((line) => line.startsWith(`${id} `))?.split(' ')[1]);
+    return parseFloat(this.style.height) || (h * (GRID + gapFor(16))) / 16 - gapFor(16);
+  },
+  get scrollHeight() {
+    const over = WORDS - this.clientHeight;
+    return this.clientHeight + (over <= 0 ? 0 : centered ? over / 2 : over);
+  }
+});
+const boxes: Record<string, ReturnType<typeof boxOf>> = { one: boxOf('one'), two: boxOf('two') };
+const cell = { scrollIntoView: () => undefined };
+const nodeOf = (name: string): Record<string, unknown> =>
+  Object.assign(new Box(), {
+    nodeType: 1,
+    nodeName: name.toUpperCase(),
+    tagName: name.toUpperCase(),
+    namespaceURI: 'http://www.w3.org/1999/xhtml',
+    ownerDocument: page,
+    style: { setProperty: nothing, removeProperty: nothing },
+    dataset: {},
+    textContent: '',
+    ...Object.fromEntries(['focus', 'scrollTo', 'addEventListener', 'removeEventListener', 'setAttribute', 'removeAttribute', 'appendChild', 'insertBefore', 'removeChild'].map((what) => [what, nothing])),
+    querySelector: (what: string) => (what.endsWith('[data-fit]') ? boxes[what.split('"')[1]!] : what.startsWith('[data-block=') && !what.includes('>') ? cell : null),
+    querySelectorAll: () => [],
+    contains: () => false,
+    hasAttribute: () => false,
+    getBoundingClientRect: () => ({ top: 0, left: 0, width: GRID, height: 0 })
+  });
+const page: Record<string, unknown> = {
+  nodeType: 9,
+  nodeName: '#document',
+  addEventListener: nothing,
+  removeEventListener: nothing,
+  activeElement: null,
+  createElement: (name: string) => nodeOf(name),
+  createElementNS: (_: string, name: string) => nodeOf(name),
+  createTextNode: () => ({ nodeType: 3, ownerDocument: page }),
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  getElementById: () => null,
+  visibilityState: 'visible'
+};
+Object.assign(page, { documentElement: { ...nodeOf('html'), classList: { toggle: nothing, add: nothing, remove: nothing } }, body: nodeOf('body') });
+Object.assign(globalThis, {
+  seen,
+  window: globalThis,
+  document: page,
+  localStorage: {
+    get length() {
+      return disk.size;
+    },
+    key: (i: number) => [...disk.keys()][i] ?? null,
+    getItem: (key: string) => disk.get(key) ?? null,
+    setItem: (key: string, value: string) => void disk.set(key, value),
+    removeItem: (key: string) => void disk.delete(key)
+  },
+  location: new URL('http://localhost/'),
+  CSS: { escape: (text: string) => text },
+  getComputedStyle: () => ({ overflowY: '' }),
+  HTMLIFrameElement: class {},
+  HTMLElement: Box,
+  Element: Box,
+  MutationObserver: Watcher,
+  ResizeObserver: Watcher,
+  IntersectionObserver: Watcher,
+  matchMedia: (query: string) => ({
+    get matches() {
+      return query.includes('767.98') && seen.phone;
+    },
+    addEventListener: (_: string, run: () => void) => void turns.add(run),
+    removeEventListener: (_: string, run: () => void) => void turns.delete(run)
+  }),
+  addEventListener: nothing,
+  removeEventListener: nothing,
+  dispatchEvent: nothing,
+  scrollY: 0,
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame: nothing
+});
+
+type Doc = { cols: number; blocks: AboutBlock[] };
+const block = (id: string, row: number) =>
+  ({ id, kind: 'text', col: 1, row, w: 4, h: 2, phone: 'full', fill: 'none', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'top', pad: 1, href: '', title: '', sub: '', md: id, file: 0, bg: 0 }) as unknown as AboutBlock;
+const doc = (...ids: string[]): Doc => ({ cols: 16, blocks: ids.map((id, i) => block(id, 1 + i * 6)) });
+let live = doc('one', 'two');
+let draft: Doc | null = null;
+let sent: string[] = [];
+const says = (body: unknown, status = 200) => Response.json(body, { status });
+const pageOf = (d: Doc) => ({ ...d, avatar: null, joined: null, followers: 1, socials: { layout: 'row', size: 'medium', links: [] } });
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const { pathname } = new URL(String(input instanceof Request ? input.url : input), 'http://localhost/');
+  const method = init?.method ?? 'GET';
+  if (pathname === '/api/me') return says({ id: 'id-ann', name: 'ann' });
+  if (pathname.endsWith('/presets')) return says({ slots: [null, null, null] });
+  if (method !== 'GET') sent.push(pathname);
+  if (method === 'PUT') draft = JSON.parse(String(init?.body)) as Doc;
+  if (method === 'PUT' || pathname.endsWith('/draft')) return says({ ...pageOf(draft ?? live), changed: draft !== null });
+  if (pathname.endsWith('/about-blocks')) return says(pageOf(live));
+  if (pathname.startsWith('/api/users/')) return says({ name: 'ann', followers: 1, presence: 'offline', verified: true, avatar: null, following: false });
+  return says({});
+}) as typeof fetch;
+
+const { Provider } = await import('jotai');
+const { createElement } = await import('react');
+const { flushSync } = await import('react-dom');
+const { createRoot } = await import('react-dom/client');
+const { MemoryRouter, Route, Routes } = await import('react-router-dom');
+const { meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
+const { store } = await import('../src/infra/store.ts');
+const { AboutDesk, SAVE_WAIT_MS } = await import('../src/infra/about-desk.ts');
+const { ProfilePage } = await import('../src/app/profile/ProfilePage.tsx');
+await import('../src/shared-components/about/AboutEditor.tsx');
+
+let desk: InstanceType<typeof AboutDesk>;
+let watch: DeskWatch | null = null;
+AboutDesk.prototype.open = new Proxy(AboutDesk.prototype.open, {
+  apply: (open, on: typeof desk, args: Parameters<typeof open>) => {
+    desk = on;
+    watch = args[0];
+    return open.apply(on, args);
+  }
+});
+
+const settle = async () => {
+  for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done));
+};
+const until = async (ready: () => boolean, what: string) => {
+  for (const end = Date.now() + 10_000; !ready() && Date.now() < end; ) await new Promise((done) => setImmediate(done));
+  assert.ok(ready(), `never: ${what}`);
+};
+const opened = async (phone: boolean) => {
+  seen.phone = phone;
+  const root = createRoot(nodeOf('div') as unknown as Element);
+  const route = createElement(Route, { path: '/profile/:name', element: createElement(ProfilePage) });
+  flushSync(() => root.render(createElement(Provider, { store }, createElement(MemoryRouter, { initialEntries: ['/profile/ann'] }, createElement(Routes, null, route)))));
+  cleanups.push(() => flushSync(() => root.unmount()));
+  await until(() => seen.page === 'one,two', 'the page shows');
+  seen.edit();
+  await until(() => seen.button !== null, 'the editor opens');
+  await settle();
+};
+const rested = () => new Promise((done) => setTimeout(done, SAVE_WAIT_MS + 200));
+const kept = () => [...disk.keys()].filter((key) => key.startsWith('about-kept:id-ann'));
+const heights = () => desk.latest.current.map((b) => b.h).join();
+const cleanups: (() => void)[] = [];
+
+beforeEach(() => {
+  live = doc('one', 'two');
+  draft = null;
+  sent = [];
+  disk.clear();
+  Object.assign(seen, { page: '', notice: '', pending: false, button: null, drawn: [] });
+  centered = false;
+  store.set(meAtom, 'ann');
+  store.set(myIdAtom, 'id-ann');
+});
+afterEach(async () => {
+  cleanups.splice(0).forEach((run) => run());
+  await settle();
+});
+after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref());
+
+for (const [where, phone] of [
+  ['a computer', false],
+  ['a phone', true]
+] as const) {
+  test(`on ${where}, words that do not fit make no edit and no save when nobody touches anything`, async () => {
+    await opened(phone);
+    await rested();
+    assert.deepEqual([heights(), desk.past.length, desk.changed, sent, kept()], ['2,2', 0, false, [], []]);
+  });
+
+  test(`on ${where}, an undo brings back the page and nothing edits it again`, async () => {
+    await opened(phone);
+    desk.remember(true);
+    flushSync(() => desk.edit(desk.latest.current.map((b) => (b.id === 'two' ? { ...b, row: 9 } : b)), 16, true));
+    await rested();
+    assert.deepEqual([sent.length, heights()], [1, '2,2']);
+    const back = desk.step('undo')!;
+    flushSync(() => desk.edit(back.blocks, back.cols, true));
+    await rested();
+    assert.deepEqual([sent.length, heights(), desk.past.length], [2, '2,2', 0]);
+  });
+}
+
+test('the block a person changes is saved taller in the same step, the other one is not', async () => {
+  await opened(false);
+  flushSync(() => watch!.place('two', { file: 3 }));
+  await settle();
+  const [one, two] = desk.latest.current;
+  assert.equal(one!.h, 2);
+  assert.ok(two!.h > 2);
+  assert.equal(desk.past.length, 1);
+  await rested();
+  assert.equal(sent.length, 1);
+  assert.deepEqual(draft?.blocks.map((b) => b.h), [2, two!.h]);
+});
+
+test('words centered in their box are drawn as tall as words that start at the top', async () => {
+  await opened(false);
+  const top = seen.drawn.at(-1);
+  cleanups.splice(0).forEach((run) => run());
+  await settle();
+  Object.assign(seen, { page: '', button: null, drawn: [] });
+  centered = true;
+  await opened(false);
+  assert.match(top!, /^two (?!2$)/);
+  assert.equal(seen.drawn.at(-1), top);
+});
+
+test('a box drawn taller that is made too small is drawn at that size before it grows back', async () => {
+  await opened(false);
+  const full = seen.drawn.at(-1)!;
+  seen.drawn = [];
+  flushSync(() => seen.size('two', { col: 1, row: 7, w: 4, h: 3 }));
+  await settle();
+  const two = seen.drawn.filter((line) => line.startsWith('two'));
+  assert.deepEqual([two[0], two.at(-1)], ['two 3', full]);
+  assert.equal(`two ${desk.latest.current[1]!.h}`, full);
+  assert.equal(desk.past.length, 1);
+});
