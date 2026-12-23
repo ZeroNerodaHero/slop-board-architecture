@@ -125,7 +125,7 @@ export class AboutDesk {
   private unanswered = false;
   private liveReads = 0;
 
-  constructor(name: string, draft: AboutPage, live: AboutPage, kept?: KeptEdit) {
+  constructor(name: string, draft: AboutPage, live: AboutPage, kept?: KeptEdit, sent: string[] = kept?.sent ?? []) {
     this.name = name;
     this.pcols = draft.pcols;
     this.changed = Boolean(draft.changed);
@@ -136,11 +136,11 @@ export class AboutDesk {
     const cols = colsOf((kept ?? draft).cols);
     this.latestCols = { current: cols };
     this.latest = { current: gridded((kept ?? draft).blocks, cols) };
+    this.sent = sent.slice(sent.indexOf(this.base) + 1);
     if (!newest.get(name)?.watch) newest.set(name, this);
     this.from = kept && { by: kept.by, at: kept.at };
     if (!kept) return;
     this.editedAt = kept.at;
-    this.sent = kept.sent.slice(kept.sent.indexOf(this.base) + 1);
     this.whole = kept.whole;
     this.prints = [...kept.prints, ...this.prints].slice(-SENT_MAX);
     this.changed = true;
@@ -542,6 +542,10 @@ export class AboutDesk {
     return this.own() && !this.passed && (this.sending || this.unsaved);
   }
 
+  loose(): boolean {
+    return this.own() && this.sending && !this.stored;
+  }
+
   private leave(): void {
     if (!this.mine()) return this.setAside();
     if (this.dirty || (this.unsaved && !this.sending)) void this.put(false, this.away);
@@ -644,6 +648,8 @@ export function openDesk(name: string, wanted?: () => boolean): Promise<AboutDes
   return read;
 }
 
+const madeOf = (copies: KeptEdit[]) => JSON.stringify(copies, (key, value: unknown) => (key === 'at' ? undefined : value));
+
 async function readDesk(name: string, wanted: () => boolean = () => true): Promise<AboutDesk> {
   const check = () => {
     if (!wanted()) throw new Error('left');
@@ -653,7 +659,9 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   if (idOfThisLogin() === null) await Promise.race([refreshMeInfo(), new Promise((done) => setTimeout(done, anyKept() ? KEPT_ID_WAIT_MS : ID_WAIT_MS))]);
   const id = store.get(meAtom) === name ? idOfThisLogin() : null;
   if (id === null && store.get(meAtom) === name && anyKept()) throw new Error('could not open the editor');
-  const had = id !== null && keptOf(id, name).length > 0;
+  const before = id === null ? [] : keptOf(id, name);
+  const running = lines.has(name);
+  const loose = newest.get(name)?.loose() === true;
   const [draft, live] = await Promise.all([api.aboutDraft(name), api.aboutBlocks(name)]);
   check();
   if (id !== null && draft.owner && draft.owner !== id) {
@@ -664,8 +672,12 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   }
   const mine = store.get(meAtom) === name;
   const kept = id !== null && mine && idOfThisLogin() === id ? keptOf(id, name) : [];
-  if (had && kept.length === 0 && mine) return readDesk(name, wanted);
+  const moved = madeOf(kept) !== madeOf(before);
+  const late = running || lines.has(name);
+  const fits = kept[0] ? foundIn(kept[0], draft) !== 'newer' : !moved && !loose;
+  if (mine && !fits && (moved || late)) return readDesk(name, wanted);
   const ours = kept.find((edit) => foundIn(edit, draft) === 'ours');
+  const same = kept.find((edit) => foundIn(edit, draft) === 'same');
   dropCopies(kept.filter((edit) => edit !== ours && (!ours || edit.base.startsWith(PRINT))));
-  return new AboutDesk(name, draft, live, ours);
+  return new AboutDesk(name, draft, live, ours, (ours ?? same)?.sent);
 }
