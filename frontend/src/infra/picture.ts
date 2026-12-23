@@ -1,6 +1,7 @@
 import { isAnimatedFile } from './animated.ts';
 import { EMOTE_SIDE } from './emote-text.ts';
 import { isHeic } from './heic.ts';
+import { type TurnedWebp, turnedWebp, turnTransform } from './webp-turn.ts';
 
 export interface Rect {
   x: number;
@@ -291,7 +292,30 @@ async function viaHeic(file: Blob): Promise<ImageBitmap> {
   return createImageBitmap(new ImageData(pixels.data, pixels.width, pixels.height));
 }
 
+async function openTurned(file: Blob, { turn, width, height, plain }: TurnedWebp): Promise<ImageBitmap> {
+  const swaps = turn > 4;
+  const tells = swaps && width !== height;
+  const picture = await createImageBitmap(tells ? file : plain);
+  if (tells && picture.width === height) return picture;
+  const canvas = document.createElement('canvas');
+  try {
+    canvas.width = swaps ? picture.height : picture.width;
+    canvas.height = swaps ? picture.width : picture.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('out of memory for that picture');
+    ctx.setTransform(...turnTransform(turn, picture.width, picture.height));
+    ctx.drawImage(picture, 0, 0);
+    return await createImageBitmap(canvas);
+  } finally {
+    picture.close();
+    releaseCanvas(canvas);
+  }
+}
+
 export async function openPicture(file: Blob): Promise<ImageBitmap> {
+  const turned = await turnedWebp(file).catch(() => null);
+  const upright = turned && (await openTurned(file, turned).catch(() => null));
+  if (upright) return upright;
   const native = await createImageBitmap(file).catch(() => null);
   if (native) return native;
   const heic = await isHeic(file).catch(() => false);
@@ -422,5 +446,6 @@ export async function fitPicture(file: Blob, max: number): Promise<Blob> {
     if (file.size > max) throw new Error(`that animation is too big. ${kb(max)} at most`);
     return file;
   }
-  return shrinkPicture(file, max, (f) => KEPT_TYPES.includes(f.type));
+  const turned = await turnedWebp(file).catch(() => null);
+  return shrinkPicture(file, max, (f) => !turned && KEPT_TYPES.includes(f.type));
 }

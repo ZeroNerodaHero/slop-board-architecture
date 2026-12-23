@@ -96,11 +96,12 @@ pub(crate) async fn prepare(body: Bytes) -> Result<pictures::Stored, ApiError> {
 fn still_webp(body: &[u8]) -> Result<Result<pictures::Stored, ()>, &'static str> {
     let format = pictures::format_of(body).ok_or(pictures::NOT_A_PICTURE)?;
     let img = pictures::decode_still(body, format)?;
-    if format == pictures::Format::WebP && body.len() <= MAX_BYTES {
+    let turned = pictures::is_turned_webp(body);
+    if format == pictures::Format::WebP && !turned && body.len() <= MAX_BYTES {
         return Ok(Ok(pictures::Stored { bytes: pictures::bare_webp(body), animated: false }));
     }
     for quality in STILL_QUALITIES {
-        let bytes = pictures::encode_still_at(&img, quality)?;
+        let bytes = if turned { pictures::encode_upright(&img, body, quality)? } else { pictures::encode_still_at(&img, quality)? };
         if fits_stored(bytes.len()) {
             return Ok(Ok(pictures::Stored { bytes, animated: false }));
         }
@@ -534,6 +535,16 @@ mod tests {
         let img = image::DynamicImage::new_rgb8(64, 48);
         let webp = pictures::encode_still(&img).unwrap();
         assert_eq!(still_webp(&webp).unwrap().unwrap().bytes, webp);
+    }
+
+    #[test]
+    fn a_turned_webp_still_is_sent_back_upright() {
+        for (orientation, size) in [(1, (80, 40)), (3, (80, 40)), (6, (40, 80)), (8, (40, 80))] {
+            let sent = pictures::tests::noted_webp(orientation, 80, 40);
+            let stored = still_webp(&sent).unwrap().unwrap().bytes;
+            assert_eq!(pictures::dimensions(&stored), Some(size), "orientation {orientation}");
+            assert!(!stored.windows(4).any(|c| c == b"EXIF"), "orientation {orientation}");
+        }
     }
 
     #[test]

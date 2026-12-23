@@ -184,7 +184,11 @@ for a banner) and keeps every frame. A still still goes through the crop dialog 
 libwebp through `libwebp-sys`, built into the api binary, so the image needs no new package).
 A still is decoded (EXIF rotation applied) and encoded lossy at quality 82, with alpha only when
 it has see-through pixels; a still that is already a webp and needs no resizing keeps its pixels as
-sent, without its EXIF, XMP and unknown parts (`pictures::bare_webp`; only a rotation is kept).
+sent, without its EXIF, XMP and unknown parts (`pictures::bare_webp`). Chrome ignores a rotation
+note in a webp, so a still webp with one is decoded, turned and encoded again without the note, its
+colour profile kept (`pictures::encode_upright`). The page turns such a file itself where it draws
+it: the crop dialog, a chat picture over 1 MB, an about-page picture (`frontend/src/infra/webp-turn.ts`).
+An animated webp keeps its frames and its rotation note, so a turned one still lies on its side in Chrome.
 An animation is decoded frame by frame and encoded as an animated webp at quality 75, every frame
 kept with its timing (a GIF delay under 20 ms plays as 100 ms, as browsers do), looping forever;
 an animated webp that needs no resizing is kept the same way. Chat animations are shrunk to fit
