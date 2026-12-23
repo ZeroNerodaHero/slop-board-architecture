@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
 
 import { store } from '@/infra/store';
+import { storedAtom } from '@/infra/stored-atom';
 
 export type UserTab = 'profile' | 'groups' | 'security' | 'notifications' | 'appearance' | 'chat' | 'voice' | 'sidebar' | 'advanced';
 export const USER_TABS: readonly UserTab[] = ['profile', 'groups', 'security', 'notifications', 'appearance', 'chat', 'voice', 'sidebar', 'advanced'];
@@ -17,7 +17,7 @@ export function tabsFor(mobile: boolean): readonly UserTab[] {
 
 export const userModalOpenAtom = atom(false);
 
-const storedUserTabAtom = atomWithStorage<unknown>('settings.userTab.v1', DEFAULT_TAB, undefined, { getOnInit: true });
+const storedUserTabAtom = storedAtom<unknown>('settings.userTab.v1', DEFAULT_TAB);
 export const userTabAtom = atom((get) => {
   const tab = get(storedUserTabAtom);
   if (tab === 'stats') return 'profile';

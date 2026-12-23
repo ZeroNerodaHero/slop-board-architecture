@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
 
 import { store } from '@/infra/store';
+import { storedAtom } from '@/infra/stored-atom';
 
 export interface VoiceCall {
   phase: 'idle' | 'joining' | 'connected' | 'failed';
@@ -31,7 +31,7 @@ export interface HeardLevel {
 export const HEARD_DEFAULT: HeardLevel = { volume: 100, muted: false };
 export const HEARD_MAX = 200;
 
-const storedHeardAtom = atomWithStorage<unknown>('voice.heard', {}, undefined, { getOnInit: true });
+const storedHeardAtom = storedAtom<unknown>('voice.heard', {});
 
 export const voiceHeardAtom = atom((get) => {
   const kept = get(storedHeardAtom);

@@ -1,11 +1,11 @@
 import { atom } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
 
 import { api, cleanSearch, type Followed, isMissingPage, messageOf, nameMatches, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, type UserCard } from '@/infra/api';
 import { loadMe, meAtom, onViewerChange } from '@/infra/atoms/auth-atoms';
 import { PRESENCE_RANK } from '@/infra/atoms/presence-atoms';
 import { isValidName } from '@/infra/names';
 import { store } from '@/infra/store';
+import { storedAtom } from '@/infra/stored-atom';
 
 const loginFollowingAtom = atom<Followed[] | undefined>(undefined);
 export const followingAtom = atom((get) => {
@@ -254,7 +254,7 @@ interface GuestFollow {
   at: string;
 }
 
-const storedGuestFollowsAtom = atomWithStorage<unknown>('follows', [], undefined, { getOnInit: true });
+const storedGuestFollowsAtom = storedAtom<unknown>('follows', []);
 const guestFollowsAtom = atom((get) => validGuestFollows(get(storedGuestFollowsAtom)));
 
 function validGuestFollows(raw: unknown): GuestFollow[] {

@@ -375,6 +375,14 @@ words of theirs if they gave any. The api checks every field at the door; the pa
 again before it draws, whoever wrote the row (about.md's rule), and reads a kind it does not
 know as `web`, so a link saved through a newer api still shows. Pure: no atoms, no dom.
 
+## `stored-atom.ts`
+
+`storedAtom(key, initial)` is the one way to keep a setting in localstorage. When the browser
+refuses a write (storage full, or blocked), the setting still changes and holds its value in
+memory until the page is closed, also when the part that shows it goes away and comes back. The
+next write that works stores it again, and a value another tab stored in the meantime wins.
+`tests/storage-full.test.ts` fails when a file uses `atomWithStorage` without it.
+
 ## `tab-return.ts`
 
 When a return to the tab asks again for a list that rarely changes. Trending groups and site news
