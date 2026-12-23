@@ -4356,7 +4356,7 @@ mod tests {
     }
 
     async fn talker(pool: &PgPool, server: &str, tag: &str) -> (Uuid, String) {
-        let name = format!("{tag}{}{}", std::process::id(), rand::random::<u16>());
+        let name = format!("{tag}{}{}", std::process::id(), rand::random::<u32>());
         let id = crate::auth::tests::row(pool, &name, Some("h")).await;
         sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&name).bind(server).bind(id).execute(pool).await.unwrap();
         (id, cookie_of(pool, id, &name).await)
@@ -4473,8 +4473,13 @@ mod tests {
         }
 
         async fn close(self) {
+            self.close_with(&[]).await;
+        }
+
+        async fn close_with(self, users: &[Uuid]) {
+            let users = [users, &[self.user]].concat();
             sqlx::query("DELETE FROM groups WHERE name = $1").bind(&self.server).execute(&self.rig.pool).await.unwrap();
-            sqlx::query("DELETE FROM users WHERE id = $1").bind(self.user).execute(&self.rig.pool).await.unwrap();
+            sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(users).execute(&self.rig.pool).await.unwrap();
         }
     }
 
@@ -4595,8 +4600,7 @@ mod tests {
             if !rows.is_empty() || reads != <[Vec<String>; 4]>::default() {
                 wrong.push(format!("deleted by its author {by_author}: kept in {rows:?}, read as {reads:?}"));
             }
-            desk.gone(&[author]).await;
-            desk.close().await;
+            desk.close_with(&[author]).await;
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
@@ -4737,10 +4741,6 @@ mod tests {
     impl Desk {
         async fn inbox(&self, user: Uuid) -> Vec<(String, String)> {
             sqlx::query_as("SELECT channel, text FROM notifications WHERE user_id = $1 AND kind = 'chat' AND read_at IS NULL ORDER BY id").bind(user).fetch_all(&self.rig.pool).await.unwrap()
-        }
-
-        async fn gone(&self, users: &[Uuid]) {
-            sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(users).execute(&self.rig.pool).await.unwrap();
         }
 
         async fn picture(&self) -> Uuid {
@@ -5019,8 +5019,7 @@ mod tests {
         assert_eq!(inbox.len(), 1, "one unread row an inbox: {inbox:?}");
         assert_eq!(inbox[0].0, desk.room("calm"));
         assert_eq!(desk.shown("calm").await, ["second", "third"]);
-        desk.gone(&[reader]).await;
-        desk.close().await;
+        desk.close_with(&[reader]).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -5055,8 +5054,7 @@ mod tests {
         assert!(free, "inbox rows that wait took every connection");
         assert!(waited, "a line's inbox rows wait for those of the line before");
         assert_eq!(desk.inbox(reader).await, [(desk.room("busy"), "line 11".to_owned())]);
-        desk.gone(&[reader]).await;
-        desk.close().await;
+        desk.close_with(&[reader]).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -5192,8 +5190,7 @@ mod tests {
         kept.sort();
         sent.sort();
         assert_eq!(kept, sent, "each line once");
-        desk.gone(&people.iter().map(|p| p.0).collect::<Vec<_>>()).await;
-        desk.close().await;
+        desk.close_with(&people.iter().map(|p| p.0).collect::<Vec<_>>()).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
