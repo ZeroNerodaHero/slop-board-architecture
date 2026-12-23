@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
@@ -121,6 +122,34 @@ struct DraftBody {
     blocks: Vec<Block>,
     cols: i64,
     pcols: Option<i64>,
+    #[serde(default)]
+    stamp: Option<String>,
+    #[serde(default)]
+    over: Option<Vec<String>>,
+}
+
+#[derive(Default)]
+struct Turn {
+    stamp: Option<String>,
+    over: Option<Vec<String>>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Place {
+    Next,
+    Stored,
+    Moved,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Version {
+    stamp: String,
+    age_ms: i64,
+}
+
+enum Saved {
+    Done(Box<Loaded>, Stale),
+    Moved(Version),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -732,27 +761,44 @@ struct Loaded {
     socials: Value,
     joined: Option<DateTime<Utc>>,
     avatar: Option<i64>,
+    version: Option<Version>,
 }
 
-type LoadRow = (uuid::Uuid, Option<Value>, Option<Value>, Value, Option<DateTime<Utc>>, Option<i64>);
+type LoadRow = (uuid::Uuid, Option<Value>, Option<Value>, Value, Option<DateTime<Utc>>, Option<i64>, Option<String>, Option<i64>);
+
+const PUT_DRAFT: &str = "UPDATE users SET about_draft = $2, updated_at = now(), about_stamp = $3, about_stamp_at = clock_timestamp(),
+        about_stamp_of = md5(id::text || chr(31) || coalesce($2::jsonb::text, '') || chr(31) || coalesce(about_published::text, ''))
+     WHERE name = $1";
+
+const PUBLISH: &str = "UPDATE users SET about_published = $2, about_draft = NULL, updated_at = now(), about_stamp = $3, about_stamp_at = clock_timestamp(),
+        about_stamp_of = md5(id::text || chr(31) || chr(31) || coalesce($2::jsonb::text, ''))
+     WHERE name = $1";
+
+const STAMP_LEN: std::ops::RangeInclusive<usize> = 8..=64;
+const OVER_MAX: usize = 64;
 
 async fn files_for(conn: &mut PgConnection, name: &str) -> Result<Files, ApiError> {
     let files: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, kind, mime FROM about_files WHERE name = $1").bind(name).fetch_all(&mut *conn).await?;
     Ok(files.into_iter().map(|(id, kind, mime)| (id, (kind, mime))).collect())
 }
 
-async fn load(conn: &mut PgConnection, name: &str) -> Result<Loaded, ApiError> {
+async fn load(conn: &mut PgConnection, name: &str, versioned: bool) -> Result<Loaded, ApiError> {
     let row: Option<LoadRow> = sqlx::query_as(
         "SELECT id, about_draft, about_published, socials, CASE WHEN password_hash IS NOT NULL THEN created_at END,
-                (EXTRACT(EPOCH FROM avatar_at))::bigint
-         FROM users WHERE name = $1",
+                (EXTRACT(EPOCH FROM avatar_at))::bigint,
+                CASE WHEN about_stamp_of = state.sum THEN about_stamp ELSE '~' || state.sum END,
+                (EXTRACT(EPOCH FROM clock_timestamp() - CASE WHEN about_stamp_of = state.sum THEN about_stamp_at ELSE updated_at END) * 1000)::bigint
+         FROM users
+         LEFT JOIN LATERAL (SELECT md5(id::text || chr(31) || coalesce(about_draft::text, '') || chr(31) || coalesce(about_published::text, '')) AS sum WHERE $2) state ON true
+         WHERE name = $1",
     )
     .bind(name)
+    .bind(versioned)
     .fetch_optional(&mut *conn)
     .await?;
     let have = files_for(conn, name).await?;
-    let Some((row, draft, published, socials, joined, avatar)) = row else {
-        return Ok(Loaded { row: None, draft: None, published: None, have, socials: Value::Null, joined: None, avatar: None });
+    let Some((row, draft, published, socials, joined, avatar, stamp, age)) = row else {
+        return Ok(Loaded { row: None, draft: None, published: None, have, socials: Value::Null, joined: None, avatar: None, version: None });
     };
     let doc = |v: Option<Value>| v.and_then(|v| serde_json::from_value::<Doc>(v).ok());
     Ok(Loaded {
@@ -763,7 +809,42 @@ async fn load(conn: &mut PgConnection, name: &str) -> Result<Loaded, ApiError> {
         socials,
         joined,
         avatar,
+        version: stamp.map(|stamp| Version { stamp, age_ms: age.unwrap_or(0).max(0) }),
     })
+}
+
+fn good_stamp(stamp: &str) -> bool {
+    STAMP_LEN.contains(&stamp.len()) && stamp.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
+fn checked(turn: Turn) -> Result<Turn, ApiError> {
+    let known = |stamp: &String| good_stamp(stamp.strip_prefix('~').unwrap_or(stamp));
+    let good = turn.stamp.as_ref().is_none_or(|stamp| good_stamp(stamp)) && turn.over.as_ref().is_none_or(|over| over.len() <= OVER_MAX && over.iter().all(known));
+    if good { Ok(turn) } else { Err(bad("bad draft stamp")) }
+}
+
+fn turn_at(turn: &Turn, version: Option<&Version>) -> Place {
+    let Some(now) = version.map(|v| v.stamp.as_str()) else { return Place::Next };
+    if turn.stamp.as_deref() == Some(now) {
+        return Place::Stored;
+    }
+    match &turn.over {
+        Some(over) if !over.iter().any(|stamp| stamp == now) => Place::Moved,
+        _ => Place::Next,
+    }
+}
+
+fn stamp_of(turn: Turn) -> String {
+    turn.stamp.unwrap_or_else(|| {
+        let mut raw = [0u8; 16];
+        OsRng.fill_bytes(&mut raw);
+        raw.iter().map(|b| format!("{b:02x}")).collect()
+    })
+}
+
+fn moved(version: &Version) -> Response {
+    let body = json!({ "error": "the draft changed since", "code": "draft_moved", "version": version.stamp, "age": version.age_ms });
+    (StatusCode::CONFLICT, Json(body)).into_response()
 }
 
 fn pages(l: &Loaded) -> (Page, Page) {
@@ -819,7 +900,7 @@ impl Published {
 
 pub(crate) async fn published(s: &AppState, name: &str) -> Result<Published, ApiError> {
     let mut conn = s.db.acquire().await?;
-    let l = load(&mut conn, name).await?;
+    let l = load(&mut conn, name, false).await?;
     drop(conn);
     let (_, page) = pages(&l);
     let socials = serde_json::from_value::<crate::profile::Socials>(l.socials.clone()).unwrap_or_default();
@@ -848,7 +929,7 @@ pub(crate) fn routes() -> Router<AppState> {
 
 async fn get_published(State(s): State<AppState>, Name(name): Name) -> ApiResult {
     let mut conn = s.db.acquire().await?;
-    let l = load(&mut conn, &name).await?;
+    let l = load(&mut conn, &name, false).await?;
     drop(conn);
     if l.joined.is_none() {
         return Err(ApiError::no_such_user());
@@ -861,13 +942,15 @@ async fn draft_answer(s: &AppState, name: &str, l: &Loaded) -> ApiResult {
     let (draft, published) = pages(l);
     let mut out = answer(s, name, l, &draft).await?;
     out["changed"] = json!(draft != published);
+    out["version"] = json!(l.version.as_ref().map(|v| &v.stamp));
+    out["owner"] = json!(l.row);
     Ok(Json(out))
 }
 
 async fn get_draft(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
     crate::auth::may_act_as(&name, &me)?;
     let mut conn = s.db.acquire().await?;
-    let l = load(&mut conn, &name).await?;
+    let l = load(&mut conn, &name, true).await?;
     drop(conn);
     draft_answer(&s, &name, &l).await
 }
@@ -897,56 +980,79 @@ fn doc_of(page: Page) -> Doc {
     Doc { cols: page.cols, pcols: stored_pcols(page.pcols), blocks: page.blocks }
 }
 
-async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Result<Json<DraftBody>, JsonRejection>) -> ApiResult {
-    let Json(body) = body.map_err(|_| bad("bad json body"))?;
+async fn saved(s: &AppState, name: &str, row: uuid::Uuid, saved: Saved) -> Result<Response, ApiError> {
+    match saved {
+        Saved::Moved(version) => {
+            log::info!("{name}: about save refused, the draft changed since");
+            Ok(moved(&version))
+        }
+        Saved::Done(l, stale) => {
+            drop_objects(s, name, row, stale).await;
+            Ok(draft_answer(s, name, &l).await?.into_response())
+        }
+    }
+}
+
+async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Result<Json<DraftBody>, JsonRejection>) -> Result<Response, ApiError> {
+    let Json(mut body) = body.map_err(|_| bad("bad json body"))?;
     let row = crate::auth::may_act_as(&name, &me)?.id;
     if body.blocks.len() > BLOCKS_MAX {
         return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
     }
+    let turn = checked(Turn { stamp: body.stamp.take(), over: body.over.take() })?;
     let who = name.clone();
-    let (l, stale) = locked(&s.db, &name, move |conn| {
+    let done = locked(&s.db, &name, move |conn| {
         Box::pin(async move {
-            let l = load(conn, &who).await?;
+            let l = load(conn, &who, true).await?;
+            match (turn_at(&turn, l.version.as_ref()), &l.version) {
+                (Place::Stored, _) => return Ok(Saved::Done(Box::new(l), Stale::default())),
+                (Place::Moved, Some(version)) => return Ok(Saved::Moved(version.clone())),
+                _ => {}
+            }
             let used = kept_by_blocks(conn, &who).await?;
             let doc = serde_json::to_value(draft_doc(body, &l.have)?).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the page"))?;
-            sqlx::query("UPDATE users SET about_draft = $2, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
+            sqlx::query(PUT_DRAFT).bind(&who).bind(doc).bind(stamp_of(turn)).execute(&mut *conn).await?;
             let stale = sweep(conn, &who, &used).await?;
-            let l = load(conn, &who).await?;
+            let l = load(conn, &who, true).await?;
             log::info!("{who}: about draft saved");
-            Ok((l, stale))
+            Ok(Saved::Done(Box::new(l), stale))
         })
     })
     .await?;
-    drop_objects(&s, &name, row, stale).await;
-    draft_answer(&s, &name, &l).await
+    saved(&s, &name, row, done).await
 }
 
-async fn publish(State(s): State<AppState>, Name(name): Name, me: Me, body: Result<Option<Json<DraftBody>>, JsonRejection>) -> ApiResult {
-    let body = body.map_err(|_| bad("bad json body"))?.map(|Json(b)| b);
+async fn publish(State(s): State<AppState>, Name(name): Name, me: Me, body: Result<Option<Json<DraftBody>>, JsonRejection>) -> Result<Response, ApiError> {
+    let mut body = body.map_err(|_| bad("bad json body"))?.map(|Json(b)| b);
     let row = crate::auth::may_act_as(&name, &me)?.id;
     if body.as_ref().is_some_and(|b| b.blocks.len() > BLOCKS_MAX) {
         return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
     }
+    let turn = checked(body.as_mut().map(|b| Turn { stamp: b.stamp.take(), over: b.over.take() }).unwrap_or_default())?;
     let who = name.clone();
-    let (l, stale) = locked(&s.db, &name, move |conn| {
+    let done = locked(&s.db, &name, move |conn| {
         Box::pin(async move {
-            let l = load(conn, &who).await?;
+            let l = load(conn, &who, true).await?;
+            match (turn_at(&turn, l.version.as_ref()), &l.version) {
+                (Place::Stored, _) => return Ok(Saved::Done(Box::new(l), Stale::default())),
+                (Place::Moved, Some(version)) => return Ok(Saved::Moved(version.clone())),
+                _ => {}
+            }
             let page = match body {
                 Some(b) => draft_doc(b, &l.have)?,
                 None => doc_of(pages(&l).0),
             };
             let used = kept_by_blocks(conn, &who).await?;
             let doc = serde_json::to_value(page).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not publish the page"))?;
-            sqlx::query("UPDATE users SET about_published = $2, about_draft = NULL, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
+            sqlx::query(PUBLISH).bind(&who).bind(doc).bind(stamp_of(turn)).execute(&mut *conn).await?;
             let stale = sweep(conn, &who, &used).await?;
-            let l = load(conn, &who).await?;
+            let l = load(conn, &who, true).await?;
             log::info!("{who}: about page published");
-            Ok((l, stale))
+            Ok(Saved::Done(Box::new(l), stale))
         })
     })
     .await?;
-    drop_objects(&s, &name, row, stale).await;
-    draft_answer(&s, &name, &l).await
+    saved(&s, &name, row, done).await
 }
 
 fn slot_of(raw: &str) -> Result<usize, ApiError> {
@@ -1966,16 +2072,22 @@ mod tests {
         };
         let shown = |page: Value| page["blocks"][0]["file"].as_i64();
 
-        assert_eq!(shown(save(Some(1)).await.expect("the page with the picture").0), Some(1));
-        assert_eq!(shown(save(None).await.expect("the picture deleted").0), None);
-        assert_eq!(shown(save(Some(1)).await.expect("the undo").0), Some(1));
+        assert_eq!(shown(said(save(Some(1)).await.expect("the page with the picture")).await.1), Some(1));
+        assert_eq!(shown(said(save(None).await.expect("the picture deleted")).await.1), None);
+        assert_eq!(shown(said(save(Some(1)).await.expect("the undo")).await.1), Some(1));
 
         save(None).await.expect("deleted again");
         publish(State(s.clone()), Name(name.clone()), me(), Ok(None)).await.expect("published without it");
-        assert_eq!(shown(save(Some(1)).await.expect("the undo after a publish").0), Some(1));
+        assert_eq!(shown(said(save(Some(1)).await.expect("the undo after a publish")).await.1), Some(1));
 
         sqlx::query("DELETE FROM about_files WHERE name = $1").bind(&name).execute(&s.db).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
+    }
+
+    async fn said(res: Response) -> (StatusCode, Value) {
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
     }
 
     #[tokio::test]
@@ -1995,7 +2107,7 @@ mod tests {
         let live = || async { get_published(State(s.clone()), Name(name.clone())).await.expect("the page").0["blocks"][0]["md"].clone() };
 
         save("half secret").await.expect("a draft from elsewhere");
-        let Json(out) = send(Some(body("ready", 4))).await.expect("published");
+        let (_, out) = said(send(Some(body("ready", 4))).await.expect("published")).await;
         assert_eq!((out["blocks"][0]["md"].clone(), out["changed"].clone()), (json!("ready"), json!(false)));
         assert_eq!(live().await, json!("ready"));
 
@@ -2005,6 +2117,126 @@ mod tests {
 
         send(None).await.expect("an older page sends nothing");
         assert_eq!(live().await, json!("half secret"));
+
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
+    }
+
+    #[test]
+    fn a_stamp_is_plain_and_only_a_known_base_goes_over() {
+        let turn = |stamp: Option<&str>, over: Option<Vec<&str>>| Turn { stamp: stamp.map(str::to_owned), over: over.map(|o| o.into_iter().map(str::to_owned).collect()) };
+        for bad in ["short", "~abcdefgh", "has space", "quote'quote", "abcdefgh\u{0}"] {
+            assert!(checked(turn(Some(bad), None)).is_err(), "{bad}");
+        }
+        assert!(checked(turn(Some(&"a".repeat(65)), None)).is_err());
+        assert!(checked(turn(Some("abcdefgh"), Some(vec!["~abcdefgh", "ijklmnop"]))).is_ok());
+        assert!(checked(turn(None, Some(vec!["abcdefgh"; OVER_MAX + 1]))).is_err());
+        let now = Version { stamp: "current1".into(), age_ms: 5 };
+        assert_eq!(turn_at(&turn(None, None), Some(&now)), Place::Next);
+        assert_eq!(turn_at(&turn(Some("newstamp"), None), Some(&now)), Place::Next);
+        assert_eq!(turn_at(&turn(Some("newstamp"), Some(vec!["earlier1", "current1"])), Some(&now)), Place::Next);
+        assert_eq!(turn_at(&turn(Some("newstamp"), Some(vec!["earlier1"])), Some(&now)), Place::Moved);
+        assert_eq!(turn_at(&turn(Some("newstamp"), Some(vec![])), Some(&now)), Place::Moved);
+        assert_eq!(turn_at(&turn(Some("current1"), Some(vec!["earlier1"])), Some(&now)), Place::Stored);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn two_accounts_with_the_same_page_never_share_a_version() {
+        use crate::auth::{tests::{row, test_db}, Account, Me};
+
+        let s = crate::test_state(test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let names = ["a", "b"].map(|n| format!("abtwin{n}{}", std::process::id()));
+        let ids = [row(&s.db, &names[0], Some("h")).await, row(&s.db, &names[1], Some("h")).await];
+        let me = |i: usize| Me(Some(Account { id: ids[i], name: names[i].clone() }));
+        let read = |i: usize| {
+            let sent = get_draft(State(s.clone()), Name(names[i].clone()), me(i));
+            async { sent.await.unwrap().0 }
+        };
+        let put = |i: usize, stamp: &str, over: Value| {
+            let body = json!({ "cols": 16, "blocks": [{ "id": "a", "kind": "text", "md": "same", "col": 1, "row": 1, "w": 4, "h": 3 }], "stamp": stamp, "over": [over] });
+            let sent = put_draft(State(s.clone()), Name(names[i].clone()), me(i), Ok(Json(serde_json::from_value(body).unwrap())));
+            async { said(sent.await.unwrap()).await }
+        };
+
+        let (a, b) = (read(0).await, read(1).await);
+        assert_eq!(a["blocks"], b["blocks"]);
+        assert_ne!(a["version"], b["version"]);
+        assert_eq!([&a["owner"], &b["owner"]], [&json!(ids[0]), &json!(ids[1])]);
+        assert_eq!(put(1, "stamp-0b", a["version"].clone()).await.0, StatusCode::CONFLICT);
+        assert_eq!(put(0, "stamp-0a", a["version"].clone()).await.0, StatusCode::OK);
+        assert_eq!(put(1, "stamp-0b", b["version"].clone()).await.0, StatusCode::OK);
+        let (a, b) = (read(0).await, read(1).await);
+        assert_eq!((a["version"].as_str(), b["version"].as_str()), (Some("stamp-0a"), Some("stamp-0b")));
+        sqlx::query("UPDATE users SET about_stamp = NULL, about_stamp_of = NULL WHERE id = ANY($1)").bind(&ids[..]).execute(&s.db).await.unwrap();
+        let (a, b) = (read(0).await, read(1).await);
+        assert_eq!(a["blocks"], b["blocks"]);
+        assert_ne!(a["version"], b["version"]);
+
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&ids[..]).execute(&s.db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_late_save_never_lands_over_a_newer_one() {
+        use crate::auth::{tests::{row, test_db}, Account, Me};
+
+        let s = crate::test_state(test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let name = format!("abstamp{}", std::process::id());
+        let id = row(&s.db, &name, Some("h")).await;
+        let me = || Me(Some(Account { id, name: name.clone() }));
+        let put = |md: &str, stamp: Option<&str>, over: Option<Vec<String>>| {
+            let body = json!({ "cols": 16, "blocks": [{ "id": "a", "kind": "text", "md": md, "col": 1, "row": 1, "w": 4, "h": 3 }], "stamp": stamp, "over": over });
+            let sent = put_draft(State(s.clone()), Name(name.clone()), me(), Ok(Json(serde_json::from_value(body).unwrap())));
+            async { said(sent.await.unwrap()).await }
+        };
+        let go = |body: Value| {
+            let sent = publish(State(s.clone()), Name(name.clone()), me(), Ok((!body.is_null()).then(|| Json(serde_json::from_value(body).unwrap()))));
+            async { said(sent.await.unwrap()).await }
+        };
+        let page_of = |md: &str, stamp: &str, over: Vec<String>| json!({ "cols": 16, "blocks": [{ "id": "a", "kind": "text", "md": md, "col": 1, "row": 1, "w": 4, "h": 3 }], "stamp": stamp, "over": over });
+        let read = || async { get_draft(State(s.clone()), Name(name.clone()), me()).await.unwrap().0 };
+        let version = |v: &Value| v["version"].as_str().unwrap().to_owned();
+        let md = |v: &Value| v["blocks"][0]["md"].as_str().unwrap_or("").to_owned();
+
+        let start = version(&read().await);
+        assert!(start.starts_with('~'));
+        assert_eq!(version(&read().await), start);
+
+        let (code, page) = put("two", Some("stamp-02"), Some(vec![start.clone(), "stamp-01".into()])).await;
+        assert_eq!((code, version(&page).as_str()), (StatusCode::OK, "stamp-02"));
+        let (code, late) = put("one", Some("stamp-01"), Some(vec![start.clone()])).await;
+        assert_eq!((code, late["code"].as_str(), version(&late).as_str()), (StatusCode::CONFLICT, Some("draft_moved"), "stamp-02"));
+        assert!(late["age"].as_i64().unwrap() < 60_000);
+        assert_eq!(md(&read().await), "two");
+
+        let (code, again) = put("ignored", Some("stamp-02"), Some(vec![start.clone()])).await;
+        assert_eq!((code, md(&again).as_str()), (StatusCode::OK, "two"));
+
+        let (code, page) = put("old client", None, None).await;
+        assert_eq!(code, StatusCode::OK);
+        let plain = version(&page);
+        assert!(good_stamp(&plain) && plain != "stamp-02");
+
+        assert_eq!(go(page_of("sent", "publish1", vec!["stamp-02".into()])).await.0, StatusCode::CONFLICT);
+        assert!(read().await["changed"].as_bool().unwrap());
+        let (code, live) = go(page_of("sent", "publish1", vec![plain.clone()])).await;
+        assert_eq!(md(&live), "sent");
+        assert_eq!((code, version(&live).as_str(), live["changed"].as_bool()), (StatusCode::OK, "publish1", Some(false)));
+        assert_eq!(put("before publish", Some("stamp-03"), Some(vec![plain])).await.0, StatusCode::CONFLICT);
+
+        assert_eq!(put("three", Some("stamp-04"), Some(vec!["publish1".into()])).await.0, StatusCode::OK);
+        assert_eq!(put("old client", Some("stamp-05"), Some(vec!["stamp-04".into()])).await.0, StatusCode::OK);
+        assert_eq!(put("over the first", Some("stamp-06"), Some(vec!["publish1".into()])).await.0, StatusCode::CONFLICT);
+
+        sqlx::query("UPDATE users SET bio = 'words', updated_at = now() WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
+        assert_eq!(version(&read().await), "stamp-05");
+        sqlx::query("UPDATE users SET about_draft = jsonb_set(about_draft, '{blocks,0,md}', '\"older build\"'), updated_at = now() WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
+        assert!(version(&read().await).starts_with('~'));
+        assert_eq!(put("kept", Some("stamp-07"), Some(vec!["stamp-05".into()])).await.0, StatusCode::CONFLICT);
+        sqlx::query("UPDATE users SET about_published = about_draft, about_draft = NULL WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
+        assert!(version(&read().await).starts_with('~'));
+        let (code, live) = go(Value::Null).await;
+        assert_eq!((code, md(&live).as_str()), (StatusCode::OK, "older build"));
 
         sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
     }

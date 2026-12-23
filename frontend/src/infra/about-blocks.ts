@@ -294,6 +294,8 @@ export interface AboutPage {
   followers?: number;
   joined?: string | null;
   changed?: boolean;
+  version?: string | null;
+  owner?: string | null;
 }
 
 export interface Wants {

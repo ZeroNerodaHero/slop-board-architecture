@@ -12,7 +12,8 @@ export interface KeptEdit {
   cols: number;
   base: string;
   sent: string[];
-  pubs: string[];
+  whole: string[];
+  prints: string[];
 }
 
 const keyOf = (id: string) => `${PREFIX}${id}:`;
@@ -36,7 +37,8 @@ function parsed(raw: string | null): KeptEdit | null {
     typeof k.base === 'string' &&
     typeof k.cols === 'number' &&
     words(k.sent) &&
-    words(k.pubs) &&
+    words(k.whole) &&
+    words(k.prints) &&
     Array.isArray(k.blocks) &&
     k.blocks.every((b) => b && typeof b === 'object' && typeof b.id === 'string' && typeof b.kind === 'string');
   return whole ? (k as KeptEdit) : null;
@@ -67,9 +69,14 @@ export function writeKept(id: string, edit: KeptEdit): boolean {
   }
 }
 
+function versioned(edit: KeptEdit): KeptEdit {
+  if (edit.whole || !words(edit.sent)) return edit;
+  return { ...edit, base: 'p:', sent: [], whole: [], prints: [edit.base, ...edit.sent].map((print) => `p:${print}`) };
+}
+
 function dated(raw: string | null): KeptEdit | null {
   try {
-    const edit = { at: Date.now(), ...JSON.parse(raw ?? 'null') } as KeptEdit;
+    const edit = versioned({ at: Date.now(), ...JSON.parse(raw ?? 'null') });
     return parsed(JSON.stringify({ ...edit, at: Math.min(edit.at, Date.now()) }));
   } catch {
     return null;

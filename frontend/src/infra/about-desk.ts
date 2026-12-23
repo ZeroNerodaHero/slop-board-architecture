@@ -1,7 +1,7 @@
 import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/infra/about-blocks';
 import { pushed, stepped } from '@/infra/about-presets';
 import { anyKept, dropKept, type KeptEdit, readKept, writeKept } from '@/infra/about-kept';
-import { api } from '@/infra/api';
+import { api, ApiError, type DraftTurn } from '@/infra/api';
 import { idOfThisLogin, meAtom, myIdAtom, refreshMeInfo } from '@/infra/atoms/auth-atoms';
 import { lastLogin } from '@/infra/login-mark';
 import { store } from '@/infra/store';
@@ -18,6 +18,7 @@ const KEEPALIVE_MAX = 60_000;
 const SAVE_GIVE_UP_MS = 15_000;
 const SLOWEST_BYTES_PER_MS = 25;
 const SENT_MAX = 50;
+const TRIED_MAX = 20;
 const HISTORY = 50;
 const LINE_WAIT_MS = 4000;
 const ID_WAIT_MS = 2000;
@@ -26,12 +27,16 @@ export const QUIET_MS = 30_000;
 const LOOK_MS = 1000;
 const LAND_TRIES = 5;
 const NO_ANSWER = 'TimeoutError';
+const OVER_TRIES = 3;
+const PRINT = 'p:';
 
 let keptAlive = 0;
 const lines = new Map<string, Promise<boolean>>();
 const newest = new Map<string, AboutDesk>();
 const opening = new Map<string, Promise<void>>();
 const carried = new Map<string, Carried>();
+const tried: { name: string; id: string; desk: number; stamp: string; print: string }[] = [];
+let desks = 0;
 
 function hashed(text: string): string {
   let a = 0xdeadbeef;
@@ -74,11 +79,20 @@ export function printOf(page: { blocks: readonly AboutBlock[]; cols: number }): 
   return hashed(JSON.stringify([page.cols, rows]));
 }
 
-export function foundIn(edit: Pick<KeptEdit, 'blocks' | 'cols' | 'base' | 'sent' | 'pubs'>, draft: AboutPage, live: AboutPage): Found {
-  const now = printOf(draft);
-  if (now === printOf(edit)) return 'same';
-  const pubKnown = edit.pubs.length > 0 ? edit.pubs.includes(printOf(live)) : draft.changed === true;
-  return pubKnown && (now === edit.base || edit.sent.includes(now)) ? 'ours' : 'newer';
+const versionOf = (page: AboutPage) => page.version || PRINT + printOf(page);
+
+const stamped = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+export function foundIn(edit: Pick<KeptEdit, 'base' | 'sent' | 'whole' | 'prints'>, draft: AboutPage): Found {
+  if (!draft.version || edit.base.startsWith(PRINT)) return edit.prints.includes(PRINT + printOf(draft)) ? 'ours' : 'newer';
+  if (edit.whole.includes(draft.version)) return 'same';
+  return edit.base === draft.version || edit.sent.includes(draft.version) ? 'ours' : 'newer';
+}
+
+function movedTo(err: unknown): { version: string; age: number } | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const { code, version, age } = (err.data ?? {}) as { code?: unknown; version?: unknown; age?: unknown };
+  return code === 'draft_moved' && typeof version === 'string' ? { version, age: typeof age === 'number' ? age : 0 } : null;
 }
 
 const sizeOf = (list: AboutBlock[]) => new Blob([JSON.stringify(list)]).size + 100;
@@ -99,13 +113,16 @@ export class AboutDesk {
   unsaved = false;
   sending = false;
   finishing = false;
+  private readonly nth = ++desks;
   private readonly by = Math.random().toString(36).slice(2);
   private readonly from: string | undefined;
   private id = idOfThisLogin();
   private out = loggedOut();
   private base: string;
   private sent: string[] = [];
-  private pubs: string[];
+  private whole: string[] = [];
+  private prints: string[];
+  private careful: boolean;
   private dirty = false;
   private editedAt = Date.now();
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -117,14 +134,18 @@ export class AboutDesk {
   private unsure = false;
   private stored = false;
   private away = false;
+  private pressing = false;
+  private unanswered = false;
+  private liveReads = 0;
 
   constructor(name: string, draft: AboutPage, live: AboutPage, kept: KeptEdit | null = null) {
     this.name = name;
     this.pcols = draft.pcols;
     this.changed = Boolean(draft.changed);
     this.live = live;
-    this.base = printOf(draft);
-    this.pubs = [printOf(live)];
+    this.base = versionOf(draft);
+    this.prints = [PRINT + printOf(draft)];
+    this.careful = kept !== null;
     const cols = colsOf((kept ?? draft).cols);
     this.latestCols = { current: cols };
     this.latest = { current: gridded((kept ?? draft).blocks, cols) };
@@ -132,9 +153,9 @@ export class AboutDesk {
     this.from = kept?.by;
     if (!kept) return;
     this.editedAt = kept.at;
-    this.base = kept.base;
-    this.sent = kept.sent;
-    this.pubs = kept.pubs;
+    this.sent = kept.sent.slice(kept.sent.indexOf(this.base) + 1);
+    this.whole = kept.whole;
+    this.prints = [...kept.prints, ...this.prints].slice(-SENT_MAX);
     this.changed = true;
     void this.put(false);
   }
@@ -163,11 +184,17 @@ export class AboutDesk {
     return by !== undefined && by !== this.by && by !== this.from;
   }
 
+  private known(): Pick<KeptEdit, 'base' | 'sent' | 'whole' | 'prints'> {
+    const early = tried.filter((one) => one.name === this.name && one.id === this.id && one.desk < this.nth);
+    const sent = [...early.map((one) => one.stamp).filter((stamp) => stamp !== this.base && !this.sent.includes(stamp)), ...this.sent].slice(-SENT_MAX);
+    return { base: this.base, sent, whole: this.whole, prints: [...early.map((one) => one.print), ...this.prints] };
+  }
+
   private keep(edited: boolean): void {
     const id = this.keeper();
     if (id === null || newest.get(this.name) !== this) return;
     if (!edited && this.keptElsewhere()) return;
-    this.stored = writeKept(id, { by: this.by, at: this.editedAt, blocks: this.latest.current.map(wireBlock), cols: this.latestCols.current, base: this.base, sent: this.sent, pubs: this.pubs });
+    this.stored = writeKept(id, { by: this.by, at: this.editedAt, blocks: this.latest.current.map(wireBlock), cols: this.latestCols.current, ...this.known() });
   }
 
   private unkeep(): void {
@@ -198,7 +225,7 @@ export class AboutDesk {
 
   private wait(ms: number): void {
     this.stopTimer();
-    this.timer = setTimeout(() => void this.put(this.unsaved), ms);
+    this.timer = setTimeout(() => void this.put(false), ms);
   }
 
   edit(blocks: AboutBlock[], cols: number, now: boolean): void {
@@ -206,6 +233,7 @@ export class AboutDesk {
     this.latest.current = blocks;
     this.latestCols.current = cols;
     this.editedAt = Date.now();
+    this.whole = [];
     this.dirty = true;
     this.sending = true;
     this.changed = true;
@@ -231,40 +259,83 @@ export class AboutDesk {
     return moved.next;
   }
 
-  private async write(blocks: AboutBlock[], cols: number): Promise<AboutPage> {
+  private async write(blocks: AboutBlock[], cols: number, turn: DraftTurn): Promise<AboutPage> {
     const list = blocks.map(wireBlock);
-    const size = sizeOf(list);
+    const size = sizeOf(list) + JSON.stringify(turn).length;
     const alive = keptAlive + size <= KEEPALIVE_MAX;
     if (alive) keptAlive += size;
     try {
-      return await api.saveAboutDraft(this.name, list, cols, this.pcols, { keepalive: alive, cache: 'no-store', timeoutMs: timeFor(size) });
+      return await api.saveAboutDraft(this.name, list, cols, this.pcols, turn, { keepalive: alive, cache: 'no-store', timeoutMs: timeFor(size) });
     } finally {
       if (alive) keptAlive -= size;
     }
   }
 
-  private async wire(blocks: AboutBlock[], cols: number): Promise<AboutPage> {
+  private turn(screen: Snap): DraftTurn {
+    const stamp = stamped();
+    const print = PRINT + printOf(screen);
+    const over = this.base.startsWith(PRINT) ? undefined : [this.base, ...this.known().sent];
+    this.sent = [...this.sent, stamp].slice(-SENT_MAX);
+    this.prints = [...this.prints, print].slice(-SENT_MAX);
+    if (this.id !== null) tried.push({ name: this.name, id: this.id, desk: this.nth, stamp, print });
+    if (tried.length > TRIED_MAX) tried.shift();
+    const later = newest.get(this.name);
+    if (later && later.nth > this.nth && later.stored) later.keep(false);
+    return over ? { stamp, over } : { stamp };
+  }
+
+  private async wire(blocks: AboutBlock[], cols: number, ahead = false): Promise<void> {
     this.wired = blocks;
-    const print = printOf({ blocks, cols });
-    if (!this.sent.includes(print)) this.sent = [...this.sent, print].slice(-SENT_MAX);
+    const now = () => this.latest.current === blocks && this.latestCols.current === cols;
+    const turn = this.turn({ blocks, cols });
+    if (now()) this.whole = [...this.whole, turn.stamp].slice(-SENT_MAX);
     this.keep(false);
-    return this.write(blocks, cols);
+    const page = await this.write(blocks, cols, turn);
+    if (this.sent.includes(turn.stamp) && (page.version || !ahead)) this.took(page, turn.stamp, now());
   }
 
-  private async clear(): Promise<boolean> {
-    const [draft, live] = await Promise.all([api.aboutDraft(this.name, SAVE_GIVE_UP_MS), api.aboutBlocks(this.name, SAVE_GIVE_UP_MS)]);
-    if (!this.mine() || newest.get(this.name) !== this) return false;
-    const found = foundIn({ ...this.now(), base: this.base, sent: this.sent, pubs: this.pubs }, draft, live);
-    this.passed = found === 'newer';
-    if (this.passed && !this.watch) this.unkeep();
-    return found !== 'newer';
+  private async clear(): Promise<void> {
+    if (!this.base.startsWith(PRINT) && !this.away) return;
+    const draft = await api.aboutDraft(this.name, SAVE_GIVE_UP_MS);
+    if (!this.mine() || newest.get(this.name) !== this) throw new Error('left');
+    if (foundIn(this.known(), draft) !== 'newer') return;
+    this.passed = true;
+    if (!this.watch) this.unkeep();
+    throw new Error('newer');
   }
 
-  private put(check: boolean, again = false): Promise<boolean> {
+  private async save(blocks: AboutBlock[], cols: number, pressed: boolean, from: number, day: number): Promise<void> {
+    if (this.careful && !pressed) await this.clear();
+    for (let left = OVER_TRIES; ; left--) {
+      if (this.careful && !pressed && (!this.mine() || newest.get(this.name) !== this)) throw new Error('left');
+      try {
+        return await this.wire(blocks, cols);
+      } catch (err) {
+        const other = movedTo(err);
+        if (!other || left <= 1) throw err;
+        const here = other.version === this.base || this.sent.includes(other.version);
+        if (here && this.wired !== blocks) return;
+        const own = here || this.known().sent.includes(other.version);
+        const before = (pressed || !this.careful) && other.age > Math.max(performance.now() - from, Date.now() - day);
+        if (!own && !before) {
+          this.passed = true;
+          if (!this.watch && newest.get(this.name) === this) this.unkeep();
+          throw err;
+        }
+        this.sent = this.sent.slice(this.sent.indexOf(other.version) + 1).filter(() => own);
+        this.base = other.version;
+        if (!own) this.prints = [];
+      }
+    }
+  }
+
+  private put(pressed: boolean, careful = false, again = false): Promise<boolean> {
     this.stopTimer();
     this.dirty = false;
     if (!again) this.sending = true;
     const { blocks, cols } = this.now();
+    const from = performance.now();
+    const day = Date.now();
     const go = async (): Promise<boolean> => {
       if (before && this.last !== run) return false;
       try {
@@ -273,13 +344,13 @@ export class AboutDesk {
           this.setAside();
           return false;
         }
-        if ((check || (before && (this.unsaved || this.away))) && !(await this.clear())) throw new Error('newer');
-        const page = await this.wire(blocks, cols);
-        this.took(page, printOf({ blocks, cols }), this.latest.current === blocks && this.latestCols.current === cols);
+        if (careful || (before && this.away)) this.careful = true;
+        await this.save(blocks, cols, pressed, from, day);
         if (!again) this.watch?.saved();
         return true;
       } catch {
         this.unsaved = true;
+        this.careful = true;
         return false;
       } finally {
         this.unsure = false;
@@ -296,52 +367,92 @@ export class AboutDesk {
     return run;
   }
 
-  private took(page: AboutPage, print: string, whole: boolean): void {
-    this.base = printOf(page);
-    this.sent = this.sent.slice(this.sent.indexOf(print) + 1);
-    if (page.changed === false) this.pubs = [this.base];
+  private heard(page: AboutPage, stamp: string): void {
+    const later = this.sent.length - this.sent.indexOf(stamp) - 1;
+    this.base = versionOf(page);
+    this.sent = later > 0 ? this.sent.slice(-later) : [];
+    this.prints = [PRINT + printOf(page), ...(later > 0 ? this.prints.slice(-later) : [])];
+  }
+
+  private took(page: AboutPage, stamp: string, whole: boolean): void {
+    this.heard(page, stamp);
     this.changed = page.changed ?? true;
     this.unsaved = false;
-    if (whole) this.unkeep();
+    this.careful = false;
+    if (whole && !this.pressing) this.unkeep();
     else this.keep(false);
   }
 
   async flush(again = false): Promise<boolean> {
     if (again && !this.mine()) return false;
     if (this.unsaved) this.dirty = true;
-    if (again && !this.dirty && !this.sending) void this.put(false, true);
+    if (again && !this.dirty && !this.sending) void this.put(true, false, true);
     let run: Promise<boolean>;
     let saved: boolean;
     do {
-      if (this.dirty) void this.put(false);
+      if (this.dirty) void this.put(true);
       run = this.last;
       saved = await run;
     } while (run !== this.last || this.dirty);
     return saved;
   }
 
-  async goLive(send: (screen: Snap, timeoutMs: number) => Promise<AboutPage>): Promise<AboutPage> {
-    const { base } = this;
-    this.pubs = [...this.pubs, base];
+  async goLive(send: (screen: Snap, turn: DraftTurn, timeoutMs: number) => Promise<AboutPage>): Promise<AboutPage> {
+    const screen = this.now();
+    let turn: DraftTurn = {} as DraftTurn;
+    const ask = async (left: number): Promise<AboutPage> => {
+      turn = this.turn(screen);
+      try {
+        return await send(screen, turn, timeFor(sizeOf(screen.blocks.map(wireBlock))));
+      } catch (err) {
+        const other = movedTo(err);
+        if (!other || left <= 1 || !this.own() || ![this.base, ...this.known().sent].includes(other.version)) throw err;
+        if (this.latest.current !== screen.blocks || this.latestCols.current !== screen.cols) {
+          this.whole = [];
+          this.keep(false);
+        }
+        return ask(left - 1);
+      }
+    };
+    this.pressing = true;
     try {
-      const screen = this.now();
-      const answer = send(screen, timeFor(sizeOf(screen.blocks.map(wireBlock))));
+      const answer = ask(OVER_TRIES);
       this.join(answer);
       const page = await answer;
-      this.pubs = [base, printOf(page)];
+      this.pressing = false;
+      const known = (turn.over && page.version) || this.prints.includes(PRINT + printOf(page));
+      if (known && this.sent.includes(turn.stamp)) this.heard(page, turn.stamp);
       this.live = page;
+      this.liveReads += 1;
+      this.unanswered = false;
       this.leave();
       return page;
     } catch (err) {
-      api.aboutBlocks(this.name).then(
-        (live) => {
-          this.pubs = [printOf(live)];
-          this.live = live;
-        },
-        () => undefined
-      );
+      this.pressing = false;
+      this.unanswered = !(err instanceof ApiError);
+      if (movedTo(err)) {
+        this.unsaved = true;
+        this.careful = true;
+        this.keep(false);
+        this.tell();
+      }
+      this.readLive();
       throw err instanceof Error && err.name === NO_ANSWER ? new Error('no answer') : err;
     }
+  }
+
+  private readLive(): void {
+    const read = ++this.liveReads;
+    api.aboutBlocks(this.name).then(
+      (live) => {
+        if (read === this.liveReads) this.live = live;
+      },
+      () => undefined
+    );
+  }
+
+  beforeDiscard(): void {
+    if (this.unanswered && this.own()) this.readLive();
   }
 
   carry(id: string, send: (carry: Carry, dropped: () => boolean) => Promise<FilePart | null>): Promise<void> {
@@ -391,19 +502,20 @@ export class AboutDesk {
       const elsewhere = at.keptElsewhere();
       if (!elsewhere && (await at.slip(run.id, part))) continue;
       if (!elsewhere && !at.passed && newest.get(this.name) === at) return;
-      if (newest.get(this.name) === at) await (opening.get(this.name) ?? openDesk(this.name).catch(() => undefined));
+      if (this.own() && newest.get(this.name) === at) await (opening.get(this.name) ?? openDesk(this.name).catch(() => undefined));
     }
   }
 
   private async slip(id: string, part: FilePart): Promise<boolean> {
     this.unsure = true;
     this.passed = false;
+    this.whole = [];
     this.remember(true);
     this.latest.current = this.latest.current.map((b) => (b.id === id ? { ...b, ...part, html: undefined } : b));
     this.editedAt = Date.now();
     this.changed = true;
     this.keep(false);
-    let run = this.put(true);
+    let run = this.put(false, true);
     let saved = await run;
     while (run !== this.last) {
       run = this.last;
@@ -445,7 +557,7 @@ export class AboutDesk {
 
   private leave(): void {
     if (!this.mine()) return this.setAside();
-    if (this.dirty || (this.unsaved && !this.sending)) void this.put(this.unsaved || this.away);
+    if (this.dirty || (this.unsaved && !this.sending)) void this.put(false, this.away);
   }
 
   private setAside(): void {
@@ -457,10 +569,10 @@ export class AboutDesk {
   }
 
   private ahead(): void {
-    this.join(this.wire(this.latest.current, this.latestCols.current));
+    this.join(this.wire(this.latest.current, this.latestCols.current, true));
   }
 
-  private join(sent: Promise<AboutPage>): void {
+  private join(sent: Promise<unknown>): void {
     const line = Promise.all([lines.get(this.name), sent.catch(() => null)]).then(() => {
       if (lines.get(this.name) === line) lines.delete(this.name);
       return true;
@@ -554,13 +666,20 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   if (idOfThisLogin() === null) await Promise.race([refreshMeInfo(), new Promise((done) => setTimeout(done, anyKept() ? KEPT_ID_WAIT_MS : ID_WAIT_MS))]);
   const id = store.get(meAtom) === name ? idOfThisLogin() : null;
   if (id === null && store.get(meAtom) === name && anyKept()) throw new Error('could not open the editor');
-  const kept = id === null ? null : readKept(id);
+  const had = id !== null && readKept(id) !== null;
   const [draft, live] = await Promise.all([api.aboutDraft(name), api.aboutBlocks(name)]);
   check();
+  if (id !== null && draft.owner && draft.owner !== id) {
+    await Promise.race([refreshMeInfo(), new Promise((done) => setTimeout(done, ID_WAIT_MS))]);
+    check();
+    if (idOfThisLogin() !== id) return readDesk(name, wanted);
+    return new AboutDesk(name, draft, live);
+  }
+  const mine = store.get(meAtom) === name;
+  const kept = id !== null && mine && idOfThisLogin() === id ? readKept(id) : null;
+  if (had && !kept && mine) return readDesk(name, wanted);
   if (id === null || !kept) return new AboutDesk(name, draft, live);
-  const still = store.get(meAtom) === name && idOfThisLogin() === id ? readKept(id) : null;
-  if (still && foundIn(still, draft, live) === 'ours') return new AboutDesk(name, draft, live, still);
-  if (!still && store.get(meAtom) === name) return readDesk(name, wanted);
-  if (still) dropKept(id);
+  if (foundIn(kept, draft) === 'ours') return new AboutDesk(name, draft, live, kept);
+  dropKept(id);
   return new AboutDesk(name, draft, live);
 }
