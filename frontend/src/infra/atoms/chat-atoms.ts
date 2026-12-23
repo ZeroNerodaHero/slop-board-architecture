@@ -1,6 +1,6 @@
 import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
-import { api, type GroupBadge, linesInTime, messageOf, type PinnedLine, textInPieces } from '@/infra/api';
+import { api, type GroupBadge, type GroupLines, linesInTime, messageOf, type PinnedLine, textInPieces } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
 import { accountAtom, meAtom, openAuthDialog, signOutIfGone } from '@/infra/atoms/auth-atoms';
 import { shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
@@ -99,6 +99,7 @@ export interface AskedAt {
 
 interface Asked extends AskedAt {
   late: Late<ChatLine>;
+  tag?: string | null;
 }
 
 interface Seam {
@@ -217,6 +218,13 @@ function chatRoomKey(server: string): string {
   return `${server}/${EVERY_CHANNEL}`;
 }
 
+function coversAll(pages: Record<string, ChatLine[]>, held: Map<string, Set<string>>): boolean {
+  return [...held].every(([name, ids]) => {
+    const first = pages[name]?.[0]?.id;
+    return [...ids].every((id) => first !== undefined && compareIds(id, first) >= 0);
+  });
+}
+
 export function linesAskedNow(server: string): AskedAt {
   return { order: ++asks, held: findServerChat(server)?.heldNow() ?? new Map() };
 }
@@ -309,6 +317,7 @@ export class ChatRoom {
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
   private wasOpen = false;
   private uncheckedTo = 0;
+  private unchecked: GroupLines | undefined;
   private landed = 0;
   private filed = new Map<string, number>();
   private freshAsk = 0;
@@ -477,6 +486,7 @@ export class ChatRoom {
     this.sealNext.clear();
     this.wasOpen = false;
     this.uncheckedTo = 0;
+    this.unchecked = undefined;
     this.channel = '';
     store.set(this.channelAtom, '');
     if (shownServer === this.key) {
@@ -1070,6 +1080,7 @@ export class ChatRoom {
     if (this.me !== known) {
       if (!this.onlyRenamed()) this.unbox();
       this.unpark(null);
+      this.unchecked = undefined;
       this.since = nextTurn();
       const pending = store.get(this.pendingAtom);
       if (pending.length > 0) store.set(this.pendingAtom, pending.filter((line) => line.from === (known ?? '')));
@@ -1223,15 +1234,20 @@ export class ChatRoom {
     const link = this.rt;
     const me = store.get(meAtom);
     const passed = () => !link || this.rt !== link || store.get(meAtom) !== me;
+    let seen = this.unchecked;
+    this.unchecked = undefined;
     for (;;) {
       const again = this.freshAgain.missing();
       const asked = this.ask();
       this.freshAsk = asked.order;
       this.freshAgain.asking();
       try {
-        const pages = await api.groupMessages(this.server, undefined, again, () => !passed());
+        const { pages } = await api.groupMessages(this.server, undefined, again, () => !passed(), seen && coversAll(seen.pages, asked.held) ? seen : undefined);
+        const outgrown = pages === seen?.pages && !coversAll(pages, this.heldNow());
+        seen = undefined;
         if (!pages) throw new Error('no answer');
         if (passed()) return null;
+        if (outgrown) continue;
         if (asked.late.crossed() && !this.outdone(asked.order)) continue;
         if (asked.order === this.freshAsk) this.freshAgain.stop();
         return asked.late.crossed() ? null : { pages, ...asked };
@@ -1549,6 +1565,8 @@ export class ChatRoom {
     store.set(this.loadedAtom, true);
     this.dropPosted();
     this.sendSince();
+    const checked = order > this.uncheckedTo && store.get(this.phaseAtom) === 'open';
+    this.unchecked = !checked && asked?.tag ? { pages, tag: asked.tag } : undefined;
     if (order > this.uncheckedTo || order !== this.landed) return;
     this.uncheckedTo = 0;
     if (store.get(this.phaseAtom) === 'open') void this.refreshReactions();

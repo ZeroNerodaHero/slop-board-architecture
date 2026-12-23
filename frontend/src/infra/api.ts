@@ -591,6 +591,12 @@ interface RequestOptions {
   keepalive?: boolean;
   tellsTime?: boolean;
   heard?: () => void;
+  answered?: (res: Response) => void;
+}
+
+export interface GroupLines {
+  pages: Record<string, ChatLine[]>;
+  tag: string | null;
 }
 
 export interface DraftTurn {
@@ -714,6 +720,7 @@ function uploadWithProgress<T>(
 
 async function answerOf<T>(method: string, path: string, response: Promise<Response>, options: RequestOptions = {}): Promise<T> {
   const res = await response;
+  options.answered?.(res);
   const text = await (options.heard ? textInPieces(res, options.heard) : res.text());
   let data: unknown = null;
   try {
@@ -845,15 +852,20 @@ export const api = {
     request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`, undefined, { tellsTime: true, report: !again }).then(
       learnedOne
     ),
-  groupMessages: (name: string, limit?: number, again = false, wanted?: () => boolean) =>
-    linesInTime(
-      (wait) =>
-        request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages${limit === undefined ? '' : `?limit=${limit}`}`, undefined, {
-          ...wait,
-          report: !again
-        }),
+  groupMessages: async (name: string, limit?: number, again = false, wanted?: () => boolean, seen?: GroupLines): Promise<GroupLines> => {
+    let same = false;
+    let tag: string | null = null;
+    const query = seen?.tag ? `?seen=${encodeURIComponent(seen.tag)}` : limit === undefined ? '' : `?limit=${limit}`;
+    const answered = (res: Response) => {
+      same = res.status === 204;
+      tag = res.headers.get('x-lines-tag');
+    };
+    const pages = await linesInTime(
+      (wait) => request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages${query}`, undefined, { ...wait, report: !again, answered }),
       wanted
-    ),
+    );
+    return seen && same ? seen : { pages, tag };
+  },
   explore: () => request<Explore>('GET', '/api/explore').then(learnedExplore),
   trendingGroups: () => request<Trending>('GET', '/api/groups/trending'),
   createChannel: (server: string, name: string, about = '', kind: ChannelKind = 'text') =>

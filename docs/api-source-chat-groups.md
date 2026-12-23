@@ -1332,6 +1332,11 @@ than the limit is the start of what redis keeps (the chat's `/before` goes on in
 postgres). 400 `bad id`, `before needs a channel`; 404 `no such channel` for one this
 login does not see.
 
+The answer's `x-lines-tag` is `lines_tag`: the limit and a hash of every channel and line
+as this login sees them. `?seen=<tag>` (`same_lines`) reads the last MESSAGES_PER_CHANNEL
+lines as ever and answers 204 with no body when the newest `<limit>` of every channel still
+hash the same, the whole answer otherwise.
+
 ## `api/src/main.rs`
 
 The json api. Bios live in postgres.
