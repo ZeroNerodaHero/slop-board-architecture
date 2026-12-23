@@ -159,7 +159,7 @@ one row per follow, about a hundred bytes with both indexes. one `XADD` per foll
 1. nobody: `POST /api/users/star/follow` 401; `GET /api/following` 401; `GET /api/users/star` carries `followers: 0, following: false`.
 2. fan follows star: 204; twice 204; `GET /api/users/star` as fan says `followers: 1, following: true`, as nobody `followers: 1, following: false`; self 400; a bad name 400.
 3. `GET /api/following` as fan lists star with a `presence`; `GET /api/followers` as star lists fan, `mutual: false`; star follows fan: `mutual: true` both ways.
-4. a free name: fan follows `free<run>` (no row before) → 204, and `GET /api/users/free…` says `followers: 1`.
+4. a free name: fan follows `free<run>` (no row before) → 204 and it is in the list, while `GET /api/users/free…` stays 404 `no such user`.
 5. two tabs: fan unfollows in one; the other's follow button reads `follow` within 3s (the frame, not a poll). `followers: 0`.
 6. the cap: locally, 500 rows for a throwaway login straight into postgres (`docker compose exec database psql`), and the 501st follow is 403. off-box `SKIP`, the `errors.js` way.
 7. the tab: `#you` → `#tab-following`: `1 following`, `unfollow` on a row removes it, `follow back` on a follower row.
