@@ -1834,6 +1834,10 @@ pub(crate) fn steps_missed(said: &str) -> Option<Vec<&str>> {
     steps.iter().all(|step| ["cache", "admin", "blog"].contains(step)).then_some(steps)
 }
 
+pub(crate) fn sides_ran(said: &str) -> bool {
+    steps_missed(said).is_some() || said.contains(" second roll")
+}
+
 pub(crate) struct DeployLock(pub(crate) std::fs::File);
 
 impl Drop for DeployLock {
@@ -2207,6 +2211,16 @@ mod tests {
         assert!(script.contains(&format!("echo \"{MAIN_DONE}${{side_failed[*]}}{MISSED}\" >&2")));
         for step in ["cache", "admin", "blog"] {
             assert!(script.contains(&format!("side_failed+=({step})")), "{step}");
+        }
+    }
+
+    #[test]
+    fn admin_and_blog_ran_only_when_the_run_got_past_the_roll() {
+        for ran in ["the main deploy is done but blog did not deploy", "1 of 3 instances not on v2: x; the second roll failed: runner refused", "x; the runner was busy for a second roll", "x, after a second roll"] {
+            assert!(sides_ran(ran), "{ran}");
+        }
+        for not in [REFUSED, UNREACHABLE, "stopped after 40 minutes without finishing", ""] {
+            assert!(!sides_ran(not), "{not}");
         }
     }
 

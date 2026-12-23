@@ -284,6 +284,7 @@ struct History {
 
 struct Heard {
     at: DateTime<Utc>,
+    received: DateTime<Utc>,
     containers: Vec<Container>,
 }
 
@@ -294,7 +295,7 @@ struct Answer {
 
 fn answer_of(samples: &[Sample]) -> Option<Answer> {
     let last = samples.last()?;
-    Some(Answer { taken: samples.iter().map(|s| s.at).collect(), newest: Heard { at: last.at, containers: last.containers.clone() } })
+    Some(Answer { taken: samples.iter().map(|s| s.at).collect(), newest: Heard { at: last.at, received: Utc::now(), containers: last.containers.clone() } })
 }
 
 fn refuse_ahead(samples: &mut Vec<Sample>, received: DateTime<Utc>) -> Option<TimeDelta> {
@@ -2548,7 +2549,7 @@ async fn all_on(found: &[Instance], version: &str) -> Result<(), String> {
     Err(format!("{} of {} instances not on {version}: {}", wrong.len(), found.len(), wrong.join(", ")))
 }
 
-async fn main_on(app: &App) -> Option<String> {
+async fn main_pages(app: &App) -> Option<Value> {
     let hub = app.cfg.targets.first().map(|t| t.name.clone());
     let pages: Vec<(bool, Value)> = {
         let m = app.metrics.lock().await;
@@ -2562,6 +2563,15 @@ async fn main_on(app: &App) -> Option<String> {
     };
     let live = |p: &Value| p["current"].as_str().is_some_and(|c| !c.is_empty());
     let (_, p) = pages.iter().find(|(h, p)| *h && live(p)).or_else(|| pages.iter().find(|(_, p)| live(p)))?;
+    Some(p.clone())
+}
+
+async fn main_on(app: &App) -> Option<String> {
+    let p = main_pages(app).await?;
+    pages_on(app, &p).await
+}
+
+async fn pages_on(app: &App, p: &Value) -> Option<String> {
     if let Some(v) = p["version"].as_str().filter(|v| crate::release::tag_ok(v)) {
         return Some(v.to_owned());
     }
@@ -3188,16 +3198,144 @@ async fn live_names(app: &App, version: &str, tries: u32) -> bool {
         if i > 0 {
             tokio::time::sleep(c.settle).await;
         }
-        let Ok(res) = app.hooks.get(format!("{}/api/health", c.live_url)).send().await else { continue };
-        let up = res.status().as_u16() == 200;
-        let body = res.json::<Value>().await.unwrap_or(Value::Null);
-        let Some(on) = health_version(&body) else { continue };
+        let Some((on, ok)) = live_says(app).await else { continue };
         named = on == version;
-        if named && up && body["ok"].as_bool() == Some(true) {
+        if named && ok {
             break;
         }
     }
     named
+}
+
+async fn live_says(app: &App) -> Option<(String, bool)> {
+    let res = app.hooks.get(format!("{}/api/health", app.cfg.live.live_url)).send().await.ok()?;
+    let up = res.status().as_u16() == 200;
+    let body = res.json::<Value>().await.unwrap_or(Value::Null);
+    Some((health_version(&body)?, up && body["ok"].as_bool() == Some(true)))
+}
+
+const LOOK_LAG: TimeDelta = TimeDelta::seconds(60);
+const ROLL_STEP_MAX: TimeDelta = TimeDelta::minutes(5);
+
+#[derive(Debug, PartialEq, Eq)]
+enum Look {
+    Whole,
+    Unsure,
+    Half(String),
+}
+
+async fn half_out(app: &App, version: &str, from: &str, rounds: u32) -> Option<String> {
+    let c = &app.cfg.live;
+    let asked = Utc::now();
+    let round = c.settle * c.tries;
+    let started = Instant::now();
+    let (mut seen, mut times) = (String::new(), 0);
+    loop {
+        match half_look(app, version, from, asked).await {
+            Look::Whole => return None,
+            Look::Unsure => times = 0,
+            Look::Half(why) => {
+                times = if why == seen { times + 1 } else { 1 };
+                seen = why;
+                if times >= LIVE_PAGE_TRIES {
+                    return Some(seen);
+                }
+            }
+        }
+        if started.elapsed() >= round * rounds || (started.elapsed() >= round && newer_released(app, version).await) {
+            return None;
+        }
+        tokio::time::sleep(c.settle).await;
+    }
+}
+
+async fn newer_released(app: &App, version: &str) -> bool {
+    newest_version(&app.versions.lock().await.list).is_some_and(|v| crate::live_follow::newer(v, version))
+}
+
+async fn half_look(app: &App, version: &str, from: &str, asked: DateTime<Utc>) -> Look {
+    let Some(pages) = main_pages(app).await else { return Look::Unsure };
+    if !serde_json::from_value::<DateTime<Utc>>(pages["scanned_at"].clone()).is_ok_and(|at| at >= asked) {
+        return Look::Unsure;
+    }
+    match pages_on(app, &pages).await {
+        None => return Look::Unsure,
+        Some(on) if on != version => return Look::Whole,
+        Some(_) => {}
+    }
+    let says = live_says(app).await.map(|(on, _)| on);
+    if says.as_deref().is_some_and(|on| on != from) {
+        return Look::Whole;
+    }
+    let Some(apis) = node_apis(app, asked).await.filter(|apis| !apis.is_empty()) else { return Look::Unsure };
+    if node_rolling(app) || apis.iter().any(|(i, down)| !down && i.image_tag.as_deref() == Some(version)) {
+        return Look::Unsure;
+    }
+    if says.is_some() {
+        return Look::Half(format!("the pages are on {version}, the api is still on {from}"));
+    }
+    if apis_dead(app, version, apis).await { Look::Half(format!("the pages are on {version}, no api answers")) } else { Look::Unsure }
+}
+
+fn node_rolling(app: &App) -> bool {
+    let rolls = app.rolls.read().unwrap_or_else(|e| e.into_inner());
+    let moving = |r: Value| serde_json::from_value::<DateTime<Utc>>(r["since"].clone()).is_ok_and(|at| Utc::now() - at < ROLL_STEP_MAX);
+    app.targets().iter().filter(|t| t.fleet && !t.off).filter_map(|t| roll_for(&rolls, &t.name)).any(moving)
+}
+
+async fn apis_dead(app: &App, version: &str, apis: Vec<(Instance, bool)>) -> bool {
+    if !apis.iter().all(|(i, down)| *down && i.image_tag.as_deref() == Some(version)) {
+        return false;
+    }
+    if !api_health(&app.hooks, &app.cfg.live.beta_url).await.is_ok_and(|h| h["s3"].as_bool() != Some(false)) {
+        return false;
+    }
+    silent(apis.into_iter().map(|(i, _)| i).collect()).await
+}
+
+fn api_port(c: &Container) -> Option<(u16, &'static str)> {
+    if c.project.as_deref().is_some_and(|p| p != "nodentity") {
+        return None;
+    }
+    instance_port(c.service.as_deref()?).filter(|(_, path)| *path == POLL_PATH)
+}
+
+async fn node_apis(app: &App, asked: DateTime<Utc>) -> Option<Vec<(Instance, bool)>> {
+    let m = app.metrics.lock().await;
+    let mut apis = vec![];
+    for t in app.targets().iter().filter(|t| t.fleet && !t.off) {
+        let h = m.get(&t.name)?;
+        let known = h.containers_now();
+        if !known.is_empty() && !known.iter().any(|c| api_port(c).is_some()) {
+            continue;
+        }
+        let heard = h.heard.as_ref()?;
+        if heard.received < asked || (heard.received - heard.at).abs() > LOOK_LAG {
+            return None;
+        }
+        let ip = url_ip(&t.url)?;
+        for c in heard.containers.iter().filter(|c| !matches!(c.state.as_str(), "exited" | "dead")) {
+            let Some((port, path)) = api_port(c) else { continue };
+            let looping = c.health.as_deref() == Some("starting") && c.restarts.unwrap_or(0) > 0;
+            let down = c.state == "restarting" || (c.state == "running" && (looping || c.health.as_deref() == Some("unhealthy")));
+            let image_tag = c.image.rsplit_once(':').map(|(_, tag)| tag.to_owned());
+            apis.push((Instance { name: format!("{} {}", t.name, c.name), client: app.client(t), url: format!("http://{ip}:{port}{path}"), image_tag }, down));
+        }
+    }
+    Some(apis)
+}
+
+async fn silent(apis: Vec<Instance>) -> bool {
+    let mut asked = JoinSet::new();
+    for i in apis {
+        asked.spawn(async move { i.client.get(&i.url).send().await.is_err() });
+    }
+    while let Some(quiet) = asked.join_next().await {
+        if !quiet.unwrap_or(false) {
+            return false;
+        }
+    }
+    true
 }
 
 async fn live_finish(app: &App, version: String, from: String, services: Vec<String>, failed: Option<String>, picked_up: bool) -> (String, String, String, bool) {
@@ -3205,11 +3343,20 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
     let (admin, blog) = (services.iter().any(|s| s == "admin-web"), services.iter().any(|s| s == "blog"));
     let extra = [admin.then_some("admin"), blog.then_some("blog")].into_iter().flatten().collect::<Vec<_>>();
     let with = if extra.is_empty() { String::new() } else { format!(" with {}", extra.join(" and ")) };
+    let mut half = false;
     let checked = match &failed {
         None => live_verify(app, &version).await,
         Some(_) if live_names(app, &version, app.cfg.live.tries).await => live_smoke(&app.hooks, &app.cfg.live).await,
-        Some(_) => Ok(()),
+        Some(_) => match half_out(app, &version, &from, if picked_up { 1 } else { LIVE_BACK_ROUNDS }).await {
+            Some(why) => {
+                half = true;
+                Err(why)
+            }
+            None => Ok(()),
+        },
     };
+    let sides_ran = !half || failed.as_deref().is_some_and(crate::slot_ctl::sides_ran);
+    let (admin, blog) = (admin && sides_ran, blog && sides_ran);
     let mut why = match (checked, &failed) {
         (Err(why), None) => why,
         (Err(why), Some(e)) => format!("{e}; {why}"),
@@ -3227,7 +3374,16 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
         if i > 0 {
             tokio::time::sleep(app.cfg.live.settle).await;
         }
-        let moved = async { if picked_up || failed.is_some() { live_moved(app, &version, &from).await } else { None } };
+        let moved = async {
+            if !picked_up && failed.is_none() {
+                return None;
+            }
+            let on = live_moved(app, &version, &from).await;
+            if on.is_none() && half && half_out(app, &version, &from, 1).await.is_none() {
+                return Some(String::new());
+            }
+            on
+        };
         back = crate::slot_ctl::roll_back_unless(&app.slots, &from, &version, admin, blog, moved).await;
         if !matches!(back, Promoted::Busy) {
             break;
@@ -3251,7 +3407,11 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
             (format!("rolled back {version} to {from} ({why})"), version, from, true)
         }
         Promoted::Replaced(on) => {
-            let kept = if on == version { "promoted again by hand".to_owned() } else { format!("main is on {on} by now") };
+            let kept = match on.as_str() {
+                "" => "the proof was gone by then".to_owned(),
+                on if on == version => "promoted again by hand".to_owned(),
+                on => format!("main is on {on} by now"),
+            };
             let error = format!("{why}, not rolled back, {kept}");
             app.slots.write_live(live_record("failed", &version, &from, &error, services, ("", "")));
             (format!("{version} failed its check ({why}), not rolled back, {kept}"), version, from, true)
@@ -7109,6 +7269,334 @@ mod tests {
         assert!(!fake.lock().unwrap().asked.iter().any(|p| p == "/live/news"));
         assert!(app.slots.deploys_idle());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[derive(Clone)]
+    struct Node {
+        pages: &'static str,
+        apis: Vec<Container>,
+        pages_heard: bool,
+        apis_heard: bool,
+    }
+
+    fn api_on(n: u8, version: &str, state: &str, health: Option<&str>, restarts: u64) -> Container {
+        Container { name: format!("api-{n}-pc1"), service: Some(format!("api-{n}")), project: Some("nodentity".into()), state: state.into(), health: health.map(str::to_owned), restarts: Some(restarts), image: format!("ghcr.io/o/nodentity-api:{version}"), ..Default::default() }
+    }
+
+    fn node(pages: &'static str, apis: Vec<Container>) -> Node {
+        Node { pages, apis, pages_heard: true, apis_heard: true }
+    }
+
+    fn old_node() -> Node {
+        node("v902", vec![api_on(7, "v901", "running", Some("healthy"), 0)])
+    }
+
+    fn dead_node() -> Node {
+        node("v902", vec![api_on(7, "v902", "running", Some("unhealthy"), 0), api_on(8, "v902", "restarting", None, 9)])
+    }
+
+    async fn report(metrics: &Mutex<HashMap<String, History>>, n: &Node) {
+        let now = Utc::now();
+        let mut m = metrics.lock().await;
+        let old = now - TimeDelta::minutes(10);
+        m.insert("prod".into(), History { agent: Some(json!({ "pages": { "current": "ccccccc", "version": n.pages, "scanned_at": if n.pages_heard { now } else { old } } })), ..Default::default() });
+        let at = if n.apis_heard { now } else { old };
+        m.insert("pc1".into(), History { heard: Some(Heard { at, received: at, containers: n.apis.clone() }), ..Default::default() });
+    }
+
+    struct Late {
+        fake: Arc<std::sync::Mutex<FakeSite>>,
+        app: App,
+        dir: PathBuf,
+        base: String,
+        node: Arc<std::sync::Mutex<Node>>,
+        agents: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for Late {
+        fn drop(&mut self) {
+            self.agents.abort();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    const NO_API: (&str, StatusCode, usize) = ("/live/api/health", StatusCode::SERVICE_UNAVAILABLE, usize::MAX);
+    const ADMIN_MISSED: &str = "the main deploy is done but admin did not deploy";
+
+    async fn late(name: &str, moved: bool, said: Option<&'static str>, after: Node) -> Late {
+        let (fake, mut app, dir, base) = admin_step_fails(&format!("late-{name}"), vec![]).await;
+        {
+            let mut f = fake.lock().unwrap();
+            f.answers = [(moved, 503, 0)].into();
+            f.refusal = said;
+        }
+        Arc::get_mut(&mut app.cfg).unwrap().live.tries = 12;
+        let hub = app.targets()[0].clone();
+        let pc1 = Target { name: "pc1".into(), url: "http://127.0.0.1:4300".into(), token: None, off: false, fleet: true };
+        *app.targets.write().unwrap() = Arc::new(vec![hub, pc1]);
+        report(&app.metrics, &Node { pages: "v901", ..after.clone() }).await;
+        let node = Arc::new(std::sync::Mutex::new(after));
+        let (own, kept, site) = (app.metrics.clone(), node.clone(), fake.clone());
+        let agents = tokio::spawn(async move {
+            loop {
+                let sent = site.lock().unwrap().runs.len();
+                let last = site.lock().unwrap().runs.last().map(|r| r["rollback"] == true);
+                let mut n = kept.lock().unwrap().clone();
+                if sent == 0 || last == Some(true) {
+                    n.pages = "v901";
+                }
+                report(&own, &n).await;
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        Late { fake, app, dir, base, node, agents }
+    }
+
+    impl Late {
+        async fn tick(&self) -> Value {
+            live_tick(&self.app, &mut ready("v902")).await;
+            self.app.slots.live_status()
+        }
+
+        fn sick(&self) {
+            self.fake.lock().unwrap().blips = vec![NO_API];
+        }
+    }
+
+    #[tokio::test]
+    async fn new_pages_over_the_old_api_after_a_failed_run_go_back_once() {
+        let (hook, posts) = fake_hook().await;
+        let mut l = late("mixed", false, None, old_node()).await;
+        hooked(&mut l.app, &l.dir, &hook);
+        let s = l.tick().await;
+        assert_eq!((s["last"]["action"].as_str(), s["last"]["error"].as_str()), (Some("rolled back"), Some("runner refused; the pages are on v902, the api is still on v901")), "{s}");
+        assert_eq!(sent_to_main(&l.fake), ["v902 auto", "v901 auto"]);
+        let back = l.fake.lock().unwrap().runs[1].clone();
+        assert_eq!((back["rollback"].as_bool(), back["from"].as_str()), (Some(true), Some("v902")));
+        assert!(!sent_services(&back).contains(&"admin-web".to_owned()), "the run stopped before admin, so admin has nothing to take back");
+        assert_eq!(owed(&l.app), json!({ "admin": "v902" }));
+        while main_on(&l.app).await.as_deref() != Some("v901") {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        for _ in 0..4 {
+            assert_eq!(l.tick().await["status"].as_str(), Some("v902 rolled back, waits for a newer beta or a promote"));
+        }
+        assert_eq!(sent_to_main(&l.fake).len(), 2, "never a loop");
+        let got = settled(&posts, 2).await;
+        assert!(got.len() == 1 && got[0].starts_with("live deploy ROLLED BACK"), "{got:?}");
+    }
+
+    #[tokio::test]
+    async fn every_api_dead_after_a_failed_run_goes_back_once() {
+        let l = late("dead", true, Some(ADMIN_MISSED), dead_node()).await;
+        l.sick();
+        let s = l.tick().await;
+        assert_eq!((s["last"]["action"].as_str(), s["last"]["error"].as_str()), (Some("rolled back"), Some("the main deploy is done but admin did not deploy; the pages are on v902, no api answers")), "{s}");
+        assert_eq!((sent_to_main(&l.fake), l.fake.lock().unwrap().live.as_str()), (vec!["v902 auto".to_owned(), "v901 auto".to_owned()], "v901"));
+        assert!(sent_services(&l.fake.lock().unwrap().runs[1]).contains(&"admin-web".to_owned()), "the run reached admin, so admin goes back too");
+        for _ in 0..3 {
+            l.tick().await;
+        }
+        assert_eq!(sent_to_main(&l.fake).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_without_proof_that_live_is_half_out_is_left_alone() {
+        let looping = |restarts| api_on(7, "v902", "running", Some("starting"), restarts);
+        let old_api = vec![api_on(7, "v901", "running", Some("healthy"), 0)];
+        let cases: Vec<(&str, bool, Node)> = vec![
+            ("the run failed before the pages went out", false, node("v901", old_api.clone())),
+            ("the run failed before the pages went out and no api answers", true, Node { pages: "v901", ..dead_node() }),
+            ("the page report is an old one", false, Node { pages_heard: false, ..node("v902", old_api) }),
+            ("the page report is an old one and no api answers", true, Node { pages_heard: false, ..dead_node() }),
+            ("the container list is an old one", true, Node { apis_heard: false, ..dead_node() }),
+            ("no api is on the list", true, node("v902", vec![])),
+            ("docker gave the agent no list", false, node("v902", vec![])),
+            ("a new api was just made", false, node("v902", vec![api_on(7, "v902", "created", None, 0), api_on(8, "v901", "running", Some("healthy"), 0)])),
+            ("the apis run fine, only the way to them is down", true, node("v902", vec![api_on(7, "v902", "running", Some("healthy"), 0)])),
+            ("one api runs fine", true, node("v902", vec![api_on(7, "v902", "running", Some("unhealthy"), 0), api_on(8, "v902", "running", Some("healthy"), 0)])),
+            ("an api is still starting", true, node("v902", vec![looping(0)])),
+            ("the apis were stopped by a person", true, node("v902", vec![api_on(7, "v902", "exited", None, 0), api_on(8, "v902", "exited", None, 0)])),
+            ("the dead api is not the new one", true, node("v902", vec![api_on(7, "v902", "restarting", None, 3), api_on(8, "v901", "restarting", None, 3)])),
+        ];
+        let one = |i: usize, what: &'static str, sick: bool, n: Node| async move {
+            let l = late(&format!("alone-{i}"), false, None, n).await;
+            if sick {
+                l.sick();
+            }
+            let s = l.tick().await;
+            assert_eq!((s["last"]["action"].as_str(), s["last"]["error"].as_str()), (Some("failed"), Some("runner refused")), "{what}");
+            assert_eq!(sent_to_main(&l.fake), ["v902 auto"], "{what}");
+            assert!(l.app.slots.deploys_idle(), "{what}");
+        };
+        futures_util::future::join_all(cases.into_iter().enumerate().map(|(i, (what, sick, n))| one(i, what, sick, n))).await;
+    }
+
+    #[tokio::test]
+    async fn dead_apis_are_not_blamed_on_the_version_when_beta_or_storage_is_down_too() {
+        let l = late("beta-down", true, Some(ADMIN_MISSED), dead_node()).await;
+        l.sick();
+        let asked = Utc::now();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let dead = async |app: &App, version: &str| apis_dead(app, version, node_apis(app, asked).await.unwrap()).await;
+        l.fake.lock().unwrap().blips.push(("/beta/api/health", StatusCode::SERVICE_UNAVAILABLE, usize::MAX));
+        assert!(!dead(&l.app, "v902").await);
+        l.sick();
+        assert!(dead(&l.app, "v902").await, "the same list with beta up");
+        assert!(!dead(&l.app, "v903").await);
+        let base = serve(Router::new().route("/api/health", get(|| async { Json(json!({ "ok": true, "build_version": "v902", "s3": false })) }))).await;
+        let mut app = App { metrics: l.app.metrics.clone(), targets: l.app.targets.clone(), ..gated(Gate::new()) };
+        Arc::get_mut(&mut app.cfg).unwrap().live.beta_url = base;
+        assert!(!dead(&app, "v902").await, "storage is down");
+    }
+
+    #[tokio::test]
+    async fn a_box_without_an_api_never_blocks_and_one_with_an_api_must_be_heard() {
+        let l = late("two-boxes", true, Some(ADMIN_MISSED), dead_node()).await;
+        let mut all = l.app.targets().to_vec();
+        all.push(Target { name: "laptop".into(), url: "http://127.0.0.1:4301".into(), token: None, off: false, fleet: true });
+        *l.app.targets.write().unwrap() = Arc::new(all);
+        let asked = Utc::now();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(node_apis(&l.app, asked).await.is_none(), "never heard");
+        let last = |service: &str| History { latest: Some(Sample { containers: vec![Container { service: Some(service.into()), state: "running".into(), ..Default::default() }], ..Default::default() }), ..Default::default() };
+        l.app.metrics.lock().await.insert("laptop".into(), last("api"));
+        assert!(node_apis(&l.app, asked).await.is_none(), "an api there may still serve");
+        l.app.metrics.lock().await.insert("laptop".into(), last("blog"));
+        assert_eq!(node_apis(&l.app, asked).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_node_that_was_away_for_the_first_round_is_still_judged_unless_a_newer_version_is_out() {
+        for newer in [false, true] {
+            let l = late(&format!("away-{newer}"), false, None, Node { apis_heard: false, ..old_node() }).await;
+            l.sick();
+            if newer {
+                l.app.versions.lock().await.list = vec![json!({ "release": "v903" }), json!({ "release": "v902" })];
+            }
+            let back = async {
+                let slots = l.app.slots.clone();
+                wait_for("the failed run", || slots.live_status()["last"]["action"] == "failed").await;
+                tokio::time::sleep(Duration::from_millis(1100)).await;
+                l.fake.lock().unwrap().blips.clear();
+                l.node.lock().unwrap().apis_heard = true;
+            };
+            let (s, ()) = tokio::join!(l.tick(), back);
+            assert_eq!(sent_to_main(&l.fake).len(), if newer { 1 } else { 2 }, "{s}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_api_that_is_up_or_starting_is_waited_for_also_when_fleet_is_silent() {
+        for state in ["starting", "healthy"] {
+            let l = late(&format!("starting-{state}"), false, None, node("v902", vec![api_on(7, "v902", "running", Some(state), 0), api_on(8, "v901", "running", Some("healthy"), 0)])).await;
+            l.tick().await;
+            assert_eq!(sent_to_main(&l.fake), ["v902 auto"], "{state}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_stopped_at_its_limit_takes_no_admin_back() {
+        let l = late("limit", false, Some("stopped after 40 minutes without finishing"), old_node()).await;
+        assert_eq!(l.tick().await["last"]["action"].as_str(), Some("rolled back"));
+        assert!(!sent_services(&l.fake.lock().unwrap().runs[1]).contains(&"admin-web".to_owned()));
+        assert_eq!(owed(&l.app), json!({ "admin": "v902" }));
+    }
+
+    #[tokio::test]
+    async fn an_api_that_answers_anything_is_not_dead() {
+        let sick = serve(Router::new().route("/api/health", get(|| async { (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false, "postgres": false }))) }))).await;
+        let gone = {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            format!("http://{}", l.local_addr().unwrap())
+        };
+        let at = |base: &str| Instance { name: "pc1 api".into(), client: quick(false), url: format!("{base}/api/health"), image_tag: None };
+        assert!(silent(vec![at(&gone), at(&gone)]).await);
+        assert!(!silent(vec![at(&gone), at(&sick)]).await);
+    }
+
+    #[tokio::test]
+    async fn a_roll_still_going_on_the_node_is_waited_for() {
+        for (ago, back) in [(30, false), (400, true)] {
+            let l = late(&format!("rolling-{ago}"), false, None, old_node()).await;
+            *l.app.rolls.write().unwrap() = json!({ "active": [{ "machine": "pc1", "service": "api", "k": 1, "n": 3, "phase": "restarting", "instance": 1, "updated": Utc::now().timestamp() - ago }] });
+            l.tick().await;
+            assert_eq!(sent_to_main(&l.fake).len(), if back { 2 } else { 1 }, "last heard of {ago}s ago");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_half_out_version_that_changes_before_the_rollback_is_left_alone() {
+        for (what, how) in [("the api came up", 0), ("the pages went back", 1), ("the page report stopped", 2), ("another version", 3)] {
+            let l = late(&format!("changed-{how}"), false, None, old_node()).await;
+            let turn = l.app.slots.hold_runs_for_test().await;
+            let change = async {
+                let slots = l.app.slots.clone();
+                wait_for("the failed run", || slots.live_status()["last"]["action"] == "failed").await;
+                tokio::time::sleep(Duration::from_millis(900)).await;
+                match how {
+                    0 => l.fake.lock().unwrap().live = "v902".into(),
+                    1 => l.node.lock().unwrap().pages = "v901",
+                    2 => l.node.lock().unwrap().pages_heard = false,
+                    _ => l.fake.lock().unwrap().live = "v903".into(),
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                drop(turn);
+            };
+            let failed = async {
+                l.app.slots.write_live(crate::slot_ctl::Live { unchecked: true, ..live_record("failed", "v902", "v901", "runner refused", vec![], ("", "")) });
+                l.fake.lock().unwrap().runs.push(json!({ "version": "v902", "by": "auto" }));
+                live_finish(&l.app, "v902".into(), "v901".into(), vec![], Some("runner refused".into()), false).await
+            };
+            let ((status, ..), ()) = tokio::join!(failed, change);
+            assert_eq!(sent_to_main(&l.fake), ["v902 auto"], "{what}: {status}");
+            assert!(status.contains("the pages are on v902, the api is still on v901") && status.contains("not rolled back"), "{what}: {status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_half_out_version_moved_by_hand_is_not_rolled_back() {
+        for to in ["v901", "v902", "v903"] {
+            let l = late(&format!("hand-{to}"), false, None, old_node()).await;
+            let person = async {
+                let slots = l.app.slots.clone();
+                wait_for("the failed run", || slots.live_status()["last"]["action"] == "failed").await;
+                assert_eq!(by_hand(&l.app, to).await, 200);
+            };
+            let (s, ()) = tokio::join!(l.tick(), person);
+            assert_eq!(sent_to_main(&l.fake), ["v902 auto".to_owned(), format!("{to} hand")], "{s}");
+            assert_eq!(l.fake.lock().unwrap().live, to);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_half_out_version_is_rolled_back_also_after_a_stats_restart() {
+        let mut l = late("restart", false, None, old_node()).await;
+        let own = l.app.clone();
+        let check = tokio::spawn(async move { live_tick(&own, &mut ready("v902")).await });
+        let slots = l.app.slots.clone();
+        wait_for("the failed run", || slots.live_status()["last"]["action"] == "failed").await;
+        check.abort();
+        let _ = check.await;
+        let (dir, base) = (l.dir.clone(), l.base.clone());
+        slots_again(&mut l.app, &dir, &base);
+        let s = restarted(&l.app).await;
+        assert_eq!(s["last"]["action"].as_str(), Some("rolled back"), "{s}");
+        assert_eq!(sent_to_main(&l.fake), ["v902 auto", "v901 auto"]);
+        slots_again(&mut l.app, &dir, &base);
+        assert!(l.app.slots.pick_up_check().is_none(), "judged once");
+    }
+
+    #[tokio::test]
+    async fn a_rollback_to_a_version_that_is_broken_too_ends_there() {
+        let l = late("target-broken", false, None, old_node()).await;
+        l.fake.lock().unwrap().answers.push_back((false, 503, 0));
+        let s = l.tick().await;
+        assert_eq!(s["last"]["action"].as_str(), Some("rollback failed"), "{s}");
+        for _ in 0..4 {
+            l.tick().await;
+        }
+        assert_eq!(sent_to_main(&l.fake), ["v902 auto", "v901 auto"], "one try, then it waits for a newer version or a person");
     }
 
     #[tokio::test]
