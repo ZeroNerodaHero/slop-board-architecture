@@ -910,7 +910,6 @@ pub(crate) async fn redeem_core(db: &PgPool, code: &str, me: &Account, ip: &str,
         return Ok((group, Redeemed::Pending));
     }
     groups::add_member(db, me.id, &me.name, &group).await?;
-    sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(&group).bind(me.id).execute(db).await?;
     Ok((group, Redeemed::Joined))
 }
 
@@ -926,15 +925,29 @@ async fn refuse_banned(db: &PgPool, user: Uuid, group: &str) -> Result<(), Fail>
     Err(they_are_banned())
 }
 
-async fn let_in(db: &PgPool, user: Uuid, name: &str, group: &str) -> Result<(), Fail> {
-    match groups::add_member(db, user, name, group).await {
-        Ok(_) => Ok(()),
-        Err(e) if e.status() == StatusCode::FORBIDDEN => Err(they_are_banned()),
-        Err(e) => Err(e.into()),
-    }
+fn no_such_request() -> Fail {
+    err(StatusCode::NOT_FOUND, "no such request")
 }
 
-pub(crate) async fn approve_core(db: &PgPool, group: &str, me: Uuid, name: &str, body: &WrapsBody, max: i64) -> Result<(Uuid, usize), Fail> {
+async fn let_in(tx: &mut sqlx::PgConnection, group: &str, user: Uuid, by: Uuid, ip_banned: bool) -> Result<String, Fail> {
+    groups::hold_memberships(&mut *tx, user).await?;
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_optional(&mut *tx).await?;
+    let name = name.ok_or_else(no_such_request)?;
+    let added = groups::add_member_in(&mut *tx, user, &name, group).await.map_err(|e| match e.status() {
+        StatusCode::FORBIDDEN => they_are_banned(),
+        StatusCode::CONFLICT => Fail::Api(ApiError::new(StatusCode::CONFLICT, format!("they can be in up to {} groups", groups::GROUPS_PER_MEMBER)).code("group_limit")),
+        _ => e.into(),
+    })?;
+    if !added.had_asked {
+        return Err(no_such_request());
+    }
+    if ip_banned {
+        crate::ip_bans::exempt(&mut *tx, group, user, by).await?;
+    }
+    Ok(name)
+}
+
+pub(crate) async fn approve_core(db: &PgPool, group: &str, me: Uuid, name: &str, body: &WrapsBody, max: i64) -> Result<(String, usize), Fail> {
     let Some(now) = shielded(db, group).await? else { return Err(err(StatusCode::NOT_FOUND, NOT_PRIVATE)) };
     if !standing(db, me, group).await?.keeps() {
         return Err(err(StatusCode::FORBIDDEN, "only an owner or keeper approves"));
@@ -947,7 +960,7 @@ pub(crate) async fn approve_core(db: &PgPool, group: &str, me: Uuid, name: &str,
     .bind(name)
     .fetch_optional(db)
     .await?;
-    let Some((user, kid, ip_banned)) = row else { return Err(err(StatusCode::NOT_FOUND, "no such request")) };
+    let (user, kid, ip_banned) = row.ok_or_else(no_such_request)?;
     refuse_banned(db, user, group).await?;
     let wraps = match &kid {
         Some(kid) => {
@@ -965,18 +978,14 @@ pub(crate) async fn approve_core(db: &PgPool, group: &str, me: Uuid, name: &str,
     if groups::member_count(db, group).await? >= max {
         return Err(err(StatusCode::CONFLICT, format!("a private group holds {max} members at most")));
     }
-    let_in(db, user, name, group).await?;
     let mut tx = db.begin().await?;
+    let name = let_in(&mut tx, group, user, me, ip_banned).await?;
     insert_wraps(&mut tx, group, &wraps).await?;
-    if ip_banned {
-        crate::ip_bans::exempt(&mut tx, group, user, me).await?;
-    }
-    sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(&mut *tx).await?;
     tx.commit().await?;
-    Ok((user, wraps.len()))
+    Ok((name, wraps.len()))
 }
 
-pub(crate) async fn approve_open(db: &PgPool, group: &str, me: Uuid, name: &str) -> Result<Uuid, Fail> {
+pub(crate) async fn approve_open(db: &PgPool, group: &str, me: Uuid, name: &str) -> Result<String, Fail> {
     let row: Option<Uuid> = sqlx::query_scalar(
         "SELECT r.user_id FROM group_join_requests r JOIN users u ON u.id = r.user_id
          WHERE r.group_name = $1 AND u.name = $2 AND r.ip_banned",
@@ -985,17 +994,12 @@ pub(crate) async fn approve_open(db: &PgPool, group: &str, me: Uuid, name: &str)
     .bind(name)
     .fetch_optional(db)
     .await?;
-    let Some(user) = row else { return Err(err(StatusCode::NOT_FOUND, "no such request")) };
+    let user = row.ok_or_else(no_such_request)?;
     refuse_banned(db, user, group).await?;
-    if at_cap(db, user).await? {
-        return Err(Fail::Api(ApiError::new(StatusCode::CONFLICT, format!("they can be in up to {} groups", groups::GROUPS_PER_MEMBER)).code("group_limit")));
-    }
     let mut tx = db.begin().await?;
-    crate::ip_bans::exempt(&mut tx, group, user, me).await?;
-    sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(&mut *tx).await?;
+    let name = let_in(&mut tx, group, user, me, true).await?;
     tx.commit().await?;
-    let_in(db, user, name, group).await?;
-    Ok(user)
+    Ok(name)
 }
 
 fn ms(at: chrono::DateTime<chrono::Utc>) -> i64 {
@@ -1424,7 +1428,7 @@ async fn approve(State(s): State<AppState>, Path((group, name)): Path<(String, S
     let (me, group, sealed) = asks_of(&s, me, &group).await?;
     let name = name.trim().to_lowercase();
     if !sealed {
-        approve_open(&s.db, &group, me.id, &name).await?;
+        let name = approve_open(&s.db, &group, me.id, &name).await?;
         log::info!("{}: let {name} into {group} past an ip ban", me.name);
         let members = groups::member_count(&s.db, &group).await?;
         groups::tell(&s, &group, "joined", json!({ "who": name, "members": members })).await;
@@ -1432,7 +1436,7 @@ async fn approve(State(s): State<AppState>, Path((group, name)): Path<(String, S
         return ok(json!({}));
     }
     let body = body.map(|Json(b)| b).unwrap_or(WrapsBody { wraps: Vec::new() });
-    let (_, wrapped) = approve_core(&s.db, &group, me.id, &name, &body, s.shield.group_max).await?;
+    let (name, wrapped) = approve_core(&s.db, &group, me.id, &name, &body, s.shield.group_max).await?;
     log::info!("{}: let {name} into {group}", me.name);
     let members = groups::member_count(&s.db, &group).await?;
     groups::tell(&s, &group, "joined", json!({ "who": name, "members": members })).await;
@@ -2103,7 +2107,7 @@ mod tests {
 
     mod db {
         use super::*;
-        use crate::auth::tests::{row, test_db};
+        use crate::auth::tests::{row, test_db, until_waiting_on};
 
         struct Room {
             pool: PgPool,
@@ -2218,6 +2222,137 @@ mod tests {
             r.drop().await;
         }
 
+        struct Asked {
+            pool: PgPool,
+            group: String,
+            keeper: Uuid,
+            guest: Account,
+        }
+
+        async fn asked_past_a_ban(tag: &str) -> Asked {
+            let pool = test_db().await;
+            let group = format!("apl{tag}{}", std::process::id());
+            let name = format!("{group}-g");
+            let keeper = row(&pool, &format!("{group}-k"), Some("hash")).await;
+            let guest = Account { id: row(&pool, &name, Some("hash")).await, name };
+            sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'APL', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
+            assert!(crate::ip_bans::file_appeal(&pool, &group, guest.id).await.unwrap());
+            Asked { pool, group, keeper, guest }
+        }
+
+        impl Asked {
+            async fn approve(&self) -> Result<(), (StatusCode, String)> {
+                approve_open(&self.pool, &self.group, self.keeper, &self.guest.name).await.map(|_| ()).map_err(|e| match e {
+                    Fail::Api(e) => (e.status(), e.message().to_owned()),
+                    Fail::No(r) => panic!("{r:?}"),
+                })
+            }
+
+            async fn left(&self) -> (bool, i64, i64) {
+                let count = |table: &str| format!("SELECT count(*) FROM {table} WHERE group_name = $1 AND user_id = $2");
+                let asks: i64 = sqlx::query_scalar(&count("group_join_requests")).bind(&self.group).bind(self.guest.id).fetch_one(&self.pool).await.unwrap();
+                let exempt: i64 = sqlx::query_scalar(&count("group_ip_exempt")).bind(&self.group).bind(self.guest.id).fetch_one(&self.pool).await.unwrap();
+                (groups::member(&self.pool, self.guest.id, &self.group).await.unwrap(), asks, exempt)
+            }
+
+            async fn drop(self) {
+                sqlx::query("DELETE FROM groups WHERE name LIKE $1").bind(format!("{}%", self.group)).execute(&self.pool).await.unwrap();
+                sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![self.keeper, self.guest.id]).execute(&self.pool).await.unwrap();
+            }
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn approving_an_appeal_during_a_rename_lets_them_in() {
+            let a = asked_past_a_ban("r").await;
+            let watch = test_db().await;
+            let now = format!("{}2", a.guest.name);
+            let mut renaming = a.pool.begin().await.unwrap();
+            groups::hold_memberships(&mut renaming, a.guest.id).await.unwrap();
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM users WHERE id = $1 FOR UPDATE").bind(a.guest.id).fetch_one(&mut *renaming).await.unwrap();
+            let rename = async {
+                until_waiting_on(&watch, pid).await;
+                sqlx::query("UPDATE users SET name = $2 WHERE id = $1").bind(a.guest.id).bind(&now).execute(&mut *renaming).await.unwrap();
+                renaming.commit().await.unwrap();
+            };
+            let (approved, ()) = tokio::join!(a.approve(), rename);
+            let left = a.left().await;
+            let called: Option<String> = sqlx::query_scalar("SELECT name FROM memberships WHERE group_name = $1 AND user_id = $2").bind(&a.group).bind(a.guest.id).fetch_optional(&a.pool).await.unwrap();
+            a.drop().await;
+            assert_eq!((approved, left, called), (Ok(()), (true, 0, 1), Some(now)));
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn an_appeal_from_someone_who_fills_up_meanwhile_is_kept() {
+            let a = asked_past_a_ban("f").await;
+            let watch = test_db().await;
+            let mut filling = a.pool.begin().await.unwrap();
+            groups::hold_memberships(&mut filling, a.guest.id).await.unwrap();
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *filling).await.unwrap();
+            let fill = async {
+                until_waiting_on(&watch, pid).await;
+                for sql in [
+                    "INSERT INTO groups (name, badge, color) SELECT $1 || '-' || n, 'APL', '#5865f2' FROM generate_series(1, $2) n WHERE $3::uuid IS NOT NULL",
+                    "INSERT INTO memberships (name, group_name, user_id) SELECT u.name, $1 || '-' || n, u.id FROM users u, generate_series(1, $2) n WHERE u.id = $3",
+                ] {
+                    sqlx::query(sql).bind(&a.group).bind(groups::GROUPS_PER_MEMBER).bind(a.guest.id).execute(&mut *filling).await.unwrap();
+                }
+                filling.commit().await.unwrap();
+            };
+            let (approved, ()) = tokio::join!(a.approve(), fill);
+            let left = a.left().await;
+            a.drop().await;
+            assert_eq!((approved, left), (Err((StatusCode::CONFLICT, format!("they can be in up to {} groups", groups::GROUPS_PER_MEMBER))), (false, 1, 0)));
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn approving_an_appeal_while_the_group_is_deleted_is_a_404() {
+            let a = asked_past_a_ban("d").await;
+            let watch = test_db().await;
+            let mut deleting = a.pool.begin().await.unwrap();
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM groups WHERE name = $1 FOR UPDATE").bind(&a.group).fetch_one(&mut *deleting).await.unwrap();
+            let delete = async {
+                until_waiting_on(&watch, pid).await;
+                sqlx::query("DELETE FROM groups WHERE name = $1").bind(&a.group).execute(&mut *deleting).await.unwrap();
+                deleting.commit().await.unwrap();
+            };
+            let (approved, ()) = tokio::join!(a.approve(), delete);
+            a.drop().await;
+            assert_eq!(approved, Err((StatusCode::NOT_FOUND, "no such group".to_owned())));
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn getting_in_another_way_clears_the_appeal() {
+            let a = asked_past_a_ban("w").await;
+            assert!(groups::add_member(&a.pool, a.guest.id, &a.guest.name, &a.group).await.unwrap());
+            let left = a.left().await;
+            a.drop().await;
+            assert_eq!(left, (true, 0, 0));
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn an_appeal_sent_while_they_get_in_is_not_filed() {
+            let a = asked_past_a_ban("s").await;
+            let watch = test_db().await;
+            let mut joining = a.pool.begin().await.unwrap();
+            groups::hold_memberships(&mut joining, a.guest.id).await.unwrap();
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *joining).await.unwrap();
+            sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1").bind(&a.group).execute(&mut *joining).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&a.guest.name).bind(&a.group).bind(a.guest.id).execute(&mut *joining).await.unwrap();
+            let join = async {
+                until_waiting_on(&watch, pid).await;
+                joining.commit().await.unwrap();
+            };
+            let (filed, ()) = tokio::join!(crate::ip_bans::file_appeal(&a.pool, &a.group, a.guest.id), join);
+            let left = a.left().await;
+            a.drop().await;
+            assert_eq!((filed.unwrap(), left), (false, (true, 0, 0)));
+        }
+
         async fn share_core(db: &PgPool, group: &str, me: Uuid) -> Result<InviteRow, Fail> {
             sharer_gate(db, me, group).await?;
             if let Some(row) = reusable_share(db, group, me).await? {
@@ -2319,7 +2454,7 @@ mod tests {
             assert_eq!(refused.status(), StatusCode::CONFLICT, "approving without a wrap for a user with keys is a 409");
             assert_eq!(approve_core(&r.pool, &r.group, r.bob.id, &r.names[2], &none, 500).await.unwrap_err().status(), StatusCode::FORBIDDEN, "bob keeps nothing");
             let wrapped = WrapsBody { wraps: vec![r.owner.wrap(sid, 1, carol.id, r.carol.kid)] };
-            assert_eq!(approve_core(&r.pool, &r.group, r.owner.id, &r.names[2], &wrapped, 500).await.unwrap(), (carol.id, 1));
+            assert_eq!(approve_core(&r.pool, &r.group, r.owner.id, &r.names[2], &wrapped, 500).await.unwrap(), (r.names[2].clone(), 1));
             assert_eq!(my_wraps(&r.pool, &r.group, carol.id).await.unwrap().len(), 1);
             assert!(pending_of(&r.pool, &r.group, 1).await.unwrap().is_empty());
 
