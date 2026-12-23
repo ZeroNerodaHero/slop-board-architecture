@@ -239,6 +239,17 @@ mod tests {
         assert_eq!(access.next_changed(), None);
     }
 
+    #[tokio::test]
+    async fn a_change_wakes_the_keeper_at_once_only_for_a_group_read_here() {
+        let access = Access::default();
+        let mut pass = access.pass((None, false));
+        pass.follow("cats");
+        access.changed("dogs");
+        assert!(tokio::time::timeout(Duration::ZERO, access.0.nudge.notified()).await.is_err());
+        access.changed("cats");
+        assert!(tokio::time::timeout(Duration::ZERO, access.0.nudge.notified()).await.is_ok());
+    }
+
     #[test]
     fn a_pass_follows_who_the_socket_is() {
         let access = Access::default();
