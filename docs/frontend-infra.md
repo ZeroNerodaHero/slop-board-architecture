@@ -97,6 +97,10 @@ shown, whether it is sure who is here, `login-mark` and `groups-mark` (any tab),
 this tab (`onGroupEdit`, api.ts) and the room on screen. A request under way when one of these
 changes is asked again before anyone sees its answer, or dropped if the account changed.
 
+Both lists follow the socket too. `left` and `banned` about me take the group out and ask again,
+`joined` about me asks again, and `deleted` only takes the group out: everyone who was in it hears
+that at the same moment, so it asks for nothing.
+
 ## `atoms/home-atoms.ts`
 
 The home page's groups: `homeGroups` takes the trending groups asked for on the press

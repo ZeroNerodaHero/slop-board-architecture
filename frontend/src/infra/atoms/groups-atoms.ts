@@ -300,6 +300,30 @@ export function loadServers(maxAgeMs = 0): Promise<void> {
   return askingServers;
 }
 
+function dropServer(name: string) {
+  const others = <T extends { name: string }>(list: T[]): T[] => (list.some((g) => g.name === name) ? list.filter((g) => g.name !== name) : list);
+  const mine = store.get(myServersAtom);
+  if (mine) store.set(myServersAtom, others(mine));
+  const shared = store.get(publicServersAtom);
+  if (shared) store.set(publicServersAtom, others(shared));
+  queryClient.setQueryData<Explore>(EXPLORE, (found) => found && { ...found, yours: others(found.yours), discover: others(found.discover) });
+}
+
+onEvents((event) => {
+  const me = store.get(meAtom);
+  if (event.type !== 'group' || !me) return;
+  const gone = event.what === 'left' || event.what === 'banned';
+  if (event.what === 'deleted') {
+    exploreEdited();
+    dropServer(event.group);
+  } else if ((gone || event.what === 'joined') && event.who === me) {
+    exploreEdited();
+    if (gone) dropServer(event.group);
+    void loadServers();
+    void queryClient.invalidateQueries({ queryKey: EXPLORE });
+  }
+});
+
 onEvents((event) => {
   if (event.type !== 'group' || event.what !== 'channel_renamed' || !store.get(meAtom)) return;
   heldExplore = null;

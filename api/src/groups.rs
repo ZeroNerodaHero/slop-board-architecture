@@ -537,6 +537,10 @@ pub(crate) async fn tell(s: &AppState, group: &str, what: &str, data: Value) {
     presence::publish_group(&mut s.redis.clone(), group, what, &data).await;
 }
 
+pub(crate) async fn tell_also(s: &AppState, group: &str, what: &str, data: Value, to: &[String]) {
+    presence::publish_group_and_tell(&mut s.redis.clone(), group, what, &data, to).await;
+}
+
 pub(crate) async fn tell_channel(s: &AppState, server: &str, channel: &str, what: &str, data: Value) {
     let only = crate::voice::seers_of(s, server, channel, None).await;
     tell_only(s, server, what, data, only).await;
@@ -799,6 +803,7 @@ async fn new_group(s: AppState, me: Option<Account>, body: Result<Json<NewGroup>
         sqlx::query("UPDATE groups SET text_color = $2 WHERE name = $1").bind(&slug).bind(&text_color).execute(&s.db).await?;
     }
     log::info!("{}: made the group {slug} ({badge})", maker.name);
+    tell_also(&s, &slug, "joined", json!({ "who": maker.name, "members": 1 }), std::slice::from_ref(&maker.name)).await;
     Ok((StatusCode::CREATED, Json(group_json((slug.clone(), badge, color, about, Some(maker.name.clone()), 1, true, body.public, Some(title), Some(tag), None, None, false, false, text_color, slug)))))
 }
 
@@ -839,7 +844,7 @@ pub(crate) async fn join(State(s): State<AppState>, Path(group): Path<String>, M
     .await?;
     let (avatar, joined) = row.unwrap_or((None, 0));
     let members = member_count(&s.db, &group).await?;
-    tell(&s, &group, "joined", json!({ "who": name, "avatar": avatar, "joined": joined, "members": members })).await;
+    tell_also(&s, &group, "joined", json!({ "who": name, "avatar": avatar, "joined": joined, "members": members }), std::slice::from_ref(&name)).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -907,7 +912,7 @@ async fn leave_and_tell(s: AppState, group: String, me: crate::auth::Account) ->
     }
     if gone {
         let members = member_count(&s.db, &group).await?;
-        tell(&s, &group, "left", json!({ "who": me.name, "by": "leave", "members": members })).await;
+        tell_also(&s, &group, "left", json!({ "who": me.name, "by": "leave", "members": members }), std::slice::from_ref(&me.name)).await;
         crate::shield_groups::tell_rotate(&s, &group, "leave", rotate).await;
     }
     Ok(())
@@ -955,6 +960,7 @@ async fn clear_primary(State(s): State<AppState>, Path(group): Path<String>, Me(
 }
 
 struct Emptied {
+    members: Vec<String>,
     emotes: Vec<(Uuid, String)>,
     banner: Option<i64>,
     open: bool,
@@ -969,18 +975,16 @@ async fn delete_in(tx: &mut sqlx::PgConnection, group: &str, only_empty: bool) -
     let found: Option<(bool, bool, Option<i64>)> =
         sqlx::query_as("SELECT public, adult_content, (EXTRACT(EPOCH FROM banner_at))::bigint FROM groups WHERE name = $1 FOR UPDATE").bind(group).fetch_optional(&mut *tx).await?;
     let Some((public, adult, banner)) = found else { return Ok(None) };
-    if only_empty {
-        let members: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1").bind(group).fetch_one(&mut *tx).await?;
-        if members > 0 {
-            return Ok(None);
-        }
+    let members: Vec<String> = sqlx::query_scalar("SELECT u.name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.group_name = $1").bind(group).fetch_all(&mut *tx).await?;
+    if only_empty && !members.is_empty() {
+        return Ok(None);
     }
     let emotes = sqlx::query_as("SELECT id, key FROM group_emotes WHERE group_name = $1").bind(group).fetch_all(&mut *tx).await?;
     let channels: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 ORDER BY uid FOR UPDATE").bind(group).fetch_all(&mut *tx).await?;
     sqlx::query("DELETE FROM groups WHERE name = $1").bind(group).execute(&mut *tx).await?;
     let rooms: Vec<String> = channels.iter().map(|channel| notify::room_of(group, channel)).collect();
     let gone = notify::drop_rooms(&mut *tx, &rooms).await?;
-    Ok(Some(Emptied { emotes, banner, open: crate::moderate::roster_public(public, adult), gone }))
+    Ok(Some(Emptied { members, emotes, banner, open: crate::moderate::roster_public(public, adult), gone }))
 }
 
 async fn clear_deleted(s: &AppState, group: &str, emptied: &Emptied) {
@@ -994,7 +998,8 @@ async fn clear_deleted(s: &AppState, group: &str, emptied: &Emptied) {
 
 async fn tell_deleted_by_leaving(s: &AppState, group: &str, leaver: Option<&str>, open: bool) {
     if open {
-        return tell(s, group, "deleted", json!({})).await;
+        let to: Vec<String> = leaver.into_iter().map(str::to_owned).collect();
+        return tell_also(s, group, "deleted", json!({}), &to).await;
     }
     let mut r = s.redis.clone();
     if let Some(who) = leaver {
@@ -1050,7 +1055,7 @@ async fn delete_and_tell(s: AppState, group: String, by: String) -> Result<(), A
     let emptied = delete_in(&mut tx, &group, false).await?.ok_or_else(no_such_group)?;
     tx.commit().await?;
     log::info!("{by}: deleted the group {group}");
-    tell(&s, &group, "deleted", json!({})).await;
+    tell_also(&s, &group, "deleted", json!({}), &emptied.members).await;
     clear_deleted(&s, &group, &emptied).await;
     Ok(())
 }
@@ -2456,6 +2461,55 @@ mod tests {
             assert_eq!(left, vec![stays], "{way}: only the other group's row stays");
             assert_eq!(told, want, "{way}: open pages hear which rows are gone");
         }
+    }
+
+    async fn told_people(s: &AppState, group: &str) -> Vec<(String, Vec<String>)> {
+        let news: redis::streams::StreamRangeReply = redis::cmd("XREVRANGE").arg(presence::EVENTS_KEY).arg("+").arg("-").arg("COUNT").arg(500).query_async(&mut s.redis.clone()).await.unwrap();
+        let of_group = news.ids.iter().rev().filter(|e| e.get::<String>("name").as_deref() == Some(group) && e.get::<String>("type").as_deref() == Some("group"));
+        of_group
+            .filter_map(|e| {
+                let mut to: Vec<String> = e.get::<String>("to").map(|to| serde_json::from_str(&to).unwrap()).unwrap_or_default();
+                to.sort();
+                Some((e.get::<String>("what")?, to))
+            })
+            .filter(|(what, _)| ["joined", "left", "deleted"].contains(&what.as_str()))
+            .collect()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn whoever_makes_joins_or_leaves_a_group_hears_of_it_on_every_page() {
+        let it = Inbox::new("mem").await;
+        let me = |who: &Account| Me(Some(who.clone()));
+        leave(State(it.s.clone()), Path(it.group.clone()), me(&it.friend)).await.ok().unwrap();
+        leave(State(it.s.clone()), Path(it.group.clone()), me(&it.friend)).await.ok().unwrap();
+        join(State(it.s.clone()), Path(it.group.clone()), me(&it.friend), Default::default()).await.ok().unwrap();
+        join(State(it.s.clone()), Path(it.group.clone()), me(&it.friend), Default::default()).await.ok().unwrap();
+        let body: NewGroup = serde_json::from_value(json!({ "name": format!("{}made", it.group), "badge": "MEM", "color": "#5865f2" })).unwrap();
+        let (_, Json(made)) = create(State(it.s.clone()), me(&it.friend), Default::default(), Ok(Json(body))).await.ok().unwrap();
+        let made = made["name"].as_str().unwrap().to_owned();
+        let heard = told_people(&it.s, &it.group).await;
+        let on_making = told_people(&it.s, &made).await;
+        leave(State(it.s.clone()), Path(made.clone()), me(&it.friend)).await.ok().unwrap();
+        let on_emptying = told_people(&it.s, &made).await;
+        let friend = vec![it.friend.name.clone()];
+        it.end().await;
+        assert_eq!(heard, [("left".to_owned(), friend.clone()), ("joined".to_owned(), friend.clone())]);
+        assert_eq!(on_making, [("joined".to_owned(), friend.clone())]);
+        assert_eq!(on_emptying.last(), Some(&("deleted".to_owned(), friend)));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_deleted_group_is_told_to_everyone_who_was_in_it_and_no_one_else() {
+        let it = Inbox::new("dea").await;
+        leave(State(it.s.clone()), Path(it.group.clone()), Me(Some(it.gone.clone()))).await.ok().unwrap();
+        remove(State(it.s.clone()), Path(it.group.clone()), it.me()).await.ok().unwrap();
+        let heard = told_people(&it.s, &it.group).await;
+        let mut members = vec![it.owner.name.clone(), it.friend.name.clone()];
+        members.sort();
+        it.end().await;
+        assert_eq!(heard.last(), Some(&("deleted".to_owned(), members)));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
