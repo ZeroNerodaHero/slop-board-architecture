@@ -353,7 +353,8 @@ take the site's data away. If you are not sure which one you have, step 2 shows 
 
 Run them from top to bottom, on the edge in one terminal unless a step says "on the node". When a step fails or shows something
 else than it says here, stop there. The site is down until step 6. Until the end, nobody deploys to the node or touches it from
-the fleet page. `test/edge/restore-steps-test.sh` runs steps 1, 5 and 8 as they stand here against a real storage in CI.
+the fleet page. `test/edge/restore-steps-test.sh` runs steps 1, 4, 5, 7 and 8 as they
+stand here against a real storage and a real postgres in CI.
 
 1. Pick the last backup from before the loss, by its date, and put the date in `day`. Do not take `latest` on trust: once
    the fresh node runs, the next night makes `latest` a copy of the empty node. The second line keeps the backup from being
@@ -396,17 +397,33 @@ sudo ./scripts/slop-node --services database,redis,s3 --allow-primary
 sudo docker stop blog-api admin-api
 ```
 
-4. The databases, from the edge again.
+4. The databases, from the edge again. Paste the whole block. It first copies what the node holds now to
+   `/srv/backups/before-restore-<time>` on the edge and reads each copy to its end. Only when all three are whole does it restore.
+   When it says `STOP`, nothing was restored: fix the cause (often a full disk or a dropped connection) and paste it again.
 
 ```
-cat nodentity.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d nodentity --clean --if-exists'
-cat debug.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d debug --clean --if-exists'
-cat blog.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d blog --clean --if-exists'
+now="before-restore-$(date +%Y%m%d-%H%M%S)"
+part="/srv/backups/unfinished-$now"
+copy() {
+  ssh thinkpad "sudo docker exec database pg_dump -U nodentity -Fc $1" </dev/null >"$part/$1.dump" &&
+    [ "$(head -c 5 "$part/$1.dump")" = PGDMP ] &&
+    cat "$part/$1.dump" | ssh thinkpad 'sudo docker exec -i database pg_restore -f /dev/null'
+}
+if mkdir -m 0700 "$part" && copy nodentity && copy debug && copy blog && [ ! -e "/srv/backups/$now" ] && mv "$part" "/srv/backups/$now"; then
+  echo "what the node had is in /srv/backups/$now"
+  cat nodentity.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d nodentity --clean --if-exists'
+  cat debug.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d debug --clean --if-exists'
+  cat blog.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d blog --clean --if-exists'
+else
+  rm -rf "$part"
+  echo "STOP: the copy failed, nothing was restored"
+fi
 ```
 
    When the node runs a newer version than the backup, `cannot drop`, `already exists` and `multiple primary keys` do no harm.
-   Any other error means stop. After a dropped connection, run that line again: only then is `COPY failed` with `duplicate key`
-   fine too, those rows were already in.
+   Any other error means stop. After a dropped connection during a restore, go back to the folder of step 1 and run only that
+   `cat` line again, and the ones after it: only then is `COPY failed` with `duplicate key` fine too, those rows were already in.
+   Pasting the whole block again is safe too: it makes a new folder and leaves the first one alone.
 
 5. The pictures. The storage has to be stopped and its `/data` empty before the archive goes in: a running one keeps its own
    list of files and does not see the restored ones, and its own volumes next to the restored ones make pictures come and go
@@ -436,10 +453,22 @@ sudo docker start blog-api admin-api
 ./scripts/deploy.sh admin role
 ```
 
-7. The admin log, from the edge.
+7. The admin log, from the edge, in the folder of step 1. Paste the whole block. It first copies the node's present log to the
+   newest `before-restore-<time>` folder, the one step 4 made. An empty log is fine. When it says `STOP`, nothing was unpacked.
 
 ```
-cat admin-audit.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i admin-api tar -C /var/lib/admin-audit -xf -'
+copies="$(ls -d /srv/backups/before-restore-20* | tail -n 1)"
+log="$copies/admin-audit-$(date +%Y%m%d-%H%M%S).tar"
+if [ -n "$copies" ] && [ ! -e "$log" ] &&
+  ssh thinkpad 'sudo docker exec admin-api tar -C /var/lib/admin-audit -cf - .' </dev/null >"$log.part" &&
+  [ -s "$log.part" ] && tar -tf "$log.part" >/dev/null && [ "$(tail -c 1024 "$log.part" | tr -d '\0' | wc -c)" -eq 0 ] &&
+  mv "$log.part" "$log"; then
+  echo "the node's own admin log is in $log"
+  cat admin-audit.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i admin-api tar -C /var/lib/admin-audit -xf -'
+else
+  rm -f "$log.part"
+  echo "STOP: the copy failed, nothing was unpacked"
+fi
 ```
 
 8. Read pictures back from the storage itself. `/api/health` says `s3: true` even when every picture is gone, and a page can
@@ -460,8 +489,20 @@ SH
    none with 0 bytes. An empty list means the pictures are not there. Then open a thread with a picture and a blog post with a
    picture.
 
-The `before-restore-<time>` folders stay in `/data`, and go into every later backup, until the owner says they can go. The first
-holds what the node had. Each repeat of step 5 makes one more, with what a failed unpack left, or the rest of what the node had
+**Where the copies are.** What the node held before is kept in two places, and both stay until the owner says they can go.
+
+The databases and the admin log are on the edge, in `/srv/backups/before-restore-<time>`. Nothing removes them by itself, and they
+hold private data. Each paste of step 4 makes one more folder. The first one of this restore holds the databases as the node had
+them, and the oldest `admin-audit-<time>.tar` in these folders is its admin log. To go back, stop the apps with the last two lines of
+step 3, then `cd` into that first folder and paste step 4 there: it restores the dumps of the folder you are in. Start the apps with
+step 6. For the admin log, run this in the folder that has it:
+
+```
+cat admin-audit-<time>.tar | ssh thinkpad 'sudo docker exec -i admin-api tar -C /var/lib/admin-audit -xf -'
+```
+
+The pictures are on the node. The `before-restore-<time>` folders stay in `/data`, and go into every later backup, until the
+owner says they can go. The first holds what the node had. Each repeat of step 5 makes one more, with what a failed unpack left, or the rest of what the node had
 when the move itself failed. To go back, stop `s3`, move the restored files out of `/data`, move the contents of the first folder back
 into it, and start `s3`.
 

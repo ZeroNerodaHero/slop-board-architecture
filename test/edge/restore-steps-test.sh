@@ -12,7 +12,7 @@ REAL="$(command -v docker || true)"
 
 clean() {
   if [ -n "$REAL" ]; then
-    "$REAL" rm -f "$N-old" "$N-s3" >/dev/null 2>&1 || true
+    "$REAL" rm -f -v "$N-old" "$N-s3" "$N-db" >/dev/null 2>&1 || true
     "$REAL" volume rm "$N-old" "$N-s3" >/dev/null 2>&1 || true
   fi
   rm -rf "${D:?}"
@@ -38,6 +38,9 @@ SECTION="$(sed -n '/^### restore on a fresh node$/,/^## /p' "$DOC")"
 PICK="$(block 'day=<date>')"
 PICTURES="$(block 'docker stop s3')"
 READ_BACK="$(block 'fs.verify -v')"
+DATABASES="$(block 'cat blog.dump |')"
+ADMIN_LOG="$(block 'cat admin-audit.tar.gz |')"
+POSTGRES="$(sed -n 's/^    image: \(postgres:.*\)$/\1/p' "$ROOT/docker-compose.yml")"
 
 echo "what the page says"
 is_eq "nothing is unpacked into the running storage" "$(grep -rhoE 'docker exec [^|]*s3 tar [^|]*-x[a-z]*f?' "$ROOT/docs" "$ROOT/scripts" "$DOC" | head -n 1)" ""
@@ -53,6 +56,7 @@ sudo docker exec database psql -U nodentity -d nodentity -tAc "SELECT count(*) F
 ./scripts/deploy.sh admin
 sudo ./scripts/slop-node --services database,redis,s3 --allow-primary
 sudo docker stop blog-api admin-api
+if mkdir -m 0700 "$part" && copy nodentity && copy debug && copy blog
 cat nodentity.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d nodentity --clean --if-exists'
 cat debug.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d debug --clean --if-exists'
 cat blog.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d blog --clean --if-exists'
@@ -61,11 +65,13 @@ sudo docker start s3
 sudo ./scripts/slop-node --services api,chat,events,database,redis,s3 --allow-primary --replicas api=3 --start
 sudo docker start blog-api admin-api
 ./scripts/deploy.sh admin role
+sudo docker exec admin-api tar -C /var/lib/admin-audit -cf - .
 cat admin-audit.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i admin-api tar -C /var/lib/admin-audit -xf -'
 fs.verify -v /buckets/$b
+To go back, stop the apps
 LINES
-if [ -z "$PICK" ] || [ -z "$PICTURES" ] || [ -z "$READ_BACK" ]; then
-  bad "the page has the blocks that check the archive, restore the pictures and read them back"
+if [ -z "$DATABASES" ] || [ -z "$ADMIN_LOG" ] || [ -z "$PICK" ] || [ -z "$PICTURES" ] || [ -z "$READ_BACK" ]; then
+  bad "the page has the blocks that check the archive, restore each part and read the pictures back"
   done_testing
 fi
 is_eq "the image is the one the compose file names" "$(grep -oE 'chrislusf/seaweedfs:[^ ]+' <<< "$PICTURES" | sort -u)" "$IMAGE"
@@ -85,9 +91,11 @@ if [ -n "${REAL:-}" ]; then
   case "$*" in
     "stop s3"|"start s3"|"inspect -f {{.State.Running}} s3") ;;
     "run --rm "*"--volumes-from s3 --entrypoint "*|"exec -i s3 "*) ;;
+    "exec database pg_dump -U nodentity -Fc "*|"exec -i database pg_restore "*) ;;
+    "exec admin-api tar -C /var/lib/admin-audit -cf - ."|"exec -i admin-api tar -C /var/lib/admin-audit -xf -") ;;
     *) echo "unexpected: docker $*" >&2; exit 99 ;;
   esac
-  for a in "$@"; do if [ "$a" = s3 ]; then a="$NAME"; fi; args+=("$a"); done
+  for a in "$@"; do case "$a" in s3) a="$NAME" ;; database|admin-api) a="$DB" ;; esac; args+=("$a"); done
   exec "$REAL" "${args[@]}"
 fi
 data="$C/data"
@@ -98,6 +106,31 @@ case "$*" in
   "run --rm --volumes-from s3 --entrypoint sh "*" -c "*) say move; exec sh -c "$(sed "s|/data|$data|g" <<< "${*: -1}")" ;;
   "run --rm -i --volumes-from s3 --entrypoint tar "*" -C /data -xzf -") say unpack; [ "$FAKE" != wakes-up ] || echo true > "$C/running"; exec tar -C "$data" -xzf - ;;
   "start s3") say start; echo true > "$C/running" ;;
+  "exec database pg_dump -U nodentity -Fc "*)
+    db="${*: -1}"
+    echo "copy-$db" >> "$C/did"
+    case "$FAKE" in
+      "failed-$db") cat "$C/$db"; exit 1 ;;
+      "empty-$db") ;;
+      "cut-$db") head -c 9 "$C/$db" ;;
+      "garbage-$db") echo "Error: end" ;;
+      *) cat "$C/$db" ;;
+    esac ;;
+  "exec -i database pg_restore -f /dev/null") [ "$(tail -n 1)" = end ] ;;
+  "exec -i database pg_restore -U nodentity -d "*" --clean --if-exists")
+    say "restore-$8"
+    cat > "$C/$8"
+    [ "$FAKE" != harmless ] || { echo "pg_restore: error: cannot drop" >&2; exit 1; } ;;
+  "exec admin-api tar -C /var/lib/admin-audit -cf - .")
+    echo copy-log >> "$C/did"
+    case "$FAKE" in
+      failed) tar -C "$C/log" -cf - .; exit 1 ;;
+      empty) ;;
+      cut) tar -C "$C/log" -cf - . | head -c 1024 ;;
+      garbage) echo Error ;;
+      *) tar -C "$C/log" -cf - . ;;
+    esac ;;
+  "exec -i admin-api tar -C /var/lib/admin-audit -xf -") say unpack-log; exec tar -C "$C/log" -xf - ;;
   *) echo "unexpected: docker $*" >&2; exit 99 ;;
 esac
 SH
@@ -181,6 +214,108 @@ for broken in cut short empty missing; do
   is_eq "a $broken archive: the node is never asked" "$(did)" ""
   is_eq "a $broken archive: it is not called complete" "$(grep -c 'archive is complete' <<< "$OUT" || true)" 0
 done
+
+from() {
+  sed "s|/srv/backups|$B|g" <<< "$2" > "$D/paste"
+  OUT="$(cd "$1" && PATH="$D/bin:$PATH" bash "$D/paste" 2>&1)" || true
+}
+copies() { find "$B" -mindepth 1 -maxdepth 1 -name 'before-restore-*' | sort; }
+first() { copies | head -n 1; }
+node() {
+  local db
+  C="$D/dbs-$1"
+  B="$C/backups"
+  export C FAKE="$1"
+  rm -rf "$C"
+  mkdir -p "$B/keep-1" "$C/log" "$C/old-log"
+  for db in nodentity debug blog; do
+    printf 'PGDMP\nnode %s\nend\n' "$db" > "$C/$db"
+    printf 'PGDMP\nbackup %s\nend\n' "$db" > "$B/keep-1/$db.dump"
+  done
+  echo node > "$C/log/actions.jsonl"
+  echo backup > "$C/old-log/actions.jsonl"
+  tar -C "$C/old-log" -cf - . | gzip -1 > "$B/keep-1/admin-audit.tar.gz"
+  : > "$C/did"
+}
+rows() { for db in nodentity debug blog; do sed -n 2p "$1/$db$2" 2>/dev/null || true; done | tr '\n' ' '; }
+NODE="node nodentity node debug node blog "
+BACKUP="backup nodentity backup debug backup blog "
+COPY="copy-nodentity copy-debug copy-blog "
+RESTORE="restore-nodentity restore-debug restore-blog "
+
+echo "the databases, step by step"
+node good
+from "$B/keep-1" "$DATABASES"
+is_eq "every copy comes before the first restore" "$(did)" "$COPY$RESTORE"
+is_eq "the node holds the backup" "$(rows "$C" "")" "$BACKUP"
+is_eq "the folder holds what the node had" "$(rows "$(first)" .dump)" "$NODE"
+is_eq "only its owner can open the folder" "$(ls -ld "$(first)" | cut -c1-10)" "drwx------"
+is_eq "the backup's own folder gets no extra file" "$(ls "$B/keep-1" | tr '\n' ' ')" "admin-audit.tar.gz blog.dump debug.dump nodentity.dump "
+sleep 1
+from "$B/keep-1" "$DATABASES"
+is_eq "a repeat makes a second folder" "$(copies | grep -c .)" 2
+is_eq "a repeat keeps the first copy" "$(rows "$(first)" .dump)" "$NODE"
+: > "$C/did"
+from "$B/keep-1" "$(grep -F 'cat debug.dump |' <<< "$DATABASES")"
+is_eq "one restore can be repeated by itself" "$(did)" "restore-debug "
+is_eq "and it keeps the first copy too" "$(rows "$(first)" .dump)" "$NODE"
+sleep 1
+from "$(first)" "$DATABASES"
+is_eq "pasted in the first folder it goes back" "$(rows "$C" "")" "$NODE"
+
+node harmless
+from "$B/keep-1" "$DATABASES"
+is_eq "a harmless error does not skip the other restores" "$(did)" "$COPY$RESTORE"
+
+for db in nodentity debug blog; do
+  for broken in failed empty cut garbage; do
+    node "$broken-$db"
+    from "$B/keep-1" "$DATABASES"
+    is_eq "a $broken copy of $db: nothing is restored" "$(did | grep -c restore || true)$(rows "$C" "")" "0$NODE"
+    has "a $broken copy of $db: it says so" "$OUT" "STOP"
+    is_eq "a $broken copy of $db: no folder is left" "$(ls "$B")" keep-1
+  done
+done
+node no-room
+chmod 0500 "$B"
+if [ -w "$B" ]; then ok "no room: not checked as root"; else
+  from "$B/keep-1" "$DATABASES"
+  is_eq "no folder for the copies: the node is never asked" "$(did)" ""
+fi
+chmod 0700 "$B"
+
+echo "the admin log, step by step"
+logged() { [ ! -f "$1" ] || tar -xOf "$1" ./actions.jsonl; }
+node good
+from "$B/keep-1" "$ADMIN_LOG"
+is_eq "without the folder of step 4 nothing is unpacked" "$(did)$(cat "$C/log/actions.jsonl")" node
+from "$B/keep-1" "$DATABASES"
+: > "$C/did"
+from "$B/keep-1" "$ADMIN_LOG"
+is_eq "the copy comes first" "$(did)" "copy-log unpack-log "
+is_eq "the node has the log of the backup" "$(cat "$C/log/actions.jsonl")" backup
+is_eq "the folder has the log of the node" "$(logged "$(first)"/admin-audit-*.tar)" node
+sleep 1
+from "$B/keep-1" "$ADMIN_LOG"
+is_eq "a repeat makes a second copy" "$(ls "$(first)" | grep -c '^admin-audit-')" 2
+is_eq "a repeat keeps the first copy" "$(logged "$(ls "$(first)"/admin-audit-*.tar | head -n 1)")" node
+node good
+rm "$C/log/actions.jsonl"
+from "$B/keep-1" "$DATABASES"
+from "$B/keep-1" "$ADMIN_LOG"
+is_eq "no admin log yet: the backup's goes in" "$(cat "$C/log/actions.jsonl" 2>&1)" backup
+for broken in failed empty cut garbage; do
+  node "$broken"
+  from "$B/keep-1" "$DATABASES"
+  : > "$C/did"
+  from "$B/keep-1" "$ADMIN_LOG"
+  is_eq "a $broken copy: nothing is unpacked" "$(did)$(cat "$C/log/actions.jsonl")" "copy-log node"
+  has "a $broken copy: it says so" "$OUT" "STOP"
+  is_eq "a $broken copy: it is not left there" "$(ls "$(first)" | grep -c admin-audit || true)" 0
+done
+
+echo "the nightly backup leaves the copies alone"
+is_eq "it removes only names that start with 20" "$(grep -oE "find \"\\\$DIR\" .*-exec rm -rf" "$ROOT/scripts/backup-pull.sh" | grep -c -- "-name '20\*'")$(grep -c 'exec rm -rf' "$ROOT/scripts/backup-pull.sh")" 11
 
 if [ -z "$REAL" ] || ! "$REAL" info >/dev/null 2>&1; then
   echo "no docker here, so not run against a real storage"
@@ -268,4 +403,46 @@ size="$(wc -c < "$D/whole.tar.gz")"
 CODE=0
 head -c $((size / 2)) "$D/whole.tar.gz" | "$REAL" run --rm -i --volumes-from "$N-s3" --entrypoint tar "$IMAGE" -C /data -xzf - >/dev/null 2>&1 || CODE=$?
 is_eq "a copy that is cut off on the way is an error" "$([ "$CODE" -ne 0 ] && echo error || echo "exit 0")" error
+
+echo "a real postgres"
+export DB="$N-db"
+unset FAKE
+"$REAL" run -d --name "$DB" -e POSTGRES_USER=nodentity -e POSTGRES_DB=nodentity -e POSTGRES_HOST_AUTH_METHOD=trust "$POSTGRES" >/dev/null
+for _ in $(seq 120); do
+  if "$REAL" exec "$DB" pg_isready -q -h 127.0.0.1 -U nodentity; then break; fi
+  sleep 0.5
+done
+sql() { "$REAL" exec "$DB" psql -v ON_ERROR_STOP=1 -U nodentity -d "$1" -qtAc "$2"; }
+real_rows() { for db in nodentity debug blog; do sql "$db" "SELECT DISTINCT who FROM posts JOIN accounts USING (id)"; done | tr '\n' ' '; }
+sql nodentity "CREATE DATABASE debug"
+sql nodentity "CREATE DATABASE blog"
+B="$D/real"
+mkdir -p "$B/keep-1" "$D/real-log"
+for db in nodentity debug blog; do
+  sql "$db" "CREATE TABLE accounts (id int PRIMARY KEY); CREATE TABLE posts (id int REFERENCES accounts, who text, body text); INSERT INTO accounts SELECT generate_series(1, 3000); INSERT INTO posts SELECT id, 'backup', md5(id::text) FROM accounts"
+  "$REAL" exec "$DB" pg_dump -U nodentity -Fc "$db" > "$B/keep-1/$db.dump"
+  sql "$db" "UPDATE posts SET who = 'node'"
+done
+echo backup > "$D/real-log/actions.jsonl"
+tar -C "$D/real-log" -cf - . | gzip -1 > "$B/keep-1/admin-audit.tar.gz"
+"$REAL" exec "$DB" sh -c 'mkdir /var/lib/admin-audit && echo node > /var/lib/admin-audit/actions.jsonl'
+from "$B/keep-1" "$DATABASES"
+is_eq "the databases hold the backup" "$(real_rows)" "backup backup backup "
+is_eq "no restore had an error" "$(grep -c error <<< "$OUT" || true)" 0
+from "$B/keep-1" "$ADMIN_LOG"
+is_eq "the admin log is the one of the backup" "$("$REAL" exec "$DB" cat /var/lib/admin-audit/actions.jsonl)" backup
+is_eq "the node's own admin log is kept" "$(logged "$(first)"/admin-audit-*.tar)" node
+sleep 1
+from "$B/keep-1" "$DATABASES"
+is_eq "the whole block again leaves two folders" "$(copies | grep -c .)" 2
+size="$(wc -c < "$B/keep-1/blog.dump")"
+for part in $((size / 2)) $((size - 200)); do
+  CODE=0
+  head -c "$part" "$B/keep-1/blog.dump" | "$REAL" exec -i "$DB" pg_restore -f /dev/null 2>/dev/null || CODE=$?
+  is_eq "a dump cut at $part of $((size)) bytes is an error" "$([ "$CODE" -ne 0 ] && echo error || echo "exit 0")" error
+done
+sleep 1
+from "$(first)" "$DATABASES"
+is_eq "pasted in the first folder it goes back" "$(real_rows)" "node node node "
+[ "$FAIL" = 0 ] || printf '%s\n' "$OUT"
 done_testing
