@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, messageOf } from '@/infra/api';
-import { askWhoAfresh, meAtom, onWriterChanged, reloadMe, signOutOnceGone, viewerChanged } from '@/infra/atoms/auth-atoms';
+import { askWhoAfresh, meAtom, onNameBack, onWriterChanged, reloadMe, signOutOnceGone, viewerChanged } from '@/infra/atoms/auth-atoms';
 import { refaceLines } from '@/infra/atoms/chat-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import type { AvatarPick } from '@/infra/avatar-pick';
@@ -121,6 +121,8 @@ function takeNewLogin() {
     if (store.get(meAtom)) identityChanged();
   });
 }
+
+onNameBack(identityChanged);
 
 onWriterChanged(() => {
   void viewerChanged().then((changed) => {
