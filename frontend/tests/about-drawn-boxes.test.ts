@@ -519,3 +519,23 @@ for (const fill of ['accent', 'image'] as const)
     const { h } = drawnAt('tall');
     assert.equal(saved('tall').h, h, 'a height the person picks is not saved');
   });
+
+test('a coloured heading drawn taller gets shorter for visitors, and at one row nothing more is saved', async () => {
+  await opened([blankBlock('heading', { id: 'tall', ...TALL, fill: 'accent', title: 'many words' }), small()]);
+  startsTaller();
+  const shorter = () => key('tall', 'ArrowUp', { altKey: true, shiftKey: true });
+  await shorter();
+  assert.equal(saved('tall').h, 2);
+  wholeWords('after the heading is made shorter');
+  await shorter();
+  assert.equal(saved('tall').h, 1);
+  await act(() => tell('keydown', { key: 'z', ctrlKey: true }));
+  const steps = [desk.past.length, desk.future.length];
+  await act(() => tell('keydown', { key: 'z', ctrlKey: true, shiftKey: true }));
+  assert.deepEqual([saved('tall').h, desk.past.length], [1, steps[0]! + 1]);
+  const page = desk.latest.current;
+  await shorter();
+  assert.equal(desk.latest.current, page, 'a height that cannot change is an edit');
+  assert.equal(desk.past.length, steps[0]! + 1);
+  wholeWords('after nothing more changes');
+});

@@ -61,7 +61,7 @@ import {
   without
 } from '@/infra/about-blocks';
 import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
-import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameTaller, split, type Taller } from '@/infra/about-fit';
+import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
 import { finish, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
@@ -382,9 +382,13 @@ export function AboutEditor({
     const was = latest.current.find((b) => b.id === id);
     const shown = drawn().find((b) => b.id === id)?.h;
     const asked = part.h ?? (part.w === undefined ? undefined : shown);
-    const h = was && growsHereOnly(was) && asked === shown && asked !== undefined ? was.h : asked;
+    const h = was && shown !== undefined && asked !== undefined ? savedHeight(was, shown, asked) : asked;
     const all = h === undefined ? part : { ...part, h };
     if (h !== undefined) setTaller((now) => asSaved(now, id));
+    if (was && growsHereOnly(was) && Object.entries(all).every(([key, value]) => was[key as keyof AboutBlock] === value)) {
+      refitNow();
+      return;
+    }
     touch((list) => list.map((b) => (b.id === id ? { ...b, ...all, html: undefined } : b)), `patch:${id}:${Object.keys(part).sort().join()}`);
   };
   const settle = (b: AboutBlock, to: Rect) => {

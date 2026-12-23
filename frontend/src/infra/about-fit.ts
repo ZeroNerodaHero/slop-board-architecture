@@ -34,6 +34,10 @@ export function growsHereOnly(b: Pick<AboutBlock, 'kind' | 'fill'>): boolean {
   return b.kind === 'heading' && (b.fill === 'accent' || b.fill === 'image');
 }
 
+export function savedHeight(b: AboutBlock, shown: number, asked: number): number {
+  return growsHereOnly(b) && asked <= shown ? Math.max(1, b.h - (shown - asked)) : asked;
+}
+
 export function split(taller: Taller, mine: ReadonlySet<string>): { saved: Taller; drawn: Taller } {
   const all = [...taller];
   return { saved: new Map(all.filter(([id]) => mine.has(id))), drawn: new Map(all.filter(([id]) => !mine.has(id))) };
