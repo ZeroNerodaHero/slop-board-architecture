@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use sqlx::{Connection, PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::auth::{self, client_ip, Me};
+use crate::auth::{self, counted_ip, Me};
 use crate::notify;
 use crate::presence::{self, Presence, Status, SEEN_WINDOW_MS};
 use crate::{ApiError, ApiResult, AppState, Name};
@@ -276,7 +276,7 @@ async fn search(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Re
     if q.is_empty() {
         return Ok(Json(json!([])));
     }
-    crate::auth::limit(&s, &format!("rl:search:ip:{}", client_ip(&headers)), SEARCH_WINDOW_SECS, SEARCH_PER_MINUTE, "too many searches. wait a minute").await?;
+    crate::auth::limit(&s, &format!("rl:search:ip:{}", counted_ip(&headers)), SEARCH_WINDOW_SECS, SEARCH_PER_MINUTE, "too many searches. wait a minute").await?;
     let rows = search_rows(&s.db, &q, me.as_ref().map(|a| a.id)).await?;
     let people: Vec<(String, Status)> = rows.iter().map(|r| choice(&r.0, &r.5)).collect();
     let words = words(&s, &people).await?;

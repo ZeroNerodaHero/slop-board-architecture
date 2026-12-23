@@ -1250,7 +1250,7 @@ async fn write_thread(s: AppState, headers: HeaderMap, slug: String, poster: Pos
         return Err(coded(StatusCode::FORBIDDEN, "mods only", "mods_only"));
     }
     auth::limit(&s, &format!("rl:board:thread:who:{}", hex_of(&poster.hash)), 600, 2, "slow down").await?;
-    auth::limit(&s, &format!("rl:board:thread:ip:{ip}"), 600, 4, "slow down").await?;
+    auth::limit(&s, &format!("rl:board:thread:ip:{}", crate::ratelimit::counted_as(&ip)), 600, 4, "slow down").await?;
     banned(&s, poster.account, &poster.hash, &ip).await?;
     let net = crate::net_hash::net_hash(&s.db, &ip).await?;
     let mut tx = s.db.begin().await?;
@@ -1331,8 +1331,8 @@ async fn write_reply(s: AppState, slug: String, thread: String, poster: Poster, 
     text_ok(&text, found.post_max, !images.is_empty() || audio.is_some() || file.is_some())?;
     banned(&s, poster.account, &poster.hash, &ip).await?;
     auth::limit(&s, &format!("rl:board:reply:who:{}", hex_of(&poster.hash)), 60, 6, "slow down").await?;
-    auth::limit(&s, &format!("rl:board:reply:ip:{ip}"), 60, 10, "slow down").await?;
-    auth::limit(&s, &format!("rl:board:reply:thread:{ip}:{}", found.id), 60, 4, "slow down").await?;
+    auth::limit(&s, &format!("rl:board:reply:ip:{}", crate::ratelimit::counted_as(&ip)), 60, 10, "slow down").await?;
+    auth::limit(&s, &format!("rl:board:reply:thread:{}:{}", crate::ratelimit::counted_as(&ip), found.id), 60, 4, "slow down").await?;
     let net = crate::net_hash::net_hash(&s.db, &ip).await?;
     let mut tx = s.db.begin().await?;
     let board_open: bool = sqlx::query_scalar("SELECT archived_at IS NULL FROM boards WHERE id = $1 FOR UPDATE").bind(found.board_id).fetch_one(&mut *tx).await?;
@@ -1794,7 +1794,7 @@ async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
     }
     banned(&s, poster.account, &poster.hash, &ip).await?;
     auth::limit(&s, &format!("rl:board:image:who:{}", hex_of(&poster.hash)), 600, 10, "slow down").await?;
-    auth::limit(&s, &format!("rl:board:image:ip:{ip}"), 600, 10, "slow down").await?;
+    auth::limit(&s, &format!("rl:board:image:ip:{}", crate::ratelimit::counted_as(&ip)), 600, 10, "slow down").await?;
     let stored = prepare(body).await?;
     let sha = media::sha256_hex(&stored.bytes);
     if moderate::known_bad(&s.db, &sha).await? {
@@ -1854,7 +1854,7 @@ async fn upload_audio(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
     };
     banned(&s, poster.account, &poster.hash, &ip).await?;
     auth::limit(&s, &format!("rl:board:audio:who:{}", hex_of(&poster.hash)), 600, 10, "slow down").await?;
-    auth::limit(&s, &format!("rl:board:audio:ip:{ip}"), 600, 10, "slow down").await?;
+    auth::limit(&s, &format!("rl:board:audio:ip:{}", crate::ratelimit::counted_as(&ip)), 600, 10, "slow down").await?;
     let ready = chat_audio::ingest(&s, "board", None, body).await?;
     let id = fresh_id();
     let key = chat_audio::key_of(id, ready.mime);
@@ -3231,7 +3231,7 @@ async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, 
         crate::notify::friend_ask_done(&s, old).await;
     }
     auth::limit(&s, &format!("rl:board:ask:who:{}", hex_of(&poster.hash)), 3600, 10, "slow down").await?;
-    auth::limit(&s, &format!("rl:board:ask:ip:{ip}"), 3600, 15, "slow down").await?;
+    auth::limit(&s, &format!("rl:board:ask:ip:{}", crate::ratelimit::counted_as(&ip)), 3600, 15, "slow down").await?;
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO board_anon_requests (thread_id, to_public_id, from_hash, to_hash, from_user, to_user) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
     )
