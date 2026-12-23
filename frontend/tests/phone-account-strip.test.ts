@@ -9,7 +9,9 @@ import ts from 'typescript'
 import { pass, startClock } from './clock.ts'
 
 const ROWS = `import { createElement } from 'react';
-export const PhoneFriends = () => createElement('div', { id: 'friends' },
+import { useAtomValue } from 'jotai';
+import { myServersAtom } from '@/infra/atoms/groups-atoms';
+export const PhoneFriends = () => useAtomValue(myServersAtom) === 0 || createElement('div', { id: 'friends' },
   createElement('button', { id: 'fold', 'aria-expanded': true }),
   Array.from({ length: globalThis.friendCount }, (_, i) => createElement('button', { id: 'friend-' + i, key: i })),
   createElement('button', { id: 'last-fold', 'aria-expanded': true }))`
@@ -44,6 +46,10 @@ const above = () => (finding() ? 60 : 280) * size
 const tall = (node: FakeElement) => ('aria-expanded' in node.attributes ? HEADING : 48) * size
 const rows = () => box.all().find((node) => node.attributes.id === 'friends')?.children ?? []
 const listed = () => rows().reduce((sum, node) => sum + tall(node), 0)
+const minHeight = () => {
+  const style = box.all().find((node) => node.children.some((child) => child.attributes?.id === 'friends'))?.style as { minHeight?: string } | undefined
+  return parseFloat(style?.minHeight || '0')
+}
 
 class FakeElement {
   [key: string]: unknown
@@ -64,7 +70,7 @@ class FakeElement {
     this.ownerDocument = page
   }
   get scrollTop() {
-    return Math.max(0, Math.min(this.scrolled, above() + listed() - room()))
+    return Math.max(0, Math.min(this.scrolled, above() + Math.max(listed(), minHeight()) - room()))
   }
   set scrollTop(to: number) {
     this.scrolled = to
@@ -136,7 +142,9 @@ const { createElement } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { MemoryRouter } = await import('react-router-dom')
 const { ASKS_KEY } = await import('../src/contracts/ask.ts')
+const { dmOpenAtom } = await import('../src/infra/atoms/dm-atoms.ts')
 const { friendsOpenAtom } = await import('../src/infra/atoms/follow-atoms.ts')
+const { myServersAtom } = await import('../src/infra/atoms/groups-atoms.ts')
 const { setSidebarFolded } = await import('../src/infra/atoms/settings-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
@@ -217,6 +225,38 @@ test('a short list shows whole with the page at its top', async () => {
   await tap('friend-2')
   assert.equal(find('account-page').scrollTop, 0)
   assert.ok(spot('last-fold').bottom <= bottom())
+})
+
+test('a heading tapped on a short list stays under the finger, and the height held for it goes with a scroll to the top', async () => {
+  await search(3)
+  const was = spot('fold').top
+  await tap('fold')
+  assert.equal(spot('fold').top, was)
+  assert.ok(minHeight() > 0)
+  find('account-page').scrollTop = 0
+  find('account-page').props.onScroll!({})
+  assert.equal(minHeight(), 0)
+})
+
+test('a list that comes back shorter lets the held height go once the heading has left the screen', async () => {
+  await search(30)
+  find('account-page').scrollTop = 5000
+  await tap('last-fold')
+  Object.assign(globalThis, { friendCount: 3 })
+  store.set(myServersAtom, [])
+  await pass(20)
+  assert.equal(minHeight(), 0)
+  assert.equal(find('account-page').scrollTop, 0)
+})
+
+test('a chat opened after a heading was tapped lets the held height go', async () => {
+  await search(3)
+  await tap('fold')
+  store.set(dmOpenAtom, true)
+  await pass(20)
+  assert.equal(minHeight(), 0)
+  assert.equal(find('account-page').scrollTop, 0)
+  store.set(dmOpenAtom, false)
 })
 
 test('a later fold does not scroll back to a friend tapped before it', async () => {
