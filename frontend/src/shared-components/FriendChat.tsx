@@ -947,7 +947,7 @@ export function FriendChat() {
   const attachRef = useRef<AttachHandle | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
   const showAttachError = setAttachError;
-  const recorder = useChatRecorder(me, open && name ? dmPlace(name) : null, showAttachError);
+  const recorder = useChatRecorder(me, open && name ? dmPlace(name) : null, showAttachError, voice !== null);
   const recording = recorder.phase !== 'idle';
   const mediaOn = useAtomValue(shieldMediaAtom);
   const shieldState = useAtomValue(shieldStateAtom);

@@ -803,3 +803,62 @@ test('a letter that waits stays out from under the recording left with that frie
   await until(() => box().value === 'failed')
   await tidy()
 })
+
+test('a voice message in the box of a friend and a recording left there both survive', async () => {
+  await friends()
+  stopTakes = 80
+  await record('first')
+  flushSync(() => selectDm('cat'))
+  flushSync(() => selectDm('ben'))
+  await record('second')
+  await settle(120)
+  stopTakes = 5
+  press()
+  await until(() => uploads.length === 1)
+  assert.equal(await uploads[0]!.body.text(), 'second')
+  assert.equal(recorder().phase, 'idle', 'the recording lies over the voice message')
+  flushSync(() => selectDm('cat'))
+  await settle()
+  flushSync(() => selectDm('ben'))
+  await settle()
+  uploads[0]!.finish('second')
+  await until(() => letters.length === 1)
+  await until(() => recorder().phase === 'stopped')
+  assert.equal(await heardIn(), 'first')
+  press()
+  await until(() => uploads.length === 2)
+  uploads[1]!.finish('first')
+  await until(() => letters.length === 2)
+  assert.deepEqual(
+    letters.map(({ to, audio }) => ({ to, audio })),
+    [
+      { to: 'ben', audio: 'second' },
+      { to: 'ben', audio: 'first' }
+    ]
+  )
+  await tidy()
+})
+
+test('a voice message not sent yet to a friend goes first, and the recording left there comes after it', async () => {
+  await friends()
+  const chip = { key: 'chip', blob: new Blob(['chip']), durationMs: 1000, previewUrl: 'blob:chip', status: 'ready' as const, audio: { id: 'chip', duration_ms: 1000 }, progress: 1 }
+  await stopped('kept')
+  flushSync(() => selectDm('cat'))
+  await settle()
+  flushSync(() => store.set(dmAttach('ben').voiceAtom, chip))
+  flushSync(() => selectDm('ben'))
+  await settle()
+  press()
+  await settle()
+  for (const upload of uploads) upload.finish('kept')
+  await until(() => letters.length === 1)
+  assert.equal(letters[0]!.audio, 'chip', 'the voice message in the box was thrown away')
+  await until(() => recorder().phase === 'stopped')
+  assert.equal(await heardIn(), 'kept')
+  press()
+  await until(() => uploads.length === 1)
+  uploads[0]!.finish('kept')
+  await until(() => letters.length === 2)
+  assert.equal(letters[1]!.audio, 'kept')
+  await tidy()
+})
