@@ -1,6 +1,6 @@
 export interface SendKey {
   key: string;
-  sent: () => void;
+  sent: (inBox?: string) => void;
   lost: () => void;
   drop: () => void;
 }
@@ -25,9 +25,9 @@ export function sendKey(place: string, what: unknown, keptMs = Infinity): SendKe
   };
   return {
     key,
-    sent: () => {
+    sent: (inBox) => {
       if (!close()) return;
-      const left = (lostIn.get(place) ?? []).filter((one) => !older.includes(one));
+      const left = (lostIn.get(place) ?? []).filter((one) => one.key === inBox || !older.includes(one));
       if (left.length) lostIn.set(place, left);
       else lostIn.delete(place);
     },

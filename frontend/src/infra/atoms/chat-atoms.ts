@@ -783,6 +783,7 @@ export class ChatRoom {
     out.topic = null;
     out.replaced = false;
     this.pressed = out;
+    if (out.key && !out.edited) this.back = { turn: out.turn, who: out.who, place: this.placeOf(out.channel), key: out.key, after: out.after };
     if (out.uploading) store.set(this.sendingAtom, true);
   }
 
@@ -809,7 +810,7 @@ export class ChatRoom {
       release?.();
       rtPerfAnswer(key, answer.type === 'ack');
       if (answer.type === 'ack') {
-        sending.sent();
+        this.confirmed(sent);
         if (typeof answer.id === 'string' && !this.inFlight.includes(sent)) this.mine.add(answer.id);
         if (left) releaseAttached(sent);
         else if (!this.inFlight.includes(sent)) this.reached(sending.key);
@@ -893,7 +894,7 @@ export class ChatRoom {
     try {
       const error = await seal.send(channel, sent.text, sent.reply, sent, sent.sending.key, sent.who);
       if (!error) {
-        sent.sending.sent();
+        this.confirmed(sent);
         releaseAttached(sent);
         if (channel === this.channel) this.toLatest();
         return;
@@ -1030,7 +1031,7 @@ export class ChatRoom {
         sent = this.inFlight.findIndex((p) => p.who === msg.from && (tagged === null || p.place === this.placeOf(tagged)) && saidAs(p, msg));
       if (sent >= 0) {
         const echoed = this.inFlight.splice(sent, 1)[0]!;
-        echoed.sending.sent();
+        this.confirmed(echoed);
         releaseAttached(echoed);
         this.dropPending(echoed.key);
         this.mine.add(msg.id);
@@ -1256,6 +1257,10 @@ export class ChatRoom {
     const key = takeKey(this.key, signOf(back.who, back.place, box));
     this.emptyBox();
     keepFailed({ ...back, ...box, ...settledAttached(box), key: key ?? crypto.randomUUID(), after: key ? back.after : null });
+  }
+
+  private confirmed(sent: InFlight) {
+    sent.sending.sent(rooms.get(this.key)?.back?.key);
   }
 
   private reached(key: string) {
