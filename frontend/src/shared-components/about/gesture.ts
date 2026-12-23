@@ -1,5 +1,6 @@
 export const STRAY_TAP = 600;
 export const AFTER_DRAG = 400;
+const HELD = { capture: true };
 
 export function tapOpens(at: number, draggedAt: number, strayAt: number, scaled: boolean): boolean {
   if (scaled && at - strayAt < STRAY_TAP) return false;
@@ -26,16 +27,16 @@ export function whileHeld(pointer: number, stop: () => void): () => void {
     if (document.visibilityState === 'hidden') stop();
   };
   const onDrag = (e: Event) => e.preventDefault();
-  window.addEventListener('dragstart', onDrag, true);
-  window.addEventListener('keydown', onKey, true);
-  window.addEventListener('pointerdown', onDown, true);
+  window.addEventListener('dragstart', onDrag, HELD);
+  window.addEventListener('keydown', onKey, HELD);
+  window.addEventListener('pointerdown', onDown, HELD);
   window.addEventListener('blur', stop);
   window.addEventListener('resize', onSize);
   document.addEventListener('visibilitychange', onHide);
   return () => {
-    window.removeEventListener('dragstart', onDrag, true);
-    window.removeEventListener('keydown', onKey, true);
-    window.removeEventListener('pointerdown', onDown, true);
+    window.removeEventListener('dragstart', onDrag, HELD);
+    window.removeEventListener('keydown', onKey, HELD);
+    window.removeEventListener('pointerdown', onDown, HELD);
     window.removeEventListener('blur', stop);
     window.removeEventListener('resize', onSize);
     document.removeEventListener('visibilitychange', onHide);
