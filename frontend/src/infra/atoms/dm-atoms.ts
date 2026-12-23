@@ -623,9 +623,15 @@ export async function dropShieldAsk(name: string, how: 'cancel' | 'decline'): Pr
 }
 
 export async function acceptShield(name: string): Promise<boolean> {
-  const done = await toggleShield(name, true);
-  if (done !== 'ok') void fetchThread(name);
-  return done === 'ok';
+  const me = store.get(meAtom);
+  const done = await sealer()
+    .then((s) => s.acceptShield(name))
+    .catch((err: unknown) => {
+      refused(messageOf(err));
+      return false;
+    });
+  if (!done && store.get(meAtom) === me) void fetchThread(name);
+  return done;
 }
 
 function shieldAskOn(frame: ShieldReqFrame) {

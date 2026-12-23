@@ -23,6 +23,8 @@ const SEALED_CHARS = 500;
 const QUOTE_CHARS = 120;
 const UNLOCK_FIRST = 'unlock private messages first';
 const NO_PEER_KEY = "they haven't set up private messaging";
+const CHECK_CODE = 'keys changed. check the safety code';
+const KEY_WAIT_MS = 10_000;
 
 function refused(error: string, name?: string): string {
   if (name && error === UNLOCK_FIRST) {
@@ -135,6 +137,36 @@ export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'n
   }
 }
 
+export async function acceptShield(name: string): Promise<boolean> {
+  const myId = store.get(myIdAtom);
+  const same = () => store.get(myIdAtom) === myId;
+  const first = await toggleShield(name, true);
+  if (first !== 'nudge' || !same()) return first === 'ok';
+  try {
+    const them = await api.shieldKeysOf(name, KEY_WAIT_MS);
+    if (!same()) return false;
+    const key = fromWire(them);
+    if (!key) {
+      refused(NO_PEER_KEY, name);
+      return false;
+    }
+    const { pin, verified } = await pinPeer(key);
+    if (!same()) return false;
+    const changed = pin === 'changed';
+    patchThread(name, { keys: { me: store.get(dmThreadsAtom)[name]?.keys?.me ?? null, them }, verified, ...(changed ? { keysChanged: true } : {}) });
+    if (changed) {
+      refused(CHECK_CODE);
+      return false;
+    }
+  } catch (err) {
+    if (same()) refused(err instanceof ApiError && err.status === 404 ? NO_PEER_KEY : messageOf(err), name);
+    return false;
+  }
+  const again = await toggleShield(name, true);
+  if (again === 'nudge' && same()) refused(NO_PEER_KEY, name);
+  return again === 'ok';
+}
+
 async function peerKeyFor(name: string): Promise<PublicKey | 'changed' | null> {
   const known = peerKeyOf(name);
   if (known) return known;
@@ -150,7 +182,7 @@ export async function shieldOff(name: string): Promise<string | null> {
   try {
     const them = await peerKeyFor(name);
     if (!them) return NO_PEER_KEY;
-    if (them === 'changed') return 'keys changed. check the safety code';
+    if (them === 'changed') return CHECK_CODE;
     const { wire } = await sealDm(signer, them, controlInner('off'));
     const answer = await api.offDmShield(name, wire);
     patchShield(name, { on: answer.on, by: answer.by, at: answer.at });
