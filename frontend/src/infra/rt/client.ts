@@ -43,6 +43,7 @@ let started = false;
 let held = new Set<string>();
 let cut: (() => void) | null = null;
 let returns = 0;
+let dropped = false;
 let away: { timer: ReturnType<typeof setTimeout>; phase: RtPhase; asks: ToCore[] } | null = null;
 
 const refs = new TopicRefs((topics, peek) => send?.({ kind: 'set', topics, peek }));
@@ -50,6 +51,7 @@ const refs = new TopicRefs((topics, peek) => send?.({ kind: 'set', topics, peek 
 function deliver(msg: FromCore) {
   switch (msg.kind) {
     case 'phase':
+      dropped = false;
       if (away) {
         away.phase = msg.phase;
         if (msg.phase !== 'open') return;
@@ -85,7 +87,11 @@ function deliver(msg: FromCore) {
     case 'tap':
       record(SOURCE, msg.dir, msg.frame);
       return;
+    case 'cut':
+      dropped = true;
+      return;
     case 'resumed':
+      dropped = false;
       for (const l of resumeListeners) l(false);
       return;
     case 'gone':
@@ -249,6 +255,8 @@ export function acquireTopic(topic: string): Release {
 export function pressTopic(topic: string): void {
   refs.peek(topic);
 }
+
+export const rtSteady = (): boolean => store.get(rtPhaseAtom) === 'open' && !away && !dropped;
 
 export function rtHolds(topic: string): boolean {
   return store.get(rtPhaseAtom) === 'open' && covers(held, normalTopic(topic));

@@ -2,11 +2,13 @@ import { atom } from 'jotai';
 
 import { identifiedAs, presenceChanged, presenceLost } from '@/infra/atoms/presence-atoms';
 import type { LinkPhase, ServerFrame } from '@/infra/frames';
-import { acquireTopic, onRtFrame, onRtPhase, onRtResume, rtIdentify, startRt } from '@/infra/rt/client';
+import { acquireTopic, onRtFrame, onRtPhase, onRtResume, rtIdentify, rtSteady, startRt } from '@/infra/rt/client';
 import type { Release } from '@/infra/rt/refs';
 import { store } from '@/infra/store';
 
 export const eventsPhaseAtom = atom<LinkPhase>('off');
+
+export const eventsSteady = (): boolean => store.get(eventsPhaseAtom) === 'open' && rtSteady();
 
 export type EventsListener = (event: ServerFrame | { type: 'link'; phase: LinkPhase }) => void;
 const listeners = new Set<EventsListener>();

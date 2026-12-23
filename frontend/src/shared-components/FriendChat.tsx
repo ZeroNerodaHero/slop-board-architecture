@@ -37,6 +37,7 @@ import { anyAttached, attachedKeys, type Attached, attachError as attachedError,
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatBox as Box, keepDmBox, keptDmBox } from '@/infra/atoms/chat-layout-atoms';
 import {
+  askAhead,
   boxKey,
   clearDmNotice,
   clearDmPrompt,
@@ -47,6 +48,7 @@ import {
   dmArrived,
   dmAttach,
   dmAttachPeers,
+  dmHolds,
   dmJumpAtom,
   dmMovedAtom,
   dmNoticeAtom,
@@ -140,7 +142,7 @@ import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
 import { MoodGrid } from '@/shared-components/MoodGrid';
 import { useTabTitle } from '@/infra/use-tab-title';
-import { lockedLine, noticeWords, OPTIN_OFF_LABEL, OPTIN_ON_DETAIL, OPTIN_ON_LABEL, plainHere } from '@/infra/shield/dm-logic';
+import { lockedLine, NO_MEDIA, noticeWords, OPTIN_OFF_LABEL, OPTIN_ON_DETAIL, OPTIN_ON_LABEL, plainHere } from '@/infra/shield/dm-logic';
 import { KeysChangedNotice } from '@/shared-components/shield/KeysChangedNotice';
 import { SealedMark } from '@/shared-components/shield/SealedMark';
 import { SealedMedia } from '@/shared-components/shield/SealedMedia';
@@ -960,6 +962,9 @@ export function FriendChat() {
   const noMedia = !!shieldOn && (!mediaOn || plainHere(shieldState));
   useUnlockOnOpen(open && name && shieldOn ? `dm:${name}` : null);
   const sending = !!name && sendingTo.includes(name);
+  useEffect(() => {
+    if (noMedia && !mediaOn && !sending && attach.dropRefused(NO_MEDIA)) showDmNotice(NO_MEDIA);
+  }, [noMedia, mediaOn, sending, attach, pictures, video, voice]);
   const replyTo = (name && replies[name]) || null;
   const replied = replyTo?.sealed ? (lines.find((l) => l.id === replyTo.id) ?? replyTo) : replyTo;
   const latest = useRef({ drafts, replies });
@@ -1287,7 +1292,10 @@ export function FriendChat() {
 
   function setDraft(text: string) {
     if (!name) return;
-    if (text !== draft) letGoDm(name);
+    if (text !== draft) {
+      letGoDm(name);
+      askAhead(name);
+    }
     const out = fromBox(going.current, name);
     if (out && text !== out.line.text && !stillHolds(text, out.line.text)) out.replaced = true;
     setDrafts((prev) => ({ ...prev, [name]: text }));
@@ -1405,7 +1413,7 @@ export function FriendChat() {
     const { peer, line, boxed } = out;
     if (!going.current.includes(out)) nowGoing([...going.current, out]);
     sentJump.current.add(peer);
-    const error = await sendDm(peer, line.text, idsOf(line.pictures), line.reply?.id ?? null, line.video?.video?.id ?? null, line.voice?.audio?.id ?? null, sealedParts(line), (what) => (out.sending = boxed ? boxKey(peer, what) : ownKey(line.key)));
+    const error = await sendDm(peer, line.text, idsOf(line.pictures), line.reply?.id ?? null, line.video?.video?.id ?? null, line.voice?.audio?.id ?? null, sealedParts(line), (what) => (out.sending = boxed && !out.aside ? boxKey(peer, what) : ownKey(out.line.key)));
     nowGoing(going.current.filter((one) => one !== out));
     if (error) sentJump.current.delete(peer);
     if (out.aside) {
@@ -1451,7 +1459,7 @@ export function FriendChat() {
     const box = boxOf(peer);
     const refused = attachedError(box);
     if (refused) showDmNotice(refused);
-    else if (holdsKey(dmPlace(peer), dmSign(peer, who, box), key)) void sendBox(peer);
+    else if (dmHolds(peer, who, box, key)) void sendBox(peer);
   }
 
   function sendAside(line: DmFailed) {

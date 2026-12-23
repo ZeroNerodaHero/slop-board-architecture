@@ -310,8 +310,9 @@ test('direct message: lines that came or were sent after the question stay', asy
     await cut(() => undefined)
     sayDm(4)
     mail.push(5)
-    await sendDm('bob', 'mine')
+    void sendDm('bob', 'mine')
   })
+  await until(() => dms().length === 5)
   assert.deepEqual(dms(), [1, 2, 3, 4, 5])
 })
 

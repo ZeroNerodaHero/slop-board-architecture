@@ -8,7 +8,7 @@ import { codeFree } from '@/infra/code-text';
 import { firstLink } from '@/infra/link-embed';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
 import { b64u } from '@/infra/shield/codec';
-import { fitBlobs, KEYS_CHANGED, keysChangedOf, mentionsOf, midOf, type SealedState, seenAdd, seenCheck, SKEW_MS } from '@/infra/shield/dm-logic';
+import { fitBlobs, KEYS_CHANGED, keysChangedOf, mentionsOf, midOf, type SealedState, seenAdd, seenCheck, SKEW_MS, UNLOCK_FIRST } from '@/infra/shield/dm-logic';
 import { cacheAll, cacheDel, cacheGet, cachePut, dmPlace, keepSeen, markVerified, pinPeer, seenBook } from '@/infra/shield/dm-store';
 import { openDm as openEnvelope, sealDm } from '@/infra/shield/envelope';
 import { controlInner, type EmbedCard, type Inner, type MediaRef, textInner } from '@/infra/shield/inner';
@@ -21,7 +21,6 @@ import { embedOf } from '@/shared-components/ChatEmbeds';
 
 const SEALED_CHARS = 500;
 const QUOTE_CHARS = 120;
-const UNLOCK_FIRST = 'unlock private messages first';
 const NO_PEER_KEY = "they haven't set up private messaging";
 const CHECK_CODE = 'keys changed. check the safety code';
 const KEY_WAIT_MS = 10_000;

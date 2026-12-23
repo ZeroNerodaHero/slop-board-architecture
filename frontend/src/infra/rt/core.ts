@@ -80,6 +80,7 @@ export type FromCore =
   | { kind: 'answer'; rid: string; answer: Answer }
   | { kind: 'stale'; build: string }
   | { kind: 'gone' }
+  | { kind: 'cut' }
   | { kind: 'resumed' }
   | { kind: 'tap'; dir: 'in' | 'out'; frame: unknown };
 
@@ -177,6 +178,7 @@ export class RtCore {
         this.tabs.set(port, tab);
         this.retap();
         port.post({ kind: 'phase', phase: this.shown });
+        if (this.hold !== null) port.post({ kind: 'cut' });
         if (this.subbed && this.ready) port.post({ kind: 'frame', frame: this.subbed as unknown as RtFrame });
         if (this.me) port.post({ kind: 'frame', frame: this.me });
         if (this.linger !== null) {
@@ -273,6 +275,7 @@ export class RtCore {
       this.hold = null;
       this.endHold();
     }, HOLD_MS);
+    for (const tab of this.tabs.values()) tab.port.post({ kind: 'cut' });
   }
 
   private endHold() {
