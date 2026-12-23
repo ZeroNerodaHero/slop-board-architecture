@@ -3,6 +3,7 @@ import { atom } from 'jotai';
 import { api, ApiError, type MeInfo, messageOf, type OAuthProvider } from '@/infra/api';
 import { renameFailed } from '@/infra/failed-lines';
 import { lastLogin, loginChangedSince, tellLogin } from '@/infra/login-mark';
+import { pageShows } from '@/infra/page-account';
 import { retryDelay } from '@/infra/rt/wire';
 import { sessionGoneWith } from '@/infra/session-check';
 import { wipe as wipeShield } from '@/infra/shield/db';
@@ -15,6 +16,15 @@ export const hasPasswordAtom = atom(true);
 export const heldNamesAtom = atom<string[]>([]);
 export const oauthVerifiedAtom = atom(false);
 export const viewerUnsureAtom = atom(false);
+
+let lastShown: string | null | undefined;
+const shownName = () => {
+  const me = store.get(meAtom);
+  if (me !== undefined) lastShown = me;
+  return lastShown;
+};
+store.sub(meAtom, shownName);
+pageShows(shownName);
 
 function setMeInfo(r: MeInfo) {
   store.set(myIdAtom, r.id ?? null);
@@ -200,9 +210,7 @@ export async function signOutOnceGone(): Promise<void> {
 }
 
 export function loginRefused(err: unknown): void {
-  if (!(err instanceof ApiError)) return;
-  writerChanged(err.data);
-  if (err.status === 401) void signOutOnceGone();
+  if (err instanceof ApiError && err.status === 401) void signOutOnceGone();
 }
 
 export async function sameViewer(): Promise<boolean | null> {
@@ -250,19 +258,6 @@ export async function viewerChanged(): Promise<boolean | null> {
     if (same !== null) return !same;
     await new Promise((done) => setTimeout(done, retryDelay(failures, Math.random)));
   }
-}
-
-const askWho = new Set<() => void>();
-
-export function onWriterChanged(run: () => void): () => void {
-  askWho.add(run);
-  return () => askWho.delete(run);
-}
-
-export function writerChanged(data: unknown): boolean {
-  const changed = !!data && typeof data === 'object' && 'code' in data && data.code === 'post_as_changed';
-  if (changed) for (const run of askWho) run();
-  return changed;
 }
 
 export function reloadMe(): Promise<void> {

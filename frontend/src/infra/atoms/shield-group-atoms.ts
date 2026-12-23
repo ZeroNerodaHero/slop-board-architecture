@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
-import { ApiError, type GroupRoom, type GroupShield, messageOf } from '@/infra/api';
-import { meAtom, writerChanged } from '@/infra/atoms/auth-atoms';
+import { type GroupRoom, type GroupShield, messageOf } from '@/infra/api';
+import { meAtom } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, type ChatRoom, type SealHooks, serverChat } from '@/infra/atoms/chat-atoms';
 import { reloadRoom, roomAtom } from '@/infra/atoms/room-atoms';
 import { askUnlockOnOpen, forgetUnlockAsk, shieldConfigAtom, shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
@@ -139,7 +139,6 @@ function hooksFor(group: string): SealHooks {
         .react(group, channel, line.id, emoji, on, as)
         .then((r) => chat.patchLine(channel, line.id, (l) => ({ ...l, reactions: reactionsOf(r.reactions) })))
         .catch((err: unknown) => {
-          if (err instanceof ApiError) writerChanged(err.data);
           chat.showNotice(messageOf(err));
         });
     },

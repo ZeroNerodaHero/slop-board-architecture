@@ -21,6 +21,7 @@ import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
 import { type MediaItem, mediaKey, type Sender } from '@/infra/media-gallery'
+import { isWriterChanged } from '@/infra/page-account'
 import { queryClient } from '@/infra/query-client'
 import { Badge } from '@/shared-components/Badge'
 import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
@@ -317,7 +318,7 @@ export function ThreadPage({
       try {
         await ask(board, slug, id)
       } catch (err) {
-        if (!(err instanceof ApiError && err.status === 409)) {
+        if (!(err instanceof ApiError && err.status === 409) || isWriterChanged(err.data)) {
           setAskFailed(failureOf(err))
           throw err
         }

@@ -1,6 +1,7 @@
 import { ApiError } from '@/infra/api';
 import { shieldConfigAtom } from '@/infra/atoms/shield-state';
 import { readVideo } from '@/infra/chat-video';
+import { pageAccount, writerChanged } from '@/infra/page-account';
 import { compressChatImage } from '@/infra/picture';
 import { measurePicture } from '@/infra/picture-size';
 import type { SealedOpen } from '@/infra/sealed-urls';
@@ -24,12 +25,13 @@ const placeQuery = (place: string) => `place=${encodeURIComponent(place)}`;
 async function failOf(res: Response): Promise<never> {
   const data: unknown = await res.json().catch(() => null);
   const said = data && typeof data === 'object' && 'error' in data ? String((data as { error: unknown }).error) : '';
+  writerChanged(data);
   throw new ApiError(said || `http ${res.status}`, res.status, data);
 }
 
 async function post(path: string, body: Blob | string, type: string): Promise<Response> {
   try {
-    return await fetch(path, { method: 'POST', headers: { 'content-type': type }, body, credentials: 'same-origin', cache: 'no-store' });
+    return await fetch(path, { method: 'POST', headers: { 'content-type': type, ...pageAccount('POST') }, body, credentials: 'same-origin', cache: 'no-store' });
   } catch {
     throw new ApiError(OFFLINE, 0);
   }
@@ -71,18 +73,21 @@ function upload(id: string, tid: string, ct: Uint8Array, onProgress?: Progress):
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/shield/blobs?id=${encodeURIComponent(id)}&token=${encodeURIComponent(tid)}`);
     xhr.setRequestHeader('content-type', 'application/octet-stream');
+    for (const [name, value] of Object.entries(pageAccount('POST'))) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
     };
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) return resolve();
-      let said = '';
+      let data: unknown;
       try {
-        said = String((JSON.parse(xhr.responseText) as { error?: unknown }).error ?? '');
+        data = JSON.parse(xhr.responseText);
       } catch {
-        said = '';
+        data = undefined;
       }
-      reject(new ApiError(said || `http ${xhr.status}`, xhr.status));
+      const said = data && typeof data === 'object' && 'error' in data ? String(data.error ?? '') : '';
+      writerChanged(data);
+      reject(new ApiError(said || `http ${xhr.status}`, xhr.status, data));
     };
     xhr.onerror = () => reject(new ApiError(OFFLINE, 0));
     xhr.send(new Blob([ct as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));

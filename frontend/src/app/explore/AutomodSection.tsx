@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 
 import { listedTwin, listPhase, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
 import { clearOnEscape, ListBox, Marked, ModField, usePaged, useSlashFocus } from '@/app/explore/ModLists';
-import { api, type AutomodMode, type GroupAutomodSettings, type GroupBannedWord, messageOf, statusOf, type WordsPage } from '@/infra/api';
+import { api, ApiError, type AutomodMode, type GroupAutomodSettings, type GroupBannedWord, messageOf, statusOf, type WordsPage } from '@/infra/api';
 import { meAtom, untilViewerSure } from '@/infra/atoms/auth-atoms';
 import { SAVE_WAIT_MS, whyNotSaved } from '@/infra/atoms/notification-atoms';
+import { isWriterChanged } from '@/infra/page-account';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -152,7 +153,7 @@ export function AutomodSection({ server }: { server: string }) {
       words.putFull((list) => withFirst(list, made, wordKey));
       setDraft('');
     } catch (err) {
-      if (statusOf(err) === 409) setAlready(word);
+      if (statusOf(err) === 409 && !isWriterChanged(err instanceof ApiError && err.data)) setAlready(word);
       else if (statusOf(err) === 400 && messageOf(err).endsWith('words at most')) setFull(true);
       else setError(messageOf(err));
     } finally {

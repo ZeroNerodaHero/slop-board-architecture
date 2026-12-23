@@ -2,6 +2,7 @@ import { atom } from 'jotai';
 
 import { api, ApiError, type ShieldConfig, type ShieldMe } from '@/infra/api';
 import { meAtom, myIdAtom, signOutIfGone } from '@/infra/atoms/auth-atoms';
+import { isWriterChanged } from '@/infra/page-account';
 import { rtIdentify } from '@/infra/rt/client';
 import { b64u } from '@/infra/shield/codec';
 import { forgetBooks } from '@/infra/shield/dm-store';
@@ -263,9 +264,10 @@ export const addShieldPasskey = async (phrase?: string): Promise<PasskeyUnlock> 
     return 'ok';
   } catch (err) {
     if (err instanceof PasskeyError) return err.why;
-    if (err instanceof ApiError && err.status === 409) return err.message === 'keys changed' ? 'stale' : 'already';
+    const changed = err instanceof ApiError && isWriterChanged(err.data);
+    if (err instanceof ApiError && err.status === 409 && !changed) return err.message === 'keys changed' ? 'stale' : 'already';
     await failed(err);
-    return 'unsupported';
+    return changed ? 'cancelled' : 'unsupported';
   } finally {
     seed?.fill(0);
     store.set(shieldBusyAtom, false);

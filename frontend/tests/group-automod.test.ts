@@ -109,7 +109,7 @@ test('a chip is the word and its remove x, with no age', () => {
 });
 
 test('a word already on the list opens a modal, never an inline line', () => {
-  assert.match(section, /if \(statusOf\(err\) === 409\) setAlready\(word\);/);
+  assert.match(section, /if \(statusOf\(err\) === 409 && !isWriterChanged\(err instanceof ApiError && err\.data\)\) setAlready\(word\);/);
   assert.match(section, /<NoticeDialog\s+id="automod-already-dialog"\s+title="already on the list"\s+message=\{`“\$\{already\}”`\}\s+icon=\{RiFileCopyLine\}/);
 });
 

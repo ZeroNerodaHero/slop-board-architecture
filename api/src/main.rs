@@ -72,6 +72,7 @@ mod shield_link;
 mod shield_groups;
 mod shield_optin;
 mod oauth;
+mod page_account;
 mod pictures;
 mod pins;
 mod post_text;
@@ -436,6 +437,7 @@ fn routes(state: AppState) -> Router {
         .merge(voice::routes())
         .route("/api/health", get(health))
         .route("/api/users/{name}", get(get_user).layer(axum::middleware::from_fn(crate::media::anon_public)).put(put_user))
+        .route_layer(axum::middleware::from_fn_with_state(state.clone(), page_account::check))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), ratelimit::api))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), replica::remember_writes))
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "no such route") })
