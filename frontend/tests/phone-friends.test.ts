@@ -83,13 +83,20 @@ test('a chat sheet opened by touch leaves no focus outline behind', () => {
 
 test('a list that was scrolled or tapped keeps its place when an empty account search ends', () => {
   const account = read('shared-components/PhoneAccount.tsx');
-  assert.match(account, /const keep = tapped\.current \|\| page\.scrollTop > 0;\s+const was = rows\.getBoundingClientRect\(\)\.top;\s+flushSync\(\(\) => setTyping\(false\)\);\s+if \(!keep\) return;/);
+  assert.match(account, /const at = tapped\.current;\s+const keep = at !== null \|\| page\.scrollTop > 0;\s+const was = rows\.getBoundingClientRect\(\)\.top;[\s\S]*?flushSync\(\(\) => setTyping\(false\)\);\s+if \(!keep\) return;/);
   assert.match(account, /page\.scrollTop \+= rows\.getBoundingClientRect\(\)\.top - was;/);
   assert.match(account, /useLayoutEffect\(toTop, \[finding, searching\]\);/);
-  assert.match(account, /if \(!shown && list\.current\?\.style\.minHeight\) toTop\(\);/);
+  assert.match(account, /if \(!shown && held\.current\) toTop\(\);/);
 });
 
 test('closing the account page clears the search even before the list code is there', () => {
   assert.match(read('shared-components/PhoneAccount.tsx'), /if \(open\) return;\s+if \(!shown\) setSearchQuery\(''\);\s+return \(\) => setSearchQuery\(''\);\s+\}, \[open, shown\]\);/);
   assert.doesNotMatch(read('shared-components/PhoneFriends.tsx'), /setSearchQuery/);
+});
+
+test('a folded heading on the account page is brought back into view, and a short list holds no blank space', () => {
+  const account = read('shared-components/PhoneAccount.tsx');
+  assert.match(account, /useLayoutEffect\(\(\) => \{\s+showHeading\(folding\.current\);\s+folding\.current = null;\s+\}, \[folds\]\);/);
+  assert.match(account, /page\.scrollTop \+= rows\.getBoundingClientRect\(\)\.top - was;\s+if \(seen\) showHeading\(at\);/);
+  assert.doesNotMatch(account, /minHeight/);
 });
