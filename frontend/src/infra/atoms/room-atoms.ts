@@ -2,7 +2,7 @@ import { learnSlugs } from '@/infra/group-slugs';
 import { atom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 
-import { api, type Channel, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf } from '@/infra/api';
+import { api, type Channel, type GroupLines, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
 import { accountAtom, meAtom, onOwnRename, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
@@ -105,7 +105,7 @@ onPrefetch('group', (server) => {
   prefetch(roomKey(server, roster), topic, 'drop', () => api.group(server, roster));
   prefetch(linesKey(server, limit), topic, 'hold', async (heard): Promise<ReadAhead> => {
     const asked = linesAskedNow(server);
-    return { ...asked, lines: await api.groupMessages(server, limit, false, heard) };
+    return { ...asked, ...(await api.groupMessages(server, limit, false, heard)) };
   });
   warmServerChat(server);
 });
@@ -411,9 +411,7 @@ const linesAgain = askAgain(
   () => store.get(roomAtom) !== null || !store.get(roomErrorAtom)
 );
 
-interface ReadAhead extends AskedAt {
-  lines: Record<string, ChatLine[]>;
-}
+type ReadAhead = AskedAt & GroupLines;
 
 function linesReadAhead(server: string, limit: number, heard: () => boolean): Promise<ReadAhead> | null {
   let renamed = false;
@@ -450,10 +448,10 @@ async function loadLines(): Promise<void> {
   heard();
   try {
     const early = again ? null : linesReadAhead(server, limit, heard);
-    const answer = early ? await early : { ...asked, lines: await api.groupMessages(server, limit, again, heard) };
+    const answer = early ? await early : { ...asked, ...(await api.groupMessages(server, limit, again, heard)) };
     if (stale()) return;
     if (asked.late.crossed()) return newestLines?.crossed() ? loadLines() : undefined;
-    chat.seedChannels(answer.lines, { ...answer, late: asked.late });
+    chat.seedChannels(answer.pages, { ...answer, late: asked.late });
     if (ask === lineAsk) linesAgain.stop();
   } catch (err) {
     if (stale() || ask !== lineAsk || linesAgain.missed(err)) return;

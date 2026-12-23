@@ -2,13 +2,14 @@ use std::collections::{HashMap, HashSet};
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
+use axum::http::{HeaderMap, HeaderName, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use redis::streams::StreamRangeReply;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -1858,7 +1859,22 @@ async fn read_channel(State(s): State<AppState>, Path((group, channel)): Path<(S
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn messages(State(s): State<AppState>, Path(group): Path<String>, Query(q): Query<MessagesQuery>, Me(me): Me) -> ApiResult {
+const LINES_TAG: HeaderName = HeaderName::from_static("x-lines-tag");
+
+fn lines_tag(pages: &[(String, Vec<Line>)], limit: usize) -> String {
+    let mut hash = Sha256::new();
+    for (channel, lines) in pages {
+        hash.update(json!([channel, lines[lines.len().saturating_sub(limit)..]]).to_string());
+    }
+    format!("{limit}-{}", crate::fleet_sign::hex(&hash.finalize()[..16]))
+}
+
+fn same_lines(pages: &[(String, Vec<Line>)], seen: &str) -> bool {
+    let limit = seen.split_once('-').and_then(|(limit, _)| limit.parse().ok());
+    limit.is_some_and(|limit| lines_tag(pages, limit) == seen)
+}
+
+async fn messages(State(s): State<AppState>, Path(group): Path<String>, Query(q): Query<MessagesQuery>, Me(me): Me) -> Result<Response, ApiError> {
     let server = group_name(&group)?;
     let limit = q.limit.unwrap_or(MESSAGES_PER_CHANNEL).clamp(1, MESSAGES_PER_CHANNEL);
     let before = match (&q.before, &q.channel) {
@@ -1905,8 +1921,12 @@ async fn messages(State(s): State<AppState>, Path(group): Path<String>, Query(q)
         all.extend(lines.iter_mut().map(|l| (room.as_str(), l)));
     }
     crate::unfurl::with_embeds(&s.db, all).await;
+    if q.seen.is_some_and(|seen| same_lines(&pages, &seen)) {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    let tag = lines_tag(&pages, limit);
     let out: serde_json::Map<String, Value> = pages.into_iter().map(|(channel, lines)| (channel, json!(lines))).collect();
-    Ok(Json(Value::Object(out)))
+    Ok(([(LINES_TAG, tag)], Json(Value::Object(out))).into_response())
 }
 
 #[derive(Deserialize)]
@@ -1914,6 +1934,7 @@ struct MessagesQuery {
     limit: Option<usize>,
     channel: Option<String>,
     before: Option<String>,
+    seen: Option<String>,
 }
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -1948,6 +1969,74 @@ mod tests {
 
     async fn add_channel(db: &PgPool, server: &str, channel: &str, about: &str, by: Uuid, kind: &str) -> Result<Uuid, ApiError> {
         super::add_channel(db, &test_redis().await, server, channel, about, by, kind).await
+    }
+
+    fn said(id: u64) -> Line {
+        serde_json::from_value(json!({
+            "id": format!("{id}-0"), "from": "ann", "text": format!("line {id}"), "verified": true, "groups": [], "avatar": null, "oauth_verified": false, "at": id
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn lines_are_the_same_only_while_every_line_seen_is_there_and_nothing_came() {
+        let page = |ids: std::ops::RangeInclusive<u64>| ids.map(said).collect::<Vec<_>>();
+        let all = |talk: Vec<Line>| vec![("general".to_owned(), page(1..=3)), ("talk".to_owned(), talk)];
+        let seen = lines_tag(&all(page(19..=100)), 82);
+        assert!(same_lines(&all(page(1..=100)), &seen), "older lines the page never had do not count");
+        assert!(!same_lines(&all(page(1..=101)), &seen), "a new line");
+        for gone in [19, 50, 100] {
+            let left = page(1..=100).into_iter().filter(|l| l.id != format!("{gone}-0")).collect();
+            assert!(!same_lines(&all(left), &seen), "line {gone} deleted");
+        }
+        let swapped = page(1..=101).into_iter().filter(|l| l.id != "19-0").collect();
+        assert!(!same_lines(&all(swapped), &seen), "one deleted and one new");
+        let mut worn = page(1..=100);
+        worn[60].reactions.push(crate::reactions::Reaction { emoji: "🔥".into(), count: 1, who: vec!["bob".into()], me: false });
+        assert!(!same_lines(&all(worn), &seen), "a reaction");
+        assert!(!same_lines(&all(Vec::new()), &seen), "every line deleted");
+        assert!(!same_lines(&all(page(1..=100))[..1], &seen), "a channel this login no longer sees");
+        let renamed = vec![("general".to_owned(), page(1..=3)), ("chat".to_owned(), page(1..=100))];
+        assert!(!same_lines(&renamed, &seen), "a channel renamed");
+        for bad in ["", "82", "82-", "-", "x-1", "0-", "99999999999999999999999-1"] {
+            assert!(!same_lines(&all(page(1..=100)), bad), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_lines_are_answered_again_only_when_something_in_them_changed() {
+        let db = crate::auth::tests::test_db().await;
+        let s = crate::test_state(db.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let tail = &crate::github_gate::random_hex()[..8];
+        let name = format!("ann{tail}");
+        let ann = crate::auth::tests::row(&db, &name, None).await;
+        let (server, _) = make_group(&db, ann, &name, &format!("tag{tail}"), "TAG", "#f2cc60", "", true, 5).await.unwrap();
+        let room = room_key(&format!("{server}/{GENERAL}"));
+        for id in 1..=100 {
+            redis::cmd("XADD").arg(&room).arg(format!("{id}-0")).arg(&["from", "ann", "text", "hi", "v", "1"]).exec_async(&mut s.redis.clone()).await.unwrap();
+        }
+        let ask = async |limit: Option<usize>, seen: Option<String>| {
+            let q = MessagesQuery { limit, channel: None, before: None, seen };
+            let res = messages(State(s.clone()), Path(server.clone()), Query(q), Me(None)).await.ok().expect("an answer");
+            let tag = res.headers().get(LINES_TAG).map(|tag| tag.to_str().unwrap().to_owned());
+            let status = res.status();
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            let lines = serde_json::from_slice::<Value>(&body).ok().map(|v| v[GENERAL].as_array().unwrap().len());
+            (status, tag, lines)
+        };
+        let (status, tag, lines) = ask(Some(82), None).await;
+        assert_eq!((status, lines), (StatusCode::OK, Some(82)));
+        assert_eq!(ask(None, tag.clone()).await, (StatusCode::NO_CONTENT, None, None), "nothing changed: no body");
+        let mut redis = s.redis.clone();
+        redis::cmd("XDEL").arg(&room).arg("19-0").exec_async(&mut redis).await.unwrap();
+        let (status, whole, lines) = ask(None, tag.clone()).await;
+        assert_eq!((status, lines), (StatusCode::OK, Some(99)), "the oldest line seen is deleted: every line again");
+        assert_ne!(whole, tag);
+        assert_eq!(ask(None, whole).await.0, StatusCode::NO_CONTENT);
+        redis::cmd("DEL").arg(&room).exec_async(&mut redis).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(ann).execute(&db).await.unwrap();
     }
 
     #[test]

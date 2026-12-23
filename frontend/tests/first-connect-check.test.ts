@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 
 await import('./alias.ts')
@@ -32,33 +33,44 @@ const hear = (frame: Frame) => port.onmessage?.({ data: { kind: 'frame', frame }
 const phase = (on: boolean) => port.onmessage?.({ data: { kind: 'phase', phase: on ? 'open' : 'closed' } })
 const subbed = () => hear({ type: 'subbed', rev: ++rev, topics, refused: [], evicted: [] })
 
-interface Ask { path: string; who: string | null; answer: () => void; fail: () => void }
+interface Ask { path: string; query: URLSearchParams; status: number; size: number; who: string | null; answer: () => void; fail: () => void }
 let asks: Ask[] = []
 let hold = false
 let who: string | null = 'ann'
 let words = (id: number) => `line ${id}`
 let lines: { id: number; reactions?: Frame[] }[] = []
 let pins: number[] = []
+let others: Record<string, typeof lines> = {}
+let tags = true
 const lineOf = ({ id, reactions = [] }: (typeof lines)[number]) => ({ id: `${id}-0`, from: 'bob', text: words(id), at: id, verified: true, groups: [], avatar: null, images: [], reactions })
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false }
 
+const LINES = 100
+const pagesOf = (limit: number) => Object.fromEntries(Object.entries({ general: lines, ...others }).map(([name, all]) => [name, all.slice(-limit).map(lineOf)]))
+const tagOf = (limit: number) => `${limit}-${createHash('sha256').update(JSON.stringify(pagesOf(limit))).digest('hex')}`
+const linesTo = (query: URLSearchParams): [string | null, ResponseInit] => {
+  const seen = query.get('seen')
+  if (tags && seen && tagOf(Number.parseInt(seen)) === seen) return [null, { status: 204 }]
+  const limit = Number(query.get('limit') ?? LINES)
+  return [JSON.stringify(pagesOf(limit)), { headers: tags ? { 'x-lines-tag': tagOf(limit) } : {} }]
+}
+
 const answerTo = (path: string): unknown => {
-  if (path.endsWith('/messages')) return { general: lines.map(lineOf) }
   if (path.endsWith('/pins')) return { pins: pins.map((id) => ({ ...lineOf({ id }), pinned_by: 'bob', pinned_at: id })) }
   if (path === '/api/me') return { name: who }
   if (/^\/api\/groups\/\w+$/.test(path))
     return {
       name: path.split('/')[3], badge: 'clb', color: '#f2cc60', about: '', members: 1, mine: true, owner: false, icon: null, banner: null, member_order: 'name',
-      perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true }], roster: [], roster_next: null, holders: {}, pins: { general: pins.map((id) => `${id}-0`) }
+      perms: PERMS, roles: [], channels: ['general', ...Object.keys(others)].map((name) => ({ name, about: '', home: name === 'general' })), roster: [], roster_next: null, holders: {}, pins: { general: pins.map((id) => `${id}-0`) }
     }
   return []
 }
 
 globalThis.fetch = ((input: string | URL | Request) => {
-  const path = new URL(String(input), 'http://local').pathname
-  const said = JSON.stringify(answerTo(path))
+  const { pathname: path, searchParams: query } = new URL(String(input), 'http://local')
+  const [said, init] = path.endsWith('/messages') ? linesTo(query) : [JSON.stringify(answerTo(path)), {}]
   return new Promise<Response>((done, fail) => {
-    const ask = { path, who, answer: () => done(new Response(said)), fail: () => fail(new TypeError('Failed to fetch')) }
+    const ask = { path, query, status: init.status ?? 200, size: said?.length ?? 0, who, answer: () => done(new Response(said, init)), fail: () => fail(new TypeError('Failed to fetch')) }
     asks.push(ask)
     if (!hold || !path.endsWith('/messages')) ask.answer()
   })
@@ -117,6 +129,8 @@ beforeEach(() => {
   words = (id) => `line ${id}`
   lines = [{ id: 1 }, { id: 2 }, { id: 3 }]
   pins = []
+  others = {}
+  tags = true
   hold = false
   asks = []
 })
@@ -340,6 +354,126 @@ test('the link opens again twice while the first lines and a check are on their 
   await pass(60_000)
   assert.deepEqual(shown(), [1, 3])
   assert.ok(lineAsks().length <= 4, `${lineAsks().length} asks`)
+})
+
+const many = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => ({ id: from + i }))
+const sizes = () => lineAsks().map((ask) => [ask.status, ask.size > 0])
+
+test('a load with nothing deleted downloads its lines once: the check after the connection answers nothing', async () => {
+  lines = many(1, 100)
+  others = { side: many(200, 299), quiet: [] }
+  await enter()
+  const before = shown()
+  assert.equal(before.length, Number(lineAsks()[0]!.query.get('limit')))
+  await link()
+  assert.deepEqual(sizes(), [[200, true], [204, false]])
+  assert.deepEqual(shown(), before)
+  await pass(60_000)
+  assert.equal(lineAsks().length, 2)
+})
+
+test('first lines that land after the connection with nothing deleted are downloaded once', async () => {
+  hold = true
+  await enter()
+  await link()
+  lineAsks()[0]!.answer()
+  await settle()
+  lineAsks()[1]!.answer()
+  await settle()
+  assert.deepEqual(sizes(), [[200, true], [204, false]])
+  assert.deepEqual(shown(), [1, 2, 3])
+  await pass(60_000)
+  assert.equal(lineAsks().length, 2)
+})
+
+test('lines asked for on the press with nothing deleted are downloaded once', async () => {
+  phase(true)
+  prefetchRoute(`/groups/${server}`)
+  await settle()
+  subbed()
+  await settle()
+  await enter()
+  assert.deepEqual(sizes(), [[200, true], [204, false]])
+  assert.deepEqual(shown(), [1, 2, 3])
+})
+
+for (const gone of [28, 60, 100])
+  test(`line ${gone} deleted before the connection while a new one came goes away in a full channel`, async () => {
+    lines = many(1, 100)
+    await enter()
+    assert.ok(shown().includes(gone))
+    without(gone)
+    lines.push({ id: 101 })
+    await link()
+    assert.deepEqual(sizes(), [[200, true], [200, true]])
+    assert.ok(!shown().includes(gone))
+    assert.equal(shown().at(-1), 101)
+  })
+
+test('a line deleted before the connection in another channel is gone when that channel opens, with nothing more asked', async () => {
+  others = { side: many(10, 12) }
+  await enter()
+  others = { side: [{ id: 10 }, { id: 12 }] }
+  await link()
+  assert.equal(lineAsks().length, 2)
+  chat().showChannel('side')
+  assert.deepEqual(shown(), [10, 12])
+  await pass(60_000)
+  assert.equal(lineAsks().length, 2)
+})
+
+test('older lines read before the connection are checked with every line, as before', async () => {
+  lines = many(1, 100)
+  await enter()
+  const first = shown()[0]!
+  store.set(chat().linesAtom, [{ ...store.get(chat().linesAtom)[0]!, id: `${first - 1}-0` }, ...store.get(chat().linesAtom)])
+  without(first - 1)
+  await link()
+  assert.equal(lineAsks()[1]!.query.get('seen'), null)
+  assert.ok(!shown().includes(first - 1))
+})
+
+for (const [what, read, name] of [
+  ['older lines', () => void chat().loadOlder(), 'before'],
+  ['a jump', () => void chat().openLine('15-0'), 'around']
+] as const)
+  test(`${what} read before the connection and landing during the check: a deleted line goes, a reaction shows`, async () => {
+    const real = globalThis.fetch
+    let land = () => {}
+    globalThis.fetch = ((input: string, init: RequestInit) => {
+      if (!String(input).startsWith('/chat/')) return real(input, init)
+      const body = JSON.stringify({ lines: lines.slice(name === 'before' ? 0 : 5, 27).map(lineOf) })
+      return new Promise<Response>((done) => (land = () => done(new Response(body))))
+    }) as typeof fetch
+    try {
+      lines = many(1, 100)
+      await enter()
+      read()
+      await settle()
+      lines = lines.map((line) => (line.id === 15 ? { id: 15, reactions: [{ emoji: '🔥', count: 1, who: ['cat'] }] } : line))
+      without(20)
+      hold = true
+      await link()
+      land()
+      await settle()
+      hold = false
+      lineAsks()[1]!.answer()
+      await settle()
+      await pass(60_000)
+      assert.equal(store.get(chat().linesAtom).find((line) => line.id === '15-0')?.reactions?.length, 1)
+      assert.ok(!shown().includes(20))
+    } finally {
+      globalThis.fetch = real
+    }
+  })
+
+test('an api that does not mark its lines is asked for every line again', async () => {
+  tags = false
+  await enter()
+  without(2)
+  await link()
+  assert.deepEqual(lineAsks().map((ask) => [...ask.query.keys()]), [['limit'], []])
+  assert.deepEqual(shown(), [1, 3])
 })
 
 const viewer = async (name: string | null) => {
