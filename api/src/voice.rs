@@ -6,6 +6,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use axum::{Json, Router};
+use futures_util::StreamExt;
 use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,7 @@ const SERVERS_KEY: &str = "voice::servers";
 const OLD_SERVERS_KEY: &str = "voice:servers";
 const ORDER_TRIES: usize = 3;
 const ORDER_BACKOFF: [u64; 2] = [200, 500];
+const DROPS_AT_ONCE: usize = 8;
 const NO_ANSWER: &str = "voice server did not answer";
 const DROPS: &str = "voice::drops";
 const DROPS_KEEP: isize = 1000;
@@ -681,9 +683,7 @@ pub(crate) async fn drop_channel_from_voice(s: &AppState, server: &str, channel:
             return;
         }
     };
-    for user in seated_in(&fields, channel) {
-        drop_from_voice(s, server, user).await;
-    }
+    drop_all_from_voice(s, server, seated_in(&fields, channel)).await;
 }
 
 fn sitting_in(fields: &HashMap<String, String>, channel: Option<&str>) -> Vec<(Uuid, String)> {
@@ -706,16 +706,18 @@ pub(crate) async fn drop_unseeing(s: &AppState, server: &str, channel: Option<&s
             return;
         }
     };
+    let mut unseeing = Vec::new();
     for (user, seat) in sitting_in(&fields, channel) {
         match may_see(&s.db, server, &seat, Some(user), is_admin(s, user)).await {
             Ok(true) => {}
             Ok(false) => {
                 log::info!("voice drop {server}: {user} no longer sees #{seat}");
-                drop_from_voice(s, server, user).await;
+                unseeing.push(user);
             }
             Err(e) => log::warn!("voice drop {server}: {e}"),
         }
     }
+    drop_all_from_voice(s, server, unseeing).await;
 }
 
 fn server_of(voiceof: &str) -> Option<&str> {
@@ -747,11 +749,16 @@ pub(crate) async fn forget_group(s: &AppState, group: &str) {
     }
 }
 
+async fn drop_all_from_voice(s: &AppState, server: &str, users: Vec<Uuid>) {
+    futures_util::stream::iter(users).for_each_concurrent(DROPS_AT_ONCE, |user| drop_from_voice(s, server, user)).await;
+}
+
 pub(crate) async fn drop_from_voice(s: &AppState, server: &str, user: Uuid) {
     if secret().is_none() {
         return;
     }
-    tell_voice(s, Order::Disconnect, user, server, None).await;
+    let seated = has_seat(s, server, user).await;
+    order_voice(s, Order::Disconnect.word(), &order_body(Order::Disconnect, user, server, None), seated).await;
     if let Err(e) = leave(s, server, user, Take::Any).await {
         log::warn!("voice drop {server}: {}", e.message());
     }

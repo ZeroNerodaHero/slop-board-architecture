@@ -184,7 +184,7 @@ fn pdf_prepare(bytes: &[u8], render_frames: bool) -> Result<PdfReady, PdfFault> 
 
 async fn pdf_ready(body: Bytes, render_frames: bool) -> Result<PdfReady, ApiError> {
     let down = || boards::coded(StatusCode::SERVICE_UNAVAILABLE, PDF_CHECKS_DOWN, "file_checks_down");
-    let job = PDF_JOBS.acquire().await.map_err(|_| down())?;
+    let job = crate::finish::while_here(PDF_JOBS.acquire()).await.and_then(Result::ok).ok_or_else(down)?;
     match crate::encoding::holding(job, move || pdf_prepare(&body, render_frames)).await {
         Ok(Ok(ready)) => Ok(ready),
         Ok(Err(PdfFault::Refused(why))) => Err(boards::coded(StatusCode::BAD_REQUEST, why, "bad_file")),

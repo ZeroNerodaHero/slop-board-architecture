@@ -26,6 +26,7 @@ mod emotes;
 mod encoding;
 mod events;
 mod fault_log;
+mod finish;
 mod fleet;
 mod fleet_gate;
 mod fleet_sign;
@@ -395,7 +396,10 @@ async fn get_user(State(s): State<AppState>, Name(name): Name, me: Me, headers: 
 
 fn router(state: AppState) -> Router {
     let routes = routes(state.clone());
-    Router::new().fallback_service(routes).layer(axum::middleware::from_fn_with_state(state, groups::alias_paths))
+    Router::new()
+        .fallback_service(routes)
+        .layer(axum::middleware::from_fn_with_state(state, groups::alias_paths))
+        .layer(axum::middleware::from_fn(finish::writes))
 }
 
 fn routes(state: AppState) -> Router {
@@ -766,6 +770,7 @@ async fn run_role() {
         .with_graceful_shutdown(drain_on_signal())
         .await
         .expect("server");
+    finish::all(finish::FINISH_LIMIT).await;
 }
 
 #[cfg(test)]

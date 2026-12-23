@@ -124,7 +124,7 @@ to put the hub first again: `sudo slop-fleet-hub priority eve-thinkpad-t490 back
    - flips readiness to false.
    - keeps serving for `DRAIN_GRACE` (12s).
    - stops accepting.
-   - finishes requests in flight.
+   - finishes requests in flight, and for 10s at most the writes whose caller hung up (`finish.rs`).
    - closes every websocket with 1001.
    - exits.
 5. **wait for ready.** the orchestrator polls the instance's own health on its own port (`http://<NODE_IP>:<port>/api/health` or `/health`) until it answers ok with the new `build`, for at most 90s. then it asks fleet: `POST /node/roll {..."phase":"done"}`. fleet probes the instance right there (2 passes, 1s apart, the same `read_probe`), clears `draining`, pushes it back into caddy and answers `{"ok":true,"healthy":true}`. it answers 409 if it can't see it healthy within 15s, or if an api lost storage in the roll: it says `s3: false` all that time, it had storage before the drain (or fleet doesn't know), and either another api says `true` or it was the only one that had it. an api that had none before the drain passes, so a fix can reach it.

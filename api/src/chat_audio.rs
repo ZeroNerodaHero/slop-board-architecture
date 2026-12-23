@@ -133,7 +133,7 @@ pub(crate) async fn ingest(s: &AppState, label: &str, rate_key: Option<&str>, bo
         crate::auth::limit(s, rate_key, RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
     }
     let ready = {
-        let job = JOBS.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
+        let job = crate::finish::while_here(JOBS.acquire()).await.and_then(Result::ok).ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
         let mime = probe.mime;
         match crate::encoding::holding(job, move || prepare(&body, mime)).await {
             Ok(ready) => ready,
