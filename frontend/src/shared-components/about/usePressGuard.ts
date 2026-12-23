@@ -59,8 +59,8 @@ export function usePressGuard() {
         guard.setFailed(failed, performance.now());
         sync();
       },
-      take: (e: MouseEvent): PressMeans => {
-        const means = guard.take(byClick(e), performance.now(), e.detail);
+      take: (e: MouseEvent, clicks: number): PressMeans => {
+        const means = guard.take(byClick(e), performance.now(), clicks);
         sync();
         return means;
       },

@@ -1530,9 +1530,9 @@ export function AboutEditor({
         aria-busy={publishing}
         {...finger.on}
         onClick={(e) => {
-          const means = finger.take(e);
+          const means = finger.take(e, bar ? e.detail : 1);
           if (means === 'retry') retry();
-          else if (means === 'go' && !(bar && e.detail > 1)) void done();
+          else if (means === 'go') void done();
         }}
       >
         {retrying ? 'retry' : compact ? finishWord(changed) : publishWord}
@@ -1653,7 +1653,7 @@ export function AboutEditor({
           onDiscard={() => setAsking(true)}
           press={finger.on}
           onPublish={(e) => {
-            if (finger.take(e) === 'go') void done();
+            if (finger.take(e, 1) === 'go') void done();
           }}
           onClose={() => setPreview(false)}
         />

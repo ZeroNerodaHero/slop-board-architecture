@@ -237,7 +237,45 @@ test('a double tap that arrives as one click retries again when the save failed 
   assert.equal(press(guard, 'touch', 9000), 'retry');
 });
 
+test('a double tap that arrives as one click with a count of 2 publishes when no save failed', () => {
+  const guard = new PressGuard();
+  assert.equal(doubled(guard, 5000), 'go');
+  assert.equal(doubled(guard, 9000), 'go');
+});
+
+test('a double tap that arrives as one click publishes once the clear second after a retry has passed', () => {
+  const guard = failed();
+  assert.equal(doubled(guard, 5000), 'retry');
+  guard.setFailed(false, 5300);
+  assert.equal(doubled(guard, 7000), 'go');
+});
+
+test('the second click of a double click that began on another button never publishes', () => {
+  const guard = new PressGuard();
+  guard.start('mouse', 5000);
+  guard.end('mouse', 5040);
+  assert.equal(guard.take('mouse', 5041, 2), null);
+  assert.equal(press(guard, 'mouse', 6000), 'go');
+});
+
+test('a press that was dragged off long before does not make that second click whole', () => {
+  const guard = new PressGuard();
+  guard.start('touch', 1000);
+  guard.end('touch', 1200);
+  guard.start('touch', 5000);
+  guard.end('touch', 5040);
+  assert.equal(guard.take('mouse', 5041, 2), null);
+});
+
 for (const by of ['mouse', 'touch'] as const) {
+  test(`a double press by ${by} that arrives as two clicks publishes once`, () => {
+    const guard = new PressGuard();
+    assert.equal(press(guard, by, 5000), 'go');
+    guard.start(by, 5080);
+    guard.end(by, 5120);
+    assert.equal(guard.take(by, 5120, 2), null);
+  });
+
   test(`a double press by ${by} that arrives as two clicks retries once`, () => {
     const guard = failed();
     assert.equal(press(guard, by, 5000), 'retry');
