@@ -31,7 +31,7 @@ async function open(browser, { shape, width, touch, phone, bare }) {
   const host = new URL(BASE).host;
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const api = { fail: false, publishFails: false, saveMs: 0, sent: [] };
+  const api = { fail: false, publishFails: false, saveMs: 0, publishMs: 0, sent: [] };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname;
@@ -47,6 +47,7 @@ async function open(browser, { shape, width, touch, phone, bare }) {
     }
     if (p === '/api/users/billy/about-blocks/publish') {
       api.sent.push('publish');
+      await wait(api.publishMs);
       return api.publishFails ? json({ error: 'down' }, 500) : json(page);
     }
     if (p === '/api/users/billy/about-blocks/draft') return json({ ...page, changed: true });
@@ -178,6 +179,22 @@ async function recovered(browser, view, by, how, where) {
   }
 }
 
+const merged = (page, x, y) =>
+  page.evaluate(
+    async ([left, top]) => {
+      const fire = (type, detail, pointerType) =>
+        document.elementFromPoint(left, top).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: left, clientY: top, detail, pointerType }));
+      for (const rest of [40, 0]) {
+        fire('pointerdown', 0, 'touch');
+        await new Promise((done) => setTimeout(done, 40));
+        fire('pointerup', 0, 'touch');
+        if (rest) await new Promise((done) => setTimeout(done, rest));
+      }
+      fire('click', 2, 'mouse');
+    },
+    [x, y]
+  );
+
 async function double(browser, view, by, then) {
   const at = await open(browser, { ...view, touch: view.touch || by !== 'mouse' });
   const { context, page, api } = at;
@@ -194,22 +211,7 @@ async function double(browser, view, by, then) {
     else if (by === 'tap') {
       await press();
       await press();
-    } else {
-      await page.evaluate(
-        async ([left, top]) => {
-          const fire = (type, detail, pointerType) =>
-            document.elementFromPoint(left, top).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: left, clientY: top, detail, pointerType }));
-          for (const rest of [40, 0]) {
-            fire('pointerdown', 0, 'touch');
-            await new Promise((done) => setTimeout(done, 40));
-            fire('pointerup', 0, 'touch');
-            if (rest) await new Promise((done) => setTimeout(done, rest));
-          }
-          fire('click', 2, 'mouse');
-        },
-        [x, y]
-      );
-    }
+    } else await merged(page, x, y);
     await wait(600);
     expect(api.sent.join() === 'save', `sent ${api.sent.join() || 'nothing'}`);
     if (then === 'fails') {
@@ -225,6 +227,59 @@ async function double(browser, view, by, then) {
     await wait(400);
     expect(api.sent.join() === 'publish', `a press on publish sent ${api.sent.join() || 'nothing'}`);
     return 'saved once, then a new press published';
+  } finally {
+    await context.close();
+  }
+}
+
+async function doublePublish(browser, view, by, where) {
+  const at = await open(browser, { ...view, touch: view.touch || by !== 'mouse' });
+  const { context, page, api } = at;
+  try {
+    if (where === 'preview') {
+      if (view.phone) await page.locator('#about-more').click();
+      await page.locator('#about-preview').click();
+    }
+    api.sent.length = 0;
+    api.publishMs = SAVE_MS;
+    const r = await page.locator(where === 'preview' ? '#about-preview-publish' : '#about-done').boundingBox();
+    const x = r.x + r.width / 2;
+    const y = r.y + r.height / 2;
+    if (by === 'mouse') await page.mouse.dblclick(x, y, { delay: 20 });
+    else if (by === 'tap') {
+      await page.touchscreen.tap(x, y);
+      await page.touchscreen.tap(x, y);
+    } else await merged(page, x, y);
+    await wait(SAVE_MS + 600);
+    const published = api.sent.filter((what) => what === 'publish').length;
+    expect(published === 1, `published ${published} times`);
+    return 'published once';
+  } finally {
+    await context.close();
+  }
+}
+
+async function doubleEdit(browser, view) {
+  const { context, page, api } = await open(browser, view);
+  try {
+    const r = await page.locator('#about-done').boundingBox();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const e = await page.locator('#about-edit').boundingBox();
+    const x = Math.max(r.x, e.x) + 8;
+    const y = r.y + r.height / 2;
+    expect(x < Math.min(r.x + r.width, e.x + e.width), 'publish is not where edit about was');
+    api.sent.length = 0;
+    await page.mouse.click(x, y);
+    await page.locator('#about-done').waitFor();
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await wait(400);
+    expect(await page.locator('#about-undo').count(), 'the editor closed');
+    expect(!api.sent.length, `sent ${api.sent}`);
+    await page.mouse.click(x, y);
+    await wait(400);
+    expect(!(await page.locator('#about-undo').count()), 'a new press on publish did nothing');
+    return 'the second click did nothing, a new press worked';
   } finally {
     await context.close();
   }
@@ -373,6 +428,9 @@ async function focus(browser, view) {
     for (const by of [...(view.phone ? [] : ['mouse']), 'touch', 'enter', 'assistive click']) for (const gap of [300, 800, 1500]) jobs.push([`${label}: ${by} twice, ${gap} ms apart`, () => twice(browser, view, by, gap)]);
     for (const by of [...(view.phone ? [] : ['mouse']), 'tap', 'merged tap'])
       for (const then of ENGINE === 'webkit' && by === 'tap' ? ['works', 'slow'] : ['works', 'slow', 'fails']) jobs.push([`${label}: double ${by} on retry, the save ${then === 'slow' ? 'is slow' : then}`, () => double(browser, view, by, then)]);
+    for (const by of [...(view.phone ? [] : ['mouse']), 'tap', 'merged tap'])
+      for (const where of ['bar', 'preview']) jobs.push([`${label}: double ${by} on publish in the ${where}`, () => doublePublish(browser, view, by, where)]);
+    if (!view.phone) jobs.push([`${label}: double click on edit about`, () => doubleEdit(browser, view)]);
     jobs.push([`${label}: enter held`, () => twice(browser, view, 'hold', 0)]);
     for (const how of ['mouse held, enter tapped', 'enter held in the preview']) jobs.push([`${label}: ${how}`, () => mixed(browser, view, how)]);
     for (const by of view.phone ? ['touch', 'enter'] : ['mouse', 'touch', 'enter'])

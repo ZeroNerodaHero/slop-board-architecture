@@ -1,5 +1,6 @@
 export const CLEAR_MS = 1000;
 export const KEY_LOST_MS = 3000;
+export const DOUBLE_MS = 500;
 
 export type PressBy = 'mouse' | 'touch' | 'keys';
 export type PressMeans = 'retry' | 'go' | null;
@@ -14,6 +15,7 @@ export class PressGuard {
   private left = new Set<PressBy>();
   private lifted: PressBy | null = null;
   private presses = 0;
+  private pressAt = 0;
   private began = new Map<PressBy, 'retry' | 'go' | 'off'>();
 
   setFailed(failed: boolean, now: number) {
@@ -28,7 +30,10 @@ export class PressGuard {
     this.settle(now);
     if (this.locked && !this.failed && this.down.size === 0 && this.left.has(by)) this.locked = false;
     this.down.add(by);
-    if (by !== 'keys') this.presses += 1;
+    if (by !== 'keys') {
+      this.presses = now - this.pressAt < DOUBLE_MS ? this.presses + 1 : 1;
+      this.pressAt = now;
+    }
     if (by === 'keys') this.keyAt = now;
     this.began.set(by, this.failed ? 'retry' : this.locked ? 'off' : 'go');
     if (this.locked) this.restart(now);
@@ -64,7 +69,8 @@ export class PressGuard {
       this.presses = 0;
     }
     if (this.locked) this.restart(now);
-    if (this.failed) return began === 'retry' && !repeated ? 'retry' : null;
+    if (repeated) return null;
+    if (this.failed) return began === 'retry' ? 'retry' : null;
     return began === 'go' && !this.locked ? 'go' : null;
   }
 
