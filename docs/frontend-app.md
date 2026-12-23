@@ -368,7 +368,11 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   tile's picture, so an animated one does not move there.
 - The groups page (`phone-groups.tsx`) is a two-column deck of cards in trending order. A card is two siblings in a column: the
   link that opens the group, then join. Neither is inside or over the other, so a tap can only do one of the two. `joined` is a
-  mark, not a control: leaving is done in the group. A group with no banner or icon gets the bury wall and bury mark of its name.
+  mark, not a control: leaving is done in the group. It still takes its own taps, because a phone gives a tap on a dead area to
+  the nearest link; for the same reason a busy or asked join is `aria-disabled`, never `disabled`. Text sizes are in rem so they follow
+  the text size setting, and the loading boxes use the same sum as a card. The count and the rank mix the group's colour into the text
+  colour, with less of it when it would not reach 4.5:1 (`group-card-ink.ts`). Banners are asked for once the page comes into view
+  (`page-shown.ts`), and one that fails to load gives way to the bury wall. A group with no banner or icon gets the bury wall and bury mark of its name.
 - `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the one-row phone header, 56px: the three words, and the viewer's
   picture in its own cell, which opens the account page (`PhoneAccount.tsx`). The cell keeps its size while the viewer is
   loading, and holds a log in button when nobody is signed in: it
