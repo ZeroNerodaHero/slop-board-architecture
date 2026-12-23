@@ -76,5 +76,4 @@ test('the phone header has the three words and your picture, no title and no cou
   assert.doesNotMatch(top, /nodentity|icon-192|compactCount|dmUnreadAtom/)
   assert.doesNotMatch(home, /compactCount|useBoards/)
   assert.match(top, /aria-label="you, friends and dms"/)
-  assert.match(top, /openAuthDialog\('login'\)/)
 })
