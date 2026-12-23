@@ -128,6 +128,7 @@ const NOTICE_WORDS: Record<string, string> = {
   [CHANNEL_COOLDOWN]: 'this channel has a cooldown between lines',
   'timed out': 'you are timed out here',
   'no such line': 'that line is gone, reply not sent',
+  'subscribe to the topic first': 'join the server first',
   'you are banned from this chat': 'you are banned from this chat'
 };
 const REACT_WORDS: Record<string, string> = {

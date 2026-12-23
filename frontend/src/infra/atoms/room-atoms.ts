@@ -295,7 +295,10 @@ async function loadRoom(): Promise<void> {
     const me = store.get(meAtom);
     if (room.roster?.some((m) => m.name === me && !m.timeout)) findServerChat(server)?.liftTimeout(timeoutEnd);
     const remade = findServerChat(server)?.emptyRemade(room.channels ?? []) ?? [];
-    if (before && before.name === server) reconcileChannels(server, before.channels ?? [], room.channels ?? [], remade);
+    if (before && before.name === server) {
+      reconcileChannels(server, before.channels ?? [], room.channels ?? [], remade);
+      if (room.public === false && room.mine && !before.mine) void loadLines();
+    }
   } catch (err) {
     if (mine !== attempt) return;
     store.set(roomErrorAtom, statusOf(err) === 404 ? 'no such group' : messageOf(err));

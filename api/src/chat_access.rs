@@ -49,7 +49,7 @@ pub(crate) struct Pass {
 }
 
 pub(crate) fn may_end_access(what: &str) -> bool {
-    matches!(what, "left" | "banned" | "deleted" | "role" | "unrole" | "unheld" | "owner" | "shield" | "unchannel" | "channel_renamed")
+    matches!(what, "access" | "left" | "banned" | "deleted" | "role" | "unrole" | "unheld" | "owner" | "shield" | "unchannel" | "channel_renamed")
 }
 
 impl Access {
@@ -198,7 +198,7 @@ mod tests {
 
     #[test]
     fn facts_that_can_end_access_ask_for_a_check() {
-        for what in ["left", "banned", "deleted", "role", "unrole", "unheld", "owner", "shield", "unchannel", "channel_renamed"] {
+        for what in ["access", "left", "banned", "deleted", "role", "unrole", "unheld", "owner", "shield", "unchannel", "channel_renamed"] {
             assert!(may_end_access(what), "{what}");
         }
         for what in ["joined", "held", "voice", "pin", "about", "timeout"] {
