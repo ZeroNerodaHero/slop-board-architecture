@@ -1,4 +1,5 @@
 import { plainSnippet } from '@/app/board/post-format'
+import { allows, type BoardFilters } from '@/contracts/board-filters'
 import type { ThreadCard } from '@/contracts/model'
 
 export type Latest = { thread: ThreadCard; words: string; image: string | null }
@@ -9,6 +10,10 @@ function wordsOf(card: ThreadCard): string {
     .map((part) => part.trim())
     .find(Boolean)
   return card.subject.trim() || line || `no.${card.opNum}`
+}
+
+export function allowedCards(cards: readonly ThreadCard[], filters: BoardFilters): ThreadCard[] {
+  return cards.filter((card) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`))
 }
 
 export function latestOf(cards: readonly ThreadCard[]): Latest | null {

@@ -4,7 +4,8 @@ import { Link } from 'react-router-dom'
 import { Ago } from '@/app/board/clock'
 import { useBoards, useEveryBoardThreads } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
-import { type Latest, latestOf } from '@/app/home/board-latest'
+import { useFilters } from '@/app/board/prefs'
+import { allowedCards, type Latest, latestOf } from '@/app/home/board-latest'
 import { Failed } from '@/app/home/phone-lists'
 import { place, tiles, totalRows, useWidth } from '@/app/home/side'
 import { fit, grouped, type Listed, PHONE, PHONE_GAP, PHONE_HEIGHT, PHONE_TILE_GAP, phoneTile, type Rect, type Tile, W } from '@/app/home/treemap'
@@ -83,10 +84,10 @@ function BoardMap({ groups, latest, picked, onPick }: { groups: Listed[]; latest
   )
 }
 
-function Peek({ board, latest, settled }: { board: Board; latest: Latest | null; settled: boolean }) {
+function Peek({ board, latest, settled, hidden }: { board: Board; latest: Latest | null; settled: boolean; hidden: boolean }) {
   const thread = latest?.thread
   const waiting = !thread && board.threads > 0 && !settled
-  const none = board.threads > 0 ? 'threads did not load' : 'no threads yet'
+  const none = hidden ? 'no threads match' : board.threads > 0 ? 'threads did not load' : 'no threads yet'
   return (
     <div id="home-boards-peek" className="mt-1 flex h-[70px] items-center gap-2.5 max-[359px]:gap-2 rounded-card border border-primaryStroke bg-backgroundSecondary p-2">
       <span className="relative block h-[52px] w-[52px] max-[359px]:h-10 max-[359px]:w-10 shrink-0 overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary">
@@ -136,10 +137,13 @@ function biggest(boards: readonly Board[]): string {
 function Loaded({ data }: { data: GetBoardsResponse }) {
   const { boards } = data
   const { lists, settled } = useEveryBoardThreads(boards)
-  const latest = useMemo(() => new Map(lists.map(({ board, cards }) => [board.slug, latestOf(cards)])), [lists])
+  const { filters, ready } = useFilters()
+  const latest = useMemo(() => new Map(lists.map(({ board, cards }) => [board.slug, ready ? latestOf(allowedCards(cards, filters)) : null])), [lists, filters, ready])
   const groups = useMemo(() => grouped(tiles(data)), [data])
   const [asked, setAsked] = useState(() => biggest(boards))
   const picked = boards.find((board) => board.slug === asked) ?? boards[0]
+  const newest = picked ? (latest.get(picked.slug) ?? null) : null
+  const hidden = !newest && lists.some(({ board, cards }) => board.slug === picked?.slug && cards.length > 0)
   return (
     <>
       <h2 className="flex h-[37px] items-end gap-2 px-0.5 pb-2 font-code text-[11px] leading-[15px] text-textTertiary">
@@ -149,7 +153,7 @@ function Loaded({ data }: { data: GetBoardsResponse }) {
         </span>
       </h2>
       <BoardMap groups={groups} latest={latest} picked={picked?.slug ?? ''} onPick={setAsked} />
-      {picked && <Peek board={picked} latest={latest.get(picked.slug) ?? null} settled={settled} />}
+      {picked && <Peek board={picked} latest={newest} settled={settled && ready} hidden={hidden} />}
       <Totals data={data} />
     </>
   )
