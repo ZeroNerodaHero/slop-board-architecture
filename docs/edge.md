@@ -253,6 +253,14 @@ answer a 503. And it needs caddy 2.11.6 or newer: 2.8 to 2.11.4 know `fails` but
 reloads, so two reloads close together can still answer a few. Older than 2.8 refuses fleet's whole push.
 `test/fleet/reload-test.py` makes both kinds of reload (one during a routine check, two back to back) under load.
 
+A reload also opens a new listener on `:443` and closes the old one. By default Linux resets every connection that is
+still opening on the old one, and Cloudflare shows the visitor a 525. So `fleet/edge.yml` sets
+`net.ipv4.tcp_migrate_req=1` on `frontend`, which hands those connections to the new listener. It needs Linux 5.14 or
+newer: on an older one the container does not start. The setting belongs to the container, not to the machine, and a
+change to it recreates the container. A promote does not do that by itself; `deploy.sh stats`, a full `deploy.sh` and a
+changed `Caddyfile.edge` do, and the site is away for half a second, or up to 11 when a visitor's request is still
+running. `test/edge/handshake-test.sh` counts the lost connections with and without it.
+
 When fleet starts without its state (`fleet.json` is missing, unreadable or doesn't parse), the hub dials would be the
 only routes it knows, and nothing listens there. So with `FLEET_HUB_HAS_SERVICES=0` it first reads caddy's routes: every
 dial on a trusted paired node's address and service port counts as registered and healthy, as it would from a good file.
