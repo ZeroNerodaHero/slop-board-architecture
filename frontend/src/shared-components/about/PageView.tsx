@@ -2,8 +2,9 @@ import { type CSSProperties, memo, useMemo, useState } from 'react';
 
 import { type AboutBlock, gridded, readingOrder, shownBlocks, usedRows } from '@/infra/about-blocks';
 
-import { cellStyle, GridFrame, PHONE_AT, useLocalWidth } from './AboutGrid';
+import { cellStyle, GridFrame, PHONE_AT } from './AboutGrid';
 import { BlockView, type PageMeta } from './BlockView';
+import { useSteadyWidth } from './useBarShift';
 
 function stackStyle(b: AboutBlock, cols: number): CSSProperties {
   if (b.kind !== 'image') return {};
@@ -27,7 +28,7 @@ export function PageView({ blocks, cols, meta, name, id }: { blocks: readonly Ab
   const links = meta.socials.links.length;
   const shown = useMemo(() => shownBlocks(gridded(blocks, cols), links), [blocks, cols, links]);
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-  const width = useLocalWidth(frame);
+  const width = useSteadyWidth(frame, true);
   const stack = width > 0 && width < PHONE_AT;
   return (
     <div ref={setFrame} data-stack={stack || undefined}>
