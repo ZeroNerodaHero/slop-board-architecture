@@ -1,0 +1,344 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
+import { after, beforeEach, mock, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import ts from 'typescript'
+
+const PROBES: Record<string, string> = {
+  '/AttachMenu.tsx': 'export const AttachMenu = () => null',
+  '/ComposerSlot.tsx': 'export const ComposerSlot = () => null',
+  '/Face.tsx': 'export const Face = () => null',
+  '/ScrollFades.tsx': 'export const ScrollFades = () => null',
+  '/Tooltip.tsx': 'export const TIP_CARD = ""; export const Tooltip = ({ children }) => children'
+}
+
+const VIRTUOSO = `
+  import { createElement, useEffect, useImperativeHandle, useRef } from 'react'
+  export function Virtuoso({ ref, scrollerRef, data, firstItemIndex, initialTopMostItemIndex, itemContent, onScroll, atBottomStateChange }) {
+    const box = useRef(null)
+    useImperativeHandle(ref, () => ({ scrollToIndex: ({ index }) => { box.current.scrollTop = index === 'LAST' ? box.current.scrollHeight : index * globalThis.row } }))
+    useEffect(() => {
+      const { index, align } = initialTopMostItemIndex
+      box.current.scrollTop = align === 'end' ? box.current.scrollHeight : index * globalThis.row
+      atBottomStateChange(true)
+      scrollerRef(box.current)
+      return () => scrollerRef(null)
+    }, [])
+    const rows = data.map((line, i) => createElement('div', { key: line.id }, itemContent(firstItemIndex + i, line)))
+    return createElement('div', { ref: box, id: 'scroller', onScroll }, createElement('div', { 'data-testid': 'virtuoso-item-list' }, rows))
+  }`
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === 'react-virtuoso') return { url: new URL('./virtuoso-probe.tsx', import.meta.url).href, shortCircuit: true }
+    return next(/^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}.ts` : specifier, context)
+  },
+  load(url, context, next) {
+    if (!url.endsWith('.tsx')) return next(url, context)
+    if (url.endsWith('/virtuoso-probe.tsx')) return { format: 'module', source: VIRTUOSO, shortCircuit: true }
+    const probe = Object.entries(PROBES).find(([name]) => url.endsWith(name))?.[1]
+    if (probe) return { format: 'module', source: probe, shortCircuit: true }
+    const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext }
+    return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true }
+  }
+})
+await import('./alias.ts')
+
+const nothing = () => undefined
+const VIEW = 200
+const LIST = 'virtuoso-item-list'
+const frames = new Map<number, () => void>()
+const sizes = new Set<{ run: (seen: { target: unknown }[]) => void; on: Set<unknown> }>()
+const asked = new Map<string, Set<() => void>>()
+let frameId = 0
+type Props = Record<string, unknown>
+
+class FakeElement {
+  [key: string]: unknown
+  nodeType = 1
+  namespaceURI = 'http://www.w3.org/1999/xhtml'
+  style = { setProperty: nothing, removeProperty: nothing }
+  textContent = ''
+  children: FakeElement[] = []
+  parentElement: FakeElement | null = null
+  clientHeight = VIEW
+  attributes: Record<string, string> = {}
+  heard: Record<string, ((e: unknown) => void)[]> = {}
+  scrolled = 0
+  nodeName: string
+  tagName: string
+  ownerDocument: unknown = page
+  constructor(name: string) {
+    this.nodeName = this.tagName = name.toUpperCase()
+  }
+  get dataset() {
+    return { id: this.attributes['data-id'] }
+  }
+  get clientWidth() {
+    return globalThis.innerWidth
+  }
+  get props() {
+    return this[Object.keys(this).find((key) => key.startsWith('__reactProps$')) ?? ''] as Props | undefined
+  }
+  get lines() {
+    return this.children[0]?.children ?? []
+  }
+  get scrollHeight() {
+    return Math.max(VIEW, this.lines.length * globalThis.row)
+  }
+  get scrollTop() {
+    return this.scrolled
+  }
+  set scrollTop(to: number) {
+    this.scrolled = Math.min(Math.max(0, to), this.scrollHeight - VIEW)
+  }
+  scrollTo = ({ top }: { top: number }) => void (this.scrollTop = top)
+  setAttribute = (name: string, value: unknown) => void (this.attributes[name] = String(value))
+  removeAttribute = (name: string) => void delete this.attributes[name]
+  addEventListener = (type: string, run: (e: unknown) => void) => void (this.heard[type] ??= []).push(run)
+  removeEventListener = nothing
+  focus = nothing
+  closest = () => null
+  matches = () => false
+  contains = () => false
+  animate = () => ({ cancel: nothing, finished: Promise.resolve() })
+  removeChild = (child: FakeElement) => void this.children.splice(this.children.indexOf(child), 1)
+  insertBefore = (child: FakeElement, before: FakeElement | null) => {
+    if (this.children.includes(child)) this.removeChild(child)
+    child.parentElement = this
+    this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child)
+  }
+  appendChild = (child: FakeElement) => this.insertBefore(child, null)
+  all(): FakeElement[] {
+    return this.children.flatMap((child) => (child instanceof FakeElement ? [child, ...child.all()] : []))
+  }
+  querySelectorAll = (what: string) => (what === '[data-id]' ? this.all().filter((node) => node.attributes['data-id']) : [])
+  querySelector = (what: string) => {
+    const id = /^\[data-id="(.+)"\]$/.exec(what)?.[1]
+    if (what.includes(LIST)) return this.all().find((node) => node.attributes['data-testid'] === LIST) ?? null
+    return this.all().find((node) => node.attributes['data-id'] && (what === '[data-id]' || node.attributes['data-id'] === id)) ?? null
+  }
+  get item(): FakeElement | null {
+    if (!this.parentElement) return null
+    return this.parentElement.attributes['data-testid'] === LIST ? this : this.parentElement.item
+  }
+  getBoundingClientRect = () => {
+    const list = this.item?.parentElement
+    const top = list ? list.children.indexOf(this.item!) * globalThis.row - list.parentElement!.scrollTop : 0
+    return { top, bottom: top + globalThis.row, left: 0, width: 0, height: globalThis.row }
+  }
+}
+
+declare global {
+  var row: number
+}
+
+class Sizes {
+  on = new Set<unknown>()
+  run: (seen: { target: unknown }[]) => void
+  constructor(run: (seen: { target: unknown }[]) => void) {
+    this.run = run
+    sizes.add(this)
+  }
+  observe = (el: unknown) => void this.on.add(el)
+  unobserve = nothing
+  disconnect = () => void sizes.delete(this)
+}
+
+const page: Record<string, unknown> = { nodeType: 9, nodeName: '#document', addEventListener: nothing, removeEventListener: nothing, activeElement: null, defaultView: globalThis }
+page.createElement = (name: string) => new FakeElement(name)
+page.createElementNS = (_: string, name: string) => new FakeElement(name)
+page.createTextNode = () => ({ nodeType: 3, ownerDocument: page })
+Object.assign(globalThis, {
+  __BUILD__: 'test',
+  row: 20,
+  window: globalThis,
+  innerWidth: 1280,
+  innerHeight: 800,
+  CSS: { escape: (text: string) => text },
+  location: new URL('http://localhost/groups/cats'),
+  requestAnimationFrame: (run: () => void) => (frames.set(++frameId, run), frameId),
+  cancelAnimationFrame: (id: number) => frames.delete(id),
+  HTMLIFrameElement: class {},
+  HTMLElement: FakeElement,
+  Element: FakeElement,
+  MutationObserver: class {
+    observe = nothing
+    disconnect = nothing
+  },
+  ResizeObserver: Sizes,
+  matchMedia: (query: string) => {
+    const heard = asked.get(query) ?? new Set()
+    asked.set(query, heard)
+    return {
+      get matches() {
+        return query.startsWith('(max-width: 767.98px)') && globalThis.innerWidth < 768
+      },
+      addEventListener: (_: string, run: () => void) => void heard.add(run),
+      removeEventListener: (_: string, run: () => void) => void heard.delete(run)
+    }
+  },
+  addEventListener: nothing,
+  removeEventListener: nothing,
+  dispatchEvent: nothing,
+  document: {
+    ...page,
+    documentElement: Object.assign(new FakeElement('html'), { classList: { toggle: nothing, add: nothing, remove: nothing } }),
+    body: new FakeElement('body'),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getElementById: () => null,
+    visibilityState: 'visible'
+  }
+})
+globalThis.fetch = (async () => Response.json({ lines: [] })) as typeof fetch
+
+const { QueryClientProvider } = await import('@tanstack/react-query')
+const { Provider } = await import('jotai')
+const { createElement } = await import('react')
+const { flushSync } = await import('react-dom')
+const { createRoot } = await import('react-dom/client')
+const { MemoryRouter } = await import('react-router-dom')
+const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+const { useIsMobile } = await import('../src/infra/mobile.ts')
+const { queryClient } = await import('../src/infra/query-client.ts')
+const { store } = await import('../src/infra/store.ts')
+const { ChatPanel } = await import('../src/shared-components/ChatPanel.tsx' as string)
+
+const COUNT = 60
+let clock = 10_000
+Object.defineProperty(performance, 'now', { value: () => clock })
+mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+const line = (n: number) => ({ id: `${1000 + n}-0`, channel: 'talk', from: 'ann', text: `line ${n}`, at: 1000 + n * 90_000, verified: true, groups: [], avatar: null, image: null, images: [] })
+const room = serverChat('cats')
+const act = (run: () => void) => flushSync(run)
+
+function Page() {
+  const panel = createElement(ChatPanel, { name: 'cats', channel: 'talk' })
+  return useIsMobile() ? createElement('section', null, panel) : createElement('main', null, panel)
+}
+
+const host = new FakeElement('div')
+const root = createRoot(host as unknown as Element)
+store.set(meAtom, 'bob')
+const leave = room.join()
+act(() => room.showChannel('talk'))
+act(() => room.seedChannels({ talk: Array.from({ length: COUNT }, (_, n) => line(n)) } as never))
+act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, createElement(MemoryRouter, null, createElement(Page))))))
+after(() => {
+  act(() => root.unmount())
+  leave()
+  mock.timers.reset()
+  setTimeout(() => process.exit(process.exitCode ?? 0), 300).unref()
+})
+
+const log = () => host.all().find((node) => node.attributes.id === 'scroller')!
+const gap = () => log().scrollHeight - log().scrollTop - VIEW
+const firstShown = () => log().querySelectorAll('[data-id]')[Math.floor(log().scrollTop / globalThis.row)]!.attributes['data-id']
+const scrolled = () =>
+  act(() => {
+    ;(log().props!.onScroll as (e: unknown) => void)({ currentTarget: log() })
+    log().heard.scroll?.forEach((run) => run({}))
+  })
+const draw = (count = 12) => {
+  for (let i = 0; i < count; i += 1) {
+    clock += 16
+    const due = [...frames.values()]
+    frames.clear()
+    act(() => due.forEach((run) => run()))
+  }
+}
+const readAt = (top: number) => {
+  clock += 1000
+  act(() => log().heard.wheel?.forEach((run) => run({ deltaY: -1 })))
+  log().scrollTop = top
+  scrolled()
+  draw()
+  clock += 1000
+}
+let extra = COUNT
+const arrives = () => {
+  extra += 1
+  act(() => room.seedChannels({ talk: Array.from({ length: 10 }, (_, n) => line(extra - 10 + n)) } as never))
+  draw()
+}
+const turn = (width: number, row: number) => {
+  globalThis.innerWidth = width
+  globalThis.row = row
+  log().scrollTop = log().scrollTop
+  scrolled()
+  act(() => asked.forEach((heard) => heard.forEach((run) => run())))
+  act(() => sizes.forEach((one) => one.run([...one.on].map((target) => ({ target })))))
+  draw()
+  scrolled()
+}
+const crossTo = (width: number, row: number) => {
+  const was = log()
+  turn(width, row)
+  assert.notEqual(log(), was, 'the list is drawn anew')
+}
+
+beforeEach(() => {
+  turn(1280, 20)
+  act(() => room.resume(false))
+  draw()
+  scrolled()
+  assert.equal(gap(), 0, 'the test starts at the newest line')
+})
+
+test('the line being read stays when a phone is turned and turned back', () => {
+  readAt(410)
+  const line = firstShown()
+  for (const row of [30, 15, 30]) {
+    crossTo(390, row)
+    assert.equal(firstShown(), line, 'on the phone')
+    assert.ok(store.get(room.pausedAtom), 'still reading back')
+    crossTo(1280, 20)
+    assert.equal(log().scrollTop, 410, 'and back')
+  }
+})
+
+test('lines that arrive on either side of the turn do not move the place', () => {
+  readAt(410)
+  const line = firstShown()
+  crossTo(390, 30)
+  arrives()
+  assert.equal(firstShown(), line)
+  crossTo(1280, 20)
+  arrives()
+  assert.equal(log().scrollTop, 410)
+  assert.equal(store.get(room.behindAtom), 2)
+})
+
+test('someone at the newest line stays there', () => {
+  crossTo(390, 30)
+  assert.equal(gap(), 0)
+  arrives()
+  assert.equal(gap(), 0)
+  crossTo(1280, 20)
+  assert.equal(gap(), 0)
+  assert.ok(!store.get(room.pausedAtom))
+})
+
+test('the place is found again after a width that showed the newest line too', () => {
+  readAt(log().scrollHeight - VIEW - 200)
+  const top = log().scrollTop
+  crossTo(390, 10)
+  assert.equal(gap(), 0)
+  crossTo(1280, 20)
+  assert.equal(log().scrollTop, top)
+})
+
+test('the line being read stays when the text wraps anew without a new list', () => {
+  readAt(410)
+  const line = firstShown()
+  const was = log()
+  turn(900, 30)
+  assert.equal(log(), was)
+  assert.equal(firstShown(), line)
+  turn(1280, 20)
+  assert.equal(log().scrollTop, 410)
+})

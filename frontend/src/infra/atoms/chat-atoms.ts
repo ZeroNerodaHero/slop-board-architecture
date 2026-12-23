@@ -4,6 +4,7 @@ import { api, type GroupBadge, linesInTime, messageOf, type PinnedLine, textInPi
 import { askAgain } from '@/infra/ask-again';
 import { accountAtom, meAtom, openAuthDialog, signOutIfGone } from '@/infra/atoms/auth-atoms';
 import { shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
+import type { LineSpot } from '@/infra/keep-place';
 import { chatErrorAction } from '@/infra/session-check';
 import { encodeEmotes, tokensAsTyped } from '@/infra/emotes';
 import { writerChanged } from '@/infra/page-account';
@@ -318,6 +319,7 @@ export class ChatRoom {
 
   private scrollPlan: ScrollPlan = null;
   private following = true;
+  private spot: LineSpot | null = null;
   private olderBusy = false;
   private noMoreOlder = false;
   private olderRetryAt = 0;
@@ -1717,6 +1719,7 @@ export class ChatRoom {
   }
 
   private resetHistory() {
+    this.spot = null;
     this.pinned = false;
     this.savedTail = null;
     this.noMoreOlder = false;
@@ -1763,6 +1766,14 @@ export class ChatRoom {
 
   setFollowing(on: boolean) {
     this.follow(on);
+  }
+
+  lineSpot(): LineSpot | null {
+    return this.spot;
+  }
+
+  keepSpot(spot: LineSpot | null) {
+    this.spot = spot;
   }
 
   resume(smooth: boolean) {

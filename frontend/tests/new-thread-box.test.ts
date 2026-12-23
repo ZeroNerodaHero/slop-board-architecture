@@ -12,7 +12,7 @@ const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', 
 const compose = read('app/board/compose.tsx')
 const preview = read('app/board/thread-preview.tsx')
 const notices = read('app/board/new-thread.ts')
-const page = read('app/board/BoardPage.tsx')
+const page = read('app/board/stage.tsx')
 const dialog = compose.slice(compose.indexOf('export function NewThreadDialog'), compose.indexOf('export function ReplyComposer'))
 
 test('the footer reserves the human check and the notice from the first frame', () => {

@@ -37,10 +37,10 @@ test('the phone back control names where it goes', () => {
 
 test('on a phone only the board bar has new thread', () => {
   const board = read('app/board/phone-board.tsx')
-  assert.equal(board.match(/<NewThreadDialog/g)?.length, 1)
   assert.match(board, /\{!archive && \(\s+<Button id="board-new-thread" variant="primary"/)
   assert.doesNotMatch(read('app/board/phone-thread.tsx'), /new thread|NewThreadDialog/)
   const stage = read('app/board/stage.tsx')
+  assert.equal(stage.match(/<NewThreadDialog/g)?.length, 1)
   assert.match(stage, /phoneBar=\{open \? <PhoneThreadBar [^>]*\/> : <PhoneBoardBar /)
 })
 

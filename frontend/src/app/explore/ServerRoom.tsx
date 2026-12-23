@@ -650,6 +650,10 @@ export function ServerPage({ server }: { server: string }) {
   const offerDrop = useCallback<DropSink>((take) => setDropSink(take ? { take } : null), []);
   const groupDrop = useFileDrop(dropSink ? dropSink.take : null);
   const lineHooks = useLineHooks(room, server, channel, me);
+  const chatShown = room !== null && voiceView.view === null;
+  useLayoutEffect(() => {
+    if (chatShown) return () => serverChat(server).keepSpot(null);
+  }, [server, chatShown]);
 
   useEffect(() => {
     if (!ok || me === undefined) return;

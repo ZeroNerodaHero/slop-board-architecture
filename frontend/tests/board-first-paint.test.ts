@@ -64,7 +64,8 @@ test('useFilters says when the filters are known and remembers them', () => {
 test('the board stage draws its frame while it loads', () => {
   assert.doesNotMatch(stage, /<Navigate to="\/" replace \/> : null/)
   assert.match(stage, /<BoardSkeleton /)
-  assert.match(stage, /if \(!board \|\| \(!open && !\(ready && \(archive \? archived\.settled : active\.settled\)\)\)\)/)
+  assert.match(stage, /const listReady = ready && \(archive \? archived\.settled : active\.settled\)/)
+  assert.match(stage, /if \(!board \|\| \(!open && !listReady\)\)/)
   assert.match(data, /const unlisted = !listed && \(boards\.loaded \|\| !!boards\.failure\)/)
   assert.match(stage, /const listLoading = !ready \|\| !active\.settled/)
   assert.match(stage, /loading=\{listLoading\}/)
