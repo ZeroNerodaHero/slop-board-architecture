@@ -170,14 +170,17 @@ export function openShown(group: string) {
 async function loadChannel(group: string, channel: string) {
   if (!channel || loaded.has(channel)) return;
   loaded.add(channel);
+  const late = serverChat(group).late.open();
   try {
     const page = await groupApi.lines(group, channel, { limit: PAGE });
     if (current !== group) return;
-    const lines = page.lines.filter(isSealedLine).map(lineOf);
+    const lines = late.redo(page.lines.filter(isSealedLine).map(lineOf), channel);
     serverChat(group).putSealed(channel, lines, page.next);
     void openLines(group, lines);
   } catch {
     loaded.delete(channel);
+  } finally {
+    late.close();
   }
 }
 
@@ -265,7 +268,7 @@ function onFact(group: string, change: GroupChange) {
       chat.applyReact(change.channel, change.id, change.emoji, change.who, change.on);
       return;
     case 'sealed_embed':
-      chat.patchLine(change.channel, change.id, (l) => ({ ...l, embedHidden: change.hidden, embed: change.hidden ? null : l.embed }));
+      chat.hearLine(change.channel, change.id, (l) => ({ ...l, embedHidden: change.hidden, embed: change.hidden ? null : l.embed }));
       return;
     case 'epoch':
       patchShield(group, { epoch: change.epoch, rotate_since: null });
