@@ -133,6 +133,29 @@ function Who({ name, version, title, note }: { name: string; version: number | n
   );
 }
 
+const TAP_LEAVES_SEARCH_MS = 700;
+
+interface Shape {
+  width: number;
+  height: number;
+  keyboard: number;
+  squeezed: number;
+  above: number;
+  place: number;
+  full: number;
+  rows: number;
+}
+
+interface Pin {
+  at: Element;
+  y: number;
+  shape: Shape;
+  watch: ResizeObserver;
+}
+
+const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+const sameList = (a: Shape, b: Shape) => near(a.width, b.width) && near(a.above, b.above) && near(a.place, b.place) && near(a.full, b.full) && a.rows === b.rows;
+
 interface PhoneAccountProps {
   shown: boolean;
   me: string | null;
@@ -158,9 +181,13 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
   const tapped = useRef<Element | null>(null);
   const folding = useRef<Element | null>(null);
   const held = useRef(false);
-  const pinnedTo = useRef<Element | null>(null);
+  const pin = useRef<Pin | null>(null);
+  const tappedAt = useRef(0);
+  const closing = useRef(false);
   if (!shown && typing) setTyping(false);
   const letGo = () => {
+    pin.current?.watch.disconnect();
+    pin.current = null;
     if (list.current) list.current.style.minHeight = '';
   };
   const toTop = () => {
@@ -169,31 +196,84 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
     letGo();
     if (body.current) body.current.scrollTop = 0;
   };
-  const floor = (page: Element) => (page.closest('[data-finding]') ? window.innerHeight : page.getBoundingClientRect().bottom);
+  const inSearch = (page: Element) => page.closest('[data-finding]') !== null;
+  const floor = (page: Element) => (inSearch(page) && document.activeElement?.id !== 'friends-search' ? window.innerHeight : page.getBoundingClientRect().bottom);
+  const squeeze = () => window.innerHeight - (parseFloat(document.documentElement.style.getPropertyValue('--vvh')) || window.innerHeight);
+  const fullOf = (rows: HTMLElement) => {
+    const top = rows.getBoundingClientRect().top;
+    return (rows.lastElementChild?.getBoundingClientRect().bottom ?? top) - top;
+  };
+  const shapeOf = (page: HTMLElement, rows: HTMLElement, at: Element): Shape => {
+    const view = window.visualViewport;
+    const area = page.getBoundingClientRect();
+    const top = rows.getBoundingClientRect().top;
+    return {
+      width: page.clientWidth,
+      height: area.bottom - area.top,
+      keyboard: view ? window.innerHeight - view.height * view.scale : 0,
+      squeezed: squeeze(),
+      above: top - area.top + page.scrollTop,
+      place: at.getBoundingClientRect().top - top,
+      full: fullOf(rows),
+      rows: rows.querySelectorAll('li').length
+    };
+  };
   const trim = () => {
     const page = body.current;
     const rows = list.current;
     if (!page || !rows?.style.minHeight) return;
-    const top = rows.getBoundingClientRect().top;
-    const need = Math.ceil(floor(page) - top);
-    const full = (rows.lastElementChild?.getBoundingClientRect().bottom ?? top) - top;
-    if (page.scrollTop <= 0 || full >= need) letGo();
-    else rows.style.minHeight = `${Math.min(parseFloat(rows.style.minHeight), need)}px`;
+    const need = Math.ceil(floor(page) - rows.getBoundingClientRect().top);
+    if (page.scrollTop > 0 && fullOf(rows) < need) rows.style.minHeight = `${Math.min(parseFloat(rows.style.minHeight), need)}px`;
+    else if (page.scrollTop > 0 || inSearch(page)) rows.style.minHeight = '';
+    else letGo();
   };
   const hold = (by: number) => {
     const page = body.current;
     const rows = list.current;
     if (page && rows) rows.style.minHeight = `${Math.max(0, Math.ceil(floor(page) - rows.getBoundingClientRect().top + by))}px`;
   };
-  const put = (at: Element, y: number, pinned: boolean) => {
+  const settle = () => {
     const page = body.current;
-    if (!page) return;
-    const by = at.getBoundingClientRect().top - y;
-    pinnedTo.current = pinned ? at : null;
-    if (pinned) hold(by);
-    else letGo();
+    const kept = pin.current;
+    if (!page || !kept) return;
+    const by = kept.at.getBoundingClientRect().top - kept.y;
+    hold(by);
     page.scrollTop += by;
     trim();
+  };
+  const follow = () => {
+    const page = body.current;
+    const rows = list.current;
+    const kept = pin.current;
+    if (!page || !rows || !kept) return;
+    const now = shapeOf(page, rows, kept.at);
+    const same = kept.at.isConnected && sameList(now, kept.shape);
+    const grown = now.height - kept.shape.height;
+    const freed = kept.shape.squeezed - now.squeezed;
+    const risen = now.keyboard - kept.shape.keyboard;
+    if (same && near(grown, 0) && near(risen, 0)) return;
+    if (!same || !closing.current || grown < -1 || risen > 1 || !near(grown, freed)) return letGo();
+    kept.shape = now;
+    settle();
+  };
+  const scrolled = () => {
+    follow();
+    if (pin.current) pin.current.y = pin.current.at.getBoundingClientRect().top;
+    trim();
+  };
+  const put = (at: Element, y: number, pinned: boolean) => {
+    const page = body.current;
+    const rows = list.current;
+    if (!page || !rows) return;
+    if (pinned) {
+      pin.current?.watch.disconnect();
+      const watch = new ResizeObserver(follow);
+      pin.current = { at, y, shape: shapeOf(page, rows, at), watch };
+      for (const part of [page, ...page.children, rows.lastElementChild]) if (part && part !== rows) watch.observe(part);
+      return settle();
+    }
+    letGo();
+    page.scrollTop += at.getBoundingClientRect().top - y;
   };
   const inView = (at: Element) => {
     const area = body.current?.getBoundingClientRect();
@@ -203,16 +283,26 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
   const wholeAt = (at: Element, y: number) => {
     const area = body.current?.getBoundingClientRect();
     const spot = at.getBoundingClientRect();
-    return area ? Math.max(area.top, Math.min(y, area.bottom - (spot.bottom - spot.top))) : y;
+    const coming = document.activeElement?.id === 'friends-search' ? 0 : squeeze();
+    return area ? Math.max(area.top, Math.min(y, area.bottom + coming - (spot.bottom - spot.top))) : y;
   };
   useLayoutEffect(toTop, [finding, searching]);
+  useEffect(() => {
+    const view = window.visualViewport;
+    view?.addEventListener('resize', follow);
+    return () => {
+      view?.removeEventListener('resize', follow);
+      pin.current?.watch.disconnect();
+    };
+  }, []);
   useLayoutEffect(() => {
     const at = folding.current;
     folding.current = null;
     if (at?.isConnected && at.hasAttribute('aria-expanded')) put(at, wholeAt(at, at.getBoundingClientRect().top), true);
   }, [folds]);
   useLayoutEffect(() => {
-    if (pinnedTo.current && !inView(pinnedTo.current)) letGo();
+    follow();
+    if (pin.current && !inView(pin.current.at)) letGo();
   }, [people, groups]);
   useLayoutEffect(() => {
     if (chatting && !finding) letGo();
@@ -237,6 +327,8 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
   const enter = () => {
     window.clearTimeout(leaving.current);
     setTyping(true);
+    closing.current = false;
+    trim();
   };
   const rest = () => {
     const page = body.current;
@@ -246,14 +338,17 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
     const keep = at !== null || page.scrollTop > 0;
     const seen = at && inView(at) ? at : null;
     const y = (seen ?? rows).getBoundingClientRect().top;
+    const pinned = seen !== null && pin.current?.at === seen && closing.current;
     flushSync(() => setTyping(false));
     if (!keep) return;
     held.current = true;
-    if (seen) put(seen, wholeAt(seen, y), seen.hasAttribute('aria-expanded'));
+    if (seen) put(seen, wholeAt(seen, y), pinned);
     else put(rows, y, false);
   };
   const leave = () => {
     window.clearTimeout(leaving.current);
+    closing.current = performance.now() - tappedAt.current < TAP_LEAVES_SEARCH_MS;
+    if (closing.current) settle();
     leaving.current = window.setTimeout(() => {
       if (document.activeElement?.id !== 'friends-search') rest();
     }, BLUR_GRACE_MS);
@@ -276,11 +371,13 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
       <div
         ref={body}
         id="account-page"
-        onScroll={trim}
+        onScroll={scrolled}
         onClickCapture={(e) => {
           const at = e.target instanceof Element ? e.target.closest('#friends button, #friends a') : null;
           if (!at) return;
           tapped.current = folding.current = at;
+          tappedAt.current = performance.now();
+          if (document.activeElement?.id !== 'friends-search') closing.current = true;
           if (!searching && (finding || at.hasAttribute('aria-expanded'))) hold(0);
         }}
         className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
