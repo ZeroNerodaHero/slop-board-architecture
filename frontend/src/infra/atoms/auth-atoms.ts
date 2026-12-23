@@ -30,6 +30,10 @@ pageShows(shownName);
 
 let named = store.get(meAtom);
 let known: { name: string; id: string } | null = null;
+let idLogin: string | null = null;
+
+export const idOfThisLogin = (): string | null => (idLogin === lastLogin() ? store.get(myIdAtom) : null);
+
 store.sub(meAtom, () => {
   const now = store.get(meAtom);
   if (now === named) return;
@@ -59,6 +63,7 @@ function setMeInfo(r: MeInfo) {
   known = r.id && r.name ? { name: r.name, id: r.id } : null;
   if (r.id) keepOnlyOf(r.id, r.name);
   else guestKept();
+  idLogin = lastLogin();
   store.set(myIdAtom, r.id ?? null);
   store.set(renamedAtAtom, r.renamed_at ?? null);
   store.set(hasPasswordAtom, r.has_password !== false);
@@ -354,7 +359,6 @@ export function newLogin(): Promise<void> {
 function signedIn(name: string) {
   tellLogin('in');
   turn += 1;
-  store.set(myIdAtom, null);
   known = null;
   forgetMisses();
   store.set(meAtom, name);
