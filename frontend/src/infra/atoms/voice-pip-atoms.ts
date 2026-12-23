@@ -34,6 +34,14 @@ export function showVoicePip(): void {
   raiseWindow('voice');
 }
 
+export function renameCallChannel(server: string, from: string, to: string): void {
+  const call = store.get(voiceCallAtom);
+  if (call.server !== server || call.channel !== from) return;
+  const moved = { ...call, channel: to };
+  if (store.get(voicePipHiddenAtom) === pipCallKey(call)) store.set(voicePipHiddenAtom, pipCallKey(moved));
+  store.set(voiceCallAtom, moved);
+}
+
 store.sub(voiceCallAtom, () => {
   if (store.get(voiceCallAtom).phase === 'idle' && store.get(voicePipHiddenAtom) !== null) store.set(voicePipHiddenAtom, null);
 });

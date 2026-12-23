@@ -1444,7 +1444,13 @@ export class ChatRoom {
     if (from === to) return;
     const tail = this.tails.get(from);
     this.tails.delete(from);
-    if (tail) this.tails.set(to, tail);
+    const renamed = (lines: ChatLine[]) => (lines.some((l) => l.channel === from) ? lines.map((l) => (l.channel === from ? { ...l, channel: to } : l)) : lines);
+    if (tail) this.tails.set(to, renamed(tail));
+    if (this.savedTail) this.savedTail = renamed(this.savedTail);
+    store.set(this.linesAtom, renamed(store.get(this.linesAtom)));
+    store.set(this.pendingAtom, renamed(store.get(this.pendingAtom)));
+    const results = store.get(this.resultsAtom);
+    if (results) store.set(this.resultsAtom, renamed(results));
     const [was, place] = [this.placeOf(from), this.placeOf(to)];
     moveFailed(was, place);
     store.set(this.waitsAtom, movedWait(store.get(this.waitsAtom), was, place));
