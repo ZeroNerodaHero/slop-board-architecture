@@ -835,6 +835,10 @@ delete, a role given, the channels' order, the word filter's settings and someon
 
 `async fn alone_keeps_unseen`: Whether some channel is kept to this role alone and this login does not see it.
 
+`async fn keeps_unseen`: Whether some channel kept to this role, by it alone or not, is one this login does not see.
+
+`fn keeps_what_you_miss`: The 403 a role's delete and a role given share when such a channel is not seen.
+
 `async fn update_role`: `PUT /api/groups/:group/roles/:id`: the role replaced whole, name included: a rename is
 this, since the id is what the role is known by. The same reach as making it. The channels kept
 to the role stay as they are: `channels` in the body is accepted and not read

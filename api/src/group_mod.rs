@@ -856,6 +856,18 @@ async fn alone_keeps_unseen(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: 
     sqlx::query_scalar(&sql).bind(id).bind(who).bind(admin).fetch_one(&mut **tx).await
 }
 
+async fn keeps_unseen(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: uuid::Uuid, who: uuid::Uuid, admin: bool) -> Result<bool, sqlx::Error> {
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM channel_roles kept JOIN channels c ON c.server = kept.server AND c.name = kept.channel WHERE kept.role_id = $1 AND NOT {})",
+        groups::sees_sql("$2", "$3")
+    );
+    sqlx::query_scalar(&sql).bind(id).bind(who).bind(admin).fetch_one(&mut **tx).await
+}
+
+fn keeps_what_you_miss() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "this role keeps a channel you can't see")
+}
+
 async fn list_roles(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> ApiResult {
     let group = server(&s.db, &group).await?;
     let user = me.map(|a| a.id);
@@ -1011,7 +1023,7 @@ async fn delete_role(State(s): State<AppState>, Path((group, id)): Path<(String,
         return Err(out_of_reach());
     }
     if alone_keeps_unseen(&mut tx, id, who.id, me.admin).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "this role keeps a channel you can't see"));
+        return Err(keeps_what_you_miss());
     }
     let done: Option<bool> = sqlx::query_scalar("DELETE FROM roles WHERE id = $1 AND group_name = $2 RETURNING EXISTS (SELECT 1 FROM channel_roles cr WHERE cr.role_id = roles.id)")
         .bind(id)
@@ -1149,6 +1161,9 @@ async fn give_role(
         return Err(out_of_reach());
     }
     not_an_owner(&me, owns(&mut tx, &group, user).await?.ok_or_else(not_in_the_group)?)?;
+    if keeps_unseen(&mut tx, id, who.id, me.admin).await? {
+        return Err(keeps_what_you_miss());
+    }
     let given = sqlx::query("INSERT INTO role_members (role_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(id).bind(user).execute(&mut *tx).await?;
     tx.commit().await?;
     if given.rows_affected() > 0 {
@@ -3288,6 +3303,66 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn giving_a_role_follows_the_same_checks_as_making_one() {
+        let k = keeps("rgv").await;
+        k.hold("keeper", k.roles["shapers"]).await;
+        let name = |who: &str| format!("{}-{who}", k.group);
+        let unseen = (StatusCode::FORBIDDEN, Some("this role keeps a channel you can't see"));
+        let done = (StatusCode::NO_CONTENT, None);
+        let mut wrong = Vec::new();
+        for (sees_both, giver, role, to, want) in [
+            (false, "shaper", "staff", "shaper", unseen),
+            (false, "shaper", "staff", "member", unseen),
+            (false, "shaper", "helpers", "shaper", unseen),
+            (false, "shaper", "helpers", "member", unseen),
+            (false, "shaper", "shapers", "member", done),
+            (true, "shaper", "staff", "shaper", unseen),
+            (true, "shaper", "staff", "member", unseen),
+            (true, "shaper", "helpers", "member", done),
+            (true, "holder", "staff", "member", (StatusCode::FORBIDDEN, Some("you can't do that here"))),
+            (true, "owner", "staff", "member", done),
+            (true, "admin", "staff", "member", done),
+            (true, "keeper", "staff", "member", done),
+            (true, "keeper", "staff", "keeper", done),
+        ] {
+            let id = |who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+            sqlx::query("DELETE FROM role_members WHERE user_id = $1").bind(id("member")).execute(&k.db).await.unwrap();
+            if sees_both {
+                sqlx::query("INSERT INTO role_members (role_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(k.roles["helpers"]).bind(id("shaper")).execute(&k.db).await.unwrap();
+            }
+            let before = groups::visible_channels(&k.db, &k.group, Some(id(to)), false).await.unwrap();
+            let (status, said) = k.send("POST", giver, &format!("/roles/{}/members", k.roles[role]), json!({ "name": name(to) })).await;
+            let holds: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM role_members WHERE role_id = $1 AND user_id = $2)").bind(k.roles[role]).bind(id(to)).fetch_one(&k.db).await.unwrap();
+            let after = groups::visible_channels(&k.db, &k.group, Some(id(to)), false).await.unwrap();
+            if (status, said["error"].as_str()) != want || holds != (want == done) || (want != done && before != after) {
+                wrong.push(format!("{giver} gives {role} to {to}, sees both {sees_both}: {status} {}, holds it {holds}, {before:?} then {after:?}", said["error"]));
+            }
+        }
+        sqlx::query("DELETE FROM role_members WHERE role_id = $1 AND user_id IN (SELECT user_id FROM memberships WHERE group_name = $2 AND name LIKE '%-shaper')")
+            .bind(k.roles["helpers"])
+            .bind(&k.group)
+            .execute(&k.db)
+            .await
+            .unwrap();
+        let kept = k.all_kept().await;
+        for (method, path, body, want) in [
+            ("PUT", "/channels/staff/roles".to_owned(), json!({ "roles": [k.roles["shapers"]] }), StatusCode::FORBIDDEN),
+            ("PUT", "/channels".to_owned(), json!({ "order": ["general"] }), StatusCode::FORBIDDEN),
+            ("DELETE", format!("/roles/{}/members/{}", k.roles["staff"], name("holder")), json!({}), StatusCode::NO_CONTENT),
+        ] {
+            let status = k.send(method, "shaper", &path, body).await.0;
+            let room: Value = k.ask("GET", "shaper", "").send().await.unwrap().json().await.unwrap();
+            let seen: Vec<&str> = room["channels"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+            if status != want || seen != ["general"] || k.all_kept().await != kept {
+                wrong.push(format!("{method} {path}: {status}, sees {seen:?}"));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn a_role_going_and_a_channel_kept_at_once_take_turns() {
         let k = keeps("rdt").await;
         let [staff, helpers] = [k.roles["staff"], k.roles["helpers"]];
@@ -3598,6 +3673,7 @@ mod tests {
             ("make", GONE, no_power),
             ("make", LESS, past_reach),
             ("give", LET_GO, no_power),
+            ("give", "INSERT INTO channel_roles (server, channel, role_id) SELECT $1, 'open', id FROM roles WHERE group_name = $1 AND name = 'helpers'", (StatusCode::FORBIDDEN, "this role keeps a channel you can't see")),
             ("give", GONE, no_power),
             ("give", LESS, past_reach),
             ("give", "UPDATE memberships SET owner = true WHERE group_name = $1 AND name LIKE '%-member'", (StatusCode::FORBIDDEN, "a role can't touch an owner")),
