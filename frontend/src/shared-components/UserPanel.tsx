@@ -6,7 +6,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { accountAtom, loadMe, loadOAuthProviders, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { closeAllDms, dmOpenAtom, loadDms } from '@/infra/atoms/dm-atoms';
 import { forgetFollowing, friendsOpenAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
-import { forgetMyServers, loadGroups, loadMyServers, myGroupsAtom } from '@/infra/atoms/groups-atoms';
+import { forgetMyServers, loadGroups, loadMyServers, myGroupsAtom, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms';
 import { forgetNotifications, loadNotifications } from '@/infra/atoms/notification-atoms';
 import { myPresenceAtom, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { loadMyProfile, myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
@@ -148,7 +148,7 @@ export function UserPanel() {
       void loadGroups();
     }
     if (me) {
-      void loadMyServers();
+      void loadMyServers(SERVERS_FRESH_MS);
       void loadDms();
       void loadNotifications();
     }

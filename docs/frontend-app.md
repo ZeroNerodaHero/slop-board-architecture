@@ -43,7 +43,8 @@ composer's list and the picker have it at once.
 
 `export function ExplorePage`: The groups you are in, then the public ones you are not.
 `create` is for a login under the cap on owned groups (the api's `groups_per_owner`), so
-one at the cap is not offered another.
+one at the cap is not offered another. The list comes from `loadExplore` (`groups-atoms.ts`): the
+first load shares one answer with the sidebar.
 
 ## `frontend/src/app/explore/PinSheet.tsx`
 

@@ -9,7 +9,7 @@ import { EmptyBand } from '@/app/explore/EmptyBand';
 import { featuredGroup, GROUP_SORTS, type GroupSort, sortGroups } from '@/app/home/arrange';
 import { api, groupBanner, groupMatches, groupWords, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
 import { meAtom, openAuthDialog, viewerSure } from '@/infra/atoms/auth-atoms';
-import { joinErrorAtom, joinGroup } from '@/infra/atoms/groups-atoms';
+import { joinErrorAtom, joinGroup, loadExplore } from '@/infra/atoms/groups-atoms';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
 import { GroupMark } from '@/shared-components/GroupMark';
@@ -41,7 +41,7 @@ const FEATURED_CHANNELS_PHONE = 2;
 
 export function ExplorePage() {
   useTabTitle('groups');
-  const query = useQuery({ queryKey: ['explore'], queryFn: api.explore, enabled: viewerSure, refetchOnWindowFocus: olderThanOrRegrouped(10_000) });
+  const query = useQuery({ queryKey: ['explore'], queryFn: loadExplore, enabled: viewerSure, refetchOnWindowFocus: olderThanOrRegrouped(10_000) });
   const me = useAtomValue(meAtom);
   const [text, setText] = useState('');
   const [making, setMaking] = useState<string | null>(null);

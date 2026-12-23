@@ -89,6 +89,14 @@ speaker's badges on the line itself, and a badge only reads the freshest picture
 from these (`groupIconsAtom`). Same shape as the other atom modules: atoms for what
 renders, action functions to change it.
 
+The groups page (`loadExplore`) and the sidebar (`loadServers`) share one `GET /api/explore` on
+load: whoever is second joins the request under way, or takes an answer under 10s old
+(`SERVERS_FRESH_MS`). Opening the page again, a return to the tab and a reconnect ask as before.
+An answer is shared only while nothing changed since it was asked for (`exploreMark`): the account
+shown, whether it is sure who is here, `login-mark` and `groups-mark` (any tab), a group write from
+this tab (`onGroupEdit`, api.ts) and the room on screen. A request under way when one of these
+changes is asked again before anyone sees its answer, or dropped if the account changed.
+
 ## `atoms/home-atoms.ts`
 
 The home page's groups: `homeGroups` takes the trending groups asked for on the press
