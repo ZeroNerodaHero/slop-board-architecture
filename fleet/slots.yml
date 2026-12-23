@@ -35,6 +35,7 @@ services:
     image: ${IMAGES:-}nodentity-api:${TAG:?}
     container_name: slot-${SLOT:?}-backend
     restart: unless-stopped
+    stop_grace_period: 40s
     logging:
       driver: json-file
       options:
