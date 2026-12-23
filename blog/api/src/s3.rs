@@ -196,7 +196,7 @@ async fn set_up(store: Store) {
 }
 
 pub async fn ready(store: &Store) -> bool {
-    matches!(head_bucket(store).await, Ok(status) if (200..300).contains(&status))
+    matches!(head_bucket(store).await, Ok(status) if (200..300).contains(&status) || (status == 403 && !store.local))
 }
 
 pub async fn put(
@@ -751,6 +751,18 @@ mod tests {
         put(&store, "a.jpg", b"x", "image/jpeg").await.expect("storage is back and nothing made the bucket");
         assert!(get(&store, "a.jpg").await.unwrap().is_some());
         serving.abort();
+    }
+
+    #[tokio::test]
+    async fn an_outside_key_that_may_not_look_at_the_bucket_is_still_storage() {
+        for (status, outside, container) in [(200, true, true), (403, true, false), (404, false, false), (500, false, false)] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let store = Store::for_test(&format!("http://{}", listener.local_addr().unwrap()));
+            let answer = axum::http::StatusCode::from_u16(status).unwrap();
+            tokio::spawn(async move { axum::serve(listener, axum::Router::new().fallback(move || async move { answer })).await.unwrap() });
+            assert_eq!(ready(&store).await, outside, "a url answering {status}");
+            assert_eq!(ready(&Store { local: true, ..store }).await, container, "the container answering {status}");
+        }
     }
 
     #[tokio::test]
