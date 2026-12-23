@@ -1,0 +1,290 @@
+const { chromium } = require('playwright');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const UID = '00000000-0000-0000-0000-000000000001';
+const SAVE_MS = 300;
+const CLEAR_MS = 1000;
+const LANES = Number(process.env.LANES || 6);
+const block = (id, col) => ({
+  id, kind: 'text', col, row: 1, w: 5, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
+  font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md: 'words', file: 0, bg: 0
+});
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+
+async function open(browser, { shape, width, touch, phone }) {
+  const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 800 }, hasTouch: touch || phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript((s) => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+    localStorage.setItem('settings.shape', JSON.stringify(s));
+  }, shape);
+  const host = new URL(BASE).host;
+  await context.routeWebSocket(/.*/, () => {});
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  const api = { fail: false, publishFails: false, saveMs: 0, sent: [] };
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const req = route.request();
+    const p = new URL(req.url()).pathname;
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    const page = { blocks: [block('tttttttttt1', 1), block('tttttttttt2', 6), block('tttttttttt3', 11)], cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] } };
+    if (p === '/api/me') return json({ id: UID, name: 'billy', renamed_at: null, has_password: true, held: [], oauth_verified: true });
+    if (p === '/api/users/billy') return json({ name: 'billy', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
+    if (p === '/api/users/billy/about-blocks' && req.method() === 'PUT') {
+      api.sent.push('save');
+      const failing = api.fail;
+      await wait(api.saveMs);
+      return failing ? json({ error: 'down' }, 500) : json({ ...page, ...req.postDataJSON(), changed: true });
+    }
+    if (p === '/api/users/billy/about-blocks/publish') {
+      api.sent.push('publish');
+      return api.publishFails ? json({ error: 'down' }, 500) : json(page);
+    }
+    if (p === '/api/users/billy/about-blocks/draft') return json({ ...page, changed: true });
+    if (p === '/api/users/billy/about-blocks/presets') return json([null, null, null]);
+    if (p === '/api/users/billy/about-blocks') return json(page);
+    if (p === '/api/notifications') return json({ settings: {}, items: [] });
+    if (['/api/following', '/api/groups', '/api/dms'].includes(p)) return json([]);
+    return json(null, req.method() === 'GET' ? 404 : 403);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(20000);
+  await page.goto(`${BASE}/profile/billy`, { waitUntil: 'domcontentloaded' });
+  await page.locator('#about-edit').click();
+  await page.locator('#about-undo').waitFor();
+  return { context, page, api };
+}
+
+const boxes = (page) =>
+  page.evaluate(() =>
+    ['#home', '#phone-back', '#profile-picture', '#profile-title', '#notifications', '#about-settings', '#about-remove-all', '#about-undo', '#about-redo', '#about-preview', '#about-done, #about-retry-save', '#about-save-preset']
+      .map((s) => {
+        const r = document.querySelector(s)?.getBoundingClientRect();
+        return r ? [s, r.x, r.y, r.width, r.height].join(' ') : `${s} none`;
+      })
+      .join('\n')
+  );
+
+async function breakSave({ page, api }) {
+  api.fail = true;
+  await page.locator('#about-canvas [data-block]').first().focus();
+  await page.keyboard.press('Delete');
+  await page.locator('#about-retry-save').waitFor();
+  await page.waitForFunction(() => document.querySelector('#about-draft')?.textContent === 'not saved');
+}
+
+async function twice(browser, view, by, gap) {
+  const at = await open(browser, { ...view, touch: view.touch || by === 'touch' });
+  const { context, page, api } = at;
+  try {
+    const before = await boxes(page);
+    await breakSave(at);
+    expect((await boxes(page)) === before, 'the row moved when the save failed');
+    api.fail = false;
+    api.saveMs = SAVE_MS;
+    api.sent.length = 0;
+    const r = await page.locator('#about-retry-save').boundingBox();
+    const x = r.x + r.width / 2;
+    const y = r.y + r.height / 2;
+    const press = by === 'touch' ? () => page.touchscreen.tap(x, y) : by === 'mouse' ? () => page.mouse.click(x, y) : () => page.keyboard.press('Enter');
+    if (by === 'enter' || by === 'hold') await page.locator('#about-retry-save').focus();
+    if (by === 'hold') {
+      for (let i = 0; i < 40; i += 1) {
+        await page.keyboard.down('Enter');
+        await wait(50);
+      }
+      expect(!api.sent.includes('publish'), 'a held key published');
+      await page.keyboard.up('Enter');
+      await wait(300);
+    } else {
+      const t0 = Date.now();
+      await press();
+      await wait(Math.max(0, gap - (Date.now() - t0)));
+      const forgot = await page.evaluate(() => document.querySelector('#about-retry-save') && document.querySelector('#about-draft').textContent !== 'not saved');
+      expect(!forgot, 'the status forgot not saved');
+      await press();
+      await wait(500);
+    }
+    const published = api.sent.includes('publish');
+    const allowed = gap > SAVE_MS + CLEAR_MS;
+    expect(api.sent[0] === 'save', `retry sent ${api.sent}`);
+    expect(allowed || !published, `sent ${api.sent}`);
+    if (!published) {
+      expect(await page.locator('#about-undo').count(), 'the editor closed');
+      expect((await boxes(page)) === before, 'the row moved');
+      await wait(CLEAR_MS + 200);
+      expect((await page.locator('#about-done').getAttribute('aria-disabled')) === null, 'publish never came back');
+    }
+    return published ? 'a new press after a clear second published' : 'saved only';
+  } finally {
+    await context.close();
+  }
+}
+
+async function mixed(browser, view, how) {
+  const at = await open(browser, view);
+  const { context, page, api } = at;
+  try {
+    await breakSave(at);
+    api.fail = false;
+    api.saveMs = SAVE_MS;
+    api.sent.length = 0;
+    const r = await page.locator('#about-retry-save').boundingBox();
+    await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+    if (how === 'mouse held, enter tapped') {
+      await page.mouse.down();
+      await page.keyboard.press('Enter');
+      await wait(CLEAR_MS + 800);
+      await page.mouse.up();
+    } else {
+      await page.locator('#about-retry-save').click();
+      if (view.phone) await page.locator('#about-more').click();
+      await page.locator('#about-preview').click();
+      await page.locator('#about-preview-publish').focus();
+      for (let i = 0; i < 40; i += 1) {
+        await page.keyboard.down('Enter');
+        await wait(50);
+      }
+      expect(!api.sent.includes('publish'), 'a held key published');
+      await page.keyboard.up('Enter');
+    }
+    await wait(400);
+    expect(api.sent.join() === 'save', `sent ${api.sent}`);
+    await wait(CLEAR_MS + 100);
+    await page.locator(how === 'mouse held, enter tapped' ? '#about-done' : '#about-preview-publish').click();
+    await wait(400);
+    expect(api.sent.join() === 'save,publish', `a new press sent ${api.sent}`);
+    return 'saved only, then a new press published';
+  } finally {
+    await context.close();
+  }
+}
+
+async function ordinary(browser, view, by, when) {
+  const at = await open(browser, { ...view, touch: view.touch || by === 'touch' });
+  const { context, page, api } = at;
+  try {
+    api.saveMs = 600;
+    const looks = () => page.locator('#about-done').evaluate((b) => [b.className, b.getAttribute('aria-disabled'), getComputedStyle(b).opacity].join('|'));
+    await page.locator('#about-canvas [data-block]').first().focus();
+    await page.keyboard.press('Delete');
+    if (when === 'saving') while (!api.sent.length) await wait(10);
+    await wait(100);
+    expect(/\|\|1$/.test(await looks()), `publish looks off: ${await looks()}`);
+    const r = await page.locator('#about-done').boundingBox();
+    const x = r.x + r.width / 2;
+    const y = r.y + r.height / 2;
+    if (by === 'touch') await page.touchscreen.tap(x, y);
+    else if (by === 'mouse') await page.mouse.click(x, y);
+    else await page.locator('#about-done').press('Enter');
+    for (let i = 0; i < 100 && !api.sent.includes('publish'); i += 1) await wait(50);
+    expect(api.sent.join() === 'save,publish', `sent ${api.sent}`);
+    return 'saved once, then published';
+  } finally {
+    await context.close();
+  }
+}
+
+async function words(browser, view) {
+  const at = await open(browser, view);
+  const { context, page, api } = at;
+  const seen = (text) =>
+    page.evaluate((word) => {
+      const walk = document.createTreeWalker(document.querySelector('main > header'), NodeFilter.SHOW_TEXT);
+      const out = [];
+      while (walk.nextNode()) {
+        const i = walk.currentNode.data.indexOf(word);
+        const el = walk.currentNode.parentElement;
+        if (i < 0 || el.className.includes('sr-only')) continue;
+        const range = document.createRange();
+        range.setStart(walk.currentNode, i);
+        range.setEnd(walk.currentNode, i + word.length);
+        const r = range.getBoundingClientRect();
+        const top = (x) => el.contains(document.elementFromPoint(x, r.y + r.height / 2));
+        const cut = el.scrollWidth > el.clientWidth && el.textContent === word;
+        out.push(r.width > 0 && !cut && top(r.x + 1) && top(r.right - 1) && r.right <= el.getBoundingClientRect().right + 1);
+      }
+      return out.length === 1 && out[0];
+    }, text);
+  try {
+    const row = () => page.evaluate(() => document.querySelector('main > header > div').getBoundingClientRect().height);
+    const before = await boxes(page);
+    api.fail = true;
+    api.saveMs = 900;
+    await page.locator('#about-canvas [data-block]').first().focus();
+    await page.keyboard.press('Delete');
+    await wait(200);
+    expect(await seen('saving…'), 'saving… is cut');
+    await page.waitForFunction(() => document.querySelector('#about-draft')?.textContent === 'not saved');
+    await wait(100);
+    expect(await seen('not saved'), 'not saved is cut');
+    api.fail = false;
+    api.saveMs = 0;
+    api.publishFails = true;
+    await page.locator('#about-retry-save').click();
+    await wait(CLEAR_MS + 400);
+    await page.locator('#about-done').click();
+    await page.waitForFunction(() => document.querySelector('#about-draft')?.textContent.startsWith('not published'));
+    await wait(100);
+    expect(await seen('not published'), 'not published is cut');
+    expect((await row()) === 64, `the row is ${await row()} high`);
+    expect((await boxes(page)) === before, 'the row moved');
+    return 'all three words read in full';
+  } finally {
+    await context.close();
+  }
+}
+
+async function focus(browser, view) {
+  const { context, page } = await open(browser, view);
+  try {
+    await page.locator('#about-save-preset').focus();
+    await page.keyboard.press('Shift+Tab');
+    const out = await page.evaluate(() => {
+      const b = document.activeElement;
+      const own = getComputedStyle(b);
+      const wrap = getComputedStyle(b.parentElement);
+      return { id: b.id, ring: [own.outlineStyle, own.outlineWidth, own.outlineOffset], amber: [wrap.outlineStyle, wrap.outlineWidth, wrap.outlineOffset] };
+    });
+    expect(out.id === 'about-done', `focus is on ${out.id}`);
+    expect(out.ring.join(' ') === 'solid 2px 2px' && out.amber.join(' ') === 'solid 2px 4px', JSON.stringify(out));
+    return 'blue ring inside, amber outside';
+  } finally {
+    await context.close();
+  }
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const shapes = (process.env.SHAPES || 'block,soft,bubble').split(',');
+  const views = shapes.flatMap((shape) => [768, 800, 1280, 390].map((width) => ({ shape, width, phone: width === 390, touch: false })));
+  const jobs = [];
+  for (const view of views) {
+    const label = `${view.shape} ${view.width}`;
+    for (const by of view.phone ? ['touch', 'enter'] : ['mouse', 'touch', 'enter']) for (const gap of [300, 800, 1500]) jobs.push([`${label}: ${by} twice, ${gap} ms apart`, () => twice(browser, view, by, gap)]);
+    jobs.push([`${label}: enter held`, () => twice(browser, view, 'hold', 0)]);
+    for (const how of ['mouse held, enter tapped', 'enter held in the preview']) jobs.push([`${label}: ${how}`, () => mixed(browser, view, how)]);
+    for (const by of view.phone ? ['touch', 'enter'] : ['mouse', 'touch', 'enter'])
+      for (const when of ['edit', 'saving']) jobs.push([`${label}: ${by} 100 ms after ${when === 'edit' ? 'an edit' : 'a save starts'}`, () => ordinary(browser, view, by, when)]);
+    jobs.push([`${label}: focus on publish`, () => focus(browser, view)]);
+    if (!view.phone) jobs.push([`${label}: save words`, () => words(browser, view)]);
+  }
+  let failed = 0;
+  await Promise.all(
+    Array.from({ length: LANES }, async () => {
+      while (jobs.length) {
+        const [name, run] = jobs.shift();
+        try {
+          console.log(`PASS  ${name.padEnd(46)} ${await run()}`);
+        } catch (e) {
+          failed += 1;
+          console.log(`FAIL  ${name.padEnd(46)} ${e.message.split('\n')[0]}`);
+        }
+      }
+    })
+  );
+  await browser.close();
+  console.log(failed ? `${failed} failed` : 'all passed');
+  process.exit(failed ? 1 : 0);
+})();

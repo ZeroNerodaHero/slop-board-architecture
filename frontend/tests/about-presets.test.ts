@@ -139,7 +139,7 @@ test('the editor wires reset, presets and the split publish', () => {
   assert.match(parts, /<PresetSlotMenu/);
   assert.doesNotMatch(parts, /height: string|border-l-background/);
   const menu = src('shared-components/about/PresetSlotMenu.tsx');
-  assert.match(menu, /label="save to preset"/);
+  assert.match(menu, /label=\{items\.length > 0 \? 'save to preset or discard draft' : 'save to preset'\}/);
   assert.match(menu, /id=\{`\$\{id\}-\$\{i \+ 1\}`\}/);
   assert.match(menu, /role="menuitem"/);
   assert.match(menu, /<Tooltip content=\{label\}>/);

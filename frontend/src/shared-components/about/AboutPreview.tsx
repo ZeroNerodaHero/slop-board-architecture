@@ -1,5 +1,5 @@
 import { RiCheckLine, RiCloseLine, RiExternalLinkLine, RiFileCopyLine, RiGlobalLine } from '@remixicon/react';
-import { type KeyboardEvent, type ReactNode, type SyntheticEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type MouseEvent, type ReactNode, type SyntheticEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { AboutBlock } from '@/infra/about-blocks';
@@ -17,6 +17,7 @@ import { cn } from '@/utils/cn';
 
 import { AboutDoc } from './AboutDoc';
 import { TOOL } from './tool';
+import type { PressHandlers } from './usePressGuard';
 import type { PageMeta } from './BlockView';
 import { SplitPublish, splitSide } from './PresetParts';
 
@@ -164,6 +165,7 @@ export function AboutPreview({
   presets,
   onSavePreset,
   onDiscard,
+  press,
   onPublish,
   onClose
 }: {
@@ -177,7 +179,8 @@ export function AboutPreview({
   presets: PresetSlots;
   onSavePreset: (i: number) => void;
   onDiscard: () => void;
-  onPublish: () => void;
+  press: PressHandlers;
+  onPublish: (e: MouseEvent) => void;
   onClose: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -225,8 +228,9 @@ export function AboutPreview({
       type="button"
       aria-disabled={blocked}
       aria-busy={busy && changed}
-      onClick={() => {
-        if (!blocked) onPublish();
+      {...press}
+      onClick={(e) => {
+        if (!nothing) onPublish(e);
       }}
       className={splitSide(
         buttonClassName(

@@ -28,6 +28,7 @@ export function PresetSlotMenu({
   meta,
   className,
   items = [],
+  gap,
   children
 }: {
   id: string;
@@ -37,6 +38,7 @@ export function PresetSlotMenu({
   meta: PageMeta;
   className: string;
   items?: MenuItem[];
+  gap?: number;
   children: ReactNode;
 }) {
   const [replacing, setReplacing] = useState<number | null>(null);
@@ -46,7 +48,8 @@ export function PresetSlotMenu({
       <MenuButton
         id={id}
         menuId={`${id}-menu`}
-        label="save to preset"
+        label={items.length > 0 ? 'save to preset or discard draft' : 'save to preset'}
+        gap={gap}
         items={items}
         className={className}
         menuClassName={cn('min-w-0 flex-row justify-center gap-1.5 p-1.5 soft:p-1.5 bubble:p-1.5', items.length > 0 && 'grid grid-cols-3 justify-items-center [&>li:last-child]:col-span-3 [&>li:last-child]:mt-0 [&>li:last-child]:w-full')}

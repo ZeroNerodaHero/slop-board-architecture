@@ -35,6 +35,7 @@ export function MenuButton({
   tip = true,
   tipText,
   fromLeft = false,
+  gap = fromLeft ? 8 : 0,
   note = null,
   buttonAttrs,
   menuAttrs,
@@ -52,6 +53,7 @@ export function MenuButton({
   tip?: boolean;
   tipText?: string;
   fromLeft?: boolean;
+  gap?: number;
   note?: string | null;
   buttonAttrs?: DataAttrs;
   menuAttrs?: DataAttrs;
@@ -74,7 +76,6 @@ export function MenuButton({
       const h = el.offsetHeight;
       const right = boxed || fromLeft ? a.left + w : a.right;
       el.style.left = `${Math.max(4, Math.min(right - w, document.documentElement.clientWidth - w - 4))}px`;
-      const gap = fromLeft ? 8 : 0;
       el.style.top = `${a.bottom + gap + h <= document.documentElement.clientHeight - 4 ? a.bottom + gap : Math.max(4, a.top - gap - h)}px`;
     };
     place();
@@ -97,7 +98,7 @@ export function MenuButton({
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('keydown', escape);
     };
-  }, [open, boxed, fromLeft]);
+  }, [open, boxed, fromLeft, gap]);
 
   function walk(e: KeyboardEvent<HTMLUListElement>) {
     if (e.key === 'Escape') {
