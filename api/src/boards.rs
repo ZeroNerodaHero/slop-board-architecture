@@ -2546,7 +2546,10 @@ async fn admin_ban(State(s): State<AppState>, headers: HeaderMap, body: Result<J
     let actor = actor(&s, &headers).await?;
     let Json(body) = body?;
     let reason = ban_reason(body.reason)?;
-    let expires = body.expires_at.and_then(DateTime::from_timestamp_millis);
+    let expires = match body.expires_at {
+        Some(at) => Some(DateTime::from_timestamp_millis(at).ok_or_else(|| coded(StatusCode::BAD_REQUEST, "no such date", "bad_ban"))?),
+        None => None,
+    };
     if let Some(name) = body.user.as_deref() {
         let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = lower($1)").bind(name).fetch_optional(&s.db).await?;
         let Some(id) = id else { return Err(coded(StatusCode::NOT_FOUND, "no such account", "not_found")) };
@@ -4477,6 +4480,10 @@ mod tests {
             let err = admin_ban(State(s.clone()), ops(), Ok(Json(ask(bare, scope, None)))).await.unwrap_err();
             assert_eq!(err.status(), StatusCode::BAD_REQUEST);
             assert_eq!(err.message(), "this post has no network");
+        }
+        for never in [i64::MAX, i64::MIN] {
+            let endless = BanBody { expires_at: Some(never), ..ask(bare, &["poster"], None) };
+            assert_eq!(admin_ban(State(s.clone()), ops(), Ok(Json(endless))).await.map(|r| r.status()).map_err(|e| e.status()), Err(StatusCode::BAD_REQUEST));
         }
         assert_eq!(bans_on(db.clone(), hash.clone(), format!("nbn-net-{run}")).await, 0);
 
