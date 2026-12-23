@@ -201,3 +201,13 @@ test('a click with no press before it does nothing while a press is held', () =>
   guard.repeat(7000);
   assert.equal(guard.take('mouse', 7000), null);
 });
+
+for (const by of WAYS) {
+  test(`a failed save that a later save made good lets a press by ${by} publish after the clear moment`, () => {
+    const guard = failed();
+    guard.setFailed(false, 5000);
+    assert.equal(press(guard, by, 5500), null);
+    assert.equal(guard.waitMs(6600), 0);
+    assert.equal(press(guard, by, 6600), 'go');
+  });
+}
