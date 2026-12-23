@@ -1787,6 +1787,8 @@ pub(crate) async fn may_touch_sealed(s: &AppState, who: &Account, group: &str, c
 }
 
 pub(crate) async fn unsay(s: &AppState, at: &SealedAt) -> Result<(), ApiError> {
+    let mut tx = s.db.begin().await?;
+    sqlx::query("SELECT 1 FROM channels WHERE server = $1 AND name = $2 FOR KEY SHARE").bind(&at.server).bind(&at.channel).execute(&mut *tx).await?;
     let blobs: Option<Vec<Uuid>> = sqlx::query_scalar(
         "WITH gone AS (DELETE FROM sealed_lines WHERE id = $1 AND server = $2 AND channel = $3 RETURNING id),
               blobs AS (DELETE FROM shield_blobs WHERE line_id IN (SELECT id FROM gone) RETURNING id)
@@ -1795,11 +1797,12 @@ pub(crate) async fn unsay(s: &AppState, at: &SealedAt) -> Result<(), ApiError> {
     .bind(at.id)
     .bind(&at.server)
     .bind(&at.channel)
-    .fetch_optional(&s.db)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some(blobs) = blobs else { return Err(ApiError::new(StatusCode::NOT_FOUND, crate::chat::NO_SUCH_LINE)) };
     let sid = format!("s{}", at.id);
-    let unpinned = sqlx::query("DELETE FROM channel_pins WHERE server = $1 AND channel = $2 AND message_id = $3").bind(&at.server).bind(&at.channel).bind(&sid).execute(&s.db).await?;
+    let unpinned = sqlx::query("DELETE FROM channel_pins WHERE server = $1 AND channel = $2 AND message_id = $3").bind(&at.server).bind(&at.channel).bind(&sid).execute(&mut *tx).await?;
+    tx.commit().await?;
     if unpinned.rows_affected() > 0 {
         groups::tell_channel(s, &at.server, &at.channel, "unpin", json!({ "channel": at.channel, "id": sid })).await;
     }
