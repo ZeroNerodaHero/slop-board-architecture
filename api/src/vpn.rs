@@ -19,6 +19,7 @@ pub(crate) const WORDS: &str = "turn off your vpn to post. you can still read.";
 const KIND: &str = "vpn";
 const PROXYCHECK: &str = "proxycheck";
 const LISTS_EVERY: Duration = Duration::from_secs(6 * 3600);
+const LISTS_AGAIN: Duration = Duration::from_secs(5 * 60);
 const ALLOW_EVERY: Duration = Duration::from_secs(60);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
 const ASK_TIMEOUT: Duration = Duration::from_millis(800);
@@ -439,13 +440,18 @@ impl<F: Fetch, A: Ask> Detector<F, A> {
         Ok(kept)
     }
 
-    pub(crate) async fn refresh_all(&self) {
-        for list in List::ALL {
-            match self.refresh(list).await {
+    async fn refresh_these(&self, lists: &[List]) -> Vec<List> {
+        let mut failed = Vec::new();
+        for list in lists {
+            match self.refresh(*list).await {
                 Ok(n) => log::info!("vpn: {} list has {n} ranges", list.provider()),
-                Err(e) => log::warn!("vpn: {e}"),
+                Err(e) => {
+                    log::warn!("vpn: {e}");
+                    failed.push(*list);
+                }
             }
         }
+        failed
     }
 
     pub(crate) fn set_allow(&self, allow: Allow) {
@@ -650,12 +656,17 @@ pub(crate) fn start(db: PgPool, redis_url: &str) {
     }
 }
 
-async fn keep_lists(detector: Arc<Live>) {
-    let mut tick = tokio::time::interval(LISTS_EVERY);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+async fn keep_lists<F: Fetch, A: Ask>(detector: Arc<Detector<F, A>>) {
     loop {
-        tick.tick().await;
-        detector.refresh_all().await;
+        let next = tokio::time::Instant::now() + LISTS_EVERY;
+        let mut wait = LISTS_AGAIN;
+        let mut failed = detector.refresh_these(&List::ALL).await;
+        while !failed.is_empty() && tokio::time::Instant::now() + wait < next {
+            tokio::time::sleep(wait).await;
+            wait *= 2;
+            failed = detector.refresh_these(&failed).await;
+        }
+        tokio::time::sleep_until(next).await;
     }
 }
 
@@ -939,6 +950,22 @@ mod tests {
         assert!(d.refresh(List::Asn).await.is_err(), "a broken gzip");
         assert_eq!(verdict_of(&d, &store, None, "185.220.0.7").await, Verdict::Block { provider: "tor" });
         assert_eq!(verdict_of(&d, &store, None, "5.1.3.200").await, Verdict::Block { provider: "asn" });
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_list_that_failed_is_fetched_again_in_minutes_not_hours() {
+        let d = Arc::new(Detector::new(Fixtures::default(), Mock::saying(None), 10));
+        let store = Mem::default();
+        let kept = tokio::spawn(keep_lists(d.clone()));
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        d.fetch.put(List::Tor, Ok((0..120).map(|i| format!("185.220.0.{i}\n")).collect::<String>().into_bytes()));
+        assert_eq!(verdict_of(&d, &store, None, "185.220.0.7").await, Verdict::Allow);
+        tokio::time::sleep(LISTS_AGAIN).await;
+        assert_eq!(verdict_of(&d, &store, None, "185.220.0.7").await, Verdict::Block { provider: "tor" });
+        d.fetch.put(List::Vpn, Ok((0..120).map(|i| format!("45.3.{i}.0/24\n")).collect::<String>().into_bytes()));
+        tokio::time::sleep(LISTS_EVERY).await;
+        assert_eq!(verdict_of(&d, &store, None, "45.3.7.1").await, Verdict::Block { provider: "x4b-vpn" });
+        kept.abort();
     }
 
     #[tokio::test]
