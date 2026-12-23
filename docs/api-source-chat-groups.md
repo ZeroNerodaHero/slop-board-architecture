@@ -829,7 +829,8 @@ new role is never kept to another channel that took the name.
 `async fn kept_and_seen`: The channels kept to a role that this login sees (`groups::sees_sql`), by name.
 
 `async fn hold_keeps`: Holds the group's row to the end of the transaction, so a channel's save, a role's
-delete, a role given and someone leaving take turns in one group. Taken first, before any role or channel row, as the other group writes do.
+delete, a role given, the channels' order, the word filter's settings and someone leaving take turns in one group. Taken first, before any role, channel or filter row, as the other group writes do.
+`FOR NO KEY UPDATE`, so a join, a warn or a word taken off, whose rows point at the group, does not wait for it, and no line does.
 
 `async fn alone_keeps_unseen`: Whether some channel is kept to this role alone and this login does not see it.
 
@@ -1197,7 +1198,8 @@ site admin wait for nobody. The channels power, and a member. → `{ cooldown }`
 `async fn reorder_channels`: `PUT /api/groups/:group/channels` `{ order: [name, …] }`: the channels in this order, from
 the top. The channels power, and a member. Every name must be a channel of the server, once;
 a channel not named (one added since the page read the list) keeps its place after the
-named ones. → `{ order }`, the whole list as it now stands; the `channel_order` fact carries
+named ones. The group's row is held first (`hold_keeps`), so two orders sent at once take turns and the
+later one stands. → `{ order }`, the whole list as it now stands; the `channel_order` fact carries
 the channels each person sees (`tell_order`). 400 for a name that is not a channel or a name twice, 403 without the power.
 
 `async fn edit_channel`: `PUT /api/groups/:group/channels/:channel` `{ name?, about? }`: the channel is called `name`

@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::auth::Me;
 use crate::automod::{self, Banned, Matcher, Mode, Settings, WordFault, MAX_WORDS, MAX_WORD_CHARS};
-use crate::group_mod::{login, need, server, MODERATE};
+use crate::group_mod::{hold_keeps, login, need, server, MODERATE};
 use crate::mod_pages::{self, Cursor, ListQuery, Page};
 use crate::{ApiError, ApiResult, AppState};
 
@@ -199,6 +199,8 @@ async fn put_automod(State(s): State<AppState>, Path(group): Path<String>, Me(me
     let (who, group) = moderator(&s, me, &group).await?;
     let Json(body) = body?;
     let st = settings_of(&body)?;
+    let mut tx = s.db.begin().await?;
+    hold_keeps(&mut tx, &group).await?;
     sqlx::query(
         "INSERT INTO group_automod (group_name, enabled, mode, warns_before_timeout, window_minutes, timeout_seconds, warns_before_ban, version)
          VALUES ($1, $2, $3, $4, $5, $6, $7, 1)
@@ -214,8 +216,9 @@ async fn put_automod(State(s): State<AppState>, Path(group): Path<String>, Me(me
     .bind(st.window_minutes)
     .bind(st.timeout_seconds)
     .bind(st.warns_before_ban)
-    .execute(&s.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     automod::forget(&group);
     log::info!("{}: automod in {group} is {} ({})", who.name, if body.enabled { "on" } else { "off" }, st.mode.as_str());
     Ok(Json(settings_json(body.enabled, &st)))
