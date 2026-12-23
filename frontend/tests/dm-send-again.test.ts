@@ -781,6 +781,26 @@ for (const first of ['the other is saved', 'it fails'] as const) {
   })
 }
 
+test('a failed direct message in the box keeps its key when another one to the same friend goes out first', async () => {
+  const send = await carried('message a')
+  type('message b')
+  lost = true
+  await press()
+  lost = false
+  assert.equal(box().value, 'message b')
+  await (await send('k-box'))(false)
+  hold = null
+  assert.equal(box().value, 'message b')
+  await press()
+  assert.deepEqual(
+    bodies.map((body) => body.text),
+    ['message b', 'message a', 'message b']
+  )
+  assert.equal(keys[2], keys[0])
+  assert.notEqual(keys[1], keys[0])
+  await drained()
+})
+
 test('two failed direct messages to one friend are each tried again as themselves', async () => {
   const answerA = await (await carried('message a'))('k2')
   const answerB = await pressHeld('message b')
@@ -922,6 +942,24 @@ test('a direct message goes to one friend while a file still uploads to another'
     ['bob', 'for bob', 'w1']
   ])
   assert.notEqual(keys[1], keys[0])
+  await drained()
+})
+
+test('a failed direct message in the box keeps its key when one to another friend goes out first', async () => {
+  const upload = await uploadingToBob()
+  lost = true
+  submit()
+  await until(() => keys.length === 1 && idle())
+  lost = false
+  assert.equal(box().value, 'for cat')
+  upload.finish('w-box')
+  await until(() => keys.length === 2)
+  await rest()
+  submit()
+  await until(() => keys.length === 3 && idle())
+  assert.deepEqual(sentOut().map(([to]) => to), ['cat', 'bob', 'cat'])
+  assert.equal(keys[2], keys[0])
+  goTo('bob')
   await drained()
 })
 

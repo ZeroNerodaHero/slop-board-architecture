@@ -12,6 +12,7 @@ let mode: 'ok' | 'cut' | 'cut-saved' | 'mute' | 'refuse' = 'ok'
 let ids = 0
 let known: string | null = 'ann'
 let refusal = 'chat is busy, try again'
+let behind = false
 const sockets: Socket[] = []
 
 const lineOf = (one: Kept) => ({ id: one.id, from: one.from, text: one.text, at: 1, verified: true, groups: [], avatar: null, images: one.images ?? [] })
@@ -51,7 +52,7 @@ class Socket {
     if (frame.type === 'sub') {
       this.topics = frame.topics as string[]
       this.hear({ type: 'subbed', rev: frame.rev, topics: frame.topics, refused: [], evicted: [] })
-      for (const one of kept) this.line(one)
+      if (!behind) for (const one of kept) this.line(one)
     }
     if (frame.type !== 'say') return
     if (!this.topics.includes(`${String(frame.topic).split('/')[0]}/*`)) return this.hear({ type: 'nack', rid: frame.rid, error: 'no such channel' })
@@ -164,6 +165,7 @@ const voiceIn = (room: Room) => store.get(room.voiceAtom)?.audio?.id ?? null
 beforeEach(() => {
   mode = 'ok'
   refusal = 'chat is busy, try again'
+  behind = false
   said.length = 0
   kept.length = 0
 })
@@ -1095,6 +1097,106 @@ test('an encrypted message never goes out in plain words after leaving the group
   assert.equal(store.get(back.draftAtom), 'secret')
   assert.equal(store.get(back.voiceAtom)?.sealed, 'sealed voice')
   out()
+})
+
+async function savedUnseen(room: Room, text: string) {
+  behind = true
+  mode = 'cut-saved'
+  await say(room, text)
+  await until(() => store.get(room.draftAtom) === text)
+  mode = 'ok'
+  await ready(room)
+}
+async function goingFromSide(room: Room) {
+  room.showChannel('side')
+  const upload = await speak(room)
+  const going = say(room, 'for side')
+  room.showChannel('general')
+  return async () => {
+    upload.finish('v-side')
+    await going
+    await until(() => saved('side').length === 1)
+    await settle()
+  }
+}
+async function sentOnce(room: Room, text: string) {
+  await room.send()
+  const tries = () => said.filter((frame) => frame.text === text)
+  await until(() => tries().length === 2)
+  await settle()
+  assert.equal(tries()[1]!.key, tries()[0]!.key)
+  assert.deepEqual(saved('general'), [text])
+  assert.deepEqual(box(room), EMPTY)
+}
+
+test('a line back in the box is not posted twice when a message from another channel goes out first', async () => {
+  const { room, leave } = await enter()
+  await savedUnseen(room, 'only once')
+  const land = await goingFromSide(room)
+  await until(() => store.get(room.draftAtom) === 'only once')
+  await land()
+  assert.equal(store.get(room.draftAtom), 'only once')
+  await sentOnce(room, 'only once')
+  await settle(3500)
+  await say(room, 'only once')
+  await until(() => saved('general').length === 2)
+  leave()
+})
+
+test('a line back in the box still goes away once posted, after a message from another channel went out', async () => {
+  const { room, leave } = await enter()
+  await savedUnseen(room, 'came late')
+  const land = await goingFromSide(room)
+  await until(() => store.get(room.draftAtom) === 'came late')
+  await land()
+  sockets.at(-1)!.line(kept[0]!)
+  assert.deepEqual(box(room), EMPTY)
+  leave()
+})
+
+test('a line pressed again, left and come back to is not posted twice either', async () => {
+  const { room, leave } = await enter()
+  await savedUnseen(room, 'only once')
+  const land = await goingFromSide(room)
+  await until(() => store.get(room.draftAtom) === 'only once')
+  store.set(room.phaseAtom, 'closed')
+  const again = room.send(true)
+  room.showChannel('third')
+  room.showChannel('general')
+  await again
+  assert.equal(store.get(room.draftAtom), 'only once')
+  store.set(room.phaseAtom, 'open')
+  await land()
+  await sentOnce(room, 'only once')
+  leave()
+})
+
+test('an encrypted line back in the box keeps its key when one from another channel goes out first', async () => {
+  const { room, leave } = await enter()
+  const made: ((sealed: unknown) => void)[] = []
+  const sent: { channel: string; key: string }[] = []
+  let failed: string | null = 'lost'
+  room.seal = {
+    ...sealing(made, [], () => null),
+    send: async (channel, _text, _reply, _taken, key) => {
+      sent.push({ channel, key })
+      return channel === 'side' ? null : failed
+    }
+  }
+  await say(room, 'secret')
+  await until(() => store.get(room.draftAtom) === 'secret')
+  room.showChannel('side')
+  room.attach.addVoice(new Blob(['voice']), 1000)
+  const going = say(room, 'side secret')
+  room.showChannel('general')
+  await until(() => store.get(room.draftAtom) === 'secret')
+  made[0]!('sealed voice')
+  await going
+  failed = null
+  await room.send()
+  assert.deepEqual(sent.map((one) => one.channel), ['general', 'side', 'general'])
+  assert.equal(sent[2]!.key, sent[0]!.key)
+  leave()
 })
 
 async function tryAgain(room: Room, text: string) {
