@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
+const header = read('app/profile/ProfileHeader.tsx');
+const page = read('app/profile/ProfilePage.tsx');
+const editor = read('shared-components/about/AboutEditor.tsx');
+
+test('the desktop profile header lends the editor its slots', () => {
+  assert.match(page, /deskBar=\{\s*<ProfileHeader/);
+  assert.match(page, /<AboutBar key=\{String\(mine\)\} value=\{bar\}>/);
+  assert.match(page, /\{ start, end, note, compact: false \}/);
+});
+
+test('the row under the header is only for phones', () => {
+  assert.match(page, /\{mobile && mine && !editing && \(/);
+});
+
+test('the header keeps one height and reserves its slots', () => {
+  assert.match(header, /"grid h-16 grid-cols-/);
+  assert.match(header, /<Bone className="size-8 shrink-0 rounded-avatar" \/>/);
+  assert.match(header, /<Bone className="h-9 w-\[118px\] shrink-0" \/>/);
+  assert.match(header, /className="relative h-9 w-\[118px\] shrink-0/);
+});
+
+test('only your own profile has edit about, and focus returns to it', () => {
+  assert.match(header, /\{mine && !editing && <EditButton/);
+  assert.match(header, /if \(focus\) ref\.current\?\.focus\(\)/);
+});
+
+test('a draft in the header is an outline on publish, with its word kept for screen readers', () => {
+  assert.match(editor, /\(changed \|\| unsaved\) && 'outline outline-2 outline-offset-2 outline-caution'/);
+  assert.match(editor, /id="about-draft" role="status" className=\{quiet \? 'sr-only'/);
+  assert.match(editor, /const barStart = inBar \? \(\s*<div role="group" aria-label="about tools"[^>]*>\s*\{tools\}\s*<\/div>/);
+});
+
+test('a failed save in the header offers retry where publish was', () => {
+  assert.match(editor, /\{retrying \? 'retry' : publishWord\}/);
+  assert.match(editor, /if \(inBar && e\.detail > 1\) return;\s*if \(retrying\) retry\(\);\s*else void done\(\);/);
+});

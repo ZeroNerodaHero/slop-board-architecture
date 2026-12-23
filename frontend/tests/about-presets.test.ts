@@ -122,7 +122,7 @@ test('the editor wires reset, presets and the split publish', () => {
   assert.match(ed, /const removeAll = \(\) => \{[\s\S]*?record\(\);\s*apply\(\[\]\);/);
   assert.match(ed, /const loadPreset = [\s\S]*?presetSnap\(slot\);[\s\S]*?record\(\);\s*apply\(next\.blocks, next\.cols\);/);
   assert.match(ed, /saveAboutPreset\(name, i \+ 1, latest\.current\.map\(wireBlock\), latestCols\.current, keptPcols\)/);
-  assert.match(ed, /<SplitPublish id="about-save-preset"/);
+  assert.match(ed, /<SplitPublish\s+id="about-save-preset"/);
   assert.match(ed, /onDiscard=\{\(\) => setAsking\(true\)\}/);
   const settings = src('shared-components/about/AboutSettings.tsx');
   assert.doesNotMatch(settings, />\s*reset\s*<\/h3>|about-remove-all|onRemoveAll|ConfirmDialog/);
@@ -279,5 +279,5 @@ test('card save writes empty slots at once and asks before replacing', () => {
   }
   const ed = src('shared-components/about/AboutEditor.tsx');
   assert.match(ed, /onSavePreset=\{savePreset\}\s*onClearPreset=\{clearPreset\}/);
-  assert.match(ed, /<SplitPublish id="about-save-preset" slots=\{presets\} onSave=\{savePreset\}/);
+  assert.match(ed, /<SplitPublish\s+id="about-save-preset"\s+slots=\{presets\}\s+onSave=\{savePreset\}/);
 });

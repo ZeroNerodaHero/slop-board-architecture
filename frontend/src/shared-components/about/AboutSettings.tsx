@@ -1,4 +1,4 @@
-import { RiAddLine, RiCloseLine, RiDeleteBinLine, RiFolderOpenLine, RiSave3Line, RiSettings3Line } from '@remixicon/react';
+import { RiAddLine, RiCloseLine, RiDeleteBinLine, RiFolderOpenLine, RiSave3Line, RiSettings3Line, RiSettingsLine } from '@remixicon/react';
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { GRID_PRESET_NAMES, GRID_PRESETS, type GridPreset, presetOf } from '@/infra/about-blocks';
@@ -58,7 +58,7 @@ export function AboutSettings({ tool, ...props }: SettingsProps & { tool?: strin
           onClick={() => setOpen(true)}
           className={cn(tool ?? TOOL, 'active:scale-[0.97] motion-reduce:active:scale-100', open && 'border-primaryBlue text-primaryBlue')}
         >
-          <RiSettings3Line size={14} aria-hidden />
+          {tool ? <RiSettingsLine size={14} aria-hidden /> : <RiSettings3Line size={14} aria-hidden />}
         </button>
       </Tooltip>
       {open && (

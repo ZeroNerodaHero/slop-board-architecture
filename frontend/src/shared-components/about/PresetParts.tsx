@@ -1,8 +1,9 @@
-import { RiArrowDownSLine } from '@remixicon/react';
+import { RiArrowDownSFill, RiArrowDownSLine } from '@remixicon/react';
 import { Component, memo, type ReactNode, useMemo, useState } from 'react';
 
 import { type Live, liveOf, type PresetDoc, type PresetSlots, thumbOf } from '@/infra/about-presets';
 import { buttonClassName } from '@/shared-components/Button';
+import type { MenuItem } from '@/shared-components/MenuButton';
 import { cn } from '@/utils/cn';
 
 import { cellStyle, GridFrame, PHONE_AT, useLocalWidth } from './AboutGrid';
@@ -96,6 +97,9 @@ export function SplitPublish({
   name,
   meta,
   compact = false,
+  caret,
+  items,
+  className,
   children
 }: {
   id: string;
@@ -104,10 +108,13 @@ export function SplitPublish({
   name: string;
   meta: PageMeta;
   compact?: boolean;
+  caret?: string;
+  items?: MenuItem[];
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <div className="flex shrink-0 items-stretch">
+    <div className={cn('flex shrink-0 items-stretch', className)}>
       {children}
       <PresetSlotMenu
         id={id}
@@ -115,16 +122,17 @@ export function SplitPublish({
         onSave={onSave}
         name={name}
         meta={meta}
+        items={items}
         className={splitSide(
           buttonClassName(
             'primary',
-            cn('relative -ml-px h-auto min-h-0 w-7 px-0 py-0 border-l-black/20 hover:border-l-black/20 max-md:min-h-0 bubble:w-8', compact && 'w-9 bubble:w-10'),
+            cn('relative -ml-px h-auto min-h-0 w-7 px-0 py-0 border-l-black/20 hover:border-l-black/20 max-md:min-h-0 bubble:w-8', compact && 'w-9 bubble:w-10', caret),
             'sm'
           ),
           'r'
         )}
       >
-        <RiArrowDownSLine size={14} aria-hidden />
+        {caret ? <RiArrowDownSFill size={18} aria-hidden /> : <RiArrowDownSLine size={14} aria-hidden />}
       </PresetSlotMenu>
     </div>
   );

@@ -1,4 +1,4 @@
-import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiDeleteBinLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
+import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiDeleteBinLine, RiEyeLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
 import {
   type ChangeEvent,
   type CSSProperties,
@@ -83,7 +83,7 @@ import { AboutSheet } from './AboutSheet';
 import { BlockActions } from './BlockActions';
 import { BlockDock } from './BlockDock';
 import { BlockModal } from './BlockModal';
-import { TOOL } from './tool';
+import { SEG_TOOL, TOOL } from './tool';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
 import { tapOpens } from './gesture';
@@ -169,6 +169,7 @@ export function AboutEditor({
   const uploads = useUploads();
   const cellUpload = (id: string) => [uploads.states[`${id}:file`], uploads.states[`${id}:bg`]].find(uploadBusy) ?? null;
   const [unsaved, setUnsavedState] = useState(false);
+  const [sending, setSending] = useState(false);
   const unsavedRef = useRef(false);
   const setUnsaved = useCallback((next: boolean) => {
     unsavedRef.current = next;
@@ -260,6 +261,8 @@ export function AboutEditor({
         } catch {
           setUnsaved(true);
           return false;
+        } finally {
+          setSending(dirty.current || saving.current !== run);
         }
       });
       saving.current = run;
@@ -314,6 +317,7 @@ export function AboutEditor({
     latest.current = next;
     latestCols.current = nextCols;
     dirty.current = true;
+    setSending(true);
     setChanged(true);
     setBlocks(next);
     setCols(nextCols);
@@ -495,6 +499,8 @@ export function AboutEditor({
     };
   }, [name]);
   const retry = () => {
+    if (sending) return;
+    setSending(true);
     void flush().catch(() => undefined);
   };
 
@@ -1428,8 +1434,9 @@ export function AboutEditor({
 
   const publishWord = publishing ? 'publishing…' : finishWord(changed);
   const inBar = bar !== null && !bar.compact;
-  const tool = !bar ? TOOL : bar.compact ? cn(TOOL, 'shrink-0 bubble:size-10') : cn(TOOL, 'aspect-square h-auto w-auto shrink-0');
-  const act = inBar ? 'h-auto shrink-0 px-3 py-0 text-xs' : 'px-2.5 py-1 text-xs';
+  const tool = !bar ? TOOL : bar.compact ? cn(TOOL, 'shrink-0 bubble:size-10') : SEG_TOOL;
+  const segLine = inBar && <span aria-hidden className="w-px shrink-0 self-stretch bg-secondaryStroke" />;
+  const act = 'px-2.5 py-1 text-xs';
   const zoomWord = zoom ? 'fit to screen' : 'zoom in';
   const lean = bar?.compact ? cn(tool, 'w-9 max-md:w-9 bubble:size-9') : tool;
   const tools = (
@@ -1445,6 +1452,7 @@ export function AboutEditor({
         name={name}
         meta={meta}
       />
+      {segLine}
       <Tooltip content="remove all blocks">
         <button
           id="about-remove-all"
@@ -1458,7 +1466,8 @@ export function AboutEditor({
           <RiDeleteBinLine size={14} aria-hidden />
         </button>
       </Tooltip>
-      <div className={cn('flex shrink-0', bar?.compact ? 'gap-0.5' : 'gap-1')}>
+      {segLine}
+      <div className={cn('flex shrink-0', inBar ? 'gap-0' : bar?.compact ? 'gap-0.5' : 'gap-1')}>
         <Tooltip content="undo">
           <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={lean}>
             <RiArrowGoBackLine size={14} aria-hidden />
@@ -1494,14 +1503,23 @@ export function AboutEditor({
       </div>
     </>
   );
-  const sayNow = unsaved ? NOT_SAVED : status || (changed ? 'draft' : '');
+  const retrying = inBar && unsaved;
+  const sayNow = unsaved && !(inBar && sending) ? NOT_SAVED : status || (changed ? 'draft' : '');
   const retryButton = unsaved && (
     <Button id="about-retry-save" size="sm" className={act} onClick={retry}>
       retry
     </Button>
   );
   const previewButton = (
-    <Button id="about-preview" size="sm" className={act} aria-haspopup="dialog" aria-expanded={preview} onClick={() => setPreview(true)}>
+    <Button
+      id="about-preview"
+      size="sm"
+      className={inBar ? 'h-9 w-24 shrink-0 gap-1.5 px-0 py-0 text-[13px] font-medium' : act}
+      aria-haspopup="dialog"
+      aria-expanded={preview}
+      onClick={() => setPreview(true)}
+    >
+      {inBar && <RiEyeLine size={18} aria-hidden />}
       preview
     </Button>
   );
@@ -1511,23 +1529,41 @@ export function AboutEditor({
     </Button>
   );
   const doneButton = (
-    <SplitPublish id="about-save-preset" slots={presets} onSave={savePreset} name={name} meta={meta} compact={bar?.compact}>
+    <SplitPublish
+      id="about-save-preset"
+      slots={presets}
+      onSave={savePreset}
+      name={name}
+      meta={meta}
+      compact={bar?.compact}
+      caret={inBar ? 'w-7 bubble:w-8' : undefined}
+      className={inBar ? cn('h-9 rounded-control', (changed || unsaved) && 'outline outline-2 outline-offset-2 outline-caution') : undefined}
+      items={
+        inBar && changed && !publishing
+          ? [{ key: 'discard', id: 'about-discard', label: 'discard draft', danger: true, divider: true, onPick: () => setAsking(true) }]
+          : undefined
+      }
+    >
       <button
-        id="about-done"
+        id={retrying ? 'about-retry-save' : 'about-done'}
         type="button"
         className={splitSide(
           buttonClassName(
             'primary',
-            bar?.compact ? 'h-11 min-w-[4.75rem] shrink-0 px-3 py-0 text-sm bubble:h-10 bubble:min-h-10' : cn(act, inBar && 'min-w-[4.75rem]'),
+            bar?.compact ? 'h-11 min-w-[4.75rem] shrink-0 px-3 py-0 text-sm bubble:h-10 bubble:min-h-10' : inBar ? 'h-9 w-[5.25rem] shrink-0 whitespace-nowrap px-0 py-0 text-[13px] font-medium' : act,
             'sm'
           ),
           'l'
         )}
-        disabled={publishing || unsaved}
+        disabled={publishing || (unsaved && !inBar)}
         aria-busy={publishing}
-        onClick={() => void done()}
+        onClick={(e) => {
+          if (inBar && e.detail > 1) return;
+          if (retrying) retry();
+          else void done();
+        }}
       >
-        {publishWord}
+        {retrying ? 'retry' : publishWord}
       </button>
     </SplitPublish>
   );
@@ -1542,7 +1578,26 @@ export function AboutEditor({
       <span className="max-w-40 truncate">{sayNow || 'draft'}</span>
     </span>
   );
-  const barStart = (
+  const quiet = sayNow === 'draft' || !sayNow;
+  const barNote = (
+    <>
+      {quiet && sending && (
+        <span aria-hidden className="shrink-0 font-code text-[11px] text-textTertiary">
+          saving…
+        </span>
+      )}
+      <Tooltip content={quiet ? null : sayNow}>
+        <span id="about-draft" role="status" className={quiet ? 'sr-only' : 'min-w-0 truncate font-code text-[11px] text-decrease'}>
+          {sayNow}
+        </span>
+      </Tooltip>
+    </>
+  );
+  const barStart = inBar ? (
+    <div role="group" aria-label="about tools" className="flex h-[38px] items-stretch rounded-control border border-secondaryStroke bg-background">
+      {tools}
+    </div>
+  ) : (
     <>
       {tools}
       {draftChip}
@@ -1558,9 +1613,7 @@ export function AboutEditor({
     </>
   ) : (
     <>
-      {retryButton}
       {previewButton}
-      {discardButton}
       {doneButton}
     </>
   );
@@ -1571,6 +1624,7 @@ export function AboutEditor({
         <>
           {bar.start && createPortal(barStart, bar.start)}
           {bar.end && createPortal(barEnd, bar.end)}
+          {inBar && bar.note && createPortal(barNote, bar.note)}
         </>
       ) : (
         <div className="flex flex-wrap items-center gap-2">

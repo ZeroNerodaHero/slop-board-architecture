@@ -1,0 +1,224 @@
+import { RiCheckLine, RiImageLine, RiPencilLine } from '@remixicon/react';
+import { useAtomValue } from 'jotai';
+import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
+
+import { myPresenceAtom, type Presence, PRESENCE_CHOICES, PRESENCE_TEXT, PRESENCE_WORD, type PresenceChoice, presenceChoiceAtom, presenceChoiceNoteAtom, setPresenceChoice } from '@/infra/atoms/presence-atoms';
+import { loadMyProfile, myCustomAvatarAtom } from '@/infra/atoms/profile-atoms';
+import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
+import { store } from '@/infra/store';
+import { AvatarDialog } from '@/shared-components/AvatarDialog';
+import { Button } from '@/shared-components/Button';
+import { Face } from '@/shared-components/Face';
+import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
+import { NoticeDialog, noticeParts } from '@/shared-components/NoticeDialog';
+import { NotificationsBell } from '@/shared-components/NotificationsBell';
+import { HomeLink } from '@/shared-components/PageFrame';
+import { PresenceSquare, presenceStatus } from '@/shared-components/PresenceSquare';
+import { type ProfilePeek, useProfileCard } from '@/shared-components/ProfilePopup';
+import { Bone } from '@/shared-components/Skeleton';
+import { Tooltip } from '@/shared-components/Tooltip';
+import { cn } from '@/utils/cn';
+
+const GHOST = 'h-9 w-9 border-transparent bg-transparent text-textSecondary hover:border-transparent hover:bg-backgroundTertiary hover:text-textPrimary';
+const PICTURE =
+  'relative flex size-8 shrink-0 rounded-avatar transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100';
+const CHOICE_WORD: Record<PresenceChoice, string> = { online: 'online', dnd: 'do not disturb', invisible: 'appear offline' };
+
+function PictureFace({ name, version, presence }: { name: string; version: number | null; presence?: Presence }) {
+  return (
+    <>
+      <Face name={name} version={version} className="size-8 text-sm" />
+      {presence && <PresenceSquare status={presence} className="border-backgroundSecondary" />}
+    </>
+  );
+}
+
+function MyPicture({ name, avatar }: { name: string; avatar: number | null }) {
+  const custom = useAtomValue(myCustomAvatarAtom);
+  const presence = useAtomValue(myPresenceAtom);
+  const choice = useAtomValue(presenceChoiceAtom);
+  const [picking, setPicking] = useState(false);
+  const [notice, setNotice] = useState('');
+  const choose = async (next: PresenceChoice) => {
+    await setPresenceChoice(name, next);
+    setNotice(store.get(presenceChoiceNoteAtom));
+  };
+  const items: MenuItem[] = [
+    {
+      key: 'picture',
+      id: 'profile-change-picture',
+      label: 'change picture',
+      icon: <RiImageLine size={16} aria-hidden />,
+      onPick: () => {
+        void loadMyProfile();
+        setPicking(true);
+      }
+    },
+    ...PRESENCE_CHOICES.map((c, i) => {
+      const status = presenceStatus(c);
+      return {
+        key: c,
+        id: `profile-status-${c}`,
+        label: CHOICE_WORD[c],
+        heading: i === 0 ? 'status' : undefined,
+        divider: i === 0,
+        checked: c === choice,
+        tone: PRESENCE_TEXT[status],
+        icon: <PresenceSquare status={status} size="word" />,
+        trail: <RiCheckLine size={14} aria-hidden className={cn('text-primaryBlue', c !== choice && 'invisible')} />,
+        onPick: () => choose(c)
+      };
+    })
+  ];
+  return (
+    <>
+      <MenuButton
+        id="profile-picture"
+        menuId="profile-picture-menu"
+        label={`you · ${PRESENCE_WORD[presence]}, change picture or status`}
+        tipText={`you · ${PRESENCE_WORD[presence]}`}
+        fromLeft
+        items={items}
+        className={PICTURE}
+        menuClassName="min-w-48"
+      >
+        <PictureFace name={name} version={avatar} presence={presence} />
+      </MenuButton>
+      {picking && <AvatarDialog name={name} version={avatar} custom={custom} onClose={() => setPicking(false)} />}
+      {notice && <NoticeDialog id="profile-status-error" {...noticeParts(notice)} onClose={() => setNotice('')} />}
+    </>
+  );
+}
+
+function TheirPicture({ name, avatar, peek }: { name: string; avatar: number | null; peek: ProfilePeek }) {
+  const { presence } = peek;
+  const word = presence ? `${name} · ${PRESENCE_WORD[presence]}` : name;
+  return (
+    <Tooltip content={word}>
+      <button
+        id="profile-picture"
+        type="button"
+        aria-label={word}
+        aria-haspopup="dialog"
+        onClick={() => openProfilePopup({ name, verified: peek.card?.verified ?? false, oauth_verified: peek.card?.oauth_verified, avatar })}
+        className={PICTURE}
+      >
+        <PictureFace name={name} version={avatar} presence={presence} />
+      </button>
+    </Tooltip>
+  );
+}
+
+function Who({ name, picture, children }: { name: string; picture: ReactNode; children: ReactNode }) {
+  return (
+    <>
+      {picture}
+      <div className="flex h-9 min-w-0 max-w-[300px] flex-1 flex-col">
+        <h1 id="profile-title" className="truncate text-[15px] font-semibold leading-[18px]">
+          {name}
+        </h1>
+        <div className="flex h-[18px] min-w-0 items-center gap-2 text-[13px] leading-[18px] text-textSecondary">{children}</div>
+      </div>
+    </>
+  );
+}
+
+interface ProfileHeaderProps {
+  name: string;
+  mine: boolean | undefined;
+  state: 'loading' | 'page' | 'gone' | 'failed';
+  pageAvatar: number | null;
+  editing: boolean;
+  pending: boolean;
+  onEdit: () => void;
+  startRef: Ref<HTMLDivElement>;
+  endRef: Ref<HTMLDivElement>;
+  noteRef: Ref<HTMLSpanElement>;
+}
+
+function Person({ name, mine, state, pageAvatar, editing, noteRef }: ProfileHeaderProps) {
+  const peek = useProfileCard(name);
+  const ready = mine !== undefined && Boolean(peek.card || peek.failed);
+  const avatar = peek.card ? peek.card.avatar : pageAvatar;
+  useEffect(() => {
+    if (state === 'loading' && peek.failed) peek.retry();
+  }, [state]);
+  const picture = !ready ? (
+    <Bone className="size-8 shrink-0 rounded-avatar" />
+  ) : mine ? (
+    <MyPicture name={name} avatar={avatar} />
+  ) : (
+    <TheirPicture name={name} avatar={avatar} peek={peek} />
+  );
+  return (
+    <Who name={name} picture={picture}>
+      {editing ? (
+        <>
+          <span className="shrink-0 text-textPrimary">editing about</span>
+          <span ref={noteRef} className="flex min-w-0 items-center" />
+        </>
+      ) : ready ? (
+        <p id="profile-line" className="truncate">
+          {peek.card?.bio}
+        </p>
+      ) : (
+        <Bone className="h-2.5 w-48" />
+      )}
+    </Who>
+  );
+}
+
+function EditButton({ state, pending, onEdit, focus }: { state: ProfileHeaderProps['state']; pending: boolean; onEdit: () => void; focus: boolean }) {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (focus) ref.current?.focus();
+  }, [focus]);
+  if (state === 'gone') return null;
+  if (state === 'loading') return <Bone className="h-9 w-[118px] shrink-0" />;
+  return (
+    <Tooltip content={pending ? 'draft not published' : null}>
+      <Button
+        id="about-edit"
+        ref={ref}
+        size="sm"
+        variant="primary"
+        disabled={state !== 'page'}
+        className="relative h-9 w-[118px] shrink-0 gap-1.5 whitespace-nowrap px-0 py-0 text-[13px] font-medium"
+        aria-label={pending ? 'edit about, draft waiting' : 'edit about'}
+        onClick={onEdit}
+      >
+        <RiPencilLine size={18} aria-hidden />
+        edit about
+        {pending && <span id="about-edit-draft" aria-hidden className="absolute -right-[5px] -top-[5px] size-3 rounded-control border-2 border-backgroundSecondary bg-caution" />}
+      </Button>
+    </Tooltip>
+  );
+}
+
+export function ProfileHeader(props: ProfileHeaderProps) {
+  const { name, mine, state, editing, pending, onEdit, startRef, endRef } = props;
+  const [edited, setEdited] = useState(false);
+  if (editing && !edited) setEdited(true);
+  return (
+    <div className="grid h-16 grid-cols-[minmax(0,1fr)_auto_minmax(min-content,1fr)] items-center gap-3 rounded-panel border border-primaryStroke bg-backgroundSecondary px-[11px] bubble:border-transparent">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <HomeLink arrow className={GHOST} />
+        {state === 'gone' ? (
+          <h1 id="profile-title" className="truncate text-[15px] font-semibold leading-[18px]">
+            {name}
+          </h1>
+        ) : (
+          <Person {...props} />
+        )}
+      </div>
+      <div>{editing && <div ref={startRef} className="flex h-[38px] min-w-[164px]" />}</div>
+      <div className="flex items-center justify-end gap-2">
+        <span className={cn('flex shrink-0', mine === undefined && 'invisible')}>
+          <NotificationsBell className={cn(GHOST, '[&>span]:right-[3px] [&>span]:top-[3px] [&>svg]:size-[18px]')} />
+        </span>
+        {editing && <div ref={endRef} className="flex h-9 min-w-[215px] bubble:min-w-[219px] shrink-0 justify-end gap-2" />}
+        {mine && !editing && <EditButton state={state} pending={pending} onEdit={onEdit} focus={edited} />}
+      </div>
+    </div>
+  );
+}

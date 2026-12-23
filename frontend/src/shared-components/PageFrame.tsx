@@ -35,17 +35,18 @@ interface PageFrameProps {
   backTo?: string;
   viewTransition?: boolean;
   phoneBar?: ReactNode;
+  deskBar?: ReactNode;
   children: ReactNode;
 }
 
-export function HomeLink({ reload = false, className, to, viewTransition }: { reload?: boolean; className?: string; to?: string; viewTransition?: boolean }) {
+export function HomeLink({ reload = false, className, to, viewTransition, arrow }: { reload?: boolean; className?: string; to?: string; viewTransition?: boolean; arrow?: boolean }) {
   if (to) return <HomeAnchor to={to} label="back" className={className} viewTransition={viewTransition} />;
-  return reload ? <HomeAnchor to="/" label="home" reload className={className} /> : <BackLink className={className} />;
+  return reload ? <HomeAnchor to="/" label="home" reload className={className} /> : <BackLink className={className} arrow={arrow} />;
 }
 
-function BackLink({ className }: { className?: string }) {
+function BackLink({ className, arrow }: { className?: string; arrow?: boolean }) {
   const back = useBackTarget();
-  return <HomeAnchor to={back.to} label={back.label} onClick={back.onClick} className={className} />;
+  return <HomeAnchor to={back.to} label={back.label} onClick={back.onClick} className={className} arrow={arrow} />;
 }
 
 function HomeAnchor({
@@ -54,7 +55,8 @@ function HomeAnchor({
   reload = false,
   onClick,
   className,
-  viewTransition
+  viewTransition,
+  arrow = false
 }: {
   to: string;
   label: string;
@@ -62,6 +64,7 @@ function HomeAnchor({
   onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
   className?: string;
   viewTransition?: boolean;
+  arrow?: boolean;
 }) {
   return (
     <Link
@@ -75,7 +78,7 @@ function HomeAnchor({
       data-prefetch={reload ? 'off' : undefined}
       className={buttonClassName('secondary', cn('shrink-0', RAIL_BUTTON, className))}
     >
-      <RiArrowLeftSLine aria-hidden size={RAIL_ICON} />
+      {arrow ? <RiArrowLeftLine aria-hidden size={18} /> : <RiArrowLeftSLine aria-hidden size={RAIL_ICON} />}
     </Link>
   );
 }
@@ -233,6 +236,7 @@ export function PageFrame({
   backTo,
   viewTransition,
   phoneBar,
+  deskBar,
   children
 }: PageFrameProps) {
   const titled = Boolean(title || aside);
@@ -331,6 +335,17 @@ export function PageFrame({
           <CallBarSlot className={bleed ? undefined : '-mx-4'} />
         </div>
         {titleEnd && <div className="mb-3">{titleEnd}</div>}
+        {children}
+      </main>
+    );
+  }
+
+  if (deskBar) {
+    return (
+      <main ref={mainRef} className={cn('mx-auto px-5 pb-10 bubble:px-2 [--page-top:calc(var(--title-row,4.5rem)+0.75rem)]', width)}>
+        <header ref={headerRef} className="sticky top-[var(--banner-h,0px)] z-30 -mx-3 mb-3 bg-background pt-2 bubble:mx-0">
+          {deskBar}
+        </header>
         {children}
       </main>
     );
