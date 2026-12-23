@@ -126,6 +126,17 @@ pub(crate) fn with_cookie(mut res: Response, c: &str) -> Response {
 }
 
 const HEALTH_LIMIT: Duration = Duration::from_millis(1500);
+const DB_WAIT: Duration = Duration::from_secs(5);
+
+fn serving_pool(url: &str, connections: u32) -> PgPool {
+    db_pool::options().max_connections(connections).acquire_timeout(DB_WAIT).connect_lazy(url).expect("postgres url")
+}
+
+async fn open_db(url: &str) -> PgPool {
+    let starting = db_pool::options().max_connections(1).connect(url).await.expect("connect to postgres");
+    starting.close().await;
+    serving_pool(url, 4)
+}
 
 async fn health(State(app): State<App>) -> (StatusCode, &'static str) {
     match tokio::time::timeout(HEALTH_LIMIT, sqlx::query("SELECT 1").execute(&app.db)).await {
@@ -289,8 +300,8 @@ async fn main() {
     let audit_path = PathBuf::from(env::var("ADMIN_AUDIT_FILE").unwrap_or_else(|_| "/var/lib/admin-audit/actions.jsonl".into()));
     let rw_url = env::var("ADMIN_RW_DATABASE_URL").expect("ADMIN_RW_DATABASE_URL");
     let groups_per_owner = cap::default_from(env::var("GROUPS_PER_OWNER").ok().as_deref());
-    let db = db_pool::options().max_connections(4).connect(&db_url).await.expect("connect to postgres");
-    let rw = db_pool::options().max_connections(1).connect_lazy(&rw_url).expect("admin_rw url");
+    let db = open_db(&db_url).await;
+    let rw = serving_pool(&rw_url, 1);
     let client = redis::Client::open(redis_url).expect("redis url");
     let redis = ConnectionManager::new(client).await.expect("connect to redis");
     accounts::warm();
@@ -393,7 +404,7 @@ pub(crate) fn test_app() -> (App, PathBuf) {
     let dir = env::temp_dir().join(format!("admin-test-{}", github::random_hex()));
     std::fs::create_dir_all(&dir).unwrap();
     let nowhere = "postgres://pl-nobody@127.0.0.1:1/pl-none";
-    let db = db_pool::options().max_connections(1).connect_lazy(nowhere).unwrap();
+    let db = serving_pool(nowhere, 1);
     let redis = ConnectionManager::new_lazy_with_config(redis::Client::open("redis://127.0.0.1:1").unwrap(), redis::aio::ConnectionManagerConfig::new()).unwrap();
     let kv = github::Kv::memory();
     let login = Login::from_vars(Some(format!("pl-user-{}", &github::random_hex()[..8])), Some(github::random_hex()));
@@ -469,6 +480,17 @@ mod tests {
         let url = env::var("TEST_DATABASE_URL").unwrap();
         let (status, body, _) = ask_health(db_pool::options().max_connections(4).connect_lazy(&url).unwrap()).await;
         assert_eq!((status, body.as_str()), (200, "ok"));
+    }
+
+    #[tokio::test]
+    async fn a_page_gives_up_on_a_gone_database_in_seconds() {
+        let (app, dir) = test_app();
+        let billy = owner(&app).await;
+        let started = Instant::now();
+        let err = user::detail(State(app), billy, axum::extract::Path(uuid::Uuid::nil().to_string())).await.unwrap_err();
+        assert_eq!(err.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
