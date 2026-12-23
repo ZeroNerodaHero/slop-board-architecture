@@ -1256,8 +1256,9 @@ channels never wait for each other. `FOR NO KEY UPDATE`, so a mention does not w
 the top. The channels power, and a member. Every name must be a channel of the server, once;
 a channel not named (one added since the page read the list) keeps its place after the
 named ones. The group's row is held first (`hold_keeps`), so two orders sent at once take turns and the
-later one stands. Then the channels' rows, all of them in uid order before the first is written (`hold_channels`), so a rename at the
-same time waits or is waited for. → `{ order }`, the whole list as it now stands; the `channel_order` fact carries
+later one stands. Then the channels' rows, all of them in uid order before the first is written, as `hold_channels` does, so a rename at the
+same time waits or is waited for. The names sent are matched to uids before the locks, the channels are read again under them and
+written by uid, so a channel renamed in between still moves, and the answer and the fact carry its new name. → `{ order }`, the whole list as it now stands; the `channel_order` fact carries
 the channels each person sees (`tell_order`). 400 for a name that is not a channel or a name twice, 403 without the power.
 
 `async fn edit_channel`: `PUT /api/groups/:group/channels/:channel` `{ name?, about? }`: the channel is called `name`
