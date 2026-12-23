@@ -1,0 +1,422 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { after, afterEach, beforeEach, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import ts from 'typescript';
+
+import type { AboutBlock, AboutPage, BlockKind, Rect } from '../src/infra/about-blocks.ts';
+import { blankBlock, cellPx, gapFor, overlaps, startRows } from '../src/infra/about-blocks.ts';
+
+const NOTHING = '() => null';
+const STUBS: Record<string, string> = {
+  'about/EditorCell.tsx': 'export const EditorCell = ({ b, on, h }) => { globalThis.seen.cells.set(b.id, { b, on }); globalThis.seen.hand = h; return null };',
+  'about/AboutGrid.tsx':
+    'import { createElement } from "react"; export const PHONE_AT = 560; export const useWidth = () => globalThis.seen.wide; export const GridFrame = ({ gridRef, onPointerDown, children }) => { globalThis.seen.gridDown = onPointerDown; return createElement("grid", { ref: gridRef }, children) };',
+  'about/GridParts.tsx': `export const KIND_ICON = {}; export const buzz = () => undefined; export const drawFoot = buzz; export const drawHoverKnock = buzz; export const drawKnock = buzz; export const geoOf = (width, cols, rows) => ({ pitch: width / cols, cell: width / cols, gap: 0, cols, rows }); export const CellCursor = ${NOTHING}; export const Footprint = ${NOTHING}; export const HoverMark = ${NOTHING}; export const MarkerLayer = ${NOTHING}; export const CellPicker = ({ onPick }) => { globalThis.seen.pick = onPick; return null };`,
+  'about/AboutPreview.tsx': 'export const AboutPreview = ({ blocks }) => { globalThis.seen.preview = blocks; return null };',
+  'about/AboutSheet.tsx': 'export const AboutSheet = ({ children }) => children;',
+  'about/AboutSettings.tsx': `export const AboutSettings = ${NOTHING};`,
+  'about/BlockActions.tsx': 'export const BlockActions = ({ onDuplicate }) => { globalThis.seen.duplicate = onDuplicate; return null };',
+  'about/BlockDock.tsx': 'export const BlockDock = ({ onDuplicate }) => { globalThis.seen.duplicate = onDuplicate; return null };',
+  'about/BlockModal.tsx': `export const BlockModal = ${NOTHING};`,
+  'about/BlockView.tsx': `export const BlockView = ${NOTHING};`,
+  'about/PresetParts.tsx': `export const splitSide = (name) => name; export const SplitPublish = ${NOTHING};`,
+  'shared-components/Button.tsx': 'export const buttonClassName = () => ""; export const Button = ({ id, onClick }) => { globalThis.seen.buttons.set(id, onClick); return null };',
+  'shared-components/ConfirmDialog.tsx': `export const ConfirmDialog = ${NOTHING};`,
+  'shared-components/MenuButton.tsx': `export const MenuButton = ${NOTHING};`,
+  'shared-components/NoticeDialog.tsx': `export const NoticeDialog = ${NOTHING}; export const TextNotice = ${NOTHING};`,
+  'shared-components/Tooltip.tsx': `export const Tooltip = ${NOTHING};`
+};
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (!/^\.{1,2}\//.test(specifier) || !context.parentURL?.includes('/src/') || /\.\w+$/.test(specifier)) return next(specifier, context);
+    try {
+      return next(`${specifier}.ts`, context);
+    } catch {
+      return next(`${specifier}.tsx`, context);
+    }
+  },
+  load(url, context, next) {
+    const stub = Object.keys(STUBS).find((end) => url.endsWith(`/${end}`));
+    if (stub) return { format: 'module', source: STUBS[stub]!, shortCircuit: true };
+    if (!url.endsWith('.tsx')) return next(url, context);
+    const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext };
+    return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true };
+  }
+});
+await import('./alias.ts');
+
+type Hand = { startMove: (e: unknown, id: string) => void; keyDown: (e: unknown, b: AboutBlock, on: boolean) => void };
+type Seen = {
+  wide: number;
+  cells: Map<string, { b: AboutBlock; on: boolean }>;
+  buttons: Map<string, () => void>;
+  hand: Hand | null;
+  gridDown: ((e: unknown) => void) | null;
+  pick: ((kind: BlockKind) => void) | null;
+  duplicate: (() => void) | null;
+  preview: AboutBlock[] | null;
+};
+const COLS = 16;
+const GAP = gapFor(COLS);
+const NARROW = 800;
+const ROOMY = 1200;
+const PHONE = 390;
+const WORDS_PX = 200;
+const nothing = () => undefined;
+const seen: Seen = { wide: NARROW, cells: new Map(), buttons: new Map(), hand: null, gridDown: null, pick: null, duplicate: null, preview: null };
+const pitch = () => cellPx(seen.wide, COLS) + GAP;
+const layoutPitch = () => cellPx(seen.wide === PHONE ? NARROW : seen.wide, COLS) + GAP;
+const wordsPx = (b: AboutBlock) => (b.md === 'many words' ? WORDS_PX : 20);
+const rowsNeeded = (b: AboutBlock) => Math.ceil((wordsPx(b) + GAP) / layoutPitch());
+
+const watchers = new Set<() => void>();
+const hears = new Map<string, Set<(e: unknown) => void>>();
+const tell = (type: string, e: Record<string, unknown>) => [...(hears.get(type) ?? [])].forEach((run) => run({ type, preventDefault: nothing, stopPropagation: nothing, target: null, ...e }));
+class Watcher {
+  private readonly run: () => void;
+  constructor(run: () => void) {
+    this.run = run;
+  }
+  observe() {
+    watchers.add(this.run);
+  }
+  unobserve() {}
+  disconnect() {
+    watchers.delete(this.run);
+  }
+}
+class Box {}
+const fitNodes = new Map<string, { style: { height: string }; clientHeight: number; scrollHeight: number }>();
+const fitNode = (id: string) => {
+  const node = fitNodes.get(id) ?? {
+    style: { height: '' },
+    get clientHeight() {
+      return parseFloat(this.style.height) || seen.cells.get(id)!.b.h * layoutPitch() - GAP;
+    },
+    get scrollHeight() {
+      return Math.max(this.clientHeight, wordsPx(seen.cells.get(id)!.b));
+    }
+  };
+  fitNodes.set(id, node);
+  return node;
+};
+const cellNode = (id: string) => ({
+  focus: nothing,
+  scrollIntoView: nothing,
+  getBoundingClientRect: () => {
+    const { b } = seen.cells.get(id)!;
+    return { left: (b.col - 1) * pitch(), top: (b.row - 1) * pitch(), width: b.w * pitch(), height: b.h * pitch() };
+  }
+});
+const nodeOf = (name: string): Record<string, unknown> =>
+  Object.assign(new Box(), {
+    nodeType: 1,
+    nodeName: name.toUpperCase(),
+    tagName: name.toUpperCase(),
+    namespaceURI: 'http://www.w3.org/1999/xhtml',
+    ownerDocument: page,
+    style: { setProperty: nothing, removeProperty: nothing },
+    dataset: {},
+    textContent: '',
+    ...Object.fromEntries(
+      ['focus', 'addEventListener', 'removeEventListener', 'setAttribute', 'removeAttribute', 'appendChild', 'insertBefore', 'removeChild', 'setPointerCapture', 'releasePointerCapture'].map((what) => [what, nothing])
+    ),
+    hasPointerCapture: () => false,
+    matches: () => true,
+    querySelector: (what: string) => {
+      const id = /^\[data-block="([^"]+)"\]/.exec(what)?.[1];
+      if (!id || !seen.cells.has(id)) return null;
+      return what.endsWith('[data-fit]') ? fitNode(id) : cellNode(id);
+    },
+    querySelectorAll: () => [],
+    contains: () => false,
+    hasAttribute: () => false,
+    getBoundingClientRect: () => ({ top: 0, left: 0, width: seen.wide, height: 40 * pitch() })
+  });
+const page: Record<string, unknown> = {
+  nodeType: 9,
+  nodeName: '#document',
+  addEventListener: nothing,
+  removeEventListener: nothing,
+  activeElement: null,
+  createElement: (name: string) => nodeOf(name),
+  createElementNS: (_: string, name: string) => nodeOf(name),
+  createTextNode: () => ({ nodeType: 3, ownerDocument: page }),
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  getElementById: () => null,
+  visibilityState: 'visible'
+};
+Object.assign(page, { documentElement: { ...nodeOf('html'), classList: { toggle: nothing, add: nothing, remove: nothing } }, body: nodeOf('body') });
+const disk = new Map<string, string>();
+Object.assign(globalThis, {
+  seen,
+  window: globalThis,
+  document: page,
+  localStorage: {
+    get length() {
+      return disk.size;
+    },
+    key: (i: number) => [...disk.keys()][i] ?? null,
+    getItem: (key: string) => disk.get(key) ?? null,
+    setItem: (key: string, value: string) => void disk.set(key, value),
+    removeItem: (key: string) => void disk.delete(key)
+  },
+  location: new URL('http://localhost/'),
+  CSS: { escape: (text: string) => text },
+  getComputedStyle: () => ({ overflowY: '' }),
+  HTMLIFrameElement: class {},
+  HTMLElement: Box,
+  Element: Box,
+  MutationObserver: Watcher,
+  ResizeObserver: Watcher,
+  IntersectionObserver: Watcher,
+  matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }),
+  addEventListener: (type: string, run: (e: unknown) => void) => void hears.set(type, (hears.get(type) ?? new Set()).add(run)),
+  removeEventListener: (type: string, run: (e: unknown) => void) => void hears.get(type)?.delete(run),
+  dispatchEvent: nothing,
+  innerWidth: 1280,
+  innerHeight: 4000,
+  scrollY: 0,
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame: nothing
+});
+
+type Sent = { cols: number; blocks: AboutBlock[] };
+let sent: Sent[] = [];
+const says = (body: unknown) => Response.json(body);
+const pageOf = (blocks: AboutBlock[]) => ({ blocks, cols: COLS, pcols: 3, avatar: null, joined: null, followers: 1, socials: { layout: 'row', size: 'medium', links: [] }, changed: false }) as unknown as AboutPage;
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const { pathname } = new URL(String(input instanceof Request ? input.url : input), 'http://localhost/');
+  if (pathname.endsWith('/presets')) return says({ slots: [null, null, null] });
+  if (init?.method !== 'PUT') return says({});
+  const body = JSON.parse(String(init.body)) as Sent;
+  sent.push(body);
+  return says({ ...pageOf(body.blocks), changed: true });
+}) as typeof fetch;
+
+const { Provider } = await import('jotai');
+const { createElement } = await import('react');
+const { flushSync } = await import('react-dom');
+const { createRoot } = await import('react-dom/client');
+const { meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
+const { store } = await import('../src/infra/store.ts');
+const { AboutDesk } = await import('../src/infra/about-desk.ts');
+const { AboutEditor } = await import('../src/shared-components/about/AboutEditor.tsx');
+
+const TALL = { col: 1, row: 1, w: 6, h: 3 };
+const SMALL = { col: 1, row: 12, w: 6, h: 2 };
+const WHOLE_ROW = { col: 1, row: 1, w: COLS, h: 3 };
+const text = (id: string, at: Rect, md: string) => blankBlock('text', { id, ...at, md });
+const tall = (at: Rect = TALL) => text('tall', at, 'many words');
+const small = (at: Rect = SMALL) => text('small', at, 'one');
+
+let desk: InstanceType<typeof AboutDesk>;
+const cleanups: (() => void)[] = [];
+const settle = async () => {
+  for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done));
+};
+const until = async (ready: () => boolean, what: string) => {
+  for (const end = Date.now() + 20_000; !ready() && Date.now() < end; ) await new Promise((done) => setTimeout(done, 10));
+  assert.ok(ready(), `never: ${what}`);
+};
+const act = async (run: () => void) => {
+  flushSync(run);
+  await settle();
+};
+const opened = async (blocks: AboutBlock[], wide = NARROW) => {
+  seen.wide = wide;
+  desk = new AboutDesk('ann', pageOf(blocks), pageOf(blocks));
+  const root = createRoot(nodeOf('div') as unknown as Element);
+  const editor = createElement(AboutEditor, { name: 'ann', desk, meta: pageOf([]) as never, onClose: nothing });
+  cleanups.push(() => flushSync(() => root.unmount()));
+  await act(() => root.render(createElement(Provider, { store }, editor)));
+};
+const widened = (wide: number) =>
+  act(() => {
+    seen.wide = wide;
+    watchers.forEach((run) => run());
+  });
+const key = (id: string, name: string, more: Record<string, unknown> = {}) =>
+  act(() => {
+    const at = {};
+    const { b, on } = seen.cells.get(id)!;
+    seen.hand!.keyDown({ key: name, target: at, currentTarget: at, preventDefault: nothing, stopPropagation: nothing, ...more }, b, on);
+  });
+const mouse = (x: number, y: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, clientX: x, clientY: y, timeStamp: 1, target: null, preventDefault: nothing });
+const middle = (id: string) => {
+  const { b } = seen.cells.get(id)!;
+  return { x: (b.col - 0.5) * pitch(), y: (b.row - 0.5) * pitch() };
+};
+const held = (id: string) => act(() => seen.hand!.startMove(mouse(middle(id).x, middle(id).y), id));
+const dragged = async (id: string, cols: number, rows: number) => {
+  const { x, y } = middle(id);
+  await held(id);
+  await act(() => tell('pointermove', mouse(x + (cols * pitch()) / 2, y + (rows * pitch()) / 2)));
+  await act(() => tell('pointermove', mouse(x + cols * pitch(), y + rows * pitch())));
+  await act(() => tell('pointerup', mouse(x + cols * pitch(), y + rows * pitch())));
+};
+const cellMouse = (col: number, row: number) => ({ ...mouse((col - 0.5) * pitch(), (row - 0.5) * pitch()), currentTarget: { contains: () => false } });
+const pressedCell = async (from: [number, number], to = from) => {
+  await act(() => seen.gridDown!(cellMouse(...from)));
+  if (to !== from) await act(() => tell('pointermove', cellMouse(...to)));
+  await act(() => tell('pointerup', cellMouse(...to)));
+  assert.ok(seen.pick, 'pressing a free cell offers the kinds of block');
+};
+
+const saved = (id: string) => desk.latest.current.find((b) => b.id === id)!;
+const drawn = () => desk.latest.current.map((b) => seen.cells.get(b.id)!.b);
+const drawnAt = (id: string) => seen.cells.get(id)!.b;
+const added = () => desk.latest.current.filter((b) => b.id !== 'tall' && b.id !== 'small');
+const wholeWords = (when: string) => {
+  const all = drawn();
+  all.forEach((b, i) => {
+    assert.ok(b.h >= rowsNeeded(b), `${when}, the words of the ${b.id} block are cut: it is drawn ${b.h} rows and its words need ${rowsNeeded(b)}`);
+    all.slice(i + 1).forEach((c) => assert.ok(!overlaps(b, c), `${when}, the ${b.id} and ${c.id} blocks lie on top of each other`));
+  });
+};
+const savedHeight = async (id: string, h: number, when: string, name = id) => {
+  await until(() => sent.length > 0, 'the change is saved');
+  assert.equal(sent.at(-1)!.blocks.find((b) => b.id === id)!.h, h, `${when}, every visitor gets the ${name} block at the height it is drawn here, not the height it had`);
+};
+const startsTaller = () => {
+  assert.equal(saved('tall').h, 3);
+  assert.ok(drawnAt('tall').h > 3, 'the tall block is drawn taller than it is saved');
+  wholeWords('before anything is pressed');
+};
+
+beforeEach(() => {
+  sent = [];
+  disk.clear();
+  hears.clear();
+  fitNodes.clear();
+  seen.cells.clear();
+  seen.buttons.clear();
+  Object.assign(seen, { hand: null, gridDown: null, pick: null, duplicate: null, preview: null });
+  store.set(meAtom, 'ann');
+  store.set(myIdAtom, 'id-ann');
+});
+afterEach(async () => {
+  cleanups.splice(0).forEach((run) => run());
+  await settle();
+});
+after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref());
+
+for (const [where, wide] of [
+  ['a computer', NARROW],
+  ['a phone', PHONE]
+] as const) {
+  test(`on ${where}, a small block moved up with alt and arrow stops under the words above it`, async () => {
+    await opened([tall(), small()], wide);
+    startsTaller();
+    for (let i = 0; i < SMALL.row; i++) await key('small', 'ArrowUp', { altKey: true });
+    wholeWords('after alt and arrow up');
+    assert.equal(saved('small').row, drawnAt('tall').row + drawnAt('tall').h, 'the small block stops right under the drawn box');
+    await savedHeight('tall', 3, 'after a neighbour moved');
+  });
+}
+
+test('a small block carried by keyboard or mouse is not dropped on words drawn above it', async () => {
+  await opened([tall(), small()]);
+  startsTaller();
+  await key('small', 'm');
+  for (let i = 0; i < SMALL.row - 4; i++) await key('small', 'ArrowUp');
+  await key('small', 'm');
+  wholeWords('after a keyboard drop on the words');
+  await key('small', 'Escape');
+  await dragged('small', 0, 4 - SMALL.row);
+  wholeWords('after a mouse drop on the words');
+  assert.equal(saved('small').row, SMALL.row, 'the small block stays where it was');
+});
+
+test('a block added in a cell beside taller words takes only the free columns', async () => {
+  await opened([tall(), small()]);
+  startsTaller();
+  await pressedCell([10, 4]);
+  await act(() => seen.pick!('text'));
+  assert.equal(added().length, 1, 'a press on a free cell and on text adds nothing');
+  assert.deepEqual([added()[0]!.col, added()[0]!.row, added()[0]!.w], [7, 4, 10]);
+  wholeWords('after adding in a cell');
+});
+
+test('a block is not added on a place that words grew over while the kinds were on screen', async () => {
+  await opened([tall(), small()], ROOMY);
+  assert.equal(drawnAt('tall').h, 3);
+  await pressedCell([1, 5], [4, 5]);
+  await widened(NARROW);
+  startsTaller();
+  assert.ok(drawnAt('tall').h >= 5, 'the words now reach the chosen cells');
+  await act(() => seen.pick!('text'));
+  wholeWords('after adding on cells the words grew over');
+  assert.equal(added().length, 0);
+});
+
+test('a block added at the bottom on a phone lands under the last words', async () => {
+  await opened([tall()], PHONE);
+  startsTaller();
+  await act(() => seen.buttons.get('about-add')!());
+  await act(() => seen.buttons.get('about-pick-text')!());
+  assert.equal(added().length, 1, 'add and text put no block on the page');
+  assert.deepEqual([added()[0]!.row, added()[0]!.h], [drawnAt('tall').h + 1, startRows('text', COLS)]);
+  wholeWords('after adding at the bottom');
+});
+
+test('a duplicate lands under the words of its original and keeps the saved height', async () => {
+  await opened([tall(WHOLE_ROW)]);
+  startsTaller();
+  await act(() => seen.duplicate!());
+  assert.equal(added().length, 1, 'duplicate puts no copy on the page');
+  wholeWords('after a duplicate');
+  await savedHeight(added()[0]!.id, 3, 'after a duplicate', 'new');
+  await savedHeight('tall', 3, 'after a duplicate');
+});
+
+test('a block picked up and dropped with the keyboard keeps its saved height', async () => {
+  await opened([tall(), small()]);
+  startsTaller();
+  await key('tall', 'm');
+  await key('tall', 'ArrowRight');
+  await key('tall', 'm');
+  assert.equal(saved('tall').col, 2);
+  wholeWords('after a keyboard drop');
+  await savedHeight('tall', 3, 'after a keyboard drop');
+});
+
+test('a block dropped with the mouse keeps its saved height', async () => {
+  await opened([tall(), small()]);
+  startsTaller();
+  await dragged('tall', 4, 1);
+  assert.deepEqual([saved('tall').col, saved('tall').row], [5, 2]);
+  wholeWords('after a mouse drop');
+  await savedHeight('tall', 3, 'after a mouse drop');
+});
+
+test('the preview shows the saved boxes, as a visitor gets them', async () => {
+  await opened([tall(), small()]);
+  startsTaller();
+  await act(() => seen.buttons.get('about-preview')!());
+  assert.deepEqual(
+    seen.preview?.map((b) => b.h),
+    [3, 2],
+    'the preview shows a box taller than visitors get'
+  );
+});
+
+test('an undo while a block is held leaves nothing of the change to save', async () => {
+  await opened([tall(), small()]);
+  startsTaller();
+  await held('tall');
+  await until(() => !seen.cells.get('tall')!.on, 'a block held with the mouse lifts');
+  await key('tall', 'ArrowRight', { altKey: true, shiftKey: true });
+  assert.equal(saved('tall').w, 7);
+  await act(() => tell('keydown', { key: 'z', ctrlKey: true }));
+  assert.equal(saved('tall').w, 6);
+  await act(() => tell('pointerup', mouse(middle('tall').x, middle('tall').y)));
+  assert.equal(saved('tall').h, 3, 'letting go after an undo makes the block taller for every visitor');
+  assert.deepEqual([desk.past.length, desk.future.length], [0, 1], 'undo is still lit, or redo is gone, after everything was undone');
+  wholeWords('after an undo');
+});
