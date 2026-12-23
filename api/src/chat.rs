@@ -1492,6 +1492,11 @@ local left = {}
 local free = true
 for i, key in ipairs(KEYS) do
   left[i] = redis.call('PTTL', key)
+  local most = tonumber(ARGV[i])
+  if left[i] > most then
+    redis.call('PEXPIRE', key, most)
+    left[i] = most
+  end
   if left[i] > 0 then free = false end
 end
 if free then
@@ -5346,5 +5351,84 @@ mod tests {
         let spent: bool = r.exists(&role.0).await.unwrap();
         assert!(!spent, "a refused line spends nothing");
         let _: () = r.del(&channel.0).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_shorter_cooldown_cuts_the_wait() {
+        let redis = crate::connect_redis(&std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into())).await;
+        let run = Uuid::from_u128(rand::random());
+        let role_key = format!("cd:t:{run}");
+        let channel_key = format!("cdc:t/c:{run}");
+        let set = |role: i64, channel: i64| -> Cooldowns { vec![(role_key.clone(), role, COOLDOWN), (channel_key.clone(), channel, CHANNEL_COOLDOWN)] };
+        let mut r = redis.clone();
+        spend_cooldowns(&redis, "t/c", &set(600_000, 500_000)).await.ok().unwrap();
+
+        let both = spend_cooldowns(&redis, "t/c", &set(600_000, 5_000)).await;
+        let channel_left: i64 = r.pttl(&channel_key).await.unwrap();
+        let role_left: i64 = r.pttl(&role_key).await.unwrap();
+        let shorter = spend_cooldowns(&redis, "t/c", &set(4_000, 5_000)).await;
+        let role_cut: i64 = r.pttl(&role_key).await.unwrap();
+        let longer = spend_cooldowns(&redis, "t/c", &set(600_000, 600_000)).await;
+        let _: () = r.del(&[&role_key, &channel_key]).await.unwrap();
+
+        assert!(matches!(both, Err(Refused::Wait(COOLDOWN, ms)) if ms > 500_000 && ms <= 600_000), "the role's wait is as it was");
+        assert!(channel_left > 0 && channel_left <= 5_000, "channel: {channel_left} ms left of 5000");
+        assert!(role_left > 500_000 && role_left <= 600_000, "role: {role_left} ms left of 600000");
+        assert!(matches!(shorter, Err(Refused::Wait(_, ms)) if ms <= 5_000));
+        assert!(role_cut > 0 && role_cut <= 4_000, "role: {role_cut} ms left of 4000");
+        assert!(matches!(longer, Err(Refused::Wait(_, ms)) if ms <= 5_000), "a longer setting starts with the next line");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_line_waits_no_longer_than_the_cooldown_set_now() {
+        use serde_json::json;
+
+        let rig = rig().await;
+        let (room, server) = talk_room(&rig.pool, "sc").await;
+        let (ann, ann_cookie) = talker(&rig.pool, &server, "scann").await;
+        let (bob, bob_cookie) = talker(&rig.pool, &server, "scbob").await;
+        let (cat, cat_cookie) = talker(&rig.pool, &server, "sccat").await;
+        let role: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms, cooldown) VALUES ($1, 'slow', '#5865f2', 0, 600) RETURNING id")
+            .bind(&server)
+            .fetch_one(&rig.pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO role_members (role_id, user_id) VALUES ($1, $2)").bind(role).bind(ann).execute(&rig.pool).await.unwrap();
+        let channel_set = |secs: i32| sqlx::query("UPDATE channels SET cooldown = $2 WHERE server = $1").bind(&server).bind(secs).execute(&rig.pool);
+        let role_set = |secs: i32| sqlx::query("UPDATE roles SET cooldown = $2 WHERE id = $1").bind(role).bind(secs).execute(&rig.pool);
+        let say = |cookie: &str, text: &str| {
+            let (cookie, line) = (cookie.to_owned(), json!({ "type": "say", "text": text }));
+            let (rig, room) = (&rig, &room);
+            async move { rt_ask(rig, room, &cookie, line).await }
+        };
+
+        let by_role = say(&ann_cookie, "first").await;
+        let role_long = say(&ann_cookie, "second").await;
+        role_set(5).await.unwrap();
+        let role_short = say(&ann_cookie, "third").await;
+        channel_set(600).await.unwrap();
+        let by_channel = say(&bob_cookie, "first").await;
+        let before_off = say(&cat_cookie, "first").await;
+        let channel_long = say(&bob_cookie, "second").await;
+        channel_set(5).await.unwrap();
+        let channel_short = say(&bob_cookie, "third").await;
+        channel_set(0).await.unwrap();
+        let channel_off = say(&cat_cookie, "second").await;
+
+        let _: () = rig.redis.clone().del(&[room_key(&room), format!("cd:{server}:{ann}"), format!("cdc:{room}:{bob}"), format!("cdc:{room}:{cat}")]).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&rig.pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![ann, bob, cat]).execute(&rig.pool).await.unwrap();
+
+        for taken in [&by_role, &by_channel, &before_off, &channel_off] {
+            assert_eq!(taken["type"], "ack", "{taken}");
+        }
+        for (words, long, short) in [(COOLDOWN, &role_long, &role_short), (CHANNEL_COOLDOWN, &channel_long, &channel_short)] {
+            assert_eq!((&long["type"], &long["error"]), (&json!("nack"), &json!(words)), "{long}");
+            assert_eq!((&short["type"], &short["error"]), (&json!("nack"), &json!(words)), "{short}");
+            assert!(long["wait"].as_u64().unwrap() > 500_000, "{long}");
+            assert!(short["wait"].as_u64().unwrap() <= 5_000, "set to 5 s: {short}");
+        }
     }
 }
