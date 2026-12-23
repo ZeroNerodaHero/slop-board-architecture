@@ -1150,7 +1150,13 @@ export function FriendChat() {
 
   useLayoutEffect(() => {
     const el = log.current;
-    if (!el) return;
+    if (!el) {
+      shownThread.current = undefined;
+      prepending.current = false;
+      sentJump.current.clear();
+      return;
+    }
+    if (shownThread.current !== name) prepending.current = false;
     const oldest = lines[0]?.id;
     const older = shownThread.current === name && oldestShown.current !== undefined && oldest !== undefined && oldest < oldestShown.current;
     for (const peer of sentJump.current) if (peer !== name) sentJump.current.delete(peer);
