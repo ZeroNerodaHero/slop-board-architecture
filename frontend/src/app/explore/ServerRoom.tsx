@@ -70,7 +70,7 @@ import {
   type PinnedLine,
   VOICE_CHANNEL_CAP
 } from '@/infra/api';
-import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { accountAtom, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, serverChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
@@ -601,6 +601,7 @@ function RoomSkeleton() {
 export function ServerPage({ server }: { server: string }) {
   const params = useParams<{ server: string; channel?: string }>();
   const me = useAtomValue(meAtom);
+  const account = useAtomValue(accountAtom);
   const room = useAtomValue(roomAtom);
   const home = homeChannel(room?.name === server ? room.channels : undefined);
   const channel = params.channel === undefined ? home : cleanName(params.channel);
@@ -654,7 +655,7 @@ export function ServerPage({ server }: { server: string }) {
     if (!ok || me === undefined) return;
     enterRoom(server);
     return () => leaveRoom();
-  }, [ok, server, me]);
+  }, [ok, server, account]);
 
   useLayoutEffect(() => {
     if (!renamed) return;

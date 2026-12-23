@@ -248,6 +248,13 @@ private reads (`private-read.ts`) wait. The groups page follows the account the 
 message keys only while they are its own account's (`wipe(owner)`), so one that wakes late leaves
 the next account's alone.
 
+A new name is not a new account. `accountAtom` in `auth-atoms.ts` counts account changes only: it moves when
+someone signs in, signs out or another account answers, and stays put when the same account is renamed, here or in
+another tab. The group page and the recorder follow it, so a rename keeps the open group, the words typed and a voice
+message half recorded, while another account starts afresh. A tab takes the new name from the `renamed` event itself, so
+a failed `/api/me` right after it never looks like a sign-out. The open group is asked for again behind the page
+(`onOwnRename`).
+
 ## `shield/lock-mark.ts`
 
 Tells this browser's other tabs that private messages were locked or opened again. The mark in

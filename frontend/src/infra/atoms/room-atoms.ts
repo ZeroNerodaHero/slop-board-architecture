@@ -4,7 +4,7 @@ import { selectAtom } from 'jotai/utils';
 
 import { api, type Channel, type GroupMember, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, onOwnRename } from '@/infra/atoms/auth-atoms';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
 import { type ChatLine, findServerChat, serverChat, warmServerChat } from '@/infra/atoms/chat-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
@@ -292,6 +292,13 @@ async function loadRoom(): Promise<void> {
 export function reloadLines(): void {
   if (open) void loadLines();
 }
+
+onOwnRename(() => {
+  if (!open) return;
+  for (const load of loads) load.crossed = true;
+  void loadRoom();
+  void loadLines();
+});
 
 function reconcileChannels(server: string, was: Channel[], now: Channel[]): void {
   const had = new Set(was.map((c) => c.name));

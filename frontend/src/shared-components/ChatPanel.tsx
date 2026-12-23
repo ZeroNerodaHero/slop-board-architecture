@@ -18,7 +18,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
-import { meAtom, onViewerChange, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { accountAtom, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { CHAT_TIER, type ChatLine, type ChatRoom, chars, MAX_CHAT_CHARS, MAX_CHAT_IMAGES, serverChat } from '@/infra/atoms/chat-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { roleColorsAtom } from '@/infra/atoms/room-atoms';
@@ -1051,6 +1051,7 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
   const canSend = useAtomValue(room.canSendAtom);
   const me = useAtomValue(meAtom);
+  const account = useAtomValue(accountAtom);
   const results = useAtomValue(room.resultsAtom);
   const resultsFor = useAtomValue(room.resultsForAtom);
   const paused = useAtomValue(room.pausedAtom);
@@ -1094,10 +1095,10 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
   useEffect(() => room.showChannel(channel), [room, channel]);
 
   const { cancel } = recorder;
-  useEffect(() => onViewerChange(cancel), [cancel]);
+  useEffect(() => store.sub(accountAtom, cancel), [cancel]);
 
   function sendVoice(clip: RecordedClip) {
-    if (store.get(meAtom) !== me || store.get(room.channelAtom) !== shown) return false;
+    if (store.get(accountAtom) !== account || store.get(room.channelAtom) !== shown) return false;
     room.attach.addVoice(clip.blob, clip.durationMs, clip.peaks);
     void room.send();
     return true;

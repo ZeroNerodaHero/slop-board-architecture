@@ -1,7 +1,7 @@
 import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
 import { api, type GroupBadge, messageOf, type PinnedLine } from '@/infra/api';
-import { meAtom, openAuthDialog, signOutIfGone } from '@/infra/atoms/auth-atoms';
+import { accountAtom, meAtom, openAuthDialog, signOutIfGone } from '@/infra/atoms/auth-atoms';
 import { shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { chatErrorAction } from '@/infra/session-check';
 import { encodeEmotes, tokensAsTyped } from '@/infra/emotes';
@@ -265,6 +265,7 @@ export class ChatRoom {
 
   private joins = new Set<symbol>();
   private me: string | null | undefined = null;
+  private account = 0;
   private rt: RtHold | null = null;
   private leaving: ReturnType<typeof setTimeout> | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -369,10 +370,14 @@ export class ChatRoom {
   open() {
     const me = store.get(meAtom);
     if (this.rt && (me === undefined || me === this.me)) return;
-    if ((this.pressed ?? this.back)?.who !== me) this.unbox();
+    if ((this.pressed ?? this.back)?.who !== me && !this.onlyRenamed()) this.unbox();
     this.hangUp();
     this.bucket = { tokens: CHAT_TIER.burst, at: Date.now() };
     this.connect();
+  }
+
+  private onlyRenamed(): boolean {
+    return typeof this.me === 'string' && this.account === store.get(accountAtom) && !this.pressed && !this.back;
   }
 
   reconnect() {
@@ -1009,7 +1014,7 @@ export class ChatRoom {
     }
     const topic = this.every;
     if (this.me !== known) {
-      this.unbox();
+      if (!this.onlyRenamed()) this.unbox();
       this.unpark(null);
       this.since = nextTurn();
       const pending = store.get(this.pendingAtom);
@@ -1017,6 +1022,7 @@ export class ChatRoom {
     }
     if (!isWriter(store.get(this.waitsAtom), known)) store.set(this.waitsAtom, NO_WAITS);
     this.me = known;
+    this.account = store.get(accountAtom);
     store.set(this.phaseAtom, 'connecting');
     rtPerfBegin(topic, 'mount');
     const rt: RtHold = { topic, release: acquireTopic(topic), offs: [], synced: false };
