@@ -7,6 +7,7 @@ use axum::body::Bytes;
 use axum::http::StatusCode;
 use futures_util::future::{BoxFuture, FutureExt, Shared, WeakShared};
 use tokio::sync::{AcquireError, Semaphore, SemaphorePermit};
+use tokio::task::JoinError;
 
 use crate::ApiError;
 
@@ -37,11 +38,19 @@ fn busy() -> ApiError {
     ApiError::new(StatusCode::SERVICE_UNAVAILABLE, BUSY)
 }
 
-async fn encode<T: Send + 'static>(places: impl Send + 'static, body: Bytes, make: impl FnOnce(&[u8]) -> T + Send + 'static) -> Result<T, ApiError> {
+pub(crate) async fn holding<T: Send + 'static>(place: impl Send + 'static, make: impl FnOnce() -> T + Send + 'static) -> Result<T, JoinError> {
     tokio::task::spawn_blocking(move || {
+        let made = make();
+        drop(place);
+        made
+    })
+    .await
+}
+
+async fn encode<T: Send + 'static>(places: impl Send + 'static, body: Bytes, make: impl FnOnce(&[u8]) -> T + Send + 'static) -> Result<T, ApiError> {
+    holding(places, move || {
         let made = make(&body);
         drop(body);
-        drop(places);
         made
     })
     .await
@@ -174,6 +183,24 @@ pub(crate) mod tests {
         for _ in 0..20 {
             yield_now().await;
         }
+    }
+
+    #[tokio::test]
+    async fn a_job_whose_caller_left_keeps_its_place_until_it_is_done() {
+        let places: &'static Semaphore = Box::leak(Box::new(Semaphore::new(1)));
+        let (go, held) = mpsc::channel::<()>();
+        let (begun, started) = tokio::sync::oneshot::channel();
+        let place = places.acquire().await.unwrap();
+        let caller = tokio::spawn(holding(place, move || {
+            let _ = begun.send(());
+            held.recv().is_ok()
+        }));
+        started.await.unwrap();
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+        assert_eq!(places.available_permits(), 0, "the job still runs");
+        go.send(()).unwrap();
+        let _next = tokio::time::timeout(SOON, places.acquire()).await.expect("the place comes back").unwrap();
     }
 
     #[tokio::test]

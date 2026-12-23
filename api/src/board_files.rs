@@ -184,8 +184,8 @@ fn pdf_prepare(bytes: &[u8], render_frames: bool) -> Result<PdfReady, PdfFault> 
 
 async fn pdf_ready(body: Bytes, render_frames: bool) -> Result<PdfReady, ApiError> {
     let down = || boards::coded(StatusCode::SERVICE_UNAVAILABLE, PDF_CHECKS_DOWN, "file_checks_down");
-    let _job = PDF_JOBS.acquire().await.map_err(|_| down())?;
-    match tokio::task::spawn_blocking(move || pdf_prepare(&body, render_frames)).await {
+    let job = PDF_JOBS.acquire().await.map_err(|_| down())?;
+    match crate::encoding::holding(job, move || pdf_prepare(&body, render_frames)).await {
         Ok(Ok(ready)) => Ok(ready),
         Ok(Err(PdfFault::Refused(why))) => Err(boards::coded(StatusCode::BAD_REQUEST, why, "bad_file")),
         Ok(Err(PdfFault::Unavailable(why))) => {

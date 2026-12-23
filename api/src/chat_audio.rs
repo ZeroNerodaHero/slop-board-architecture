@@ -133,9 +133,9 @@ pub(crate) async fn ingest(s: &AppState, label: &str, rate_key: Option<&str>, bo
         crate::auth::limit(s, rate_key, RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
     }
     let ready = {
-        let _job = JOBS.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
+        let job = JOBS.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
         let mime = probe.mime;
-        match tokio::task::spawn_blocking(move || prepare(&body, mime)).await {
+        match crate::encoding::holding(job, move || prepare(&body, mime)).await {
             Ok(ready) => ready,
             Err(e) => Err(Failed::Broken(format!("the ffmpeg thread: {e}"))),
         }
