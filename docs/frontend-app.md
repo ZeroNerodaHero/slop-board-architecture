@@ -191,7 +191,8 @@ a file dropped on the board. A native `<dialog>` (a bottom sheet on phones). Fro
 880px wide and split in two: subject, post, the media tray with its four buttons (add image, add
 file, record voice, clear media) and post as on the left; a live op card on the right
 (`thread-preview.tsx`). Under 1024px it is one column with no preview, 520px wide or the phone
-sheet.
+sheet. `BoardStage` draws it beside the page,
+so it stays open, with its words, files and cursor, when the window crosses the phone width.
 
 What is typed is a draft from the press of start thread, not only from the 600ms autosave. The open
 box does not list that early copy, so nothing on screen changes. Closing the box while it sends

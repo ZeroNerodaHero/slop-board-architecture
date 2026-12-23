@@ -74,7 +74,7 @@ import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
-import { backTo, type Place, placeIn } from '@/infra/keep-place';
+import { backTo, type LineSpot, lineSpotIn, type Place, placeIn, showLineSpot } from '@/infra/keep-place';
 import { forgetScroll, keepFocus, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf } from '@/infra/rt/wire';
 import { store } from '@/infra/store';
@@ -541,6 +541,8 @@ const OLDER_PX = 900;
 const AIM_MS = 1300;
 const STALL_MS = 100;
 const CUT_FRAMES = 6;
+const CALM_FRAMES = 6;
+const ROWS = '[data-testid="virtuoso-item-list"]';
 
 interface RowCtx {
   room: ChatRoom;
@@ -657,13 +659,22 @@ const ChatLog = memo(function ChatLog({
   const vref = useRef<VirtuosoHandle | null>(null);
   const scroller = useRef<HTMLElement | null>(null);
   const resizer = useRef<ResizeObserver | null>(null);
-  const following = useRef(true);
+  const [back] = useState(() => {
+    const spot = room.lineSpot();
+    const index = spot ? lines.findIndex((l) => l.id === spot.id) : -1;
+    return spot && index >= 0 ? { index, spot } : null;
+  });
+  const following = useRef(!back);
+  const shown = useRef(lines);
+  const wide = useRef(0);
+  const settled = useRef<number | null>(null);
   const gliding = useRef(false);
   const glideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unhook = useRef<(() => void) | null>(null);
   const aim = useRef<string | null>(null);
   const aimTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const landing = useRef(0);
+  const landing = useRef(back ? -1 : 0);
+  const unplace = useRef<(() => void) | null>(null);
   const kept = useRef<Place | null>(null);
   const lastTop = useRef(0);
   const snapFrame = useRef(0);
@@ -710,9 +721,73 @@ const ChatLog = memo(function ChatLog({
     if (!touch || !el || following.current || gliding.current || landing.current) return;
     if (el.scrollHeight - el.scrollTop - el.clientHeight > FOLLOW_PX) return;
     following.current = true;
+    room.keepSpot(null);
     room.setFollowing(true);
     toBottom();
   }, [touch, room, toBottom]);
+
+  const loadOlder = useCallback(() => {
+    if (!aim.current && !landing.current) void room.loadOlder();
+  }, [room]);
+
+  const stopLanding = useCallback(() => {
+    cancelAnimationFrame(landing.current);
+    landing.current = 0;
+    unplace.current?.();
+    unplace.current = null;
+  }, []);
+
+  const noteSpot = useCallback(() => {
+    const el = scroller.current;
+    const list = el?.querySelector(ROWS);
+    if (!el || !list || following.current || landing.current || el.clientWidth !== wide.current) return;
+    if (room.lineSpot() && el.scrollTop === settled.current) return;
+    settled.current = null;
+    const spot = lineSpotIn(el, list);
+    if (spot) room.keepSpot(spot);
+  }, [room]);
+
+  const goBackTo = useCallback(
+    (place: LineSpot, drawnAnew: boolean) => {
+      const el = scroller.current;
+      if (!el) return;
+      stopLanding();
+      stopGlide();
+      forgetScroll(el);
+      following.current = false;
+      const until = performance.now() + AIM_MS;
+      let calm = 0;
+      let lost = 0;
+      const put = () => !userScrolling(el) && showLineSpot(el, place);
+      const list = el.querySelector(ROWS);
+      if (drawnAnew && list) {
+        const seen = new ResizeObserver(put);
+        seen.observe(list);
+        unplace.current = () => seen.disconnect();
+      }
+      const look = () => {
+        const was = el.scrollTop;
+        if (put()) calm = Math.abs(el.scrollTop - was) < 1 ? calm + 1 : 0;
+        else if (++lost % CALM_FRAMES === 0) {
+          const index = shown.current.findIndex((l) => l.id === place.id);
+          if (index >= 0) vref.current?.scrollToIndex({ index, align: 'start' });
+        }
+        if (calm < CALM_FRAMES && !userScrolling(el) && performance.now() < until) {
+          landing.current = requestAnimationFrame(look);
+          return;
+        }
+        stopLanding();
+        const near = el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX;
+        following.current = near;
+        room.setFollowing(near);
+        if (near) toBottom();
+        else if (el.scrollTop < OLDER_PX) loadOlder();
+        settled.current = el.scrollTop;
+      };
+      landing.current = requestAnimationFrame(look);
+    },
+    [room, stopLanding, stopGlide, toBottom, loadOlder]
+  );
 
   useEffect(() => {
     const view = window.visualViewport;
@@ -739,7 +814,13 @@ const ChatLog = memo(function ChatLog({
       unhook.current?.();
       unhook.current = null;
       if (!el) return;
+      wide.current = el.clientWidth;
       resizer.current = new ResizeObserver((seen) => {
+        if (el.clientWidth !== wide.current) {
+          wide.current = el.clientWidth;
+          const spot = room.lineSpot();
+          if (spot) goBackTo(spot, false);
+        }
         if (following.current && !gliding.current && !userScrolling(el)) el.scrollTop = el.scrollHeight;
         if (seen.some((s) => s.target === el)) {
           repin();
@@ -747,7 +828,7 @@ const ChatLog = memo(function ChatLog({
         }
       });
       resizer.current.observe(el);
-      const rows = el.querySelector('[data-testid="virtuoso-item-list"]');
+      const rows = el.querySelector(ROWS);
       if (rows) resizer.current.observe(rows);
       const grab = () => {
         if (!gliding.current) return;
@@ -772,6 +853,7 @@ const ChatLog = memo(function ChatLog({
           const slip = off && held;
           held = !off;
           if (slip && following.current && !gliding.current && !userScrolling(el)) el.scrollTop = el.scrollHeight;
+          noteSpot();
         });
       };
       el.addEventListener('wheel', grab, { passive: true });
@@ -780,6 +862,7 @@ const ChatLog = memo(function ChatLog({
       el.addEventListener('pointerdown', grab);
       el.addEventListener('scroll', hold, { passive: true });
       const unwatch = watchScrollIntent(el, () => following.current);
+      if (landing.current < 0 && back) goBackTo(back.spot, true);
       unhook.current = () => {
         unwatch();
         el.removeEventListener('scroll', hold);
@@ -790,14 +873,10 @@ const ChatLog = memo(function ChatLog({
         el.removeEventListener('pointerdown', grab);
       };
     },
-    [repin, settle, stopGlide, room]
+    [repin, settle, stopGlide, room, goBackTo, noteSpot, back]
   );
 
   const scrollerRef = useCallback((el: HTMLElement | Window | null) => setScroller(el instanceof HTMLElement ? el : null), [setScroller]);
-
-  const loadOlder = useCallback(() => {
-    if (!aim.current) void room.loadOlder();
-  }, [room]);
 
   const aimAt = useCallback(
     (id: string) => {
@@ -810,11 +889,6 @@ const ChatLog = memo(function ChatLog({
     },
     [loadOlder]
   );
-
-  const stopLanding = useCallback(() => {
-    cancelAnimationFrame(landing.current);
-    landing.current = 0;
-  }, []);
 
   const land = useCallback(
     (id: string) => {
@@ -834,11 +908,13 @@ const ChatLog = memo(function ChatLog({
           if (el) forgetScroll(el);
         }
         following.current = near;
+        if (near) room.keepSpot(null);
+        else noteSpot();
         room.setFollowing(near);
       };
       look();
     },
-    [room, stopLanding]
+    [room, stopLanding, noteSpot]
   );
 
   const onScroll = useCallback(
@@ -851,14 +927,20 @@ const ChatLog = memo(function ChatLog({
         following.current = false;
         room.setFollowing(false);
       }
+      noteSpot();
     },
-    [room, loadOlder]
+    [room, loadOlder, noteSpot]
   );
 
   useLayoutEffect(() => {
+    if (following.current && lines.at(-1)?.id !== shown.current.at(-1)?.id) room.keepSpot(null);
+    shown.current = lines;
+  }, [lines, room]);
+
+  useLayoutEffect(() => {
     const el = scroller.current;
-    const list = el?.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]');
-    if (!pre.restore || !el || !list || following.current || aim.current) return;
+    const list = el?.querySelector<HTMLElement>(ROWS);
+    if (!pre.restore || !el || !list || following.current || aim.current || landing.current) return;
     const edge = el.getBoundingClientRect().top;
     const row = [...list.querySelectorAll('[data-id]')].find((one) => one.getBoundingClientRect().top >= edge);
     if (!row) return;
@@ -921,7 +1003,7 @@ const ChatLog = memo(function ChatLog({
   useInsertionEffect(() => {
     const el = scroller.current;
     if (!pre.cut || !el || following.current || aim.current) return;
-    const list = el.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]');
+    const list = el.querySelector<HTMLElement>(ROWS);
     if (!list) return;
     const place = placeIn(el);
     let left = CUT_FRAMES;
@@ -948,6 +1030,7 @@ const ChatLog = memo(function ChatLog({
     if (!v || !plan) return;
     if (plan === 'bottom' || plan === 'smooth') {
       aim.current = null;
+      room.keepSpot(null);
       stopLanding();
     }
     if (plan === 'bottom') {
@@ -975,6 +1058,7 @@ const ChatLog = memo(function ChatLog({
         following.current = false;
         v.scrollToIndex({ index: idx, align: 'center' });
         if (plan !== 'keep') {
+          room.keepSpot(null);
           aimAt(id);
           land(id);
         }
@@ -1001,7 +1085,7 @@ const ChatLog = memo(function ChatLog({
       style={{ height: '100%' }}
       data={lines as ChatLine[]}
       firstItemIndex={pre.index}
-      initialTopMostItemIndex={{ index: Math.max(0, lines.length - 1), align: 'end' }}
+      initialTopMostItemIndex={back ? { index: back.index, align: 'start' } : { index: Math.max(0, lines.length - 1), align: 'end' }}
       followOutput={false}
       atBottomThreshold={FOLLOW_PX}
       atBottomStateChange={(atBottom) => {
@@ -1011,6 +1095,7 @@ const ChatLog = memo(function ChatLog({
         }
         if (landing.current) return;
         stopGlide();
+        if (!following.current) room.keepSpot(null);
         following.current = true;
         room.setFollowing(true);
       }}

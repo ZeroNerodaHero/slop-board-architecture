@@ -1,10 +1,12 @@
 import { RiArrowDownSLine } from '@remixicon/react'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { Navigate, useLocation, useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
 import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
+import { NewThreadDialog } from '@/app/board/compose'
 import { useArchive, useBoardEvents, useListedBoard, useThreadPosts, useThreads } from '@/app/board/data'
+import { resumeWaiting } from '@/app/board/drafts'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
@@ -28,6 +30,7 @@ export function BoardStage() {
   const mobile = useIsMobile()
   const location = useLocation()
   const [listOpen, setListOpen] = useState(false)
+  const [composing, setComposing] = useState<{ board: string; file: File | null } | null>(null)
   const listed = useListedBoard(slug)
   const { filters, ready } = useFilters()
   const prefs = useViewPrefs()
@@ -38,6 +41,12 @@ export function BoardStage() {
   const subject = posts.thread?.subject
   useBoardEvents(slug, thread)
   const board = listed.board ?? posts.board ?? archived.board
+  const listReady = ready && (archive ? archived.settled : active.settled)
+  const listShown = !!board && (mobile ? !open : open || listReady)
+  const resuming = listShown && !(mobile && archive) && resumeWaiting(slug)
+  if (resuming && composing?.board !== slug) setComposing({ board: slug, file: null })
+  else if (composing && mobile && open) setComposing(null)
+  else if (composing && composing.board !== slug) setComposing(mobile || !listShown ? null : { ...composing, board: slug })
   const lead = open ? subject : archive ? 'archive' : null
   useTabTitle(board ? (lead ? `${lead} · /${board.title}/` : `/${board.title}/`) : null)
   const listFailure = active.failure ?? archived.failure
@@ -81,13 +90,20 @@ export function BoardStage() {
       }}
     />
   )
+  const withComposer = (page: ReactNode) => (
+    <>
+      {page}
+      {board && composing?.board === slug && (
+        <NewThreadDialog key={slug} board={slug} boardTitle={board.title} postMax={board.postMax ?? 2000} initialFile={composing.file} onClose={() => setComposing(null)} />
+      )}
+    </>
+  )
   if (mobile) {
     const card = active.cards.find((item) => item.slug === thread) ?? null
-    const listReady = ready && (archive ? archived.settled : active.settled)
-    return (
+    return withComposer(
       <PageFrame
         titleId={titleId}
-        phoneBar={open ? <PhoneThreadBar board={board} slug={slug} card={card} /> : <PhoneBoardBar key={slug} board={board} archive={archive} />}
+        phoneBar={open ? <PhoneThreadBar board={board} slug={slug} card={card} /> : <PhoneBoardBar key={slug} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
       >
         <div className={PHONE_STAGE}>
           {open && board ? (
@@ -115,8 +131,8 @@ export function BoardStage() {
       </PageFrame>
     )
   }
-  if (!board || (!open && !(ready && (archive ? archived.settled : active.settled)))) {
-    return (
+  if (!board || (!open && !listReady)) {
+    return withComposer(
       <>
         <BoardSkeleton title={title} titleId={titleId} open={open} archive={archive} mobile={mobile} />
         {failure && (
@@ -142,7 +158,7 @@ export function BoardStage() {
     ),
     prefs
   )
-  return (
+  return withComposer(
     <PageFrame
       wide
       shell
@@ -157,6 +173,7 @@ export function BoardStage() {
           archivedPage={archive}
           open={open && !mobile}
           tuck={open && mobile}
+          onCompose={(file) => setComposing({ board: slug, file })}
           tools={open ? undefined : <ViewMenu archived={archive} shown={cards.length} total={total} />}
         >
           <ThreadSidebar

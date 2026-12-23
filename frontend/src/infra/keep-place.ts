@@ -18,19 +18,26 @@ export function backTo(el: HTMLElement, place: Place): void {
 
 export type Spot = { id: number; into: number; below: number };
 
-export function spotIn(el: HTMLElement): Spot | null {
-  const edge = el.getBoundingClientRect().top;
-  const rows = el.children;
+function rowsBelow(rows: HTMLCollection, edge: number): Element[] {
   let [from, to] = [0, rows.length];
   while (from < to) {
     const mid = (from + to) >> 1;
     if (rows[mid]!.getBoundingClientRect().bottom > edge + 1) to = mid;
     else from = mid + 1;
   }
-  for (const row of [...rows].slice(from)) {
+  return [...rows].slice(from);
+}
+
+function partShown(row: Element, edge: number): { into: number; below: number } {
+  const { top, height } = row.getBoundingClientRect();
+  return { into: height > 0 ? Math.max(0, edge - top) / height : 0, below: Math.max(0, top - edge) };
+}
+
+export function spotIn(el: HTMLElement): Spot | null {
+  const edge = el.getBoundingClientRect().top;
+  for (const row of rowsBelow(el.children, edge)) {
     if (!(row instanceof HTMLElement) || !row.dataset.id) continue;
-    const { top, height } = row.getBoundingClientRect();
-    return { id: Number(row.dataset.id), into: height > 0 ? Math.max(0, edge - top) / height : 0, below: Math.max(0, top - edge) };
+    return { id: Number(row.dataset.id), ...partShown(row, edge) };
   }
   return null;
 }
@@ -41,5 +48,25 @@ export function showSpot(el: HTMLElement, { id, into, below }: Spot): boolean {
   const { top, height } = row.getBoundingClientRect();
   const same = Number(row.dataset.id) === id;
   el.scrollTop += top - el.getBoundingClientRect().top + (same ? into * height - below : 0);
+  return true;
+}
+
+export type LineSpot = { id: string; into: number; below: number };
+
+export function lineSpotIn(el: HTMLElement, list: Element): LineSpot | null {
+  const edge = el.getBoundingClientRect().top;
+  for (const item of rowsBelow(list.children, edge)) {
+    const row = item.querySelector<HTMLElement>('[data-id]');
+    if (row?.dataset.id) return { id: row.dataset.id, ...partShown(row, edge) };
+  }
+  return null;
+}
+
+export function showLineSpot(el: HTMLElement, { id, into, below }: LineSpot): boolean {
+  const row = el.querySelector(`[data-id="${CSS.escape(id)}"]`);
+  if (!row) return false;
+  const { top, height } = row.getBoundingClientRect();
+  const off = top - el.getBoundingClientRect().top + into * height - below;
+  if (Math.abs(off) > 0.5) el.scrollTop += off;
   return true;
 }

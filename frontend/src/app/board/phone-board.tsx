@@ -1,12 +1,10 @@
 import { RiLockLine, RiPushpinLine } from '@remixicon/react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
 import { NoThreads, OpText } from '@/app/board/catalog'
 import { Ago } from '@/app/board/clock'
-import { NewThreadDialog } from '@/app/board/compose'
 import { boardColor } from '@/app/board/data'
-import { resumeWaiting } from '@/app/board/drafts'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
@@ -33,25 +31,16 @@ function park(place: string, top: number) {
   if (tops.size > KEEP && oldest !== undefined) tops.delete(oldest)
 }
 
-export function PhoneBoardBar({ board, archive }: { board: Board | null; archive: boolean }) {
+export function PhoneBoardBar({ board, archive, onCompose }: { board: Board | null; archive: boolean; onCompose: () => void }) {
   const back = usePhoneBack()
-  const slug = board?.slug ?? ''
-  const [composing, setComposing] = useState(false)
-  const waiting = !!board && !archive && resumeWaiting(slug)
-  if (waiting && !composing) setComposing(true)
   return (
-    <>
-      <PhoneBar back={back}>
-        {!archive && (
-          <Button id="board-new-thread" variant="primary" size="sm" disabled={!board} onClick={() => setComposing(true)} className="ml-auto h-11 shrink-0 px-3.5 py-0 text-[13px]">
-            new thread
-          </Button>
-        )}
-      </PhoneBar>
-      {board && composing && (
-        <NewThreadDialog board={slug} boardTitle={board.title} postMax={board.postMax ?? 2000} initialFile={null} onClose={() => setComposing(false)} />
+    <PhoneBar back={back}>
+      {!archive && (
+        <Button id="board-new-thread" variant="primary" size="sm" disabled={!board} onClick={onCompose} className="ml-auto h-11 shrink-0 px-3.5 py-0 text-[13px]">
+          new thread
+        </Button>
       )}
-    </>
+    </PhoneBar>
   )
 }
 
