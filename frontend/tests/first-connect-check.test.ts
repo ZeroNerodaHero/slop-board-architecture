@@ -66,7 +66,7 @@ globalThis.fetch = ((input: string | URL | Request) => {
 
 const { startEvents } = await import('../src/infra/events.ts')
 const { enterRoom, leaveRoom, pinsTickAtom, reloadRoom, roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
-const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+const { serverChat, warmServerChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { prefetchRoute } = await import('../src/infra/prefetch.ts')
 const { store } = await import('../src/infra/store.ts')
@@ -95,6 +95,13 @@ const enter = async () => {
 const link = async (on = true) => {
   phase(on)
   if (on) subbed()
+  await settle()
+}
+const warmed = async () => {
+  phase(true)
+  warmServerChat(server)
+  await settle()
+  subbed()
   await settle()
 }
 const without = (id: number) => (lines = lines.filter((line) => line.id !== id))
@@ -174,6 +181,15 @@ test('lines asked for on an open connection are not asked for again', async () =
   await settle()
   asks = []
   await enter()
+  assert.deepEqual(shown(), [1, 2, 3])
+  await pass(60_000)
+  assert.equal(lineAsks().length, 1)
+})
+
+test('first lines asked for on a connection opened ahead of the visit are asked for once', async () => {
+  await warmed()
+  await enter()
+  assert.equal(store.get(chat().phaseAtom), 'open')
   assert.deepEqual(shown(), [1, 2, 3])
   await pass(60_000)
   assert.equal(lineAsks().length, 1)
@@ -265,6 +281,39 @@ for (const [how, back] of [
 
   test(`the link ${how} during the first lines, and the new answer lands first: nothing more is asked`, async () => {
     await away()
+    lineAsks()[1]!.answer()
+    await settle()
+    lineAsks()[0]!.answer()
+    await settle()
+    assert.deepEqual(shown(), [1, 3])
+    await pass(60_000)
+    assert.equal(lineAsks().length, 2)
+  })
+
+  const warmAway = async () => {
+    await warmed()
+    hold = true
+    await enter()
+    assert.equal(store.get(chat().phaseAtom), 'open')
+    assert.equal(lineAsks().length, 1)
+    without(2)
+    await back()
+    assert.equal(lineAsks().length, 2)
+  }
+
+  test(`the link ${how} during first lines asked for on an open connection, and they land before the new answer: a line deleted while away goes`, async () => {
+    await warmAway()
+    for (let i = 0; i < lineAsks().length; i++) {
+      lineAsks()[i]!.answer()
+      await settle()
+    }
+    assert.deepEqual(shown(), [1, 3])
+    await pass(60_000)
+    assert.equal(lineAsks().length, 3)
+  })
+
+  test(`the link ${how} during first lines asked for on an open connection, and the new answer lands first: nothing more is asked`, async () => {
+    await warmAway()
     lineAsks()[1]!.answer()
     await settle()
     lineAsks()[0]!.answer()

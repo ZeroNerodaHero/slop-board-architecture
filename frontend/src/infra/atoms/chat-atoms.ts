@@ -1095,6 +1095,7 @@ export class ChatRoom {
       onRtResume((away) => {
         if (this.rt !== rt || store.get(this.phaseAtom) !== 'open') return;
         this.markSeams();
+        if (!store.get(this.loadedAtom)) this.uncheckedTo = asks;
         void this.refreshReactions();
         if (away) this.rtSync();
       })
@@ -1189,8 +1190,9 @@ export class ChatRoom {
     if (store.get(this.phaseAtom) !== 'open') {
       store.set(this.phaseAtom, 'open');
       this.markSeams();
-      if (this.wasOpen || store.get(this.loadedAtom)) void this.refreshReactions();
-      else this.uncheckedTo = asks;
+      const loaded = store.get(this.loadedAtom);
+      if (!loaded) this.uncheckedTo = asks;
+      if (this.wasOpen || loaded) void this.refreshReactions();
       this.wasOpen = true;
     }
     if (rt.synced) return;
