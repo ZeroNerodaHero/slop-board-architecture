@@ -865,7 +865,7 @@ export const api = {
   banMember: (group: string, name: string, reason: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/ban`, { name, reason }),
   unbanMember: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/bans/${encodeURIComponent(name)}`),
   groupAutomod: (group: string) => request<GroupAutomodSettings>('GET', `/api/groups/${encodeURIComponent(group)}/automod`),
-  putGroupAutomod: (group: string, settings: GroupAutomodSettings) => request<GroupAutomodSettings>('PUT', `/api/groups/${encodeURIComponent(group)}/automod`, settings),
+  putGroupAutomod: (group: string, settings: GroupAutomodSettings, timeoutMs?: number) => request<GroupAutomodSettings>('PUT', `/api/groups/${encodeURIComponent(group)}/automod`, settings, { timeoutMs }),
   bannedWords: (group: string, ask: PageAsk = {}) =>
     request<WordsPage>('GET', `/api/groups/${encodeURIComponent(group)}/automod/words${pageQuery(ask)}`, undefined, { signal: ask.signal }),
   addBannedWord: (group: string, word: string) => request<GroupBannedWord>('POST', `/api/groups/${encodeURIComponent(group)}/automod/words`, { word }),

@@ -1,0 +1,309 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
+import { afterEach, beforeEach, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import ts from 'typescript'
+
+const probe = (names: string[]) => names.map((name) => `export const ${name} = (props) => { globalThis.seen[props.id ?? '${name}'] = props; return props.children ?? null };`).join('')
+const PROBES: Record<string, string> = {
+  '/ModLists.tsx': `${probe(['ListBox', 'Marked', 'ModField'])}
+    const words = { items: [], count: 0, asked: '', last: null, failed: false, more: false, hasMore: false };
+    export const usePaged = () => words; export const useSlashFocus = () => undefined; export const clearOnEscape = () => () => undefined`,
+  '/Button.tsx': probe(['Button']),
+  '/ConfirmDialog.tsx': probe(['ConfirmDialog']),
+  '/NoticeDialog.tsx': probe(['NoticeDialog', 'TextNotice']),
+  '/Segmented.tsx': probe(['Segmented']),
+  '/Stepper.tsx': probe(['Stepper']),
+  '/Switch.tsx': probe(['Switch']),
+  '/Tooltip.tsx': probe(['Tooltip'])
+}
+
+registerHooks({
+  load(url, context, next) {
+    if (!url.endsWith('.tsx')) return next(url, context)
+    const source = Object.entries(PROBES).find(([name]) => url.endsWith(name))?.[1]
+    if (source) return { format: 'module', source, shortCircuit: true }
+    const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext }
+    return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true }
+  }
+})
+await import('./alias.ts')
+
+const nothing = () => undefined
+type FakeNode = Record<string, unknown>
+const page: FakeNode = { nodeType: 9, nodeName: '#document', addEventListener: nothing, removeEventListener: nothing, activeElement: null }
+const nodeOf = (name: string): FakeNode => ({
+  nodeType: 1,
+  nodeName: name.toUpperCase(),
+  tagName: name.toUpperCase(),
+  namespaceURI: 'http://www.w3.org/1999/xhtml',
+  ownerDocument: page,
+  style: {},
+  textContent: '',
+  addEventListener: nothing,
+  removeEventListener: nothing,
+  setAttribute: nothing,
+  removeAttribute: nothing,
+  appendChild: nothing,
+  insertBefore: nothing,
+  removeChild: nothing
+})
+page.createElement = nodeOf
+page.createElementNS = (_: string, name: string) => nodeOf(name)
+page.createTextNode = () => ({ nodeType: 3, ownerDocument: page })
+Object.assign(globalThis, {
+  window: globalThis,
+  seen: {},
+  __BUILD__: 'test',
+  location: new URL('http://localhost/'),
+  localStorage: { getItem: () => null, setItem: nothing, removeItem: nothing },
+  HTMLIFrameElement: class {},
+  addEventListener: nothing,
+  removeEventListener: nothing,
+  document: { ...page, documentElement: nodeOf('html'), querySelector: () => null, getElementById: () => null, visibilityState: 'visible' }
+})
+
+type Settings = import('../src/infra/api.ts').GroupAutomodSettings
+type Save = { group: string; body: Settings; go: (ok?: boolean) => Promise<void> }
+
+const START: Settings = { enabled: true, mode: 'block', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 5 }
+let kept: Record<string, Settings> = {}
+let saves: Save[] = []
+let limits: { ms: number; end: AbortController }[] = []
+
+const ended = AbortSignal.timeout(1)
+while (!ended.aborted) await new Promise((done) => setTimeout(done, 1))
+AbortSignal.timeout = (ms) => {
+  const end = new AbortController()
+  limits.push({ ms, end })
+  return end.signal
+}
+
+const settle = async () => {
+  for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
+}
+
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  const group = /\/api\/groups\/(\w+)\/automod$/.exec(String(input))?.[1]
+  if (!group) return reply({})
+  if (init?.method !== 'PUT') return reply(kept[group])
+  const body = JSON.parse(String(init.body)) as Settings
+  const ok = await new Promise<boolean>((done, fail) => {
+    init?.signal?.addEventListener('abort', () => fail(init.signal?.reason))
+    saves.push({
+      group,
+      body,
+      go: async (works = true) => {
+        done(works)
+        await settle()
+      }
+    })
+  })
+  if (!ok) return reply({ error: 'server is down' }, 500)
+  kept[group] = body
+  return reply(body)
+}) as typeof fetch
+
+const { createElement } = await import('react')
+const { flushSync } = await import('react-dom')
+const { createRoot } = await import('react-dom/client')
+const { Provider } = await import('jotai')
+const { AutomodSection } = await import('../src/app/explore/AutomodSection.tsx')
+const { meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { store } = await import('../src/infra/store.ts')
+
+const seen = (globalThis as unknown as { seen: Record<string, { value: unknown; checked: boolean; text: string; onChange: (to: unknown) => void }> }).seen
+const set = (id: string, to: unknown) => flushSync(() => seen[id]!.onChange(to))
+const shown = () => ({ enabled: seen['automod-enabled']!.checked, mode: seen['automod-mode']!.value, window: seen['automod-window']!.value, ban: seen['automod-ban']!.value })
+const error = () => seen['automod-error-dialog']!.text
+const saved = (group = 'one') => ({ enabled: kept[group]!.enabled, mode: kept[group]!.mode, window: kept[group]!.window_minutes, ban: kept[group]!.warns_before_ban })
+const SAME = { enabled: true, mode: 'block', window: 10, ban: 5 }
+
+let leave: () => void = nothing
+let show: (server: string) => Promise<void> = async () => undefined
+
+async function finish(last = false) {
+  for (let i = 0; i < 20; i++) {
+    await settle()
+    const save = last ? saves.pop() : saves.shift()
+    if (!save) return
+    await save.go()
+  }
+  assert.fail('never stops saving')
+}
+
+beforeEach(async () => {
+  kept = { one: { ...START }, two: { ...START, mode: 'censor', window_minutes: 99 } }
+  saves = []
+  limits = []
+  store.set(meAtom, 'ann')
+  store.set(viewerUnsureAtom, false)
+  const root = createRoot(nodeOf('div') as unknown as Element)
+  show = async (server) => {
+    flushSync(() => root.render(createElement(Provider, { store }, createElement(AutomodSection, { server }))))
+    await settle()
+  }
+  leave = () => flushSync(() => root.unmount())
+  await show('one')
+})
+afterEach(() => leave())
+
+test('a second change is kept when the first save arrives last', async () => {
+  set('automod-ban', 6)
+  await settle()
+  set('automod-window', 11)
+  assert.deepEqual(shown(), { ...SAME, ban: 6, window: 11 })
+  await finish(true)
+  assert.deepEqual(saved(), { ...SAME, ban: 6, window: 11 })
+  assert.deepEqual(shown(), saved())
+  assert.equal(error(), '')
+})
+
+test('quick clicks on one stepper end on the last one and never save two at a time', async () => {
+  for (let n = 6; n <= 17; n++) {
+    set('automod-ban', n)
+    await settle()
+  }
+  assert.equal(saves.length, 1)
+  await finish(true)
+  assert.equal(saved().ban, 17)
+  assert.equal(shown().ban, 17)
+})
+
+test('two failed saves show what the server has', async () => {
+  set('automod-ban', 6)
+  await settle()
+  set('automod-window', 11)
+  for (let i = 0; i < 3 && saves.length > 0; i++) await saves.shift()!.go(false)
+  assert.equal(saves.length, 0)
+  assert.deepEqual(shown(), SAME)
+  assert.deepEqual(saved(), SAME)
+  assert.equal(error(), 'server is down')
+})
+
+test('one failed save goes back, says so and is not sent again', async () => {
+  set('automod-ban', 6)
+  await settle()
+  await saves.shift()!.go(false)
+  assert.deepEqual(shown(), SAME)
+  assert.equal(error(), 'server is down')
+  assert.equal(saves.length, 0)
+  set('automod-window', 11)
+  await finish()
+  assert.deepEqual(saved(), { ...SAME, window: 11 })
+  assert.deepEqual(shown(), saved())
+})
+
+test('a failed first save goes out again with the next change', async () => {
+  set('automod-ban', 6)
+  await settle()
+  set('automod-window', 11)
+  await settle()
+  await saves.shift()!.go(false)
+  await finish()
+  assert.deepEqual(saved(), { ...SAME, ban: 6, window: 11 })
+  assert.deepEqual(shown(), saved())
+  assert.equal(error(), '')
+})
+
+test('a kept first change stays when the second one fails', async () => {
+  set('automod-ban', 6)
+  await settle()
+  await saves.shift()!.go()
+  set('automod-window', 11)
+  await settle()
+  await saves.shift()!.go(false)
+  assert.deepEqual(shown(), { ...SAME, ban: 6 })
+  assert.deepEqual(saved(), shown())
+})
+
+test('turned off and on again while the first save runs ends on', async () => {
+  set('automod-enabled', false)
+  await settle()
+  set('automod-enabled', true)
+  assert.equal(shown().enabled, true)
+  await finish(true)
+  assert.equal(saved().enabled, true)
+  assert.equal(shown().enabled, true)
+})
+
+test('changes left when the group page closes are still saved', async () => {
+  set('automod-ban', 6)
+  await settle()
+  set('automod-window', 11)
+  leave()
+  await finish(true)
+  assert.deepEqual(saved(), { ...SAME, ban: 6, window: 11 })
+})
+
+test('changes to one group never reach another', async () => {
+  set('automod-ban', 6)
+  await settle()
+  set('automod-window', 11)
+  await show('two')
+  assert.deepEqual(shown(), { ...SAME, mode: 'censor', window: 99 })
+  await finish(true)
+  assert.deepEqual(saved('one'), { ...SAME, ban: 6, window: 11 })
+  assert.deepEqual(saved('two'), { ...SAME, mode: 'censor', window: 99 })
+  assert.deepEqual(shown(), saved('two'))
+})
+
+for (const works of [true, false]) {
+  test(`changes waiting when the account changes are not sent, first save ${works ? 'works' : 'fails'}`, async () => {
+    set('automod-ban', 6)
+    await settle()
+    set('automod-window', 11)
+    await settle()
+    const [first] = saves.splice(0, 1)
+    flushSync(() => store.set(meAtom, 'bob'))
+    await first!.go(works)
+    assert.equal(saves.length, 0)
+    assert.equal(saved().window, 10)
+    assert.equal(error(), '')
+    set('automod-window', 12)
+    await finish()
+    assert.equal(saved().window, 12)
+    assert.equal(shown().window, 12)
+  })
+}
+
+test('a change waits while the account is checked', async () => {
+  set('automod-ban', 6)
+  await settle()
+  set('automod-window', 11)
+  await settle()
+  store.set(viewerUnsureAtom, true)
+  await finish()
+  assert.equal(saved().window, 10)
+  store.set(viewerUnsureAtom, false)
+  await finish()
+  assert.deepEqual(saved(), { ...SAME, ban: 6, window: 11 })
+})
+
+test('a save that never answers is a failed save after 10 seconds', async () => {
+  set('automod-ban', 6)
+  await settle()
+  assert.deepEqual(limits.map((l) => l.ms), [10_000])
+  saves = []
+  limits[0]!.end.abort(ended.reason)
+  await settle()
+  assert.deepEqual(shown(), SAME)
+  assert.equal(error(), 'could not reach the server')
+  assert.equal(saves.length, 0)
+})
+
+test('a save that never answers does not hold the next change', async () => {
+  set('automod-ban', 6)
+  await settle()
+  set('automod-window', 11)
+  await settle()
+  saves = []
+  limits[0]?.end.abort(ended.reason)
+  await finish()
+  assert.deepEqual(saved(), { ...SAME, ban: 6, window: 11 })
+  assert.deepEqual(shown(), saved())
+  assert.equal(error(), '')
+})

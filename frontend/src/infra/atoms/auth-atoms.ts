@@ -217,6 +217,17 @@ export async function sameViewer(): Promise<boolean | null> {
 
 export const viewerSure = (): boolean => !store.get(viewerUnsureAtom);
 
+export function untilViewerSure(): Promise<void> {
+  if (viewerSure()) return Promise.resolve();
+  return new Promise((done) => {
+    const stop = store.sub(viewerUnsureAtom, () => {
+      if (!viewerSure()) return;
+      stop();
+      done();
+    });
+  });
+}
+
 export function onViewerChange(then: (was: string | null) => void): () => void {
   let now = store.get(meAtom);
   return store.sub(meAtom, () => {

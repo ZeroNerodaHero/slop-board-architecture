@@ -87,7 +87,7 @@ test('after an add the field clears onto the full list, never a skeleton', () =>
 
 test('a duplicate or a full list opens a modal instead of adding', () => {
   const add = section.slice(section.indexOf('async function add()'), section.indexOf('async function remove('));
-  assert.match(add, /if \(!word \|\| sending\.current \|\| !latest\.current\?\.enabled\) return;/);
+  assert.match(add, /if \(!word \|\| sending\.current \|\| !settings\?\.enabled\) return;/);
   assert.match(add, /if \(duplicate\) \{\s*setAlready\(word\);\s*return;\s*\}/);
   assert.match(add, /if \(words\.count !== null && words\.count >= WORD_CAP\) \{\s*setFull\(true\);\s*return;\s*\}/);
   assert.ok(add.indexOf('setFull(true)') < add.indexOf('api.addBannedWord'));
@@ -126,7 +126,7 @@ test('turning the filter off locks everything below the toggle', () => {
   assert.equal(below.match(/disabled=\{!on\}/g)?.length, 3);
   assert.equal(below.match(/disabled=\{!escalates\}/g)?.length, 4);
   assert.match(below, /disabled=\{!on \|\| !term \|\| adding\}/);
-  assert.match(section, /!word \|\| sending\.current \|\| !latest\.current\?\.enabled/);
+  assert.match(section, /!word \|\| sending\.current \|\| !settings\?\.enabled/);
   assert.doesNotMatch(section, /(?<!enabled:)\bhover:border-decrease|(?<!enabled:|motion-reduce:)\bactive:scale/);
 });
 
