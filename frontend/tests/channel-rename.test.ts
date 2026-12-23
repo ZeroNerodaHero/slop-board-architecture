@@ -8,7 +8,16 @@ const localStorage = { getItem: () => null, setItem: () => undefined, removeItem
 Object.assign(globalThis, { window: globalThis, document: page, localStorage, innerHeight: 800, __BUILD__: 'b1', location: new URL('http://local/groups/club') })
 Object.assign(globalThis, { addEventListener: () => undefined, removeEventListener: () => undefined })
 
-const port = { onmessage: null as ((e: { data: object }) => void) | null, start() {}, close() {}, postMessage() {} }
+let topics: string[] = []
+let rev = 0
+const port = {
+  onmessage: null as ((e: { data: object }) => void) | null,
+  start() {},
+  close() {},
+  postMessage(msg: { kind: string; topics?: string[] }) {
+    if (msg.kind === 'set') topics = msg.topics ?? []
+  }
+}
 Object.assign(globalThis, { SharedWorker: class { port = port } })
 
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false }
@@ -26,6 +35,7 @@ let who = 'ann'
 let club = clubWith('old')
 let items: Record<string, ReturnType<typeof row>[]> = {}
 let yours: object[] = []
+let pages: Record<string, { id: string; reactions?: object[] }[]> = {}
 let shut = new Set<string>()
 let held: { path: string; go: (status?: number) => void }[] = []
 let asked: string[] = []
@@ -34,7 +44,10 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
   asked.push(`${init?.method ?? 'GET'} ${path}`)
   const body = path.startsWith('/api/groups/club?') ? club
     : path === '/api/notifications' ? { settings: SETTINGS, items: items[who] ?? [] }
+    : path === '/api/dms' ? []
     : path === '/api/explore' ? { yours, discover: [] }
+    : path.startsWith('/api/groups/club/messages') ? pages
+    : path.includes('/search?') ? { lines: Object.entries(pages).flatMap(([where, lines]) => lines.map((one) => ({ ...one, channel: where }))) }
     : {}
   const answer = JSON.stringify(body)
   const kept = [...shut].find((start) => path.startsWith(start))
@@ -45,8 +58,8 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
 const { startEvents } = await import('../src/infra/events.ts')
 const { store } = await import('../src/infra/store.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { channelRenamedAtom, enterRoom, leaveRoom, roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
-const { chatChannelAtom, serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+const { channelRenamedAtom, enterRoom, leaveRoom, reloadLines, roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
+const { chatChannelAtom, searchRoom, serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { forgetNotifications, loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 const { forgetMyServers, loadMyServers, myServersAtom } = await import('../src/infra/atoms/groups-atoms.ts')
 const { groupUnreadAtom } = await import('../src/infra/atoms/unread-atoms.ts')
@@ -59,8 +72,13 @@ const hear = async (frame: object) => {
   port.onmessage?.({ data: { kind: 'frame', frame } })
   await settle()
 }
+const link = (on: boolean) => {
+  port.onmessage?.({ data: { kind: 'phase', phase: on ? 'open' : 'closed' } })
+  if (on) port.onmessage?.({ data: { kind: 'frame', frame: { type: 'subbed', rev: ++rev, topics, refused: [], evicted: [] } } })
+}
 const rename = (from = 'old', to = 'fresh') => {
   club = { ...club, channels: club.channels.map((c) => (c.name === from ? { ...c, name: to } : c)), muted: club.muted.map((c) => (c === from ? to : c)) }
+  pages = Object.fromEntries(Object.entries(pages).map(([where, lines]) => [where === from ? to : where, lines]))
   for (const list of Object.values(items)) for (const n of list) if (n.channel === `club/${from}`) n.channel = `club/${to}`
   return hear({ type: 'group', group: 'club', what: 'channel_renamed', channel: from, name: to })
 }
@@ -97,6 +115,7 @@ beforeEach(async () => {
   club = clubWith('old')
   items = { ann: [row(3, 'club/old'), row(2, 'club/old', 'mention'), row(1, 'club/general')] }
   yours = [{ name: 'club', badge: 'clb', color: '#f2cc60', muted: [] }]
+  pages = {}
   await signIn('ann')
   asked = []
 })
@@ -338,4 +357,288 @@ test('a hidden call window stays hidden when its channel is renamed', async () =
     store.set(voiceCallAtom, IDLE)
     leaveRoom()
   }
+})
+
+const LINES = '/api/groups/club/messages'
+const SEARCH = '/chat/club/'
+const said = (id: string, more: object = {}) => ({ id, from: 'bob', text: `line ${id}`, verified: true, groups: [], at: Number.parseInt(id), images: [], ...more })
+const linesAsked = () => asked.filter((one) => one.startsWith(`GET ${LINES}`)).length
+const searches = () => asked.filter((one) => one.includes('/search?')).map((one) => decodeURIComponent(one.replace('GET /chat/club/', '')))
+const loaded = () => store.get(serverChat('club').loadedAtom)
+const shown = async (name: string) => {
+  await open(name)
+  return store.get(serverChat('club').linesAtom).map((l) => l.id)
+}
+const hits = () => store.get(serverChat('club').resultsAtom)?.map((l) => [l.id, l.channel])
+const frame = (type: string, where: string, more: object = {}) => hear({ type, topic: `chat:club/${where}`, ...more })
+const makeOld = async () => {
+  pages = { ...pages, old: [] }
+  club = { ...club, channels: [...club.channels, channel('old')] }
+  await hear({ type: 'group', group: 'club', what: 'channel', channel: channel('old') })
+}
+const chatClosed = () => new Promise((done) => setTimeout(done, 120))
+const enterWaiting = async () => {
+  await chatClosed()
+  pages = { general: [said('1-0')], old: [said('2-0'), said('3-0')] }
+  shut.add(LINES)
+  await enter()
+  await open('old')
+}
+const enterLoaded = async () => {
+  await chatClosed()
+  pages = { general: [said('1-0')], old: [said('2-0'), said('3-0')] }
+  await enter()
+  await open('old')
+  asked = []
+}
+
+test('a channel renamed while its lines load shows them under the new name', async () => {
+  await enterWaiting()
+  await rename()
+  assert.equal(linesAsked(), 1)
+  shut.clear()
+  await release(LINES)
+  assert.equal(linesAsked(), 2)
+  assert.equal(loaded(), true)
+  assert.deepEqual(await shown('fresh'), ['2-0', '3-0'])
+  assert.deepEqual(await shown('general'), ['1-0'])
+  assert.deepEqual(await shown('old'), [])
+})
+
+test('a new channel under the old name never gets the lines of the renamed one', async () => {
+  await enterWaiting()
+  await rename()
+  await makeOld()
+  shut.clear()
+  await release(LINES)
+  assert.deepEqual(await shown('old'), [])
+  assert.deepEqual(await shown('fresh'), ['2-0', '3-0'])
+})
+
+test('two renames while the lines load ask once more', async () => {
+  await enterWaiting()
+  await rename()
+  await rename('fresh', 'again')
+  shut.clear()
+  await release(LINES)
+  assert.equal(linesAsked(), 2)
+  assert.deepEqual(await shown('again'), ['2-0', '3-0'])
+  assert.deepEqual(await shown('fresh'), [])
+  assert.deepEqual(await shown('old'), [])
+})
+
+test('two channels that swap names while the lines load keep their own lines', async () => {
+  await enterWaiting()
+  await rename('general', 'spare')
+  await rename('old', 'general')
+  await rename('spare', 'old')
+  shut.clear()
+  await release(LINES)
+  assert.deepEqual(await shown('general'), ['2-0', '3-0'])
+  assert.deepEqual(await shown('old'), ['1-0'])
+})
+
+test('a rename during the second ask asks a third time', async () => {
+  await enterWaiting()
+  await rename()
+  await release(LINES)
+  assert.equal(loaded(), false)
+  await rename('fresh', 'again')
+  shut.clear()
+  await release(LINES)
+  assert.equal(linesAsked(), 3)
+  assert.deepEqual(await shown('again'), ['2-0', '3-0'])
+  assert.deepEqual(await shown('fresh'), [])
+})
+
+test('a deletion and a reaction heard during either ask still hold', async () => {
+  await enterWaiting()
+  await frame('delete', 'old', { id: '2-0' })
+  pages.old = [said('3-0'), said('4-0')]
+  await rename()
+  await release(LINES)
+  await frame('delete', 'fresh', { id: '4-0' })
+  await frame('react', 'fresh', { id: '3-0', emoji: '🔥', who: 'cat', on: true })
+  shut.clear()
+  await release(LINES)
+  assert.deepEqual(await shown('fresh'), ['3-0'])
+  assert.deepEqual(store.get(serverChat('club').linesAtom)[0]?.reactions, [{ emoji: '🔥', count: 1, who: ['cat'] }])
+})
+
+test('a second ask for the lines that is refused still ends the wait', async () => {
+  await enterWaiting()
+  await rename()
+  await release(LINES)
+  assert.equal(loaded(), false)
+  await release(LINES, 403)
+  assert.equal(loaded(), true)
+})
+
+test('a second ask for the lines that finds the server down is asked again', async () => {
+  await enterWaiting()
+  await rename()
+  await release(LINES)
+  await release(LINES, 503)
+  assert.equal(loaded(), false)
+  shut.clear()
+  await new Promise((done) => setTimeout(done, 3_000))
+  assert.equal(loaded(), true)
+  assert.deepEqual(await shown('fresh'), ['2-0', '3-0'])
+})
+
+test('lines asked for twice before a rename are asked for once more, not twice', async () => {
+  await enterWaiting()
+  reloadLines()
+  await settle()
+  assert.equal(linesAsked(), 2)
+  await rename()
+  shut.clear()
+  await release(LINES)
+  await release(LINES)
+  assert.equal(linesAsked(), 3)
+  assert.deepEqual(await shown('fresh'), ['2-0', '3-0'])
+  assert.deepEqual(await shown('old'), [])
+})
+
+test('a rename heard before the group has loaded files no lines under the old name', async () => {
+  shut.add('/api/groups/club?')
+  await enterWaiting()
+  await rename()
+  shut.clear()
+  await release('/api/groups/club?')
+  while (held.length > 0) await release(LINES)
+  assert.deepEqual(await shown('fresh'), ['2-0', '3-0'])
+  assert.deepEqual(await shown('old'), [])
+})
+
+test('a channel renamed while a hole is filled gets the missing lines', async () => {
+  await enterLoaded()
+  pages.old!.push(said('4-0'))
+  shut.add(LINES)
+  await frame('gap', 'old')
+  await rename()
+  await makeOld()
+  shut.clear()
+  await release(LINES)
+  assert.equal(linesAsked(), 2)
+  assert.deepEqual(await shown('fresh'), ['2-0', '3-0', '4-0'])
+  assert.deepEqual(await shown('old'), [])
+})
+
+test('a channel renamed while a hole is filled loses the lines deleted meanwhile', async () => {
+  await enterLoaded()
+  pages.old = [said('2-0'), said('4-0')]
+  shut.add(LINES)
+  await frame('gap', 'old')
+  await rename()
+  shut.clear()
+  await release(LINES)
+  assert.deepEqual(await shown('fresh'), ['2-0', '4-0'])
+})
+
+test('a channel renamed while reactions are read again wears the new ones', async () => {
+  await enterLoaded()
+  link(true)
+  await settle()
+  pages.old = [said('2-0'), said('3-0', { reactions: [{ emoji: '🔥', count: 1, who: ['cat'] }] })]
+  asked = []
+  shut.add(LINES)
+  link(false)
+  link(true)
+  await settle()
+  assert.equal(linesAsked(), 1)
+  await rename()
+  shut.clear()
+  await release(LINES)
+  assert.equal(linesAsked(), 2)
+  await open('fresh')
+  assert.equal(store.get(serverChat('club').linesAtom).at(-1)?.reactions?.length, 1)
+  assert.deepEqual(await shown('old'), [])
+})
+
+test('a search running at a rename shows its hits under the new name', async () => {
+  await enterLoaded()
+  shut.add(SEARCH)
+  const searching = searchRoom('line')
+  await rename()
+  await makeOld()
+  shut.clear()
+  await release(SEARCH)
+  await searching
+  assert.deepEqual(searches(), ['old/search?q=line', 'fresh/search?q=line'])
+  assert.deepEqual(hits(), [['1-0', 'general'], ['2-0', 'fresh'], ['3-0', 'fresh']])
+})
+
+test('a search kept to one channel follows its rename', async () => {
+  await enterLoaded()
+  shut.add(SEARCH)
+  const searching = searchRoom('line in:old channel:#Old older')
+  await rename()
+  shut.clear()
+  await release(SEARCH)
+  await searching
+  assert.equal(searches()[1], 'fresh/search?q=line in:fresh channel:#fresh older')
+})
+
+test('a search refused because its channel was just renamed is asked again', async () => {
+  await enterLoaded()
+  shut.add(SEARCH)
+  const searching = searchRoom('line')
+  await rename()
+  shut.clear()
+  await release(SEARCH, 404)
+  await searching
+  assert.equal(hits()?.length, 3)
+  assert.equal(store.get(serverChat('club').noticeAtom), null)
+})
+
+test('a search crossed by a rename never covers a newer one', async () => {
+  await enterLoaded()
+  shut.add(SEARCH)
+  const first = searchRoom('line')
+  await rename()
+  shut.clear()
+  await searchRoom('other')
+  await release(SEARCH)
+  await first
+  assert.deepEqual(searches(), ['old/search?q=line', 'fresh/search?q=other'])
+  assert.equal(store.get(serverChat('club').resultsForAtom), 'other')
+})
+
+test('a search crossed by a rename is not asked again once the group is left', async () => {
+  await enterLoaded()
+  shut.add(SEARCH)
+  const searching = searchRoom('line')
+  await rename()
+  leaveRoom()
+  await chatClosed()
+  shut.clear()
+  await release(SEARCH)
+  await searching
+  assert.equal(searches().length, 1)
+})
+
+test('a rename with nothing running asks for nothing', async () => {
+  await enterLoaded()
+  await searchRoom('line')
+  asked = []
+  await rename()
+  await rename('fresh', 'again')
+  assert.deepEqual(asked.filter((one) => one.startsWith('GET')), [])
+  assert.deepEqual(await shown('again'), ['2-0', '3-0'])
+})
+
+test('lines read ahead of a rename are not used once the group is entered', async () => {
+  await chatClosed()
+  pages = { general: [said('1-0')], old: [said('2-0')] }
+  const { prefetchRoute } = await import('../src/infra/prefetch.ts')
+  location.href = 'http://local/'
+  prefetchRoute('/groups/club')
+  await settle()
+  assert.equal(linesAsked(), 1)
+  await rename()
+  await enter()
+  assert.deepEqual(await shown('fresh'), ['2-0'])
+  assert.deepEqual(await shown('old'), [])
+  location.href = 'http://local/groups/club'
 })
