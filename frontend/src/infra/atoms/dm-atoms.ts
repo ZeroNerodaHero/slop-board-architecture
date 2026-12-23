@@ -161,7 +161,14 @@ export function removeDm(name: string) {
   if (at < 0) return;
   const rest = dms.filter((d) => d.name !== name);
   store.set(dmsAtom, rest);
-  if (store.get(dmActiveAtom) === name) store.set(dmActiveAtom, rest[Math.min(at, rest.length - 1)]?.name ?? null);
+  if (store.get(dmActiveAtom) === name) {
+    const next = rest[Math.min(at, rest.length - 1)]?.name ?? null;
+    store.set(dmActiveAtom, next);
+    if (next) {
+      void loadThread(next);
+      if (viewing(next)) markRead(next);
+    }
+  }
   if (store.get(dmResultsAtom)?.name === name) clearDmResults();
 }
 
