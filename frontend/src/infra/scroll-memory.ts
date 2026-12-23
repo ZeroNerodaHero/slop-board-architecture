@@ -75,7 +75,11 @@ function keep(): void {
 }
 
 export function noteScroll(next: Location, action: Action): void {
-  if (last && last.key !== next.key) keep();
+  if (last?.key === next.key) {
+    last = next;
+    return;
+  }
+  keep();
   const to = topFor(last, next, action, (key) => tops.get(key));
   last = next;
   wanted = to === null ? null : { key: next.key, to };
