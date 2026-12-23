@@ -1397,11 +1397,9 @@ async fn push_caddy(app: &App) -> Option<Result<(), String>> {
         return None;
     }
     let reg = registry(&app.cfg.dir).ok()?;
-    let (want, down) = {
+    let down = {
         let f = app.fleet.lock().await;
-        let want = f.upstreams(&reg, app.cfg.scale_realtime);
-        let down = site_down(&want, f.hub_healthy("api", 1));
-        (want, down)
+        site_down(&f.upstreams(&reg, app.cfg.scale_realtime), f.hub_healthy("api", 1))
     };
     if let Some(flag) = app.cfg.maint_flag.as_deref() {
         mark_maintenance(flag, down);
@@ -1421,6 +1419,7 @@ async fn push_caddy(app: &App) -> Option<Result<(), String>> {
         return Some(Err("GET answered no servers".into()));
     }
     let ips: Vec<String> = reg.iter().map(|n| n.ip.clone()).collect();
+    let want = app.fleet.lock().await.upstreams(&reg, app.cfg.scale_realtime);
     let plan = plan_caddy(&servers, &want, &ips);
     let Some(next) = apply_plan(&servers, &plan) else { return Some(Ok(())) };
     let body = serde_json::to_vec(&next).unwrap_or_default();
@@ -2685,6 +2684,28 @@ mod tests {
         let mut fleet = Fleet::default();
         fleet.nodes.insert("pc1".into(), with_instances(&["api", "chat", "events"], &[("api", 3)], &["api", "api-2", "api-3", "chat", "events"]));
         App { cfg: Arc::new(cfg), fleet: Arc::new(Mutex::new(fleet)), ..app }
+    }
+
+    #[tokio::test]
+    async fn a_drain_that_starts_while_caddy_answers_is_in_the_plan() {
+        let dir = scratch("drain-while-asked");
+        let app = edge_with_caddy(&dir).await;
+        let held: Shared = Arc::new(std::sync::Mutex::new(pushed_by_fleet()));
+        let (fleet, read, write) = (app.fleet.clone(), held.clone(), held.clone());
+        let admin = Router::new().route(
+            SERVERS,
+            get(move || async move {
+                lease(&mut *fleet.lock().await, "pc1", "api", 2, now() + LEASE_SECS);
+                Json(read.lock().unwrap().clone())
+            })
+            .patch(move |Json(next): Json<Value>| async move { *write.lock().unwrap() = next }),
+        );
+        let listener = tokio::net::UnixListener::bind(dir.join("a.sock")).unwrap();
+        tokio::spawn(async move { axum::serve(listener, admin).await.unwrap() });
+        assert!(matches!(push_caddy(&app).await, Some(Ok(()))));
+        let routed = dialed(&held.lock().unwrap());
+        assert!(routed.contains(&"node.fake:4000".to_owned()) && !routed.contains(&"node.fake:4012".to_owned()), "{routed:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
