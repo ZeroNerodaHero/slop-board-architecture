@@ -43,7 +43,10 @@ import json
 import re
 import sys
 
-raw = json.load(sys.stdin)["services"]["backend"].get("stop_grace_period")
+backend = json.load(sys.stdin)["services"]["backend"]
+assert "stop_signal" not in backend, "the backend must stop on SIGTERM"
+assert "DRAIN_GRACE" not in backend["environment"], "the backend must keep the wait read from socket.rs"
+raw = backend.get("stop_grace_period")
 if raw is None:
     print(10)
 else:
@@ -56,22 +59,23 @@ PY
 echo "docker's stop limit for a preview slot"
 limit=""
 if env -i PATH="$PATH" HOME="$HOME" docker compose -p slot-beta --env-file "$D/env" -f "$ROOT/fleet/slots.yml" config --format json > "$D/config.json" 2> "$D/err"; then
-  limit="$(python3 -I "$D/limit.py" < "$D/config.json")" || limit=""
+  limit="$(python3 -I "$D/limit.py" < "$D/config.json" 2> "$D/err")" || limit=""
 fi
 if [ -z "$limit" ]; then
   tail -n 3 "$D/err"
   bad "compose reads the backend's stop limit in fleet/slots.yml"
 elif [ -n "$need" ] && [ "$limit" -ge "$need" ]; then
-  ok "the backend gets ${limit}s to stop, and needs up to ${need}s"
+  ok "the backend gets ${limit}s to stop, and its own waits add up to ${need}s"
 else
-  bad "the backend gets ${limit}s to stop, but needs up to ${need:-?}s"
+  bad "the backend gets ${limit}s to stop, but its own waits add up to ${need:-?}s"
 fi
 
 echo "slot-up.sh keeps that limit"
-ups="$(grep -E '^[^#]*docker compose .* up ' "$ROOT/scripts/slot-up.sh" || true)"
+sed -e ':a' -e '/\\$/N' -e 's/\\\n//' -e 'ta' "$ROOT/scripts/slot-up.sh" > "$D/slot-up.sh"
+ups="$(grep -E 'docker compose .* up ' "$D/slot-up.sh" || true)"
 if [ "$(printf '%s' "$ups" | grep -c .)" = 1 ]; then ok "one compose up swaps the slot"; else bad "one compose up swaps the slot"; fi
 if printf '%s\n' "$ups" | grep -Eq -- ' (-t|--timeout)'; then bad "compose up sets no limit of its own"; else ok "compose up sets no limit of its own"; fi
-if grep -Eq 'docker (stop|kill|restart|rm).*backend' "$ROOT/scripts/slot-up.sh"; then bad "nothing else stops the backend"; else ok "nothing else stops the backend"; fi
+if grep -Eq 'docker .*[[:space:]](stop|kill|restart|down)([[:space:]]|$)|docker .*[[:space:]]rm[[:space:]].*backend' "$D/slot-up.sh"; then bad "nothing else stops the backend"; else ok "nothing else stops the backend"; fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

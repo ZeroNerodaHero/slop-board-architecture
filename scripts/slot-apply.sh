@@ -104,7 +104,7 @@ if [ "$op" = slot ]; then
     exit 2
   fi
   prefetch pages api </dev/null >/dev/null 2>&1 &
-  exec ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "cd $(printf '%q' "$dir") && $(to_the_end "sudo ./scripts/slot-up.sh $(printf '%q' "$slot") $(printf '%q' "$version")" ".slot-$slot.lock" 180)"
+  exec ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "cd $(printf '%q' "$dir") && $(to_the_end "sudo ./scripts/slot-up.sh $(printf '%q' "$slot") $(printf '%q' "$version")" ".slot-$slot.lock" 210)"
 fi
 
 edge=()
