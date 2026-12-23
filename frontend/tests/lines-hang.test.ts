@@ -742,9 +742,9 @@ for (const [how, reason, words] of [['a lost connection', () => new TypeError('L
 
 const long = { general: range(1, 100).map((n) => n + 1000) }
 
-test('group: lines that keep trickling in for longer than every limit land, and are asked for once', async () => {
+test('group: lines that keep trickling in for longer than every limit land, are asked for once, then checked once', async () => {
   pages = long
-  hang = () => true
+  hang = () => lineAsks().length === 1
   await enter()
   lineAsks()[0]!.trickle(70_000)
   await pass(69_000)
@@ -754,21 +754,23 @@ test('group: lines that keep trickling in for longer than every limit land, and 
   await pass(1_500)
   assert.deepEqual(numbers(), long.general)
   await pass(60_000)
-  assert.equal(lineAsks().length, 1)
+  assert.deepEqual(lineAsks().map((ask) => ask.first), [true, false])
 })
 
-test('group: lines asked for on the press that keep trickling in land, and are asked for once', async () => {
+test('group: lines asked for on the press that keep trickling in land, are asked for once, then checked once', async () => {
   pages = long
-  hang = () => true
+  hang = () => lineAsks().length === 1
   server = `hang${++rooms}`
   prefetchRoute(`/groups/${server}`)
   await settle()
   lineAsks()[0]!.trickle(70_000)
   await pass(2_000)
   await enter(server)
-  await pass(69_000)
+  await pass(67_000)
   assert.equal(lineAsks().length, 1)
+  await pass(2_000)
   assert.deepEqual(numbers(), long.general)
+  assert.deepEqual(lineAsks().map((ask) => ask.first), [true, false])
 })
 
 test('group: an answer that stops halfway is asked again ten seconds after its last byte, and ends after thirty', async () => {

@@ -307,6 +307,7 @@ export class ChatRoom {
   private unwatch: (() => void) | null = null;
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
   private wasOpen = false;
+  private uncheckedTo = 0;
   private landed = 0;
   private filed = new Map<string, number>();
   private freshAsk = 0;
@@ -473,6 +474,7 @@ export class ChatRoom {
     this.uids.clear();
     this.sealNext.clear();
     this.wasOpen = false;
+    this.uncheckedTo = 0;
     this.channel = '';
     store.set(this.channelAtom, '');
     if (shownServer === this.key) {
@@ -1187,7 +1189,8 @@ export class ChatRoom {
     if (store.get(this.phaseAtom) !== 'open') {
       store.set(this.phaseAtom, 'open');
       this.markSeams();
-      if (this.wasOpen) void this.refreshReactions();
+      if (this.wasOpen || store.get(this.loadedAtom)) void this.refreshReactions();
+      else this.uncheckedTo = asks;
       this.wasOpen = true;
     }
     if (rt.synced) return;
@@ -1542,6 +1545,9 @@ export class ChatRoom {
     store.set(this.loadedAtom, true);
     this.dropPosted();
     this.sendSince();
+    if (order > this.uncheckedTo || order !== this.landed) return;
+    this.uncheckedTo = 0;
+    if (store.get(this.phaseAtom) === 'open') void this.refreshReactions();
   }
 
   private pin(tail: ChatLine[]) {
