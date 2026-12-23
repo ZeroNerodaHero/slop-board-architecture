@@ -6,7 +6,7 @@ import { api, type Channel, type GroupMember, type GroupRole, type GroupRoom, is
 import { askAgain } from '@/infra/ask-again';
 import { meAtom, onOwnRename } from '@/infra/atoms/auth-atoms';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
-import { type ChatLine, findServerChat, serverChat, warmServerChat } from '@/infra/atoms/chat-atoms';
+import { type AskedAt, type ChatLine, findServerChat, linesAskedNow, serverChat, warmServerChat } from '@/infra/atoms/chat-atoms';
 import { renameCallChannel } from '@/infra/atoms/voice-pip-atoms';
 import { holdPresence, onEvents, releasePresence, unwatchPresence, watchPresence } from '@/infra/events';
 import { type GroupChange, groupTopic } from '@/infra/frames';
@@ -100,7 +100,10 @@ onPrefetch('group', (server) => {
   const roster = pageFor(MEMBER_ROW_PX);
   const limit = pageFor(LINE_PX);
   prefetch(roomKey(server, roster), topic, 'drop', () => api.group(server, roster));
-  prefetch(linesKey(server, limit), topic, 'hold', () => api.groupMessages(server, limit));
+  prefetch(linesKey(server, limit), topic, 'hold', async (): Promise<ReadAhead> => {
+    const asked = linesAskedNow(server);
+    return { ...asked, lines: await api.groupMessages(server, limit) };
+  });
   warmServerChat(server);
 });
 
@@ -336,8 +339,12 @@ const linesAgain = askAgain(
   () => store.get(roomAtom) !== null || !store.get(roomErrorAtom)
 );
 
-function linesReadAhead(server: string, limit: number): Promise<Record<string, ChatLine[]>> | null {
-  const early = takePrefetched<Record<string, ChatLine[]>>(linesKey(server, limit));
+interface ReadAhead extends AskedAt {
+  lines: Record<string, ChatLine[]>;
+}
+
+function linesReadAhead(server: string, limit: number): Promise<ReadAhead> | null {
+  const early = takePrefetched<ReadAhead>(linesKey(server, limit));
   return early && !early.frames.some((frame) => frame.type === 'group' && frame.what === 'channel_renamed') ? early.answer : null;
 }
 
@@ -351,16 +358,17 @@ async function loadLines(): Promise<void> {
   const limit = pageFor(LINE_PX);
   const stale = () => mine !== attempt || me !== store.get(meAtom);
   linesAgain.asking();
-  const asked = chat.ask(again);
+  const asked = chat.ask();
   newestLines = asked.late;
   const slow = setTimeout(() => {
     if (!again && !stale() && ask === lineAsk) linesAgain.missed(null);
   }, LINES_SLOW_MS);
   try {
-    const lines = await ((again ? null : linesReadAhead(server, limit)) ?? api.groupMessages(server, limit, again));
+    const early = again ? null : linesReadAhead(server, limit);
+    const answer = early ? await early : { ...asked, lines: await api.groupMessages(server, limit, again) };
     if (stale()) return;
     if (asked.late.crossed()) return newestLines?.crossed() ? loadLines() : undefined;
-    chat.seedChannels(lines, asked);
+    chat.seedChannels(answer.lines, { ...answer, late: asked.late });
     if (ask === lineAsk) linesAgain.stop();
   } catch (err) {
     if (stale() || ask !== lineAsk || linesAgain.missed(err)) return;

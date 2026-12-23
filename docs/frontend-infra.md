@@ -163,8 +163,12 @@ that was left. Any other refusal is an answer. An ask that hangs is a failed one
 ask for lines, here and in direct messages, ends after 30 s (`linesInTime` in `api.ts`), and
 the first one of a room counts as failed after 10 s, while its answer may still come. The ask
 for the gap after a reconnect repeats the same way. The answers are ordered by when they were
-asked for (`ask` in `chat-atoms.ts`): one that lands after the answer to a later ask is
-dropped. A channel that comes into view while the page is open has the loading look until an
+asked for (`ask` in `chat-atoms.ts`; lines asked for on the press count from the press), per
+channel: a page is dropped only when a later ask has already filed lines in that channel, and an
+ask that hangs is not made again only when that is so for every channel with lines. A refused ask
+or an empty page files nothing. A hole left by a dropped link (`seams`) is closed by a page asked
+for after the link was back; an earlier page only moves its edge. An answer that breaks off
+halfway is a failed ask, for older lines and searches too. A channel that comes into view while the page is open has the loading look until an
 answer asked for since then is in. Same shape as the other atom
 modules: atoms for what renders, module handles, action functions.
 

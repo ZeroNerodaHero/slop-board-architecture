@@ -45,7 +45,7 @@ const lineOf = (n: number) => ({ id: `${n}-0`, from: 'ann', text: `line ${n}`, a
 const dmOf = (n: number) => ({ id: n, from: 'bob', to: 'ann', text: `dm ${n}`, at: n, images: [], reply: null })
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
 
-interface Ask { path: string; at: number; answer: () => void; fail: () => void; over: boolean }
+interface Ask { path: string; first: boolean; at: number; answer: () => void; fail: () => void; refuse: () => void; cut: (reason?: Error) => void; over: boolean }
 let asks: Ask[] = []
 let hang: (path: string) => boolean = () => false
 let pages: Record<string, number[]> = {}
@@ -55,6 +55,7 @@ const bodyOf = (url: URL): unknown => {
   const path = decodeURIComponent(url.pathname)
   if (path.endsWith('/messages')) return Object.fromEntries(Object.entries(pages).map(([name, lines]) => [name, lines.slice(-100).map(lineOf)]))
   const before = Number.parseInt(url.searchParams.get('id') ?? url.searchParams.get('before') ?? '') || Infinity
+  if (path.endsWith('/search')) return { lines: (pages.general ?? []).map(lineOf) }
   if (path.startsWith('/chat/')) return { lines: (pages.general ?? []).filter((n) => n < before).slice(-50).map(lineOf) }
   if (path === '/api/dm/bob') return { name: 'bob', friends: true, lines: mail.filter((n) => n < before).slice(-50).map(dmOf) }
   return undefined
@@ -67,14 +68,25 @@ globalThis.fetch = ((input: string, init: RequestInit = {}) => {
       name: url.pathname.split('/')[3], badge: 'clb', color: '#f2cc60', about: '', members: 1, mine: true, owner: false, icon: null, banner: null, member_order: 'name',
       perms: PERMS, roles: [], channels: roomChannels, roster: [], roster_next: null, holders: {}
     }))
+  if (init.method && init.method !== 'GET') return Promise.resolve(Response.json({ name: 'anna', renamed_at: null }))
   const body = bodyOf(url)
   if (body === undefined) return Promise.resolve(Response.json([]))
   const said = JSON.stringify(body)
   return new Promise<Response>((done, fail) => {
     const ask: Ask = {
-      path: url.pathname, at: Date.now(), over: false,
+      path: url.pathname, first: url.searchParams.has('limit'), at: Date.now(), over: false,
       answer: () => ((ask.over = true), done(new Response(said))),
-      fail: () => ((ask.over = true), fail(new TypeError('Failed to fetch')))
+      fail: () => ((ask.over = true), fail(new TypeError('Failed to fetch'))),
+      refuse: () => ((ask.over = true), done(Response.json({ error: 'not allowed' }, { status: 403 }))),
+      cut: (reason = new TypeError('Failed to fetch')) => {
+        ask.over = true
+        done(new Response(new ReadableStream({
+          start(body) {
+            body.enqueue(new TextEncoder().encode(said.slice(0, 12)))
+            setImmediate(() => body.error(reason))
+          }
+        })))
+      }
     }
     init.signal?.addEventListener('abort', () => ((ask.over = true), fail(init.signal!.reason)))
     asks.push(ask)
@@ -83,11 +95,12 @@ globalThis.fetch = ((input: string, init: RequestInit = {}) => {
 }) as typeof fetch
 
 const { startEvents } = await import('../src/infra/events.ts')
-const { enterRoom, leaveRoom, reloadRoom } = await import('../src/infra/atoms/room-atoms.ts')
+const { enterRoom, leaveRoom, reloadLines, reloadRoom } = await import('../src/infra/atoms/room-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { closeAllDms, dmNoticeAtom, dmThreadsAtom, loadOlderDm, openDmWith } = await import('../src/infra/atoms/dm-atoms.ts')
-const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { meAtom, renameMe } = await import('../src/infra/atoms/auth-atoms.ts')
 const { LateChanges } = await import('../src/infra/late-changes.ts')
+const { prefetchRoute } = await import('../src/infra/prefetch.ts')
 const { store } = await import('../src/infra/store.ts')
 
 let notes = 0
@@ -485,3 +498,220 @@ test('switching accounts while the ask after a reconnect is waiting its turn: no
   await pass(60_000)
   assert.equal(lineAsks().length, before)
 })
+
+const running = (first: boolean) => lineAsks().filter((ask) => !ask.over && ask.first === first)
+const only = (first: boolean) => {
+  const [ask, ...more] = running(first)
+  assert.ok(ask && more.length === 0, `one ask ${first ? 'for the first lines' : 'for the gap'} is on its way`)
+  return ask
+}
+async function backWithNewChannel(lines: number[]) {
+  await enter()
+  hang = () => true
+  link(false)
+  await pass(100)
+  roomChannels = [channelOf('general', true), channelOf('staff')]
+  pages = { general: lines, staff: [7, 8] }
+  link(true)
+  await settle()
+}
+
+for (const [what, late] of [['answers late', 'answer'], ['is lost', 'fail'], ['hangs', null]] as const)
+  test(`the link is back and a channel is new: the ask for the new channel answers first, the one for the gap ${what}, nothing stays missing`, async () => {
+    await backWithNewChannel(range(1, 300))
+    const gap = only(false)
+    only(true).answer()
+    await settle()
+    if (late) gap[late]()
+    await pass(35_000)
+    assert.deepEqual(numbers(), range(201, 300))
+    chat().showChannel('staff')
+    assert.deepEqual(numbers(), [7, 8])
+    assert.equal(waiting(), false)
+  })
+
+test('the link is back and a channel is new: lines deleted and said meanwhile are right whichever ask answers first', async () => {
+  for (const newFirst of [true, false]) {
+    pages = { general: [1, 2, 3] }
+    roomChannels = [channelOf('general', true)]
+    hang = () => false
+    await backWithNewChannel([1, 3, 4])
+    const [one, two] = newFirst ? [only(true), only(false)] : [only(false), only(true)]
+    one.answer()
+    await settle()
+    assert.deepEqual(numbers(), [1, 3, 4])
+    two.answer()
+    await settle()
+    assert.deepEqual(numbers(), [1, 3, 4])
+    leaveRoom()
+    await pass(200)
+  }
+})
+
+test('an own rename while the ask for the gap runs: the lines of the gap are there', async () => {
+  await enter()
+  hang = () => true
+  link(false)
+  await pass(100)
+  pages = { general: range(1, 300) }
+  link(true)
+  await settle()
+  const gap = only(false)
+  assert.equal(await renameMe('anna', 'secret'), true)
+  await settle()
+  only(true).answer()
+  await settle()
+  gap.answer()
+  await settle()
+  assert.deepEqual(numbers(), range(201, 300))
+})
+
+test('a refused ask does not throw away the answer still on its way', async () => {
+  await enter()
+  hang = () => true
+  link(false)
+  await pass(100)
+  pages = { general: range(1, 300) }
+  link(true)
+  await settle()
+  const gap = only(false)
+  reloadLines()
+  await settle()
+  only(true).refuse()
+  await settle()
+  gap.answer()
+  await settle()
+  assert.deepEqual(numbers(), range(201, 300))
+})
+
+test('a refused ask does not stop the ask for the gap from being made again', async () => {
+  await enter()
+  hang = () => true
+  link(false)
+  await pass(100)
+  pages = { general: range(1, 300) }
+  link(true)
+  await settle()
+  reloadLines()
+  await settle()
+  only(true).refuse()
+  hang = () => false
+  await pass(35_000)
+  assert.deepEqual(numbers(), range(201, 300))
+})
+
+test('lines asked for on the press, before a gap: the answer for the gap still counts', async () => {
+  server = `hang${++rooms}`
+  const off = serverChat(server).join()
+  await enter(server)
+  leaveRoom()
+  hang = () => true
+  prefetchRoute(`/groups/${server}`)
+  await settle()
+  pages = { general: range(1, 300) }
+  hear({ type: 'gap', topic: `chat:${server}/general` })
+  await settle()
+  const gap = only(false)
+  enterRoom(server)
+  await settle()
+  only(true).answer()
+  await settle()
+  assert.deepEqual(numbers(), [1, 2, 3])
+  gap.answer()
+  await settle()
+  assert.deepEqual(numbers(), range(201, 300))
+  off()
+})
+
+test('lines asked for on the press: a line said after it is not taken for deleted, one deleted before it is gone', async () => {
+  server = `hang${++rooms}`
+  const off = serverChat(server).join()
+  await enter(server)
+  leaveRoom()
+  hang = () => true
+  pages = { general: [1, 3] }
+  prefetchRoute(`/groups/${server}`)
+  await settle()
+  say(4)
+  enterRoom(server)
+  await settle()
+  only(true).answer()
+  await settle()
+  assert.deepEqual(numbers(), [1, 3, 4])
+  off()
+})
+
+test('an ask for reactions that finds new lines files them, so the older ask for them may be dropped', async () => {
+  await enter()
+  hang = () => true
+  pages = { general: [1, 2, 3, 4, 5] }
+  hear({ type: 'gap', topic: `chat:${server}/general` })
+  await settle()
+  const older = only(false)
+  link(false)
+  await pass(100)
+  link(true)
+  await settle()
+  const newer = running(false).find((ask) => ask !== older)!
+  newer.answer()
+  await settle()
+  older.answer()
+  await settle()
+  assert.deepEqual(numbers(), [1, 2, 3, 4, 5])
+})
+
+test('lines asked for while the link is down do not hide what is said until it is back', async () => {
+  await enter()
+  link(false)
+  await pass(100)
+  pages = { general: range(1, 150) }
+  reloadLines()
+  await settle()
+  assert.deepEqual(numbers(), range(51, 150))
+  pages = { general: range(1, 400) }
+  link(true)
+  await settle()
+  assert.deepEqual(numbers(), range(301, 400))
+})
+
+test('an empty answer does not count as the lines of a channel', async () => {
+  await backWithNewChannel(range(1, 300))
+  const gap = only(false)
+  pages = { general: [], staff: [7, 8] }
+  reloadLines()
+  await settle()
+  running(true).at(-1)!.answer()
+  await settle()
+  gap.answer()
+  await settle()
+  assert.deepEqual(numbers(), range(201, 300))
+})
+
+const aborted = () => new DOMException('Fetch is aborted', 'AbortError')
+for (const [how, reason, words] of [['a lost connection', () => new TypeError('Load failed'), 'Load failed'], ['the time limit in Safari', aborted, 'no answer']] as const) {
+  test(`older lines cut off halfway by ${how} are a failed ask, not the end of the history`, async () => {
+    pages = { general: range(1, 300) }
+    await enter()
+    hang = (path) => path.startsWith('/chat/')
+    const asked = chat().loadOlder()
+    await settle()
+    asks.at(-1)!.cut(reason())
+    await asked
+    assert.equal(store.get(chat().noticeAtom)?.words, words)
+    hang = () => false
+    await pass(4_000)
+    await chat().loadOlder()
+    assert.equal(numbers()[0], 151)
+  })
+
+  test(`a search cut off halfway by ${how} is a failed ask, not nothing found`, async () => {
+    await enter()
+    hang = (path) => path.endsWith('/search')
+    const asked = chat().search('line')
+    await settle()
+    asks.at(-1)!.cut(reason())
+    await asked
+    assert.equal(store.get(chat().noticeAtom)?.words, words)
+    assert.equal(store.get(chat().resultsAtom), null)
+  })
+}

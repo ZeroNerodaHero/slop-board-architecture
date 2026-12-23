@@ -590,12 +590,13 @@ interface RequestOptions {
 }
 
 const LINES_WAIT_MS = 30_000;
+const TIMED_OUT = ['TimeoutError', 'AbortError'];
 
 export async function linesInTime<T>(ask: (timeoutMs: number) => Promise<T>): Promise<T> {
   try {
     return await ask(LINES_WAIT_MS);
   } catch (err) {
-    throw err instanceof Error && err.name === 'TimeoutError' ? new Error('no answer') : err;
+    throw err instanceof Error && TIMED_OUT.includes(err.name) ? new Error('no answer') : err;
   }
 }
 
