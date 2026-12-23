@@ -1,5 +1,5 @@
 import { api, ApiError, type DmLine, type DmReply, messageOf, type ShieldKey } from '@/infra/api';
-import { meAtom, myIdAtom, writerChanged } from '@/infra/atoms/auth-atoms';
+import { loginRefused, meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
 import { append, dmResultsAtom, dmsAtom, dmThreadsAtom, find, lineOf, patchLine, patchShield, patchThread, type SealedParts, setDmPrompt, showDmNotice } from '@/infra/atoms/dm-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import { loadShield, shieldCacheKey, shieldSigner } from '@/infra/atoms/shield-atoms';
@@ -100,7 +100,7 @@ export async function sendSealed(name: string, text: string, reply: number | nul
     void fillQuotes(name);
     return null;
   } catch (err) {
-    if (err instanceof ApiError) writerChanged(err.data);
+    loginRefused(err);
     const changed = err instanceof ApiError ? keysChangedOf(err.data) : null;
     if (!changed) return refused(messageOf(err));
     await takeKeys(name, changed);

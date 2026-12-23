@@ -70,7 +70,7 @@ a socket remembers the hash of the login it came from, the cookie's or the ticke
 - **what asks for a check.** `logins_ended` on the `events` stream, with the account id as its `name`: `POST /api/logout`, `POST /api/logout-all`, `POST /api/password`, `api passwd`. every chat and events process reads it and asks the database once about the logins behind that account's sockets, so a socket whose login is still there does nothing.
 - **the safety net.** every login behind an open socket is checked every 60s (`CHECK_EVERY`), for news that was never written or heard, a login past its 30 days, and an account that is gone. it is one query per 500 logins on the primary key; 5000 take about 20ms. a preview slot reads its own `events` stream, so a login ended on another slot is found by this check.
 - **a database error** ends nothing and is not an answer: it is asked again every 2s.
-- **what the socket hears.** a close with 1008, `login ended`. the page connects again as after any drop, once, with the cookie its browser has now: a browser that signed in again is that login, one without a login is nobody and stays open. lines come back with `since`, and words in the box stay there.
+- **what the socket hears.** a close with 1008, `login ended`. the page connects again as after any drop, once, with the cookie its browser has now: a browser that signed in again is that login, one without a login is nobody and stays open. lines come back with `since`, and words in the box stay there. a tab that still shows a name and hears a `me` without one asks `/api/me` whether its login is over (accounts.md).
 - **no gap at the start.** the login is held before the account is looked up, so one that ends in between is either not found or closed.
 
 ## the browser side
