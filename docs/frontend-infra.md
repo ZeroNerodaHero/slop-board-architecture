@@ -103,6 +103,12 @@ shown, whether it is sure who is here, `login-mark` and `groups-mark` (any tab),
 this tab (`onGroupEdit`, api.ts) and the room on screen. A request under way when one of these
 changes is asked again before anyone sees its answer, or dropped if the account changed.
 
+Two of these only mean the answer may be old: the live link opening again and the room on screen
+changing (`exploreDoubts`). While the sidebar has no list yet, such an answer is shown and the new one
+replaces it, so a link that keeps dropping never holds the first list back. While no list has
+landed yet, a failed ask is asked again up to 5 times (`askAgain`), and once more when you come back to
+the page or it is online again. A failed refresh of a list already shown is not.
+
 When the live link opens again (never on its first open), `catchUp` in `groups-atoms.ts` asks for
 `/api/explore` and `/api/groups` once each, so a group joined, left or deleted meanwhile is right in
 the sidebar. It waits a random part of `CHECK_SPREAD_MS` (3 s) first, so pages that come back
