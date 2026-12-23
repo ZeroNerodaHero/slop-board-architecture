@@ -1,10 +1,11 @@
 import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
 import { api, type GroupBadge, messageOf, type PinnedLine } from '@/infra/api';
-import { meAtom, openAuthDialog, signOutIfGone, writerChanged } from '@/infra/atoms/auth-atoms';
+import { meAtom, openAuthDialog, signOutIfGone } from '@/infra/atoms/auth-atoms';
 import { shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { chatErrorAction } from '@/infra/session-check';
 import { encodeEmotes, tokensAsTyped } from '@/infra/emotes';
+import { writerChanged } from '@/infra/page-account';
 import { attachedKeys, type Attached, attachError, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, refusedPictures, releaseAttached, type Sealing, settledAttached, sizesOfPictures, wordsOf } from '@/infra/chat-attach';
 import type { ChatAudio } from '@/infra/chat-audio';
 import { saidAs } from '@/infra/chat-said';

@@ -120,7 +120,7 @@ test('uploads say where they are going', () => {
 
 test('the api sees every vpn refusal, on fetch and on uploads', () => {
   const api = src('infra/api.ts');
-  assert.match(api, /if \(!res\.ok\) \{\s*noticeVpn\(data\);\s*throw new ApiError/);
+  assert.match(api, /if \(!res\.ok\) \{\s*writerChanged\(data\);\s*noticeVpn\(data\);\s*throw new ApiError/);
   assert.match(api, /noticeVpn\(data\);\s*reject\(new ApiError\([^;]*xhr\.status, data\)\)/, 'an upload keeps the code');
   const atoms = src('infra/atoms/vpn-atoms.ts');
   assert.match(atoms, /onVpn\(showVpn\);/);

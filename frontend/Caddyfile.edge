@@ -1,6 +1,13 @@
 {
 	auto_https off
 
+	log {
+		format filter {
+			wrap json
+			request>headers>X-Page-Account delete
+		}
+	}
+
 	servers :443 {
 		protocols h1 h2
 

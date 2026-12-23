@@ -11,6 +11,7 @@ import { groupImage } from '@/infra/group-image';
 import { learnSlugs } from '@/infra/group-slugs';
 import type { LinkEmbed } from '@/infra/link-embed';
 import type { Mascot } from '@/infra/mascot';
+import { pageAccount, writerChanged } from '@/infra/page-account';
 import type { PictureSizes } from '@/infra/picture-size';
 import type { NotificationKind, Presence, PresenceChoice } from '@/infra/frames';
 import { report } from '@/infra/report';
@@ -596,7 +597,7 @@ export async function request<T>(method: string, path: string, body?: unknown, o
   const raw = body instanceof Blob;
   const res = fetch(path, {
     method,
-    headers: { ...(body === undefined ? {} : { 'content-type': raw ? body.type : 'application/json' }), ...options.headers },
+    headers: { ...(body === undefined ? {} : { 'content-type': raw ? body.type : 'application/json' }), ...pageAccount(method), ...options.headers },
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     signal: options.signal ?? (options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs)),
     cache: options.cache
@@ -618,6 +619,7 @@ function uploadWithProgress<T>(
     const xhr = new XMLHttpRequest();
     xhr.open(method, path);
     if (body instanceof Blob && body.type) xhr.setRequestHeader('content-type', body.type);
+    for (const [name, value] of Object.entries(pageAccount(method))) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
     };
@@ -636,6 +638,7 @@ function uploadWithProgress<T>(
       if (xhr.status >= 500 && xhr.status !== 502 && xhr.status !== 504) {
         report('api', `${method} ${new URL(path, location.origin).pathname}: http ${xhr.status}${said ? ` ${said}` : ''}`);
       }
+      writerChanged(data);
       noticeVpn(data);
       reject(new ApiError(said || (xhr.status === 413 && tooBig ? tooBig : `http ${xhr.status}`), xhr.status, data));
     };
@@ -658,6 +661,7 @@ async function answerOf<T>(method: string, path: string, response: Promise<Respo
     report('api', `${method} ${new URL(path, location.origin).pathname}: http ${res.status}${said ? ` ${said}` : ''}`);
   }
   if (!res.ok) {
+    writerChanged(data);
     noticeVpn(data);
     throw new ApiError(said || `http ${res.status}`, res.status, data);
   }

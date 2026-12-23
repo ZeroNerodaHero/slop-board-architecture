@@ -1,5 +1,4 @@
 import { api, ApiError, messageOf } from '@/infra/api';
-import { writerChanged } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, type ChatReply, serverChat } from '@/infra/atoms/chat-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
@@ -10,6 +9,7 @@ import type { Attached } from '@/infra/chat-attach';
 import { codeFree } from '@/infra/code-text';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
 import { firstLink } from '@/infra/link-embed';
+import { isWriterChanged } from '@/infra/page-account';
 import { type Bytes, b64u, random, utf8 } from '@/infra/shield/codec';
 import { get, put, within } from '@/infra/shield/db';
 import { fitBlobs, mentionsOf, midOf, NO_MEDIA, seenAdd, seenCheck } from '@/infra/shield/dm-logic';
@@ -364,7 +364,7 @@ export async function send(group: string, channel: string, text: string, reply: 
       serverChat(group).addSealed(channel, { ...line, ...unlessLocked(shown) });
       return null;
     } catch (err) {
-      if (!(err instanceof ApiError) || err.status !== 409 || writerChanged(err.data)) return messageOf(err);
+      if (!(err instanceof ApiError) || err.status !== 409 || isWriterChanged(err.data)) return messageOf(err);
       if (err.message === 'updating keys') return 'updating keys…';
       await load(group);
     }
