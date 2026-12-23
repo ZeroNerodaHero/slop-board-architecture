@@ -10,12 +10,32 @@ const { followsEnd, forgetScroll, noteScrollUp, userScrolling, watchScrollIntent
 const WINDOW = 800;
 const HEIGHT = 28;
 
-function screen({ list, page = 0, fixed, grows = 0, scrollHeight, left = 0 }: { list: number; page?: number; fixed?: number; grows?: number; scrollHeight?: number; left?: number }) {
+interface Bar {
+  on: 'page' | 'list' | 'menu' | 'window';
+  top: number;
+  bottom: number;
+}
+
+interface Screen {
+  list: number;
+  page?: number;
+  fixed?: number;
+  grows?: number;
+  scrollHeight?: number;
+  left?: number;
+  bars?: Bar[];
+  pad?: number;
+  rests?: number[];
+}
+
+const POSITION = { page: 'sticky', list: 'absolute', menu: 'fixed', window: 'fixed' };
+
+function screen({ list, page = 0, fixed, grows = 0, scrollHeight, left = 0, bars = [], pad = 0, rests }: Screen) {
   const frames: (() => void)[] = [];
   const LIST = { top: 100, height: 600 };
   const at = { page, list, grown: 0, asked: [] as (boolean | undefined)[] };
   const ways: (string | undefined)[] = [];
-  const rect = (top: number, height: number, from = 0) => ({ top, bottom: top + height, left: from, right: from + 100 });
+  const rect = (top: number, height: number, from = 0) => ({ top, bottom: top + height, height, left: from, right: from + 100, width: 100 });
   const scrolls = (key: 'page' | 'list') => ({
     scrollLeft: 0,
     get scrollTop() {
@@ -23,16 +43,30 @@ function screen({ list, page = 0, fixed, grows = 0, scrollHeight, left = 0 }: { 
     },
     scrollTo({ top: to, left: across, behavior }: { top: number; left: number; behavior?: string }) {
       ways.push(behavior);
-      at[key] = to;
+      at[key] = key === 'page' && rests ? rests.reduce((best, rest) => (Math.abs(rest - to) < Math.abs(best - to) ? rest : best)) : to;
       this.scrollLeft = across;
     }
   });
-  const root = Object.assign(Object.create(scrolls('page')), { clientHeight: WINDOW, clientWidth: 1280 });
-  const body = {};
+  const root = Object.assign(Object.create(scrolls('page')), {
+    clientHeight: WINDOW,
+    clientWidth: 1280,
+    style: { scrollPaddingTop: pad ? `${pad}px` : 'auto', scrollSnapType: rests ? 'y mandatory' : 'none' },
+    contains: () => true
+  });
+  const body = { contains: () => true };
+  const laid = bars.map((bar) => ({
+    ...bar,
+    style: { position: POSITION[bar.on] },
+    parentElement: body,
+    contains: () => false,
+    closest: () => (bar.on === 'menu' ? {} : null),
+    getBoundingClientRect: () => rect(bar.top, bar.bottom - bar.top)
+  }));
   const box = Object.assign(Object.defineProperties(new EventTarget(), Object.getOwnPropertyDescriptors(scrolls('list'))), {
     ownerDocument: { defaultView: new EventTarget() },
     style: { overflowX: 'hidden', overflowY: 'auto', position: 'static' },
     parentElement: body,
+    contains: (one: unknown) => one === button,
     clientTop: 0,
     clientLeft: 0,
     clientHeight: LIST.height,
@@ -44,13 +78,20 @@ function screen({ list, page = 0, fixed, grows = 0, scrollHeight, left = 0 }: { 
   const button = {
     style: { overflowX: 'visible', overflowY: 'visible', position: fixed ? 'fixed' : 'static' },
     parentElement: box,
+    contains: (one: unknown) => one === button,
+    closest: () => null,
     getBoundingClientRect: () => rect(top(), HEIGHT, left - box.scrollLeft),
     focus: (options?: { preventScroll?: boolean }) => {
       at.asked.push(options?.preventScroll);
       doc.activeElement = button;
     }
   };
-  const doc = { body, documentElement: root, activeElement: null as unknown };
+  const doc = {
+    body,
+    documentElement: root,
+    activeElement: null as unknown,
+    elementsFromPoint: (_: number, y: number) => [...laid.filter((bar) => y >= bar.top && y < bar.bottom), button]
+  };
   Object.assign(globalThis, {
     window: globalThis,
     document: doc,
@@ -258,6 +299,84 @@ test('a row that changes height a few frames late is still followed', () => {
   });
   assert.ok(late);
   assert.equal(s.top(), 386);
+});
+
+test('a button behind the title bar comes back below it', () => {
+  const bars: Bar[] = [{ on: 'page', top: 0, bottom: 56 }];
+  const hidden = screen({ list: 500, page: 590, bars, pad: 56 });
+  hidden.back();
+  assert.equal(hidden.top(), 414);
+  const half = screen({ list: 500, page: 560, bars, pad: 56 });
+  half.back();
+  assert.equal(half.top(), 56);
+  assert.equal(half.at.list, 500);
+});
+
+test('a page brings a button back to the middle of what its title bar leaves free', () => {
+  const s = screen({ list: 500, page: 1200, bars: [{ on: 'page', top: 0, bottom: 56 }], pad: 56 });
+  s.back();
+  assert.equal(s.top(), 414);
+});
+
+test('a button high on a page with no title bar stays', () => {
+  const s = screen({ list: 500, page: 590, pad: 64 });
+  s.back();
+  assert.deepEqual([s.at.page, s.at.list], [590, 500]);
+});
+
+test('a page that snaps goes on to the nearest rest that shows the button', () => {
+  const s = screen({ list: 500, page: -190, rests: [-190, 60, 300, 500] });
+  s.back();
+  assert.equal(s.at.page, 60);
+  const close = screen({ list: 500, page: -190, rests: [-190, -160, 0] });
+  close.back();
+  assert.equal(close.at.page, -160);
+  const behind = screen({ list: 500, page: 590, rests: [0, 300, 590], bars: [{ on: 'page', top: 0, bottom: 56 }], pad: 56 });
+  behind.back();
+  assert.equal(behind.at.page, 300);
+  const never = screen({ list: 500, page: -190, rests: [-190] });
+  never.back();
+  assert.equal(never.at.page, -190);
+});
+
+test('a button under a bar laid over its list comes clear of it', () => {
+  const low = screen({ list: 420, bars: [{ on: 'list', top: 672, bottom: 700 }] });
+  low.back();
+  assert.equal(low.top() + HEIGHT, 672);
+  assert.equal(low.at.page, 0);
+  const high = screen({ list: 990, bars: [{ on: 'list', top: 100, bottom: 120 }] });
+  high.back();
+  assert.equal(high.top(), 120);
+});
+
+test('a bar that covers a thin edge of the button is cleared too', () => {
+  const s = screen({ list: 500, page: 546, bars: [{ on: 'page', top: 0, bottom: 56 }], pad: 56 });
+  s.back();
+  assert.equal(s.top(), 56);
+  const low = screen({ list: 450, bars: [{ on: 'list', top: 676, bottom: 700 }] });
+  low.back();
+  assert.equal(low.top() + HEIGHT, 676);
+});
+
+test('a layer over the whole list is not a bar', () => {
+  const s = screen({ list: 500, bars: [{ on: 'list', top: 100, bottom: 700 }] });
+  s.back();
+  assert.deepEqual([s.at.page, s.at.list], [0, 500]);
+});
+
+test('a menu or a window laid over the button scrolls nothing', () => {
+  for (const on of ['menu', 'window'] as const) {
+    const s = screen({ list: 500, bars: [{ on, top: 560, bottom: 700 }] });
+    s.back();
+    assert.deepEqual([s.at.page, s.at.list], [0, 500]);
+  }
+});
+
+test('a button cut by part of a pixel comes back whole', () => {
+  const s = screen({ list: 427.3 });
+  s.back();
+  assert.ok(s.top() + HEIGHT <= 700);
+  assert.ok(s.top() + HEIGHT > 699);
 });
 
 test('a list nobody watches scrolls back from its end', () => {

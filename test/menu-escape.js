@@ -30,6 +30,8 @@ const group = {
   channels: [{ name: 'general', about: 'talk', home: true, can_delete: false }], muted: []
 };
 const members = ['ann', 'billy'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1, roles: [], timeout: null }));
+const ann = { name: 'ann', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3, following: true };
+const dms = many(80, (n) => ({ id: 100 + n, from: n % 2 ? 'billy' : 'ann', to: n % 2 ? 'ann' : 'billy', text: `chat words ${n}`, at: NOW - 9000000 + n * 60000, images: [] }));
 const room = { ...group, owner: false, owner_role: 'owner', perms: {}, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
 
 function answer(p, req) {
@@ -46,7 +48,12 @@ function answer(p, req) {
   if (p === '/api/groups/slop/messages') return { general: lines };
   if (p === '/api/groups/slop/members') return members;
   if (p === '/api/groups/slop/emotes') return { emotes: [], max: 50, manage: false };
-  if (['/api/following', '/api/dms', '/api/news'].includes(p)) return [];
+  if (p === '/api/users/ann') return ann;
+  if (p === '/api/users/ann/about-blocks') return about;
+  if (p === '/api/following') return [{ ...ann, followed_at: '2026-12-02T00:00:00Z', mutual: true }];
+  if (p === '/api/dms') return [{ id: 'd1', name: 'ann', verified: true, avatar: null, bio: '', presence: 'online', last: dms.at(-1), unread: 0 }];
+  if (p === '/api/dm/ann') return { name: 'ann', friends: true, lines: dms };
+  if (p === '/api/news') return { posts: [] };
   return null;
 }
 
@@ -66,10 +73,11 @@ async function open(browser, engine, { width, height, phone }, path) {
       if (type === 'sub') socket.send(JSON.stringify({ type: 'subbed', rev, topics }));
     });
   });
-  const say = () => {
+  const say = (to) => {
     live.said += 1;
     const text = `news ${live.said}`;
-    live.sockets.at(-1).send(JSON.stringify({ ...lines[0], type: 'message', topic: 'chat:slop/general', id: `${Date.now()}-${live.said}`, at: Date.now(), text }));
+    if (to === 'dm') live.sockets.at(-1).send(JSON.stringify({ type: 'dm', id: 1000 + live.said, from: 'ann', to: 'billy', text, at: Date.now(), images: [] }));
+    else live.sockets.at(-1).send(JSON.stringify({ ...lines[0], type: 'message', topic: 'chat:slop/general', id: `${Date.now()}-${live.said}`, at: Date.now(), text }));
     return text;
   };
   const host = new URL(BASE).host;
@@ -176,9 +184,9 @@ async function still(page) {
 const rest = (page) =>
   page.evaluate(() => ({
     gap: Math.round(window.list.scrollHeight - window.list.scrollTop - window.list.clientHeight),
-    bar: !!document.querySelector('#chat-latest'),
-    paused: !!document.querySelector('#chat-latest[data-paused]'),
-    count: document.querySelector('#chat-latest')?.dataset.count
+    bar: !!document.querySelector('#chat-latest, #friend-chat-latest'),
+    paused: !!document.querySelector('#chat-latest[data-paused], #friend-chat-latest[data-paused]'),
+    count: document.querySelector('#chat-latest, #friend-chat-latest')?.dataset.count
   }));
 
 async function follows(page, when) {
@@ -201,15 +209,15 @@ async function stays(page, move) {
   await follows(page, 'after escape');
 }
 
-async function lands(page, say, times) {
-  await choose(page, MORE, 'end');
+async function lands(page, say, times, more = MORE) {
+  await choose(page, more, 'end');
   await page.keyboard.press('Escape');
   for (const after of times) {
     await page.evaluate((s) => {
       const edge = window.list.getBoundingClientRect().top;
       window.target = [...window.list.querySelectorAll(s)].find((b) => b.getBoundingClientRect().top > edge + 1);
       window.target.focus({ preventScroll: true });
-    }, MORE);
+    }, more);
     await page.keyboard.press('Enter');
     await page.locator('[role=menu]').waitFor();
     for (let n = 0; n < 8 && (await look(page)).seen; n += 1) {
@@ -238,6 +246,97 @@ async function lands(page, say, times) {
     await follows(page, `one message after escape with a message at ${after} ms`);
     expect(await page.evaluate((t) => window.list.innerText.includes(t), text), 'the next message is not shown');
   }
+}
+
+const shown = (page) =>
+  page.evaluate(() => {
+    const t = window.target;
+    const r = t.getBoundingClientRect();
+    const hits = Array.from({ length: 14 }, (_, n) => document.elementFromPoint(r.left + r.width / 2, r.top + 1 + (n * (r.height - 2)) / 13));
+    const over = hits.find((hit) => !hit || !t.contains(hit));
+    return { whole: hits.filter((hit) => hit && t.contains(hit)).length, over: over?.closest('[id]')?.id, top: Math.round(r.top) };
+  });
+
+const pageAt = (page, top) => page.evaluate((y) => scrollTo({ top: y, behavior: 'instant' }), top);
+
+async function clear(page, move) {
+  await move();
+  await wait(500);
+  const from = await page.evaluate(() => [Math.round(scrollY), window.list.scrollTop]);
+  await page.keyboard.press('Escape');
+  await wait(800);
+  const mine = await shown(page);
+  expect(mine.whole === 14, `${mine.whole} of 14 points of the button show at ${mine.top}, under ${mine.over}`);
+  const { ring, places } = await look(page);
+  expect(ring, 'the button has no ring');
+  await page.evaluate(([y, top]) => {
+    window.target.blur();
+    window.list.scrollTop = top;
+    scrollTo({ top: y, behavior: 'instant' });
+  }, from);
+  await wait(300);
+  await page.evaluate(() => window.target.focus());
+  await wait(800);
+  if ((await shown(page)).whole < 14) return;
+  const own = (await look(page)).places;
+  const far = places.split(',').some((place, n) => Math.abs(place - own.split(',')[n]) > 2);
+  expect(!far, `rests at ${places}, and the browser's own focus at ${own}`);
+}
+
+async function put(page, top) {
+  for (let n = 0; n < 6; n += 1) {
+    const off = await page.evaluate((y) => {
+      const by = window.target.getBoundingClientRect().top - y;
+      window.list.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true }));
+      window.list.scrollTop += by;
+      return Math.abs(by);
+    }, top);
+    if (off < 1) return;
+    await wait(150);
+  }
+  throw new Error(`the button never got to ${top}`);
+}
+
+async function rests(page) {
+  return page.evaluate(() => {
+    const found = new Set();
+    for (let top = 0; top <= document.documentElement.scrollHeight - innerHeight; top += 20) {
+      scrollTo({ top, behavior: 'instant' });
+      found.add(Math.round(scrollY));
+    }
+    return [...found];
+  });
+}
+
+async function pageMoves(page, plan) {
+  await choose(page, MORE, 'end');
+  await wheelUp(page);
+  await choose(page, MORE, 'here');
+  const { from, to, top } = plan(await rests(page), await page.evaluate(() => innerHeight));
+  await pageAt(page, from);
+  await put(page, top + to - from);
+  await clear(page, () => pageAt(page, to));
+  return page.evaluate(() => Math.round(scrollY));
+}
+
+const cutByList = (page) =>
+  page.evaluate(() => {
+    const r = window.target.getBoundingClientRect();
+    window.list.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true }));
+    window.list.scrollTop += r.top + r.height / 2 - window.list.getBoundingClientRect().bottom;
+  });
+
+async function friend(page, phone) {
+  if (phone) await page.locator('#profile-message').evaluate((button) => button.click());
+  else {
+    await page.locator('#user-panel').waitFor();
+    await page.hover('#user-panel', { position: { x: 20, y: 300 } });
+    await page.locator('#friend-chat-ann').waitFor({ state: 'attached' });
+    await wait(300);
+    await page.evaluate(() => document.querySelector('#friend-chat-ann').click());
+    await page.mouse.move(700, 100);
+  }
+  await page.locator('#friend-chat-log').waitFor();
 }
 
 async function left(page, say) {
@@ -325,6 +424,23 @@ const CASES = {
   'thread, the button is back at once': ['/board/g/t1-g', atOnce],
   'thread, a row grows late': ['/board/g/t1-g', lateRows],
   'thread, the focus moves on': ['/board/g/t1-g', movedOn],
+  'chat, the button is behind the title bar': ['/groups/slop', (page) => pageMoves(page, (at) => ({ from: 0, to: at.at(-1), top: 26 })), 800],
+  'chat, the title bar covers half of the button': ['/groups/slop', (page) => pageMoves(page, (at) => ({ from: 0, to: at.at(-1), top: 42 })), 800],
+  'chat, the page rests where the browser would leave it': [
+    '/groups/slop',
+    (page) => pageMoves(page, (at, height) => ({ from: at.at(-1), to: 0, top: Math.ceil((at.at(-1) + at.at(-2)) / 2 + height / 2) })),
+    800
+  ],
+  'chat, the window cuts the button': ['/groups/slop', (page) => pageMoves(page, (at, height) => ({ from: 0, to: 0, top: height - 12 })), 1280],
+  'friend chat, the paused bar hides the button': ['/profile/ann', async (page, { phone }) => {
+    await friend(page, phone);
+    await choose(page, `#friend-chat-log ${MORE}`, 'middle');
+    await clear(page, () => cutByList(page));
+  }],
+  'friend chat at its end, a message lands with escape': ['/profile/ann', async (page, { phone }, say) => {
+    await friend(page, phone);
+    await lands(page, () => say('dm'), [-30, 0, 40, 100], `#friend-chat-log ${MORE}`);
+  }],
   'profile picture at 700': [
     '/profile/billy',
     async (page) => {
@@ -342,7 +458,7 @@ const CASES = {
   let failed = 0;
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch();
-    const jobs = SIZES.flatMap((size) => Object.entries(CASES).map(([name, [path, run]]) => ({ name: `${engine} ${size.width}: ${name}`, size, path, run }))).filter((job) => ONLY.test(job.name));
+    const jobs = SIZES.flatMap((size) => Object.entries(CASES).filter(([, [, , width]]) => !width || width === size.width).map(([name, [path, run]]) => ({ name: `${engine} ${size.width}: ${name}`, size, path, run }))).filter((job) => ONLY.test(job.name));
     await Promise.all(
       many(LANES, async () => {
         for (let job = jobs.shift(); job; job = jobs.shift()) {
