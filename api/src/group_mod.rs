@@ -1207,11 +1207,14 @@ async fn grant_owner(
     if already {
         return Ok(StatusCode::NO_CONTENT);
     }
-    if !name_owner(&s.db, &group, who.id, (user, &name), s.groups_per_owner).await? {
+    let Some(freed) = name_owner(&s.db, &group, who.id, (user, &name), s.groups_per_owner).await? else {
         return Ok(StatusCode::NO_CONTENT);
-    }
+    };
     log::info!("{}: named {name} an owner of {group}", who.name);
     groups::tell(&s, &group, "owner", json!({ "who": name, "owner": true })).await;
+    if freed {
+        tell_lifted(&s, &group, &name).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1239,7 +1242,16 @@ async fn may_own_more(tx: &mut sqlx::PgConnection, (user, name): (uuid::Uuid, &s
     Ok(())
 }
 
-async fn name_owner(db: &sqlx::PgPool, group: &str, by: uuid::Uuid, (user, name): (uuid::Uuid, &str), per_owner: i64) -> Result<bool, ApiError> {
+async fn end_timeout(tx: &mut sqlx::PgConnection, group: &str, user: uuid::Uuid) -> Result<bool, sqlx::Error> {
+    let ended = sqlx::query("DELETE FROM timeouts WHERE group_name = $1 AND user_id = $2 AND until > now()").bind(group).bind(user).execute(&mut *tx).await?;
+    Ok(ended.rows_affected() > 0)
+}
+
+async fn tell_lifted(s: &AppState, group: &str, name: &str) {
+    groups::tell(s, group, "timeout", json!({ "who": name, "until": Value::Null })).await;
+}
+
+async fn name_owner(db: &sqlx::PgPool, group: &str, by: uuid::Uuid, (user, name): (uuid::Uuid, &str), per_owner: i64) -> Result<Option<bool>, ApiError> {
     let mut tx = db.begin().await?;
     groups::hold_memberships(&mut tx, user).await?;
     hold_keeps(&mut tx, group).await?;
@@ -1247,18 +1259,19 @@ async fn name_owner(db: &sqlx::PgPool, group: &str, by: uuid::Uuid, (user, name)
         return Err(not_yours_to_name());
     }
     if owns(&mut tx, group, user).await?.ok_or_else(not_in_the_group)? {
-        return Ok(false);
+        return Ok(None);
     }
     may_own_more(&mut tx, (user, name), per_owner).await?;
     let named = sqlx::query("UPDATE memberships SET owner = true WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).execute(&mut *tx).await?;
     if named.rows_affected() == 0 {
         return Err(not_in_the_group());
     }
+    let freed = end_timeout(&mut tx, group, user).await?;
     tx.commit().await?;
-    Ok(true)
+    Ok(Some(freed))
 }
 
-async fn hand_over(db: &sqlx::PgPool, group: &str, from: uuid::Uuid, (to, name): (uuid::Uuid, &str), per_owner: i64) -> Result<(), ApiError> {
+async fn hand_over(db: &sqlx::PgPool, group: &str, from: uuid::Uuid, (to, name): (uuid::Uuid, &str), per_owner: i64) -> Result<bool, ApiError> {
     let mut tx = db.begin().await?;
     groups::hold_memberships(&mut tx, to).await?;
     hold_keeps(&mut tx, group).await?;
@@ -1277,8 +1290,9 @@ async fn hand_over(db: &sqlx::PgPool, group: &str, from: uuid::Uuid, (to, name):
             return Err(gone);
         }
     }
+    let freed = end_timeout(&mut tx, group, to).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(freed)
 }
 
 async fn transfer_ownership(
@@ -1301,10 +1315,13 @@ async fn transfer_ownership(
     if already {
         return Err(owner_already(&name));
     }
-    hand_over(&s.db, &group, who.id, (user, &name), s.groups_per_owner).await?;
+    let freed = hand_over(&s.db, &group, who.id, (user, &name), s.groups_per_owner).await?;
     log::info!("{}: handed {group} on to {name}", who.name);
     groups::tell(&s, &group, "owner", json!({ "who": name, "owner": true })).await;
     groups::tell(&s, &group, "owner", json!({ "who": who.name, "owner": false })).await;
+    if freed {
+        tell_lifted(&s, &group, &name).await;
+    }
     crate::voice::drop_unseeing(&s, &group, None).await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1543,15 +1560,19 @@ async fn put_out(db: &sqlx::PgPool, group: &str, user: uuid::Uuid, by: Option<uu
     Ok(removed)
 }
 
+async fn spares(tx: &mut sqlx::PgConnection, group: &str, user: uuid::Uuid, by: Option<uuid::Uuid>) -> Result<bool, sqlx::Error> {
+    if owns(&mut *tx, group, user).await? != Some(true) {
+        return Ok(false);
+    }
+    Ok(match by {
+        Some(by) if by != user => owns(&mut *tx, group, by).await? != Some(true),
+        _ => true,
+    })
+}
+
 async fn put_out_in(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &str, user: uuid::Uuid, by: Option<uuid::Uuid>) -> Result<Option<Removed>, sqlx::Error> {
-    if owns(&mut *tx, group, user).await? == Some(true) {
-        let by_an_owner = match by {
-            Some(by) if by != user => owns(&mut *tx, group, by).await? == Some(true),
-            _ => false,
-        };
-        if !by_an_owner {
-            return Ok(None);
-        }
+    if spares(&mut *tx, group, user, by).await? {
+        return Ok(None);
     }
     let removed = crate::shield_groups::remove_in(tx, user, group).await?;
     drop_roles(&mut **tx, group, user).await?;
@@ -1581,6 +1602,10 @@ async fn kick(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn no_timeout_for_an_owner() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "an owner is not timed out by a role")
+}
+
 async fn timeout(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<TimeoutIn>, JsonRejection>) -> Result<StatusCode, ApiError> {
     let who = me.ok_or_else(login)?;
     let Json(body) = body?;
@@ -1595,10 +1620,12 @@ async fn timeout(State(s): State<AppState>, Path(group): Path<String>, Me(me): M
     }
     let (user, owner) = member_id(&s.db, &group, &name).await?;
     if owner && !is_owner(&s.db, who.id, &group).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "an owner is not timed out by a role"));
+        return Err(no_timeout_for_an_owner());
     }
     let reason = groups::clean_about(&body.reason);
-    time_out(&s.db, &s.redis, &group, (user, &name), body.seconds, Some(who.id), &reason).await?;
+    if time_out(&s.db, &s.redis, &group, (user, &name), body.seconds, Some(who.id), &reason).await?.is_none() {
+        return Err(no_timeout_for_an_owner());
+    }
     log::info!("{}: timed {name} out of {group} for {}s", who.name, body.seconds);
     crate::voice::drop_from_voice(&s, &group, user).await;
     Ok(StatusCode::NO_CONTENT)
@@ -1612,8 +1639,15 @@ pub(crate) async fn time_out(
     seconds: i64,
     by: Option<uuid::Uuid>,
     reason: &str,
-) -> Result<i64, sqlx::Error> {
+) -> Result<Option<i64>, sqlx::Error> {
     sqlx::query("DELETE FROM timeouts WHERE group_name = $1 AND until < now()").bind(group).execute(db).await?;
+    let mut tx = db.begin().await?;
+    groups::hold_memberships(&mut tx, user).await?;
+    hold_keeps(&mut tx, group).await?;
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 OR id = $2 ORDER BY id FOR KEY SHARE").bind(user).bind(by).execute(&mut *tx).await?;
+    if spares(&mut tx, group, user, by).await? {
+        return Ok(None);
+    }
     let until: i64 = sqlx::query_scalar(
         "INSERT INTO timeouts (group_name, user_id, until, by_id, reason) VALUES ($1, $2, now() + make_interval(secs => $3), $4, $5)
          ON CONFLICT (group_name, user_id) DO UPDATE SET until = EXCLUDED.until, by_id = EXCLUDED.by_id, reason = EXCLUDED.reason
@@ -1624,10 +1658,11 @@ pub(crate) async fn time_out(
     .bind(seconds as f64)
     .bind(by)
     .bind(reason)
-    .fetch_one(db)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     crate::presence::publish_group(&mut redis.clone(), group, "timeout", &json!({ "who": name, "until": until })).await;
-    Ok(until)
+    Ok(Some(until))
 }
 
 async fn lift_timeout(State(s): State<AppState>, Path((group, name)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -1646,7 +1681,7 @@ async fn lift_timeout(State(s): State<AppState>, Path((group, name)): Path<(Stri
     let lifted = sqlx::query("DELETE FROM timeouts WHERE group_name = $1 AND user_id = $2").bind(&group).bind(user).execute(&s.db).await?;
     if lifted.rows_affected() > 0 {
         log::info!("{}: lifted the timeout on {name} in {group}", who.name);
-        groups::tell(&s, &group, "timeout", json!({ "who": name, "until": Value::Null })).await;
+        tell_lifted(&s, &group, &name).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -3387,7 +3422,7 @@ mod tests {
         let mut wrong = Vec::new();
 
         for who in ["holder", "helper", "owner", "admin"] {
-            crate::group_mod::time_out(&k.db, &k.redis, &k.group, (id(who), &name(who)), week, Some(id("member")), "").await.unwrap();
+            sqlx::query("INSERT INTO timeouts (group_name, user_id, until, by_id) VALUES ($1, $2, now() + make_interval(secs => $3), $4)").bind(&k.group).bind(id(who)).bind(week as f64).bind(id("member")).execute(&k.db).await.unwrap();
             for (what, method, path, body) in [
                 ("lifts it", "DELETE", format!("/timeout/{}", name(who)), Value::Null),
                 ("lifts it in capitals", "DELETE", format!("/timeout/{}", name(who).to_uppercase()), Value::Null),
@@ -3456,7 +3491,7 @@ mod tests {
         let time_out = |who: &'static str| {
             let name = name(who);
             let (db, redis, group, user, by) = (k.db.clone(), k.redis.clone(), k.group.clone(), id(who), id("keeper"));
-            async move { crate::group_mod::time_out(&db, &redis, &group, (user, &name), 3600, Some(by), "").await.unwrap() }
+            async move { crate::group_mod::time_out(&db, &redis, &group, (user, &name), 3600, Some(by), "").await.unwrap().unwrap() }
         };
         let lift = format!("/timeout/{}", name("owner"));
         let mut wrong = Vec::new();
@@ -3498,6 +3533,183 @@ mod tests {
         }
         k.done().await;
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    fn filter_after_one() -> crate::automod::Matcher {
+        use crate::automod::{Banned, Matcher, Mode, Settings};
+        let st = Settings { mode: Mode::Block, warns_before_timeout: 1, window_minutes: 10, timeout_seconds: 3600, warns_before_ban: 0 };
+        Matcher::new(&[Banned { word: "badword".into(), normalized: "badword".into() }], st, 1)
+    }
+
+    async fn silent(k: &Keeps, who: uuid::Uuid) -> bool {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM timeouts WHERE group_name = $1 AND user_id = $2 AND until > now())").bind(&k.group).bind(who).fetch_one(&k.db).await.unwrap()
+    }
+
+    async fn timeout_facts(k: &Keeps) -> Vec<Value> {
+        let news: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange_all(&mut k.redis.clone(), crate::presence::EVENTS_KEY).await.unwrap();
+        news.ids
+            .iter()
+            .filter(|e| e.get::<String>("name").as_deref() == Some(k.group.as_str()) && e.get::<String>("what").as_deref() == Some("timeout"))
+            .map(|e| serde_json::from_str(&e.get::<String>("data").unwrap()).unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn becoming_an_owner_ends_a_running_timeout() {
+        let k = keeps("beo").await;
+        let id = |who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+        let name = format!("{}-member", k.group);
+        let (member, owner) = (id("member"), id("owner"));
+        let kickers: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'kickers', '#ffffff', $2) RETURNING id").bind(&k.group).bind(KICK).fetch_one(&k.db).await.unwrap();
+        k.hold("holder", kickers).await;
+        let mut wrong = Vec::new();
+
+        for way in ["/owners", "/transfer"] {
+            for given in ["a role", "the filter", "nobody", "one that ended"] {
+                sqlx::query("UPDATE memberships SET owner = (user_id = $2) WHERE group_name = $1").bind(&k.group).bind(owner).execute(&k.db).await.unwrap();
+                sqlx::query("DELETE FROM timeouts WHERE group_name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+                match given {
+                    "a role" => assert_eq!(k.send("POST", "holder", "/timeout", json!({ "name": name, "seconds": 3600 })).await.0, StatusCode::NO_CONTENT),
+                    "the filter" => assert!(matches!(crate::group_automod::punish(&k.db, &k.redis, &k.group, member, &filter_after_one(), "badword").await.unwrap(), crate::group_automod::Verdict::TimedOut(_))),
+                    "nobody" => {}
+                    _ => {
+                        sqlx::query("INSERT INTO timeouts (group_name, user_id, until) VALUES ($1, $2, now() - interval '1 minute')").bind(&k.group).bind(member).execute(&k.db).await.unwrap();
+                    }
+                }
+                let ran = silent(&k, member).await;
+                let before = timeout_facts(&k).await.len();
+                let status = k.send("POST", "owner", way, json!({ "name": name })).await.0;
+                let still = silent(&k, member).await;
+                let told = timeout_facts(&k).await.split_off(before);
+                let want = if ran { vec![json!({ "who": name, "until": Value::Null })] } else { vec![] };
+                if status != StatusCode::NO_CONTENT || still || told != want {
+                    wrong.push(format!("{way} after a timeout by {given}: {status}, still silent {still}, told {told:?}"));
+                }
+            }
+        }
+
+        sqlx::query("UPDATE memberships SET owner = (user_id = $2) WHERE group_name = $1").bind(&k.group).bind(owner).execute(&k.db).await.unwrap();
+        sqlx::query("DELETE FROM timeouts WHERE group_name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+        for who in ["member", "stranger"] {
+            sqlx::query("INSERT INTO timeouts (group_name, user_id, until) VALUES ($1, $2, now() + interval '1 hour')").bind(&k.group).bind(id(who)).execute(&k.db).await.unwrap();
+        }
+        let before = timeout_facts(&k).await.len();
+        let capped = [name_owner(&k.db, &k.group, owner, (member, &name), 0).await.is_err(), hand_over(&k.db, &k.group, owner, (member, &name), 0).await.is_err()];
+        let not_by_an_owner = name_owner(&k.db, &k.group, id("holder"), (member, &name), 5).await.is_err();
+        let mut outside = Vec::new();
+        for way in ["/owners", "/transfer"] {
+            outside.push(k.send("POST", "owner", way, json!({ "name": format!("{}-stranger", k.group) })).await.0.as_u16());
+        }
+        if capped != [true; 2] || !not_by_an_owner || outside != [404, 404] || !silent(&k, member).await || !silent(&k, id("stranger")).await {
+            wrong.push(format!("refused, the timeout stays: capped {capped:?}, not by an owner {not_by_an_owner}, outside {outside:?}"));
+        }
+        sqlx::query("UPDATE memberships SET owner = true WHERE group_name = $1 AND user_id = $2").bind(&k.group).bind(member).execute(&k.db).await.unwrap();
+        let mut already = Vec::new();
+        for way in ["/owners", "/transfer"] {
+            already.push(k.send("POST", "owner", way, json!({ "name": name })).await.0.as_u16());
+        }
+        let _ = name_owner(&k.db, &k.group, owner, (member, &name), 5).await;
+        let _ = hand_over(&k.db, &k.group, owner, (member, &name), 5).await;
+        if already != [204, 409] || !silent(&k, member).await || timeout_facts(&k).await.len() != before {
+            wrong.push(format!("an owner already, the timeout stays: {already:?}"));
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_timeout_racing_a_promotion_never_lands_on_the_new_owner() {
+        let k = keeps("rtp").await;
+        let id = |who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+        let name = format!("{}-member", k.group);
+        let (member, owner) = (id("member"), id("owner"));
+        let kickers: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'kickers', '#ffffff', $2) RETURNING id").bind(&k.group).bind(KICK).fetch_one(&k.db).await.unwrap();
+        k.hold("holder", kickers).await;
+        let mut wrong = Vec::new();
+
+        for by in ["holder", "the filter", "owner"] {
+            sqlx::query("UPDATE memberships SET owner = (user_id = $2) WHERE group_name = $1").bind(&k.group).bind(owner).execute(&k.db).await.unwrap();
+            sqlx::query("DELETE FROM timeouts WHERE group_name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+            let before = timeout_facts(&k).await.len();
+            let mut hold = k.db.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+            groups::hold_memberships(&mut hold, member).await.unwrap();
+            hold_keeps(&mut hold, &k.group).await.unwrap();
+            sqlx::query("UPDATE memberships SET owner = true WHERE group_name = $1 AND user_id = $2").bind(&k.group).bind(member).execute(&mut *hold).await.unwrap();
+            let write = async {
+                match by {
+                    "the filter" => format!("{:?}", crate::group_automod::punish(&k.db, &k.redis, &k.group, member, &filter_after_one(), "badword").await.unwrap()),
+                    _ => k.send("POST", by, "/timeout", json!({ "name": name, "seconds": 3600 })).await.0.as_u16().to_string(),
+                }
+            };
+            let promote = async {
+                for _ in 0..100 {
+                    if sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))").bind(holder).fetch_one(&k.db).await.unwrap() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                hold.commit().await.unwrap();
+            };
+            let (said, ()) = tokio::join!(write, promote);
+            let landed = silent(&k, member).await;
+            let told = timeout_facts(&k).await.len() - before;
+            let want = match by {
+                "holder" => ("403", false, 0),
+                "the filter" => ("Warned { count: 1, of: None }", false, 0),
+                _ => ("204", true, 1),
+            };
+            if (said.as_str(), landed, told) != want {
+                wrong.push(format!("by {by}: answered {said}, silent {landed}, {told} told"));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn timeouts_bans_and_promotions_at_once_never_deadlock_or_silence_an_owner() {
+        let k = keeps("tbp").await;
+        let id = |who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+        let named = |who: &str| format!("{}-{who}", k.group);
+        let (member, helper, owner) = (id("member"), id("helper"), id("owner"));
+        let kickers: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'kickers', '#ffffff', $2) RETURNING id").bind(&k.group).bind(KICK | BAN).fetch_one(&k.db).await.unwrap();
+        k.hold("holder", kickers).await;
+        k.hold("helper", kickers).await;
+        let filter = filter_after_one();
+        let mut wrong = Vec::new();
+        for round in 0..60 {
+            sqlx::query("DELETE FROM bans WHERE group_name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING").bind(named("member")).bind(&k.group).bind(member).execute(&k.db).await.unwrap();
+            sqlx::query("UPDATE memberships SET owner = (user_id = $2) WHERE group_name = $1").bind(&k.group).bind(owner).execute(&k.db).await.unwrap();
+            sqlx::query("DELETE FROM timeouts WHERE group_name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+            let way = ["/owners", "/transfer"][round % 2];
+            let (at_member, at_helper) = (json!({ "name": named("member"), "seconds": 3600 }), json!({ "name": named("helper"), "seconds": 3600 }));
+            let ban = async {
+                if round % 3 == 0 {
+                    put_ban(&k.db, &k.redis, &k.group, (member, &named("member")), Some(helper), "").await.map(|_| ())
+                } else {
+                    Ok(())
+                }
+            };
+            let (made, one, two, filtered, banned) = tokio::join!(
+                k.send("POST", "owner", way, json!({ "name": named("member") })),
+                k.send("POST", "holder", "/timeout", at_member),
+                k.send("POST", "holder", "/timeout", at_helper),
+                crate::group_automod::punish(&k.db, &k.redis, &k.group, member, &filter, "badword"),
+                ban,
+            );
+            let broke = [&made, &one, &two].iter().any(|r| r.0.is_server_error()) || filtered.is_err() || banned.is_err();
+            let silenced: i64 = sqlx::query_scalar("SELECT count(*) FROM timeouts t JOIN memberships m USING (group_name, user_id) WHERE t.group_name = $1 AND m.owner AND t.until > now()").bind(&k.group).fetch_one(&k.db).await.unwrap();
+            if broke || silenced > 0 {
+                wrong.push(format!("round {round}: {way} {}, timeouts {} {}, filter {filtered:?}, ban {banned:?}, {silenced} owners silent", made.0, one.0, two.0));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{} rounds wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 
     #[tokio::test]
@@ -4429,7 +4641,7 @@ mod tests {
                     if kicked {
                         return put_out(&db, &group, bo, Some(al)).await.map(|out| assert_eq!(out, Some((false, None)))).map_err(ApiError::from);
                     }
-                    hand_over(&db, &group, al, (bo, "bo"), 5).await
+                    hand_over(&db, &group, al, (bo, "bo"), 5).await.map(|_| ())
                 })
             };
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
