@@ -120,25 +120,10 @@ async fn pin(State(s): State<AppState>, Path((group, channel, message)): Path<(S
     if !allows(&s, who.id, &server, CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't pin here"));
     }
-    let (id, speaker, kept) = match crate::shield_groups::sealed_id(&message) {
-        Some(n) => {
-            let speaker: Option<Option<Uuid>> = sqlx::query_scalar("SELECT from_id FROM sealed_lines WHERE id = $1 AND server = $2 AND channel = $3")
-                .bind(n)
-                .bind(&server)
-                .bind(&channel)
-                .fetch_optional(&s.db)
-                .await?;
-            let Some(speaker) = speaker else { return Err(ApiError::new(StatusCode::NOT_FOUND, "no such line")) };
-            (format!("s{n}"), speaker, json!({ "sealed_id": n }))
-        }
-        None => {
-            let id = history::stream_id(&message)?;
-            let Some(line) = history::line_at(&s.db, &mut s.redis.clone(), &room, &id).await? else {
-                return Err(ApiError::new(StatusCode::NOT_FOUND, "no such line"));
-            };
-            let kept = serde_json::to_value(&line).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-            (id, line.user_id, kept)
-        }
+    let sealed = crate::shield_groups::sealed_id(&message);
+    let id = match sealed {
+        Some(n) => format!("s{n}"),
+        None => history::stream_id(&message)?,
     };
     let mut tx = s.db.begin().await?;
     let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM channels WHERE server = $1 AND name = $2 AND kind = 'text' FOR UPDATE")
@@ -149,6 +134,23 @@ async fn pin(State(s): State<AppState>, Path((group, channel, message)): Path<(S
     if there.is_none() {
         return Err(no_such_channel());
     }
+    let line = match sealed {
+        Some(n) => sqlx::query_scalar("SELECT from_id FROM sealed_lines WHERE id = $1 AND server = $2 AND channel = $3")
+            .bind(n)
+            .bind(&server)
+            .bind(&channel)
+            .fetch_optional(&mut *tx)
+            .await?
+            .map(|speaker: Option<Uuid>| (speaker, json!({ "sealed_id": n }))),
+        None => match history::line_at(&mut *tx, &mut s.redis.clone(), &room, &id).await? {
+            Some(line) => {
+                let kept = serde_json::to_value(&line).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                Some((line.user_id, kept))
+            }
+            None => None,
+        },
+    };
+    let Some((speaker, kept)) = line else { return Err(ApiError::new(StatusCode::NOT_FOUND, "no such line")) };
     let (count, already): (i64, bool) = sqlx::query_as(
         "SELECT count(*), COALESCE(bool_or(message_id = $3), false) FROM channel_pins WHERE server = $1 AND channel = $2",
     )

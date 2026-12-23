@@ -5008,6 +5008,75 @@ mod tests {
         desk.close().await;
     }
 
+    async fn until_one_waits(pool: &PgPool, holder: i32) {
+        for _ in 0..200 {
+            let waits: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))").bind(holder).fetch_one(pool).await.unwrap();
+            if waits {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("nobody waits");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn pinning_a_message_and_deleting_it_take_turns() {
+        use sqlx::Connection;
+        let mut wrong = Vec::new();
+        for (sealed, pin_first) in [(false, false), (false, true), (true, false), (true, true)] {
+            let desk = Desk::wide("ptt").await;
+            assert_eq!(desk.add("busy", "text").await, 201);
+            let id = if sealed {
+                let id: i64 = sqlx::query_scalar("INSERT INTO sealed_lines (server, channel, from_id, epoch, v, env, mid) VALUES ($1, 'busy', $2, 1, 1, '{}', $3) RETURNING id")
+                    .bind(&desk.server)
+                    .bind(desk.user)
+                    .bind(&rand::random::<[u8; 16]>()[..])
+                    .fetch_one(&desk.rig.pool)
+                    .await
+                    .unwrap();
+                format!("s{id}")
+            } else {
+                desk.say_plain("busy", "words").await
+            };
+            soon().await;
+            let mut other = apart().await;
+            let mut slow = other.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *slow).await.unwrap();
+            if pin_first {
+                sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE").bind(desk.user).execute(&mut *slow).await.unwrap();
+            } else {
+                sqlx::query("SELECT 1 FROM channels WHERE server = $1 AND name = 'busy' FOR KEY SHARE").bind(&desk.server).execute(&mut *slow).await.unwrap();
+            }
+            let path = format!("channels/busy/pins/{id}");
+            let pin = desk.ask(reqwest::Method::POST, &path, serde_json::json!({}));
+            let (done, deleted_first) = tokio::sync::oneshot::channel();
+            let delete = async {
+                until_one_waits(&desk.rig.pool, holder).await;
+                let deleted = desk.delete(format!("channels/busy/messages/{id}")).await;
+                let _ = done.send(());
+                deleted
+            };
+            let let_go = async {
+                if pin_first {
+                    until_one_waits(&desk.rig.pool, holder).await;
+                    soon().await;
+                } else {
+                    deleted_first.await.unwrap();
+                }
+                slow.rollback().await.unwrap();
+            };
+            let (pinned, deleted, ()) = tokio::join!(pin, delete, let_go);
+            assert_eq!(deleted, 204);
+            let pins: i64 = sqlx::query_scalar("SELECT count(*) FROM channel_pins WHERE server = $1").bind(&desk.server).fetch_one(&desk.rig.pool).await.unwrap();
+            if pins != 0 || (!pin_first && pinned != 404) {
+                wrong.push(format!("sealed {sealed}, pin first {pin_first}: the pin answered {pinned}, {pins} pins"));
+            }
+            desk.close().await;
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore]
     async fn busy_channel_lines_waiting_for_a_rename_leave_the_database_to_others() {
