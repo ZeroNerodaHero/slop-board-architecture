@@ -373,8 +373,8 @@ accounts, so two people writing to each other would each wait for the other, and
 `mention_rows` holds the channel first (`FOR KEY SHARE`, by uid): nothing is written for a channel that is gone, and
 the row carries the name the channel has now.
 
-`async fn drop_room`: The `chat` and `mention` rows of a room go, locked by id: a deleted channel's, and what an older
-channel left under a name that is taken again. Gives back the ids by login, for `tell_gone` after the commit.
+`async fn drop_rooms`: The `chat` and `mention` rows of these rooms go, locked by id: a deleted channel's, every channel's of a
+deleted group, and what an older channel left under a name that is taken again. Gives back the ids by login, for `tell_gone` after the commit.
 
 `async fn rename_room`: The rows follow a renamed channel; what the new name still had goes first. Both rooms' rows are
 locked together by id.

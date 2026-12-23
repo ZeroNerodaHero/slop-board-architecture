@@ -1156,7 +1156,8 @@ the primary. 401 for nobody.
 the room open hears `deleted`.
 
 `async fn remove`: `DELETE /api/groups/:group`: an owner, the one who made it, or an admin (`ADMIN_NAMES`).
-204; its members are out with it. 401 for nobody, 403 `not your group`, 404.
+204; its members are out with it, and the inbox rows of its channels go in the same transaction (notify.rs `drop_rooms`), as when
+the last one leaves. 401 for nobody, 403 `not your group`, 404.
 
 `pub`: A server and a channel, cleaned. The history words are not channels,
 or `/chat/vip/by/alice` would be a room and a search at once.

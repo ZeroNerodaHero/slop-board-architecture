@@ -567,15 +567,15 @@ pub(crate) async fn channel_read(db: &PgPool, reader: Uuid, admin: bool, room: &
 
 pub(crate) type Gone = HashMap<String, Vec<i64>>;
 
-pub(crate) async fn drop_room(tx: &mut PgConnection, room: &str) -> Result<Gone, sqlx::Error> {
+pub(crate) async fn drop_rooms(tx: &mut PgConnection, rooms: &[String]) -> Result<Gone, sqlx::Error> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "WITH held AS (
-            SELECT id FROM notifications WHERE kind IN ('chat', 'mention') AND channel = $1 ORDER BY id FOR UPDATE
+            SELECT id FROM notifications WHERE kind IN ('chat', 'mention') AND channel = ANY($1) ORDER BY id FOR UPDATE
          )
          DELETE FROM notifications n USING held, users u WHERE n.id = held.id AND u.id = n.user_id
          RETURNING u.name, n.id",
     )
-    .bind(room)
+    .bind(rooms)
     .fetch_all(tx)
     .await?;
     let mut gone = Gone::new();
@@ -587,7 +587,7 @@ pub(crate) async fn drop_room(tx: &mut PgConnection, room: &str) -> Result<Gone,
 
 pub(crate) async fn rename_room(tx: &mut PgConnection, from: &str, to: &str) -> Result<Gone, sqlx::Error> {
     sqlx::query("SELECT 1 FROM notifications WHERE kind IN ('chat', 'mention') AND channel IN ($1, $2) ORDER BY id FOR UPDATE").bind(from).bind(to).execute(&mut *tx).await?;
-    let gone = drop_room(&mut *tx, to).await?;
+    let gone = drop_rooms(&mut *tx, &[to.to_owned()]).await?;
     sqlx::query("UPDATE notifications SET channel = $2 WHERE kind IN ('chat', 'mention') AND channel = $1").bind(from).bind(to).execute(&mut *tx).await?;
     Ok(gone)
 }
