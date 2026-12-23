@@ -10,6 +10,7 @@ import { openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { openChats, openDmList } from '@/infra/atoms/dm-atoms';
 import { friendsOpenAtom, searchQueryAtom, setSearchQuery } from '@/infra/atoms/follow-atoms';
 import { toggleNotifications, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
+import { sidebarFoldsAtom } from '@/infra/atoms/settings-atoms';
 import { dmUnreadAtom } from '@/infra/atoms/unread-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { BLUR_GRACE_MS } from '@/infra/keyboard';
@@ -142,6 +143,7 @@ interface PhoneAccountProps {
 export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountProps) {
   const query = useAtomValue(searchQueryAtom);
   const open = useAtomValue(friendsOpenAtom);
+  const folds = useAtomValue(sidebarFoldsAtom);
   const forward = <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary" />;
   const [typing, setTyping] = useState(false);
   const searching = query.trim() !== '';
@@ -149,16 +151,30 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
   const leaving = useRef(0);
   const body = useRef<HTMLDivElement | null>(null);
   const list = useRef<HTMLDivElement | null>(null);
-  const tapped = useRef(false);
+  const tapped = useRef<Element | null>(null);
+  const folding = useRef<Element | null>(null);
+  const held = useRef(false);
   if (!shown && typing) setTyping(false);
   const toTop = () => {
-    tapped.current = false;
-    if (list.current) list.current.style.minHeight = '';
+    tapped.current = null;
+    held.current = false;
     if (body.current) body.current.scrollTop = 0;
+  };
+  const showHeading = (at: Element | null) => {
+    const page = body.current;
+    if (!page || !at?.isConnected || !at.hasAttribute('aria-expanded')) return;
+    const area = page.getBoundingClientRect();
+    const heading = at.getBoundingClientRect();
+    if (heading.top < area.top) page.scrollTop -= Math.ceil(area.top - heading.top);
+    else if (heading.bottom > area.bottom) page.scrollTop += Math.ceil(heading.bottom - area.bottom);
   };
   useLayoutEffect(toTop, [finding, searching]);
   useLayoutEffect(() => {
-    if (!shown && list.current?.style.minHeight) toTop();
+    showHeading(folding.current);
+    folding.current = null;
+  }, [folds]);
+  useLayoutEffect(() => {
+    if (!shown && held.current) toTop();
   }, [shown]);
   useEffect(() => {
     if (open) return;
@@ -179,12 +195,17 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
     const page = body.current;
     const rows = list.current;
     if (!page || !rows) return;
-    const keep = tapped.current || page.scrollTop > 0;
+    const at = tapped.current;
+    const keep = at !== null || page.scrollTop > 0;
     const was = rows.getBoundingClientRect().top;
+    const area = page.getBoundingClientRect();
+    const spot = at?.getBoundingClientRect();
+    const seen = !!spot && spot.top >= area.top - 1 && spot.bottom <= area.bottom + 1;
     flushSync(() => setTyping(false));
     if (!keep) return;
-    rows.style.minHeight = `${page.getBoundingClientRect().bottom - was}px`;
+    held.current = true;
     page.scrollTop += rows.getBoundingClientRect().top - was;
+    if (seen) showHeading(at);
   };
   const leave = () => {
     window.clearTimeout(leaving.current);
@@ -211,7 +232,8 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
         ref={body}
         id="account-page"
         onClickCapture={(e) => {
-          if (e.target instanceof Element && e.target.closest('#friends button, #friends a')) tapped.current = true;
+          const at = e.target instanceof Element ? e.target.closest('#friends button, #friends a') : null;
+          if (at) tapped.current = folding.current = at;
         }}
         className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
