@@ -185,15 +185,21 @@ echo "images.yml with a cache that does not work"
 mkdir -p "$D/bin"
 cat > "$D/bin/docker" <<'SH2'
 #!/usr/bin/env bash
-meta=""; cache=""; push=""
+meta=""; cache=""; push=""; same=""; scope=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --metadata-file) meta="$2"; shift ;;
-    --cache-to) cache=1; shift ;;
-    --output) push=1; shift ;;
+    --cache-to) cache="$2"; shift ;;
+    --output) case ",$2," in *,push=true,*) push=1 ;; esac; shift ;;
+    --cache-from) scope="${2##*scope=}"; same="$same $1 $2"; shift ;;
+    *) same="$same $1" ;;
   esac
   shift
 done
+[ -z "$push" ] || echo "$same" > "$CALLS-push-$scope"
+[ -z "$cache" ] || echo "$same" > "$CALLS-cache-$scope"
+case "$cache" in ""|"type=gha,scope=$scope,mode=max,"*) ;; *) echo "$cache" >> "$CALLS-cache-$scope" ;; esac
+[ -z "$cache" ] || [ -z "$meta" ] || echo "writes $meta" >> "$CALLS-cache-$scope"
 if [ -n "$push" ]; then
   echo push >> "$CALLS"
   [ "$PUSH" = ok ] || exit 1
@@ -214,6 +220,15 @@ ruby -ryaml -e '
   run = ->(job, name) { jobs[job]["steps"].find { |s| s["name"] == name }&.fetch("run") || "exit 99" }
   File.write("#{ARGV[1]}/rust.sh", run.("rust", "start images"))
   File.write("#{ARGV[1]}/pages.sh", run.("pages", "keep the pages cache"))
+  steps = jobs["pages"]["steps"]
+  keep = steps.index { |s| s["name"] == "keep the pages cache" } || steps.size
+  token = steps.index { |s| s["uses"].to_s.start_with?("crazy-max/ghaction-github-runtime@") }
+  File.write("#{ARGV[1]}/pages-token", (!token.nil? && token < keep).to_s)
+  tag = steps[keep].to_h.dig("env", "TAG").to_s
+  w = steps.find { |s| s["id"] == "pages" }["with"]
+  args = w["build-args"].sub(tag, "t")
+  args = "not pushed" unless w["outputs"].split(",").include?("push=true")
+  File.write("#{ARGV[1]}/pages-build", " buildx build --platform #{w["platforms"]} --provenance=#{w["provenance"]} --file #{w["file"]} --build-arg #{args} --cache-from #{w["cache-from"]} #{w["context"]}\n")
 ' "$ROOT/.github/workflows/images.yml" "$D"
 
 images() {
@@ -239,9 +254,14 @@ done
 images fail ok > "$D/images-fail-ok" &
 wait
 is_eq "the images are pushed, then their caches are kept" "$(cat "$D/images-ok-ok")" "rc 0, 3 digests, 3 pushes, 3 cache uploads"
+for scope in api-image runner-image voice-image; do
+  is_eq "the $scope upload repeats the build that was pushed" "$(cat "$D/run-ok-ok/calls-cache-$scope" 2>&1)" "$(cat "$D/run-ok-ok/calls-push-$scope" 2>/dev/null || echo "no push")"
+done
 is_eq "a cache upload that hangs is stopped and the images go out" "$(cat "$D/images-ok-hang")" "rc 0, 3 digests, 3 pushes, 3 cache uploads"
 is_eq "a cache upload that fails does not fail the images" "$(cat "$D/images-ok-fail")" "rc 0, 3 digests, 3 pushes, 3 cache uploads"
 is_eq "a push that fails still fails the run, and keeps no cache" "$(cat "$D/images-fail-ok")" "rc 1, 0 digests, 3 pushes, 0 cache uploads"
+is_eq "the pages upload repeats the build that was pushed" "$(cat "$D/calls-pages-ok-cache-pages" 2>&1)" "$(cat "$D/pages-build")"
+is_eq "the pages upload is given its cache token first" "$(cat "$D/pages-token")" "true"
 is_eq "the pages cache is kept" "$(cat "$D/pages-ok" "$D/calls-pages-ok" 2>/dev/null)" "exit 0
 cache"
 is_eq "a pages cache that hangs is stopped and the step passes" "$(cat "$D/pages-hang")" "exit 0"

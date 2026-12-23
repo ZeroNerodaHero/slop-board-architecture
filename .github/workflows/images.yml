@@ -171,7 +171,7 @@ jobs:
             docker buildx build "${args[@]}" \
               --output "type=image,name=$IMAGE-$name,push-by-digest=true,name-canonical=true,push=true" \
               --metadata-file "$RUNNER_TEMP/$name.json" . > "$RUNNER_TEMP/$name.log" 2>&1 || return 1
-            timeout -k 5 30 docker buildx build "${args[@]}" \
+            timeout -k 5 60 docker buildx build "${args[@]}" \
               --cache-to "type=gha,scope=$scope,mode=max,timeout=30s,ignore-error=true" . >> "$RUNNER_TEMP/$name.log" 2>&1 \
               || echo "the $name cache was not kept, the image is pushed" >> "$RUNNER_TEMP/$name.log"
           }
@@ -255,7 +255,7 @@ jobs:
         env:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          timeout -k 5 30 docker buildx build --platform linux/amd64 --provenance=false \
+          timeout -k 5 60 docker buildx build --platform linux/amd64 --provenance=false \
             --file frontend/Dockerfile --build-arg "BUILD=$TAG" \
             --cache-from type=gha,scope=pages \
             --cache-to type=gha,scope=pages,mode=max,timeout=30s,ignore-error=true frontend \
