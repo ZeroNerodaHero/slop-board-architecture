@@ -275,7 +275,7 @@ pub(crate) async fn get(store: &Store, key: &str) -> Result<Option<Vec<u8>>, Str
         return res
             .bytes()
             .await
-            .map(|b| Some(b.to_vec()))
+            .map(|b| Some(b.into()))
             .map_err(|e| e.to_string());
     }
     Err(format!(
@@ -293,13 +293,12 @@ pub(crate) async fn get_range(store: &Store, key: &str, start: u64, end: u64) ->
         return Ok(None);
     }
     if status == 206 || status == 200 {
-        let bytes = res.bytes().await.map_err(|e| e.to_string())?;
-        if status == 206 {
-            return Ok(Some(bytes.to_vec()));
+        let mut bytes: Vec<u8> = res.bytes().await.map_err(|e| e.to_string())?.into();
+        if status == 200 {
+            bytes.truncate((end as usize).saturating_add(1));
+            bytes.drain(..(start as usize).min(bytes.len()));
         }
-        let from = (start as usize).min(bytes.len());
-        let to = ((end as usize).saturating_add(1)).min(bytes.len());
-        return Ok(Some(bytes[from..to].to_vec()));
+        return Ok(Some(bytes));
     }
     Err(format!(
         "s3 get {key} {start}-{end}: {status} {}",
@@ -867,6 +866,36 @@ mod tests {
         let asked = std::time::Instant::now();
         assert!(!ready(&store).await);
         assert!(asked.elapsed() < Duration::from_millis(1400), "fleet gives a health answer 1.5 s: {:?}", asked.elapsed());
+    }
+
+    async fn holds_a_file(ranges: bool) -> (Store, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let store = local_store(listener.local_addr().unwrap().port());
+        let app = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| async move {
+            let asked = headers.get("range").and_then(|r| r.to_str().ok()?.strip_prefix("bytes=")?.split_once('-').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap())));
+            match asked {
+                Some((from, to)) if ranges => (axum::http::StatusCode::PARTIAL_CONTENT, FILE[from..=to.min(FILE.len() - 1)].to_vec()),
+                _ => (axum::http::StatusCode::OK, FILE.to_vec()),
+            }
+        });
+        (store, tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }))
+    }
+
+    const FILE: &[u8] = b"0123456789";
+
+    #[tokio::test]
+    async fn a_part_of_a_file_is_the_same_when_storage_sends_all_of_it() {
+        for ranges in [true, false] {
+            let (store, serving) = holds_a_file(ranges).await;
+            assert_eq!(get(&store, "a.mp4").await.unwrap().as_deref(), Some(FILE));
+            for (from, to, want) in [(0, 9, FILE), (0, 0, b"0"), (3, 5, b"345"), (8, 40, b"89")] {
+                assert_eq!(get_range(&store, "a.mp4", from, to).await.unwrap().as_deref(), Some(want), "{from}-{to}, ranges {ranges}");
+            }
+            if !ranges {
+                assert_eq!(get_range(&store, "a.mp4", 20, 30).await.unwrap().as_deref(), Some(&b""[..]));
+            }
+            serving.abort();
+        }
     }
 
     #[tokio::test]
