@@ -913,7 +913,7 @@ leaving and joining again does not end it; the expired rows of the group are swe
 (voice.rs). A `timeout` fact carries `until`, unix seconds. 204.
 
 `async fn lift_timeout`: `DELETE /api/groups/:group/timeout/:name`: the timeout lifted, early. The kick power,
-never on yourself (400), whoever you are. 204, also when there was none; the name needs an account (404), not a membership, since a timeout
+never on yourself (400), whoever you are; an owner's only by another owner or a site admin (403). 204, also when there was none; the name needs an account (404), not a membership, since a timeout
 outlives a leave. A `timeout` fact with `until` null.
 
 `async fn list_timeouts`: `GET /api/groups/:group/timeouts?q=&cursor=&limit=`: the timeouts still running, newest
