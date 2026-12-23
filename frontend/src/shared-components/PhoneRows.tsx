@@ -1,4 +1,3 @@
-import { RiArrowDownSLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type ReactNode, useState } from 'react';
 
@@ -27,40 +26,17 @@ interface SectionProps {
   word: string;
   note?: string;
   first?: boolean;
-  folded?: boolean;
-  onFold?: () => void;
   children: ReactNode;
 }
 
-export function PhoneSection({ id, word, note, first = false, folded = false, onFold, children }: SectionProps) {
-  const inside = (
-    <>
-      {word}
-      {folded && <RiArrowDownSLine aria-hidden size={14} className="-rotate-90" />}
-      {note && <span className="ml-auto text-textSecondary">{note}</span>}
-    </>
-  );
+export function PhoneSection({ id, word, note, first = false, children }: SectionProps) {
   return (
     <section aria-labelledby={`${id}-head`} className={cn('relative border-t border-primaryStroke', !first && 'mt-1')}>
-      <h2 id={`${id}-head`}>
-        {onFold ? (
-          <button
-            id={`${id}-fold`}
-            type="button"
-            aria-expanded={!folded}
-            aria-controls={id}
-            onClick={onFold}
-            className={cn(HEAD, "relative outline-none after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:text-primaryBlue")}
-          >
-            {inside}
-          </button>
-        ) : (
-          <span className={HEAD}>{inside}</span>
-        )}
+      <h2 id={`${id}-head`} className={HEAD}>
+        {word}
+        {note && <span className="ml-auto text-textSecondary">{note}</span>}
       </h2>
-      <ul id={id} hidden={folded}>
-        {children}
-      </ul>
+      <ul id={id}>{children}</ul>
     </section>
   );
 }

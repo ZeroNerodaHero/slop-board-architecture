@@ -52,7 +52,7 @@ test('signed out with none waiting, the account page has no request row', () => 
 test('the guest row sits under the scrolling page, so its arrival moves nothing above it', () => {
   const html = draw(null, 1);
   const without = draw(null, 0);
-  const at = html.indexOf('<div class="shrink-0 border-t border-primaryStroke"><button id="friends-manage"');
+  const at = html.indexOf('<div class="shrink-0 border-t border-primaryStroke group-data-[finding]/account:hidden"><button id="friends-manage"');
   assert.ok(at > html.indexOf('id="friends-search"'));
   assert.equal(html.slice(0, at), without.slice(0, at));
   assert.ok(without.slice(at).startsWith('<div id="user-drawer-tools"'));
