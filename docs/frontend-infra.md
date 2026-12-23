@@ -192,7 +192,9 @@ channel: a page is dropped only when a later ask has already filed lines in that
 ask that hangs is not made again only when that is so for every channel with lines. A refused ask
 or an empty page files nothing. A hole left by a dropped link (`seams`) is closed by a page asked
 for after the link was back; an earlier page only moves its edge. An answer that breaks off
-halfway is a failed ask, for older lines and searches too. A channel that comes into view while the page is open has the loading look until an
+halfway is a failed ask, for older lines and searches too. A search in a group counts only while
+it is the newest one, its results were not closed, the group was not left and the login is the
+same; otherwise its answer or failure changes nothing and its next piece ends the ask. A channel that comes into view while the page is open has the loading look until an
 answer asked for since then is in. Same shape as the other atom
 modules: atoms for what renders, module handles, action functions.
 
