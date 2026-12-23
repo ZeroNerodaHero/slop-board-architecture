@@ -29,6 +29,7 @@ export function LeadThumb({
   mark = 'md',
   eager = false,
   onBroken,
+  onDrawn,
   still = false,
   className
 }: {
@@ -38,6 +39,7 @@ export function LeadThumb({
   mark?: LeadMark | null
   eager?: boolean
   onBroken?: (src: string) => void
+  onDrawn?: (src: string) => void
   still?: boolean
   className?: string
 }) {
@@ -48,17 +50,21 @@ export function LeadThumb({
     setBroken(shown)
     if (shown) onBroken?.(shown)
   }
+  const drawn = () => {
+    if (shown) onDrawn?.(shown)
+  }
   const from = shown && side ? thumbSrc(shown, side) : shown
   return (
     <>
       {from && still ? (
-        <StillImage key={from} src={from} eager={eager} onError={lost} />
+        <StillImage key={from} src={from} eager={eager} onLoad={drawn} onError={lost} />
       ) : from ? (
         <img
           src={from}
           alt=""
           loading={eager ? 'eager' : 'lazy'}
           decoding="async"
+          onLoad={drawn}
           onError={lost}
           className={cn('h-full w-full object-cover', className)}
         />

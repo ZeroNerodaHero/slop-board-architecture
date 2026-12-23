@@ -1,4 +1,4 @@
-import { type CSSProperties, useCallback, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { Ago } from '@/app/board/clock'
@@ -6,6 +6,7 @@ import { useBoards, useEveryBoardThreads } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { useFilters } from '@/app/board/prefs'
 import { allowedCards, type Latest, latestOf } from '@/app/home/board-latest'
+import { BoardPicture, usePictureRound } from '@/app/home/board-picture'
 import { keepBoard, keptBoard } from '@/app/home/kept-board'
 import { useShownOnce } from '@/app/home/page-shown'
 import { Failed } from '@/app/home/phone-lists'
@@ -32,7 +33,7 @@ function shrunk<T>(box: Rect<T>, by: number): CSSProperties {
   return place({ ...box, w: box.w - by, h: box.h - by })
 }
 
-function BoardTile({ box, big, board, latest, near, picked, onPick, onBroken }: { box: Rect<Tile>; big: boolean; board: Tile; latest: Latest | null; near: boolean; picked: boolean; onPick: () => void; onBroken: (src: string) => void }) {
+function BoardTile({ box, big, board, latest, near, picked, onPick, round }: { box: Rect<Tile>; big: boolean; board: Tile; latest: Latest | null; near: boolean; picked: boolean; onPick: () => void; round: number }) {
   return (
     <button
       type="button"
@@ -43,9 +44,9 @@ function BoardTile({ box, big, board, latest, near, picked, onPick, onBroken }: 
       className={cn(TILE, picked ? 'border-primaryBlue' : 'border-transparent')}
       style={{ ...shrunk(box, PHONE_TILE_GAP), '--h': board.hue } as CSSProperties}
     >
-      {near && latest?.image && (
+      {near && !!latest?.images.length && (
         <span aria-hidden className={FAINT}>
-          <LeadThumb src={latest.image} side={320} onBroken={onBroken} mark={null} still />
+          <BoardPicture srcs={latest.images} round={round} side={320} near={near} mark={null} still />
         </span>
       )}
       <span aria-hidden className={cn('absolute right-2 top-1.5 text-right font-bold', big ? 'text-[30px] leading-none' : 'text-xl leading-none')}>
@@ -67,10 +68,10 @@ type MapProps = {
   near: boolean
   picked: string
   onPick: (slug: string) => void
-  onBroken: (src: string) => void
+  round: number
 }
 
-function BoardMap({ groups, boards, latest, near, picked, onPick, onBroken }: MapProps) {
+function BoardMap({ groups, boards, latest, near, picked, onPick, round }: MapProps) {
   const map = useRef<HTMLDivElement>(null)
   const width = useWidth(map) || W
   const laid = useMemo(() => fit(groups, width + PHONE_GAP, PHONE), [groups, width])
@@ -98,7 +99,7 @@ function BoardMap({ groups, boards, latest, near, picked, onPick, onBroken }: Ma
                 near={near}
                 picked={box.item.slug === picked}
                 onPick={() => onPick(box.item.slug)}
-                onBroken={onBroken}
+                round={round}
               />
             ))}
           </div>
@@ -108,15 +109,26 @@ function BoardMap({ groups, boards, latest, near, picked, onPick, onBroken }: Ma
   )
 }
 
-function PeekPicture({ latest, near, onBroken }: { latest: Latest | null; near: boolean; onBroken: (src: string) => void }) {
+function PeekPicture({ latest, near, round }: { latest: Latest | null; near: boolean; round: number }) {
   const thread = latest?.thread
   const still = useReducedMotion()
-  const own = !!thread?.thumb && latest?.image === thread.thumb
-  const src = thread?.thumb && (own || !thread.video) ? (latest?.image ?? null) : null
+  const own = thread?.thumb ? [thread.thumb] : []
+  const srcs = thread?.thumb && !thread.video ? (latest?.images ?? own) : own
   return (
     <span className="relative block h-[52px] w-[52px] max-[359px]:h-10 max-[359px]:w-10 shrink-0 overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary">
-      {near && thread && (src || thread.video) && <LeadThumb key={thread.slug} src={src} video={thread.video} side={160} onBroken={onBroken} mark="sm" still={still} />}
-      {thread && !src && !thread.video && <GeneratedAvatar name={`no.${thread.opNum}`} className="h-full w-full rounded-none border-0" />}
+      {thread && (
+        <BoardPicture
+          key={thread.slug}
+          srcs={srcs}
+          round={round}
+          side={160}
+          mark="sm"
+          still={still}
+          video={thread.video}
+          near={near}
+          spare={thread.video ? <LeadThumb src={null} video mark="sm" /> : <GeneratedAvatar name={`no.${thread.opNum}`} className="h-full w-full rounded-none border-0" />}
+        />
+      )}
     </span>
   )
 }
@@ -148,10 +160,10 @@ type PeekProps = {
   hidden: boolean
   failed: boolean
   retry: () => void
-  onBroken: (src: string) => void
+  round: number
 }
 
-function Peek({ board, latest, near, settled, hidden, failed, retry, onBroken }: PeekProps) {
+function Peek({ board, latest, near, settled, hidden, failed, retry, round }: PeekProps) {
   const waiting = !latest && board.threads > 0 && !settled
   const none = hidden ? 'no threads match' : board.threads > 0 ? 'no threads to show' : 'no threads yet'
   return (
@@ -168,7 +180,7 @@ function Peek({ board, latest, near, settled, hidden, failed, retry, onBroken }:
           </>
         ) : (
           <>
-            <PeekPicture latest={latest} near={near} onBroken={onBroken} />
+            <PeekPicture latest={latest} near={near} round={round} />
             <PeekWords board={board} latest={latest} waiting={waiting} none={none} />
           </>
         )}
@@ -204,9 +216,8 @@ function Loaded({ data, near }: { data: GetBoardsResponse; near: boolean }) {
   const { boards } = data
   const { lists, settled, retry } = useEveryBoardThreads(boards)
   const { filters, ready } = useFilters()
-  const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set())
-  const onBroken = useCallback((src: string) => setBroken((was) => new Set(was).add(src)), [])
-  const latest = useMemo(() => new Map(lists.map(({ board, cards }) => [board.slug, ready ? latestOf(allowedCards(cards, filters), broken) : null])), [lists, filters, ready, broken])
+  const [round, tryPictures] = usePictureRound()
+  const latest = useMemo(() => new Map(lists.map(({ board, cards }) => [board.slug, ready ? latestOf(allowedCards(cards, filters)) : null])), [lists, filters, ready])
   const [held, setHeld] = useState(() => tiles(data))
   const kept = keptTiles(held, tiles(data))
   if (kept !== held) setHeld(kept)
@@ -216,6 +227,7 @@ function Loaded({ data, near }: { data: GetBoardsResponse; near: boolean }) {
   const pick = (slug: string) => {
     keepBoard(slug)
     setAsked(slug)
+    tryPictures()
   }
   const picked = boards.find((board) => board.slug === asked) ?? boards.find((board) => board.slug === biggest(boards))
   const newest = picked ? (latest.get(picked.slug) ?? null) : null
@@ -231,8 +243,8 @@ function Loaded({ data, near }: { data: GetBoardsResponse; near: boolean }) {
       </h2>
       {picked ? (
         <>
-          <BoardMap groups={groups} boards={bySlug} latest={latest} near={near} picked={picked.slug} onPick={pick} onBroken={onBroken} />
-          <Peek board={picked} latest={newest} near={near} settled={settled && ready} hidden={hidden} failed={failed} retry={retry} onBroken={onBroken} />
+          <BoardMap groups={groups} boards={bySlug} latest={latest} near={near} picked={picked.slug} onPick={pick} round={round} />
+          <Peek board={picked} latest={newest} near={near} settled={settled && ready} hidden={hidden} failed={failed} retry={retry} round={round} />
         </>
       ) : (
         <p id="home-boards-none" className="flex h-[70px] items-center justify-center text-sm text-textSecondary">
