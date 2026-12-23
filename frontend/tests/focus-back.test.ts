@@ -10,17 +10,20 @@ const { forgetScroll, noteScrollUp, userScrolling, watchScrollIntent } = await i
 const WINDOW = 800;
 const HEIGHT = 28;
 
-function screen({ list, page = 0, fixed, grows = 0 }: { list: number; page?: number; fixed?: number; grows?: number }) {
+function screen({ list, page = 0, fixed, grows = 0, scrollHeight, left = 0 }: { list: number; page?: number; fixed?: number; grows?: number; scrollHeight?: number; left?: number }) {
   const frames: (() => void)[] = [];
   const LIST = { top: 100, height: 600 };
   const at = { page, list, grown: 0, asked: [] as (boolean | undefined)[] };
-  const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 100 });
+  const rect = (top: number, height: number, from = 0) => ({ top, bottom: top + height, left: from, right: from + 100 });
   const scrolls = (key: 'page' | 'list') => ({
     scrollLeft: 0,
     get scrollTop() {
       return at[key];
     },
-    scrollTo: ({ top: to }: { top: number }) => (at[key] = to)
+    scrollTo({ top: to, left: across }: { top: number; left: number }) {
+      at[key] = to;
+      this.scrollLeft = across;
+    }
   });
   const root = Object.assign(Object.create(scrolls('page')), { clientHeight: WINDOW, clientWidth: 1280 });
   const body = {};
@@ -31,6 +34,7 @@ function screen({ list, page = 0, fixed, grows = 0 }: { list: number; page?: num
     clientTop: 0,
     clientLeft: 0,
     clientHeight: LIST.height,
+    scrollHeight,
     clientWidth: 100,
     getBoundingClientRect: () => rect(LIST.top - at.page, LIST.height)
   });
@@ -38,7 +42,7 @@ function screen({ list, page = 0, fixed, grows = 0 }: { list: number; page?: num
   const button = {
     style: { overflowX: 'visible', overflowY: 'visible', position: fixed ? 'fixed' : 'static' },
     parentElement: box,
-    getBoundingClientRect: () => rect(top(), HEIGHT),
+    getBoundingClientRect: () => rect(top(), HEIGHT, left - box.scrollLeft),
     focus: (options?: { preventScroll?: boolean }) => {
       at.asked.push(options?.preventScroll);
       doc.activeElement = button;
@@ -126,6 +130,53 @@ test('a list that follows its end lets go only when it has to scroll back', () =
     assert.equal(userScrolling(s.box), noted);
     unwatch();
   }
+});
+
+test('a watched list at its end stays there and keeps following', () => {
+  for (const rest of [0, 1]) {
+    const s = screen({ list: 2000, scrollHeight: 2600 + rest });
+    const unwatch = watchScrollIntent(s.box);
+    forgetScroll(s.box);
+    s.back();
+    assert.deepEqual(s.at.asked, [true]);
+    assert.equal(s.at.list, 2000);
+    assert.equal(userScrolling(s.box), false);
+    unwatch();
+  }
+});
+
+test('a watched list at its end still scrolls down or sideways', () => {
+  const down = screen({ list: 420, scrollHeight: 1020 });
+  const unwatchDown = watchScrollIntent(down.box);
+  forgetScroll(down.box);
+  down.back();
+  assert.equal(down.top() + HEIGHT, 700);
+  assert.equal(userScrolling(down.box), false);
+  unwatchDown();
+  const side = screen({ list: 2000, scrollHeight: 2600, left: 40 });
+  const unwatchSide = watchScrollIntent(side.box);
+  forgetScroll(side.box);
+  side.back();
+  assert.equal(side.at.list, 2000);
+  assert.equal(side.box.scrollLeft, 40);
+  assert.equal(userScrolling(side.box), false);
+  unwatchSide();
+});
+
+test('a watched list the reader has left scrolls back and lets go', () => {
+  const s = screen({ list: 2000, scrollHeight: 2602 });
+  const unwatch = watchScrollIntent(s.box);
+  forgetScroll(s.box);
+  s.back();
+  assert.equal(s.top(), 386);
+  assert.equal(userScrolling(s.box), true);
+  unwatch();
+});
+
+test('a list nobody watches scrolls back from its end', () => {
+  const s = screen({ list: 2000, scrollHeight: 2600 });
+  s.back();
+  assert.equal(s.top(), 386);
 });
 
 test('a box nobody watches is left alone', () => {

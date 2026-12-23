@@ -338,6 +338,10 @@ export function userScrolling(el: HTMLElement): boolean {
   return !!hand && (hand.touching || performance.now() - hand.at < HAND_MS);
 }
 
+export function watchesScroll(el: Element): boolean {
+  return handled.has(el as HTMLElement);
+}
+
 export function noteScrollUp(el: Element) {
   const hand = handled.get(el as HTMLElement);
   if (hand) hand.at = performance.now();

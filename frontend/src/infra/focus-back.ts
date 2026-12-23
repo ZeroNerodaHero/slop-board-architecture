@@ -1,4 +1,4 @@
-import { noteScrollUp } from '@/infra/keyboard';
+import { noteScrollUp, watchesScroll } from '@/infra/keyboard';
 
 const SLACK = 1;
 const FRAMES = 6;
@@ -43,12 +43,19 @@ function offBy(el: Element, box: Element): { top: number; left: number } | null 
   return top || left ? { top, left } : null;
 }
 
+function restsAtEnd(box: Element): boolean {
+  return watchesScroll(box) && box.scrollHeight - box.scrollTop - box.clientHeight <= SLACK;
+}
+
 function bringBack(el: Element, boxes: Element[]) {
   for (const box of boxes) {
     const by = offBy(el, box);
     if (!by) continue;
-    noteScrollUp(box);
-    box.scrollTo({ top: box.scrollTop + by.top, left: box.scrollLeft + by.left, behavior: 'instant' });
+    const rests = restsAtEnd(box);
+    if (!rests) noteScrollUp(box);
+    const top = rests ? Math.max(0, by.top) : by.top;
+    if (!top && !by.left) continue;
+    box.scrollTo({ top: box.scrollTop + top, left: box.scrollLeft + by.left, behavior: 'instant' });
   }
 }
 
