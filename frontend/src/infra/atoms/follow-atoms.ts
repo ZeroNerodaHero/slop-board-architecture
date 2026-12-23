@@ -177,9 +177,9 @@ function markPeek(name: string, following: boolean) {
   store.set(peeksAtom, { ...peeks, [name]: { ...had, card: { ...had.card, followers, following } } });
 }
 
-function askAfterChange() {
+export function askAfterChange(): Promise<void> {
   asking = null;
-  void loadFollowing();
+  return loadFollowing();
 }
 
 const UNREACHED = 'could not reach the server';
@@ -210,7 +210,7 @@ export async function follow(name: string): Promise<boolean> {
   }
   markSearch(name, true);
   markPeek(name, true);
-  askAfterChange();
+  void askAfterChange();
   return true;
 }
 
@@ -240,7 +240,7 @@ export async function unfollow(name: string): Promise<boolean> {
   );
   markSearch(name, false);
   markPeek(name, false);
-  if (asking) askAfterChange();
+  if (asking) void askAfterChange();
   return true;
 }
 
