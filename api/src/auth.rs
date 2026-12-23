@@ -448,6 +448,10 @@ pub(crate) async fn limit(s: &AppState, key: &str, window_secs: i64, max: i64, m
     Ok(())
 }
 
+pub(crate) fn counted_ip(headers: &HeaderMap) -> String {
+    crate::ratelimit::counted_as(&client_ip(headers))
+}
+
 pub(crate) fn client_ip(headers: &HeaderMap) -> String {
     headers
         .get("x-forwarded-for")
@@ -527,7 +531,7 @@ pub(crate) fn clear_board_poster() -> HeaderValue {
 }
 
 pub(crate) async fn limit_signup(s: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
-    limit(s, &format!("rl:signup:ip:{}", client_ip(headers)), SIGNUP_WINDOW_SECS, SIGNUP_PER_IP, "too many signups from here. try later").await
+    limit(s, &format!("rl:signup:ip:{}", counted_ip(headers)), SIGNUP_WINDOW_SECS, SIGNUP_PER_IP, "too many signups from here. try later").await
 }
 
 async fn signup(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<Credentials>, JsonRejection>) -> Result<Response, ApiError> {
@@ -562,8 +566,9 @@ async fn login(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<
     let Some(password) = clean_password(&body.password) else { return Err(wrong()) };
     let ip = client_ip(&headers);
     crate::turnstile::verify(&s, body.turnstile_token.as_deref(), &ip).await?;
-    let name_key = login_key(&ip, &name);
-    let ip_key = format!("rl:login:ip:{ip}");
+    let counted = crate::ratelimit::counted_as(&ip);
+    let name_key = login_key(&counted, &name);
+    let ip_key = format!("rl:login:ip:{counted}");
     let (tries, name_ttl) = crate::ratelimit::hit(&s.redis, &name_key, LOGIN_WINDOW_SECS).await?;
     let (from_ip, ip_ttl) = crate::ratelimit::hit(&s.redis, &ip_key, LOGIN_WINDOW_SECS).await?;
     if tries > LOGIN_PER_NAME || from_ip > LOGIN_PER_IP {
@@ -658,7 +663,7 @@ async fn me(State(s): State<AppState>, Me(me): Me) -> ApiResult {
 
 async fn check_password(s: &AppState, headers: &HeaderMap, me: &Account, raw: &str) -> Result<String, ApiError> {
     let Some(password) = clean_password(raw) else { return Err(wrong_password()) };
-    let key = login_key(&client_ip(headers), &me.name);
+    let key = login_key(&counted_ip(headers), &me.name);
     limit(s, &key, LOGIN_WINDOW_SECS, LOGIN_PER_NAME, "too many tries. wait 15 minutes").await?;
     let stored: Option<Option<String>> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
         .bind(me.id)

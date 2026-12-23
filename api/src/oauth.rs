@@ -868,7 +868,7 @@ async fn handoff(State(s): State<AppState>, headers: HeaderMap, body: Result<Jso
     if !same_origin(&headers, s.oauth.public_url.as_deref()) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "that sign in came from another site"));
     }
-    let key = format!("rl:oauth-handoff:ip:{}", auth::client_ip(&headers));
+    let key = format!("rl:oauth-handoff:ip:{}", auth::counted_ip(&headers));
     auth::limit(&s, &key, HANDOFF_WINDOW_SECS, HANDOFF_PER_IP, "too many tries. try later").await?;
     let Json(body) = body.map_err(|_| handoff_gone())?;
     if !is_token(&body.code) || !is_token(&body.state) {

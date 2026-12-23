@@ -122,6 +122,11 @@ pub(crate) fn forwarded_ip(headers: &HeaderMap) -> Option<String> {
     headers.get("x-forwarded-for")?.to_str().ok()?.split(',').next().map(|ip| ip.trim().to_owned()).filter(|ip| !ip.is_empty())
 }
 
+pub(crate) fn counted_as(ip: &str) -> String {
+    let net = crate::net_hash::net_of(ip);
+    net.as_deref().map_or(ip, |net| net.strip_suffix("/32").unwrap_or(net)).to_owned()
+}
+
 pub(crate) async fn hit(redis: &Redis, key: &str, window_secs: i64) -> redis::RedisResult<(i64, i64)> {
     let (n, ttl): (i64, i64) = redis::pipe()
         .atomic()
@@ -178,7 +183,7 @@ pub(crate) async fn api(State(s): State<AppState>, mut req: Request, next: Next)
     }
     let subject = match account {
         Some(id) => format!("acct:{id}"),
-        None => format!("ip:{ip}"),
+        None => format!("ip:{}", counted_as(&ip)),
     };
     if let Some(over) = check(&s.redis, rule, &subject).await {
         return over;
@@ -199,7 +204,7 @@ pub(crate) async fn by_ip(State(l): State<ByIp>, req: Request, next: Next) -> Re
     let Some(ip) = forwarded_ip(req.headers()) else { return next.run(req).await };
     let Some(path) = req.extensions().get::<MatchedPath>().map(|p| p.as_str().to_owned()) else { return next.run(req).await };
     let rule = (l.rule)(req.method(), &path);
-    if let Some(over) = check(&l.redis, rule, &format!("ip:{ip}")).await {
+    if let Some(over) = check(&l.redis, rule, &format!("ip:{}", counted_as(&ip))).await {
         return over;
     }
     next.run(req).await
@@ -254,7 +259,7 @@ pub(crate) async fn local(State(l): State<Local>, req: Request, next: Next) -> R
     let ip = forwarded_ip(req.headers())
         .or_else(|| req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_string()))
         .unwrap_or_else(|| "?".into());
-    if let Err(left) = l.hit(&ip, MONITOR.max, Duration::from_secs(MONITOR.window_secs as u64), Instant::now()) {
+    if let Err(left) = l.hit(&counted_as(&ip), MONITOR.max, Duration::from_secs(MONITOR.window_secs as u64), Instant::now()) {
         return too_many(left, &format!("too many requests. try again in {left}s"));
     }
     next.run(req).await
@@ -422,6 +427,16 @@ mod tests {
     }
 
     #[test]
+    fn one_home_on_ipv6_is_counted_as_one() {
+        assert_eq!(counted_as("2001:db8:1:2::1"), "2001:db8:1:2::/64");
+        assert_eq!(counted_as("2001:db8:1:2:ffff:1:2:3"), counted_as("2001:db8:1:2::1"));
+        assert_ne!(counted_as("2001:db8:1:3::1"), counted_as("2001:db8:1:2::1"));
+        assert_eq!(counted_as("203.0.113.9"), "203.0.113.9");
+        assert_eq!(counted_as("::ffff:203.0.113.9"), "203.0.113.9");
+        assert_eq!(counted_as("?"), "?");
+    }
+
+    #[test]
     fn local_window_refuses_past_the_count_then_resets() {
         let l = Local::default();
         let now = Instant::now();
@@ -463,6 +478,10 @@ mod tests {
         let wait: i64 = res.headers()["retry-after"].to_str().unwrap().parse().unwrap();
         assert!((1..=60).contains(&wait), "{wait}");
         assert_eq!(http.get(&url).header("x-forwarded-for", "192.0.2.1").send().await.unwrap().status(), 200);
+        let home = format!("2001:db8:{:x}:{:x}", rand::random::<u16>(), rand::random::<u16>());
+        for (host, status) in [(1, 200), (2, 200), (3, 200), (4, 429)] {
+            assert_eq!(http.get(&url).header("x-forwarded-for", format!("{home}::{host}")).send().await.unwrap().status(), status);
+        }
         for _ in 0..5 {
             assert_eq!(http.get(&url).send().await.unwrap().status(), 200);
         }

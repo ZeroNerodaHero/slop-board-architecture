@@ -239,7 +239,7 @@ enum Lane {
 }
 
 async fn lane(s: &AppState, ip: &str) -> Lane {
-    let over = match auth::bump(s, &format!("rl:errors:ip:{ip}"), WINDOW_SECS).await {
+    let over = match auth::bump(s, &format!("rl:errors:ip:{}", crate::ratelimit::counted_as(ip)), WINDOW_SECS).await {
         Err(_) => return Lane::LogOnly,
         Ok(n) if n > PER_IP => true,
         Ok(_) => match auth::bump(s, "rl:errors:all", WINDOW_SECS).await {
