@@ -1,13 +1,14 @@
 import { RiArrowLeftSLine, RiArrowRightSLine, RiCloseLine, RiLogoutBoxRLine, RiNotification3Line, RiSettings3Line } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { lazy, type ReactNode, Suspense, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Link } from 'react-router-dom';
 
 import { incomingAsks } from '@/contracts/ask';
 import { asksChanged } from '@/infra/atoms/ask-atoms';
 import { openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { openChats, openDmList } from '@/infra/atoms/dm-atoms';
-import { searchQueryAtom, setSearchQuery } from '@/infra/atoms/follow-atoms';
+import { friendsOpenAtom, searchQueryAtom, setSearchQuery } from '@/infra/atoms/follow-atoms';
 import { toggleNotifications, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
 import { dmUnreadAtom } from '@/infra/atoms/unread-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
@@ -140,15 +141,30 @@ interface PhoneAccountProps {
 
 export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountProps) {
   const query = useAtomValue(searchQueryAtom);
+  const open = useAtomValue(friendsOpenAtom);
   const forward = <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary" />;
   const [typing, setTyping] = useState(false);
-  const finding = typing || query.trim() !== '';
+  const searching = query.trim() !== '';
+  const finding = typing || searching;
   const leaving = useRef(0);
   const body = useRef<HTMLDivElement | null>(null);
+  const list = useRef<HTMLDivElement | null>(null);
+  const tapped = useRef(false);
   if (!shown && typing) setTyping(false);
-  useLayoutEffect(() => {
+  const toTop = () => {
+    tapped.current = false;
+    if (list.current) list.current.style.minHeight = '';
     if (body.current) body.current.scrollTop = 0;
-  }, [finding]);
+  };
+  useLayoutEffect(toTop, [finding, searching]);
+  useLayoutEffect(() => {
+    if (!shown && list.current?.style.minHeight) toTop();
+  }, [shown]);
+  useEffect(() => {
+    if (open) return;
+    if (!shown) setSearchQuery('');
+    return () => setSearchQuery('');
+  }, [open, shown]);
   const back = () => {
     if (!finding) return onClose();
     document.getElementById('friends-search')?.blur();
@@ -159,10 +175,21 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
     window.clearTimeout(leaving.current);
     setTyping(true);
   };
+  const rest = () => {
+    const page = body.current;
+    const rows = list.current;
+    if (!page || !rows) return;
+    const keep = tapped.current || page.scrollTop > 0;
+    const was = rows.getBoundingClientRect().top;
+    flushSync(() => setTyping(false));
+    if (!keep) return;
+    rows.style.minHeight = `${page.getBoundingClientRect().bottom - was}px`;
+    page.scrollTop += rows.getBoundingClientRect().top - was;
+  };
   const leave = () => {
     window.clearTimeout(leaving.current);
     leaving.current = window.setTimeout(() => {
-      if (document.activeElement?.id !== 'friends-search') setTyping(false);
+      if (document.activeElement?.id !== 'friends-search') rest();
     }, BLUR_GRACE_MS);
   };
   return (
@@ -180,7 +207,14 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
           </button>
         </div>
       </div>
-      <div ref={body} id="account-page" className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div
+        ref={body}
+        id="account-page"
+        onClickCapture={(e) => {
+          if (e.target instanceof Element && e.target.closest('#friends button, #friends a')) tapped.current = true;
+        }}
+        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         <div className={cn('border-b border-primaryStroke', FIND_HIDES)}>
           {!me ? (
             <div className="flex items-center gap-3.5 px-3.5 py-4">
@@ -236,9 +270,11 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
             inputClassName="h-[calc(2.75rem-2px)] pl-10"
           />
         </div>
-        <Suspense fallback={<FollowingSkeleton side="left" open />}>
-          <PhoneFriends open={shown} onPick={onClose} />
-        </Suspense>
+        <div ref={list}>
+          <Suspense fallback={<FollowingSkeleton side="left" open />}>
+            <PhoneFriends open={shown} onPick={onClose} />
+          </Suspense>
+        </div>
       </div>
       {!me && <GuestRequests />}
       <div id="user-drawer-tools" className={cn('grid shrink-0 border-t border-primaryStroke', me ? 'grid-cols-3' : 'grid-cols-1', FIND_HIDES)}>

@@ -67,9 +67,9 @@ test('the account page takes no focus while a sheet is over it', () => {
 
 test('an empty account search that is no longer in use gives the whole page back, after the tap that left it', () => {
   const account = read('shared-components/PhoneAccount.tsx');
-  assert.match(account, /const finding = typing \|\| query\.trim\(\) !== '';/);
+  assert.match(account, /const searching = query\.trim\(\) !== '';\s+const finding = typing \|\| searching;/);
   assert.match(account, /onBlur=\{leave\}/);
-  assert.match(account, /setTimeout\(\(\) => \{\s+if \(document\.activeElement\?\.id !== 'friends-search'\) setTyping\(false\);\s+\}, BLUR_GRACE_MS\)/);
+  assert.match(account, /setTimeout\(\(\) => \{\s+if \(document\.activeElement\?\.id !== 'friends-search'\) rest\(\);\s+\}, BLUR_GRACE_MS\)/);
 });
 
 test('results on the account page are no scroll box of their own, so a swipe on them moves the page', () => {
@@ -79,4 +79,17 @@ test('results on the account page are no scroll box of their own, so a swipe on 
 
 test('a chat sheet opened by touch leaves no focus outline behind', () => {
   assert.match(chat, /opener\.focus\(\{ preventScroll: true \}\);\s+if \(!keyed && opener\.matches\(':focus-visible'\)\) opener\.blur\(\);/);
+});
+
+test('a list that was scrolled or tapped keeps its place when an empty account search ends', () => {
+  const account = read('shared-components/PhoneAccount.tsx');
+  assert.match(account, /const keep = tapped\.current \|\| page\.scrollTop > 0;\s+const was = rows\.getBoundingClientRect\(\)\.top;\s+flushSync\(\(\) => setTyping\(false\)\);\s+if \(!keep\) return;/);
+  assert.match(account, /page\.scrollTop \+= rows\.getBoundingClientRect\(\)\.top - was;/);
+  assert.match(account, /useLayoutEffect\(toTop, \[finding, searching\]\);/);
+  assert.match(account, /if \(!shown && list\.current\?\.style\.minHeight\) toTop\(\);/);
+});
+
+test('closing the account page clears the search even before the list code is there', () => {
+  assert.match(read('shared-components/PhoneAccount.tsx'), /if \(open\) return;\s+if \(!shown\) setSearchQuery\(''\);\s+return \(\) => setSearchQuery\(''\);\s+\}, \[open, shown\]\);/);
+  assert.doesNotMatch(read('shared-components/PhoneFriends.tsx'), /setSearchQuery/);
 });
