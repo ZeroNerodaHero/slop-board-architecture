@@ -14,6 +14,7 @@ await import('./alias.ts')
 type Frame = Record<string, unknown>
 type Row = { name: string; owner: boolean; avatar: number | null; joined: number; roles: { id: string; name: string; color: string }[]; timeout?: number | null; possible_alt?: boolean }
 type Ask = { who: string | null; answer: () => Promise<void>; fail: (status: number) => Promise<void> }
+type Click = { what: string; lands: () => void; says: (status?: number) => Promise<void> }
 
 mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 })
 const turn = () => new Promise((done) => setImmediate(done))
@@ -74,6 +75,7 @@ let asks: Ask[] = []
 let holds = false
 let lineAsks = 0
 let linesShut = false
+let clicks: Click[] = []
 
 const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const canRead = () => {
@@ -81,9 +83,26 @@ const canRead = () => {
   return room.public || room.mine
 }
 
-globalThis.fetch = (async (input: string | URL) => {
+function click(method: string, path: string): Promise<Response> {
+  const [, channel] = path.match(/\/channels\/([^/]+)\/mute$/) ?? []
+  const on = method !== 'DELETE'
+  const lands = () => {
+    if (!channel) truth = { ...truth, favorite: on }
+    else truth = { ...truth, muted: [...truth.muted.filter((c) => c !== channel), ...(on ? [channel] : [])].sort() }
+  }
+  return new Promise((done) => {
+    const says = async (status = 204) => {
+      done(status === 204 ? new Response(null, { status }) : respond({ error: 'down' }, status))
+      await settle()
+    }
+    clicks.push({ what: `${method} ${channel ?? 'favorite'}`, lands, says })
+  })
+}
+
+globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   const url = new URL(String(input), 'http://local')
   const path = url.pathname
+  if (/\/(mute|favorite)$/.test(path)) return click(init?.method ?? 'GET', path)
   if (path === '/api/me') return respond({ name: account })
   if (path === `/api/groups/${server}`) {
     const who = account
@@ -115,8 +134,10 @@ globalThis.fetch = (async (input: string | URL) => {
 }) as typeof fetch
 
 const { startEvents } = await import('../src/infra/events.ts')
-const { enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom } = await import('../src/infra/atoms/room-atoms.ts')
+const { enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom, setChannelMuted } = await import('../src/infra/atoms/room-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+const { groupsAtom, myServersAtom, setGroupFavorite } = await import('../src/infra/atoms/groups-atoms.ts')
+const { prefetchRoute } = await import('../src/infra/prefetch.ts')
 const { accountAtom, meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
 
@@ -171,6 +192,7 @@ beforeEach(async () => {
   holds = false
   lineAsks = 0
   linesShut = false
+  clicks = []
 })
 afterEach(async () => {
   leaveRoom()
@@ -862,4 +884,231 @@ test('another tab signs in as someone else while the second ask runs and who it 
   await asks[2]!.answer()
   assert.equal(shown()?.about, 'for ann')
   assert.equal(asks.length, 3)
+})
+
+const mute = async (name: string, on: boolean) => {
+  void setChannelMuted(server, name, on).catch(() => undefined)
+  await settle()
+}
+const star = async (on: boolean) => {
+  void setGroupFavorite(server, on)
+  await settle()
+}
+const marks = () => ({ muted: shown()?.muted, favorite: shown()?.favorite })
+const pressBoth = async (on: boolean) => {
+  await mute('side', on)
+  await star(on)
+}
+const BOTH = { muted: ['side'], favorite: true }
+const NEITHER = { muted: [] as string[], favorite: false }
+
+for (const on of [true, false]) {
+  const word = on ? 'mute and favourite' : 'unmute and unfavourite'
+  const was = on ? NEITHER : BOTH
+  const now = on ? BOTH : NEITHER
+
+  test(`${word} pressed and done while the group reloads: the older answer does not undo them`, async () => {
+    truth = { ...truth, ...was }
+    await openThenAsk()
+    await pressBoth(on)
+    for (const one of clicks) one.lands()
+    for (const one of clicks) await one.says()
+    assert.deepEqual(marks(), now)
+    await asks[0]!.answer()
+    assert.deepEqual(marks(), now)
+    assert.equal(asks.length, 1)
+    truth = { ...truth, ...was }
+    void reloadRoom()
+    await settle()
+    await asks[1]!.answer()
+    assert.deepEqual(marks(), was)
+  })
+
+  test(`${word} pressed while the group reloads, the answer first: they stay, also once the server has them`, async () => {
+    truth = { ...truth, ...was }
+    await openThenAsk()
+    await pressBoth(on)
+    await asks[0]!.answer()
+    assert.deepEqual(marks(), now)
+    for (const one of clicks) await one.says()
+    assert.deepEqual(marks(), now)
+    assert.equal(asks.length, 1)
+  })
+
+  test(`${word} on their way when the group is asked for again: the answer read before them does not undo them`, async () => {
+    truth = { ...truth, ...was }
+    await arrive(false)
+    asks = []
+    holds = true
+    await pressBoth(on)
+    void reloadRoom()
+    await settle()
+    for (const one of clicks) await one.says()
+    await asks[0]!.answer()
+    assert.deepEqual(marks(), now)
+    assert.equal(asks.length, 1)
+  })
+
+  for (const first of ['the answer', 'the refusal'] as const)
+    test(`${word} refused while the group reloads, ${first} first: the page says what the server has`, async () => {
+      truth = { ...truth, ...was }
+      await openThenAsk()
+      await pressBoth(on)
+      if (first === 'the answer') await asks[0]!.answer()
+      for (const one of clicks) await one.says(500)
+      if (first === 'the refusal') await asks[0]!.answer()
+      assert.deepEqual(marks(), was)
+      assert.equal(asks.length, 1)
+    })
+}
+
+test('a refused click whose change another device made meanwhile: the page keeps the answer', async () => {
+  await arrive(false)
+  asks = []
+  holds = true
+  await pressBoth(true)
+  truth = { ...truth, ...BOTH }
+  void reloadRoom()
+  await settle()
+  await asks[0]!.answer()
+  for (const one of clicks) await one.says(500)
+  assert.deepEqual(marks(), BOTH)
+})
+
+test('one refused mute leaves the other mute alone', async () => {
+  await arrive(false)
+  await mute('side', true)
+  await mute('general', true)
+  await clicks[1]!.says()
+  await clicks[0]!.says(500)
+  assert.deepEqual(shown()?.muted, ['general'])
+})
+
+test('muted, then unmuted before the first is done, while the group reloads: the last click stays', async () => {
+  await openThenAsk()
+  await mute('side', true)
+  await mute('side', false)
+  assert.deepEqual(clicks.map((one) => one.what), ['PUT side', 'DELETE side'])
+  clicks[0]!.lands()
+  await clicks[0]!.says()
+  assert.deepEqual(shown()?.muted, [])
+  await asks[0]!.answer()
+  assert.deepEqual(shown()?.muted, [])
+  await clicks[1]!.says(500)
+  assert.deepEqual(shown()?.muted, ['side'])
+})
+
+test('a muted channel renamed or deleted while the click is on its way', async () => {
+  await openThenAsk()
+  await mute('side', true)
+  await mute('general', true)
+  truth = { ...truth, channels: [channel('general'), channel('aside'), channel('talk', { kind: 'voice' })] }
+  await tell({ what: 'channel_renamed', channel: 'side', name: 'aside' })
+  assert.deepEqual([...shown()!.muted].sort(), ['aside', 'general'])
+  await asks[0]!.answer()
+  await asks[1]!.answer()
+  assert.deepEqual([...shown()!.muted].sort(), ['aside', 'general'])
+  await clicks[0]!.says(404)
+  assert.deepEqual(shown()?.muted, ['general'])
+  await tell({ what: 'unchannel', channel: 'general' })
+  await tell({ what: 'channel', channel: channel('general', { uid: 'u-2' }) })
+  await clicks[1]!.says()
+  assert.deepEqual(shown()?.muted, [])
+})
+
+test('pressed, left and opened again while the click is on its way: the group still shows it', async () => {
+  await arrive(false)
+  await pressBoth(true)
+  leaveRoom()
+  asks = []
+  await arrive(true)
+  await asks[0]!.answer()
+  assert.deepEqual(marks(), BOTH)
+  for (const one of clicks) await one.says(500)
+  assert.deepEqual(marks(), NEITHER)
+})
+
+test('starred in a list after the group was asked for on the press: the group opens starred, asked once', async () => {
+  holds = true
+  prefetchRoute(`/groups/${server}`)
+  await settle()
+  assert.equal(asks.length, 1)
+  await star(true)
+  await clicks[0]!.says()
+  await arrive(true)
+  await asks[0]!.answer()
+  assert.equal(shown()?.favorite, true)
+  assert.equal(asks.length, 1)
+})
+
+test('an older list lands while the star is on its way: the list has the star once the server has it', async () => {
+  await arrive(false)
+  await star(true)
+  store.set(myServersAtom, [{ name: server, badge: 'clb', color: '#f2cc60', favorite: false }] as never)
+  await clicks[0]!.says()
+  assert.equal(store.get(myServersAtom)?.[0]?.favorite, true)
+  assert.equal(asks.length, 1)
+  store.set(myServersAtom, undefined)
+})
+
+for (const to of [null, 'bob', 'ann'] as const)
+  for (const status of [204, 500])
+    test(`ann signs out${to ? ` and ${to} signs in` : ''}, her clicks end with ${status} after that: they change nothing for ${to ?? 'a guest'}`, async () => {
+      const bobs = { muted: ['general'], favorite: true }
+      const seenNow = () => ({ ...truth, ...(to ? bobs : NEITHER) })
+      await openThenAsk()
+      await pressBoth(true)
+      const late = [...clicks]
+      seenBy = seenNow
+      for (const who of to ? [null, to] : [null]) {
+        account = who
+        store.set(meAtom, who)
+      }
+      leaveRoom()
+      enterRoom(server)
+      await settle()
+      const listed = [{ name: server, badge: 'clb', color: '#f2cc60', favorite: true }]
+      store.set(groupsAtom, listed as never)
+      await late[0]!.says(status)
+      await asks[0]!.answer()
+      assert.equal(shown(), null)
+      await asks[1]!.answer()
+      await late[1]!.says(status)
+      assert.deepEqual(marks(), to ? bobs : NEITHER)
+      assert.equal(store.get(groupsAtom)[0]?.favorite, true)
+      assert.equal(asks.length, 2)
+      store.set(groupsAtom, [])
+    })
+
+for (const to of [null, 'bob'] as const)
+  test(`ann becomes ${to ?? 'a guest'} with her clicks on their way and the first load after that fails: the next one shows only ${to ?? 'the guest'}'s own`, async () => {
+    const theirs = to ? { muted: ['general'], favorite: false } : NEITHER
+    await openThenAsk()
+    await pressBoth(true)
+    seenBy = () => ({ ...truth, ...theirs })
+    account = to
+    store.set(meAtom, to)
+    leaveRoom()
+    enterRoom(server)
+    await settle()
+    await asks[1]!.fail(503)
+    for (const one of clicks) await one.says()
+    await asks[0]!.answer()
+    assert.equal(shown(), null)
+    await pass(1_000)
+    await asks[2]!.answer()
+    assert.deepEqual(marks(), theirs)
+    assert.equal(asks.length, 3)
+  })
+
+test('a click refused because another tab signed in as someone else, and who it is cannot be asked: the click goes back', async () => {
+  await openThenAsk()
+  await pressBoth(true)
+  store.set(viewerUnsureAtom, true)
+  for (const one of clicks) await one.says(409)
+  assert.deepEqual(marks(), NEITHER)
+  store.set(viewerUnsureAtom, false)
+  await settle()
+  await asks[0]!.answer()
+  assert.deepEqual(marks(), NEITHER)
 })

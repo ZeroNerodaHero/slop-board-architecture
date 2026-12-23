@@ -176,7 +176,10 @@ asks the room again, since what it may see depends on them; and the socket comin
 after a gap does too, since the facts of the gap are gone. An answer is read at one moment and
 lands later, so every fact heard while it is on its way is put on it again, in order, before it is
 stored (`replayChanges` in `room-changes.ts`, which also holds what each fact does to a room,
-`withGroupChange`). What a fact alone cannot settle (`mustAsk`: the login's own membership or
+`withGroupChange`). The login's own mutes and star send no fact, so `own-marks.ts` keeps each press
+with the value the server last gave: an answer asked for before a press was stored keeps the press
+on it, a refused press goes back to what the server has for that one channel or star, and another
+account starts with none. What a fact alone cannot settle (`mustAsk`: the login's own membership or
 roles, a role's channels, a group opened or closed to an outsider, a long list in a new order)
 asks the room once more after the answer landed, however many such facts came. An answer older
 than one that already landed, or for the account before, is dropped. A first ask for the room that

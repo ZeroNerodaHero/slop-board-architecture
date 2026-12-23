@@ -12,6 +12,7 @@ import { holdPresence, onEvents, releasePresence, unwatchPresence, watchPresence
 import { type GroupChange, groupTopic } from '@/infra/frames';
 import type { Late } from '@/infra/late-changes';
 import { lastLogin } from '@/infra/login-mark';
+import { dropMark, marksNow, pressMark, renameMark, withMute, withOwnMarks } from '@/infra/own-marks';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import { isOutside, mustAsk, replayChanges, sortChannels, withAbout, withGroupChange, withoutKept, withPin } from '@/infra/room-changes';
 import { sortMembers } from '@/infra/member-list';
@@ -97,12 +98,22 @@ export function enterRoom(server: string): void {
 const roomKey = (server: string, roster: number) => `group:${server}?roster=${roster}`;
 const linesKey = (server: string, limit: number) => `group-lines:${server}?limit=${limit}`;
 
+interface RoomAnswer {
+  got: GroupRoom;
+  askedAt: number;
+}
+
+async function askRoom(server: string, roster: number, again = false): Promise<RoomAnswer> {
+  const askedAt = marksNow();
+  return { got: await api.group(server, roster, again), askedAt };
+}
+
 onPrefetch('group', (server) => {
   if (open === server) return;
   const topic = groupTopic(server);
   const roster = pageFor(MEMBER_ROW_PX);
   const limit = pageFor(LINE_PX);
-  prefetch(roomKey(server, roster), topic, 'drop', () => api.group(server, roster));
+  prefetch(roomKey(server, roster), topic, 'drop', () => askRoom(server, roster));
   prefetch(linesKey(server, limit), topic, 'hold', async (heard): Promise<ReadAhead> => {
     const asked = linesAskedNow(server);
     return { ...asked, ...(await api.groupMessages(server, limit, false, heard)) };
@@ -132,15 +143,23 @@ export function reloadRoom(): Promise<void> {
 export async function setChannelMuted(server: string, channel: string, muted: boolean): Promise<void> {
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
-  const was = room.muted ?? [];
-  const now = muted ? (was.includes(channel) ? was : [...was, channel].sort()) : was.filter((c) => c !== channel);
-  store.set(roomAtom, { ...room, muted: now });
-  try {
-    if (muted) await api.muteChannel(server, channel);
-    else await api.unmuteChannel(server, channel);
-  } catch (err) {
+  const settle = pressMark(server, channel, muted, !!room.muted?.includes(channel));
+  const show = (name: string, on: boolean) => {
     const current = store.get(roomAtom);
-    if (current && current.name === server) store.set(roomAtom, { ...current, muted: was });
+    if (current?.name !== server) return;
+    const next = withMute(current, name, on);
+    if (next !== current) store.set(roomAtom, next);
+  };
+  const end = (kept: boolean) => {
+    const now = settle(kept);
+    if (now?.channel) show(now.channel, now.on);
+  };
+  show(channel, muted);
+  try {
+    await (muted ? api.muteChannel(server, channel) : api.unmuteChannel(server, channel));
+    end(true);
+  } catch (err) {
+    end(false);
     throw err;
   }
 }
@@ -243,6 +262,7 @@ function crossLoads(server: string): void {
 
 function hearRenameEarly(from: string, to: string): void {
   crossLoads(open);
+  renameMark(open, from, to);
   store.set(channelRenamedAtom, { from, to });
   void loadLines();
 }
@@ -253,6 +273,7 @@ function hearRename(room: GroupRoom, from: string, to: string): void {
   if (from === to || (rename === lastRename && !has(from))) return;
   lastRename = rename;
   crossLoads(room.name);
+  renameMark(room.name, from, to);
   if (has(from)) applyRename(room, from, to);
   else if (has(to) && loads.size === 0) void loadRoom();
 }
@@ -337,14 +358,15 @@ async function loadRoom(carried: GroupChange[] = []): Promise<void> {
   roomAgain.asking();
   try {
     const roster = Math.min(MAX_PAGE, Math.max(pageFor(MEMBER_ROW_PX), shown));
-    const got = await (takePrefetched<GroupRoom>(roomKey(server, roster))?.answer ?? api.group(server, roster, missed));
+    const { got, askedAt } = await (takePrefetched<RoomAnswer>(roomKey(server, roster))?.answer ?? askRoom(server, roster, missed));
     if (stale()) return;
     if (missed && (login !== lastLogin() || !viewerSure())) return void roomAgain.missed(null);
     const before = store.get(roomAtom);
     if (load.crossed) return loadRoom(before ? [] : load.heard.filter((change) => change.what === 'access' || joinsMe(change)));
     roomLanded = ask;
     roomAgain.stop();
-    const { room, asks } = replayChanges(got, load.heard, store.get(meAtom) ?? null);
+    const { room: replayed, asks } = replayChanges(got, load.heard, store.get(meAtom) ?? null);
+    const room = withOwnMarks(replayed, askedAt);
     rosterAsk++;
     store.set(rosterMoreAtom, 'idle');
     const joined = before?.name === server && room.public === false && room.mine && !before.mine;
@@ -525,6 +547,7 @@ function hearEarly(change: GroupChange): void {
 
 function apply(change: GroupChange): void {
   for (const load of loads) load.heard.push(change);
+  if (change.what === 'unchannel') dropMark(open, change.channel);
   const room = store.get(roomAtom);
   if (!room) return hearEarly(change);
   if (change.what === 'channel_renamed') return hearRename(room, change.channel, change.name);
