@@ -326,17 +326,20 @@ async function loadLines(): Promise<void> {
   const limit = pageFor(LINE_PX);
   const stale = () => mine !== attempt || me !== store.get(meAtom);
   linesAgain.asking();
+  const late = chat.late.open();
   try {
     const lines = await (again
       ? api.groupMessagesAgain(server, limit, LINES_WAIT_MS)
       : (takePrefetched<Record<string, ChatLine[]>>(linesKey(server, limit))?.answer ?? api.groupMessages(server, limit)));
     if (stale()) return;
-    chat.seedChannels(lines, before);
+    chat.seedChannels(lines, before, late);
     if (ask === lineAsk) linesAgain.stop();
   } catch (err) {
     if (stale() || ask !== lineAsk || linesAgain.missed(err)) return;
     linesAgain.stop();
     chat.seedChannels({});
+  } finally {
+    late.close();
   }
 }
 
