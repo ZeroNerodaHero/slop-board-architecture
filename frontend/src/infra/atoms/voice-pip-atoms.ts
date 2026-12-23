@@ -1,8 +1,9 @@
 import { atom, type WritableAtom } from 'jotai';
-import { atomWithStorage, RESET } from 'jotai/utils';
+import { RESET } from 'jotai/utils';
 
 import { type VoiceCall, voiceCallAtom } from '@/infra/atoms/voice-state';
 import { store } from '@/infra/store';
+import { storedAtom } from '@/infra/stored-atom';
 import { raiseWindow } from '@/infra/window-stack';
 
 export const pipCallKey = (call: Pick<VoiceCall, 'server' | 'channel'>) => `${call.server}\n${call.channel}`;
@@ -11,7 +12,7 @@ export const callBarSlotAtom = atom<HTMLElement | null>(null);
 
 export const voicePipHiddenAtom = atom<string | null>(null);
 
-export const voicePipCollapsedAtom = atomWithStorage<boolean>('voice.pipCollapsed', false, undefined, { getOnInit: true });
+export const voicePipCollapsedAtom = storedAtom<boolean>('voice.pipCollapsed', false);
 
 type StoredAt = WritableAtom<unknown, [unknown | typeof RESET], void>;
 const places = new Map<string, StoredAt>();
@@ -19,7 +20,7 @@ const places = new Map<string, StoredAt>();
 export function voicePipAtAtom(user: string): StoredAt {
   let kept = places.get(user);
   if (!kept) {
-    kept = atomWithStorage<unknown>(`voice.pipAt.${user}`, null, undefined, { getOnInit: true });
+    kept = storedAtom<unknown>(`voice.pipAt.${user}`, null);
     places.set(user, kept);
   }
   return kept;

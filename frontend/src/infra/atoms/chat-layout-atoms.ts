@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
 
 import { store } from '@/infra/store';
+import { storedAtom } from '@/infra/stored-atom';
 
 export interface ChatBox {
   x: number;
@@ -23,7 +23,7 @@ interface ChatLayout {
 
 const EMPTY: ChatLayout = { dm: null, dmWindow: null };
 
-const storedChatLayoutAtom = atomWithStorage<unknown>('settings.chatLayout.v1', EMPTY, undefined, { getOnInit: true });
+const storedChatLayoutAtom = storedAtom<unknown>('settings.chatLayout.v1', EMPTY);
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 

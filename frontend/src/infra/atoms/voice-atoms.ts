@@ -1,5 +1,4 @@
 import { atom } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
 
 import rnnoiseWasmUrl from '@sapphi-red/web-noise-suppressor/rnnoise.wasm?url';
 import rnnoiseSimdWasmUrl from '@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url';
@@ -11,6 +10,7 @@ import { trackSocket } from '@/infra/debug/sockets';
 import { socketUrl } from '@/infra/frames';
 import { FLOOR_DB, type Level, levelAnalyser, levelOf } from '@/infra/mic-level';
 import { store } from '@/infra/store';
+import { storedAtom } from '@/infra/stored-atom';
 import gateWorkletUrl from '@/infra/voice-gate-worklet.js?url';
 import { uidOfLine } from '@/infra/voice-heard';
 import {
@@ -636,9 +636,9 @@ export const voiceDevicesAtom = atom<VoiceDevices>({ inputs: [], outputs: [], ca
 
 export const SINK_SUPPORTED = typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
 
-const storedInputAtom = atomWithStorage<unknown>('settings.voiceInput', DEFAULT_DEVICE, undefined, { getOnInit: true });
-const storedOutputAtom = atomWithStorage<unknown>('settings.voiceOutput', DEFAULT_DEVICE, undefined, { getOnInit: true });
-const storedCameraAtom = atomWithStorage<unknown>('settings.voiceCamera', DEFAULT_DEVICE, undefined, { getOnInit: true });
+const storedInputAtom = storedAtom<unknown>('settings.voiceInput', DEFAULT_DEVICE);
+const storedOutputAtom = storedAtom<unknown>('settings.voiceOutput', DEFAULT_DEVICE);
+const storedCameraAtom = storedAtom<unknown>('settings.voiceCamera', DEFAULT_DEVICE);
 
 function inUse(kept: unknown, list: readonly VoiceDevice[], named: boolean): string {
   const id = typeof kept === 'string' && kept ? kept : DEFAULT_DEVICE;
@@ -785,13 +785,13 @@ export async function playTestTone(): Promise<void> {
   }
 }
 
-const storedIsolationAtom = atomWithStorage<unknown>('settings.voiceIsolation', true, undefined, { getOnInit: true });
-const storedEchoAtom = atomWithStorage<unknown>('settings.voiceEchoCancellation', true, undefined, { getOnInit: true });
-const storedAutoGainAtom = atomWithStorage<unknown>('settings.voiceAutoGain', true, undefined, { getOnInit: true });
-const storedModeAtom = atomWithStorage<unknown>('settings.voiceMode', 'activity', undefined, { getOnInit: true });
-const storedGateAtom = atomWithStorage<unknown>('settings.voiceGateDb', FLOOR_DB, undefined, { getOnInit: true });
-const storedPttKeyAtom = atomWithStorage<unknown>('settings.voicePttKey', 'Backquote', undefined, { getOnInit: true });
-const storedPttDelayAtom = atomWithStorage<unknown>('settings.voicePttDelay', 200, undefined, { getOnInit: true });
+const storedIsolationAtom = storedAtom<unknown>('settings.voiceIsolation', true);
+const storedEchoAtom = storedAtom<unknown>('settings.voiceEchoCancellation', true);
+const storedAutoGainAtom = storedAtom<unknown>('settings.voiceAutoGain', true);
+const storedModeAtom = storedAtom<unknown>('settings.voiceMode', 'activity');
+const storedGateAtom = storedAtom<unknown>('settings.voiceGateDb', FLOOR_DB);
+const storedPttKeyAtom = storedAtom<unknown>('settings.voicePttKey', 'Backquote');
+const storedPttDelayAtom = storedAtom<unknown>('settings.voicePttDelay', 200);
 
 const numberIn = (kept: unknown, min: number, max: number, fallback: number) =>
   typeof kept === 'number' && Number.isFinite(kept) ? Math.min(max, Math.max(min, kept)) : fallback;
