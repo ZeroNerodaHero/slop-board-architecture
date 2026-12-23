@@ -159,11 +159,9 @@ pub(crate) const APPEAL_SQL: &str = "INSERT INTO group_join_requests (group_name
      ON CONFLICT (group_name, user_id) DO UPDATE SET ip_banned = true WHERE NOT group_join_requests.ip_banned
      RETURNING true";
 
-pub(crate) async fn file_appeal(db: &PgPool, group: &str, user: Uuid) -> Result<bool, sqlx::Error> {
+pub(crate) async fn file_appeal(db: &PgPool, group: &str, user: Uuid) -> Result<bool, ApiError> {
     let mut tx = db.begin().await?;
-    crate::groups::hold_memberships(&mut tx, user).await?;
-    let member: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2)").bind(user).bind(group).fetch_one(&mut *tx).await?;
-    if member {
+    if !crate::groups::hold_to_ask(&mut tx, user, group).await? {
         return Ok(false);
     }
     let fresh: Option<bool> = sqlx::query_scalar(APPEAL_SQL).bind(group).bind(user).fetch_optional(&mut *tx).await?;

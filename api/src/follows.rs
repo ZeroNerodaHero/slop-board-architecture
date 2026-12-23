@@ -330,7 +330,7 @@ mod tests {
         sqlx::query("INSERT INTO groups (name, badge, color, public, adult_content) VALUES ($1, 'NS', '#5865f2', true, true)").bind(&group).execute(&pool).await.unwrap();
         let member = row(&pool, &name, Some("h")).await;
         let fan = row(&pool, &format!("nsfan{run}"), Some("h")).await;
-        assert!(crate::groups::add_member(&pool, member, &name, &group).await.unwrap());
+        assert!(crate::groups::add_member(&pool, member, &group).await.unwrap().joined);
         let found = search_rows(&pool, &name, Some(fan)).await.unwrap();
         assert!(found.iter().any(|r| r.0 == name), "user search still finds them");
         let people = people_rows(&pool, Some(fan)).await.unwrap();

@@ -1115,8 +1115,9 @@ taken` when eight draws of the digits were all taken.
 
 `async fn join`: `POST /api/groups/:group/join`: 204, also when already in it. 401 for nobody, 404 for no
 such group, 403 past the cap or when banned. Whoever joins starts with no roles in the group. Every way in
-ends in `add_member_in`, which holds the account's memberships (`hold_memberships`), then the group, reads the bans
-under it, and clears the account's join request in the same transaction.
+ends in `add_member_in`, which holds the account's memberships (`hold_memberships`), then the group, reads the
+account's name and the bans under it, and clears the account's join request in the same transaction. No caller passes
+a name. A private group files a request instead (`shield_groups::request_join`), under the same hold.
 
 `async fn leave`: `POST /api/groups/:group/leave`: 204, also when not in it. 401 for nobody. 403 when this
 login is the only owner and someone else is still in it: name another one first. The last
