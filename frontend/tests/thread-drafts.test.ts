@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { dropDraft, findDraft, isBlank, mediaWords, readDrafts, replyDraftId, resumeLater, resumeWaiting, saveDraft, setDraftMediaId, takeResume } = await import('../src/app/board/drafts.ts')
+const { dropDraft, findDraft, isBlank, mediaWords, readDrafts, replyDraftId, resumeLater, resumeShown, resumeWaiting, saveDraft, setDraftMediaId } = await import('../src/app/board/drafts.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -40,11 +40,11 @@ test('blank drafts are not kept and the media line is short', () => {
 
 test('a draft from another board opens the box on that board once', () => {
   resumeLater('music', 'c')
-  assert.equal(resumeWaiting('tech'), false)
-  assert.equal(takeResume('tech'), null)
-  assert.equal(resumeWaiting('music'), true)
-  assert.equal(takeResume('music'), 'c')
-  assert.equal(takeResume('music'), null)
+  assert.equal(resumeWaiting('tech'), null)
+  resumeShown('tech')
+  assert.equal(resumeWaiting('music'), 'c')
+  resumeShown('music')
+  assert.equal(resumeWaiting('music'), null)
 })
 
 test('setDraftMediaId patches one media key and ignores missing drafts or keys', () => {

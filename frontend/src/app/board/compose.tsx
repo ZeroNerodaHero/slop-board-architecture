@@ -48,7 +48,7 @@ import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, DOC_ACCEPT, fileSize, PICTURE_ACCEPT, refusalOf, VIDEO_ACCEPT } from '@/app/board/files'
 import { Ago } from '@/app/board/clock'
-import { dropDraft, dropSent, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, type SentDraft, type SentFile, setDraftKey, setDraftMediaId, setDraftMediaSent, subscribeDrafts, subscribeSent, takeResume, thumbOf, unsentFiles, unsentWords } from '@/app/board/drafts'
+import { dropDraft, dropSent, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, resumeShown, resumeWaiting, type SavedDraft, saveDraft, type SentDraft, type SentFile, setDraftKey, setDraftMediaId, setDraftMediaSent, subscribeDrafts, subscribeSent, thumbOf, unsentFiles, unsentWords } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
 import { leadFirst, movedIn, orderBody, removedFrom, starred } from '@/app/board/attach-order'
 import { dropClip, holdFiles, keepClip, keptClip, keptFile, releaseFiles } from '@/app/board/kept-files'
@@ -1093,7 +1093,7 @@ export function NewThreadDialog({
   const navigate = useNavigate()
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const pressedBackdrop = useRef(false)
-  const [resumeId] = useState(() => takeResume(board))
+  const [resumeId] = useState(() => resumeWaiting(board))
   const allDrafts = useSyncExternalStore(subscribeDrafts, readDrafts, readDrafts)
   const [tab, setTab] = useState<'new' | 'drafts'>(() => (!initialFile && !resumeId && readDrafts().length > 0 ? 'drafts' : 'new'))
   const [pickedId, setPickedId] = useState<string | null>(() => readDrafts()[0]?.id ?? null)
@@ -1129,6 +1129,8 @@ export function NewThreadDialog({
   })
   const drafts = allDrafts.filter((item) => item.id !== draft.unlistedId)
   const drop = useBoardDrop(draft.addFiles, true)
+
+  useLayoutEffect(() => resumeShown(board), [board])
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current

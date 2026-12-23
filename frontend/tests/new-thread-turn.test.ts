@@ -9,13 +9,14 @@ import ts from 'typescript'
 
 const PROBES: Record<string, string> = {
   '/compose.tsx': `
-    import { useEffect, useState } from 'react'
-    import { takeResume } from '@/app/board/drafts'
+    import { useEffect, useLayoutEffect, useState } from 'react'
+    import { resumeShown, resumeWaiting } from '@/app/board/drafts'
     let made = 0
     export const BoardDropZone = () => null
     export const ReplyComposer = () => null
     export function NewThreadDialog(props) {
-      const [form] = useState(() => ({ number: ++made, resumed: takeResume(props.board) }))
+      const [form] = useState(() => ({ number: ++made, resumed: resumeWaiting(props.board) }))
+      useLayoutEffect(() => resumeShown(props.board), [props.board])
       useEffect(() => {
         globalThis.form = { ...props, ...form }
         return () => void (globalThis.form = null)
