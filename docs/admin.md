@@ -229,6 +229,8 @@ browser ─ Cloudflare (admin A record, proxied) ─ edge caddy :443 admin.noden
   health checks and the wait in `scripts/admin.sh` read it. Once the containers
   are started, that wait (60 tries) rides out a database pause of about two minutes or more; a database that
   is down before that stops the deploy at once. Docker does not restart or stop an unhealthy container.
+- Each query waits up to 5 s for a database connection, then the request answers 503 `database is busy`. At startup
+  `admin-api` still waits up to 30 s for Postgres before it exits and docker starts it again.
 
 ## deploy
 
