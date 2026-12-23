@@ -317,14 +317,21 @@ class Node:
         except (ValueError, RuntimeError, OSError) as e:
             sys.exit(f"couldn't write {REPLICAS_FILE}: {e}")
 
-    def want_registration(self, services):
+    def want_registration(self, services, up=None):
         body = {"services": sorted(set(services) & ROUTED)}
-        counts = {s: self.count(s) for s in body["services"] if s in REPLICABLE}
+        counts = {s: up[s] if up else self.count(s) for s in body["services"] if s in REPLICABLE}
         if counts:
             body["replicas"] = counts
         if not self.dry:
             write_private(WANTED, json.dumps(body, separators=(",", ":")) + "\n")
         return body
+
+    def last_registered(self):
+        try:
+            with open(WANTED) as f:
+                return set(json.load(f)["services"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return set()
 
     def forget_registration(self):
         if not self.dry and os.path.exists(WANTED):
@@ -477,6 +484,8 @@ class Node:
             r = subprocess.run(["docker", *cmd], capture_output=True, text=True)
             if cmd[0] == "rm" and r.returncode != 0 and "No such container" not in r.stderr:
                 print(f"couldn't remove {container}: {r.stderr.strip()[:300]}")
+                return False
+        return True
 
     def running_names(self, services):
         ps = self.container_rows()
@@ -638,7 +647,7 @@ class Node:
             except (ValueError, AttributeError):
                 pass
             if code == 409 and removing and "isn't registered" in reason:
-                return True
+                return False
             if code == 409:
                 if time.time() >= deadline:
                     sys.exit(f"fleet kept refusing the drain of {replicas.instance_name(body['service'], body['i'])} for {TIMES['wait']:.0f}s: {reason}. it wasn't restarted")
@@ -744,10 +753,11 @@ class Node:
     def shrink(self, wanted, force=False):
         old = replicas.read_counts(REPLICAS_FILE)
         ps = self.container_rows()
+        have = {svc: {instance_of(n)[1] for n in ps if instance_of(n)[0] == svc} | set(range(1, old.get(svc, 1) + 1)) for svc in REPLICABLE}
+        serving = (set(self.chosen()) | self.last_registered()) & set(wanted)
         for svc in REPLICABLE:
-            have = {instance_of(n)[1] for n in ps if instance_of(n)[0] == svc} | set(range(1, old.get(svc, 1) + 1))
             keep = self.count(svc) if svc in wanted else 0
-            extra = sorted((i for i in have if i > max(keep, 1)), reverse=True)
+            extra = sorted((i for i in have[svc] if i > max(keep, 1)), reverse=True)
             if not extra or svc not in wanted or svc not in self.chosen():
                 continue
             n = len(extra)
@@ -756,11 +766,24 @@ class Node:
                 name = replicas.instance_name(svc, i)
                 print(f"removing {name} ({k}/{n})")
                 self.write_roll(svc, k, n, "removing", i)
+                drained = False
                 if not force and not self.dry:
-                    self.ask_drain({"roll": rid, "service": svc, "i": i, "k": k, "n": n, "phase": "removing"}, removing=True)
+                    drained = self.ask_drain({"roll": rid, "service": svc, "i": i, "k": k, "n": n, "phase": "removing"}, removing=True)
                     time.sleep(TIMES["drain_api"] if svc == "api" else TIMES["drain"])
-                self.remove_container((ps.get(name) or {}).get("Name") or self.container_name(svc, i))
+                gone = self.remove_container((ps.get(name) or {}).get("Name") or self.container_name(svc, i))
+                left = self.container_rows() if gone and not self.dry else {}
+                if drained and n > 1 and (not gone or name in left):
+                    sys.exit(f"docker still has {name}, so it keeps its drain and nothing else was touched. run the same command again")
+                if left and name not in left:
+                    have[svc].discard(i)
+                    if drained and k < n:
+                        self.end_drain(name, serving, {s: max(have[s]) for s in REPLICABLE})
             self.write_roll(svc, n, n, "removed", extra[-1])
+
+    def end_drain(self, name, services, up):
+        ok, why = self.fleet("/node/register", self.want_registration(services, up))
+        if not ok:
+            print(f"fleet didn't hear that {name} is gone ({why}). node-ctl tells it again within a minute")
 
     def roll_services(self, services, force=False):
         asked = [s for s in services if s != "all"] or list(REPLICABLE)

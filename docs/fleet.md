@@ -25,6 +25,7 @@ every part has a container test under `test/fleet/` that never touches a real VM
 | `deploy-roll-test.sh` | `deploy.sh`'s roll on the hub with a fake docker and a fake fleet: the order, the surge, `API_REPLICAS`, a bad image going back, `ROLL=off`, no fleet (runs on the host, no engine) |
 | `replica-test.sh` | replicas: role, slot, TLS, read-your-writes, trusted-only, no superuser login |
 | `node-test.sh` | the node manager with a fake docker: images from ghcr and never built, `--start`, `--tag`, docker problems, rows, the hub view, restart, `replicas.py`, `--replicas`, `--roll` against a fake fleet (the order, a 409 asked again, a rollback, fleet down, `--force`, a lower count, a service taken off) (runs on the host, no engine) |
+| `lower-count-test.sh` | a lower count of api, chat or events on a node, with a fake docker and a fake fleet that keeps one drain per service: all extras go in one run, one at a time, also after a stuck container, a fleet that refuses, or a run that stopped halfway (runs on the host, no engine) |
 | `stats-test.sh` | `slop-stats`, the local view, with fake docker, wg and endpoints: the hub, the internet, the tunnel and docker down, secrets masked, docker only read (runs on the host, no engine) |
 | `ctl-test.sh` | node-ctl and both socket proxies, no shell in a socket holder (`DOCKER_SOCK=` a podman or docker socket) |
 | `admin-test.sh` | the fleet login, CSRF, origin checks, shell tickets, `/stats-targets` and the monitor reading it, the audit log, no shell into a socket proxy |
