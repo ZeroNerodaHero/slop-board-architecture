@@ -2,9 +2,9 @@ import { learnSlugs } from '@/infra/group-slugs';
 import { atom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 
-import { api, type Channel, type GroupMember, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf } from '@/infra/api';
+import { api, type Channel, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
-import { meAtom, onOwnRename } from '@/infra/atoms/auth-atoms';
+import { accountAtom, meAtom, onOwnRename } from '@/infra/atoms/auth-atoms';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
 import { type AskedAt, type ChatLine, findServerChat, linesAskedNow, serverChat, warmServerChat } from '@/infra/atoms/chat-atoms';
 import { renameCallChannel } from '@/infra/atoms/voice-pip-atoms';
@@ -12,11 +12,11 @@ import { holdPresence, onEvents, releasePresence, unwatchPresence, watchPresence
 import { type GroupChange, groupTopic } from '@/infra/frames';
 import type { Late } from '@/infra/late-changes';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
-import { memberOrder, sortMembers } from '@/infra/member-list';
+import { isOutside, mustAsk, replayChanges, sortChannels, withAbout, withGroupChange, withoutKept, withPin } from '@/infra/room-changes';
+import { sortMembers } from '@/infra/member-list';
 import type { ServerWaits } from '@/infra/send-waits';
 import { store } from '@/infra/store';
 import { ensureContrast, fromHex, hex, isHex } from '@/infra/theme';
-import { replaysOnLoad, replayVoice, withoutVoice, withVoiceChange } from '@/infra/voice-facts';
 
 export const roomAtom = atom<GroupRoom | null>(null);
 export const roomErrorAtom = atom('');
@@ -142,15 +142,6 @@ export async function setChannelMuted(server: string, channel: string, muted: bo
   }
 }
 
-function withPin(pins: Record<string, string[]> | undefined, channel: string, id: string, on: boolean): Record<string, string[]> {
-  const was = pins?.[channel] ?? [];
-  const now = on ? (was.includes(id) ? was : [id, ...was]) : was.filter((p) => p !== id);
-  const out = { ...pins };
-  if (now.length > 0) out[channel] = now;
-  else delete out[channel];
-  return out;
-}
-
 export const pinsTickAtom = atom(0);
 
 export const timeoutsTickAtom = atom(0);
@@ -184,12 +175,6 @@ export async function setPinned(server: string, channel: string, id: string, on:
   }
 }
 
-function sortChannels(channels: Channel[], order: string[]): Channel[] {
-  const at = new Map(order.map((name, i) => [name, i]));
-  const named = channels.filter((c) => at.has(c.name)).sort((a, b) => (at.get(a.name) ?? 0) - (at.get(b.name) ?? 0));
-  return [...named, ...channels.filter((c) => !at.has(c.name))];
-}
-
 export async function setChannelOrder(server: string, order: string[]): Promise<void> {
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
@@ -216,17 +201,7 @@ export async function editChannel(server: string, from: string, edit: { name?: s
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
   hearRename(room, from, done.name);
-  applyAbout(store.get(roomAtom) ?? room, done.name, done.about);
-}
-
-function applyAbout(room: GroupRoom, channel: string, about: string): void {
-  const channels = room.channels ?? [];
-  if (!channels.some((c) => c.name === channel && c.about !== about)) return;
-  store.set(roomAtom, { ...room, channels: channels.map((c) => (c.name === channel ? { ...c, about } : c)) });
-}
-
-function withoutKept(roles: GroupRole[], channel: string): GroupRole[] {
-  return roles.map((role) => (role.channels?.includes(channel) ? { ...role, channels: role.channels.filter((c) => c !== channel) } : role));
+  store.set(roomAtom, withAbout(store.get(roomAtom) ?? room, done.name, done.about));
 }
 
 function withKeptRenamed(roles: GroupRole[], from: string, to: string): GroupRole[] {
@@ -290,6 +265,8 @@ function putLinesAway(room: GroupRoom): void {
 }
 
 const loads = new Set<{ heard: GroupChange[]; crossed: boolean }>();
+let roomAsk = 0;
+let roomLanded = 0;
 
 function memberWaits(room: GroupRoom): Pick<ServerWaits, 'timeout' | 'role'> {
   const me = store.get(meAtom);
@@ -300,21 +277,43 @@ function memberWaits(room: GroupRoom): Pick<ServerWaits, 'timeout' | 'role'> {
   };
 }
 
-async function loadRoom(): Promise<void> {
+const joinsMe = (change: GroupChange): boolean => change.what === 'joined' && change.who === store.get(meAtom);
+
+function catchUpLines(room: GroupRoom, heard: GroupChange[]): void {
+  const opened = room.public === false ? room.mine && heard.some(joinsMe) : isOutside(room) && heard.some((change) => change.what === 'access');
+  if (opened && !room.shield) {
+    awaitLines(room);
+    pickUpLines(room.name);
+    return;
+  }
+  const text = new Set((room.channels ?? []).filter((c) => !isVoice(c)).map((c) => c.name));
+  const made = heard.flatMap((change) => (change.what === 'channel' && text.has(change.channel.name) ? [change.channel.name] : []));
+  if (made.length === 0) return;
+  const chat = findServerChat(room.name);
+  chat?.followChannel();
+  chat?.awaitChannels(made);
+  void loadLines();
+}
+
+async function loadRoom(carried: GroupChange[] = []): Promise<void> {
   const server = open;
   const mine = attempt;
+  const account = store.get(accountAtom);
+  const ask = ++roomAsk;
   const had = store.get(roomAtom);
   const shown = had?.name === server ? (had.roster?.length ?? 0) : 0;
-  const load = { heard: [] as GroupChange[], crossed: false };
+  const load = { heard: [...carried], crossed: false };
   const waits = findServerChat(server)?.waitsSeen();
+  const stale = () => mine !== attempt || account !== store.get(accountAtom) || ask < roomLanded;
   loads.add(load);
   try {
     const roster = Math.min(MAX_PAGE, Math.max(pageFor(MEMBER_ROW_PX), shown));
     const got = await (takePrefetched<GroupRoom>(roomKey(server, roster))?.answer ?? api.group(server, roster));
-    if (mine !== attempt) return;
-    if (load.crossed) return loadRoom();
-    const room = replayVoice(got, load.heard);
+    if (stale()) return;
     const before = store.get(roomAtom);
+    if (load.crossed) return loadRoom(before ? [] : load.heard.filter((change) => change.what === 'access' || joinsMe(change)));
+    roomLanded = ask;
+    const { room, asks } = replayChanges(got, load.heard, store.get(meAtom) ?? null);
     rosterAsk++;
     store.set(rosterMoreAtom, 'idle');
     const joined = before?.name === server && room.public === false && room.mine && !before.mine;
@@ -331,9 +330,11 @@ async function loadRoom(): Promise<void> {
       if (again) pickUpLines(server);
       else if (joined) void loadLines();
       else if (closed) putLinesAway(room);
-    }
+    } else catchUpLines(room, load.heard);
+    if (before ? asks.has('roster') : asks.size > 0) void loadRoom();
   } catch (err) {
-    if (mine !== attempt) return;
+    if (stale()) return;
+    if (statusOf(err) === 404) roomLanded = ask;
     store.set(roomErrorAtom, statusOf(err) === 404 ? 'no such group' : messageOf(err));
   } finally {
     loads.delete(load);
@@ -362,10 +363,6 @@ function reconcileChannels(server: string, was: Channel[], now: Channel[], remad
   else if (came.some((c) => !isVoice(c))) chat?.followChannel();
   chat?.awaitChannels([...came.filter((c) => !isVoice(c)).map((c) => c.name), ...remade]);
   if (came.length > 0 || remade.length > 0) void loadLines();
-}
-
-function sameNames(a: string[], b: string[]): boolean {
-  return a.length === b.length && a.every((name) => b.includes(name));
 }
 
 let lineAsk = 0;
@@ -465,218 +462,82 @@ async function reloadRoster(): Promise<void> {
   } catch {}
 }
 
-function withinLoaded(room: GroupRoom, roster: GroupMember[], member: GroupMember): boolean {
-  if (!room.roster_next) return true;
-  const last = roster[roster.length - 1];
-  return !last || memberOrder(room.member_order)(member, last) < 0;
-}
-
-function iHold(room: GroupRoom, me: string | null, id: string): boolean {
-  if (!me || !room.mine) return false;
-  const row = room.roster?.find((m) => m.name === me);
-  return row ? row.roles.some((r) => r.id === id) : !!room.roster_next;
-}
-
-function withHolder(holders: GroupRoom['holders'], who: string, keeps: (id: string) => boolean, add?: string): GroupRoom['holders'] {
-  if (!holders) return holders;
-  const next: Record<string, string[]> = {};
-  for (const [id, names] of Object.entries(holders)) {
-    const kept = names.filter((name) => name !== who || keeps(id));
-    if (kept.length) next[id] = kept;
-  }
-  if (add !== undefined && !next[add]?.includes(who)) next[add] = [...(next[add] ?? []), who];
-  return next;
-}
-
-function apply(change: GroupChange): void {
-  if (replaysOnLoad(change)) for (const load of loads) load.heard.push(change);
-  const room = store.get(roomAtom);
-  if (!room) {
-    if (change.what === 'channel_renamed') hearRenameEarly(change.channel, change.name);
-    return;
-  }
-  const me = store.get(meAtom) ?? null;
-  const about = (who: string) => me !== null && who === me;
+function hearEarly(change: GroupChange): void {
   switch (change.what) {
-    case 'joined': {
-      if (about(change.who)) return void loadRoom();
-      const roster = room.roster ? room.roster.filter((m) => m.name !== change.who) : null;
-      const came: GroupMember = { name: change.who, owner: false, avatar: change.avatar, joined: change.joined, roles: [] };
-      if (roster && withinLoaded(room, roster, came)) roster.push(came);
-      store.set(roomAtom, { ...room, members: change.members, roster: roster ? sortMembers(roster, room.member_order) : room.roster });
-      return;
-    }
-    case 'left':
-    case 'banned': {
-      if (about(change.who)) return void loadRoom();
-      const roster = room.roster ? room.roster.filter((m) => m.name !== change.who) : room.roster;
-      store.set(roomAtom, { ...room, members: change.members, roster, holders: withHolder(room.holders, change.who, () => false) });
-      if (change.what === 'banned') tellModLists({ what: 'banned', who: change.who, reason: change.reason });
-      return;
-    }
-    case 'unbanned':
-      tellModLists({ what: 'unbanned', who: change.who });
-      return;
-    case 'channel': {
-      const channels = room.channels ?? [];
-      if (channels.some((c) => c.name === change.channel.name)) return;
-      const mine = about(change.channel.made_by ?? '');
-      const can_edit = mine || room.perms.channels;
-      store.set(roomAtom, { ...room, channels: [...channels, { ...change.channel, can_delete: !change.channel.home && can_edit, can_edit }] });
-      findServerChat(room.name)?.emptyChannel(change.channel.name, change.channel.uid);
-      if (!isVoice(change.channel)) findServerChat(room.name)?.followChannel();
-      return;
-    }
-    case 'unchannel':
-      store.set(roomAtom, {
-        ...room,
-        channels: (room.channels ?? []).filter((c) => c.name !== change.channel),
-        roles: withoutKept(room.roles, change.channel),
-        muted: room.muted?.filter((c) => c !== change.channel) ?? room.muted,
-        pins: room.pins ? Object.fromEntries(Object.entries(room.pins).filter(([c]) => c !== change.channel)) : room.pins,
-        voice: room.voice ? withoutVoice(room.voice, (_, c) => c === change.channel) : room.voice
-      });
-      findServerChat(room.name)?.emptyChannel(change.channel);
-      return;
-    case 'pin':
-    case 'unpin':
-      if (!(room.channels ?? []).some((c) => c.name === change.channel)) return;
-      store.set(roomAtom, { ...room, pins: withPin(room.pins, change.channel, change.id, change.what === 'pin') });
-      store.set(pinsTickAtom, store.get(pinsTickAtom) + 1);
-      return;
     case 'channel_renamed':
-      hearRename(room, change.channel, change.name);
+      hearRenameEarly(change.channel, change.name);
       return;
-    case 'channel_about':
-      applyAbout(room, change.channel, change.about);
-      return;
-    case 'channel_cooldown':
-      store.set(roomAtom, { ...room, channels: (room.channels ?? []).map((c) => (c.name === change.channel ? { ...c, cooldown: change.cooldown } : c)) });
-      findServerChat(room.name)?.settleWaits({}, [{ name: change.channel, cooldown: change.cooldown }]);
-      return;
-    case 'channel_order':
-      store.set(roomAtom, { ...room, channels: sortChannels(room.channels ?? [], change.order) });
-      return;
-    case 'about':
-      store.set(roomAtom, { ...room, about: change.about });
+    case 'unchannel':
+      findServerChat(open)?.emptyChannel(change.channel);
       return;
     case 'title':
-      if (change.slug) learnSlugs([{ name: room.name, slug: change.slug }]);
-      store.set(roomAtom, { ...room, title: change.title, renamed_at: change.renamed_at, slug: change.slug ?? room.slug });
-      return;
-    case 'badge':
-      store.set(roomAtom, { ...room, badge: change.badge, badge_changed_at: change.badge_changed_at });
-      return;
-    case 'tab_title':
-      store.set(roomAtom, { ...room, tab_title: change.tab_title });
-      return;
-    case 'color':
-      store.set(roomAtom, { ...room, color: change.color, text_color: change.text_color === undefined ? room.text_color : change.text_color });
-      return;
-    case 'access': {
-      const outside = !room.mine && !room.admin && !room.shield;
-      if (outside && change.public) awaitLines(room);
-      store.set(roomAtom, { ...room, public: change.public });
-      if (!outside) return;
-      if (change.public) pickUpLines(room.name);
-      else putLinesAway(room);
-      void loadRoom();
-      return;
-    }
-    case 'adult':
-      store.set(roomAtom, { ...room, adult: change.adult, adult_locked: change.locked ?? room.adult_locked });
-      return;
-    case 'order':
-      store.set(roomAtom, { ...room, member_order: change.order, roster: room.roster ? sortMembers(room.roster, change.order) : room.roster });
-      if (room.roster_next) void reloadRoster();
-      return;
-    case 'icon':
-      store.set(roomAtom, { ...room, icon: change.icon });
-      return;
-    case 'banner':
-      store.set(roomAtom, { ...room, banner: change.banner });
-      return;
-    case 'role': {
-      const was = room.roles.find((r) => r.id === change.role.id);
-      const role = { ...change.role, channels: change.role.channels ?? was?.channels ?? [] };
-      const roles = was ? room.roles.map((r) => (r.id === role.id ? role : r)) : [...room.roles, role];
-      const roster =
-        room.roster?.map((m) => ({ ...m, roles: m.roles.map((r) => (r.id === change.role.id ? { id: r.id, name: change.role.name, color: change.role.color } : r)) })) ??
-        room.roster;
-      const held = iHold(room, me, change.role.id);
-      const kept = change.channels_changed ?? !sameNames(was?.channels ?? [], role.channels);
-      store.set(roomAtom, { ...room, roles, roster });
-      if (held || kept) void loadRoom();
-      return;
-    }
-    case 'unrole': {
-      const was = room.roles.find((r) => r.id === change.id);
-      const held = iHold(room, me, change.id);
-      store.set(roomAtom, {
-        ...room,
-        roles: room.roles.filter((r) => r.id !== change.id),
-        roster: room.roster?.map((m) => ({ ...m, roles: m.roles.filter((r) => r.id !== change.id) })) ?? room.roster,
-        holders: room.holders ? Object.fromEntries(Object.entries(room.holders).filter(([id]) => id !== change.id)) : room.holders
-      });
-      if (held || (change.channels_changed ?? (was?.channels?.length ?? 0) > 0)) void loadRoom();
-      return;
-    }
-    case 'held':
-      if (about(change.who)) return void loadRoom();
-      store.set(roomAtom, {
-        ...room,
-        roster:
-          room.roster?.map((m) => (m.name === change.who && !m.roles.some((r) => r.id === change.role.id) ? { ...m, roles: [...m.roles, change.role] } : m)) ??
-          room.roster,
-        holders: withHolder(room.holders, change.who, (id) => id === change.role.id, change.role.id)
-      });
-      return;
-    case 'unheld':
-      if (about(change.who)) return void loadRoom();
-      store.set(roomAtom, {
-        ...room,
-        roster: room.roster?.map((m) => (m.name === change.who ? { ...m, roles: m.roles.filter((r) => r.id !== change.id) } : m)) ?? room.roster,
-        holders: withHolder(room.holders, change.who, (id) => id !== change.id)
-      });
-      return;
-    case 'owner': {
-      if (about(change.who)) return void loadRoom();
-      if (!room.roster) return;
-      const row = room.roster.find((m) => m.name === change.who);
-      const others = room.roster.filter((m) => m.name !== change.who);
-      const moved = row ? { ...row, owner: change.owner } : null;
-      const roster = moved && withinLoaded(room, others, moved) ? [...others, moved] : others;
-      store.set(roomAtom, { ...room, roster: sortMembers(roster, room.member_order) });
-      if (!row && change.owner && room.roster_next) void reloadRoster();
-      return;
-    }
-    case 'owner_role':
-      store.set(roomAtom, { ...room, owner_role: change.name });
+      if (change.slug) learnSlugs([{ name: open, slug: change.slug }]);
       return;
     case 'timeout':
-      store.set(roomAtom, { ...room, roster: room.roster?.map((m) => (m.name === change.who ? { ...m, timeout: change.until } : m)) ?? room.roster });
-      if (about(change.who)) findServerChat(room.name)?.settleWaits({ timeout: change.until }, []);
-      tellModLists({ what: 'timeout', who: change.who, until: change.until });
-      store.set(timeoutsTickAtom, store.get(timeoutsTickAtom) + 1);
+      if (change.who === store.get(meAtom)) findServerChat(open)?.settleWaits({ timeout: change.until }, []);
       return;
-    case 'voice':
-    case 'voice_left':
-    case 'voice_mute': {
-      const next = withVoiceChange(room, change);
-      if (next) store.set(roomAtom, next);
-      return;
-    }
     case 'deleted':
       store.set(roomGoneAtom, true);
-      return;
-    case 'shield':
-      return void loadRoom();
-    case 'join_handled':
-      if (about(change.name)) return void loadRoom();
       return;
     default:
       return;
   }
+}
+
+function apply(change: GroupChange): void {
+  for (const load of loads) load.heard.push(change);
+  const room = store.get(roomAtom);
+  if (!room) return hearEarly(change);
+  if (change.what === 'channel_renamed') return hearRename(room, change.channel, change.name);
+  const me = store.get(meAtom) ?? null;
+  const ask = mustAsk(room, change, me);
+  const next = withGroupChange(room, change, me);
+  const opens = change.what === 'access' && change.public && isOutside(room);
+  if (opens) awaitLines(room);
+  if (next !== room) store.set(roomAtom, next);
+  const chat = findServerChat(room.name);
+  switch (change.what) {
+    case 'banned':
+      if (change.who !== me) tellModLists({ what: 'banned', who: change.who, reason: change.reason });
+      break;
+    case 'unbanned':
+      tellModLists({ what: 'unbanned', who: change.who });
+      break;
+    case 'channel':
+      if (next === room) break;
+      chat?.emptyChannel(change.channel.name, change.channel.uid);
+      if (!isVoice(change.channel)) chat?.followChannel();
+      break;
+    case 'unchannel':
+      chat?.emptyChannel(change.channel);
+      break;
+    case 'pin':
+    case 'unpin':
+      if (next !== room) store.set(pinsTickAtom, store.get(pinsTickAtom) + 1);
+      break;
+    case 'channel_cooldown':
+      chat?.settleWaits({}, [{ name: change.channel, cooldown: change.cooldown }]);
+      break;
+    case 'title':
+      if (change.slug) learnSlugs([{ name: room.name, slug: change.slug }]);
+      break;
+    case 'access':
+      if (opens) pickUpLines(room.name);
+      else if (isOutside(room)) putLinesAway(next);
+      break;
+    case 'timeout':
+      if (change.who === me) chat?.settleWaits({ timeout: change.until }, []);
+      tellModLists({ what: 'timeout', who: change.who, until: change.until });
+      store.set(timeoutsTickAtom, store.get(timeoutsTickAtom) + 1);
+      break;
+    case 'deleted':
+      store.set(roomGoneAtom, true);
+      break;
+    default:
+      break;
+  }
+  if (ask === 'room') void loadRoom();
+  if (ask === 'roster') void reloadRoster();
 }
 
 let heldMembers = new Set<string>();

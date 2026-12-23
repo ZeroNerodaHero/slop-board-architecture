@@ -1,0 +1,526 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import { after, afterEach, beforeEach, mock, test } from 'node:test'
+
+registerHooks({
+  load(url, context, next) {
+    if (/\/ChatEmbeds\.tsx/.test(url)) return { format: 'module', source: 'export const embedOf = () => null', shortCircuit: true }
+    return next(url, context)
+  }
+})
+
+await import('./alias.ts')
+
+type Frame = Record<string, unknown>
+type Row = { name: string; owner: boolean; avatar: number | null; joined: number; roles: { id: string; name: string; color: string }[]; timeout?: number | null; possible_alt?: boolean }
+type Ask = { who: string | null; answer: () => Promise<void>; fail: (status: number) => Promise<void> }
+
+mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 })
+const turn = () => new Promise((done) => setImmediate(done))
+async function settle(ms = 20) {
+  for (let i = 0; i < 4; i++) await turn()
+  mock.timers.tick(ms)
+  for (let i = 0; i < 8; i++) await turn()
+}
+
+const heard = new EventTarget()
+Object.assign(globalThis, {
+  window: globalThis,
+  document: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
+  innerHeight: 800,
+  __BUILD__: 'b1',
+  location: new URL('http://local/groups/club'),
+  addEventListener: heard.addEventListener.bind(heard),
+  removeEventListener: heard.removeEventListener.bind(heard)
+})
+
+let topics: string[] = []
+let fresh: string[] = []
+const port = {
+  onmessage: null as ((e: { data: object }) => void) | null,
+  start() {},
+  close() {},
+  postMessage(msg: { kind: string; topics?: string[] }) {
+    if (msg.kind === 'set') topics = msg.topics ?? []
+    if (msg.kind === 'fresh') fresh.push(...(msg.topics ?? []))
+  }
+}
+Object.assign(globalThis, { SharedWorker: class { port = port } })
+const hear = (frame: object) => port.onmessage?.({ data: { kind: 'frame', frame } })
+
+const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false }
+const CREW = { id: 'r1', name: 'crew', color: '#e06c75', perms: PERMS, channels: [] as string[], cooldown: 0 }
+const held = ({ id, name, color }: typeof CREW) => ({ id, name, color })
+const row = (name: string, more: Partial<Row> = {}): Row => ({ name, owner: false, avatar: null, joined: 1, roles: [], ...more })
+const channel = (name: string, more: Frame = {}) => ({ name, about: '', home: name === 'general', can_delete: false, can_edit: false, made_by: null, cooldown: 0, kind: 'text', user_limit: 0, uid: `u-${name}`, ...more })
+const lineOf = (n: number, text: string) => ({ id: `${n}-0`, from: 'bob', text, at: n, verified: true, groups: [], avatar: null, images: [] })
+const fullRoom = (server: string) => ({
+  name: server, slug: server, badge: 'clb', color: '#f2cc60', text_color: null as string | null, about: 'old words', members: 3, mine: true, favorite: false, owner: false,
+  owner_role: 'owner', admin: false, public: true, adult: false, adult_locked: false, title: 'old title' as string | null, tab_title: null as string | null, renamed_at: null as number | null,
+  badge_changed_at: null as number | null, member_order: 'name', icon: null as number | null, banner: null as number | null, perms: PERMS,
+  roles: [CREW], channels: [channel('general'), channel('side'), channel('talk', { kind: 'voice' })], muted: [] as string[], pins: { general: ['1-0'] } as Record<string, string[]>,
+  voice: {} as Record<string, object[]>, roster: [row('ann'), row('bob', { roles: [held(CREW)] }), row('cy')] as Row[] | null, roster_next: null as string | null,
+  holders: { r1: ['bob'] } as Record<string, string[]> | null, shield: null as object | null
+})
+type Room = ReturnType<typeof fullRoom>
+
+let server = ''
+let rooms = 0
+let account: string | null = 'ann'
+let truth: Room
+let seenBy: (who: string | null) => Room = () => truth
+let lines: Record<string, ReturnType<typeof lineOf>[]> = {}
+let asks: Ask[] = []
+let holds = false
+let lineAsks = 0
+let linesShut = false
+
+const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+const canRead = () => {
+  const room = seenBy(account)
+  return room.public || room.mine
+}
+
+globalThis.fetch = (async (input: string | URL) => {
+  const url = new URL(String(input), 'http://local')
+  const path = url.pathname
+  if (path === '/api/me') return respond({ name: account })
+  if (path === `/api/groups/${server}`) {
+    const who = account
+    const room = JSON.stringify(seenBy(who))
+    if (!holds) {
+      asks.push({ who, answer: async () => undefined, fail: async () => undefined })
+      return new Response(room)
+    }
+    return new Promise<Response>((done) => {
+      asks.push({
+        who,
+        answer: async () => {
+          done(new Response(room))
+          await settle()
+        },
+        fail: async (status) => {
+          done(respond({ error: status === 404 ? 'no such group' : 'down' }, status))
+          await settle()
+        }
+      })
+    })
+  }
+  if (path.endsWith('/messages')) {
+    lineAsks += 1
+    return canRead() && !linesShut ? respond(Object.fromEntries(truth.channels.filter((c) => c.kind === 'text').map((c) => [c.name, lines[c.name as string] ?? []]))) : respond({ error: 'no such group' }, 404)
+  }
+  if (path.includes('/shield/config')) return respond({ enabled: {} })
+  return respond([])
+}) as typeof fetch
+
+const { startEvents } = await import('../src/infra/events.ts')
+const { enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom } = await import('../src/infra/atoms/room-atoms.ts')
+const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+const { accountAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { store } = await import('../src/infra/store.ts')
+
+const shown = () => store.get(roomAtom) as unknown as Room | null
+const chat = () => serverChat(server)
+const texts = () => store.get(chat().visibleLinesAtom).map((line) => line.text)
+const names = () => shown()?.channels.map((c) => c.name)
+const people = () => shown()?.roster?.map((m) => m.name)
+const tell = async (change: Frame) => {
+  hear({ type: 'group', group: server, ...change })
+  await settle()
+}
+const happens = async (change: Frame, next: Partial<Room>) => {
+  truth = { ...truth, ...next }
+  await tell(change)
+}
+function link() {
+  port.onmessage?.({ data: { kind: 'phase', phase: 'open' } })
+  hear({ type: 'subbed', rev: 1, topics, refused: [], evicted: [] })
+}
+
+async function arrive(hold: boolean) {
+  holds = hold
+  enterRoom(server)
+  chat().showChannel('general')
+  await settle()
+  if (!hold) assert.notEqual(shown(), null)
+}
+async function openThenAsk() {
+  await arrive(false)
+  asks = []
+  holds = true
+  void reloadRoom()
+  await settle()
+  assert.equal(asks.length, 1)
+}
+
+store.set(meAtom, 'ann')
+startEvents()
+link()
+await settle()
+
+beforeEach(async () => {
+  account = 'ann'
+  store.set(meAtom, 'ann')
+  server = `club${++rooms}`
+  truth = fullRoom(server)
+  seenBy = () => truth
+  lines = { general: [lineOf(1, 'line one')] }
+  asks = []
+  fresh = []
+  holds = false
+  lineAsks = 0
+  linesShut = false
+})
+afterEach(async () => {
+  leaveRoom()
+  await settle()
+})
+after(() => mock.timers.reset())
+
+test('someone joins, a channel is added and the about changes while the first answer is on its way: all three show', async () => {
+  await arrive(true)
+  const old = asks[0]!
+  await happens({ what: 'joined', who: 'dan', avatar: null, joined: 9, members: 4 }, { members: 4, roster: [...truth.roster!, row('dan', { joined: 9 })] })
+  await happens({ what: 'channel', channel: channel('fresh') }, { channels: [...truth.channels, channel('fresh')] })
+  await happens({ what: 'about', about: 'new words' }, { about: 'new words' })
+  assert.equal(shown(), null)
+  await old.answer()
+  assert.deepEqual({ people: people(), members: shown()?.members, names: names(), about: shown()?.about }, { people: ['ann', 'bob', 'cy', 'dan'], members: 4, names: ['general', 'side', 'talk', 'fresh'], about: 'new words' })
+  assert.equal(asks.length, 1)
+})
+
+const outsider = () => {
+  truth = { ...truth, mine: false, roster: truth.roster!.filter((m) => m.name !== 'ann'), members: 2 }
+  const open = truth
+  const shut = { ...open, public: false, roster: null, holders: null, channels: open.channels.map((c) => ({ ...c })), pins: {} }
+  return { open, shut }
+}
+
+test('turned private and public again, the older answer lands last: the page stays public with its lines', async () => {
+  const { open, shut } = outsider()
+  await arrive(false)
+  asks = []
+  holds = true
+  await happens({ what: 'access', public: false }, shut)
+  await happens({ what: 'access', public: true }, open)
+  assert.equal(asks.length, 2)
+  await asks[1]!.answer()
+  assert.equal(shown()?.public, true)
+  await asks[0]!.answer()
+  assert.equal(shown()?.public, true)
+  assert.deepEqual(people(), ['bob', 'cy'])
+  assert.deepEqual(texts(), ['line one'])
+  assert.equal(asks.length, 2)
+})
+
+const seat = { name: 'cy', uid: 'u-cy', since: 1_000_000, muted: false, avatar: null }
+const roleFact = { id: 'r1', name: 'team', color: '#61afef', perms: PERMS, cooldown: 5 }
+const kinds: [string, Frame, (was: Room) => Partial<Room>, ((was: Room) => Partial<Room>)?][] = [
+  ['joined', { what: 'joined', who: 'dan', avatar: 4, joined: 9, members: 4 }, (was) => ({ members: 4, roster: [...was.roster!, row('dan', { avatar: 4, joined: 9 })] })],
+  ['left', { what: 'left', who: 'bob', by: 'leave', members: 2 }, (was) => ({ members: 2, roster: was.roster!.filter((m) => m.name !== 'bob'), holders: {} })],
+  ['banned', { what: 'banned', who: 'bob', reason: 'spam', members: 2 }, (was) => ({ members: 2, roster: was.roster!.filter((m) => m.name !== 'bob'), holders: {} })],
+  ['channel', { what: 'channel', channel: channel('fresh') }, (was) => ({ channels: [...was.channels, channel('fresh')] })],
+  ['unchannel', { what: 'unchannel', channel: 'side' }, (was) => ({ channels: was.channels.filter((c) => c.name !== 'side') })],
+  ['channel_cooldown', { what: 'channel_cooldown', channel: 'side', cooldown: 30 }, (was) => ({ channels: was.channels.map((c) => (c.name === 'side' ? { ...c, cooldown: 30 } : c)) })],
+  ['channel_about', { what: 'channel_about', channel: 'side', about: 'chatter' }, (was) => ({ channels: was.channels.map((c) => (c.name === 'side' ? { ...c, about: 'chatter' } : c)) })],
+  ['channel_order', { what: 'channel_order', order: ['side', 'general', 'talk'] }, (was) => ({ channels: [was.channels[1]!, was.channels[0]!, was.channels[2]!] })],
+  ['about', { what: 'about', about: 'new words' }, () => ({ about: 'new words' })],
+  ['title', { what: 'title', title: 'new title', renamed_at: 7, slug: 'newslug' }, () => ({ title: 'new title', renamed_at: 7, slug: 'newslug' })],
+  ['badge', { what: 'badge', badge: 'new', badge_changed_at: 7 }, () => ({ badge: 'new', badge_changed_at: 7 })],
+  ['tab_title', { what: 'tab_title', tab_title: 'tab' }, () => ({ tab_title: 'tab' })],
+  ['color', { what: 'color', color: '#61afef', text_color: '#ffffff' }, () => ({ color: '#61afef', text_color: '#ffffff' })],
+  ['access', { what: 'access', public: false }, () => ({ public: false })],
+  ['adult', { what: 'adult', adult: true, locked: true }, () => ({ adult: true, adult_locked: true })],
+  ['order', { what: 'order', order: 'joined' }, () => ({ member_order: 'joined' })],
+  ['icon', { what: 'icon', icon: 5 }, () => ({ icon: 5 })],
+  ['banner', { what: 'banner', banner: 5 }, () => ({ banner: 5 })],
+  ['role', { what: 'role', role: roleFact, channels_changed: false }, (was) => ({ roles: [{ ...CREW, ...roleFact }], roster: was.roster!.map((m) => (m.name === 'bob' ? { ...m, roles: [held({ ...CREW, ...roleFact })] } : m)) })],
+  ['unrole', { what: 'unrole', id: 'r1', channels_changed: false }, (was) => ({ roles: [], roster: was.roster!.map((m) => ({ ...m, roles: [] })), holders: {} })],
+  ['held', { what: 'held', who: 'cy', role: held(CREW) }, (was) => ({ roster: was.roster!.map((m) => (m.name === 'cy' ? { ...m, roles: [held(CREW)] } : m)), holders: { r1: ['bob', 'cy'] } })],
+  ['unheld', { what: 'unheld', who: 'bob', id: 'r1' }, (was) => ({ roster: was.roster!.map((m) => ({ ...m, roles: [] })), holders: {} })],
+  ['owner', { what: 'owner', who: 'cy', owner: true }, (was) => ({ roster: [row('cy', { owner: true }), was.roster![0]!, was.roster![1]!] })],
+  ['owner_role', { what: 'owner_role', name: 'boss' }, () => ({ owner_role: 'boss' })],
+  ['timeout', { what: 'timeout', who: 'cy', until: 2000 }, (was) => ({ roster: was.roster!.map((m) => (m.name === 'cy' ? { ...m, timeout: 2000 } : m)) })],
+  ['pin', { what: 'pin', channel: 'general', id: '2-0' }, () => ({ pins: { general: ['2-0', '1-0'] } })],
+  ['unpin', { what: 'unpin', channel: 'general', id: '1-0' }, () => ({ pins: {} })],
+  ['voice', { what: 'voice', who: 'cy', uid: 'u-cy', channel: 'talk', muted: false, avatar: null }, () => ({ voice: { talk: [seat] } })],
+  ['epoch', { what: 'epoch', epoch: 2, by: 'bob', reason: 'manual' }, (was) => ({ shield: { ...was.shield, epoch: 2, rotate_since: null } }), () => ({ public: false, shield: SHIELD })],
+  ['rotate', { what: 'rotate', reason: 'leave', since: 5 }, (was) => ({ shield: { ...was.shield, rotate_since: 5 } }), () => ({ public: false, shield: SHIELD })],
+  ['keepers', { what: 'keepers', keepers: ['ann'] }, (was) => ({ shield: { ...was.shield, keepers: ['ann'], keeper: true } }), () => ({ public: false, shield: SHIELD })]
+]
+const SHIELD = { id: 's1', epoch: 1, rotate_since: null, keeper: false, keepers: ['bob'], pending_count: 0 }
+const plain = (room: Room | null) => {
+  if (!room) return room
+  const { voice, ...rest } = room
+  return JSON.parse(JSON.stringify({ ...rest, voice: Object.fromEntries(Object.entries(voice ?? {}).map(([c, seats]) => [c, (seats as { name: string }[]).map((s) => s.name)])) })) as object
+}
+
+for (const [what, change, next, start] of kinds)
+  for (const [when, begin] of [['the first answer is', () => arrive(true)], ['a later answer is', openThenAsk]] as const)
+    for (const read of ['before', 'after'] as const)
+      test(`${what} heard while ${when} on its way, the answer read ${read} it: the page is as a fresh one`, async () => {
+        if (start) truth = { ...truth, ...start(truth) }
+        const changed = { ...truth, ...next(truth) }
+        if (read === 'after') truth = changed
+        await begin()
+        truth = changed
+        await tell(change)
+        await asks[0]!.answer()
+        assert.deepEqual(plain(shown()), plain(changed))
+        assert.equal(asks.length, 1)
+      })
+
+test('someone the answer already has keeps their role and their mark', async () => {
+  truth.roster = [...truth.roster!, row('dan', { roles: [held(CREW)], possible_alt: true })]
+  truth.members = 4
+  await arrive(true)
+  await tell({ what: 'joined', who: 'dan', avatar: null, joined: 1, members: 4 })
+  await asks[0]!.answer()
+  assert.deepEqual(shown()?.roster?.find((m) => m.name === 'dan'), row('dan', { roles: [held(CREW)], possible_alt: true }))
+})
+
+test('changes undo each other in the order they were heard', async () => {
+  await arrive(true)
+  await tell({ what: 'joined', who: 'dan', avatar: null, joined: 9, members: 4 })
+  await tell({ what: 'left', who: 'dan', by: 'leave', members: 3 })
+  await tell({ what: 'left', who: 'cy', by: 'leave', members: 2 })
+  await tell({ what: 'joined', who: 'cy', avatar: 8, joined: 10, members: 3 })
+  await tell({ what: 'unchannel', channel: 'side' })
+  await tell({ what: 'channel', channel: channel('side', { uid: 'u-2' }) })
+  await tell({ what: 'voice', who: 'bob', uid: 'u-bob', channel: 'side2' })
+  await tell({ what: 'channel', channel: channel('side2', { kind: 'voice' }) })
+  await asks[0]!.answer()
+  assert.deepEqual(people(), ['ann', 'bob', 'cy'])
+  assert.equal(shown()?.members, 3)
+  assert.equal(shown()?.roster?.find((m) => m.name === 'cy')?.avatar, 8)
+  assert.deepEqual(shown()?.channels.map((c) => c.uid), ['u-general', 'u-talk', 'u-2', 'u-side2'])
+  assert.deepEqual(Object.keys(shown()?.voice ?? {}), ['side2'])
+})
+
+test('a busy group asks once however much is heard', async () => {
+  await arrive(true)
+  for (let i = 0; i < 60; i++) await tell({ what: 'joined', who: `new${i}`, avatar: null, joined: 10 + i, members: 4 + i })
+  await tell({ what: 'about', about: 'new words' })
+  await asks[0]!.answer()
+  assert.equal(asks.length, 1)
+  assert.equal(shown()?.roster?.length, 63)
+  assert.equal(shown()?.members, 63)
+})
+
+const askers: [string, Frame][] = [
+  ['the reader joined', { what: 'joined', who: 'ann', avatar: null, joined: 9, members: 4 }],
+  ['the reader got a role', { what: 'held', who: 'ann', role: held(CREW) }],
+  ['the reader lost a role', { what: 'unheld', who: 'ann', id: 'r1' }],
+  ['the reader became an owner', { what: 'owner', who: 'ann', owner: true }],
+  ["a role's channels changed", { what: 'role', role: roleFact, channels_changed: true }],
+  ['a role that kept a channel went', { what: 'unrole', id: 'r1', channels_changed: true }],
+  ['the group turned encrypted', { what: 'shield', shield_id: 's1', epoch: 1 }]
+]
+for (const [what, change] of askers)
+  test(`${what} during the first answer: asked once more, and the second answer is the one that stays`, async () => {
+    await arrive(true)
+    await tell(change)
+    assert.equal(asks.length, 1)
+    truth = { ...truth, about: 'as it is now' }
+    await asks[0]!.answer()
+    assert.equal(asks.length, 2)
+    await asks[1]!.answer()
+    assert.equal(shown()?.about, 'as it is now')
+    assert.equal(asks.length, 2)
+  })
+
+test('many changes that need another answer still ask for one', async () => {
+  await arrive(true)
+  for (const [, change] of askers) await tell(change)
+  for (const [, change] of askers) await tell(change)
+  await asks[0]!.answer()
+  assert.equal(asks.length, 2)
+  await asks[1]!.answer()
+  await settle(60_000)
+  assert.equal(asks.length, 2)
+})
+
+for (const [what, change] of [['the member order changed', { what: 'order', order: 'joined' }], ['someone further down became an owner', { what: 'owner', who: 'zed', owner: true }]] as const)
+  for (const [when, begin] of [['the first answer', () => arrive(true)], ['a later answer', openThenAsk]] as const)
+    test(`${what} during ${when} of a long list: asked once more`, async () => {
+      truth.roster_next = 'cy'
+      await begin()
+      await tell(change)
+      await asks[0]!.answer()
+      assert.equal(asks.length, 2)
+      truth = { ...truth, about: 'as it is now' }
+      await asks[1]!.answer()
+      assert.equal(asks.length, 2)
+    })
+
+test('an older answer that lands last is ignored whatever it says', async () => {
+  await openThenAsk()
+  truth = { ...truth, about: 'second' }
+  void reloadRoom()
+  await settle()
+  await asks[1]!.answer()
+  const now = shown()
+  await asks[0]!.answer()
+  assert.equal(shown(), now)
+  assert.equal(shown()?.about, 'second')
+})
+
+test('an older ask that fails last says nothing', async () => {
+  await openThenAsk()
+  void reloadRoom()
+  await settle()
+  await asks[1]!.answer()
+  await asks[0]!.fail(500)
+  assert.equal(store.get(roomErrorAtom), '')
+})
+
+test('the later ask fails: the older answer is used, with what was heard', async () => {
+  await openThenAsk()
+  await tell({ what: 'about', about: 'new words' })
+  void reloadRoom()
+  await settle()
+  await asks[1]!.fail(500)
+  assert.equal(shown()?.about, 'new words')
+  await asks[0]!.answer()
+  assert.equal(shown()?.about, 'new words')
+  assert.equal(store.get(roomErrorAtom), '')
+})
+
+test('answers in the order they were asked both land', async () => {
+  await openThenAsk()
+  truth = { ...truth, about: 'second' }
+  void reloadRoom()
+  await settle()
+  await asks[0]!.answer()
+  assert.equal(shown()?.about, 'old words')
+  await asks[1]!.answer()
+  assert.equal(shown()?.about, 'second')
+})
+
+test('a group deleted during the first answer is shown as deleted', async () => {
+  await arrive(true)
+  await tell({ what: 'deleted' })
+  await asks[0]!.answer()
+  assert.equal(store.get(roomGoneAtom), true)
+})
+
+test('opened to everyone during the first answer: the lines come', async () => {
+  const { open, shut } = outsider()
+  truth = shut
+  await arrive(true)
+  assert.deepEqual(texts(), [])
+  await happens({ what: 'access', public: true }, open)
+  await asks[0]!.answer()
+  assert.equal(shown()?.public, true)
+  assert.deepEqual(texts(), ['line one'])
+  await asks[1]!.answer()
+  assert.deepEqual(people(), ['bob', 'cy'])
+  assert.deepEqual(texts(), ['line one'])
+  assert.equal(asks.length, 2)
+})
+
+test('closed to everyone during the first answer: only members read on', async () => {
+  const { shut } = outsider()
+  await arrive(true)
+  await happens({ what: 'access', public: false }, shut)
+  await asks[0]!.answer()
+  assert.equal(shown()?.public, false)
+  await asks[1]!.answer()
+  assert.equal(shown()?.public, false)
+  assert.equal(shown()?.roster, null)
+  assert.equal(asks.length, 2)
+})
+
+for (const read of ['before', 'after'] as const)
+  test(`joined a private group in another tab during the first answer, read ${read} it: the lines come`, async () => {
+    const joined = { ...truth, public: false }
+    truth = read === 'after' ? joined : { ...joined, mine: false, roster: null, holders: null }
+    linesShut = true
+    await arrive(true)
+    linesShut = false
+    truth = joined
+    await tell({ what: 'joined', who: 'ann', avatar: null, joined: 9, members: 3 })
+    await asks[0]!.answer()
+    await asks[1]!.answer()
+    assert.deepEqual(texts(), ['line one'])
+    assert.equal(asks.length, 2)
+  })
+
+test('opened to everyone and a channel renamed during the first answer: the lines come', async () => {
+  const { open, shut } = outsider()
+  truth = shut
+  await arrive(true)
+  await happens({ what: 'access', public: true }, open)
+  await happens({ what: 'channel_renamed', channel: 'side', name: 'aside' }, { channels: [channel('general'), channel('aside'), channel('talk', { kind: 'voice' })] })
+  await asks[0]!.answer()
+  assert.equal(shown(), null)
+  await asks[1]!.answer()
+  await asks[2]!.answer()
+  assert.deepEqual(names(), ['general', 'aside', 'talk'])
+  assert.deepEqual(texts(), ['line one'])
+  assert.equal(asks.length, 3)
+})
+
+test('a channel made during the first answer is followed and shows the lines said in it', async () => {
+  await arrive(true)
+  fresh = []
+  lineAsks = 0
+  lines.fresh = [lineOf(5, 'first here')]
+  await happens({ what: 'channel', channel: channel('fresh') }, { channels: [...truth.channels, channel('fresh')] })
+  await asks[0]!.answer()
+  chat().showChannel('fresh')
+  await settle()
+  assert.deepEqual(texts(), ['first here'])
+  assert.equal(lineAsks, 1)
+  assert.deepEqual(fresh, [`chat:${server}/*`])
+})
+
+test('a channel deleted before its name was reused stays under the new name', async () => {
+  await arrive(true)
+  truth = { ...truth, channels: [channel('general'), channel('talk', { kind: 'voice' }), channel('side')] }
+  await tell({ what: 'unchannel', channel: 'side' })
+  await tell({ what: 'channel_renamed', channel: 'old', name: 'side' })
+  await asks[0]!.answer()
+  await asks[1]!.answer()
+  assert.deepEqual(names(), ['general', 'talk', 'side'])
+  assert.equal(asks.length, 2)
+})
+
+const mineOf = (who: string | null): Room => ({ ...truth, mine: who !== null, about: `for ${who ?? 'a guest'}` })
+for (const [from, to] of [['ann', null], [null, 'bob'], ['ann', 'bob']] as const)
+  for (const how of ['answers', 'fails'] as const)
+    test(`${from ?? 'a guest'} becomes ${to ?? 'a guest'} with an answer on its way, the new ask ${how}: nobody sees the other's answer`, async () => {
+      seenBy = mineOf
+      account = from
+      store.set(meAtom, from)
+      await arrive(true)
+      const seen: string[] = []
+      await tell({ what: 'joined', who: 'dan', avatar: null, joined: 9, members: 4 })
+      account = to
+      store.set(meAtom, to)
+      const off = store.sub(roomAtom, () => seen.push(shown()?.about ?? ''))
+      leaveRoom()
+      enterRoom(server)
+      await settle()
+      assert.deepEqual(asks.map((ask) => ask.who), [from, to])
+      if (how === 'answers') await asks[1]!.answer()
+      else await asks[1]!.fail(500)
+      await asks[0]!.answer()
+      off()
+      assert.equal(seen.includes(`for ${from ?? 'a guest'}`), false)
+      assert.equal(shown()?.about, how === 'answers' ? `for ${to ?? 'a guest'}` : undefined)
+      if (how === 'answers') assert.deepEqual(people(), ['ann', 'bob', 'cy'])
+      else assert.equal(store.get(roomErrorAtom), 'down')
+    })
+
+test('an answer for the account before is not shown even before the page starts over', async () => {
+  seenBy = mineOf
+  await arrive(true)
+  const before = store.get(accountAtom)
+  account = 'bob'
+  store.set(meAtom, 'bob')
+  assert.notEqual(store.get(accountAtom), before)
+  await asks[0]!.answer()
+  assert.equal(shown(), null)
+})

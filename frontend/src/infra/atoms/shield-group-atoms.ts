@@ -247,12 +247,6 @@ function sync() {
   showHold();
 }
 
-function patchShield(group: string, patch: Partial<GroupShield>) {
-  const room = store.get(roomAtom);
-  if (!room || room.name !== group || !room.shield) return;
-  store.set(roomAtom, { ...room, shield: { ...room.shield, ...patch } });
-}
-
 const REASONS = ['remove', 'leave', 'ban', 'manual', 'keys-reset'];
 
 function onFact(group: string, change: GroupChange) {
@@ -276,11 +270,9 @@ function onFact(group: string, change: GroupChange) {
       chat.hearLine(change.channel, change.id, (l) => ({ ...l, embedHidden: change.hidden, embed: change.hidden ? null : l.embed }));
       return;
     case 'epoch':
-      patchShield(group, { epoch: change.epoch, rotate_since: null });
       void groupCrypto().then((m) => m.load(group, true));
       return;
     case 'rotate': {
-      patchShield(group, { rotate_since: change.since ?? Date.now() });
       const reason = REASONS.includes(change.reason) ? change.reason : 'remove';
       void groupCrypto().then((m) => m.rotateSoon(group, reason));
       return;
@@ -288,11 +280,6 @@ function onFact(group: string, change: GroupChange) {
     case 'wrapped':
       if (me && change.who.includes(me)) void groupCrypto().then((m) => m.load(group));
       return;
-    case 'keepers': {
-      const room = store.get(roomAtom);
-      patchShield(group, { keepers: change.keepers, keeper: !!room?.owner || (!!me && change.keepers.includes(me)) });
-      return;
-    }
     case 'join_request':
       store.set(joinTickAtom, store.get(joinTickAtom) + 1);
       return;
