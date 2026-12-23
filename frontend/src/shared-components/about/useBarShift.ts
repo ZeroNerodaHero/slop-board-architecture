@@ -33,7 +33,7 @@ export function useBarShift() {
   }, []);
 }
 
-export function useSteadyWidth(el: HTMLElement | null): number {
+export function useSteadyWidth(el: HTMLElement | null, local = false): number {
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
     if (!el) return;
@@ -45,12 +45,12 @@ export function useSteadyWidth(el: HTMLElement | null): number {
       if (barGone) return;
       inside = root.clientWidth;
       outside = window.innerWidth;
-      setWidth(el.getBoundingClientRect().width);
+      setWidth(local ? el.clientWidth : el.getBoundingClientRect().width);
     };
     check();
     const watcher = new ResizeObserver(check);
     watcher.observe(el);
     return () => watcher.disconnect();
-  }, [el]);
+  }, [el, local]);
   return width;
 }

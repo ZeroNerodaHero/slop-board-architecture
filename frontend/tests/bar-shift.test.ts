@@ -9,7 +9,7 @@ import { useBarShift, useSteadyWidth } from '../src/shared-components/about/useB
 
 type Watch = { run: () => void; on: boolean };
 
-async function computer() {
+async function computer(local = false) {
   const watches: Watch[] = [];
   const frames: (() => void)[] = [];
   const heard = new Set<() => void>();
@@ -25,7 +25,12 @@ async function computer() {
     addEventListener: (kind: string, run: () => void) => kind === 'scroll' && heard.add(run),
     removeEventListener: (kind: string, run: () => void) => kind === 'scroll' && heard.delete(run)
   };
-  const el = { getBoundingClientRect: () => ({ width: root.clientWidth - 236 }) } as unknown as HTMLElement;
+  const el = {
+    getBoundingClientRect: () => ({ width: (root.clientWidth - 236) / (local ? 2 : 1) }),
+    get clientWidth() {
+      return root.clientWidth - 236;
+    }
+  } as unknown as HTMLElement;
   let overflowY = 'scroll';
   const doc = { nodeType: 9, documentElement: root, addEventListener: nothing, removeEventListener: nothing, activeElement: null, defaultView: win };
   box.ownerDocument = doc;
@@ -56,7 +61,7 @@ async function computer() {
   };
   const Probe = () => {
     useBarShift();
-    const width = useSteadyWidth(el);
+    const width = useSteadyWidth(el, local);
     useEffect(() => tell(width), [width]);
     return null;
   };
@@ -130,6 +135,24 @@ test('nothing is watched once the editor is gone', async () => {
   await act(async () => c.tree.unmount());
   assert.equal(c.heard.size, 0);
   assert.ok(c.watches.every((w) => !w.on));
+});
+
+test('a page that is only read keeps its place and its layout too', () => {
+  const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
+  assert.match(read('app/profile/ProfilePage.tsx'), /usePage\(name\);\n\s+useBarShift\(\);/);
+  assert.match(read('app/about-me/AboutMePage.tsx'), /useLivePage\(name\);\n\s+useBarShift\(\);/);
+  assert.match(read('shared-components/about/PageView.tsx'), /const width = useSteadyWidth\(frame, true\);/);
+});
+
+test('a page that is only read measures its own width, not the scaled one', async () => {
+  const c = await computer(true);
+  assert.equal(c.seen.width, 558);
+  await c.dialog(true);
+  assert.equal(c.seen.width, 558);
+  c.win.innerWidth = 1000;
+  c.root.clientWidth = 1000;
+  await c.measure();
+  assert.equal(c.seen.width, 764);
 });
 
 test('the editor uses both', () => {

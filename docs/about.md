@@ -48,3 +48,5 @@ the tab is a grid of blocks, kept in two jsonb columns on `users`: `about_draft`
 - **iframes, embeds, oembed.** a youtube or spotify embed is somebody else's page inside ours, with its own scripts and cookies. an image block takes a video of their own instead.
 - **pictures from anywhere.** a hotlinked picture is a request from every visitor to a host the author chose: an address log. a page's media is its own uploads.
 - **css of their own.** an earlier version of this tab took a stylesheet per page and scoped it; the canvas with checked look fields replaced it, and there is no css field in the document now.
+
+in Safari on a computer an open dialog takes the page's scrollbar away, so the page gets wider for a moment. `useBarShift` puts the scroll back and `useSteadyWidth` keeps the layout from switching (`frontend/src/shared-components/about/useBarShift.ts`). the editor, the profile page and `/about-me` use them, because the about grid is a size container. other pages do not lose their place.

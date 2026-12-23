@@ -10,6 +10,7 @@ import { Button, buttonClassName } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { NoSuchUser } from '@/shared-components/NoSuchUser';
 import { PageView } from '@/shared-components/about/PageView';
+import { useBarShift } from '@/shared-components/about/useBarShift';
 
 type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'none'; avatar: number | null } | { kind: 'gone' } | { kind: 'failed' };
 
@@ -45,6 +46,7 @@ function useLivePage(name: string): [Load, () => void] {
 
 function Body({ name }: { name: string }) {
   const [load, retry] = useLivePage(name);
+  useBarShift();
   useTabTitle(load.kind === 'gone' ? 'no such user' : `${name} · about`);
   return (
     <div id="about-page" className="min-h-dvh bg-background" style={GLOW}>

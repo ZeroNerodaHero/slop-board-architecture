@@ -16,6 +16,7 @@ import { cleanName, isValidName } from '@/infra/names';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { About } from '@/shared-components/About';
 import { AboutBar } from '@/shared-components/about/AboutBar';
+import { useBarShift } from '@/shared-components/about/useBarShift';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { NoSuchUser } from '@/shared-components/NoSuchUser';
@@ -110,6 +111,7 @@ function Loaded({
 
 function Body({ name }: { name: string }) {
   const { load, retry, published } = usePage(name);
+  useBarShift();
   const me = useAtomValue(meAtom);
   const mine = me === name;
   const mobile = useIsMobile();
