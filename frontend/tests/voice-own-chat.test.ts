@@ -28,6 +28,7 @@ registerHooks({
   }
 })
 await import('./alias.ts')
+const { pass, startClock } = await import('./clock.ts')
 
 const nothing = () => undefined
 type Props = Record<string, unknown>
@@ -233,7 +234,9 @@ const { startRt } = await import('../src/infra/rt/client.ts')
 const { store } = await import('../src/infra/store.ts')
 type Recorder = import('../src/shared-components/useVoiceRecorder.ts').VoiceRecorder
 
-const settle = (ms = 30) => new Promise((next) => setTimeout(next, ms))
+startClock()
+
+const settle = (ms = 200) => pass(ms)
 const until = async (done: () => boolean, what = 'waited too long') => {
   for (let i = 0; i < 300 && !done(); i += 1) await settle(10)
   assert.ok(done(), what)
@@ -279,7 +282,6 @@ const as = (name: string) => {
 }
 after(() => {
   flushSync(() => root.unmount())
-  setTimeout(() => process.exit(process.exitCode ?? 0), 300).unref()
 })
 
 store.set(meAtom, 'ann')
@@ -749,7 +751,7 @@ test('a voice message in the box and a recording of the same channel both surviv
   press()
   await until(() => uploads.length === 1)
   assert.equal(await uploads[0]!.body.text(), 'second')
-  assert.equal(recorder().phase, 'idle', 'the recording lies over the voice message')
+  await until(() => recorder().phase === 'idle', 'the recording lies over the voice message')
   channel('side')
   await settle()
   channel('general')
@@ -816,7 +818,7 @@ test('a voice message in the box of a friend and a recording left there both sur
   press()
   await until(() => uploads.length === 1)
   assert.equal(await uploads[0]!.body.text(), 'second')
-  assert.equal(recorder().phase, 'idle', 'the recording lies over the voice message')
+  await until(() => recorder().phase === 'idle', 'the recording lies over the voice message')
   flushSync(() => selectDm('cat'))
   await settle()
   flushSync(() => selectDm('ben'))

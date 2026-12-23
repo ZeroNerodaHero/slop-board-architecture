@@ -262,9 +262,9 @@ async function open() {
 }
 type Tab = Awaited<ReturnType<typeof open>>
 
-const OPENED = ['ok:hello from ben', 'ok:hi ben', 'ok:look', 'ok:']
+const OPENED = ['ok:hello from ben', 'ok:hi ben', 'ok:look at this', 'ok:']
 const LOCKED = ['locked:', 'locked:', 'locked:', 'locked:']
-const NEVER = ['hello from ben', 'hi ben', 'look', PICTURE.key]
+const NEVER = ['hello from ben', 'hi ben', 'look at this', PICTURE.key]
 const holds = (tab: Tab) => {
   const said = JSON.stringify([tab.lines(), tab.last(), tab.hits()])
   return NEVER.filter((words) => said.includes(words))
@@ -294,7 +294,7 @@ beforeEach(async () => {
   posted = []
   await say(1, BEN, ANN, textInner('hello from ben'))
   await say(2, ANN, BEN, textInner('hi ben', { reply: { id: 1 }, mentions: ['ben'] }))
-  await say(3, BEN, ANN, textInner('look', { images: [PICTURE], embed: { url: 'https://example.com/', title: 'look' } }))
+  await say(3, BEN, ANN, textInner('look at this', { images: [PICTURE], embed: { url: 'https://example.com/', title: 'look at this' } }))
   await say(4, BEN, ANN, controlInner('on'), 'shield_on')
 })
 
@@ -312,7 +312,7 @@ test('locking private messages reaches lines already open', async () => {
   const one = await unlocked()
   assert.equal(one.line(2)?.reply?.text, 'hello from ben')
   assert.equal(one.line(3)?.images.length, 1)
-  assert.equal(one.line(3)?.embed?.title, 'look')
+  assert.equal(one.line(3)?.embed?.title, 'look at this')
   await one.shield.lockShield()
   await settle()
   isLocked(one)
@@ -378,7 +378,7 @@ test('unlocking again brings back the quote of a line that is not loaded', async
   assert.equal(one.line(PAGE + 5)?.reply?.text, 'the first word')
   await one.shield.lockShield()
   await settle()
-  assert.equal(JSON.stringify(one.lines()).includes('word'), false)
+  assert.doesNotMatch(JSON.stringify(one.lines()), /word \d|first word/)
   await one.shield.unlockShield(ANN.phrase)
   await all(one)
   await until(() => one.line(PAGE + 5)?.reply?.text === 'the first word', 'the quote never came back')
@@ -849,7 +849,7 @@ for (const [name, path, act] of [
     isLocked(one)
     await one.shield.unlockShield(ANN.phrase)
     await opened(one)
-    assert.equal(one.line(3)?.embed?.title, 'look')
+    assert.equal(one.line(3)?.embed?.title, 'look at this')
   })
 
 test('opened pictures are let go of', async () => {

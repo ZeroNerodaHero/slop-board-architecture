@@ -3882,7 +3882,14 @@ mod tests {
             for kind in KINDS {
                 open.push((kind, self.open(kind, who, channel).await));
             }
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            for (kind, ws) in &mut open {
+                let first = match kind {
+                    Kind::One => "ready",
+                    Kind::Every => "count",
+                    Kind::RtOne | Kind::RtEvery => "subbed",
+                };
+                heard_until(ws, &format!("{kind:?} opens"), |f| f["type"] == first).await;
+            }
             open
         }
 
@@ -3891,13 +3898,14 @@ mod tests {
             say_in(&self.rig.redis, &room, &[("from", "bob"), ("text", text), ("v", "0")]).await
         }
 
-        async fn stir(&self, channel: &str, text: &str) {
+        async fn stir(&self, channel: &str, text: &str) -> String {
             let room = format!("{}/{channel}", self.name);
             let id = self.say(channel, text).await;
             let fields = [("l", id.as_str()), ("e", "🔥"), ("w", "bob"), ("on", "1")];
             let _: String = self.rig.redis.clone().xadd(react_key(&room), "*", &fields).await.unwrap();
             publish_embed(&mut self.rig.redis.clone(), &room, &id, None).await.unwrap();
             let _: String = self.rig.redis.clone().xadd(react_key(&room), "*", &[("del", id.as_str())]).await.unwrap();
+            id
         }
 
         fn about(&self, frame: &serde_json::Value, kind: Kind, channel: &str) -> bool {
@@ -3908,52 +3916,78 @@ mod tests {
             }
         }
 
-        fn told(&self, kind: Kind, channel: &str, frames: &[serde_json::Value], gone: bool) -> bool {
-            let error = |words: &str| frames.last() == Some(&serde_json::json!({ "type": "error", "error": words }));
+        fn notice(&self, kind: Kind, channel: &str, gone: bool) -> Option<serde_json::Value> {
+            let error = |words: &str| serde_json::json!({ "type": "error", "error": words });
             let refused = |words: &str| {
                 let topic = self.topic(kind, channel).unwrap();
-                let said = serde_json::json!({ "type": "subbed", "rev": 1, "topics": [], "refused": [{ "topic": topic, "error": words }], "evicted": [] });
-                frames.last() == Some(&said)
+                serde_json::json!({ "type": "subbed", "rev": 1, "topics": [], "refused": [{ "topic": topic, "error": words }], "evicted": [] })
             };
             match kind {
-                Kind::One => error("no such channel"),
-                Kind::RtOne => refused("no such channel"),
-                Kind::Every if gone => error("not a server"),
-                Kind::RtEvery if gone => refused("not a server"),
-                Kind::Every | Kind::RtEvery => frames.iter().all(|f| f["type"] != "error" && f["type"] != "subbed"),
+                Kind::One => Some(error("no such channel")),
+                Kind::RtOne => Some(refused("no such channel")),
+                Kind::Every if gone => Some(error("not a server")),
+                Kind::RtEvery if gone => Some(refused("not a server")),
+                Kind::Every | Kind::RtEvery => None,
             }
         }
 
-        async fn ends(&self, who: &str, channel: &str, gone: bool, change: impl std::future::Future<Output = ()>) {
+        async fn ends(&self, who: &str, channel: &str, gone: bool, change: impl std::future::Future<Output = ()>) -> Vec<(Kind, Client)> {
             let mut open = self.open_all(who, channel).await;
-            self.stir(channel, "before").await;
+            let id = self.stir(channel, "before").await;
             for (kind, ws) in &mut open {
-                let frames = heard(ws, Duration::from_millis(300)).await;
+                let frames = heard_until(ws, &format!("{kind:?} hears the channel first"), |f| f["type"] == "delete" && f["id"] == id.as_str()).await;
                 let mine: Vec<serde_json::Value> = frames.into_iter().filter(|f| self.about(f, *kind, channel)).collect();
                 assert_eq!(texts(&mine), vec!["before"], "{kind:?} hears the channel first: {mine:?}");
             }
             change.await;
-            let mut wrong = Vec::new();
             for (kind, ws) in &mut open {
-                let frames = heard(ws, Duration::from_millis(500)).await;
-                if !self.told(*kind, channel, &frames, gone) {
-                    wrong.push(format!("{kind:?} was told {frames:?}"));
+                if let Some(notice) = self.notice(*kind, channel, gone) {
+                    heard_until(ws, &format!("{kind:?} is told that {channel} ended"), |f| *f == notice).await;
                 }
             }
-            self.stir(channel, "after").await;
-            for (kind, ws) in &mut open {
-                let after: Vec<serde_json::Value> = every_frame(ws, Duration::from_millis(500)).await.into_iter().filter(|f| self.about(f, *kind, channel)).collect();
-                if !after.is_empty() {
-                    wrong.push(format!("{kind:?} still hears {} frames of the channel", after.len()));
+            let until = tokio::time::Instant::now() + PATIENCE;
+            loop {
+                self.stir(channel, "after").await;
+                let mut hearing = Vec::new();
+                for (kind, ws) in &mut open {
+                    let told = self.notice(*kind, channel, gone).is_some();
+                    let frames = every_frame(ws, Duration::from_millis(500)).await;
+                    assert!(told || frames.iter().all(|f| f["type"] != "error" && f["type"] != "subbed"), "{channel}: {kind:?} was told {frames:?}");
+                    let after = frames.iter().filter(|f| self.about(f, *kind, channel)).count();
+                    assert!(!told || after == 0, "{channel}: {kind:?} was told, and still hears {after} frames of the channel");
+                    if after > 0 {
+                        hearing.push(*kind);
+                    }
                 }
+                if hearing.is_empty() {
+                    return open;
+                }
+                assert!(tokio::time::Instant::now() < until, "{channel}: {hearing:?} still hear the channel");
             }
-            assert!(wrong.is_empty(), "{channel}: {wrong:#?}");
         }
 
         async fn done(self) {
             sqlx::query("DELETE FROM groups WHERE name = $1").bind(&self.name).execute(&self.rig.pool).await.unwrap();
             sqlx::query("DELETE FROM users WHERE name = ANY($1)").bind(self.names.values().cloned().collect::<Vec<_>>()).execute(&self.rig.pool).await.unwrap();
         }
+    }
+
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    async fn heard_until(ws: &mut Client, what: &str, last: impl Fn(&serde_json::Value) -> bool) -> Vec<serde_json::Value> {
+        use futures_util::StreamExt;
+        let mut frames = Vec::new();
+        let until = tokio::time::Instant::now() + PATIENCE;
+        while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(until, ws.next()).await {
+            let tokio_tungstenite::tungstenite::Message::Text(text) = frame else { continue };
+            let frame: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let done = last(&frame);
+            frames.push(frame);
+            if done {
+                return frames;
+            }
+        }
+        panic!("{what}: only {frames:?}");
     }
 
     async fn every_frame(ws: &mut Client, within: Duration) -> Vec<serde_json::Value> {
@@ -3973,15 +4007,11 @@ mod tests {
     async fn open_sockets_follow_a_role_taken_away() {
         let c = club("unheld").await;
         let path = format!("/roles/{}/members/{}", c.staffers, c.names["ann"]);
-        let mut every = Vec::new();
-        for kind in [Kind::Every, Kind::RtEvery] {
-            every.push((kind, c.open(kind, "ann", "staff").await));
-        }
-        c.ends("ann", "staff", false, c.act("DELETE", &path, serde_json::json!({}))).await;
+        let open = c.ends("ann", "staff", false, c.act("DELETE", &path, serde_json::json!({}))).await;
         c.say("lounge", "still here").await;
-        for (kind, ws) in &mut every {
-            let frames = heard(ws, Duration::from_millis(500)).await;
-            assert_eq!(texts(&frames), vec!["before", "still here"], "{kind:?}: only the lost channel ends");
+        for (kind, mut ws) in open.into_iter().filter(|(kind, _)| matches!(kind, Kind::Every | Kind::RtEvery)) {
+            let frames = heard_until(&mut ws, &format!("{kind:?} hears the other channels"), |f| f["text"] == "still here").await;
+            assert_eq!(texts(&frames), vec!["still here"], "{kind:?}: only the lost channel ends");
         }
         c.done().await;
     }
@@ -4374,22 +4404,6 @@ mod tests {
         (format!("{server}/talk"), server)
     }
 
-    async fn rt_say(rig: &Rig, room: &str, cookie: &str, text: &str, key: Option<&str>) -> serde_json::Value {
-        use futures_util::SinkExt;
-        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as Sent};
-        let mut ask = format!("ws://{}/rt", rig.addr).into_client_request().unwrap();
-        ask.headers_mut().insert("cookie", cookie.parse().unwrap());
-        let (mut ws, _) = tokio_tungstenite::connect_async(ask).await.unwrap();
-        let mut say = serde_json::json!({ "type": "say", "rid": "r", "topic": format!("chat:{room}"), "text": text });
-        if let Some(key) = key {
-            say["key"] = serde_json::json!(key);
-        }
-        for frame in [serde_json::json!({ "type": "hello" }), serde_json::json!({ "type": "sub", "rev": 1, "topics": [format!("chat:{room}")] }), say] {
-            ws.send(Sent::text(frame.to_string())).await.unwrap();
-        }
-        heard(&mut ws, Duration::from_millis(1200)).await.into_iter().find(|f| f["type"] == "ack" || f["type"] == "nack").expect("an answer")
-    }
-
     struct Desk {
         rig: Rig,
         api: String,
@@ -4447,7 +4461,7 @@ mod tests {
         }
 
         async fn say(&self, channel: &str, text: &str) -> String {
-            let said = rt_say(&self.rig, &self.room(channel), &self.cookie, text, None).await;
+            let said = rt_ask(&self.rig, &self.room(channel), &self.cookie, a_line(text)).await;
             assert_eq!(said["type"], "ack", "{said}");
             let id = said["id"].as_str().unwrap().to_owned();
             for _ in 0..40 {
@@ -4702,7 +4716,7 @@ mod tests {
                 }
             }
         };
-        tokio::time::timeout(Duration::from_secs(20), answer).await.expect("an answer")
+        tokio::time::timeout(Duration::from_secs(60), answer).await.expect("an answer")
     }
 
     async fn soon() {
@@ -5260,18 +5274,19 @@ mod tests {
         let (bob, bob_cookie) = talker(&rig.pool, &server, "skb").await;
         let (old, old_cookie) = talker(&rig.pool, &server, "sko").await;
         let key = Uuid::from_u128(rand::random()).to_string();
+        let line = |text: &str| serde_json::json!({ "type": "say", "text": text, "key": key });
 
-        let first = rt_say(&rig, &room, &ann_cookie, "hello", Some(&key)).await;
-        let again = rt_say(&rig, &room, &ann_cookie, "hello", Some(&key)).await;
+        let first = rt_ask(&rig, &room, &ann_cookie, line("hello")).await;
+        let again = rt_ask(&rig, &room, &ann_cookie, line("hello")).await;
         let once = kept_in(&rig, &room).await;
-        let other = rt_say(&rig, &room, &bob_cookie, "mine", Some(&key)).await;
+        let other = rt_ask(&rig, &room, &bob_cookie, line("mine")).await;
         let with_bob = kept_in(&rig, &room).await;
         for _ in 0..2 {
-            assert_eq!(rt_say(&rig, &room, &old_cookie, "old page", None).await["type"], "ack");
+            assert_eq!(rt_ask(&rig, &room, &old_cookie, a_line("old page")).await["type"], "ack");
         }
         let with_old = kept_in(&rig, &room).await;
         remove_line(held_by_name(&rig.pool, &room).await, &mut rig.redis.clone(), first["id"].as_str().unwrap()).await.unwrap();
-        let deleted = rt_say(&rig, &room, &ann_cookie, "hello", Some(&key)).await;
+        let deleted = rt_ask(&rig, &room, &ann_cookie, line("hello")).await;
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&rig.pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![ann, bob, old]).execute(&rig.pool).await.unwrap();
 

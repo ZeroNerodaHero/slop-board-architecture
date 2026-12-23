@@ -133,6 +133,8 @@ pub(crate) mod tests {
 
     const SOON: Duration = Duration::from_secs(10);
 
+    static WAITS_FOR_ALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     pub(crate) async fn served(app: Router) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -153,6 +155,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn an_action_that_was_saved_always_finishes_also_when_the_caller_hangs_up() {
+        let _alone = WAITS_FOR_ALL.lock().await;
         let (say, mut said) = unbounded_channel();
         let act = move || {
             let say = say.clone();
@@ -220,6 +223,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn an_action_that_panics_ends_there_and_holds_nothing() {
+        let _alone = WAITS_FOR_ALL.lock().await;
         let (say, mut said) = unbounded_channel();
         let act = move || {
             let say = say.clone();

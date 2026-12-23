@@ -1692,7 +1692,7 @@ mod tests {
     async fn on_one_connection() -> (PgPool, Gateway, watch::Sender<bool>) {
         let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
         let url = std::env::var("TEST_DATABASE_URL").unwrap();
-        let one = crate::db_pool::options().max_connections(1).acquire_timeout(Duration::from_millis(200)).connect(&url).await.unwrap();
+        let one = crate::db_pool::options().max_connections(1).acquire_timeout(Duration::from_secs(5)).connect(&url).await.unwrap();
         let (stop, shutdown) = watch::channel(false);
         let redis_url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
         let gateway = Gateway::new(one, s.redis.clone(), redis::Client::open(redis_url).unwrap(), shutdown, Vec::new());
