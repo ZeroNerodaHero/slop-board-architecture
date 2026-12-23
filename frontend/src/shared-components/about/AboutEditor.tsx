@@ -32,6 +32,7 @@ import {
   blockWord,
   cellAtPoint,
   cellPx,
+  colsOf,
   editRows,
   firstEmpty,
   fits,
@@ -61,7 +62,7 @@ import {
 } from '@/infra/about-blocks';
 import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
 import { asSaved, drawnOf, NONE_TALLER, onlyMoves, regridded, sameTaller, split, type Taller } from '@/infra/about-fit';
-import { finish, finishWord, NOT_PUBLISHED, NOT_SAVED } from '@/infra/about-finish';
+import { finish, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
@@ -173,6 +174,8 @@ export function AboutEditor({
   const failedPress = finger.setFailed;
   const [asking, setAsking] = useState(false);
   const failed = useRef(desk.unsaved);
+  const [unread, setUnread] = useState('');
+  const reading = useRef<object | null>(null);
   const [wiping, setWiping] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [resizing, setResizing] = useState(false);
@@ -262,10 +265,6 @@ export function AboutEditor({
   const flush = async (again = false) => {
     if (!(await desk.flush(again))) throw new Error(NOT_SAVED);
   };
-
-  useEffect(() => {
-    if (asking) desk.beforeDiscard();
-  }, [asking, desk]);
 
   useEffect(() => {
     if (dropOn === null) return;
@@ -442,16 +441,30 @@ export function AboutEditor({
     desk.dropUploads();
     Object.keys(uploads.states).forEach(uploads.clear);
   };
-  const discard = () => {
+  const discard = async () => {
+    if (reading.current) return;
+    const read = {};
+    reading.current = read;
+    setUnread('');
+    const published = await desk.readLive().catch(() => null);
+    if (reading.current !== read) return;
+    reading.current = null;
+    if (!published) return setUnread(NOT_LOADED);
+    setAsking(false);
     letGo();
     dropUploads();
     mine.current.clear();
-    saveNow.current = true;
-    const { live } = desk;
-    const back = gridded(live.blocks, live.cols).map((b) => ({ ...b }));
+    const { page } = published;
+    const back = gridded(page.blocks, page.cols).map((b) => ({ ...b }));
     record();
-    apply(back, live.cols);
+    if (desk.unsaved) setStatus('');
+    desk.edit(back, colsOf(page.cols), true, published);
     keepSel(back);
+  };
+  const keep = () => {
+    reading.current = null;
+    setUnread('');
+    setAsking(false);
   };
   const pickDensity = (p: GridPreset) => {
     const to = GRID_PRESETS[p];
@@ -1815,11 +1828,10 @@ export function AboutEditor({
           heroDanger
           yes="discard"
           no="keep"
-          onYes={() => {
-            setAsking(false);
-            discard();
-          }}
-          onNo={() => setAsking(false)}
+          waits
+          error={unread}
+          onYes={() => void discard()}
+          onNo={keep}
         />
       )}
       {wiping && (

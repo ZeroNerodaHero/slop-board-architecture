@@ -29,6 +29,7 @@ interface ConfirmDialogProps {
   yesVariant?: 'danger' | 'primary' | 'secondary';
   onNoClick?: () => void;
   stayOpen?: boolean;
+  waits?: boolean;
   alone?: boolean;
   busy?: boolean;
   error?: string;
@@ -70,6 +71,7 @@ function ConfirmBox({
   yesVariant = 'danger',
   onNoClick,
   stayOpen = false,
+  waits = false,
   alone = false,
   busy = false,
   error,
@@ -232,6 +234,7 @@ function ConfirmBox({
             variant="danger"
             className="px-4 py-2"
             onClick={() => {
+              if (waits) return onYes();
               saidYes.current = true;
               close();
             }}

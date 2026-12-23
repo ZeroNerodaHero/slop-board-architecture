@@ -230,7 +230,7 @@ const act = async (run: () => void) => {
 };
 const opened = async (blocks: AboutBlock[], wide = NARROW) => {
   seen.wide = wide;
-  desk = new AboutDesk('ann', pageOf(blocks), pageOf(blocks));
+  desk = new AboutDesk('ann', pageOf(blocks));
   const root = createRoot(nodeOf('div') as unknown as Element);
   const editor = createElement(AboutEditor, { name: 'ann', desk, meta: pageOf([]) as never, onClose: nothing });
   cleanups.push(() => flushSync(() => root.unmount()));

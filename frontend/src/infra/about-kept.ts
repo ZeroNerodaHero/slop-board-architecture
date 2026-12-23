@@ -24,6 +24,7 @@ export interface KeptEdit {
   sent: string[];
   whole: string[];
   prints: string[];
+  reset?: boolean;
 }
 
 export type MadeOn = Pick<KeptEdit, 'base' | 'opened' | 'own' | 'sent' | 'whole' | 'prints'>;
@@ -165,7 +166,7 @@ function editIn(key: string): KeptCopy | null {
   const blocks = blocksIn(raw.blocks);
   const at = atOf(key, raw);
   if (!made || !blocks || typeof raw.by !== 'string' || typeof raw.cols !== 'number' || Date.now() - at >= KEPT_MS) return null;
-  return { key, dated: isTime(raw.at), by: raw.by, at, blocks, cols: raw.cols, ...made };
+  return { key, dated: isTime(raw.at), by: raw.by, at, blocks, cols: raw.cols, reset: raw.reset === true, ...made };
 }
 
 export function keptOf(id: string, name: string): KeptCopy[] {
