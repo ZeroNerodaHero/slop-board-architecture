@@ -63,6 +63,30 @@ function Tallies({ onClose }: { onClose: () => void }) {
   );
 }
 
+function GuestRequests() {
+  const waiting = incomingAsks(useAsks().data).length;
+  const searching = useAtomValue(searchQueryAtom).trim() !== '';
+  if (waiting === 0 || searching) return null;
+  return (
+    <div className="shrink-0 border-t border-primaryStroke">
+      <button
+        id="friends-manage"
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => {
+          asksChanged();
+          openChats();
+        }}
+        className={cn(CELL, 'flex h-14 w-full items-center gap-2.5 px-3.5 text-left')}
+      >
+        <span className="font-code text-lg font-medium leading-none text-primaryBlue">{compactCount(waiting)}</span>
+        <span className="min-w-0 flex-1 truncate text-[13px] text-textSecondary">{waiting === 1 ? 'friend request' : 'friend requests'}</span>
+        <RiArrowRightSLine aria-hidden size={20} className="shrink-0 text-textTertiary" />
+      </button>
+    </div>
+  );
+}
+
 function Tool({ id, icon, word, busy, className, onClick }: { id: string; icon: ReactNode; word: string; busy?: boolean; className?: string; onClick: () => void }) {
   return (
     <div className={DIVIDED}>
@@ -183,6 +207,7 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
           <PhoneFriends open={shown} onPick={onClose} />
         </Suspense>
       </div>
+      {!me && <GuestRequests />}
       <div id="user-drawer-tools" className={cn('grid shrink-0 border-t border-primaryStroke', me ? 'grid-cols-3' : 'grid-cols-1')}>
         {me && (
           <Tool
