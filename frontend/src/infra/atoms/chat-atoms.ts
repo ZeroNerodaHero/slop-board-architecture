@@ -295,7 +295,8 @@ export class ChatRoom {
   private readCap = MAX_LOADED;
   private pinned = false;
   private savedTail: ChatLine[] | null = null;
-  private behind = 0;
+  private unread = new Set<string>();
+  private readTo: ChatLine | null = null;
 
   private tails = new Map<string, ChatLine[]>();
   private seams = new Map<string, string>();
@@ -382,13 +383,13 @@ export class ChatRoom {
 
   reconnect() {
     if (this.joins.size === 0) return;
-    const reached = this.hangUp();
+    const reached = this.hangUp(store.get(meAtom) === this.me);
     this.bucket = { tokens: CHAT_TIER.burst, at: Date.now() };
     this.connect();
     if (reached) void this.fillGap();
   }
 
-  private hangUp(): boolean {
+  private hangUp(keepPlace = false): boolean {
     this.dropRt();
     const reached = new Set(this.acked.values());
     this.acked.clear();
@@ -400,8 +401,10 @@ export class ChatRoom {
       releaseAttached(sent);
       this.dropPending(sent.key);
     }
-    if (this.pinned) this.seams.delete(this.channel);
-    this.resetHistory();
+    if (!keepPlace) {
+      if (this.pinned) this.seams.delete(this.channel);
+      this.resetHistory();
+    }
     this.markSeams();
     this.clearResults();
     store.set(this.phaseAtom, 'off');
@@ -1417,6 +1420,7 @@ export class ChatRoom {
         if (this.following) this.scrollPlan = 'bottom';
         this.showMerged(this.merge(name, near, shown, this.shownCap()));
       }
+      if (name === this.channel) this.countNewer(shown);
       this.dropDeleted(name, fresh, asked?.held.get(name));
     }
     store.set(this.loadedAtom, true);
@@ -1548,12 +1552,11 @@ export class ChatRoom {
   private resetHistory() {
     this.pinned = false;
     this.savedTail = null;
-    this.behind = 0;
     this.noMoreOlder = false;
     this.olderRetryAt = 0;
     this.olderBusy = false;
     store.set(this.pinnedAtom, false);
-    store.set(this.behindAtom, 0);
+    this.countNone();
     this.follow(true);
   }
 
@@ -1562,17 +1565,33 @@ export class ChatRoom {
   }
 
   private hold() {
-    if (this.following) this.keepLoaded();
+    if (this.following) {
+      this.keepLoaded();
+      this.readTo = this.liveTail().at(-1) ?? null;
+    }
     this.following = false;
+  }
+
+  private count(lines: ChatLine[]) {
+    for (const line of lines) this.unread.add(line.id);
+    store.set(this.behindAtom, this.unread.size);
+  }
+
+  private countNewer(lines: ChatLine[]) {
+    const { readTo } = this;
+    if (readTo && (this.pinned || !this.following)) this.count(lines.filter((line) => lineOrder(line, readTo) > 0));
+  }
+
+  private countNone() {
+    this.unread.clear();
+    store.set(this.behindAtom, 0);
   }
 
   private follow(on: boolean) {
     if (on) this.following = true;
     else this.hold();
     store.set(this.pausedAtom, this.pinned || !on);
-    if (!on || this.pinned || this.behind === 0) return;
-    this.behind = 0;
-    store.set(this.behindAtom, 0);
+    if (on && !this.pinned) this.countNone();
   }
 
   setFollowing(on: boolean) {
@@ -1700,10 +1719,9 @@ export class ChatRoom {
     const tail = this.savedTail;
     this.savedTail = null;
     this.pinned = false;
-    this.behind = 0;
     this.noMoreOlder = false;
     store.set(this.pinnedAtom, false);
-    store.set(this.behindAtom, 0);
+    this.countNone();
     this.follow(true);
     this.scrollPlan = 'bottom';
     if (tail) store.set(this.linesAtom, tail);
@@ -1725,25 +1743,24 @@ export class ChatRoom {
       if (this.savedTail.some((have) => have.id === line.id)) return;
       if (isLate(this.savedTail, line)) {
         this.savedTail = putInOrder(this.savedTail, line);
+        this.countNewer([line]);
         return;
       }
       this.savedTail = this.trim(this.channel, [...this.savedTail, line], MAX_LOADED);
-      this.behind += 1;
-      store.set(this.behindAtom, this.behind);
+      this.count([line]);
       return;
     }
     const lines = store.get(this.linesAtom);
     if (lines.some((have) => have.id === line.id)) return;
     if (isLate(lines, line)) {
       store.set(this.linesAtom, putInOrder(lines, line));
+      this.countNewer([line]);
       return;
     }
     const next = this.trim(this.channel, [...lines, line], this.following ? KEEP_LINES : this.readCap);
     if (next.length <= lines.length) this.noMoreOlder = false;
     store.set(this.linesAtom, next);
-    if (this.following) return;
-    this.behind += 1;
-    store.set(this.behindAtom, this.behind);
+    if (!this.following) this.count([line]);
   }
 }
 
