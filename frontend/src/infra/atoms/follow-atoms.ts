@@ -16,9 +16,12 @@ export const followingAtom = atom((get) => {
   if (me) return get(loginFollowingAtom);
   return me === null ? get(guestFollowingAtom) : undefined;
 });
-export const followingNamesAtom = atom(
-  (get) => new Set(get(meAtom) === null ? get(guestFollowsAtom).map((f) => f.name) : (get(followingAtom) ?? []).map((f) => f.name))
-);
+const pressedAtom = atom<string[]>([]);
+export const followingNamesAtom = atom((get) => {
+  const me = get(meAtom);
+  if (me === null) return new Set(get(guestFollowsAtom).map((f) => f.name));
+  return new Set(me ? (get(loginFollowingAtom)?.map((f) => f.name) ?? get(pressedAtom)) : []);
+});
 export const friendsOpenAtom = atom(false);
 export const followNoteAtom = atom('');
 export const followingFailedAtom = atom(false);
@@ -32,6 +35,7 @@ export interface SearchAnswer {
 export const searchResultsAtom = atom<SearchAnswer>({ hits: [], settled: true });
 
 const TRIES = 5;
+const ANSWER_WAIT_MS = 10_000;
 
 const SEARCH_WAIT_MS = 200;
 const SEARCH_FRESH_MS = 30_000;
@@ -94,7 +98,7 @@ function askFollowing(): Promise<void> {
   const again = followingAgain.missing();
   followingAgain.asking();
   const promise: Promise<void> = api
-    .following(again)
+    .following(again, ANSWER_WAIT_MS)
     .then((list) => {
       if (asking !== promise || store.get(meAtom) !== me) return;
       if (login !== lastLogin() || !viewerSure()) throw new Error('login changed');
@@ -118,6 +122,7 @@ export function forgetFollowing() {
   asking = null;
   followingAgain.stop();
   store.set(loginFollowingAtom, undefined);
+  store.set(pressedAtom, []);
   store.set(followingFailedAtom, false);
   store.set(guestAskedAtom, false);
   answers.clear();
@@ -172,6 +177,11 @@ function markPeek(name: string, following: boolean) {
   store.set(peeksAtom, { ...peeks, [name]: { ...had, card: { ...had.card, followers, following } } });
 }
 
+function askAfterChange() {
+  asking = null;
+  void loadFollowing();
+}
+
 const UNREACHED = 'could not reach the server';
 
 export async function follow(name: string): Promise<boolean> {
@@ -189,8 +199,10 @@ export async function follow(name: string): Promise<boolean> {
     store.set(followNoteAtom, `not followed: ${messageOf(err)}`);
     return false;
   }
-  const list = store.get(loginFollowingAtom) ?? [];
-  if (!list.some((f) => f.name === name)) {
+  if (store.get(meAtom) !== me) return true;
+  const list = store.get(loginFollowingAtom);
+  if (!list) store.set(pressedAtom, [...store.get(pressedAtom), name]);
+  else if (!list.some((f) => f.name === name)) {
     store.set(loginFollowingAtom, [
       ...list,
       { name, verified: false, avatar: null, bio: '', presence: 'offline', followed_at: new Date().toISOString(), mutual: false }
@@ -198,7 +210,7 @@ export async function follow(name: string): Promise<boolean> {
   }
   markSearch(name, true);
   markPeek(name, true);
-  void loadFollowing();
+  askAfterChange();
   return true;
 }
 
@@ -217,12 +229,18 @@ export async function unfollow(name: string): Promise<boolean> {
     store.set(followNoteAtom, `not unfollowed: ${messageOf(err)}`);
     return false;
   }
+  if (store.get(meAtom) !== me) return true;
   store.set(
     loginFollowingAtom,
-    (store.get(loginFollowingAtom) ?? []).filter((f) => f.name !== name)
+    store.get(loginFollowingAtom)?.filter((f) => f.name !== name)
+  );
+  store.set(
+    pressedAtom,
+    store.get(pressedAtom).filter((pressed) => pressed !== name)
   );
   markSearch(name, false);
   markPeek(name, false);
+  if (asking) askAfterChange();
   return true;
 }
 
@@ -277,7 +295,7 @@ async function search(q: string): Promise<void> {
   const again = searchAgain.missing();
   searchAgain.asking();
   try {
-    const hits = await api.search(q, again);
+    const hits = await api.search(q, again, ANSWER_WAIT_MS);
     if (from !== viewer) return;
     const now = Date.now();
     for (const [letters, answer] of answers) {
