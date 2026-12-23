@@ -16,6 +16,7 @@ const PNG_DRAWN: [&[u8; 4]; 21] = [
 const PNG_XMP: &[u8] = b"XML:com.adobe.xmp";
 const PNG_RAW_EXIF: &[u8] = b"Raw profile type exif";
 const MAX_TEXT: u64 = 1024 * 1024;
+const LEAST_TEXT: u64 = 1024;
 
 const GIF_APPS: [&[u8; 11]; 3] = [b"NETSCAPE2.0", b"ANIMEXTS1.0", b"ICCRGBG1012"];
 
@@ -245,9 +246,15 @@ fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
     out.extend_from_slice(&crc(&[kind, body]));
 }
 
-fn inflated(b: &[u8]) -> Option<Vec<u8>> {
+fn inflated(b: &[u8], budget: &mut u64) -> Option<Vec<u8>> {
+    if *budget == 0 {
+        return None;
+    }
     let mut out = Vec::new();
-    ZlibDecoder::new(b).take(MAX_TEXT).read_to_end(&mut out).ok()?;
+    let mut text = ZlibDecoder::new(b).take(*budget);
+    let read = text.read_to_end(&mut out);
+    *budget = budget.saturating_sub(text.get_ref().total_out().max(LEAST_TEXT));
+    read.ok()?;
     Some(out)
 }
 
@@ -270,26 +277,27 @@ fn raw_exif_turn(text: &[u8]) -> Option<u8> {
     Tiff::open(unprefixed(&exif))?.turn()
 }
 
-fn text_turn(kind: &[u8], body: &[u8]) -> Option<u8> {
+fn text_turn(kind: &[u8], body: &[u8], budget: &mut u64) -> Option<u8> {
     let (name, rest) = cut(body)?;
     match kind {
         b"iTXt" if name == PNG_XMP => {
             let packed = *rest.first()? == 1;
             let text = cut(cut(rest.get(2..)?)?.1)?.1;
             if packed {
-                xmp_turn(&inflated(text)?)
+                xmp_turn(&inflated(text, budget)?)
             } else {
                 xmp_turn(text)
             }
         }
         b"tEXt" if name == PNG_RAW_EXIF => raw_exif_turn(rest),
-        b"zTXt" if name == PNG_RAW_EXIF => raw_exif_turn(&inflated(rest.get(1..)?)?),
+        b"zTXt" if name == PNG_RAW_EXIF => raw_exif_turn(&inflated(rest.get(1..)?, budget)?),
         _ => None,
     }
 }
 
 fn png_turns(b: &[u8]) -> Vec<u8> {
     let (mut exif, mut text) = (None, None);
+    let mut budget = MAX_TEXT;
     let mut at = 8;
     while let Some(head) = b.get(at..at + 8) {
         let kind = &head[4..];
@@ -306,7 +314,7 @@ fn png_turns(b: &[u8]) -> Vec<u8> {
             exif = Some(body);
         }
         if text.is_none() && sum == crc(&[kind, body]) {
-            text = text_turn(kind, body);
+            text = text_turn(kind, body, &mut budget);
         }
         at = end + 4;
     }
@@ -331,6 +339,7 @@ fn png_turns(b: &[u8]) -> Vec<u8> {
 
 fn png(b: &[u8]) -> Vec<u8> {
     let mut out = b[..8].to_vec();
+    let mut noted = false;
     let mut at = 8;
     while let Some(head) = b.get(at..at + 8) {
         let kind = &head[4..];
@@ -340,7 +349,10 @@ fn png(b: &[u8]) -> Vec<u8> {
             out.extend_from_slice(&b[at..end]);
         }
         match kind {
-            b"IHDR" => out.extend(png_turns(b)),
+            b"IHDR" if !noted => {
+                noted = true;
+                out.extend(png_turns(b));
+            }
             b"IEND" => break,
             _ => {}
         }
@@ -710,6 +722,39 @@ pub(crate) mod tests {
             (vec![plain(6), turn(6)], vec![piece(b"eXIf", &turned(6))]),
             (vec![turn(6), plain(1)], vec![piece(b"eXIf", &turned(6)), only_xmp(1)]),
             (vec![plain(3), plain(6)], vec![only_xmp(3)]),
+        ] {
+            let (sent, kept) = noted_png(&notes, &left);
+            assert_eq!(png(&sent), kept);
+        }
+    }
+
+    fn raw_packed(text: &[u8]) -> Vec<u8> {
+        piece(b"zTXt", &joined(&[b"Raw profile type exif\0\0", text]))
+    }
+
+    #[test]
+    fn the_notes_of_a_png_are_read_once() {
+        let head = piece(b"IHDR", &[0, 0, 0, 8, 0, 0, 0, 8, 8, 3, 0, 0, 0]);
+        let (sent, kept) = noted_png(&[head.clone(), piece(b"eXIf", &exif(6, false)), only_xmp(3)], &[piece(b"eXIf", &turned(6)), only_xmp(3), head]);
+        assert_eq!(png(&sent), kept);
+        assert_eq!(png(&kept), kept);
+    }
+
+    #[test]
+    fn the_packed_notes_of_a_png_share_one_budget() {
+        let turn = raw_packed(&deflated(&raw_exif(6)));
+        let half = raw_packed(&deflated(&vec![b' '; MAX_TEXT as usize / 2]));
+        let mut broken = deflated(&vec![b' '; MAX_TEXT as usize]);
+        *broken.last_mut().unwrap() ^= 1;
+        let broken = raw_packed(&broken);
+        let small = raw_packed(&deflated(b"small"));
+        let plain = piece(b"tEXt", &joined(&[b"Raw profile type exif\0", &raw_exif(6)]));
+        for (notes, left) in [
+            (vec![half.clone(), turn.clone()], vec![only_xmp(6)]),
+            (vec![small.clone(), small, turn.clone()], vec![only_xmp(6)]),
+            (vec![half.clone(), half.clone(), turn.clone()], vec![]),
+            (vec![broken, turn], vec![]),
+            (vec![half.clone(), half, plain], vec![only_xmp(6)]),
         ] {
             let (sent, kept) = noted_png(&notes, &left);
             assert_eq!(png(&sent), kept);
