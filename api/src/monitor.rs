@@ -825,7 +825,19 @@ async fn pull_metrics(client: &reqwest::Client, t: &Target, since: Option<DateTi
     }
 }
 
+fn newest_error(rows: &[Value]) -> Option<(i64, DateTime<Utc>)> {
+    let ids = rows.iter().filter_map(|r| r.get("id").and_then(Value::as_i64));
+    let ats = rows.iter().filter_map(|r| DateTime::parse_from_rfc3339(r.get("at")?.as_str()?).ok());
+    Some((ids.max()?, ats.max()?.to_utc()))
+}
+
 fn merge_errors(t: &mut TargetState, rows: Vec<Value>) {
+    if let (Some(kept), Some(new)) = (newest_error(&t.errors), newest_error(&rows)) {
+        if new.0 < kept.0 && new.1 > kept.1 {
+            log::info!("{}: error report numbers started over, the kept ones go", t.name);
+            t.errors.clear();
+        }
+    }
     let known: HashSet<i64> = t.errors.iter().filter_map(|r| r.get("id").and_then(Value::as_i64)).collect();
     t.errors.extend(rows.into_iter().filter(|r| r.get("id").and_then(Value::as_i64).is_some_and(|id| !known.contains(&id))));
     t.errors.sort_by_key(|r| std::cmp::Reverse(r.get("id").and_then(Value::as_i64).unwrap_or(0)));
@@ -4806,6 +4818,22 @@ mod tests {
         merge_errors(&mut t, vec![json!({ "id": 3 }), json!({ "id": 2 })]);
         let ids: Vec<i64> = t.errors.iter().map(|r| r["id"].as_i64().unwrap()).collect();
         assert_eq!(ids, vec![3, 2, 1]);
+    }
+
+    #[test]
+    fn errors_after_a_wiped_debug_database_are_kept() {
+        let row = |id: i64, at: i64| json!({ "id": id, "at": DateTime::from_timestamp(1_797_000_000 + at, 0).unwrap() });
+        let ids = |t: &TargetState| t.errors.iter().map(|r| r["id"].as_i64().unwrap()).collect::<Vec<_>>();
+        let mut t = TargetState::default();
+        merge_errors(&mut t, (901..=1000).map(|id| row(id, id)).collect());
+        merge_errors(&mut t, vec![]);
+        assert_eq!(ids(&t).len(), KEEP_ERRORS);
+        merge_errors(&mut t, vec![row(2, 2002), row(1, 2001)]);
+        assert_eq!(ids(&t), [2, 1]);
+        merge_errors(&mut t, vec![row(3, 2003), row(2, 2002)]);
+        assert_eq!(ids(&t), [3, 2, 1]);
+        merge_errors(&mut t, vec![row(2, 2002)]);
+        assert_eq!(ids(&t), [3, 2, 1]);
     }
 
     fn dep(id: i64, release: &str) -> Value {
