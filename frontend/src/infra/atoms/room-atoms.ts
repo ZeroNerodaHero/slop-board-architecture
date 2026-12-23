@@ -261,6 +261,7 @@ async function loadRoom(): Promise<void> {
   const had = store.get(roomAtom);
   const shown = had?.name === server ? (had.roster?.length ?? 0) : 0;
   const load = { heard: [] as GroupChange[], crossed: false };
+  const timeoutEnd = findServerChat(server)?.timeoutEnd() ?? 0;
   loads.add(load);
   try {
     const roster = Math.min(MAX_PAGE, Math.max(pageFor(MEMBER_ROW_PX), shown));
@@ -273,6 +274,8 @@ async function loadRoom(): Promise<void> {
     store.set(rosterMoreAtom, 'idle');
     store.set(roomAtom, room);
     store.set(roomErrorAtom, '');
+    const me = store.get(meAtom);
+    if (room.roster?.some((m) => m.name === me && !m.timeout)) findServerChat(server)?.liftTimeout(timeoutEnd);
     if (before && before.name === server) reconcileChannels(server, before.channels ?? [], room.channels ?? []);
   } catch (err) {
     if (mine !== attempt) return;
@@ -531,6 +534,7 @@ function apply(change: GroupChange): void {
       return;
     case 'timeout':
       store.set(roomAtom, { ...room, roster: room.roster?.map((m) => (m.name === change.who ? { ...m, timeout: change.until } : m)) ?? room.roster });
+      if (change.until === null && about(change.who)) findServerChat(room.name)?.liftTimeout();
       tellModLists({ what: 'timeout', who: change.who, until: change.until });
       store.set(timeoutsTickAtom, store.get(timeoutsTickAtom) + 1);
       return;
