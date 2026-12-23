@@ -159,10 +159,7 @@ impl Kv {
     pub(crate) async fn bump(&self, key: &str, secs: u64) -> Result<i64, redis::RedisError> {
         match self {
             Kv::Redis(r) => {
-                let n: i64 = redis::cmd("INCR").arg(key).query_async(&mut r.clone()).await?;
-                if n == 1 {
-                    let _: () = redis::cmd("EXPIRE").arg(key).arg(secs).query_async(&mut r.clone()).await?;
-                }
+                let (n, _): (i64, i64) = redis::pipe().atomic().cmd("INCR").arg(key).cmd("EXPIRE").arg(key).arg(secs).arg("NX").query_async(&mut r.clone()).await?;
                 Ok(n)
             }
             #[cfg(test)]
@@ -851,6 +848,22 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const BILLY: u64 = 19499098;
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_count_always_ends_also_one_left_without_an_end() {
+        let url = std::env::var("ADMIN_TEST_REDIS_URL").unwrap();
+        let mut r = ConnectionManager::new(redis::Client::open(url).unwrap()).await.unwrap();
+        let kv = Kv::Redis(r.clone());
+        let key = format!("adminsite:fails:pl-{}", random_hex());
+        let _: () = redis::cmd("SET").arg(&key).arg(10).query_async(&mut r).await.unwrap();
+        assert_eq!(kv.bump(&key, 600).await.unwrap(), 11);
+        let _: () = redis::cmd("EXPIRE").arg(&key).arg(100).query_async(&mut r).await.unwrap();
+        assert_eq!(kv.bump(&key, 600).await.unwrap(), 12);
+        let left: i64 = redis::cmd("TTL").arg(&key).query_async(&mut r).await.unwrap();
+        assert!((1..=100).contains(&left), "{left}");
+        kv.del(&key).await.unwrap();
+    }
 
     fn placeholder(tag: &str) -> String {
         format!("pl-{tag}-{}", random_hex())

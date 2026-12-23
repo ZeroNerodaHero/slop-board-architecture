@@ -193,6 +193,12 @@ pub(crate) fn name_fails_key(name: &str) -> String {
     format!("adminsite:fails:u:{}", hash(&name.trim().to_lowercase()))
 }
 
+static TRY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(crate) async fn one_try() -> tokio::sync::MutexGuard<'static, ()> {
+    TRY.lock().await
+}
+
 pub(crate) async fn too_many_fails(app: &App, headers: &HeaderMap, name: &str) -> Result<(), Refusal> {
     for key in [fails_key(headers), name_fails_key(name)] {
         let n = app.kv.get(&key).await?.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
