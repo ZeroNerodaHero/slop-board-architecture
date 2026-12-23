@@ -11,6 +11,7 @@ import { searchQueryAtom, setSearchQuery } from '@/infra/atoms/follow-atoms';
 import { toggleNotifications, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
 import { dmUnreadAtom } from '@/infra/atoms/unread-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
+import { BLUR_GRACE_MS } from '@/infra/keyboard';
 import { useAsks } from '@/infra/use-asks';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
@@ -140,9 +141,11 @@ interface PhoneAccountProps {
 export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountProps) {
   const query = useAtomValue(searchQueryAtom);
   const forward = <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary" />;
-  const [finding, setFinding] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const finding = typing || query.trim() !== '';
+  const leaving = useRef(0);
   const body = useRef<HTMLDivElement | null>(null);
-  if (!shown && finding) setFinding(false);
+  if (!shown && typing) setTyping(false);
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
   }, [finding]);
@@ -150,7 +153,17 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
     if (!finding) return onClose();
     document.getElementById('friends-search')?.blur();
     setSearchQuery('');
-    setFinding(false);
+    setTyping(false);
+  };
+  const enter = () => {
+    window.clearTimeout(leaving.current);
+    setTyping(true);
+  };
+  const leave = () => {
+    window.clearTimeout(leaving.current);
+    leaving.current = window.setTimeout(() => {
+      if (document.activeElement?.id !== 'friends-search') setTyping(false);
+    }, BLUR_GRACE_MS);
   };
   return (
     <div data-finding={finding || undefined} className="group/account flex min-h-0 flex-1 flex-col">
@@ -211,7 +224,8 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
             id="friends-search"
             label="find a friend or group"
             value={query}
-            onFocus={() => setFinding(true)}
+            onFocus={enter}
+            onBlur={leave}
             onChange={(e) => setSearchQuery(e.target.value)}
             onClear={() => setSearchQuery('')}
             maxLength={32}

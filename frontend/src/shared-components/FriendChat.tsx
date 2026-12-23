@@ -58,6 +58,7 @@ import {
   dmPlace,
   dmPress,
   dmPromptAtom,
+  dmSheetAtom,
   dmReadingAtom,
   dmResultsAtom,
   dmSign,
@@ -553,14 +554,21 @@ function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; lab
   useStackedWindow(layer, 'dm');
   const box = useRef<HTMLElement | null>(null);
   const [opener] = useState(() => document.activeElement);
+  const [keyed] = useState(() => !!document.activeElement?.matches(':focus-visible'));
+  useLayoutEffect(() => {
+    store.set(dmSheetAtom, true);
+    return () => store.set(dmSheetAtom, false);
+  }, []);
   useEffect(() => {
     box.current?.focus({ preventScroll: true });
     return () => {
       const now = document.activeElement;
       if (now && now !== document.body) return;
-      if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected && !opener.matches('input, textarea, [contenteditable]')) opener.focus({ preventScroll: true });
+      if (!(opener instanceof HTMLElement) || opener === document.body || !opener.isConnected || opener.matches('input, textarea, [contenteditable]')) return;
+      opener.focus({ preventScroll: true });
+      if (!keyed && opener.matches(':focus-visible')) opener.blur();
     };
-  }, [opener]);
+  }, [opener, keyed]);
   const pulled = full ? 0 : Math.max(0, drag ?? 0);
   const shown = up ? 1 - Math.min(1, pulled / Math.max(1, window.innerHeight / 2)) : 0;
   return createPortal(

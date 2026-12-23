@@ -84,6 +84,7 @@ export const dmsAtom = atom<Dm[]>([]);
 export const shieldedDmsAtom = atom((get) => get(dmsAtom).filter((d) => d.shieldOn));
 export const dmActiveAtom = atom<string | null>(null);
 export const dmOpenAtom = atom(false);
+export const dmSheetAtom = atom(false);
 export const chatsFirstAtom = atom(false);
 export const dmThreadsAtom = atom<Record<string, Thread>>({});
 export interface DmNotice {
@@ -360,6 +361,9 @@ function keepWindow() {
 }
 store.sub(dmOpenAtom, keepWindow);
 store.sub(dmActiveAtom, keepWindow);
+store.sub(dmOpenAtom, () => {
+  if (!store.get(dmOpenAtom)) store.set(chatsFirstAtom, false);
+});
 
 function setThread(name: string, next: (prev: Thread | undefined) => Thread) {
   const threads = store.get(dmThreadsAtom);

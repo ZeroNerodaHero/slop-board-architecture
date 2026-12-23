@@ -592,7 +592,7 @@ function groupHits(mine: Server[], others: Server[], query: string): Server[] {
   );
 }
 
-export function Results({ side, open, onPick, gap }: ListProps & { gap: number }) {
+export function Results({ side, open, onPick, gap, className }: ListProps & { gap: number; className?: string }) {
   const query = useAtomValue(searchQueryAtom);
   const { hits, settled } = useAtomValue(searchResultsAtom);
   const following = useAtomValue(followingAtom);
@@ -605,7 +605,7 @@ export function Results({ side, open, onPick, gap }: ListProps & { gap: number }
   }
   const known = new Map((following ?? []).map((f) => [f.name, f] as const));
   return (
-    <ul id="friends-results" className={cn('flex min-h-0 flex-1 flex-col', SCROLL)} style={{ gap, paddingBottom: gap }}>
+    <ul id="friends-results" className={cn('flex min-h-0 flex-1 flex-col', SCROLL, className)} style={{ gap, paddingBottom: gap }}>
       {groups.map((server) => (
         <GroupRow key={`group ${server.name}`} id={`result-group-${server.name}`} server={server} side={side} open={open} onPick={onPick} />
       ))}
