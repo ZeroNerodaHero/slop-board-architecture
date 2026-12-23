@@ -1041,7 +1041,7 @@ press.
 
 Below 768px (mobile.ts) only; desktop keeps the panel, the chat window and the friend manager.
 
-- `PhoneAccount.tsx`: the account page, a full-width drawer that slides in from the right. You, three counts (friend requests, unread dms, notifications), search, the lists, and notifications, settings and log out at the foot. The first two counts open the chat sheet over the page, which stays open under it. Signed out it has sign up and log in instead.
+- `PhoneAccount.tsx`: the account page, a full-width drawer that slides in from the right. You, three counts (friend requests, unread dms, notifications), search, the lists, and notifications, settings and log out at the foot. The first two counts open the chat sheet over the page, which stays open under it. Signed out it has sign up and log in instead, and while friend requests wait for the guest a row with their count sits above settings. The row is outside the scrolling part, so a late answer moves nothing, and it steps aside while searching.
 - `PhoneFriends.tsx`: the lists on that page: friends, following and joined groups, in the order and with the folds the sidebar settings keep. A friend's row opens the chat, a followed person's row goes to their profile. Dms with people who are not friends are in the chat sheet.
 - `PhoneRows.tsx`: the section, face, words and count those lists share, and `useChats`, the dms newest first.
 - `ChatList.tsx`: friend requests, sent requests and recent chats, the half-height view of the chat sheet. `openChats` (dm-atoms.ts) opens it with no chat picked, so nothing is marked read. `openFriendManager` on a phone lands here.
