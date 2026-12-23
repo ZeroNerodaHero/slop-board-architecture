@@ -405,7 +405,7 @@ A ghost profile does not list these, even if the row is still there, once offboa
 
 ## Public endpoints
 
-Auth words: `none` means a cookie is optional. `poster` means the poster cookie is set if missing, and a login is used when present. `account` means a login is required. Errors are `{ "error": "..." }`, lowercase, short. 429 also sends `retry_after` seconds, same as the rest of the API.
+Auth words: `none` means a cookie is optional. `poster` means the poster cookie is set if missing, and a login is used when present. `account` means a login is required. Errors are `{ "error": "..." }`, lowercase, short. 429 also sends `retry_after` seconds, same as the rest of the API. A board, thread, account or word in the address that holds a zero byte (`%00`) answers like one nobody has, without a database error.
 
 Reads use the existing read tier, 600 per minute per account or IP, unless a row below says otherwise.
 
