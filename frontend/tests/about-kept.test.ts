@@ -32,7 +32,7 @@ const localStorage = {
 
 type Doc = { cols: number; blocks: AboutBlock[] };
 type Turn = { stamp?: string; over?: string[] };
-type Call = { method: string; url: string; keepalive: boolean; blocks: string[]; turn: Turn };
+type Call = { refused?: boolean; method: string; url: string; keepalive: boolean; blocks: string[]; turn: Turn };
 const ANN = { id: 'id-ann', name: 'ann' };
 const BOB = { id: 'id-bob', name: 'bob' };
 let cookie: { id: string | null; name: string | null } = ANN;
@@ -55,17 +55,18 @@ let cleaned = (blocks: AboutBlock[]) => blocks;
 const says = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const pageOf = (d: Doc): AboutPage => ({ ...d, avatar: null, socials: { links: [] } }) as unknown as AboutPage;
 let stamps = true;
-let age = 0;
+let age: number | (() => number) = 0;
 let made = 0;
 let mark: { draft: Doc | null; live: Doc | null; version: string } = { draft: null, live: null, version: '' };
 const setMark = (version: string) => {
   mark = { draft, live, version };
 };
 const version = () => {
-  if (mark.draft !== draft || mark.live !== live) setMark(`~elsewhere${++made}`);
+  if (mark.draft !== draft || mark.live !== live) setMark(`elsewhere${++made}`);
   return mark.version;
 };
-const refused = (turn: Turn) => (stamps && turn.over && !turn.over.includes(version()) && turn.stamp !== version() ? says({ error: 'the draft changed since', code: 'draft_moved', version: version(), age }, 409) : null);
+const unstamped = () => `~${String(++made).padStart(32, '0')}`;
+const refused = (turn: Turn) => (stamps && turn.over && !turn.over.includes(version()) && turn.stamp !== version() ? says({ error: 'the draft changed since', code: 'draft_moved', version: version(), age: typeof age === 'number' ? age : age() }, 409) : null);
 const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null && JSON.stringify(draft) !== JSON.stringify(live), ...(stamps ? { version: version(), owner: cookie.id } : {}) });
 
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
@@ -78,7 +79,8 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
     return says(null);
   }
   if (!url.startsWith('/api/users/')) return says({});
-  calls.push({ method, url, keepalive: init?.keepalive === true, blocks: body?.blocks ? (idsOf(body) ?? []) : [], turn: { stamp: body?.stamp, over: body?.over } });
+  const call: Call = { method, url, keepalive: init?.keepalive === true, blocks: body?.blocks ? (idsOf(body) ?? []) : [], turn: { stamp: body?.stamp, over: body?.over } };
+  calls.push(call);
   if (url.endsWith('/publish')) {
     if (publish === 'hang') return new Promise((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal?.reason)));
     if (stalled) await new Promise<void>((go) => stalled?.push(go));
@@ -86,9 +88,10 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
     onPublish?.();
     const moved = refused(body ?? {});
     if (moved) return moved;
+    if (stamps && body?.stamp && body.stamp === version()) return draftSays();
     live = body?.blocks ? { cols: body.cols, blocks: body.blocks } : (draft ?? { ...live });
     draft = null;
-    setMark(body?.stamp ?? `server${++made}`);
+    setMark(stamps ? (body?.stamp ?? `server${++made}`) : unstamped());
     if (publish === 'lost') throw new TypeError('failed to fetch');
     return draftSays();
   }
@@ -104,10 +107,13 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (mode === 'cut') throw new TypeError('failed to fetch');
   if (mode === 'fail') return says({ error: 'nope' }, 500);
   const moved = refused(body!);
-  if (moved) return moved;
+  if (moved) {
+    call.refused = true;
+    return moved;
+  }
   if (!stamps || body!.stamp !== version()) {
     draft = { cols: body!.cols, blocks: cleaned(body!.blocks) };
-    setMark(body!.stamp ?? `server${++made}`);
+    setMark(stamps ? (body!.stamp ?? `server${++made}`) : unstamped());
   }
   if (mode === 'lost') throw new TypeError('failed to fetch');
   const said = draftSays();
@@ -171,7 +177,7 @@ const apiPublish = async (screen: Doc, turn: Turn) => {
   const { ApiError } = (await import(new URL(`../src/infra/api.ts?tab=k${tabs - 1}`, import.meta.url).href)) as typeof import('../src/infra/api.ts');
   throw new ApiError('refused', res.status, await res.json());
 };
-const puts = () => calls.filter((c) => c.method === 'PUT');
+const puts = () => calls.filter((c) => c.method === 'PUT' && !c.refused);
 const keptIds = () => [...disk].filter(([k]) => k.startsWith('about-kept:') || k.startsWith('about-edit:')).map(([k, v]) => [k, idsOf(JSON.parse(v) as Doc)] as const);
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -196,7 +202,7 @@ beforeEach(() => {
 test('an edit is on the device at once and leaves it when the server has it', async () => {
   const e = await (await openTab()).edit();
   e.set(true, 'a', 'b');
-  assert.deepEqual(keptIds(), [['about-edit:id-ann:2', ['a', 'b']]]);
+  assert.deepEqual(keptIds(), [['about-edit:id-ann:3', ['a', 'b']]]);
   await wait(5);
   await settle();
   assert.deepEqual(idsOf(draft), ['a', 'b']);
@@ -306,6 +312,208 @@ test('a page published since wins, also when the draft reads the same', async ()
   assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'd']);
   assert.equal(puts().length, 0);
   assert.deepEqual(keptIds(), []);
+});
+
+const typed = async (e: { set: (now: boolean, ...ids: string[]) => void }, ...ids: string[]) => {
+  await wait(3);
+  e.set(true, ...ids);
+  await wait(5);
+  await settle();
+};
+
+const openedAgain = async () => (await (await openTab()).edit()).desk;
+
+test('what is typed after a refused save is saved by itself', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  held = [];
+  await typed(e, 'a', 'mine');
+  await wait(3);
+  draft = doc('a', 'theirs');
+  const go = held;
+  held = null;
+  go[0]!();
+  await settle();
+  assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'theirs'], true]);
+  age = 1;
+  await typed(e, 'a', 'mine', 'more');
+  assert.deepEqual([idsOf(draft), e.desk.unsaved, keptIds()], [['a', 'mine', 'more'], false, []]);
+  await typed(e, 'a', 'mine', 'last');
+  assert.deepEqual(idsOf(draft), ['a', 'mine', 'last']);
+});
+
+test('an edit typed after another device saved is put back, one typed before is not', async () => {
+  for (const [ago, screen] of [
+    [60_000, ['a', 'mine']],
+    [0, ['a', 'theirs']]
+  ] as const) {
+    disk.clear();
+    draft = null;
+    age = 0;
+    await failedEdit('a', 'mine');
+    draft = doc('a', 'theirs');
+    await wait(3);
+    age = ago;
+    const desk = await openedAgain();
+    assert.deepEqual([desk.latest.current.map((b) => b.id), idsOf(draft), keptIds()], [screen, screen, []]);
+  }
+});
+
+test('a slow answer about the age of the newer draft is asked again until it decides', async () => {
+  const e = await (await openTab()).edit();
+  draft = doc('a', 'theirs');
+  const wrote = Date.now();
+  await wait(20);
+  save = 'cut';
+  await typed(e, 'a', 'mine');
+  save = 'ok';
+  await wait(20);
+  const tab = await openTab();
+  held = [];
+  const opened = tab.edit();
+  while (held.length === 0) await wait(1);
+  const early = Date.now() - wrote;
+  let asked = 0;
+  age = () => (asked++ === 0 ? early : Date.now() - wrote);
+  await wait(150);
+  const go = held;
+  held = null;
+  go[0]!();
+  const { desk } = await opened;
+  assert.deepEqual([desk.latest.current.map((b) => b.id), asked > 1], [['a', 'mine'], true]);
+  await settle();
+  assert.deepEqual([idsOf(draft), keptIds()], [['a', 'mine'], []]);
+});
+
+test('what one tab types while another asks for the age of a draft stays on the device', async () => {
+  const one = await (await openTab()).edit();
+  save = 'cut';
+  await typed(one, 'a', 'mine');
+  await wait(5);
+  draft = doc('a', 'theirs');
+  const wrote = Date.now();
+  save = 'ok';
+  const tab = await openTab();
+  held = [];
+  const opened = tab.edit();
+  while (held.length === 0) await wait(1);
+  await wait(100);
+  const go = held;
+  held = null;
+  save = 'cut';
+  one.set(true, 'a', 'mine', 'more');
+  await settle();
+  save = 'ok';
+  age = () => Date.now() - wrote;
+  go[0]!();
+  const two = await opened;
+  assert.deepEqual(two.desk.latest.current.map((b) => b.id), ['a', 'mine', 'more']);
+});
+
+test('with the age of the newer draft unknown the editor does not open and the edit stays', async () => {
+  await failedEdit('a', 'mine');
+  draft = doc('a', 'theirs');
+  const tab = await openTab();
+  save = 'cut';
+  await assert.rejects(tab.desks.openDesk('ann'));
+  assert.deepEqual(keptIds().map(([, ids]) => ids), [['a', 'mine']]);
+  save = 'ok';
+  age = 60_000;
+  assert.deepEqual((await tab.edit()).desk.latest.current.map((b) => b.id), ['a', 'mine']);
+});
+
+for (const tries of [55, 200])
+  test(`an editor knows its own save after ${tries} that failed, also when opened again`, async () => {
+    for (const again of [false, true]) {
+      disk.clear();
+      draft = null;
+      const e = await (await openTab()).edit();
+      save = 'lost';
+      await typed(e, 'a', 'first');
+      save = 'cut';
+      for (let i = 0; i < tries; i++) {
+        e.set(true, 'a', 'first', `n${i}`);
+        await wait(0);
+        await settle();
+      }
+      save = 'ok';
+      assert.deepEqual(idsOf(draft), ['a', 'first']);
+      if (again) await openedAgain();
+      else await typed(e, 'a', 'first', `n${tries - 1}`);
+      assert.deepEqual([idsOf(draft), keptIds()], [['a', 'first', `n${tries - 1}`], []]);
+    }
+  });
+
+test('a save an api without stamps answered in between is known as its own', async () => {
+  for (const mode of ['ok', 'lost'] as const)
+    for (const again of [false, true]) {
+      disk.clear();
+      draft = null;
+      const e = await (await openTab()).edit();
+      stamps = false;
+      save = mode;
+      await typed(e, 'a', 'one');
+      stamps = true;
+      save = again ? 'cut' : 'ok';
+      await typed(e, 'a', 'one', 'two');
+      save = 'ok';
+      if (again) await openedAgain();
+      assert.deepEqual([idsOf(draft), keptIds()], [['a', 'one', 'two'], []], `${mode} ${again}`);
+    }
+});
+
+test('a publish of a page that is gone lands late and the edit made since stays', async () => {
+  const e = await (await openTab()).edit();
+  await typed(e, 'a', 'ready');
+  stalled = [];
+  void e.desk.goLive(apiPublish).catch(() => undefined);
+  await settle();
+  const late = stalled;
+  stalled = null;
+  const next = await (await openTab()).edit();
+  save = 'cut';
+  await typed(next, 'a', 'ready', 'since');
+  await wait(3);
+  late[0]!();
+  await settle();
+  assert.deepEqual(idsOf(live), ['a', 'ready']);
+  save = 'ok';
+  await openedAgain();
+  assert.deepEqual([idsOf(draft), keptIds()], [['a', 'ready', 'since'], []]);
+});
+
+test('a tab that took an edit over does not put it over a newer one of the tab it came from', async () => {
+  for (const back of [false, true]) {
+    disk.clear();
+    draft = null;
+    const first = await openTab();
+    const e = await first.edit();
+    save = 'cut';
+    await typed(e, 'a', 'one');
+    const second = await openTab();
+    const other = await second.edit();
+    await settle();
+    await typed(e, 'a', 'one', 'two');
+    if (back) save = 'ok';
+    await second.hide();
+    other.close();
+    await settle();
+    assert.deepEqual(keptIds().map(([, ids]) => ids), [['a', 'one', 'two']]);
+    save = 'ok';
+    await openedAgain();
+    assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+  }
+});
+
+test('the list of own saves goes with a log out and with another account', async () => {
+  for (const way of ['out', 'other'] as const) {
+    const tab = await openTab();
+    await typed(await tab.edit(), 'a', way);
+    assert.equal(disk.has('about-sent:id-ann'), true);
+    if (way === 'out') await tab.auth.logout();
+    else await openTab(BOB);
+    assert.equal(disk.has('about-sent:id-ann'), false);
+  }
 });
 
 test('an edit made after this editor published is still put back', async () => {
@@ -494,13 +702,13 @@ test('a page too big for keepalive is still sent, without it', async () => {
 });
 
 const keptKeys = () => [...disk.keys()].filter((key) => /^about-(kept|edit):/.test(key));
-const keptText = (key = 'about-edit:id-ann:2') => JSON.parse(disk.get(key)!) as Record<string, unknown> & { blocks: Record<string, unknown>[] };
+const keptText = (key = 'about-edit:id-ann:3') => JSON.parse(disk.get(key)!) as Record<string, unknown> & { blocks: Record<string, unknown>[] };
 
 test('a kept copy that cannot be read is left alone for 30 days, never used and never in the way', async () => {
   await failedEdit('a', 'mine');
   const good = keptText();
   const bad: Record<string, unknown>[] = [
-    { ...good, v: 3 },
+    { ...good, v: 4 },
     { ...good, base: 5 },
     { ...good, base: 'no stamp' },
     { ...good, sent: 'x' },
@@ -517,7 +725,7 @@ test('a kept copy that cannot be read is left alone for 30 days, never used and 
   ];
   for (const raw of ['{', 'null', '7', '[]', '{"blocks":[null]}', ...bad.map((one) => JSON.stringify(one))]) {
     disk.clear();
-    const keys = ['about-edit:id-ann:2', 'about-edit:id-ann:3', 'about-kept:id-ann:', 'about-kept:id-ann:old'];
+    const keys = ['about-edit:id-ann:3', 'about-edit:id-ann:4', 'about-kept:id-ann:', 'about-kept:id-ann:old'];
     for (const key of keys) disk.set(key, raw);
     calls = [];
     const e = await (await openTab()).edit();
@@ -537,7 +745,7 @@ test('a kept copy that cannot be read is left alone for 30 days, never used and 
 
 test('a copy that cannot be read goes on a pressed log out and when another account logs in', async () => {
   for (const way of ['out', 'other'] as const) {
-    disk.set('about-edit:id-ann:3', '{"v":3}');
+    disk.set('about-edit:id-ann:4', '{"v":4}');
     disk.set('about-kept:id-ann:x', '{');
     const tab = await openTab();
     if (way === 'out') await tab.auth.logout();
@@ -549,7 +757,7 @@ test('a copy that cannot be read goes on a pressed log out and when another acco
 test('a copy with a missing word or with html in it opens and saves', async () => {
   await failedEdit('a', 'mine');
   const { blocks, ...rest } = keptText();
-  disk.set('about-edit:id-ann:2', JSON.stringify({ ...rest, blocks: blocks.map(({ href: _href, ...b }) => ({ ...b, html: '<img src=x onerror=alert(1)>' })) }));
+  disk.set('about-edit:id-ann:3', JSON.stringify({ ...rest, blocks: blocks.map(({ href: _href, ...b }) => ({ ...b, html: '<img src=x onerror=alert(1)>' })) }));
   const back = await (await openTab()).edit();
   assert.deepEqual(back.desk.latest.current.map((b) => [b.id, b.href, b.html]), [['a', '', undefined], ['mine', '', undefined]]);
   assert.deepEqual([idsOf(draft), back.desk.unsaved, keptIds()], [['a', 'mine'], false, []]);
@@ -557,17 +765,17 @@ test('a copy with a missing word or with html in it opens and saves', async () =
 
 test('no older build sees the copy, and the copy an older build writes beside it does not touch it', async () => {
   await failedEdit('a', 'mine');
-  assert.deepEqual(keptKeys(), ['about-edit:id-ann:2']);
-  assert.equal(keptText().v, 2);
+  assert.deepEqual(keptKeys(), ['about-edit:id-ann:3']);
+  assert.equal(keptText().v, 3);
   const { printOf } = (await openTab()).desks;
   const print = printOf(doc('a'));
-  const kept = disk.get('about-edit:id-ann:2')!;
+  const kept = disk.get('about-edit:id-ann:3')!;
   disk.set('about-kept:id-ann:', JSON.stringify({ by: 'x', at: Date.now() - 60_000, ...doc('a', 'before'), base: print, sent: [], pubs: [print] }));
   const back = await (await openTab()).edit();
   assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'mine']);
   assert.deepEqual(keptIds(), []);
   draft = null;
-  disk.set('about-edit:id-ann:2', kept);
+  disk.set('about-edit:id-ann:3', kept);
   disk.set('about-kept:id-ann:', JSON.stringify({ by: 'x', at: Date.now() + 1, ...doc('a', 'after'), base: print, sent: [], pubs: [print] }));
   setMark((JSON.parse(kept) as { base: string }).base);
   await wait(5);
@@ -648,7 +856,7 @@ test('a log out whose answer was never heard ends the copy, also when an older p
     if (older) disk.delete('about-kept-leaving');
     if (again) disk.set('login-mark', `${Date.now()}.new 0`);
     await wait(2);
-    const before = disk.get('about-edit:id-ann:2')!;
+    const before = disk.get('about-edit:id-ann:3')!;
     disk.set('about-kept:id-ann:', JSON.stringify({ ...JSON.parse(before), v: undefined, out: undefined, at: Date.now(), blocks: doc('a', 'after').blocks }));
     await openTab();
     assert.deepEqual(keptIds().map(([, ids]) => ids), [...(left ? [['a', 'mine']] : []), ['a', 'after']]);
@@ -657,11 +865,11 @@ test('a log out whose answer was never heard ends the copy, also when an older p
 
 test('a log out pressed on an older build counts for the copy once this build is back', async () => {
   await failedEdit('a', 'mine');
-  const kept = disk.get('about-edit:id-ann:2')!;
+  const kept = disk.get('about-edit:id-ann:3')!;
   const tab = await openTab();
   await tab.auth.logout();
   assert.deepEqual(keptKeys(), []);
-  disk.set('about-edit:id-ann:2', kept);
+  disk.set('about-edit:id-ann:3', kept);
   const back = await (await openTab()).edit();
   assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a']);
   assert.deepEqual([keptKeys(), draft], [[], null]);
@@ -897,7 +1105,7 @@ for (const [how, end] of Object.entries(loginEnds)) {
 test('an edit left when the login ended waits on the device and is put back', async () => {
   const { tab } = await leftBehind(loginEnds['ended by itself']!);
   await tab.hide();
-  assert.deepEqual(keptIds(), [['about-edit:id-ann:2', ['a', 'old']]]);
+  assert.deepEqual(keptIds(), [['about-edit:id-ann:3', ['a', 'old']]]);
   const back = await tab.edit();
   assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'old']);
   assert.deepEqual(idsOf(draft), ['a', 'old']);
@@ -1013,8 +1221,8 @@ test('a kept edit ends 30 days after the last change', async () => {
   ] as const) {
     disk.clear();
     await failedEdit('a', 'mine');
-    const kept = JSON.parse(disk.get('about-edit:id-ann:2')!) as object;
-    disk.set('about-edit:id-ann:2', JSON.stringify({ ...kept, at: Date.now() - days * 86_400_000 }));
+    const kept = JSON.parse(disk.get('about-edit:id-ann:3')!) as object;
+    disk.set('about-edit:id-ann:3', JSON.stringify({ ...kept, at: Date.now() - days * 86_400_000 }));
     await openTab({ id: null, name: null } as never);
     assert.equal(keptIds().length, left);
   }
@@ -1183,7 +1391,7 @@ async function loginAfterLostMe(who: typeof ANN, tab: Awaited<ReturnType<typeof 
 test('an editor opened right after another account logs in never takes the edit of the account before', async () => {
   live = doc();
   const { tab, e } = await failedEdit('secret');
-  assert.deepEqual(keptIds(), [['about-edit:id-ann:2', ['secret']]]);
+  assert.deepEqual(keptIds(), [['about-edit:id-ann:3', ['secret']]]);
   const ids = await tab.idsSeen();
   const release = await loginAfterLostMe(BOB, tab);
   e.close();
@@ -1234,7 +1442,7 @@ test('an editor that opened before the new account id came files nothing under t
     release();
     await settle();
     bob.set(false, 'a', 'later');
-    assert.deepEqual(keptIds(), [['about-edit:id-bob:2', ['a', 'later']]]);
+    assert.deepEqual(keptIds(), [['about-edit:id-bob:3', ['a', 'later']]]);
     save = 'ok';
     assert.equal(await bob.desk.flush(true), true);
     assert.deepEqual(idsOf(draft), ['a', 'later']);
@@ -1251,7 +1459,7 @@ for (const kept of ['with stamps', 'by the build before stamps'])
       await settle();
       if (kept !== 'with stamps') {
         const { printOf } = tab.desks;
-        disk.set('about-edit:id-ann:2', JSON.stringify({ by: 'x', at: Date.now(), ...doc('a', 'secret'), base: 'p:', sent: [], whole: [], prints: [`p:${printOf(doc('a'))}`] }));
+        disk.set('about-edit:id-ann:3', JSON.stringify({ by: 'x', at: Date.now(), ...doc('a', 'secret'), base: 'p:', sent: [], whole: [], prints: [`p:${printOf(doc('a'))}`] }));
       }
       cookie = { id: 'id-other', name: 'ann' };
       draft = null;
@@ -1274,8 +1482,8 @@ for (const kept of ['with stamps', 'by the build before stamps'])
 
 test('a clock that was ahead does not cost the edit', async () => {
   await failedEdit('a', 'mine');
-  const kept = JSON.parse(disk.get('about-edit:id-ann:2')!) as object;
-  disk.set('about-edit:id-ann:2', JSON.stringify({ ...kept, at: Date.now() + 365 * 86_400_000 }));
+  const kept = JSON.parse(disk.get('about-edit:id-ann:3')!) as object;
+  disk.set('about-edit:id-ann:3', JSON.stringify({ ...kept, at: Date.now() + 365 * 86_400_000 }));
   await openTab({ id: null, name: null } as never);
   const back = await (await openTab()).edit();
   assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'mine']);
@@ -2206,9 +2414,9 @@ test('an editor opened again knows a repeated save another tab still has on its 
   const [first] = puts();
   draft = doc('a', 'one');
   setMark(first!.turn.stamp!);
-  const copy = JSON.parse(disk.get('about-edit:id-ann:2')!) as { sent: string[]; whole: string[] };
+  const copy = JSON.parse(disk.get('about-edit:id-ann:3')!) as { sent: string[]; whole: string[] };
   const repeat = 'repeat00';
-  disk.set('about-edit:id-ann:2', JSON.stringify({ ...copy, sent: [...copy.sent, repeat], whole: [...copy.whole, repeat] }));
+  disk.set('about-edit:id-ann:3', JSON.stringify({ ...copy, sent: [...copy.sent, repeat], whole: [...copy.whole, repeat] }));
   held = null;
   const two = await (await openTab()).edit();
   assert.deepEqual(shownIn(two), ['a', 'one']);
@@ -2284,8 +2492,8 @@ test('a copy whose time cannot be told or noted never keeps the editor from open
     disk.clear();
     draft = null;
     await failedEdit('a', 'mine');
-    const { at: _, ...copy } = JSON.parse(disk.get('about-edit:id-ann:2')!) as { at: number };
-    disk.set('about-edit:id-ann:2', JSON.stringify({ ...copy, at }));
+    const { at: _, ...copy } = JSON.parse(disk.get('about-edit:id-ann:3')!) as { at: number };
+    disk.set('about-edit:id-ann:3', JSON.stringify({ ...copy, at }));
     draft = doc('a', 'theirs');
     full = true;
     const tab = await openTab();

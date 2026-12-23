@@ -1,11 +1,14 @@
 import { type AboutBlock, type AboutItem, ALIGNS, BLOCK_KINDS, BLOCKS_MAX, COLOR_KEYS, FILLS, FONTS, PHONES } from '@/infra/about-blocks';
 import { lastLogin } from '@/infra/login-mark';
 
-const VERSION = 2;
+const VERSION = 3;
+const READS: unknown[] = [2, VERSION];
 const PREFIX = 'about-edit:';
 const OLDER_PREFIX = 'about-kept:';
 const FOUND = 'about-edit-found';
 const LEAVING = 'about-edit-leaving';
+const SENT_PREFIX = 'about-sent:';
+const SENT_DESKS = 50;
 const OLDER_LEAVING = 'about-kept-leaving';
 const KEPT_DAYS = 30;
 const KEPT_MS = KEPT_DAYS * 86_400_000;
@@ -16,12 +19,15 @@ export interface KeptEdit {
   blocks: AboutBlock[];
   cols: number;
   base: string;
+  opened: string;
+  own: Record<string, number>;
   sent: string[];
   whole: string[];
   prints: string[];
 }
 
-export type KeptCopy = KeptEdit & { key: string };
+export type MadeOn = Pick<KeptEdit, 'base' | 'opened' | 'own' | 'sent' | 'whole' | 'prints'>;
+export type KeptCopy = KeptEdit & { key: string; dated: boolean };
 
 type Raw = Record<string, unknown>;
 
@@ -39,6 +45,8 @@ export function hashed(text: string): string {
 }
 
 const keyOf = (id: string) => `${PREFIX}${id}:${VERSION}`;
+
+const sentKeys = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter((key) => key?.startsWith(SENT_PREFIX) === true) as string[];
 
 const isKept = (key: string | null): key is string => key !== null && (key.startsWith(PREFIX) || key.startsWith(OLDER_PREFIX));
 
@@ -119,23 +127,45 @@ function atOf(key: string, raw: Raw | null): number {
   return at;
 }
 
-function madeOn(raw: Raw): Pick<KeptEdit, 'base' | 'sent' | 'whole' | 'prints'> | null {
-  const { base, sent, whole, prints, pubs } = raw;
+const isOwn = (raw: unknown): raw is Record<string, number> => isRaw(raw) && Object.values(raw).every((n) => Number.isSafeInteger(n));
+
+export function sentFrom(id: string): Record<string, number> {
+  try {
+    const own = rawIn(SENT_PREFIX + id)?.own;
+    return isOwn(own) ? own : {};
+  } catch {
+    return {};
+  }
+}
+
+export function noteSent(id: string, desk: string, n: number): void {
+  try {
+    const { [desk]: _, ...rest } = sentFrom(id);
+    const own = Object.fromEntries([...Object.entries(rest), [desk, n]].slice(-SENT_DESKS));
+    localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ at: Date.now(), own }));
+  } catch {}
+}
+
+function madeOn(raw: Raw): MadeOn | null {
+  const { base, opened, own, sent, whole, prints, pubs } = raw;
   if (typeof base !== 'string' || !words(sent)) return null;
-  if (words(whole) && words(prints)) return isStamp(base) ? { base, sent: sent.filter(isStamp), whole: whole.filter(isStamp), prints } : null;
-  return words(pubs) ? { base: 'p:', sent: [], whole: [], prints: [base, ...sent].map((print) => `p:${print}`) } : null;
+  if (!words(whole) || !words(prints)) return words(pubs) ? { base: 'p:', opened: `p:${base}`, own: {}, sent: [], whole: [], prints: sent.map((print) => `p:${print}`) } : null;
+  if (!isStamp(base)) return null;
+  const made = { base, sent: sent.filter(isStamp), whole: whole.filter(isStamp) };
+  if (raw.v !== VERSION) return { ...made, opened: prints[0] ?? 'p:', own: {}, prints: prints.slice(1) };
+  return typeof opened === 'string' && isOwn(own) ? { ...made, opened, own, prints } : null;
 }
 
 const leftSince = (raw: Raw | null) => typeof raw?.out === 'string' && raw.out !== loggedOut() && loggedOut() !== '0';
 
 function editIn(key: string): KeptCopy | null {
   const raw = rawIn(key);
-  if (!raw || leftSince(raw) || raw.v !== (key.startsWith(PREFIX) ? VERSION : undefined)) return null;
+  if (!raw || leftSince(raw) || !(key.startsWith(PREFIX) ? READS.includes(raw.v) : raw.v === undefined)) return null;
   const made = madeOn(raw);
   const blocks = blocksIn(raw.blocks);
   const at = atOf(key, raw);
   if (!made || !blocks || typeof raw.by !== 'string' || typeof raw.cols !== 'number' || Date.now() - at >= KEPT_MS) return null;
-  return { key, by: raw.by, at, blocks, cols: raw.cols, ...made };
+  return { key, dated: isTime(raw.at), by: raw.by, at, blocks, cols: raw.cols, ...made };
 }
 
 export function keptOf(id: string, name: string): KeptCopy[] {
@@ -165,6 +195,17 @@ export function dropKept(id: string, by: string, from?: Writer): void {
   try {
     for (const { key, ...edit } of keptOf(id, '')) if (edit.by === by || (edit.by === from?.by && edit.at <= from.at)) localStorage.removeItem(key);
   } catch {}
+}
+
+export function unprint({ key }: KeptCopy): boolean {
+  const raw = rawIn(key);
+  if (raw?.v !== VERSION) return false;
+  try {
+    localStorage.setItem(key, JSON.stringify({ ...raw, opened: 'p:', prints: [] }));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function dropCopies(copies: KeptCopy[]): void {
@@ -213,6 +254,7 @@ export function anyKept(): boolean {
 function dropOldKept(): void {
   const found: Notes = {};
   const now = Date.now();
+  for (const key of sentKeys()) if (now - Number(rawIn(key)?.at ?? 0) >= KEPT_MS) localStorage.removeItem(key);
   for (const key of keptKeys()) {
     const raw = rawIn(key);
     const at = atOf(key, raw);
@@ -234,13 +276,14 @@ export function keepOnlyOf(id: string): void {
     if (login && login !== loggedIn()) dropLeft();
     for (const key of [LEAVING, OLDER_LEAVING]) localStorage.removeItem(key);
     for (const key of keptKeys()) if (!isOf(key, id)) localStorage.removeItem(key);
+    for (const key of sentKeys()) if (key !== SENT_PREFIX + id) localStorage.removeItem(key);
     dropOldKept();
   } catch {}
 }
 
 export function dropAllKept(): void {
   try {
-    for (const key of [LEAVING, OLDER_LEAVING, FOUND, ...keptKeys()]) localStorage.removeItem(key);
+    for (const key of [LEAVING, OLDER_LEAVING, FOUND, ...sentKeys(), ...keptKeys()]) localStorage.removeItem(key);
   } catch {}
 }
 
