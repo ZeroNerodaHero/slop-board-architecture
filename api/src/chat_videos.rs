@@ -154,7 +154,7 @@ fn checked(body: &[u8], limits: Limits) -> Result<&'static str, ApiError> {
 
 async fn finish(body: Bytes, mime: &'static str, limits: Limits, who: &str) -> Result<Ready, ApiError> {
     let ready = {
-        let job = JOBS.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
+        let job = crate::finish::while_here(JOBS.acquire()).await.and_then(Result::ok).ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
         match crate::encoding::holding(job, move || prepare(&body, mime, limits)).await {
             Ok(ready) => ready,
             Err(e) => Err(Failed::Broken(format!("the ffmpeg thread: {e}"))),
@@ -473,7 +473,7 @@ pub(crate) async fn sample_upload(body: &[u8], mime: &str) -> Result<Vec<Vec<u8>
     let demuxer = if mime == "video/webm" { "matroska" } else { "mov" };
     let body = body.to_vec();
     let sampled = {
-        let job = JOBS.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
+        let job = crate::finish::while_here(JOBS.acquire()).await.and_then(Result::ok).ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
         crate::encoding::holding(job, move || -> Result<Vec<Vec<u8>>, Failed> {
             let scratch = Scratch::new().map_err(|e| Failed::Broken(format!("scratch dir: {e}")))?;
             let input = scratch.file("in");

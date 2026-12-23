@@ -23,6 +23,7 @@ use tokio::sync::Semaphore;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
+use crate::finish::while_here;
 use crate::{presence, profile, unique_violation, valid_name, ApiError, ApiResult, AppState};
 
 const COOKIE: &str = "login";
@@ -91,7 +92,9 @@ fn decoy_hash() -> &'static str {
 static HASHING: Semaphore = Semaphore::const_new(HASH_SLOTS);
 
 async fn hash_blocking(password: String) -> Result<String, ApiError> {
-    let slot = HASHING.acquire().await.ok();
+    let Some(slot) = while_here(HASHING.acquire()).await else {
+        return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not hash"));
+    };
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
         hash_password(&password)
@@ -109,7 +112,7 @@ enum Verdict {
 }
 
 async fn verify_blocking(password: String, hash: Option<String>) -> Verdict {
-    let slot = HASHING.acquire().await.ok();
+    let Some(slot) = while_here(HASHING.acquire()).await else { return Verdict::Wrong };
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
         match hash {

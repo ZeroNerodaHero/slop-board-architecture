@@ -363,7 +363,7 @@ pub(crate) fn combine(answers: Vec<Result<Flags, Down>>) -> Result<Flags, Down> 
 }
 
 pub(crate) async fn sample(bytes: &[u8]) -> Result<Vec<Vec<u8>>, ApiError> {
-    let turn = SAMPLING.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, IMAGE_CHECKS_DOWN))?;
+    let turn = crate::finish::while_here(SAMPLING.acquire()).await.and_then(Result::ok).ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, IMAGE_CHECKS_DOWN))?;
     let bytes = bytes.to_vec();
     let sampled = tokio::task::spawn_blocking(move || {
         let frames = crate::pictures::sample_animation(&bytes);

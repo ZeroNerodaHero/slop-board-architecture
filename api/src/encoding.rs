@@ -9,6 +9,7 @@ use futures_util::future::{BoxFuture, FutureExt, Shared, WeakShared};
 use tokio::sync::{AcquireError, Semaphore, SemaphorePermit};
 use tokio::task::JoinError;
 
+use crate::finish::while_here;
 use crate::ApiError;
 
 const AT_ONCE: usize = 2;
@@ -95,7 +96,7 @@ impl Line {
     }
 
     async fn run<T: Send + 'static>(&'static self, body: Bytes, make: impl FnOnce(&[u8]) -> T + Send + 'static) -> Result<T, ApiError> {
-        let turn = self.turn(body.len(), is_big(&body)).await?;
+        let turn = while_here(self.turn(body.len(), is_big(&body))).await.unwrap_or_else(|| Err(busy()))?;
         encode(turn, body, make).await
     }
 
@@ -104,7 +105,7 @@ impl Line {
             let aside = self.aside.acquire().await.map_err(|_| busy())?;
             Ok((self.turn(body.len(), is_big(&body)).await?, aside))
         };
-        let places = tokio::time::timeout(ASIDE_WAIT, places).await.unwrap_or_else(|_| Err(busy()))?;
+        let places = while_here(tokio::time::timeout(ASIDE_WAIT, places)).await.and_then(Result::ok).unwrap_or_else(|| Err(busy()))?;
         encode(places, body, make).await
     }
 }
@@ -201,6 +202,28 @@ pub(crate) mod tests {
         assert_eq!(places.available_permits(), 0, "the job still runs");
         go.send(()).unwrap();
         let _next = tokio::time::timeout(SOON, places.acquire()).await.expect("the place comes back").unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_upload_whose_caller_left_gives_its_waiting_place_back() {
+        use crate::finish::tests::{asked, served};
+        let line = line(1, 10);
+        let (go, first) = sent(line, KB);
+        let upload = move |body: Bytes| async move { line.run(body, |body| body.len().to_string()).await };
+        let app = axum::Router::new().route("/up", axum::routing::post(upload)).layer(axum::middleware::from_fn(crate::finish::writes));
+        let addr = served(app).await;
+        let until = |kb: usize| async move {
+            while line.waiting_kb.available_permits() != kb || line.running.available_permits() != 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(SOON, until(10)).await.expect("the first one runs");
+        let caller = asked(addr, "POST /up", 4 * KB, &[7; 4 * KB]).await;
+        tokio::time::timeout(SOON, until(6)).await.expect("the second one waits");
+        drop(caller);
+        tokio::time::timeout(SOON, until(10)).await.expect("its place comes back while the first one still runs");
+        go.send(()).unwrap();
+        assert_eq!(first.await.unwrap(), Ok(KB));
     }
 
     #[tokio::test]

@@ -297,6 +297,21 @@ token. The cookie is looked up by its sha256 in auth.rs, like every login.
 longer than MAX_FIELD_CHARS or with a control character finds nothing anyway; it is a 400
 rather than a query (postgres refuses a \0).
 
+## `api/src/finish.rs`
+
+An action that was saved always finishes, also when the caller hangs up. `writes` is the outermost layer of the api's
+router (`router` in main.rs), so every route is under it, a new one too, with nothing to add. A GET, HEAD or OPTIONS
+passes through and still ends with its caller. Any other request runs in place, and if its caller leaves first, the
+rest of it moves to a task of its own and runs to the end.
+
+- **a body cut short** is an error, never a shorter body, so half an upload is refused.
+- **a wait for a turn** that goes through `while_here` ends when the caller leaves, and its place is free at once: the
+  pictures' line (encoding.rs), video, voice message and pdf jobs, frame sampling, password hashing. A new queue in a
+  writing route wraps its wait the same way. It gives `None` then, and the caller of `while_here` must refuse, never go
+  on without the turn. A job that has its turn keeps it until it is done.
+- **a panic** ends the action where it is, as before, and holds nothing.
+- **a stop**: `main` waits up to `FINISH_LIMIT` (10s) for actions still running alone, after the last request in flight.
+
 ## `api/src/heap.rs`
 
 Every role calls `return_big_buffers` on the first line of `main`, before the tokio runtime and any other thread
