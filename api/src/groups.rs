@@ -1578,40 +1578,43 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
     if made_by_id != Some(who.id) && !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "not your channel"));
     }
-    let about = body.about.as_deref().map_or(was_about.clone(), clean_about);
-    let view = json!(ChannelView {
-        name: name.clone(),
-        about: about.clone(),
-        home,
-        can_delete: !home,
-        can_edit: true,
-        made_by: made_by.filter(|_| !home),
-        cooldown,
-        kind: kind.clone(),
-        user_limit,
-        uid: Some(uid),
-    });
+    let reworded = body.about.as_deref().map(clean_about);
+    let view = |about: String| {
+        json!(ChannelView {
+            name: name.clone(),
+            about,
+            home,
+            can_delete: !home,
+            can_edit: true,
+            made_by: made_by.filter(|_| !home),
+            cooldown,
+            kind: kind.clone(),
+            user_limit,
+            uid: Some(uid),
+        })
+    };
     let renaming = name != channel;
-    if !renaming && about == was_about {
-        return Ok(Json(view));
+    if !renaming && reworded.as_ref().is_none_or(|about| *about == was_about) {
+        return Ok(Json(view(was_about)));
     }
     let old_room = format!("{server}/{channel}");
     let new_room = format!("{server}/{name}");
     let mut tx = s.db.begin().await?;
-    let done = sqlx::query("UPDATE channels SET name = $3, about = $4 WHERE server = $1 AND name = $2 AND uid = $5")
-        .bind(&server)
-        .bind(&channel)
-        .bind(&name)
-        .bind(&about)
-        .bind(uid)
-        .execute(&mut *tx)
-        .await;
-    match done {
-        Ok(done) if done.rows_affected() == 0 => return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel")),
-        Ok(_) => {}
+    let done: Result<Option<String>, sqlx::Error> =
+        sqlx::query_scalar("UPDATE channels SET name = $3, about = COALESCE($4, about) WHERE server = $1 AND name = $2 AND uid = $5 RETURNING about")
+            .bind(&server)
+            .bind(&channel)
+            .bind(&name)
+            .bind(&reworded)
+            .bind(uid)
+            .fetch_optional(&mut *tx)
+            .await;
+    let now_about = match done {
+        Ok(Some(about)) => about,
+        Ok(None) => return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel")),
         Err(e) if crate::unique_violation(&e) => return Err(ApiError::new(StatusCode::CONFLICT, "name taken")),
         Err(e) => return Err(e.into()),
-    }
+    };
     if renaming {
         sqlx::query("UPDATE notifications SET channel = $2 WHERE kind IN ('chat', 'mention') AND channel = $1").bind(&old_room).bind(&new_room).execute(&mut *tx).await?;
         free_name(&mut tx, &s.redis, &new_room).await?;
@@ -1643,11 +1646,11 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
         log::info!("{}: renamed #{channel} in {server} to #{name}", who.name);
         tell_channel(&s, &server, &name, "channel_renamed", json!({ "channel": channel, "name": name })).await;
     }
-    if about != was_about {
+    if let Some(about) = reworded.filter(|about| *about != was_about) {
         log::info!("{}: changed the about of #{name} in {server}", who.name);
         tell_channel(&s, &server, &name, "channel_about", json!({ "channel": name, "about": about })).await;
     }
-    Ok(Json(view))
+    Ok(Json(view(now_about)))
 }
 
 async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {

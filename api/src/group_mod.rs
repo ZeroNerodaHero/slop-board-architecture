@@ -3411,6 +3411,41 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn an_about_saved_while_the_channel_is_renamed_is_kept() {
+        let k = keeps("rca").await;
+        let mut wrong = Vec::new();
+        for (i, (kind, saved, sent, want)) in
+            [("text", "new", None, "new"), ("text", "", None, ""), ("text", "new", Some("mine"), "mine"), ("text", "new", Some(""), ""), ("voice", "new", None, "new")].into_iter().enumerate()
+        {
+            let (from, to) = (format!("from{i}"), format!("to{i}"));
+            sqlx::query("INSERT INTO channels (server, name, kind, about) VALUES ($1, $2, $3, 'old')").bind(&k.group).bind(&from).bind(kind).execute(&k.db).await.unwrap();
+            let path = format!("/channels/{from}");
+            let mut rename = json!({ "name": to });
+            if let Some(about) = sent {
+                rename["about"] = json!(about);
+            }
+            let mut hold = k.db.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM channels WHERE server = $1 AND name = $2 FOR UPDATE").bind(&k.group).bind(&from).fetch_one(&mut *hold).await.unwrap();
+            let late = async {
+                k.waiting(holder, 1).await;
+                k.send("PUT", "keeper", &path, rename).await
+            };
+            let release = async {
+                k.waiting(holder, 2).await;
+                hold.commit().await.unwrap();
+            };
+            let ((one, _), (two, told), ()) = tokio::join!(k.send("PUT", "owner", &path, json!({ "about": saved })), late, release);
+            let now: Option<String> = sqlx::query_scalar("SELECT about FROM channels WHERE server = $1 AND name = $2").bind(&k.group).bind(&to).fetch_optional(&k.db).await.unwrap();
+            if (one, two, now.as_deref(), told["about"].as_str()) != (StatusCode::OK, StatusCode::OK, Some(want), Some(want)) {
+                wrong.push(format!("{kind}, about {saved:?} saved, then renamed with {sent:?}: {one} and {two}, the about is {now:?}, the rename answered {}", told["about"]));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn a_channel_that_takes_the_name_first_is_not_changed_for_the_one_that_had_it() {
         let shared = crate::auth::tests::test_db().await;
         let own = format!("rcu{}", std::process::id());
