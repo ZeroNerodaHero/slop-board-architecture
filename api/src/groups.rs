@@ -1526,6 +1526,11 @@ struct ChannelOrder {
     order: Vec<String>,
 }
 
+async fn hold_channels(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, server: &str, names: &[&str]) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT 1 FROM channels WHERE server = $1 AND name = ANY($2) ORDER BY uid FOR NO KEY UPDATE").bind(server).bind(names).execute(&mut **tx).await?;
+    Ok(())
+}
+
 async fn reorder_channels(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<ChannelOrder>, JsonRejection>) -> ApiResult {
     let who = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
@@ -1557,6 +1562,7 @@ async fn reorder_channels(State(s): State<AppState>, Path(group): Path<String>, 
     let positions: Vec<i32> = (0..order.len() as i32).collect();
     let mut tx = s.db.begin().await?;
     crate::group_mod::hold_keeps(&mut tx, &server).await?;
+    hold_channels(&mut tx, &server, &order.iter().map(String::as_str).collect::<Vec<_>>()).await?;
     sqlx::query(
         "UPDATE channels c SET position = o.position
          FROM unnest($2::text[], $3::int[]) AS o(name, position)
@@ -1647,6 +1653,9 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
     let old_room = format!("{server}/{channel}");
     let new_room = format!("{server}/{name}");
     let mut tx = s.db.begin().await?;
+    if renaming {
+        hold_channels(&mut tx, &server, &[&channel, &name]).await?;
+    }
     let done: Result<Option<String>, sqlx::Error> =
         sqlx::query_scalar("UPDATE channels SET name = $3, about = COALESCE($4, about) WHERE server = $1 AND name = $2 AND uid = $5 RETURNING about")
             .bind(&server)
@@ -2356,6 +2365,54 @@ mod tests {
         }
         std::sync::Arc::into_inner(it).unwrap().end().await;
         assert!(done.is_empty(), "{done:#?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn renaming_a_channel_and_reordering_the_channels_take_turns() {
+        use crate::auth::tests::until_waiting_on;
+        let mut wrong = Vec::new();
+        for (i, (reorder_first, to)) in [(true, "jokes"), (false, "jokes"), (true, "moved"), (false, "moved")].into_iter().enumerate() {
+            let it = std::sync::Arc::new(Inbox::new(&format!("iro{i}x")).await);
+            sqlx::query("DELETE FROM channels WHERE server = $1 AND name = 'memes'").bind(&it.group).execute(&it.s.db).await.unwrap();
+            for channel in ["jokes", "slow", "memes"] {
+                it.adds(channel).await;
+            }
+            let mut held = it.s.db.begin().await.unwrap();
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM channels WHERE server = $1 AND name = $2 FOR UPDATE").bind(&it.group).bind(if reorder_first { "slow" } else { "memes" }).fetch_one(&mut *held).await.unwrap();
+            let reorders = || {
+                let it = it.clone();
+                tokio::spawn(async move {
+                    let order = ["jokes", "slow", "memes", "general"].map(str::to_owned).to_vec();
+                    let done = reorder_channels(State(it.s.clone()), Path(it.group.clone()), it.me(), Ok(Json(ChannelOrder { order }))).await;
+                    done.map(|_| ()).map_err(|e| (e.status().as_u16(), e.message().to_owned()))
+                })
+            };
+            let renames = || {
+                let it = it.clone();
+                tokio::spawn(async move {
+                    let edit = ChannelEdit { name: Some(to.into()), about: None };
+                    let done = edit_channel(State(it.s.clone()), Path((it.group.clone(), "memes".into())), it.me(), Ok(Json(edit))).await;
+                    done.map(|_| ()).map_err(|e| (e.status().as_u16(), e.message().to_owned()))
+                })
+            };
+            let first = if reorder_first { reorders() } else { renames() };
+            until_waiting_on(&it.s.db, pid).await;
+            let first_pid: i32 = sqlx::query_scalar("SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))").bind(pid).fetch_one(&it.s.db).await.unwrap();
+            let second = if reorder_first { renames() } else { reorders() };
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), until_waiting_on(&it.s.db, first_pid)).await;
+            held.rollback().await.unwrap();
+            let (first, second) = (first.await.unwrap(), second.await.unwrap());
+            let (reordered, renamed) = if reorder_first { (first, second) } else { (second, first) };
+            let names: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 ORDER BY uid").bind(&it.group).fetch_all(&it.s.db).await.unwrap();
+            let taken = to == "jokes";
+            let answer = if taken { Err((409, "name taken".to_owned())) } else { Ok(()) };
+            if reordered != Ok(()) || renamed != answer || names.contains(&"memes".to_owned()) != taken || names.len() != 4 {
+                wrong.push(format!("reorder first {reorder_first}, to {to}: reorder {reordered:?}, rename {renamed:?}, channels {names:?}"));
+            }
+            std::sync::Arc::into_inner(it).unwrap().end().await;
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[tokio::test]

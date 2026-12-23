@@ -1228,11 +1228,15 @@ cooldown, the line waits for whichever is longer, and the owners, the channels p
 site admin wait for nobody. The channels power, and a member. → `{ cooldown }`, and a
 `channel_cooldown` fact (`channel`, `cooldown`) to every open room that sees the channel.
 
+`async fn hold_channels`: Holds the named channels' rows to the end of the transaction, in uid order, so two writers of several
+channels never wait for each other. `FOR NO KEY UPDATE`, so a mention does not wait for a new order.
+
 `async fn reorder_channels`: `PUT /api/groups/:group/channels` `{ order: [name, …] }`: the channels in this order, from
 the top. The channels power, and a member. Every name must be a channel of the server, once;
 a channel not named (one added since the page read the list) keeps its place after the
 named ones. The group's row is held first (`hold_keeps`), so two orders sent at once take turns and the
-later one stands. → `{ order }`, the whole list as it now stands; the `channel_order` fact carries
+later one stands. Then the channels' rows, all of them in uid order before the first is written (`hold_channels`), so a rename at the
+same time waits or is waited for. → `{ order }`, the whole list as it now stands; the `channel_order` fact carries
 the channels each person sees (`tell_order`). 400 for a name that is not a channel or a name twice, 403 without the power.
 
 `async fn edit_channel`: `PUT /api/groups/:group/channels/:channel` `{ name?, about? }`: the channel is called `name`
@@ -1244,7 +1248,9 @@ follows it in one transaction: the row, the mutes, pins and voice stays on it (t
 keys cascade), the inbox rows for its lines (`notifications.channel`) and the lines kept for
 search with their reactions and link cards (`move_rows`); the chat's stream in redis is renamed before the commit,
 so the history reads on, and a rename that cannot move it changes nothing. What the new name was used for before is
-set aside first (`free_name`). The row is changed by its uid as well as its name, so a different channel
+set aside first (`free_name`). A rename holds the row of the channel, and of one that has the new name,
+in uid order first (`hold_channels`), as a new order does with every row it writes, so the two take turns. It does not hold the group's
+row: moving the lines can take seconds. The row is changed by its uid as well as its name, so a different channel
 that takes the name in between is left alone: 404 `no such channel`. Only what was sent is written: an `about` left
 out stays as the row has it when the rename lands, one another caller just saved too, and an empty one clears it. A change goes through even when the caller hangs up. Then whoever sits in a voice one is seated under the new name. → the channel as the room
 lists it; a `channel_renamed` fact (`channel` the old name, `name` the new) when the name
