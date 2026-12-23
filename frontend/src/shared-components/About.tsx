@@ -2,7 +2,7 @@ import { useAtomValue } from 'jotai';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
-import { type AboutDesk, type DeskHold, openDesk } from '@/infra/about-desk';
+import { type AboutDesk, type DeskHold, draftWaits, openDesk } from '@/infra/about-desk';
 import { api } from '@/infra/api';
 import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
 import { Button } from '@/shared-components/Button';
@@ -92,10 +92,9 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
   useEffect(() => {
     if (!edit || editing) return;
     let live = true;
-    api
-      .aboutDraft(name)
-      .then((d) => {
-        if (live) onPending?.(Boolean(d.changed));
+    draftWaits(name)
+      .then((waits) => {
+        if (live) onPending?.(waits);
       })
       .catch(() => undefined);
     return () => {

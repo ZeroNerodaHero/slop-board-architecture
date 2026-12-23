@@ -8,7 +8,7 @@ import ts from 'typescript';
 
 import type { AboutBlock } from '../src/infra/about-blocks.ts';
 
-const BAR = 'import { createElement } from "react"; const bar = ({ editing, onEdit, startRef, endRef, noteRef }) => { globalThis.seen.edit = onEdit; return editing ? [createElement("div", { key: 1, ref: startRef }), createElement("div", { key: 2, ref: endRef }), createElement("div", { key: 3, ref: noteRef })] : null };';
+const BAR = 'import { createElement } from "react"; const bar = ({ editing, pending, onEdit, startRef, endRef, noteRef }) => { Object.assign(globalThis.seen, { edit: onEdit, pending }); return editing ? [createElement("div", { key: 1, ref: startRef }), createElement("div", { key: 2, ref: endRef }), createElement("div", { key: 3, ref: noteRef })] : null };';
 const STUBS: Record<string, string> = {
   'profile/PhoneProfile.tsx': 'export const PhoneProfileLoading = () => null; export const ProfileEmpty = () => null; export const PhoneProfile = ({ children }) => children;',
   'profile/PhoneProfileBar.tsx': `${BAR} export const PhoneProfileBar = bar;`,
@@ -45,7 +45,7 @@ registerHooks({
 await import('./alias.ts');
 
 type Button = { disabled: boolean; 'aria-busy': boolean; onClick: (e: unknown) => void };
-const seen = { phone: true, page: '', notice: '', edit: () => undefined as void, button: null as Button | null };
+const seen = { phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null };
 const nothing = () => undefined;
 const turns = new Set<() => void>();
 const disk = new Map<string, string>();
@@ -126,6 +126,7 @@ const block = (id: string, row: number) =>
 const doc = (...ids: string[]): Doc => ({ cols: 16, blocks: ids.map((id, i) => block(id, 1 + i * 2)) });
 let live = doc('old');
 let draft: Doc | null = null;
+let saves: (() => void)[] | null = null;
 let publishes: ((works: boolean) => void)[] = [];
 const says = (body: unknown, status = 200) => Response.json(body, { status });
 const pageOf = (d: Doc) => ({ ...d, avatar: null, joined: null, followers: 1, socials: { layout: 'row', size: 'medium', links: [] } });
@@ -141,6 +142,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     draft = null;
     return says({ ...pageOf(live), changed: false });
   }
+  if (method === 'PUT' && saves) await new Promise<void>((go) => saves?.push(go));
   if (method === 'PUT') draft = JSON.parse(String(init?.body)) as Doc;
   if (method === 'PUT' || pathname.endsWith('/draft')) return says({ ...pageOf(draft ?? live), changed: draft !== null });
   if (pathname.endsWith('/about-blocks')) return says(pageOf(live));
@@ -155,8 +157,17 @@ const { createRoot } = await import('react-dom/client');
 const { MemoryRouter, Route, Routes } = await import('react-router-dom');
 const { meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
 const { store } = await import('../src/infra/store.ts');
+const { AboutDesk } = await import('../src/infra/about-desk.ts');
 const { ProfilePage } = await import('../src/app/profile/ProfilePage.tsx');
 await import('../src/shared-components/about/AboutEditor.tsx');
+
+let desk: InstanceType<typeof AboutDesk>;
+AboutDesk.prototype.open = new Proxy(AboutDesk.prototype.open, {
+  apply: (open, on: typeof desk, args: Parameters<typeof open>) => {
+    desk = on;
+    return open.apply(on, args);
+  }
+});
 
 const settle = async () => {
   for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done));
@@ -202,13 +213,17 @@ beforeEach(() => {
   live = doc('old');
   draft = null;
   publishes = [];
+  saves = null;
   disk.clear();
-  Object.assign(seen, { page: '', notice: '', button: null });
+  Object.assign(seen, { page: '', notice: '', pending: false, button: null });
   store.set(meAtom, 'ann');
   store.set(myIdAtom, 'id-ann');
 });
 afterEach(async () => {
   cleanups.splice(0).forEach((run) => run());
+  publishes.splice(0).forEach((done) => done(false));
+  saves?.forEach((go) => go());
+  saves = null;
   await settle();
 });
 after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref());
@@ -260,6 +275,31 @@ for (const [way, phone] of [
     assert.equal(publishes.length, 0);
     assert.equal(seen.page, 'new');
   });
+
+  for (const turned of [false, true]) {
+    test(`${way}: an edit made while publish runs ${turned ? 'after a turn ' : ''}stays a draft and the profile says so`, async () => {
+      await publishing(phone);
+      if (turned) await turn();
+      desk.remember(true);
+      desk.edit(doc('new', 'more').blocks, 16, true);
+      await new Promise((done) => setTimeout(done, 5));
+      await settle();
+      const line: (() => void)[] = [];
+      saves = line;
+      await answer(true);
+      await shows('new');
+      assert.equal(seen.pending, true);
+      await until(() => line.length === 1, 'the edit is sent');
+      assert.equal(seen.pending, true);
+      saves = null;
+      line[0]!();
+      await settle();
+      assert.deepEqual([seen.page, seen.pending], ['new', true]);
+      assert.deepEqual(draft?.blocks.map((b) => b.id), ['new', 'more']);
+      await edit();
+      assert.deepEqual(desk.latest.current.map((b) => b.id), ['new', 'more']);
+    });
+  }
 
   for (const next of [null, 'bob']) {
     test(`${way}: ${next ? 'another account' : 'nobody'} signed in by the answer sees only the published page`, async () => {

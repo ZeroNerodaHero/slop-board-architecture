@@ -25,6 +25,7 @@ const KEPT_ID_WAIT_MS = 15_000;
 export const QUIET_MS = 30_000;
 const LOOK_MS = 1000;
 const LAND_TRIES = 5;
+const NO_ANSWER = 'TimeoutError';
 
 let keptAlive = 0;
 const lines = new Map<string, Promise<boolean>>();
@@ -79,6 +80,10 @@ export function foundIn(edit: Pick<KeptEdit, 'blocks' | 'cols' | 'base' | 'sent'
   const pubKnown = edit.pubs.length > 0 ? edit.pubs.includes(printOf(live)) : draft.changed === true;
   return pubKnown && (now === edit.base || edit.sent.includes(now)) ? 'ours' : 'newer';
 }
+
+const sizeOf = (list: AboutBlock[]) => new Blob([JSON.stringify(list)]).size + 100;
+
+const timeFor = (size: number) => SAVE_GIVE_UP_MS + Math.ceil(size / SLOWEST_BYTES_PER_MS);
 
 const loggedOut = () => lastLogin().split(' ')[1];
 
@@ -228,11 +233,11 @@ export class AboutDesk {
 
   private async write(blocks: AboutBlock[], cols: number): Promise<AboutPage> {
     const list = blocks.map(wireBlock);
-    const size = new Blob([JSON.stringify(list)]).size + 100;
+    const size = sizeOf(list);
     const alive = keptAlive + size <= KEEPALIVE_MAX;
     if (alive) keptAlive += size;
     try {
-      return await api.saveAboutDraft(this.name, list, cols, this.pcols, { keepalive: alive, cache: 'no-store', timeoutMs: SAVE_GIVE_UP_MS + Math.ceil(size / SLOWEST_BYTES_PER_MS) });
+      return await api.saveAboutDraft(this.name, list, cols, this.pcols, { keepalive: alive, cache: 'no-store', timeoutMs: timeFor(size) });
     } finally {
       if (alive) keptAlive -= size;
     }
@@ -263,7 +268,12 @@ export class AboutDesk {
     const go = async (): Promise<boolean> => {
       if (before && this.last !== run) return false;
       try {
-        if ((check || (before && this.unsaved)) && !(await this.clear())) throw new Error('newer');
+        if (before && !(this.away ? this.own() : this.mine())) {
+          this.dirty = true;
+          this.setAside();
+          return false;
+        }
+        if ((check || (before && (this.unsaved || this.away))) && !(await this.clear())) throw new Error('newer');
         const page = await this.wire(blocks, cols);
         this.took(page, printOf({ blocks, cols }), this.latest.current === blocks && this.latestCols.current === cols);
         if (!again) this.watch?.saved();
@@ -310,13 +320,17 @@ export class AboutDesk {
     return saved;
   }
 
-  async goLive(send: (screen: Snap) => Promise<AboutPage>): Promise<AboutPage> {
+  async goLive(send: (screen: Snap, timeoutMs: number) => Promise<AboutPage>): Promise<AboutPage> {
     const { base } = this;
     this.pubs = [...this.pubs, base];
     try {
-      const page = await send(this.now());
+      const screen = this.now();
+      const answer = send(screen, timeFor(sizeOf(screen.blocks.map(wireBlock))));
+      this.join(answer);
+      const page = await answer;
       this.pubs = [base, printOf(page)];
       this.live = page;
+      this.leave();
       return page;
     } catch (err) {
       api.aboutBlocks(this.name).then(
@@ -326,7 +340,7 @@ export class AboutDesk {
         },
         () => undefined
       );
-      throw err;
+      throw err instanceof Error && err.name === NO_ANSWER ? new Error('no answer') : err;
     }
   }
 
@@ -425,6 +439,10 @@ export class AboutDesk {
     return true;
   }
 
+  waits(): boolean {
+    return this.own() && !this.passed && (this.sending || this.unsaved);
+  }
+
   private leave(): void {
     if (!this.mine()) return this.setAside();
     if (this.dirty || (this.unsaved && !this.sending)) void this.put(this.unsaved || this.away);
@@ -439,11 +457,11 @@ export class AboutDesk {
   }
 
   private ahead(): void {
-    const sent = this.wire(this.latest.current, this.latestCols.current).then(
-      () => true,
-      () => false
-    );
-    const line = Promise.all([lines.get(this.name), sent]).then(() => {
+    this.join(this.wire(this.latest.current, this.latestCols.current));
+  }
+
+  private join(sent: Promise<AboutPage>): void {
+    const line = Promise.all([lines.get(this.name), sent.catch(() => null)]).then(() => {
       if (lines.get(this.name) === line) lines.delete(this.name);
       return true;
     });
@@ -510,6 +528,12 @@ export function deskHold(): DeskHold {
 }
 
 const lineDone = (name: string) => Promise.race([lines.get(name), new Promise((done) => setTimeout(done, LINE_WAIT_MS))]);
+
+export async function draftWaits(name: string): Promise<boolean> {
+  if (lines.has(name)) await lineDone(name);
+  const { changed } = await api.aboutDraft(name);
+  return Boolean(changed) || newest.get(name)?.waits() === true;
+}
 
 export function openDesk(name: string, wanted?: () => boolean): Promise<AboutDesk> {
   const read = readDesk(name, wanted);

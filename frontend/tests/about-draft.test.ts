@@ -9,7 +9,7 @@ const editor = read('shared-components/about/AboutEditor.tsx');
 
 test('the draft card row is gone', () => {
   assert.doesNotMatch(about, /about-draft-bar|about-draft-edit|draft not published|draftBar/);
-  assert.match(about, /onPending\?\.\(Boolean\(d\.changed\)\)/);
+  assert.match(about, /draftWaits\(name\)[\s\S]*onPending\?\.\(waits\)/);
   assert.match(about, /onPending\?\.\(left\)/);
 });
 

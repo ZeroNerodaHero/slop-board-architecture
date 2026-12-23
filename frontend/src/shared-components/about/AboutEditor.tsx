@@ -471,14 +471,14 @@ export function AboutEditor({
       },
       changed: () => desk.changed,
       publish: async () => {
-        const page = await desk.goLive((screen) => api.publishAbout(name, screen.blocks.map(wireBlock), screen.cols, keptPcols));
+        const page = await desk.goLive((screen, timeoutMs) => api.publishAbout(name, screen.blocks.map(wireBlock), screen.cols, keptPcols, timeoutMs));
         published.current = page;
         return page;
       },
       live: published.current
     });
     if (out.close) {
-      onClose(out.live, out.draft === true);
+      onClose(out.live, out.draft === true || desk.waits());
       return;
     }
     desk.stop(out.status);

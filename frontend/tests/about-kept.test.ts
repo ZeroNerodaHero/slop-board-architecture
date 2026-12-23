@@ -38,7 +38,8 @@ let cookie: { id: string | null; name: string | null } = ANN;
 let live: Doc;
 let draft: Doc | null;
 let save: 'ok' | 'fail' | 'lost' | 'cut' | 'hang' = 'ok';
-let publish: 'ok' | 'fail' = 'ok';
+let publish: 'ok' | 'fail' | 'hang' = 'ok';
+let stalled: (() => void)[] | null = null;
 let calls: Call[] = [];
 let held: (() => void)[] | null = null;
 let onPublish: (() => void) | null = null;
@@ -63,6 +64,8 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (!url.startsWith('/api/users/')) return says({});
   calls.push({ method, url, keepalive: init?.keepalive === true, blocks: idsOf(body) ?? [] });
   if (url.endsWith('/publish')) {
+    if (publish === 'hang') return new Promise((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal?.reason)));
+    if (stalled) await new Promise<void>((go) => stalled?.push(go));
     if (publish === 'fail') return says({ error: 'no' }, 500);
     onPublish?.();
     live = body ? { cols: body.cols, blocks: body.blocks } : (draft ?? live);
@@ -142,6 +145,7 @@ beforeEach(() => {
   draft = null;
   save = 'ok';
   publish = 'ok';
+  stalled = null;
   calls = [];
   held = null;
   onPublish = null;
@@ -1001,7 +1005,7 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
   const { api } = await import('../src/infra/api.ts');
   const text = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutEditor.tsx'), 'utf8');
   const part = (name: string) => text.match(new RegExp(`  const ${name} = async \\([^)]*\\) => \\{\\n[\\s\\S]*?\\n {2}\\};`))?.[0] ?? '';
-  const seen = { closed: null as AboutPage | null, status: '' };
+  const seen = { closed: null as AboutPage | null, draft: false, status: '' };
   const world = {
     desk,
     finish,
@@ -1013,7 +1017,7 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
     keptPcols: desk.pcols,
     unsaved: desk.unsaved,
     published: { current: null },
-    onClose: (page: AboutPage | null) => (seen.closed = page)
+    onClose: (page: AboutPage | null, left: boolean) => Object.assign(seen, { closed: page, draft: left })
   };
   const stop = desk.stop.bind(desk);
   desk.stop = (why) => {
@@ -1144,4 +1148,200 @@ test('the code that keeps edits has no way to publish', () => {
     assert.doesNotMatch(text, /publish/i, file);
     assert.doesNotMatch(text, /\bfetch\(|sendBeacon|\brequest\(/, file);
   }
+});
+
+async function editedWhilePublishing() {
+  const tab = await openTab();
+  const e = await tab.edit();
+  e.set(true, 'a', 'ready');
+  await wait(5);
+  await settle();
+  const line: (() => void)[] = [];
+  stalled = line;
+  calls = [];
+  const pressed = pressPublish(e.desk);
+  await settle();
+  assert.equal(calls.filter((c) => c.url.endsWith('/publish')).length, 1);
+  calls = [];
+  e.set(true, 'a', 'ready', 'more');
+  await wait(5);
+  await settle();
+  const answer = async () => {
+    stalled = null;
+    line.forEach((go) => go());
+    const seen = await pressed;
+    await settle();
+    return seen;
+  };
+  return { tab, e, answer };
+}
+
+test('an edit made while publish runs is saved after it and kept on the device until then', async () => {
+  const { e, answer } = await editedWhilePublishing();
+  assert.equal(puts().length, 0);
+  assert.deepEqual(keptIds()[0]?.[1], ['a', 'ready', 'more']);
+  const seen = await answer();
+  assert.deepEqual([idsOf(live), idsOf(draft)], [['a', 'ready'], ['a', 'ready', 'more']]);
+  assert.equal(seen.draft, true);
+  assert.equal(puts().length, 1);
+  assert.deepEqual(keptIds(), []);
+  e.close();
+});
+
+test('an edit still in its wait when publish is answered is saved and said', async () => {
+  const { e, answer } = await editedWhilePublishing();
+  e.set(false, 'a', 'ready', 'last');
+  const seen = await answer();
+  assert.deepEqual([idsOf(live), idsOf(draft)], [['a', 'ready'], ['a', 'ready', 'last']]);
+  assert.equal(seen.draft, true);
+  assert.deepEqual(keptIds(), []);
+  e.close();
+});
+
+test('a publish with no edit since says no draft', async () => {
+  const e = await (await openTab()).edit();
+  e.set(true, 'a', 'ready');
+  const seen = await pressPublish(e.desk);
+  assert.deepEqual([idsOf(live), idsOf(draft), seen.draft], [['a', 'ready'], null, false]);
+});
+
+test('an edit made while publish runs is saved when the publish fails, and publish works again', async () => {
+  const { e, answer } = await editedWhilePublishing();
+  publish = 'fail';
+  const seen = await answer();
+  assert.deepEqual([seen.closed, seen.status], [null, 'not published: no']);
+  assert.deepEqual([idsOf(live), idsOf(draft)], [['a'], ['a', 'ready', 'more']]);
+  assert.deepEqual([e.desk.unsaved, e.desk.sending, keptIds().length], [false, false, 0]);
+  publish = 'ok';
+  await pressPublish(e.desk);
+  assert.deepEqual(idsOf(live), ['a', 'ready', 'more']);
+});
+
+test('a publish that never answers ends after its time and the edit is saved', () =>
+  hung(60, async () => {
+    const e = await (await openTab()).edit();
+    e.set(true, 'a', 'ready');
+    await wait(5);
+    publish = 'hang';
+    calls = [];
+    const pressed = pressPublish(e.desk);
+    await settle();
+    e.set(true, 'a', 'ready', 'more');
+    await wait(5);
+    assert.deepEqual([idsOf(draft), keptIds().length], [['a', 'ready'], 1]);
+    const seen = await pressed;
+    await settle();
+    assert.equal(seen.status, 'not published: no answer');
+    assert.deepEqual([idsOf(draft), keptIds().length], [['a', 'ready', 'more'], 0]);
+  }));
+
+test('leaving or hiding the page while publish runs does not lose the edit', async () => {
+  for (const way of ['leave', 'hide'] as const) {
+    live = doc('a');
+    draft = null;
+    const { tab, e, answer } = await editedWhilePublishing();
+    if (way === 'leave') e.close();
+    else await tab.hide();
+    await settle();
+    assert.equal(keptIds().length, 1, way);
+    await answer();
+    assert.deepEqual([idsOf(live), idsOf(draft)], [['a', 'ready'], ['a', 'ready', 'more']], way);
+    assert.deepEqual(keptIds(), [], way);
+  }
+});
+
+test('an edit whose page closed while publish ran is put back on the next visit', async () => {
+  await editedWhilePublishing();
+  live = draft!;
+  draft = null;
+  const back = await (await openTab()).edit();
+  assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'ready', 'more']);
+  assert.deepEqual([idsOf(live), idsOf(draft)], [['a', 'ready'], ['a', 'ready', 'more']]);
+});
+
+test('an edit waiting for publish is not sent once somebody else is signed in', async () => {
+  for (const next of [null, BOB]) {
+    live = doc('a');
+    draft = null;
+    const { tab, answer } = await editedWhilePublishing();
+    await tab.auth.logout();
+    if (next) {
+      cookie = next;
+      await tab.auth.reloadMe();
+    }
+    await answer();
+    assert.equal(puts().length, 0);
+    assert.deepEqual(keptIds(), []);
+  }
+});
+
+for (const [how, end] of Object.entries(loginEnds)) {
+  for (const back of ['before', 'after'] as const) {
+    test(`an edit waiting for publish when the login ${how} is ${how.includes('pressed') ? 'dropped' : 'put back'}, the login back ${back} the answer`, async () => {
+      const { tab, e, answer } = await editedWhilePublishing();
+      await end(tab);
+      e.close();
+      await settle();
+      const login = async () => {
+        cookie = ANN;
+        await tab.auth.login('ann', 'password');
+        await settle();
+      };
+      if (back === 'before') await login();
+      await answer();
+      if (back === 'after') await login();
+      await tab.hide();
+      const pressed = how.includes('pressed');
+      if (pressed) assert.equal(puts().length, 0);
+      const next = await tab.edit();
+      assert.deepEqual(next.desk.latest.current.map((b) => b.id), pressed ? ['a', 'ready'] : ['a', 'ready', 'more']);
+      assert.deepEqual(idsOf(draft), pressed ? null : ['a', 'ready', 'more']);
+      assert.deepEqual(keptIds(), []);
+    });
+  }
+}
+
+test('an edit left waiting for publish never goes over a draft saved elsewhere since', async () => {
+  const { tab, e, answer } = await editedWhilePublishing();
+  tab.auth.forgetMe();
+  e.close();
+  await settle();
+  await tab.auth.login('ann', 'password');
+  await settle();
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/draft')) draft = doc('a', 'theirs');
+    return real(url, init);
+  }) as typeof fetch;
+  await answer();
+  globalThis.fetch = real;
+  assert.equal(puts().length, 0);
+  assert.deepEqual(idsOf(draft), ['a', 'theirs']);
+});
+
+test('an edit waiting for publish that the device could not store is sent once the login is back', async () => {
+  full = true;
+  const { tab, e, answer } = await editedWhilePublishing();
+  tab.auth.forgetMe();
+  e.close();
+  await answer();
+  assert.equal(puts().length, 0);
+  await tab.auth.login('ann', 'password');
+  await settle();
+  await tab.hide();
+  assert.deepEqual(idsOf(draft), ['a', 'ready', 'more']);
+});
+
+test('a draft waits while its save runs or has failed, and not once it is published', async () => {
+  const { tab, e, answer } = await editedWhilePublishing();
+  save = 'fail';
+  await answer();
+  assert.equal(e.desk.unsaved, true);
+  assert.equal(await tab.desks.draftWaits('ann'), true);
+  save = 'ok';
+  assert.equal(await e.desk.flush(), true);
+  assert.equal(await tab.desks.draftWaits('ann'), true);
+  e.close();
+  await pressPublish((await tab.edit()).desk);
+  assert.equal(await tab.desks.draftWaits('ann'), false);
 });
