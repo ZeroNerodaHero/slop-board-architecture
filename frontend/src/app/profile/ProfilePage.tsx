@@ -89,7 +89,17 @@ function Loaded({
   const mobile = useIsMobile();
   if (!mine && shownBlocks(page.blocks, page.socials.links.length).length === 0) return mobile ? <ProfileEmpty /> : <Nothing name={name} avatar={page.avatar} />;
   return (
-    <About name={name} start={page} edit={mine} editing={mine && editing} onEditing={setEditing} onPending={setPending} onPage={onPage} id={`profile-${name}`} />
+    <About
+      name={name}
+      start={page}
+      edit={mine}
+      editing={mine && editing}
+      onEditing={setEditing}
+      onPending={setPending}
+      onPage={onPage}
+      id={`profile-${name}`}
+      hideSocials={mobile && !mine}
+    />
   );
 }
 
