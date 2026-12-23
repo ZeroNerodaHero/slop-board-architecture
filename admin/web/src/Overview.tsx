@@ -4,13 +4,14 @@ import { ApiError, getOverview, type Overview as Data, type Range } from './api'
 import { Chart, type ChartKind, NoHistory } from './Chart';
 import { cn } from './cn';
 import { Module, ModuleGrid } from './Grid';
+import { readSaved, save } from './saved';
 import { Button, ConfirmDialog, Segmented } from './ui';
 
 const RANGE_KEY = 'admin.range';
 const RANGES: Range[] = ['24h', '7d', '30d'];
 
 function savedRange(): Range {
-  const r = localStorage.getItem(RANGE_KEY);
+  const r = readSaved(RANGE_KEY);
   return r === '24h' || r === '7d' || r === '30d' ? r : '7d';
 }
 
@@ -125,7 +126,7 @@ export function Overview({ onRefused, hidden }: { onRefused: () => void; hidden?
   }, [range, tries, hidden, onRefused]);
 
   const pick = (r: Range) => {
-    localStorage.setItem(RANGE_KEY, r);
+    save(RANGE_KEY, r);
     setRange(r);
   };
 
