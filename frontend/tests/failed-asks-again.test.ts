@@ -67,22 +67,42 @@ const FAILURES: [string, () => Response][] = [
   ['a 429', () => says(429, { error: 'slow down', retry_after: 1 })]
 ]
 const friendOf = (name: string) => ({ name, verified: true, avatar: null, bio: '', presence: 'online', followed_at: '2026-11-02T00:00:00Z', mutual: true })
-const FRIEND_OF: Record<string, string> = { ann: 'cat', bob: 'dan' }
+let friendsOf: Record<string, string[]> = {}
 
 let who: string | null = 'ann'
 let failure: (() => Response) | null = null
 let line: (() => void)[] | null = null
 let asks: { path: string; at: number }[] = []
-globalThis.fetch = (async (input: string) => {
+let postLine: (() => void)[] | null = null
+AbortSignal.timeout = (ms) => {
+  const cutOff = new AbortController()
+  setTimeout(() => cutOff.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms)
+  return cutOff.signal
+}
+globalThis.fetch = (async (input: string, init?: RequestInit) => {
   const path = String(input)
-  if (!/^\/api\/(following|search)/.test(path)) return says(200, path === '/api/dms' ? [] : {})
+  const [, name, act] = path.match(/^\/api\/users\/(\w+)\/(follow|unfollow)$/) ?? []
+  if (name && who) {
+    const rest = friendsOf[who]!.filter((friend) => friend !== name)
+    friendsOf[who] = act === 'follow' ? [...rest, name] : rest
+    const waiting = postLine
+    if (waiting) await new Promise<void>((go) => waiting.push(go))
+    return says(200, null)
+  }
+  if (!/^\/api\/(following|search)/.test(path)) return says(200, path === '/api/dms' ? [] : path === '/api/me' ? { name: who } : {})
   asks.push({ path, at: Date.now() })
   const me = who
+  const list = me && friendsOf[me]!.map(friendOf)
   const failed = failure
   const waiting = line
-  if (waiting) await new Promise<void>((go) => waiting.push(go))
+  if (waiting) {
+    await new Promise<void>((go, stop) => {
+      waiting.push(go)
+      init?.signal?.addEventListener('abort', () => stop(init.signal!.reason))
+    })
+  }
   if (failed) return failed()
-  if (path === '/api/following') return me ? says(200, [friendOf(FRIEND_OF[me]!)]) : says(401, { error: 'log in' })
+  if (path === '/api/following') return list ? says(200, list) : says(401, { error: 'log in' })
   return says(200, path.endsWith('q=cat') ? [{ ...friendOf('cat'), following: true }] : [])
 }) as typeof fetch
 
@@ -95,11 +115,12 @@ const { MemoryRouter } = await import('react-router-dom')
 const { QueryClientProvider } = await import('@tanstack/react-query')
 const { startEvents } = await import('../src/infra/events.ts')
 const { meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { followingAtom, followingFailedAtom, forgetFollowing, loadFollowing, searchResultsAtom, setSearchQuery } = await import('../src/infra/atoms/follow-atoms.ts')
+const { follow, followingAtom, followingFailedAtom, forgetFollowing, loadFollowing, searchResultsAtom, setSearchQuery, unfollow } = await import('../src/infra/atoms/follow-atoms.ts')
 const { tellLogin } = await import('../src/infra/login-mark.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 const { PhoneProfile } = await import('../src/app/profile/PhoneProfile.tsx')
+const { FollowButton } = await import('../src/shared-components/FollowButton.tsx')
 const { Results } = await import('../src/shared-components/Friends.tsx')
 
 const settle = async () => {
@@ -137,6 +158,7 @@ const drawn = (part: Parameters<typeof createElement>[0], props: object) =>
 const PROFILE = { name: 'cat', mine: false, editing: false, peek: { card: undefined, presence: undefined, failed: false, gone: false, retry: nothing }, children: null }
 const profile = () => renderToStaticMarkup(drawn(PhoneProfile as never, PROFILE))
 const results = () => renderToStaticMarkup(drawn(Results as never, { side: 'left', open: true, onPick: nothing, gap: 4 }))
+const pressed = (name: string) => /data-following="true"/.test(renderToStaticMarkup(drawn(FollowButton as never, { id: 'press', name })))
 const buttonOf = (html: string, id: string) => html.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`))?.[0]
 
 mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 })
@@ -145,8 +167,10 @@ link(true)
 
 beforeEach(() => {
   who = 'ann'
+  friendsOf = { ann: ['cat'], bob: ['dan'] }
   failure = null
   line = null
+  postLine = null
   page.visibilityState = 'visible'
   store.set(viewerUnsureAtom, false)
   store.set(meAtom, 'ann')
@@ -439,3 +463,155 @@ test('a doubt about the login that ends well asks again', async () => {
   await pass(100)
   assert.deepEqual(friends(), ['cat'])
 })
+
+for (const [what, start] of [
+  [
+    'failed',
+    async () => {
+      failure = down
+      await loadFollowing()
+    }
+  ],
+  [
+    'still running',
+    async () => {
+      hold()
+      void loadFollowing()
+      await settle()
+    }
+  ]
+] as const) {
+  test(`following and unfollowing with the list ${what} keeps the list unknown and the button right`, async () => {
+    await start()
+    assert.equal(await follow('eve'), true)
+    await settle()
+    assert.equal(friends(), undefined)
+    assert.equal(pressed('eve'), true)
+    assert.equal(pressed('cat'), false)
+    assert.doesNotMatch(profile(), /add friend/)
+    assert.equal(await unfollow('eve'), true)
+    await settle()
+    assert.equal(friends(), undefined)
+    assert.equal(pressed('eve'), false)
+    assert.doesNotMatch(profile(), /add friend/)
+    await follow('eve')
+    failure = null
+    line = null
+    await pass(15_000)
+    assert.deepEqual(friends(), ['cat', 'eve'])
+    assert.equal(pressed('eve'), true)
+    assert.match(profile(), /friends ✓/)
+  })
+}
+
+test('a follow pressed while the list was unknown is not shown to the next account', async () => {
+  failure = down
+  await loadFollowing()
+  await follow('eve')
+  become('bob')
+  await settle()
+  assert.equal(pressed('eve'), false)
+})
+
+test('a follow answered after the account changed does not touch the list of the next account', async () => {
+  await loadFollowing()
+  const posts = (postLine = [] as (() => void)[])
+  const following = follow('eve')
+  await settle()
+  become('bob')
+  await settle()
+  for (const go of posts) go()
+  await following
+  assert.deepEqual(friends(), ['dan'])
+})
+
+for (const [what, act, sees] of [
+  ['a follow', () => follow('eve'), ['cat', 'eve']],
+  ['an unfollow', () => unfollow('cat'), []]
+] as const) {
+  test(`a list asked for before ${what} does not undo it, and a newer ask follows`, async () => {
+    await loadFollowing()
+    const old = hold()
+    void loadFollowing()
+    await settle()
+    const newer = hold()
+    await act()
+    await settle()
+    assert.deepEqual(friends(), sees)
+    for (const go of old) go()
+    await settle()
+    assert.deepEqual(friends(), sees)
+    assert.equal(asks.length, 3)
+    await release(newer)
+    assert.deepEqual(friends(), sees)
+    await pass(60_000)
+    assert.equal(asks.length, 3)
+  })
+
+  test(`a list asked for while ${what} was on its way does not undo it`, async () => {
+    await loadFollowing()
+    friendsOf.ann = ['cat']
+    const posts = (postLine = [] as (() => void)[])
+    const acting = act()
+    await settle()
+    friendsOf.ann = ['cat']
+    const old = hold()
+    void loadFollowing()
+    await settle()
+    friendsOf.ann = [...sees]
+    line = null
+    for (const go of posts) go()
+    await acting
+    await release(old)
+    assert.deepEqual(friends(), sees)
+  })
+}
+
+test('an unfollow with no ask running makes none', async () => {
+  await loadFollowing()
+  await unfollow('cat')
+  await pass(60_000)
+  assert.deepEqual(friends(), [])
+  assert.equal(asks.length, 1)
+})
+
+test('a list of friends that never answers counts as a miss and is asked for again', async () => {
+  hold()
+  void loadFollowing()
+  await pass(9_000)
+  assert.equal(asks.length, 1)
+  assert.equal(store.get(followingFailedAtom), false)
+  line = null
+  await pass(5_000)
+  assert.equal(asks.length, 2)
+  assert.deepEqual(friends(), ['cat'])
+  assert.match(profile(), /friends ✓/)
+})
+
+test('a search that never answers counts as a miss and is asked for again', async () => {
+  hold()
+  setSearchQuery('cat')
+  await pass(9_000)
+  assert.equal(asks.length, 1)
+  line = null
+  await pass(5_000)
+  assert.equal(asks.length, 2)
+  assert.match(results(), /id="result-cat"/)
+})
+
+for (const [what, start] of [
+  ['the list of friends', () => void loadFollowing()],
+  ['a search', () => setSearchQuery('cat')]
+] as const) {
+  test(`${what} on a dead connection is asked for five times, then left alone until it is back`, async () => {
+    hold()
+    start()
+    await pass(120_000)
+    assert.equal(asks.length, 5)
+    line = null
+    link(false)
+    link(true)
+    await pass(100)
+    assert.equal(asks.length, 6)
+  })
+}
