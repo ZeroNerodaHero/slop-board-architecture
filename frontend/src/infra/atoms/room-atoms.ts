@@ -271,6 +271,17 @@ function hearRename(room: GroupRoom, from: string, to: string): void {
   else if (has(to) && loads.size === 0) void loadRoom();
 }
 
+const reads = (room: GroupRoom): boolean => room.public !== false || room.mine || !!room.admin;
+
+function awaitLines(room: GroupRoom): void {
+  findServerChat(room.name)?.awaitChannels((room.channels ?? []).filter((c) => !isVoice(c)).map((c) => c.name));
+}
+
+function pickUpLines(server: string): void {
+  findServerChat(server)?.pickUp();
+  void loadLines();
+}
+
 const loads = new Set<{ heard: GroupChange[]; crossed: boolean }>();
 
 async function loadRoom(): Promise<void> {
@@ -290,6 +301,10 @@ async function loadRoom(): Promise<void> {
     const before = store.get(roomAtom);
     rosterAsk++;
     store.set(rosterMoreAtom, 'idle');
+    const joined = before?.name === server && room.public === false && room.mine && !before.mine;
+    const opened = before?.name === server && !reads(before) && reads(room);
+    const again = (joined || opened) && !room.shield;
+    if (again) awaitLines(room);
     store.set(roomAtom, room);
     store.set(roomErrorAtom, '');
     const me = store.get(meAtom);
@@ -297,7 +312,8 @@ async function loadRoom(): Promise<void> {
     const remade = findServerChat(server)?.emptyRemade(room.channels ?? []) ?? [];
     if (before && before.name === server) {
       reconcileChannels(server, before.channels ?? [], room.channels ?? [], remade);
-      if (room.public === false && room.mine && !before.mine) void loadLines();
+      if (again) pickUpLines(server);
+      else if (joined) void loadLines();
     }
   } catch (err) {
     if (mine !== attempt) return;
@@ -527,9 +543,13 @@ function apply(change: GroupChange): void {
     case 'color':
       store.set(roomAtom, { ...room, color: change.color, text_color: change.text_color === undefined ? room.text_color : change.text_color });
       return;
-    case 'access':
+    case 'access': {
+      const again = change.public && !room.mine && !room.admin && !room.shield;
+      if (again) awaitLines(room);
       store.set(roomAtom, { ...room, public: change.public });
+      if (again) pickUpLines(room.name);
       return;
+    }
     case 'adult':
       store.set(roomAtom, { ...room, adult: change.adult, adult_locked: change.locked ?? room.adult_locked });
       return;
