@@ -4,10 +4,20 @@
 `MIGRATIONS` in `api/src/schema.rs`:
 
 - name it `NNNN-what.sql`, the next number, and never edit or rename one that has shipped.
-- at boot the api applies each listed migration that `schema_migrations` does not have yet, in
-  order, each in its own transaction with its row, under one advisory lock.
+- the api binary applies each listed migration that `schema_migrations` does not have yet, in
+  order, each in its own transaction with its row, under one advisory lock (`schema::ensure`). that runs
+  when an api starts, and also first thing in `api release` and `api passwd`. chat and events only wait
+  for it. agent, fleet, monitor, node-ctl and the slots runner never touch it.
+- on the edge, `deploy.sh` ends with `api release` inside the new `fleet` container, before the node's
+  apis roll. so a promote applies a migration there, while every api still runs the old version, and the
+  old code must work with the new tables until the roll ends: add columns nullable or with a default,
+  widen before use, and drop or rename only in a later release.
+- `deploy.sh` prints `migrations applied by the release step: <names>`, or `none`.
+- when that step misses, for example on a `lock_timeout`, the migration rolls back, `deploy.sh` prints
+  `RELEASE v<n> WAS NOT RECORDED` with the reason, and the deploy goes on. the first new api tries the
+  migration again when it starts. if it misses there too, that api goes back to its old image and the roll
+  stops. after a roll that went well, `./scripts/deploy.sh release v<n>` on the edge writes the missing row.
 - the baseline has no `IF NOT EXISTS`: never apply it by hand to a database the api will start on.
-- no step in `deploy.sh`: the api does it when it starts.
 - slots never migrate at boot. before a slot comes up, `slot-up.sh` runs `api migrate-additive` from the
   new image against the live database: it applies the pending ones through the same runner and table,
   only when every one is additive (new tables and indexes, new columns that are nullable or have a

@@ -1430,7 +1430,7 @@ anything for gets its row here too; an empty list clears it. → `{ name, social
 ## `api/src/schema.rs`
 
 The database is `api/migrations/NNNN-*.sql`, listed in `MIGRATIONS`, starting with
-`0001-baseline`. At boot the api applies each listed migration that `schema_migrations` does not
+`0001-baseline`. At boot, and in `api release` and `api passwd`, the api applies each listed migration that `schema_migrations` does not
 have yet, in order, each in its own transaction with its row, under an advisory lock. A fresh
 database gets every migration; an existing one gets only the new ones. Never edit a migration that
 has shipped: a change is a new file (api/migrations/README.md).
@@ -1438,7 +1438,7 @@ has shipped: a change is a new file (api/migrations/README.md).
 `const MIGRATIONS`: The migrations in order: `("NNNN-what", include_str!("../migrations/NNNN-what.sql"))`.
 Append only. A name is applied once, ever (`schema_migrations`).
 
-`pub`: Apply the migrations the database does not have yet. The chat process does not call this.
+`pub`: Apply the migrations the database does not have yet. The api calls it at boot, `api release` and `api passwd` before their own work. Chat and events only wait for it.
 
 ## `api/src/voice.rs`
 
