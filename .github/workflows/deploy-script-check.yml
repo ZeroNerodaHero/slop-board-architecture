@@ -22,6 +22,7 @@ on:
       - 'monitor/beside-app.yml'
       - 'test/fleet/workflow-timeouts-test.sh'
       - 'test/fleet/old-rerun-test.sh'
+      - 'test/fleet/late-registry-test.sh'
       - '.github/workflows/**'
   push:
     branches: [main]
@@ -45,6 +46,7 @@ on:
       - 'monitor/beside-app.yml'
       - 'test/fleet/workflow-timeouts-test.sh'
       - 'test/fleet/old-rerun-test.sh'
+      - 'test/fleet/late-registry-test.sh'
       - '.github/workflows/**'
 
 concurrency:
@@ -80,3 +82,5 @@ jobs:
       - run: bash test/fleet/workflow-timeouts-test.sh
 
       - run: bash test/fleet/old-rerun-test.sh
+
+      - run: bash test/fleet/late-registry-test.sh

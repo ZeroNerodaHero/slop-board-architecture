@@ -47,19 +47,26 @@ digest() {
 cmd="$1"; shift
 case "$cmd" in
   auth) cat > /dev/null ;;
-  digest) shift 2; digest "$1" ;;
-  mutate) from="$1"; while [ "$1" != -t ]; do shift; done; digest "$from" > "$STORE/$(basename "$2")" ;;
+  digest) [ "$1" != --platform ] || shift 2; digest "$1" ;;
+  mutate)
+    from="$1"
+    while [ "$1" != -t ]; do shift; done
+    digest "$from" > "$STORE/$(basename "$2")"
+    echo "${from%@*}@$(digest "$from")"
+    ;;
   tag)
     [ -z "${BREAK_TAG:-}" ] || exit 1
-    digest "$1" > "$STORE/$(basename "${1%:*}"):$2"
+    name="${1##*/}"; name="${name%%@*}"; name="${name%%:*}"
+    digest "$1" > "$STORE/$name:$2"
     ;;
   *) exit 1 ;;
 esac
 SH2
 printf '#!/bin/sh\necho "curl $*" >> "$CALLS"\nexit 1\n' > "$D/bin/curl"
+printf '#!/bin/sh\n' > "$D/bin/sleep"
 cp "$D/bin/curl" "$D/bin/docker"
 cp "$D/bin/curl" "$D/bin/gh"
-printf '#!/bin/sh\n[ -z "$BREAK_GIT" ] || [ "$1" != "$BREAK_GIT" ] || exit 128\nexec "%s" "$@"\n' "$(command -v git)" > "$D/bin/git"
+printf '#!/bin/sh\n[ -z "$BREAK_GIT" ] || [ "$1" != "$BREAK_GIT" ] || { [ -n "$BREAK_ONCE" ] && [ -e "$CALLS.broke" ]; } || { : > "$CALLS.broke"; exit 128; }\nexec "%s" "$@"\n' "$(command -v git)" > "$D/bin/git"
 chmod +x "$D/bin"/*
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
@@ -99,15 +106,16 @@ release() {
   [ -z "${CUT_OFF:-}" ] || git -C "$D/run" remote set-url origin "file://$D/nowhere.git"
   [ -z "${LATE_TAG:-}" ] || git -C "$D/origin.git" tag -f "$LATE_TAG" main > /dev/null
   : > "$D/calls"
+  rm -f "$D/calls.broke"
   : > "$D/output"
   : > "$D/out"
   RC=0
   for step in "$D/steps"/*.sh; do
     (
       cd "$D/run"
-      env PATH="$D/bin:$PATH" CALLS="$D/calls" STORE="$D/store" BREAK_TAG="${BREAK_TAG:-}" BREAK_GIT="${BREAK_GIT:-}" \
+      env PATH="$D/bin:$PATH" CALLS="$D/calls" STORE="$D/store" BREAK_TAG="${BREAK_TAG:-}" BREAK_GIT="${BREAK_GIT:-}" BREAK_ONCE="${BREAK_ONCE:-}" \
         GITHUB_SHA="$sha" GITHUB_REF="refs/heads/$branch" GITHUB_OUTPUT="$D/output" \
-        ACTOR=nobody TOKEN=fake REG=registry.invalid/nobody TAG="${sha:0:7}" BASE= \
+        ACTOR=nobody TOKEN=fake REG=registry.invalid/nobody TAG="${sha:0:7}" BASE= BASE_PAGES= \
         BUILT_API=true BUILT_VOICE=true BUILT_PAGES=true \
         DIGEST_API="sha256:$sha" DIGEST_RUNNER="sha256:$sha" DIGEST_VOICE="sha256:$sha" DIGEST_PAGES="sha256:$sha" \
         "$STEP_BASH" -e "$step"
@@ -192,6 +200,9 @@ echo "github does not answer"
 ten="$(merge ten)"
 CUT_OFF=1 release "$ten"
 refused "a check that cannot be made" "v1 v2 v3 v4 v5 v6 v7 v8 v9" "$nine"
+has "a check that cannot be made: it says to run again" "::error::not released, nothing was published: could not read main and the versions in 4 tries, run this again"
+BREAK_GIT=fetch BREAK_ONCE=1 release "$nine"
+released "a fetch that fails once" v9 "$nine"
 BREAK_GIT=merge-base release "$ten"
 refused "a compare that fails" "v1 v2 v3 v4 v5 v6 v7 v8 v9" "$nine"
 has "a compare that fails: it says to run again" "::error::not released, nothing was published: could not compare ${ten:0:7} with main, run this again"
