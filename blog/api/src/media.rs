@@ -62,13 +62,20 @@ pub async fn upload(State(app): State<App>, headers: HeaderMap, body: axum::body
     rand::thread_rng().fill_bytes(&mut raw);
     let name = hex(&raw);
     let key = format!("{name}.{ext}");
-    let body = clean::clean(&body, mime);
+    let body = off_the_workers(move || clean::clean(&body, mime)).await?;
     s3::put(&app.s3, &key, &body, mime).await.map_err(|e| {
         log::error!("s3 put: {e}");
         ApiError::Busy
     })?;
     let url = format!("/media/{key}");
     Ok(Json(json!({ "url": url, "key": key })))
+}
+
+async fn off_the_workers<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work).await.map_err(|e| {
+        log::error!("picture work: {e}");
+        ApiError::Busy
+    })
 }
 
 fn posts_admin(app: &App, headers: &HeaderMap) -> Result<(), ApiError> {
@@ -136,6 +143,14 @@ mod tests {
             let got = serve(State(crate::test_app()), Path(key.into())).await;
             assert!(matches!(got, Err(ApiError::NotFound)), "{key:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn picture_work_leaves_the_workers_and_a_panic_is_busy() {
+        let here = std::thread::current().id();
+        let there = off_the_workers(|| std::thread::current().id()).await;
+        assert!(there.is_ok_and(|there| there != here));
+        assert!(matches!(off_the_workers(|| panic!("broken")).await, Err(ApiError::Busy)));
     }
 
     async fn spawn_upload_server() -> String {
