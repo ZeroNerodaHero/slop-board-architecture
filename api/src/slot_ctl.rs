@@ -463,8 +463,15 @@ impl Ctl {
 
     fn read_disk(&self) -> Disk {
         let path = self.dir.join("slot-state.json");
-        let Ok(raw) = std::fs::read_to_string(path) else { return Disk::default() };
-        serde_json::from_str(&raw).unwrap_or_default()
+        let Ok(raw) = std::fs::read(&path) else { return Disk::default() };
+        serde_json::from_slice(&raw).unwrap_or_else(|e| {
+            let bad = self.dir.join("slot-state.json.bad");
+            if std::fs::read(&bad).ok().as_ref() != Some(&raw) {
+                log::warn!("{} is not readable ({e}); starting over, the old one is at {}", path.display(), bad.display());
+                let _ = std::fs::write(&bad, &raw);
+            }
+            Disk::default()
+        })
     }
 
     fn write_disk(&self, disk: &Disk) {
@@ -2190,6 +2197,23 @@ mod tests {
 
     fn app(dir: PathBuf, runner: &str) -> Router {
         router(dir, "0123456789abcdef".into(), runner.into(), "runner-token-0123456789abcdef0123".into(), None, reqwest::Client::new(), None)
+    }
+
+    #[test]
+    fn a_damaged_state_file_is_set_aside_before_it_is_written_over() {
+        let dir = std::env::temp_dir().join(format!("slot-state-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cut = br#"{"live_top":"v902","current":{"main":{"ver"#;
+        std::fs::write(dir.join("slot-state.json"), cut).unwrap();
+        let c = ctl(dir.clone(), String::new(), String::new(), String::new(), None, reqwest::Client::new());
+        assert_eq!(c.load().live_top, "");
+        let mut disk = c.load();
+        disk.live_top = "v903".into();
+        c.write_disk(&disk);
+        assert_eq!(c.load().live_top, "v903");
+        let kept = std::fs::read(dir.join("slot-state.json.bad"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(kept.unwrap(), cut);
     }
 
     #[test]
