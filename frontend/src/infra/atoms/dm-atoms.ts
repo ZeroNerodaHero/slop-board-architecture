@@ -1,6 +1,6 @@
 import { atom } from 'jotai';
 
-import { api, ApiError, type DmKeys, type DmLine, type DmShield, type DmShieldPending, messageOf, type ShieldKey } from '@/infra/api';
+import { api, ApiError, type DmKeys, type DmLine, type DmShield, type DmShieldPending, type DmThread, messageOf, type ShieldKey } from '@/infra/api';
 import { loginRefused, meAtom, viewerSure } from '@/infra/atoms/auth-atoms';
 import { shieldConfigAtom, shieldDmsAtom, shieldLocksAtom, shieldStateAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
 import { keepDmWindow, keptDmWindow } from '@/infra/atoms/chat-layout-atoms';
@@ -99,6 +99,9 @@ let restoredFor: string | null = null;
 
 const loading = new Set<string>();
 let links = 0;
+let listAsks = 0;
+let listShown = 0;
+const reads = new Map<string, { id: number; asks: number }>();
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function find(name: string): Dm | undefined {
@@ -204,28 +207,50 @@ export function closeAllDms() {
   store.set(dmResultsAtom, null);
   store.set(dmJumpAtom, null);
   loading.clear();
+  reads.clear();
   void sealing?.then((s) => s.forgetKeys());
   asks++;
+}
+
+function unreadOf({ name, unread, last }: DmThread, ask: number, before: Record<string, Thread>): number {
+  const newest = last?.id ?? 0;
+  const read = reads.get(name);
+  const upTo = read && read.asks >= ask ? read.id : 0;
+  const had = new Set(before[name]?.lines.map((l) => l.id));
+  const came = (store.get(dmThreadsAtom)[name]?.lines ?? []).filter((l) => l.from === name && l.id > Math.max(newest, upTo) && !had.has(l.id));
+  return (upTo > 0 && upTo >= newest ? 0 : unread) + came.length;
 }
 
 export async function loadDms(): Promise<void> {
   const me = store.get(meAtom);
   if (!me) return;
+  const ask = ++listAsks;
+  const before = store.get(dmThreadsAtom);
   let list;
   try {
     list = await api.dms();
   } catch {
     return;
   }
-  if (store.get(meAtom) !== me) return;
+  if (store.get(meAtom) !== me || ask < listShown) return;
+  listShown = ask;
   const have = store.get(dmsAtom);
-  const fresh: Dm[] = list.map((t) => {
-    const here = have.find((d) => d.name === t.name);
-    return { id: t.id, name: t.name, avatar: t.avatar, verified: t.verified, bio: t.bio, presence: t.presence, unread: Math.max(t.unread, here?.unread ?? 0), last: t.last ? lineOf(t.last) : undefined, shieldOn: t.shield_on };
-  });
+  const fresh: Dm[] = list.map((t) => ({
+    id: t.id,
+    name: t.name,
+    avatar: t.avatar,
+    verified: t.verified,
+    bio: t.bio,
+    presence: t.presence,
+    unread: unreadOf(t, ask, before),
+    last: t.last ? lineOf(t.last) : undefined,
+    shieldOn: t.shield_on
+  }));
   const names = new Set(fresh.map((d) => d.name));
   store.set(dmsAtom, [...fresh, ...have.filter((d) => !names.has(d.name))]);
   if (restoredFor !== me) restoreDmWindow(me);
+  const active = store.get(dmActiveAtom);
+  if (active && viewing(active) && store.get(dmThreadsAtom)[active]?.loaded && find(active)?.unread) markRead(active);
   for (const d of fresh) if (d.last?.sealed) openLast(d.name, d.last);
 }
 
@@ -730,7 +755,12 @@ export function markRead(name: string) {
   const last = store.get(dmThreadsAtom)[name]?.lines.at(-1);
   if (!dm || !last || (dm.unread === 0 && !viewing(name))) return;
   setUnread(name, 0);
-  api.readDm(name, last.id).catch(() => undefined);
+  const read = { id: last.id, asks: Infinity };
+  reads.set(name, read);
+  api.readDm(name, last.id).then(
+    () => void (read.asks = listAsks),
+    () => void (reads.get(name) === read && reads.delete(name))
+  );
 }
 
 export async function searchDm(name: string, raw: string): Promise<void> {
@@ -1050,12 +1080,13 @@ function arrived(frame: {
   if (viewing(peer)) markRead(peer);
   else {
     const dm = find(peer);
-    if (dm) setUnread(peer, dm.unread + 1);
+    if (dm && line.id > (dm.last?.id ?? 0)) setUnread(peer, dm.unread + 1);
   }
 }
 
 function readElsewhere(frame: { name: string; peer: string; id: number }) {
   if (frame.name !== store.get(meAtom)) return;
+  if (frame.id > (reads.get(frame.peer)?.id ?? 0)) reads.set(frame.peer, { id: frame.id, asks: listAsks });
   const lines = store.get(dmThreadsAtom)[frame.peer]?.lines ?? [];
   setUnread(frame.peer, lines.filter((l) => l.from === frame.peer && l.id > frame.id).length);
 }
