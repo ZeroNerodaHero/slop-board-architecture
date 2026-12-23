@@ -207,6 +207,10 @@ impl From<sqlx::Error> for ApiError {
             log::info!("postgres refused a value: {e}");
             return Self::new(StatusCode::BAD_REQUEST, "database error");
         }
+        if let Some(words) = refused_by(&e).and_then(gone) {
+            log::info!("{words} anymore: {e}");
+            return Self::new(StatusCode::NOT_FOUND, words);
+        }
         log::error!("postgres: {e}");
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, "database error")
     }
@@ -214,6 +218,27 @@ impl From<sqlx::Error> for ApiError {
 
 fn unstorable_value(err: &sqlx::Error) -> bool {
     err.as_database_error().and_then(|e| e.code()).is_some_and(|code| matches!(&*code, "22021" | "22008"))
+}
+
+pub(crate) fn refused_by(err: &sqlx::Error) -> Option<&str> {
+    err.as_database_error().filter(|e| e.is_foreign_key_violation()).and_then(|e| e.constraint())
+}
+
+fn gone(foreign_key: &str) -> Option<&'static str> {
+    match foreign_key {
+        "bans_group_name_fkey"
+        | "channels_server_fkey"
+        | "group_automod_group_name_fkey"
+        | "group_banned_words_group_name_fkey"
+        | "group_emotes_group_name_fkey"
+        | "group_invites_group_name_fkey"
+        | "roles_group_name_fkey"
+        | "shield_blobs_place_group_fkey"
+        | "timeouts_group_name_fkey" => Some(rt::NO_SUCH_GROUP),
+        "channel_mutes_server_channel_fkey" | "sealed_lines_server_channel_fkey" => Some(rt::NO_SUCH_CHANNEL),
+        "dm_reactions_dm_id_fkey" | "sealed_line_reactions_line_id_fkey" => Some(chat::NO_SUCH_LINE),
+        _ => None,
+    }
 }
 
 pub(crate) fn unique_violation(err: &sqlx::Error) -> bool {
@@ -904,6 +929,117 @@ mod tests {
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me, peer]).execute(&db).await.unwrap();
         assert_eq!(broke.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert!(wrong.is_empty(), "not a 400:\n{}", wrong.join("\n"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_write_to_something_deleted_in_the_same_moment_says_it_is_gone() {
+        crate::auth::tests::test_db().await;
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let s = crate::test_state(wide, crate::shield::Config::from_vars(|_| None)).await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let (name, other) = (format!("gone-me-{run}"), format!("gone-other-{run}"));
+        let me = crate::auth::tests::row(&db, &name, Some("h")).await;
+        let peer = crate::auth::tests::row(&db, &other, Some("h")).await;
+        let token = format!("a{run:063x}");
+        sqlx::query("INSERT INTO logins (token_hash, user_id, name, expires_at) VALUES (sha256(convert_to($1, 'UTF8')), $2, $3, now() + interval '1 day')").bind(&token).bind(me).bind(&name).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2), ($2, $1)").bind(me).bind(peer).execute(&db).await.unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router(s)).await.unwrap() });
+        let http = reqwest::Client::new();
+
+        let (group_goes, channel_goes, i_leave) =
+            ("DELETE FROM groups WHERE name = $1", "DELETE FROM channels WHERE server = $1 AND name = 'memes'", "DELETE FROM memberships WHERE group_name = $1 AND NOT owner");
+        let line_goes = "DELETE FROM dms WHERE text = $1";
+        let settings = json!({ "enabled": true, "mode": "censor", "warns_before_timeout": 3, "window_minutes": 60, "timeout_seconds": 600, "warns_before_ban": 0 });
+        let asks = [
+            ("PUT", "/channels/memes/mute", Value::Null, channel_goes, (404, "no such channel")),
+            ("PUT", "/channels/memes/mute", Value::Null, group_goes, (404, "no such channel")),
+            ("POST", "/channels", json!({ "name": "fresh" }), group_goes, (404, "no such group")),
+            ("POST", "/roles", json!({ "name": "crew", "color": "#5865f2" }), group_goes, (404, "no such group")),
+            ("POST", "/favorite", Value::Null, group_goes, (404, "no such group")),
+            ("POST", "/favorite", Value::Null, i_leave, (403, "join it first")),
+            ("PUT", "/automod", settings, group_goes, (404, "no such group")),
+            ("POST", "/automod/words", json!({ "word": "badword" }), group_goes, (404, "no such group")),
+            ("POST", "/timeout", json!({ "name": other, "seconds": 60 }), group_goes, (404, "no such group")),
+            ("POST", "/ban", json!({ "name": other }), group_goes, (404, "no such group")),
+            ("PUT", "react", Value::Null, line_goes, (404, "no such line")),
+        ];
+        let mut wrong = Vec::new();
+        for (i, (method, path, mut body, goes, want)) in asks.into_iter().enumerate() {
+            let group = format!("gone{i}x{run}");
+            sqlx::query("INSERT INTO groups (name, badge, color, created_by_id) VALUES ($1, 'GON', '#5865f2', $2)").bind(&group).bind(me).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $5, $2, $6), ($3, $5, $4, false)")
+                .bind(&name)
+                .bind(me)
+                .bind(&other)
+                .bind(peer)
+                .bind(&group)
+                .bind(goes != i_leave)
+                .execute(&db)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO channels (server, name, home) VALUES ($1, 'general', true), ($1, 'memes', false)").bind(&group).execute(&db).await.unwrap();
+            let line: i64 = sqlx::query_scalar("INSERT INTO dms (from_id, to_id, text) VALUES ($1, $2, $3) RETURNING id").bind(peer).bind(me).bind(&group).fetch_one(&db).await.unwrap();
+            let mut url = format!("{base}/api/groups/{group}{path}");
+            if path == "react" {
+                url = format!("{base}/api/dm/{other}/react");
+                body = json!({ "id": line, "emoji": "👍", "on": true });
+            }
+            let mut ask = http.request(method.parse().unwrap(), url).header("cookie", format!("login={token}"));
+            if !body.is_null() {
+                ask = ask.json(&body);
+            }
+            let mut going = db.begin().await.unwrap();
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *going).await.unwrap();
+            sqlx::query(goes).bind(&group).execute(&mut *going).await.unwrap();
+            let asked = tokio::spawn(ask.send());
+            let _ = tokio::time::timeout(Duration::from_secs(10), crate::auth::tests::until_waiting_on(&db, pid)).await;
+            let waited = !asked.is_finished();
+            going.commit().await.unwrap();
+            let res = asked.await.unwrap().unwrap();
+            let status = res.status().as_u16();
+            let said: Value = res.json().await.unwrap_or_default();
+            if !waited || (status, said["error"].as_str()) != (want.0, Some(want.1)) {
+                wrong.push(format!("{method} {path} against {goes}: waited {waited}, {status} {said}"));
+            }
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        }
+        server.abort();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me, peer]).execute(&db).await.unwrap();
+        assert!(wrong.is_empty(), "not said to be gone:\n{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn only_a_row_someone_may_delete_answers_gone_and_the_rest_stays_a_fault() {
+        let db = crate::auth::tests::test_db().await;
+        let user = crate::auth::tests::row(&db, &format!("gone-raw-{}", std::process::id()), Some("h")).await;
+        let (gone, fault) = (StatusCode::NOT_FOUND, StatusCode::INTERNAL_SERVER_ERROR);
+        let asks = [
+            ("INSERT INTO group_emotes (group_name, name, key, created_by) VALUES ('no-group', 'a', '', $1)", gone, "no such group"),
+            ("INSERT INTO group_invites (code, group_name, created_by) VALUES ('AAAAAAAAAAAAAAAAAAAAAA', 'no-group', $1)", gone, "no such group"),
+            ("INSERT INTO shield_blobs (id, kind, bytes, created_by, token_id, place_kind, place_group) VALUES (gen_random_uuid(), 'image', 17, $1, 't', 'group', 'no-group')", gone, "no such group"),
+            ("INSERT INTO sealed_lines (server, channel, from_id, epoch, v, env, mid) VALUES ('no-group', 'no', $1, 1, 1, '{}', decode(repeat('00', 16), 'hex'))", gone, "no such channel"),
+            ("INSERT INTO sealed_line_reactions (line_id, emoji, user_id) VALUES (-1, 'a', $1)", gone, "no such line"),
+            ("INSERT INTO voice_sessions (server, channel, user_id) VALUES ('no-group', 'no', $1)", fault, "database error"),
+            ("INSERT INTO role_members (role_id, user_id) VALUES (gen_random_uuid(), $1)", fault, "database error"),
+            ("INSERT INTO follows (follower_id, followed_id) VALUES ($1, gen_random_uuid())", fault, "database error"),
+        ];
+        let mut wrong = Vec::new();
+        for (sql, status, words) in asks {
+            let refused = sqlx::query(sql).bind(user).execute(&db).await.unwrap_err();
+            let foreign = refused.as_database_error().is_some_and(|e| e.is_foreign_key_violation());
+            let said = ApiError::from(refused);
+            if !foreign || (said.status(), said.message()) != (status, words) {
+                wrong.push(format!("{sql}: foreign key {foreign}, {} {}", said.status(), said.message()));
+            }
+        }
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(&db).await.unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[tokio::test]

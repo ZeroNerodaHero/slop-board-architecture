@@ -1763,13 +1763,8 @@ async fn ban(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, b
         return Err(an_owner_stays());
     }
     let reason = groups::clean_about(&body.reason);
-    match put_ban(&s.db, &s.redis, &group, (user, &name), Some(who.id), &reason).await {
-        Ok(true) => {}
-        Ok(false) => return Err(an_owner_stays()),
-        Err(e) => {
-            let deleted = e.as_database_error().is_some_and(|d| d.constraint() == Some("bans_group_name_fkey"));
-            return Err(if deleted { groups::no_such_group() } else { e.into() });
-        }
+    if !put_ban(&s.db, &s.redis, &group, (user, &name), Some(who.id), &reason).await? {
+        return Err(an_owner_stays());
     }
     crate::voice::drop_from_voice(&s, &group, user).await;
     groups::delete_if_empty(&s, &group).await?;
