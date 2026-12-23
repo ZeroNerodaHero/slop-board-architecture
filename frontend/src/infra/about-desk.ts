@@ -15,6 +15,7 @@ type Found = 'same' | 'ours' | 'newer' | 'unsure';
 type Tries = { name: string; id: string | null; nth: number; key: string; n: number; sent: string[]; prints: string[] };
 type Other = { version: string; age: number };
 type Written = { first: number; last: number };
+type Reset = { version: string | null; blocks: AboutBlock[] };
 type When = { day: number; tick: number };
 
 export const SAVE_WAIT_MS = 700;
@@ -122,7 +123,6 @@ export class AboutDesk {
   past: Snap[] = [];
   future: Snap[] = [];
   changed: boolean;
-  live: Snap;
   unsaved = false;
   sending = false;
   finishing = false;
@@ -154,15 +154,14 @@ export class AboutDesk {
   private away = false;
   private pressing = false;
   private placing: When | null = null;
-  private unanswered = false;
-  private liveReads = 0;
+  private reset: Reset | null = null;
+  private wentLive = false;
 
-  constructor(name: string, draft: AboutPage, live: AboutPage, kept?: KeptEdit, aside: string[] = [], known: MadeOn | undefined = kept) {
+  constructor(name: string, draft: AboutPage, kept?: KeptEdit, aside: string[] = [], known: MadeOn | undefined = kept) {
     this.name = name;
     this.aside = aside;
     this.pcols = draft.pcols;
     this.changed = Boolean(draft.changed);
-    this.live = live;
     this.base = versionOf(draft);
     this.opened = PRINT + printOf(draft);
     this.bare = !draft.version;
@@ -176,6 +175,7 @@ export class AboutDesk {
     this.from = kept && { by: kept.by, at: kept.at };
     if (!kept) return;
     this.edited = { day: kept.at, tick: Number.POSITIVE_INFINITY };
+    if (kept.reset) this.reset = { version: null, blocks: this.latest.current };
     this.whole = kept.whole;
     this.prints = this.bare ? [kept.opened, ...kept.prints] : kept.prints;
     this.changed = true;
@@ -223,7 +223,7 @@ export class AboutDesk {
     const id = this.keeper();
     if (id === null || newest.get(this.name) !== this) return;
     if (!edited && this.keptElsewhere()) return;
-    this.stored = writeKept(id, { by: this.by, at: this.edited.day, blocks: this.latest.current.map(wireBlock), cols: this.latestCols.current, ...this.known() }, this.from);
+    this.stored = writeKept(id, { by: this.by, at: this.edited.day, blocks: this.latest.current.map(wireBlock), cols: this.latestCols.current, reset: this.reset !== null, ...this.known() }, this.from);
   }
 
   private unkeep(): void {
@@ -257,11 +257,12 @@ export class AboutDesk {
     this.timer = setTimeout(() => void this.put(false), ms);
   }
 
-  edit(blocks: AboutBlock[], cols: number, now: boolean): void {
+  edit(blocks: AboutBlock[], cols: number, now: boolean, live?: { version: string; changed: boolean; at: When }): void {
     if (!this.watch) return;
+    this.reset = live ? { version: !live.changed || knows(this.known(), live.version) ? live.version : '', blocks } : null;
     this.latest.current = blocks;
     this.latestCols.current = cols;
-    if (!this.placing) this.edited = rightNow();
+    if (!this.placing) this.edited = live?.at ?? rightNow();
     else if (isAfter(this.placing, this.edited)) this.edited = this.placing;
     this.whole = [];
     const id = this.keeper();
@@ -303,19 +304,20 @@ export class AboutDesk {
     }
   }
 
-  private turn(screen: Snap): DraftTurn {
+  private turn(screen: Snap, goes = false, ahead = false): DraftTurn {
     const { mark } = this;
     if (mark.n === 0) {
       Object.assign(mark, { name: this.name, id: this.id });
       earlier.push(mark);
       if (earlier.length > EARLIER_MAX) earlier.shift();
     }
-    const over = [this.base.startsWith(PRINT) ? stamped() : this.base, ...this.known().sent];
+    const over = this.reset?.blocks === screen.blocks ? [this.reset.version || stamped(), ...(ahead && !this.wentLive ? this.sent : [])] : [this.base.startsWith(PRINT) ? stamped() : this.base, ...this.known().sent];
     mark.n += 1;
     const stamp = `${mark.key}-${mark.n.toString(36)}`;
     const id = this.keeper();
     if (id !== null) noteSent(id, mark.key, mark.n);
     this.sent = [...this.sent, stamp].slice(-SENT_MAX);
+    if (goes) this.wentLive = true;
     this.prints = [...this.prints, PRINT + printOf(screen)].slice(-PRINTS_MAX);
     mark.sent = this.sent;
     mark.prints = this.prints;
@@ -331,7 +333,7 @@ export class AboutDesk {
   private async wire(blocks: AboutBlock[], cols: number, ahead = false): Promise<void> {
     this.wired = blocks;
     const now = () => this.latest.current === blocks && this.latestCols.current === cols;
-    const turn = this.turn({ blocks, cols });
+    const turn = this.turn({ blocks, cols }, false, ahead);
     if (now()) this.whole = [...this.whole, turn.stamp].slice(-SENT_MAX);
     this.keep(false);
     const page = await this.write(blocks, cols, turn);
@@ -341,6 +343,48 @@ export class AboutDesk {
   private lost(sure: boolean): void {
     this.passed = true;
     if (sure && !this.watch && newest.get(this.name) === this) this.unkeep();
+  }
+
+  async readLive(): Promise<{ page: AboutPage; draft: AboutPage; version: string; changed: boolean; at: When }> {
+    const at = rightNow();
+    const draft = await api.aboutDraft(this.name, SAVE_GIVE_UP_MS);
+    return { page: await api.aboutBlocks(this.name, SAVE_GIVE_UP_MS), draft, version: draft.version ?? '', changed: Boolean(draft.changed), at };
+  }
+
+  private async restore(reset: Reset, pressed: boolean, from: When): Promise<void> {
+    const since = pressed ? from : this.edited;
+    let other: Other | null = null;
+    for (let left = LAND_TRIES; ; left--) {
+      if (other || reset.version === null) {
+        const { page, draft, version, changed } = await this.readLive();
+        if (!this.mine() || this.reset !== reset) throw new Error('left');
+        const strange = changed && (version ? !knows(this.known(), version) : !pressed && foundIn(this.known(), draft) === 'newer');
+        const ask = strange && version !== '' && !other;
+        if (strange && !ask && !isAfter(since, this.wroteAt({ version, age: other?.version === version ? other.age : 0 }))) {
+          this.lost(false);
+          throw new Error('newer');
+        }
+        if (printOf(page) !== printOf(this.now())) {
+          this.latest.current = gridded(page.blocks, page.cols);
+          this.latestCols.current = colsOf(page.cols);
+          this.tell();
+        }
+        reset.version = ask ? '' : version;
+        reset.blocks = this.latest.current;
+        if (!ask) this.base = version || PRINT + printOf(page);
+      }
+      const { current } = this.latest;
+      try {
+        await this.wire(current, this.latestCols.current);
+        if (!this.bare || this.reset !== reset) return;
+        const page = await api.aboutBlocks(this.name, SAVE_GIVE_UP_MS);
+        if (this.reset !== reset || printOf(page) === printOf(this.now())) return;
+        reset.version = null;
+      } catch (err) {
+        other = movedTo(err);
+        if (!other || left <= 1) throw err;
+      }
+    }
   }
 
   private async clear(edited: When): Promise<void> {
@@ -373,8 +417,14 @@ export class AboutDesk {
   }
 
   private async save(blocks: AboutBlock[], cols: number, pressed: boolean, from: When): Promise<void> {
-    const { edited } = this;
+    const { edited, reset } = this;
     if (this.careful && !pressed && this.keptElsewhere(this.aside)) throw new Error('left');
+    if (reset && reset.blocks === blocks) {
+      if (pressed || (this.bare && this.careful)) reset.version = null;
+      await this.restore(reset, pressed, from);
+      if (this.reset === reset) this.reset = null;
+      return;
+    }
     if (this.careful && !pressed) await this.clear(edited);
     for (let left = OVER_TRIES; ; left--) {
       if (this.careful && !pressed && (!this.mine() || newest.get(this.name) !== this)) throw new Error('left');
@@ -406,7 +456,6 @@ export class AboutDesk {
     this.stopTimer();
     this.dirty = false;
     if (!again) this.sending = true;
-    const { blocks, cols } = this.now();
     const from = rightNow();
     const go = async (): Promise<boolean> => {
       if (before && this.last !== run) return false;
@@ -417,6 +466,7 @@ export class AboutDesk {
           return false;
         }
         if (careful || (before && this.away)) this.careful = true;
+        const { blocks, cols } = this.now();
         await this.save(blocks, cols, pressed, from);
         if (!again) this.watch?.saved();
         return true;
@@ -476,7 +526,7 @@ export class AboutDesk {
     const screen = this.now();
     let turn: DraftTurn = {} as DraftTurn;
     const ask = async (left: number): Promise<AboutPage> => {
-      turn = this.turn(screen);
+      turn = this.turn(screen, true);
       try {
         return await send(screen, turn, timeFor(sizeOf(screen.blocks.map(wireBlock))));
       } catch (err) {
@@ -499,37 +549,18 @@ export class AboutDesk {
       this.pressing = false;
       const known = page.version === turn.stamp || this.prints.includes(PRINT + printOf(page));
       if (known && this.sent.includes(turn.stamp)) this.heard(page, turn.stamp);
-      this.live = page;
-      this.liveReads += 1;
-      this.unanswered = false;
       this.leave();
       return page;
     } catch (err) {
       this.pressing = false;
-      this.unanswered = !(err instanceof ApiError);
       if (movedTo(err)) {
         this.unsaved = true;
         this.careful = true;
         this.keep(false);
         this.tell();
       }
-      this.readLive();
       throw err instanceof Error && err.name === NO_ANSWER ? new Error('no answer') : err;
     }
-  }
-
-  private readLive(): void {
-    const read = ++this.liveReads;
-    api.aboutBlocks(this.name).then(
-      (live) => {
-        if (read === this.liveReads) this.live = live;
-      },
-      () => undefined
-    );
-  }
-
-  beforeDiscard(): void {
-    if (this.unanswered && this.own()) this.readLive();
   }
 
   carry(id: string, send: (carry: Carry, dropped: () => boolean) => Promise<FilePart | null>): Promise<void> {
@@ -596,6 +627,7 @@ export class AboutDesk {
     this.passed = false;
     this.whole = [];
     this.remember(true);
+    this.reset = null;
     this.latest.current = this.latest.current.map((b) => (b.id === id ? { ...b, ...part, html: undefined } : b));
     this.changed = true;
     this.keep(false);
@@ -780,13 +812,13 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const before = id === null ? [] : keptOf(id, name);
   const running = lines.has(name);
   const loose = newest.get(name)?.loose() === true;
-  const [draft, live] = await Promise.all([api.aboutDraft(name), api.aboutBlocks(name)]);
+  const draft = await api.aboutDraft(name);
   check();
   if (id !== null && draft.owner && draft.owner !== id) {
     await Promise.race([refreshMeInfo(), new Promise((done) => setTimeout(done, ID_WAIT_MS))]);
     check();
     if (idOfThisLogin() !== id) return readDesk(name, wanted);
-    return new AboutDesk(name, draft, live);
+    return new AboutDesk(name, draft);
   }
   const mine = store.get(meAtom) === name;
   const kept = id !== null && mine && idOfThisLogin() === id ? keptOf(id, name) : [];
@@ -807,5 +839,5 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const same = kept.find((edit) => found.get(edit) === 'same');
   const aside = kept.filter((edit) => !ours && found.get(edit) === 'unsure' && (draft.version || unprint(edit)));
   dropCopies(kept.filter((edit) => edit !== ours && !aside.includes(edit) && (!ours || edit.base.startsWith(PRINT))));
-  return new AboutDesk(name, draft, live, ours, aside.map((edit) => edit.by), ours ?? same);
+  return new AboutDesk(name, draft, ours, aside.map((edit) => edit.by), ours ?? same);
 }

@@ -4,6 +4,7 @@ export type FinishWord = "publish" | "done";
 
 export const NOT_SAVED = "not saved";
 export const NOT_PUBLISHED = "not published";
+export const NOT_LOADED = "could not load this page";
 
 export type Finished =
   { close: true; live: AboutPage | null; draft?: true } | { close: false; status: string };
