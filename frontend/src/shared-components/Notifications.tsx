@@ -78,13 +78,20 @@ function channelPath(at: { server: string; channel: string }): string {
   return at.channel === 'general' ? groupPath(server) : groupPath(server, at.channel);
 }
 
+const QUIET: FocusOptions & { focusVisible: boolean } = { preventScroll: true, focusVisible: false };
+
+function leaveByTap() {
+  document.getElementById('notifications')?.focus(QUIET);
+  closeNotifications();
+}
+
 export function Notifications() {
   const open = useAtomValue(notificationsOpenAtom);
   const mobile = useIsMobile();
   if (!open) return null;
   return (
     <>
-      {mobile && <div id="notifications-dim" aria-hidden data-sheet-open="" onClick={closeNotifications} className="fixed inset-0 z-50 touch-none bg-black/60" />}
+      {mobile && <div id="notifications-dim" aria-hidden data-sheet-open="" onClick={leaveByTap} className="fixed inset-0 z-50 touch-none bg-black/60" />}
       <NotificationsList />
     </>
   );
@@ -332,7 +339,7 @@ function NotificationsList() {
     return () => {
       window.removeEventListener('resize', place);
       window.clearInterval(clock);
-      if (dialog?.contains(document.activeElement)) document.getElementById('notifications')?.focus();
+      if (dialog?.contains(document.activeElement)) document.getElementById('notifications')?.focus({ preventScroll: true });
       if (dialog?.open) dialog.close();
     };
   }, []);

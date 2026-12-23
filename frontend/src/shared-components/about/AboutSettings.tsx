@@ -66,7 +66,7 @@ export function AboutSettings({ tool, ...props }: SettingsProps & { tool?: strin
           {...props}
           onClosed={() => {
             setOpen(false);
-            gear.current?.focus();
+            gear.current?.focus({ preventScroll: true });
           }}
         />
       )}

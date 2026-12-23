@@ -94,7 +94,7 @@ function Person({ name, mine, avatar, state }: { name: string; mine: boolean; av
 function EditButton({ pending, ready, wasEditing, onEdit }: { pending: boolean; ready: boolean; wasEditing: boolean; onEdit: () => void }) {
   const ref = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (wasEditing) ref.current?.focus();
+    if (wasEditing) ref.current?.focus({ preventScroll: true });
   }, [wasEditing]);
   return (
     <Tooltip content={pending ? 'draft not published' : 'edit about'}>

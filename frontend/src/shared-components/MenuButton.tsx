@@ -105,7 +105,7 @@ export function MenuButton({
       e.preventDefault();
       e.stopPropagation();
       setOpen(false);
-      button.current?.focus();
+      button.current?.focus({ preventScroll: true });
       return;
     }
     const ahead = e.key === 'ArrowDown' || (!!body && e.key === 'ArrowRight');
