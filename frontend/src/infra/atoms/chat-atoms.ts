@@ -1,6 +1,6 @@
 import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
-import { api, type GroupBadge, linesInTime, messageOf, type PinnedLine } from '@/infra/api';
+import { api, type GroupBadge, linesInTime, messageOf, type PinnedLine, textInPieces } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
 import { accountAtom, meAtom, openAuthDialog, signOutIfGone } from '@/infra/atoms/auth-atoms';
 import { shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
@@ -1221,7 +1221,7 @@ export class ChatRoom {
       this.freshAsk = asked.order;
       this.freshAgain.asking();
       try {
-        const pages = await api.groupMessages(this.server, undefined, again);
+        const pages = await api.groupMessages(this.server, undefined, again, () => !passed());
         if (!pages) throw new Error('no answer');
         if (passed()) return null;
         if (asked.late.crossed() && !this.outdone(asked.order)) continue;
@@ -2004,14 +2004,14 @@ function withChannelRenamed(q: string, from: string, to: string): string {
 }
 
 function chatGet(path: string): Promise<ChatLine[]> {
-  return linesInTime((timeoutMs) => linesOf(fetch(path, { cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) })));
+  return linesInTime(({ signal, heard }) => linesOf(fetch(path, { cache: 'no-store', signal }), heard));
 }
 
-async function linesOf(response: Promise<Response>): Promise<ChatLine[]> {
+async function linesOf(response: Promise<Response>, heard: () => void): Promise<ChatLine[]> {
   const res = await response;
   let data: { lines?: ChatLine[]; error?: string } | null = null;
   try {
-    data = await res.json();
+    data = JSON.parse(await textInPieces(res, heard));
   } catch (err) {
     if (res.ok) throw err instanceof SyntaxError ? new Error('no answer') : err;
   }

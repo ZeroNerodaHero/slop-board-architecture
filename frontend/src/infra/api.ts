@@ -590,16 +590,46 @@ interface RequestOptions {
   headers?: Record<string, string>;
   keepalive?: boolean;
   tellsTime?: boolean;
+  heard?: () => void;
 }
 
 const LINES_WAIT_MS = 30_000;
 const TIMED_OUT = ['TimeoutError', 'AbortError'];
 
-export async function linesInTime<T>(ask: (timeoutMs: number) => Promise<T>): Promise<T> {
+export interface LinesWait {
+  signal: AbortSignal;
+  heard: () => void;
+}
+
+export async function linesInTime<T>(ask: (wait: LinesWait) => Promise<T>, wanted: () => boolean = () => true): Promise<T> {
+  const cut = new AbortController();
+  const giveUp = () => cut.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+  let limit = setTimeout(giveUp, LINES_WAIT_MS);
+  const heard = () => {
+    clearTimeout(limit);
+    if (wanted()) limit = setTimeout(giveUp, LINES_WAIT_MS);
+    else giveUp();
+  };
   try {
-    return await ask(LINES_WAIT_MS);
+    return await ask({ signal: cut.signal, heard });
   } catch (err) {
     throw err instanceof Error && TIMED_OUT.includes(err.name) ? new Error('no answer') : err;
+  } finally {
+    clearTimeout(limit);
+  }
+}
+
+export async function textInPieces(res: Response, heard: () => void): Promise<string> {
+  heard();
+  const reader = res.body?.getReader();
+  if (!reader) return res.text();
+  const decoder = new TextDecoder();
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    heard();
+    text += decoder.decode(value, { stream: true });
   }
 }
 
@@ -679,7 +709,7 @@ function uploadWithProgress<T>(
 
 async function answerOf<T>(method: string, path: string, response: Promise<Response>, options: RequestOptions = {}): Promise<T> {
   const res = await response;
-  const text = await res.text();
+  const text = await (options.heard ? textInPieces(res, options.heard) : res.text());
   let data: unknown = null;
   try {
     data = text ? JSON.parse(text) : null;
@@ -810,12 +840,14 @@ export const api = {
     request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`, undefined, { tellsTime: true }).then(
       learnedOne
     ),
-  groupMessages: (name: string, limit?: number, again = false) =>
-    linesInTime((timeoutMs) =>
-      request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages${limit === undefined ? '' : `?limit=${limit}`}`, undefined, {
-        timeoutMs,
-        report: !again
-      })
+  groupMessages: (name: string, limit?: number, again = false, wanted?: () => boolean) =>
+    linesInTime(
+      (wait) =>
+        request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages${limit === undefined ? '' : `?limit=${limit}`}`, undefined, {
+          ...wait,
+          report: !again
+        }),
+      wanted
     ),
   explore: () => request<Explore>('GET', '/api/explore').then(learnedExplore),
   trendingGroups: () => request<Trending>('GET', '/api/groups/trending'),
@@ -945,14 +977,14 @@ export const api = {
       'could not send the voice message'
     ),
   people: () => request<Person[]>('GET', '/api/people'),
-  dms: () => linesInTime((timeoutMs) => request<DmThread[]>('GET', '/api/dms', undefined, { timeoutMs })),
+  dms: () => linesInTime((wait) => request<DmThread[]>('GET', '/api/dms', undefined, wait)),
   dmThread: (name: string, before?: number) =>
-    linesInTime((timeoutMs) =>
+    linesInTime((wait) =>
       request<{ name: string; friends: boolean; lines: DmLine[]; shield?: DmShield; keys?: DmKeys }>(
         'GET',
         `/api/dm/${encodeURIComponent(name)}${before === undefined ? '' : `?before=${before}`}`,
         undefined,
-        { timeoutMs }
+        wait
       )
     ),
   sendSealedDm: (name: string, sealed: DmWire, blobs: string[], key: string, as: string) =>
@@ -989,7 +1021,7 @@ export const api = {
   declineDmCall: (name: string, id: string) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/call/decline`, { id }, { report: false }),
   endDmCall: (name: string, id: string) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/call/end`, { id }, { report: false }),
   searchDm: (name: string, q: string) =>
-    linesInTime((timeoutMs) => request<{ lines: DmLine[] }>('GET', `/api/dm/${encodeURIComponent(name)}/search?q=${encodeURIComponent(q)}`, undefined, { timeoutMs })),
+    linesInTime((wait) => request<{ lines: DmLine[] }>('GET', `/api/dm/${encodeURIComponent(name)}/search?q=${encodeURIComponent(q)}`, undefined, wait)),
   notifications: (timeoutMs?: number) => request<{ settings: NotifySettings; items: Notification[] }>('GET', '/api/notifications', undefined, { timeoutMs }),
   readNotifications: (id: number) => request<null>('PUT', '/api/notifications/read', { id }),
   dismissNotification: (id: number) => request<null>('DELETE', `/api/notifications/${id}`),

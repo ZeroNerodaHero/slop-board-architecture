@@ -101,9 +101,9 @@ onPrefetch('group', (server) => {
   const roster = pageFor(MEMBER_ROW_PX);
   const limit = pageFor(LINE_PX);
   prefetch(roomKey(server, roster), topic, 'drop', () => api.group(server, roster));
-  prefetch(linesKey(server, limit), topic, 'hold', async (): Promise<ReadAhead> => {
+  prefetch(linesKey(server, limit), topic, 'hold', async (heard): Promise<ReadAhead> => {
     const asked = linesAskedNow(server);
-    return { ...asked, lines: await api.groupMessages(server, limit) };
+    return { ...asked, lines: await api.groupMessages(server, limit, false, heard) };
   });
   warmServerChat(server);
 });
@@ -379,9 +379,14 @@ interface ReadAhead extends AskedAt {
   lines: Record<string, ChatLine[]>;
 }
 
-function linesReadAhead(server: string, limit: number): Promise<ReadAhead> | null {
-  const early = takePrefetched<ReadAhead>(linesKey(server, limit));
-  return early && !early.frames.some((frame) => frame.type === 'group' && frame.what === 'channel_renamed') ? early.answer : null;
+function linesReadAhead(server: string, limit: number, heard: () => boolean): Promise<ReadAhead> | null {
+  let renamed = false;
+  const early = takePrefetched<ReadAhead>(linesKey(server, limit), () => !renamed && heard());
+  if (!early) return null;
+  renamed = early.frames.some((frame) => frame.type === 'group' && frame.what === 'channel_renamed');
+  if (!renamed) return early.answer;
+  early.answer.catch(() => undefined);
+  return null;
 }
 
 async function loadLines(): Promise<void> {
@@ -396,12 +401,19 @@ async function loadLines(): Promise<void> {
   linesAgain.asking();
   const asked = chat.ask();
   newestLines = asked.late;
-  const slow = setTimeout(() => {
-    if (!again && !stale() && ask === lineAsk) linesAgain.missed(null);
-  }, LINES_SLOW_MS);
+  let slow: ReturnType<typeof setTimeout> | undefined;
+  const heard = () => {
+    clearTimeout(slow);
+    if (stale()) return false;
+    slow = setTimeout(() => {
+      if (!again && !stale() && ask === lineAsk) linesAgain.missed(null);
+    }, LINES_SLOW_MS);
+    return true;
+  };
+  heard();
   try {
-    const early = again ? null : linesReadAhead(server, limit);
-    const answer = early ? await early : { ...asked, lines: await api.groupMessages(server, limit, again) };
+    const early = again ? null : linesReadAhead(server, limit, heard);
+    const answer = early ? await early : { ...asked, lines: await api.groupMessages(server, limit, again, heard) };
     if (stale()) return;
     if (asked.late.crossed()) return newestLines?.crossed() ? loadLines() : undefined;
     chat.seedChannels(answer.lines, { ...answer, late: asked.late });

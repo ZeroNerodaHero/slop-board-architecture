@@ -172,8 +172,13 @@ after a gap does too, since the facts of the gap are gone. An ask for the lines 
 again, after a growing wait with some chance in it (30 s at most), at once when the
 connection, the network or the focus is back, and never from a hidden page or for a group
 that was left. Any other refusal is an answer. An ask that hangs is a failed one too: every
-ask for lines, here and in direct messages, ends after 30 s (`linesInTime` in `api.ts`), and
-the first one of a room counts as failed after 10 s, while its answer may still come. The ask
+ask for lines, here and in direct messages, ends after 30 s without a byte (`linesInTime` in
+`api.ts`), and the first one of a room counts as failed after 10 s without one, while its answer
+may still come. The answer is read in pieces (`textInPieces`) and each piece starts both waits
+again, so a slow line gets its lines however long they take. A piece for a group that was left, a
+login that changed or a press that opened nothing ends the ask instead. A zstd answer shows only
+whole blocks of 128 KB, so on a line under about 25 kbps it may be asked for twice; gzip, which
+Cloudflare sends, comes in small pieces. The ask
 for the gap after a reconnect repeats the same way. The answers are ordered by when they were
 asked for (`ask` in `chat-atoms.ts`; lines asked for on the press count from the press), per
 channel: a page is dropped only when a later ask has already filed lines in that channel, and an
