@@ -25,7 +25,7 @@ import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { lockedLine, type SealedState } from '@/infra/shield/dm-logic';
 import { BOX_REST_MS, type BoxedLine, type FailedLine, keepFailed, leftVoicesAtom, moveFailed, nextTurn, stillHolds, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
 import { holdsKey, keepKey, letGo, newKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
-import { CHANNEL_COOLDOWN, isWriter, movedWait, NO_WAITS, type SendWaits, waitIn, withWait, type Writer } from '@/infra/send-waits';
+import { CHANNEL_COOLDOWN, isWriter, movedWait, NO_WAITS, type SendWaits, type ServerWaits, settledWaits, waitIn, withWait, type Writer } from '@/infra/send-waits';
 import type { SealedMedia } from '@/infra/shield/inner';
 import type { PictureSizes } from '@/infra/picture-size';
 import { applyReaction, type Reaction, reacted, reactionsOf, redoReaction } from '@/shared-components/reaction-list';
@@ -652,18 +652,23 @@ export class ChatRoom {
     }
   }
 
-  showNotice(text: string, ms = NOTICE_MS, retry?: () => void) {
+  showNotice(text: string, ms = NOTICE_MS, retry?: () => void, place?: string) {
     const words = clampWords(wordsOf(text));
     if (!words) {
       this.clearNotice();
       return;
     }
-    this.flashNotice({ kind: 'error', words, at: Date.now(), ...(retry ? { retry } : {}) }, ms);
+    this.flashNotice({ kind: 'error', words, at: Date.now(), ...(retry ? { retry } : {}), ...(place ? { place } : {}) }, ms);
   }
 
   confirm(text: string) {
     const words = clampWords(text);
     if (words) this.flashNotice({ kind: 'confirm', words, at: Date.now() }, NOTICE_MS);
+  }
+
+  private leaveNotice() {
+    const notice = store.get(this.noticeAtom);
+    if (notice?.kind === 'error' && notice.place !== undefined && notice.place !== this.placeOf(this.channel)) this.clearNotice();
   }
 
   clearNotice() {
@@ -1036,14 +1041,17 @@ export class ChatRoom {
     store.set(this.shakeAtom, store.get(this.shakeAtom) + 1);
   }
 
-  timeoutEnd(): number {
-    return store.get(this.waitsAtom).timeout;
+  waitsSeen(): SendWaits {
+    return store.get(this.waitsAtom);
   }
 
-  liftTimeout(end = this.timeoutEnd()) {
+  settleWaits(server: Omit<ServerWaits, 'places'>, channels: { name: string; cooldown?: number }[], seen = this.waitsSeen()) {
     const waits = store.get(this.waitsAtom);
-    if (waits.timeout === 0 || waits.timeout !== end) return;
-    store.set(this.waitsAtom, { ...waits, timeout: 0 });
+    if (!isWriter(waits, store.get(meAtom))) return;
+    const places = new Map(channels.map(({ name, cooldown = 0 }) => [this.placeOf(name), cooldown]));
+    const next = settledWaits(waits, seen, { ...server, places });
+    if (next === waits) return;
+    store.set(this.waitsAtom, next);
     for (const done of this.resters) done();
   }
 
@@ -1310,8 +1318,10 @@ export class ChatRoom {
     const action = chatErrorAction(error);
     const refused = action === 'recheck';
     const gone = action === 'hang-up';
-    this.showNotice(NOTICE_WORDS[error] ?? error, refused || gone ? 8000 : 3000);
-    const about = sent ?? this.inFlight[0] ?? { who: me ?? '', turn: nextTurn(), place: this.placeOf(this.channel) };
+    const here = this.placeOf(this.channel);
+    const about = sent ?? this.inFlight[0] ?? { who: me ?? '', turn: nextTurn(), place: here };
+    const only = error === CHANNEL_COOLDOWN ? about.place : undefined;
+    if (only === undefined || only === here) this.showNotice(NOTICE_WORDS[error] ?? error, refused || gone ? 8000 : 3000, undefined, only);
     const viewer = store.get(meAtom);
     const mine = isWriter(about, viewer === undefined ? this.me : viewer);
     if (mine && error === 'slow down') {
@@ -1490,6 +1500,7 @@ export class ChatRoom {
     store.set(this.channelAtom, next);
     store.set(this.replyAtom, null);
     store.set(this.flashAtom, null);
+    this.leaveNotice();
     this.resetHistory();
     this.scrollPlan = 'bottom';
     store.set(this.linesAtom, this.tails.get(next) ?? []);

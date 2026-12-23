@@ -13,6 +13,7 @@ import { type GroupChange, groupTopic } from '@/infra/frames';
 import type { Late } from '@/infra/late-changes';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import { memberOrder, sortMembers } from '@/infra/member-list';
+import type { ServerWaits } from '@/infra/send-waits';
 import { store } from '@/infra/store';
 import { ensureContrast, fromHex, hex, isHex } from '@/infra/theme';
 import { replaysOnLoad, replayVoice, withoutVoice, withVoiceChange } from '@/infra/voice-facts';
@@ -290,13 +291,22 @@ function putLinesAway(room: GroupRoom): void {
 
 const loads = new Set<{ heard: GroupChange[]; crossed: boolean }>();
 
+function memberWaits(room: GroupRoom): Pick<ServerWaits, 'timeout' | 'role'> {
+  const me = store.get(meAtom);
+  const row = me ? room.roster?.find((m) => m.name === me) : undefined;
+  return {
+    timeout: row && (row.timeout ?? null),
+    role: me && (row || room.holders) ? Math.max(0, ...rolesOf(room, me).map((role) => role.cooldown ?? 0)) : undefined
+  };
+}
+
 async function loadRoom(): Promise<void> {
   const server = open;
   const mine = attempt;
   const had = store.get(roomAtom);
   const shown = had?.name === server ? (had.roster?.length ?? 0) : 0;
   const load = { heard: [] as GroupChange[], crossed: false };
-  const timeoutEnd = findServerChat(server)?.timeoutEnd() ?? 0;
+  const waits = findServerChat(server)?.waitsSeen();
   loads.add(load);
   try {
     const roster = Math.min(MAX_PAGE, Math.max(pageFor(MEMBER_ROW_PX), shown));
@@ -314,8 +324,7 @@ async function loadRoom(): Promise<void> {
     if (again) awaitLines(room);
     store.set(roomAtom, room);
     store.set(roomErrorAtom, '');
-    const me = store.get(meAtom);
-    if (room.roster?.some((m) => m.name === me && !m.timeout)) findServerChat(server)?.liftTimeout(timeoutEnd);
+    if (waits) findServerChat(server)?.settleWaits(memberWaits(room), room.channels ?? [], waits);
     const remade = findServerChat(server)?.emptyRemade(room.channels ?? []) ?? [];
     if (before && before.name === server) {
       reconcileChannels(server, before.channels ?? [], room.channels ?? [], remade);
@@ -531,6 +540,7 @@ function apply(change: GroupChange): void {
       return;
     case 'channel_cooldown':
       store.set(roomAtom, { ...room, channels: (room.channels ?? []).map((c) => (c.name === change.channel ? { ...c, cooldown: change.cooldown } : c)) });
+      findServerChat(room.name)?.settleWaits({}, [{ name: change.channel, cooldown: change.cooldown }]);
       return;
     case 'channel_order':
       store.set(roomAtom, { ...room, channels: sortChannels(room.channels ?? [], change.order) });
@@ -633,7 +643,7 @@ function apply(change: GroupChange): void {
       return;
     case 'timeout':
       store.set(roomAtom, { ...room, roster: room.roster?.map((m) => (m.name === change.who ? { ...m, timeout: change.until } : m)) ?? room.roster });
-      if (change.until === null && about(change.who)) findServerChat(room.name)?.liftTimeout();
+      if (about(change.who)) findServerChat(room.name)?.settleWaits({ timeout: change.until }, []);
       tellModLists({ what: 'timeout', who: change.who, until: change.until });
       store.set(timeoutsTickAtom, store.get(timeoutsTickAtom) + 1);
       return;
