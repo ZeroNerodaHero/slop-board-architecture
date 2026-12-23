@@ -320,6 +320,8 @@ rest of it moves to a task of its own and runs to the end.
   on without the turn. A job that has its turn keeps it until it is done.
 - **a panic** ends the action where it is, as before, and holds nothing.
 - **a stop**: `main` waits up to `FINISH_LIMIT` (10s) for actions still running alone, after the last request in flight.
+  An action counts from its start, not from the moment its caller leaves: axum calls the server done just before it lets
+  go of the last connection, so an action counted only then could be missed.
   A silent upload doesn't hold up that last request, so this step is reached before docker ends the api.
 
 ## `api/src/heap.rs`
