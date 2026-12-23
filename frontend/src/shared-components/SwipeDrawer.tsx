@@ -54,7 +54,7 @@ export function SwipeDrawer({ side, open, onOpenChange, label, id, className, ch
     panel.current?.focus({ preventScroll: true });
     const box = panel.current;
     const onKey = (e: KeyboardEvent) => {
-      if (document.querySelector('dialog:modal')) return;
+      if (document.querySelector('dialog:modal, [data-sheet-open]')) return;
       if (e.key === 'Escape') change.current(false);
       if (e.key !== 'Tab' || e.defaultPrevented || !box) return;
       const at = document.activeElement;
