@@ -855,7 +855,7 @@ pub(crate) async fn leave_group(db: &PgPool, user: Uuid, group: &str) -> Result<
     leave_locked(db, user, group, true).await?.ok_or_else(no_such_group)
 }
 
-async fn even_if_hung_up<T: Send + 'static>(work: impl std::future::Future<Output = T> + Send + 'static) -> T {
+pub(crate) async fn even_if_hung_up<T: Send + 'static>(work: impl std::future::Future<Output = T> + Send + 'static) -> T {
     tokio::spawn(work).await.expect("a group task panicked")
 }
 
@@ -933,12 +933,18 @@ struct Emptied {
 }
 
 async fn delete_empty_in(tx: &mut sqlx::PgConnection, group: &str) -> Result<Option<Emptied>, sqlx::Error> {
+    delete_in(tx, group, true).await
+}
+
+async fn delete_in(tx: &mut sqlx::PgConnection, group: &str, only_empty: bool) -> Result<Option<Emptied>, sqlx::Error> {
     let found: Option<(bool, bool, Option<i64>)> =
         sqlx::query_as("SELECT public, adult_content, (EXTRACT(EPOCH FROM banner_at))::bigint FROM groups WHERE name = $1 FOR UPDATE").bind(group).fetch_optional(&mut *tx).await?;
     let Some((public, adult, banner)) = found else { return Ok(None) };
-    let members: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1").bind(group).fetch_one(&mut *tx).await?;
-    if members > 0 {
-        return Ok(None);
+    if only_empty {
+        let members: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1").bind(group).fetch_one(&mut *tx).await?;
+        if members > 0 {
+            return Ok(None);
+        }
     }
     let emotes = sqlx::query_as("SELECT id, key FROM group_emotes WHERE group_name = $1").bind(group).fetch_all(&mut *tx).await?;
     sqlx::query("DELETE FROM groups WHERE name = $1").bind(group).execute(&mut *tx).await?;
@@ -950,7 +956,7 @@ async fn clear_deleted(s: &AppState, group: &str, emptied: &Emptied) {
     let _ = crate::s3::delete(&s.s3, &format!("groups/{group}/icon.jpg")).await;
     crate::group_mod::drop_banner_files(s, group, emptied.banner).await;
     crate::voice::forget_group(s, group).await;
-    log::info!("deleted {group}: nobody left");
+    log::info!("deleted {group}");
 }
 
 async fn tell_deleted_by_leaving(s: &AppState, group: &str, leaver: Option<&str>, open: bool) {
@@ -1002,14 +1008,18 @@ async fn remove(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me
     if !mine && !s.admins.iter().any(|a| a.id == who.id) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "not your group"));
     }
-    crate::emotes::drop_group(&s, &group).await;
-    let _ = crate::s3::delete(&s.s3, &format!("groups/{group}/icon.jpg")).await;
-    crate::group_mod::drop_banner(&s, &group).await;
-    sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&s.db).await?;
-    crate::voice::forget_group(&s, &group).await;
-    log::info!("{}: deleted the group {group}", who.name);
-    tell(&s, &group, "deleted", json!({})).await;
+    even_if_hung_up(delete_and_tell(s, group, who.name)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_and_tell(s: AppState, group: String, by: String) -> Result<(), ApiError> {
+    let mut tx = s.db.begin().await?;
+    let emptied = delete_in(&mut tx, &group, false).await?.ok_or_else(no_such_group)?;
+    tx.commit().await?;
+    log::info!("{by}: deleted the group {group}");
+    tell(&s, &group, "deleted", json!({})).await;
+    clear_deleted(&s, &group, &emptied).await;
+    Ok(())
 }
 
 pub(crate) fn channel_names(server: &str, channel: &str) -> Result<(String, String), ApiError> {
@@ -1674,6 +1684,11 @@ async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<
     if made_channel != Some(who.id) && !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "not your channel"));
     }
+    even_if_hung_up(delete_channel_and_tell(s, server, channel, uid, who.name)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_channel_and_tell(s: AppState, server: String, channel: String, uid: Uuid, by: String) -> Result<(), ApiError> {
     let mut tx = s.db.begin().await?;
     let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM channels WHERE uid = $1 AND server = $2 AND name = $3 FOR UPDATE")
         .bind(uid)
@@ -1700,11 +1715,11 @@ async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<
     let room = format!("{server}/{channel}");
     move_rows(&mut tx, &room, &aside(&room, uid)).await?;
     tx.commit().await?;
-    log::info!("{}: removed #{channel} from {server}", who.name);
+    log::info!("{by}: removed #{channel} from {server}");
     crate::voice::drop_channel_from_voice(&s, &server, Some(&channel)).await;
     let only = seers_by_role(&s, &server, &roles).await;
     tell_only(&s, &server, "unchannel", json!({ "channel": channel }), only).await;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 pub(crate) async fn muted_in(db: &PgPool, user: Option<Uuid>, server: &str) -> Result<Vec<String>, sqlx::Error> {
@@ -2030,6 +2045,51 @@ mod tests {
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![maker, owner, plain]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn deleting_a_group_or_a_channel_finishes_after_the_caller_hangs_up() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let (group, name) = (format!("hung{run}"), format!("hung{run}-own"));
+        let owner = row(&pool, &name, Some("h")).await;
+        let s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let me = || Me(Some(crate::auth::Account { id: owner, name: name.clone() }));
+        sqlx::query("INSERT INTO groups (name, badge, color, created_by_id) VALUES ($1, 'HNG', '#5865f2', $2)").bind(&group).bind(owner).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, true)").bind(&name).bind(&group).bind(owner).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, home, created_by_id) VALUES ($1, 'extra', false, $2)").bind(&group).bind(owner).execute(&pool).await.unwrap();
+
+        async fn told(s: &AppState, group: &str, what: &str) -> bool {
+            for _ in 0..50 {
+                let news: redis::streams::StreamRangeReply = redis::cmd("XREVRANGE").arg(presence::EVENTS_KEY).arg("+").arg("-").arg("COUNT").arg(500).query_async(&mut s.redis.clone()).await.unwrap();
+                if news.ids.iter().any(|e| e.get::<String>("name").as_deref() == Some(group) && e.get::<String>("what").as_deref() == Some(what)) {
+                    return true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            false
+        }
+
+        let wait = std::time::Duration::from_millis(400);
+        let mut held = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM channels WHERE server = $1 FOR UPDATE").bind(&group).execute(&mut *held).await.unwrap();
+        let cut = tokio::time::timeout(wait, delete_channel(State(s.clone()), Path((group.clone(), "extra".into())), me())).await.is_err();
+        held.commit().await.unwrap();
+        let channel = told(&s, &group, "unchannel").await;
+
+        let mut held = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR UPDATE").bind(&group).execute(&mut *held).await.unwrap();
+        let cut_too = tokio::time::timeout(wait, remove(State(s.clone()), Path(group.clone()), me())).await.is_err();
+        held.commit().await.unwrap();
+        let whole = told(&s, &group, "deleted").await;
+        let again = remove(State(s.clone()), Path(group.clone()), me()).await.unwrap_err();
+
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(owner).execute(&pool).await.unwrap();
+        assert_eq!((cut, channel, cut_too, whole), (true, true, true, true));
+        assert_eq!(again.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
