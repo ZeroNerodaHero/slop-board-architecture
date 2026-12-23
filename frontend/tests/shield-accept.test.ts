@@ -209,8 +209,9 @@ async function open() {
   return { src, state, listen, auth, dms, shield, store, thread, words: () => store.get(dms.dmNoticeAtom)?.words, prompt: () => store.get(dms.dmPromptAtom).ben }
 }
 
-async function askedAfterOpening(key: Wire = BEN.wire) {
+async function askedAfterOpening(key: Wire = BEN.wire, connected = false) {
   const tab = await open()
+  if (connected) await tab.listen()
   assert.equal(tab.thread()?.keys?.them, null)
   bensKey = key
   asked = true
@@ -385,8 +386,7 @@ const gate = () => {
 }
 
 async function movedWhileWaiting(before: (tab: Awaited<ReturnType<typeof open>>) => void = () => undefined) {
-  const tab = await askedAfterOpening()
-  await tab.listen()
+  const tab = await askedAfterOpening(BEN.wire, true)
   disk.get('peers')!.set(BEN.id, pinned(OLD_BEN.wire))
   before(tab)
   const gates: (() => void)[] = []

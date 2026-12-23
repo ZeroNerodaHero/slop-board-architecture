@@ -541,9 +541,12 @@ const olderFails = () => {
   return { mend: () => (down = false), restore: () => (globalThis.fetch = real) }
 }
 const connect = async (tab: Tab) => {
+  await until(() => reads.older === 1, 'the older page was not asked for')
+  await settle()
   tab.events.startEvents()
   await until(() => tab.store.get(tab.events.eventsPhaseAtom) === 'open', 'never connected')
   tab.dms.selectDm('ben')
+  await until(() => reads.thread === 2 && reads.older === 2, 'the first connection did not check the chat')
   await settle()
 }
 const reconnect = async (tab: Tab) => {
@@ -565,16 +568,16 @@ test('a quote whose older page failed comes when the connection returns, without
     await allOpen(tab)
     await connect(tab)
     assert.deepEqual(tab.line(LAST)?.reply, { id: 1, waiting: true })
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     const ids = tab.lines().map((l) => l.id)
     older.mend()
     await reconnect(tab)
     await until(() => tab.line(LAST)?.reply?.text === 'the first word', 'the quote never came')
-    assert.equal(reads.older, 2)
+    assert.equal(reads.older, 3)
     assert.deepEqual(tab.lines().map((l) => l.id), ids)
     assert.deepEqual(said, ['nothing yet', 'the first word'])
     await reconnect(tab)
-    assert.equal(reads.older, 2)
+    assert.equal(reads.older, 3)
   } finally {
     older.restore()
   }
@@ -595,8 +598,8 @@ for (const [name, ms] of [
       const { tab } = await firstUnlock(LAST)
       await allOpen(tab)
       await connect(tab)
-      assert.equal(reads.older, 1)
-      for (const times of [2, 3, 4]) {
+      assert.equal(reads.older, 2)
+      for (const times of [3, 4, 5]) {
         await reconnect(tab)
         assert.equal(reads.older, times)
         assert.deepEqual([LAST, LAST + 1, LAST + 2].map((id) => tab.line(id)?.reply?.waiting), [true, true, true])
@@ -606,7 +609,7 @@ for (const [name, ms] of [
       const quotes = () => [LAST, LAST + 1, LAST + 2].map((id) => tab.line(id)?.reply?.text)
       await until(() => quotes().every(Boolean), 'not every quote came')
       assert.deepEqual(quotes(), ['the first word', 'word 2', 'word 3'])
-      assert.equal(reads.older, 5)
+      assert.equal(reads.older, 6)
     } finally {
       older.restore()
     }
@@ -620,15 +623,15 @@ test('a quote whose older page failed is not asked for while locked, and comes w
     const { tab } = await firstUnlock(LAST)
     await allOpen(tab)
     await connect(tab)
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     older.mend()
     await tab.shield.lockShield()
     await reconnect(tab)
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     assert.ok(tab.lines().every((l) => l.lock === 'locked' && !l.reply))
     await tab.shield.unlockShield(ANN.phrase)
     await until(() => tab.line(LAST)?.reply?.text === 'the first word', 'never came with the unlock')
-    assert.equal(reads.older, 2)
+    assert.equal(reads.older, 3)
   } finally {
     older.restore()
   }
@@ -644,7 +647,7 @@ test('a quote whose older page failed is not asked for by another account', asyn
     await allOpen(tab)
     await connect(tab)
     assert.deepEqual(tab.line(LAST)?.reply, { id: 1, waiting: true })
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     older.mend()
     await tab.auth.logout()
     cookie = CAT
@@ -655,7 +658,7 @@ test('a quote whose older page failed is not asked for by another account', asyn
     tab.dms.selectDm('ben')
     await settle()
     await reconnect(tab)
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     assert.equal(JSON.stringify([tab.lines(), tab.last()]).includes('the first word'), false)
   } finally {
     older.restore()

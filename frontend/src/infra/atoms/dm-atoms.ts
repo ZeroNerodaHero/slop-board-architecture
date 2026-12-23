@@ -121,6 +121,13 @@ const lateDms = new LateChanges<DmLine>();
 let links = 0;
 let listAsks = 0;
 let listShown = 0;
+interface ListAsk {
+  account: number;
+  busy: boolean;
+  again: boolean;
+}
+
+let listAsked: ListAsk | null = null;
 const reads = new Map<string, { id: number; asks: number }>();
 
 function startLoad(name: string): Load {
@@ -265,17 +272,21 @@ export async function loadDms(): Promise<void> {
   const me = store.get(meAtom);
   if (!me) return;
   const ask = ++listAsks;
+  const mine: ListAsk = { account: store.get(accountAtom), busy: true, again: false };
+  listAsked = mine;
   const before = store.get(dmThreadsAtom);
   let list;
   const late = lateDms.open();
   try {
     list = await api.dms();
   } catch {
+    if (mine.again) askListAgain(mine);
     return;
   } finally {
     late.close();
+    mine.busy = false;
   }
-  if (store.get(meAtom) !== me || ask < listShown) return;
+  if (store.get(meAtom) !== me || mine.account !== store.get(accountAtom) || ask < listShown) return;
   listShown = ask;
   let gone = false;
   const have = store.get(dmsAtom);
@@ -303,6 +314,11 @@ export async function loadDms(): Promise<void> {
   if (active && viewing(active) && store.get(dmThreadsAtom)[active]?.loaded && find(active)?.unread) markRead(active);
   for (const d of fresh) if (d.last?.sealed) openLast(d.name, d.last);
   if (gone) void loadDms();
+  else if (mine.again) askListAgain(mine);
+}
+
+function askListAgain(was: ListAsk | null) {
+  if (was === listAsked && was?.account === store.get(accountAtom)) void loadDms();
 }
 
 function renamedLine(line: DmLine, was: string, now: string): DmLine {
@@ -320,11 +336,12 @@ function sinceRenamed(lines: DmLine[], was: string | null | undefined): DmLine[]
   return was && now && was !== now ? lines.map((line) => renamedLine(line, was, now)) : lines;
 }
 
-function askThreadsAgain() {
+function askThreadsAgain(emptyStays = false) {
   const threads = store.get(dmThreadsAtom);
-  store.set(dmThreadsAtom, Object.fromEntries(Object.entries(threads).map(([name, t]) => [name, { ...t, loaded: false, seam: lastHeard(t) ?? 0 }])));
   const active = store.get(dmActiveAtom);
-  if (active) void loadThread(active);
+  const stays = (name: string, t: Thread) => emptyStays && name === active && t.loaded && t.lines.length === 0 && !loading.has(name);
+  store.set(dmThreadsAtom, Object.fromEntries(Object.entries(threads).map(([name, t]) => [name, { ...t, loaded: stays(name, t), seam: lastHeard(t) ?? 0 }])));
+  if (active) void (store.get(dmThreadsAtom)[active]?.loaded ? fetchThread(active, true) : loadThread(active));
 }
 
 onOwnRename((was, now) => {
@@ -1436,11 +1453,13 @@ onEvents((event) => {
   else if (event.type === 'dm_read') readElsewhere(event);
   else if (event.type === 'link') {
     if (event.phase !== 'open') return;
-    if (linkWasOpen) links++;
-    if (linkWasOpen && store.get(meAtom)) {
-      void loadDms();
-      askThreadsAgain();
-    }
+    const first = !linkWasOpen;
     linkWasOpen = true;
+    links++;
+    if (!store.get(meAtom)) return;
+    if (!first) void loadDms();
+    else if (listAsked?.busy) listAsked.again = true;
+    else askListAgain(listAsked);
+    askThreadsAgain(first);
   }
 });
