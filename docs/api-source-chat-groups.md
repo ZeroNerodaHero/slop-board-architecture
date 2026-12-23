@@ -1210,7 +1210,8 @@ keys cascade), the inbox rows for its lines (`notifications.channel`) and the li
 search with their reactions and link cards (`move_rows`); the chat's stream in redis is renamed before the commit,
 so the history reads on, and a rename that cannot move it changes nothing. What the new name was used for before is
 set aside first (`free_name`). The row is changed by its uid as well as its name, so a different channel
-that takes the name in between is left alone: 404 `no such channel`. A change goes through even when the caller hangs up. Then whoever sits in a voice one is seated under the new name. → the channel as the room
+that takes the name in between is left alone: 404 `no such channel`. Only what was sent is written: an `about` left
+out stays as the row has it when the rename lands, one another caller just saved too, and an empty one clears it. A change goes through even when the caller hangs up. Then whoever sits in a voice one is seated under the new name. → the channel as the room
 lists it; a `channel_renamed` fact (`channel` the old name, `name` the new) when the name
 changed, then a `channel_about` fact (`channel`, `about`) when the line did, to every open
 room that sees the channel. A page on the channel moves to the new address. Nothing changed is 200 and nothing.
