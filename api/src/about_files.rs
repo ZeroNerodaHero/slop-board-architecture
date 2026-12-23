@@ -115,7 +115,8 @@ async fn put_file(
         Ok((q, row))
     };
     let (q, row) = file.once(allowed).await?;
-    let body = match file.counted(&row.to_string()).await?.all().await {
+    let (file, _place) = file.counted(&row.to_string()).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
             return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "file too big"));
@@ -141,7 +142,7 @@ async fn put_file(
         if !added {
             continue;
         }
-        if let Err(e) = s3::put(&s.s3, &about_key(row, id, kind.ext), &body, kind.mime).await {
+        if let Err(e) = s3::put_file(&s.s3, &about_key(row, id, kind.ext), &body, kind.mime).await {
             if let Err(drop) = sqlx::query("DELETE FROM about_files WHERE name = $1 AND id = $2")
                 .bind(&name)
                 .bind(id)

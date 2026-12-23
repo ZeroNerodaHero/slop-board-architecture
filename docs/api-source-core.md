@@ -691,6 +691,9 @@ bucket is not made yet.
 `pub async fn wait`: Until the bucket was seen, or this long. Link previews wait 30s for it at a start,
 so a card made right after a reboot keeps its picture.
 
+`pub async fn put_file`: Saves a file that may be big. The request shares the caller's bytes, so a file waiting to be
+stored is in memory once. `put` copies, for small pictures.
+
 `pub`: `Ok(None)` is a missing key.
 
 `pub`: Bytes `start..=end` of a key (`Range: bytes=start-end`), for a chat video's seek

@@ -165,7 +165,8 @@ async fn put_avatar(
     mut file: Arriving,
 ) -> ApiResult {
     let id = file.once(async { Ok(auth::may_act_as(&name, &me)?.id) }).await?;
-    let body = match file.counted(&id.to_string()).await?.all().await {
+    let (file, _place) = file.counted(&id.to_string()).await?;
+    let body = match file.all().await {
         Ok(body) if moderate::is_animated(&body) => pictures::store_animation(body, pictures::Fit::Square(AVATAR_SIDE), MAX_STORED_ANIMATED_AVATAR_BYTES).await?,
         body => {
             let body = jpeg_body(body, MAX_AVATAR_BYTES, too_big)?;

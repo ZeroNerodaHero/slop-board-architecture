@@ -69,7 +69,8 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     let peaks = peaks_of(query.as_deref()).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
     let kind = crate::vpn::upload_kind(query.as_deref());
     crate::vpn::upload(&s, me.id, &headers, kind, "chat audio upload").await?;
-    let body = match Arriving(req).counted(&me.id.to_string()).await?.all().await {
+    let (file, _place) = Arriving(req).counted(&me.id.to_string()).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(too_big()),
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
@@ -729,7 +730,7 @@ pub(crate) mod tests {
         have
     }
 
-    fn clip(scratch: &Scratch, seconds: u32, kind: &str) -> Vec<u8> {
+    pub(crate) fn clip(scratch: &Scratch, seconds: u32, kind: &str) -> Vec<u8> {
         let out = scratch.file(&format!("clip.{kind}"));
         let mut cmd = Command::new(bin("FFMPEG", "ffmpeg"));
         cmd.args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440"]).args(["-t", &seconds.to_string(), "-metadata", "title=SECRET-TITLE"]);

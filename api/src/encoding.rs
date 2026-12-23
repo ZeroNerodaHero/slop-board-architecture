@@ -13,8 +13,8 @@ use uuid::Uuid;
 use crate::finish::while_here;
 use crate::ApiError;
 
-const AT_ONCE: usize = 2;
-const WAITING_KB: usize = 128 * 1024;
+pub(crate) const AT_ONCE: usize = 2;
+pub(crate) const WAITING_KB: usize = 128 * 1024;
 const SMALL_ONLY_KB: usize = 8 * 1024;
 const OWN_KB: usize = WAITING_KB / 2;
 pub(crate) const SMALL_BYTES: usize = 1024 * 1024;

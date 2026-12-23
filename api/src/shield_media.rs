@@ -445,7 +445,8 @@ async fn check_video(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, 
 
 async fn checked(s: &AppState, me: &Account, headers: &HeaderMap, kind: BlobKind, place: &str, mut file: Arriving) -> Result<Response, ApiError> {
     let signer = file.once(async { s.shield.signer.as_ref().ok_or_else(shield::not_found) }).await?;
-    let body = body_of(kind, file.counted(&me.id.to_string()).await?.all().await)?;
+    let (file, _place) = file.counted(&me.id.to_string()).await?;
+    let body = body_of(kind, file.all().await)?;
     let len = body.len();
     let place = resolve_place(s, me, place).await?;
     let ip = crate::ratelimit::forwarded_ip(headers);
@@ -541,7 +542,8 @@ async fn put_blob(State(s): State<AppState>, Me(me): Me, q: Result<Query<BlobQue
     };
     let (me, id, token) = file.once(allowed).await?;
     let tid = token.trim();
-    let body = match file.counted(&me.id.to_string()).await?.all().await {
+    let (file, _place) = file.counted(&me.id.to_string()).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, WRONG_SIZE)),
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
@@ -599,7 +601,7 @@ async fn put_blob(State(s): State<AppState>, Me(me): Me, q: Result<Query<BlobQue
         Err(e) if crate::unique_violation(&e) => return Err(ApiError::new(StatusCode::CONFLICT, "id taken")),
         Err(e) => return Err(e.into()),
     }
-    if let Err(e) = s3::put(&s.s3, &blob_key(id), &body, OCTET).await {
+    if let Err(e) = s3::put_file(&s.s3, &blob_key(id), &body, OCTET).await {
         let _ = sqlx::query("DELETE FROM shield_blobs WHERE id = $1").bind(id).execute(&s.db).await;
         log::warn!("shield blob {id}: {e}");
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not save the file"));

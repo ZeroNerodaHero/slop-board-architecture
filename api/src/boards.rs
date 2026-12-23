@@ -1783,7 +1783,7 @@ async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
         gate_out(&s, &headers, &ip, turnstile_header(&headers)).await?;
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
-    let file = Arriving(req).counted(&crate::encoding::sender(poster.account, &ip)).await?;
+    let (file, _place) = Arriving(req).counted(&crate::encoding::sender(poster.account, &ip)).await?;
     let body = match crate::timings::received("POST", "/api/board-images", file.all()).await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "image too big")),
@@ -1846,7 +1846,8 @@ async fn upload_audio(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
         gate_out(&s, &headers, &ip, turnstile_header(&headers)).await?;
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
-    let body = match Arriving(req).counted(&crate::encoding::sender(poster.account, &ip)).await?.all().await {
+    let (file, _place) = Arriving(req).counted(&crate::encoding::sender(poster.account, &ip)).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "voice message too big. 2 mb at most")),
         Err(_) => return Err(coded(StatusCode::BAD_REQUEST, "bad body", "bad_body")),
