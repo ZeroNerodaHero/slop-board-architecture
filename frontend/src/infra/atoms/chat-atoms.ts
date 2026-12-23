@@ -62,6 +62,7 @@ export interface SealHooks {
   older: (channel: string, before: string) => Promise<{ lines: ChatLine[]; next: string | null }>;
   react: (channel: string, line: ChatLine, emoji: string, on: boolean, as: string) => void;
   sealing: () => Sealing | null;
+  renew: (channel: string) => void;
 }
 
 export interface ChatReply {
@@ -299,6 +300,7 @@ export class ChatRoom {
 
   private tails = new Map<string, ChatLine[]>();
   private seams = new Map<string, string>();
+  private uids = new Map<string, string>();
   private channel = '';
 
   constructor(key: string, server: string) {
@@ -429,6 +431,7 @@ export class ChatRoom {
     this.me = null;
     this.tails = new Map();
     this.seams.clear();
+    this.uids.clear();
     this.sealNext.clear();
     this.wasOpen = false;
     this.channel = '';
@@ -1440,8 +1443,35 @@ export class ChatRoom {
     store.set(this.waitsAtom, movedWait(store.get(this.waitsAtom), this.placeOf(name), null));
   }
 
+  emptyChannel(name: string) {
+    this.dropChannel(name);
+    this.hear(name, () => []);
+    this.uids.delete(name);
+    this.sealNext.delete(name);
+    if (name === this.channel) {
+      this.resetHistory();
+      this.clearResults();
+      this.scrollPlan = 'bottom';
+      store.set(this.linesAtom, []);
+      store.set(this.replyAtom, null);
+      store.set(this.flashAtom, null);
+    }
+    this.seal?.renew(name);
+  }
+
+  emptyRemade(channels: { name: string; uid?: string }[]): boolean {
+    const remade = channels.filter(({ name, uid }) => uid && this.uids.has(name) && this.uids.get(name) !== uid);
+    for (const { name } of remade) this.emptyChannel(name);
+    for (const { name, uid } of channels) if (uid) this.uids.set(name, uid);
+    return remade.length > 0;
+  }
+
   moveChannelLines(from: string, to: string) {
     if (from === to) return;
+    const uid = this.uids.get(from);
+    this.uids.delete(from);
+    if (uid) this.uids.set(to, uid);
+    else this.uids.delete(to);
     const tail = this.tails.get(from);
     this.tails.delete(from);
     const renamed = (lines: ChatLine[]) => (lines.some((l) => l.channel === from) ? lines.map((l) => (l.channel === from ? { ...l, channel: to } : l)) : lines);
