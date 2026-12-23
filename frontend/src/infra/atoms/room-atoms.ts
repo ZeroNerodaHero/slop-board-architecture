@@ -14,7 +14,7 @@ import type { Late } from '@/infra/late-changes';
 import { lastLogin } from '@/infra/login-mark';
 import { dropMark, marksNow, pressMark, renameMark, withMute, withOwnMarks } from '@/infra/own-marks';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
-import { isOutside, mustAsk, replayChanges, sortChannels, withAbout, withGroupChange, withoutKept, withPin } from '@/infra/room-changes';
+import { isOutside, mustAsk, replayChanges, replayMembers, sortChannels, withAbout, withGroupChange, withoutKept, withPin } from '@/infra/room-changes';
 import { sortMembers } from '@/infra/member-list';
 import type { ServerWaits } from '@/infra/send-waits';
 import { store } from '@/infra/store';
@@ -487,24 +487,32 @@ async function loadLines(): Promise<void> {
 }
 
 let rosterAsk = 0;
+const memberAsks = new Set<GroupChange[]>();
 
 export async function loadMoreMembers(height?: number): Promise<void> {
   const room = store.get(roomAtom);
   if (!room?.roster || !room.roster_next || store.get(rosterMoreAtom) === 'busy') return;
   const server = room.name;
+  const shown = room.roster;
   const mine = attempt;
+  const account = store.get(accountAtom);
   const ask = rosterAsk;
+  const stale = () => mine !== attempt || account !== store.get(accountAtom) || ask !== rosterAsk;
+  const heard: GroupChange[] = [];
+  memberAsks.add(heard);
   store.set(rosterMoreAtom, 'busy');
   try {
     const page = await api.groupMembersPage(server, { limit: pageFor(MEMBER_ROW_PX, height), after: room.roster_next });
     const now = store.get(roomAtom);
-    if (mine !== attempt || ask !== rosterAsk || !now?.roster || now.name !== server) return;
-    const have = new Set(now.roster.map((m) => m.name));
-    const roster = sortMembers([...now.roster, ...page.members.filter((m) => !have.has(m.name))], now.member_order);
-    store.set(roomAtom, { ...now, roster, roster_next: page.next });
+    if (stale() || !now?.roster || now.name !== server) return;
+    const have = new Set(shown.map((m) => m.name));
+    const roster = sortMembers([...shown, ...page.members.filter((m) => !have.has(m.name))], now.member_order);
+    store.set(roomAtom, replayMembers({ ...now, roster, roster_next: page.next }, heard, store.get(meAtom) ?? null).room);
     store.set(rosterMoreAtom, 'idle');
   } catch {
-    if (mine === attempt && ask === rosterAsk) store.set(rosterMoreAtom, 'failed');
+    if (!stale()) store.set(rosterMoreAtom, 'failed');
+  } finally {
+    memberAsks.delete(heard);
   }
 }
 
@@ -513,14 +521,24 @@ async function reloadRoster(): Promise<void> {
   if (!room?.roster) return;
   const server = room.name;
   const mine = attempt;
+  const account = store.get(accountAtom);
   const ask = ++rosterAsk;
+  const heard: GroupChange[] = [];
+  memberAsks.add(heard);
   store.set(rosterMoreAtom, 'idle');
   try {
     const page = await api.groupMembersPage(server, { limit: pageFor(MEMBER_ROW_PX) });
     const now = store.get(roomAtom);
-    if (mine !== attempt || ask !== rosterAsk || !now || now.name !== server) return;
-    store.set(roomAtom, { ...now, roster: page.members, roster_next: page.next });
-  } catch {}
+    if (mine !== attempt || account !== store.get(accountAtom) || ask !== rosterAsk || !now || now.name !== server) return;
+    const { room: next, again } = replayMembers({ ...now, roster: page.members, roster_next: page.next }, heard, store.get(meAtom) ?? null);
+    rosterAsk++;
+    store.set(rosterMoreAtom, 'idle');
+    store.set(roomAtom, next);
+    if (again) void reloadRoster();
+  } catch {
+  } finally {
+    memberAsks.delete(heard);
+  }
 }
 
 function hearEarly(change: GroupChange): void {
@@ -547,6 +565,7 @@ function hearEarly(change: GroupChange): void {
 
 function apply(change: GroupChange): void {
   for (const load of loads) load.heard.push(change);
+  for (const heard of memberAsks) heard.push(change);
   if (change.what === 'unchannel') dropMark(open, change.channel);
   const room = store.get(roomAtom);
   if (!room) return hearEarly(change);

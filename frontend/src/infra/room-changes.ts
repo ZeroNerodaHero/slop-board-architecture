@@ -235,3 +235,13 @@ export function replayChanges(answer: GroupRoom, heard: GroupChange[], me: Me): 
   }
   return { room: replayVoice(room, heard), asks };
 }
+
+export function replayMembers(answer: GroupRoom, heard: GroupChange[], me: Me): { room: GroupRoom; again: boolean } {
+  let list = answer;
+  let again = false;
+  for (const change of heard) {
+    if (mustAsk(list, change, me) === 'roster') again = true;
+    list = withGroupChange(list, change, me);
+  }
+  return { room: { ...answer, roster: list.roster }, again };
+}

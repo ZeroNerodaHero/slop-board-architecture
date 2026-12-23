@@ -191,7 +191,10 @@ with the value the server last gave: an answer asked for before a press was stor
 on it, a refused press goes back to what the server has for that one channel or star, and another
 account starts with none. What a fact alone cannot settle (`mustAsk`: the login's own membership or
 roles, a role's channels, a group opened or closed to an outsider, a long list in a new order)
-asks the room once more after the answer landed, however many such facts came. An answer older
+asks the room once more after the answer landed, however many such facts came. The later pages of a
+long roster (`loadMoreMembers`) and its first page in a new order (`reloadRoster`) are kept the same
+way: each ask collects what is heard until it lands and puts it on its rows (`replayMembers`), and a
+page asked for before the list was loaded anew is dropped. An answer older
 than one that already landed, or for the account before, is dropped. A first ask for the room that
 fails (cut, 429, 5xx) shows its error words and is asked again the way the lines are (below), while
 nothing else for the room is running; a 4xx is an answer and is left alone. While it is unsure who is
