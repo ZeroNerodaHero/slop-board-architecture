@@ -8,6 +8,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0004-board-category", include_str!("../migrations/0004-board-category.sql")),
     ("0005-board-file-position", include_str!("../migrations/0005-board-file-position.sql")),
     ("0006-about-file-last-used", include_str!("../migrations/0006-about-file-last-used.sql")),
+    ("0007-ask-and-voice-indexes", include_str!("../migrations/0007-ask-and-voice-indexes.sql")),
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
@@ -136,6 +137,19 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn friend_asks_and_channel_moves_read_an_index() {
+        let pool = crate::auth::tests::test_db().await;
+        let nil = "'00000000-0000-0000-0000-000000000000'::uuid";
+        let asks = plan(&pool, &format!("SELECT r.id FROM board_anon_requests r WHERE r.from_hash = '\\x01'::bytea OR (r.to_user IS NULL AND r.to_hash = '\\x01'::bytea) OR r.from_user = {nil} OR r.to_user = {nil} ORDER BY r.created_at DESC LIMIT 50")).await;
+        assert!(asks.contains("board_anon_requests_from_user_idx") && asks.contains("board_anon_requests_to_user_idx"), "{asks}");
+        let done = plan(&pool, "DELETE FROM notifications n USING users u WHERE u.id = n.user_id AND n.kind = 'friend_ask' AND n.text = 'x' RETURNING n.id").await;
+        assert!(done.contains("notifications_friend_ask_idx"), "{done}");
+        let seats = plan(&pool, "DELETE FROM voice_sessions WHERE server = 's' AND channel = 'c'").await;
+        assert!(seats.contains("voice_sessions_channel_idx"), "{seats}");
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn a_slot_applies_additive_migrations_into_the_same_table_and_refuses_the_rest() {
         let pool = crate::auth::tests::test_db().await;
         assert!(ensure_additive(&pool).await.unwrap().is_empty(), "a migrated database has nothing to apply");
@@ -168,6 +182,8 @@ mod tests {
         assert_eq!(refused(&[*file_position]), None);
         let last_used = MIGRATIONS.iter().find(|(n, _)| *n == "0006-about-file-last-used").unwrap();
         assert_eq!(refused(&[*last_used]), None);
+        let asks = MIGRATIONS.iter().find(|(n, _)| *n == "0007-ask-and-voice-indexes").unwrap();
+        assert_eq!(refused(&[*asks]), None);
     }
 
     #[test]
