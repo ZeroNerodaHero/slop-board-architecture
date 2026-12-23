@@ -1,28 +1,46 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { afterLoss, onPictureMoments } from '@/app/home/picture-moments'
 
 type Loss = { src: string | null; asking: boolean; since: number; asks: number }
 
+type Hold = (ask: () => void) => () => void
+
 const NO_LOSS: Loss = { src: null, asking: false, since: 0, asks: 0 }
 
-export function useLostPicture(src: string | null, retries: boolean) {
+const atOnce: Hold = (ask) => {
+  ask()
+  return () => undefined
+}
+
+export function useLostPicture(src: string | null, retries: boolean, hold = atOnce) {
   const [loss, setLoss] = useState(NO_LOSS)
   const round = useRef(0)
   const current = useRef(src)
+  const missing = useRef(false)
   const watched = retries && src !== null
   useEffect(() => {
     current.current = src
   }, [src])
+  const missed = src !== null && src === loss.src
+  useLayoutEffect(() => {
+    missing.current = missed && !loss.asking
+  }, [missed, loss.asking])
   useEffect(() => {
     if (!watched) return
-    return onPictureMoments(() => {
+    let stop = () => undefined as void
+    const leave = onPictureMoments(() => {
       round.current += 1
       const since = round.current
-      setLoss((was) => (was.src === null || was.src !== current.current || was.asking ? was : { ...was, asking: true, since, asks: was.asks + 1 }))
+      stop()
+      if (!missing.current) return
+      stop = hold(() => setLoss((was) => (was.src === null || was.src !== current.current || was.asking ? was : { ...was, asking: true, since, asks: was.asks + 1 })))
     })
-  }, [watched])
-  const missed = src !== null && src === loss.src
+    return () => {
+      stop()
+      leave()
+    }
+  }, [watched, hold])
   const lost = () => {
     const now = round.current
     const then = afterLoss()

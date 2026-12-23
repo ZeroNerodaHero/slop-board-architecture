@@ -1,10 +1,11 @@
 import { RiArchiveLine, RiChat3Line, RiCloseLine, RiImageLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
 import { afterPictures, inSight } from '@/app/board/banner-wait'
 import { boardColor, useThreads } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
+import { useLostPicture } from '@/app/board/lost-picture'
 import { greenLine, matchesQuery, plainSnippet } from '@/app/board/post-format'
 import { TOP_VIEW } from '@/infra/page-snap'
 import type { Board, ThreadCard } from '@/contracts/model'
@@ -330,12 +331,29 @@ export function BoardHead({
     spin,
     box
   )
+  const hold = useCallback((ask: () => void) => {
+    if (box.current && !inSight(box.current)) return afterPictures(box.current, ask)
+    ask()
+    return () => undefined
+  }, [])
+  const picture = useLostPicture(chosen, true, hold)
   const color = boardColor(board.hue)
   const threads = archived ? board.archived : board.threads
   return (
     <section className={cn(TOP_VIEW, 'mb-6')}>
       <div ref={box} className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
-        {chosen && <img src={chosen} alt="" fetchPriority="high" decoding="async" className="h-full w-full object-cover" />}
+        {chosen && (
+          <img
+            key={picture.asks}
+            src={chosen}
+            alt=""
+            fetchPriority="high"
+            decoding="async"
+            onLoad={picture.drawn}
+            onError={picture.lost}
+            className="h-full w-full object-cover"
+          />
+        )}
         {!archived && (
           <div className="absolute bottom-2 right-2 flex max-md:bottom-3 max-md:right-3">
             <Tooltip content="archive">
