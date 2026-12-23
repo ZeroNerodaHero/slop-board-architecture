@@ -12,7 +12,7 @@ function draw(img: HTMLImageElement, canvas: HTMLCanvasElement) {
   pen.drawImage(img, 0, 0, canvas.width, canvas.height)
 }
 
-export function StillImage({ src, eager, onError }: { src: string; eager: boolean; onError: () => void }) {
+export function StillImage({ src, eager, onLoad, onError }: { src: string; eager: boolean; onLoad: () => void; onError: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   return (
     <span className="relative block h-full w-full">
@@ -21,7 +21,10 @@ export function StillImage({ src, eager, onError }: { src: string; eager: boolea
         alt=""
         loading={eager ? 'eager' : 'lazy'}
         decoding="async"
-        onLoad={(e) => canvas.current && draw(e.currentTarget, canvas.current)}
+        onLoad={(e) => {
+          if (canvas.current) draw(e.currentTarget, canvas.current)
+          onLoad()
+        }}
         onError={onError}
         className="invisible h-full w-full object-cover"
       />
