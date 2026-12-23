@@ -1,23 +1,18 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 
 import { type LeadMark, LeadThumb } from '@/app/board/lead-thumb'
+import { afterLoss, mayTry, onPictureMoments } from '@/app/home/picture-moments'
 import { firstTries, pictureDrawn, pictureLayers, pictureLost, triedAgain } from '@/app/home/picture-tries'
 import type { ThumbSide } from '@/infra/thumb'
 
 export function usePictureRound(): [number, () => void] {
   const [round, setRound] = useState(0)
-  const again = useCallback(() => {
-    if (navigator.onLine && document.visibilityState === 'visible') setRound((was) => was + 1)
-  }, [])
-  useEffect(() => {
-    window.addEventListener('online', again)
-    document.addEventListener('visibilitychange', again)
-    return () => {
-      window.removeEventListener('online', again)
-      document.removeEventListener('visibilitychange', again)
-    }
+  const again = useCallback(() => setRound((was) => was + 1), [])
+  useEffect(() => onPictureMoments(again), [again])
+  const tapped = useCallback(() => {
+    if (mayTry()) again()
   }, [again])
-  return [round, again]
+  return [round, tapped]
 }
 
 type Look = { side: ThumbSide; mark: LeadMark | null; still: boolean; video?: boolean }
@@ -51,7 +46,10 @@ export function BoardPicture({ srcs, round, near, spare, mark, ...look }: Props)
             mark={shown.spare ? null : mark}
             round={round}
             over={shown.spare || at > 0}
-            onLost={(lost, since) => setTries((was) => pictureLost(was, lost, since))}
+            onLost={(lost, since) => {
+              const then = afterLoss()
+              setTries((was) => pictureLost(was, srcs, lost, since, then))
+            }}
             onDrawn={(drawn) => setTries((was) => pictureDrawn(was, drawn))}
           />
         ))}
