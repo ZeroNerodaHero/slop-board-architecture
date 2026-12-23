@@ -11,7 +11,7 @@ import { keepBoard, keptBoard } from '@/app/home/kept-board'
 import { useShownOnce } from '@/app/home/page-shown'
 import { Failed } from '@/app/home/phone-lists'
 import { place, tiles, totalRows, useWidth } from '@/app/home/side'
-import { bigTiles, fit, grouped, keptTiles, type Listed, PHONE, PHONE_GAP, PHONE_HEIGHT, PHONE_TILE_GAP, type Rect, slugSize, type Tile, W } from '@/app/home/treemap'
+import { bigTiles, countRoom, fit, grouped, keptTiles, type Listed, PHONE, PHONE_GAP, PHONE_HEIGHT, PHONE_TILE_GAP, type Rect, slugSize, type Tile, W } from '@/app/home/treemap'
 import type { GetBoardsResponse } from '@/contracts/get-boards'
 import type { Board } from '@/contracts/model'
 import { useReducedMotion } from '@/infra/mobile'
@@ -34,6 +34,8 @@ function shrunk<T>(box: Rect<T>, by: number): CSSProperties {
 }
 
 function BoardTile({ box, big, board, latest, near, picked, onPick, round }: { box: Rect<Tile>; big: boolean; board: Tile; latest: Latest | null; near: boolean; picked: boolean; onPick: () => void; round: number }) {
+  const w = box.w - PHONE_TILE_GAP
+  const count = Math.max(20, countRoom(w, box.h - PHONE_TILE_GAP, board))
   return (
     <button
       type="button"
@@ -49,12 +51,12 @@ function BoardTile({ box, big, board, latest, near, picked, onPick, round }: { b
           <BoardPicture srcs={latest.images} round={round} side={320} near={near} mark={null} still />
         </span>
       )}
-      <span aria-hidden className={cn('absolute right-2 top-1.5 text-right font-bold', big ? 'text-[30px] leading-none' : 'text-xl leading-none')}>
+      <span aria-hidden className="absolute right-[8px] top-[6px] text-right font-bold leading-none" style={{ fontSize: big ? 30 : `min(1.25rem, ${count}px)` }}>
         {compactCount(board.threads)}
-        {big && <span className="mt-1 block text-[9.5px] font-normal leading-none text-[hsl(var(--h)_14%_70%)]">{board.threads === 1 ? 'thread' : 'threads'}</span>}
+        {big && <span className="mt-[4px] block text-[9.5px] font-normal leading-none text-[hsl(var(--h)_14%_70%)]">{board.threads === 1 ? 'thread' : 'threads'}</span>}
       </span>
-      <span aria-hidden className="absolute bottom-[7px] left-2 right-1.5 leading-[1.1]" style={{ fontSize: slugSize(box.w - PHONE_TILE_GAP, board.slug) }}>
-        {big && <span className="mb-1 block truncate font-sans text-[11px] leading-[1.2] text-white/80">{latest?.words ?? '\u00a0'}</span>}
+      <span aria-hidden className="absolute bottom-[7px] left-[8px] right-[6px] leading-[1.1]" style={{ fontSize: slugSize(w, board.slug) }}>
+        {big && <span className="mb-[4px] block truncate font-sans text-[11px] leading-[1.2] text-white/80">{latest?.words ?? '\u00a0'}</span>}
         <span className="block truncate">/{board.slug}/</span>
       </span>
     </button>
@@ -82,10 +84,10 @@ function BoardMap({ groups, boards, latest, near, picked, onPick, round }: MapPr
         <section
           key={group.name}
           aria-label={group.name}
-          className="absolute flex flex-col rounded-card border border-primaryStroke bg-backgroundSecondary px-0.5 pb-0.5"
+          className="absolute flex flex-col rounded-card border border-primaryStroke bg-backgroundSecondary px-[2px] pb-[2px]"
           style={shrunk({ ...group, item: group.name }, PHONE_GAP)}
         >
-          <span aria-hidden className="h-[18px] shrink-0 truncate px-1 font-code text-[10px] leading-[18px] text-textTertiary">
+          <span aria-hidden className="h-[18px] shrink-0 truncate px-[4px] font-code text-[10px] leading-[18px] text-textTertiary">
             {group.name}
           </span>
           <div className="relative min-h-0 flex-1">

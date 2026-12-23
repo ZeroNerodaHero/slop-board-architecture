@@ -375,7 +375,9 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   A busier board weighs more, and `bigTiles` gives the big number and the title to boards with at least a fifth of the
   busiest one's threads. On the phone a board is never drawn smaller than one with half its threads or fewer, and the
   busiest boards always have room for the big number. When the first layout breaks that, `ranked` evens the drawn areas out
-  to the weights and grows the map until it holds; full-width rows are the last resort. The frame also keeps a tile wide enough for its category's name. `StillImage` draws one frame of the
+  to the weights and grows the map until it holds; full-width rows are the last resort. The frame also keeps a tile wide enough for its category's name. The
+  space inside a tile is fixed in px, as the layout counts it, so names stay whole at every text size; a small number
+  grows with the text only as far as `countRoom` allows. `StillImage` draws one frame of the
   tile's picture, so an animated one does not move there.
   The strip is sticky, so it rests under the map when the map fits and stays at the bottom of the screen when it does not.
   New thread counts change the numbers but not the places: `keptTiles` holds the counts the map was laid out with until a

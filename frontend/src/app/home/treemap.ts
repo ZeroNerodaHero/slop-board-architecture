@@ -245,6 +245,10 @@ export function slugSize(w: number, slug: string): number {
   return (slug.length + 2) * COUNT_CH * 13 + 16 <= w ? 13 : 11
 }
 
+export function countRoom(w: number, h: number, { slug, threads }: Tile): number {
+  return Math.min((w - 16) / (compactCount(threads).length * COUNT_CH), h - 15 - slugSize(w, slug) * 1.1)
+}
+
 function lay(groups: Listed[], w: number, h: number, weigh: (board: Tile) => number, frame: Frame): Placed[] {
   const sized = groups.map((group) => ({ ...group, v: group.boards.reduce((sum, board) => sum + weigh(board), 0) }))
   return squarify(sized, (group) => group.v, 0, 0, w, h).map(({ item, ...rect }) => ({
