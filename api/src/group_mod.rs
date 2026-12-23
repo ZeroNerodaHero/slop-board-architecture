@@ -1592,9 +1592,10 @@ async fn kick(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
     if owner && !is_owner(&s.db, who.id, &group).await? {
         return Err(an_owner_stays());
     }
-    let Some((_, rotate)) = put_out(&s.db, &group, user, Some(who.id)).await? else { return Err(an_owner_stays()) };
+    let Some((gone, rotate)) = put_out(&s.db, &group, user, Some(who.id)).await? else { return Err(an_owner_stays()) };
     let members = groups::member_count(&s.db, &group).await?;
-    groups::tell(&s, &group, "left", json!({ "who": name, "by": "kick", "members": members })).await;
+    let to = if gone { std::slice::from_ref(&name) } else { &[] };
+    groups::tell_also(&s, &group, "left", json!({ "who": name, "by": "kick", "members": members }), to).await;
     crate::shield_groups::tell_rotate(&s, &group, "remove", rotate).await;
     crate::voice::drop_from_voice(&s, &group, user).await;
     groups::delete_if_empty(&s, &group).await?;
@@ -1787,7 +1788,7 @@ pub(crate) async fn put_ban(
     groups::hold_memberships(&mut tx, user).await?;
     hold_keeps(&mut tx, group).await?;
     sqlx::query("SELECT 1 FROM users WHERE id = $1 OR id = $2 ORDER BY id FOR KEY SHARE").bind(user).bind(by).execute(&mut *tx).await?;
-    let Some((_, rotate)) = put_out_in(&mut tx, group, user, by).await? else { return Ok(false) };
+    let Some((gone, rotate)) = put_out_in(&mut tx, group, user, by).await? else { return Ok(false) };
     sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(&mut *tx).await?;
     sqlx::query(
         "INSERT INTO bans (group_name, user_id, by_id, reason) VALUES ($1, $2, $3, $4)
@@ -1803,7 +1804,8 @@ pub(crate) async fn put_ban(
     tx.commit().await?;
     let members = groups::member_count(db, group).await?;
     let mut r = redis.clone();
-    crate::presence::publish_group(&mut r, group, "banned", &json!({ "who": name, "reason": reason, "members": members })).await;
+    let to: Vec<String> = gone.then(|| name.to_owned()).into_iter().collect();
+    crate::presence::publish_group_and_tell(&mut r, group, "banned", &json!({ "who": name, "reason": reason, "members": members }), &to).await;
     crate::shield_groups::tell_rotate_on(&mut r, group, "ban", rotate).await;
     Ok(true)
 }
@@ -4166,6 +4168,36 @@ mod tests {
         k.done().await;
         sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_one_put_out_hears_of_it_and_a_stranger_never_hears_of_a_private_group() {
+        let mut k = keeps("tko").await;
+        sqlx::query("UPDATE groups SET public = false WHERE name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+        let name = |who: &str| format!("{}-{who}", k.group);
+        let kicked = k.send("POST", "owner", "/kick", json!({ "name": name("helper") })).await.0;
+        let mut banned = Vec::new();
+        for who in ["member", "member", "stranger"] {
+            banned.push(k.send("POST", "owner", "/ban", json!({ "name": name(who), "reason": "spam" })).await.0);
+        }
+        let news: redis::streams::StreamRangeReply = redis::cmd("XRANGE").arg(crate::presence::EVENTS_KEY).arg("-").arg("+").query_async(&mut k.redis).await.unwrap();
+        let heard: Vec<(String, String, Option<String>)> = news
+            .ids
+            .iter()
+            .filter(|e| e.get::<String>("name").as_deref() == Some(k.group.as_str()))
+            .filter_map(|e| Some((e.get::<String>("what")?, serde_json::from_str::<Value>(&e.get::<String>("data")?).ok()?["who"].as_str()?.to_owned(), e.get::<String>("to"))))
+            .collect();
+        let told = |who: &str| Some(json!([name(who)]).to_string());
+        let want = [
+            ("left".to_owned(), name("helper"), told("helper")),
+            ("banned".to_owned(), name("member"), told("member")),
+            ("banned".to_owned(), name("member"), None),
+            ("banned".to_owned(), name("stranger"), None),
+        ];
+        k.done().await;
+        assert_eq!((kicked, banned), (StatusCode::NO_CONTENT, vec![StatusCode::NO_CONTENT; 3]));
+        assert_eq!(heard, want);
     }
 
     #[tokio::test]

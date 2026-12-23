@@ -1380,7 +1380,7 @@ async fn redeem(State(s): State<AppState>, Path(code): Path<String>, Me(me): Me,
         Redeemed::Member => ok(json!({ "joined": true, "group": group })),
         Redeemed::Joined(name) => {
             let members = groups::member_count(&s.db, &group).await?;
-            groups::tell(&s, &group, "joined", json!({ "who": name, "members": members })).await;
+            groups::tell_also(&s, &group, "joined", json!({ "who": name, "members": members }), std::slice::from_ref(&name)).await;
             joined_with_keys(&s, &group, &name).await;
             log::info!("{name}: joined {group} by invite");
             ok(json!({ "joined": true, "group": group }))
@@ -1442,7 +1442,7 @@ async fn approve(State(s): State<AppState>, Path((group, name)): Path<(String, S
         let name = approve_open(&s.db, &group, me.id, &name).await?;
         log::info!("{}: let {name} into {group} past an ip ban", me.name);
         let members = groups::member_count(&s.db, &group).await?;
-        groups::tell(&s, &group, "joined", json!({ "who": name, "members": members })).await;
+        groups::tell_also(&s, &group, "joined", json!({ "who": name, "members": members }), std::slice::from_ref(&name)).await;
         tell_keepers(&s, &group, "join_handled", json!({ "name": name, "approved": true }), Some(&name)).await;
         return ok(json!({}));
     }
@@ -1450,7 +1450,7 @@ async fn approve(State(s): State<AppState>, Path((group, name)): Path<(String, S
     let (name, wrapped) = approve_core(&s.db, &group, me.id, &name, &body, s.shield.group_max).await?;
     log::info!("{}: let {name} into {group}", me.name);
     let members = groups::member_count(&s.db, &group).await?;
-    groups::tell(&s, &group, "joined", json!({ "who": name, "members": members })).await;
+    groups::tell_also(&s, &group, "joined", json!({ "who": name, "members": members }), std::slice::from_ref(&name)).await;
     if wrapped > 0 {
         let epoch = shielded(&s.db, &group).await?.map_or(0, |g| g.epoch);
         groups::tell(&s, &group, "wrapped", json!({ "who": [name.clone()], "epoch": epoch })).await;

@@ -690,6 +690,20 @@ impl Gateway {
         self.registry.tell_topic(topic, out, to);
     }
 
+    fn tell_elsewhere(&self, names: &[String], topic: &str, out: Out) {
+        let f = frame_of(&out);
+        let s = self.registry.lock();
+        let there = s.watchers.get(topic);
+        for id in names.iter().filter_map(|name| s.own.get(name)).flatten() {
+            if there.is_some_and(|there| there.contains(id)) {
+                continue;
+            }
+            if let Some(e) = s.by_id.get(id) {
+                e.put_frame(f.clone());
+            }
+        }
+    }
+
     async fn group_gate(&self, group: &str, accounts: &[Uuid]) -> Result<Option<GroupGate>, sqlx::Error> {
         let row: Option<(bool, bool, Vec<Uuid>)> = sqlx::query_as(
             "SELECT g.public, g.adult_content,
@@ -1007,7 +1021,12 @@ impl Gateway {
                 if before {
                     self.regate(&name, None).await;
                 }
-                self.tell_topic(&format!("{GROUP_TOPIC}{name}"), Out::Group { group: name.clone(), what, data }, &to).await;
+                let topic = format!("{GROUP_TOPIC}{name}");
+                if let Some(people) = entry.get::<String>("to").and_then(|people| serde_json::from_str::<Vec<String>>(&people).ok()) {
+                    let data = data.get("who").map(|who| Map::from_iter([("who".to_owned(), who.clone())])).unwrap_or_default();
+                    self.tell_elsewhere(&people, &topic, Out::Group { group: name.clone(), what: what.clone(), data });
+                }
+                self.tell_topic(&topic, Out::Group { group: name.clone(), what, data }, &to).await;
                 if after {
                     self.regate(&name, None).await;
                 }
@@ -1707,6 +1726,40 @@ mod tests {
             })
             .collect();
         assert_eq!(heard, [vec![(names[0].clone(), 4), (names[0].clone(), 7)], vec![(names[1].clone(), 5)], vec![]]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_change_about_a_person_reaches_each_of_their_pages_once() {
+        let (db, g, _stop) = on_one_connection().await;
+        let run = std::process::id();
+        let group = format!("evw-{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color, public) VALUES ($1, 'EVW', '#5865f2', true)").bind(&group).execute(&db).await.unwrap();
+        let (ann, bob) = (format!("evw{run}-ann"), format!("evw{run}-bob"));
+        let topic = format!("{GROUP_TOPIC}{group}");
+        let mut open = Vec::new();
+        for (name, watches) in [(&ann, true), (&ann, false), (&bob, true), (&bob, false)] {
+            let (tx, rx) = mpsc::channel(OUT_QUEUE);
+            let seat = g.sit(tx, Arc::new(Notify::new()), Some(name.clone()), None).await;
+            if watches {
+                g.subscribe(&seat, &topic).await;
+            }
+            open.push((seat, rx));
+        }
+        let data = json!({ "who": ann, "reason": "spam", "members": 7 }).to_string();
+        let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
+        for (k, v) in [("type", "group"), ("name", group.as_str()), ("what", "banned"), ("data", data.as_str()), ("to", json!([ann]).to_string().as_str())] {
+            entry.map.insert(k.into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+        }
+        g.deliver(entry).await;
+        let heard: Vec<Vec<Value>> = open
+            .iter_mut()
+            .map(|(_, rx)| std::iter::from_fn(|| rx.try_recv().ok()).map(|frame| serde_json::from_str::<Value>(&frame).unwrap()).filter(|frame| frame["type"] == "group").collect())
+            .collect();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        let whole = json!({ "type": "group", "group": group, "what": "banned", "who": ann, "reason": "spam", "members": 7 });
+        let short = json!({ "type": "group", "group": group, "what": "banned", "who": ann });
+        assert_eq!(heard, [vec![whole.clone()], vec![short], vec![whole], vec![]]);
     }
 
     #[tokio::test]
