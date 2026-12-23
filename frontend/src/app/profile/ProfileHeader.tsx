@@ -184,7 +184,7 @@ function Person({ name, mine, state, pageAvatar, editing, noteRef }: ProfileHead
 function EditButton({ state, pending, onEdit, focus }: { state: ProfileHeaderProps['state']; pending: boolean; onEdit: () => void; focus: boolean }) {
   const ref = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (focus) ref.current?.focus();
+    if (focus) ref.current?.focus({ preventScroll: true });
   }, [focus]);
   if (state === 'gone') return null;
   if (state === 'loading') return <Bone className="h-9 w-[118px] shrink-0" />;
