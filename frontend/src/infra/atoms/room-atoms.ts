@@ -10,6 +10,7 @@ import { type ChatLine, findServerChat, serverChat, warmServerChat } from '@/inf
 import { renameCallChannel } from '@/infra/atoms/voice-pip-atoms';
 import { holdPresence, onEvents, releasePresence, unwatchPresence, watchPresence } from '@/infra/events';
 import { type GroupChange, groupTopic } from '@/infra/frames';
+import type { Late } from '@/infra/late-changes';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import { memberOrder, sortMembers } from '@/infra/member-list';
 import { store } from '@/infra/store';
@@ -99,7 +100,7 @@ onPrefetch('group', (server) => {
   const roster = pageFor(MEMBER_ROW_PX);
   const limit = pageFor(LINE_PX);
   prefetch(roomKey(server, roster), topic, 'drop', () => api.group(server, roster));
-  prefetch(linesKey(server, limit), null, 'drop', () => api.groupMessages(server, limit));
+  prefetch(linesKey(server, limit), topic, 'hold', () => api.groupMessages(server, limit));
   warmServerChat(server);
 });
 
@@ -246,8 +247,13 @@ function applyRename(room: GroupRoom, from: string, to: string): void {
   store.set(channelRenamedAtom, { from, to });
 }
 
-function hearRenameEarly(from: string, to: string): void {
+function crossLoads(server: string): void {
   for (const load of loads) load.crossed = true;
+  findServerChat(server)?.late.cross();
+}
+
+function hearRenameEarly(from: string, to: string): void {
+  crossLoads(open);
   store.set(channelRenamedAtom, { from, to });
   void loadLines();
 }
@@ -257,7 +263,7 @@ function hearRename(room: GroupRoom, from: string, to: string): void {
   const has = (name: string) => (room.channels ?? []).some((c) => c.name === name);
   if (from === to || (rename === lastRename && !has(from))) return;
   lastRename = rename;
-  for (const load of loads) load.crossed = true;
+  crossLoads(room.name);
   if (has(from)) applyRename(room, from, to);
   else if (has(to) && loads.size === 0) void loadRoom();
 }
@@ -323,10 +329,16 @@ function sameNames(a: string[], b: string[]): boolean {
 }
 
 let lineAsk = 0;
+let newestLines: Late<ChatLine> | null = null;
 const linesAgain = askAgain(
   () => void loadLines(),
   () => store.get(roomAtom) !== null || !store.get(roomErrorAtom)
 );
+
+function linesReadAhead(server: string, limit: number): Promise<Record<string, ChatLine[]>> | null {
+  const early = takePrefetched<Record<string, ChatLine[]>>(linesKey(server, limit));
+  return early && !early.frames.some((frame) => frame.type === 'group' && frame.what === 'channel_renamed') ? early.answer : null;
+}
 
 async function loadLines(): Promise<void> {
   const server = open;
@@ -340,11 +352,11 @@ async function loadLines(): Promise<void> {
   const stale = () => mine !== attempt || me !== store.get(meAtom);
   linesAgain.asking();
   const late = chat.late.open();
+  newestLines = late;
   try {
-    const lines = await (again
-      ? api.groupMessagesAgain(server, limit, LINES_WAIT_MS)
-      : (takePrefetched<Record<string, ChatLine[]>>(linesKey(server, limit))?.answer ?? api.groupMessages(server, limit)));
+    const lines = await (again ? api.groupMessagesAgain(server, limit, LINES_WAIT_MS) : (linesReadAhead(server, limit) ?? api.groupMessages(server, limit)));
     if (stale()) return;
+    if (late.crossed()) return newestLines?.crossed() ? loadLines() : undefined;
     chat.seedChannels(lines, before, late);
     if (ask === lineAsk) linesAgain.stop();
   } catch (err) {

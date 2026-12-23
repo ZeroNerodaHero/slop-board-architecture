@@ -303,6 +303,7 @@ export class ChatRoom {
   private seams = new Map<string, string>();
   private uids = new Map<string, string>();
   private channel = '';
+  private searching: { q: string } | null = null;
 
   constructor(key: string, server: string) {
     this.key = key;
@@ -1169,10 +1170,13 @@ export class ChatRoom {
   private async freshPages(): Promise<Fresh | null> {
     const link = this.rt;
     const me = store.get(meAtom);
-    const before = this.heldLines();
-    const late = this.late.open();
-    const pages = await api.groupMessages(this.server).catch(() => null).finally(late.close);
-    return pages && link && this.rt === link && store.get(meAtom) === me ? { pages, late, ...before } : null;
+    for (;;) {
+      const before = this.heldLines();
+      const late = this.late.open();
+      const pages = await api.groupMessages(this.server).catch(() => null).finally(late.close);
+      if (!pages || !link || this.rt !== link || store.get(meAtom) !== me) return null;
+      if (!late.crossed()) return { pages, late, ...before };
+    }
   }
 
   heldLines(): HeldLines {
@@ -1495,6 +1499,7 @@ export class ChatRoom {
       this.back = { ...this.back, place };
       if (key) keepKey(this.key, signOf(this.back.who, place, this.box()), key);
     }
+    if (this.searching) this.searching.q = withChannelRenamed(this.searching.q, from, to);
     const seam = this.seams.get(from);
     this.seams.delete(from);
     if (seam) this.seams.set(to, seam);
@@ -1691,20 +1696,31 @@ export class ChatRoom {
   }
 
   async search(raw: string) {
-    const name = this.httpRoom();
     const q = raw.trim();
-    if (!name || !q) return;
+    if (!q) return;
+    const asked = { q };
+    this.searching = asked;
+    let crossed = true;
+    while (crossed && this.searching === asked) crossed = await this.askSearch(asked.q);
+  }
+
+  private async askSearch(q: string): Promise<boolean> {
+    const name = this.httpRoom();
+    if (!name) return false;
     const late = this.late.open();
     try {
       const lines = await chatGet(`/chat/${chatPath(name)}/search?q=${encodeURIComponent(q)}`);
+      if (late.crossed()) return true;
       store.set(this.resultsAtom, lines.flatMap((line) => late.redo([line], line.channel ?? this.channel)));
       store.set(this.resultsForAtom, q);
     } catch (err) {
+      if (late.crossed()) return true;
       store.set(this.resultsAtom, null);
       this.showNotice(err instanceof Error ? err.message : 'search failed');
     } finally {
       late.close();
     }
+    return false;
   }
 
   clearResults() {
@@ -1858,6 +1874,10 @@ function mergeLines(have: ChatLine[], more: ChatLine[]): ChatLine[] {
   for (const line of have) byId.set(line.id, line);
   for (const line of more) byId.set(line.id, line);
   return [...byId.values()].sort(lineOrder);
+}
+
+function withChannelRenamed(q: string, from: string, to: string): string {
+  return q.replace(/(?<!\S)((?:channel|in):#?)(\S+)/gi, (word, key: string, name: string) => (name.toLowerCase() === from.toLowerCase() ? key + to : word));
 }
 
 function chatGet(path: string): Promise<ChatLine[]> {
