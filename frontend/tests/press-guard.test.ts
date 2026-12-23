@@ -211,3 +211,49 @@ for (const by of WAYS) {
     assert.equal(press(guard, by, 6600), 'go');
   });
 }
+
+function doubled(guard: PressGuard, now: number): PressMeans {
+  for (const at of [now, now + 80]) {
+    guard.start('touch', at);
+    guard.end('touch', at + 40);
+  }
+  return guard.take('mouse', now + 121, 2);
+}
+
+test('a double tap that arrives as one click with a count of 2 retries and never publishes', () => {
+  const guard = failed();
+  assert.equal(doubled(guard, 5000), 'retry');
+  guard.setFailed(false, 5300);
+  assert.equal(doubled(guard, 5700), null);
+  assert.equal(guard.waitMs(7000), 0);
+  assert.equal(press(guard, 'touch', 7000), 'go');
+});
+
+test('a double tap that arrives as one click retries again when the save failed again', () => {
+  const guard = failed();
+  assert.equal(doubled(guard, 5000), 'retry');
+  guard.setFailed(true, 5300);
+  assert.equal(doubled(guard, 7000), 'retry');
+  assert.equal(press(guard, 'touch', 9000), 'retry');
+});
+
+for (const by of ['mouse', 'touch'] as const) {
+  test(`a double press by ${by} that arrives as two clicks retries once`, () => {
+    const guard = failed();
+    assert.equal(press(guard, by, 5000), 'retry');
+    guard.start(by, 5080);
+    guard.end(by, 5120);
+    assert.equal(guard.take(by, 5120, 2), null);
+    assert.equal(press(guard, by, 6000), 'retry');
+  });
+
+  test(`a double press by ${by} that began on retry and ends after the save never publishes`, () => {
+    const guard = failed();
+    guard.start(by, 5000);
+    guard.end(by, 5040);
+    guard.setFailed(false, 5060);
+    guard.start(by, 5080);
+    guard.end(by, 5120);
+    assert.equal(guard.take(by, 5121, 2), null);
+  });
+}

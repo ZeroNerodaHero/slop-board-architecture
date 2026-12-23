@@ -60,7 +60,7 @@ export function usePressGuard() {
         sync();
       },
       take: (e: MouseEvent): PressMeans => {
-        const means = guard.take(byClick(e), performance.now());
+        const means = guard.take(byClick(e), performance.now(), e.detail);
         sync();
         return means;
       },

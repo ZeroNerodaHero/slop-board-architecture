@@ -178,6 +178,58 @@ async function recovered(browser, view, by, how, where) {
   }
 }
 
+async function double(browser, view, by, then) {
+  const at = await open(browser, { ...view, touch: view.touch || by !== 'mouse' });
+  const { context, page, api } = at;
+  try {
+    await breakSave(at);
+    api.fail = then === 'fails';
+    api.saveMs = then === 'slow' ? SAVE_MS : 0;
+    api.sent.length = 0;
+    const r = await page.locator('#about-retry-save').boundingBox();
+    const x = r.x + r.width / 2;
+    const y = r.y + r.height / 2;
+    const press = () => (by === 'mouse' ? page.mouse.click(x, y) : page.touchscreen.tap(x, y));
+    if (by === 'mouse') await page.mouse.dblclick(x, y, { delay: 20 });
+    else if (by === 'tap') {
+      await press();
+      await press();
+    } else {
+      await page.evaluate(
+        async ([left, top]) => {
+          const fire = (type, detail, pointerType) =>
+            document.elementFromPoint(left, top).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: left, clientY: top, detail, pointerType }));
+          for (const rest of [40, 0]) {
+            fire('pointerdown', 0, 'touch');
+            await new Promise((done) => setTimeout(done, 40));
+            fire('pointerup', 0, 'touch');
+            if (rest) await new Promise((done) => setTimeout(done, rest));
+          }
+          fire('click', 2, 'mouse');
+        },
+        [x, y]
+      );
+    }
+    await wait(600);
+    expect(api.sent.join() === 'save', `sent ${api.sent.join() || 'nothing'}`);
+    if (then === 'fails') {
+      api.fail = false;
+      api.sent.length = 0;
+      await press();
+      await wait(300);
+      expect(api.sent.join() === 'save', `a later press on retry sent ${api.sent.join() || 'nothing'}`);
+    }
+    await wait(CLEAR_MS + 300);
+    api.sent.length = 0;
+    await press();
+    await wait(400);
+    expect(api.sent.join() === 'publish', `a press on publish sent ${api.sent.join() || 'nothing'}`);
+    return 'saved once, then a new press published';
+  } finally {
+    await context.close();
+  }
+}
+
 async function mixed(browser, view, how) {
   const at = await open(browser, view);
   const { context, page, api } = at;
@@ -319,6 +371,8 @@ async function focus(browser, view) {
   for (const view of views) {
     const label = `${view.shape} ${view.width}`;
     for (const by of [...(view.phone ? [] : ['mouse']), 'touch', 'enter', 'assistive click']) for (const gap of [300, 800, 1500]) jobs.push([`${label}: ${by} twice, ${gap} ms apart`, () => twice(browser, view, by, gap)]);
+    for (const by of [...(view.phone ? [] : ['mouse']), 'tap', 'merged tap'])
+      for (const then of ENGINE === 'webkit' && by === 'tap' ? ['works', 'slow'] : ['works', 'slow', 'fails']) jobs.push([`${label}: double ${by} on retry, the save ${then === 'slow' ? 'is slow' : then}`, () => double(browser, view, by, then)]);
     jobs.push([`${label}: enter held`, () => twice(browser, view, 'hold', 0)]);
     for (const how of ['mouse held, enter tapped', 'enter held in the preview']) jobs.push([`${label}: ${how}`, () => mixed(browser, view, how)]);
     for (const by of view.phone ? ['touch', 'enter'] : ['mouse', 'touch', 'enter'])
