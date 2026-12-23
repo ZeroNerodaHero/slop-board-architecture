@@ -173,9 +173,7 @@ export function AboutEditor({
   const [unsaved, setUnsavedState] = useState(false);
   const [sending, setSending] = useState(false);
   const unsavedRef = useRef(false);
-  const inFlight = useRef(0);
-  const [running, setRunning] = useState(false);
-  const finger = usePressGuard(inFlight);
+  const finger = usePressGuard();
   const failedPress = finger.setFailed;
   const setUnsaved = useCallback(
     (next: boolean) => {
@@ -261,8 +259,6 @@ export function AboutEditor({
 
   const save = useCallback(
     (list: AboutBlock[], at: number) => {
-      inFlight.current += 1;
-      setRunning(true);
       const run = saving.current.then(async () => {
         try {
           const page = await api.saveAboutDraft(name, list.map(wireBlock), at, keptPcols);
@@ -274,8 +270,6 @@ export function AboutEditor({
           setUnsaved(true);
           return false;
         } finally {
-          inFlight.current -= 1;
-          setRunning(inFlight.current > 0);
           setSending(dirty.current || saving.current !== run);
         }
       });
@@ -1518,7 +1512,7 @@ export function AboutEditor({
     </>
   );
   const retrying = bar !== null && unsaved;
-  const off = !unsaved && !publishing && (running || finger.held);
+  const off = !unsaved && !publishing && finger.held;
   const sayNow = unsaved ? NOT_SAVED : status || (changed ? 'draft' : '');
   const retryButton = unsaved && (
     <Button id="about-retry-save" size="sm" className={act} onClick={retry}>
@@ -1584,7 +1578,7 @@ export function AboutEditor({
         {...finger.on}
         onClick={(e) => {
           const means = finger.take(e);
-          if (e.detail > 1) return;
+          if (bar && e.detail > 1) return;
           if (means === 'retry') retry();
           else if (means === 'go') void done();
         }}
@@ -1690,7 +1684,7 @@ export function AboutEditor({
           cols={cols}
           meta={meta}
           changed={changed}
-          busy={publishing || unsaved || running || finger.held}
+          busy={publishing || unsaved || finger.held}
           publishWord={publishWord}
           presets={presets}
           onSavePreset={savePreset}

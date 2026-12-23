@@ -37,5 +37,5 @@ test('a draft in the header is an outline on publish, with its word kept for scr
 
 test('a failed save in the header offers retry where publish was', () => {
   assert.match(editor, /\{retrying \? 'retry' : compact \? finishWord\(changed\) : publishWord\}/);
-  assert.match(editor, /const means = finger\.take\(e\);\s*if \(e\.detail > 1\) return;\s*if \(means === 'retry'\) retry\(\);\s*else if \(means === 'go'\) void done\(\);/);
+  assert.match(editor, /const means = finger\.take\(e\);\s*if \(bar && e\.detail > 1\) return;\s*if \(means === 'retry'\) retry\(\);\s*else if \(means === 'go'\) void done\(\);/);
 });

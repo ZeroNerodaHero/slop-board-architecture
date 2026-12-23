@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type PressBy, PressGuard, type PressMeans } from '@/infra/press-guard';
 
@@ -11,7 +11,7 @@ function byClick(e: MouseEvent): PressBy {
   return pointerType ? byPointer({ pointerType }) : 'mouse';
 }
 
-export function usePressGuard(running: RefObject<number>) {
+export function usePressGuard() {
   const [guard] = useState(() => new PressGuard());
   const [held, setHeld] = useState(false);
   const timer = useRef<number | undefined>(undefined);
@@ -65,13 +65,13 @@ export function usePressGuard(running: RefObject<number>) {
         sync();
       },
       take: (e: MouseEvent): PressMeans => {
-        const means = guard.take(byClick(e), running.current > 0, performance.now());
+        const means = guard.take(byClick(e), performance.now());
         sync();
         return means;
       },
       on: {
         onPointerDown: (e: PointerEvent) => {
-          guard.start(byPointer(e), running.current > 0, performance.now());
+          guard.start(byPointer(e), performance.now());
           sync();
         },
         onPointerLeave: (e: PointerEvent) => {
@@ -80,16 +80,16 @@ export function usePressGuard(running: RefObject<number>) {
         onKeyDown: (e: KeyboardEvent) => {
           if (!PRESS_KEYS.includes(e.key)) return;
           if (e.repeat) {
-            e.preventDefault();
+            if (guard.wary) e.preventDefault();
             return;
           }
-          guard.start('keys', running.current > 0, performance.now());
+          guard.start('keys', performance.now());
           sync();
         },
         onBlur: () => guard.leave('keys')
       }
     }),
-    [guard, held, running, sync]
+    [guard, held, sync]
   );
 }
 

@@ -161,6 +161,31 @@ async function mixed(browser, view, how) {
   }
 }
 
+async function ordinary(browser, view, by, when) {
+  const at = await open(browser, { ...view, touch: view.touch || by === 'touch' });
+  const { context, page, api } = at;
+  try {
+    api.saveMs = 600;
+    const looks = () => page.locator('#about-done').evaluate((b) => [b.className, b.getAttribute('aria-disabled'), getComputedStyle(b).opacity].join('|'));
+    await page.locator('#about-canvas [data-block]').first().focus();
+    await page.keyboard.press('Delete');
+    if (when === 'saving') while (!api.sent.length) await wait(10);
+    await wait(100);
+    expect(/\|\|1$/.test(await looks()), `publish looks off: ${await looks()}`);
+    const r = await page.locator('#about-done').boundingBox();
+    const x = r.x + r.width / 2;
+    const y = r.y + r.height / 2;
+    if (by === 'touch') await page.touchscreen.tap(x, y);
+    else if (by === 'mouse') await page.mouse.click(x, y);
+    else await page.locator('#about-done').press('Enter');
+    for (let i = 0; i < 100 && !api.sent.includes('publish'); i += 1) await wait(50);
+    expect(api.sent.join() === 'save,publish', `sent ${api.sent}`);
+    return 'saved once, then published';
+  } finally {
+    await context.close();
+  }
+}
+
 async function words(browser, view) {
   const at = await open(browser, view);
   const { context, page, api } = at;
@@ -240,6 +265,8 @@ async function focus(browser, view) {
     for (const by of view.phone ? ['touch', 'enter'] : ['mouse', 'touch', 'enter']) for (const gap of [300, 800, 1500]) jobs.push([`${label}: ${by} twice, ${gap} ms apart`, () => twice(browser, view, by, gap)]);
     jobs.push([`${label}: enter held`, () => twice(browser, view, 'hold', 0)]);
     for (const how of ['mouse held, enter tapped', 'enter held in the preview']) jobs.push([`${label}: ${how}`, () => mixed(browser, view, how)]);
+    for (const by of view.phone ? ['touch', 'enter'] : ['mouse', 'touch', 'enter'])
+      for (const when of ['edit', 'saving']) jobs.push([`${label}: ${by} 100 ms after ${when === 'edit' ? 'an edit' : 'a save starts'}`, () => ordinary(browser, view, by, when)]);
     jobs.push([`${label}: focus on publish`, () => focus(browser, view)]);
     if (!view.phone) jobs.push([`${label}: save words`, () => words(browser, view)]);
   }

@@ -5,6 +5,7 @@ export type PressBy = 'mouse' | 'touch' | 'keys';
 export type PressMeans = 'retry' | 'go' | null;
 
 export class PressGuard {
+  wary = false;
   private failed = false;
   private locked = false;
   private since = 0;
@@ -14,17 +15,19 @@ export class PressGuard {
   private began = new Map<PressBy, 'retry' | 'go' | 'off'>();
 
   setFailed(failed: boolean, now: number) {
-    if (failed) this.locked = true;
-    else if (this.failed) this.restart(now);
+    if (failed) {
+      this.locked = true;
+      this.wary = true;
+    } else if (this.failed) this.restart(now);
     this.failed = failed;
   }
 
-  start(by: PressBy, off: boolean, now: number) {
+  start(by: PressBy, now: number) {
     this.settle(now);
     if (this.locked && !this.failed && this.down.size === 0 && this.left.has(by)) this.locked = false;
     this.down.add(by);
     if (by === 'keys') this.keyAt = now;
-    this.began.set(by, this.failed ? 'retry' : this.locked || off ? 'off' : 'go');
+    this.began.set(by, this.failed ? 'retry' : this.locked ? 'off' : 'go');
     if (this.locked) this.restart(now);
   }
 
@@ -46,9 +49,9 @@ export class PressGuard {
     if (this.locked && !this.failed && this.down.size === 0) this.left.add(by);
   }
 
-  take(by: PressBy, off: boolean, now: number): PressMeans {
+  take(by: PressBy, now: number): PressMeans {
     this.settle(now);
-    const began = this.began.get(by) ?? this.unseen(by, off);
+    const began = this.began.get(by) ?? this.unseen(by);
     this.began.delete(by);
     if (this.locked) this.restart(now);
     if (this.failed) return began === 'retry' ? 'retry' : null;
@@ -62,9 +65,10 @@ export class PressGuard {
     return this.down.size > 0 ? null : this.since + CLEAR_MS - now;
   }
 
-  private unseen(by: PressBy, off: boolean): 'retry' | 'go' | 'off' {
+  private unseen(by: PressBy): 'retry' | 'go' | 'off' {
     if (this.failed) return 'retry';
-    return by === 'keys' && !off && this.down.size === 0 ? 'go' : 'off';
+    if (!this.wary) return 'go';
+    return by === 'keys' && !this.locked && this.down.size === 0 ? 'go' : 'off';
   }
 
   private restart(now: number) {
