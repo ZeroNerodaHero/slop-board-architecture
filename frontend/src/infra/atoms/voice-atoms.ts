@@ -260,7 +260,8 @@ export async function joinVoice(server: string, channel: string, me: string): Pr
   if ((call.phase === 'joining' || call.phase === 'connected') && call.server === server && call.channel === channel) return;
   leaveVoice();
   joiningAs = me;
-  store.set(voiceCallAtom, { ...IDLE, phase: 'joining', server, channel });
+  const channelUid = call.server === server && call.channel === channel ? call.channelUid : '';
+  store.set(voiceCallAtom, { ...IDLE, phase: 'joining', server, channel, channelUid });
   await tryJoin(server, channel);
 }
 

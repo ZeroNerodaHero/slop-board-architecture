@@ -60,7 +60,7 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
 const { startEvents } = await import('../src/infra/events.ts')
 const { store } = await import('../src/infra/store.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { channelRenamedAtom, enterRoom, leaveRoom, reloadLines, roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
+const { channelRenamedAtom, enterRoom, leaveRoom, reloadLines, reloadRoom, roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
 const { chatChannelAtom, searchRoom, serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { forgetNotifications, loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 const { forgetMyServers, loadMyServers, myServersAtom } = await import('../src/infra/atoms/groups-atoms.ts')
@@ -486,6 +486,195 @@ test('a call room crossed by a rename never lands after signing out, nor on the 
       }
       readClub = null
       shut.clear()
+      store.set(voiceCallAtom, IDLE)
+    }
+  }
+})
+
+const marked = (...ids: [string, string][]) => ({
+  ...clubWith(),
+  channels: [{ ...channel('general', true), uid: 'c-general' }, ...ids.map(([name, uid]) => ({ ...channel(name), uid }))]
+})
+const callName = () => store.get(voiceCallAtom).channel
+const reconnect = async (missed: () => void) => {
+  link(false)
+  missed()
+  link(true)
+  await settle()
+}
+const inMarkedCall = async (onPage: boolean, ...ids: [string, string][]) => {
+  club = marked(['talk', 'c-1'], ...ids)
+  if (onPage) await enter()
+  await inCall()
+  hideVoicePip()
+  asked = []
+}
+const windowStays = (name: string) => {
+  assert.equal(callName(), name)
+  assert.ok(callNames()?.includes(name))
+  assert.equal(store.get(voicePipHiddenAtom), pipCallKey(store.get(voiceCallAtom)))
+}
+const nameHeard = (from: string, to: string) => hear({ type: 'group', group: 'club', what: 'channel_renamed', channel: from, name: to })
+const goneHeard = (name: string) => hear({ type: 'group', group: 'club', what: 'unchannel', channel: name })
+
+for (const onPage of [true, false]) {
+  const where = onPage ? 'on the group page' : 'elsewhere on the site'
+
+  test(`a voice channel renamed while the link is down keeps the call window ${where}`, async () => {
+    await inMarkedCall(onPage)
+    await reconnect(() => (club = marked(['lounge', 'c-1'])))
+    windowStays('lounge')
+    assert.equal(roomAsks(), 1)
+    await reconnect(() => (club = marked(['den', 'c-1'])))
+    windowStays('den')
+    assert.equal(roomAsks(), 2)
+  })
+
+  test(`the call follows its own channel when another takes the old name while the link is down, ${where}`, async () => {
+    await inMarkedCall(onPage)
+    await reconnect(() => (club = marked(['talk', 'c-2'], ['lounge', 'c-1'])))
+    windowStays('lounge')
+  })
+
+  test(`a voice channel deleted while the link is down still ends the call window ${where}`, async () => {
+    await inMarkedCall(onPage, ['side', 'c-2'])
+    await reconnect(() => (club = marked(['side', 'c-2'])))
+    assert.equal(callName(), 'talk')
+    assert.deepEqual(callNames(), ['general', 'side'])
+    assert.equal(roomAsks(), 1)
+  })
+
+  test(`an answer whose channels have no id leaves the call as it was ${where}`, async () => {
+    await inMarkedCall(onPage)
+    await reconnect(() => (club = clubWith('talk')))
+    windowStays('talk')
+    await reconnect(() => (club = clubWith('lounge')))
+    assert.equal(callName(), 'talk')
+  })
+
+  for (const [how, renames] of [['', false], ['renamed and then ', true]] as const) {
+    test(`a voice channel ${how}deleted while the group reloads still ends the call window ${where}`, async () => {
+      await inMarkedCall(onPage)
+      shut.add(CLUB)
+      await reconnect(() => undefined)
+      const was = club
+      if (renames) await nameHeard('talk', 'lounge')
+      await goneHeard(renames ? 'lounge' : 'talk')
+      club = marked()
+      readClub = was
+      await release(CLUB)
+      readClub = null
+      if (onPage && renames) await release(CLUB)
+      assert.equal(callName(), renames ? 'lounge' : 'talk')
+      assert.deepEqual(callNames(), ['general'])
+    })
+  }
+
+  for (const when of READ) {
+    test(`a rename missed and one heard while the group reloads both reach the call ${where}, answer read ${when} the second`, async () => {
+      await inMarkedCall(onPage)
+      shut.add(CLUB)
+      const missed = marked(['side', 'c-1'])
+      await reconnect(() => (club = missed))
+      club = marked(['lounge', 'c-1'])
+      await nameHeard('side', 'lounge')
+      readClub = when === 'before' ? missed : club
+      await release(CLUB)
+      readClub = null
+      if (onPage) await release(CLUB)
+      windowStays('lounge')
+      assert.equal(roomAsks(), onPage ? 2 : 1)
+    })
+  }
+
+  for (const [step, read] of [
+    ['before them', marked(['talk', 'c-1'], ['side', 'c-2'])],
+    ['after the first', marked(['talk', 'c-1'], ['attic', 'c-2'])],
+    ['after the second', marked(['talk', 'c-1'])],
+    ['after them', marked(['side', 'c-1'])]
+  ] as const) {
+    test(`three channel changes inside one load keep the call window ${where}, answer read ${step}`, async () => {
+      await inMarkedCall(onPage, ['side', 'c-2'])
+      shut.add(CLUB)
+      await reconnect(() => undefined)
+      await nameHeard('side', 'attic')
+      await goneHeard('attic')
+      await nameHeard('talk', 'side')
+      club = marked(['side', 'c-1'])
+      readClub = read
+      await release(CLUB)
+      readClub = null
+      if (onPage) await release(CLUB)
+      windowStays('side')
+      assert.deepEqual(callNames(), ['general', 'side'])
+      assert.equal(roomAsks(), onPage ? 2 : 1)
+    })
+  }
+}
+
+test('three channel changes inside the first load of a call keep its window', async () => {
+  club = marked(['talk', 'c-1'], ['side', 'c-2'])
+  shut.add(CLUB)
+  store.set(voiceCallAtom, { ...IDLE, phase: 'connected', server: 'club', channel: 'talk', channelUid: 'c-1' })
+  await settle()
+  hideVoicePip()
+  await nameHeard('side', 'attic')
+  await goneHeard('attic')
+  await nameHeard('talk', 'side')
+  readClub = marked(['side', 'c-1'])
+  await land()
+  windowStays('side')
+  assert.equal(roomAsks(), 1)
+})
+
+test('people in the call stay in it when its channel moves onto a deleted name while the group reloads', async () => {
+  const sits = (name: string) => ({ name, uid: `u-${name}`, since: 1, avatar: null })
+  await inMarkedCall(false, ['side', 'c-2'])
+  shut.add(CLUB)
+  await reconnect(() => undefined)
+  await goneHeard('side')
+  await nameHeard('talk', 'side')
+  readClub = { ...marked(['talk', 'c-1'], ['side', 'c-2']), voice: { talk: [sits('ann'), sits('bob')], side: [sits('cy')] } } as never
+  await release(CLUB)
+  windowStays('side')
+  assert.deepEqual(store.get(callRoomAtom)?.voice?.side?.map((p) => p.name), ['ann', 'bob'])
+})
+
+test('a call on its group page takes the new name from the page before the rename is heard', async () => {
+  await inMarkedCall(true)
+  club = marked(['lounge', 'c-1'])
+  await reloadRoom()
+  await settle()
+  windowStays('lounge')
+  await nameHeard('talk', 'lounge')
+  windowStays('lounge')
+})
+
+test('a missed rename read for one account never moves the call of the next, nor comes back after signing out', async () => {
+  for (const next of ['bea', null]) {
+    for (const status of [200, 500]) {
+      await signIn('ann')
+      await inMarkedCall(false)
+      shut.add(CLUB)
+      const missed = marked(['lounge', 'c-1'])
+      await reconnect(() => (club = missed))
+      await signIn(next)
+      store.set(voiceCallAtom, IDLE)
+      if (next) {
+        club = marked(['talk', 'c-1'], ['hers', 'c-3'])
+        await inCall()
+      }
+      readClub = missed
+      await release(CLUB, status)
+      assert.equal(callNames(), undefined)
+      assert.equal(callName(), next ? 'talk' : '')
+      readClub = null
+      shut.clear()
+      if (next) {
+        await release(CLUB)
+        assert.deepEqual(callNames(), ['general', 'talk', 'hers'])
+      }
+      assert.equal(callName(), next ? 'talk' : '')
       store.set(voiceCallAtom, IDLE)
     }
   }
