@@ -9,9 +9,6 @@ test('focus going back to a control in the bar on top never scrolls the page', (
   assert.match(read('shared-components/about/AboutSettings.tsx'), /gear\.current\?\.focus\(\{ preventScroll: true \}\)/);
   assert.match(read('app/profile/PhoneProfileBar.tsx'), /ref\.current\?\.focus\(\{ preventScroll: true \}\)/);
   assert.match(read('app/profile/ProfileHeader.tsx'), /ref\.current\?\.focus\(\{ preventScroll: true \}\)/);
-  const menu = read('shared-components/MenuButton.tsx');
-  assert.match(menu, /button\.current\?\.focus\(\{ preventScroll: true \}\)/);
-  assert.doesNotMatch(menu, /button\.current\?\.focus\(\)/);
 });
 
 test('a tap beside the notifications hands the focus to the bell without a ring', () => {

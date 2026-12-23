@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { focusBack } from '@/infra/focus-back';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -105,7 +106,7 @@ export function MenuButton({
       e.preventDefault();
       e.stopPropagation();
       setOpen(false);
-      button.current?.focus({ preventScroll: true });
+      focusBack(button.current);
       return;
     }
     const ahead = e.key === 'ArrowDown' || (!!body && e.key === 'ArrowRight');

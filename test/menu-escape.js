@@ -1,0 +1,212 @@
+const playwright = require('playwright');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 4);
+const ID = '00000000-0000-0000-0000-000000000001';
+const NOW = Date.now();
+const LOW = 420;
+const SIZES = [
+  { width: 1280, height: 800 },
+  { width: 800, height: 900 },
+  { width: 390, height: 844, phone: true }
+];
+const MORE = '[data-line-action=more]';
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+const many = (length, of) => Array.from({ length }, (_, n) => of(n));
+const block = (n) => ({
+  id: `ttttttttt${String(n).padStart(2, '0')}`, kind: 'text', col: 1, row: 1 + n * 4, w: 16, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
+  font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md: `words ${n}`, file: 0, bg: 0
+});
+const about = { blocks: many(60, block), cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] } };
+const board = { slug: 'g', title: 'technology', hue: 60, slots: 100, threads: 1, posts: 40, images: 0, archived: 0, category: 'main' };
+const posts = many(40, (n) => ({ id: n + 1, text: `post ${n}`, at: NOW - (50 - n) * 300000, op: n === 0, images: [], audio: null, file: null, reply: null, author: { name: 'ann', avatar: null, verified: true, oauth_verified: false, groups: [] } }));
+const lines = many(120, (n) => ({ id: `k${100 + n}`, from: 'ann', text: `line ${n}`, verified: true, oauth_verified: false, groups: [], avatar: null, at: NOW - 600000 + n * 1000, images: [], channel: 'general', reactions: [] }));
+const group = {
+  name: 'slop', slug: 'slop', title: 'slop', tag: 100, badge: 'slop', color: '#4f8bff', text_color: null, about: '', icon: null, banner: null, public: true, members: 2, mine: true, made_by: 'ann', created_at: 1, score: 1,
+  channels: [{ name: 'general', about: 'talk', home: true, can_delete: false }], muted: []
+};
+const members = ['ann', 'billy'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1, roles: [], timeout: null }));
+const room = { ...group, owner: false, owner_role: 'owner', perms: {}, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+
+function answer(p, req) {
+  if (p === '/api/me') return { id: ID, name: 'billy', renamed_at: null, has_password: true, held: [], oauth_verified: true };
+  if (p === '/api/users/billy') return { name: 'billy', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 };
+  if (p === '/api/users/billy/about-blocks') return req.method() === 'PUT' ? { ...about, ...req.postDataJSON(), changed: true } : about;
+  if (p === '/api/users/billy/about-blocks/draft') return { ...about, changed: true };
+  if (p === '/api/users/billy/about-blocks/presets') return [null, null, null];
+  if (p === '/api/notifications') return { settings: {}, items: [] };
+  if (p === '/api/boards') return { boards: [board], totals: { threads: 1, posts: 40, images: 0, archived: 0 }, at: NOW };
+  if (p === '/api/boards/g/threads/t1-g') return { board, thread: { subject: 'a thread', archived: false, closed: false, posts, hasMoreAfter: false } };
+  if (p === '/api/groups') return [group];
+  if (p === '/api/groups/slop') return room;
+  if (p === '/api/groups/slop/messages') return { general: lines };
+  if (p === '/api/groups/slop/members') return members;
+  if (p === '/api/groups/slop/emotes') return { emotes: [], max: 50, manage: false };
+  if (['/api/following', '/api/dms', '/api/news'].includes(p)) return [];
+  return null;
+}
+
+async function open(browser, engine, { width, height, phone }, path) {
+  const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
+  const context = await browser.newContext({ ...(phone ? device : {}), viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(() => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+  });
+  await context.routeWebSocket(/.*/, () => {});
+  const host = new URL(BASE).host;
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
+    const req = route.request();
+    const body = answer(new URL(req.url()).pathname, req);
+    return route.fulfill({ status: body ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  await page.goto(`${BASE}${path}`, { waitUntil: 'load' });
+  return { context, page };
+}
+
+const look = (page) =>
+  page.evaluate(() => {
+    const t = window.target;
+    const r = t.getBoundingClientRect();
+    const inside = (b) => r.top >= b.top - 1 && r.bottom <= b.bottom + 1 && r.left >= b.left - 1 && r.right <= b.right + 1;
+    let seen = inside({ top: 0, left: 0, bottom: document.documentElement.clientHeight, right: document.documentElement.clientWidth });
+    const places = [Math.round(scrollY)];
+    for (let at = t.parentElement; at && at !== document.body; at = at.parentElement) {
+      if (!/auto|scroll/.test(getComputedStyle(at).overflowY)) continue;
+      seen = seen && inside(at.getBoundingClientRect());
+      places.push(Math.round(at.scrollTop));
+    }
+    const menu = document.querySelector('[role=menu]')?.getBoundingClientRect();
+    const tips = [...document.querySelectorAll('[role=tooltip]')].filter((tip) => tip.textContent === t.ariaLabel).map((tip) => tip.getBoundingClientRect());
+    return {
+      top: Math.round(r.top),
+      seen,
+      ring: document.activeElement === t && t.matches(':focus-visible'),
+      places: places.join(),
+      menu: !!menu && menu.top >= 0 && menu.bottom <= innerHeight && (Math.abs(menu.top - r.bottom) < 10 || Math.abs(r.top - menu.bottom) < 10),
+      loose: tips.some((tip) => tip.top - r.bottom > 20 || r.top - tip.bottom > 20)
+    };
+  });
+
+async function choose(page, selector, spot, pick) {
+  await page.waitForFunction((s) => document.querySelector(s), selector);
+  await wait(900);
+  await page.evaluate(
+    ([s, where]) => {
+      const all = [...document.querySelectorAll(s)];
+      const list = (at) => {
+        for (; at && at !== document.body; at = at.parentElement) if (at.scrollHeight > at.clientHeight + 60 && /auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
+        return document.scrollingElement;
+      };
+      window.list = list(all[0].parentElement);
+      if (where === 'middle') window.list.scrollTo({ top: window.list.scrollHeight / 2, behavior: 'instant' });
+    },
+    [selector, spot]
+  );
+  await wait(400);
+  await page.evaluate(([s, pick]) => {
+    const shown = [...document.querySelectorAll(s)].filter((b) => b.getBoundingClientRect().top > 180 && b.getBoundingClientRect().bottom < innerHeight - 200);
+    window.target = shown[pick === 'low' ? shown.length - 1 : Math.floor(shown.length / 3)] ?? document.querySelector(s);
+  }, [selector, pick]);
+  await page.keyboard.press('Shift');
+  await page.evaluate(() => window.target.focus({ preventScroll: true }));
+  await page.keyboard.press('Enter');
+  await page.locator('[role=menu]').waitFor();
+  await wait(200);
+}
+
+async function wheelUp(page) {
+  await page.evaluate(async () => {
+    for (let i = 0; i < 10; i += 1) {
+      window.list.dispatchEvent(new WheelEvent('wheel', { deltaY: -90, bubbles: true }));
+      window.list.scrollTop -= 90;
+      await new Promise((done) => setTimeout(done, 25));
+    }
+  });
+  await wait(500);
+}
+
+async function escaped(page) {
+  await page.keyboard.press('Escape');
+  await wait(800);
+  const now = await look(page);
+  expect(now.seen, `the button is out of view at ${now.top}`);
+  expect(now.ring, 'the button has no ring');
+  expect(!now.loose, 'a label is loose');
+  await page.keyboard.press('Enter');
+  await wait(300);
+  expect((await look(page)).menu, 'the next menu is not at its button');
+  return now;
+}
+
+async function away(page, move) {
+  await move();
+  expect(!(await look(page)).seen, 'the button never left the view');
+  await escaped(page);
+}
+
+async function still(page) {
+  const before = await look(page);
+  expect(before.seen, 'the button is not in view to begin with');
+  const now = await escaped(page);
+  expect(now.places === before.places, `scrolled from ${before.places} to ${now.places}`);
+}
+
+const lower = (page, width) => async () => {
+  await page.setViewportSize({ width, height: LOW });
+  await wait(800);
+};
+
+const CASES = {
+  'thread, in view': ['/board/g/t1-g', (page) => choose(page, MORE, 'middle').then(() => still(page))],
+  'thread, scrolled away': ['/board/g/t1-g', (page) => choose(page, MORE, 'middle').then(() => away(page, () => wheelUp(page)))],
+  'thread, the window gets lower': ['/board/g/t1-g', (page, size) => choose(page, MORE, 'middle', 'low').then(() => away(page, lower(page, size.width)))],
+  'chat, in view': ['/groups/slop', (page) => choose(page, MORE, 'end').then(() => still(page))],
+  'chat, scrolled away': ['/groups/slop', (page) => choose(page, MORE, 'end').then(() => away(page, () => wheelUp(page)))],
+  'chat at its end, the window gets lower': ['/groups/slop', (page, size) => choose(page, MORE, 'end').then(() => away(page, lower(page, size.width)))],
+  'profile picture at 700': [
+    '/profile/billy',
+    async (page) => {
+      await page.locator('#profile-picture').waitFor();
+      await wait(900);
+      await page.evaluate(() => scrollTo({ top: 700, behavior: 'instant' }));
+      await choose(page, '#profile-picture', 'here');
+      expect((await look(page)).places === '700', 'the page is not at 700');
+      await still(page);
+    }
+  ]
+};
+
+(async () => {
+  let failed = 0;
+  for (const engine of ENGINES) {
+    const browser = await playwright[engine].launch();
+    const jobs = SIZES.flatMap((size) => Object.entries(CASES).map(([name, [path, run]]) => ({ name: `${engine} ${size.width}: ${name}`, size, path, run }))).filter((job) => ONLY.test(job.name));
+    await Promise.all(
+      many(LANES, async () => {
+        for (let job = jobs.shift(); job; job = jobs.shift()) {
+          const { context, page } = await open(browser, engine, job.size, job.path);
+          try {
+            await job.run(page, job.size);
+            console.log(`PASS  ${job.name}`);
+          } catch (e) {
+            failed += 1;
+            console.log(`FAIL  ${job.name}: ${e.message.split('\n')[0]}`);
+          } finally {
+            await context.close();
+          }
+        }
+      })
+    );
+    await browser.close();
+  }
+  console.log(failed ? `${failed} failed` : 'all passed');
+  process.exit(failed ? 1 : 0);
+})();
