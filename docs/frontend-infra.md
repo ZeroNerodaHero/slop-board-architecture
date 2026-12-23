@@ -113,6 +113,10 @@ Both lists follow the socket too. `left` and `banned` about me take the group ou
 `joined` about me asks again, and `deleted` only takes the group out: everyone who was in it hears
 that at the same moment, so it asks for nothing.
 
+The same events change `groupsAtom`, the list your own badge comes from (`heardSince`): a group you
+left or that is gone stops being yours at once, and one you joined is added from the `/api/explore`
+answer above. They are played again over a `/api/groups` answer asked for before them.
+
 ## `atoms/home-atoms.ts`
 
 The home page's groups: `homeGroups` takes the trending groups asked for on the press
