@@ -160,7 +160,8 @@ A board and its thread sidebar open scrolled just past the banner, which is a fu
 the banner is out of sight, `BoardHead` picks it but does not ask for it until every picture on screen
 has loaded or failed and no skeleton is left, 4 seconds have passed, or the person starts to scroll up,
 whichever comes first. A banner in sight, or one asked for earlier in this tab, is asked for at once.
-The pick itself does not change with the wait, and the box keeps its size.
+The pick itself does not change with the wait, and the box keeps its size. A banner that failed is asked for
+again at the moments of `picture-moments.ts`, with the same wait while it is out of sight.
 
 ## `frontend/src/app/board/compose.tsx`
 
