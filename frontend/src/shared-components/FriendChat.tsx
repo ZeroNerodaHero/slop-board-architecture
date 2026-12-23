@@ -134,7 +134,7 @@ import { COMPOSER_SLOT as SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN
 import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox';
 import { ComposerSlot } from '@/shared-components/ComposerSlot';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { type RecordedClip, useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
+import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
@@ -947,7 +947,7 @@ export function FriendChat() {
   const attachRef = useRef<AttachHandle | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
   const showAttachError = setAttachError;
-  const recorder = useVoiceRecorder(showAttachError);
+  const recorder = useChatRecorder(me, open && name ? dmPlace(name) : null, showAttachError);
   const recording = recorder.phase !== 'idle';
   const mediaOn = useAtomValue(shieldMediaAtom);
   const shieldState = useAtomValue(shieldStateAtom);
@@ -1315,9 +1315,10 @@ export function FriendChat() {
   }
 
   function sendVoice(clip: RecordedClip) {
-    if (!name) return;
+    if (!name || store.get(meAtom) !== me) return false;
     dmAttach(name).addVoice(clip.blob, clip.durationMs, clip.peaks);
     void send();
+    return true;
   }
 
   function sendAll(e?: FormEvent) {

@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAtomValue } from 'jotai';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { AUDIO_BITS_PER_SECOND, MAX_AUDIO_BYTES, MAX_AUDIO_MS, micRefusal, peaksFrom, pickRecorderType, VOICE_CONSTRAINTS } from '@/infra/chat-audio';
+import { leaveVoice, leftVoicesAtom, type LeftVoice, type Seat, seatIs, takeSeat, takeVoice } from '@/infra/failed-lines';
 import { type MicLevel, openMicLevel } from '@/infra/mic-level';
 import { HERE } from '@/infra/here';
 
@@ -20,11 +22,12 @@ export interface VoiceRecorder {
   clip: RecordedClip | null;
   start: () => void;
   stop: () => void;
-  stopThen: (done: (clip: RecordedClip) => void) => void;
+  stopThen: (done: (clip: RecordedClip) => boolean | void) => void;
   handOff: (done: (clip: RecordedClip) => void) => void;
+  leave: (done: (clip: RecordedClip) => void) => void;
   cancel: () => void;
   discard: () => void;
-  restore: (clip: RecordedClip) => void;
+  restore: (clip: LeftVoice) => void;
 }
 
 const TICK_MS = 100;
@@ -39,7 +42,7 @@ interface Take {
   bytes: number;
   startedAt: number;
   dropped: boolean;
-  after: ((clip: RecordedClip) => void) | null;
+  after: ((clip: RecordedClip) => boolean | void) | null;
   left: ((clip: RecordedClip) => void) | null;
   meter: MicLevel | null;
   heard: number[];
@@ -228,7 +231,7 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
   const stop = useCallback(() => end(false), [end]);
 
   const stopThen = useCallback(
-    (done: (clip: RecordedClip) => void) => {
+    (done: (clip: RecordedClip) => boolean | void) => {
       if (take.current) take.current.after = done;
       end(false);
     },
@@ -245,6 +248,17 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
       setElapsedMs(0);
     },
     [end, keepClip]
+  );
+
+  const leave = useCallback(
+    (done: (clip: RecordedClip) => void) => {
+      const send = take.current?.after;
+      if (clipRef.current) done(clipRef.current);
+      handOff((clip) => {
+        if (!send || send(clip) === false) done(clip);
+      });
+    },
+    [handOff]
   );
 
   const cancel = useCallback(() => {
@@ -285,7 +299,7 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
   );
 
   const restore = useCallback(
-    (back: RecordedClip) => {
+    (back: LeftVoice) => {
       if (take.current || clipRef.current) return;
       keepClip({ ...back, url: URL.createObjectURL(back.blob) });
       setPhase('stopped');
@@ -294,5 +308,34 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
     [keepClip]
   );
 
-  return { phase, elapsedMs, levels, clip, start, stop, stopThen, handOff, cancel, discard, restore };
+  return { phase, elapsedMs, levels, clip, start, stop, stopThen, handOff, leave, cancel, discard, restore };
+}
+
+export function useChatRecorder(who: string | null | undefined, place: string | null, onError: (words: string) => void): VoiceRecorder {
+  const recorder = useVoiceRecorder(onError);
+  const { phase, leave, restore } = recorder;
+  const left = useAtomValue(leftVoicesAtom);
+  const seat = useRef<Seat | null>(null);
+
+  const getUp = useCallback(() => {
+    const was = seat.current;
+    seat.current = null;
+    if (was) leave((clip) => leaveVoice(was, clip));
+  }, [leave]);
+
+  useLayoutEffect(() => {
+    if (seat.current && who && place && seatIs(seat.current, who, place)) return;
+    getUp();
+    if (who && place) seat.current = takeSeat(who, place);
+  }, [who, place, getUp]);
+
+  useLayoutEffect(() => {
+    if (phase !== 'idle' || !who || !place) return;
+    const back = takeVoice(who, place);
+    if (back) restore(back);
+  }, [phase, who, place, left, restore]);
+
+  useLayoutEffect(() => getUp, [getUp]);
+
+  return recorder;
 }

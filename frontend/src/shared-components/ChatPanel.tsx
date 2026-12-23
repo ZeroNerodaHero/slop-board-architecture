@@ -73,9 +73,10 @@ import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-component
 import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { type RecordedClip, useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
+import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
 import { backTo, type Place, placeIn } from '@/infra/keep-place';
 import { forgetScroll, keepFocus, userScrolling, watchScrollIntent } from '@/infra/keyboard';
+import { chatTopicOf } from '@/infra/rt/wire';
 import { store } from '@/infra/store';
 import { cn } from '@/utils/cn';
 
@@ -1084,18 +1085,21 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
   const attachRef = useRef<AttachHandle | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
   const showAttachError = setAttachError;
-  const recorder = useVoiceRecorder(showAttachError);
+  const shown = useAtomValue(room.channelAtom);
+  const recorder = useChatRecorder(me, shown ? chatTopicOf(`${room.server}/${shown}`) : null, showAttachError);
   const recording = recorder.phase !== 'idle';
   useEffect(() => {
     room.setRecording(recording);
     return () => room.setRecording(false);
-  }, [room, recording]);
+  }, [room, recording, shown]);
   const { cancel } = recorder;
   useEffect(() => onViewerChange(cancel), [cancel]);
 
   function sendVoice(clip: RecordedClip) {
+    if (store.get(meAtom) !== me || store.get(room.channelAtom) !== shown) return false;
     room.attach.addVoice(clip.blob, clip.durationMs, clip.peaks);
     void room.send();
+    return true;
   }
 
   function sendAll() {
@@ -1105,11 +1109,8 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
       return;
     }
     const clip = recorder.phase === 'stopped' ? recorder.clip : null;
-    if (clip) {
-      room.attach.addVoice(clip.blob, clip.durationMs, clip.peaks);
-      recorder.discard();
-    }
-    void room.send();
+    if (!clip) void room.send();
+    else if (sendVoice(clip)) recorder.discard();
   }
 
   function pickVoice() {
