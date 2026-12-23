@@ -20,7 +20,7 @@ pub fn upload_route() -> MethodRouter<App> {
 
 pub async fn serve(State(app): State<App>, Path(key): Path<String>) -> Result<Response, ApiError> {
     let key = key.trim_start_matches('/');
-    if key.is_empty() || key.contains("..") {
+    if s3::check_key(key).is_err() || key.contains("..") || key.chars().any(char::is_control) {
         return Err(ApiError::NotFound);
     }
     let bytes = s3::get(&app.s3, key).await.map_err(|e| {
@@ -126,6 +126,14 @@ mod tests {
     fn sniff_png() {
         let png = [0x89, b'P', b'N', b'G', 0, 0, 0, 0];
         assert_eq!(sniff(&png).unwrap().0, "image/png");
+    }
+
+    #[tokio::test]
+    async fn a_key_storage_can_not_hold_is_not_found() {
+        for key in ["", "/", "a/", "a//b.png", "./a.png", "../a.png", "a\0.png"] {
+            let got = serve(State(crate::test_app()), Path(key.into())).await;
+            assert!(matches!(got, Err(ApiError::NotFound)), "{key:?}");
+        }
     }
 
     async fn spawn_upload_server() -> String {
