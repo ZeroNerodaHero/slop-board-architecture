@@ -840,7 +840,7 @@ async fn kept_and_seen(db: &sqlx::PgPool, id: uuid::Uuid, who: uuid::Uuid, admin
     sqlx::query_scalar(&sql).bind(id).bind(who).bind(admin).fetch_all(db).await
 }
 
-async fn hold_keeps(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &str) -> Result<(), sqlx::Error> {
+pub(crate) async fn hold_keeps(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &str) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR NO KEY UPDATE").bind(group).execute(&mut **tx).await?;
     Ok(())
 }
@@ -3444,6 +3444,64 @@ mod tests {
         }
         k.done().await;
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    async fn chat_goes_on(k: &Keeps) {
+        let mut line = k.db.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR KEY SHARE NOWAIT").bind(&k.group).execute(&mut *line).await.expect("a join or a warn does not wait for the group");
+        sqlx::query("SELECT 1 FROM channels WHERE server = $1 FOR KEY SHARE NOWAIT").bind(&k.group).execute(&mut *line).await.expect("a line does not wait for its channel");
+        line.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn two_who_move_the_channels_at_once_take_turns() {
+        crate::auth::tests::test_db().await;
+        let at = std::env::var("TEST_DATABASE_URL").unwrap().parse::<sqlx::postgres::PgConnectOptions>().unwrap();
+        let k = keeps_in("rmo", at.options([("enable_hashjoin", "off"), ("enable_mergejoin", "off"), ("enable_seqscan", "off")])).await;
+        let down = ["general", "staff", "both"];
+        let up = ["both", "staff", "general"];
+        let mut hold = k.db.begin().await.unwrap();
+        let holder: i32 =
+            sqlx::query_scalar("SELECT pg_backend_pid() FROM channels WHERE server = $1 AND name = 'staff' FOR NO KEY UPDATE").bind(&k.group).fetch_one(&mut *hold).await.unwrap();
+        let late = async {
+            k.waiting(holder, 1).await;
+            k.send("PUT", "keeper", "/channels", json!({ "order": up })).await
+        };
+        let release = async {
+            k.waiting(holder, 2).await;
+            chat_goes_on(&k).await;
+            hold.commit().await.unwrap();
+        };
+        let ((one, _), (two, told), ()) = tokio::join!(k.send("PUT", "owner", "/channels", json!({ "order": down })), late, release);
+        let now: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 ORDER BY position").bind(&k.group).fetch_all(&k.db).await.unwrap();
+        k.done().await;
+        assert_eq!((one, two, listed(&told["order"])), (StatusCode::OK, StatusCode::OK, up.to_vec()));
+        assert_eq!(now, up);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_first_filter_settings_and_a_word_added_at_once_are_both_kept() {
+        let k = keeps("raw").await;
+        let adder = k.people.iter().find(|p| p.0 == "owner").unwrap().1;
+        let settings = json!({ "enabled": true, "mode": "block", "warns_before_timeout": 4, "window_minutes": 10, "timeout_seconds": 600, "warns_before_ban": 0 });
+        let mut hold = k.db.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM users WHERE id = $1 FOR UPDATE").bind(adder).fetch_one(&mut *hold).await.unwrap();
+        let late = async {
+            k.waiting(holder, 1).await;
+            k.send("PUT", "admin", "/automod", settings).await.0
+        };
+        let release = async {
+            k.waiting(holder, 2).await;
+            hold.commit().await.unwrap();
+        };
+        let ((word, _), saved, ()) = tokio::join!(k.send("POST", "owner", "/automod/words", json!({ "word": "ratio" })), late, release);
+        let words: i64 = sqlx::query_scalar("SELECT count(*) FROM group_banned_words WHERE group_name = $1").bind(&k.group).fetch_one(&k.db).await.unwrap();
+        let filter: Option<(bool, String, i32, i64)> =
+            sqlx::query_as("SELECT enabled, mode, warns_before_timeout, version FROM group_automod WHERE group_name = $1").bind(&k.group).fetch_optional(&k.db).await.unwrap();
+        k.done().await;
+        assert_eq!((word, saved, words, filter), (StatusCode::CREATED, StatusCode::OK, 1, Some((true, "block".to_owned(), 4, 2))));
     }
 
     #[tokio::test]

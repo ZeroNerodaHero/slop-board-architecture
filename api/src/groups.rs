@@ -1511,6 +1511,8 @@ async fn reorder_channels(State(s): State<AppState>, Path(group): Path<String>, 
     let rest: Vec<String> = current.into_iter().filter(|name| !order.contains(name)).collect();
     order.extend(rest);
     let positions: Vec<i32> = (0..order.len() as i32).collect();
+    let mut tx = s.db.begin().await?;
+    crate::group_mod::hold_keeps(&mut tx, &server).await?;
     sqlx::query(
         "UPDATE channels c SET position = o.position
          FROM unnest($2::text[], $3::int[]) AS o(name, position)
@@ -1519,8 +1521,9 @@ async fn reorder_channels(State(s): State<AppState>, Path(group): Path<String>, 
     .bind(&server)
     .bind(&order)
     .bind(&positions)
-    .execute(&s.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     log::info!("{}: put the channels of {server} in order: {}", who.name, order.join(", "));
     if let Err(e) = tell_order(&s, &server, &order).await {
         log::warn!("{server}: cannot read who hears of channel_order: {e}");
