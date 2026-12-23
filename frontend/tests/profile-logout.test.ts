@@ -14,7 +14,7 @@ registerHooks({
   load(url, context, next) {
     if (url.endsWith('/PhoneProfile.tsx'))
       return { format: 'module', source: 'export const PhoneProfileLoading = () => { globalThis.drawn.push("loading"); return null }; export const ProfileEmpty = () => null; export const PhoneProfile = ({ name, mine, peek }) => { globalThis.drawn.push([name, mine ? "mine" : "theirs", peek.card?.followers ?? "no card"].join(" ")); return null }', shortCircuit: true }
-    if (/\/(About|PageFrame|PhoneBar|Face)\.tsx$/.test(url)) return { format: 'module', source: 'export const About = () => null; export const PageFrame = ({ children }) => children; export const PhoneBar = () => null; export const Face = () => null', shortCircuit: true }
+    if (/\/(About|PageFrame|PhoneBar|Face)\.tsx$/.test(url)) return { format: 'module', source: 'export const About = () => null; export const PageFrame = ({ children }) => children; export const HomeLink = () => null; export const PhoneBar = () => null; export const Face = () => null', shortCircuit: true }
     if (!url.endsWith('.tsx')) return next(url, context)
     const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext }
     return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true }

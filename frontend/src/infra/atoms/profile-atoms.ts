@@ -4,6 +4,7 @@ import { api, messageOf } from '@/infra/api';
 import { askWhoAfresh, meAtom, nameChanged, onNameBack, signOutOnceGone, viewerChanged } from '@/infra/atoms/auth-atoms';
 import { refaceLines } from '@/infra/atoms/chat-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
+import { peeksAtom } from '@/infra/atoms/follow-atoms';
 import type { AvatarPick } from '@/infra/avatar-pick';
 import { onEvents, reconnectEvents } from '@/infra/events';
 import { onLoginElsewhere } from '@/infra/login-mark';
@@ -60,6 +61,12 @@ export async function loadMyProfile(): Promise<void> {
   } catch {}
 }
 
+function patchMyCard(name: string, part: { bio?: string; avatar?: number | null }) {
+  const peeks = store.get(peeksAtom);
+  const had = peeks[name];
+  if (had) store.set(peeksAtom, { ...peeks, [name]: { ...had, card: { ...had.card, ...part } } });
+}
+
 export async function saveMyBio(): Promise<void> {
   const name = store.get(myNameAtom);
   if (!isValidName(name)) {
@@ -70,6 +77,7 @@ export async function saveMyBio(): Promise<void> {
   const typed = store.get(profileBioAtom);
   try {
     const saved = await api.saveBio(name, typed.trim());
+    patchMyCard(name, { bio: saved.bio });
     if (store.get(profileForAtom) === name) {
       store.set(loadedBioAtom, saved.bio);
       if (store.get(profileBioAtom) === typed) store.set(profileBioAtom, saved.bio);
@@ -90,6 +98,7 @@ export async function saveMyAvatar(picture: Blob, onProgress?: (sent: number) =>
   const saved = await api.saveAvatar(name, picture, onProgress);
   store.set(profileAvatarAtom, saved.avatar);
   store.set(profileCustomAvatarAtom, saved.avatar);
+  patchMyCard(name, { avatar: saved.avatar });
   refaceLines(name, saved.avatar);
 }
 
@@ -101,6 +110,7 @@ export async function pickMyAvatar(pick: AvatarPick): Promise<boolean> {
     const now = await api.useAvatar(name, pick);
     store.set(profileAvatarAtom, now.avatar);
     store.set(profileCustomAvatarAtom, now.custom_avatar);
+    patchMyCard(name, { avatar: now.avatar });
     refaceLines(name, now.avatar);
     return true;
   } catch (err) {
