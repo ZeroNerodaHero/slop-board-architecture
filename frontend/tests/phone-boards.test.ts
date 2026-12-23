@@ -4,7 +4,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { latestOf } = await import('../src/app/home/board-latest.ts')
+const { allowedCards, latestOf } = await import('../src/app/home/board-latest.ts')
 
 const card = (opNum: number, createdAt: number, more = {}) => ({
   slug: `t${opNum}`,
@@ -38,6 +38,28 @@ test('a tile takes the newest thread picture, and stays plain without one', () =
 test('a thread with no subject shows its first line, then its number', () => {
   assert.equal(latestOf([card(4, 1, { subject: ' ', excerpt: '\n hello there\nmore' })])?.words, 'hello there')
   assert.equal(latestOf([card(4, 1, { subject: '' })])?.words, 'no.4')
+})
+
+test('a thread with a hidden word gives neither the words nor the picture', () => {
+  const old = card(1, 10, { thumb: '/old.png' })
+  const filters = { words: ['spoiler'] }
+  for (const more of [{ subject: 'big SPOILER' }, { excerpt: 'a **Spoiler** here' }]) {
+    const cards = [old, card(2, 20, { thumb: '/hidden.png', ...more })]
+    assert.equal(latestOf(cards)?.image, '/hidden.png')
+    const latest = latestOf(allowedCards(cards, filters))
+    assert.equal(latest?.thread.opNum, 1)
+    assert.equal(latest?.words, 'thread 1')
+    assert.equal(latest?.image, '/old.png')
+    assert.equal(latestOf(allowedCards(cards.slice(1), filters)), null)
+    assert.deepEqual(allowedCards(cards, { words: [] }), cards)
+  }
+})
+
+test('the phone boards wait for the filters, and hidden threads are not a failed load', () => {
+  const src = readFileSync(new URL('../src/app/home/phone-boards.tsx', import.meta.url), 'utf8')
+  assert.match(src, /ready \? latestOf\(allowedCards\(cards, filters\)\) : null/)
+  assert.match(src, /settled=\{settled && ready\}/)
+  assert.match(src, /hidden \? 'no threads match' : /)
 })
 
 test('a tap on a tile only peeks, and the strip is what opens the board', () => {
