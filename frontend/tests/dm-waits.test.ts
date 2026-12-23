@@ -354,6 +354,27 @@ test('a message that waited for an unlock that did not happen stays unsent', asy
   assert.deepEqual([said(), posts[0]!.body.kind], [['one'], 'plain'])
 })
 
+test('a message keeps to how it was pressed', async () => {
+  shield = PRIVATE
+  await ready()
+  const way = dms.dmPress('bob', false)
+  store.set(shields.shieldStateAtom, 'locked')
+  const send = () => sendDm('bob', 'one', [], null, null, null, null, undefined, way)
+  for (let i = 0; i < 2; i += 1) assert.equal(await send(), 'unlock private messages first')
+  assert.deepEqual([said(), sealed, store.get(dmPromptAtom).bob], [[], [], 'unlock'])
+  store.set(shields.shieldStateAtom, 'ready')
+  assert.equal(await send(), null)
+  assert.deepEqual([said(), sealed.length], [[], 1])
+})
+
+test('a message goes out as it was pressed', async () => {
+  shield = PRIVATE
+  await ready()
+  store.set(shields.shieldStateAtom, 'locked')
+  assert.equal(await sendDm('bob', 'one'), null)
+  assert.deepEqual([said(), posts[0]!.body.kind], [['one'], 'plain'])
+})
+
 test('a newer change is kept over an older answer', async () => {
   const open = shut()
   openDmWith('bob')
