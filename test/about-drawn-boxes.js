@@ -1,0 +1,397 @@
+const playwright = require('playwright');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 4);
+const ROUNDS = Number(process.env.ROUNDS || 1);
+const SLOW_MS = 60000;
+const QUIET_MS = 1200;
+const COLS = 16;
+const SAVED_H = 3;
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+const until = async (ready, what) => {
+  for (const end = Date.now() + SLOW_MS; Date.now() < end; await wait(50)) if (await ready()) return;
+  throw new Error(`never: ${what}`);
+};
+
+const lines = (n) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n');
+const block = (name, col, row, w, h, md) => ({
+  id: `blk${name.padStart(8, '0')}`, kind: 'text', col, row, w, h, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
+  font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md, file: 0, bg: 0
+});
+const nameOf = (id) => ['tall', 'side', 'small'].find((name) => id.endsWith(`0${name}`)) || 'new';
+const TALL = block('tall', 1, 1, 6, SAVED_H, lines(7));
+const SIDE = block('side', 11, 1, 6, SAVED_H, lines(8));
+const SMALL = block('small', 1, 14, 6, 2, 'small');
+const WIDE = block('tall', 1, 1, COLS, SAVED_H, lines(7));
+const PAGE = [TALL, SIDE, SMALL];
+
+async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest = false }) {
+  const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
+  const context = await browser.newContext({ ...(phone ? device : { viewport: { width, height: 1000 } }), serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(() => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+  });
+  await context.routeWebSocket(/.*/, () => {});
+  const host = new URL(BASE).host;
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  const live = { blocks, cols: COLS };
+  const api = { saves: [], draft: null, savedAt: 0 };
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const req = route.request();
+    const p = new URL(req.url()).pathname;
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+    const whole = (page, changed) => ({ pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, ...page, changed });
+    if (p === '/api/me') return guest ? json({ error: 'log in' }, 401) : json({ id: '00000000-0000-0000-0000-000000000001', name: 'billy', renamed_at: null, has_password: true, held: [], oauth_verified: true });
+    if (p === '/api/users/billy') return json({ name: 'billy', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
+    if (p === '/api/users/billy/about-blocks' && req.method() === 'PUT') {
+      const { blocks: sent, cols } = req.postDataJSON();
+      api.draft = { blocks: sent, cols };
+      api.saves.push(sent);
+      api.savedAt = Date.now();
+      return json(whole(api.draft, true));
+    }
+    if (p === '/api/users/billy/about-blocks/draft') return json(whole(api.draft || live, Boolean(api.draft)));
+    if (p === '/api/users/billy/about-blocks/presets') return json([null, null, null]);
+    if (p === '/api/users/billy/about-blocks') return json(whole(live, false));
+    if (p === '/api/notifications') return json({ settings: {}, items: [] });
+    if (['/api/following', '/api/groups', '/api/dms', '/api/boards', '/api/news'].includes(p)) return json([]);
+    return json(null, req.method() === 'GET' ? 404 : 403);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(SLOW_MS);
+  page.setDefaultNavigationTimeout(SLOW_MS);
+  const at = { page, api, blocks, phone, engine, context, errors: [] };
+  page.on('pageerror', (e) => e.message.includes('access control checks') || at.errors.push(e.message));
+
+  at.look = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('#about-canvas [data-block]')].map((el) => {
+        const fit = el.querySelector('[data-fit]');
+        const box = fit.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(fit);
+        const words = [...range.getClientRects()].filter((r) => r.width && r.height);
+        const [row, h] = el.style.gridRow.split(' / span ').map(Number);
+        const [col, w] = el.style.gridColumn.split(' / span ').map(Number);
+        const r = el.getBoundingClientRect();
+        const cut = Math.max(0, ...words.map((x) => Math.max(x.bottom - box.bottom, box.top - x.top)));
+        return { id: el.dataset.block, col, row, w, h, cut: Math.round(cut), over: fit.scrollHeight - fit.clientHeight, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      })
+    );
+  at.still = async () => {
+    let was = '';
+    let same = 0;
+    await until(async () => {
+      const now = JSON.stringify((await at.look()).map(({ id, col, row, w, h, cut }) => [id, col, row, w, h, cut]));
+      same = now === was ? same + 1 : 0;
+      was = now;
+      return same >= 5;
+    }, 'the boxes come to rest');
+    return at.look();
+  };
+  at.one = async (name) => (await at.look()).find((b) => nameOf(b.id) === name);
+  at.whole = async (when) => {
+    const all = await at.still();
+    for (const [i, b] of all.entries()) {
+      const name = nameOf(b.id);
+      expect(b.cut <= 1 && b.over <= 1, `${when}: ${Math.max(b.cut, b.over)} px of the words of the ${name} block are cut, drawn ${b.h} rows`);
+      for (const c of all.slice(i + 1)) {
+        const cells = b.col < c.col + c.w && c.col < b.col + b.w && b.row < c.row + c.h && c.row < b.row + b.h;
+        const pixels = b.left < c.right - 1 && c.left < b.right - 1 && b.top < c.bottom - 1 && c.top < b.bottom - 1;
+        expect(!cells && !pixels, `${when}: the ${name} and ${nameOf(c.id)} blocks lie on top of each other`);
+      }
+    }
+    return all;
+  };
+  at.focus = (name) => page.locator(`#about-canvas [data-block$="0${name}"] > [role=button]`).focus();
+  at.keys = async (name, ...keys) => {
+    await at.focus(name);
+    for (const key of keys) await page.keyboard.press(key);
+  };
+  at.quiet = async () => {
+    await wait(QUIET_MS);
+    await until(() => Date.now() - api.savedAt > QUIET_MS, 'the saves end');
+  };
+  at.saved = async (when, changes = {}) => {
+    await until(() => api.saves.length > 0, `${when}: the change is saved`);
+    await at.quiet();
+    const body = api.saves.at(-1);
+    for (const was of blocks) {
+      const now = body.find((b) => b.id === was.id);
+      const name = nameOf(was.id);
+      expect(now, `${when}: the ${name} block is gone from the saved page`);
+      const want = { ...was, ...changes[name] };
+      expect(now.h === want.h, `${when}: the ${name} block is saved ${now.h} rows tall for every visitor, not ${want.h}`);
+      for (const key of Object.keys(want)) expect(now[key] === want[key], `${when}: ${key} of the ${name} block is saved as ${now[key]}, not ${want[key]}`);
+    }
+    return body.filter((b) => !blocks.some((was) => was.id === b.id));
+  };
+  at.unsaved = async (when) => {
+    await at.quiet();
+    expect(api.saves.length === 0, `${when}: saved ${api.saves.length} times with nothing changed`);
+  };
+  at.pitch = () =>
+    page.evaluate(
+      (cols) => {
+        const grid = document.querySelector('#about-canvas');
+        const r = grid.getBoundingClientRect();
+        const scale = r.width / grid.offsetWidth;
+        return { left: r.left, top: r.top, step: ((grid.offsetWidth + parseFloat(getComputedStyle(grid).columnGap)) / cols) * scale };
+      },
+      COLS
+    );
+  at.cell = async (col, row) => {
+    const { left, top, step } = await at.pitch();
+    return [left + (col - 0.55) * step, top + (row - 0.55) * step];
+  };
+  at.show = async (row) => {
+    const [, y] = await at.cell(1, row);
+    await page.evaluate((by) => window.scrollBy({ top: by, behavior: 'instant' }), y - (await page.evaluate(() => window.innerHeight)) / 2);
+    await at.still();
+  };
+  at.finger = phone && engine === 'chromium' ? await context.newCDPSession(page) : null;
+  at.drag = async (name, cols, rows) => {
+    const b = await at.one(name);
+    await at.show(b.row + rows / 2);
+    const [x, y] = await at.cell(b.col + 1, b.row);
+    const [x1, y1] = await at.cell(b.col + 1 + cols, b.row + rows);
+    const spot = (n) => [x + ((x1 - x) * n) / 10, y + ((y1 - y) * n) / 10];
+    const touch = (type, points) => at.finger.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([px, py]) => ({ x: px, y: py })) });
+    const picked = await page.locator(`#about-canvas [data-block$="0${name}"] > [aria-pressed="true"]`).count();
+    if (at.finger) {
+      await touch('touchStart', [[x, y]]);
+      if (picked) await touch('touchMove', [spot(1)]);
+    } else {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+    }
+    await page.locator('#about-lifted').waitFor();
+    for (let n = 1; n <= 10; n += 1) {
+      if (at.finger) await touch('touchMove', [spot(n)]);
+      else await page.mouse.move(...spot(n));
+      await wait(20);
+    }
+    if (at.finger) await touch('touchEnd', []);
+    else await page.mouse.up();
+    await page.locator('#about-lifted').waitFor({ state: 'detached' });
+  };
+  at.press = async (x, y) => (phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+  at.taller = async (...names) => {
+    await until(async () => (await Promise.all(names.map(at.one))).every((b) => b && b.h > SAVED_H), `${names.join(' and ')} drawn taller than saved`);
+    await at.whole('before anything is pressed');
+  };
+
+  await page.goto(`${BASE}/profile/billy`, { waitUntil: 'load' });
+  if (guest) return at;
+  await page.locator('#about-edit:not([disabled])').click();
+  await page.locator('#about-canvas [data-block]').first().waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  return at;
+}
+
+const boxesIn = (page, root) =>
+  page.evaluate((where) => [...document.querySelectorAll(`${where} [data-kind]`)].map((el) => `${el.innerText.split('\n')[0]}: column ${el.style.gridColumn || 'full'}, row ${el.style.gridRow || 'stacked'}`).join('; '), root);
+
+const CASES = {
+  'opened and left alone': {
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      await at.unsaved('left alone');
+    }
+  },
+  'alt and arrow up': {
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      const tall = await at.one('tall');
+      for (let i = 0; i < SMALL.row; i += 1) await at.keys('small', 'Alt+ArrowUp');
+      await at.whole('after alt and arrow up');
+      const row = tall.row + tall.h;
+      expect((await at.one('small')).row === row, `the small block stopped at row ${(await at.one('small')).row}, not right under the words at ${row}`);
+      await at.saved('after alt and arrow up', { small: { row } });
+    }
+  },
+  'drag onto the words': {
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      await at.drag('small', 0, (await at.one('tall')).h - SMALL.row);
+      await at.whole('after a drop on the words');
+      await at.unsaved('after a drop on the words');
+    }
+  },
+  'drag to a free place': {
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      await at.drag('tall', 3, 1);
+      await at.whole('after a drop');
+      await at.saved('after a drop', { tall: { col: 4, row: 2 } });
+    }
+  },
+  'keyboard pick up and drop': {
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      await at.keys('tall', 'm', 'ArrowRight', 'ArrowDown', 'm');
+      await at.whole('after a keyboard drop');
+      await at.saved('after a keyboard drop', { tall: { col: 2, row: 2 } });
+    }
+  },
+  'keyboard drop onto the words': {
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      const up = SMALL.row - (await at.one('tall')).h;
+      await at.keys('small', 'm', ...Array(up).fill('ArrowUp'), 'm');
+      await at.whole('after a keyboard drop on the words');
+      await at.page.keyboard.press('Escape');
+      await at.unsaved('after a keyboard drop on the words');
+    }
+  },
+  duplicate: {
+    blocks: [WIDE],
+    run: async (at) => {
+      await at.taller('tall');
+      await at.page.locator('#about-cell-duplicate').click();
+      await until(async () => (await at.look()).length === 2, 'duplicate puts a copy on the page');
+      await at.whole('after a duplicate');
+      const [twin] = await at.saved('after a duplicate');
+      expect(twin.h === SAVED_H, `the copy is saved ${twin.h} rows tall for every visitor, not ${SAVED_H}`);
+    }
+  },
+  'add at a cell': {
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      const tall = await at.one('tall');
+      await at.show(tall.h);
+      await at.press(...(await at.cell(8, tall.h)));
+      await at.page.locator('#about-cell-picker #about-pick-text').click();
+      await until(async () => (await at.look()).length === PAGE.length + 1, 'a press on a free cell and on text adds a block');
+      await at.whole('after adding at a cell');
+      const [added] = await at.saved('after adding at a cell');
+      expect(added.col === 7 && added.w === 4, `the new block takes columns ${added.col} to ${added.col + added.w - 1}, not the free ones 7 to 10`);
+    }
+  },
+  'add at cells the words grow over': {
+    on: 'desktop',
+    width: 1280,
+    blocks: [TALL, SMALL],
+    run: async (at) => {
+      await at.whole('at 1280 wide');
+      expect((await at.one('tall')).h === SAVED_H, 'the words do not fit at 1280 wide');
+      await at.page.mouse.move(...(await at.cell(1, SAVED_H + 1)));
+      await at.page.mouse.down();
+      await at.page.mouse.move(...(await at.cell(3, SAVED_H + 1)), { steps: 5 });
+      await at.page.mouse.up();
+      await at.page.locator('#about-cell-picker').waitFor();
+      await at.page.setViewportSize({ width: 800, height: 1000 });
+      await at.taller('tall');
+      await at.page.locator('#about-cell-picker #about-pick-text').click();
+      await at.whole('after adding on cells the words grew over');
+      await at.unsaved('after adding on cells the words grew over');
+    }
+  },
+  'add at the bottom': {
+    on: 'phone',
+    blocks: [TALL, SIDE],
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      const end = Math.max(...(await at.look()).map((b) => b.row + b.h));
+      await at.page.locator('#about-add').click();
+      await at.page.locator('#about-add-sheet #about-pick-text').click();
+      await until(async () => (await at.look()).length === 3, 'add and text put a block on the page');
+      await at.whole('after adding at the bottom');
+      const [added] = await at.saved('after adding at the bottom');
+      expect(added.row === end, `the new block is at row ${added.row}, not right under the words at ${end}`);
+    }
+  },
+  'add under the last words': {
+    on: 'desktop',
+    blocks: [TALL, SIDE],
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      const end = Math.max(...(await at.look()).map((b) => b.row + b.h));
+      await at.show(end);
+      await at.press(...(await at.cell(2, end)));
+      await at.page.locator('#about-cell-picker #about-pick-text').click();
+      await until(async () => (await at.look()).length === 3, 'a press under the last words and on text adds a block');
+      await at.whole('after adding under the last words');
+      const [added] = await at.saved('after adding under the last words');
+      expect(added.row === end, `the new block is at row ${added.row}, not right under the words at ${end}`);
+    }
+  },
+  preview: {
+    run: async (at, browser) => {
+      await at.taller('tall', 'side');
+      if (at.phone) await at.page.locator('#about-more').click();
+      await at.page.locator('#about-preview').click();
+      await at.page.locator('#about-preview-profile [data-kind]').first().waitFor();
+      const guest = await open(browser, at.engine, { phone: at.phone, guest: true });
+      try {
+        await guest.page.locator('[data-kind]').first().waitFor();
+        const [mine, theirs] = [await boxesIn(at.page, '#about-preview-profile'), await boxesIn(guest.page, 'body')];
+        expect(theirs.includes('line 1'), `a visitor gets no page: ${theirs}`);
+        expect(mine === theirs, `the preview shows ${mine}, a visitor gets ${theirs}`);
+      } finally {
+        await guest.context.close();
+      }
+      await at.unsaved('after a preview');
+    }
+  },
+  'undo with the mouse held': {
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      await at.focus('tall');
+      await at.page.mouse.move(...(await at.cell(2, 1)));
+      await at.page.mouse.down();
+      await at.page.locator('#about-lifted').waitFor();
+      await at.page.keyboard.press('Alt+Shift+ArrowRight');
+      await until(async () => (await at.one('tall')).w === TALL.w + 1, 'the held block gets wider');
+      await at.page.keyboard.press('Control+z');
+      await until(async () => (await at.one('tall')).w === TALL.w, 'undo makes it narrow again');
+      await at.page.mouse.up();
+      await at.page.locator('#about-lifted').waitFor({ state: 'detached' });
+      await at.whole('after an undo');
+      await at.saved('after an undo');
+      expect(await at.page.locator('#about-undo').isDisabled(), 'undo is still lit after everything was undone');
+      expect(await at.page.locator('#about-redo').isEnabled(), 'redo is gone after an undo');
+    }
+  }
+};
+
+async function main() {
+  let bad = 0;
+  let good = 0;
+  for (const engine of ENGINES) {
+    const browser = await playwright[engine].launch({ headless: !process.env.HEADED, ...(engine === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {}) });
+    const jobs = Array.from({ length: ROUNDS }, () =>
+      Object.entries(CASES).flatMap(([name, one]) => ['desktop', 'phone'].filter((where) => !one.on || one.on === where).map((where) => ({ name: `${engine} ${where === 'phone' ? 'phone' : one.width || 800}: ${name}`, one, where })))
+    )
+      .flat()
+      .filter(({ name }) => ONLY.test(name));
+    const lane = async () => {
+      for (let job = jobs.shift(); job; job = jobs.shift()) {
+        let at;
+        try {
+          at = await open(browser, engine, { phone: job.where === 'phone', width: job.one.width, blocks: job.one.blocks });
+          await job.one.run(at, browser);
+          expect(!at.errors.length, `page errors: ${at.errors}`);
+          good += 1;
+          console.log(`ok   ${job.name}`);
+        } catch (e) {
+          bad += 1;
+          console.log(`FAIL ${job.name}: ${e.message.split('\n')[0]}`);
+        } finally {
+          await at?.context.close();
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: LANES }, lane));
+    await browser.close();
+  }
+  console.log(`${good} passed, ${bad} failed`);
+  process.exit(bad || !good ? 1 : 0);
+}
+
+main();
