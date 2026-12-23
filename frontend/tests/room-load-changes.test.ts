@@ -117,7 +117,7 @@ globalThis.fetch = (async (input: string | URL) => {
 const { startEvents } = await import('../src/infra/events.ts')
 const { enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom } = await import('../src/infra/atoms/room-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
-const { accountAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { accountAtom, meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
 
 const shown = () => store.get(roomAtom) as unknown as Room | null
@@ -541,6 +541,34 @@ const comesBack: [string, () => Promise<void>][] = [
 
 const back = comesBack[0]![1]
 
+const page = document as unknown as EventTarget & { visibilityState: string }
+async function pass(ms: number) {
+  for (let left = ms; left > 0; left -= 250) await settle(Math.min(250, left))
+}
+async function failFor(ms: number): Promise<number[]> {
+  const gaps: number[] = []
+  let done = asks.length - 1
+  let at = Date.now()
+  for (const end = Date.now() + ms; Date.now() < end; await settle(250)) {
+    if (asks.length === done) continue
+    gaps.push(Date.now() - at)
+    at = Date.now()
+    await asks[done++]!.fail(500)
+  }
+  return gaps
+}
+const returns: [string, () => Promise<void>][] = [
+  ...comesBack.map(([how, comes]): [string, () => Promise<void>] => [`the link ${how}`, comes]),
+  ...['online', 'focus', 'pageshow'].map((type): [string, () => Promise<void>] => [`the window says ${type}`, async () => {
+    heard.dispatchEvent(new Event(type))
+    await settle()
+  }]),
+  ['the tab is shown again', async () => {
+    page.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+  }]
+]
+
 for (const [how, back] of comesBack) {
   test(`the link ${how} during the first answer: that answer shows at once and one newer answer stays`, async () => {
     await arrive(true)
@@ -572,13 +600,14 @@ for (const [how, back] of comesBack) {
   })
 }
 
-test('the link comes back during a first answer and every ask fails: asked twice, not forever', async () => {
+test('the link comes back during a first answer and every ask fails: asked again at once, then less and less often', async () => {
   await arrive(true)
   await back()
   await asks[0]!.fail(500)
-  await asks[1]!.fail(500)
-  await settle(60_000)
   assert.equal(asks.length, 2)
+  const gaps = await failFor(300_000)
+  assert.ok(asks.length >= 8 && asks.length <= 18, `${asks.length} asks in five minutes`)
+  assert.ok(gaps.at(-1)! > 20_000)
   assert.equal(store.get(roomErrorAtom), 'down')
 })
 
@@ -638,4 +667,199 @@ test('the link comes back during the first answer, then the account changes: the
   await asks[1]!.answer()
   assert.equal(shown()?.about, 'for bob')
   assert.equal(asks.length, 2)
+})
+
+test('a first answer that fails is asked for again without anything happening, and the group shows', async () => {
+  await arrive(true)
+  await asks[0]!.fail(503)
+  assert.equal(store.get(roomErrorAtom), 'down')
+  await pass(1_000)
+  assert.equal(asks.length, 2)
+  assert.equal(store.get(roomErrorAtom), 'down')
+  await asks[1]!.answer()
+  assert.deepEqual(names(), ['general', 'side', 'talk'])
+  assert.deepEqual(texts(), ['line one'])
+  assert.equal(store.get(roomErrorAtom), '')
+  await pass(120_000)
+  for (const [, comes] of returns.slice(2)) await comes()
+  assert.equal(asks.length, 2)
+  assert.equal(lineAsks, 1)
+})
+
+for (const [how, comes] of returns)
+  test(`a group that failed to load is asked for once when ${how}`, async () => {
+    await arrive(true)
+    await asks[0]!.fail(503)
+    await failFor(60_000)
+    const failed = asks.length
+    for (let i = 0; i < 240 && asks.length === failed; i++) await settle(250)
+    assert.equal(asks.length, failed + 1)
+    const last = asks.length
+    await asks[last - 1]!.fail(503)
+    await comes()
+    await comes()
+    await pass(2_000)
+    assert.equal(asks.length, last + 1)
+    await comes()
+    await pass(3_000)
+    assert.equal(asks.length, last + 1)
+    await asks[last]!.answer()
+    assert.equal(shown()?.about, 'old words')
+    assert.equal(store.get(roomErrorAtom), '')
+  })
+
+for (const status of [401, 403, 404])
+  test(`a ${status} is an answer: the group is not asked for again, whatever comes back`, async () => {
+    await arrive(true)
+    await asks[0]!.fail(status)
+    const words = store.get(roomErrorAtom)
+    assert.equal(words, status === 404 ? 'no such group' : 'down')
+    await pass(120_000)
+    for (const [, comes] of returns) {
+      await comes()
+      await pass(3_000)
+    }
+    assert.equal(asks.length, 1)
+    assert.equal(store.get(roomErrorAtom), words)
+  })
+
+test('a group that failed and then turns out to be gone is left alone', async () => {
+  await arrive(true)
+  await asks[0]!.fail(503)
+  await pass(1_000)
+  await asks[1]!.fail(404)
+  await pass(120_000)
+  for (const [, comes] of returns) await comes()
+  await pass(3_000)
+  assert.equal(asks.length, 2)
+  assert.equal(store.get(roomErrorAtom), 'no such group')
+})
+
+test('a hidden page does not ask for a group that failed, and asks once when it is looked at', async () => {
+  await arrive(true)
+  await asks[0]!.fail(503)
+  page.visibilityState = 'hidden'
+  await pass(120_000)
+  await back()
+  assert.equal(asks.length, 1)
+  page.visibilityState = 'visible'
+  await returns.at(-1)![1]()
+  assert.equal(asks.length, 2)
+  await asks[1]!.answer()
+  assert.notEqual(shown(), null)
+})
+
+test('a group that failed and was left is not asked for again', async () => {
+  await arrive(true)
+  await asks[0]!.fail(503)
+  leaveRoom()
+  await pass(60_000)
+  for (const [, comes] of returns) await comes()
+  assert.equal(asks.length, 1)
+})
+
+test('one of two asks fails while the other runs: no third is made', async () => {
+  await arrive(true)
+  void reloadRoom()
+  await settle()
+  await asks[1]!.fail(503)
+  await pass(30_000)
+  assert.equal(asks.length, 2)
+  await asks[0]!.answer()
+  assert.equal(shown()?.about, 'old words')
+  await pass(30_000)
+  assert.equal(asks.length, 2)
+})
+
+test('opened to everyone between a failed load and the next one: the lines come', async () => {
+  const { open, shut } = outsider()
+  truth = shut
+  await arrive(true)
+  await asks[0]!.fail(503)
+  await happens({ what: 'access', public: true }, open)
+  await pass(1_000)
+  await asks[1]!.answer()
+  assert.deepEqual(texts(), ['line one'])
+  assert.equal(lineAsks, 2)
+  assert.equal(asks.length, 2)
+})
+
+for (const [from, to] of [['ann', null], [null, 'bob'], ['ann', 'bob']] as const) {
+  const was = from ?? 'a guest'
+  const now = to ?? 'a guest'
+  const become = () => {
+    account = to
+    store.set(meAtom, to)
+  }
+  const watch = () => {
+    const seen: string[] = []
+    const off = store.sub(roomAtom, () => seen.push(shown()?.about ?? ''))
+    return { seen, off }
+  }
+  const fails = async () => {
+    seenBy = mineOf
+    account = from
+    store.set(meAtom, from)
+    await arrive(true)
+    await asks[0]!.fail(503)
+  }
+
+  test(`${was} becomes ${now} while a failed group waits its turn: asked once, for ${now}`, async () => {
+    await fails()
+    become()
+    leaveRoom()
+    enterRoom(server)
+    await pass(30_000)
+    assert.deepEqual(asks.map((ask) => ask.who), [from, to])
+    await asks[1]!.answer()
+    assert.equal(shown()?.about, `for ${now}`)
+  })
+
+  for (const how of ['answers', 'fails'] as const)
+    test(`${was} becomes ${now} while the second ask runs and the new one ${how}: nobody sees the other's answer`, async () => {
+      await fails()
+      await pass(1_000)
+      assert.equal(asks.length, 2)
+      const { seen, off } = watch()
+      become()
+      leaveRoom()
+      enterRoom(server)
+      await settle()
+      if (how === 'answers') await asks[2]!.answer()
+      else await asks[2]!.fail(503)
+      await asks[1]!.answer()
+      if (how === 'fails') {
+        assert.equal(shown(), null)
+        await pass(1_000)
+        await asks[3]!.answer()
+      }
+      off()
+      assert.equal(seen.includes(`for ${was}`), false)
+      assert.equal(shown()?.about, `for ${now}`)
+    })
+}
+
+test('another tab signs in as someone else while the second ask runs and who it is cannot be asked: the answer waits', async () => {
+  seenBy = mineOf
+  await arrive(true)
+  await asks[0]!.fail(503)
+  account = 'bob'
+  store.set(viewerUnsureAtom, true)
+  await pass(60_000)
+  assert.equal(asks.length, 1)
+  store.set(viewerUnsureAtom, false)
+  await pass(100)
+  assert.equal(asks.length, 2)
+  store.set(viewerUnsureAtom, true)
+  await asks[1]!.answer()
+  assert.equal(shown(), null)
+  assert.equal(store.get(roomErrorAtom), 'down')
+  await pass(60_000)
+  assert.equal(asks.length, 2)
+  account = 'ann'
+  store.set(viewerUnsureAtom, false)
+  await pass(2_500)
+  await asks[2]!.answer()
+  assert.equal(shown()?.about, 'for ann')
+  assert.equal(asks.length, 3)
 })

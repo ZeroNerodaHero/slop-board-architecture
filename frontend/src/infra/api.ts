@@ -841,8 +841,8 @@ export const api = {
   favoriteGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/favorite`),
   unfavoriteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}/favorite`),
   deleteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}`).finally(tellGroupsChanged),
-  group: (name: string, roster?: number) =>
-    request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`, undefined, { tellsTime: true }).then(
+  group: (name: string, roster?: number, again = false) =>
+    request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`, undefined, { tellsTime: true, report: !again }).then(
       learnedOne
     ),
   groupMessages: (name: string, limit?: number, again = false, wanted?: () => boolean) =>
