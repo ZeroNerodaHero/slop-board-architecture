@@ -357,6 +357,57 @@ const CASES = {
       expect(await at.page.locator('#about-undo').isDisabled(), 'undo is still lit after everything was undone');
       expect(await at.page.locator('#about-redo').isEnabled(), 'redo is gone after an undo');
     }
+  },
+  'undo before a pressed block lifts': {
+    on: 'desktop',
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      await at.focus('tall');
+      await at.page.mouse.move(...(await at.cell(2, 1)));
+      await at.page.mouse.down();
+      await at.page.keyboard.press('Alt+Shift+ArrowRight');
+      await at.page.keyboard.press('Control+z');
+      await at.page.mouse.up();
+      await at.whole('after an undo before the lift');
+      expect((await at.one('tall')).w === TALL.w, 'undo does not make the block narrow again');
+      expect(await at.page.locator('#about-undo').isDisabled(), 'undo is still lit after everything was undone');
+    }
+  },
+  'a key while a block is dragged': {
+    on: 'desktop',
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      await at.focus('small');
+      const from = await at.one('small');
+      await at.page.mouse.move(...(await at.cell(2, from.row)));
+      await at.page.mouse.down();
+      await at.page.locator('#about-lifted').waitFor();
+      await at.page.mouse.move(...(await at.cell(9, from.row)), { steps: 4 });
+      await at.page.keyboard.press('Alt+ArrowDown');
+      await at.page.mouse.up();
+      await at.whole('after a key in a drag');
+      await at.saved('after a key in a drag', { small: { row: SMALL.row + 1 } });
+      await at.page.locator('#about-undo').click();
+      expect(await at.page.locator('#about-undo').isDisabled(), 'one key in a drag makes more than one undo step');
+    }
+  },
+  'Escape while a corner is held': {
+    on: 'desktop',
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      await at.focus('tall');
+      const was = await at.one('tall');
+      const corner = await at.page.locator('#about-resize-wh').boundingBox();
+      await at.page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+      await at.page.mouse.down();
+      await at.page.mouse.move(corner.x - 90, corner.y + 90, { steps: 4 });
+      await at.page.keyboard.press('Escape');
+      await at.page.mouse.up();
+      await at.whole('after a cancelled resize');
+      const now = await at.one('tall');
+      expect(now.w === was.w && now.h === was.h, `a cancelled resize leaves the block at ${now.w} by ${now.h}, not ${was.w} by ${was.h}`);
+      await at.unsaved('after a cancelled resize');
+    }
   }
 };
 

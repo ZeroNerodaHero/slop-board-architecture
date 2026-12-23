@@ -233,6 +233,9 @@ export function AboutEditor({
     press.current?.end(false);
     if (movingRef.current) setMoving(null);
   };
+  const byKey = () => {
+    if (press.current?.live || sizing.current) letGo();
+  };
   useEffect(() => () => press.current?.end(false), []);
   const stray = useRef(Number.NEGATIVE_INFINITY);
   const dragged = useRef(Number.NEGATIVE_INFINITY);
@@ -903,6 +906,7 @@ export function AboutEditor({
   const gripKey = (e: KeyboardEvent<HTMLElement>, b: AboutBlock) => {
     const cur = movingRef.current;
     const m = cur && cur.keys && cur.id === b.id ? cur : null;
+    if (!m) byKey();
     if (e.key === ' ' || e.key === 'Enter' || e.key === 'm') {
       e.preventDefault();
       e.stopPropagation();
@@ -1263,6 +1267,7 @@ export function AboutEditor({
     openModal(b.id);
   };
   const nudge = (b: AboutBlock, [dx, dy]: [number, number]) => {
+    byKey();
     const next = { ...rectOf(b), col: clamp(b.col + dx, 1, cols - b.w + 1), row: rowWithin(b.row + dy, b.h, rows) };
     if ((next.col === b.col && next.row === b.row) || !fitsIn(occOf(), next, b.id)) {
       setSay("can't drop here");
