@@ -367,7 +367,8 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   mark, not a control: leaving is done in the group. A group with no banner or icon gets the bury wall and bury mark of its name.
 - `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the one-row phone header, 56px: the three words, and the viewer's
   picture in its own cell, which opens the account page (`PhoneAccount.tsx`). The cell keeps its size while the viewer is
-  loading, and holds a log in button when nobody is signed in.
+  loading, and holds a log in button when nobody is signed in: it
+  opens the same page, which then has sign up, log in, search and settings.
 - `railAt` in `front-page.ts` places the blue block under the words from the scroll position, so it follows the finger. It
   rests under a word and is longer between two.
 

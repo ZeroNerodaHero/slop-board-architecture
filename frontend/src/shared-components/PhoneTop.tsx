@@ -1,7 +1,7 @@
 import { useAtomValue } from 'jotai';
 import type { ReactNode } from 'react';
 
-import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { meAtom } from '@/infra/atoms/auth-atoms';
 import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { store } from '@/infra/store';
@@ -9,6 +9,8 @@ import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { CallBarSlot } from '@/shared-components/PageFrame';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
+
+const openAccount = () => store.set(friendsOpenAtom, true);
 
 function You() {
   const me = useAtomValue(meAtom);
@@ -24,9 +26,13 @@ function You() {
   if (me === null) {
     return (
       <Button
-        id="login-link"
+        id="user-drawer-open"
         size="sm"
-        onClick={() => openAuthDialog('login')}
+        aria-label="log in or sign up"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls="user-drawer"
+        onClick={openAccount}
         className="relative h-7 w-[46px] whitespace-nowrap border-secondaryStroke px-0 py-0 text-xs font-medium after:absolute after:-inset-x-[5px] after:-bottom-[17px] after:-top-[12px] after:content-[''] max-md:min-h-7"
       >
         log in
@@ -41,7 +47,7 @@ function You() {
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-controls="user-drawer"
-      onClick={() => store.set(friendsOpenAtom, true)}
+      onClick={openAccount}
       className="group/you -mb-[5px] flex h-14 w-full items-center justify-center rounded-avatar pb-[5px] outline-none"
     >
       <Face
