@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom';
 import { type Followed, groupWords, type Server } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { openDmWith } from '@/infra/atoms/dm-atoms';
-import { followingAtom, followingFailedAtom, followNoteAtom, loadFollowing, searchQueryAtom, setSearchQuery } from '@/infra/atoms/follow-atoms';
+import { followingAtom, followingFailedAtom, followNoteAtom, loadFollowing, searchQueryAtom } from '@/infra/atoms/follow-atoms';
 import { loadMyServers, loadServers, myServersAtom, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms';
 import { PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { setSidebarFolded, sidebarFoldsAtom, type SidebarList, sidebarListsAtom } from '@/infra/atoms/settings-atoms';
@@ -156,10 +156,9 @@ export function PhoneFriends({ open, onPick }: { open: boolean; onPick: () => vo
   const searching = query.trim() !== '';
 
   useEffect(() => {
-    if (open) {
-      void loadFollowing();
-      if (groupsOn) void loadMyServers();
-    } else setSearchQuery('');
+    if (!open) return;
+    void loadFollowing();
+    if (groupsOn) void loadMyServers();
   }, [open, groupsOn]);
 
   useEffect(() => {
