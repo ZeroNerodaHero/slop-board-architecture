@@ -183,6 +183,7 @@ async fn log_in(State(app): State<App>, headers: HeaderMap, body: Option<Json<Lo
     let Some(Json(body)) = body else {
         return Err(Refusal(StatusCode::BAD_REQUEST, "username and password needed", "login"));
     };
+    let turn = auth::one_try().await;
     auth::too_many_fails(&app, &headers, &body.username).await?;
     let found = if app.login.matches(&body.username, &body.password) {
         Some((Admin { name: app.login.user.clone(), id: None, level: Level::View }, None))
@@ -191,10 +192,12 @@ async fn log_in(State(app): State<App>, headers: HeaderMap, body: Option<Json<Lo
     };
     let Some((admin, generation)) = found else {
         auth::count_fail(&app, &headers, &body.username).await?;
+        drop(turn);
         shared::failed_login(&app, &headers, &body.username, Site::Admin, None).await;
         log::warn!("a failed admin login from {}", auth::client_ip(&headers));
         return Err(Refusal(StatusCode::UNAUTHORIZED, shared::WRONG, "login"));
     };
+    drop(turn);
     if admin.level == Level::None {
         shared::failed_login(&app, &headers, &admin.name, Site::Admin, Some(NO_ACCESS)).await;
         return Err(shared::no_access());
@@ -517,6 +520,20 @@ mod tests {
 
         let lines = app.audit.find(&crate::audit::Filter::default()).await.unwrap().rows;
         assert!(lines.iter().filter(|l| l["action"] == "login").all(|l| l["site"] == "admin"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn guesses_sent_at_once_count_like_guesses_sent_in_turn() {
+        let (app, dir) = test_app();
+        let mut guesses = tokio::task::JoinSet::new();
+        for i in 0..40 {
+            let app = app.clone();
+            guesses.spawn(async move { log_in_for_test(&app, "10.7.0.9", "pl-nobody", &format!("pl-guess-{i}")).await.unwrap_err().0 });
+        }
+        let answers = guesses.join_all().await;
+        assert_eq!(answers.iter().filter(|s| **s == StatusCode::UNAUTHORIZED).count(), 10);
+        assert_eq!(answers.iter().filter(|s| **s == StatusCode::TOO_MANY_REQUESTS).count(), 30);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

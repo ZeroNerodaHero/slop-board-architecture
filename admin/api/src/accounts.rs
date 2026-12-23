@@ -693,6 +693,7 @@ pub(crate) struct PasswordChange {
 }
 
 pub(crate) async fn change_own(app: &App, headers: &HeaderMap, row: &Row, body: &PasswordChange, site: Site) -> Result<i32, Refusal> {
+    let turn = auth::one_try().await;
     auth::too_many_fails(app, headers, &row.username).await?;
     new_password_checks(&body.old, &body.new, &body.confirm)?;
     if !verify_blocking(body.old.clone(), row.password_hash.clone()).await {
@@ -704,6 +705,7 @@ pub(crate) async fn change_own(app: &App, headers: &HeaderMap, row: &Row, body: 
         app.audit.try_write(&e).await;
         return Err(Refusal(StatusCode::UNAUTHORIZED, WRONG_PASSWORD, "old"));
     }
+    drop(turn);
     let hash = hash_blocking(body.new.clone()).await.ok_or_else(no_hash)?;
     let next = next_generation(row.generation);
     let mut e = entry(&row.username, headers, "account.password_changed", Some(row.id), &row.username);
