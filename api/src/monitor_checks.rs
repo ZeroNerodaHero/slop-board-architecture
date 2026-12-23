@@ -16,6 +16,7 @@ const NEVER_STARTED_AFTER: TimeDelta = TimeDelta::minutes(10);
 const CLOCK_MOVED_BACK: TimeDelta = TimeDelta::hours(2);
 const STORAGE_WHY: &str = "pictures and uploads fail";
 const LOOP_WHY: &str = "it keeps restarting";
+const UNWELL_WHY: &str = "it runs but fails its health check";
 
 pub(crate) type Said = (&'static str, String);
 
@@ -23,8 +24,11 @@ pub(crate) type Said = (&'static str, String);
 pub(crate) enum Seen {
     Failed(String),
     Stopped(String),
+    Unwell(Option<DateTime<Utc>>),
     Waiting(&'static str, TimeDelta),
+    Unsettled,
     Unknown,
+    Answers(DateTime<Utc>),
     Ok,
 }
 
@@ -33,8 +37,9 @@ impl Seen {
         match self {
             Seen::Failed(_) | Seen::Stopped(_) => 0,
             Seen::Waiting(..) => 1,
-            Seen::Unknown => 2,
-            Seen::Ok => 3,
+            Seen::Unwell(_) => 2,
+            Seen::Unsettled | Seen::Unknown => 3,
+            Seen::Answers(_) | Seen::Ok => 4,
         }
     }
 }
@@ -55,6 +60,8 @@ pub(crate) struct Watch {
     waiting: Option<DateTime<Utc>>,
     down: bool,
     why: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answered: Option<DateTime<Utc>>,
 }
 
 impl Watch {
@@ -63,8 +70,11 @@ impl Watch {
             return;
         }
         self.at = Some(at);
+        if let Seen::Answers(started) = seen {
+            self.answered = Some(*started);
+        }
         match seen {
-            Seen::Ok => {
+            Seen::Answers(_) | Seen::Ok => {
                 if self.good == 0 {
                     self.back = Some(at);
                 }
@@ -72,11 +82,9 @@ impl Watch {
                 self.failures = 0;
                 self.waiting = None;
             }
-            Seen::Unknown => {
-                self.good = 0;
-                self.failures = 0;
-                self.waiting = None;
-            }
+            Seen::Unsettled | Seen::Unknown => self.start_over(),
+            Seen::Unwell(Some(started)) if self.answered != Some(*started) && at - *started < NEVER_STARTED_AFTER => self.start_over(),
+            Seen::Unwell(_) => self.fail(at, UNWELL_WHY),
             Seen::Waiting(why, most) => {
                 self.good = 0;
                 let first = *self.waiting.get_or_insert(at);
@@ -86,6 +94,12 @@ impl Watch {
             }
             Seen::Failed(why) | Seen::Stopped(why) => self.fail(at, why),
         }
+    }
+
+    fn start_over(&mut self) {
+        self.good = 0;
+        self.failures = 0;
+        self.waiting = None;
     }
 
     fn fail(&mut self, since: DateTime<Utc>, why: &str) {
@@ -126,10 +140,20 @@ fn look_at(name: &str, c: &Container, at: DateTime<Utc>) -> Seen {
     let young = c.up_since.is_some_and(|up| at - up < START_GRACE);
     let restarted = c.restarts.unwrap_or(0) > 0;
     let Some(run) = c.api.as_ref().and_then(|a| a.runs.first()) else {
-        return match is_api {
-            false => Seen::Unknown,
-            true if young && restarted && c.up_since.is_some_and(|up| up <= at) => Seen::Waiting(LOOP_WHY, LOOP_AFTER),
-            true => Seen::Ok,
+        if !is_api {
+            return Seen::Unknown;
+        }
+        let Some(started) = c.up_since else {
+            return Seen::Unsettled;
+        };
+        if young && restarted && started <= at {
+            return Seen::Waiting(LOOP_WHY, LOOP_AFTER);
+        }
+        return match c.health.as_deref() {
+            Some("starting") => Seen::Unsettled,
+            Some("unhealthy") => Seen::Unwell((!restarted).then_some(started)),
+            Some(_) if c.check.as_ref().is_some_and(|check| check.failing_streak > 0) => Seen::Unsettled,
+            _ => Seen::Answers(started),
         };
     };
     if run.ok {
@@ -169,7 +193,7 @@ pub(crate) fn looks(samples: &[Sample]) -> Vec<Look> {
 pub(crate) fn services(watches: &mut BTreeMap<String, Watch>, name: &str, looks: &[Look], in_a_row: u32) -> Vec<Said> {
     for look in looks {
         for (service, seen) in &look.services {
-            if matches!(seen, Seen::Ok | Seen::Failed(_)) && !watches.contains_key(service) {
+            if matches!(seen, Seen::Ok | Seen::Answers(_) | Seen::Failed(_) | Seen::Unwell(_) | Seen::Unsettled) && !watches.contains_key(service) {
                 watches.insert(service.clone(), Watch::default());
             }
         }
@@ -182,6 +206,11 @@ pub(crate) fn services(watches: &mut BTreeMap<String, Watch>, name: &str, looks:
 
 pub(crate) fn without_apis(looks: &[Look]) -> Vec<Look> {
     let others = |l: &Look| l.services.iter().filter(|(name, _)| !instance_of(API, name)).map(|(name, seen)| (name.clone(), seen.clone())).collect();
+    looks.iter().map(|l| Look { at: l.at, services: others(l) }).collect()
+}
+
+pub(crate) fn without_unwell(looks: &[Look], until: DateTime<Utc>) -> Vec<Look> {
+    let others = |l: &Look| l.services.iter().filter(|(_, seen)| l.at > until || !matches!(seen, Seen::Unwell(_))).map(|(name, seen)| (name.clone(), seen.clone())).collect();
     looks.iter().map(|l| Look { at: l.at, services: others(l) }).collect()
 }
 
@@ -397,6 +426,132 @@ mod tests {
             let back: Vec<Sample> = (240..480).map(|i| sample(i * 15, three(api("api-2", 3590, 0)))).collect();
             assert_eq!(feed(&mut w, &back), vec!["pc1 api-2 UP after 59m 00s"]);
         }
+    }
+
+    fn feels(health: &str, c: Container) -> Container {
+        Container { health: Some(health.into()), ..c }
+    }
+
+    #[test]
+    fn an_api_that_runs_but_never_answers_is_told_once_and_once_more_when_it_is_back() {
+        for service in ["api", "api-2", "api-8"] {
+            let mut w = BTreeMap::new();
+            let hour: Vec<Sample> = (0..240).map(|i| sample(i * 15, vec![feels(if i < 4 { "healthy" } else { "unhealthy" }, api(service, -3600, 0))])).collect();
+            assert_eq!(feed(&mut w, &hour), vec![format!("pc1 {service} DOWN: it runs but fails its health check")]);
+            let mut w: BTreeMap<String, Watch> = serde_json::from_slice(&serde_json::to_vec(&w).unwrap()).unwrap();
+            let replaced: Vec<Sample> = (240..480).map(|i| sample(i * 15, vec![feels(if i < 244 { "starting" } else { "healthy" }, api(service, 3600, 0))])).collect();
+            assert_eq!(feed(&mut w, &replaced), vec![format!("pc1 {service} UP after 1h 00m")]);
+        }
+    }
+
+    #[test]
+    fn a_hung_api_whose_replacement_hangs_too_is_one_outage() {
+        let mut w = BTreeMap::new();
+        let said = feed(&mut w, &(0..480).map(|i| {
+            let up = i * 15 / 1800 * 1800;
+            let health = if i < 4 { "healthy" } else if up > 0 && i * 15 - up < 60 { "starting" } else { "unhealthy" };
+            sample(i * 15, three(feels(health, api("api-2", if up == 0 { -3600 } else { up }, 0))))
+        }).collect::<Vec<_>>());
+        assert_eq!(said, vec!["pc1 api-2 DOWN: it runs but fails its health check"]);
+    }
+
+    #[test]
+    fn a_drain_a_slow_start_and_a_roll_that_goes_back_are_quiet() {
+        let mut w = BTreeMap::new();
+        let mut t = 0;
+        let mut said = vec![];
+        for _ in 0..50 {
+            let mut step = |second: &dyn Fn(i64) -> Vec<Container>| {
+                said.extend(feed(&mut w, &[sample(t, [vec![feels("healthy", api("api", -3600, 0))], second(t)].concat())]));
+                t += 15;
+                t
+            };
+            step(&|t| vec![feels("healthy", api("api-2", t - 600, 0))]);
+            step(&|t| vec![feels("healthy", api("api-2", t - 600, 0))]);
+            step(&|t| vec![feels("unhealthy", api("api-2", t - 600, 0))]);
+            let up = step(&|t| vec![feels("unhealthy", api("api-2", t - 600, 0)), state("api-2", "created")]);
+            for _ in 0..4 {
+                step(&|_| vec![feels("starting", api("api-2", up, 0))]);
+            }
+            for _ in 4..10 {
+                step(&|_| vec![feels("unhealthy", api("api-2", up, 0))]);
+            }
+            let up = step(&|_| vec![state("api-2", "created")]);
+            for _ in 0..3 {
+                step(&|_| vec![feels("starting", api("api-2", up, 0))]);
+            }
+        }
+        assert_eq!(said, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_new_api_is_told_after_ten_minutes_without_one_answer_and_at_once_when_it_did_answer() {
+        let new = |i: i64, health: &str| sample(i * 15, three(feels(health, api("api-2", 0, 0))));
+        let mut w = BTreeMap::new();
+        assert!(feed(&mut w, &(0..42).map(|i| new(i, if i < 4 { "starting" } else { "unhealthy" })).collect::<Vec<_>>()).is_empty(), "a long migration");
+        let mut slow = w.clone();
+        assert!(feed(&mut slow, &(42..80).map(|i| new(i, "healthy")).collect::<Vec<_>>()).is_empty());
+        assert_eq!(feed(&mut w, &(42..240).map(|i| new(i, "unhealthy")).collect::<Vec<_>>()), vec!["pc1 api-2 DOWN: it runs but fails its health check"]);
+        let mut w = BTreeMap::new();
+        assert_eq!(feed(&mut w, &(0..9).map(|i| new(i, if i < 6 { "healthy" } else { "unhealthy" })).collect::<Vec<_>>()).len(), 1);
+    }
+
+    #[test]
+    fn an_api_that_answers_now_and_then_is_one_outage() {
+        for every in 2..30 {
+            let mut w = BTreeMap::new();
+            let said = feed(&mut w, &(0..960).map(|i| {
+                let streak = i as u64 % every;
+                let health = if i > 3 && streak > 2 { "unhealthy" } else { "healthy" };
+                let check = Some(crate::agent::Check { failing_streak: streak, ..Default::default() });
+                sample(i * 15, three(Container { check, ..feels(health, api("api-2", -3600, 0)) }))
+            }).collect::<Vec<_>>());
+            assert_eq!(said.len(), (every > 5) as usize, "one answer in {every}: {said:?}");
+        }
+    }
+
+    #[test]
+    fn a_left_over_container_does_not_speak_for_the_running_one() {
+        for left in ["exited", "created", "dead"] {
+            for first in [true, false] {
+                let both = |i: i64, health: &str, up: i64| {
+                    let mut pair = vec![state("api-2", left), feels(health, api("api-2", up, 0))];
+                    if !first {
+                        pair.reverse();
+                    }
+                    sample(i * 15, pair)
+                };
+                let mut w = BTreeMap::new();
+                assert!(feed(&mut w, &(0..80).map(|i| both(i, if i < 4 { "starting" } else if i < 30 { "unhealthy" } else { "healthy" }, 0)).collect::<Vec<_>>()).is_empty(), "a slow start beside one {left}");
+                assert_eq!(feed(&mut w, &(80..160).map(|i| both(i, "unhealthy", 0)).collect::<Vec<_>>()), vec!["pc1 api-2 DOWN: it runs but fails its health check"], "beside one {left}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_api_docker_would_not_describe_is_neither_down_nor_back() {
+        let mut w = BTreeMap::new();
+        let bare = || Container { up_since: None, restarts: None, ..api("api-2", 0, 0) };
+        assert!(feed(&mut w, &(0..20).map(|i| sample(i * 15, three(bare()))).collect::<Vec<_>>()).is_empty());
+        let sick = |i: i64| sample(i * 15, three(feels("unhealthy", api("api-2", -3600, 0))));
+        assert_eq!(feed(&mut w, &(20..30).map(sick).collect::<Vec<_>>()).len(), 1);
+        assert!(feed(&mut w, &(30..40).map(|i| sample(i * 15, three(bare()))).chain((40..50).map(sick)).collect::<Vec<_>>()).is_empty());
+    }
+
+    #[test]
+    fn an_api_that_hangs_and_crashes_in_turn_is_one_line() {
+        for life in [40, 80, 100, 120, 200, 400] {
+            let mut w = BTreeMap::new();
+            feed(&mut w, &[sample(0, three(feels("healthy", api("api-2", -3600, 0))))]);
+            let looping: Vec<Sample> = (1..480).map(|i| i * 15).map(|t| sample(t, three(feels(if t % life < 55 { "starting" } else { "unhealthy" }, api("api-2", t - t % life, (t / life) as u64 + 1))))).collect();
+            assert_eq!(feed(&mut w, &looping).len(), 1, "it lives {life} s");
+        }
+    }
+
+    #[test]
+    fn a_health_check_that_fails_now_and_then_is_quiet() {
+        let mut w = BTreeMap::new();
+        assert!(feed(&mut w, &(0..240).map(|i| sample(i * 15, three(feels(if i % 4 < 2 { "unhealthy" } else { "healthy" }, api("api-2", -3600, 0))))).collect::<Vec<_>>()).is_empty());
     }
 
     #[test]

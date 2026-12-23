@@ -674,6 +674,10 @@ fn storage_owner(cfg: &Config, t: &Target) -> String {
     cfg.targets.first().filter(|_| t.fleet).unwrap_or(t).name.clone()
 }
 
+fn site_of(cfg: &Config, t: &Target, health_path: Option<&str>) -> String {
+    cfg.targets.first().filter(|_| t.fleet || agent_only(t, health_path)).unwrap_or(t).name.clone()
+}
+
 fn clock_moved(states: &mut [TargetState], by: TimeDelta) {
     for t in states {
         t.api_starts.clock_moved(by);
@@ -1609,12 +1613,23 @@ async fn metrics_loop(app: App) {
 async fn service_alerts(app: &App, name: &str, looks: &[crate::monitor_checks::Look]) -> Vec<String> {
     let _round = app.round.lock().await;
     let mut store = app.store.lock().await;
+    let going_down = |t: &TargetState| t.failures > 0 && t.failures + 1 >= app.cfg.down_after;
+    let health_path = store.targets.iter().find(|t| t.name == name).and_then(|t| t.health_path.clone());
+    let site = app.targets().iter().find(|t| t.name == name).map(|t| site_of(&app.cfg, t, health_path.as_deref()));
+    let started = Utc::now() - TimeDelta::from_std(app.started.elapsed()).unwrap_or_default();
+    let told_until = store
+        .targets
+        .iter()
+        .filter(|t| t.name == name || Some(&t.name) == site.as_ref())
+        .map(|t| if t.status == Status::Down || going_down(t) { DateTime::<Utc>::MAX_UTC } else { t.since.unwrap_or(started) })
+        .fold(started, DateTime::max);
     let Some(t) = store.targets.iter_mut().find(|t| t.name == name) else { return vec![] };
     if t.status != Status::Up {
         crate::monitor_checks::box_away(&mut t.services, looks);
         return vec![];
     }
-    let box_going_down = t.failures > 0 && t.failures + 1 >= app.cfg.down_after;
+    let looks = &crate::monitor_checks::without_unwell(looks, told_until);
+    let box_going_down = going_down(t);
     let said = if box_going_down {
         crate::monitor_checks::services(&mut t.services, name, &crate::monitor_checks::without_apis(looks), app.cfg.down_after)
     } else {
@@ -8139,6 +8154,98 @@ mod tests {
         assert!(say_samples(&again, hour(480, "exited")).await.is_empty(), "a restarted stats has said so already");
         assert_eq!(say_samples(&again, hour(720, "running")).await, vec!["prod api-2 UP after 2h 00m"]);
         assert_eq!(event_lines(&again).await, vec![down, ("service-up".to_owned(), "prod api-2 UP after 2h 00m".to_owned())]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const ALL_APIS: &[&str] = &["api", "api-2", "api-3"];
+
+    fn apis_of_three(t0: DateTime<Utc>, ticks: std::ops::Range<i32>, unhealthy: &[&str]) -> Vec<Sample> {
+        let one = |s: &str| Container { up_since: Some(t0 - TimeDelta::hours(1)), health: Some(if unhealthy.contains(&s) { "unhealthy" } else { "healthy" }.into()), ..app_container(s, "running") };
+        ticks.map(|i| Sample { at: t0 + TimeDelta::seconds(15) * i, containers: ALL_APIS.iter().map(|s| one(s)).collect(), ..Default::default() }).collect()
+    }
+
+    async fn say_batch(app: &App, name: &str, samples: Vec<Sample>) -> Vec<String> {
+        service_alerts(app, name, &crate::monitor_checks::looks(&samples)).await
+    }
+
+    async fn say_each(app: &App, name: &str, samples: Vec<Sample>) -> Vec<String> {
+        let mut said = vec![];
+        for s in samples {
+            said.extend(say_batch(app, name, vec![s]).await);
+        }
+        said
+    }
+
+    fn a_site_and_its_node(name: &str, node: Target) -> (App, PathBuf) {
+        let (mut app, dir) = watching(name, vec![tgt("prod", "http://127.0.0.1:9"), node]);
+        Arc::get_mut(&mut app.cfg).unwrap().targets = vec![tgt("prod", "http://127.0.0.1:9")];
+        (app, dir)
+    }
+
+    async fn set(app: &App, i: usize, status: Status, failures: u32, since: Option<DateTime<Utc>>) {
+        let mut store = app.store.lock().await;
+        let t = &mut store.targets[i];
+        (t.status, t.failures, t.since) = (status, failures, since);
+    }
+
+    #[tokio::test]
+    async fn an_api_that_runs_but_never_answers_is_one_alert_and_one_line_and_so_is_its_return() {
+        let (app, dir) = watching("hung-api", vec![tgt("prod", "http://127.0.0.1:9")]);
+        let t0 = Utc::now() + TimeDelta::minutes(1);
+        set(&app, 0, Status::Up, 0, None).await;
+        assert!(say_each(&app, "prod", apis_of_three(t0, 0..8, &[])).await.is_empty());
+        assert_eq!(say_each(&app, "prod", apis_of_three(t0, 8..72, &["api-2"])).await, vec!["prod api-2 DOWN: it runs but fails its health check"]);
+        assert_eq!(say_each(&app, "prod", apis_of_three(t0, 72..80, &[])).await, vec!["prod api-2 UP after 16m 00s"]);
+        let lines: Vec<String> = event_lines(&app).await.into_iter().map(|(kind, _)| kind).collect();
+        assert_eq!(lines, vec!["service-down", "service-up"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_database_outage_is_the_site_s_line_and_not_one_more_for_each_api() {
+        for (name, node) in [("no-database", Target { fleet: true, ..tgt("node", "http://127.0.0.1:9") }), ("no-database-fixed", tgt("node", "http://127.0.0.1:4300"))] {
+            let (app, dir) = a_site_and_its_node(name, node);
+            let t0 = Utc::now() + TimeDelta::minutes(1);
+            let up = Some(t0 - TimeDelta::hours(1));
+            set(&app, 1, Status::Up, 0, up).await;
+            set(&app, 0, Status::Up, 0, up).await;
+            say_each(&app, "node", apis_of_three(t0, 0..8, &[])).await;
+            set(&app, 0, Status::Up, 2, up).await;
+            assert!(say_each(&app, "node", apis_of_three(t0, 8..16, ALL_APIS)).await.is_empty(), "the site is one miss from down");
+            set(&app, 0, Status::Down, 3, Some(t0)).await;
+            assert!(say_each(&app, "node", apis_of_three(t0, 16..24, ALL_APIS)).await.is_empty(), "the site's own line says it");
+            set(&app, 0, Status::Up, 0, Some(t0 + TimeDelta::seconds(15 * 24 - 1))).await;
+            assert!(say_each(&app, "node", apis_of_three(t0, 24..26, ALL_APIS)).await.is_empty(), "docker asks again within 15 s");
+            assert!(say_each(&app, "node", apis_of_three(t0, 26..34, &[])).await.is_empty());
+            assert_eq!(say_each(&app, "node", apis_of_three(t0, 34..42, &["api-3"])).await, vec!["node api-3 DOWN: it runs but fails its health check"], "the site still answers through the others");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn samples_from_an_outage_that_arrive_after_it_are_not_a_line_for_each_api() {
+        for who in [0, 1] {
+            let (app, dir) = a_site_and_its_node("late", Target { fleet: true, ..tgt("node", "http://127.0.0.1:9") });
+            let t0 = Utc::now() + TimeDelta::minutes(1);
+            set(&app, 0, Status::Up, 0, None).await;
+            set(&app, 1, Status::Up, 0, None).await;
+            say_batch(&app, "node", apis_of_three(t0, 0..4, &[])).await;
+            set(&app, who, Status::Up, 0, Some(t0 + TimeDelta::seconds(15 * 19 + 5))).await;
+            assert!(say_batch(&app, "node", apis_of_three(t0, 4..20, ALL_APIS)).await.is_empty());
+            assert!(say_each(&app, "node", apis_of_three(t0, 20..22, ALL_APIS)).await.is_empty(), "docker asks again within 15 s");
+            assert_eq!(say_each(&app, "node", apis_of_three(t0, 22..30, &["api-2"])).await.len(), 1, "one that stays hung is still told");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn samples_from_before_stats_started_are_not_a_line_for_each_api() {
+        let (app, dir) = a_site_and_its_node("reboot", Target { fleet: true, ..tgt("node", "http://127.0.0.1:9") });
+        let t0 = Utc::now() - TimeDelta::minutes(10);
+        set(&app, 0, Status::Up, 1, Some(t0 - TimeDelta::days(1))).await;
+        set(&app, 1, Status::Up, 0, Some(t0 - TimeDelta::days(1))).await;
+        let backlog = [apis_of_three(t0, 0..3, &[]), apis_of_three(t0, 3..20, ALL_APIS)].concat();
+        assert!(say_batch(&app, "node", backlog).await.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
