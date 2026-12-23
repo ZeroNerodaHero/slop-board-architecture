@@ -1389,6 +1389,9 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
             });
         }
     }
+    for server in &mut servers {
+        server.muted.retain(|muted| server.channels.iter().any(|c| c.name == *muted));
+    }
     let (yours, discover): (Vec<ServerView>, Vec<ServerView>) = servers.into_iter().partition(|server| server.mine);
     Ok(Json(json!({ "yours": favorites_first(yours), "discover": discover, "groups_per_owner": cap })))
 }
@@ -1750,11 +1753,12 @@ async fn delete_channel_and_tell(s: AppState, server: String, channel: String, u
     Ok(())
 }
 
-pub(crate) async fn muted_in(db: &PgPool, user: Option<Uuid>, server: &str) -> Result<Vec<String>, sqlx::Error> {
+pub(crate) async fn muted_in(db: &PgPool, user: Option<Uuid>, server: &str, seen: &[String]) -> Result<Vec<String>, sqlx::Error> {
     let Some(user) = user else { return Ok(Vec::new()) };
-    sqlx::query_scalar("SELECT channel FROM channel_mutes WHERE user_id = $1 AND server = $2 ORDER BY channel")
+    sqlx::query_scalar("SELECT channel FROM channel_mutes WHERE user_id = $1 AND server = $2 AND channel = ANY($3) ORDER BY channel")
         .bind(user)
         .bind(server)
+        .bind(seen)
         .fetch_all(db)
         .await
 }
@@ -1773,10 +1777,17 @@ fn mutes_by_server(rows: Vec<(String, String)>) -> HashMap<String, Vec<String>> 
     by_server
 }
 
+async fn channel_to_mute(s: &AppState, me: Uuid, group: &str, channel: &str) -> Result<(String, String), ApiError> {
+    let (server, channel) = channel_names(group, channel)?;
+    if !may_see(&s.db, &server, &channel, Some(me), s.admins.iter().any(|a| a.id == me)).await? {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
+    }
+    Ok((server, channel))
+}
+
 async fn mute_channel(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
-    let (server, channel) = channel_names(&group, &channel)?;
-    channel_room(&s.db, &server, &channel).await?;
+    let (server, channel) = channel_to_mute(&s, me.id, &group, &channel).await?;
     sqlx::query("INSERT INTO channel_mutes (user_id, server, channel) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
         .bind(me.id)
         .bind(&server)
@@ -1789,8 +1800,7 @@ async fn mute_channel(State(s): State<AppState>, Path((group, channel)): Path<(S
 
 async fn unmute_channel(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
-    let (server, channel) = channel_names(&group, &channel)?;
-    channel_room(&s.db, &server, &channel).await?;
+    let (server, channel) = channel_to_mute(&s, me.id, &group, &channel).await?;
     let lifted = sqlx::query("DELETE FROM channel_mutes WHERE user_id = $1 AND server = $2 AND channel = $3")
         .bind(me.id)
         .bind(&server)
@@ -1807,7 +1817,7 @@ async fn read_channel(State(s): State<AppState>, Path((group, channel)): Path<(S
     let me = me.ok_or_else(not_logged_in)?;
     let (server, channel) = channel_names(&group, &channel)?;
     let room = notify::room_of(&server, &channel);
-    if notify::channel_read(&s.db, me.id, &room).await? {
+    if notify::channel_read(&s.db, me.id, s.admins.iter().any(|a| a.id == me.id), &room).await? {
         presence::publish_chat_read(&mut s.redis.clone(), &me.name, &room).await;
     }
     Ok(StatusCode::NO_CONTENT)
