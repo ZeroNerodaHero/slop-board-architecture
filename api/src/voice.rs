@@ -2065,7 +2065,8 @@ mod tests {
         assert!(stands(&s, &group, banned).await, "banned by the filter, still in voice");
         assert!(has_seat(&s, &group, warned).await, "a warn ends no call");
         assert!(has_seat(&s, &group, owner).await, "an owner the filter spares keeps their seat");
-        assert_eq!(*heard.lock().unwrap(), [order_body(Order::Disconnect, timed, &group, None), order_body(Order::Disconnect, banned, &group, None)]);
+        let ours: Vec<Value> = heard.lock().unwrap().iter().filter(|order| order["server"] == group.as_str()).cloned().collect();
+        assert_eq!(ours, [order_body(Order::Disconnect, timed, &group, None), order_body(Order::Disconnect, banned, &group, None)]);
 
         let old = json!(DropAsk { server: group.clone(), user: timed, at: now_ms() - 5000 }).to_string();
         sit(&s, &group, timed, now_ms()).await;

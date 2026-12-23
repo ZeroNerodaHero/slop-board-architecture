@@ -469,7 +469,7 @@ mod tests {
         let made: Vec<String> = ["one", "two", "three", "stays"].iter().map(|what| format!("tr-{what}-{run}")).collect();
         let owner_name = format!("tr-owner-{run}");
         let owner = crate::auth::tests::row(&db, &owner_name, Some("h")).await;
-        let token = format!("{run:064x}");
+        let token = format!("{:064x}", rand::random::<u128>());
         sqlx::query("INSERT INTO logins (token_hash, user_id, name, expires_at) VALUES (sha256(convert_to($1, 'UTF8')), $2, $3, now() + interval '1 day')")
             .bind(&token)
             .bind(owner)
