@@ -151,7 +151,7 @@ export class RtCore {
   private readonly fresh = new Set<string>();
   private readonly pending = new Map<string, Pending>();
   private seq = 0;
-  private identifying = false;
+  private identifying: SocketLike | null = null;
   private identifyAgain = false;
   private tapping = false;
 
@@ -458,7 +458,7 @@ export class RtCore {
         this.setPhase('open');
         this.sendSub(true);
         this.identifyWaiting();
-        for (const q of this.queued.splice(0)) this.ask(q.tab, q.rid, q.ask);
+        this.askQueued();
         if (resumed) for (const tab of this.tabs.values()) tab.port.post({ kind: 'resumed' });
         return;
       }
@@ -589,7 +589,7 @@ export class RtCore {
   private ask(tab: Tab, rid: string, ask: Ask) {
     const socket = this.ws;
     const topic = normalTopic(ask.topic);
-    if (this.hold !== null && !this.ready && isChatTopic(topic)) {
+    if (isChatTopic(topic) && (this.ready ? this.unnamed() : this.hold !== null)) {
       this.queued.push({ tab, rid, ask });
       return;
     }
@@ -625,30 +625,42 @@ export class RtCore {
     }
   }
 
+  private unnamed(): boolean {
+    return this.identifyAgain || (this.identifying !== null && this.identifying === this.ws);
+  }
+
+  private askQueued() {
+    for (const q of this.queued.splice(0)) this.ask(q.tab, q.rid, q.ask);
+  }
+
   private identify() {
-    if (!this.ws) return;
+    const socket = this.ws;
+    if (!socket) return;
     if (this.identifying || !this.ready) {
       this.identifyAgain = true;
       return;
     }
-    this.identifying = true;
-    const socket = this.ws;
-    this.ticket().then(
-      (ticket) => {
-        this.identifying = false;
-        if (this.ws === socket && this.ready && socket.readyState === OPEN) {
-          const auth = { type: 'auth', ticket };
-          if (this.tapping) this.tap('out', auth);
-          socket.send(JSON.stringify(auth));
-        }
-        this.identifyWaiting();
-      },
-      () => {
-        this.identifying = false;
-        if (this.ws === socket) this.closed(1001);
-        else this.identifyWaiting();
+    this.identifying = socket;
+    let done = false;
+    const took = (ticket: string | null) => {
+      if (done) return;
+      done = true;
+      this.clock.clearTimeout(late);
+      this.identifying = null;
+      if (ticket === null && this.ws === socket) {
+        this.closed(1001);
+        return;
       }
-    );
+      if (ticket !== null && this.ws === socket && this.ready && socket.readyState === OPEN) {
+        const auth = { type: 'auth', ticket };
+        if (this.tapping) this.tap('out', auth);
+        socket.send(JSON.stringify(auth));
+      }
+      this.identifyWaiting();
+      this.askQueued();
+    };
+    const late = this.clock.setTimeout(() => took(null), ANSWER_MS);
+    this.ticket().then(took, () => took(null));
   }
 
   private identifyWaiting() {

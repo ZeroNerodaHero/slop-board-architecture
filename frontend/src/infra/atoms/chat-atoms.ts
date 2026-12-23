@@ -1175,10 +1175,11 @@ export class ChatRoom {
       const lost = this.inFlight.shift();
       if (lost) this.restore(lost, error);
     }
-    if (refused || gone) {
-      this.hangUp();
-      if (refused && me) void signOutIfGone();
-    }
+    if (gone) this.hangUp();
+    if (refused && me)
+      void signOutIfGone().then((ended) => {
+        if (!ended && store.get(meAtom) === me) rtIdentify();
+      });
   }
 
   private censorPending(at: number, text: string) {
