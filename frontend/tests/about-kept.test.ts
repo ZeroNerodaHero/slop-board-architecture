@@ -290,7 +290,7 @@ test('discard goes to the published page of the moment the editor opened', async
   const { gridded } = await import('../src/infra/about-blocks.ts');
   const text = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutEditor.tsx'), 'utf8');
   const body = text.match(/const discard = \(\) => \{\n([\s\S]*?)\n {2}\};/)?.[1] ?? '';
-  const press = new Function('desk', 'live', 'gridded', 'apply', 'saveNow', 'record', 'keepSel', `{${body}}`);
+  const press = new Function('desk', 'live', 'gridded', 'apply', 'saveNow', 'record', 'keepSel', 'dropUploads', `{${body}}`);
   for (const waiting of [null, doc('a', 'draft')]) {
     const tab = await openTab();
     live = doc('a', 'old');
@@ -302,7 +302,7 @@ test('discard goes to the published page of the moment the editor opened', async
     await wait(5);
     await settle();
     const apply = (blocks: AboutBlock[], cols: number) => e.desk.edit(blocks, cols, true);
-    press(e.desk, loaded, gridded, apply, {}, () => undefined, () => undefined);
+    press(e.desk, loaded, gridded, apply, {}, () => undefined, () => undefined, () => e.desk.dropUploads());
     await wait(5);
     await settle();
     assert.deepEqual(idsOf(draft), ['new1', 'new2']);
