@@ -142,6 +142,12 @@ test('the site installs it at the start, and every sheet goes through it', () =>
   assert.match(read('shared-components/MobileSheet.tsx'), /return holdBack\(/);
 });
 
+test('back closes the about preview through the same code', () => {
+  const preview = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutPreview.tsx'), 'utf8');
+  assert.match(preview, /^  useSheetBack\(onClose\);$/m);
+  assert.doesNotMatch(preview, /history|popstate|holdBack/);
+});
+
 test('the preview footer takes a second row before its link gets too narrow', () => {
   const preview = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutPreview.tsx'), 'utf8');
   assert.match(preview, /id="about-preview-link" className="flex min-w-\[5\.5rem\] max-w-\[380px\] flex-1 bubble:min-w-\[5\.75rem\]"/);
