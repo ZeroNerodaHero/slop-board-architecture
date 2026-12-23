@@ -373,7 +373,9 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   no thread does. A tap on a tile only changes the strip under the map; the strip's button opens the board. The strip starts
   on the board with the most threads and never closes; the chosen board is kept for the tab (`kept-board.ts`).
   A busier board weighs more, and `bigTiles` gives the big number and the title to boards with at least a fifth of the
-  busiest one's threads. The frame also keeps a tile wide enough for its category's name. `StillImage` draws one frame of the
+  busiest one's threads. On the phone a board is never drawn smaller than one with half its threads or fewer, and the
+  busiest boards always have room for the big number. When the first layout breaks that, `ranked` evens the drawn areas out
+  to the weights and grows the map until it holds; full-width rows are the last resort. The frame also keeps a tile wide enough for its category's name. `StillImage` draws one frame of the
   tile's picture, so an animated one does not move there.
   The strip is sticky, so it rests under the map when the map fits and stays at the bottom of the screen when it does not.
   New thread counts change the numbers but not the places: `keptTiles` holds the counts the map was laid out with until a
