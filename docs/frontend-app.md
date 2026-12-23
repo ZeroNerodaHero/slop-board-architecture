@@ -358,7 +358,8 @@ Under the phone breakpoint `HomePage` draws `PhoneHome` (`src/app/home/PhoneHome
 a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by side that swipe and snap.
 
 - The address says which page is open: `/` is the bulletin, `/?view=boards` and `/?view=groups` the others. A swipe or a tap
-  replaces the address once it settles, so back from a board or a thread lands on the page it was opened from. A back
+  replaces the address once it settles, or at once when a link on the page is pressed, so back from a board or a thread
+  lands on the page it was opened from. Once the address has left `/`, nothing here replaces it any more. A back
   control that wants the boards list links to `/?view=boards`.
 - Each page scrolls by itself, so the window's scroll memory does not see it. `kept-top.ts` keeps the three positions for
   the tab and restores them on back, on reload and on an address with `view`.
