@@ -27,6 +27,17 @@ on:
       - 'test/fleet/old-rerun-test.sh'
       - 'test/fleet/late-registry-test.sh'
       - 'test/fleet/slot-stop-test.sh'
+      - 'docker-compose.yml'
+      - 'fleet/ctl-docker.cfg'
+      - 'scripts/node.sh'
+      - 'scripts/fleet/node.py'
+      - 'scripts/fleet/replicas.py'
+      - 'fleet/**.yml'
+      - 'api/src/fleet_ui.rs'
+      - 'api/src/fleet.rs'
+      - 'api/src/node_ctl.rs'
+      - 'api/src/script_run.rs'
+      - 'test/fleet/api-stop-test.sh'
       - '.github/workflows/**'
   push:
     branches: [main]
@@ -55,6 +66,17 @@ on:
       - 'test/fleet/old-rerun-test.sh'
       - 'test/fleet/late-registry-test.sh'
       - 'test/fleet/slot-stop-test.sh'
+      - 'docker-compose.yml'
+      - 'fleet/ctl-docker.cfg'
+      - 'scripts/node.sh'
+      - 'scripts/fleet/node.py'
+      - 'scripts/fleet/replicas.py'
+      - 'fleet/**.yml'
+      - 'api/src/fleet_ui.rs'
+      - 'api/src/fleet.rs'
+      - 'api/src/node_ctl.rs'
+      - 'api/src/script_run.rs'
+      - 'test/fleet/api-stop-test.sh'
       - '.github/workflows/**'
 
 concurrency:
@@ -94,3 +116,5 @@ jobs:
       - run: bash test/fleet/late-registry-test.sh
 
       - run: bash test/fleet/slot-stop-test.sh
+
+      - run: bash test/fleet/api-stop-test.sh

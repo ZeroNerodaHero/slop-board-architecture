@@ -167,7 +167,7 @@ RUST_LOG=info
 ENV
 cat > "$P/config.json" <<'JSON'
 {"name":"nodentity","services":{
-"api":{"container_name":"api-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","restart":"unless-stopped","stop_grace_period":"40s","environment":{"MACHINE_NAME":"${NODE_NAME:?}","PORT":"4000"},"ports":["${NODE_IP:?}:4000:4000"],"networks":{"default":null}},
+"api":{"container_name":"api-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","restart":"unless-stopped","stop_grace_period":"48s","environment":{"MACHINE_NAME":"${NODE_NAME:?}","PORT":"4000"},"ports":["${NODE_IP:?}:4000:4000"],"networks":{"default":null}},
 "chat":{"container_name":"chat-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","command":["chat"],"environment":{"PORT":"4100"},"ports":["${NODE_IP:?}:4100:4100"],"networks":{"default":null}},
 "agent":{"container_name":"agent-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","environment":{"TIMINGS_FROM":"api=http://api:9300,chat=http://chat:9300","HEALTH_FROM":"chat=http://chat:4100/health","COUNTS_FROM":"events=http://events:4100/online"},"networks":{"default":null}}
 }}

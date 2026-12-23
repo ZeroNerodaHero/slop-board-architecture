@@ -267,6 +267,7 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 - `fake-docker-procs`: a `docker` for `roll-test.sh` that runs processes instead of containers: `compose up --force-recreate <svc>-<i>` sends SIGTERM to that port's process and starts the binary again with `BUILD` from the env file's `TAG`. `API_FAIL_START=1` makes api-2's next start exit at once. `proc-start`, `proc-stop` and `proc-alive` are for the test itself.
 - `load.py run|report`, `ws_client.py run|report`: the load and the socket, and what they saw.
 - `deploy-roll-test.sh`: `deploy.sh`'s roll with a fake docker and a fake fleet, on the host.
+- `api-stop-test.sh`: how long an api gets to stop, read from the compose file, `deploy.sh`, `node.py` and `node_ctl.rs`: the same everywhere, longer than the api's own waits, and short enough for fleet's lease, a promote and the fleet page. on the host, no docker.
 - `node-test.sh` and `fleet-test.sh` cover node.py's roll and fleet's roll endpoints (docs/fleet.md, the test table).
 
 ## `docker-compose.yml`
@@ -278,7 +279,7 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 - image names spelled out: compose would derive them from `name:` above, and chat below names the api image by hand, so they must not move with the project name (at `image: ${IMAGES:-}nodentity-pages:${TAG:-latest}`)
 - not read by caddy. a change forces a restart so the new cert is loaded. (at `PUBLIC_IP: ${PUBLIC_IP:-127.0.0.1}`)
 - off turns the per-route request limits off (docs/rate-limits.md). unset: on (at `RATE_LIMITS: ${RATE_LIMITS:-}`)
-- `stop_grace_period: 40s` on api, chat and events: on SIGTERM each one drains (docs/rolling-deploys.md, in-process drain): health answers 503 `draining`, it keeps serving for `DRAIN_GRACE` (env, seconds, default 12, `0` stops accepting at once), then finishes what is in flight and closes its sockets with 1001. docker's default of 10s would cut that short.
+- `stop_grace_period`, 48s on api and 40s on chat and events: on SIGTERM each one drains (docs/rolling-deploys.md, in-process drain): health answers 503 `draining`, it keeps serving for `DRAIN_GRACE` (env, seconds, default 12, `0` stops accepting at once), then finishes what is in flight and closes its sockets with 1001. docker's default of 10s would cut that short. an api gets the most the limits around it allow (docs/rolling-deploys.md), so an upload or a video encode that is still running can end.
 - the pages' error reports. a second database in the same postgres, made by the api when missing. the api runs fine without it. see docs/debugging.md (at `DEBUG_DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@database:5432/debug`)
 - what this box is called in /api/health and in stored errors. deploy.sh writes the hostname into .env when it is empty; still empty (by hand) and the api says "unnamed" (at `ENV_NAME: ${ENV_NAME:-}`)
 - who may read /api/errors: these accounts (the /admin page), or a bearer token (a machine) (at `ADMIN_NAMES: ${ADMIN_NAMES:-}`)

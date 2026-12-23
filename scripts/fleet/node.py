@@ -38,6 +38,7 @@ PRIMARY = {"database", "redis", "s3"}
 WITH_SECRETS = {"api", "chat", "events", "agent", "database-replica", "redis-replica"}
 REPLICA_URL = "postgres://nodentity:{}@database-replica:5432/nodentity"
 DRAIN_SECS = 30
+STOP_SECS = 48
 WANTED = os.path.join(NODE_DIR, "wanted", "registration.json")
 ROUTED = {"api", "chat", "events", "agent"}
 FLEET_PORT = int(os.environ.get("SLOP_FLEET_PORT", "4400"))
@@ -466,10 +467,10 @@ class Node:
                 list(pool.map(self.remove_container, containers))
         rest = [n for n in names if n not in apps]
         if rest:
-            self.compose(services, "stop", "-t", str(DRAIN_SECS), *rest)
+            self.compose(services, "stop", "-t", str(STOP_SECS), *rest)
 
     def remove_container(self, container):
-        for cmd in (["stop", "-t", str(DRAIN_SECS), container], ["rm", "-f", container]):
+        for cmd in (["stop", "-t", str(STOP_SECS), container], ["rm", "-f", container]):
             if self.dry:
                 print("[dry-run] docker", " ".join(cmd))
                 continue
@@ -736,7 +737,7 @@ class Node:
                 self.save_state()
                 pinned = f" TAG is pinned to {old_tag} in {NODE_DIR}/node.env."
             sys.exit(f"roll stopped: {name} didn't come up on {self.tag} ({why}), so it went back to the image it ran before and the roll stopped. the other instances never left it.{pinned} once it's fixed: {retry}")
-        self.compose(self.chosen(), "stop", "-t", str(DRAIN_SECS), name)
+        self.compose(self.chosen(), "stop", "-t", str(STOP_SECS), name)
         self.write_roll(svc, k, n, "failed", i, why)
         sys.exit(f"roll stopped: {name} didn't come up on {self.tag} ({why}) and not on the image before either. it is stopped and stays drained; the other instances still serve. look at: docker logs {container}")
 

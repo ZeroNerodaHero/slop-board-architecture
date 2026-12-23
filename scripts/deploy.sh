@@ -966,6 +966,7 @@ APP_ROLE_SERVICES="api chat events"
 REPLICAS_FILE=".replicas.json"
 ROLL_FILE=".roll.json"
 SURGE_MIN_MB=1536
+STOP_SECS=48
 ROLL_DRAIN_API="${ROLL_DRAIN_API:-3}"
 ROLL_DRAIN="${ROLL_DRAIN:-3}"
 ROLL_READY="${ROLL_READY:-90}"
@@ -1173,7 +1174,7 @@ hub_roll_one() {
       return 1
     fi
   fi
-  "${DOCKER[@]}" stop -t 30 "$c" >/dev/null 2>&1 || true
+  "${DOCKER[@]}" stop -t "$STOP_SECS" "$c" >/dev/null 2>&1 || true
   write_roll "$s" "$k" "$n" failed "$i"
   ROLL_FAILED="$ROLL_FAILED, and not on the image before either: it is stopped and stays drained until its lease"
   return 1
@@ -1193,7 +1194,7 @@ remove_instance() {
   write_roll "$s" "$k" "$n" removing "$i"
   hub_drain "$(roll_body "$rid" "$s" "$i" "$k" "$n" removing)"
   if [ "$s" = api ]; then sleep "$ROLL_DRAIN_API"; else sleep "$ROLL_DRAIN"; fi
-  "${DOCKER[@]}" stop -t 30 "$c" >/dev/null 2>&1 || true
+  "${DOCKER[@]}" stop -t "$STOP_SECS" "$c" >/dev/null 2>&1 || true
   "${DOCKER[@]}" rm -f "$c" >/dev/null 2>&1 || true
 }
 
