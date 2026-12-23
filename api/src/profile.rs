@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::arriving::Arriving;
 use crate::auth::{self, Me};
 use crate::chat::clean_text;
 use crate::moderate::{self, UploadKind};
@@ -161,10 +162,10 @@ async fn put_avatar(
     Name(name): Name,
     me: Me,
     headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
+    mut file: Arriving,
 ) -> ApiResult {
-    let id = auth::may_act_as(&name, &me)?.id;
-    let body = match body {
+    let id = file.once(async { Ok(auth::may_act_as(&name, &me)?.id) }).await?;
+    let body = match file.counted(&id.to_string()).await?.all().await {
         Ok(body) if moderate::is_animated(&body) => pictures::store_animation(body, pictures::Fit::Square(AVATAR_SIDE), MAX_STORED_ANIMATED_AVATAR_BYTES).await?,
         body => {
             let body = jpeg_body(body, MAX_AVATAR_BYTES, too_big)?;

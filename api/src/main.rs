@@ -4,6 +4,7 @@ mod admin_site;
 mod about_md;
 mod agent;
 mod architecture;
+mod arriving;
 mod auth;
 mod automod;
 mod board_files;

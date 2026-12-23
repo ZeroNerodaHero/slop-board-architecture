@@ -369,6 +369,26 @@ saved): out of the bucket and its row gone, no note kept.
 
 `fn kind`: Webp (`RIFF….WEBP`) or jpeg (`FF D8 FF`). Anything else is refused: the page is meant to send one of these.
 
+## `api/src/arriving.rs`
+
+How every route that takes a file reads it: pictures, videos, voice messages and files of chat, boards, private chat,
+about pages, avatars, group icons and banners. The types keep the order: an `Arriving` is a file nobody has read yet,
+`counted` gives it a place and makes it a `Counted`, and only that has `all`.
+
+`fn once`: The route's own checks (who sends it, whether they may) before the file is read. Refused, the file is
+heard to its end without being kept, and then the answer goes out. A browser that is still sending may never show an
+answer that comes earlier.
+
+`struct Room`: The files arriving now, per api process, by the size they announce. `OWN_KB` is one visitor's share
+(an account, or an address without one): ten of the biggest pictures and one of the biggest files. `ALL_KB` is
+everybody's, and `SMALL_ONLY_KB` of it is kept for files of at most `SMALL_BYTES` (encoding.rs). Past either, the
+answer is 503 `try again`. A file that has its place is read to its end however slow it is.
+
+`fn announced`: A size that is missing or makes no sense counts as `BIGGEST`, a bit more than any route takes.
+
+The place is free as soon as the file is there, too big, broken off or silent (finish.rs). From then on the lines of
+encoding.rs count it.
+
 ## `api/src/encoding.rs`
 
 The one line that pictures wait in to be made webp: chat, board and shield pictures, about-page pictures,

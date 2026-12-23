@@ -3,12 +3,13 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
-use axum::extract::{FromRequest, OriginalUri, Path, RawQuery, Request, State};
+use axum::extract::{OriginalUri, Path, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::arriving::Arriving;
 use crate::auth::{self, Me};
 use crate::automod::{self, Banned};
 use crate::boards::{self, HeldFile, Poster};
@@ -264,8 +265,7 @@ pub(crate) async fn upload(State(s): State<AppState>, headers: HeaderMap, Me(me)
     }
     let poster = boards::poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| boards::coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let name = name_of(&headers, req.uri().query());
-    let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
-    let body = match body {
+    let body = match Arriving(req).counted(&sender(poster.account, &ip)).await?.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(boards::coded(StatusCode::PAYLOAD_TOO_LARGE, TOO_BIG, "file_too_big")),
         Err(_) => return Err(boards::coded(StatusCode::BAD_REQUEST, "bad body", "bad_body")),

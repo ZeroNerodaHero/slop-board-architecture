@@ -12,6 +12,7 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 
 use crate::about_blocks::locked;
+use crate::arriving::Arriving;
 use crate::auth::Me;
 use crate::s3;
 use crate::{valid_name, ApiError, ApiResult, AppState, Name};
@@ -105,12 +106,16 @@ async fn put_file(
     me: Me,
     q: Result<Query<FileQuery>, QueryRejection>,
     headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
+    mut file: Arriving,
 ) -> ApiResult {
-    let q = q.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad type. one of image, video"))?.0;
-    let row = crate::auth::may_act_as(&name, &me)?.id;
-    room_for_one(&mut *s.db.acquire().await?, &name).await?;
-    let body = match body {
+    let allowed = async {
+        let q = q.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad type. one of image, video"))?.0;
+        let row = crate::auth::may_act_as(&name, &me)?.id;
+        room_for_one(&mut *s.db.acquire().await?, &name).await?;
+        Ok((q, row))
+    };
+    let (q, row) = file.once(allowed).await?;
+    let body = match file.counted(&row.to_string()).await?.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
             return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "file too big"));

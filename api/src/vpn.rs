@@ -1191,7 +1191,7 @@ mod tests {
             let upload = &text[text.find("async fn upload").unwrap()..];
             let upload = &upload[..upload.find("\n}\n").unwrap()];
             let gate = upload.find("vpn::upload(").expect("gated");
-            let body = upload.find("from_request(").expect("the body is read after the gate");
+            let body = upload.find("Arriving(req)").expect("the body is read after the gate");
             assert!(gate < body, "{file}: the gate runs before the body is read");
         }
     }
