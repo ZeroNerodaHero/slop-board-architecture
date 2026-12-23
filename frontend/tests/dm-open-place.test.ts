@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { after, test } from 'node:test'
+import { after, afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import ts from 'typescript'
@@ -29,7 +29,7 @@ registerHooks({
 await import('./alias.ts')
 
 const nothing = () => undefined
-const ROW = 20
+let ROW = 20
 const VIEW = 200
 type Props = Record<string, unknown>
 
@@ -38,12 +38,19 @@ class FakeElement {
   nodeType = 1
   namespaceURI = 'http://www.w3.org/1999/xhtml'
   style = { setProperty: nothing, removeProperty: nothing }
-  dataset = {}
+  get dataset() {
+    return { id: this.attributes['data-id'] }
+  }
   textContent = ''
   children: FakeElement[] = []
   parentElement: FakeElement | null = null
   clientHeight = VIEW
-  offsetHeight = ROW
+  get clientWidth() {
+    return globalThis.innerWidth
+  }
+  get offsetHeight() {
+    return ROW
+  }
   attributes: Record<string, string> = {}
   scrolled = 0
   nodeName: string
@@ -73,6 +80,7 @@ class FakeElement {
   removeEventListener = nothing
   focus = nothing
   closest = () => null
+  matches = () => false
   contains = () => false
   animate = () => ({ cancel: nothing, finished: Promise.resolve() })
   removeChild = (child: FakeElement) => void this.children.splice(this.children.indexOf(child), 1)
@@ -96,7 +104,8 @@ class FakeElement {
   }
   getBoundingClientRect = () => {
     const log = this.row?.parentElement
-    return { top: log ? log.children.indexOf(this.row!) * ROW - log.scrollTop : 0, left: 0, width: 0, height: this.offsetHeight }
+    const top = log ? log.children.indexOf(this.row!) * ROW - log.scrollTop : 0
+    return { top, bottom: top + this.offsetHeight, left: 0, width: 0, height: this.offsetHeight }
   }
 }
 
@@ -110,23 +119,50 @@ const watcher = class {
   unobserve = nothing
   disconnect = nothing
 }
+const PHONE = '(max-width: 767.98px)'
+const asked = new Map<string, Set<() => void>>()
+const media = (query: string) => {
+  const heard = asked.get(query) ?? new Set()
+  asked.set(query, heard)
+  return {
+    get matches() {
+      return query === PHONE && globalThis.innerWidth < 768
+    },
+    addEventListener: (_: string, run: () => void) => void heard.add(run),
+    removeEventListener: (_: string, run: () => void) => void heard.delete(run)
+  }
+}
+const body = new FakeElement('body')
+const sizes = new Set<{ run: () => void }>()
+class Sizes {
+  run: () => void
+  constructor(run: () => void) {
+    this.run = run
+  }
+  observe = () => void sizes.add(this)
+  unobserve = nothing
+  disconnect = () => void sizes.delete(this)
+}
 Object.assign(globalThis, {
   window: globalThis,
   innerWidth: 1280,
+  requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
+  cancelAnimationFrame: (id: number) => clearTimeout(id),
   innerHeight: 800,
+  history: { state: null, pushState: nothing, back: nothing },
   HTMLIFrameElement: class {},
   HTMLElement: FakeElement,
   Element: FakeElement,
   MutationObserver: watcher,
-  ResizeObserver: watcher,
-  matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }),
+  ResizeObserver: Sizes,
+  matchMedia: media,
   addEventListener: nothing,
   removeEventListener: nothing,
   dispatchEvent: nothing,
   document: {
     ...page,
     documentElement: Object.assign(new FakeElement('html'), { classList: { toggle: nothing, add: nothing, remove: nothing } }),
-    body: new FakeElement('body'),
+    body,
     querySelector: () => null,
     querySelectorAll: () => [],
     getElementById: () => null,
@@ -184,7 +220,7 @@ after(() => {
   setTimeout(() => process.exit(process.exitCode ?? 0), 300).unref()
 })
 
-const find = (id: string) => host.all().find((node) => node.props?.id === id)
+const find = (id: string) => [...host.all(), ...body.all()].find((node) => node.props?.id === id)
 const log = () => find(LOG)!
 const held = (name: string) => store.get(dmThreadsAtom)[name]?.lines.length ?? 0
 const act = (run: () => void) => flushSync(run)
@@ -314,4 +350,99 @@ test('your own line sent before the chat was hidden does not pull you down later
   go()
   await until(() => held('bob') === PAGE + 1)
   assert.equal(log().scrollTop, 400)
+})
+
+const scrolls = () => act(() => (log().props!.onScroll as (e: unknown) => void)({ currentTarget: log() }))
+const firstShown = () => log().children[Math.floor(log().scrollTop / ROW)]!.attributes['data-id']
+const widen = async (width: number, row: number) => {
+  globalThis.innerWidth = width
+  ROW = row
+  log().scrollTop = log().scrollTop
+  scrolls()
+  act(() => asked.get(PHONE)?.forEach((run) => run()))
+  act(() => sizes.forEach((one) => one.run()))
+  scrolls()
+  await new Promise((next) => setTimeout(next, 10))
+}
+const crossTo = async (width: number, row: number) => {
+  const el = log()
+  await widen(width, row)
+  assert.notEqual(log(), el, 'the list is drawn anew')
+}
+const toPhone = (row: number) => crossTo(390, row)
+const toDesktop = () => crossTo(1280, 20)
+afterEach(() => {
+  act(closeAllDms)
+  globalThis.innerWidth = 1280
+  ROW = 20
+  act(() => asked.get(PHONE)?.forEach((run) => run()))
+})
+
+test('the line being read stays when the window crosses the phone width and back', async () => {
+  await reading()
+  const line = firstShown()
+  for (const row of [30, 15, 30]) {
+    await toPhone(row)
+    assert.equal(firstShown(), line, 'on the phone')
+    assert.ok(gap() > 0)
+    await toDesktop()
+    assert.equal(log().scrollTop, 400, 'and back')
+  }
+  arrives('bob', NEWEST + 1)
+  assert.equal(log().scrollTop, 400)
+  assert.equal(said(), 1)
+})
+
+test('the line being read is found again after a width that showed the newest line too', async () => {
+  await reading()
+  scrollTo(700)
+  await toPhone(10)
+  atNewest('all of it fits')
+  await toDesktop()
+  assert.equal(log().scrollTop, 700)
+  await toPhone(10)
+  arrives('bob', NEWEST + 1)
+  atNewest('a new line on the phone')
+  await toDesktop()
+  atNewest('back after a new line')
+})
+
+test('the line being read stays when the text wraps anew at another phone width', async () => {
+  await reading()
+  await toPhone(30)
+  const line = firstShown()
+  for (const [width, row] of [
+    [700, 10],
+    [390, 30],
+    [600, 20],
+    [390, 30]
+  ] as const) {
+    const el = log()
+    await widen(width, row)
+    assert.equal(log(), el)
+    if (row > 10) assert.equal(firstShown(), line, `at ${width}`)
+  }
+})
+
+test('someone at the newest line stays there when the window crosses the phone width', async () => {
+  await reading()
+  scrollTo(log().scrollHeight)
+  await toPhone(30)
+  atNewest('on the phone')
+  arrives('bob', NEWEST + 1)
+  atNewest('a new line on the phone')
+  await toDesktop()
+  atNewest('back on the desktop')
+})
+
+test('older lines on their way keep the place across the phone width', async () => {
+  await reading()
+  const land = await older()
+  const line = firstShown()
+  await toPhone(30)
+  assert.equal(firstShown(), line)
+  await land()
+  assert.equal(firstShown(), line)
+  await toDesktop()
+  assert.equal(log().scrollTop, 20 + PAGE * ROW)
 })
