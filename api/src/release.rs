@@ -131,6 +131,8 @@ pub(crate) async fn list(db: &PgPool, limit: i64, after: i64) -> Result<Vec<Depl
 mod tests {
     use super::*;
 
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[test]
     fn a_pr_number_comes_from_a_squash_or_a_merge_subject() {
         assert_eq!(pr_of("stats: replica cards and a version sha on every container (#583)"), Some(583));
@@ -174,6 +176,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn a_deploy_is_listed_newest_first_with_its_pr_and_who() {
+        let _turn = TURN.lock().await;
         let pool = crate::auth::tests::test_db().await;
         let run = format!("v9{}", std::process::id() % 100000);
         sqlx::query("INSERT INTO deploys (release, commit, subject, deployed_by, build) VALUES ($1, 'abc1234', 'x: y (#77)', 'billy', 'abc1234')")
@@ -193,6 +196,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn the_same_release_twice_in_a_row_is_one_row() {
+        let _turn = TURN.lock().await;
         let pool = crate::auth::tests::test_db().await;
         let run = format!("v8{}", std::process::id() % 100000);
         let other = format!("{run}0");
