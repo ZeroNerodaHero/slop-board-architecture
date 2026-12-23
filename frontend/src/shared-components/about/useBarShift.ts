@@ -1,6 +1,21 @@
 import { useLayoutEffect, useState } from 'react';
 
 const FRAMES_AFTER = 3;
+const FLIP_MS = 1000;
+
+function onSize(el: Element, run: () => void) {
+  let frame = 0;
+  const watcher = new ResizeObserver(() => {
+    run();
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(run);
+  });
+  watcher.observe(el);
+  return () => {
+    watcher.disconnect();
+    cancelAnimationFrame(frame);
+  };
+}
 
 export function useBarShift() {
   useLayoutEffect(() => {
@@ -12,10 +27,28 @@ export function useBarShift() {
     let bar = 0;
     let frame = 0;
     let left = 0;
+    let second = 0;
+    let went = Number.NEGATIVE_INFINITY;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const locked = () => getComputedStyle(root).overflowY === 'hidden';
+    const free = () => {
+      clearTimeout(timer);
+      delete root.dataset.barStays;
+    };
+    const stay = () => {
+      root.dataset.barStays = '';
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (root.scrollHeight > root.clientHeight) free();
+      }, FLIP_MS);
+    };
     const keepWidth = () => {
       const now = window.innerWidth - root.clientWidth;
-      if (!locked() && (now > 0 || frame === 0)) bar = now;
+      if (!locked() && (now > 0 || frame === 0)) {
+        if (now === 0 && bar > 0) went = performance.now();
+        if (now > 0 && bar === 0 && performance.now() - went < FLIP_MS) stay();
+        bar = now;
+      }
       style.maxWidth = bar > 0 ? `${root.getBoundingClientRect().width - bar + now}px` : '';
     };
     const keepHeight = () => {
@@ -30,22 +63,34 @@ export function useBarShift() {
       style.minHeight = '';
       keepWidth();
     };
+    const onResize = () => {
+      free();
+      keepWidth();
+      went = Number.NEGATIVE_INFINITY;
+      cancelAnimationFrame(second);
+      second = requestAnimationFrame(() => {
+        second = requestAnimationFrame(() => {
+          went = performance.now();
+        });
+      });
+    };
     const onDialog = () => {
       if (frame === 0 && bar > 0 && locked()) keepHeight();
     };
     document.body.appendChild(line);
     keepWidth();
-    const sizes = new ResizeObserver(keepWidth);
-    sizes.observe(line);
+    const stop = onSize(line, keepWidth);
     const dialogs = new MutationObserver(onDialog);
     dialogs.observe(document, { subtree: true, attributeFilter: ['open'] });
-    window.addEventListener('resize', keepWidth);
+    window.addEventListener('resize', onResize);
     return () => {
-      sizes.disconnect();
+      stop();
       dialogs.disconnect();
-      window.removeEventListener('resize', keepWidth);
+      window.removeEventListener('resize', onResize);
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(second);
       document.body.removeChild(line);
+      free();
       style.maxWidth = '';
       style.minHeight = '';
     };
@@ -67,9 +112,7 @@ export function useSteadyWidth(el: HTMLElement | null, local = false): number {
       setWidth(local ? el.clientWidth : el.getBoundingClientRect().width);
     };
     check();
-    const watcher = new ResizeObserver(check);
-    watcher.observe(el);
-    return () => watcher.disconnect();
+    return onSize(el, check);
   }, [el, local]);
   return width;
 }
