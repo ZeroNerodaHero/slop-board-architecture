@@ -1034,8 +1034,7 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
   const sendKeepsFocus = useRef(false);
   const room = serverChat(name);
   const lines = useAtomValue(room.visibleLinesAtom);
-  const total = useAtomValue(room.linesAtom).length;
-  const loaded = useAtomValue(room.loadedAtom);
+  const waiting = useAtomValue(room.waitingAtom);
   const shape = useAtomValue(chatStyleAtom);
   const phase = useAtomValue(room.phaseAtom);
   const draft = useAtomValue(room.draftAtom);
@@ -1145,7 +1144,6 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
         : READY;
   const stopped = fieldDisabled(composerState);
   const left = MAX_CHAT_CHARS - chars(trimBlankLines(draft));
-  const waiting = !loaded && total === 0;
   const canUpload = !stopped && !recording;
   const takeDropped = (files: File[]) => {
     textRef.current?.focus();

@@ -589,6 +589,16 @@ interface RequestOptions {
   headers?: Record<string, string>;
 }
 
+const LINES_WAIT_MS = 30_000;
+
+export async function linesInTime<T>(ask: (timeoutMs: number) => Promise<T>): Promise<T> {
+  try {
+    return await ask(LINES_WAIT_MS);
+  } catch (err) {
+    throw err instanceof Error && err.name === 'TimeoutError' ? new Error('no answer') : err;
+  }
+}
+
 export function keyed(key: string): RequestOptions {
   return { headers: { 'idempotency-key': key } };
 }
@@ -778,10 +788,13 @@ export const api = {
   deleteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}`).finally(tellGroupsChanged),
   group: (name: string, roster?: number) =>
     request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`).then(learnedOne),
-  groupMessages: (name: string, limit?: number) =>
-    request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages${limit === undefined ? '' : `?limit=${limit}`}`),
-  groupMessagesAgain: (name: string, limit: number, timeoutMs: number) =>
-    request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages?limit=${limit}`, undefined, { timeoutMs, report: false }),
+  groupMessages: (name: string, limit?: number, again = false) =>
+    linesInTime((timeoutMs) =>
+      request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages${limit === undefined ? '' : `?limit=${limit}`}`, undefined, {
+        timeoutMs,
+        report: !again
+      })
+    ),
   explore: () => request<Explore>('GET', '/api/explore').then(learnedExplore),
   trendingGroups: () => request<Trending>('GET', '/api/groups/trending'),
   createChannel: (server: string, name: string, about = '', kind: ChannelKind = 'text') =>
@@ -910,11 +923,15 @@ export const api = {
       'could not send the voice message'
     ),
   people: () => request<Person[]>('GET', '/api/people'),
-  dms: () => request<DmThread[]>('GET', '/api/dms'),
+  dms: () => linesInTime((timeoutMs) => request<DmThread[]>('GET', '/api/dms', undefined, { timeoutMs })),
   dmThread: (name: string, before?: number) =>
-    request<{ name: string; friends: boolean; lines: DmLine[]; shield?: DmShield; keys?: DmKeys }>(
-      'GET',
-      `/api/dm/${encodeURIComponent(name)}${before === undefined ? '' : `?before=${before}`}`
+    linesInTime((timeoutMs) =>
+      request<{ name: string; friends: boolean; lines: DmLine[]; shield?: DmShield; keys?: DmKeys }>(
+        'GET',
+        `/api/dm/${encodeURIComponent(name)}${before === undefined ? '' : `?before=${before}`}`,
+        undefined,
+        { timeoutMs }
+      )
     ),
   sendSealedDm: (name: string, sealed: DmWire, blobs: string[], key: string, as: string) =>
     request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs, as }, { report: false, ...keyed(key) }),
@@ -949,7 +966,8 @@ export const api = {
     request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call/accept`, { id, tab }, { report: false }),
   declineDmCall: (name: string, id: string) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/call/decline`, { id }, { report: false }),
   endDmCall: (name: string, id: string) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/call/end`, { id }, { report: false }),
-  searchDm: (name: string, q: string) => request<{ lines: DmLine[] }>('GET', `/api/dm/${encodeURIComponent(name)}/search?q=${encodeURIComponent(q)}`),
+  searchDm: (name: string, q: string) =>
+    linesInTime((timeoutMs) => request<{ lines: DmLine[] }>('GET', `/api/dm/${encodeURIComponent(name)}/search?q=${encodeURIComponent(q)}`, undefined, { timeoutMs })),
   notifications: (timeoutMs?: number) => request<{ settings: NotifySettings; items: Notification[] }>('GET', '/api/notifications', undefined, { timeoutMs }),
   readNotifications: (id: number) => request<null>('PUT', '/api/notifications/read', { id }),
   dismissNotification: (id: number) => request<null>('DELETE', `/api/notifications/${id}`),

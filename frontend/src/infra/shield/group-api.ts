@@ -1,4 +1,4 @@
-import { type GroupBadge, keyed, request } from '@/infra/api';
+import { type GroupBadge, keyed, linesInTime, request } from '@/infra/api';
 import type { GroupWire } from '@/infra/shield/envelope';
 import type { EpochWire, WrapWire } from '@/infra/shield/group-check';
 import type { WireKey } from '@/infra/shield/keys';
@@ -91,7 +91,7 @@ export const groupApi = {
     const q = new URLSearchParams({ limit: String(query.limit) });
     if (query.before) q.set('before', query.before);
     if (query.around) q.set('around', query.around);
-    return request<{ lines: SealedLine[]; next: string | null }>('GET', `${c(group, channel)}/sealed?${q}`, undefined, quiet);
+    return linesInTime((timeoutMs) => request<{ lines: SealedLine[]; next: string | null }>('GET', `${c(group, channel)}/sealed?${q}`, undefined, { ...quiet, timeoutMs }));
   },
   react: (group: string, channel: string, id: string, emoji: string, on: boolean, as: string) =>
     request<{ reactions: Reaction[] }>('PUT', `${c(group, channel)}/sealed/${encodeURIComponent(id)}/react`, { emoji, on, as }, quiet)
