@@ -7,6 +7,7 @@ import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
 import { roomAtom } from '@/infra/atoms/room-atoms';
+import { onEvents } from '@/infra/events';
 import { resetOnSignChange } from '@/infra/private-read';
 import { queryClient } from '@/infra/query-client';
 import { NO_DRAFT_KEPT_MS, sendKey } from '@/infra/send-key';
@@ -220,6 +221,21 @@ export function loadServers(maxAgeMs = 0): Promise<void> {
   }
   return askingServers;
 }
+
+onEvents((event) => {
+  if (event.type !== 'group' || event.what !== 'channel_renamed' || !store.get(meAtom)) return;
+  const { group, channel, name } = event;
+  const mine = store.get(myServersAtom);
+  if (mine?.some((s) => s.name === group && s.muted?.includes(channel)))
+    store.set(
+      myServersAtom,
+      mine.map((s) => (s.name === group ? { ...s, muted: s.muted?.map((c) => (c === channel ? name : c)) } : s))
+    );
+  const stamp = serversStamp;
+  void askingServers?.then(() => {
+    if (stamp === serversStamp) void loadServers();
+  });
+});
 
 export function loadMyServers(): Promise<void> {
   if (!store.get(meAtom)) {

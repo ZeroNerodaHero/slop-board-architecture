@@ -32,7 +32,7 @@ export const notifySettingsLoadedAtom = atom(false);
 export const notifySettingsNoteAtom = atom('');
 export const notificationsFailedAtom = atom(false);
 
-let asking: { me: string; promise: Promise<void> } | null = null;
+let asking: { me: string; promise: Promise<void>; crossed: boolean } | null = null;
 
 let settingsGen = 0;
 
@@ -62,6 +62,10 @@ export function loadNotifications(): Promise<void> {
     .then(({ settings, items }) => {
       if (store.get(meAtom) !== me) return;
       if (asking?.promise !== promise) return;
+      if (asking.crossed) {
+        asking = null;
+        return loadNotifications();
+      }
       if (asked === settingsGen) {
         savedSettings = withEveryKind(settings);
         showSettings();
@@ -75,8 +79,7 @@ export function loadNotifications(): Promise<void> {
         notificationsAtom,
         foldIn(items.map(sealedRow), remembered).filter((n) => !removed.has(n.id))
       );
-      const viewed = viewedRoom();
-      if (viewed) readChannelNotifications(viewed.server, viewed.channel);
+      readViewed();
     })
     .catch(() => {
       if (asking?.promise !== promise || store.get(meAtom) !== me) return;
@@ -85,7 +88,7 @@ export function loadNotifications(): Promise<void> {
     .finally(() => {
       if (asking?.promise === promise) asking = null;
     });
-  asking = { me, promise };
+  asking = { me, promise, crossed: false };
   return promise;
 }
 
@@ -268,16 +271,41 @@ function readChannelNotifications(server: string, channel: string) {
   });
 }
 
-store.sub(chatChannelAtom, () => {
+function readViewed() {
   const viewed = viewedRoom();
   if (viewed) readChannelNotifications(viewed.server, viewed.channel);
+}
+
+function withRenamed(list: Notification[], from: string, to: string): Notification[] {
+  const hit = (n: Notification) => inRoom(n) && n.channel === from;
+  return list.some(hit) ? list.map((n) => (hit(n) ? { ...n, channel: to } : n)) : list;
+}
+
+function channelRenamed(from: string, to: string) {
+  if (asking) asking.crossed = true;
+  pending = withRenamed(pending, from, to);
+  const list = store.get(notificationsAtom);
+  if (list) store.set(notificationsAtom, withRenamed(list, from, to));
+  readViewed();
+}
+
+store.sub(chatChannelAtom, readViewed);
+
+let entered = '';
+store.sub(roomAtom, () => {
+  const room = store.get(roomAtom);
+  const was = entered;
+  entered = room?.name ?? '';
+  if (!room || room.name === was || !store.get(meAtom)) return;
+  const known = new Set((room.channels ?? []).map((c) => `${room.name}/${c.name}`));
+  const astray = (n: Notification) => inRoom(n) && !n.read && !!n.channel?.startsWith(`${room.name}/`) && !known.has(n.channel);
+  if (store.get(notificationsAtom)?.some(astray)) void loadNotifications();
 });
 
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    const viewed = viewedRoom();
-    if (viewed) readChannelNotifications(viewed.server, viewed.channel);
+    readViewed();
   });
 }
 
@@ -421,7 +449,9 @@ onEvents((event) => {
   else if (event.type === 'notify_removed') removedElsewhere(event);
   else if (event.type === 'dm_read') dmReadElsewhere(event);
   else if (event.type === 'chat_read') chatReadElsewhere(event);
-  else if (event.type === 'link') {
+  else if (event.type === 'group') {
+    if (event.what === 'channel_renamed') channelRenamed(`${event.group}/${event.channel}`, `${event.group}/${event.name}`);
+  } else if (event.type === 'link') {
     if (event.phase !== 'open') return;
     if (linkWasOpen) asksStale();
     if (linkWasOpen && store.get(meAtom)) void loadNotifications();

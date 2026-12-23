@@ -2,6 +2,7 @@ import { atom } from 'jotai';
 
 import { api, type GroupRoom } from '@/infra/api';
 import { MEMBER_ROW_PX, pageFor, roomAtom } from '@/infra/atoms/room-atoms';
+import { renameCallChannel } from '@/infra/atoms/voice-pip-atoms';
 import { voiceCallAtom, voiceUidsAtom } from '@/infra/atoms/voice-state';
 import { isDmRoom } from '@/infra/dm-call';
 import { holdPresence, onEvents, releasePresence } from '@/infra/events';
@@ -72,8 +73,7 @@ function apply(change: GroupChange): void {
   if (change.what === 'channel_renamed') {
     if (change.channel === change.name || !(room.channels ?? []).some((c) => c.name === change.channel)) return;
     store.set(callRoomAtom, renamed(room, change.channel, change.name));
-    const call = store.get(voiceCallAtom);
-    if (call.server === room.name && call.channel === change.channel) store.set(voiceCallAtom, { ...call, channel: change.name });
+    renameCallChannel(room.name, change.channel, change.name);
     return;
   }
   if (change.what === 'unchannel') {

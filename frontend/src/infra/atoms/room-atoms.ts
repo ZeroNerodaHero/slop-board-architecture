@@ -7,7 +7,7 @@ import { askAgain } from '@/infra/ask-again';
 import { meAtom, onOwnRename } from '@/infra/atoms/auth-atoms';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
 import { type ChatLine, findServerChat, serverChat, warmServerChat } from '@/infra/atoms/chat-atoms';
-import { voiceCallAtom } from '@/infra/atoms/voice-state';
+import { renameCallChannel } from '@/infra/atoms/voice-pip-atoms';
 import { holdPresence, onEvents, releasePresence, unwatchPresence, watchPresence } from '@/infra/events';
 import { type GroupChange, groupTopic } from '@/infra/frames';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
@@ -242,9 +242,14 @@ function applyRename(room: GroupRoom, from: string, to: string): void {
   const chat = findServerChat(room.name);
   chat?.moveChannelLines(from, to);
   if (!channels.some((c) => c.name === from && isVoice(c))) chat?.followChannel();
-  const call = store.get(voiceCallAtom);
-  if (call.server === room.name && call.channel === from) store.set(voiceCallAtom, { ...call, channel: to });
+  renameCallChannel(room.name, from, to);
   store.set(channelRenamedAtom, { from, to });
+}
+
+function hearRenameEarly(from: string, to: string): void {
+  for (const load of loads) load.crossed = true;
+  store.set(channelRenamedAtom, { from, to });
+  void loadLines();
 }
 
 function hearRename(room: GroupRoom, from: string, to: string): void {
@@ -413,7 +418,10 @@ function withHolder(holders: GroupRoom['holders'], who: string, keeps: (id: stri
 function apply(change: GroupChange): void {
   if (replaysOnLoad(change)) for (const load of loads) load.heard.push(change);
   const room = store.get(roomAtom);
-  if (!room) return;
+  if (!room) {
+    if (change.what === 'channel_renamed') hearRenameEarly(change.channel, change.name);
+    return;
+  }
   const me = store.get(meAtom) ?? null;
   const about = (who: string) => me !== null && who === me;
   switch (change.what) {
