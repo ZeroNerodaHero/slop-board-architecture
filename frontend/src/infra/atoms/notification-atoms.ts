@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
 import { asksChanged, asksStale } from '@/infra/atoms/ask-atoms';
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, onViewerChange, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom } from '@/infra/atoms/chat-atoms';
 import { dmActiveAtom, dmOpenAtom } from '@/infra/atoms/dm-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
@@ -34,6 +34,12 @@ let asking: { me: string; promise: Promise<void> } | null = null;
 
 let settingsGen = 0;
 
+let savedSettings = ALL_ON;
+
+let unsaved = new Map<NotificationKind, boolean>();
+
+let saving = false;
+
 let pending: Notification[] = [];
 
 let readTo = 0;
@@ -55,7 +61,8 @@ export function loadNotifications(): Promise<void> {
       if (store.get(meAtom) !== me) return;
       if (asking?.promise !== promise) return;
       if (asked === settingsGen) {
-        store.set(notifySettingsAtom, withEveryKind(settings));
+        savedSettings = withEveryKind(settings);
+        showSettings();
         store.set(notifySettingsLoadedAtom, true);
       }
       const remembered = pending;
@@ -85,7 +92,8 @@ export function forgetNotifications() {
   pending = [];
   readTo = 0;
   removedDuring = new Set();
-  settingsGen += 1;
+  forgetUnsaved();
+  savedSettings = ALL_ON;
   store.set(notificationsAtom, undefined);
   store.set(notificationsOpenAtom, false);
   store.set(notifySettingsAtom, ALL_ON);
@@ -159,28 +167,73 @@ export function dismissNotification(id: number) {
   });
 }
 
+function withUnsaved(settings: NotifySettings): NotifySettings {
+  return { ...settings, ...Object.fromEntries(unsaved) };
+}
+
+function showSettings() {
+  store.set(notifySettingsAtom, withUnsaved(savedSettings));
+}
+
+function forgetUnsaved() {
+  settingsGen += 1;
+  unsaved = new Map();
+  saving = false;
+}
+
+onViewerChange(forgetUnsaved);
+
+function settleUnsaved(sent: ReadonlyMap<NotificationKind, boolean>): boolean {
+  const settled = [...sent].filter(([kind, on]) => unsaved.get(kind) === on);
+  for (const [kind] of settled) unsaved.delete(kind);
+  settingsGen += 1;
+  return settled.length > 0;
+}
+
+function untilViewerSure(): Promise<void> {
+  if (viewerSure()) return Promise.resolve();
+  return new Promise((done) => {
+    const stop = store.sub(viewerUnsureAtom, () => {
+      if (!viewerSure()) return;
+      stop();
+      done();
+    });
+  });
+}
+
+async function saveUnsaved(): Promise<void> {
+  const mine = unsaved;
+  while (mine.size > 0) {
+    await untilViewerSure();
+    if (unsaved !== mine) return;
+    let sent = new Map(mine);
+    try {
+      const { settings } = await api.notifications();
+      if (unsaved !== mine) return;
+      if (!viewerSure()) continue;
+      sent = new Map(mine);
+      const saved = await api.saveNotifySettings(withUnsaved(withEveryKind(settings)));
+      if (unsaved !== mine) return;
+      savedSettings = withEveryKind(saved);
+      settleUnsaved(sent);
+    } catch (err) {
+      if (unsaved !== mine) return;
+      if (settleUnsaved(sent)) store.set(notifySettingsNoteAtom, `not saved: ${messageOf(err)}`);
+    }
+    showSettings();
+  }
+  saving = false;
+}
+
 export async function setNotifySetting(kind: NotificationKind, on: boolean): Promise<void> {
   if (!store.get(notifySettingsLoadedAtom)) return;
   settingsGen += 1;
-  const bumped = settingsGen;
-  const me = store.get(meAtom);
-  const before = store.get(notifySettingsAtom);
-  store.set(notifySettingsAtom, { ...before, [kind]: on });
+  unsaved.set(kind, on);
+  showSettings();
   store.set(notifySettingsNoteAtom, '');
-  try {
-    const { settings } = await api.notifications();
-    if (settingsGen !== bumped) return;
-    if (store.get(meAtom) !== me) return;
-    const saved = await api.saveNotifySettings({ ...withEveryKind(settings), [kind]: on });
-    if (settingsGen !== bumped) return;
-    if (store.get(meAtom) !== me) return;
-    store.set(notifySettingsAtom, withEveryKind(saved));
-  } catch (err) {
-    if (settingsGen !== bumped) return;
-    if (store.get(meAtom) !== me) return;
-    store.set(notifySettingsAtom, before);
-    store.set(notifySettingsNoteAtom, `not saved: ${messageOf(err)}`);
-  }
+  if (saving) return;
+  saving = true;
+  await saveUnsaved();
 }
 
 export function clearNotifySettingsNote() {
