@@ -240,10 +240,10 @@ export class AboutDesk {
     return found !== 'newer';
   }
 
-  private put(check: boolean): Promise<boolean> {
+  private put(check: boolean, again = false): Promise<boolean> {
     this.stopTimer();
     this.dirty = false;
-    this.sending = true;
+    if (!again) this.sending = true;
     const { blocks, cols } = this.now();
     const go = async (): Promise<boolean> => {
       if (before && this.last !== run) return false;
@@ -251,7 +251,7 @@ export class AboutDesk {
         if ((check || (before && this.unsaved)) && !(await this.clear())) throw new Error('newer');
         const page = await this.wire(blocks, cols);
         this.took(page, printOf({ blocks, cols }), this.latest.current === blocks && this.latestCols.current === cols);
-        this.watch?.saved();
+        if (!again) this.watch?.saved();
         return true;
       } catch {
         this.unsaved = true;
@@ -281,8 +281,10 @@ export class AboutDesk {
     else this.keep(false);
   }
 
-  async flush(): Promise<boolean> {
+  async flush(again = false): Promise<boolean> {
+    if (again && !this.mine()) return false;
     if (this.unsaved) this.dirty = true;
+    if (again && !this.dirty && !this.sending) void this.put(false, true);
     let run: Promise<boolean>;
     let saved: boolean;
     do {
@@ -293,11 +295,11 @@ export class AboutDesk {
     return saved;
   }
 
-  async goLive(send: () => Promise<AboutPage>): Promise<AboutPage> {
+  async goLive(send: (screen: Snap) => Promise<AboutPage>): Promise<AboutPage> {
     const { base } = this;
     this.pubs = [...this.pubs, base];
     try {
-      const page = await send();
+      const page = await send(this.now());
       this.pubs = [base, printOf(page)];
       this.live = page;
       return page;

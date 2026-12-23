@@ -993,7 +993,8 @@ export const api = {
   aboutDraft: (name: string, timeoutMs?: number) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/draft`, undefined, { timeoutMs }).then(withCols),
   saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols?: number, options: RequestOptions = {}) =>
     request<AboutPage>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }, options).then(withCols),
-  publishAbout: (name: string) => request<AboutPage>('POST', `/api/users/${encodeURIComponent(name)}/about-blocks/publish`).then(withCols),
+  publishAbout: (name: string, blocks: AboutBlock[], cols: number, pcols?: number) =>
+    request<AboutPage>('POST', `/api/users/${encodeURIComponent(name)}/about-blocks/publish`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(withCols),
   aboutPresets: (name: string) => request<unknown>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/presets`).then(slotsOf),
   saveAboutPreset: (name: string, slot: number, blocks: AboutBlock[], cols: number, pcols?: number) =>
     request<unknown>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks/presets/${slot}`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(

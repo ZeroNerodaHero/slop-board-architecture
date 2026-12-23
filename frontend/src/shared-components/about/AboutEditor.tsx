@@ -232,8 +232,8 @@ export function AboutEditor({
     return occ;
   };
 
-  const flush = async () => {
-    if (!(await desk.flush())) throw new Error(NOT_SAVED);
+  const flush = async (again = false) => {
+    if (!(await desk.flush(again))) throw new Error(NOT_SAVED);
   };
 
   useEffect(() => {
@@ -463,13 +463,13 @@ export function AboutEditor({
         desk.settled().catch(() => {
           throw new Error(UPLOAD_FAILED);
         }),
-      flush: async () => {
+      flush: async (again) => {
         if (desk.unsaved) throw new Error(NOT_SAVED);
-        await flush();
+        await flush(again);
       },
       changed: () => desk.changed,
       publish: async () => {
-        const page = await desk.goLive(() => api.publishAbout(name));
+        const page = await desk.goLive((screen) => api.publishAbout(name, screen.blocks.map(wireBlock), screen.cols, keptPcols));
         published.current = page;
         return page;
       },
