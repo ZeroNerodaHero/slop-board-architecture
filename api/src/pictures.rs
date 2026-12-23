@@ -173,6 +173,9 @@ pub(crate) async fn store_animation(body: axum::body::Bytes, fit: Fit, max_store
 
 pub(crate) fn to_webp(bytes: &[u8], fit: Fit) -> Result<Stored, &'static str> {
     let format = format_of(bytes).ok_or_else(|| unknown(bytes))?;
+    if format == Format::WebP && is_cut_webp(bytes) {
+        return Err(NOT_A_PICTURE);
+    }
     if crate::moderate::is_animated(bytes) {
         let (w, h) = animation_size(bytes, format)?;
         if format == Format::WebP && fit.keeps(w, h) {
@@ -239,6 +242,20 @@ fn with_profile(webp: &[u8], profile: &[u8], w: u32, h: u32) -> Vec<u8> {
     let size = (out.len() - 8) as u32;
     out[4..8].copy_from_slice(&size.to_le_bytes());
     out
+}
+
+pub(crate) fn is_cut_webp(bytes: &[u8]) -> bool {
+    let size = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
+    let mut at = 12;
+    while at + 8 <= bytes.len() {
+        let len = size(at + 4);
+        let end = (at + 8).saturating_add(len);
+        if end > bytes.len() && WEBP_DRAWN.iter().any(|kind| bytes[at..at + 4] == kind[..]) {
+            return true;
+        }
+        at = end.saturating_add(len % 2);
+    }
+    bytes.len() < 12 || size(4).saturating_add(8) > bytes.len()
 }
 
 pub(crate) fn bare_webp(bytes: &[u8]) -> Vec<u8> {
@@ -533,6 +550,43 @@ pub(crate) mod tests {
         out
     }
 
+    fn png_part(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut sum = flate2::Crc::new();
+        sum.update(kind);
+        sum.update(body);
+        [&(body.len() as u32).to_be_bytes()[..], kind, body, &sum.sum().to_be_bytes()].concat()
+    }
+
+    fn apng(frames: &[[u8; 3]], w: u32, h: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut seq = 0u32;
+        for (i, c) in frames.iter().enumerate() {
+            let mut one = Vec::new();
+            DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, h, image::Rgb(*c))).write_to(&mut Cursor::new(&mut one), ImageFormat::Png).unwrap();
+            if i == 0 {
+                out.extend_from_slice(&one[..33]);
+                out.extend(png_part(b"acTL", &[&(frames.len() as u32).to_be_bytes()[..], &[0; 4]].concat()));
+            }
+            let size = [&seq.to_be_bytes()[..], &w.to_be_bytes(), &h.to_be_bytes(), &[0; 8], &[0, 7, 0, 100, 0, 0]].concat();
+            out.extend(png_part(b"fcTL", &size));
+            seq += 1;
+            let mut at = 33;
+            while at < one.len() {
+                let len = u32::from_be_bytes(one[at..at + 4].try_into().unwrap()) as usize;
+                let body = &one[at + 8..at + 8 + len];
+                if &one[at + 4..at + 8] == b"IDAT" && i == 0 {
+                    out.extend(png_part(b"IDAT", body));
+                } else if &one[at + 4..at + 8] == b"IDAT" {
+                    out.extend(png_part(b"fdAT", &[&seq.to_be_bytes()[..], body].concat()));
+                    seq += 1;
+                }
+                at += 12 + len;
+            }
+        }
+        out.extend(png_part(b"IEND", b""));
+        out
+    }
+
     fn chunk(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
         let mut out = kind.to_vec();
         out.extend_from_slice(&(body.len() as u32).to_le_bytes());
@@ -628,6 +682,59 @@ pub(crate) mod tests {
         let see_through = encode_still(&DynamicImage::ImageRgba8(RgbaImage::from_fn(80, 40, |x, _| Rgba([200, 90, 30, (x * 3) as u8])))).unwrap();
         let profiled = with_profile(&see_through, b"PROFILE", 80, 40);
         assert_eq!(decode_still(&profiled, Format::WebP).unwrap(), decode_still(&see_through, Format::WebP).unwrap());
+    }
+
+    fn told(b: &[u8], size: usize) -> Vec<u8> {
+        let mut out = b.to_vec();
+        out[4..8].copy_from_slice(&(size as u32).to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn a_webp_cut_short_is_refused() {
+        let moving = to_webp(&gif(&colours(4), 40, 30), Fit::Keep).unwrap().bytes;
+        let still = encode_still(&DynamicImage::ImageRgb8(image::RgbImage::from_fn(40, 30, |x, y| image::Rgb([(x * 6) as u8, (y * 8) as u8, 90])))).unwrap();
+        for whole in [&moving, &still] {
+            for len in [whole.len() - 3, whole.len() * 6 / 10].into_iter().chain(12..whole.len()) {
+                let cut = &whole[..len];
+                for fit in [Fit::Keep, Fit::Within(640, 240), Fit::Square(16)] {
+                    assert_eq!(to_webp(cut, fit).err(), Some(NOT_A_PICTURE), "{len} of {} bytes, {fit:?}", whole.len());
+                }
+            }
+            let cut = &whole[..whole.len() - 3];
+            assert_eq!(to_webp(&told(cut, cut.len() - 8), Fit::Keep).err(), Some(NOT_A_PICTURE));
+        }
+    }
+
+    #[test]
+    fn a_whole_webp_with_bytes_after_it_is_kept_without_them() {
+        let moving = to_webp(&gif(&colours(4), 40, 30), Fit::Keep).unwrap().bytes;
+        let still = encode_still(&DynamicImage::new_rgb8(40, 30)).unwrap();
+        for whole in [&moving, &still] {
+            for extra in [&b"\n"[..], &[0; 7], &[0; 8], &[0; 100], &[0xff; 9], b"<!-- a page after the picture -->", &moving, &moving[..moving.len() - 3]] {
+                assert_eq!(&to_webp(&[whole, extra].concat(), Fit::Keep).unwrap().bytes, whole, "{} bytes after it", extra.len());
+            }
+        }
+        let odd = [&moving[..], b"XMP \x05\0\0\0hello"].concat();
+        assert_eq!(to_webp(&told(&odd, odd.len() - 8), Fit::Keep).unwrap().bytes, moving);
+    }
+
+    #[test]
+    fn a_gif_or_png_cut_short_never_stores_a_broken_picture() {
+        let moving = gif(&colours(4), 40, 30);
+        for whole in [moving.clone(), apng(&colours(4), 40, 30)] {
+            let all = frames_in_webp(&to_webp(&whole, Fit::Keep).unwrap().bytes).len();
+            assert_eq!(all, 4);
+            let mut refused = 0;
+            for len in 8..whole.len() {
+                match to_webp(&whole[..len], Fit::Keep) {
+                    Ok(kept) => assert!(kept.bytes.len() > 12 && image::load_from_memory(&kept.bytes).is_ok(), "{len}"),
+                    Err(_) => refused += 1,
+                }
+            }
+            assert!(refused > whole.len() / 2, "{refused} of {}", whole.len());
+            assert_eq!(frames_in_webp(&to_webp(&[&whole[..], b"after the end"].concat(), Fit::Keep).unwrap().bytes).len(), 4);
+        }
     }
 
     pub(crate) fn frames_in_webp(b: &[u8]) -> Vec<u32> {

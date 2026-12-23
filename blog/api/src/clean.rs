@@ -36,6 +36,69 @@ pub fn clean(bytes: &[u8], mime: &str) -> Vec<u8> {
     }
 }
 
+pub fn is_cut(bytes: &[u8], mime: &str) -> bool {
+    match mime {
+        "image/png" => cut_png(bytes),
+        "image/webp" => cut_webp(bytes),
+        "image/gif" => cut_gif(bytes),
+        _ => false,
+    }
+}
+
+fn cut_png(b: &[u8]) -> bool {
+    let mut at = 8;
+    while let Some(head) = b.get(at..at + 8) {
+        if head[4..] == *b"IEND" {
+            return false;
+        }
+        at = (at + 12).saturating_add(u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize);
+    }
+    at != b.len()
+}
+
+fn cut_gif(b: &[u8]) -> bool {
+    let mut at = 13 + gif_table(b.get(10).copied().unwrap_or(0));
+    while let Some(&kind) = b.get(at) {
+        at += match kind {
+            0x2c => 11 + gif_table(b.get(at + 9).copied().unwrap_or(0)),
+            0x21 => 2,
+            0 => {
+                at += 1;
+                continue;
+            }
+            _ => return false,
+        };
+        loop {
+            let Some(&len) = b.get(at) else {
+                return true;
+            };
+            at += 1 + usize::from(len);
+            if len == 0 {
+                break;
+            }
+        }
+    }
+    at > b.len()
+}
+
+fn cut_webp(b: &[u8]) -> bool {
+    let told = le32(b, 4).saturating_add(8);
+    if told > b.len() {
+        return true;
+    }
+    let b = if told >= WEBP_SMALLEST { &b[..told] } else { b };
+    let mut at = 12;
+    while at + 8 <= b.len() {
+        let len = le32(b, at + 4);
+        let end = (at + 8).saturating_add(len);
+        if end > b.len() && WEBP_DRAWN.iter().any(|drawn| b[at..at + 4] == drawn[..]) {
+            return true;
+        }
+        at = end.saturating_add(len % 2);
+    }
+    false
+}
+
 struct Tiff<'a> {
     bytes: &'a [u8],
     big: bool,
@@ -786,5 +849,45 @@ pub(crate) mod tests {
         let (_, whole) = noted_webp(1, b"");
         let cut = &whole[..whole.len() - 4];
         assert_eq!(webp(cut), cut);
+    }
+
+    pub(crate) fn moving() -> Vec<(&'static str, Vec<u8>)> {
+        let riff = |parts: &[u8]| joined(&[b"RIFF", &(parts.len() as u32 + 4).to_le_bytes(), b"WEBP", parts]);
+        let part = |kind: &[u8], body: &[u8]| joined(&[kind, &(body.len() as u32).to_le_bytes(), body, &[0][..body.len() % 2]]);
+        let frame = part(b"ANMF", &joined(&[&[0; 16], &part(b"VP8 ", &[7; 30])]));
+        let webp = riff(&joined(&[&part(b"VP8X", &[2, 0, 0, 0, 9, 0, 0, 9, 0, 0]), &part(b"ANIM", &[0; 6]), &frame, &frame, &frame]));
+        let picture = [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0x80, 1, 2, 3, 4, 5, 6, 2, 3, 0x3b, 0x2c, 0x21, 0];
+        let gif = joined(&[b"GIF89a\x01\0\x01\0\x80\0\0", &[9; 6], b"\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\0", &picture, b"\x21\xf9\x04\0\x05\0\0\0", &picture, b"\x3b"]);
+        let png = joined(&[
+            b"\x89PNG\r\n\x1a\n",
+            &piece(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0]),
+            &piece(b"acTL", &[0, 0, 0, 2, 0, 0, 0, 0]),
+            &piece(b"IDAT", &[1; 20]),
+            &piece(b"fcTL", &[2; 26]),
+            &piece(b"fdAT", &[3; 20]),
+            &piece(b"IEND", b""),
+        ]);
+        vec![("image/webp", webp), ("image/gif", gif), ("image/png", png)]
+    }
+
+    #[test]
+    fn an_animation_cut_short_is_told_from_a_whole_one() {
+        for (mime, whole) in moving() {
+            assert!(!is_cut(&whole, mime), "{mime}");
+            for extra in [&b"\n"[..], &[0; 7], &[0; 100], &[0xff; 9], b"<!-- a page after the picture -->", &whole[..whole.len() - 3]] {
+                assert!(!is_cut(&joined(&[&whole, extra]), mime), "{mime} with {} bytes after it", extra.len());
+            }
+            let kept: Vec<usize> = (12..whole.len()).filter(|&len| !is_cut(&whole[..len], mime)).collect();
+            let between_parts: &[usize] = match mime {
+                "image/webp" => &[],
+                "image/gif" => &[19, 38, 60, 68, 90],
+                _ => &[33, 53, 85, 123, 155, 163, 164, 165, 166],
+            };
+            assert_eq!(kept, between_parts, "{mime}");
+        }
+        for s in samples() {
+            assert!(!is_cut(&s.sent, s.mime), "{}", s.name);
+            assert!(!is_cut(&s.kept, s.mime), "{}", s.name);
+        }
     }
 }

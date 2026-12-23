@@ -191,7 +191,11 @@ it: the crop dialog, a chat picture over 1 MB, an about-page picture (`frontend/
 An animated webp keeps its frames and its rotation note, so a turned one still lies on its side in Chrome.
 An animation is decoded frame by frame and encoded as an animated webp at quality 75, every frame
 kept with its timing (a GIF delay under 20 ms plays as 100 ms, as browsers do), looping forever;
-an animated webp that needs no resizing is kept the same way. Chat animations are shrunk to fit
+an animated webp that needs no resizing is kept the same way. A webp that was cut off (its own
+length, or a part that is drawn, runs past the end of the file) is refused with the 400 of any
+unreadable picture, `not a png, jpeg, gif or webp`, without decoding it (`pictures::is_cut_webp`);
+bytes after its end are dropped. The page looks first and says `can't read that picture`
+(`isCutWebp` in `frontend/src/infra/animated.ts`). Chat animations are shrunk to fit
 640x240 (the box a chat picture is drawn in), emotes are cut square to 128 px, everything else
 keeps its size. Avatars (96 px), group icons and banners (and the
 banner's cut sizes), chat video posters and link preview pictures are webp too. Their bucket keys
