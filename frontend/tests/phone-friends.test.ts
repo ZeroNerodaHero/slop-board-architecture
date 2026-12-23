@@ -83,10 +83,9 @@ test('a chat sheet opened by touch leaves no focus outline behind', () => {
 
 test('a list that was scrolled or tapped keeps its place when an empty account search ends', () => {
   const account = read('shared-components/PhoneAccount.tsx');
-  assert.match(account, /const at = tapped\.current;\s+const keep = at !== null \|\| page\.scrollTop > 0;\s+const was = rows\.getBoundingClientRect\(\)\.top;[\s\S]*?flushSync\(\(\) => setTyping\(false\)\);\s+if \(!keep\) return;/);
-  assert.match(account, /page\.scrollTop \+= rows\.getBoundingClientRect\(\)\.top - was;/);
+  assert.match(account, /const at = tapped\.current;\s+const keep = at !== null \|\| page\.scrollTop > 0;[\s\S]*?const y = \(seen \?\? rows\)\.getBoundingClientRect\(\)\.top;\s+flushSync\(\(\) => setTyping\(false\)\);\s+if \(!keep\) return;/);
+  assert.match(account, /else put\(rows, y, false\);/);
   assert.match(account, /useLayoutEffect\(toTop, \[finding, searching\]\);/);
-  assert.match(account, /if \(!shown && held\.current\) toTop\(\);/);
 });
 
 test('closing the account page clears the search even before the list code is there', () => {
@@ -94,10 +93,13 @@ test('closing the account page clears the search even before the list code is th
   assert.doesNotMatch(read('shared-components/PhoneFriends.tsx'), /setSearchQuery/);
 });
 
-test('a folded heading or a row tapped as the search ends is brought back into view, and a short list holds no blank space', () => {
+test('a tapped heading stays under the finger, and the height held for it is let go', () => {
   const account = read('shared-components/PhoneAccount.tsx');
-  assert.match(account, /useLayoutEffect\(\(\) => \{\s+if \(folding\.current\?\.hasAttribute\('aria-expanded'\)\) showWhole\(folding\.current\);\s+folding\.current = null;\s+\}, \[folds\]\);/);
-  assert.match(account, /page\.scrollTop \+= rows\.getBoundingClientRect\(\)\.top - was;\s+if \(seen\) showWhole\(at\);/);
-  assert.match(account, /const showWhole = \(at: Element \| null\) => \{\s+const page = body\.current;\s+if \(!page \|\| !at\?\.isConnected\) return;/);
-  assert.doesNotMatch(account, /minHeight/);
+  assert.match(account, /if \(!searching && \(finding \|\| at\.hasAttribute\('aria-expanded'\)\)\) hold\(0\);/);
+  assert.match(account, /if \(at\?\.isConnected && at\.hasAttribute\('aria-expanded'\)\) put\(at, wholeAt\(at, at\.getBoundingClientRect\(\)\.top\), true\);\s+\}, \[folds\]\);/);
+  assert.match(account, /if \(seen\) put\(seen, wholeAt\(seen, y\), seen\.hasAttribute\('aria-expanded'\)\);/);
+  assert.match(account, /if \(page\.scrollTop <= 0 \|\| full >= need\) letGo\(\);/);
+  assert.match(account, /if \(chatting && !finding\) letGo\(\);/);
+  assert.match(account, /const reset = \(\) => \(held\.current \? toTop\(\) : letGo\(\)\);\s+if \(!shown\) reset\(\);\s+return reset;\s+\}, \[open, shown\]\);/);
+  assert.match(account, /onScroll=\{trim\}/);
 });

@@ -7,8 +7,9 @@ import { Link } from 'react-router-dom';
 import { incomingAsks } from '@/contracts/ask';
 import { asksChanged } from '@/infra/atoms/ask-atoms';
 import { openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { openChats, openDmList } from '@/infra/atoms/dm-atoms';
-import { friendsOpenAtom, searchQueryAtom, setSearchQuery } from '@/infra/atoms/follow-atoms';
+import { dmOpenAtom, openChats, openDmList } from '@/infra/atoms/dm-atoms';
+import { followingAtom, friendsOpenAtom, searchQueryAtom, setSearchQuery } from '@/infra/atoms/follow-atoms';
+import { myServersAtom } from '@/infra/atoms/groups-atoms';
 import { toggleNotifications, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
 import { sidebarFoldsAtom } from '@/infra/atoms/settings-atoms';
 import { dmUnreadAtom } from '@/infra/atoms/unread-atoms';
@@ -144,6 +145,9 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
   const query = useAtomValue(searchQueryAtom);
   const open = useAtomValue(friendsOpenAtom);
   const folds = useAtomValue(sidebarFoldsAtom);
+  const chatting = useAtomValue(dmOpenAtom);
+  const people = useAtomValue(followingAtom);
+  const groups = useAtomValue(myServersAtom);
   const forward = <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary" />;
   const [typing, setTyping] = useState(false);
   const searching = query.trim() !== '';
@@ -154,28 +158,71 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
   const tapped = useRef<Element | null>(null);
   const folding = useRef<Element | null>(null);
   const held = useRef(false);
+  const pinnedTo = useRef<Element | null>(null);
   if (!shown && typing) setTyping(false);
+  const letGo = () => {
+    if (list.current) list.current.style.minHeight = '';
+  };
   const toTop = () => {
     tapped.current = null;
     held.current = false;
+    letGo();
     if (body.current) body.current.scrollTop = 0;
   };
-  const showWhole = (at: Element | null) => {
+  const floor = (page: Element) => (page.closest('[data-finding]') ? window.innerHeight : page.getBoundingClientRect().bottom);
+  const trim = () => {
     const page = body.current;
-    if (!page || !at?.isConnected) return;
-    const area = page.getBoundingClientRect();
+    const rows = list.current;
+    if (!page || !rows?.style.minHeight) return;
+    const top = rows.getBoundingClientRect().top;
+    const need = Math.ceil(floor(page) - top);
+    const full = (rows.lastElementChild?.getBoundingClientRect().bottom ?? top) - top;
+    if (page.scrollTop <= 0 || full >= need) letGo();
+    else rows.style.minHeight = `${Math.min(parseFloat(rows.style.minHeight), need)}px`;
+  };
+  const hold = (by: number) => {
+    const page = body.current;
+    const rows = list.current;
+    if (page && rows) rows.style.minHeight = `${Math.max(0, Math.ceil(floor(page) - rows.getBoundingClientRect().top + by))}px`;
+  };
+  const put = (at: Element, y: number, pinned: boolean) => {
+    const page = body.current;
+    if (!page) return;
+    const by = at.getBoundingClientRect().top - y;
+    pinnedTo.current = pinned ? at : null;
+    if (pinned) hold(by);
+    else letGo();
+    page.scrollTop += by;
+    trim();
+  };
+  const inView = (at: Element) => {
+    const area = body.current?.getBoundingClientRect();
     const spot = at.getBoundingClientRect();
-    if (spot.top < area.top) page.scrollTop -= Math.ceil(area.top - spot.top);
-    else if (spot.bottom > area.bottom) page.scrollTop += Math.ceil(spot.bottom - area.bottom);
+    return !!area && spot.bottom > spot.top && spot.top >= area.top - 1 && spot.bottom <= area.bottom + 1;
+  };
+  const wholeAt = (at: Element, y: number) => {
+    const area = body.current?.getBoundingClientRect();
+    const spot = at.getBoundingClientRect();
+    return area ? Math.max(area.top, Math.min(y, area.bottom - (spot.bottom - spot.top))) : y;
   };
   useLayoutEffect(toTop, [finding, searching]);
   useLayoutEffect(() => {
-    if (folding.current?.hasAttribute('aria-expanded')) showWhole(folding.current);
+    const at = folding.current;
     folding.current = null;
+    if (at?.isConnected && at.hasAttribute('aria-expanded')) put(at, wholeAt(at, at.getBoundingClientRect().top), true);
   }, [folds]);
   useLayoutEffect(() => {
-    if (!shown && held.current) toTop();
-  }, [shown]);
+    if (pinnedTo.current && !inView(pinnedTo.current)) letGo();
+  }, [people, groups]);
+  useLayoutEffect(() => {
+    if (chatting && !finding) letGo();
+  }, [chatting, finding]);
+  useLayoutEffect(() => {
+    if (open) return;
+    const reset = () => (held.current ? toTop() : letGo());
+    if (!shown) reset();
+    return reset;
+  }, [open, shown]);
   useEffect(() => {
     if (open) return;
     if (!shown) setSearchQuery('');
@@ -197,15 +244,13 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
     if (!page || !rows) return;
     const at = tapped.current;
     const keep = at !== null || page.scrollTop > 0;
-    const was = rows.getBoundingClientRect().top;
-    const area = page.getBoundingClientRect();
-    const spot = at?.getBoundingClientRect();
-    const seen = !!spot && spot.top >= area.top - 1 && spot.bottom <= area.bottom + 1;
+    const seen = at && inView(at) ? at : null;
+    const y = (seen ?? rows).getBoundingClientRect().top;
     flushSync(() => setTyping(false));
     if (!keep) return;
     held.current = true;
-    page.scrollTop += rows.getBoundingClientRect().top - was;
-    if (seen) showWhole(at);
+    if (seen) put(seen, wholeAt(seen, y), seen.hasAttribute('aria-expanded'));
+    else put(rows, y, false);
   };
   const leave = () => {
     window.clearTimeout(leaving.current);
@@ -231,9 +276,12 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
       <div
         ref={body}
         id="account-page"
+        onScroll={trim}
         onClickCapture={(e) => {
           const at = e.target instanceof Element ? e.target.closest('#friends button, #friends a') : null;
-          if (at) tapped.current = folding.current = at;
+          if (!at) return;
+          tapped.current = folding.current = at;
+          if (!searching && (finding || at.hasAttribute('aria-expanded'))) hold(0);
         }}
         className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
