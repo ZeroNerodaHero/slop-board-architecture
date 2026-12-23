@@ -11,6 +11,7 @@ pub(crate) const KEEP_PER_LINE: usize = 500;
 pub(crate) const KEEP_PER_BOX: usize = 20_000;
 pub(crate) const KEEP_MS: i64 = 7 * 86_400_000;
 pub(crate) const PULL_PER_ROUND: usize = 24;
+const AHEAD_MS: i64 = 5 * 60_000;
 
 #[derive(Serialize, Deserialize, Default, Debug)]
 #[serde(default)]
@@ -37,10 +38,12 @@ impl Log {
         let b = self.boxes.entry(target.to_owned()).or_default();
         b.since.get_or_insert(now_ms);
         let line = b.lines.entry(key.to_owned()).or_default();
+        let last = now_ms + AHEAD_MS;
+        line.retain(|f| f.at <= last);
         let newest = line.back().map(|f| f.at);
         let mut fresh: Vec<&Fault> = fetched
             .iter()
-            .filter(|f| f.at > now_ms - KEEP_MS)
+            .filter(|f| f.at > now_ms - KEEP_MS && f.at <= last)
             .filter(|f| match newest {
                 None => true,
                 Some(n) => f.at > n || (f.at == n && !line.iter().rev().take_while(|x| x.at == n).any(|x| x == *f)),
@@ -163,6 +166,23 @@ mod tests {
         log.merge("box", "k", &(0..100).map(|i| f(NOW - 1000 + i, "old")).collect::<Vec<_>>(), NOW);
         log.merge("box", "k", &[f(NOW - 5, "after restart")], NOW);
         assert_eq!(log.answer("box", "k", 0)["kept"], 101);
+    }
+
+    #[test]
+    fn a_time_from_a_fast_clock_does_not_hide_later_errors() {
+        let mut log = Log::default();
+        assert_eq!(log.merge("box", "k", &[f(NOW - 5, "a"), f(NOW + 3_600_000, "ahead")], NOW), 1);
+        assert_eq!(log.merge("box", "k", &[f(NOW + 10_000, "b")], NOW + 15_000), 1);
+        assert_eq!(log.answer("box", "k", 0)["kept"], 2);
+    }
+
+    #[test]
+    fn a_kept_time_from_a_fast_clock_goes_at_the_next_merge() {
+        let mut log = Log::default();
+        log.merge("box", "k", &[f(NOW + 3_600_000, "ahead")], NOW + 3_600_000);
+        assert_eq!(log.merge("box", "k", &[f(NOW - 5, "real")], NOW), 1);
+        let a = log.answer("box", "k", 0);
+        assert_eq!((a["kept"].as_u64(), a["rows"][0]["msg"].as_str()), (Some(1), Some("real")));
     }
 
     #[test]
