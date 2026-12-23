@@ -1,6 +1,6 @@
 import type { Channel, GroupMember, GroupRole, GroupRoom } from '@/infra/api';
 import type { GroupChange } from '@/infra/frames';
-import { memberOrder, sortMembers } from '@/infra/member-list';
+import { orderOf, sortMembers } from '@/infra/member-list';
 import { replayVoice, withoutVoice, withVoiceChange } from '@/infra/voice-facts';
 
 type Me = string | null;
@@ -32,10 +32,14 @@ export function withAbout(room: GroupRoom, channel: string, about: string): Grou
   return { ...room, channels: channels.map((c) => (c.name === channel ? { ...c, about } : c)) };
 }
 
-function withinLoaded(room: GroupRoom, roster: GroupMember[], member: GroupMember): boolean {
+function withinLoaded(room: GroupRoom, member: GroupMember): boolean {
   if (!room.roster_next) return true;
-  const last = roster[roster.length - 1];
-  return !last || memberOrder(room.member_order)(member, last) < 0;
+  const [owner, micros, name = ''] = room.roster_next.split('.');
+  if (member.owner !== (owner === '1')) return member.owner;
+  const order = orderOf(room.member_order);
+  if (order === 'name') return member.name <= name;
+  const later = (member.joined ?? 0) - Math.round(Number(micros) / 1e6);
+  return order === 'newest' ? later >= 0 : later <= 0;
 }
 
 function withHolder(holders: GroupRoom['holders'], who: string, keeps: (id: string) => boolean, add?: string): GroupRoom['holders'] {
@@ -58,7 +62,7 @@ export function withGroupChange(room: GroupRoom, change: GroupChange, me: Me): G
     case 'joined': {
       if (isMe(change.who, me)) return room;
       const came: GroupMember = { name: change.who, owner: false, avatar: change.avatar, joined: change.joined, roles: [] };
-      const adds = room.roster && !room.roster.some((m) => m.name === change.who) && withinLoaded(room, room.roster, came);
+      const adds = room.roster && !room.roster.some((m) => m.name === change.who) && withinLoaded(room, came);
       return { ...room, members: change.members, roster: adds ? sortMembers([...room.roster!, came], room.member_order) : room.roster };
     }
     case 'left':
@@ -157,7 +161,7 @@ export function withGroupChange(room: GroupRoom, change: GroupChange, me: Me): G
       const row = room.roster.find((m) => m.name === change.who);
       const others = room.roster.filter((m) => m.name !== change.who);
       const moved = row ? { ...row, owner: change.owner } : null;
-      const roster = moved && withinLoaded(room, others, moved) ? [...others, moved] : others;
+      const roster = moved && withinLoaded(room, moved) ? [...others, moved] : others;
       return { ...room, roster: sortMembers(roster, room.member_order) };
     }
     case 'owner_role':
