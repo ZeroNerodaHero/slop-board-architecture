@@ -204,16 +204,19 @@ cache, on a task of its own. Returns at once.
 
 ## `api/src/db_pool.rs`
 
-Every pool of database connections starts here, so a connection always goes back to its pool clean. The admin and blog
+Every pool of database connections starts here, so a connection is always clean when it is taken. The admin and blog
 apis have the same file. A new pool is made with `db_pool::options()`; the test `every_pool_is_made_here` fails on one that
-is not.
+is not. It also fails on `try_acquire` and `try_begin`, which hand out a connection without the check, on other
+hooks around taking a connection or giving it back, and on a `begin_with` it does not know: a first statement may
+set a limit but takes no lock and reads no row.
 
-`pub(crate) fn options`: The pool settings to build on. On its way back, before anyone else can have it, each
-connection is asked by the server's own word whether anything is still open on it.
+`pub(crate) fn options`: The pool settings to build on. Each connection is checked once, when it is taken: the server
+says whether anything is still open on it. This stands in for sqlx's own ping there (`test_before_acquire`), so the check
+adds no round trip.
 
 `async fn leave_clean`: One round trip, which sqlx neither logs nor counts. Nothing open: `begin_with` answers `BeginFailed`
-and the connection goes back as it is. Something open: it is rolled back, never committed. No good answer: the
-connection is closed and the pool opens a new one when it needs it.
+and the connection is used as it is. Something open: it is rolled back, never committed. No good answer: the
+connection is closed and the pool opens a new one.
 
 ## `api/src/debug.rs`
 
