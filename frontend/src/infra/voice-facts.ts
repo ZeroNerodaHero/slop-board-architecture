@@ -41,7 +41,14 @@ export function withVoiceChange(room: GroupRoom, change: GroupChange): GroupRoom
 }
 
 export function replaysOnLoad(change: GroupChange): boolean {
-  return change.what === 'voice' || change.what === 'voice_left' || change.what === 'voice_mute' || change.what === 'channel_renamed';
+  return (
+    change.what === 'voice' ||
+    change.what === 'voice_left' ||
+    change.what === 'voice_mute' ||
+    change.what === 'channel' ||
+    change.what === 'channel_renamed' ||
+    change.what === 'unchannel'
+  );
 }
 
 function nameNow(room: GroupRoom, channel: string, later: GroupChange[]): string {
