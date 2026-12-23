@@ -56,10 +56,10 @@ let answers: (() => void)[] | null = null;
 const marks = new WeakMap<Doc, string>();
 const version = () => {
   const now = draft ?? live;
-  if (!marks.has(now)) marks.set(now, `server${++made}`);
+  if (!marks.has(now)) marks.set(now, `fromserver${++made}`);
   return marks.get(now)!;
 };
-const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null && JSON.stringify(draft) !== JSON.stringify(live), ...(stamps ? { version: version() } : {}) });
+const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null && JSON.stringify(draft) !== JSON.stringify(live), ...(stamps ? { version: version(), owner: cookie.id } : {}) });
 
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const method = init?.method ?? 'GET';
@@ -71,12 +71,17 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
     return says(null);
   }
   if (!url.startsWith('/api/users/')) return says({});
+  const okS = (x: string) => /^[A-Za-z0-9-]{8,64}$/.test(x);
+  if (stamps && body && ((body.stamp !== undefined && !okS(body.stamp)) || (body.over && (body.over.length > 64)))) throw new Error('BAD STAMP');
   calls.push({ method, url, keepalive: init?.keepalive === true, blocks: idsOf(body) ?? [] });
   if (url.endsWith('/publish')) {
     if (publish === 'fail') return says({ error: 'no' }, 500);
-    live = draft ?? live;
+    if (stamps && body?.stamp && body.stamp === version()) return draftSays();
+    if (stamps && body?.over && !body.over.includes(version())) { return says({ error: 'the draft changed since', code: 'draft_moved', version: version(), age }, 409); }
+    live = body?.blocks ? { cols: body.cols, blocks: body.blocks } : { ...(draft ?? live) };
     draft = null;
-    return says({ ...pageOf(live), changed: false, ...(stamps ? { version: version() } : {}) });
+    if (stamps) marks.set(live, body?.stamp ?? `fromserver${++made}`);
+    return draftSays();
   }
   if (url.endsWith('/draft')) {
     const answer = draftSays();
@@ -320,6 +325,93 @@ test('uploads that end together all land in the newer draft', async () => {
   assert.deepEqual(idsOf(draft), ['a:1', 'b:2', 'c:3', 'newer']);
 });
 
+test('a picture that lands in an open editor does not go over what was saved after it was picked', { skip: !stamped }, async () => {
+  for (const typed of [false, true]) {
+    draft = null;
+    const e = await (await openTab()).edit();
+    const up = uploading(e.desk, 'a');
+    await wait(3);
+    if (typed) e.set(false, 'a', 'mine');
+    await wait(5);
+    draft = doc('a', 'phone');
+    age = 0;
+    up.end(9);
+    await up.done;
+    await e.desk.flush(true).catch(() => undefined);
+    await settle();
+    assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'phone'], true]);
+    const later = uploading(e.desk, 'a');
+    age = 60_000;
+    later.end(10);
+    await later.done;
+    await wait(800);
+    await settle();
+    assert.deepEqual([idsOf(draft), e.desk.unsaved], [typed ? ['a:10', 'mine'] : ['a:10'], false]);
+  }
+});
+
+test('a picture picked after another device saved is saved in an editor opened with a kept edit', { skip: !stamped }, async () => {
+  const first = await (await openTab()).edit();
+  save = 'cut';
+  first.set(true, 'a', 'mine');
+  await wait(5);
+  await settle();
+  save = 'ok';
+  const e = await (await openTab()).edit();
+  await settle();
+  assert.deepEqual([idsOf(draft), keptIds()], [['a', 'mine'], []]);
+  draft = doc('a', 'phone');
+  const wrote = Date.now();
+  await wait(150);
+  const up = uploading(e.desk, 'a');
+  await wait(20);
+  age = Date.now() - wrote - 5;
+  up.end(9);
+  await up.done;
+  await wait(20);
+  await settle();
+  assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a:9', 'mine'], false]);
+});
+
+test('a picture that lands leaves the newer kept edit of another tab on the device', { skip: !stamped }, async () => {
+  const e = await (await openTab()).edit();
+  const up = uploading(e.desk, 'a');
+  await wait(3);
+  const other = await (await openTab()).edit();
+  save = 'cut';
+  other.set(true, 'a', 'newer');
+  await wait(5);
+  await settle();
+  up.end(7);
+  await up.done;
+  await wait(5);
+  await settle();
+  assert.deepEqual(keptIds().map(([, ids]) => ids), [['a', 'newer']]);
+});
+
+test('a picture that lands does not bring back what another tab discarded', { skip: !stamped }, async () => {
+  const e = await (await openTab()).edit();
+  const up = uploading(e.desk, 'a');
+  save = 'cut';
+  e.set(true, 'a', 'mine');
+  await wait(5);
+  await settle();
+  save = 'ok';
+  const other = await (await openTab()).edit();
+  await wait(5);
+  await settle();
+  assert.deepEqual(idsOf(draft), ['a', 'mine']);
+  await wait(3);
+  other.set(true, 'a');
+  await wait(5);
+  await settle();
+  up.end(7);
+  await up.done;
+  await wait(800);
+  await settle();
+  assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a'], true]);
+});
+
 for (const first of ['an edit', 'another picture']) {
   test(`a picture waiting behind ${first} whose answer is slow never goes over a newer draft`, async () => {
     live = doc('a', 'b');
@@ -334,8 +426,9 @@ for (const first of ['an edit', 'another picture']) {
     if (first === 'another picture') a.end(1);
     await settle();
     assert.equal(slow.length, 1);
+    await wait(20);
     draft = { cols: 16, blocks: [...draft!.blocks, block('phone')] };
-    age = 60_000;
+    age = 5;
     b.end(2);
     await settle();
     answers = null;
@@ -451,7 +544,7 @@ test('a picture whose save failed after leaving is back on the next visit', asyn
   up.end(77);
   await up.done;
   save = 'ok';
-  assert.deepEqual(keptIds(), [['about-edit:id-ann:2', ['a:77']]]);
+  assert.deepEqual(keptIds(), [['about-edit:id-ann:3', ['a:77']]]);
   await (await openTab()).edit();
   await settle();
   assert.deepEqual(idsOf(draft), ['a:77']);

@@ -172,6 +172,7 @@ export function AboutEditor({
   const finger = usePressGuard();
   const failedPress = finger.setFailed;
   const [asking, setAsking] = useState(false);
+  const failed = useRef(desk.unsaved);
   const [wiping, setWiping] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [resizing, setResizing] = useState(false);
@@ -286,6 +287,8 @@ export function AboutEditor({
           setSteps({ back: desk.past.length, ahead: desk.future.length });
           setChanged(desk.changed);
           setUnsaved(desk.unsaved);
+          if (desk.unsaved && !failed.current) setStatus('');
+          failed.current = desk.unsaved;
           setSending(desk.sending);
           setPublishing(desk.finishing);
         },
@@ -302,6 +305,7 @@ export function AboutEditor({
   const apply = (next: AboutBlock[], nextCols = latestCols.current) => {
     const now = saveNow.current;
     saveNow.current = false;
+    if (desk.unsaved) setStatus('');
     desk.edit(next, nextCols, now);
   };
 
@@ -508,6 +512,7 @@ export function AboutEditor({
   }, [name]);
   const retry = () => {
     if (sending) return;
+    setStatus('');
     void flush().catch(() => undefined);
   };
 
@@ -1567,7 +1572,8 @@ export function AboutEditor({
   );
   const retrying = bar !== null && unsaved;
   const off = !unsaved && !publishing && finger.held;
-  const sayNow = unsaved ? NOT_SAVED : status || (changed ? 'draft' : '');
+  const unpublished = status.startsWith(NOT_PUBLISHED);
+  const sayNow = unsaved && !unpublished ? NOT_SAVED : status || (changed ? 'draft' : '');
   const retryButton = unsaved && (
     <Button id="about-retry-save" size="sm" className={act} onClick={retry}>
       retry
@@ -1670,7 +1676,7 @@ export function AboutEditor({
   );
   const quiet = sayNow === 'draft' || !sayNow;
   const apart = tight || shape === 'bubble';
-  const reason = apart && sayNow.startsWith(NOT_PUBLISHED) ? sayNow.slice(NOT_PUBLISHED.length) : '';
+  const reason = apart && unpublished ? sayNow.slice(NOT_PUBLISHED.length) : '';
   const barNote = (
     <>
       {(quiet || unsaved) && sending && (
@@ -1679,7 +1685,7 @@ export function AboutEditor({
         </span>
       )}
       <Tooltip content={quiet || (unsaved && sending) ? null : sayNow}>
-        <span id="about-draft" role="status" className={quiet || (unsaved && sending) ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', unsaved ? 'shrink-0' : cn('grow basis-[92.5px]', reason && (tight ? 'flex' : 'max-[775px]:flex')))}>
+        <span id="about-draft" role="status" className={quiet || (unsaved && sending) ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', unsaved && !unpublished ? 'shrink-0' : cn('grow basis-[92.5px]', reason && (tight ? 'flex' : 'max-[775px]:flex')))}>
           {reason ? (
             <>
               <span className="shrink-0">{NOT_PUBLISHED}</span>
