@@ -817,7 +817,7 @@ enum RunError {
 
 pub(crate) const BUSY: &str = "runner is busy with an earlier run";
 pub(crate) const UNREACHABLE: &str = "runner is unreachable";
-const REFUSED: &str = "runner refused";
+pub(crate) const REFUSED: &str = "runner refused";
 const TIMED_OUT: &str = "timed out, may still finish";
 
 fn left_from(main: Option<&Current>, pages: Option<&str>) -> Option<Vec<String>> {
