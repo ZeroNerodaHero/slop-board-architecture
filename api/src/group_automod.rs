@@ -342,6 +342,7 @@ pub(crate) async fn punish(db: &sqlx::PgPool, redis: &crate::timings::Redis, gro
     match out {
         Verdict::Banned => {
             if crate::group_mod::put_ban(db, redis, group, (user, &name), None, "automod").await? {
+                crate::voice::ask_drop(&mut redis.clone(), group, user).await;
                 log::info!("automod banned {name} from {group} after {count} warns");
             } else {
                 log::info!("automod spared {name} in {group}: they own it now");
@@ -349,6 +350,7 @@ pub(crate) async fn punish(db: &sqlx::PgPool, redis: &crate::timings::Redis, gro
         }
         Verdict::TimedOut(_) => {
             crate::group_mod::time_out(db, redis, group, (user, &name), i64::from(st.timeout_seconds), None, &format!("automod: {count} warns")).await?;
+            crate::voice::ask_drop(&mut redis.clone(), group, user).await;
             log::info!("automod timed {name} out of {group} after {count} warns");
         }
         Verdict::Warned { .. } => {}

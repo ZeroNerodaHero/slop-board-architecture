@@ -28,6 +28,10 @@ const OLD_SERVERS_KEY: &str = "voice:servers";
 const ORDER_TRIES: usize = 3;
 const ORDER_BACKOFF: [u64; 2] = [200, 500];
 const NO_ANSWER: &str = "voice server did not answer";
+const DROPS: &str = "voice::drops";
+const DROPS_KEEP: isize = 1000;
+const DROPS_TTL_SECS: i64 = 3600;
+const DROPS_POP_SECS: f64 = 5.0;
 
 const TAKE: &str = r"
 local v = redis.call('HGET', KEYS[1], ARGV[1])
@@ -751,6 +755,69 @@ pub(crate) async fn drop_from_voice(s: &AppState, server: &str, user: Uuid) {
     if let Err(e) = leave(s, server, user, Take::Any).await {
         log::warn!("voice drop {server}: {}", e.message());
     }
+}
+
+#[derive(Serialize, Deserialize)]
+struct DropAsk {
+    server: String,
+    user: Uuid,
+    at: i64,
+}
+
+pub(crate) async fn ask_drop(redis: &mut crate::timings::Redis, server: &str, user: Uuid) {
+    let raw = json!(DropAsk { server: server.to_owned(), user, at: now_ms() }).to_string();
+    let asked: Result<(), redis::RedisError> =
+        redis::pipe().lpush(DROPS, raw).ignore().ltrim(DROPS, 0, DROPS_KEEP - 1).ignore().expire(DROPS, DROPS_TTL_SECS).ignore().query_async(redis).await;
+    if let Err(e) = asked {
+        log::warn!("voice drop {server}: {user} stays in voice: {e}");
+    }
+}
+
+pub(crate) async fn hear_drops(s: AppState, redis_url: String) {
+    if secret().is_none() {
+        return;
+    }
+    let client = match redis::Client::open(redis_url.as_str()) {
+        Ok(client) => client,
+        Err(e) => {
+            log::warn!("voice drops: bad REDIS_URL: {e}");
+            return;
+        }
+    };
+    let config = crate::socket::blocking_config((DROPS_POP_SECS * 1000.0) as usize);
+    let queue = crate::slots::key(DROPS);
+    loop {
+        match client.get_multiplexed_async_connection_with_config(&config).await {
+            Ok(mut con) => loop {
+                let popped: Result<Option<(String, String)>, redis::RedisError> = redis::cmd("BRPOP").arg(queue.as_ref()).arg(DROPS_POP_SECS).query_async(&mut con).await;
+                match popped {
+                    Ok(Some((_, raw))) => drop_asked(&s, &raw).await,
+                    Ok(None) => {}
+                    Err(e) => {
+                        log::warn!("voice drops: {e}");
+                        break;
+                    }
+                }
+            },
+            Err(e) => log::warn!("voice drops: redis: {e}"),
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
+async fn drop_asked(s: &AppState, raw: &str) {
+    let Ok(DropAsk { server, user, at }) = serde_json::from_str::<DropAsk>(raw) else { return };
+    if came_back(s, &server, user, at).await {
+        log::info!("voice drop {server}: {user} was let back in since, their seat stays");
+        return;
+    }
+    drop_from_voice(s, &server, user).await;
+}
+
+async fn came_back(s: &AppState, server: &str, user: Uuid, at: i64) -> bool {
+    let field: Result<Option<String>, redis::RedisError> = redis::cmd("HGET").arg(voice_key(server)).arg(user.to_string()).query_async(&mut s.redis.clone()).await;
+    let Some(seated) = field.ok().flatten().and_then(|f| serde_json::from_str::<Seated>(&f).ok()) else { return false };
+    seated.since > at && may_talk(s, user, server, &seated.channel).await.is_ok()
 }
 
 #[derive(Deserialize)]
@@ -1908,5 +1975,105 @@ mod tests {
         let mut f = HashMap::new();
         f.insert(Uuid::from_u128(2).to_string(), field);
         assert_eq!(others_in(&f, "lounge", Uuid::from_u128(1)), 1);
+    }
+
+    async fn sit(s: &AppState, group: &str, user: Uuid, since: i64) {
+        let seated = Seated { name: "sat".into(), channel: "lounge".into(), seat: 0, since, beat: since, session: 0, id: None };
+        let () = redis::pipe()
+            .cmd("HSET")
+            .arg(voice_key(group))
+            .arg(user.to_string())
+            .arg(json!(seated).to_string())
+            .ignore()
+            .cmd("SET")
+            .arg(voiceof_key(user))
+            .arg(format!("{group}/lounge"))
+            .ignore()
+            .query_async(&mut s.redis.clone())
+            .await
+            .unwrap();
+    }
+
+    async fn stands(s: &AppState, group: &str, user: Uuid) -> bool {
+        for _ in 0..60 {
+            if !has_seat(s, group, user).await {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_word_filters_timeout_and_ban_end_the_call_and_a_later_seat_stays() {
+        use crate::auth::tests::{row, test_db};
+        use crate::automod::{Banned, Matcher, Mode, Settings};
+        use std::sync::{Arc, Mutex};
+
+        assert!(secret().is_some(), "VOICE_SECRET: any words");
+        let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let told = heard.clone();
+        let listener = tokio::net::TcpListener::bind(voice_url().trim_start_matches("http://")).await.expect("VOICE_URL: a free local address, this test answers there");
+        let app = Router::new().route(
+            "/internal/voice",
+            post(move |Json(order): Json<Value>| async move {
+                told.lock().unwrap().push(order);
+                Json(json!({ "seats": 1 }))
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let db = test_db().await;
+        let s = crate::test_state(db.clone(), crate::shield::Config::default()).await;
+        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+        tokio::spawn(hear_drops(s.clone(), url));
+
+        let group = format!("fv{}", rand::random::<u32>());
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'FV', '#5865f2')").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, kind) VALUES ($1, 'lounge', 'voice')").bind(&group).execute(&db).await.unwrap();
+        let mut people = Vec::new();
+        for who in ["owner", "warned", "timed", "banned"] {
+            let name = format!("{group}-{who}");
+            let id = row(&db, &name, None).await;
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, $4)").bind(&name).bind(&group).bind(id).bind(who == "owner").execute(&db).await.unwrap();
+            sit(&s, &group, id, now_ms() - 1000).await;
+            people.push(id);
+        }
+        let [owner, warned, timed, banned] = people[..] else { unreachable!() };
+        let filter = |warns_before_timeout, warns_before_ban| {
+            let st = Settings { mode: Mode::Block, warns_before_timeout, window_minutes: 10, timeout_seconds: 60, warns_before_ban };
+            Matcher::new(&[Banned { word: "badword".into(), normalized: "badword".into() }], st, 1)
+        };
+        let punish = |user, matcher| {
+            let (s, group) = (s.clone(), group.clone());
+            async move { crate::group_automod::punish(&s.db, &s.redis, &group, user, &matcher, "badword").await.unwrap() }
+        };
+
+        punish(warned, filter(3, 0)).await;
+        punish(owner, filter(0, 1)).await;
+        punish(timed, filter(1, 0)).await;
+        assert!(stands(&s, &group, timed).await, "timed out by the filter, still in voice");
+        punish(banned, filter(0, 1)).await;
+        assert!(stands(&s, &group, banned).await, "banned by the filter, still in voice");
+        assert!(has_seat(&s, &group, warned).await, "a warn ends no call");
+        assert!(has_seat(&s, &group, owner).await, "an owner the filter spares keeps their seat");
+        assert_eq!(*heard.lock().unwrap(), [order_body(Order::Disconnect, timed, &group, None), order_body(Order::Disconnect, banned, &group, None)]);
+
+        let old = json!(DropAsk { server: group.clone(), user: timed, at: now_ms() - 5000 }).to_string();
+        sit(&s, &group, timed, now_ms()).await;
+        drop_asked(&s, &old).await;
+        assert!(!has_seat(&s, &group, timed).await, "a seat taken while the timeout runs goes");
+        sqlx::query("DELETE FROM timeouts WHERE group_name = $1").bind(&group).execute(&db).await.unwrap();
+        sit(&s, &group, timed, now_ms()).await;
+        drop_asked(&s, &old).await;
+        assert!(has_seat(&s, &group, timed).await, "a seat taken after the timeout ended stays");
+
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&people).execute(&db).await.unwrap();
+        for user in people {
+            let _: i64 = redis::cmd("DEL").arg(voiceof_key(user)).query_async(&mut s.redis.clone()).await.unwrap();
+        }
+        let _: i64 = redis::cmd("DEL").arg(voice_key(&group)).query_async(&mut s.redis.clone()).await.unwrap();
     }
 }

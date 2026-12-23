@@ -750,6 +750,7 @@ async fn run_role() {
     log::info!("api on {addr}");
     timings::serve();
     tokio::spawn(voice::sweep(state.clone()));
+    tokio::spawn(voice::hear_drops(state.clone(), redis_url.clone()));
     tokio::spawn(shield_media::sweep(state.clone()));
     tokio::spawn(ip_bans::sweep(state.clone()));
     tokio::spawn(boards::sweep_asks(state.clone()));
