@@ -345,13 +345,125 @@ docker makes it as root on the first start, stats runs, and the script cannot wr
 delete the folder and make it again while stats runs: the container keeps the deleted one until it is recreated.
 `test/fleet/backup-status-test.sh` checks the script and the mount.
 
-Restore on a fresh node:
+### restore on a fresh node
+
+**Stop and read this first.** These steps replace everything the node holds: accounts, posts, pictures, blog. They are only for a
+fresh node that has nothing worth keeping, and only with the owner's own yes. On a node that still has its data they
+take the site's data away. If you are not sure which one you have, step 2 shows it.
+
+Run them from top to bottom, on the edge in one terminal unless a step says "on the node". When a step fails or shows something
+else than it says here, stop there. The site is down until step 6. Until the end, nobody deploys to the node or touches it from
+the fleet page. `test/edge/restore-steps-test.sh` runs steps 1, 5 and 8 as they stand here against a real storage in CI.
+
+1. Pick the last backup from before the loss, by its date, and put the date in `day`. Do not take `latest` on trust: once
+   the fresh node runs, the next night makes `latest` a copy of the empty node. The second line keeps the backup from being
+   removed after 14 days (it takes no room), and the last ones read the pictures' archive to its very end.
+
+```
+day=<date>
+cd /srv/backups && [ -s "$day/nodentity.dump" ] && mkdir -p "keep-$day" && { cp -alf "$day/." "keep-$day/" 2>/dev/null; diff -r "$day" "keep-$day"; } && cd "keep-$day" && ls -l
+whole() { gzip -t s3.tar.gz && tar -tzf s3.tar.gz >/dev/null && [ "$(gunzip -c s3.tar.gz | tail -c 1024 | tr -d '\0' | wc -c)" -eq 0 ]; }
+tar -tzvf s3.tar.gz | grep -E '/filerldb2/$|\.dat$'
+whole && echo "the archive is complete, it needs $(gunzip -c s3.tar.gz | wc -c) bytes on the node"
+```
+
+   There must be `nodentity.dump`, `debug.dump`, `blog.dump`, `s3.tar.gz` and `admin-audit.tar.gz` (older backups have no
+   admin log: skip step 7). It must say `the archive is complete` and list `filerldb2/`, a `nodentity_<n>.dat` and a
+   `blog_<n>.dat`, none of them 0 bytes. If not, take an older backup.
+   When you come back later and the backup itself is gone, use `day=keep-<date>`.
+
+2. Start the fresh node with the "first start" command under "deploy" below. The lost node still holds the three primary locks,
+   so before the fresh one is paired (`docs/fleet.md`), release `database`, `redis` and `s3` here, each with
+   `sudo slop-fleet-hub primary release <kind> <lost node>`. Then look at what the node holds:
+
+```
+ssh thinkpad 'hostname; sudo docker exec database psql -U nodentity -d nodentity -tAc "SELECT count(*) FROM users"'
+ssh thinkpad 'echo "fs.verify /buckets" | sudo docker exec -i s3 weed shell | tail -n 1; sudo docker exec s3 df -h /data'
+```
+
+   The name must be the fresh node's. The accounts, and the files in `verified <n> files`, must be 0 or close to it: if one is
+   not, this node has data, so stop and ask the owner. `/data` needs more room than the archive.
+
+3. On the node, from the repo: make what the backup needs, then stop everything that writes. The api made its tables and the
+   `debug` database when it started. `blog` makes the `blog` database and role (`scripts/blog.sh`), `admin` makes the roles
+   `admin_ro` and `admin_rw` and the admin log's volume. Both need the node's `.env`, which is not in the backup. An api that
+   writes during step 4 costs tables their keys, so none may run, a preview slot's neither.
+
+```
+./scripts/deploy.sh blog
+./scripts/deploy.sh admin
+sudo ./scripts/slop-node --services database,redis,s3 --allow-primary
+sudo docker stop blog-api admin-api
+```
+
+4. The databases, from the edge again.
 
 ```
 cat nodentity.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d nodentity --clean --if-exists'
-cat s3.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i s3 tar -C /data -xf -'
+cat debug.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d debug --clean --if-exists'
+cat blog.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d blog --clean --if-exists'
+```
+
+   When the node runs a newer version than the backup, `cannot drop`, `already exists` and `multiple primary keys` do no harm.
+   Any other error means stop. After a dropped connection, run that line again: only then is `COPY failed` with `duplicate key`
+   fine too, those rows were already in.
+
+5. The pictures. The storage has to be stopped and its `/data` empty before the archive goes in: a running one keeps its own
+   list of files and does not see the restored ones, and its own volumes next to the restored ones make pictures come and go
+   with each restart. Paste the whole block. It checks the archive again, stops the storage, moves what is in `/data` to
+   `/data/before-restore-<time>` (nothing is deleted), unpacks, and starts the storage. A part that fails ends it there: fix
+   the cause and run the whole block again. Only `the pictures are in` means it worked.
+
+```
+aside="before-restore-$(date +%Y%m%d-%H%M%S)"
+stopped() { [ "$(ssh thinkpad 'sudo docker inspect -f "{{.State.Running}}" s3')" = false ]; }
+whole &&
+  ssh thinkpad 'sudo docker stop s3' &&
+  stopped &&
+  ssh thinkpad "sudo docker run --rm --volumes-from s3 --entrypoint sh chrislusf/seaweedfs:4.48 -c 'mkdir /data/$aside && find /data -mindepth 1 -maxdepth 1 ! -name before-restore-\* -exec mv {} /data/$aside/ \; && ! find /data -mindepth 1 -maxdepth 1 ! -name before-restore-\* | grep -q .'" &&
+  cat s3.tar.gz | ssh thinkpad 'sudo docker run --rm -i --volumes-from s3 --entrypoint tar chrislusf/seaweedfs:4.48 -C /data -xzf -' &&
+  stopped &&
+  ssh thinkpad 'sudo docker start s3' &&
+  echo "the pictures are in"
+```
+
+6. On the node, start the apps again. The api brings a backup from an older version up to the running one. When `admin role`
+   says something does not exist, the api is not done yet: run it again.
+
+```
+sudo ./scripts/slop-node --services api,chat,events,database,redis,s3 --allow-primary --replicas api=3 --start
+sudo docker start blog-api admin-api
+./scripts/deploy.sh admin role
+```
+
+7. The admin log, from the edge.
+
+```
 cat admin-audit.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i admin-api tar -C /var/lib/admin-audit -xf -'
 ```
+
+8. Read pictures back from the storage itself. `/api/health` says `s3: true` even when every picture is gone, and a page can
+   show a picture from a cache.
+
+```
+ssh thinkpad 'echo "fs.verify /buckets" | sudo docker exec -i s3 weed shell | tail -n 1'
+ssh thinkpad 'sudo docker exec -i s3 sh' <<'SH'
+for b in nodentity blog; do
+  echo "$b:"
+  echo "fs.verify -v /buckets/$b" | weed shell | sed -n 's/^file: \(.*\) needles.*/\1/p' | tail -n 3 |
+    while read -r f; do echo "$f $(wget -q -O - "http://127.0.0.1:8888$f" | wc -c) bytes"; done
+done
+SH
+```
+
+   The first line must say `error 0 files` and more than `verified 0 files`. Both `nodentity:` and `blog:` must list pictures,
+   none with 0 bytes. An empty list means the pictures are not there. Then open a thread with a picture and a blog post with a
+   picture.
+
+The `before-restore-<time>` folders stay in `/data`, and go into every later backup, until the owner says they can go. The first
+holds what the node had. Each repeat of step 5 makes one more, with what a failed unpack left, or the rest of what the node had
+when the move itself failed. To go back, stop `s3`, move the restored files out of `/data`, move the contents of the first folder back
+into it, and start `s3`.
 
 ## slots
 
