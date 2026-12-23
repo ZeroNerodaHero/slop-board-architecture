@@ -70,19 +70,24 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     return `followers 1, following true; joined just now`;
   });
 
-  await step('the list has star with a word; a free name with no row is followable and gets one', async () => {
+  await step('the list has star with a word; a name nobody has is no such user, yet followable', async () => {
     const list = await body(await fan.get('/api/following'));
     const s = find(list, STAR);
     expect(s && typeof s.presence === 'string' && s.verified === true && s.mutual === false, `the list: ${JSON.stringify(list)}`);
-    const before = await body(await anon.get(`/api/users/${FREE}`));
-    expect(before.verified === false && before.followers === 0, `free before: ${JSON.stringify(before)}`);
+    const noSuchUser = async (when) => {
+      const res = await fan.get(`/api/users/${FREE}`);
+      const said = await body(res);
+      expect(res.status() === 404 && said?.error === 'no such user', `a name nobody has, ${when}: ${res.status()} ${JSON.stringify(said)}`);
+    };
+    await noSuchUser('before the follow');
     const f = await fan.post(`/api/users/${FREE}/follow`);
     expect(f.status() === 204, `following a free name got ${f.status()}`);
-    const after = await body(await anon.get(`/api/users/${FREE}`));
-    expect(after.followers === 1, `free after: ${JSON.stringify(after)}`);
-    expect(after.joined_at === null, `a free name says joined_at ${JSON.stringify(after.joined_at)}`);
+    await noSuchUser('after the follow');
+    const hit = find(await body(await fan.get(`/api/search?q=${FREE}`)), FREE);
+    expect(hit && hit.verified === false && hit.following === true, `the search after the follow: ${JSON.stringify(hit)}`);
     const again = await body(await fan.get('/api/following'));
     expect(again.length === 2 && find(again, FREE), `the list now: ${again.map((f) => f.name).join(' ')}`);
+    expect(find(again, FREE).verified === false, `a name nobody has is listed as an account: ${JSON.stringify(find(again, FREE))}`);
     const back = await star.post(`/api/users/${FAN}/follow`);
     expect(back.status() === 204, `star following fan got ${back.status()}`);
     const mutual = find(await body(await fan.get('/api/following')), STAR);
@@ -98,7 +103,7 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     expect(plain && plain.mutual === false, `after star unfollows: ${JSON.stringify(plain)}`);
     const unfriended = await body(await fan.get(`/api/users/${STAR}`));
     expect(unfriended.follows_you === false, `after star unfollows the profile says follows_you ${unfriended.follows_you}`);
-    return `${STAR} is ${s.presence}; ${FREE} has a row and 1 follower; mutual and follows_you flip`;
+    return `${STAR} is ${s.presence}; ${FREE} is no such user and followed; mutual and follows_you flip`;
   });
 
   const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true, args: ARGS });

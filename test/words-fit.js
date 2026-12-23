@@ -110,10 +110,11 @@ const overflowing = (page, sel, long) =>
           expect(view.cols === cols, 'expected ' + cols + ' columns, got ' + view.cols);
           await page.click('#shield-wrote');
           await page.waitForTimeout(500);
-          const ids = await page.$$eval('#shield-setup-dialog form input', (is) => is.map((i) => i.id));
+          const ids = await page.$$eval('#shield-setup-dialog input[id^="shield-confirm-"]', (is) => is.map((i) => i.id));
+          expect(ids.length === 2, 'quick check asks for ' + ids.length + ' words, not 2');
           for (const word of LONG) {
             for (const id of ids) await page.fill('#' + id, word);
-            const over = await page.$$eval('#shield-setup-dialog form input', (is) => is.filter((i) => i.scrollWidth > i.clientWidth).length);
+            const over = await page.$$eval('#shield-setup-dialog input[id^="shield-confirm-"]', (is) => is.filter((i) => i.scrollWidth > i.clientWidth).length);
             expect(!over, 'clipped in quick check: ' + word);
           }
           return LONG.length + ' words, ' + view.cols + ' columns';
