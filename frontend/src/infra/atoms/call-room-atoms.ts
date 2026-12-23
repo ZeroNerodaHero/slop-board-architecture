@@ -1,6 +1,6 @@
 import { atom } from 'jotai';
 
-import { api, type GroupRoom } from '@/infra/api';
+import { api, type Channel, type GroupRoom } from '@/infra/api';
 import { MEMBER_ROW_PX, pageFor, roomAtom } from '@/infra/atoms/room-atoms';
 import { renameCallChannel } from '@/infra/atoms/voice-pip-atoms';
 import { voiceCallAtom, voiceUidsAtom } from '@/infra/atoms/voice-state';
@@ -16,6 +16,7 @@ let held = '';
 let asked = 0;
 let moving = false;
 const loads = new Map<number, GroupChange[]>();
+const CALL_CHANNEL = '\n';
 
 function callServer(): string {
   const call = store.get(voiceCallAtom);
@@ -29,10 +30,14 @@ function onPage(server: string): boolean {
 async function loadCallRoom(server: string): Promise<void> {
   const mine = ++asked;
   const heard: GroupChange[] = [];
+  const { channel } = store.get(voiceCallAtom);
   loads.set(mine, heard);
   try {
     const room = await api.group(server, pageFor(MEMBER_ROW_PX));
-    if (mine === asked && callServer() === server && !onPage(server)) store.set(callRoomAtom, replayVoice(replayChannels(room, heard), heard));
+    if (mine !== asked || callServer() !== server || onPage(server)) return;
+    const now = replayVoice(replayAroundCall(room, heard, channel), heard);
+    store.set(callRoomAtom, now);
+    followCall(now);
   } catch {
     return;
   } finally {
@@ -40,7 +45,21 @@ async function loadCallRoom(server: string): Promise<void> {
   }
 }
 
+function followCall(room: GroupRoom): void {
+  const call = store.get(voiceCallAtom);
+  if (call.phase === 'idle' || call.server !== room.name) return;
+  const mine = callChannel(room);
+  if (mine) {
+    if (mine.name !== call.channel) renameCallChannel(room.name, call.channel, mine.name);
+    return;
+  }
+  const channelUid = room.channels?.find((c) => c.name === call.channel)?.uid;
+  if (channelUid) store.set(voiceCallAtom, { ...call, channelUid });
+}
+
 function sync(): void {
+  const page = store.get(roomAtom);
+  if (page) followCall(page);
   const server = callServer();
   if (held !== server) {
     if (held) releasePresence(groupTopic(held));
@@ -59,13 +78,18 @@ function sync(): void {
   if (server) void loadCallRoom(server);
 }
 
+function callChannel(room: GroupRoom): Channel | undefined {
+  const { channelUid } = store.get(voiceCallAtom);
+  return channelUid ? room.channels?.find((c) => c.uid === channelUid) : undefined;
+}
+
 const has = (room: GroupRoom, channel: string): boolean => (room.channels ?? []).some((c) => c.name === channel);
 
 function renamed(room: GroupRoom, from: string, to: string): GroupRoom {
   return {
     ...room,
     channels: (room.channels ?? []).filter((c) => c.name !== to).map((c) => (c.name === from ? { ...c, name: to } : c)),
-    voice: room.voice && from in room.voice ? Object.fromEntries(Object.entries(room.voice).map(([c, people]) => [c === from ? to : c, people])) : room.voice
+    voice: room.voice ? Object.fromEntries(Object.entries(room.voice).flatMap(([c, people]) => (c === to ? [] : [[c === from ? to : c, people]]))) : room.voice
   };
 }
 
@@ -93,6 +117,27 @@ function replayChannels(answer: GroupRoom, heard: GroupChange[]): GroupRoom {
     }
   });
   return room;
+}
+
+function namesTaken(channel: string, heard: GroupChange[]): { names: string[]; gone: boolean; others: GroupChange[] } {
+  const names = [channel];
+  let gone = false;
+  const others = heard.filter((change) => {
+    if (change.what === 'unchannel' && change.channel === names.at(-1)) gone = true;
+    if (change.what !== 'channel_renamed' || change.channel !== names.at(-1)) return true;
+    names.push(change.name);
+    return false;
+  });
+  return { names, gone, others };
+}
+
+function replayAroundCall(answer: GroupRoom, heard: GroupChange[], channel: string): GroupRoom {
+  const mine = callChannel(answer);
+  if (!mine) return replayChannels(answer, heard);
+  const known = namesTaken(channel, heard);
+  const { names, gone, others } = known.names.includes(mine.name) ? known : namesTaken(mine.name, heard);
+  if (gone) return replayChannels(answer, heard);
+  return renamed(replayChannels(renamed(answer, mine.name, CALL_CHANNEL), others), CALL_CHANNEL, names.at(-1) ?? mine.name);
 }
 
 function moveCall(from: string, to: string): void {
