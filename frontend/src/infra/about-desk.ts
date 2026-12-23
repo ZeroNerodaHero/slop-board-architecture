@@ -1,6 +1,6 @@
 import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/infra/about-blocks';
 import { pushed, stepped } from '@/infra/about-presets';
-import { anyKept, dropKept, type KeptEdit, readKept, writeKept } from '@/infra/about-kept';
+import { anyKept, dropCopies, dropKept, hashed, type KeptEdit, keptOf, readKept, writeKept } from '@/infra/about-kept';
 import { api, ApiError, type DraftTurn } from '@/infra/api';
 import { idOfThisLogin, meAtom, myIdAtom, refreshMeInfo } from '@/infra/atoms/auth-atoms';
 import { lastLogin } from '@/infra/login-mark';
@@ -37,19 +37,6 @@ const opening = new Map<string, Promise<void>>();
 const carried = new Map<string, Carried>();
 const tried: { name: string; id: string; desk: number; stamp: string; print: string }[] = [];
 let desks = 0;
-
-function hashed(text: string): string {
-  let a = 0xdeadbeef;
-  let b = 0x41c6ce57;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    a = Math.imul(a ^ c, 2654435761);
-    b = Math.imul(b ^ c, 1597334677);
-  }
-  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
-  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
-  return `${text.length.toString(36)}.${(4294967296 * (2097151 & b) + (a >>> 0)).toString(36)}`;
-}
 
 const blank = (v: unknown) => v === undefined || v === null || v === '' || v === 0 || v === false || (Array.isArray(v) && v.length === 0);
 
@@ -115,7 +102,7 @@ export class AboutDesk {
   finishing = false;
   private readonly nth = ++desks;
   private readonly by = Math.random().toString(36).slice(2);
-  private readonly from: string | undefined;
+  private readonly from: Pick<KeptEdit, 'by' | 'at'> | undefined;
   private id = idOfThisLogin();
   private out = loggedOut();
   private base: string;
@@ -138,19 +125,19 @@ export class AboutDesk {
   private unanswered = false;
   private liveReads = 0;
 
-  constructor(name: string, draft: AboutPage, live: AboutPage, kept: KeptEdit | null = null) {
+  constructor(name: string, draft: AboutPage, live: AboutPage, kept?: KeptEdit) {
     this.name = name;
     this.pcols = draft.pcols;
     this.changed = Boolean(draft.changed);
     this.live = live;
     this.base = versionOf(draft);
     this.prints = [PRINT + printOf(draft)];
-    this.careful = kept !== null;
+    this.careful = kept !== undefined;
     const cols = colsOf((kept ?? draft).cols);
     this.latestCols = { current: cols };
     this.latest = { current: gridded((kept ?? draft).blocks, cols) };
     if (!newest.get(name)?.watch) newest.set(name, this);
-    this.from = kept?.by;
+    this.from = kept && { by: kept.by, at: kept.at };
     if (!kept) return;
     this.editedAt = kept.at;
     this.sent = kept.sent.slice(kept.sent.indexOf(this.base) + 1);
@@ -181,7 +168,7 @@ export class AboutDesk {
   private keptElsewhere(): boolean {
     const id = this.keeper();
     const by = id === null ? undefined : readKept(id)?.by;
-    return by !== undefined && by !== this.by && by !== this.from;
+    return by !== undefined && by !== this.by && by !== this.from?.by;
   }
 
   private known(): Pick<KeptEdit, 'base' | 'sent' | 'whole' | 'prints'> {
@@ -194,12 +181,12 @@ export class AboutDesk {
     const id = this.keeper();
     if (id === null || newest.get(this.name) !== this) return;
     if (!edited && this.keptElsewhere()) return;
-    this.stored = writeKept(id, { by: this.by, at: this.editedAt, blocks: this.latest.current.map(wireBlock), cols: this.latestCols.current, ...this.known() });
+    this.stored = writeKept(id, { by: this.by, at: this.editedAt, blocks: this.latest.current.map(wireBlock), cols: this.latestCols.current, ...this.known() }, this.from);
   }
 
   private unkeep(): void {
     const id = this.keeper();
-    if (id !== null) dropKept(id, this.by);
+    if (id !== null) dropKept(id, this.by, this.from);
   }
 
   private tell(): void {
@@ -666,7 +653,7 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   if (idOfThisLogin() === null) await Promise.race([refreshMeInfo(), new Promise((done) => setTimeout(done, anyKept() ? KEPT_ID_WAIT_MS : ID_WAIT_MS))]);
   const id = store.get(meAtom) === name ? idOfThisLogin() : null;
   if (id === null && store.get(meAtom) === name && anyKept()) throw new Error('could not open the editor');
-  const had = id !== null && readKept(id) !== null;
+  const had = id !== null && keptOf(id, name).length > 0;
   const [draft, live] = await Promise.all([api.aboutDraft(name), api.aboutBlocks(name)]);
   check();
   if (id !== null && draft.owner && draft.owner !== id) {
@@ -676,10 +663,9 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
     return new AboutDesk(name, draft, live);
   }
   const mine = store.get(meAtom) === name;
-  const kept = id !== null && mine && idOfThisLogin() === id ? readKept(id) : null;
-  if (had && !kept && mine) return readDesk(name, wanted);
-  if (id === null || !kept) return new AboutDesk(name, draft, live);
-  if (foundIn(kept, draft) === 'ours') return new AboutDesk(name, draft, live, kept);
-  dropKept(id);
-  return new AboutDesk(name, draft, live);
+  const kept = id !== null && mine && idOfThisLogin() === id ? keptOf(id, name) : [];
+  if (had && kept.length === 0 && mine) return readDesk(name, wanted);
+  const ours = kept.find((edit) => foundIn(edit, draft) === 'ours');
+  dropCopies(kept.filter((edit) => edit !== ours && (!ours || edit.base.startsWith(PRINT))));
+  return new AboutDesk(name, draft, live, ours);
 }

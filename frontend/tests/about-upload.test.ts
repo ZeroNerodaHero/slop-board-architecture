@@ -151,7 +151,7 @@ async function openTab(who = ANN) {
 }
 type Tab = Awaited<ReturnType<typeof openTab>>;
 const puts = () => calls.filter((c) => c.method === 'PUT');
-const keptIds = () => [...disk].filter(([k]) => k.startsWith('about-kept:')).map(([k, v]) => [k, idsOf(JSON.parse(v) as Doc)] as const);
+const keptIds = () => [...disk].filter(([k]) => k.startsWith('about-kept:') || k.startsWith('about-edit:')).map(([k, v]) => [k, idsOf(JSON.parse(v) as Doc)] as const);
 type Desk = import('../src/infra/about-desk.ts').AboutDesk;
 const uploading = (desk: Desk, id: string) => {
   let end: (file: number | null) => void = () => undefined;
@@ -451,7 +451,7 @@ test('a picture whose save failed after leaving is back on the next visit', asyn
   up.end(77);
   await up.done;
   save = 'ok';
-  assert.deepEqual(keptIds(), [['about-kept:id-ann:', ['a:77']]]);
+  assert.deepEqual(keptIds(), [['about-edit:id-ann:2', ['a:77']]]);
   await (await openTab()).edit();
   await settle();
   assert.deepEqual(idsOf(draft), ['a:77']);

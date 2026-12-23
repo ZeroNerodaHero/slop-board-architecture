@@ -61,7 +61,7 @@ function takeName(name: string) {
 
 function setMeInfo(r: MeInfo) {
   known = r.id && r.name ? { name: r.name, id: r.id } : null;
-  if (r.id) keepOnlyOf(r.id, r.name);
+  if (r.id) keepOnlyOf(r.id);
   else guestKept();
   idLogin = lastLogin();
   store.set(myIdAtom, r.id ?? null);
