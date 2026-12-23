@@ -4,12 +4,7 @@ import { type PressBy, PressGuard, type PressMeans } from '@/infra/press-guard';
 
 const PRESS_KEYS = ['Enter', ' '];
 const byPointer = (e: { pointerType: string }): PressBy => (e.pointerType === 'mouse' ? 'mouse' : 'touch');
-
-function byClick(e: MouseEvent): PressBy {
-  if (e.detail === 0) return 'keys';
-  const { pointerType } = e.nativeEvent as globalThis.MouseEvent & { pointerType?: string };
-  return pointerType ? byPointer({ pointerType }) : 'mouse';
-}
+const byClick = (e: MouseEvent): PressBy => (e.detail === 0 ? 'keys' : 'mouse');
 
 export function usePressGuard() {
   const [guard] = useState(() => new PressGuard());

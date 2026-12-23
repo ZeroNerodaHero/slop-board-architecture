@@ -1,9 +1,11 @@
-const { chromium } = require('playwright');
+const playwright = require('playwright');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const UID = '00000000-0000-0000-0000-000000000001';
 const SAVE_MS = 300;
 const CLEAR_MS = 1000;
 const LANES = Number(process.env.LANES || 6);
+const ENGINE = process.env.ENGINE || 'chromium';
+const ONLY = new RegExp(process.env.ONLY || '');
 const block = (id, col) => ({
   id, kind: 'text', col, row: 1, w: 5, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
   font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md: 'words', file: 0, bg: 0
@@ -13,13 +15,19 @@ const expect = (cond, what) => {
   if (!cond) throw new Error(what);
 };
 
-async function open(browser, { shape, width, touch, phone }) {
+async function open(browser, { shape, width, touch, phone, bare }) {
   const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 800 }, hasTouch: touch || phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript((s) => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
     localStorage.setItem('settings.shape', JSON.stringify(s));
   }, shape);
+  if (bare) {
+    await context.addInitScript(() => {
+      const own = Object.getOwnPropertyDescriptor(PointerEvent.prototype, 'pointerType');
+      Object.defineProperty(PointerEvent.prototype, 'pointerType', { ...own, get() { return this.type === 'click' ? undefined : own.get.call(this); } });
+    });
+  }
   const host = new URL(BASE).host;
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
@@ -87,7 +95,8 @@ async function twice(browser, view, by, gap) {
     const r = await page.locator('#about-retry-save').boundingBox();
     const x = r.x + r.width / 2;
     const y = r.y + r.height / 2;
-    const press = by === 'touch' ? () => page.touchscreen.tap(x, y) : by === 'mouse' ? () => page.mouse.click(x, y) : () => page.keyboard.press('Enter');
+    const click = () => page.evaluate(() => document.querySelector('#about-done, #about-retry-save').dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, detail: 1, pointerType: 'mouse' })));
+    const press = by === 'touch' ? () => page.touchscreen.tap(x, y) : by === 'mouse' ? () => page.mouse.click(x, y) : by === 'assistive click' ? click : () => page.keyboard.press('Enter');
     if (by === 'enter' || by === 'hold') await page.locator('#about-retry-save').focus();
     if (by === 'hold') {
       for (let i = 0; i < 40; i += 1) {
@@ -115,8 +124,55 @@ async function twice(browser, view, by, gap) {
       expect((await boxes(page)) === before, 'the row moved');
       await wait(CLEAR_MS + 200);
       expect((await page.locator('#about-done').getAttribute('aria-disabled')) === null, 'publish never came back');
+      api.sent.length = 0;
+      await press();
+      await wait(500);
+      expect(api.sent.join() === 'publish', `a press on publish sent ${api.sent.join() || 'nothing'}`);
+      return 'saved only, then a new press published';
     }
-    return published ? 'a new press after a clear second published' : 'saved only';
+    return 'a new press after a clear second published';
+  } finally {
+    await context.close();
+  }
+}
+
+async function recovered(browser, view, by, how, where) {
+  const at = await open(browser, { ...view, touch: view.touch || by !== 'mouse', bare: by === 'bare tap' });
+  const { context, page, api } = at;
+  try {
+    const press = async (id) => {
+      const b = page.locator(id);
+      if (by === 'count 0') return b.evaluate((el) => el.click());
+      const r = await b.boundingBox();
+      const x = r.x + r.width / 2;
+      const y = r.y + r.height / 2;
+      return by === 'mouse' ? page.mouse.click(x, y) : page.touchscreen.tap(x, y);
+    };
+    await breakSave(at);
+    api.fail = false;
+    api.sent.length = 0;
+    if (how === 'retry') await press('#about-retry-save');
+    else {
+      await page.locator('#about-canvas [data-block]').first().focus();
+      await page.keyboard.press('Delete');
+    }
+    await page.locator('#about-done').waitFor();
+    await press('#about-done');
+    await wait(300);
+    expect(api.sent.join() === 'save', `inside the clear moment sent ${api.sent}`);
+    if (where === 'preview') {
+      if (view.phone) await page.locator('#about-more').click();
+      await page.locator('#about-preview').click();
+    }
+    const id = where === 'preview' ? '#about-preview-publish' : '#about-done';
+    await page.waitForFunction((s) => {
+      const b = document.querySelector(s);
+      return b && b.getAttribute('aria-disabled') !== 'true' && getComputedStyle(b).opacity === '1';
+    }, id);
+    await press(id);
+    await wait(400);
+    expect(api.sent.join() === 'save,publish', `the first press on a lit publish sent ${api.sent}`);
+    return 'the first press on a lit publish published';
   } finally {
     await context.close();
   }
@@ -240,7 +296,7 @@ async function focus(browser, view) {
   const { context, page } = await open(browser, view);
   try {
     await page.locator('#about-save-preset').focus();
-    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press(ENGINE === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab');
     const out = await page.evaluate(() => {
       const b = document.activeElement;
       const own = getComputedStyle(b);
@@ -256,13 +312,13 @@ async function focus(browser, view) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await playwright[ENGINE].launch();
   const shapes = (process.env.SHAPES || 'block,soft,bubble').split(',');
-  const views = shapes.flatMap((shape) => [768, 800, 1280, 390].map((width) => ({ shape, width, phone: width === 390, touch: false })));
+  const views = shapes.flatMap((shape) => [ENGINE === 'webkit' ? 774 : 768, 800, 1280, 390].map((width) => ({ shape, width, phone: width === 390, touch: false })));
   const jobs = [];
   for (const view of views) {
     const label = `${view.shape} ${view.width}`;
-    for (const by of view.phone ? ['touch', 'enter'] : ['mouse', 'touch', 'enter']) for (const gap of [300, 800, 1500]) jobs.push([`${label}: ${by} twice, ${gap} ms apart`, () => twice(browser, view, by, gap)]);
+    for (const by of [...(view.phone ? [] : ['mouse']), 'touch', 'enter', 'assistive click']) for (const gap of [300, 800, 1500]) jobs.push([`${label}: ${by} twice, ${gap} ms apart`, () => twice(browser, view, by, gap)]);
     jobs.push([`${label}: enter held`, () => twice(browser, view, 'hold', 0)]);
     for (const how of ['mouse held, enter tapped', 'enter held in the preview']) jobs.push([`${label}: ${how}`, () => mixed(browser, view, how)]);
     for (const by of view.phone ? ['touch', 'enter'] : ['mouse', 'touch', 'enter'])
@@ -270,11 +326,18 @@ async function focus(browser, view) {
     jobs.push([`${label}: focus on publish`, () => focus(browser, view)]);
     if (!view.phone) jobs.push([`${label}: save words`, () => words(browser, view)]);
   }
+  for (const shape of shapes)
+    for (const view of views.filter((v) => v.shape === shape).concat({ shape, width: 320, phone: true, touch: false }))
+      for (const by of [...(view.phone ? [] : ['mouse']), 'tap', 'bare tap', 'count 0'])
+        for (const how of ['retry', 'autosave'])
+          for (const where of ['bar', 'preview']) jobs.push([`${shape} ${view.width}: ${by} in the ${where} after ${how}`, () => recovered(browser, view, by, how, where)]);
+  const wanted = jobs.filter(([name]) => ONLY.test(name));
+  expect(wanted.length, `no test is called ${ONLY}`);
   let failed = 0;
   await Promise.all(
     Array.from({ length: LANES }, async () => {
-      while (jobs.length) {
-        const [name, run] = jobs.shift();
+      while (wanted.length) {
+        const [name, run] = wanted.shift();
         try {
           console.log(`PASS  ${name.padEnd(46)} ${await run()}`);
         } catch (e) {

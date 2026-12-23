@@ -130,3 +130,84 @@ test('a key whose release never arrives does not keep publish off for good', () 
   assert.equal(guard.waitMs(5000 + KEY_LOST_MS), CLEAR_MS);
   assert.equal(press(guard, 'mouse', 5000 + KEY_LOST_MS + CLEAR_MS), 'go');
 });
+
+for (const says of ['mouse', 'touch'] as const) {
+  const tap = (guard: PressGuard, now: number): PressMeans => {
+    guard.start('touch', now);
+    guard.end('touch', now + 40);
+    return guard.take(says, now + 41);
+  };
+
+  test(`a tap whose click says ${says} retries, waits out the clear moment, then publishes`, () => {
+    const guard = failed();
+    assert.equal(tap(guard, 5000), 'retry');
+    guard.setFailed(false, 5300);
+    assert.equal(tap(guard, 5800), null);
+    assert.equal(tap(guard, 6500), null);
+    assert.equal(guard.waitMs(7600), 0);
+    assert.equal(tap(guard, 7600), 'go');
+    assert.equal(tap(guard, 9000), 'go');
+  });
+
+  test(`a tap that began as retry and whose click says ${says} never publishes`, () => {
+    const guard = failed();
+    guard.start('touch', 5000);
+    guard.setFailed(false, 5300);
+    guard.end('touch', 9000);
+    assert.equal(guard.take(says, 9000), null);
+    assert.equal(tap(guard, 9500), null);
+    assert.equal(tap(guard, 10600), 'go');
+  });
+
+  test(`a tap whose click says ${says} while the mouse is held on retry never publishes`, () => {
+    const guard = failed();
+    guard.start('mouse', 5000);
+    assert.equal(tap(guard, 5100), 'retry');
+    guard.setFailed(false, 5400);
+    assert.equal(tap(guard, 7000), null);
+    guard.end('mouse', 9000);
+    assert.equal(guard.take('mouse', 9000), null);
+  });
+
+  test(`a click with no press before it that says ${says} publishes once the clear moment has passed`, () => {
+    const guard = failed();
+    assert.equal(guard.take(says, 5000), 'retry');
+    guard.setFailed(false, 5300);
+    assert.equal(guard.take(says, 5900), null);
+    assert.equal(guard.take(says, 6800), null);
+    assert.equal(guard.take(says, 7800), 'go');
+    assert.equal(guard.take(says, 7900), 'go');
+  });
+}
+
+for (const by of ['mouse', 'touch'] as const) {
+  test(`a press by ${by} on retry held while the window is left never publishes`, () => {
+    const guard = failed();
+    guard.start(by, 5000);
+    guard.endAll(5100);
+    guard.setFailed(false, 5300);
+    assert.equal(guard.waitMs(9000), 0);
+    guard.end(by, 9000);
+    assert.equal(guard.take('mouse', 9000), null);
+    assert.equal(press(guard, by, 9500), 'go');
+  });
+}
+
+test('a click with no press before it does nothing while a press is held', () => {
+  const guard = failed();
+  guard.start('keys', 5000);
+  assert.equal(guard.take('keys', 5000), 'retry');
+  guard.setFailed(false, 5300);
+  guard.repeat(7000);
+  assert.equal(guard.take('mouse', 7000), null);
+});
+
+for (const by of WAYS) {
+  test(`a failed save that a later save made good lets a press by ${by} publish after the clear moment`, () => {
+    const guard = failed();
+    guard.setFailed(false, 5000);
+    assert.equal(press(guard, by, 5500), null);
+    assert.equal(guard.waitMs(6600), 0);
+    assert.equal(press(guard, by, 6600), 'go');
+  });
+}
