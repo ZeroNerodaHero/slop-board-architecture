@@ -285,7 +285,8 @@ async function loadRoom(): Promise<void> {
     store.set(roomErrorAtom, '');
     const me = store.get(meAtom);
     if (room.roster?.some((m) => m.name === me && !m.timeout)) findServerChat(server)?.liftTimeout(timeoutEnd);
-    if (before && before.name === server) reconcileChannels(server, before.channels ?? [], room.channels ?? []);
+    const remade = findServerChat(server)?.emptyRemade(room.channels ?? []) ?? false;
+    if (before && before.name === server) reconcileChannels(server, before.channels ?? [], room.channels ?? [], remade);
   } catch (err) {
     if (mine !== attempt) return;
     store.set(roomErrorAtom, statusOf(err) === 404 ? 'no such group' : messageOf(err));
@@ -305,7 +306,7 @@ onOwnRename(() => {
   void loadLines();
 });
 
-function reconcileChannels(server: string, was: Channel[], now: Channel[]): void {
+function reconcileChannels(server: string, was: Channel[], now: Channel[], remade: boolean): void {
   const had = new Set(was.map((c) => c.name));
   const has = new Set(now.map((c) => c.name));
   const came = now.filter((c) => !had.has(c.name));
@@ -314,7 +315,7 @@ function reconcileChannels(server: string, was: Channel[], now: Channel[]): void
   for (const c of went) chat?.dropChannel(c.name);
   if (went.length > 0) chat?.reconnect();
   else if (came.some((c) => !isVoice(c))) chat?.followChannel();
-  if (came.length > 0) void loadLines();
+  if (came.length > 0 || remade) void loadLines();
 }
 
 function sameNames(a: string[], b: string[]): boolean {
@@ -450,6 +451,7 @@ function apply(change: GroupChange): void {
       const mine = about(change.channel.made_by ?? '');
       const can_edit = mine || room.perms.channels;
       store.set(roomAtom, { ...room, channels: [...channels, { ...change.channel, can_delete: !change.channel.home && can_edit, can_edit }] });
+      findServerChat(room.name)?.emptyChannel(change.channel.name);
       if (!isVoice(change.channel)) findServerChat(room.name)?.followChannel();
       return;
     }
@@ -462,7 +464,7 @@ function apply(change: GroupChange): void {
         pins: room.pins ? Object.fromEntries(Object.entries(room.pins).filter(([c]) => c !== change.channel)) : room.pins,
         voice: room.voice ? withoutVoice(room.voice, (_, c) => c === change.channel) : room.voice
       });
-      findServerChat(room.name)?.dropChannel(change.channel);
+      findServerChat(room.name)?.emptyChannel(change.channel);
       return;
     case 'pin':
     case 'unpin':

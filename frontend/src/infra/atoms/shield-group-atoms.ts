@@ -142,6 +142,11 @@ function hooksFor(group: string): SealHooks {
           chat.showNotice(messageOf(err));
         });
     },
+    renew: (channel) => {
+      loaded.delete(channel);
+      const there = store.get(roomAtom)?.channels?.some((c) => c.name === channel);
+      if (there && channel === store.get(chat.channelAtom)) void loadChannel(group, channel);
+    },
     sealing: () => {
       if (!store.get(shieldConfigAtom)?.enabled.media) return null;
       const place = mediaPlace(group);
