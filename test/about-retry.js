@@ -3,6 +3,7 @@ const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, ''
 const UID = '00000000-0000-0000-0000-000000000001';
 const SAVE_MS = 300;
 const CLEAR_MS = 1000;
+const PUBLISHED = 'save,publish';
 const LANES = Number(process.env.LANES || 6);
 const ENGINE = process.env.ENGINE || 'chromium';
 const ONLY = new RegExp(process.env.ONLY || '');
@@ -14,6 +15,12 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
 };
+
+async function sentBy(api) {
+  for (let i = 0; i < 100 && !api.sent.includes('publish'); i += 1) await wait(50);
+  await wait(300);
+  return api.sent.join() || 'nothing';
+}
 
 async function open(browser, { shape, width, touch, phone, bare }) {
   const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 800 }, hasTouch: touch || phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
@@ -31,7 +38,7 @@ async function open(browser, { shape, width, touch, phone, bare }) {
   const host = new URL(BASE).host;
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const api = { fail: false, publishFails: false, saveMs: 0, publishMs: 0, sent: [] };
+  const api = { fail: false, publishFails: false, saveMs: 0, held: null, publishMs: 0, sent: [] };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname;
@@ -42,7 +49,7 @@ async function open(browser, { shape, width, touch, phone, bare }) {
     if (p === '/api/users/billy/about-blocks' && req.method() === 'PUT') {
       api.sent.push('save');
       const failing = api.fail;
-      await wait(api.saveMs);
+      await (api.held ?? wait(api.saveMs));
       return failing ? json({ error: 'down' }, 500) : json({ ...page, ...req.postDataJSON(), changed: true });
     }
     if (p === '/api/users/billy/about-blocks/publish') {
@@ -84,6 +91,7 @@ async function breakSave({ page, api }) {
 }
 
 async function twice(browser, view, by, gap) {
+  const allowed = gap > SAVE_MS + CLEAR_MS;
   const at = await open(browser, { ...view, touch: view.touch || by === 'touch' });
   const { context, page, api } = at;
   try {
@@ -114,10 +122,10 @@ async function twice(browser, view, by, gap) {
       const forgot = await page.evaluate(() => document.querySelector('#about-retry-save') && document.querySelector('#about-draft').textContent !== 'not saved');
       expect(!forgot, 'the status forgot not saved');
       await press();
-      await wait(500);
+      if (allowed) await sentBy(api);
+      else await wait(500);
     }
     const published = api.sent.includes('publish');
-    const allowed = gap > SAVE_MS + CLEAR_MS;
     expect(api.sent[0] === 'save', `retry sent ${api.sent}`);
     expect(allowed || !published, `sent ${api.sent}`);
     if (!published) {
@@ -127,10 +135,11 @@ async function twice(browser, view, by, gap) {
       expect((await page.locator('#about-done').getAttribute('aria-disabled')) === null, 'publish never came back');
       api.sent.length = 0;
       await press();
-      await wait(500);
-      expect(api.sent.join() === 'publish', `a press on publish sent ${api.sent.join() || 'nothing'}`);
+      const sent = await sentBy(api);
+      expect(sent === PUBLISHED, `a press on publish sent ${sent}`);
       return 'saved only, then a new press published';
     }
+    expect(api.sent.join() === `save,${PUBLISHED}`, `a new press sent ${api.sent}`);
     return 'a new press after a clear second published';
   } finally {
     await context.close();
@@ -171,8 +180,8 @@ async function recovered(browser, view, by, how, where) {
       return b && b.getAttribute('aria-disabled') !== 'true' && getComputedStyle(b).opacity === '1';
     }, id);
     await press(id);
-    await wait(400);
-    expect(api.sent.join() === 'save,publish', `the first press on a lit publish sent ${api.sent}`);
+    const sent = await sentBy(api);
+    expect(sent === `save,${PUBLISHED}`, `the first press on a lit publish sent ${sent}`);
     return 'the first press on a lit publish published';
   } finally {
     await context.close();
@@ -224,8 +233,8 @@ async function double(browser, view, by, then) {
     await wait(CLEAR_MS + 300);
     api.sent.length = 0;
     await press();
-    await wait(400);
-    expect(api.sent.join() === 'publish', `a press on publish sent ${api.sent.join() || 'nothing'}`);
+    const sent = await sentBy(api);
+    expect(sent === PUBLISHED, `a press on publish sent ${sent}`);
     return 'saved once, then a new press published';
   } finally {
     await context.close();
@@ -316,8 +325,8 @@ async function mixed(browser, view, how) {
     expect(api.sent.join() === 'save', `sent ${api.sent}`);
     await wait(CLEAR_MS + 100);
     await page.locator(how === 'mouse held, enter tapped' ? '#about-done' : '#about-preview-publish').click();
-    await wait(400);
-    expect(api.sent.join() === 'save,publish', `a new press sent ${api.sent}`);
+    const sent = await sentBy(api);
+    expect(sent === `save,${PUBLISHED}`, `a new press sent ${sent}`);
     return 'saved only, then a new press published';
   } finally {
     await context.close();
@@ -328,7 +337,8 @@ async function ordinary(browser, view, by, when) {
   const at = await open(browser, { ...view, touch: view.touch || by === 'touch' });
   const { context, page, api } = at;
   try {
-    api.saveMs = 600;
+    let letGo;
+    api.held = new Promise((done) => (letGo = done));
     const looks = () => page.locator('#about-done').evaluate((b) => [b.className, b.getAttribute('aria-disabled'), getComputedStyle(b).opacity].join('|'));
     await page.locator('#about-canvas [data-block]').first().focus();
     await page.keyboard.press('Delete');
@@ -341,8 +351,11 @@ async function ordinary(browser, view, by, when) {
     if (by === 'touch') await page.touchscreen.tap(x, y);
     else if (by === 'mouse') await page.mouse.click(x, y);
     else await page.locator('#about-done').press('Enter');
-    for (let i = 0; i < 100 && !api.sent.includes('publish'); i += 1) await wait(50);
-    expect(api.sent.join() === 'save,publish', `sent ${api.sent}`);
+    await wait(300);
+    expect(!api.sent.includes('publish'), 'published before the save was done');
+    letGo();
+    const sent = await sentBy(api);
+    expect(sent === PUBLISHED, `sent ${sent}`);
     return 'saved once, then published';
   } finally {
     await context.close();
