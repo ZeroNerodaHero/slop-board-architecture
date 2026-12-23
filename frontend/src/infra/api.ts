@@ -604,6 +604,18 @@ export function keyed(key: string): RequestOptions {
   return { headers: { 'idempotency-key': key } };
 }
 
+const GROUP_EDIT = /^\/api\/groups\b(?!.*\/read$)/;
+const groupEditHeard = new Set<() => void>();
+
+export function onGroupEdit(heard: () => void) {
+  groupEditHeard.add(heard);
+}
+
+function tellingEdits<T>(method: string, path: string, answer: Promise<T>): Promise<T> {
+  if (method === 'GET' || !GROUP_EDIT.test(path)) return answer;
+  return answer.finally(() => groupEditHeard.forEach((heard) => heard()));
+}
+
 export async function request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
   const raw = body instanceof Blob;
   const res = fetch(path, {
@@ -613,7 +625,7 @@ export async function request<T>(method: string, path: string, body?: unknown, o
     signal: options.signal ?? (options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs)),
     cache: options.cache
   });
-  return answerOf<T>(method, path, res, options);
+  return tellingEdits(method, path, answerOf<T>(method, path, res, options));
 }
 
 type Progress = ((sent: number) => void) | undefined;
@@ -626,7 +638,7 @@ function uploadWithProgress<T>(
   tooBig: string | null = null,
   failed = 'could not reach the server'
 ): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
+  const answer = new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(method, path);
     if (body instanceof Blob && body.type) xhr.setRequestHeader('content-type', body.type);
@@ -656,6 +668,7 @@ function uploadWithProgress<T>(
     xhr.onerror = () => reject(new ApiError(failed, 0));
     xhr.send(body);
   });
+  return tellingEdits(method, path, answer);
 }
 
 async function answerOf<T>(method: string, path: string, response: Promise<Response>, options: RequestOptions = {}): Promise<T> {

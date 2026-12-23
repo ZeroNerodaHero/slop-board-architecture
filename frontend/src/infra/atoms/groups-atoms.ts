@@ -1,17 +1,19 @@
 import { atom } from 'jotai';
 
 import { favoritesFirst, favoritesInOrder } from '@/app/home/arrange';
-import { api, type Explore, type Group, type NewGroup, type Server, messageOf } from '@/infra/api';
-import { meAtom, onViewerChange } from '@/infra/atoms/auth-atoms';
+import { api, type Explore, type Group, type NewGroup, type Server, messageOf, onGroupEdit } from '@/infra/api';
+import { meAtom, onViewerChange, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { onEvents } from '@/infra/events';
+import { lastLogin } from '@/infra/login-mark';
 import { resetOnSignChange } from '@/infra/private-read';
 import { queryClient } from '@/infra/query-client';
 import { NO_DRAFT_KEPT_MS, sendKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
+import { groupsMark } from '@/infra/tab-return';
 
 export const groupsAtom = atom<Group[]>([]);
 export const groupsLoadedAtom = atom<boolean | undefined>(undefined);
@@ -170,7 +172,74 @@ let serversStamp = 0;
 let serversAt = 0;
 export const SERVERS_FRESH_MS = 10_000;
 
-resetOnSignChange({ queryKey: ['explore'] });
+const EXPLORE = ['explore'];
+let exploreEdits = 0;
+let exploreViewers = 0;
+let askingExplore: { mark: string; answer: Promise<Explore> } | null = null;
+let heldExplore: { mark: string; found: Explore; at: number } | null = null;
+
+const exploreMark = () => `${exploreEdits} ${groupsMark()}`;
+const exploreEdited = () => {
+  exploreEdits += 1;
+};
+
+function freshExplore() {
+  if (heldExplore?.mark !== exploreMark()) return null;
+  const age = Date.now() - heldExplore.at;
+  return age >= 0 && age < SERVERS_FRESH_MS ? heldExplore : null;
+}
+
+function askExplore(): Promise<Explore> {
+  const mark = exploreMark();
+  if (askingExplore?.mark === mark) return askingExplore.answer;
+  const viewer = exploreViewers;
+  const newest = () => {
+    if (viewer !== exploreViewers) throw new Error('another account');
+    return freshExplore()?.found ?? askExplore();
+  };
+  const answer: Promise<Explore> = api
+    .explore()
+    .then(
+      (found) => {
+        if (mark !== exploreMark()) return newest();
+        heldExplore = { mark, found, at: Date.now() };
+        return found;
+      },
+      (err) => {
+        if (mark !== exploreMark()) return newest();
+        throw err;
+      }
+    )
+    .finally(() => {
+      if (askingExplore?.answer === answer) askingExplore = null;
+    });
+  askingExplore = { mark, answer };
+  return answer;
+}
+
+export function loadExplore(): Explore | Promise<Explore> {
+  const firstLoad = queryClient.getQueryData(EXPLORE) === undefined;
+  return (firstLoad && freshExplore()?.found) || askExplore();
+}
+
+onGroupEdit(exploreEdited);
+onViewerChange(() => {
+  exploreViewers += 1;
+  exploreEdited();
+});
+store.sub(viewerUnsureAtom, exploreEdited);
+store.sub(roomAtom, () => {
+  if (store.get(roomAtom)) exploreEdited();
+});
+
+resetOnSignChange({ queryKey: EXPLORE });
+
+let named = { me: store.get(meAtom), login: lastLogin() };
+store.sub(meAtom, () => {
+  const was = named;
+  named = { me: store.get(meAtom), login: lastLogin() };
+  if (was.me === undefined && was.login !== named.login) void queryClient.resetQueries({ queryKey: EXPLORE });
+});
 
 let groupsStamp = 0;
 onViewerChange(() => {
@@ -196,21 +265,30 @@ export async function loadGroups(): Promise<void> {
   }
 }
 
+function showServers(found: Explore, at: number) {
+  serversAt = at;
+  fetchedRank = new Map(found.yours.map((server, rank) => [server.name, rank]));
+  store.set(myServersAtom, favoritesFirst(found.yours));
+  store.set(
+    publicServersAtom,
+    found.discover.filter((server) => server.public !== false)
+  );
+}
+
 export function loadServers(maxAgeMs = 0): Promise<void> {
-  if (maxAgeMs > 0 && serversAt > 0 && Date.now() - serversAt < maxAgeMs) return Promise.resolve();
+  if (maxAgeMs > 0) {
+    if (serversAt > 0 && Date.now() - serversAt < maxAgeMs) return Promise.resolve();
+    const held = freshExplore();
+    if (held) {
+      showServers(held.found, held.at);
+      return Promise.resolve();
+    }
+  }
   if (!askingServers) {
     const stamp = serversStamp;
-    askingServers = api
-      .explore()
+    askingServers = askExplore()
       .then((found) => {
-        if (stamp !== serversStamp) return;
-        serversAt = Date.now();
-        fetchedRank = new Map(found.yours.map((server, at) => [server.name, at]));
-        store.set(myServersAtom, favoritesFirst(found.yours));
-        store.set(
-          publicServersAtom,
-          found.discover.filter((server) => server.public !== false)
-        );
+        if (stamp === serversStamp) showServers(found, Date.now());
       })
       .catch(() => {
         if (stamp === serversStamp && store.get(myServersAtom) === undefined) store.set(myServersAtom, []);
@@ -224,6 +302,7 @@ export function loadServers(maxAgeMs = 0): Promise<void> {
 
 onEvents((event) => {
   if (event.type !== 'group' || event.what !== 'channel_renamed' || !store.get(meAtom)) return;
+  heldExplore = null;
   const { group, channel, name } = event;
   const mine = store.get(myServersAtom);
   if (mine?.some((s) => s.name === group && s.muted?.includes(channel)))
@@ -237,12 +316,12 @@ onEvents((event) => {
   });
 });
 
-export function loadMyServers(): Promise<void> {
+export function loadMyServers(maxAgeMs = 0): Promise<void> {
   if (!store.get(meAtom)) {
     store.set(myServersAtom, []);
     return Promise.resolve();
   }
-  return loadServers();
+  return loadServers(maxAgeMs);
 }
 
 export function forgetMyServers() {
