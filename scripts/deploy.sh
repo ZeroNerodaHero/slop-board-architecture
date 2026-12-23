@@ -1615,7 +1615,7 @@ record_release() {
     esac
     return 0
   fi
-  [ "$code" != 124 ] || out="no answer in ${RECORD_TIMEOUT}s: $svc could not reach the main postgres"
+  [ "$code" != 124 ] || out="no answer in ${RECORD_TIMEOUT}s: postgres did not answer, or a migration is still running"
   {
     printf '\n################################################################\n'
     printf 'WARN: RELEASE %s WAS NOT RECORDED. the deploy itself is fine and stays.\n' "$RELEASE"

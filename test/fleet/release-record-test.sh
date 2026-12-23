@@ -160,7 +160,7 @@ echo hang > "$D/state/mode"
 start="$(date +%s)"
 code=0; out="$(RECORD_TIMEOUT=1 run eval 'RELEASE=v826; record_release' 2>&1)" || code=$?
 is_eq "it fails" "$code" 1
-has "says why" "$out" "no answer in 1s"
+has "says why" "$out" "why: no answer in 1s: postgres did not answer, or a migration is still running"
 [ $(( $(date +%s) - start )) -lt 5 ] && ok "within the limit" || bad "within the limit"
 
 echo "== deploy.sh release v<n>"
