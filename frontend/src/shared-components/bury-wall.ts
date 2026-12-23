@@ -7,6 +7,7 @@ const N = AVATAR_SIZE;
 const STRIPE = 14;
 const OUTLINE_PX = 3;
 const STAMPS = 16;
+const CUT = 7;
 
 export type BuryPal = readonly [skin: number, hair: number, clothes: number, bg: number];
 
@@ -93,27 +94,23 @@ function outside(): Uint8Array {
   return mask;
 }
 
-export function buryPixels(pal: BuryPal): Uint8ClampedArray {
-  const colors: Record<string, [number, number, number]> = {
-    '0': rgbOf(OUTLINE),
-    '1': rgbOf(SKIN[pal[0]]!),
-    '2': rgbOf(HAIR[pal[1]]!),
-    '3': rgbOf(WHITE),
-    '4': rgbOf(BOW),
-    '5': rgbOf(CLOTHES[pal[2]]!),
-    '6': rgbOf(BG[pal[3]]!)
-  };
+let regionsKept: Uint8Array | null = null;
+
+function regions(): Uint8Array {
+  if (regionsKept) return regionsKept;
   const cut = outside();
-  const data = new Uint8ClampedArray(N * N * 4);
-  for (let i = 0; i < N * N; i++) {
-    const [r, g, b] = colors[REGION_MAP[i]!] ?? [0, 0, 0];
-    const o = i * 4;
-    data[o] = r;
-    data[o + 1] = g;
-    data[o + 2] = b;
-    data[o + 3] = cut[i] ? 0 : 255;
-  }
-  return data;
+  regionsKept = Uint8Array.from(REGION_MAP, (c, i) => (cut[i] ? CUT : Number(c)));
+  return regionsKept;
+}
+
+export function buryPixels(pal: BuryPal): Uint8ClampedArray {
+  const bg = rgbOf(BG[pal[3]]!);
+  const colors = [rgbOf(OUTLINE), rgbOf(SKIN[pal[0]]!), rgbOf(HAIR[pal[1]]!), rgbOf(WHITE), rgbOf(BOW), rgbOf(CLOTHES[pal[2]]!), bg, bg];
+  const table = new Uint32Array(Uint8Array.from(colors.flatMap((rgb, region) => [...rgb, region === CUT ? 0 : 255])).buffer);
+  const at = regions();
+  const data = new Uint32Array(N * N);
+  for (let i = 0; i < data.length; i++) data[i] = table[at[i]!]!;
+  return new Uint8ClampedArray(data.buffer);
 }
 
 function surface(w: number, h: number): HTMLCanvasElement {
@@ -169,7 +166,7 @@ function drawBury(
       tc.fillStyle = outlineColor;
       tc.fillRect(0, 0, d, d);
       const o = Math.round(outline * dpr);
-      for (const [dx, dy] of stamps(o)) ctx.drawImage(t, -d / 2 + dx, -d / 2 + dy);
+      for (const [dx, dy] of rim(o)) ctx.drawImage(t, -d / 2 + dx, -d / 2 + dy);
     }
   }
   ctx.drawImage(src, -d / 2, -d / 2, d, d);
@@ -181,6 +178,14 @@ export function stamps(o: number): [number, number][] {
     const ang = (a / STAMPS) * Math.PI * 2;
     return [Math.round(Math.cos(ang) * o), Math.round(Math.sin(ang) * o)];
   });
+}
+
+const rims = new Map<number, [number, number][]>();
+
+function rim(o: number): [number, number][] {
+  const kept = rims.get(o) ?? stamps(o);
+  rims.set(o, kept);
+  return kept;
 }
 
 export function paintBuryWall(ctx: CanvasRenderingContext2D, dpr: number, w: number, h: number, color: string, seed: string) {
@@ -216,15 +221,35 @@ export function paintBuryMark(ctx: CanvasRenderingContext2D, dpr: number, w: num
 
 export type BuryBox = { w: number; h: number };
 
+type Draw = (w: number, h: number) => void;
+
+const draws = new Map<Element, Draw>();
+let sizesKept: ResizeObserver | null = null;
+
+function sizes(): ResizeObserver {
+  sizesKept ??= new ResizeObserver((seen) => {
+    const sized = seen.map(({ target }) => [target, target.clientWidth, target.clientHeight] as const);
+    for (const [target, w, h] of sized) draws.get(target)?.(w, h);
+  });
+  return sizesKept;
+}
+
+function drawSized(canvas: Element, draw: Draw): () => void {
+  draws.set(canvas, draw);
+  sizes().observe(canvas);
+  return () => {
+    sizes().unobserve(canvas);
+    draws.delete(canvas);
+  };
+}
+
 function BuryCanvas({ fallback, color, className, paint, box }: { fallback: string; color: string; className?: string; paint: Paint; box?: BuryBox }): ReactElement {
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
   const bw = box?.w;
   const bh = box?.h;
   useEffect(() => {
     if (!canvas) return;
-    const draw = () => {
-      const w = canvas.clientWidth;
-      const h = canvas.clientHeight;
+    return drawSized(canvas, (w, h) => {
       if (!w || !h) return;
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.round(w * dpr);
@@ -233,10 +258,7 @@ function BuryCanvas({ fallback, color, className, paint, box }: { fallback: stri
       if (!ctx) return;
       if (bw && bh) paint(ctx, (dpr * w) / bw, bw, bh);
       else paint(ctx, dpr, w, h);
-    };
-    const watch = new ResizeObserver(draw);
-    watch.observe(canvas);
-    return () => watch.disconnect();
+    });
   }, [canvas, paint, bw, bh]);
   return el('canvas', {
     ref: setCanvas,
