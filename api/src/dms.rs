@@ -305,7 +305,7 @@ pub(crate) async fn thread(State(s): State<AppState>, Name(name): Name, Me(me): 
     Ok(Json(out))
 }
 
-pub(crate) async fn shield_of(db: &PgPool, a: Uuid, b: Uuid) -> Result<(bool, Option<String>, Option<i64>), sqlx::Error> {
+pub(crate) async fn shield_of<'e, E: sqlx::PgExecutor<'e>>(db: E, a: Uuid, b: Uuid) -> Result<(bool, Option<String>, Option<i64>), sqlx::Error> {
     let row: Option<(bool, Option<String>, i64)> = sqlx::query_as(
         "SELECT d.enabled, u.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint
          FROM dm_shield d LEFT JOIN users u ON u.id = d.changed_by
@@ -464,6 +464,15 @@ fn sends_unsealed(kind: Option<&str>, media: bool) -> bool {
     kind == Some(PLAIN_KIND) && !media
 }
 
+pub(crate) async fn lock_pair(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, a: Uuid, b: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(LEAST($1::text, $2::text) || GREATEST($1::text, $2::text), 0))")
+        .bind(a)
+        .bind(b)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 async fn insert_mascot(db: &PgPool, from: Uuid, to: Uuid, mascot: Mascot) -> Result<Option<(i64, i64)>, sqlx::Error> {
     if !mascot.first_only() {
         let row: (i64, i64) = sqlx::query_as(
@@ -479,11 +488,7 @@ async fn insert_mascot(db: &PgPool, from: Uuid, to: Uuid, mascot: Mascot) -> Res
         return Ok(Some(row));
     }
     let mut tx = db.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(LEAST($1::text, $2::text) || GREATEST($1::text, $2::text), 0))")
-        .bind(from)
-        .bind(to)
-        .execute(&mut *tx)
-        .await?;
+    lock_pair(&mut tx, from, to).await?;
     let row: Option<(i64, i64)> = sqlx::query_as(
         "INSERT INTO dms (from_id, to_id, text, mascot)
          SELECT $1, $2, $3, $4

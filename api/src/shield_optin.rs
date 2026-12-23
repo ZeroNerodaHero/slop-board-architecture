@@ -52,7 +52,7 @@ pub(crate) struct Pending {
     pub(crate) at: i64,
 }
 
-pub(crate) async fn pending(db: &PgPool, a: Uuid, b: Uuid) -> Result<Option<Pending>, sqlx::Error> {
+pub(crate) async fn pending<'e, E: sqlx::PgExecutor<'e>>(db: E, a: Uuid, b: Uuid) -> Result<Option<Pending>, sqlx::Error> {
     let row: Option<(Uuid, String, i64)> = sqlx::query_as(
         "SELECT r.requested_by, u.name, (EXTRACT(EPOCH FROM r.requested_at) * 1000)::bigint
          FROM dm_shield_requests r JOIN users u ON u.id = r.requested_by
@@ -78,7 +78,9 @@ pub(crate) enum Asked {
 }
 
 pub(crate) async fn ask(db: &PgPool, me: Uuid, other: Uuid) -> Result<Asked, sqlx::Error> {
-    if dms::shield_of(db, me, other).await?.0 {
+    let mut tx = db.begin().await?;
+    dms::lock_pair(&mut tx, me, other).await?;
+    if dms::shield_of(&mut *tx, me, other).await?.0 {
         return Ok(Asked::On);
     }
     for _ in 0..2 {
@@ -90,12 +92,13 @@ pub(crate) async fn ask(db: &PgPool, me: Uuid, other: Uuid) -> Result<Asked, sql
         )
         .bind(me)
         .bind(other)
-        .fetch_optional(db)
+        .fetch_optional(&mut *tx)
         .await?;
         if let Some(at) = fresh {
+            tx.commit().await?;
             return Ok(Asked::Fresh(at));
         }
-        match pending(db, me, other).await? {
+        match pending(&mut *tx, me, other).await? {
             Some(p) if p.by == me => return Ok(Asked::Again(p.at)),
             Some(p) => return Ok(Asked::Theirs(p)),
             None => continue,
@@ -138,6 +141,7 @@ pub(crate) enum Accepted {
 
 pub(crate) async fn accept(db: &PgPool, me: Uuid, other: Uuid, env: &Value, mid: &[u8]) -> Result<Accepted, ApiError> {
     let mut tx = db.begin().await?;
+    dms::lock_pair(&mut tx, me, other).await?;
     let taken: Option<Uuid> = sqlx::query_scalar(
         "DELETE FROM dm_shield_requests
          WHERE a = LEAST($1, $2) AND b = GREATEST($1, $2) AND requested_by = $2 AND requested_at > now() - interval '7 days'
@@ -561,6 +565,45 @@ mod tests {
             });
             assert_eq!((second.0, second.1["on"].clone(), second.1["by"].clone()), (StatusCode::OK, json!(false), json!(a.who.name)));
             assert_eq!(notices(&s, &a, &b, "shield_off").await, 1);
+            gone(&s, &[&a, &b]).await;
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn asking_again_during_an_accept_leaves_no_ask() {
+            let s = crate::test_state(test_db().await, config(&ALL, "")).await;
+            let watch = test_db().await;
+            let a = person(&s, "n", true).await;
+            let b = person(&s, "o", true).await;
+            befriend(&s, &a, &b).await;
+            body(ask_of(&s, &a, &b).await).await;
+
+            let mut held = watch.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *held).await.unwrap();
+            sqlx::query("INSERT INTO dm_shield (a, b, enabled) VALUES (LEAST($1, $2), GREATEST($1, $2), false)").bind(a.who.id).bind(b.who.id).execute(&mut *held).await.unwrap();
+            let (accepted, again, ()) = tokio::join!(
+                flip(&s, &b, &a, true),
+                async {
+                    until_waiting_on(&watch, holder).await;
+                    ask_of(&s, &a, &b).await
+                },
+                async {
+                    until_waiting_on(&watch, holder).await;
+                    let accepting: i32 = sqlx::query_scalar("SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))").bind(holder).fetch_one(&watch).await.unwrap();
+                    until_waiting_on(&watch, accepting).await;
+                    held.rollback().await.unwrap();
+                }
+            );
+            assert_eq!((accepted.0, accepted.1["on"].clone()), (StatusCode::OK, json!(true)));
+            assert_eq!(shield_row(&s, &a, &b).await, Some(true));
+            assert_eq!(requests(&s, &a, &b).await, 0, "no ask stays saved while it is on");
+            let again = again.unwrap();
+            assert_eq!(again.status(), StatusCode::CONFLICT);
+            assert_eq!(body(Ok(again)).await["shield"]["on"], true, "asking again is told it is on");
+            assert_eq!(off_of(&s, &b, &a).await.0, StatusCode::OK);
+            for (me, other) in [(&a, &b), (&b, &a)] {
+                assert!(shield_seen(&s, me, other).await["pending"].is_null(), "and no old ask is back once it is off");
+            }
             gone(&s, &[&a, &b]).await;
         }
 
