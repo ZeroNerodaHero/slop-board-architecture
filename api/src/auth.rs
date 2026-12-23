@@ -356,7 +356,11 @@ pub(crate) async fn same_writer(db: &PgPool, me: &Account, wrote: Option<&str>) 
     if wrote_as(db, me.id, &me.name, wrote).await? {
         return Ok(());
     }
-    Err(ApiError::new(StatusCode::CONFLICT, WRITER_CHANGED).code(WRITER_CHANGED_CODE))
+    Err(writer_changed())
+}
+
+fn writer_changed() -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, WRITER_CHANGED).code(WRITER_CHANGED_CODE)
 }
 
 pub(crate) async fn renamed_to(db: impl PgExecutor<'_>, name: &str) -> Result<Option<String>, sqlx::Error> {
@@ -601,6 +605,15 @@ async fn login(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<
     Ok(with_cookie(StatusCode::OK, signed.login, json!({ "id": me.id, "name": me.name })))
 }
 
+async fn leave_voice(s: &AppState, account: Uuid) {
+    let s = s.clone();
+    let left = tokio::spawn(async move {
+        crate::voice::cut_grants(&s, account).await;
+        crate::voice::drop_everywhere(&s, account).await;
+    });
+    let _ = left.await;
+}
+
 fn tell_logins_ended(s: &AppState, account: Uuid) {
     let mut redis = s.redis.clone();
     tokio::spawn(async move { presence::publish_logins_ended(&mut redis, account).await });
@@ -629,8 +642,7 @@ async fn logout_all(State(s): State<AppState>, Me(me): Me) -> Result<Response, A
         .execute(&s.db)
         .await?;
     tell_logins_ended(&s, me.id);
-    crate::voice::cut_grants(&s, me.id).await;
-    crate::voice::drop_everywhere(&s, me.id).await;
+    leave_voice(&s, me.id).await;
     Ok(cleared_session())
 }
 
@@ -704,8 +716,7 @@ async fn change_password(
     sqlx::query("DELETE FROM logins WHERE user_id = $1 AND token_hash <> $2").bind(me.id).bind(&keep).execute(&mut *tx).await?;
     tx.commit().await?;
     tell_logins_ended(&s, me.id);
-    crate::voice::cut_grants(&s, me.id).await;
-    crate::voice::drop_everywhere(&s, me.id).await;
+    leave_voice(&s, me.id).await;
     log::info!("{}: password changed", me.name);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -766,17 +777,18 @@ async fn change_name(
     let mut tx = s.db.begin().await?;
     crate::groups::hold_memberships(&mut tx, me.id).await?;
     sqlx::query("SELECT 1 FROM groups WHERE created_by = ANY($1) ORDER BY name FOR NO KEY UPDATE").bind([me.name.as_str(), new.as_str()].as_slice()).execute(&mut *tx).await?;
-    let last: Option<Option<DateTime<Utc>>> = sqlx::query_scalar("SELECT renamed_at FROM users WHERE id = $1 FOR UPDATE")
-        .bind(me.id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let (called, last): (String, Option<DateTime<Utc>>) =
+        sqlx::query_as("SELECT name, renamed_at FROM users WHERE id = $1 FOR UPDATE").bind(me.id).fetch_optional(&mut *tx).await?.ok_or_else(not_logged_in)?;
+    if called != me.name {
+        return Err(writer_changed());
+    }
     sqlx::query("DELETE FROM held_names WHERE until < now()").execute(&mut *tx).await?;
     let own_hold: Option<DateTime<Utc>> = sqlx::query_scalar("SELECT until FROM held_names WHERE name = $1 AND user_id = $2 AND until > now()")
         .bind(&new)
         .bind(me.id)
         .fetch_optional(&mut *tx)
         .await?;
-    rename_wait(last.flatten(), own_hold.is_some(), Utc::now())?;
+    rename_wait(last, own_hold.is_some(), Utc::now())?;
     let taken: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM users WHERE name = $1 AND password_hash IS NOT NULL)
              OR EXISTS (SELECT 1 FROM held_names WHERE name = $1 AND user_id <> $2)",
@@ -820,8 +832,10 @@ async fn change_name(
     .await?;
     tx.commit().await?;
 
-    profile::drop_pictures(&s, &orphaned).await;
-    presence::publish_renamed(&mut s.redis.clone(), &me.name, &new).await;
+    let (mut redis, from, to) = (s.redis.clone(), me.name.clone(), new.clone());
+    let told = tokio::spawn(async move { presence::publish_renamed(&mut redis, &from, &to).await });
+    tokio::spawn(async move { profile::drop_pictures(&s, &orphaned).await });
+    let _ = told.await;
     log::info!("{}: renamed to {new}", me.name);
     Ok(Json(json!({ "id": me.id, "name": new, "renamed_at": renamed_at })))
 }
@@ -1218,6 +1232,47 @@ pub(crate) mod tests {
         asked.await.unwrap().expect("a login");
         assert_eq!(logins_of(&pool, id).await, vec![new]);
         sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_rename_is_told_while_storage_does_not_answer() {
+        let pool = test_db().await;
+        let run = std::process::id();
+        let (old, new) = (format!("rts-{run}"), format!("rtn-{run}"));
+        let id = row(&pool, &old, None).await;
+        row(&pool, &new, None).await;
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        s.s3.endpoint = format!("http://{}", silent.local_addr().unwrap());
+        let ask = change_name(State(s.clone()), HeaderMap::new(), Me(Some(Account { id, name: old.clone() })), Ok(Json(NameChange { name: new.clone(), password: String::new() })));
+        let answered = tokio::time::timeout(Duration::from_secs(3), ask).await;
+        let told: redis::streams::StreamRangeReply = s.redis.clone().xrevrange_count(presence::EVENTS_KEY, "+", "-", 200).await.unwrap();
+        let told = told.ids.iter().any(|e| e.get::<String>("name").as_ref() == Some(&old) && e.get::<String>("to").as_ref() == Some(&new));
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&pool).await.unwrap();
+        assert!(answered.is_ok_and(|a| a.is_ok()), "the rename waited for storage");
+        assert!(told, "chat was not told");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_rename_asked_under_an_older_name_is_refused() {
+        let pool = test_db().await;
+        let run = std::process::id();
+        let [first, second, third] = [1, 2, 3].map(|n| format!("rst{n}-{run}"));
+        let id = row(&pool, &second, None).await;
+        for held in [&first, &third] {
+            sqlx::query("INSERT INTO held_names (name, user_id, until) VALUES ($1, $2, now() + interval '30 days')").bind(held).bind(id).execute(&pool).await.unwrap();
+        }
+        let s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let rename = |shown: &str| change_name(State(s.clone()), HeaderMap::new(), Me(Some(Account { id, name: shown.to_owned() })), Ok(Json(NameChange { name: third.clone(), password: String::new() })));
+        let stale = rename(&first).await.map(|_| ()).map_err(|e| e.status());
+        let left = rows_named(&pool, &second).await;
+        let fresh = rename(&second).await.map(|_| ()).map_err(|e| e.status());
+        let held = is_held(&pool, &second, None).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&pool).await.unwrap();
+        assert_eq!((stale, left), (Err(StatusCode::CONFLICT), 1));
+        assert_eq!((fresh, held), (Ok(()), true), "the name it left is held");
     }
 
     #[test]
