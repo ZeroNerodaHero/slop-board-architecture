@@ -356,6 +356,17 @@ const CASES = {
       await at.unsaved('on a coloured block');
     }
   },
+  'a coloured heading made narrower': {
+    on: 'desktop',
+    blocks: [{ ...TALL, kind: 'heading', fill: 'accent', md: '', title: LONG, h: 2 }],
+    run: async (at) => {
+      await until(async () => (await at.one('tall')).h > 2, 'the heading is drawn taller than saved');
+      await at.keys('tall', 'Alt+Shift+ArrowLeft');
+      await at.saved('after a coloured heading is made narrower', { tall: { w: TALL.w - 1 } });
+      const now = await at.one('tall');
+      expect(now.h > 2 && now.over <= 1, `the heading is drawn ${now.h} rows with ${now.over} px cut`);
+    }
+  },
   'fonts that arrive late': {
     on: 'desktop',
     width: 1000,

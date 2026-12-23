@@ -61,7 +61,7 @@ import {
   without
 } from '@/infra/about-blocks';
 import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
-import { asSaved, drawnOf, NONE_TALLER, onlyMoves, regridded, sameTaller, split, type Taller } from '@/infra/about-fit';
+import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameTaller, split, type Taller } from '@/infra/about-fit';
 import { finish, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
@@ -379,9 +379,12 @@ export function AboutEditor({
 
   const patch = (id: string, part: Partial<AboutBlock>) => {
     if (!onlyMoves(part)) mine.current.add(id);
-    const h = part.h ?? (part.w === undefined ? undefined : drawn().find((b) => b.id === id)?.h);
+    const was = latest.current.find((b) => b.id === id);
+    const shown = drawn().find((b) => b.id === id)?.h;
+    const asked = part.h ?? (part.w === undefined ? undefined : shown);
+    const h = was && growsHereOnly(was) && asked === shown && asked !== undefined ? was.h : asked;
     const all = h === undefined ? part : { ...part, h };
-    if (h !== undefined) setTaller((was) => asSaved(was, id));
+    if (h !== undefined) setTaller((now) => asSaved(now, id));
     touch((list) => list.map((b) => (b.id === id ? { ...b, ...all, html: undefined } : b)), `patch:${id}:${Object.keys(part).sort().join()}`);
   };
   const settle = (b: AboutBlock, to: Rect) => {
@@ -473,7 +476,9 @@ export function AboutEditor({
     if (to === from) return;
     letGo();
     switches.current += 1;
-    const next = regridded(latest.current, drawn(), from, to);
+    const list = latest.current;
+    const fitted = drawn().map((b, i) => (growsHereOnly(b) ? (list[i] ?? b) : b));
+    const next = regridded(list, fitted, from, to);
     mine.current = new Set(next.fitted ? next.blocks.map((b) => b.id) : []);
     setTaller(NONE_TALLER);
     record(`density:${switches.current}`);
@@ -1202,7 +1207,7 @@ export function AboutEditor({
     const size = (el: HTMLElement, h: number) => {
       el.style.height = `${h * pt - gap}px`;
     };
-    if (boxes.some(({ b }) => b.fill === 'accent' || b.fill === 'image')) g.dataset.fitting = '';
+    if (boxes.some(({ b }) => clips(b))) g.dataset.fitting = '';
     for (const { b, el, held } of boxes) if (held) size(el, b.h);
     const need = new Map<string, number>();
     for (let left = boxes; left.length > 0; ) {
@@ -1222,7 +1227,7 @@ export function AboutEditor({
     }
     for (const { el } of boxes) el.style.height = '';
     delete g.dataset.fitting;
-    const fit = split(need, mine.current);
+    const fit = split(need, new Set(list.filter((b) => mine.current.has(b.id) && !growsHereOnly(b)).map((b) => b.id)));
     mine.current.clear();
     setTaller((was) => (sameTaller(was, fit.drawn) ? was : fit.drawn));
     if (fit.saved.size > 0) apply(list.map((b) => (fit.saved.has(b.id) ? { ...b, h: fit.saved.get(b.id) ?? b.h } : b)));

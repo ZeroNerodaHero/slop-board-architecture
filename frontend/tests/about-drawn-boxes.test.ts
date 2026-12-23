@@ -73,7 +73,7 @@ const pitch = () => cellPx(seen.wide, COLS) + GAP;
 let jumped: number | null = null;
 const wideNow = () => jumped ?? seen.wide;
 const layoutPitch = () => cellPx(wideNow() === PHONE ? NARROW : wideNow(), COLS) + GAP;
-const wordsPx = (b: AboutBlock) => (b.md === 'many words' ? manyPx : 20);
+const wordsPx = (b: AboutBlock) => (b.md === 'many words' || b.title === 'many words' ? manyPx : 20);
 const rowsNeeded = (b: AboutBlock) => Math.ceil((wordsPx(b) + GAP) / layoutPitch());
 
 const watchers = new Set<() => void>();
@@ -506,3 +506,16 @@ test('a window that jumps there and back in one frame leaves no box at the other
   await fontArrives();
   assert.equal(frames.length, 0, 'a steady width is measured on every frame');
 });
+
+for (const fill of ['accent', 'image'] as const)
+  test(`a heading on ${fill} grows here only, visitors keep the height it was given`, async () => {
+    const banner = blankBlock('heading', { id: 'tall', ...TALL, fill, title: 'many words' });
+    await opened([banner, small()]);
+    startsTaller();
+    await key('tall', 'ArrowLeft', { altKey: true, shiftKey: true });
+    assert.deepEqual([saved('tall').w, saved('tall').h, desk.past.length], [5, 3, 1]);
+    wholeWords('after the heading is made narrower');
+    await key('tall', 'ArrowDown', { altKey: true, shiftKey: true });
+    const { h } = drawnAt('tall');
+    assert.equal(saved('tall').h, h, 'a height the person picks is not saved');
+  });

@@ -26,6 +26,14 @@ export function sameTaller(a: Taller, b: Taller): boolean {
   return a.size === b.size && [...a].every(([id, h]) => b.get(id) === h);
 }
 
+export function clips(b: Pick<AboutBlock, 'kind' | 'fill'>): boolean {
+  return b.fill === 'accent' || b.fill === 'image' || b.kind === 'panel' || b.kind === 'schedule';
+}
+
+export function growsHereOnly(b: Pick<AboutBlock, 'kind' | 'fill'>): boolean {
+  return b.kind === 'heading' && (b.fill === 'accent' || b.fill === 'image');
+}
+
 export function split(taller: Taller, mine: ReadonlySet<string>): { saved: Taller; drawn: Taller } {
   const all = [...taller];
   return { saved: new Map(all.filter(([id]) => mine.has(id))), drawn: new Map(all.filter(([id]) => !mine.has(id))) };

@@ -470,7 +470,7 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
   const paint = look(b, b.fill !== 'none', b.fill !== 'none');
   const label = b.label ?? '';
   return (
-    <div style={paint.style} className={cn('flex h-full min-w-0 flex-col overflow-hidden', FONT[b.font], ALIGN[b.align], b.fill !== 'none' && CARD, paint.className)}>
+    <div style={paint.style} className={cn('flex h-full min-w-0 flex-col overflow-hidden [[data-fitting]_&]:overflow-visible', FONT[b.font], ALIGN[b.align], b.fill !== 'none' && CARD, paint.className)}>
       {header ? (
         <div style={headStyle} className={cn('flex min-h-14 items-end bg-cover bg-center px-3 py-2.5', b.file > 0 && 'min-h-28')}>
           <h3 className={cn('w-full text-lg font-extrabold uppercase leading-tight tracking-wide text-white', ALIGN[b.align])}>{b.title}</h3>
@@ -594,7 +594,7 @@ function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolea
         disabled={edit}
         className="w-full shrink-0 [&>*]:flex-1"
       />
-      <div id={`${id}-panel`} aria-live="polite" className="relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary [overflow-wrap:anywhere]">
+      <div id={`${id}-panel`} aria-live="polite" className="relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary [overflow-wrap:anywhere] [[data-fitting]_&]:overflow-visible">
         {shows === 'day' ? (
           <p className="whitespace-pre-line">{b.days?.[day]}</p>
         ) : shows === 'md' ? (
