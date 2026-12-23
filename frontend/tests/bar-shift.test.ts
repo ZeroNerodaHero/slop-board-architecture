@@ -17,7 +17,7 @@ async function computer(local = false) {
   let last = 0;
   const nothing = () => undefined;
   const box: Record<string, unknown> = { nodeType: 1, nodeName: 'DIV', tagName: 'DIV', namespaceURI: 'http://www.w3.org/1999/xhtml', addEventListener: nothing, removeEventListener: nothing, childNodes: [], textContent: '' };
-  const root = { clientWidth: 794, getBoundingClientRect: () => ({ width: root.clientWidth }) };
+  const root = { dataset: {} as Record<string, string>, scrollHeight: 900, clientHeight: 700, clientWidth: 794, getBoundingClientRect: () => ({ width: root.clientWidth }) };
   const page = { height: 5000, getBoundingClientRect: () => ({ height: page.height }) };
   const lines = new Set<unknown>();
   const body = { style: { maxWidth: '', minHeight: '' }, appendChild: (line: unknown) => lines.add(line), removeChild: (line: unknown) => lines.delete(line) };
@@ -94,13 +94,22 @@ async function computer(local = false) {
     await tellAll(opens);
     await measure();
   };
+  const flip = async (gap: number) => {
+    root.clientWidth = win.innerWidth - gap;
+    await measure();
+  };
+  const resize = (width: number, gap: number) => {
+    win.innerWidth = width;
+    root.clientWidth = width - gap;
+    heard.forEach((run) => run());
+  };
   const glimpse = async () => {
     overflowY = 'hidden';
     await tellAll(opens);
     overflowY = 'scroll';
     await tellAll(opens);
   };
-  return { win, root, page, style: body.style, lines, frames, scrolls, seen, measure, draw, dialog, glimpse, tree, heard, watches: () => [...watches, ...opens] };
+  return { win, root, page, style: body.style, lines, frames, scrolls, seen, measure, draw, dialog, flip, resize, glimpse, tree, heard, watches: () => [...watches, ...opens] };
 }
 
 test('the page is held at its width with the scrollbar, dialog or not', async () => {
@@ -187,10 +196,74 @@ test('a scrollbar that takes no room holds nothing', async () => {
   const c = await computer();
   c.root.clientWidth = c.win.innerWidth;
   await c.measure();
+  c.draw();
   await c.glimpse();
   assert.equal(c.style.maxWidth, '');
   assert.equal(c.style.minHeight, '');
   assert.equal(c.frames.size, 0);
+});
+
+test('a scrollbar that goes and comes back at once stays', async (t) => {
+  const c = await computer();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  c.root.scrollHeight = 700;
+  await c.flip(0);
+  assert.equal('barStays' in c.root.dataset, false);
+  await c.flip(6);
+  assert.equal('barStays' in c.root.dataset, true);
+  t.mock.timers.tick(5000);
+  assert.equal('barStays' in c.root.dataset, true);
+  c.resize(900, 6);
+  assert.equal('barStays' in c.root.dataset, false);
+});
+
+test('a scrollbar the page needs is not held for long', async (t) => {
+  const c = await computer();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await c.flip(0);
+  await c.flip(6);
+  assert.equal('barStays' in c.root.dataset, true);
+  t.mock.timers.tick(1000);
+  assert.equal('barStays' in c.root.dataset, false);
+});
+
+test('a scrollbar that comes back later, or with a dialog, is not held', async (t) => {
+  const c = await computer();
+  let now = 5000;
+  t.mock.method(performance, 'now', () => now);
+  await c.dialog(true);
+  await c.dialog(false);
+  for (let i = 0; i < 4; i += 1) c.draw();
+  assert.equal('barStays' in c.root.dataset, false);
+  await c.flip(0);
+  now += 1500;
+  await c.flip(6);
+  assert.equal('barStays' in c.root.dataset, false);
+});
+
+test('a scrollbar that comes with a resize is held from the second frame', async () => {
+  const c = await computer();
+  await c.flip(0);
+  c.resize(590, 0);
+  await c.flip(6);
+  assert.equal('barStays' in c.root.dataset, false);
+  c.resize(588, 0);
+  c.draw();
+  c.draw();
+  await c.flip(6);
+  assert.equal('barStays' in c.root.dataset, true);
+  await act(async () => c.tree.unmount());
+  assert.equal('barStays' in c.root.dataset, false);
+});
+
+test('a width that is measured too early is measured again on the next frame', async () => {
+  const c = await computer();
+  await c.flip(0);
+  assert.equal(c.seen.width, 564);
+  c.root.clientWidth = 794;
+  await act(async () => c.draw());
+  assert.equal(c.seen.width, 558);
+  assert.equal(c.style.maxWidth, '794px');
 });
 
 test('the editor keeps its layout while a dialog is open, and follows a real resize', async () => {
