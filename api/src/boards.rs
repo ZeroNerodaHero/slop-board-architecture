@@ -2719,6 +2719,7 @@ async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(s
     let Json(body) = body?;
     board_write_ok(&body)?;
     let id = admin_board_id(&s, &slug).await?;
+    let mut tx = s.db.begin().await?;
     sqlx::query(
         "UPDATE boards SET
             name = COALESCE($2, name), description = COALESCE($3, description), belong = COALESCE($4, belong), dont = COALESCE($5, dont), note = COALESCE($6, note),
@@ -2741,21 +2742,22 @@ async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(s
     .bind(body.auto_archive)
     .bind(body.site_mods_only)
     .bind(body.category.as_deref().map(category_of))
-    .execute(&s.db)
+    .execute(&mut *tx)
     .await
     .map_err(board_write_err)?;
     if let Some(limit) = body.bump_limit {
         sqlx::query("UPDATE board_threads SET bump_limit = $2, sunk = CASE WHEN sunk_at IS NOT NULL THEN sunk ELSE (NOT auto_archive AND bump_count >= $2) END WHERE board_id = $1 AND archived_at IS NULL")
             .bind(id)
             .bind(limit)
-            .execute(&s.db)
+            .execute(&mut *tx)
             .await?;
     }
+    let displaced = match body.slots {
+        Some(_) => prune(&mut tx, id).await?,
+        None => Vec::new(),
+    };
+    tx.commit().await?;
     if body.slots.is_some() {
-        let mut tx = s.db.begin().await?;
-        sqlx::query("SELECT 1 FROM boards WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
-        let displaced = prune(&mut tx, id).await?;
-        tx.commit().await?;
         publish_pruned(&s, &slug, &displaced, None).await;
         publish_counts(&s, &slug).await;
     }
@@ -2789,7 +2791,10 @@ async fn admin_board_restore(State(s): State<AppState>, headers: HeaderMap, Path
 async fn set_thread(s: &AppState, headers: &HeaderMap, slug: &str, thread: &str, sql: &str) -> Result<(String, FoundThread), ApiError> {
     let actor = actor(s, headers).await?;
     let found = find_thread(s, slug, thread).await?;
-    sqlx::query(sql).bind(found.id).execute(&s.db).await?;
+    let mut tx = s.db.begin().await?;
+    sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(found.board_id).execute(&mut *tx).await?;
+    sqlx::query(sql).bind(found.id).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok((actor, found))
 }
 
@@ -3079,13 +3084,13 @@ async fn admin_board_order(State(s): State<AppState>, headers: HeaderMap, body: 
     let actor = actor(&s, &headers).await?;
     let Json(body) = body?;
     let mut tx = s.db.begin().await?;
-    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM boards").fetch_one(&mut *tx).await?;
+    let total = sqlx::query("SELECT 1 FROM boards ORDER BY id FOR NO KEY UPDATE").execute(&mut *tx).await?.rows_affected();
     let moved = sqlx::query("UPDATE boards b SET position = o.n::int FROM unnest($1::text[]) WITH ORDINALITY AS o(slug, n) WHERE b.slug = o.slug")
         .bind(&body.slugs)
         .execute(&mut *tx)
         .await?
         .rows_affected();
-    if moved as i64 != total || body.slugs.len() as i64 != total {
+    if moved != total || body.slugs.len() as u64 != total {
         return Err(coded(StatusCode::BAD_REQUEST, "list every board once", "bad_order"));
     }
     tx.commit().await?;
@@ -5920,6 +5925,73 @@ mod tests {
             assert_eq!((waiting, answers.len()), (fit, over), "{what}: {answers:?}");
             assert!(answers.iter().all(|a| *a == (StatusCode::SERVICE_UNAVAILABLE, "try again".to_owned())), "{what}: {answers:?}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn db_opposite_board_orders_at_once_both_save() {
+        let mut s = admin_state().await;
+        let shared = s.db.clone();
+        let own = format!("board_orders_{}", &crate::github_gate::random_hex()[..16]);
+        sqlx::query(&format!("CREATE DATABASE {own}")).execute(&shared).await.unwrap();
+        s.db = sqlx::postgres::PgPoolOptions::new().max_connections(6).connect_with(shared.connect_options().as_ref().clone().database(&own)).await.unwrap();
+        crate::schema::ensure(&s.db).await.unwrap();
+        sqlx::query("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) SELECT 'order' || n, 'order', 1, 10, 10, 100, 100 + n FROM generate_series(1, 40) n").execute(&s.db).await.unwrap();
+        let there: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position, slug").fetch_all(&s.db).await.unwrap();
+        let back: Vec<String> = there.iter().rev().cloned().collect();
+        let mut keeper = ops();
+        keeper.insert("x-admin-actor", HeaderValue::from_str(&own).unwrap());
+        let mut said = HashMap::new();
+        let mut mixed = 0;
+        for _ in 0..20 {
+            let mut set = tokio::task::JoinSet::new();
+            for slugs in [&there, &back, &there, &back] {
+                set.spawn(admin_board_order(State(s.clone()), keeper.clone(), Ok(Json(BoardOrder { slugs: slugs.clone() }))));
+            }
+            for done in set.join_all().await {
+                *said.entry(done.map_or_else(|e| e.status(), |r| r.status()).as_u16()).or_insert(0) += 1;
+            }
+            let now: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position, slug").fetch_all(&s.db).await.unwrap();
+            mixed += i32::from(now != there && now != back);
+        }
+        s.db.close().await;
+        sqlx::query(&format!("DROP DATABASE {own}")).execute(&shared).await.unwrap();
+        assert_eq!((said, mixed), (HashMap::from([(204, 80)]), 0));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn db_closing_a_thread_lets_a_reply_that_holds_the_board_finish() {
+        let s = send_state().await;
+        let (board, slug, tid) = send_place(&s.db, "clo").await;
+        let mut replying = s.db.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM boards WHERE id = $1 FOR UPDATE").bind(board).fetch_one(&mut *replying).await.unwrap();
+        let closing = tokio::spawn(admin_thread_close(State(s.clone()), ops(), Path((slug.clone(), "here".into()))));
+        crate::auth::tests::until_waiting_on(&s.db, holder).await;
+        let reached = sqlx::query("SELECT 1 FROM board_threads WHERE id = $1 FOR UPDATE").bind(tid).execute(&mut *replying).await.map(|_| ()).map_err(|e| e.to_string());
+        replying.rollback().await.unwrap();
+        let closed = closing.await.unwrap().map(|r| r.status()).map_err(|e| e.message().to_owned());
+        let left: (i32, bool) = sqlx::query_as("SELECT b.thread_count, t.archived_at IS NOT NULL FROM boards b JOIN board_threads t ON t.board_id = b.id WHERE b.id = $1").bind(board).fetch_one(&s.db).await.unwrap();
+        drop_send(&s, board, None).await;
+        assert_eq!((reached, closed, left), (Ok(()), Ok(StatusCode::NO_CONTENT), (0, true)));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn db_a_new_bump_limit_holds_the_board_while_it_changes_the_threads() {
+        let s = send_state().await;
+        let (board, slug, tid) = send_place(&s.db, "bmp").await;
+        let mut held = s.db.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM board_threads WHERE id = $1 FOR UPDATE").bind(tid).fetch_one(&mut *held).await.unwrap();
+        let body = serde_json::from_value(json!({ "bumpLimit": 7 })).unwrap();
+        let saving = tokio::spawn(admin_board_patch(State(s.clone()), ops(), Path(slug.clone()), Ok(Json(body))));
+        crate::auth::tests::until_waiting_on(&s.db, holder).await;
+        let free: Option<i32> = sqlx::query_scalar("SELECT 1 FROM boards WHERE id = $1 FOR UPDATE SKIP LOCKED").bind(board).fetch_optional(&s.db).await.unwrap();
+        held.commit().await.unwrap();
+        let saved = saving.await.unwrap().map(|r| r.status()).map_err(|e| e.message().to_owned());
+        let limits: (i32, i32) = sqlx::query_as("SELECT b.bump_limit, t.bump_limit FROM boards b JOIN board_threads t ON t.board_id = b.id WHERE b.id = $1").bind(board).fetch_one(&s.db).await.unwrap();
+        drop_send(&s, board, None).await;
+        assert_eq!((free, saved, limits), (None, Ok(StatusCode::NO_CONTENT), (7, 7)));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
