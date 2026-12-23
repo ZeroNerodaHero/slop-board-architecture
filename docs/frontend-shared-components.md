@@ -1046,5 +1046,5 @@ Below 768px (mobile.ts) only; desktop keeps the panel, the chat window and the f
 - `PhoneRows.tsx`: the section, face, words and count those lists share, and `useChats`, the dms newest first.
 - `ChatList.tsx`: friend requests, sent requests and recent chats, the half-height view of the chat sheet. `openChats` (dm-atoms.ts) opens it with no chat picked, so nothing is marked read. `openFriendManager` on a phone lands here.
 - The sheet itself is `MobileSheet` in `FriendChat.tsx`: the list is half height, a chat is full. Dragging up or tapping the handle on the list opens the newest chat; dragging down goes from a chat to the list and from the list to closed. Back on the phone does the same.
-- The profile's back control is `PhoneBar.tsx`, named after the page it goes to (`phoneBackLabel`, back-trail.ts).
-- `app/profile/PhoneProfile.tsx`: the profile card and its tabs. The tabs are about, socials and, on your own page, groups: the api has no list of the posts or groups of an account.
+- `app/profile/PhoneProfileBar.tsx`: the profile's bar, 64px in every state: back, the picture with the status square, the name over the bio, the bell and, on your own page, edit. While editing it lends its slots to the about editor. The picture is shared with the desktop header (`ProfileHeader.tsx`); your own opens a menu for the picture and the status.
+- `app/profile/PhoneProfile.tsx`: the facts and the two buttons, then the about. There are no tabs: a phone shows nobody else's socials or groups.

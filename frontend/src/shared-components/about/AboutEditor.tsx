@@ -1,4 +1,4 @@
-import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiDeleteBinLine, RiEyeLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
+import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiCloseLine, RiDeleteBinLine, RiEyeLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
 import {
   type ChangeEvent,
   type CSSProperties,
@@ -71,7 +71,7 @@ import { uploadBusy, useUploads } from '@/infra/upload';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
-import { NoticeDialog } from '@/shared-components/NoticeDialog';
+import { NoticeDialog, TextNotice } from '@/shared-components/NoticeDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -83,7 +83,7 @@ import { AboutSheet } from './AboutSheet';
 import { BlockActions } from './BlockActions';
 import { BlockDock } from './BlockDock';
 import { BlockModal } from './BlockModal';
-import { SEG_TOOL, TOOL } from './tool';
+import { PHONE_SEG_TOOL, SEG_TOOL, TOOL } from './tool';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
 import { tapOpens } from './gesture';
@@ -1433,17 +1433,17 @@ export function AboutEditor({
   );
 
   const publishWord = publishing ? 'publishing…' : finishWord(changed);
-  const inBar = bar !== null && !bar.compact;
-  const tool = !bar ? TOOL : bar.compact ? cn(TOOL, 'shrink-0 bubble:size-10') : SEG_TOOL;
+  const compact = bar?.compact === true;
+  const inBar = bar !== null && !compact;
+  const tool = !bar ? TOOL : compact ? PHONE_SEG_TOOL : SEG_TOOL;
   const segLine = inBar && <span aria-hidden className="w-px shrink-0 self-stretch bg-secondaryStroke" />;
   const act = 'px-2.5 py-1 text-xs';
   const zoomWord = zoom ? 'fit to screen' : 'zoom in';
-  const lean = bar?.compact ? cn(tool, 'w-9 max-md:w-9 bubble:size-9') : tool;
   const tools = (
     <>
       <AboutSettings
         cols={cols}
-        tool={bar ? lean : undefined}
+        tool={bar ? tool : undefined}
         onDensity={pickDensity}
         presets={presets}
         onLoadPreset={loadPreset}
@@ -1461,15 +1461,15 @@ export function AboutEditor({
           aria-haspopup="dialog"
           disabled={blocks.length === 0}
           onClick={() => setWiping(true)}
-          className={cn(lean, 'rounded-control enabled:hover:border-decrease enabled:hover:text-decrease active:scale-[0.97] motion-reduce:active:scale-100')}
+          className={cn(tool, 'rounded-control enabled:hover:border-decrease enabled:hover:text-decrease active:scale-[0.97] motion-reduce:active:scale-100')}
         >
           <RiDeleteBinLine size={14} aria-hidden />
         </button>
       </Tooltip>
       {segLine}
-      <div className={cn('flex shrink-0', inBar ? 'gap-0' : bar?.compact ? 'gap-0.5' : 'gap-1')}>
+      <div className={compact ? 'contents' : cn('flex shrink-0', inBar ? 'gap-0' : 'gap-1')}>
         <Tooltip content="undo">
-          <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={lean}>
+          <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={tool}>
             <RiArrowGoBackLine size={14} aria-hidden />
           </button>
         </Tooltip>
@@ -1481,12 +1481,12 @@ export function AboutEditor({
             aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
             disabled={steps.ahead === 0}
             onClick={redo}
-            className={lean}
+            className={tool}
           >
             <RiArrowGoForwardLine size={14} aria-hidden />
           </button>
         </Tooltip>
-        {scaled && !bar?.compact && (
+        {scaled && !compact && (
           <Tooltip content={zoomWord}>
             <button
               id="about-zoom"
@@ -1503,8 +1503,8 @@ export function AboutEditor({
       </div>
     </>
   );
-  const retrying = inBar && unsaved;
-  const sayNow = unsaved && !(inBar && sending) ? NOT_SAVED : status || (changed ? 'draft' : '');
+  const retrying = bar !== null && unsaved;
+  const sayNow = unsaved && !(bar && sending) ? NOT_SAVED : status || (changed ? 'draft' : '');
   const retryButton = unsaved && (
     <Button id="about-retry-save" size="sm" className={act} onClick={retry}>
       retry
@@ -1535,9 +1535,16 @@ export function AboutEditor({
       onSave={savePreset}
       name={name}
       meta={meta}
-      compact={bar?.compact}
-      caret={inBar ? 'w-7 bubble:w-8' : undefined}
-      className={inBar ? cn('h-9 rounded-control', (changed || unsaved) && 'outline outline-2 outline-offset-2 outline-caution') : undefined}
+      caret={compact ? 'w-[34px] bubble:w-[34px] max-[359px]:w-[30px] max-[359px]:bubble:w-[30px]' : inBar ? 'w-7 bubble:w-8' : undefined}
+      className={
+        bar
+          ? cn(
+              compact ? 'h-11 rounded-control' : 'h-9 rounded-control',
+              (changed || unsaved) && 'outline outline-2 outline-offset-2 outline-caution',
+              compact && (retrying ? 'outline-decrease' : sending && 'outline-caution/50')
+            )
+          : undefined
+      }
       items={
         inBar && changed && !publishing
           ? [{ key: 'discard', id: 'about-discard', label: 'discard draft', danger: true, divider: true, onPick: () => setAsking(true) }]
@@ -1550,27 +1557,45 @@ export function AboutEditor({
         className={splitSide(
           buttonClassName(
             'primary',
-            bar?.compact ? 'h-11 min-w-[4.75rem] shrink-0 px-3 py-0 text-sm bubble:h-10 bubble:min-h-10' : inBar ? 'h-9 w-[5.25rem] shrink-0 whitespace-nowrap px-0 py-0 text-[13px] font-medium' : act,
+            compact ? 'h-11 w-[68px] shrink-0 whitespace-nowrap px-0 py-0 text-[13px] font-medium max-[359px]:w-[60px]' : inBar ? 'h-9 w-[5.25rem] shrink-0 whitespace-nowrap px-0 py-0 text-[13px] font-medium' : act,
             'sm'
           ),
           'l'
         )}
-        disabled={publishing || (unsaved && !inBar)}
+        aria-label={compact && retrying ? 'draft not saved, retry' : compact && publishing ? 'publishing…' : undefined}
+        disabled={publishing || (unsaved && !bar)}
         aria-busy={publishing}
         onClick={(e) => {
-          if (inBar && e.detail > 1) return;
+          if (bar && e.detail > 1) return;
           if (retrying) retry();
           else void done();
         }}
       >
-        {retrying ? 'retry' : publishWord}
+        {retrying ? 'retry' : compact ? finishWord(changed) : publishWord}
       </button>
     </SplitPublish>
   );
   const moreItems: MenuItem[] = [
-    ...(scaled ? [{ key: 'zoom', id: 'about-zoom', label: zoomWord, onPick: () => setZoom((z) => !z) }] : []),
-    { key: 'preview', id: 'about-preview', label: 'preview', onPick: () => setPreview(true) },
-    ...(changed && !publishing ? [{ key: 'discard', id: 'about-discard', label: 'discard', danger: true, divider: true, onPick: () => setAsking(true) }] : [])
+    { key: 'preview', id: 'about-preview', label: 'preview', icon: <RiEyeLine size={18} aria-hidden />, onPick: () => setPreview(true) },
+    {
+      key: 'zoom',
+      id: 'about-zoom',
+      label: 'zoom',
+      icon: zoom ? <RiZoomOutLine size={18} aria-hidden /> : <RiZoomInLine size={18} aria-hidden />,
+      trail: <span className="font-code text-xs text-textTertiary">{Math.round(scale * 100)}%</span>,
+      disabled: !scaled,
+      onPick: () => setZoom((z) => !z)
+    },
+    {
+      key: 'discard',
+      id: 'about-discard',
+      label: 'discard',
+      icon: <RiCloseLine size={18} aria-hidden />,
+      danger: true,
+      divider: true,
+      disabled: !changed || publishing,
+      onPick: () => setAsking(true)
+    }
   ];
   const draftChip = (
     <span id="about-draft" role="status" className={cn('flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-medium text-textTertiary', !sayNow && 'invisible')}>
@@ -1593,22 +1618,21 @@ export function AboutEditor({
       </Tooltip>
     </>
   );
-  const barStart = inBar ? (
-    <div role="group" aria-label="about tools" className="flex h-[38px] items-stretch rounded-control border border-secondaryStroke bg-background">
+  const barStart = (
+    <div role="group" aria-label="about tools" className={cn('flex items-stretch rounded-control border border-secondaryStroke bg-background', compact ? 'h-full w-full' : 'h-[38px]')}>
       {tools}
+      {compact && (
+        <MenuButton id="about-more" menuId="about-more-menu" label="more" items={moreItems} menuClassName="min-w-48" className={tool}>
+          <RiMore2Fill size={18} aria-hidden />
+        </MenuButton>
+      )}
     </div>
-  ) : (
-    <>
-      {tools}
-      {draftChip}
-    </>
   );
-  const barEnd = bar?.compact ? (
+  const barEnd = compact ? (
     <>
-      {retryButton}
-      <MenuButton id="about-more" menuId="about-more-menu" label="more" items={moreItems} className={tool}>
-        <RiMore2Fill size={16} aria-hidden />
-      </MenuButton>
+      <span id="about-draft" role="status" className="sr-only">
+        {quiet && sending ? 'saving…' : sayNow}
+      </span>
       {doneButton}
     </>
   ) : (
@@ -1729,6 +1753,7 @@ export function AboutEditor({
           onNo={() => setWiping(false)}
         />
       )}
+      {compact && !unsaved && <TextNotice id="about-status-notice" text={status} onClose={() => setStatus('')} />}
       {presetError && <NoticeDialog id="about-preset-error" title={presetError} onClose={() => setPresetError('')} />}
       <input ref={pictureInput} id="about-picture-file" type="file" accept="image/*,video/mp4,video/webm" className="hidden" onChange={(e) => void onPicture(e)} />
     </div>
