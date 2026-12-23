@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
@@ -10,6 +12,8 @@ use crate::{private, App, Refusal};
 pub(crate) fn ready(app: &App) -> bool {
     !app.blog.base.is_empty() && !app.blog.token.is_empty()
 }
+
+const BLOG_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub(crate) struct Client {
@@ -25,7 +29,7 @@ impl Client {
         Client {
             base: base.trim_end_matches('/').to_owned(),
             token,
-            http: reqwest::Client::new(),
+            http: reqwest::Client::builder().timeout(BLOG_LIMIT).build().expect("http client"),
         }
     }
 }
@@ -74,13 +78,14 @@ pub(crate) async fn proxy(State(app): State<App>, headers: HeaderMap, req: Reque
     if !bytes.is_empty() || parts.method == Method::PUT || parts.method == Method::POST {
         forward = forward.body(bytes);
     }
-    let res = forward.send().await.map_err(|e| {
+    let silent = |e: reqwest::Error| {
         log::warn!("blog proxy: {e}");
         Refusal(StatusCode::BAD_GATEWAY, "blog did not answer", "retry")
-    })?;
+    };
+    let res = forward.send().await.map_err(silent)?;
     let status = passed(res.status())?;
     let content_type = res.headers().get(header::CONTENT_TYPE).cloned();
-    let mut out = Response::new(Body::from(res.bytes().await.unwrap_or_default()));
+    let mut out = Response::new(Body::from(res.bytes().await.map_err(silent)?));
     *out.status_mut() = status;
     if let Some(ct) = content_type {
         out.headers_mut().insert(header::CONTENT_TYPE, ct);
@@ -116,5 +121,29 @@ mod tests {
         let editor = account_session(&app, "pl-blogger", "pl-blogger-password-1").await.unwrap();
         let req = Request::builder().method("GET").uri("/api/blog/posts").body(Body::empty()).unwrap();
         assert_eq!(proxy(State(app), editor, req).await.unwrap_err().0, StatusCode::BAD_GATEWAY);
+    }
+    #[tokio::test]
+    async fn an_answer_cut_off_or_never_sent_is_bad_gateway_not_an_empty_success() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for said in ["HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 500\r\n\r\n[{", ""] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let upstream = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0u8; 4096]).await;
+                if said.is_empty() {
+                    std::future::pending::<()>().await;
+                }
+                socket.write_all(said.as_bytes()).await.unwrap();
+            });
+            let (mut app, dir) = crate::test_app();
+            let http = reqwest::Client::builder().timeout(Duration::from_millis(500)).build().unwrap();
+            app.blog = Client { base: format!("http://{addr}"), token: "right".into(), http };
+            let billy = owner(&app).await;
+            let req = Request::builder().method("GET").uri("/api/blog/posts").body(Body::empty()).unwrap();
+            assert_eq!(proxy(State(app), billy, req).await.unwrap_err().0, StatusCode::BAD_GATEWAY, "{said:?}");
+            upstream.abort();
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 }
