@@ -47,15 +47,26 @@ const webpSize = (b: Uint8Array, at: number) => (byte(b, at) | (byte(b, at + 1) 
 
 const isWebp = (b: Uint8Array) => b.length >= 12 && ascii(b, 0, 'RIFF') && ascii(b, 8, 'WEBP');
 
+const WEBP_DRAWN = ['VP8X', 'ICCP', 'ANIM', 'ANMF', 'ALPH', 'VP8 ', 'VP8L'];
+const WEBP_PICTURE = ['ANMF', 'VP8 ', 'VP8L'];
+const WEBP_MOST_OVERSTATED = 8;
+
 export function isCutWebp(b: Uint8Array): boolean {
   if (!isWebp(b)) return false;
   let at = 12;
+  let end = 12;
+  let pictured = false;
   while (at + 8 <= b.length) {
+    const start = at;
     const len = webpSize(b, at + 4);
-    if (ascii(b, at, 'ANMF') && at + 8 + len > b.length) return true;
-    at += 8 + len + (len & 1);
+    end = at + 8 + len;
+    if (end > b.length && WEBP_DRAWN.some((kind) => ascii(b, start, kind))) return true;
+    pictured ||= WEBP_PICTURE.some((kind) => ascii(b, start, kind));
+    at = end + (len & 1);
   }
-  return webpSize(b, 4) + 8 > b.length;
+  const short = webpSize(b, 4) + 8 - b.length;
+  const endsWhole = end === b.length || at === b.length;
+  return short > 0 && !(pictured && endsWhole && short <= WEBP_MOST_OVERSTATED);
 }
 
 function webpAnimated(b: Uint8Array): boolean {

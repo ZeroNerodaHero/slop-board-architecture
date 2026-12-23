@@ -194,6 +194,8 @@ pub(crate) fn to_webp(bytes: &[u8], fit: Fit) -> Result<Stored, &'static str> {
 }
 
 const WEBP_DRAWN: [&[u8; 4]; 7] = [b"VP8X", b"ICCP", b"ANIM", b"ANMF", b"ALPH", b"VP8 ", b"VP8L"];
+const WEBP_PICTURE: [&[u8; 4]; 3] = [b"ANMF", b"VP8 ", b"VP8L"];
+const WEBP_MOST_OVERSTATED: usize = 8;
 const WEBP_EXIF_FLAG: u8 = 0x08;
 const WEBP_XMP_FLAG: u8 = 0x04;
 const WEBP_ICC_FLAG: u8 = 0x20;
@@ -247,15 +249,23 @@ fn with_profile(webp: &[u8], profile: &[u8], w: u32, h: u32) -> Vec<u8> {
 pub(crate) fn is_cut_webp(bytes: &[u8]) -> bool {
     let size = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
     let mut at = 12;
+    let mut end = 12;
+    let mut pictured = false;
     while at + 8 <= bytes.len() {
         let len = size(at + 4);
-        let end = (at + 8).saturating_add(len);
+        end = (at + 8).saturating_add(len);
         if end > bytes.len() && WEBP_DRAWN.iter().any(|kind| bytes[at..at + 4] == kind[..]) {
             return true;
         }
+        pictured |= WEBP_PICTURE.iter().any(|kind| bytes[at..at + 4] == kind[..]);
         at = end.saturating_add(len % 2);
     }
-    bytes.len() < 12 || size(4).saturating_add(8) > bytes.len()
+    if bytes.len() < 12 {
+        return true;
+    }
+    let short = size(4).saturating_add(8).saturating_sub(bytes.len());
+    let ends_whole = end == bytes.len() || at == bytes.len();
+    short > 0 && !(pictured && ends_whole && short <= WEBP_MOST_OVERSTATED)
 }
 
 pub(crate) fn bare_webp(bytes: &[u8]) -> Vec<u8> {
@@ -703,6 +713,54 @@ pub(crate) mod tests {
             }
             let cut = &whole[..whole.len() - 3];
             assert_eq!(to_webp(&told(cut, cut.len() - 8), Fit::Keep).err(), Some(NOT_A_PICTURE));
+        }
+    }
+
+    #[test]
+    fn a_whole_webp_whose_header_says_a_little_too_much_is_kept_with_the_right_length() {
+        let moving = to_webp(&gif(&colours(4), 40, 30), Fit::Keep).unwrap().bytes;
+        let still = encode_still(&DynamicImage::ImageRgb8(image::RgbImage::from_fn(40, 30, |x, y| image::Rgb([(x * 6) as u8, (y * 8) as u8, 90])))).unwrap();
+        for whole in [&moving, &still] {
+            for over in [1, 8] {
+                let mut sent = whole.clone();
+                sent[4..8].copy_from_slice(&((whole.len() - 8 + over) as u32).to_le_bytes());
+                assert_eq!(&to_webp(&sent, Fit::Keep).unwrap().bytes, whole, "{over} too many");
+                for fit in [Fit::Within(20, 20), Fit::Square(16)] {
+                    assert_eq!(to_webp(&sent, fit).unwrap().bytes, to_webp(whole, fit).unwrap().bytes, "{over} too many, {fit:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_header_that_says_too_much_never_hides_a_cut() {
+        let picture = chunk(b"VP8 ", &[7; 30]);
+        let odd = chunk(b"VP8L", &[7; 31]);
+        let head = chunk(b"VP8X", &[2, 0, 0, 0, 9, 0, 0, 9, 0, 0]);
+        let frame = chunk(b"ANMF", &[&[0; 16][..], &picture].concat());
+        let odd_frame = chunk(b"ANMF", &[0; 47]);
+        let exif = chunk(b"EXIF", &[1; 26]);
+        let file = |parts: &[&[u8]]| [&b"RIFF\0\0\0\0WEBP"[..], &parts.concat()].concat();
+        let says = |bytes: &[u8], over: usize| is_cut_webp(&told(bytes, bytes.len() - 8 + over));
+        for whole in [file(&[&picture]), file(&[&odd]), file(&[&head, &frame, &frame]), file(&[&head, &odd_frame]), file(&[&head, &picture, &exif])] {
+            for over in 0..=8 {
+                assert!(!says(&whole, over), "{over} too many");
+            }
+            assert!(says(&whole, 9));
+            assert!(says(&whole, u32::MAX as usize - whole.len()));
+            let padded = whole[whole.len() - 1] == 0;
+            for over in [0, 1, 8] {
+                for len in 12..whole.len() {
+                    let only_the_pad = padded && len == whole.len() - 1 && over < 8;
+                    assert_eq!(is_cut_webp(&told(&whole[..len], whole.len() - 8 + over)), !only_the_pad, "{len} of {}, {over} too many", whole.len());
+                }
+            }
+            for left in 1..8 {
+                assert!(says(&[&whole[..], &b"ANMF\x18\0\0"[..left]].concat(), 1), "{left} bytes of the next part");
+            }
+        }
+        for unpictured in [file(&[]), file(&[&head]), file(&[&head, &chunk(b"ALPH", &[7; 10])]), file(&[&exif])] {
+            assert!(says(&unpictured, 1));
         }
     }
 
