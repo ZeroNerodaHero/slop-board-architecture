@@ -10,6 +10,7 @@ import { copyText } from '@/infra/copy-text';
 import { useIsMobile } from '@/infra/mobile';
 import { About } from '@/shared-components/About';
 import { Button, buttonClassName } from '@/shared-components/Button';
+import { useSheetBack } from '@/shared-components/MobileSheet';
 import { ProfileCard, type ProfilePeek, useProfileCard } from '@/shared-components/ProfilePopup';
 import { Segmented } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -181,6 +182,7 @@ export function AboutPreview({
   const peek = useProfileCard(name);
   const doc = useMemo(() => ({ blocks, cols, meta }), [blocks, cols, meta]);
   useStackedWindow(root, 'about-preview');
+  useSheetBack(onClose);
 
   useLayoutEffect(() => {
     const back = document.activeElement as HTMLElement | null;
