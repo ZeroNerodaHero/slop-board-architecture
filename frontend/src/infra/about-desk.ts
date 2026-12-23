@@ -7,7 +7,10 @@ import { lastLogin } from '@/infra/login-mark';
 import { store } from '@/infra/store';
 
 export type Snap = { blocks: AboutBlock[]; cols: number };
-export type DeskWatch = { changed: () => void; saved: () => void };
+export type FilePart = Pick<AboutBlock, 'file' | 'video'>;
+export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void };
+export type Carry = <T>(send: (seen: () => void) => Promise<T>) => Promise<T>;
+type Carried = { desk: AboutDesk; id: string; was: number | undefined; seen: number; failed: boolean; quit: () => void; done: Promise<void> };
 type Found = 'same' | 'ours' | 'newer';
 
 export const SAVE_WAIT_MS = 700;
@@ -19,10 +22,15 @@ const HISTORY = 50;
 const LINE_WAIT_MS = 4000;
 const ID_WAIT_MS = 2000;
 const KEPT_ID_WAIT_MS = 15_000;
+export const QUIET_MS = 30_000;
+const LOOK_MS = 1000;
+const LAND_TRIES = 5;
 
 let keptAlive = 0;
 const lines = new Map<string, Promise<boolean>>();
 const newest = new Map<string, AboutDesk>();
+const opening = new Map<string, Promise<void>>();
+const carried = new Map<string, Carried>();
 
 function hashed(text: string): string {
   let a = 0xdeadbeef;
@@ -98,6 +106,8 @@ export class AboutDesk {
   private wired: AboutBlock[] | null = null;
   private watch: DeskWatch | null = null;
   private listening = false;
+  private passed = false;
+  private unsure = false;
 
   constructor(name: string, draft: AboutPage, kept: KeptEdit | null = null) {
     this.name = name;
@@ -129,15 +139,24 @@ export class AboutDesk {
     return store.get(meAtom) === this.name && (id === null || id === this.id);
   }
 
+  private own(): boolean {
+    return this.mine() && this.out === loggedOut();
+  }
+
   private keeper(): string | null {
-    return this.mine() && this.out === loggedOut() ? store.get(myIdAtom) : null;
+    return this.own() ? store.get(myIdAtom) : null;
+  }
+
+  private keptElsewhere(): boolean {
+    const id = this.keeper();
+    const by = id === null ? undefined : readKept(id)?.by;
+    return by !== undefined && by !== this.by && by !== this.from;
   }
 
   private keep(edited: boolean): void {
     const id = this.keeper();
     if (id === null || newest.get(this.name) !== this) return;
-    const by = edited ? undefined : readKept(id)?.by;
-    if (by !== undefined && by !== this.by && by !== this.from) return;
+    if (!edited && this.keptElsewhere()) return;
     writeKept(id, { by: this.by, at: this.editedAt, blocks: this.latest.current.map(wireBlock), cols: this.latestCols.current, base: this.base, sent: this.sent, pubs: this.pubs });
   }
 
@@ -214,7 +233,8 @@ export class AboutDesk {
     const [draft, live] = await Promise.all([api.aboutDraft(this.name, SAVE_GIVE_UP_MS), api.aboutBlocks(this.name, SAVE_GIVE_UP_MS)]);
     if (!this.mine() || newest.get(this.name) !== this) return false;
     const found = foundIn({ ...this.now(), base: this.base, sent: this.sent, pubs: this.pubs }, draft, live);
-    if (found === 'newer' && !this.watch) this.unkeep();
+    this.passed = found === 'newer';
+    if (this.passed && !this.watch) this.unkeep();
     return found !== 'newer';
   }
 
@@ -235,6 +255,7 @@ export class AboutDesk {
         this.unsaved = true;
         return false;
       } finally {
+        this.unsure = false;
         this.sending = this.dirty || this.last !== run;
         if (lines.get(this.name) === run) lines.delete(this.name);
         this.tell();
@@ -291,6 +312,91 @@ export class AboutDesk {
     if (this.dirty || this.unsaved) this.keep(false);
   }
 
+  carry(id: string, send: (carry: Carry) => Promise<FilePart | null>): Promise<void> {
+    let stop = (): void => undefined;
+    const stopped = new Promise<never>((_, fail) => {
+      stop = () => fail(new Error());
+    });
+    stopped.catch(() => undefined);
+    const run: Carried = {
+      desk: this,
+      id,
+      was: this.latest.current.find((b) => b.id === id)?.file,
+      seen: Date.now(),
+      failed: false,
+      quit: () => {
+        run.failed = true;
+        if (carried.get(id) === run) carried.delete(id);
+        stop();
+      },
+      done: Promise.resolve()
+    };
+    const seen = () => {
+      run.seen = Date.now();
+    };
+    carried.set(id, run);
+    run.done = send((ask) => Promise.race([ask(seen), stopped]))
+      .catch(() => null)
+      .then(async (part) => {
+        if (part) await this.land(run, part);
+        else run.failed = true;
+        if (carried.get(id) === run) carried.delete(id);
+      });
+    return run.done;
+  }
+
+  private async land(run: Carried, part: FilePart): Promise<void> {
+    for (let tries = 0; tries < LAND_TRIES && carried.get(run.id) === run && this.own(); tries++) {
+      const at = newest.get(this.name) ?? this;
+      const block = at.latest.current.find((b) => b.id === run.id);
+      if (!at.watch && opening.has(this.name)) {
+        await opening.get(this.name);
+        continue;
+      }
+      if (!block || block.file === part.file || (at !== this && block.file !== run.was)) return;
+      if (at.watch) return at.watch.place(run.id, part);
+      const elsewhere = at.keptElsewhere();
+      if (!elsewhere && (await at.slip(run.id, part))) continue;
+      if (!elsewhere && !at.passed && newest.get(this.name) === at) return;
+      if (newest.get(this.name) === at) await (opening.get(this.name) ?? openDesk(this.name).catch(() => undefined));
+    }
+  }
+
+  private async slip(id: string, part: FilePart): Promise<boolean> {
+    this.unsure = true;
+    this.passed = false;
+    this.remember(true);
+    this.latest.current = this.latest.current.map((b) => (b.id === id ? { ...b, ...part, html: undefined } : b));
+    this.editedAt = Date.now();
+    this.changed = true;
+    this.keep(false);
+    let run = this.put(true);
+    let saved = await run;
+    while (run !== this.last) {
+      run = this.last;
+      saved = await run;
+    }
+    return saved;
+  }
+
+  private carrying(): Carried[] {
+    return [...carried.values()].filter((run) => run.desk.name === this.name && run.desk.own() && this.latest.current.some((b) => b.id === run.id));
+  }
+
+  async settled(): Promise<boolean> {
+    const from = Date.now();
+    const went = new Map<string, Carried>();
+    for (let left = this.carrying(); left.length > 0; left = this.carrying()) {
+      for (const run of left) went.set(run.id, run);
+      await Promise.race([...left.map((run) => run.done), new Promise((done) => setTimeout(done, LOOK_MS))]);
+      for (const run of this.carrying()) if (Date.now() - Math.max(from, run.seen) >= QUIET_MS) run.quit();
+    }
+    if (went.size === 0) return false;
+    const lost = [...went.values()].some((run) => run.failed && this.latest.current.some((b) => b.id === run.id));
+    if (lost || !this.own() || newest.get(this.name) !== this) throw new Error('lost');
+    return true;
+  }
+
   private leave(): void {
     if (!this.mine()) return this.stopTimer();
     if (this.dirty || (this.unsaved && !this.sending)) void this.put(this.unsaved);
@@ -317,7 +423,7 @@ export class AboutDesk {
     if (!this.mine()) return;
     const busy = lines.has(this.name);
     this.leave();
-    if (busy && this.sending && !this.unsaved && this.wired !== this.latest.current) this.ahead();
+    if (busy && this.sending && !this.unsaved && !this.unsure && this.wired !== this.latest.current) this.ahead();
   };
 
   private listen(): void {
@@ -369,7 +475,17 @@ export function deskHold(): DeskHold {
 
 const lineDone = (name: string) => Promise.race([lines.get(name), new Promise((done) => setTimeout(done, LINE_WAIT_MS))]);
 
-export async function openDesk(name: string, wanted: () => boolean = () => true): Promise<AboutDesk> {
+export function openDesk(name: string, wanted?: () => boolean): Promise<AboutDesk> {
+  const read = readDesk(name, wanted);
+  const over = () => {
+    if (opening.get(name) === ended) opening.delete(name);
+  };
+  const ended: Promise<void> = read.then(over, over);
+  opening.set(name, ended);
+  return read;
+}
+
+async function readDesk(name: string, wanted: () => boolean = () => true): Promise<AboutDesk> {
   const check = () => {
     if (!wanted()) throw new Error('left');
   };
@@ -390,7 +506,7 @@ export async function openDesk(name: string, wanted: () => boolean = () => true)
   check();
   const still = store.get(meAtom) === name && store.get(myIdAtom) === id ? readKept(id) : null;
   if (still && foundIn(still, draft, live) === 'ours') return new AboutDesk(name, draft, still);
-  if (!still && store.get(meAtom) === name) return openDesk(name, wanted);
+  if (!still && store.get(meAtom) === name) return readDesk(name, wanted);
   if (still) dropKept(id);
   const desk = new AboutDesk(name, draft);
   desk.knowLive(live);

@@ -603,8 +603,9 @@ test('the image picker takes videos and skips crop for them', () => {
   const editor = aboutSrc('AboutEditor.tsx');
   assert.match(editor, /id="about-picture-file" type="file" accept="image\/\*,video\/mp4,video\/webm"/);
   assert.match(editor, /if \(isVideoFile\(file\)\) await placeVideo\(id, file\);\s*else await cropAndPlace\(id, file\);/);
-  assert.match(editor, /patch\(id, \{ file: saved, video: true \}\)/);
-  assert.match(editor, /patch\(id, \{ file: saved, video: false \}\)/);
+  assert.match(editor, /placeVideo = \(id: string, file: File\) => carryFile\('video', id, file\)/);
+  assert.match(editor, /placePicture = \(id: string, file: File\) => carryFile\('image', id, file\)/);
+  assert.match(editor, /const video = kind === 'video';[\s\S]*?return saved && \{ file: saved\.id, video \};/);
   assert.match(editor, /if \(b\.file === 0 \|\| isVideo\(b\)\) \{\s*pickPicture\(id\);/);
   const tools = aboutSrc('BlockTools.tsx');
   assert.match(tools, /isVideo\(b\) \? 'change' : 'crop or change'/);
