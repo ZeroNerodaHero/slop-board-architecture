@@ -3267,7 +3267,7 @@ async fn half_look(app: &App, version: &str, from: &str, asked: DateTime<Utc>) -
     if says.as_deref().is_some_and(|on| on != from) {
         return Look::Whole;
     }
-    let Some(apis) = node_apis(app, asked).await else { return Look::Unsure };
+    let Some(apis) = node_apis(app, asked).await.filter(|apis| !apis.is_empty()) else { return Look::Unsure };
     if node_rolling(app) || apis.iter().any(|(i, down)| !down && i.image_tag.as_deref() == Some(version)) {
         return Look::Unsure;
     }
@@ -3284,7 +3284,7 @@ fn node_rolling(app: &App) -> bool {
 }
 
 async fn apis_dead(app: &App, version: &str, apis: Vec<(Instance, bool)>) -> bool {
-    if apis.is_empty() || !apis.iter().all(|(i, down)| *down && i.image_tag.as_deref() == Some(version)) {
+    if !apis.iter().all(|(i, down)| *down && i.image_tag.as_deref() == Some(version)) {
         return false;
     }
     if !api_health(&app.hooks, &app.cfg.live.beta_url).await.is_ok_and(|h| h["s3"].as_bool() != Some(false)) {
@@ -3293,8 +3293,8 @@ async fn apis_dead(app: &App, version: &str, apis: Vec<(Instance, bool)>) -> boo
     silent(apis.into_iter().map(|(i, _)| i).collect()).await
 }
 
-fn api_url(c: &Container) -> Option<(u16, &'static str)> {
-    if !c.project.as_deref().is_none_or(|p| p == "nodentity") {
+fn api_port(c: &Container) -> Option<(u16, &'static str)> {
+    if c.project.as_deref().is_some_and(|p| p != "nodentity") {
         return None;
     }
     instance_port(c.service.as_deref()?).filter(|(_, path)| *path == POLL_PATH)
@@ -3306,7 +3306,7 @@ async fn node_apis(app: &App, asked: DateTime<Utc>) -> Option<Vec<(Instance, boo
     for t in app.targets().iter().filter(|t| t.fleet && !t.off) {
         let h = m.get(&t.name)?;
         let known = h.containers_now();
-        if !known.is_empty() && !known.iter().any(|c| api_url(c).is_some()) {
+        if !known.is_empty() && !known.iter().any(|c| api_port(c).is_some()) {
             continue;
         }
         let heard = h.heard.as_ref()?;
@@ -3314,8 +3314,8 @@ async fn node_apis(app: &App, asked: DateTime<Utc>) -> Option<Vec<(Instance, boo
             return None;
         }
         let ip = url_ip(&t.url)?;
-        for c in heard.containers.iter().filter(|c| !matches!(c.state.as_str(), "exited" | "created" | "dead")) {
-            let Some((port, path)) = api_url(c) else { continue };
+        for c in heard.containers.iter().filter(|c| !matches!(c.state.as_str(), "exited" | "dead")) {
+            let Some((port, path)) = api_port(c) else { continue };
             let looping = c.health.as_deref() == Some("starting") && c.restarts.unwrap_or(0) > 0;
             let down = c.state == "restarting" || (c.state == "running" && (looping || c.health.as_deref() == Some("unhealthy")));
             let image_tag = c.image.rsplit_once(':').map(|(_, tag)| tag.to_owned());
@@ -3347,7 +3347,7 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
     let checked = match &failed {
         None => live_verify(app, &version).await,
         Some(_) if live_names(app, &version, app.cfg.live.tries).await => live_smoke(&app.hooks, &app.cfg.live).await,
-        Some(_) => match half_out(app, &version, &from, LIVE_BACK_ROUNDS).await {
+        Some(_) => match half_out(app, &version, &from, if picked_up { 1 } else { LIVE_BACK_ROUNDS }).await {
             Some(why) => {
                 half = true;
                 Err(why)
@@ -7287,6 +7287,10 @@ mod tests {
         Node { pages, apis, pages_heard: true, apis_heard: true }
     }
 
+    fn old_node() -> Node {
+        node("v902", vec![api_on(7, "v901", "running", Some("healthy"), 0)])
+    }
+
     fn dead_node() -> Node {
         node("v902", vec![api_on(7, "v902", "running", Some("unhealthy"), 0), api_on(8, "v902", "restarting", None, 9)])
     }
@@ -7362,7 +7366,7 @@ mod tests {
     #[tokio::test]
     async fn new_pages_over_the_old_api_after_a_failed_run_go_back_once() {
         let (hook, posts) = fake_hook().await;
-        let mut l = late("mixed", false, None, node("v902", vec![api_on(7, "v901", "running", Some("healthy"), 0)])).await;
+        let mut l = late("mixed", false, None, old_node()).await;
         hooked(&mut l.app, &l.dir, &hook);
         let s = l.tick().await;
         assert_eq!((s["last"]["action"].as_str(), s["last"]["error"].as_str()), (Some("rolled back"), Some("runner refused; the pages are on v902, the api is still on v901")), "{s}");
@@ -7407,6 +7411,8 @@ mod tests {
             ("the page report is an old one and no api answers", true, Node { pages_heard: false, ..dead_node() }),
             ("the container list is an old one", true, Node { apis_heard: false, ..dead_node() }),
             ("no api is on the list", true, node("v902", vec![])),
+            ("docker gave the agent no list", false, node("v902", vec![])),
+            ("a new api was just made", false, node("v902", vec![api_on(7, "v902", "created", None, 0), api_on(8, "v901", "running", Some("healthy"), 0)])),
             ("the apis run fine, only the way to them is down", true, node("v902", vec![api_on(7, "v902", "running", Some("healthy"), 0)])),
             ("one api runs fine", true, node("v902", vec![api_on(7, "v902", "running", Some("unhealthy"), 0), api_on(8, "v902", "running", Some("healthy"), 0)])),
             ("an api is still starting", true, node("v902", vec![looping(0)])),
@@ -7463,7 +7469,7 @@ mod tests {
     #[tokio::test]
     async fn a_node_that_was_away_for_the_first_round_is_still_judged_unless_a_newer_version_is_out() {
         for newer in [false, true] {
-            let l = late(&format!("away-{newer}"), false, None, Node { apis_heard: false, ..node("v902", vec![]) }).await;
+            let l = late(&format!("away-{newer}"), false, None, Node { apis_heard: false, ..old_node() }).await;
             l.sick();
             if newer {
                 l.app.versions.lock().await.list = vec![json!({ "release": "v903" }), json!({ "release": "v902" })];
@@ -7491,7 +7497,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_stopped_at_its_limit_takes_no_admin_back() {
-        let l = late("limit", false, Some("stopped after 40 minutes without finishing"), node("v902", vec![])).await;
+        let l = late("limit", false, Some("stopped after 40 minutes without finishing"), old_node()).await;
         assert_eq!(l.tick().await["last"]["action"].as_str(), Some("rolled back"));
         assert!(!sent_services(&l.fake.lock().unwrap().runs[1]).contains(&"admin-web".to_owned()));
         assert_eq!(owed(&l.app), json!({ "admin": "v902" }));
@@ -7512,7 +7518,7 @@ mod tests {
     #[tokio::test]
     async fn a_roll_still_going_on_the_node_is_waited_for() {
         for (ago, back) in [(30, false), (400, true)] {
-            let l = late(&format!("rolling-{ago}"), false, None, node("v902", vec![])).await;
+            let l = late(&format!("rolling-{ago}"), false, None, old_node()).await;
             *l.app.rolls.write().unwrap() = json!({ "active": [{ "machine": "pc1", "service": "api", "k": 1, "n": 3, "phase": "restarting", "instance": 1, "updated": Utc::now().timestamp() - ago }] });
             l.tick().await;
             assert_eq!(sent_to_main(&l.fake).len(), if back { 2 } else { 1 }, "last heard of {ago}s ago");
@@ -7522,7 +7528,7 @@ mod tests {
     #[tokio::test]
     async fn a_half_out_version_that_changes_before_the_rollback_is_left_alone() {
         for (what, how) in [("the api came up", 0), ("the pages went back", 1), ("the page report stopped", 2), ("another version", 3)] {
-            let l = late(&format!("changed-{how}"), false, None, node("v902", vec![])).await;
+            let l = late(&format!("changed-{how}"), false, None, old_node()).await;
             let turn = l.app.slots.hold_runs_for_test().await;
             let change = async {
                 let slots = l.app.slots.clone();
@@ -7551,7 +7557,7 @@ mod tests {
     #[tokio::test]
     async fn a_half_out_version_moved_by_hand_is_not_rolled_back() {
         for to in ["v901", "v902", "v903"] {
-            let l = late(&format!("hand-{to}"), false, None, node("v902", vec![])).await;
+            let l = late(&format!("hand-{to}"), false, None, old_node()).await;
             let person = async {
                 let slots = l.app.slots.clone();
                 wait_for("the failed run", || slots.live_status()["last"]["action"] == "failed").await;
@@ -7565,7 +7571,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_half_out_version_is_rolled_back_also_after_a_stats_restart() {
-        let mut l = late("restart", false, None, node("v902", vec![])).await;
+        let mut l = late("restart", false, None, old_node()).await;
         let own = l.app.clone();
         let check = tokio::spawn(async move { live_tick(&own, &mut ready("v902")).await });
         let slots = l.app.slots.clone();
@@ -7583,7 +7589,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_rollback_to_a_version_that_is_broken_too_ends_there() {
-        let l = late("target-broken", false, None, node("v902", vec![])).await;
+        let l = late("target-broken", false, None, old_node()).await;
         l.fake.lock().unwrap().answers.push_back((false, 503, 0));
         let s = l.tick().await;
         assert_eq!(s["last"]["action"].as_str(), Some("rollback failed"), "{s}");
