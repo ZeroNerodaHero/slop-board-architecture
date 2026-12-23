@@ -1234,21 +1234,22 @@ or an admin. The home channel (`general`, under whatever name it has now) stays,
 the server's last voice channel. Its kept lines are set aside in the same transaction (docs/chat.md "kept lines"). The `unchannel` fact goes to who saw the channel, read from the
 roles it was kept to, which go in the same transaction (`seers_by_role`).
 
-`pub`: The channels of `server` this account has muted (docs/notifications.md): none of their
-lines is a row in its inbox. In the room's answer, so the list can say so. Empty for nobody.
+`pub`: The channels of `server` this account has muted (docs/notifications.md), out of `seen`, the ones it
+sees: none of their lines is a row in its inbox. In the room's answer, so the list can say so. Empty for nobody.
+A mute on a channel the account does not see for now is kept, and is listed again once it sees the channel.
 
 `async fn mute_channel`: `PUT /api/groups/:group/channels/:channel/mute`: no inbox row for this channel's lines, for
 this login, from now on. 204, also when it already was. What is in the inbox stays, the way
-a kind switched off leaves it. 401 for nobody, 404 `no such channel`. Not only a member's:
-a mute outlives a leave, so joining again finds the channel as it was left.
+a kind switched off leaves it. 401 for nobody, 404 `no such channel`, also for one the login does not see. Not only
+a member's: a mute outlives a leave, so joining again finds the channel as it was left.
 
 `async fn unmute_channel`: `DELETE /api/groups/:group/channels/:channel/mute`: the channel's lines reach this login's
-bell again. 204, also when it was not muted. 401 for nobody, 404 `no such channel`.
+bell again. 204, also when it was not muted. 401 for nobody, 404 `no such channel`, also for one the login does not see.
 
 `async fn read_channel`: `PUT /api/groups/:group/channels/:channel/read`: the login has the channel on screen, so
 what was said in it is not news any more: its `chat` rows for the room are read. 204. A
-`chat_read` fact tells the login's other devices when anything was still unread. No check
-that the channel is still there: a row for one since deleted is read the same.
+`chat_read` fact tells the login's other devices when anything was still unread. A channel the
+login does not see is 204 too, and changes nothing.
 
 `async fn messages`: `GET /api/groups/:group/messages`: the last MESSAGES_PER_CHANNEL lines of every channel
 this login sees (`visible_text_channels`: a voice channel, or one kept to roles they do not

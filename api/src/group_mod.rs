@@ -470,7 +470,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     let roles = roles_of(&s.db, &group, &seen).await?;
     let channels = groups::channels_of(&s, &group, user, admin).await?;
     let sees = crate::moderate::sees_group(public, adult, mine, admin);
-    let muted = groups::muted_in(&s.db, user, &group).await?;
+    let muted = groups::muted_in(&s.db, user, &group, &seen).await?;
     let pins = crate::pins::pinned_ids(&s.db, &group, &seen).await?;
     let voice = if sees { voice_in(&s, &group, &seen).await } else { json!({}) };
     let first = page_of(q.roster, None, None)?;
