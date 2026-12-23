@@ -1185,18 +1185,16 @@ async fn grant_owner(
     let Json(body) = body?;
     let group = server(&s.db, &group).await?;
     if !is_owner(&s.db, who.id, &group).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "only an owner can name another owner"));
+        return Err(not_yours_to_name());
     }
     let name = target_name(&body.name)?;
     let (user, already) = member_id(&s.db, &group, &name).await?;
     if already {
         return Ok(StatusCode::NO_CONTENT);
     }
-    let cap = groups::owner_cap(&s.db, user, s.groups_per_owner).await?;
-    if groups::groups_owned(&s.db, user).await? >= cap {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("{name} owns {}", groups::owned_cap_words(cap))));
+    if !name_owner(&s.db, &group, who.id, (user, &name), s.groups_per_owner).await? {
+        return Ok(StatusCode::NO_CONTENT);
     }
-    sqlx::query("UPDATE memberships SET owner = true WHERE user_id = $1 AND group_name = $2").bind(user).bind(&group).execute(&s.db).await?;
     log::info!("{}: named {name} an owner of {group}", who.name);
     groups::tell(&s, &group, "owner", json!({ "who": name, "owner": true })).await;
     Ok(StatusCode::NO_CONTENT)
@@ -1214,9 +1212,41 @@ fn not_yours_to_hand_on() -> ApiError {
     ApiError::new(StatusCode::FORBIDDEN, "only an owner hands the group on")
 }
 
-async fn hand_over(db: &sqlx::PgPool, group: &str, from: uuid::Uuid, (to, name): (uuid::Uuid, &str)) -> Result<(), ApiError> {
+fn not_yours_to_name() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "only an owner can name another owner")
+}
+
+async fn may_own_more(tx: &mut sqlx::PgConnection, (user, name): (uuid::Uuid, &str), per_owner: i64) -> Result<(), ApiError> {
+    let cap = groups::owner_cap(&mut *tx, user, per_owner).await?;
+    if groups::groups_owned(&mut *tx, user).await? >= cap {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("{name} owns {}", groups::owned_cap_words(cap))));
+    }
+    Ok(())
+}
+
+async fn name_owner(db: &sqlx::PgPool, group: &str, by: uuid::Uuid, (user, name): (uuid::Uuid, &str), per_owner: i64) -> Result<bool, ApiError> {
     let mut tx = db.begin().await?;
-    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR NO KEY UPDATE").bind(group).execute(&mut *tx).await?;
+    groups::hold_memberships(&mut tx, user).await?;
+    hold_keeps(&mut tx, group).await?;
+    if owns(&mut tx, group, by).await? != Some(true) {
+        return Err(not_yours_to_name());
+    }
+    if owns(&mut tx, group, user).await?.ok_or_else(not_in_the_group)? {
+        return Ok(false);
+    }
+    may_own_more(&mut tx, (user, name), per_owner).await?;
+    let named = sqlx::query("UPDATE memberships SET owner = true WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).execute(&mut *tx).await?;
+    if named.rows_affected() == 0 {
+        return Err(not_in_the_group());
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+async fn hand_over(db: &sqlx::PgPool, group: &str, from: uuid::Uuid, (to, name): (uuid::Uuid, &str), per_owner: i64) -> Result<(), ApiError> {
+    let mut tx = db.begin().await?;
+    groups::hold_memberships(&mut tx, to).await?;
+    hold_keeps(&mut tx, group).await?;
     if owns(&mut tx, group, from).await? != Some(true) {
         return Err(not_yours_to_hand_on());
     }
@@ -1225,6 +1255,7 @@ async fn hand_over(db: &sqlx::PgPool, group: &str, from: uuid::Uuid, (to, name):
         Some(true) => return Err(owner_already(name)),
         Some(false) => {}
     }
+    may_own_more(&mut tx, (to, name), per_owner).await?;
     for (user, owner, gone) in [(to, true, not_in_the_group()), (from, false, not_yours_to_hand_on())] {
         let changed = sqlx::query("UPDATE memberships SET owner = $3 WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).bind(owner).execute(&mut *tx).await?;
         if changed.rows_affected() == 0 {
@@ -1255,11 +1286,7 @@ async fn transfer_ownership(
     if already {
         return Err(owner_already(&name));
     }
-    let cap = groups::owner_cap(&s.db, user, s.groups_per_owner).await?;
-    if groups::groups_owned(&s.db, user).await? >= cap {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("{name} owns {}", groups::owned_cap_words(cap))));
-    }
-    hand_over(&s.db, &group, who.id, (user, &name)).await?;
+    hand_over(&s.db, &group, who.id, (user, &name), s.groups_per_owner).await?;
     log::info!("{}: handed {group} on to {name}", who.name);
     groups::tell(&s, &group, "owner", json!({ "who": name, "owner": true })).await;
     groups::tell(&s, &group, "owner", json!({ "who": who.name, "owner": false })).await;
@@ -4073,6 +4100,44 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn naming_an_owner_takes_turns_with_leaving_and_with_the_cap() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let wide = crate::db_pool::options().max_connections(4).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let run = std::process::id();
+        let al = row(&pool, &format!("nam{run}-al"), Some("h")).await;
+        let bo = row(&pool, &format!("nam{run}-bo"), Some("h")).await;
+        let made: Vec<String> = (0..3).map(|n| format!("nam{run}-{n}")).collect();
+        for group in &made {
+            two_owner_group(&pool, group, [al, bo]).await;
+            hand_back(&pool, group, bo).await;
+        }
+        let (one, two) = tokio::join!(name_owner(&wide, &made[0], al, (bo, "bo"), 1), hand_over(&wide, &made[1], al, (bo, "bo"), 1));
+        let owned = groups::groups_owned(&pool, bo).await.unwrap();
+        let both = [one.is_ok(), two.is_ok()];
+
+        let mut leaving = pool.begin().await.unwrap();
+        hold_keeps(&mut leaving, &made[2]).await.unwrap();
+        sqlx::query("DELETE FROM memberships WHERE user_id = $1 AND group_name = $2").bind(bo).bind(&made[2]).execute(&mut *leaving).await.unwrap();
+        let naming = {
+            let (db, group) = (wide.clone(), made[2].clone());
+            tokio::spawn(async move { name_owner(&db, &group, al, (bo, "bo"), 5).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        leaving.commit().await.unwrap();
+        let late = naming.await.unwrap().map_err(|e| e.message().to_owned());
+        let stranger = name_owner(&wide, &made[2], bo, (al, "al"), 5).await.map_err(|e| e.message().to_owned());
+
+        sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(&made).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![al, bo]).execute(&pool).await.unwrap();
+        assert_eq!(owned, 1);
+        assert_eq!(both.iter().filter(|ok| **ok).count(), 1);
+        assert_eq!(late, Err("they are not in the group".to_owned()));
+        assert_eq!(stranger, Err("only an owner can name another owner".to_owned()));
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn an_owner_is_never_put_out_by_their_own_hand() {
         use crate::auth::tests::{row, test_db};
         let pool = test_db().await;
@@ -4115,7 +4180,7 @@ mod tests {
                     if kicked {
                         return put_out(&db, &group, bo, Some(al)).await.map(|out| assert_eq!(out, Some((false, None)))).map_err(ApiError::from);
                     }
-                    hand_over(&db, &group, al, (bo, "bo")).await
+                    hand_over(&db, &group, al, (bo, "bo"), 5).await
                 })
             };
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
