@@ -67,7 +67,8 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     let me = me.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "log in to send a video"))?;
     let kind = crate::vpn::upload_kind(query.as_deref());
     crate::vpn::upload(&s, me.id, &headers, kind, "chat video upload").await?;
-    let body = match Arriving(req).counted(&me.id.to_string()).await?.all().await {
+    let (file, _place) = Arriving(req).counted(&me.id.to_string()).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(too_big(CHAT_LIMITS)),
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
@@ -102,7 +103,8 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
             return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the video"));
         }
     };
-    if let Err(e) = s3::put(&s.s3, &key_of(id, ready.mime), &ready.video, ready.mime).await {
+    let video = Bytes::from(ready.video);
+    if let Err(e) = s3::put_file(&s.s3, &key_of(id, ready.mime), &video, ready.mime).await {
         let _ = sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(id).execute(&s.db).await;
         chat_images::discard(&s, poster, WEBP).await;
         log::warn!("{}: chat video: {e}", me.name);
@@ -112,7 +114,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
         "{}: chat video {id} ({} bytes in, {} kept, {} ms, {}{})",
         me.name,
         ready.bytes_in,
-        ready.video.len(),
+        video.len(),
         ready.duration_ms,
         ready.mime,
         if ready.encoded { ", encoded again" } else { "" }
@@ -123,7 +125,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
         "duration_ms": ready.duration_ms,
         "width": ready.size.map(|(w, _)| w),
         "height": ready.size.map(|(_, h)| h),
-        "bytes": ready.video.len()
+        "bytes": video.len()
     })))
 }
 
@@ -1029,7 +1031,7 @@ fn probe_webm(b: &[u8]) -> Result<Probe, &'static str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn mp4_box(kind: &[u8; 4], inside: &[u8]) -> Vec<u8> {
@@ -1221,7 +1223,7 @@ mod tests {
         have
     }
 
-    fn clip(scratch: &Scratch, seconds: u32, webm: bool) -> Vec<u8> {
+    pub(crate) fn clip(scratch: &Scratch, seconds: u32, webm: bool) -> Vec<u8> {
         let out = scratch.file(if webm { "clip.webm" } else { "clip.mp4" });
         let mut cmd = Command::new(bin("FFMPEG", "ffmpeg"));
         cmd.args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=5", "-f", "lavfi", "-i", "sine=frequency=440"])

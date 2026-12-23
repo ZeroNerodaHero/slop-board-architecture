@@ -47,7 +47,8 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     let me = me.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "log in to send a picture"))?;
     let kind = crate::vpn::upload_kind(query.as_deref());
     crate::vpn::upload(&s, me.id, &headers, kind, "chat image upload").await?;
-    let body = match Arriving(req).counted(&me.id.to_string()).await?.all().await {
+    let (file, _place) = Arriving(req).counted(&me.id.to_string()).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
             return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, STILL_TOO_BIG));

@@ -13,7 +13,7 @@ use futures_util::{stream, StreamExt};
 use tokio::sync::{oneshot, OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
-use crate::encoding::{SMALL_BYTES, TRY_AGAIN};
+use crate::encoding::{AT_ONCE, SMALL_BYTES, TRY_AGAIN, WAITING_KB};
 use crate::page_account::drop_body;
 use crate::ApiError;
 
@@ -21,14 +21,16 @@ const ALL_KB: usize = 512 * 1024;
 const SMALL_ONLY_KB: usize = 32 * 1024;
 const OWN_KB: usize = 128 * 1024;
 const BIGGEST: usize = 26 * 1024 * 1024;
+const ARRIVED_KB: usize = WAITING_KB + AT_ONCE * BIGGEST / 1024;
 const TIME_TO_GET_GOING: Duration = Duration::from_secs(60);
 const HARDLY_MOVES: u64 = 4 * 1024;
 
-static ROOM: Room = Room::new(ALL_KB, SMALL_ONLY_KB, OWN_KB);
+static ROOM: Room = Room::new(ALL_KB, SMALL_ONLY_KB, OWN_KB, ARRIVED_KB);
 
 struct Room {
     all_kb: Semaphore,
     big_kb: Semaphore,
+    arrived_kb: Semaphore,
     own_kb: usize,
     senders: Mutex<BTreeMap<String, Weak<Semaphore>>>,
     files: Mutex<BTreeMap<u64, File>>,
@@ -38,21 +40,27 @@ struct Room {
 struct File {
     kb: usize,
     big_kb: usize,
+    arrived_kb: usize,
+    arrived: bool,
     since: Instant,
     heard: Arc<AtomicU64>,
-    _own: OwnedSemaphorePermit,
+    own: Option<OwnedSemaphorePermit>,
     _here: oneshot::Sender<()>,
 }
 
-struct Place<'a> {
+pub(crate) struct Place<'a> {
     room: &'a Room,
     id: u64,
     heard: Arc<AtomicU64>,
-    given_up: oneshot::Receiver<()>,
 }
+
+type GivenUp = oneshot::Receiver<()>;
 
 impl File {
     fn speed(&self) -> Option<u64> {
+        if self.arrived {
+            return None;
+        }
         let taken = self.since.elapsed();
         let speed = self.heard.load(Ordering::Relaxed).saturating_mul(1000) / u64::try_from(taken.as_millis()).ok()?.max(1);
         (taken >= TIME_TO_GET_GOING && speed < HARDLY_MOVES).then_some(speed)
@@ -60,8 +68,8 @@ impl File {
 }
 
 impl Room {
-    const fn new(all_kb: usize, small_only_kb: usize, own_kb: usize) -> Room {
-        Room { all_kb: Semaphore::const_new(all_kb), big_kb: Semaphore::const_new(all_kb - small_only_kb), own_kb, senders: Mutex::new(BTreeMap::new()), files: Mutex::new(BTreeMap::new()), next: AtomicU64::new(0) }
+    const fn new(all_kb: usize, small_only_kb: usize, own_kb: usize, arrived_kb: usize) -> Room {
+        Room { all_kb: Semaphore::const_new(all_kb), big_kb: Semaphore::const_new(all_kb - small_only_kb), arrived_kb: Semaphore::const_new(arrived_kb), own_kb, senders: Mutex::new(BTreeMap::new()), files: Mutex::new(BTreeMap::new()), next: AtomicU64::new(0) }
     }
 
     fn sender(&self, who: &str) -> Arc<Semaphore> {
@@ -75,7 +83,7 @@ impl Room {
         sender
     }
 
-    fn place(&self, who: &str, len: usize) -> Option<Place<'_>> {
+    fn place(&self, who: &str, len: usize) -> Option<(Place<'_>, GivenUp)> {
         let kb = len.div_ceil(1024);
         let Ok(own) = self.sender(who).try_acquire_many_owned(u32::try_from(kb).ok()?) else {
             log::warn!("file refused: one sender has {} kb arriving at most", self.own_kb);
@@ -90,8 +98,8 @@ impl Room {
         self.all_kb.try_acquire_many(u32::try_from(kb).ok()?).ok()?.forget();
         self.big_kb.try_acquire_many(u32::try_from(big_kb).ok()?).ok()?.forget();
         let (id, heard, (here, given_up)) = (self.next.fetch_add(1, Ordering::Relaxed), Arc::default(), oneshot::channel());
-        files.insert(id, File { kb, big_kb, since: Instant::now(), heard: Arc::clone(&heard), _own: own, _here: here });
-        Some(Place { room: self, id, heard, given_up })
+        files.insert(id, File { kb, big_kb, arrived_kb: 0, arrived: false, since: Instant::now(), heard: Arc::clone(&heard), own: Some(own), _here: here });
+        Some((Place { room: self, id, heard }, given_up))
     }
 
     fn files(&self) -> MutexGuard<'_, BTreeMap<u64, File>> {
@@ -128,41 +136,64 @@ impl Room {
         true
     }
 
-    fn leave(&self, files: &mut BTreeMap<u64, File>, id: u64) -> bool {
-        let Some(file) = files.remove(&id) else { return false };
+    fn leave(&self, files: &mut BTreeMap<u64, File>, id: u64) {
+        let Some(file) = files.remove(&id) else { return };
         self.all_kb.add_permits(file.kb);
         self.big_kb.add_permits(file.big_kb);
-        true
+        self.arrived_kb.add_permits(file.arrived_kb);
+        self.move_arrived(files);
+    }
+
+    fn move_arrived(&self, files: &mut BTreeMap<u64, File>) {
+        for file in files.values_mut().filter(|file| file.arrived && file.own.is_some()) {
+            let kb = file.heard.load(Ordering::Relaxed).div_ceil(1024);
+            let Some(moved) = u32::try_from(kb).ok().and_then(|kb| self.arrived_kb.try_acquire_many(kb).ok()) else { continue };
+            file.arrived_kb = moved.num_permits();
+            moved.forget();
+            self.all_kb.add_permits(std::mem::take(&mut file.kb));
+            self.big_kb.add_permits(std::mem::take(&mut file.big_kb));
+            file.own = None;
+        }
     }
 }
 
 impl Place<'_> {
-    fn leave(&self) -> bool {
-        self.room.leave(&mut self.room.files(), self.id)
+    fn arrived(&self) -> bool {
+        let mut files = self.room.files();
+        let Some(file) = files.get_mut(&self.id) else { return false };
+        file.arrived = true;
+        let kb = usize::try_from(file.heard.load(Ordering::Relaxed)).map_or(file.kb, |heard| heard.div_ceil(1024).min(file.kb));
+        let (less, less_big) = (file.kb - kb, file.big_kb.saturating_sub(kb));
+        (file.kb, file.big_kb) = (kb, file.big_kb - less_big);
+        self.room.all_kb.add_permits(less);
+        self.room.big_kb.add_permits(less_big);
+        drop(file.own.as_mut().and_then(|own| own.split(less)));
+        self.room.move_arrived(&mut files);
+        true
     }
 }
 
 impl Drop for Place<'_> {
     fn drop(&mut self) {
-        self.leave();
+        self.room.leave(&mut self.room.files(), self.id);
     }
 }
 
 impl Place<'static> {
-    fn holds(self, body: Body) -> Body {
-        let given_up = || Some((Err(axum::Error::new("others needed the place")), None));
-        Body::from_stream(stream::unfold(Some((self, body.into_data_stream())), move |arriving| async move {
-            let (mut place, mut sent) = arriving?;
+    fn holds(self: Arc<Self>, given_up: GivenUp, body: Body) -> Body {
+        let ended = || Some((Err(axum::Error::new("others needed the place")), None));
+        Body::from_stream(stream::unfold(Some((self, given_up, body.into_data_stream())), move |arriving| async move {
+            let (place, mut given_up, mut sent) = arriving?;
             tokio::select! {
                 biased;
-                _ = &mut place.given_up => given_up(),
+                _ = &mut given_up => ended(),
                 next = sent.next() => match next {
                     Some(part) => {
                         place.heard.fetch_add(part.as_ref().map_or(0, |part| part.len() as u64), Ordering::Relaxed);
-                        Some((part, Some((place, sent))))
+                        Some((part, Some((place, given_up, sent))))
                     }
-                    None if place.leave() => None,
-                    None => given_up(),
+                    None if place.arrived() => None,
+                    None => ended(),
                 },
             }
         }))
@@ -181,7 +212,8 @@ pub(crate) struct Arriving(pub(crate) Request);
 
 pub(crate) struct Counted {
     file: Request,
-    place: Place<'static>,
+    place: Arc<Place<'static>>,
+    given_up: GivenUp,
 }
 
 impl<S: Send + Sync> FromRequest<S> for Arriving {
@@ -201,20 +233,21 @@ impl Arriving {
         allowed
     }
 
-    pub(crate) async fn counted(self, who: &str) -> Result<Counted, ApiError> {
+    pub(crate) async fn counted(self, who: &str) -> Result<(Counted, Arc<Place<'static>>), ApiError> {
         self.counted_in(&ROOM, who).await
     }
 
-    async fn counted_in(mut self, room: &'static Room, who: &str) -> Result<Counted, ApiError> {
+    async fn counted_in(mut self, room: &'static Room, who: &str) -> Result<(Counted, Arc<Place<'static>>), ApiError> {
         let len = announced(self.0.headers());
-        let place = self.once(async { room.place(who, len).ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, TRY_AGAIN)) }).await?;
-        Ok(Counted { file: self.0, place })
+        let (place, given_up) = self.once(async { room.place(who, len).ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, TRY_AGAIN)) }).await?;
+        let place = Arc::new(place);
+        Ok((Counted { file: self.0, place: Arc::clone(&place), given_up }, place))
     }
 }
 
 impl Counted {
     pub(crate) async fn all(self) -> Result<Bytes, BytesRejection> {
-        Bytes::from_request(self.file.map(|body| self.place.holds(body)), &()).await
+        Bytes::from_request(self.file.map(|body| self.place.holds(self.given_up, body)), &()).await
     }
 }
 
@@ -285,12 +318,12 @@ pub(crate) mod tests {
     }
 
     fn room() -> &'static Room {
-        Box::leak(Box::new(Room::new(100, 20, 60)))
+        Box::leak(Box::new(Room::new(100, 20, 60, 0)))
     }
 
     #[test]
     fn ten_of_the_biggest_pictures_and_a_file_from_one_visitor_arrive_together() {
-        let room = Room::new(ALL_KB, SMALL_ONLY_KB, OWN_KB);
+        let room = Room::new(ALL_KB, SMALL_ONLY_KB, OWN_KB, ARRIVED_KB);
         let pictures: Vec<_> = (0..10).map(|_| room.place("amy", 10 * MB).expect("a picture")).collect();
         let file = room.place("amy", 25 * MB).expect("a file");
         assert!(room.place("amy", 10 * MB).is_none(), "one visitor has a share");
@@ -303,7 +336,7 @@ pub(crate) mod tests {
 
     #[test]
     fn small_files_still_arrive_when_big_ones_fill_the_room() {
-        let room = Room::new(ALL_KB, SMALL_ONLY_KB, OWN_KB);
+        let room = Room::new(ALL_KB, SMALL_ONLY_KB, OWN_KB, ARRIVED_KB);
         let big: Vec<_> = (0..).map_while(|n| room.place(&n.to_string(), 25 * MB)).collect();
         assert_eq!(big.len(), 19);
         assert!(room.place("amy", 25 * MB).is_none());
@@ -327,7 +360,8 @@ pub(crate) mod tests {
         let room = room();
         let up = move |file: Arriving| async move {
             let who = file.0.headers()["who"].to_str().unwrap().to_owned();
-            let body = file.counted_in(room, &who).await?.all().await;
+            let (file, _place) = file.counted_in(room, &who).await?;
+            let body = file.all().await;
             body.map(|body| body.len().to_string()).map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad body"))
         };
         let app = Router::new().route("/up", post(up)).layer(DefaultBodyLimit::max(50 * 1024)).layer(axum::middleware::from_fn(crate::finish::writes));
@@ -384,7 +418,8 @@ pub(crate) mod tests {
         let up = move |file: Arriving| {
             let who = senders.fetch_add(1, Ordering::SeqCst).to_string();
             async move {
-                let body = file.counted_in(room, &who).await?.all().await;
+                let (file, _place) = file.counted_in(room, &who).await?;
+            let body = file.all().await;
                 body.map(|body| body.len().to_string()).map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad body"))
             }
         };
@@ -411,7 +446,7 @@ pub(crate) mod tests {
     }
 
     fn sending<'a>(room: &'a Room, who: &str, len: usize, heard: u64) -> Place<'a> {
-        let place = room.place(who, len).expect("a place");
+        let (place, _) = room.place(who, len).expect("a place");
         place.heard.store(heard, Ordering::Relaxed);
         place
     }
@@ -424,7 +459,7 @@ pub(crate) mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_slowest_files_give_up_their_place_first_and_only_as_many_as_needed() {
-        let room = Room::new(100, 20, 100);
+        let room = Room::new(100, 20, 100, 0);
         let files = [30_000, 10_000, 20_000].map(|heard| sending(&room, "amy", 30 * KB, heard));
         tokio::time::advance(TIME_TO_GET_GOING).await;
         let next = room.place("bob", 50 * KB).expect("a place");
@@ -438,7 +473,7 @@ pub(crate) mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn nobody_is_ended_when_the_next_file_would_not_fit_anyway() {
-        let room = Room::new(100, 20, 60);
+        let room = Room::new(100, 20, 60, 0);
         let (slow, phone) = (sending(&room, "amy", 40 * KB, 9), sending(&room, "bob", 50 * KB, 6 * 1024 * 60));
         tokio::time::advance(TIME_TO_GET_GOING - Duration::from_secs(1)).await;
         assert!(room.place("cat", 40 * KB).is_none(), "a file has a while to get going");
@@ -452,7 +487,7 @@ pub(crate) mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_file_at_a_phones_speed_is_never_ended() {
-        let room = Room::new(100, 20, 100);
+        let room = Room::new(100, 20, 100, 0);
         let phone = sending(&room, "amy", 100 * KB, 0);
         for _ in 0..60 {
             tokio::time::advance(TIME_TO_GET_GOING).await;
@@ -463,7 +498,7 @@ pub(crate) mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_big_file_takes_the_place_of_big_ones_and_leaves_small_ones() {
-        let room = Room::new(ALL_KB, SMALL_ONLY_KB, OWN_KB);
+        let room = Room::new(ALL_KB, SMALL_ONLY_KB, OWN_KB, ARRIVED_KB);
         let small = sending(&room, "small", MB, 0);
         let big: Vec<_> = (0..4).map(|n| sending(&room, &n.to_string(), 120 * MB, n + 1)).collect();
         assert!(room.place("next", 25 * MB).is_none());
@@ -479,7 +514,7 @@ pub(crate) mod tests {
     async fn nothing_is_kept_of_a_file_that_gave_up_its_place() {
         for (gives_up, kept) in [(false, true), (true, false)] {
             let room = room();
-            let place = room.place("amy", 3).unwrap();
+            let (place, given_up) = room.place("amy", 3).unwrap();
             let id = place.id;
             let sent = stream::iter([Ok::<_, axum::Error>("abc")]).chain(stream::poll_fn(move |_| {
                 if gives_up {
@@ -487,9 +522,135 @@ pub(crate) mod tests {
                 }
                 std::task::Poll::Ready(None)
             }));
-            assert_eq!(axum::body::to_bytes(place.holds(Body::from_stream(sent)), 9).await.is_ok(), kept);
+            assert_eq!(axum::body::to_bytes(Arc::new(place).holds(given_up, Body::from_stream(sent)), 9).await.is_ok(), kept);
             assert_eq!(room.all_kb.available_permits(), 100);
         }
+    }
+
+    #[tokio::test]
+    async fn a_file_keeps_its_place_until_it_is_stored() {
+        let room = room();
+        let (tell, mut storing) = tokio::sync::mpsc::unbounded_channel::<oneshot::Sender<&str>>();
+        let up = move |file: Arriving| {
+            let tell = tell.clone();
+            async move {
+                let who = file.0.headers()["who"].to_str().unwrap().to_owned();
+                let (file, _place) = file.counted_in(room, &who).await?;
+                let body = file.all().await.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad body"))?;
+                let (stored, wait) = oneshot::channel();
+                tell.send(stored).unwrap();
+                match wait.await.expect("storage went away") {
+                    "stored" => Ok(body.len().to_string()),
+                    _ => Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not save the file")),
+                }
+            }
+        };
+        let app = Router::new().route("/up", post(up)).layer(axum::middleware::from_fn(crate::finish::writes));
+        let url = format!("http://{}/up", crate::finish::tests::served(app).await);
+        let send = |who: &'static str| {
+            let sent = reqwest::Client::new().post(&url).header("who", who).body(vec![7; 50 * KB]).send();
+            tokio::spawn(async move {
+                let res = sent.await.unwrap();
+                (res.status().as_u16(), res.text().await.unwrap())
+            })
+        };
+        let busy = (503, r#"{"error":"try again"}"#.to_owned());
+
+        let (first, second) = (send("amy"), storing.recv().await.unwrap());
+        assert_eq!(room.all_kb.available_permits(), 50, "all of it is here and it still counts");
+        assert_eq!(send("amy").await.unwrap(), busy, "for its sender too");
+        let (other, other_stored) = (send("bob"), storing.recv().await);
+        assert_eq!(send("cat").await.unwrap(), busy);
+        second.send("stored").unwrap();
+        assert_eq!(first.await.unwrap(), (200, "51200".to_owned()));
+        assert_eq!(room.all_kb.available_permits(), 50);
+
+        other_stored.unwrap().send("failed").unwrap();
+        assert_eq!(other.await.unwrap().0, 502);
+        assert_eq!(room.all_kb.available_permits(), 100);
+
+        let (gone, left_behind) = (send("amy"), storing.recv().await.unwrap());
+        gone.abort();
+        assert!(gone.await.unwrap_err().is_cancelled());
+        assert_eq!(room.all_kb.available_permits(), 50, "its sender left, and it is still being stored");
+        left_behind.send("stored").unwrap();
+        while room.all_kb.available_permits() != 100 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        let (panics, breaks) = (send("amy"), storing.recv().await.unwrap());
+        drop(breaks);
+        assert!(panics.await.unwrap_err().is_panic());
+        assert_eq!(room.all_kb.available_permits(), 100);
+        assert!(room.files().is_empty());
+        assert!(room.senders.lock().unwrap().values().all(|sender| sender.strong_count() == 0));
+    }
+
+    fn free(room: &Room) -> [usize; 3] {
+        [&room.all_kb, &room.big_kb, &room.arrived_kb].map(Semaphore::available_permits)
+    }
+
+    #[test]
+    fn a_file_that_has_arrived_makes_room_for_the_next_while_there_is_space_beside() {
+        let room = Room::new(100, 20, 60, 50);
+        let whole = |who, kb| {
+            let place = sending(&room, who, kb * KB, (kb * KB) as u64);
+            assert!(place.arrived());
+            place
+        };
+        let first = whole("amy", 40);
+        assert_eq!(free(&room), [100, 80, 10]);
+        let second = whole("amy", 40);
+        assert_eq!(free(&room), [60, 80, 10], "no space beside, so it keeps its place");
+        let small = whole("bob", 10);
+        assert_eq!(free(&room), [60, 80, 0]);
+        assert!(room.place("amy", 30 * KB).is_none(), "its sender's share counts it too");
+        drop(first);
+        assert_eq!(free(&room), [100, 80, 0], "it moves over once there is space");
+        assert!(room.place("amy", 60 * KB).is_some());
+        drop((second, small));
+        assert_eq!(free(&room), [100, 80, 50]);
+    }
+
+    #[tokio::test]
+    async fn a_file_that_has_arrived_counts_as_big_as_it_is() {
+        let room: &'static Room = Box::leak(Box::new(Room::new(ALL_KB, SMALL_ONLY_KB, OWN_KB, 0)));
+        let mut kept = Vec::new();
+        for _ in 0..20 {
+            let req = Request::builder().header(header::TRANSFER_ENCODING, "chunked").body(Body::from("x")).unwrap();
+            let Ok((file, place)) = Arriving(req).counted_in(room, "amy").await else { panic!("no place after {}", kept.len()) };
+            assert_eq!(room.all_kb.available_permits(), ALL_KB - kept.len() - BIGGEST / 1024);
+            assert_eq!(file.all().await.unwrap().len(), 1);
+            kept.push(place);
+        }
+        assert_eq!(free(room), [ALL_KB - 20, ALL_KB - SMALL_ONLY_KB - 20, 0]);
+        assert_eq!(room.sender("amy").available_permits(), OWN_KB - 20);
+        drop(kept);
+        assert_eq!(free(room), [ALL_KB, ALL_KB - SMALL_ONLY_KB, 0]);
+        assert_eq!(room.sender("amy").available_permits(), OWN_KB);
+    }
+
+    #[test]
+    fn what_one_line_of_encoding_holds_never_takes_room_from_files_still_arriving() {
+        let room = Room::new(ALL_KB, SMALL_ONLY_KB, OWN_KB, ARRIVED_KB);
+        let waiting = WAITING_KB / (25 * 1024) + AT_ONCE;
+        let encoding: Vec<_> = (0..waiting).map(|n| sending(&room, &format!("encoding {n}"), 25 * MB, 25 * MB as u64)).collect();
+        assert!(encoding.iter().all(Place::arrived));
+        let arriving: Vec<_> = (0..).map_while(|n| room.place(&n.to_string(), 25 * MB)).collect();
+        assert_eq!(arriving.len(), 19, "as many as with nothing to encode");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_file_that_has_arrived_is_never_ended_however_long_it_is_stored() {
+        let room = Room::new(100, 20, 100, 0);
+        let (stored, slow) = (sending(&room, "amy", 50 * KB, 50 * 1024), sending(&room, "bob", 50 * KB, 2));
+        assert!(stored.arrived());
+        tokio::time::advance(TIME_TO_GET_GOING * 100).await;
+        assert!(room.place("cat", 60 * KB).is_none());
+        assert!(stays(&stored) && stays(&slow));
+        assert!(room.place("cat", 50 * KB).is_some());
+        assert!(stays(&stored) && !stays(&slow));
+        assert!(!slow.arrived(), "too late, its place is taken");
     }
 
     trait Also: Sized {
@@ -508,7 +669,8 @@ pub(crate) mod tests {
         let up = |refused: bool| {
             post(move |mut file: Arriving| async move {
                 let who = file.once(async { if refused { Err(ApiError::new(StatusCode::UNAUTHORIZED, "not logged in")) } else { Ok("amy") } }).await?;
-                Ok::<_, ApiError>(format!("{who} {}", file.counted_in(room(), who).await?.all().await.map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too big"))?.len()))
+                let (file, _place) = file.counted_in(room(), who).await?;
+                Ok::<_, ApiError>(format!("{who} {}", file.all().await.map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too big"))?.len()))
             })
         };
         let routes = || Router::new().route("/refused", up(true)).route("/taken", up(false)).route("/small", up(false).layer(DefaultBodyLimit::max(PART * 3)));
@@ -607,5 +769,86 @@ pub(crate) mod tests {
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&name).execute(&s.db).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
         assert!(wrong.is_empty(), "not counted:\n{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn every_route_that_stores_a_file_keeps_its_place_until_then() {
+        type Put = oneshot::Sender<()>;
+        let shield = crate::shield::Config::from_vars(|k| match k {
+            "SHIELD_MEDIA" => Some("1".into()),
+            "SHIELD_TOKEN_KEY" => Some("A".repeat(43)),
+            _ => None,
+        });
+        for key in ["BOARD_ANON_KEY", "BOARD_POSTER_KEY"] {
+            if std::env::var(key).is_err() {
+                std::env::set_var(key, "board-test-key-0123456789");
+            }
+        }
+        let (tell, mut puts) = tokio::sync::mpsc::unbounded_channel::<Put>();
+        let storage = Router::new().fallback(move |req: Request| {
+            let tell = tell.clone();
+            async move {
+                if req.method() == axum::http::Method::PUT {
+                    let (stored, wait) = oneshot::channel();
+                    tell.send(stored).unwrap();
+                    wait.await.unwrap();
+                }
+            }
+        });
+        let mut s = crate::test_state(crate::auth::tests::test_db().await, shield).await;
+        s.s3.endpoint = format!("http://{}", crate::finish::tests::served(storage).await);
+        let name = format!("kept{}-{}", std::process::id(), rand::random::<u16>());
+        let id = crate::auth::tests::row(&s.db, &name, Some("h")).await;
+        let login = crate::auth::open_login(&s.db, &crate::auth::Account { id, name: name.clone() }).await.unwrap();
+        let (blob, shield_id) = (Uuid::from_u128(rand::random()), Uuid::from_u128(rand::random()));
+        sqlx::query("INSERT INTO groups (name, badge, color, created_by_id, public, shield_id, shield_epoch) VALUES ($1, 'KEP', '#5865f2', $2, false, $3, 1)").bind(&name).bind(id).bind(shield_id).execute(&s.db).await.unwrap();
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $1, $2, true)").bind(&name).bind(id).execute(&s.db).await.unwrap();
+        let mut jpeg = Vec::new();
+        image::DynamicImage::new_rgb8(97, 53).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        let scratch = crate::chat_videos::Scratch::new().unwrap();
+        let video = crate::chat_videos::tests::clip(&scratch, 2, false);
+        let voice = crate::chat_audio::tests::clip(&scratch, 2, "ogg");
+        let ticket = "A".repeat(22);
+        let place = serde_json::json!({ "uploader": id, "kind": "image", "bytes": jpeg.len() - 16, "place": { "kind": "group", "name": name, "shield_id": shield_id } });
+        let _: () = redis::cmd("SET").arg(format!("shield:tok:{ticket}")).arg(place.to_string()).arg("EX").arg(600).query_async(&mut s.redis.clone()).await.unwrap();
+        let base = format!("http://{}", crate::finish::tests::served(crate::router(s.clone())).await);
+        let mut wrong = Vec::new();
+        for (verb, path, file) in [
+            ("PUT", format!("/api/users/{name}/avatar"), &jpeg),
+            ("PUT", format!("/api/users/{name}/about-file?type=image"), &jpeg),
+            ("PUT", format!("/api/users/{name}/about-file?type=video"), &video),
+            ("PUT", format!("/api/groups/{name}/icon"), &jpeg),
+            ("PUT", format!("/api/groups/{name}/banner"), &jpeg),
+            ("POST", format!("/api/shield/blobs?id={blob}&token={ticket}"), &jpeg),
+            ("POST", "/api/chat-images".into(), &jpeg),
+            ("POST", "/api/chat-videos".into(), &video),
+            ("POST", "/api/chat-audio".into(), &voice),
+            ("POST", "/api/board-images".into(), &jpeg),
+            ("POST", "/api/board-audio".into(), &voice),
+            ("POST", "/api/board-files?name=a.txt".into(), &b"a note that is stored as it is".to_vec()),
+            ("POST", "/api/board-files?name=a.mp4".into(), &video),
+        ] {
+            let counted = || ROOM.files().values().any(|there| there.heard.load(Ordering::Relaxed) == file.len() as u64);
+            let sent = reqwest::Client::new().request(verb.parse().unwrap(), format!("{base}{path}")).header("cookie", format!("login={login}")).body(file.clone()).send();
+            tokio::pin!(sent);
+            let mut stored = Vec::new();
+            let status = loop {
+                tokio::select! {
+                    Some(put) = puts.recv() => {
+                        stored.push(counted());
+                        put.send(()).unwrap();
+                    }
+                    res = &mut sent => break res.unwrap().status(),
+                }
+            };
+            if !status.is_success() || stored.is_empty() || stored.contains(&false) || counted() {
+                wrong.push(format!("{path}: {status}, counted while stored {stored:?}, counted after {}", counted()));
+            }
+        }
+        for (table, by) in [("shield_blobs", "created_by"), ("board_post_files", "created_by"), ("chat_videos", "created_by"), ("chat_audio", "created_by"), ("chat_images", "created_by"), ("groups", "created_by_id"), ("users", "id")] {
+            sqlx::query(&format!("DELETE FROM {table} WHERE {by} = $1")).bind(id).execute(&s.db).await.unwrap();
+        }
+        assert!(wrong.is_empty(), "not counted until it is stored:\n{}", wrong.join("\n"));
     }
 }

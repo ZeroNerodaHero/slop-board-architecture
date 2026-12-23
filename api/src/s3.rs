@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use chrono::Utc;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
@@ -251,8 +252,12 @@ pub(crate) async fn put(
     body: &[u8],
     content_type: &str,
 ) -> Result<(), String> {
+    put_file(store, key, &Bytes::copy_from_slice(body), content_type).await
+}
+
+pub(crate) async fn put_file(store: &Store, key: &str, body: &Bytes, content_type: &str) -> Result<(), String> {
     check_key(key)?;
-    let res = send(store, "PUT", Some(key), body, Some(content_type)).await?;
+    let res = send(store, "PUT", Some(key), body.clone(), Some(content_type)).await?;
     let status = res.status().as_u16();
     if (200..300).contains(&status) {
         return Ok(());
@@ -266,7 +271,7 @@ pub(crate) async fn put(
 pub(crate) async fn get(store: &Store, key: &str) -> Result<Option<Vec<u8>>, String> {
     check_key(key)?;
     let found = store.found.load(Ordering::Relaxed);
-    let res = send(store, "GET", Some(key), b"", None).await?;
+    let res = send(store, "GET", Some(key), Bytes::new(), None).await?;
     let status = res.status().as_u16();
     if no_key(store, found, status)? {
         return Ok(None);
@@ -287,7 +292,7 @@ pub(crate) async fn get(store: &Store, key: &str) -> Result<Option<Vec<u8>>, Str
 pub(crate) async fn get_range(store: &Store, key: &str, start: u64, end: u64) -> Result<Option<Vec<u8>>, String> {
     check_key(key)?;
     let found = store.found.load(Ordering::Relaxed);
-    let res = send_with(store, "GET", Some(key), b"", None, Some(format!("bytes={start}-{end}"))).await?;
+    let res = send_with(store, "GET", Some(key), Bytes::new(), None, Some(format!("bytes={start}-{end}"))).await?;
     let status = res.status().as_u16();
     if no_key(store, found, status)? {
         return Ok(None);
@@ -309,7 +314,7 @@ pub(crate) async fn get_range(store: &Store, key: &str, start: u64, end: u64) ->
 pub(crate) async fn delete(store: &Store, key: &str) -> Result<(), String> {
     check_key(key)?;
     let found = store.found.load(Ordering::Relaxed);
-    let res = send(store, "DELETE", Some(key), b"", None).await?;
+    let res = send(store, "DELETE", Some(key), Bytes::new(), None).await?;
     let status = res.status().as_u16();
     if (200..300).contains(&status) || no_key(store, found, status)? {
         return Ok(());
@@ -321,12 +326,12 @@ pub(crate) async fn delete(store: &Store, key: &str) -> Result<(), String> {
 }
 
 async fn head_bucket(store: &Store) -> Result<u16, String> {
-    let res = send(store, "HEAD", None, b"", None).await?;
+    let res = send(store, "HEAD", None, Bytes::new(), None).await?;
     Ok(res.status().as_u16())
 }
 
 async fn create_bucket(store: &Store) -> Result<(), String> {
-    let res = send(store, "PUT", None, b"", None).await?;
+    let res = send(store, "PUT", None, Bytes::new(), None).await?;
     let status = res.status().as_u16();
     if (200..300).contains(&status) || status == 409 {
         return Ok(());
@@ -341,7 +346,7 @@ async fn send(
     store: &Store,
     method: &str,
     key: Option<&str>,
-    body: &[u8],
+    body: Bytes,
     content_type: Option<&str>,
 ) -> Result<reqwest::Response, String> {
     send_with(store, method, key, body, content_type, None).await
@@ -351,13 +356,13 @@ async fn send_with(
     store: &Store,
     method: &str,
     key: Option<&str>,
-    body: &[u8],
+    body: Bytes,
     content_type: Option<&str>,
     range: Option<String>,
 ) -> Result<reqwest::Response, String> {
     let target = store.target(key)?;
     let amz_date = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
-    let payload_hash = sha256_hex(body);
+    let payload_hash = sha256_hex(&body);
     let mut headers = vec![
         ("host".to_owned(), target.host.clone()),
         ("x-amz-content-sha256".to_owned(), payload_hash.clone()),
@@ -396,7 +401,7 @@ async fn send_with(
         req = req.header("range", range);
     }
     if method == "PUT" || method == "POST" {
-        req = req.body(body.to_vec());
+        req = req.body(body);
     }
     let started = std::time::Instant::now();
     let res = req.send().await;
@@ -866,6 +871,31 @@ mod tests {
         let asked = std::time::Instant::now();
         assert!(!ready(&store).await);
         assert!(asked.elapsed() < Duration::from_millis(1400), "fleet gives a health answer 1.5 s: {:?}", asked.elapsed());
+    }
+
+    #[tokio::test]
+    async fn a_file_waiting_to_be_stored_is_in_memory_once() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let store = local_store(listener.local_addr().unwrap().port());
+        let (tell, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        let app = axum::Router::new().fallback(move |sent: Bytes| {
+            let tell = tell.clone();
+            async move {
+                let (stored, wait) = oneshot::channel::<()>();
+                tell.send((sent.len(), stored)).unwrap();
+                wait.await.unwrap();
+            }
+        });
+        let serving = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let file = Bytes::from(vec![7; 300_000]);
+        let waits = async {
+            let (len, stored) = asked.recv().await.unwrap();
+            assert_eq!((len, file.is_unique()), (300_000, false), "storage is sent the file itself, not a copy");
+            stored.send(()).unwrap();
+        };
+        let (saved, ()) = tokio::join!(put_file(&store, "a", &file, "text/plain"), waits);
+        saved.unwrap();
+        serving.abort();
     }
 
     async fn holds_a_file(ranges: bool) -> (Store, tokio::task::JoinHandle<()>) {

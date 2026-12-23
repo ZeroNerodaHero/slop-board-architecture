@@ -393,8 +393,17 @@ went silent, and nothing of it is kept.
 
 `fn announced`: A size that is missing or makes no sense counts as `BIGGEST`, a bit more than any route takes.
 
-The place is free as soon as the file is there, too big, broken off, silent (finish.rs) or given up. From then on the lines of
-encoding.rs count it.
+`counted` hands out the place next to the `Counted`. The route holds on to it until the file is stored or refused, so a
+file keeps its place until it is stored. A file that is too big, broken off, silent (finish.rs) or given up ends the
+route, and its place is free again. Dropping the place is all it takes, so an error, a panic or a sender who leaves
+never keeps one.
+
+`fn arrived`: From here a file counts as big as it is, not as big as it announced.
+
+`fn move_arrived`: A file that is all there moves out of the room into the space beside it (`ARRIVED_KB`, what one line
+of encoding.rs holds when it is full) and out of its sender's share, so files waiting to be encoded take no room from
+files still arriving. Without space there it keeps its place in the room, and moves over once another one is stored. It
+no longer counts as slow and is never ended for another.
 
 ## `api/src/encoding.rs`
 

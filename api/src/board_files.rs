@@ -265,7 +265,8 @@ pub(crate) async fn upload(State(s): State<AppState>, headers: HeaderMap, Me(me)
     }
     let poster = boards::poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| boards::coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let name = name_of(&headers, req.uri().query());
-    let body = match Arriving(req).counted(&sender(poster.account, &ip)).await?.all().await {
+    let (file, _place) = Arriving(req).counted(&sender(poster.account, &ip)).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(boards::coded(StatusCode::PAYLOAD_TOO_LARGE, TOO_BIG, "file_too_big")),
         Err(_) => return Err(boards::coded(StatusCode::BAD_REQUEST, "bad body", "bad_body")),
@@ -317,8 +318,8 @@ async fn insert_file(db: impl sqlx::PgExecutor<'_>, claim: &Claim<'_>, file: &He
     Ok(())
 }
 
-async fn put_and_record(s: &AppState, claim: &Claim<'_>, file: &HeldFile, sha: &str, key: &str, body: &[u8]) -> Result<(), ApiError> {
-    s3::put(&s.s3, key, body, &file.mime).await.map_err(|e| not_saved(&file.kind, e))?;
+async fn put_and_record(s: &AppState, claim: &Claim<'_>, file: &HeldFile, sha: &str, key: &str, body: &Bytes) -> Result<(), ApiError> {
+    s3::put_file(&s.s3, key, body, &file.mime).await.map_err(|e| not_saved(&file.kind, e))?;
     if let Err(e) = insert_file(&s.db, claim, file, sha, Some(key)).await {
         let _ = s3::delete(&s.s3, key).await;
         return Err(e.into());
@@ -352,11 +353,12 @@ async fn store_video(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Hel
         height: ready.size.and_then(|(_, h)| positive(h)),
         duration_ms: i32::try_from(ready.duration_ms).ok().filter(|ms| *ms > 0),
     };
+    let video = Bytes::from(ready.video);
     let poster_key = chat_images::key_of(poster_id, WEBP);
     let video_key = chat_videos::key_of(video_id, ready.mime);
     let saved = async {
         s3::put(&s.s3, &poster_key, &ready.poster, WEBP).await.map_err(|e| not_saved("poster", e))?;
-        s3::put(&s.s3, &video_key, &ready.video, ready.mime).await.map_err(|e| not_saved("video", e))?;
+        s3::put_file(&s.s3, &video_key, &video, ready.mime).await.map_err(|e| not_saved("video", e))?;
         let mut tx = s.db.begin().await?;
         sqlx::query(
             "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated, width, height)
