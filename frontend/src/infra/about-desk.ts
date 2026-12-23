@@ -10,7 +10,7 @@ export type Snap = { blocks: AboutBlock[]; cols: number };
 export type FilePart = Pick<AboutBlock, 'file' | 'video'>;
 export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void };
 export type Carry = <T>(send: (seen: () => void) => Promise<T>) => Promise<T>;
-type Carried = { desk: AboutDesk; id: string; was: number | undefined; seen: number; failed: boolean; quit: () => void; done: Promise<void> };
+type Carried = { desk: AboutDesk; id: string; was: number | undefined; seen: number; failed: boolean; dropped: boolean; quit: () => void; done: Promise<void> };
 type Found = 'same' | 'ours' | 'newer';
 
 export const SAVE_WAIT_MS = 700;
@@ -313,7 +313,7 @@ export class AboutDesk {
     }
   }
 
-  carry(id: string, send: (carry: Carry) => Promise<FilePart | null>): Promise<void> {
+  carry(id: string, send: (carry: Carry, dropped: () => boolean) => Promise<FilePart | null>): Promise<void> {
     let stop = (): void => undefined;
     const stopped = new Promise<never>((_, fail) => {
       stop = () => fail(new Error());
@@ -325,6 +325,7 @@ export class AboutDesk {
       was: this.latest.current.find((b) => b.id === id)?.file,
       seen: Date.now(),
       failed: false,
+      dropped: false,
       quit: () => {
         run.failed = true;
         if (carried.get(id) === run) carried.delete(id);
@@ -336,7 +337,7 @@ export class AboutDesk {
       run.seen = Date.now();
     };
     carried.set(id, run);
-    run.done = send((ask) => Promise.race([ask(seen), stopped]))
+    run.done = send((ask) => Promise.race([ask(seen), stopped]), () => run.dropped)
       .catch(() => null)
       .then(async (part) => {
         if (part) await this.land(run, part);
@@ -380,6 +381,14 @@ export class AboutDesk {
     return saved;
   }
 
+  dropUploads(): void {
+    for (const run of carried.values()) {
+      if (run.desk.name !== this.name) continue;
+      run.dropped = true;
+      run.quit();
+    }
+  }
+
   private carrying(): Carried[] {
     return [...carried.values()].filter((run) => run.desk.name === this.name && run.desk.own() && this.latest.current.some((b) => b.id === run.id));
   }
@@ -392,8 +401,9 @@ export class AboutDesk {
       await Promise.race([...left.map((run) => run.done), new Promise((done) => setTimeout(done, LOOK_MS))]);
       for (const run of this.carrying()) if (Date.now() - Math.max(from, run.seen) >= QUIET_MS) run.quit();
     }
-    if (went.size === 0) return false;
-    const lost = [...went.values()].some((run) => run.failed && this.latest.current.some((b) => b.id === run.id));
+    const kept = [...went.values()].filter((run) => !run.dropped);
+    if (kept.length === 0) return false;
+    const lost = kept.some((run) => run.failed && this.latest.current.some((b) => b.id === run.id));
     if (lost || !this.own() || newest.get(this.name) !== this) throw new Error('lost');
     return true;
   }

@@ -61,7 +61,7 @@ async function open(browser, phone) {
       return json({ ...page(api.live), changed: false });
     }
     if (p === '/api/users/billy/about-blocks/draft') return json(draft());
-    if (p === '/api/users/billy/about-blocks/presets') return json([null, null, null]);
+    if (p === '/api/users/billy/about-blocks/presets') return json({ slots: [start, null, null] });
     if (p === '/api/users/billy/about-blocks') return json(page(api.live));
     if (p === '/api/notifications') return json({ settings: {}, items: [] });
     if (['/api/following', '/api/groups', '/api/dms'].includes(p)) return json([]);
@@ -94,6 +94,12 @@ const editText = async ({ page, api }) => {
   await page.keyboard.press('Delete');
   await until(() => api.draft, 'the edit was saved');
   await until(async () => (await page.locator('#about-done').textContent()) === 'publish', 'publish is on');
+};
+const ringed = ({ page }) => page.locator(`#about-canvas [data-block="${PIC}"] :is([data-upload-phase]:not([data-upload-phase="done"]), img[src^="blob:"])`).count();
+const discard = async ({ page, phone }) => {
+  await page.locator(phone ? '#about-more' : '#about-save-preset').click();
+  await page.locator('#about-discard').click();
+  await page.locator('#about-discard-confirm').getByRole('button', { name: 'discard', exact: true }).click();
 };
 const closed = ({ page }) => until(async () => (await page.locator('#about-editor').count()) === 0, 'the editor closed');
 
@@ -138,6 +144,46 @@ const tests = {
     await closed(at);
     expect(!at.api.sent.includes('publish'), 'done published');
     expect(files(at.api.draft) === '0,77,0', `draft ${files(at.api.draft)}`);
+  },
+  'a discarded picture goes away and never goes live': async (at) => {
+    await editText(at);
+    await upload(at);
+    await until(async () => (await ringed(at)) > 0, 'the preview shows');
+    await discard(at);
+    await wait(100);
+    expect(at.api.sent.at(-1) !== 'uploaded' && (await ringed(at)) === 0, 'the discarded preview stays');
+    await editText(at);
+    await at.page.locator('#about-done').click();
+    await closed(at);
+    expect(!at.api.sent.includes('uploaded'), 'publish waited for the discarded picture');
+    await until(() => at.api.sent.includes('uploaded'), 'the upload ended');
+    await wait(1000);
+    expect(files(at.api.live) === '0,0' && at.api.draft === null, `live ${files(at.api.live)}, draft ${files(at.api.draft)}`);
+  },
+  'a discarded picture that fails says nothing, the next one lands': async (at) => {
+    at.api.uploadFails = true;
+    await editText(at);
+    await upload(at);
+    await discard(at);
+    await until(() => at.api.sent.includes('uploaded'), 'the upload ended');
+    await wait(500);
+    expect((await ringed(at)) === 0, 'the discarded upload shows');
+    expect(!(await at.page.locator('body').textContent()).includes('upload failed'), 'a failure is said');
+    at.api.uploadFails = false;
+    at.api.sent.length = 0;
+    await upload(at);
+    await until(() => files(at.api.draft) === '0,77,0', 'the next picture lands');
+  },
+  'a loaded preset drops the picture on its way': async (at) => {
+    await upload(at);
+    await at.page.locator('#about-settings').click();
+    await at.page.locator('#about-preset-1').click();
+    await at.page.locator('#about-settings-done').click();
+    await wait(100);
+    expect(!at.api.sent.includes('uploaded') && (await ringed(at)) === 0, 'the preview stays on the preset');
+    await until(() => at.api.sent.includes('uploaded'), 'the upload ended');
+    await wait(1000);
+    expect(files(at.api.draft) === '0,0,0', `draft ${files(at.api.draft)}`);
   }
 };
 

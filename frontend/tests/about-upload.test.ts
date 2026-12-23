@@ -145,6 +145,12 @@ const went = async (desk: Desk) => {
   await settle();
   return () => said;
 };
+const shown = (desk: Desk) => idsOf({ cols: 16, blocks: desk.latest.current });
+const replaced = (desk: Desk, page: Doc) => {
+  desk.dropUploads();
+  desk.remember(true);
+  desk.edit(page.blocks, page.cols, true);
+};
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 beforeEach(() => {
@@ -393,6 +399,98 @@ test('hiding the page while a landing checks for a newer draft sends nothing unc
   slow.forEach((go) => go());
   await up.done;
   assert.deepEqual(idsOf(draft), ['a:77', 'newer']);
+});
+
+test('a discarded upload lands nowhere, editor open or left, and publish does not wait for it', async () => {
+  for (const left of [false, true]) {
+    draft = null;
+    live = doc('a');
+    const e = await (await openTab()).edit();
+    const up = uploading(e.desk, 'a');
+    replaced(e.desk, live);
+    assert.equal((await went(e.desk))(), false);
+    assert.equal(await e.desk.flush(), true);
+    if (left) e.close();
+    await settle();
+    calls = [];
+    up.end(77);
+    await up.done;
+    await settle();
+    assert.deepEqual(shown(e.desk), ['a']);
+    assert.deepEqual(idsOf(draft), ['a']);
+    assert.equal(puts().length, 0);
+    assert.equal(e.desk.changed, false);
+  }
+});
+
+test('a discard while publish waits lets it go on, whatever the upload says later', async () => {
+  for (const answer of [77, null]) {
+    const e = await (await openTab()).edit();
+    const up = uploading(e.desk, 'a');
+    const said = await went(e.desk);
+    assert.equal(said(), null);
+    replaced(e.desk, live);
+    await settle();
+    assert.equal(said(), false);
+    up.end(answer);
+    await up.done;
+    assert.equal((await went(e.desk))(), false);
+    assert.deepEqual(shown(e.desk), ['a']);
+    e.close();
+    await settle();
+  }
+});
+
+test('a discard drops the upload of a removed block and of an editor left before', async () => {
+  live = doc('a', 'b');
+  const tab = await openTab();
+  const e = await tab.edit();
+  const before = uploading(e.desk, 'a');
+  e.close();
+  await settle();
+  const back = await tab.edit();
+  const removed = uploading(back.desk, 'b');
+  back.set(true, 'a');
+  replaced(back.desk, live);
+  before.end(1);
+  removed.end(2);
+  await Promise.all([before.done, removed.done]);
+  assert.deepEqual(shown(back.desk), ['a', 'b']);
+  await back.desk.flush();
+});
+
+test('an upload after a discard works on the same block, before and after the old one answers', async () => {
+  const e = await (await openTab()).edit();
+  const old = uploading(e.desk, 'a');
+  replaced(e.desk, live);
+  const next = uploading(e.desk, 'a');
+  const said = await went(e.desk);
+  old.end(1);
+  await old.done;
+  assert.equal(said(), null);
+  next.end(2);
+  await settle();
+  assert.equal(said(), true);
+  assert.equal(await e.desk.flush(), true);
+  assert.deepEqual(idsOf(draft), ['a:2']);
+});
+
+test('an upload discarded before it was sent knows it', async () => {
+  const e = await (await openTab()).edit();
+  let ready = (): void => undefined;
+  let sent = false;
+  const done = e.desk.carry('a', async (carry, dropped) => {
+    await new Promise<void>((go) => (ready = go));
+    if (dropped()) return null;
+    sent = true;
+    return carry(async () => ({ file: 77, video: false }));
+  });
+  replaced(e.desk, live);
+  ready();
+  await done;
+  assert.equal(sent, false);
+  assert.deepEqual(shown(e.desk), ['a']);
+  await e.desk.flush();
 });
 
 for (const [how, leave] of [

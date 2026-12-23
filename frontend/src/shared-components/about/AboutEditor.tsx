@@ -387,7 +387,12 @@ export function AboutEditor({
     setSel(null);
     focusTo.current = '';
   };
+  const dropUploads = () => {
+    desk.dropUploads();
+    Object.keys(uploads.states).forEach(uploads.clear);
+  };
   const discard = () => {
+    dropUploads();
     saveNow.current = true;
     const { live } = desk;
     const back = gridded(live.blocks, live.cols).map((b) => ({ ...b }));
@@ -415,6 +420,7 @@ export function AboutEditor({
     const slot = presets[i];
     if (!slot) return;
     const next = presetSnap(slot);
+    dropUploads();
     saveNow.current = true;
     record();
     apply(next.blocks, next.cols);
@@ -477,9 +483,10 @@ export function AboutEditor({
     setStatus(out.status);
   };
   const carryFile = (kind: FileKind, id: string, file: File) =>
-    desk.carry(id, async (carry) => {
+    desk.carry(id, async (carry, dropped) => {
       const video = kind === 'video';
       const preview = video || (await isHeic(file)) ? null : file;
+      if (dropped()) return null;
       const saved = await uploads.run(`${id}:file`, preview, (onProgress) =>
         carry(async (seen) =>
           api.saveAboutFile(name, kind, video ? file : await fitPicture(file, ABOUT_PICTURE_MAX), (sent) => {
