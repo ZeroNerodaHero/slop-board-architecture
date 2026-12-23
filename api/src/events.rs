@@ -27,6 +27,7 @@ use crate::valid_name;
 
 const REPLAY_MS: i64 = 10_000;
 const RECHECK_EVERY: Duration = Duration::from_secs(30);
+const REGATE_EVERY: Duration = Duration::from_secs(2);
 const MAX_SOCKETS_PER_IP: usize = 20;
 pub(crate) const OUT_QUEUE: usize = 1024;
 const MAX_WATCHES: usize = 1000;
@@ -126,6 +127,7 @@ pub(crate) struct Gateway {
     per_ip: IpSlots,
     admins: Arc<[Uuid]>,
     gate: Arc<Mutex<()>>,
+    ungated: Arc<std::sync::Mutex<HashSet<String>>>,
     leaves: mpsc::UnboundedSender<Left>,
     access: Access,
     logins: OpenLogins,
@@ -441,6 +443,7 @@ impl Gateway {
             per_ip: IpSlots::new(MAX_SOCKETS_PER_IP),
             admins: admins.into(),
             gate: Arc::default(),
+            ungated: Arc::default(),
             leaves,
             access: Access::default(),
             logins: OpenLogins::default(),
@@ -449,6 +452,7 @@ impl Gateway {
         tokio::spawn(g.logins.clone().keep(g.db.clone(), CHECK_EVERY, g.shutdown.clone()));
         tokio::spawn(tail(g.clone()));
         tokio::spawn(recheck(g.clone()));
+        tokio::spawn(regate_missed(g.clone()));
         tokio::spawn(unmark(g.clone(), left));
         g
     }
@@ -685,8 +689,8 @@ impl Gateway {
         self.registry.tell_topic(topic, out, to);
     }
 
-    async fn group_gate(&self, group: &str, accounts: &[Uuid]) -> Option<GroupGate> {
-        let row: Result<Option<(bool, bool, Vec<Uuid>)>, sqlx::Error> = sqlx::query_as(
+    async fn group_gate(&self, group: &str, accounts: &[Uuid]) -> Result<Option<GroupGate>, sqlx::Error> {
+        let row: Option<(bool, bool, Vec<Uuid>)> = sqlx::query_as(
             "SELECT g.public, g.adult_content,
                     ARRAY(SELECT m.user_id FROM memberships m WHERE m.group_name = g.name AND m.user_id = ANY($2))
              FROM groups g WHERE g.name = $1",
@@ -694,17 +698,34 @@ impl Gateway {
         .bind(group)
         .bind(accounts)
         .fetch_optional(&self.db)
-        .await;
-        match row {
-            Ok(row) => row.map(|(public, adult, members)| GroupGate { public, adult, members }),
-            Err(e) => {
-                log::warn!("events: cannot read who may watch {group}: {e}");
-                None
-            }
-        }
+        .await?;
+        Ok(row.map(|(public, adult, members)| GroupGate { public, adult, members }))
+    }
+
+    fn ungated(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.ungated.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     async fn regate(&self, group: &str, only: Option<SocketId>) {
+        if let Err(e) = self.gate_watchers(group, only).await {
+            log::warn!("events: cannot read who may watch {group}, trying again: {e}");
+            self.ungated().insert(group.to_owned());
+        }
+    }
+
+    async fn regate_missed(&self) {
+        let missed: Vec<String> = self.ungated().iter().cloned().collect();
+        for group in missed {
+            self.ungated().remove(&group);
+            if self.gate_watchers(&group, None).await.is_err() {
+                self.ungated().insert(group);
+                return;
+            }
+            log::info!("events: read who may watch {group} after all");
+        }
+    }
+
+    async fn gate_watchers(&self, group: &str, only: Option<SocketId>) -> Result<(), sqlx::Error> {
         let _gate = self.gate.lock().await;
         let topic = format!("{GROUP_TOPIC}{group}");
         let wanting: Vec<(SocketId, Option<Uuid>)> = {
@@ -715,10 +736,14 @@ impl Gateway {
             }
         };
         if wanting.is_empty() {
-            return;
+            return Ok(());
         }
         let accounts: Vec<Uuid> = wanting.iter().filter_map(|(_, a)| *a).collect::<HashSet<_>>().into_iter().collect();
-        let gate = self.group_gate(group, &accounts).await;
+        let read = self.group_gate(group, &accounts).await;
+        let (gate, done) = match read {
+            Ok(gate) => (gate, Ok(())),
+            Err(e) => (None, Err(e)),
+        };
         let mut s = self.registry.lock();
         for (id, account) in wanting {
             let still = s.by_id.get(&id).is_some_and(|e| e.watching.contains(&topic));
@@ -731,6 +756,7 @@ impl Gateway {
                 }
             }
         }
+        done
     }
 
     async fn name_of(&self, id: SocketId) -> Option<String> {
@@ -1230,6 +1256,18 @@ async fn recheck(g: Gateway) {
     }
 }
 
+async fn regate_missed(g: Gateway) {
+    let mut tick = tokio::time::interval(REGATE_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        if *g.shutdown.borrow() {
+            return;
+        }
+        g.regate_missed().await;
+    }
+}
+
 fn board_topics(kind: &str, board: &str, slug: &str) -> Vec<String> {
     let thread = format!("board:{board}:{slug}");
     match kind {
@@ -1596,14 +1634,10 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn an_invisible_person_is_not_called_online_when_the_database_fails() {
-        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
-        let one = crate::db_pool::options().max_connections(1).acquire_timeout(Duration::from_millis(200)).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let (db, g, _stop) = on_one_connection().await;
         let name = format!("evi-{}", std::process::id());
-        let id = crate::auth::tests::row(&s.db, &name, Some("h")).await;
-        sqlx::query("UPDATE users SET status = 'invisible' WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
-        let (_stop, shutdown) = watch::channel(false);
-        let redis_url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
-        let g = Gateway::new(one, s.redis.clone(), redis::Client::open(redis_url).unwrap(), shutdown, Vec::new());
+        let id = crate::auth::tests::row(&db, &name, Some("h")).await;
+        sqlx::query("UPDATE users SET status = 'invisible' WHERE id = $1").bind(id).execute(&db).await.unwrap();
         g.mark_first("evi:1", &name).await;
         let (tx, mut rx) = mpsc::channel(OUT_QUEUE);
         let seat = g.sit(tx, Arc::new(Notify::new()), None, None).await;
@@ -1620,7 +1654,45 @@ mod tests {
             }
         }
         g.mark_last("evi:1", &name).await;
-        sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&db).await.unwrap();
         assert_eq!(heard, ["offline"]);
+    }
+
+    async fn on_one_connection() -> (PgPool, Gateway, watch::Sender<bool>) {
+        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let one = crate::db_pool::options().max_connections(1).acquire_timeout(Duration::from_millis(200)).connect(&url).await.unwrap();
+        let (stop, shutdown) = watch::channel(false);
+        let redis_url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+        let gateway = Gateway::new(one, s.redis.clone(), redis::Client::open(redis_url).unwrap(), shutdown, Vec::new());
+        (s.db, gateway, stop)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn group_watchers_come_back_after_the_database_fails_once() {
+        let (db, g, _stop) = on_one_connection().await;
+        let group = format!("evg-{}", std::process::id());
+        sqlx::query("INSERT INTO groups (name, badge, color, public) VALUES ($1, 'EVG', '#5865f2', true)").bind(&group).execute(&db).await.unwrap();
+        let topic = format!("{GROUP_TOPIC}{group}");
+        let (tx, _rx) = mpsc::channel(OUT_QUEUE);
+        let seat = g.sit(tx, Arc::new(Notify::new()), None, None).await;
+        g.subscribe(&seat, &topic).await;
+        let before = g.admitted(&seat, &topic);
+        let held = g.db.acquire().await.unwrap();
+        g.regate(&group, None).await;
+        let during = g.admitted(&seat, &topic);
+        drop(held);
+        let mut after = false;
+        for _ in 0..100 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            after = g.admitted(&seat, &topic);
+            if after {
+                break;
+            }
+        }
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        assert_eq!((before, during, after), (true, false, true));
+        assert!(g.ungated().is_empty());
     }
 }
