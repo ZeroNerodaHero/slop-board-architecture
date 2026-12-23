@@ -2,10 +2,9 @@ import { RiArrowRightLine, RiChat3Line, RiImageLine, RiLockLine, RiPushpinLine }
 import { Fragment, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 
-import { LeadThumb } from '@/app/board/lead-thumb'
+import { LeadThumb, RowThumb } from '@/app/board/lead-thumb'
 import { lineClass, parsePost, renderInline } from '@/app/board/post-format'
 import type { LastReply, ThreadCard } from '@/contracts/model'
-import { thumbSrc } from '@/infra/thumb'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 import { counted } from '@/utils/count'
@@ -98,7 +97,7 @@ function Thumb({ src, video = false, size, onOpen }: { src: string | null; video
     )
   return (
     <button type="button" aria-label="open picture" className={cn(THUMB, size, 'cursor-zoom-in')} onClick={() => onOpen(src)}>
-      <img src={thumbSrc(src, 160)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+      <RowThumb src={src} />
     </button>
   )
 }
