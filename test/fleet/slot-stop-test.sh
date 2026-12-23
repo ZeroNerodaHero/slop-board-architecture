@@ -15,14 +15,15 @@ secs_of() { sed -nE "s/^pub\\(crate\\) const $1: Duration = Duration::from_secs\
 grace="$(secs_of DRAIN_GRACE socket.rs)"
 sockets="$(secs_of DRAIN_LIMIT socket.rs)"
 saves="$(secs_of FINISH_LIMIT finish.rs)"
+silent="$(secs_of LONGEST_SILENCE_AT_A_STOP finish.rs)"
 need=""
 
 echo "the api's own waits"
-if [ -n "$grace" ] && [ -n "$sockets" ] && [ -n "$saves" ]; then
-  need=$((grace + sockets + saves))
-  ok "it serves for ${grace}s, closes sockets for ${sockets}s and finishes saves for ${saves}s"
+if [ -n "$grace" ] && [ -n "$sockets" ] && [ -n "$saves" ] && [ -n "$silent" ]; then
+  need=$((grace + silent + sockets + saves))
+  ok "it serves for ${grace}s, waits ${silent}s for a silent upload, closes sockets for ${sockets}s and finishes saves for ${saves}s"
 else
-  bad "DRAIN_GRACE, DRAIN_LIMIT or FINISH_LIMIT is not where this test reads it"
+  bad "DRAIN_GRACE, LONGEST_SILENCE_AT_A_STOP, DRAIN_LIMIT or FINISH_LIMIT is not where this test reads it"
 fi
 
 : > "$D/slot.env"
