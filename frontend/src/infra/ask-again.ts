@@ -9,11 +9,12 @@ export interface AskAgain {
   asking: () => void;
   missed: (err: unknown) => boolean;
   missing: () => boolean;
+  waiting: () => boolean;
   returned: () => void;
   stop: () => void;
 }
 
-export function askAgain(ask: () => void, wanted: () => boolean): AskAgain {
+export function askAgain(ask: () => void, wanted: () => boolean, tries = Infinity): AskAgain {
   let misses = 0;
   let notBefore = 0;
   let busy = false;
@@ -58,10 +59,11 @@ export function askAgain(ask: () => void, wanted: () => boolean): AskAgain {
       misses += 1;
       const refused = refusedForMs(err);
       notBefore = Date.now() + Math.max(RETURN_GAP_MS, refused);
-      askAt(Date.now() + refused + retryDelay(misses, Math.random));
+      if (misses < tries) askAt(Date.now() + refused + retryDelay(misses, Math.random));
       return true;
     },
     missing: () => misses > 0,
+    waiting: () => next !== null,
     returned,
     stop: () => {
       dropNext();

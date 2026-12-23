@@ -950,10 +950,10 @@ export const api = {
   addSiteJanny: (who: string) => request<null>('POST', '/api/jannies', { name: who }),
   removeSiteJanny: (who: string) => request<null>('DELETE', `/api/jannies/${encodeURIComponent(who)}`),
   user: (name: string) => request<UserCard>('GET', `/api/users/${name}`),
-  following: () => request<Followed[]>('GET', '/api/following'),
+  following: (again = false) => request<Followed[]>('GET', '/api/following', undefined, { report: !again }),
   follow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/follow`),
   unfollow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/unfollow`),
-  search: (q: string) => request<SearchHit[]>('GET', `/api/search?q=${encodeURIComponent(q)}`),
+  search: (q: string, again = false) => request<SearchHit[]>('GET', `/api/search?q=${encodeURIComponent(q)}`, undefined, { report: !again }),
   mentions: (ctx: string, q: string, limit: number, signal?: AbortSignal) =>
     request<Mention[]>('GET', `/api/mentions?ctx=${encodeURIComponent(ctx)}&q=${encodeURIComponent(q)}&limit=${limit}`, undefined, { signal }),
   uploadChatImage: (picture: Blob, kind: UploadKind, onProgress?: Progress) =>

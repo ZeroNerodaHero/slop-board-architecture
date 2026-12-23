@@ -1,9 +1,11 @@
 import { useAtomValue } from 'jotai';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
+import { meAtom } from '@/infra/atoms/auth-atoms';
 import { openChats, openDm } from '@/infra/atoms/dm-atoms';
-import { follow, followingAtom, unfollow } from '@/infra/atoms/follow-atoms';
+import { follow, followingAtom, followingFailedAtom, loadFollowing, unfollow } from '@/infra/atoms/follow-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
+import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import type { ProfilePeek } from '@/shared-components/ProfilePopup';
@@ -102,6 +104,7 @@ interface PhoneProfileProps {
 
 export function PhoneProfile({ name, mine, editing, peek, joined, followers, children }: PhoneProfileProps) {
   const following = useAtomValue(followingAtom);
+  const unknown = useAtomValue(meAtom) !== null && following === undefined;
   const { card, presence } = peek;
   const friends = (following ?? []).filter((f) => f.mutual);
   const friend = friends.find((f) => f.name === name);
@@ -109,12 +112,16 @@ export function PhoneProfile({ name, mine, editing, peek, joined, followers, chi
   const fans = card?.followers ?? followers;
   const count = mine ? following && counted(friends.length, 'friend') : typeof fans === 'number' ? counted(fans, 'follower') : null;
 
+  useEffect(() => {
+    if (store.get(followingFailedAtom)) void loadFollowing();
+  }, []);
+
   return (
     <div className={cn(!editing && '-mx-4')}>
       {!editing && (
         <div id="profile-card" className={CARD}>
           <Facts id="profile-facts" since={since} count={count} />
-          <div className="flex gap-2">
+          <div aria-busy={!mine && unknown ? true : undefined} className="flex gap-2">
             {mine ? (
               <>
                 <Button id="profile-edit" size="sm" onClick={() => openUserModal('profile')} className={ACTION}>
@@ -123,6 +130,11 @@ export function PhoneProfile({ name, mine, editing, peek, joined, followers, chi
                 <Button id="profile-friends" size="sm" onClick={openChats} className={ACTION}>
                   friends
                 </Button>
+              </>
+            ) : unknown ? (
+              <>
+                <Bone className="h-11 flex-1" />
+                <Bone className="h-11 flex-1" />
               </>
             ) : (
               <>
