@@ -881,7 +881,9 @@ this login's (docs/groups.md): they are made an owner and the caller stops being
 transaction, so the group has an owner throughout. An owner, for a member who is not one
 (an owner already is 409), not themselves (400); the cap on owning counts for them as it
 does for a naming. Two `owner` facts, theirs then the caller's. 204. The caller keeps their
-roles and stays in the group; the members tab asks before this.
+roles and stays in the group; the members tab asks before this. A timeout running on the new
+owner ends in the same transaction (`end_timeout`, also in `name_owner`), then a `timeout` fact
+with `until` null, only when there was one. A refused change leaves the timeout.
 
 `async fn rename_owner_role`: `PUT /api/groups/:group/owner-role` `{ name }`: what the owner role is called from now on
 (docs/groups.md): the word on the roster's crown and the roles tab's first row. An owner
@@ -921,6 +923,13 @@ seconds to a week (400). Set again, the new end stands. A row of its own (`timeo
 leaving and joining again does not end it; the expired rows of the group are swept here.
 `reason` is kept with it, a ban's rule. They are out of voice too, and kept out until it ends
 (voice.rs). A `timeout` fact carries `until`, unix seconds. 204.
+
+`pub`: Writes a timeout (`time_out`), a moderator's or the word filter's (no `by`), in one transaction with
+`put_ban`'s locks in `put_ban`'s order: their memberships, the group's row, the account rows. Under them it asks
+again whether they are an owner (`spares`), so a promotion going on at the same time is waited for. `None` and
+nothing written for an owner, unless another owner gives it: the route answers 403, and the word filter only
+refuses the line (`punish` gives a warn with no count) and leaves them in voice. The sweep of expired rows is on its own, before
+the locks.
 
 `async fn lift_timeout`: `DELETE /api/groups/:group/timeout/:name`: the timeout lifted, early. The kick power,
 never on yourself (400), whoever you are; an owner's only by another owner or a site admin (403). 204, also when there was none; the name needs an account (404), not a membership, since a timeout
