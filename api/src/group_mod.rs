@@ -2021,6 +2021,10 @@ async fn hide_embed(State(s): State<AppState>, Path((group, channel, id)): Path<
 
 async fn delete_message(State(s): State<AppState>, Path((group, channel, id)): Path<(String, String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let who = me.ok_or_else(login)?;
+    groups::even_if_hung_up(delete_line(s, who, group, channel, id)).await
+}
+
+async fn delete_line(s: AppState, who: crate::auth::Account, group: String, channel: String, id: String) -> Result<StatusCode, ApiError> {
     if let Some(n) = crate::shield_groups::sealed_id(&id) {
         let at = sealed_touch(&s, &who, &group, &channel, n).await?;
         crate::shield_groups::unsay(&s, &at).await?;
@@ -2217,10 +2221,6 @@ async fn drop_banner_cuts(s: &AppState, group: &str, version: i64) {
     for cut in BannerCut::all() {
         let _ = s3::delete(&s.s3, &cut.key(group, version)).await;
     }
-}
-
-pub(crate) async fn drop_banner(s: &AppState, group: &str) {
-    drop_banner_files(s, group, banner_version(&s.db, group).await.ok().flatten()).await;
 }
 
 pub(crate) async fn drop_banner_files(s: &AppState, group: &str, version: Option<i64>) {

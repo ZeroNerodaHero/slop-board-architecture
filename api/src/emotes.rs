@@ -414,17 +414,6 @@ async fn remove(State(s): State<AppState>, Path((group, id)): Path<(String, Stri
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(crate) async fn drop_group(s: &AppState, group: &str) {
-    let rows: Vec<(Uuid, String)> = match sqlx::query_as("SELECT id, key FROM group_emotes WHERE group_name = $1").bind(group).fetch_all(&s.db).await {
-        Ok(rows) => rows,
-        Err(e) => {
-            log::warn!("emotes of {group}: {e}");
-            return;
-        }
-    };
-    drop_files(s, &rows).await;
-}
-
 pub(crate) async fn drop_files(s: &AppState, rows: &[(Uuid, String)]) {
     for (_, key) in rows {
         let started = Instant::now();
