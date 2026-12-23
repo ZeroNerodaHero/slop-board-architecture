@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { bigTiles, COUNT_CH, fit, floor, grouped, label, PHONE, PHONE_GAP, PHONE_TILE_GAP, slugSize, TAP, wide } = await import('../src/app/home/treemap.ts')
+const { bigTiles, COUNT_CH, fit, floor, grouped, keptTiles, label, PHONE, PHONE_GAP, PHONE_TILE_GAP, slugSize, TAP, wide } = await import('../src/app/home/treemap.ts')
 
 const board = (slug: string, threads: number) => ({ slug, title: slug, hue: 0, slots: 0, threads, posts: 0, images: 0, archived: 0 })
 
@@ -193,4 +194,32 @@ test('the phone map shows every category name in full', () => {
 test('a long address is written smaller on a narrow phone tile', () => {
   assert.equal(slugSize(200, 'random'), 13)
   assert.equal(slugSize(80, 'random-x'), 11)
+})
+
+test('the desktop map draws the same rectangles as before the phone frame changed', () => {
+  let seed = 7
+  const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const hash = createHash('sha256')
+  for (let round = 0; round < 100; round++) {
+    const boards = names.slice(0, Math.floor(next() * (names.length + 1))).map((slug) => ({ ...board(slug, Math.floor(next() ** 4 * [10, 200, 20000][round % 3]!)), category: kinds[Math.floor(next() * kinds.length)] }))
+    for (const w of [240, 296, 358, 400, 672]) {
+      const laid = fit(grouped(boards), w)
+      const box = (r: { x: number; y: number; w: number; h: number }) => [r.x, r.y, r.w, r.h].map((side) => side.toFixed(3)).join()
+      hash.update(`${laid.h}|${laid.groups.map((group) => `${group.name}:${box(group)}:${group.boards.map((tile) => `${tile.item.slug}:${box(tile)}`).join(';')}`).join('|')}\n`)
+    }
+  }
+  assert.equal(hash.digest('hex'), '6a62bafacf60600048821fc094a37ea0244855ef025c96b71350e1292484e154')
+})
+
+test('new thread counts keep every tile in place, a changed set of boards does not', () => {
+  const held = names.map((slug, at) => ({ ...board(slug, at), category: kinds[at % 5] }))
+  const counted = held.map((item) => ({ ...item, threads: item.threads + 40 }))
+  assert.equal(keptTiles(held, counted), held)
+  assert.equal(keptTiles(held, [...counted].reverse()), held)
+  const more = [...counted, board('new', 1)]
+  assert.equal(keptTiles(held, more), more)
+  const fewer = counted.slice(1)
+  assert.equal(keptTiles(held, fewer), fewer)
+  const swapped = [...fewer, board('new', 1)]
+  assert.equal(keptTiles(held, swapped), swapped)
 })

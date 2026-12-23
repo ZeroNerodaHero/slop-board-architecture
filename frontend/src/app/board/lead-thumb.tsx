@@ -28,6 +28,7 @@ export function LeadThumb({
   side,
   mark = 'md',
   eager = false,
+  onBroken,
   still = false,
   className
 }: {
@@ -36,24 +37,29 @@ export function LeadThumb({
   side?: ThumbSide
   mark?: LeadMark | null
   eager?: boolean
+  onBroken?: (src: string) => void
   still?: boolean
   className?: string
 }) {
   const [broken, setBroken] = useState<string | null>(null)
   const shown = src !== null && src !== broken ? src : null
   if (!shown && !video) return null
+  const lost = () => {
+    setBroken(shown)
+    if (shown) onBroken?.(shown)
+  }
   const from = shown && side ? thumbSrc(shown, side) : shown
   return (
     <>
       {from && still ? (
-        <StillImage key={from} src={from} eager={eager} onError={() => setBroken(shown)} />
+        <StillImage key={from} src={from} eager={eager} onError={lost} />
       ) : from ? (
         <img
           src={from}
           alt=""
           loading={eager ? 'eager' : 'lazy'}
           decoding="async"
-          onError={() => setBroken(shown)}
+          onError={lost}
           className={cn('h-full w-full object-cover', className)}
         />
       ) : (

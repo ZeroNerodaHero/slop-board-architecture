@@ -57,7 +57,7 @@ test('a thread with a hidden word gives neither the words nor the picture', () =
 
 test('the phone boards wait for the filters, and hidden threads are not a failed load', () => {
   const src = readFileSync(new URL('../src/app/home/phone-boards.tsx', import.meta.url), 'utf8')
-  assert.match(src, /ready \? latestOf\(allowedCards\(cards, filters\)\) : null/)
+  assert.match(src, /ready \? latestOf\(allowedCards\(cards, filters\), broken\) : null/)
   assert.match(src, /settled=\{settled && ready\}/)
   assert.match(src, /hidden \? 'no threads match' : /)
 })
@@ -81,4 +81,27 @@ test('the chosen board is kept for the way back', async () => {
   assert.equal(keptBoard(), '')
   keepBoard('music')
   assert.equal(keptBoard(), 'music')
+})
+
+test('a picture that fails gives way to the next one of that board, then to none', () => {
+  const cards = [card(1, 10, { thumb: '/a.png' }), card(2, 20, { thumb: '/b.png' }), card(3, 30, { thumb: '/c.png' })]
+  assert.equal(latestOf(cards, new Set(['/c.png']))?.image, '/b.png')
+  assert.equal(latestOf(cards, new Set(['/c.png', '/b.png']))?.image, '/a.png')
+  const none = latestOf(cards, new Set(['/a.png', '/b.png', '/c.png']))
+  assert.equal(none?.image, null)
+  assert.equal(none?.thread.opNum, 3)
+})
+
+test('the strip stays on screen, and only a real failure offers another try', () => {
+  const src = readFileSync(new URL('../src/app/home/phone-boards.tsx', import.meta.url), 'utf8')
+  assert.match(src, /"sticky bottom-/)
+  assert.match(src, /\{failed \? \([\s\S]*threads did not load[\s\S]*id="home-boards-retry"[\s\S]*\) : \(/)
+  assert.match(src, /'no threads to show' : 'no threads yet'/)
+})
+
+test('the boards pictures wait until the page is near', () => {
+  const src = readFileSync(new URL('../src/app/home/phone-boards.tsx', import.meta.url), 'utf8')
+  assert.equal(src.match(/<LeadThumb |<img /g)?.length, 3)
+  assert.equal(src.match(/\{near && [^\n]*(?:\n[^\n]*){0,2}?(?:<LeadThumb |<img )/g)?.length, 3)
+  assert.match(src, /const near = useShownOnce\(box\)/)
 })

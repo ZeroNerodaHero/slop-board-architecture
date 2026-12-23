@@ -366,6 +366,11 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   A busier board weighs more, and `bigTiles` gives the big number and the title to boards with at least a fifth of the
   busiest one's threads. The frame also keeps a tile wide enough for its category's name. `StillImage` draws one frame of the
   tile's picture, so an animated one does not move there.
+  The strip is sticky, so it rests under the map when the map fits and stays at the bottom of the screen when it does not.
+  New thread counts change the numbers but not the places: `keptTiles` holds the counts the map was laid out with until a
+  board is added or removed or the page is opened again. A picture that fails gives way to the next newest of that board
+  (the eight newest are tried), then the strip draws the bury of the thread number. A board whose list failed offers try
+  again in the strip. The tile, strip and site pictures are asked for once the page starts to come into view (`page-shown.ts`).
 - The groups page (`phone-groups.tsx`) is a two-column deck of cards in trending order. A card is two siblings in a column: the
   link that opens the group, then join. Neither is inside or over the other, so a tap can only do one of the two. `joined` is a
   mark, not a control: leaving is done in the group. It still takes its own taps, because a phone gives a tap on a dead area to
