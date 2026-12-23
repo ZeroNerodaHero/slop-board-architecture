@@ -159,6 +159,30 @@ async function still(page) {
   expect(now.places === before.places, `scrolled from ${before.places} to ${now.places}`);
 }
 
+const rest = (page) =>
+  page.evaluate(() => ({
+    gap: Math.round(window.list.scrollHeight - window.list.scrollTop - window.list.clientHeight),
+    bar: !!document.querySelector('#chat-latest'),
+    paused: !!document.querySelector('#chat-latest[data-paused]')
+  }));
+
+async function follows(page, when) {
+  const { gap, bar, paused } = await rest(page);
+  expect(gap <= 1, `the list is ${gap} from its end ${when}`);
+  expect(bar, `the chat has no paused bar to check ${when}`);
+  expect(!paused, `the chat is paused ${when}`);
+}
+
+async function stays(page, move) {
+  await follows(page, 'to begin with');
+  await move();
+  expect(!(await look(page)).seen, 'the button never left the view');
+  await follows(page, 'in the lower window');
+  await page.keyboard.press('Escape');
+  await wait(800);
+  await follows(page, 'after escape');
+}
+
 const lower = (page, width) => async () => {
   await page.setViewportSize({ width, height: LOW });
   await wait(800);
@@ -170,7 +194,7 @@ const CASES = {
   'thread, the window gets lower': ['/board/g/t1-g', (page, size) => choose(page, MORE, 'middle', 'low').then(() => away(page, lower(page, size.width)))],
   'chat, in view': ['/groups/slop', (page) => choose(page, MORE, 'end').then(() => still(page))],
   'chat, scrolled away': ['/groups/slop', (page) => choose(page, MORE, 'end').then(() => away(page, () => wheelUp(page)))],
-  'chat at its end, the window gets lower': ['/groups/slop', (page, size) => choose(page, MORE, 'end').then(() => away(page, lower(page, size.width)))],
+  'chat at its end, the window gets lower': ['/groups/slop', (page, size) => choose(page, MORE, 'end').then(() => stays(page, lower(page, size.width)))],
   'profile picture at 700': [
     '/profile/billy',
     async (page) => {
