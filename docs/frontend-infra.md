@@ -159,7 +159,13 @@ after a gap does too, since the facts of the gap are gone. An ask for the lines 
 429, 5xx) is not an empty channel: the chat keeps its loading look and `ask-again.ts` asks
 again, after a growing wait with some chance in it (30 s at most), at once when the
 connection, the network or the focus is back, and never from a hidden page or for a group
-that was left. Any other refusal is an answer. Same shape as the other atom
+that was left. Any other refusal is an answer. An ask that hangs is a failed one too: every
+ask for lines, here and in direct messages, ends after 30 s (`linesInTime` in `api.ts`), and
+the first one of a room counts as failed after 10 s, while its answer may still come. The ask
+for the gap after a reconnect repeats the same way. The answers are ordered by when they were
+asked for (`ask` in `chat-atoms.ts`): one that lands after the answer to a later ask is
+dropped. A channel that comes into view while the page is open has the loading look until an
+answer asked for since then is in. Same shape as the other atom
 modules: atoms for what renders, module handles, action functions.
 
 ## `atoms/settings-atoms.ts`

@@ -1,6 +1,7 @@
 import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
-import { api, type GroupBadge, messageOf, type PinnedLine } from '@/infra/api';
+import { api, type GroupBadge, linesInTime, messageOf, type PinnedLine } from '@/infra/api';
+import { askAgain } from '@/infra/ask-again';
 import { accountAtom, meAtom, openAuthDialog, signOutIfGone } from '@/infra/atoms/auth-atoms';
 import { shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { chatErrorAction } from '@/infra/session-check';
@@ -88,13 +89,14 @@ const MAX_LOADED = 2000;
 const OLDER_RETRY_MS = 3000;
 const LEAVE_MS = 100;
 
-interface HeldLines {
-  held: Map<string, Set<string>>;
-  seams: Map<string, string>;
+interface Asked {
+  order: number;
+  late: Late<ChatLine>;
+  held?: Map<string, Set<string>>;
+  seams?: Map<string, string>;
 }
 
-interface Fresh extends HeldLines {
-  late: Late<ChatLine>;
+interface Fresh extends Asked {
   pages: Record<string, ChatLine[]>;
 }
 
@@ -228,6 +230,10 @@ export class ChatRoom {
   readonly phaseAtom: PrimitiveAtom<ChatPhase> = atom<ChatPhase>('off');
   readonly linesAtom: PrimitiveAtom<ChatLine[]> = atom<ChatLine[]>([]);
   readonly loadedAtom: PrimitiveAtom<boolean> = atom(false);
+  private readonly awaitedAtom: PrimitiveAtom<ReadonlyMap<string, number>> = atom<ReadonlyMap<string, number>>(new Map());
+  readonly waitingAtom: Atom<boolean> = atom(
+    (get) => (!get(this.loadedAtom) || get(this.awaitedAtom).has(get(this.channelAtom))) && get(this.linesAtom).length === 0
+  );
   readonly draftAtom: PrimitiveAtom<string> = atom('');
   readonly attach: Attachments = new Attachments(
     () => 'group',
@@ -287,6 +293,13 @@ export class ChatRoom {
   private unwatch: (() => void) | null = null;
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
   private wasOpen = false;
+  private asks = 0;
+  private landed = 0;
+  private freshAsk = 0;
+  private readonly freshAgain = askAgain(
+    () => void this.fillGap(),
+    () => store.get(this.phaseAtom) === 'open' && store.get(this.loadedAtom)
+  );
 
   private scrollPlan: ScrollPlan = null;
   private following = true;
@@ -424,6 +437,7 @@ export class ChatRoom {
     if (this.resting) clearTimeout(this.resting);
     store.set(this.linesAtom, []);
     store.set(this.loadedAtom, false);
+    store.set(this.awaitedAtom, new Map());
     store.set(this.draftAtom, '');
     this.attach.clear();
     store.set(this.sendingAtom, false);
@@ -1113,6 +1127,7 @@ export class ChatRoom {
   private dropRt() {
     const rt = this.rt;
     this.rt = null;
+    this.freshAgain.stop();
     if (!rt) return;
     for (const off of rt.offs.splice(0)) off();
     rt.release();
@@ -1170,17 +1185,53 @@ export class ChatRoom {
   private async freshPages(): Promise<Fresh | null> {
     const link = this.rt;
     const me = store.get(meAtom);
+    const passed = () => !link || this.rt !== link || store.get(meAtom) !== me;
     for (;;) {
-      const before = this.heldLines();
-      const late = this.late.open();
-      const pages = await api.groupMessages(this.server).catch(() => null).finally(late.close);
-      if (!pages || !link || this.rt !== link || store.get(meAtom) !== me) return null;
-      if (!late.crossed()) return { pages, late, ...before };
+      const again = this.freshAgain.missing();
+      const asked = this.ask(true);
+      this.freshAsk = asked.order;
+      this.freshAgain.asking();
+      try {
+        const pages = await api.groupMessages(this.server, undefined, again);
+        if (!pages) throw new Error('no answer');
+        if (passed()) return null;
+        if (asked.late.crossed() && asked.order >= this.landed) continue;
+        if (asked.order === this.freshAsk) this.freshAgain.stop();
+        return this.lands(asked.order) ? { pages, ...asked } : null;
+      } catch (err) {
+        if (!passed() && asked.order === this.freshAsk && (asked.order < this.landed || !this.freshAgain.missed(err))) this.freshAgain.stop();
+        return null;
+      } finally {
+        asked.late.close();
+      }
     }
   }
 
-  heldLines(): HeldLines {
-    return { held: new Map([...this.tails.keys(), this.channel].map((name) => [name, this.heldIn(name)])), seams: new Map(this.seams) };
+  ask(known: boolean): Asked {
+    const asked = { order: ++this.asks, late: this.late.open() };
+    if (!known) return asked;
+    return { ...asked, held: new Map([...this.tails.keys(), this.channel].map((name) => [name, this.heldIn(name)])), seams: new Map(this.seams) };
+  }
+
+  private lands(order: number): boolean {
+    if (order < this.landed) return false;
+    this.landed = order;
+    const awaited = store.get(this.awaitedAtom);
+    if (awaited.size > 0) store.set(this.awaitedAtom, new Map([...awaited].filter(([, after]) => after >= order)));
+    return true;
+  }
+
+  awaitChannels(names: string[]) {
+    if (names.length > 0) store.set(this.awaitedAtom, new Map([...store.get(this.awaitedAtom), ...names.map((name) => [name, this.asks] as const)]));
+  }
+
+  private renameAwaited(from: string, to: string | null) {
+    const awaited = new Map(store.get(this.awaitedAtom));
+    const after = awaited.get(from);
+    if (after === undefined) return;
+    awaited.delete(from);
+    if (to !== null) awaited.set(to, after);
+    store.set(this.awaitedAtom, awaited);
   }
 
   private heldIn(channel: string): Set<string> {
@@ -1209,7 +1260,7 @@ export class ChatRoom {
 
   private async fillGap() {
     const fresh = await this.freshPages();
-    if (fresh) this.seedChannels(fresh.pages, fresh, fresh.late);
+    if (fresh) this.seedChannels(fresh.pages, fresh);
   }
 
   private onError(error: string, wait: number | undefined, me: string | null, sent?: InFlight) {
@@ -1403,13 +1454,15 @@ export class ChatRoom {
     this.refill();
   }
 
-  seedChannels(pages: Record<string, ChatLine[]>, asked?: HeldLines, late?: Late<ChatLine>) {
-    for (const [name, raw] of Object.entries(pages)) {
+  seedChannels(pages: Record<string, ChatLine[]>, asked?: Asked) {
+    const named = Object.entries(pages);
+    if (!this.lands(asked?.order ?? ++this.asks)) return;
+    for (const [name, raw] of named) {
       const seam = this.seams.get(name);
-      if (seam !== asked?.seams.get(name)) continue;
+      if (seam !== asked?.seams?.get(name)) continue;
       const fresh = Array.isArray(raw) && !this.sealNext.get(name) ? raw.map(fromWire) : [];
       const tail = this.tailOf(name);
-      const shown = late ? late.redo(fresh, name) : fresh;
+      const shown = asked ? asked.late.redo(fresh, name) : fresh;
       const first = fresh[0]?.id;
       const last = seam ?? tail.findLast((line) => !line.sealed)?.id;
       const apart = first !== undefined && last !== undefined && compareIds(first, last) > 0;
@@ -1428,7 +1481,7 @@ export class ChatRoom {
         this.showMerged(this.merge(name, near, shown, this.shownCap()));
       }
       if (name === this.channel) this.countNewer(shown);
-      this.dropDeleted(name, fresh, asked?.held.get(name));
+      this.dropDeleted(name, fresh, asked?.held?.get(name));
     }
     store.set(this.loadedAtom, true);
     this.dropPosted();
@@ -1448,6 +1501,7 @@ export class ChatRoom {
   dropChannel(name: string) {
     this.tails.delete(name);
     this.seams.delete(name);
+    this.renameAwaited(name, null);
     store.set(this.waitsAtom, movedWait(store.get(this.waitsAtom), this.placeOf(name), null));
   }
 
@@ -1467,11 +1521,11 @@ export class ChatRoom {
     this.seal?.renew(name);
   }
 
-  emptyRemade(channels: { name: string; uid?: string }[]): boolean {
+  emptyRemade(channels: { name: string; uid?: string }[]): string[] {
     const remade = channels.filter(({ name, uid }) => uid && this.uids.has(name) && this.uids.get(name) !== uid);
     for (const { name } of remade) this.emptyChannel(name);
     for (const { name, uid } of channels) if (uid) this.uids.set(name, uid);
-    return remade.length > 0;
+    return remade.map(({ name }) => name);
   }
 
   moveChannelLines(from: string, to: string) {
@@ -1503,6 +1557,7 @@ export class ChatRoom {
     const seam = this.seams.get(from);
     this.seams.delete(from);
     if (seam) this.seams.set(to, seam);
+    this.renameAwaited(from, to);
     if (this.channel === from) {
       this.channel = to;
       store.set(this.channelAtom, to);
@@ -1521,13 +1576,14 @@ export class ChatRoom {
   private async refreshReactions() {
     const asked = await this.freshPages();
     if (!asked) return;
+    const loaded = store.get(this.loadedAtom);
     const unheard: Record<string, ChatLine[]> = {};
     for (const [channel, raw] of Object.entries(asked.pages)) {
       if (!Array.isArray(raw)) continue;
       const seam = this.seams.get(channel);
       const first = raw[0]?.id;
-      if (first !== undefined && (!this.heardIn(channel) || (seam !== undefined && compareIds(first, seam) > 0))) unheard[channel] = raw;
-      else if (first !== undefined && seam === asked.seams.get(channel)) this.seams.delete(channel);
+      if (!loaded || (first !== undefined && (!this.heardIn(channel) || (seam !== undefined && compareIds(first, seam) > 0)))) unheard[channel] = raw;
+      else if (first !== undefined && seam === asked.seams?.get(channel)) this.seams.delete(channel);
       const worn = raw.map((line) => ({ ...line, reactions: reactionsOf(line.reactions) }));
       const fresh = new Map(asked.late.redo(worn, channel).map((line) => [line.id, line.reactions]));
       const wear = (lines: ChatLine[]) => lines.map((line) => (fresh.has(line.id) ? { ...line, reactions: fresh.get(line.id) } : line));
@@ -1538,9 +1594,9 @@ export class ChatRoom {
         const tail = this.tails.get(channel);
         if (tail) this.tails.set(channel, wear(tail));
       }
-      this.dropDeleted(channel, raw, asked.held.get(channel));
+      this.dropDeleted(channel, raw, asked.held?.get(channel));
     }
-    if (Object.keys(unheard).length > 0) this.seedChannels(unheard, asked, asked.late);
+    if (!loaded || Object.keys(unheard).length > 0) this.seedChannels(unheard, asked);
   }
 
   private heardIn(channel: string): boolean {
@@ -1881,7 +1937,7 @@ function withChannelRenamed(q: string, from: string, to: string): string {
 }
 
 function chatGet(path: string): Promise<ChatLine[]> {
-  return linesOf(fetch(path, { cache: 'no-store' }));
+  return linesInTime((timeoutMs) => linesOf(fetch(path, { cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) })));
 }
 
 async function linesOf(response: Promise<Response>): Promise<ChatLine[]> {
@@ -1889,7 +1945,8 @@ async function linesOf(response: Promise<Response>): Promise<ChatLine[]> {
   let data: { lines?: ChatLine[]; error?: string } | null = null;
   try {
     data = await res.json();
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.name === 'TimeoutError') throw err;
     data = null;
   }
   if (!res.ok) throw new Error(data?.error || `http ${res.status}`);

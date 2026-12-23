@@ -60,7 +60,7 @@ export const rosterMoreAtom = atom<'idle' | 'busy' | 'failed'>('idle');
 
 export const MEMBER_ROW_PX = 30;
 const LINE_PX = 22;
-const LINES_WAIT_MS = 30_000;
+const LINES_SLOW_MS = 10_000;
 const MIN_PAGE = 20;
 const MAX_PAGE = 100;
 
@@ -291,7 +291,7 @@ async function loadRoom(): Promise<void> {
     store.set(roomErrorAtom, '');
     const me = store.get(meAtom);
     if (room.roster?.some((m) => m.name === me && !m.timeout)) findServerChat(server)?.liftTimeout(timeoutEnd);
-    const remade = findServerChat(server)?.emptyRemade(room.channels ?? []) ?? false;
+    const remade = findServerChat(server)?.emptyRemade(room.channels ?? []) ?? [];
     if (before && before.name === server) reconcileChannels(server, before.channels ?? [], room.channels ?? [], remade);
   } catch (err) {
     if (mine !== attempt) return;
@@ -312,7 +312,7 @@ onOwnRename(() => {
   void loadLines();
 });
 
-function reconcileChannels(server: string, was: Channel[], now: Channel[], remade: boolean): void {
+function reconcileChannels(server: string, was: Channel[], now: Channel[], remade: string[]): void {
   const had = new Set(was.map((c) => c.name));
   const has = new Set(now.map((c) => c.name));
   const came = now.filter((c) => !had.has(c.name));
@@ -321,7 +321,8 @@ function reconcileChannels(server: string, was: Channel[], now: Channel[], remad
   for (const c of went) chat?.dropChannel(c.name);
   if (went.length > 0) chat?.reconnect();
   else if (came.some((c) => !isVoice(c))) chat?.followChannel();
-  if (came.length > 0 || remade) void loadLines();
+  chat?.awaitChannels([...came.filter((c) => !isVoice(c)).map((c) => c.name), ...remade]);
+  if (came.length > 0 || remade.length > 0) void loadLines();
 }
 
 function sameNames(a: string[], b: string[]): boolean {
@@ -347,24 +348,27 @@ async function loadLines(): Promise<void> {
   const ask = ++lineAsk;
   const chat = serverChat(server);
   const again = linesAgain.missing();
-  const before = again ? chat.heldLines() : undefined;
   const limit = pageFor(LINE_PX);
   const stale = () => mine !== attempt || me !== store.get(meAtom);
   linesAgain.asking();
-  const late = chat.late.open();
-  newestLines = late;
+  const asked = chat.ask(again);
+  newestLines = asked.late;
+  const slow = setTimeout(() => {
+    if (!again && !stale() && ask === lineAsk) linesAgain.missed(null);
+  }, LINES_SLOW_MS);
   try {
-    const lines = await (again ? api.groupMessagesAgain(server, limit, LINES_WAIT_MS) : (linesReadAhead(server, limit) ?? api.groupMessages(server, limit)));
+    const lines = await ((again ? null : linesReadAhead(server, limit)) ?? api.groupMessages(server, limit, again));
     if (stale()) return;
-    if (late.crossed()) return newestLines?.crossed() ? loadLines() : undefined;
-    chat.seedChannels(lines, before, late);
+    if (asked.late.crossed()) return newestLines?.crossed() ? loadLines() : undefined;
+    chat.seedChannels(lines, asked);
     if (ask === lineAsk) linesAgain.stop();
   } catch (err) {
     if (stale() || ask !== lineAsk || linesAgain.missed(err)) return;
     linesAgain.stop();
     chat.seedChannels({});
   } finally {
-    late.close();
+    clearTimeout(slow);
+    asked.late.close();
   }
 }
 
