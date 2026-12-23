@@ -99,7 +99,7 @@ async fn by_ticket(app: &App, headers: &HeaderMap, ticket: &str) -> Result<Calle
         return Err(signed_out());
     }
     let Some(asked) = headers.get(CALL_HEADER).and_then(|v| v.to_str().ok()) else { return Err(signed_out()) };
-    if app.kv.bump(&format!("adminsite:modtickets:{}", crate::auth::client_ip(headers)), 60).await? > TICKETS_PER_MINUTE {
+    if app.kv.bump(&format!("adminsite:modtickets:{}", crate::auth::counted_ip(headers)), 60).await? > TICKETS_PER_MINUTE {
         return Err(Refusal(StatusCode::TOO_MANY_REQUESTS, TOO_MANY, "retry"));
     }
     match app.stats_github.redeem(ticket).await {
@@ -727,6 +727,15 @@ mod tests {
         let busy = c.get(format!("{base}{summary}")).bearer_auth(&t).header("x-forwarded-for", "198.51.100.99").send().await.unwrap();
         assert_eq!(error_of(busy).await, (429, TOO_MANY.to_owned()), "ticket redemptions are limited per address before the monitor is asked");
         assert!(held.lock().unwrap().values().any(|v| v["call"] == call_of("GET", summary, b"")), "the monitor was never asked");
+        for host in 0..TICKETS_PER_MINUTE {
+            let unknown = format!("{TICKET_PREFIX}{}", crate::github::random_hex());
+            let res = c.get(format!("{base}{summary}")).bearer_auth(&unknown).header("x-forwarded-for", format!("2001:db8:1:2::{host:x}")).send().await.unwrap();
+            assert_eq!(res.status(), 401);
+        }
+        for (ip, status) in [("2001:db8:1:2:ffff::1", 429), ("::ffff:198.51.100.99", 429), ("2001:db8:1:3::1", 401)] {
+            let unknown = format!("{TICKET_PREFIX}{}", crate::github::random_hex());
+            assert_eq!(c.get(format!("{base}{summary}")).bearer_auth(&unknown).header("x-forwarded-for", ip).send().await.unwrap().status(), status, "{ip}");
+        }
 
         let mut wrong = app.clone();
         wrong.stats_github = crate::stats_github::Client::new(Some(fake_monitor(ops, held.clone()).await), "pl-wrong-token-0123456789");

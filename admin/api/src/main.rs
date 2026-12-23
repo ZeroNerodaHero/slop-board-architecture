@@ -586,6 +586,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn admin_counts_one_ipv6_home_as_one_address() {
+        let (app, dir) = test_app();
+        let (user, password) = (app.login.user.clone(), app.login.password.clone());
+        let wrong = async |ip: &str| log_in_for_test(&app, ip, &format!("pl-{}", github::random_hex()), "pl-wrong-password").await.unwrap_err().0;
+        for host in 1..=12 {
+            assert!(log_in_for_test(&app, &format!("2001:db8:1:2::{host:x}"), &user, &password).await.is_ok(), "{host}");
+        }
+        for host in 1..=9 {
+            assert_eq!(wrong(&format!("2001:db8:1:2:{host:x}::1")).await, StatusCode::UNAUTHORIZED, "{host}");
+        }
+        assert!(log_in_for_test(&app, "2001:db8:1:2::1", &user, &password).await.is_ok());
+        assert_eq!(wrong("2001:db8:1:2:a::1").await, StatusCode::UNAUTHORIZED);
+        assert_eq!(wrong("2001:db8:1:2:b::1").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(wrong("2001:db8:1:3::1").await, StatusCode::UNAUTHORIZED);
+        assert!(log_in_for_test(&app, "2001:db8:1:3::1", &user, &password).await.is_ok());
+
+        for _ in 0..5 {
+            assert_eq!(wrong("203.0.113.9").await, StatusCode::UNAUTHORIZED);
+            assert_eq!(wrong("::ffff:203.0.113.9").await, StatusCode::UNAUTHORIZED);
+        }
+        assert_eq!(wrong("203.0.113.9").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(wrong("::ffff:203.0.113.9").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(wrong("203.0.113.8").await, StatusCode::UNAUTHORIZED);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn admin_none_refuses_the_login_only_after_the_password_checks_out() {
         let (app, _dir) = test_app();
         let billy = owner(&app).await;
