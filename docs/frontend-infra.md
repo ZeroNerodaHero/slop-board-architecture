@@ -103,6 +103,12 @@ shown, whether it is sure who is here, `login-mark` and `groups-mark` (any tab),
 this tab (`onGroupEdit`, api.ts) and the room on screen. A request under way when one of these
 changes is asked again before anyone sees its answer, or dropped if the account changed.
 
+When the live link opens again (never on its first open), `catchUp` in `groups-atoms.ts` asks for
+`/api/explore` and `/api/groups` once each, so a group joined, left or deleted meanwhile is right in
+the sidebar. It waits a random part of `CHECK_SPREAD_MS` (3 s) first, so pages that come back
+together after a deploy spread out. A list read since the link opened is not asked for again, a
+failed answer changes nothing on the page, and an answer for another account is dropped.
+
 Both lists follow the socket too. `left` and `banned` about me take the group out and ask again,
 `joined` about me asks again, and `deleted` only takes the group out: everyone who was in it hears
 that at the same moment, so it asks for nothing.

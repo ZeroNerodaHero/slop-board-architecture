@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { favoritesFirst, favoritesInOrder } from '@/app/home/arrange';
 import { api, type Explore, type Group, type NewGroup, type Server, messageOf, onGroupEdit } from '@/infra/api';
-import { meAtom, onViewerChange, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, onViewerChange, untilViewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
@@ -12,6 +12,7 @@ import { pressMark, withFavorite } from '@/infra/own-marks';
 import { lastLogin } from '@/infra/login-mark';
 import { resetOnSignChange } from '@/infra/private-read';
 import { queryClient } from '@/infra/query-client';
+import { CHECK_SPREAD_MS } from '@/infra/rt/core';
 import { NO_DRAFT_KEPT_MS, sendKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { groupsMark } from '@/infra/tab-return';
@@ -244,6 +245,8 @@ store.sub(meAtom, () => {
 });
 
 let groupsStamp = 0;
+let groupsAsks = 0;
+let groupsShown = 0;
 onViewerChange(() => {
   groupsStamp += 1;
   store.set(
@@ -253,15 +256,19 @@ onViewerChange(() => {
   store.set(groupsLoadedAtom, undefined);
 });
 
-export async function loadGroups(): Promise<void> {
+export async function loadGroups(quiet = false): Promise<void> {
   const stamp = groupsStamp;
+  const ask = ++groupsAsks;
+  const passed = () => stamp !== groupsStamp || ask < groupsShown;
   try {
     const groups = await api.groups();
-    if (stamp !== groupsStamp) return;
+    if (passed()) return;
+    groupsShown = ask;
+    if (quiet && store.get(groupsLoadedAtom) === false) clearGroupsStatus();
     store.set(groupsAtom, groups);
     store.set(groupsLoadedAtom, true);
   } catch (err) {
-    if (stamp !== groupsStamp) return;
+    if (passed() || quiet) return;
     store.set(groupsLoadedAtom, false);
     store.set(groupsStatusAtom, `not loaded: ${messageOf(err)}`);
   }
@@ -340,6 +347,32 @@ onEvents((event) => {
   void askingServers?.then(() => {
     if (stamp === serversStamp) void loadServers();
   });
+});
+
+let linkWasOpen = false;
+let linkReturns = 0;
+onViewerChange(() => {
+  linkReturns += 1;
+});
+
+async function catchUp(): Promise<void> {
+  const turn = ++linkReturns;
+  const asks = groupsAsks;
+  const since = Date.now();
+  exploreEdited();
+  serversAt = 0;
+  await new Promise((done) => setTimeout(done, Math.random() * CHECK_SPREAD_MS));
+  await untilViewerSure();
+  if (turn !== linkReturns) return;
+  void loadServers(SERVERS_FRESH_MS);
+  void queryClient.invalidateQueries({ queryKey: EXPLORE, predicate: (kept) => kept.state.dataUpdatedAt < since }, { cancelRefetch: false });
+  if (asks === groupsAsks) void loadGroups(true);
+}
+
+onEvents((event) => {
+  if (event.type !== 'link' || event.phase !== 'open') return;
+  if (linkWasOpen && store.get(meAtom)) void catchUp();
+  linkWasOpen = true;
 });
 
 export function loadMyServers(maxAgeMs = 0): Promise<void> {
