@@ -257,7 +257,11 @@ channel added since.
 
 `fn remember`: The row for a line redis already accepted. Its own task: the socket goes back to the room.
 The row goes where the channel is by then (set_aside.rs `begin_in`, by the channel's `uid`): under its new name
-after a rename, set aside when it is gone.
+after a rename, set aside when it is gone. It takes turns with a delete of the line (`reactions::lock_line`) and
+writes nothing for a line with a `deleted_key`.
+
+`fn deleted_key`: `deleted:<channel uid>:<id>` in redis, for `DELETED_SECS`: a line `remove_line` took out. By `uid`, so it
+holds through a rename. A row is written within 2 seconds or not at all, so a minute is enough.
 
 `async fn last_id`: The newest id in a room's stream, "0-0" for an empty room, None when redis does not answer.
 

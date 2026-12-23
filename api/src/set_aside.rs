@@ -85,6 +85,7 @@ pub(crate) async fn begin_in(db: &PgPool, room: &str, uid: Uuid) -> Result<(Tran
 }
 
 pub(crate) struct Held {
+    pub(crate) uid: Uuid,
     pub(crate) tx: Transaction<'static, Postgres>,
     pub(crate) room: String,
     pub(crate) slot: SemaphorePermit<'static>,
@@ -97,7 +98,7 @@ pub(crate) async fn hold(db: &PgPool, uid: Uuid) -> Result<Option<Held>, ApiErro
         let Ok(Ok(slot)) = timeout_at(until, SLOTS.acquire()).await else { return Err(busy()) };
         let mut tx = db.begin().await?;
         match look(&mut tx, uid).await? {
-            Look::Held(room) => return Ok(Some(Held { tx, room, slot })),
+            Look::Held(room) => return Ok(Some(Held { uid, tx, room, slot })),
             Look::Gone => return Ok(None),
             Look::Taken => tx.rollback().await?,
         }

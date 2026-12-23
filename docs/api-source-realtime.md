@@ -598,7 +598,7 @@ apart from the schema's lock.
 
 `async fn lock_line`: Holds the line until the transaction ends, so two new emoji at once read the cap one after the
 other and the line never passes `MAX_KINDS`. `line` is a key of its own per line: the room and
-the id, or the thread's line id.
+the id, or the thread's line id. A chat line's insert and its delete take turns on it too (chat.rs `remember`, `remove_line`).
 
 `pub`: One login's `emoji` on a room's line on or off. The line is the caller's to have found in the
 room. The cap is read in the insert itself, under the line's lock (`lock_line`).

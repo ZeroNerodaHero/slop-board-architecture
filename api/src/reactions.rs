@@ -73,7 +73,7 @@ pub(crate) enum Set {
 
 const LOCK_CLASS: i32 = 7_310;
 
-async fn lock_line(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, line: &str) -> Result<(), sqlx::Error> {
+pub(crate) async fn lock_line(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, line: &str) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))").bind(LOCK_CLASS).bind(line).execute(&mut **tx).await?;
     Ok(())
 }

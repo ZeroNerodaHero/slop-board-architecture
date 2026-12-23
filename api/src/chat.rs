@@ -1647,7 +1647,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
     if !named.is_empty() {
         fields.push(("m", named.as_str()));
     }
-    let Held { tx, room, slot } = match hold(&s.db, channel_uid).await {
+    let Held { tx, room, slot, .. } = match hold(&s.db, channel_uid).await {
         Ok(Some(held)) => held,
         Ok(None) => return Err("chat is busy, try again".into()),
         Err(e) => {
@@ -1694,9 +1694,16 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
     Ok(Said { id, censored: censored.then_some(settled), again: false })
 }
 
-pub(crate) async fn remove_line(Held { mut tx, room, slot }: Held, r: &mut Redis, id: &str) -> Result<(), crate::ApiError> {
+const DELETED_SECS: u64 = 60;
+
+fn deleted_key(channel: Uuid, id: &str) -> String {
+    format!("deleted:{channel}:{id}")
+}
+
+pub(crate) async fn remove_line(Held { uid, mut tx, room, slot }: Held, r: &mut Redis, id: &str) -> Result<(), crate::ApiError> {
     let room = room.as_str();
-    let _: i64 = r.xdel(room_key(room), &[id]).await?;
+    reactions::lock_line(&mut tx, &format!("{room} {id}")).await?;
+    let _: ((), i64) = redis::pipe().atomic().set_ex(deleted_key(uid, id), 1, DELETED_SECS).xdel(room_key(room), &[id]).query_async(r).await?;
     sqlx::query("DELETE FROM chat_lines WHERE channel = $1 AND id = $2").bind(room).bind(id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM chat_reactions WHERE channel = $1 AND line_id = $2").bind(room).bind(id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(room).bind(id).execute(&mut *tx).await?;
@@ -1798,7 +1805,7 @@ pub(crate) async fn react(s: &ChatState, room: &str, server: &str, w: &Who, id: 
             }
         }
     }
-    let Held { mut tx, room, slot } = match hold(&s.db, channel_uid).await {
+    let Held { mut tx, room, slot, .. } = match hold(&s.db, channel_uid).await {
         Ok(Some(held)) => held,
         Ok(None) => return Err("chat is busy, try again"),
         Err(e) => {
@@ -2192,6 +2199,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
 #[allow(clippy::too_many_arguments)]
 fn remember(s: &ChatState, (room, channel): (&str, Uuid), id: &str, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<Reply>, mentions: Vec<String>) {
     let db = s.db.clone();
+    let mut redis = s.redis.clone();
     let room = room.to_owned();
     let id = id.to_owned();
     let speaker = w.from.clone();
@@ -2206,6 +2214,10 @@ fn remember(s: &ChatState, (room, channel): (&str, Uuid), id: &str, w: &Who, tex
         let _held = held;
         let insert = async {
             let (mut tx, room) = crate::set_aside::begin_in(&db, &room, channel).await?;
+            reactions::lock_line(&mut tx, &format!("{room} {id}")).await?;
+            if redis.exists(deleted_key(channel, &id)).await.unwrap_or(false) {
+                return Ok(());
+            }
             history::store(&mut *tx, &room, &id, (&speaker, Some(user_id)), &text, image.as_deref(), (video.as_deref(), audio.as_deref()), true, &groups, reply.as_ref(), &mentions).await?;
             tx.commit().await
         };
@@ -4552,6 +4564,74 @@ mod tests {
         assert_eq!(desk.rows("1729000000002-0").await, [crate::set_aside::aside(&plans, uid)]);
         assert_eq!(desk.reads("plans").await, <[Vec<String>; 4]>::default());
         desk.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_deleted_line_stays_deleted() {
+        use sqlx::Connection;
+        let mut wrong = Vec::new();
+        for by_author in [true, false] {
+            let desk = Desk::wide("dls").await;
+            assert_eq!(desk.add("plans", "text").await, 201);
+            let (author, theirs) = talker(&desk.rig.pool, &desk.server, "dla").await;
+            let cookie = if by_author { &theirs } else { &desk.cookie };
+            let mut other = apart().await;
+            let mut slow = other.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM users WHERE id = $1 FOR UPDATE").bind(author).fetch_one(&mut *slow).await.unwrap();
+            let said = rt_ask(&desk.rig, &desk.room("plans"), &theirs, a_line("words")).await;
+            assert_eq!(said["type"], "ack", "{said}");
+            let id = said["id"].as_str().unwrap();
+            until_one_waits(&desk.rig.pool, holder).await;
+            let delete = reqwest::Client::new().delete(format!("{}/{}/channels/plans/messages/{id}", desk.api, desk.server)).header("cookie", cookie).send();
+            let let_go = async {
+                soon().await;
+                slow.rollback().await.unwrap();
+            };
+            let (deleted, ()) = tokio::join!(delete, let_go);
+            assert_eq!(deleted.unwrap().status().as_u16(), 204);
+            soon().await;
+            let (rows, reads) = (desk.rows(id).await, desk.reads("plans").await);
+            if !rows.is_empty() || reads != <[Vec<String>; 4]>::default() {
+                wrong.push(format!("deleted by its author {by_author}: kept in {rows:?}, read as {reads:?}"));
+            }
+            desk.gone(&[author]).await;
+            desk.close().await;
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_deleted_line_stays_deleted_when_it_is_saved_late() {
+        let desk = Desk::wide("dlt").await;
+        assert_eq!(desk.add("plans", "text").await, 201);
+        let (state, _stop) = state_on(desk.rig.pool.clone()).await;
+        let uid: Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = 'plans'").bind(&desk.server).fetch_one(&desk.rig.pool).await.unwrap();
+        let who = Who { from: "someone".into(), groups: Vec::new(), user_id: desk.user };
+        let late = |id: &str| remember(&state, (&desk.room("plans"), uid), id, &who, "words", &[], (None, None), None, Vec::new());
+        let gone = say_in(&desk.rig.redis, &desk.room("plans"), &[("from", "someone"), ("text", "words"), ("v", "1")]).await;
+        let stays = say_in(&desk.rig.redis, &desk.room("plans"), &[("from", "someone"), ("text", "words"), ("v", "1")]).await;
+        assert_eq!(desk.delete(format!("channels/plans/messages/{gone}")).await, 204);
+        late(&gone);
+        soon().await;
+        let in_place = desk.rows(&gone).await;
+        assert_eq!(desk.rename("plans", "moved").await, 200);
+        late(&gone);
+        late(&stays);
+        soon().await;
+        let after_a_rename = desk.rows(&gone).await;
+        let kept = desk.rows(&stays).await;
+        let _: () = desk.rig.redis.clone().del(room_key(&desk.room("moved"))).await.unwrap();
+        let trimmed = say_in(&desk.rig.redis, &desk.room("moved"), &[("from", "someone"), ("text", "words"), ("v", "1")]).await;
+        let _: () = desk.rig.redis.clone().del(room_key(&desk.room("moved"))).await.unwrap();
+        late(&trimmed);
+        soon().await;
+        let past_the_stream = desk.rows(&trimmed).await;
+        let room = desk.room("moved");
+        desk.close().await;
+        assert_eq!((in_place, after_a_rename), (Vec::new(), Vec::new()));
+        assert_eq!((kept, past_the_stream), (vec![room.clone()], vec![room]), "every other line is kept, also one the stream has let go of");
     }
 
     #[tokio::test]

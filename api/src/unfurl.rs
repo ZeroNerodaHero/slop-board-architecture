@@ -478,7 +478,7 @@ pub(crate) fn from_row(embed: Option<serde_json::Value>, hidden: bool) -> Option
     embed.and_then(|v| serde_json::from_value(v).ok())
 }
 
-pub(crate) async fn hide_line(Held { mut tx, room, slot }: Held, r: &mut Redis, id: &str) -> Result<(), crate::ApiError> {
+pub(crate) async fn hide_line(Held { mut tx, room, slot, .. }: Held, r: &mut Redis, id: &str) -> Result<(), crate::ApiError> {
     sqlx::query(
         "INSERT INTO chat_embeds (channel, line_id, embed, hidden) VALUES ($1, $2, NULL, true)
          ON CONFLICT (channel, line_id) DO UPDATE SET hidden = true, embed = NULL",
