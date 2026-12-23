@@ -1466,6 +1466,8 @@ has shipped: a change is a new file (api/migrations/README.md).
 `const MIGRATIONS`: The migrations in order: `("NNNN-what", include_str!("../migrations/NNNN-what.sql"))`.
 Append only. A name is applied once, ever (`schema_migrations`).
 
+`const GIVES_UP_ON_A_BUSY_TABLE`: The migrations that wait one second at most for their table, then roll back to be tried again (api/migrations/README.md).
+
 `pub`: Apply the migrations the database does not have yet. The api calls it at boot, `api release` and `api passwd` before their own work. Chat and events only wait for it.
 
 ## `api/src/voice.rs`

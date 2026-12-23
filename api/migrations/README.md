@@ -17,6 +17,10 @@
   `RELEASE v<n> WAS NOT RECORDED` with the reason, and the deploy goes on. the first new api tries the
   migration again when it starts. if it misses there too, that api goes back to its old image and the roll
   stops. after a roll that went well, `./scripts/deploy.sh release v<n>` on the edge writes the missing row.
+- a migration that locks a busy table gives up after a second instead of holding visitors up: list its
+  name in `GIVES_UP_ON_A_BUSY_TABLE` in `api/src/schema.rs`, and the runner sets `lock_timeout` for it. a
+  `SET LOCAL lock_timeout` in the file does the same, but is not additive, so beta and live hold that
+  version until someone promotes it.
 - the baseline has no `IF NOT EXISTS`: never apply it by hand to a database the api will start on.
 - slots never migrate at boot. before a slot comes up, `slot-up.sh` runs `api migrate-additive` from the
   new image against the live database: it applies the pending ones through the same runner and table,
