@@ -1,7 +1,12 @@
-import type { AboutBlock } from '@/infra/about-blocks';
+import { type AboutBlock, type AboutItem, ALIGNS, BLOCK_KINDS, BLOCKS_MAX, COLOR_KEYS, FILLS, FONTS, PHONES } from '@/infra/about-blocks';
+import { lastLogin } from '@/infra/login-mark';
 
-const PREFIX = 'about-kept:';
-const LEAVING = 'about-kept-leaving';
+const VERSION = 2;
+const PREFIX = 'about-edit:';
+const OLDER_PREFIX = 'about-kept:';
+const FOUND = 'about-edit-found';
+const LEAVING = 'about-edit-leaving';
+const OLDER_LEAVING = 'about-kept-leaving';
 const KEPT_DAYS = 30;
 const KEPT_MS = KEPT_DAYS * 86_400_000;
 
@@ -16,130 +21,235 @@ export interface KeptEdit {
   prints: string[];
 }
 
-const keyOf = (id: string) => `${PREFIX}${id}:`;
+export type KeptCopy = KeptEdit & { key: string };
 
-const keptKeys = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter((key) => key?.startsWith(PREFIX)) as string[];
+type Raw = Record<string, unknown>;
+
+export function hashed(text: string): string {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761);
+    b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return `${text.length.toString(36)}.${(4294967296 * (2097151 & b) + (a >>> 0)).toString(36)}`;
+}
+
+const keyOf = (id: string) => `${PREFIX}${id}:${VERSION}`;
+
+const isKept = (key: string | null): key is string => key !== null && (key.startsWith(PREFIX) || key.startsWith(OLDER_PREFIX));
+
+const keptKeys = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter(isKept);
+
+const isOf = (key: string, id: string) => key.startsWith(`${PREFIX}${id}:`) || key.startsWith(`${OLDER_PREFIX}${id}:`);
+
+const loggedOut = () => lastLogin().split(' ')[1]!;
+
+const isRaw = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 const words = (raw: unknown): raw is string[] => Array.isArray(raw) && raw.every((w) => typeof w === 'string');
 
-function parsed(raw: string | null): KeptEdit | null {
-  let k: Partial<KeptEdit> | null;
+const isStamp = (word: string) => /^(p:.*|~?[A-Za-z0-9-]{8,64})$/.test(word);
+
+const isWord = (v: unknown) => v === undefined || typeof v === 'string';
+const isCount = (v: unknown) => v === undefined || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0);
+const isFlag = (v: unknown) => v === undefined || typeof v === 'boolean';
+const isOneOf = (v: unknown, all: readonly string[]) => v === undefined || all.includes(v as string);
+
+const isItem = (v: unknown): v is Partial<AboutItem> => isRaw(v) && isCount(v.file) && isWord(v.label) && isWord(v.href);
+
+const WORDS = [...COLOR_KEYS, 'href', 'title', 'sub', 'md'] as const;
+
+function blockIn(b: unknown): AboutBlock | null {
+  if (!isRaw(b) || typeof b.id !== 'string' || !/^[a-z0-9-]+$/.test(b.id) || !BLOCK_KINDS.includes(b.kind as AboutBlock['kind'])) return null;
+  const fine =
+    [...WORDS, 'label', 'link'].every((k) => isWord(b[k])) &&
+    ['col', 'row', 'w', 'h', 'file', 'bg'].every((k) => isCount(b[k])) &&
+    ['video', 'socials'].every((k) => isFlag(b[k])) &&
+    isOneOf(b.phone, PHONES) &&
+    isOneOf(b.fill, FILLS) &&
+    isOneOf(b.font, FONTS) &&
+    isOneOf(b.align, ALIGNS) &&
+    (b.items === undefined || (Array.isArray(b.items) && b.items.every(isItem))) &&
+    (b.days === undefined || words(b.days));
+  if (!fine) return null;
+  const { html: _html, ...rest } = b;
+  if (Array.isArray(b.items)) rest.items = b.items.map((item: Partial<AboutItem>) => ({ file: 0, label: '', href: '', ...item }));
+  const empty = Object.fromEntries(WORDS.map((k) => [k, '']));
+  return { ...empty, col: 1, row: 1, w: 0, h: 0, phone: 'full', fill: 'none', font: 'geist', align: 'left', file: 0, bg: 0, ...rest } as unknown as AboutBlock;
+}
+
+function blocksIn(raw: unknown): AboutBlock[] | null {
+  if (!Array.isArray(raw) || raw.length > BLOCKS_MAX) return null;
+  const blocks = raw.map(blockIn).filter((b) => b !== null);
+  return blocks.length === raw.length && new Set(blocks.map((b) => b.id)).size === raw.length ? blocks : null;
+}
+
+function rawIn(key: string): Raw | null {
   try {
-    k = JSON.parse(raw ?? 'null') as Partial<KeptEdit> | null;
+    const raw: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return isRaw(raw) ? raw : null;
   } catch {
     return null;
   }
-  const whole =
-    k &&
-    typeof k.by === 'string' &&
-    typeof k.at === 'number' &&
-    Date.now() - k.at < KEPT_MS &&
-    typeof k.base === 'string' &&
-    typeof k.cols === 'number' &&
-    words(k.sent) &&
-    words(k.whole) &&
-    words(k.prints) &&
-    Array.isArray(k.blocks) &&
-    k.blocks.every((b) => b && typeof b === 'object' && typeof b.id === 'string' && typeof b.kind === 'string');
-  return whole ? (k as KeptEdit) : null;
+}
+
+const isTime = (at: unknown): at is number => typeof at === 'number' && at > 0 && at <= Date.now();
+
+type Notes = Record<string, { at: number; edit: string }>;
+
+const isNote = (note: unknown): note is Notes[string] => isRaw(note) && isTime(note.at) && typeof note.edit === 'string';
+
+const notes = (): Notes => Object.fromEntries(Object.entries(rawIn(FOUND) ?? {}).filter(([, note]) => isNote(note))) as Notes;
+
+const editOf = (key: string, raw: Raw | null) => hashed(raw?.blocks === undefined ? (localStorage.getItem(key) ?? '') : JSON.stringify([key, raw.by, raw.at, raw.blocks]));
+
+function atOf(key: string, raw: Raw | null): number {
+  if (isTime(raw?.at)) return raw.at;
+  const all = notes();
+  const edit = editOf(key, raw);
+  if (all[key]?.edit === edit) return all[key].at;
+  const at = Date.now();
+  try {
+    localStorage.setItem(FOUND, JSON.stringify({ ...all, [key]: { at, edit } }));
+  } catch {}
+  return at;
+}
+
+function madeOn(raw: Raw): Pick<KeptEdit, 'base' | 'sent' | 'whole' | 'prints'> | null {
+  const { base, sent, whole, prints, pubs } = raw;
+  if (typeof base !== 'string' || !words(sent)) return null;
+  if (words(whole) && words(prints)) return isStamp(base) ? { base, sent: sent.filter(isStamp), whole: whole.filter(isStamp), prints } : null;
+  return words(pubs) ? { base: 'p:', sent: [], whole: [], prints: [base, ...sent].map((print) => `p:${print}`) } : null;
+}
+
+const leftSince = (raw: Raw | null) => typeof raw?.out === 'string' && raw.out !== loggedOut() && loggedOut() !== '0';
+
+function editIn(key: string): KeptCopy | null {
+  const raw = rawIn(key);
+  if (!raw || leftSince(raw) || raw.v !== (key.startsWith(PREFIX) ? VERSION : undefined)) return null;
+  const made = madeOn(raw);
+  const blocks = blocksIn(raw.blocks);
+  const at = atOf(key, raw);
+  if (!made || !blocks || typeof raw.by !== 'string' || typeof raw.cols !== 'number' || Date.now() - at >= KEPT_MS) return null;
+  return { key, by: raw.by, at, blocks, cols: raw.cols, ...made };
+}
+
+export function keptOf(id: string, name: string): KeptCopy[] {
+  const rank = (key: string) => [`${OLDER_PREFIX}${id}:${name}`, `${OLDER_PREFIX}${id}:`, keyOf(id)].indexOf(key);
+  try {
+    const all = keptKeys().filter((key) => isOf(key, id));
+    return all
+      .map(editIn)
+      .filter((edit) => edit !== null)
+      .sort((a, b) => b.at - a.at || rank(b.key) - rank(a.key));
+  } catch {
+    return [];
+  }
 }
 
 export function readKept(id: string): KeptEdit | null {
   try {
-    return parsed(localStorage.getItem(keyOf(id)));
+    return editIn(keyOf(id));
   } catch {
     return null;
   }
 }
 
-export function dropKept(id: string, by?: string): void {
+type Writer = Pick<KeptEdit, 'by' | 'at'>;
+
+export function dropKept(id: string, by: string, from?: Writer): void {
   try {
-    if (by !== undefined && readKept(id)?.by !== by) return;
-    localStorage.removeItem(keyOf(id));
+    for (const { key, ...edit } of keptOf(id, '')) if (edit.by === by || (edit.by === from?.by && edit.at <= from.at)) localStorage.removeItem(key);
   } catch {}
 }
 
-export function writeKept(id: string, edit: KeptEdit): boolean {
+export function dropCopies(copies: KeptCopy[]): void {
   try {
-    localStorage.setItem(keyOf(id), JSON.stringify(edit));
-    return true;
+    for (const { key } of copies) localStorage.removeItem(key);
+  } catch {}
+}
+
+export function writeKept(id: string, edit: KeptEdit, from?: Writer): boolean {
+  try {
+    localStorage.setItem(keyOf(id), JSON.stringify({ v: VERSION, out: loggedOut(), ...edit }));
   } catch {
-    dropKept(id);
+    try {
+      localStorage.removeItem(keyOf(id));
+    } catch {}
     return false;
   }
+  const over = (old: KeptCopy) => old.key !== keyOf(id) && old.at <= edit.at && (old.base.startsWith('p:') || (old.by === from?.by && old.at <= from.at));
+  dropCopies(keptOf(id, '').filter(over));
+  return true;
 }
 
-function versioned(edit: KeptEdit): KeptEdit {
-  if (edit.whole || !words(edit.sent)) return edit;
-  return { ...edit, base: 'p:', sent: [], whole: [], prints: [edit.base, ...edit.sent].map((print) => `p:${print}`) };
-}
+const loggedIn = () => lastLogin().split(' ')[0]!;
 
-function dated(raw: string | null): KeptEdit | null {
-  try {
-    const edit = versioned({ at: Date.now(), ...JSON.parse(raw ?? 'null') });
-    return parsed(JSON.stringify({ ...edit, at: Math.min(edit.at, Date.now()) }));
-  } catch {
-    return null;
-  }
-}
-
-function adopt(id: string, name: string | null): void {
-  const own = keyOf(id);
-  const old = keptKeys().filter((key) => key.startsWith(own) && key !== own);
-  old.sort((a, b) => Number(b === own + name) - Number(a === own + name));
-  for (const key of old) {
-    const edit = dated(localStorage.getItem(key));
-    localStorage.removeItem(key);
-    if (edit && !readKept(id)) writeKept(id, edit);
-  }
-}
+const timesOf = (key: string) => {
+  const raw = rawIn(key);
+  return [...(typeof raw?.at === 'number' ? [String(raw.at)] : []), String(atOf(key, raw))];
+};
 
 export function markLeaving(): void {
   try {
-    if (keptKeys().length > 0) localStorage.setItem(LEAVING, '1');
+    if (keptKeys().length === 0) return;
+    localStorage.setItem(LEAVING, [loggedIn(), ...keptKeys().flatMap(timesOf)].join(' '));
+    localStorage.setItem(OLDER_LEAVING, '1');
   } catch {}
 }
 
 export function anyKept(): boolean {
   try {
-    return keptKeys().length > 0;
+    return keptKeys().some((key) => editIn(key) !== null);
   } catch {
     return false;
   }
 }
 
-export function keepOnlyOf(id: string, name: string | null): void {
+function dropOldKept(): void {
+  const found: Notes = {};
+  const now = Date.now();
+  for (const key of keptKeys()) {
+    const raw = rawIn(key);
+    const at = atOf(key, raw);
+    if (leftSince(raw) || now - at >= KEPT_MS) localStorage.removeItem(key);
+    else if (!isTime(raw?.at)) found[key] = { at, edit: editOf(key, raw) };
+  }
+  if (Object.keys(found).length > 0) localStorage.setItem(FOUND, JSON.stringify(found));
+  else localStorage.removeItem(FOUND);
+}
+
+function dropLeft(): void {
+  const left = localStorage.getItem(LEAVING)?.split(' ').slice(1) ?? [];
+  for (const key of keptKeys()) if (timesOf(key).some((at) => left.includes(at))) localStorage.removeItem(key);
+}
+
+export function keepOnlyOf(id: string): void {
   try {
-    localStorage.removeItem(LEAVING);
-    for (const key of keptKeys()) if (!key.startsWith(keyOf(id))) localStorage.removeItem(key);
-    adopt(id, name);
+    const login = localStorage.getItem(LEAVING)?.split(' ')[0];
+    if (login && login !== loggedIn()) dropLeft();
+    for (const key of [LEAVING, OLDER_LEAVING]) localStorage.removeItem(key);
+    for (const key of keptKeys()) if (!isOf(key, id)) localStorage.removeItem(key);
     dropOldKept();
   } catch {}
 }
 
 export function dropAllKept(): void {
   try {
-    localStorage.removeItem(LEAVING);
-    for (const key of keptKeys()) localStorage.removeItem(key);
-  } catch {}
-}
-
-function dropOldKept(): void {
-  try {
-    for (const key of keptKeys()) {
-      const raw = localStorage.getItem(key);
-      const known = parsed(raw);
-      if (known && known.at <= Date.now()) continue;
-      const edit = dated(raw);
-      if (edit) localStorage.setItem(key, JSON.stringify(edit));
-      else localStorage.removeItem(key);
-    }
+    for (const key of [LEAVING, OLDER_LEAVING, FOUND, ...keptKeys()]) localStorage.removeItem(key);
   } catch {}
 }
 
 export function guestKept(): void {
   try {
-    if (localStorage.getItem(LEAVING) !== null) dropAllKept();
-    else dropOldKept();
+    const mark = localStorage.getItem(LEAVING);
+    if (mark === null && localStorage.getItem(OLDER_LEAVING) !== null) return dropAllKept();
+    dropLeft();
+    for (const key of [LEAVING, OLDER_LEAVING]) localStorage.removeItem(key);
+    dropOldKept();
   } catch {}
 }

@@ -167,7 +167,7 @@ const apiPublish = async (screen: Doc, turn: Turn) => {
   throw new ApiError('refused', res.status, await res.json());
 };
 const puts = () => calls.filter((c) => c.method === 'PUT');
-const keptIds = () => [...disk].filter(([k]) => k.startsWith('about-kept:')).map(([k, v]) => [k, idsOf(JSON.parse(v) as Doc)] as const);
+const keptIds = () => [...disk].filter(([k]) => k.startsWith('about-kept:') || k.startsWith('about-edit:')).map(([k, v]) => [k, idsOf(JSON.parse(v) as Doc)] as const);
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 beforeEach(() => {
@@ -190,7 +190,7 @@ beforeEach(() => {
 test('an edit is on the device at once and leaves it when the server has it', async () => {
   const e = await (await openTab()).edit();
   e.set(true, 'a', 'b');
-  assert.deepEqual(keptIds(), [['about-kept:id-ann:', ['a', 'b']]]);
+  assert.deepEqual(keptIds(), [['about-edit:id-ann:2', ['a', 'b']]]);
   await wait(5);
   await settle();
   assert.deepEqual(idsOf(draft), ['a', 'b']);
@@ -487,14 +487,178 @@ test('a page too big for keepalive is still sent, without it', async () => {
   assert.deepEqual(puts().map((c) => c.keepalive), [false]);
 });
 
-test('a broken kept copy is ignored', async () => {
-  for (const broken of ['{"blocks":[null]}', '{', 'null', '7']) {
-    disk.set('about-kept:id-ann:', broken);
-    disk.set('about-kept:id-ann:old', broken);
+const keptKeys = () => [...disk.keys()].filter((key) => /^about-(kept|edit):/.test(key));
+const keptText = (key = 'about-edit:id-ann:2') => JSON.parse(disk.get(key)!) as Record<string, unknown> & { blocks: Record<string, unknown>[] };
+
+test('a kept copy that cannot be read is left alone for 30 days, never used and never in the way', async () => {
+  await failedEdit('a', 'mine');
+  const good = keptText();
+  const bad: Record<string, unknown>[] = [
+    { ...good, v: 3 },
+    { ...good, base: 5 },
+    { ...good, base: 'no stamp' },
+    { ...good, sent: 'x' },
+    { ...good, cols: '16' },
+    { ...good, blocks: {} },
+    { ...good, blocks: [null] },
+    { ...good, blocks: [{ ...good.blocks[0], kind: 'script' }] },
+    { ...good, blocks: [{ ...good.blocks[0], md: { a: 1 } }] },
+    { ...good, blocks: [{ ...good.blocks[0], w: 'wide' }] },
+    { ...good, blocks: [{ ...good.blocks[0], font: 'wingdings' }] },
+    { ...good, blocks: [{ ...good.blocks[0], items: [7] }] },
+    { ...good, blocks: [good.blocks[0], good.blocks[0]] },
+    { ...good, blocks: Array.from({ length: 61 }, (_, i) => ({ ...good.blocks[0], id: `b${i}` })) }
+  ];
+  for (const raw of ['{', 'null', '7', '[]', '{"blocks":[null]}', ...bad.map((one) => JSON.stringify(one))]) {
+    disk.clear();
+    const keys = ['about-edit:id-ann:2', 'about-edit:id-ann:3', 'about-kept:id-ann:', 'about-kept:id-ann:old'];
+    for (const key of keys) disk.set(key, raw);
+    calls = [];
     const e = await (await openTab()).edit();
-    assert.deepEqual(e.desk.latest.current.map((b) => b.id), ['a']);
-    assert.deepEqual([...disk.keys()].filter((key) => key.startsWith('about-kept:')), []);
+    assert.deepEqual(e.desk.latest.current.map((b) => b.id), ['a'], raw);
+    assert.deepEqual([puts().length, e.desk.unsaved], [0, false], raw);
+    assert.deepEqual(keys.map((key) => disk.get(key)), keys.map(() => raw));
+    const real = Date.now;
+    Date.now = () => real() + 29 * 86_400_000;
+    await openTab({ id: null, name: null } as never);
+    assert.equal(keptKeys().length, 4, raw);
+    Date.now = () => real() + 31 * 86_400_000;
+    await openTab({ id: null, name: null } as never);
+    Date.now = real;
+    assert.deepEqual([...disk.keys()].filter((key) => key.startsWith('about-')), [], raw);
   }
+});
+
+test('a copy that cannot be read goes on a pressed log out and when another account logs in', async () => {
+  for (const way of ['out', 'other'] as const) {
+    disk.set('about-edit:id-ann:3', '{"v":3}');
+    disk.set('about-kept:id-ann:x', '{');
+    const tab = await openTab();
+    if (way === 'out') await tab.auth.logout();
+    else await openTab(BOB);
+    assert.deepEqual([...disk.keys()].filter((key) => key.startsWith('about-')), [], way);
+  }
+});
+
+test('a copy with a missing word or with html in it opens and saves', async () => {
+  await failedEdit('a', 'mine');
+  const { blocks, ...rest } = keptText();
+  disk.set('about-edit:id-ann:2', JSON.stringify({ ...rest, blocks: blocks.map(({ href: _href, ...b }) => ({ ...b, html: '<img src=x onerror=alert(1)>' })) }));
+  const back = await (await openTab()).edit();
+  assert.deepEqual(back.desk.latest.current.map((b) => [b.id, b.href, b.html]), [['a', '', undefined], ['mine', '', undefined]]);
+  assert.deepEqual([idsOf(draft), back.desk.unsaved, keptIds()], [['a', 'mine'], false, []]);
+});
+
+test('no older build sees the copy, and the copy an older build writes beside it does not touch it', async () => {
+  await failedEdit('a', 'mine');
+  assert.deepEqual(keptKeys(), ['about-edit:id-ann:2']);
+  assert.equal(keptText().v, 2);
+  const { printOf } = (await openTab()).desks;
+  const print = printOf(doc('a'));
+  const kept = disk.get('about-edit:id-ann:2')!;
+  disk.set('about-kept:id-ann:', JSON.stringify({ by: 'x', at: Date.now() - 60_000, ...doc('a', 'before'), base: print, sent: [], pubs: [print] }));
+  const back = await (await openTab()).edit();
+  assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'mine']);
+  assert.deepEqual(keptIds(), []);
+  draft = null;
+  disk.set('about-edit:id-ann:2', kept);
+  disk.set('about-kept:id-ann:', JSON.stringify({ by: 'x', at: Date.now() + 1, ...doc('a', 'after'), base: print, sent: [], pubs: [print] }));
+  setMark((JSON.parse(kept) as { base: string }).base);
+  await wait(5);
+  save = 'fail';
+  const later = await (await openTab()).edit();
+  assert.deepEqual(later.desk.latest.current.map((b) => b.id), ['a', 'after']);
+  save = 'ok';
+});
+
+test('a copy of an older build never comes back over a later edit or discard of this one', async () => {
+  const { printOf } = (await openTab()).desks;
+  const print = printOf(doc('a'));
+  const older = (at: number, ...ids: string[]) => disk.set('about-kept:id-ann:', JSON.stringify({ by: 'x', at, ...doc(...ids), base: print, sent: [], pubs: [print] }));
+  const tab = await openTab();
+  const e = await tab.edit();
+  older(Date.now() - 1000, 'a', 'stale');
+  e.set(true, 'a', 'b');
+  await wait(5);
+  await settle();
+  e.set(true, 'a');
+  await wait(5);
+  await settle();
+  assert.deepEqual(keptKeys(), []);
+  assert.deepEqual((await (await openTab()).edit()).desk.latest.current.map((b) => b.id), ['a']);
+  draft = doc('a', 'x');
+  older(Date.now() + 1000, 'a', 'stale');
+  await wait(1100);
+  assert.deepEqual((await (await openTab()).edit()).desk.latest.current.map((b) => b.id), ['a', 'x']);
+  assert.deepEqual(keptKeys(), []);
+});
+
+test('a discarded edit whose copy has no time of its own stays discarded', async () => {
+  const { printOf } = (await openTab()).desks;
+  for (const at of [undefined, Date.now() + 86_400_000]) {
+    disk.clear();
+    draft = null;
+    const tab = await openTab();
+    disk.set('about-kept:id-ann:ann', JSON.stringify({ by: 'x', at, ...doc('a', 'old'), base: printOf(doc('a')), sent: [], pubs: [] }));
+    const e = await tab.edit();
+    assert.deepEqual(e.desk.latest.current.map((b) => b.id), ['a', 'old']);
+    await wait(3);
+    e.set(true, 'a');
+    await wait(5);
+    await settle();
+    assert.deepEqual(keptKeys(), []);
+    assert.deepEqual((await (await openTab()).edit()).desk.latest.current.map((b) => b.id), ['a']);
+  }
+});
+
+test('a newer copy of the tab the edit came from is not dropped', async () => {
+  await failedEdit('a', 'mine');
+  const { v: _v, out: _out, ...from } = keptText();
+  disk.clear();
+  disk.set('about-kept:id-ann:', JSON.stringify(from));
+  const e = await (await openTab()).edit();
+  assert.deepEqual(e.desk.latest.current.map((b) => b.id), ['a', 'mine']);
+  assert.deepEqual(keptKeys(), []);
+  disk.set('about-kept:id-ann:', JSON.stringify({ ...from, at: Date.now() + 1, ...doc('a', 'mine', 'last') }));
+  e.set(true, 'a', 'mine');
+  await wait(5);
+  await settle();
+  assert.deepEqual(keptIds(), [['about-kept:id-ann:', ['a', 'mine', 'last']]]);
+});
+
+test('a log out whose answer was never heard ends the copy, also when an older page was next', async () => {
+  for (const [older, again, left] of [
+    [true, true, 0],
+    [false, true, 0],
+    [true, false, 1]
+  ] as const) {
+    disk.clear();
+    const { tab } = await failedEdit('a', 'mine');
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => (url === '/api/logout' ? new Promise(() => undefined) : real(url, init))) as typeof fetch;
+    void tab.auth.logout();
+    await settle();
+    globalThis.fetch = real;
+    if (older) disk.delete('about-kept-leaving');
+    if (again) disk.set('login-mark', `${Date.now()}.new 0`);
+    await wait(2);
+    const before = disk.get('about-edit:id-ann:2')!;
+    disk.set('about-kept:id-ann:', JSON.stringify({ ...JSON.parse(before), v: undefined, out: undefined, at: Date.now(), blocks: doc('a', 'after').blocks }));
+    await openTab();
+    assert.deepEqual(keptIds().map(([, ids]) => ids), [...(left ? [['a', 'mine']] : []), ['a', 'after']]);
+  }
+});
+
+test('a log out pressed on an older build counts for the copy once this build is back', async () => {
+  await failedEdit('a', 'mine');
+  const kept = disk.get('about-edit:id-ann:2')!;
+  const tab = await openTab();
+  await tab.auth.logout();
+  assert.deepEqual(keptKeys(), []);
+  disk.set('about-edit:id-ann:2', kept);
+  const back = await (await openTab()).edit();
+  assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a']);
+  assert.deepEqual([keptKeys(), draft], [[], null]);
 });
 
 test('a new edit on top of a failed save does not overwrite a newer draft', async () => {
@@ -727,7 +891,7 @@ for (const [how, end] of Object.entries(loginEnds)) {
 test('an edit left when the login ended waits on the device and is put back', async () => {
   const { tab } = await leftBehind(loginEnds['ended by itself']!);
   await tab.hide();
-  assert.deepEqual(keptIds(), [['about-kept:id-ann:', ['a', 'old']]]);
+  assert.deepEqual(keptIds(), [['about-edit:id-ann:2', ['a', 'old']]]);
   const back = await tab.edit();
   assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'old']);
   assert.deepEqual(idsOf(draft), ['a', 'old']);
@@ -822,17 +986,18 @@ test('a rename keeps the edit and leaves no copy under the old name', async () =
   assert.deepEqual(keptIds(), []);
 });
 
-test('copies kept under a name move to the account, the current name first', async () => {
+test('of copies kept under names the one of the current name is put back, and none is left', async () => {
   await failedEdit('a', 'mine');
-  const { at, ...old } = JSON.parse(disk.get('about-kept:id-ann:')!) as { at: number } & Doc;
-  assert.ok(Date.now() - at < 5000);
+  const { printOf } = (await openTab()).desks;
+  const old = { by: 'x', base: printOf(doc('a')), sent: [], pubs: [] };
   disk.clear();
-  disk.set('about-kept:id-ann:before', JSON.stringify({ ...old, blocks: doc('a', 'stranded').blocks }));
-  disk.set('about-kept:id-ann:ann', JSON.stringify(old));
+  disk.set('about-kept:id-ann:before', JSON.stringify({ ...old, ...doc('a', 'stranded') }));
+  disk.set('about-kept:id-ann:ann', JSON.stringify({ ...old, ...doc('a', 'mine') }));
   await openTab({ id: null, name: null } as never);
   assert.equal(keptIds().length, 2);
-  await openTab();
-  assert.deepEqual(keptIds(), [['about-kept:id-ann:', ['a', 'mine']]]);
+  const back = await (await openTab()).edit();
+  assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'mine']);
+  assert.deepEqual([idsOf(draft), keptIds()], [['a', 'mine'], []]);
 });
 
 test('a kept edit ends 30 days after the last change', async () => {
@@ -842,8 +1007,8 @@ test('a kept edit ends 30 days after the last change', async () => {
   ] as const) {
     disk.clear();
     await failedEdit('a', 'mine');
-    const kept = JSON.parse(disk.get('about-kept:id-ann:')!) as object;
-    disk.set('about-kept:id-ann:', JSON.stringify({ ...kept, at: Date.now() - days * 86_400_000 }));
+    const kept = JSON.parse(disk.get('about-edit:id-ann:2')!) as object;
+    disk.set('about-edit:id-ann:2', JSON.stringify({ ...kept, at: Date.now() - days * 86_400_000 }));
     await openTab({ id: null, name: null } as never);
     assert.equal(keptIds().length, left);
   }
@@ -927,6 +1092,56 @@ test('a log out that did not go through keeps the edit and forgets the press', a
   assert.equal(keptIds().length, 1);
 });
 
+test('an edit kept after an unanswered log out stays when the login ends by itself', async () => {
+  const { tab } = await failedEdit('a', 'before');
+  const { base, sent, whole, prints, cols } = keptText();
+  const { by, blocks } = keptText();
+  disk.set('about-kept:id-ann:ann', JSON.stringify({ by, blocks, cols, base: 'x', sent: [], pubs: [] }));
+  disk.set('about-edit:id-ann:9', JSON.stringify({ v: 9, at: Date.now() + 3_600_000, later: true }));
+  const real = globalThis.fetch;
+  globalThis.fetch = ((url: string, init?: RequestInit) => (url === '/api/logout' ? new Promise(() => undefined) : real(url, init))) as typeof fetch;
+  void tab.auth.logout();
+  await settle();
+  globalThis.fetch = real;
+  assert.equal(keptKeys().length, 3);
+  await wait(3);
+  disk.set('about-kept:id-ann:', JSON.stringify({ by: 'later', at: Date.now(), blocks: doc('a', 'after').blocks, cols, base, sent, whole, prints }));
+  await openTab({ id: null, name: null } as never);
+  assert.deepEqual(keptIds(), [['about-kept:id-ann:', ['a', 'after']]]);
+  assert.deepEqual([disk.has('about-edit-leaving'), disk.has('about-kept-leaving')], [false, false]);
+});
+
+test('a copy another tab put back after an unanswered log out clears too', async () => {
+  const { tab } = await failedEdit('a', 'secret');
+  const other = await openTab();
+  const real = globalThis.fetch;
+  globalThis.fetch = ((url: string, init?: RequestInit) => (url === '/api/logout' ? new Promise(() => undefined) : real(url, init))) as typeof fetch;
+  void tab.auth.logout();
+  await settle();
+  globalThis.fetch = real;
+  save = 'fail';
+  assert.deepEqual((await other.edit()).desk.latest.current.map((b) => b.id), ['a', 'secret']);
+  assert.equal(keptIds().length, 1);
+  await openTab({ id: null, name: null } as never);
+  assert.deepEqual(keptIds(), []);
+});
+
+test('a newer edit under the same key does not get the time of the one before', async () => {
+  const { printOf } = (await openTab()).desks;
+  const older = (...ids: string[]) => disk.set('about-kept:id-ann:ann', JSON.stringify({ by: 'x', ...doc(...ids), base: printOf(doc('a')), sent: [], pubs: [] }));
+  older('a', 'first');
+  const e = await (await openTab()).edit();
+  assert.deepEqual(e.desk.latest.current.map((b) => b.id), ['a', 'first']);
+  assert.deepEqual(keptKeys(), []);
+  older('a', 'first', 'second');
+  await wait(3);
+  e.set(true, 'a', 'first');
+  older('a', 'first', 'third');
+  await wait(5);
+  await settle();
+  assert.deepEqual(keptIds(), [['about-kept:id-ann:ann', ['a', 'first', 'third']]]);
+});
+
 test('an editor opened before the account id is known never writes over the kept edit', async () => {
   await failedEdit('a', 'mine');
   const real = globalThis.fetch;
@@ -962,7 +1177,7 @@ async function loginAfterLostMe(who: typeof ANN, tab: Awaited<ReturnType<typeof 
 test('an editor opened right after another account logs in never takes the edit of the account before', async () => {
   live = doc();
   const { tab, e } = await failedEdit('secret');
-  assert.deepEqual(keptIds(), [['about-kept:id-ann:', ['secret']]]);
+  assert.deepEqual(keptIds(), [['about-edit:id-ann:2', ['secret']]]);
   const ids = await tab.idsSeen();
   const release = await loginAfterLostMe(BOB, tab);
   e.close();
@@ -1013,7 +1228,7 @@ test('an editor that opened before the new account id came files nothing under t
     release();
     await settle();
     bob.set(false, 'a', 'later');
-    assert.deepEqual(keptIds(), [['about-kept:id-bob:', ['a', 'later']]]);
+    assert.deepEqual(keptIds(), [['about-edit:id-bob:2', ['a', 'later']]]);
     save = 'ok';
     assert.equal(await bob.desk.flush(true), true);
     assert.deepEqual(idsOf(draft), ['a', 'later']);
@@ -1030,7 +1245,7 @@ for (const kept of ['with stamps', 'by the build before stamps'])
       await settle();
       if (kept !== 'with stamps') {
         const { printOf } = tab.desks;
-        disk.set('about-kept:id-ann:', JSON.stringify({ by: 'x', at: Date.now(), ...doc('a', 'secret'), base: 'p:', sent: [], whole: [], prints: [`p:${printOf(doc('a'))}`] }));
+        disk.set('about-edit:id-ann:2', JSON.stringify({ by: 'x', at: Date.now(), ...doc('a', 'secret'), base: 'p:', sent: [], whole: [], prints: [`p:${printOf(doc('a'))}`] }));
       }
       cookie = { id: 'id-other', name: 'ann' };
       draft = null;
@@ -1053,11 +1268,9 @@ for (const kept of ['with stamps', 'by the build before stamps'])
 
 test('a clock that was ahead does not cost the edit', async () => {
   await failedEdit('a', 'mine');
-  const kept = JSON.parse(disk.get('about-kept:id-ann:')!) as object;
-  disk.set('about-kept:id-ann:', JSON.stringify({ ...kept, at: Date.now() + 365 * 86_400_000 }));
+  const kept = JSON.parse(disk.get('about-edit:id-ann:2')!) as object;
+  disk.set('about-edit:id-ann:2', JSON.stringify({ ...kept, at: Date.now() + 365 * 86_400_000 }));
   await openTab({ id: null, name: null } as never);
-  const { at } = JSON.parse(disk.get('about-kept:id-ann:')!) as { at: number };
-  assert.ok(at <= Date.now());
   const back = await (await openTab()).edit();
   assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'mine']);
 });
