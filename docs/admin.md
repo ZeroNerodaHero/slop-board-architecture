@@ -22,6 +22,8 @@ from the login screen (no password needed) or bound to a password session from t
   and both are always compared. a wrong pair is `401 wrong username or password`.
 - failed logins are counted per ip in redis (`adminsite:fails:<ip>`, 10 min). after 10 fails that
   ip gets `429 too many tries, wait a bit` until the window ends, the right pair included.
+- a slow database does not hold up the shared login. a login that waits more than 5 s for its turn is
+  `503 database is busy`.
 - a right pair sets `admin_session` (HttpOnly, Secure, SameSite=Strict, Max-Age 12 h). redis keeps
   `adminsite:session:<sha256 of the token>` for 12 h, holding a mark of the current username and
   password, so changing either in `.env` and redeploying closes every open session.
