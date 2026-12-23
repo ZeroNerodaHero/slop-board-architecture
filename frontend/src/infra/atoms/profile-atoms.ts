@@ -1,12 +1,11 @@
 import { atom } from 'jotai';
 
 import { api, messageOf } from '@/infra/api';
-import { askWhoAfresh, meAtom, onNameBack, reloadMe, signOutOnceGone, viewerChanged } from '@/infra/atoms/auth-atoms';
+import { askWhoAfresh, meAtom, nameChanged, onNameBack, signOutOnceGone, viewerChanged } from '@/infra/atoms/auth-atoms';
 import { refaceLines } from '@/infra/atoms/chat-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import type { AvatarPick } from '@/infra/avatar-pick';
 import { onEvents, reconnectEvents } from '@/infra/events';
-import { renameFailed } from '@/infra/failed-lines';
 import { onLoginElsewhere } from '@/infra/login-mark';
 import { isValidName } from '@/infra/names';
 import { onWriterChanged } from '@/infra/page-account';
@@ -146,6 +145,5 @@ export function followLogin() {
 onEvents((event) => {
   if (event.type === 'me' && event.name === null) void signOutOnceGone();
   if (event.type !== 'renamed' || event.name !== store.get(meAtom)) return;
-  renameFailed(event.name, event.to);
-  void reloadMe().then(identityChanged);
+  void nameChanged(event.to).then(identityChanged);
 });

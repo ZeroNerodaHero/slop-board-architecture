@@ -16,6 +16,7 @@ export const hasPasswordAtom = atom(true);
 export const heldNamesAtom = atom<string[]>([]);
 export const oauthVerifiedAtom = atom(false);
 export const viewerUnsureAtom = atom(false);
+export const accountAtom = atom(0);
 
 let lastShown: string | null | undefined;
 const shownName = () => {
@@ -26,7 +27,34 @@ const shownName = () => {
 store.sub(meAtom, shownName);
 pageShows(shownName);
 
+let named = store.get(meAtom);
+let known: { name: string; id: string } | null = null;
+store.sub(meAtom, () => {
+  const now = store.get(meAtom);
+  if (now === named) return;
+  named = now;
+  store.set(accountAtom, store.get(accountAtom) + 1);
+});
+
+const ownRenames = new Set<() => void>();
+
+export function onOwnRename(run: () => void): () => void {
+  ownRenames.add(run);
+  return () => ownRenames.delete(run);
+}
+
+function takeName(name: string) {
+  const was = store.get(meAtom);
+  if (!was || was === name) return;
+  renameFailed(was, name);
+  if (known?.name === was) known = { ...known, name };
+  named = name;
+  store.set(meAtom, name);
+  for (const run of ownRenames) run();
+}
+
 function setMeInfo(r: MeInfo) {
+  known = r.id && r.name ? { name: r.name, id: r.id } : null;
   store.set(myIdAtom, r.id ?? null);
   store.set(renamedAtAtom, r.renamed_at ?? null);
   store.set(hasPasswordAtom, r.has_password !== false);
@@ -57,6 +85,7 @@ const MISSES_ON_RETURN = 3;
 const LONGEST_REFUSAL_S = 3600;
 
 let misses = 0;
+let nameTold = false;
 let notBefore = 0;
 let nextAsk: { at: number; timer: ReturnType<typeof setTimeout> } | null = null;
 
@@ -78,6 +107,7 @@ function askAt(at: number) {
 function forgetMisses() {
   dropNextAsk();
   misses = 0;
+  nameTold = false;
 }
 
 export const mayRecover = (err: unknown): boolean => !(err instanceof ApiError) || err.status === 429 || err.status >= 500;
@@ -138,7 +168,7 @@ export function loadMe(): Promise<void> {
       if (renamedSince()) return forgetMisses();
       const answeredMeanwhile = again && misses === 0;
       if (answeredMeanwhile && mayRecover(err)) return;
-      if (!late) store.set(meAtom, null);
+      if (!late && !(nameTold && mayRecover(err))) store.set(meAtom, null);
       asked = null;
       missed(err);
     };
@@ -153,18 +183,20 @@ export function loadMe(): Promise<void> {
     });
     const answered = askMe(giveUp.signal)
       .then((r) => {
-        const known = store.get(meAtom);
+        const shown = store.get(meAtom);
         if (from !== turn) return;
         if (renamedSince()) return forgetMisses();
-        if (late ? order <= outdated || login !== lastLogin() : asked !== mine && known !== undefined) return;
-        if (known === null && login !== lastLogin()) {
+        if (late ? order <= outdated || login !== lastLogin() : asked !== mine && shown !== undefined) return;
+        if (shown === null && login !== lastLogin()) {
           asked = null;
           return loadMe();
         }
         const back = misses > 0 && r.name !== null;
+        const renamed = r.name !== null && known !== null && known.name === shown && known.id === r.id;
         setMeInfo(r);
         outdated = Math.max(outdated, order);
-        store.set(meAtom, r.name);
+        if (renamed && r.name) takeName(r.name);
+        else store.set(meAtom, r.name);
         forgetMisses();
         if (back) for (const run of nameBack) run();
       })
@@ -179,6 +211,7 @@ export function loadMe(): Promise<void> {
 function clearMe(name: null | undefined) {
   turn += 1;
   asked = null;
+  known = null;
   forgetMisses();
   store.set(meAtom, name);
   store.set(myIdAtom, null);
@@ -287,8 +320,16 @@ export async function viewerChanged(): Promise<boolean | null> {
 
 export function reloadMe(): Promise<void> {
   asked = null;
+  nameTold = false;
   outdated = asks;
   return loadMe();
+}
+
+export function nameChanged(name: string): Promise<void> {
+  takeName(name);
+  const answer = reloadMe();
+  nameTold = true;
+  return answer;
 }
 
 async function fillMeInfo(): Promise<void> {
@@ -308,6 +349,7 @@ export function newLogin(): Promise<void> {
 function signedIn(name: string) {
   tellLogin('in');
   turn += 1;
+  known = null;
   forgetMisses();
   store.set(meAtom, name);
   store.set(viewerUnsureAtom, false);
@@ -471,7 +513,8 @@ export async function renameMe(name: string, password: string): Promise<boolean>
     if (from !== turn) return false;
     outdated = asks;
     store.set(renamedAtAtom, r.renamed_at);
-    store.set(meAtom, r.name);
+    if (store.get(meAtom) === was) takeName(r.name);
+    else store.set(meAtom, r.name);
     void fillMeInfo();
     return true;
   } catch (err) {
