@@ -989,10 +989,10 @@ export const api = {
   dismissNotification: (id: number) => request<null>('DELETE', `/api/notifications/${id}`),
   saveNotifySettings: (settings: NotifySettings, timeoutMs?: number) => request<NotifySettings>('PUT', '/api/notifications/settings', settings, { timeoutMs }),
   saveBio: (name: string, bio: string) => request<{ name: string; bio: string }>('PUT', `/api/users/${name}`, { bio }),
-  aboutBlocks: (name: string) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`).then(withCols),
-  aboutDraft: (name: string) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/draft`).then(withCols),
-  saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols?: number, keepalive?: boolean) =>
-    request<AboutPage>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }, { keepalive }).then(withCols),
+  aboutBlocks: (name: string, timeoutMs?: number) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`, undefined, { timeoutMs }).then(withCols),
+  aboutDraft: (name: string, timeoutMs?: number) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/draft`, undefined, { timeoutMs }).then(withCols),
+  saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols?: number, options: RequestOptions = {}) =>
+    request<AboutPage>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }, options).then(withCols),
   publishAbout: (name: string) => request<AboutPage>('POST', `/api/users/${encodeURIComponent(name)}/about-blocks/publish`).then(withCols),
   aboutPresets: (name: string) => request<unknown>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/presets`).then(slotsOf),
   saveAboutPreset: (name: string, slot: number, blocks: AboutBlock[], cols: number, pcols?: number) =>

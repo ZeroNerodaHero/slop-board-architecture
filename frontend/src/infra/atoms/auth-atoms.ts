@@ -1,6 +1,6 @@
 import { atom } from 'jotai';
 
-import { keepOnlyOf } from '@/infra/about-kept';
+import { dropAllKept, guestKept, keepOnlyOf, markLeaving } from '@/infra/about-kept';
 import { api, ApiError, type MeInfo, messageOf, type OAuthProvider } from '@/infra/api';
 import { renameFailed } from '@/infra/failed-lines';
 import { lastLogin, loginChangedSince, tellLogin } from '@/infra/login-mark';
@@ -57,7 +57,8 @@ function takeName(name: string) {
 
 function setMeInfo(r: MeInfo) {
   known = r.id && r.name ? { name: r.name, id: r.id } : null;
-  keepOnlyOf(r.id ?? null);
+  if (r.id) keepOnlyOf(r.id, r.name);
+  else guestKept();
   store.set(myIdAtom, r.id ?? null);
   store.set(renamedAtAtom, r.renamed_at ?? null);
   store.set(hasPasswordAtom, r.has_password !== false);
@@ -216,7 +217,6 @@ function clearMe(name: null | undefined) {
   asked = null;
   known = null;
   forgetMisses();
-  if (name === null) keepOnlyOf(null);
   store.set(meAtom, name);
   store.set(myIdAtom, null);
   store.set(renamedAtAtom, null);
@@ -226,6 +226,7 @@ function clearMe(name: null | undefined) {
 }
 
 export function forgetMe() {
+  guestKept();
   void wipeShield();
   clearMe(null);
 }
@@ -430,10 +431,12 @@ async function askedToLeave(ask: (timeoutMs: number) => Promise<unknown>): Promi
 function leave(all: boolean): Promise<boolean> {
   if (leaving && (leaving.all || !all)) return leaving.done;
   const mine = ++leaves;
+  markLeaving();
   const done = askedToLeave(all ? api.logoutAll : api.logout)
     .then(async (out) => {
       if (!out) return false;
       tellLogin('out');
+      dropAllKept();
       if (all) void wipeShield();
       else await wipeShield();
       clearMe(null);
