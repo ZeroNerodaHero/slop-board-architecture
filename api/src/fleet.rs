@@ -858,6 +858,8 @@ async fn check_once(app: &App) -> bool {
                 let Some(info) = f.nodes.get_mut(name) else { continue };
                 if what == "@agent" {
                     &mut info.agent
+                } else if info.off || !info.check_keys().contains(&what) {
+                    continue;
                 } else {
                     info.checks.entry(what.clone()).or_default()
                 }
@@ -2454,6 +2456,33 @@ mod tests {
         assert_eq!(rounds, as_before, "every round has the same routes, checks and maintenance flag as before");
         let down: Vec<bool> = rounds.iter().map(|r| r["down"] == json!(true)).collect();
         assert_eq!(down.iter().enumerate().filter(|(_, d)| **d).map(|(i, _)| i).collect::<Vec<_>>(), [7, 8, 9, 10], "the maintenance page is on while no node answers");
+    }
+
+    #[tokio::test]
+    async fn a_service_that_leaves_while_it_is_checked_stays_gone() {
+        let dir = scratch("left-while-checked");
+        let fleet: Arc<std::sync::Mutex<Option<Arc<Mutex<Fleet>>>>> = Arc::default();
+        let seen = fleet.clone();
+        let answer = move || {
+            let fleet = seen.lock().unwrap().clone().unwrap();
+            async move {
+                let mut f = fleet.lock().await;
+                let info = f.nodes.get_mut("pc1").unwrap();
+                info.services.remove("chat");
+                info.checks.remove("chat");
+                Json(json!({ "ok": true, "build": "v1" }))
+            }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, Router::new().fallback(answer)).await.unwrap() });
+        let http = reqwest::Client::builder().timeout(PROBE_TIMEOUT).proxy(reqwest::Proxy::http(proxy).unwrap()).build().unwrap();
+        let app = edge_app(&dir, Some("0"), http);
+        *fleet.lock().unwrap() = Some(app.fleet.clone());
+        assert!(check_once(&app).await);
+        let checks: Vec<String> = app.fleet.lock().await.nodes["pc1"].checks.keys().cloned().collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(checks, ["api", "events"]);
     }
 
     type Shared = Arc<std::sync::Mutex<Value>>;
