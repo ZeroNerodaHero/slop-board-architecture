@@ -193,6 +193,9 @@ file, record voice, clear media) and post as on the left; a live op card on the 
 (`thread-preview.tsx`). Under 1024px it is one column with no preview, 520px wide or the phone
 sheet. `BoardStage` draws it beside the page,
 so it stays open, with its words, files and cursor, when the window crosses the phone width.
+A draft of another board, picked in the box, waits in `drafts.ts` until the box is on screen there:
+the box only reads it while it draws (`resumeWaiting`), because React may start that drawing over,
+and lets it go once shown (`resumeShown`).
 
 What is typed is a draft from the press of start thread, not only from the 600ms autosave. The open
 box does not list that early copy, so nothing on screen changes. Closing the box while it sends

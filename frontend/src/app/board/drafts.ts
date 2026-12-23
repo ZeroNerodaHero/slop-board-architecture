@@ -177,15 +177,12 @@ export function resumeLater(board: string, id: string) {
   resuming = { board, id }
 }
 
-export function resumeWaiting(board: string): boolean {
-  return resuming?.board === board
+export function resumeWaiting(board: string): string | null {
+  return resuming?.board === board ? resuming.id : null
 }
 
-export function takeResume(board: string): string | null {
-  if (resuming?.board !== board) return null
-  const id = resuming.id
-  resuming = null
-  return id
+export function resumeShown(board: string) {
+  if (resuming?.board === board) resuming = null
 }
 
 const THUMB_PX = 480

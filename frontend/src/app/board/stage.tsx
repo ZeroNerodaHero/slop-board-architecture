@@ -43,7 +43,7 @@ export function BoardStage() {
   const board = listed.board ?? posts.board ?? archived.board
   const listReady = ready && (archive ? archived.settled : active.settled)
   const listShown = !!board && (mobile ? !open : open || listReady)
-  const resuming = listShown && !(mobile && archive) && resumeWaiting(slug)
+  const resuming = listShown && !(mobile && archive) && resumeWaiting(slug) !== null
   if (resuming && composing?.board !== slug) setComposing({ board: slug, file: null })
   else if (composing && mobile && open) setComposing(null)
   else if (composing && composing.board !== slug) setComposing(mobile || !listShown ? null : { ...composing, board: slug })
