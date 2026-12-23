@@ -6,6 +6,7 @@ import { PhoneProfile, PhoneProfileLoading, ProfileEmpty } from '@/app/profile/P
 import { PhoneProfileBar } from '@/app/profile/PhoneProfileBar';
 import { ProfileHeader } from '@/app/profile/ProfileHeader';
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
+import { deskHold, type DeskHold } from '@/infra/about-desk';
 import { api, isMissingPage } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { usePhoneBack } from '@/infra/back-trail';
@@ -76,7 +77,8 @@ function Loaded({
   editing,
   setEditing,
   setPending,
-  onPage
+  onPage,
+  held
 }: {
   name: string;
   page: AboutPage;
@@ -85,6 +87,7 @@ function Loaded({
   setEditing: (on: boolean) => void;
   setPending: (on: boolean) => void;
   onPage: (page: AboutPage) => void;
+  held: DeskHold;
 }) {
   const mobile = useIsMobile();
   if (!mine && shownBlocks(page.blocks, page.socials.links.length).length === 0) return mobile ? <ProfileEmpty /> : <Nothing name={name} avatar={page.avatar} />;
@@ -99,6 +102,7 @@ function Loaded({
       onPage={onPage}
       id={`profile-${name}`}
       hideSocials={mobile && !mine}
+      held={held}
     />
   );
 }
@@ -111,6 +115,11 @@ function Body({ name }: { name: string }) {
   const back = usePhoneBack();
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
+  const [held] = useState(deskHold);
+  const edit = () => {
+    held.set(null);
+    setEditing(true);
+  };
   const [start, setStart] = useState<HTMLElement | null>(null);
   const [end, setEnd] = useState<HTMLElement | null>(null);
   const [note, setNote] = useState<HTMLElement | null>(null);
@@ -137,7 +146,7 @@ function Body({ name }: { name: string }) {
           avatar={load.kind === 'page' ? load.page.avatar : null}
           pending={pending}
           editing={editing && mine}
-          onEdit={() => setEditing(true)}
+          onEdit={edit}
           startRef={setStart}
           endRef={setEnd}
         />
@@ -150,7 +159,7 @@ function Body({ name }: { name: string }) {
           pageAvatar={load.kind === 'page' ? load.page.avatar : null}
           editing={editing && mine}
           pending={pending}
-          onEdit={() => setEditing(true)}
+          onEdit={edit}
           startRef={setStart}
           endRef={setEnd}
           noteRef={setNote}
@@ -180,12 +189,13 @@ function Body({ name }: { name: string }) {
                     setEditing={setEditing}
                     setPending={setPending}
                     onPage={published}
+                    held={held}
                   />
                 </AboutBar>
               </PhoneBody>
             ) : (
               <AboutBar key={String(mine)} value={bar}>
-                <Loaded name={name} page={load.page} mine={mine} editing={editing && mine} setEditing={setEditing} setPending={setPending} onPage={published} />
+                <Loaded name={name} page={load.page} mine={mine} editing={editing && mine} setEditing={setEditing} setPending={setPending} onPage={published} held={held} />
               </AboutBar>
             ))}
           {load.kind === 'gone' && <NoSuchUser id="profile-gone" />}

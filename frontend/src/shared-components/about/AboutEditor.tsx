@@ -31,7 +31,6 @@ import {
   blockWord,
   cellAtPoint,
   cellPx,
-  colsOf,
   editRows,
   firstEmpty,
   fits,
@@ -60,8 +59,9 @@ import {
   wireBlock,
   without
 } from '@/infra/about-blocks';
+import type { AboutDesk, Snap } from '@/infra/about-desk';
 import { finish, finishWord, NOT_SAVED } from '@/infra/about-finish';
-import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap, pushed, stepped } from '@/infra/about-presets';
+import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
 import { isHeic } from '@/infra/heic';
@@ -95,7 +95,6 @@ type Moving = { id: string; rect: Rect; bad: boolean; keys: boolean };
 type Press = { id: string; x: number; y: number; pointer: number; live: boolean; end: (commit: boolean) => void };
 type Pick = { col: number; row: number; rect: Rect | null };
 type Paint = { rect: Rect; bad: boolean };
-type Snap = { blocks: AboutBlock[]; cols: number };
 
 const NO_GRAB = 'input, textarea, select, button, a, [contenteditable], [role=slider], [role=toolbar]';
 const LONG_PRESS = 300;
@@ -104,7 +103,6 @@ const CROP_LONG = 1600;
 const NO_GRAB_SOLE = 'input, textarea, select, button, a, [role=slider], [role=toolbar]';
 const TOUCH_CELL = 28;
 const DESIGN_WIDTH = 800;
-const HISTORY = 50;
 const COALESCE_MS = 1000;
 const EDGE = 64;
 const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable=false])';
@@ -141,57 +139,42 @@ function edgeSpeed(y: number, top: number, bottom: number): number {
 
 export function AboutEditor({
   name,
-  start,
+  desk,
   meta,
   live,
   onClose
 }: {
   name: string;
-  start: AboutPage;
+  desk: AboutDesk;
   meta: PageMeta;
   live: Snap;
   onClose: (live: AboutPage | null, draft: boolean) => void;
 }) {
-  const [cols, setCols] = useState(() => colsOf(start.cols));
-  const [blocks, setBlocks] = useState<AboutBlock[]>(() => gridded(start.blocks, colsOf(start.cols)));
-  const [sel, setSel] = useState<string | null>(() => readingOrder(gridded(start.blocks, colsOf(start.cols)))[0]?.id ?? null);
+  const [cols, setCols] = useState(desk.latestCols.current);
+  const [blocks, setBlocks] = useState<AboutBlock[]>(desk.latest.current);
+  const [sel, setSel] = useState<string | null>(() => readingOrder(desk.latest.current)[0]?.id ?? null);
   const [zoom, setZoom] = useState(false);
   const zoomRef = useRef(1);
   const [preview, setPreview] = useState(false);
   const bar = useAboutBar();
   const keepNotice = bar?.compact === true;
-  const [changed, setChangedState] = useState(Boolean(start.changed));
-  const changedRef = useRef(Boolean(start.changed));
-  const setChanged = useCallback((next: boolean) => {
-    changedRef.current = next;
-    setChangedState(next);
-  }, []);
+  const [changed, setChanged] = useState(desk.changed);
   const [publishing, setPublishing] = useState(false);
   const [status, setStatus] = useState('');
   const uploads = useUploads();
   const cellUpload = (id: string) => [uploads.states[`${id}:file`], uploads.states[`${id}:bg`]].find(uploadBusy) ?? null;
-  const [unsaved, setUnsavedState] = useState(false);
-  const [sending, setSending] = useState(false);
-  const unsavedRef = useRef(false);
+  const [unsaved, setUnsaved] = useState(desk.unsaved);
+  const [sending, setSending] = useState(desk.sending);
   const finger = usePressGuard();
   const failedPress = finger.setFailed;
-  const setUnsaved = useCallback(
-    (next: boolean) => {
-      unsavedRef.current = next;
-      setUnsavedState(next);
-      failedPress(next);
-    },
-    [failedPress]
-  );
   const [asking, setAsking] = useState(false);
   const [wiping, setWiping] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [resizing, setResizing] = useState(false);
-  const [steps, setSteps] = useState({ back: 0, ahead: 0 });
+  const [steps, setSteps] = useState({ back: desk.past.length, ahead: desk.future.length });
   const [presets, setPresets] = useState<PresetSlots>(EMPTY_PRESETS);
   const [presetError, setPresetError] = useState('');
-  const past = useRef<Snap[]>([]);
-  const future = useRef<Snap[]>([]);
+  const { latest, latestCols } = desk;
   const lastKey = useRef<Mark>(null);
   const switches = useRef(0);
   const focusTo = useRef<string | null>(null);
@@ -219,12 +202,7 @@ export function AboutEditor({
   const cursorRef = useRef<HTMLButtonElement | null>(null);
   const occCache = useRef<{ list: AboutBlock[]; cols: number; occ: Occupancy } | null>(null);
   const [cursorOn, setCursorOn] = useState(false);
-  const dirty = useRef(false);
-  const timer = useRef<number | null>(null);
-  const saving = useRef<Promise<boolean>>(Promise.resolve(true));
-  const latest = useRef(blocks);
-  const latestCols = useRef(cols);
-  const keptPcols = start.pcols;
+  const keptPcols = desk.pcols;
   const [moving, setMovingState] = useState<Moving | null>(null);
   const movingRef = useRef<Moving | null>(null);
   const setMoving = useCallback((m: Moving | null) => {
@@ -245,10 +223,6 @@ export function AboutEditor({
   const pillTimer = useRef<number | null>(null);
   const [landed, setLanded] = useState<string | null>(null);
   const [born, setBorn] = useState<string | null>(null);
-  useLayoutEffect(() => {
-    latest.current = blocks;
-    latestCols.current = cols;
-  }, [blocks, cols]);
   const occOf = (list: AboutBlock[] = latest.current, at: number = latestCols.current): Occupancy => {
     const c = occCache.current;
     if (c && c.list === list && c.cols === at) return c.occ;
@@ -257,38 +231,9 @@ export function AboutEditor({
     return occ;
   };
 
-  const save = useCallback(
-    (list: AboutBlock[], at: number) => {
-      const run = saving.current.then(async () => {
-        try {
-          const page = await api.saveAboutDraft(name, list.map(wireBlock), at, keptPcols);
-          setChanged(page.changed ?? true);
-          setUnsaved(false);
-          setStatus((s) => (keepNotice && s !== NOT_SAVED ? s : ''));
-          return true;
-        } catch {
-          setUnsaved(true);
-          return false;
-        } finally {
-          setSending(dirty.current || saving.current !== run);
-        }
-      });
-      saving.current = run;
-      return run;
-    },
-    [name, keepNotice, setChanged, setUnsaved]
-  );
-
-  const flush = useCallback(async () => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    timer.current = null;
-    let ok: boolean;
-    if (dirty.current || unsavedRef.current) {
-      dirty.current = false;
-      ok = await save(latest.current, latestCols.current);
-    } else ok = await saving.current;
-    if (!ok) throw new Error(NOT_SAVED);
-  }, [save]);
+  const flush = async () => {
+    if (!(await desk.flush())) throw new Error(NOT_SAVED);
+  };
 
   useEffect(() => {
     if (dropOn === null) return;
@@ -301,44 +246,35 @@ export function AboutEditor({
     };
   }, [dropOn]);
 
-  useEffect(() => {
-    if (!dirty.current) return;
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    const wait = saveNow.current ? 0 : 700;
-    saveNow.current = false;
-    timer.current = window.setTimeout(() => {
-      timer.current = null;
-      dirty.current = false;
-      void save(latest.current, latestCols.current);
-    }, wait);
-  }, [blocks, cols, save]);
-
-  useEffect(
-    () => () => {
-      if (timer.current !== null) window.clearTimeout(timer.current);
-      if (dirty.current) void save(latest.current, latestCols.current);
-    },
-    [save]
+  useLayoutEffect(
+    () =>
+      desk.open({
+        changed: () => {
+          setBlocks(desk.latest.current);
+          setCols(desk.latestCols.current);
+          setSteps({ back: desk.past.length, ahead: desk.future.length });
+          setChanged(desk.changed);
+          setUnsaved(desk.unsaved);
+          setSending(desk.sending);
+        },
+        saved: () => {
+          setStatus((s) => (keepNotice && s !== NOT_SAVED ? s : ''));
+        }
+      }),
+    [desk, keepNotice]
   );
+  useLayoutEffect(() => failedPress(unsaved), [failedPress, unsaved]);
 
   const apply = (next: AboutBlock[], nextCols = latestCols.current) => {
-    latest.current = next;
-    latestCols.current = nextCols;
-    dirty.current = true;
-    setSending(true);
-    setChanged(true);
-    setBlocks(next);
-    setCols(nextCols);
+    const now = saveNow.current;
+    saveNow.current = false;
+    desk.edit(next, nextCols, now);
   };
-  const counted = () => setSteps({ back: past.current.length, ahead: future.current.length });
-  const snap = (): Snap => ({ blocks: latest.current, cols: latestCols.current });
 
   const record = (key?: string) => {
     const mark = marked(key);
-    if (!sameStep(lastKey.current, mark)) past.current = pushed(past.current, snap(), HISTORY);
+    desk.remember(!sameStep(lastKey.current, mark));
     lastKey.current = mark;
-    future.current = [];
-    counted();
   };
 
   const touch = (fn: (list: AboutBlock[]) => AboutBlock[], key?: string) => {
@@ -350,19 +286,15 @@ export function AboutEditor({
   };
 
   const keepSel = (list: AboutBlock[]) => setSel((s) => (s !== null && list.some((b) => b.id === s) ? s : (list[0]?.id ?? null)));
-  const step = (from: { current: Snap[] }, to: { current: Snap[] }) => {
-    const moved = stepped(from.current, to.current, snap(), HISTORY);
-    if (!moved) return;
-    const { next } = moved;
-    from.current = moved.from;
-    to.current = moved.to;
+  const step = (way: 'undo' | 'redo') => {
+    const next = desk.step(way);
+    if (!next) return;
     lastKey.current = null;
-    counted();
     apply(next.blocks, next.cols);
     keepSel(next.blocks);
   };
-  const undo = () => step(past, future);
-  const redo = () => step(future, past);
+  const undo = () => step('undo');
+  const redo = () => step('redo');
   const history = useRef({ undo, redo });
   useLayoutEffect(() => {
     history.current = { undo, redo };
@@ -508,7 +440,6 @@ export function AboutEditor({
   }, [name]);
   const retry = () => {
     if (sending) return;
-    setSending(true);
     void flush().catch(() => undefined);
   };
 
@@ -517,9 +448,9 @@ export function AboutEditor({
     setPublishing(true);
     const out = await finish({
       flush,
-      changed: () => changedRef.current,
+      changed: () => desk.changed,
       publish: async () => {
-        const page = await api.publishAbout(name);
+        const page = await desk.goLive(() => api.publishAbout(name));
         published.current = page;
         return page;
       },

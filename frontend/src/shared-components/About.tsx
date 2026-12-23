@@ -2,6 +2,7 @@ import { useAtomValue } from 'jotai';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
+import { type AboutDesk, type DeskHold, openDesk } from '@/infra/about-desk';
 import { api } from '@/infra/api';
 import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
 import { Button } from '@/shared-components/Button';
@@ -23,6 +24,7 @@ interface AboutProps {
   start?: AboutPage;
   onPage?: (page: AboutPage) => void;
   hideSocials?: boolean;
+  held?: DeskHold;
 }
 
 export function About(props: AboutProps) {
@@ -49,7 +51,7 @@ function AboutDraft({ name, id, doc }: { name: string; id?: string; doc: AboutDo
   );
 }
 
-function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id, start, onPage, hideSocials = false }: AboutProps) {
+function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id, start, onPage, hideSocials = false, held }: AboutProps) {
   const box = id ?? `about-${name}`;
   const [loaded, setPage] = useState<AboutPage | null>(start ?? null);
   const fresh = useAtomValue(savedSocialsAtom)[name];
@@ -60,7 +62,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
   }, [loaded, fresh, hideSocials]);
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
-  const [draft, setDraft] = useState<AboutPage | null>(null);
+  const [draft, setDraft] = useState<AboutDesk | null>(() => (editing ? (held?.get() ?? null) : null));
   const [draftError, setDraftError] = useState('');
   const [draftTries, setDraftTries] = useState(0);
   const bar = useAboutBar();
@@ -100,13 +102,13 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
   }, [edit, editing, name, onPending]);
 
   useEffect(() => {
-    if (!editing) return;
+    if (!editing || held?.get()) return;
     loadEditor().catch(() => undefined);
     let live = true;
-    api
-      .aboutDraft(name)
+    openDesk(name, () => live)
       .then((d) => {
         if (!live) return;
+        held?.set(d);
         setDraftError('');
         setDraft(d);
       })
@@ -116,7 +118,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
     return () => {
       live = false;
     };
-  }, [editing, name, draftTries]);
+  }, [editing, name, draftTries, held]);
 
   if (failed) {
     return (
@@ -171,10 +173,11 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
         <section id={box} aria-label={`edit about ${name}`}>
           <AboutEditor
             name={name}
-            start={draft}
+            desk={draft}
             meta={page}
             live={page}
             onClose={(live, left) => {
+              held?.set(null);
               setDraft(null);
               onPending?.(left);
               onEditing?.(false);
