@@ -160,17 +160,25 @@ fn check_add(body: &AddBody) -> Result<NewPasskey, ApiError> {
     })
 }
 
+fn keys_changed() -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, "keys changed")
+}
+
 async fn add(State(s): State<AppState>, Me(me): Me, body: Result<Json<AddBody>, JsonRejection>) -> Result<Response, ApiError> {
     let me = allowed(&s, me)?;
     let Json(body) = body?;
     let new = check_add(&body)?;
     let current = current_key(&s.db, me.id).await?;
     if current.as_ref().map(|(kid, _, _)| kid.as_slice()) != Some(&new.kid[..]) {
-        return Err(ApiError::new(StatusCode::CONFLICT, "keys changed"));
+        return Err(keys_changed());
     }
     crate::auth::limit(&s, &format!("rl:shieldpk:{}", me.id), DAY_SECS, CHANGES_PER_DAY, "too many passkey changes today").await?;
     let mut tx = s.db.begin().await?;
     let _held: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id = $1 FOR UPDATE").bind(me.id).fetch_optional(&mut *tx).await?;
+    let kid: Option<Vec<u8>> = sqlx::query_scalar("SELECT kid FROM shield_keys WHERE user_id = $1").bind(me.id).fetch_optional(&mut *tx).await?;
+    if kid.as_deref() != Some(&new.kid[..]) {
+        return Err(keys_changed());
+    }
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM shield_passkeys WHERE user_id = $1").bind(me.id).fetch_one(&mut *tx).await?;
     if count >= MAX_PASSKEYS {
         return Err(bad("too many passkeys"));
@@ -321,7 +329,7 @@ mod tests {
 
     mod db {
         use super::*;
-        use crate::auth::tests::{row, test_db};
+        use crate::auth::tests::{row, test_db, until_waiting_on};
         use crate::shield::{binding_transcript, kid_of, Config};
         use ed25519_dalek::{Signer, SigningKey};
 
@@ -457,6 +465,27 @@ mod tests {
 
             crate::shield::delete_keys(State(s.clone()), Me(Some(me.clone()))).await.unwrap();
             assert_eq!(count(&s, &me).await, 0, "turning off drops every row");
+            sqlx::query("DELETE FROM users WHERE id = $1").bind(me.id).execute(&s.db).await.unwrap();
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_passkey_sent_while_the_keys_go_is_not_kept() {
+            let s = crate::test_state(test_db().await, config(true)).await;
+            let watch = test_db().await;
+            let me = person(&s, "e").await;
+            clear_buckets(&s, &me).await;
+            let kid = set_keys(&s, &me).await;
+            let mut going = watch.begin().await.unwrap();
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *going).await.unwrap();
+            sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(me.id).execute(&mut *going).await.unwrap();
+            sqlx::query("DELETE FROM shield_keys WHERE user_id = $1").bind(me.id).execute(&mut *going).await.unwrap();
+            let sent = tokio::spawn(add(State(s.clone()), Me(Some(me.clone())), Ok(Json(add_body(&kid, 1)))));
+            until_waiting_on(&watch, pid).await;
+            going.commit().await.unwrap();
+            let refused = sent.await.unwrap().unwrap_err();
+            assert_eq!((refused.status(), refused.message()), (StatusCode::CONFLICT, "keys changed"));
+            assert_eq!(count(&s, &me).await, 0);
             sqlx::query("DELETE FROM users WHERE id = $1").bind(me.id).execute(&s.db).await.unwrap();
         }
 
