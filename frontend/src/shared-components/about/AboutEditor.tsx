@@ -234,7 +234,7 @@ export function AboutEditor({
     if (movingRef.current) setMoving(null);
   };
   const byKey = () => {
-    if (press.current?.live || sizing.current) letGo();
+    if (press.current || sizing.current) letGo();
   };
   useEffect(() => () => press.current?.end(false), []);
   const stray = useRef(Number.NEGATIVE_INFINITY);
@@ -1061,7 +1061,7 @@ export function AboutEditor({
         if (held) {
           if (far <= 8) return;
           if (!longEnough(ev.timeStamp)) {
-            end(false);
+            end(false, true);
             return;
           }
           if (timer !== null) window.clearTimeout(timer);
@@ -1092,11 +1092,11 @@ export function AboutEditor({
       }
       if (p.live || (held && longEnough(ev.timeStamp)) || sole) ev.preventDefault();
     };
-    const end = (commit: boolean) => {
+    const end = (commit: boolean, tap = up) => {
       if (press.current !== p) return;
       press.current = null;
       off();
-      if (p.live && !up) afterStop(p.pointer);
+      if (!tap) afterStop(p.pointer);
       if (timer !== null) window.clearTimeout(timer);
       window.cancelAnimationFrame(frame);
       setLifted(null);

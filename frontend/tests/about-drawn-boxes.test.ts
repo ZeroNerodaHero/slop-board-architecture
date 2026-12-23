@@ -448,3 +448,18 @@ test('a key that moves a lifted block ends the drag, so there is one undo step',
   assert.equal(desk.past.length, 1);
   wholeWords('after a key on a lifted block');
 });
+
+test('a redo with the mouse down brings the block back as tall as its words', async () => {
+  await opened([tall(), small()]);
+  startsTaller();
+  await held('tall');
+  await key('tall', 'ArrowLeft', { altKey: true, shiftKey: true });
+  const fitted = saved('tall').h;
+  assert.ok(fitted > 3, 'the block a person makes narrower is not saved as tall as its words');
+  await act(() => tell('keydown', { key: 'z', ctrlKey: true }));
+  await act(() => tell('keydown', { key: 'z', ctrlKey: true, shiftKey: true }));
+  await act(() => tell('pointerup', mouse(middle('tall').x, middle('tall').y)));
+  assert.deepEqual([saved('tall').w, saved('tall').h], [5, fitted]);
+  assert.deepEqual([desk.past.length, desk.future.length], [1, 0]);
+  wholeWords('after a redo with the mouse down');
+});

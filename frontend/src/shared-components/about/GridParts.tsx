@@ -578,6 +578,7 @@ export function Resizer({
     if (across ? !dx : !dy) return;
     e.preventDefault();
     e.stopPropagation();
+    end(false);
     const next = to(dx, dy, rect);
     if (!same(next, rect)) onSize(next);
   };

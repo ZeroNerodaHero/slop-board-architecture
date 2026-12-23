@@ -391,6 +391,41 @@ const CASES = {
       expect(await at.page.locator('#about-undo').isDisabled(), 'one key in a drag makes more than one undo step');
     }
   },
+  'a long hold after an undo': {
+    on: 'desktop',
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      await at.focus('tall');
+      await at.page.mouse.move(...(await at.cell(2, 1)));
+      await at.page.mouse.down();
+      await at.page.keyboard.press('Control+z');
+      await wait(600);
+      await at.page.mouse.up();
+      await wait(300);
+      expect((await at.page.locator('#about-modal-close').count()) === 0, 'letting go after an undo opens the block');
+      await at.whole('after a long hold');
+      await at.unsaved('after a long hold');
+    }
+  },
+  'an arrow on a held handle': {
+    on: 'desktop',
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      const { h } = await at.one('tall');
+      const handle = at.page.locator('#about-resize-h');
+      const box = await handle.boundingBox();
+      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+      await at.page.mouse.move(x, y);
+      await at.page.mouse.down();
+      await at.page.mouse.move(x, y + (await at.pitch()).step * 2, { steps: 4 });
+      await handle.focus();
+      await at.page.keyboard.press('ArrowDown');
+      await at.page.mouse.up();
+      await at.saved('after an arrow on a held handle', { tall: { h: h + 1 } });
+      await at.page.locator('#about-undo').click();
+      expect(await at.page.locator('#about-undo').isDisabled(), 'one arrow on a held handle makes more than one undo step');
+    }
+  },
   'Escape while a corner is held': {
     on: 'desktop',
     run: async (at) => {
