@@ -110,6 +110,7 @@ const { store } = await import('../src/infra/store.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { closeAllDms, dmResultsAtom, dmsAtom, dmThreadsAtom, hideDms, loadDms, loadOlderDm, openDmWith, pickDm, searchDm } = await import('../src/infra/atoms/dm-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+type ChatLine = import('../src/infra/atoms/chat-atoms.ts').ChatLine
 const { enterRoom, leaveRoom, roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
 await import('../src/infra/atoms/shield-group-atoms.ts')
 const { startEvents } = await import('../src/infra/events.ts')
@@ -155,12 +156,17 @@ async function during(load: () => unknown, meanwhile: () => void) {
 }
 
 let made = 0
+let landed: ChatLine[] = []
 async function enter(rows: Row[], start?: () => void) {
   const server = `late${++made}`
   const talk = `${server}/talk`
   rooms.set(talk, rows)
   rooms.set(`${server}/side`, [...rows])
   const chat = serverChat(server)
+  landed = []
+  const stop = store.sub(chat.linesAtom, () => {
+    if (landed.length === 0) landed = store.get(chat.linesAtom)
+  })
   const go = () => {
     enterRoom(server)
     chat.showChannel('talk')
@@ -171,6 +177,7 @@ async function enter(rows: Row[], start?: () => void) {
   } else go()
   await until(() => store.get(chat.phaseAtom) === 'open' && store.get(chat.loadedAtom))
   await settle()
+  stop()
   return chat
 }
 type Chat = Awaited<ReturnType<typeof enter>>
@@ -178,6 +185,7 @@ const shown = (chat: Chat) => store.get(chat.linesAtom).map((line) => Number.par
 const lineIn = (chat: Chat, id: number) => store.get(chat.linesAtom).find((line) => line.id === `${id}-0`)
 const topic = (channel: string) => `chat:late${made}/${channel}`
 const unsay = (id: number, channel = 'talk') => hear({ type: 'delete', topic: topic(channel), id: `${id}-0` })
+const rowsNow = (change: (rows: Row[]) => Row[], channel = 'talk') => rooms.set(`late${made}/${channel}`, change(rooms.get(`late${made}/${channel}`)!))
 const react = (id: number, who: string, on = true) => hear({ type: 'react', topic: topic('talk'), id: `${id}-0`, emoji: '🔥', who, on })
 const gap = () => hear({ type: 'gap', topic: topic('talk') })
 const ids = (from: number, to: number) => range(from, to).map((row) => row.id)
@@ -222,7 +230,10 @@ test('group: a line deleted while the first lines load is not shown', async () =
     unsay(3)
     unsay(5)
     unsay(2, 'side')
+    rowsNow((rows) => rows.filter((row) => row.id !== 3 && row.id !== 5))
+    rowsNow((rows) => rows.filter((row) => row.id !== 2), 'side')
   })
+  assert.deepEqual(landed.map((line) => line.id), ['1-0', '2-0', '4-0'])
   assert.deepEqual(shown(chat), [1, 2, 4])
   chat.showChannel('side')
   assert.deepEqual(shown(chat), [1, 3, 4, 5])
@@ -235,7 +246,9 @@ test('group: a reaction and a link card heard while the first lines load are sho
     react(1, 'dan', false)
     hear({ type: 'embed', topic: topic('talk'), id: '1-0', embed: card })
     hear({ type: 'embed', topic: topic('talk'), id: '2-0', embed: null })
+    rowsNow(() => [{ id: 1, reactions: [{ emoji: '🔥', count: 1, who: ['cat'] }], embed: card }, { id: 2, embed: null }])
   })
+  assert.deepEqual(landed.map((line) => [line.reactions?.length, line.embed?.title ?? null]), [[1, 'a page'], [0, null]])
   assert.deepEqual(lineIn(chat, 1)?.reactions, [{ emoji: '🔥', count: 1, who: ['cat'] }])
   assert.equal(lineIn(chat, 1)?.embed?.title, 'a page')
   assert.equal(lineIn(chat, 2)?.embed, null)

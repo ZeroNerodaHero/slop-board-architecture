@@ -144,6 +144,10 @@ export async function setChannelMuted(server: string, channel: string, muted: bo
 
 export const pinsTickAtom = atom(0);
 
+function samePins(a: GroupRoom['pins'] = {}, b: GroupRoom['pins'] = {}): boolean {
+  return Object.keys({ ...a, ...b }).every((channel) => a[channel]?.length === b[channel]?.length && a[channel]?.every((id) => b[channel]?.includes(id)));
+}
+
 export const timeoutsTickAtom = atom(0);
 
 export type ModListEvent =
@@ -328,6 +332,7 @@ async function loadRoom(carried: GroupChange[] = []): Promise<void> {
     if (again) awaitLines(room);
     store.set(roomAtom, room);
     store.set(roomErrorAtom, '');
+    if (before?.name === server && !samePins(before.pins, room.pins)) store.set(pinsTickAtom, store.get(pinsTickAtom) + 1);
     if (waits) findServerChat(server)?.settleWaits(memberWaits(room), room.channels ?? [], waits);
     const remade = findServerChat(server)?.emptyRemade(room.channels ?? []) ?? [];
     if (before && before.name === server) {
