@@ -4544,6 +4544,43 @@ mod tests {
         desk.close().await;
     }
 
+    #[tokio::test]
+    #[ignore]
+    async fn a_socket_opened_while_the_login_could_not_be_read_is_known_once_it_can() {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as Sent};
+        let db = crate::auth::tests::test_db().await;
+        let one = crate::db_pool::options().max_connections(1).acquire_timeout(Duration::from_millis(200)).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let rig = rig_on(one, false).await;
+        let server = format!("rtl{}", std::process::id());
+        sqlx::query("INSERT INTO groups (name, badge, color, public) VALUES ($1, 'RTL', '#5865f2', false)").bind(&server).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, home) VALUES ($1, 'general', true)").bind(&server).execute(&db).await.unwrap();
+        let (user, cookie) = talker(&db, &server, "rtl").await;
+        let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_one(&db).await.unwrap();
+        let topic = format!("chat:{server}/general");
+        let sub = |rev: u8| Sent::text(serde_json::json!({ "type": "sub", "rev": rev, "topics": [topic] }).to_string());
+
+        let held = rig.pool.acquire().await.unwrap();
+        let mut open = format!("ws://{}/rt", rig.addr).into_client_request().unwrap();
+        open.headers_mut().insert("cookie", cookie.parse().unwrap());
+        let (mut ws, _) = tokio_tungstenite::connect_async(open).await.unwrap();
+        ws.send(Sent::text(r#"{"type":"hello"}"#)).await.unwrap();
+        ws.send(sub(1)).await.unwrap();
+        let during = heard(&mut ws, Duration::from_millis(1000)).await;
+        drop(held);
+        let after = heard(&mut ws, Duration::from_millis(4000)).await;
+        ws.send(sub(2)).await.unwrap();
+        let again = heard(&mut ws, Duration::from_millis(600)).await;
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(&db).await.unwrap();
+
+        let named = |frames: &[serde_json::Value]| frames.iter().any(|f| f["type"] == "me" && f["name"] == name.as_str());
+        assert!(!named(&during), "{during:?}");
+        assert!(named(&after), "{after:?}");
+        assert!(after.iter().any(|f| f["type"] == "subbed" && f["rev"] == 1), "the page is told to ask again: {after:?}");
+        assert!(again.iter().any(|f| f["type"] == "subbed" && f["topics"] == serde_json::json!([topic])), "{again:?}");
+    }
+
     async fn rt_ask(rig: &Rig, room: &str, cookie: &str, ask: serde_json::Value) -> serde_json::Value {
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as Sent};
