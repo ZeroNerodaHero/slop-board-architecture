@@ -87,7 +87,7 @@ import { BlockActions } from './BlockActions';
 import { BlockDock } from './BlockDock';
 import { BlockModal } from './BlockModal';
 import { PHONE_SEG_TOOL, SEG_TOOL, TOOL } from './tool';
-import { useBarShift, useSteadyWidth } from './useBarShift';
+import { useSteadyWidth } from './useBarShift';
 import { usePressGuard } from './usePressGuard';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
@@ -210,7 +210,6 @@ export function AboutEditor({
     setGridEl(el);
   }, []);
   const width = useSteadyWidth(frame);
-  useBarShift();
   const gridWidth = useWidth(gridEl);
   const svgRef = useRef<HTMLDivElement | null>(null);
   const footRef = useRef<HTMLDivElement | null>(null);
