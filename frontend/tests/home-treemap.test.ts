@@ -183,6 +183,60 @@ test('a busier board in a category has the bigger phone tile, and a quieter one 
   }
 })
 
+const count = (threads: Record<string, number>) => today.map((one) => ({ ...one, threads: threads[one.slug] ?? 0 }))
+
+function phoneFaults(boards: typeof today, screen: number): string[] {
+  const { groups } = fit(grouped(boards), screen - 20 + PHONE_GAP, PHONE)
+  const boxes = groups.flatMap((group) => group.boards)
+  const big = bigTiles(groups)
+  const area = (box: { w: number; h: number }) => (box.w - PHONE_TILE_GAP) * (box.h - PHONE_TILE_GAP)
+  const most = Math.max(...boards.map((one) => one.threads))
+  const told = () => `at ${screen}px of ${boards.map((one) => `${one.slug} ${one.threads}`).join(', ')}`
+  const faults = boxes.length === boards.length ? [] : [`a board is missing ${told()}`]
+  for (const box of boxes) {
+    const { slug, threads } = box.item
+    if (threads && boxes.some((other) => other.item.threads * 2 <= threads && area(other) > area(box))) faults.push(`${slug} is too small ${told()}`)
+    if (threads && threads === most && !big.has(slug)) faults.push(`${slug} has no big number ${told()}`)
+    if (box.w < PHONE.wide(box.item) || box.h < PHONE.tap) faults.push(`${slug} is cramped ${told()}`)
+  }
+  for (const group of groups) if (group.w - 18 < group.name.length * COUNT_CH * 10) faults.push(`${group.name} is cut ${told()}`)
+  return faults
+}
+
+const SCREENS = [320, 360, 375, 390, 414, 430]
+
+test('the busiest boards have the biggest phone tiles and the big number, over 1000 random counts a width and range', () => {
+  let seed = 23
+  const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const upTo = (top: number) => Math.floor(next() * (top + 1))
+  const ranges = [
+    () => today.map((one) => ({ ...one, threads: one.threads + upTo(3) })),
+    () => today.map((one) => ({ ...one, threads: one.threads + upTo(7) })),
+    () => today.map((one) => ({ ...one, threads: upTo(40) })),
+    () => {
+      const loud = upTo(today.length - 1)
+      return today.map((one, at) => ({ ...one, threads: at === loud ? 500 : upTo(3) }))
+    }
+  ]
+  for (const screen of SCREENS) for (const range of ranges) for (let round = 0; round < 1000; round++) assert.deepEqual(phoneFaults(range(), screen), [])
+})
+
+test('the same holds for 1 to 30 boards and at every width between', () => {
+  let seed = 31
+  const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  for (let round = 0; round < 111; round++) {
+    const boards = Array.from({ length: 1 + (round % 30) }, (_, at) => ({ ...board(`${'boards'.slice(0, 1 + (at % 6))}${at}`, Math.floor(next() ** 4 * [10, 200, 20000][round % 3]!)), category: kinds[Math.floor(next() * kinds.length)]! }))
+    assert.deepEqual(phoneFaults(boards, 320 + round), [])
+  }
+})
+
+test('two busiest boards alone in their categories are big, tied or not', () => {
+  for (const screen of SCREENS) {
+    assert.deepEqual(phoneFaults(count({ meta: 20, random: 20, tech: 13, games: 33, auto: 4, anime: 33, music: 30, ai: 26 }), screen), [])
+    assert.deepEqual(phoneFaults(count({ random: 7, games: 7, tech: 2, ai: 1 }), screen), [])
+  }
+})
+
 test('the phone map shows every category name in full', () => {
   for (const boards of [today, picked]) {
     for (let w = 300; w <= 410; w++) {
