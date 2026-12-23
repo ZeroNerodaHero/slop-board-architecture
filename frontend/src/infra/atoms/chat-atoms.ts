@@ -419,6 +419,11 @@ export class ChatRoom {
     if (reached) void this.fillGap();
   }
 
+  pickUp() {
+    if (this.rt) this.followChannel();
+    else this.reconnect();
+  }
+
   private hangUp(keepPlace = false): boolean {
     this.dropRt();
     const reached = new Set(this.acked.values());
