@@ -29,6 +29,7 @@ registerHooks({
   }
 })
 await import('./alias.ts')
+const { pass, startClock } = await import('./clock.ts')
 
 const nothing = () => undefined
 type Props = Record<string, unknown>
@@ -181,10 +182,14 @@ const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 const { shieldConfigAtom, shieldStateAtom, unlockSheetAtom } = await import('../src/infra/atoms/shield-state.ts')
 
+await import('../src/infra/shield/dm-crypto.ts')
+await import('../src/infra/shield/media.ts')
+startClock()
+
 const until = async (done: () => boolean) => {
-  for (let i = 0; i < 300 && !done(); i += 1) await new Promise((next) => setTimeout(next, 10))
+  for (let i = 0; i < 300 && !done(); i += 1) await pass(10)
   assert.ok(done(), 'timed out')
-  await new Promise((next) => setTimeout(next, 30))
+  await pass(30)
 }
 
 interface Probe {
@@ -215,7 +220,6 @@ flushSync(() => {
 })
 after(() => {
   flushSync(() => root.unmount())
-  setTimeout(() => process.exit(process.exitCode ?? 0), 300).unref()
 })
 
 async function lose() {
@@ -294,7 +298,7 @@ test('a direct message waits in the box until its conversation has loaded', asyn
   flushSync(() => openDm(person('dot')))
   type('first words')
   submit()
-  await new Promise((next) => setTimeout(next, 50))
+  await pass(50)
   assert.deepEqual([keys.length, box().value, idle()], [0, 'first words', false])
   free()
   load = null
@@ -347,7 +351,7 @@ async function out(text: string, ...ids: string[]) {
 const tidy = async () => {
   type('')
   attach()
-  await new Promise((next) => setTimeout(next, 800))
+  await pass(800)
 }
 
 test('a direct message that failed while other words were typed comes back whole, once the box is empty', async () => {
@@ -410,7 +414,7 @@ test('trying a direct message again after switching accounts sends nothing', asy
   flushSync(() => closeAllDms())
   flushSync(() => openDm(person('bob')))
   flushSync(() => retry!())
-  await new Promise((next) => setTimeout(next, 100))
+  await pass(100)
   assert.equal(keys.length, 1)
   flushSync(() => store.set(meAtom, 'ann'))
   flushSync(() => closeAllDms())
@@ -440,13 +444,13 @@ test('a failed direct message that did arrive is not given back', async () => {
   flushSync(() => append('bob', { id: 9000, from: 'ann', text: 'made it', at: 1, images: [], reply: null }))
   await answer(true)
   type('')
-  await new Promise((next) => setTimeout(next, 900))
+  await pass(900)
   assert.equal(box().value, '')
   await tidy()
 })
 
 const posted = (id: number, text: string, images: string[] = [], from = 'ann') => flushSync(() => append('bob', { id, from, text, at: 1, images, reply: null }))
-const rest = (ms = 900) => new Promise((next) => setTimeout(next, ms))
+const rest = (ms = 900) => pass(ms)
 
 test('a failed direct message in the box goes away once it turns out to be posted', async (t) => {
   const freed: string[] = []
@@ -543,7 +547,7 @@ test('a direct message waits in its own thread', async () => {
   type('')
   flushSync(() => selectDm('cat'))
   await answer(true)
-  await new Promise((next) => setTimeout(next, 800))
+  await pass(800)
   assert.equal(store.get(dmActiveAtom), 'cat')
   assert.equal(box().value, '')
   flushSync(() => selectDm('bob'))
@@ -559,13 +563,13 @@ for (const when of ['while it is sending', 'while it is in the box', 'after its 
     flushSync(() => closeAllDms())
     flushSync(() => openDm(person('bob')))
     if (when !== 'while it is in the box') await answer(when === 'while it is sending')
-    await new Promise((next) => setTimeout(next, 800))
+    await pass(800)
     assert.equal(box().value, '')
     assert.deepEqual(pictures(), [])
     flushSync(() => store.set(meAtom, 'ann'))
     flushSync(() => closeAllDms())
     flushSync(() => openDm(person('bob')))
-    if (when === 'after its answer came') await new Promise((next) => setTimeout(next, 800))
+    if (when === 'after its answer came') await pass(800)
     else await until(() => box().value === 'from ann')
     assert.deepEqual(pictures(), when === 'after its answer came' ? [] : ['mine'])
     assert.equal(box().value, when === 'after its answer came' ? '' : 'from ann')
@@ -580,7 +584,6 @@ const as = (name: string) => {
   flushSync(() => openDm(person('cat')))
   flushSync(() => openDm(person('bob')))
 }
-const settle = (ms: number) => new Promise((next) => setTimeout(next, ms))
 const voice = () => store.get(dmAttach('bob').voiceAtom)
 async function speaking(text: string) {
   as('ann')
@@ -590,7 +593,7 @@ async function speaking(text: string) {
   type(text)
   await until(() => uploads.length === 1)
   submit()
-  await settle(20)
+  await pass(20)
   assert.equal(keys.length, 0)
   return uploads[0]!
 }
@@ -617,7 +620,7 @@ test('a direct message still uploading is never sent as the next account', async
   assert.equal(voice(), null)
   assert.ok(idle())
   upload.finish('v2')
-  await settle(900)
+  await pass(900)
   assert.deepEqual(sentOut(), [])
   assert.equal(box().value, '')
   type('from dan')
@@ -636,7 +639,7 @@ test('a direct message still uploading and the words typed since both follow the
   as('dan')
   assert.equal(box().value, '')
   upload.finish('v2b')
-  await settle(900)
+  await pass(900)
   assert.deepEqual(sentOut(), [])
   assert.equal(box().value, '')
   as('ann')
@@ -648,7 +651,7 @@ test('a direct message still uploading and the words typed since both follow the
     flushSync(() => dmAttach('bob').removeVoice())
   }
   assert.deepEqual(seen.sort(), ['and more', 'from ann'])
-  await settle(900)
+  await pass(900)
   assert.equal(box().value, '')
   await tidy()
 })
@@ -659,7 +662,7 @@ test('a direct message still uploading goes out once when its account is back in
   as('ann')
   upload.finish('v3')
   await until(() => keys.length === 1)
-  await settle(900)
+  await pass(900)
   assert.deepEqual(sentOut(), [['bob', 'from ann', 'v3']])
   assert.equal(box().value, '')
   assert.equal(voice(), null)
@@ -669,7 +672,7 @@ test('a direct message whose upload breaks after an account switch waits whole f
   const upload = await speaking('broken')
   as('dan')
   upload.fail()
-  await settle(900)
+  await pass(900)
   assert.equal(box().value, '')
   assert.equal(voice(), null)
   as('ann')
@@ -778,7 +781,7 @@ const holdNext = () => {
   return async (fails: boolean) => {
     lost = fails
     free()
-    await settle(50)
+    await pass(50)
     lost = false
   }
 }
@@ -936,7 +939,7 @@ test('a failed direct message with a voice message added gets a new key, also wh
   dmAttach('bob').addVoice(new Blob(['voice']), 1000)
   await until(() => uploads.length === 1)
   submit()
-  await settle(20)
+  await pass(20)
   as('dan')
   as('ann')
   uploads[0]!.finish('k5')
@@ -1109,7 +1112,7 @@ test('a direct message on its way keeps the chat busy when that friend changes t
   assert.equal(box().value, '')
   type('next words')
   submit()
-  await settle(20)
+  await pass(20)
   assert.equal(keys.length, 1)
   await answer(false)
   await press()
@@ -1235,7 +1238,7 @@ test('trying again from another chat can fail and be tried again', async () => {
   lost = true
   tryAgain()
   await until(() => keys.length === 2)
-  await settle(50)
+  await pass(50)
   lost = false
   tryAgain()
   await until(() => keys.length === 3)
@@ -1552,7 +1555,7 @@ for (const from of FROM) {
     type('only words')
     await until(() => seals.length === 1)
     submit()
-    await settle(20)
+    await pass(20)
     lookFrom(from)
     turn('locked')
     flushSync(() => dmAttach('bob').removeVoice())

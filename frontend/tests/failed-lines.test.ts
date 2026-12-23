@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 
 await import('./alias.ts')
+const { pass, passUntil, startClock } = await import('./clock.ts')
 
 type Frame = Record<string, unknown>
 type Kept = { id: string; key: unknown; from: string; text: unknown; images: unknown; topic: unknown }
@@ -127,10 +128,11 @@ const { startEvents } = await import('../src/infra/events.ts')
 const { leaveVoice, renameFailed, takeFailed, takeSeat, takeVoice } = await import('../src/infra/failed-lines.ts')
 await import('../src/infra/atoms/profile-atoms.ts')
 
+startClock()
 store.set(meAtom, 'ann')
 startEvents()
 
-const settle = (ms = 20) => new Promise((done) => setTimeout(done, ms))
+const settle = (ms = 20) => pass(ms)
 const until = async (ok: () => boolean) => {
   for (let i = 0; i < 400 && !ok(); i++) await settle(10)
   assert.ok(ok(), 'waited too long')
@@ -1195,7 +1197,7 @@ test('a line pressed again, left and come back to is not posted twice either', a
   const again = room.send(true)
   room.showChannel('third')
   room.showChannel('general')
-  await again
+  await passUntil(again)
   assert.equal(store.get(room.draftAtom), 'only once')
   store.set(room.phaseAtom, 'open')
   await land()
@@ -1354,7 +1356,6 @@ test('the not sent line shows as long as before', async (t) => {
 
 after(() => {
   for (const socket of sockets) socket.close()
-  setTimeout(() => process.exit(process.exitCode ?? 0), 300).unref()
 })
 
 test('an unsent photo and its words stay with the channel they were put in', async () => {
