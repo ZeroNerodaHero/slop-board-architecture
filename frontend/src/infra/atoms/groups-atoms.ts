@@ -247,8 +247,39 @@ store.sub(meAtom, () => {
 let groupsStamp = 0;
 let groupsAsks = 0;
 let groupsShown = 0;
+let groupsHeard = 0;
+let groupsAskedAt: number | null = null;
+const groupsTold = new Map<string, { at: number; how: 'joined' | 'left' | 'deleted' }>();
+
+function heardSince(groups: Group[], asked: number): Group[] {
+  let now = groups;
+  for (const [name, { at, how }] of groupsTold) {
+    if (at <= asked) continue;
+    const held = now.find((g) => g.name === name);
+    if (how === 'joined') {
+      const server = store.get(myServersAtom)?.find((s) => s.name === name);
+      if (!server || held?.mine) continue;
+      const joined: Group = { ...server, mine: true, made_by: held?.made_by ?? null, primary: false };
+      now = held ? now.map((g) => (g === held ? joined : g)) : [...now, joined];
+    } else if (held && (how === 'deleted' || held.public === false)) now = now.filter((g) => g !== held);
+    else if (held?.mine) now = now.map((g) => (g === held ? { ...g, mine: false, primary: false, favorite: false } : g));
+  }
+  return now;
+}
+
+function followGroups() {
+  if (groupsAskedAt !== null) store.set(groupsAtom, heardSince(store.get(groupsAtom), groupsAskedAt));
+}
+
+function hearGroup(name: string, how: 'joined' | 'left' | 'deleted') {
+  groupsTold.set(name, { at: ++groupsHeard, how });
+  followGroups();
+}
+
 onViewerChange(() => {
   groupsStamp += 1;
+  groupsAskedAt = null;
+  groupsTold.clear();
   store.set(
     groupsAtom,
     store.get(groupsAtom).filter((g) => !g.mine)
@@ -259,13 +290,15 @@ onViewerChange(() => {
 export async function loadGroups(quiet = false): Promise<void> {
   const stamp = groupsStamp;
   const ask = ++groupsAsks;
+  const asked = groupsHeard;
   const passed = () => stamp !== groupsStamp || ask < groupsShown;
   try {
     const groups = await api.groups();
     if (passed()) return;
     groupsShown = ask;
+    groupsAskedAt = asked;
     if (quiet && store.get(groupsLoadedAtom) === false) clearGroupsStatus();
-    store.set(groupsAtom, groups);
+    store.set(groupsAtom, heardSince(groups, asked));
     store.set(groupsLoadedAtom, true);
   } catch (err) {
     if (passed() || quiet) return;
@@ -282,6 +315,7 @@ function showServers(found: Explore, at: number) {
     publicServersAtom,
     found.discover.filter((server) => server.public !== false)
   );
+  followGroups();
 }
 
 export function loadServers(maxAgeMs = 0): Promise<void> {
@@ -325,9 +359,11 @@ onEvents((event) => {
   if (event.what === 'deleted') {
     exploreEdited();
     dropServer(event.group);
+    hearGroup(event.group, 'deleted');
   } else if ((gone || event.what === 'joined') && event.who === me) {
     exploreEdited();
     if (gone) dropServer(event.group);
+    hearGroup(event.group, gone ? 'left' : 'joined');
     void loadServers();
     void queryClient.invalidateQueries({ queryKey: EXPLORE });
   }
