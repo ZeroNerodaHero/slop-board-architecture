@@ -13,6 +13,8 @@ let ids = 0
 let known: string | null = 'ann'
 let refusal = 'chat is busy, try again'
 let behind = false
+let down = false
+let later: 'ack first' | 'line first' | null = null
 const sockets: Socket[] = []
 
 const lineOf = (one: Kept) => ({ id: one.id, from: one.from, text: one.text, at: 1, verified: true, groups: [], avatar: null, images: one.images ?? [] })
@@ -27,6 +29,7 @@ class Socket {
   constructor() {
     sockets.push(this)
     setTimeout(() => {
+      if (down) return this.close()
       this.readyState = 1
       this.onopen?.()
     }, 1)
@@ -42,8 +45,9 @@ class Socket {
     const one = had ?? { id: `${++ids}-0`, key: frame.key, from: store.get(meAtom) ?? '', text: frame.text, images: frame.images, topic: frame.topic }
     if (!had) kept.push(one)
     return () => {
+      if (later === 'line first' && !had) this.line(one)
       this.hear({ type: 'ack', rid: frame.rid, id: one.id, ...(had ? { again: true } : {}) })
-      if (!had) this.line(one)
+      if (later !== 'line first' && !had) this.line(one)
     }
   }
   send(raw: string) {
@@ -62,7 +66,8 @@ class Socket {
     if (mode === 'cut') return this.close()
     const tell = this.answer(frame)
     if (mode === 'cut-saved') return this.close()
-    tell()
+    if (later) setTimeout(tell, 1)
+    else tell()
   }
   close() {
     if (this.readyState === 3) return
@@ -166,6 +171,8 @@ beforeEach(() => {
   mode = 'ok'
   refusal = 'chat is busy, try again'
   behind = false
+  down = false
+  later = null
   said.length = 0
   kept.length = 0
 })
@@ -1198,6 +1205,59 @@ test('an encrypted line back in the box keeps its key when one from another chan
   assert.equal(sent[2]!.key, sent[0]!.key)
   leave()
 })
+
+async function sameWordsHeld(room: Room, first: 'cut' | 'cut-saved') {
+  await say(room, 'a')
+  await say(room, 'b')
+  await settle(800)
+  behind = true
+  down = true
+  mode = first
+  await say(room, 'lol')
+  mode = 'ok'
+  room.setDraft('c')
+  await settle(2650)
+  await room.send()
+  room.setDraft('lol')
+  await until(() => store.get(room.phaseAtom) !== 'open')
+  await room.send()
+  store.get(room.noticeAtom)!.retry!()
+  room.showChannel('side')
+  down = false
+  window.dispatchEvent(new Event('online'))
+  await ready(room)
+  room.showChannel('general')
+  assert.equal(store.get(room.draftAtom), 'lol')
+  assert.equal(said.length, 3, 'the second one is still held')
+  await until(() => said.length === 4)
+  await settle()
+  assert.notEqual(said[3]!.key, said[2]!.key)
+}
+
+for (const order of ['ack first', 'line first'] as const) {
+  test(`a held up line goes out next to the same words back in the box, which turn out to be posted (${order})`, async () => {
+    const { room, leave } = await enter()
+    later = order
+    await sameWordsHeld(room, 'cut-saved')
+    assert.deepEqual(saved('general'), ['a', 'b', 'lol', 'lol'])
+    sockets.at(-1)!.line(kept[2]!)
+    assert.equal(store.get(room.draftAtom), '')
+    leave()
+  })
+
+  test(`a held up line leaves the same words back in the box alone, with their key (${order})`, async () => {
+    const { room, leave } = await enter()
+    later = order
+    await sameWordsHeld(room, 'cut')
+    assert.deepEqual(saved('general'), ['a', 'b', 'lol'])
+    assert.equal(store.get(room.draftAtom), 'lol')
+    await settle(3500)
+    await room.send()
+    await until(() => saved('general').length === 4)
+    assert.equal(said[4]!.key, said[2]!.key)
+    leave()
+  })
+}
 
 async function tryAgain(room: Room, text: string) {
   store.set(room.phaseAtom, 'closed')
