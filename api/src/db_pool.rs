@@ -2,7 +2,7 @@ use sqlx::postgres::{PgConnection, PgPoolOptions};
 use sqlx::Connection;
 
 pub(crate) fn options() -> PgPoolOptions {
-    PgPoolOptions::new().after_release(|conn, _| Box::pin(leave_clean(conn)))
+    PgPoolOptions::new().test_before_acquire(false).before_acquire(|conn, _| Box::pin(leave_clean(conn)))
 }
 
 async fn leave_clean(conn: &mut PgConnection) -> Result<bool, sqlx::Error> {
@@ -44,15 +44,16 @@ mod tests {
         }
         let mut elsewhere = Vec::new();
         for path in files {
-            let text = std::fs::read_to_string(&path).unwrap();
+            let fine = ["self.big.try_acquire()", "self.running.try_acquire()", "try_acquire_many", "try_acquire_owned", "begin_with(format!(\"BEGIN; SET LOCAL statement_timeout = {left}\"))"];
+            let text = fine.iter().fold(std::fs::read_to_string(&path).unwrap(), |text, fine| text.replace(fine, ""));
             let (before, tests) = text.split_once("mod tests {").unwrap_or((&text, ""));
             let after = tests.split_once("\n}\n").map_or("", |(_, after)| after);
-            let ways = ["PoolOptions", "Pool::connect", "Postgres>::connect", "PgListener", "after_release", "PgPool as "];
+            let ways = ["PoolOptions", "Pool::connect", "Postgres>::connect", "PgListener", "after_release", "before_acquire", "try_acquire", "try_begin", "begin_with", "PgPool as "];
             if ways.iter().any(|way| before.contains(way) || after.contains(way)) {
                 elsewhere.push(path);
             }
         }
-        assert!(elsewhere.is_empty(), "make a pool with db_pool::options(), not in {elsewhere:?}");
+        assert!(elsewhere.is_empty(), "make a pool with db_pool::options() and take from it with acquire or begin, not in {elsewhere:?}");
     }
 
     #[tokio::test]
