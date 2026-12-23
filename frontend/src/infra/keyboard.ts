@@ -288,15 +288,25 @@ export function keepFocus(e: ReactPointerEvent) {
   if (e.pointerType !== 'mouse' && typedIn(document.activeElement)) e.preventDefault();
 }
 
-const handled = new WeakMap<HTMLElement, { touching: boolean; at: number }>();
+const handled = new WeakMap<HTMLElement, { touching: boolean; at: number; follows: () => boolean }>();
 const HAND_MS = 600;
+const END_PX = 1;
 const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
 
 export const MEDIA_SIZED = 'chat-media-sized';
 
-export function watchScrollIntent(el: HTMLElement): () => void {
-  const hand = { touching: false, at: 0 };
+export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () => void {
+  const hand = { touching: false, at: 0, follows: () => follows() && !left() };
   handled.set(el, hand);
+  let byHand = false;
+  let last = el.scrollTop;
+  const left = () => {
+    const rose = el.scrollTop < last;
+    last = el.scrollTop;
+    if (el.scrollHeight - last - el.clientHeight <= END_PX) byHand = false;
+    else if (rose && userScrolling(el)) byHand = true;
+    return byHand;
+  };
   const down = () => {
     hand.touching = true;
   };
@@ -320,6 +330,7 @@ export function watchScrollIntent(el: HTMLElement): () => void {
   win.addEventListener('pointercancel', up);
   el.addEventListener('wheel', wheel, { passive: true });
   el.addEventListener('keydown', key);
+  el.addEventListener('scroll', left, { passive: true });
   return () => {
     el.removeEventListener('touchstart', down);
     el.removeEventListener('pointerdown', down);
@@ -329,6 +340,7 @@ export function watchScrollIntent(el: HTMLElement): () => void {
     win.removeEventListener('pointercancel', up);
     el.removeEventListener('wheel', wheel);
     el.removeEventListener('keydown', key);
+    el.removeEventListener('scroll', left);
     if (handled.get(el) === hand) handled.delete(el);
   };
 }
@@ -338,8 +350,9 @@ export function userScrolling(el: HTMLElement): boolean {
   return !!hand && (hand.touching || performance.now() - hand.at < HAND_MS);
 }
 
-export function watchesScroll(el: Element): boolean {
-  return handled.has(el as HTMLElement);
+export function followsEnd(el: Element): boolean {
+  const hand = handled.get(el as HTMLElement);
+  return !!hand && hand.follows();
 }
 
 export function noteScrollUp(el: Element) {
@@ -356,7 +369,7 @@ export function useBottomPin(list: RefObject<HTMLElement | null>, stuck: { curre
   useEffect(() => {
     const el = list.current;
     if (!el) return;
-    const unwatch = watchScrollIntent(el);
+    const unwatch = watchScrollIntent(el, () => stuck.current);
     const restick = () => {
       if (stuck.current) el.scrollTop = el.scrollHeight;
     };
