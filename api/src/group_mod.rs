@@ -207,7 +207,7 @@ pub(crate) async fn server(db: &sqlx::PgPool, raw: &str) -> Result<String, ApiEr
 
 async fn account(db: &sqlx::PgPool, name: &str) -> Result<uuid::Uuid, ApiError> {
     let id: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = $1 AND password_hash IS NOT NULL")
-        .bind(name)
+        .bind(crate::askable(name))
         .fetch_optional(db)
         .await?;
     id.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such account"))
@@ -219,7 +219,7 @@ async fn member_id(db: &sqlx::PgPool, group: &str, name: &str) -> Result<(uuid::
          WHERE m.group_name = $1 AND u.name = $2",
     )
     .bind(group)
-    .bind(name)
+    .bind(crate::askable(name))
     .fetch_optional(db)
     .await?;
     row.ok_or_else(not_in_the_group)

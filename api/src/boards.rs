@@ -637,6 +637,9 @@ impl Unzip4 for Option<(bool, bool, DateTime<Utc>, Uuid)> {
 }
 
 async fn load_board(s: &AppState, slug: &str, allow_archived: bool) -> Result<(Uuid, BoardRow), ApiError> {
+    if slug.contains('\0') {
+        return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found"));
+    }
     let row = sqlx::query(&format!("SELECT {BOARD_COLS}, b.id, b.archived_at IS NOT NULL AS board_archived FROM boards b WHERE b.slug = $1")).bind(slug).fetch_optional(&s.db).await?;
     let Some(row) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found")) };
     if row.try_get::<bool, _>("board_archived")? && !allow_archived {
@@ -765,8 +768,8 @@ async fn find_thread(s: &AppState, board: &str, slug: &str) -> Result<FoundThrea
          FROM board_threads t JOIN boards b ON b.id = t.board_id
          WHERE b.slug = $1 AND t.slug = $2",
     )
-    .bind(board)
-    .bind(slug)
+    .bind(crate::askable(board))
+    .bind(crate::askable(slug))
     .fetch_optional(&s.db);
     let (loaded, row) = tokio::try_join!(load_board(s, board, true), async { thread.await.map_err(ApiError::from) })?;
     let Some(row) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such thread", "not_found")) };
@@ -1902,7 +1905,7 @@ async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>) -> Result<R
          LIMIT $3",
     )
     .bind(q.before)
-    .bind(q.board.as_deref())
+    .bind(q.board.as_deref().map(crate::askable))
     .bind(limit)
     .fetch_all(&s.db)
     .await?;
@@ -2253,7 +2256,7 @@ fn clean_word(word: &str) -> Option<String> {
 
 async fn filter_board_put(State(s): State<AppState>, Path(slug): Path<String>, Me(me): Me) -> Result<Response, ApiError> {
     let me = require_account(me).await?;
-    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM boards WHERE slug = $1").bind(&slug).fetch_optional(&s.db).await?;
+    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM boards WHERE slug = $1").bind(crate::askable(&slug)).fetch_optional(&s.db).await?;
     let Some(id) = id else { return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found")) };
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM board_filter_boards WHERE user_id = $1").bind(me.id).fetch_one(&s.db).await?;
     if count >= 50 {
@@ -2265,7 +2268,7 @@ async fn filter_board_put(State(s): State<AppState>, Path(slug): Path<String>, M
 
 async fn filter_board_delete(State(s): State<AppState>, Path(slug): Path<String>, Me(me): Me) -> Result<Response, ApiError> {
     let me = require_account(me).await?;
-    sqlx::query("DELETE FROM board_filter_boards WHERE user_id = $1 AND board_id = (SELECT id FROM boards WHERE slug = $2)").bind(me.id).bind(slug).execute(&s.db).await?;
+    sqlx::query("DELETE FROM board_filter_boards WHERE user_id = $1 AND board_id = (SELECT id FROM boards WHERE slug = $2)").bind(me.id).bind(crate::askable(&slug)).execute(&s.db).await?;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2288,7 +2291,7 @@ async fn filter_word_post(State(s): State<AppState>, Me(me): Me, body: Result<Js
 
 async fn filter_word_delete(State(s): State<AppState>, Path(word): Path<String>, Me(me): Me) -> Result<Response, ApiError> {
     let me = require_account(me).await?;
-    sqlx::query("DELETE FROM board_filter_words WHERE user_id = $1 AND word = $2").bind(me.id).bind(word.to_lowercase()).execute(&s.db).await?;
+    sqlx::query("DELETE FROM board_filter_words WHERE user_id = $1 AND word = $2").bind(me.id).bind(crate::askable(&word).to_lowercase()).execute(&s.db).await?;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2311,19 +2314,19 @@ async fn filter_thread_delete(State(s): State<AppState>, Path((board, slug)): Pa
 }
 
 async fn profile(State(s): State<AppState>, Path(name): Path<String>) -> Result<Response, ApiError> {
-    let user: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE name = lower($1)").bind(&name).fetch_optional(&s.db).await?;
+    let user: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE name = lower($1)").bind(crate::askable(&name)).fetch_optional(&s.db).await?;
     if let Some((id, name)) = user {
         let (diary, _) = diary_rows(&s, id, None, 10).await?;
         return Ok(cached(json!({ "name": name, "ghost": false, "redirect": Value::Null, "diary": diary }), 30));
     }
-    if let Some(to) = auth::renamed_to(&s.db, &name).await? {
+    if let Some(to) = auth::renamed_to(&s.db, crate::askable(&name)).await? {
         return Ok(cached(json!({ "name": name, "ghost": false, "redirect": to, "diary": [] }), 30));
     }
     Err(coded(StatusCode::NOT_FOUND, "no such profile", "not_found"))
 }
 
 async fn diary_page(State(s): State<AppState>, Path(name): Path<String>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
-    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = lower($1)").bind(&name).fetch_optional(&s.db).await?;
+    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = lower($1)").bind(crate::askable(&name)).fetch_optional(&s.db).await?;
     let Some(id) = id else { return Err(coded(StatusCode::NOT_FOUND, "no such profile", "not_found")) };
     let cursor = q.cursor.as_deref().map(decode_archive).transpose()?;
     let (rows, next) = diary_rows(&s, id, cursor, clamp(q.limit, 30, 50)).await?;
@@ -2410,8 +2413,8 @@ async fn inspect_post(State(s): State<AppState>, headers: HeaderMap, Path((slug,
          LEFT JOIN board_post_files f ON f.post_id = p.id
          WHERE b.slug = $1 AND t.slug = $2 AND p.public_id = $3",
     )
-    .bind(&slug)
-    .bind(&thread)
+    .bind(crate::askable(&slug))
+    .bind(crate::askable(&thread))
     .bind(post_id)
     .fetch_optional(&s.db)
     .await?;
@@ -2768,7 +2771,7 @@ async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(s
 
 async fn admin_board_archive(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
-    let done = sqlx::query("UPDATE boards SET archived_at = COALESCE(archived_at, now()) WHERE slug = $1").bind(&slug).execute(&s.db).await?;
+    let done = sqlx::query("UPDATE boards SET archived_at = COALESCE(archived_at, now()) WHERE slug = $1").bind(crate::askable(&slug)).execute(&s.db).await?;
     if done.rows_affected() == 0 {
         return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found"));
     }
@@ -2779,7 +2782,7 @@ async fn admin_board_archive(State(s): State<AppState>, headers: HeaderMap, Path
 
 async fn admin_board_restore(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
-    let done = sqlx::query("UPDATE boards SET archived_at = NULL WHERE slug = $1").bind(&slug).execute(&s.db).await?;
+    let done = sqlx::query("UPDATE boards SET archived_at = NULL WHERE slug = $1").bind(crate::askable(&slug)).execute(&s.db).await?;
     if done.rows_affected() == 0 {
         return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found"));
     }
@@ -2964,7 +2967,7 @@ fn paged(mut rows: Vec<Value>, page: i64) -> Value {
 }
 
 async fn admin_board_id(s: &AppState, slug: &str) -> Result<Uuid, ApiError> {
-    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM boards WHERE slug = $1").bind(slug).fetch_optional(&s.db).await?;
+    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM boards WHERE slug = $1").bind(crate::askable(slug)).fetch_optional(&s.db).await?;
     id.ok_or_else(|| coded(StatusCode::NOT_FOUND, "no such board", "not_found"))
 }
 

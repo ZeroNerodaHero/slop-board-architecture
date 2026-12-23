@@ -273,6 +273,14 @@ pub(crate) fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
+pub(crate) fn askable(name: &str) -> &str {
+    if name.contains('\0') {
+        ""
+    } else {
+        name
+    }
+}
+
 const KEPT_NAMES: [&str; 2] = ["anon", "anonymous"];
 
 pub(crate) fn new_name_ok(name: &str) -> Result<(), ApiError> {
@@ -889,22 +897,9 @@ mod tests {
         let (pair, card) = (b64(format!("{far}:{id}")), b64(format!("0:0:{far}:{id}")));
         let nul = "a\0b";
         let asks = [
-            ("GET", "/api/boards/a%00b/threads".to_owned(), Value::Null),
-            ("GET", "/api/boards/a%00b/archive".to_owned(), Value::Null),
-            ("GET", "/api/boards/random/threads/%00".to_owned(), Value::Null),
-            ("GET", "/api/boards/random/threads/%00/mine".to_owned(), Value::Null),
-            ("POST", "/api/boards/random/threads/%00/views".to_owned(), Value::Null),
             ("GET", format!("/api/boards/random/threads?cursor={card}"), Value::Null),
             ("GET", format!("/api/boards/random/archive?cursor={pair}"), Value::Null),
-            ("GET", "/api/feed?board=a%00b".to_owned(), Value::Null),
-            ("PUT", "/api/me/watches/random/%00".to_owned(), json!({})),
-            ("PUT", "/api/me/board-filters/boards/%00".to_owned(), Value::Null),
-            ("DELETE", "/api/me/board-filters/boards/%00".to_owned(), Value::Null),
-            ("DELETE", "/api/me/board-filters/words/%00".to_owned(), Value::Null),
-            ("PUT", "/api/me/board-filters/threads/random/%00".to_owned(), Value::Null),
             ("PUT", "/api/me/board-filters".to_owned(), json!({ "hiddenBoards": [nul], "words": [], "hiddenThreads": [] })),
-            ("GET", "/api/profile/a%00b".to_owned(), Value::Null),
-            ("GET", "/api/profile/a%00b/diary".to_owned(), Value::Null),
             ("GET", format!("/api/profile/{name}/diary?cursor={pair}"), Value::Null),
             ("GET", format!("/api/dm/{other}/search?q=a%00b"), Value::Null),
             ("POST", "/api/admin/boards".to_owned(), json!({ "slug": format!("nul{run}"), "title": nul })),
@@ -929,6 +924,133 @@ mod tests {
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me, peer]).execute(&db).await.unwrap();
         assert_eq!(broke.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert!(wrong.is_empty(), "not a 400:\n{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_name_with_a_zero_byte_answers_like_a_name_nobody_has() {
+        for key in ["BOARD_ANON_KEY", "BOARD_POSTER_KEY"] {
+            if env::var(key).is_err() {
+                env::set_var(key, "board-test-key-0123456789");
+            }
+        }
+        let shield = crate::shield::Config::from_vars(|key| (key == "SHIELD_GROUPS").then(|| "on".to_owned()));
+        let mut s = crate::test_state(crate::auth::tests::test_db().await, shield).await;
+        s.ops_token = Some("admin-test-token".into());
+        let db = s.db.clone();
+        let run = std::process::id();
+        let name = format!("zero-me-{run}");
+        let me = crate::auth::tests::row(&db, &name, Some("h")).await;
+        let token = format!("{:064x}", rand::random::<u128>());
+        sqlx::query("INSERT INTO logins (token_hash, user_id, name, expires_at) VALUES (sha256(convert_to($1, 'UTF8')), $2, $3, now() + interval '1 day')").bind(&token).bind(me).bind(&name).execute(&db).await.unwrap();
+        let (open, sealed) = (format!("zero-open-{run}"), format!("zero-sealed-{run}"));
+        for (group, shield_id) in [(&open, None), (&sealed, Some(uuid::Uuid::from_u128(rand::random())))] {
+            sqlx::query("INSERT INTO groups (name, badge, color, created_by_id, public, shield_id, shield_epoch) VALUES ($1, 'ZER', '#5865f2', $2, $3::uuid IS NULL, $3, CASE WHEN $3::uuid IS NULL THEN NULL ELSE 1 END)").bind(group).bind(me).bind(shield_id).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, true)").bind(&name).bind(group).bind(me).execute(&db).await.unwrap();
+        }
+        let role: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'crew', '#5865f2') RETURNING id").bind(&open).fetch_one(&db).await.unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router(s)).await.unwrap() });
+
+        let none = uuid::Uuid::nil();
+        let (words, on) = (json!({ "text": "hi" }), json!({ "on": true }));
+        let mut asks: Vec<(&str, String, Value, u16)> = Vec::new();
+        for place in ["@/threads/x", "random/threads/@"] {
+            asks.extend([
+                ("GET", format!("/api/boards/{place}"), Value::Null, 404),
+                ("GET", format!("/api/boards/{place}/mine"), Value::Null, 404),
+                ("POST", format!("/api/boards/{place}/views"), Value::Null, 404),
+                ("POST", format!("/api/boards/{place}/posts"), words.clone(), 404),
+                ("POST", format!("/api/boards/{place}/posts/1/ask"), Value::Null, 404),
+                ("GET", format!("/api/boards/{place}/posts/1"), Value::Null, 404),
+                ("DELETE", format!("/api/boards/{place}/posts/1"), Value::Null, 404),
+                ("DELETE", format!("/api/boards/{place}/continuations/{none}"), Value::Null, 404),
+                ("DELETE", format!("/api/admin/boards/{place}"), Value::Null, 404),
+                ("GET", format!("/api/admin/boards/{place}/posts"), Value::Null, 404),
+                ("POST", format!("/api/admin/boards/{place}/restore"), Value::Null, 404),
+                ("POST", format!("/api/admin/boards/{place}/sticky"), on.clone(), 404),
+                ("POST", format!("/api/admin/boards/{place}/lock"), on.clone(), 404),
+                ("POST", format!("/api/admin/boards/{place}/sink"), on.clone(), 404),
+            ]);
+        }
+        for place in ["@/x", "random/@"] {
+            asks.extend([
+                ("PUT", format!("/api/me/watches/{place}"), json!({}), 404),
+                ("DELETE", format!("/api/me/watches/{place}"), Value::Null, 404),
+                ("POST", format!("/api/me/watches/{place}/seen"), json!({}), 404),
+                ("PUT", format!("/api/me/board-filters/threads/{place}"), Value::Null, 404),
+                ("DELETE", format!("/api/me/board-filters/threads/{place}"), Value::Null, 404),
+            ]);
+        }
+        asks.extend([
+            ("GET", "/api/boards/@/threads".to_owned(), Value::Null, 404),
+            ("POST", "/api/boards/@/threads".to_owned(), json!({ "subject": "hi", "text": "hi", "imageIds": [none] }), 404),
+            ("GET", "/api/boards/@/archive".to_owned(), Value::Null, 404),
+            ("GET", "/api/feed?board=@".to_owned(), Value::Null, 200),
+            ("PUT", "/api/me/board-filters/boards/@".to_owned(), Value::Null, 404),
+            ("DELETE", "/api/me/board-filters/boards/@".to_owned(), Value::Null, 204),
+            ("DELETE", "/api/me/board-filters/words/@".to_owned(), Value::Null, 204),
+            ("PATCH", "/api/admin/boards/@".to_owned(), json!({}), 404),
+            ("GET", "/api/admin/boards/@/threads".to_owned(), Value::Null, 404),
+            ("POST", "/api/admin/boards/@/archive".to_owned(), Value::Null, 404),
+            ("POST", "/api/admin/boards/@/restore".to_owned(), Value::Null, 404),
+            ("GET", "/api/profile/@".to_owned(), Value::Null, 404),
+            ("GET", "/api/profile/@/diary".to_owned(), Value::Null, 404),
+            ("DELETE", format!("/api/groups/{open}/automod/words/@"), Value::Null, 204),
+            ("DELETE", format!("/api/groups/{open}/roles/{role}/members/@"), Value::Null, 404),
+            ("DELETE", format!("/api/groups/{open}/owners/@"), Value::Null, 404),
+            ("DELETE", format!("/api/groups/{open}/timeout/@"), Value::Null, 404),
+            ("DELETE", format!("/api/groups/{open}/bans/@"), Value::Null, 404),
+            ("DELETE", format!("/api/groups/{sealed}/invites/@"), Value::Null, 404),
+        ]);
+        for group in [&open, &sealed] {
+            asks.push(("POST", format!("/api/groups/{group}/join-requests/@/approve"), json!({ "wraps": [] }), 404));
+            asks.push(("POST", format!("/api/groups/{group}/join-requests/@/deny"), Value::Null, 204));
+        }
+        let http = reqwest::Client::new();
+        let ask = async |method: &str, path: String, body: &Value| {
+            let mut ask = http.request(method.parse().unwrap(), format!("{base}{path}")).header("cookie", format!("login={token}")).bearer_auth("admin-test-token");
+            if !body.is_null() {
+                ask = ask.json(body);
+            }
+            let res = ask.send().await.unwrap();
+            (res.status().as_u16(), res.text().await.unwrap())
+        };
+        let connections = async || {
+            let (mut a, mut b) = tokio::try_join!(db.acquire(), db.acquire()).unwrap();
+            let mut pids: Vec<i32> = Vec::new();
+            for conn in [&mut a, &mut b] {
+                pids.push(sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut **conn).await.unwrap());
+            }
+            pids.sort_unstable();
+            pids
+        };
+        let mut wrong = Vec::new();
+        let mut nobody = Vec::new();
+        for (method, path, body, want) in &asks {
+            let said = ask(method, path.replace('@', "nobodyhasthis"), body).await;
+            if said.0 != *want {
+                wrong.push(format!("{method} {path} with a name nobody has: {said:?}, not {want}"));
+            }
+            nobody.push(said);
+        }
+        let before = connections().await;
+        for ((method, path, body, _), nobody) in asks.iter().zip(&nobody) {
+            for zero in ["%00", "a%00b", "random%00"] {
+                let got = ask(method, path.replace('@', zero), body).await;
+                if got != *nobody {
+                    wrong.push(format!("{method} {}: {got:?}, not {nobody:?}", path.replace('@', zero)));
+                }
+            }
+        }
+        let after = connections().await;
+        server.abort();
+        sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(vec![open, sealed]).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(me).execute(&db).await.unwrap();
+        assert!(wrong.is_empty(), "{} wrong answers:\n{}", wrong.len(), wrong.join("\n"));
+        assert_eq!(before, after, "a database connection was lost");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

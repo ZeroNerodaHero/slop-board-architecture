@@ -968,7 +968,7 @@ pub(crate) async fn approve_core(db: &PgPool, group: &str, me: Uuid, name: &str,
          LEFT JOIN shield_keys k ON k.user_id = r.user_id WHERE r.group_name = $1 AND u.name = $2",
     )
     .bind(group)
-    .bind(name)
+    .bind(crate::askable(name))
     .fetch_optional(db)
     .await?;
     let (user, kid, ip_banned) = row.ok_or_else(no_such_request)?;
@@ -1002,7 +1002,7 @@ pub(crate) async fn approve_open(db: &PgPool, group: &str, me: Uuid, name: &str)
          WHERE r.group_name = $1 AND u.name = $2 AND r.ip_banned",
     )
     .bind(group)
-    .bind(name)
+    .bind(crate::askable(name))
     .fetch_optional(db)
     .await?;
     let user = row.ok_or_else(no_such_request)?;
@@ -1336,7 +1336,7 @@ async fn list_invites(State(s): State<AppState>, Path(group): Path<String>, Me(m
 
 async fn revoke_invite(State(s): State<AppState>, Path((group, code)): Path<(String, String)>, Me(me): Me) -> Done {
     let (me, group) = keeper_of(&s, me, &group).await?;
-    let done = sqlx::query("UPDATE group_invites SET revoked_at = COALESCE(revoked_at, now()) WHERE code = $1 AND group_name = $2").bind(&code).bind(&group).execute(&s.db).await?;
+    let done = sqlx::query("UPDATE group_invites SET revoked_at = COALESCE(revoked_at, now()) WHERE code = $1 AND group_name = $2").bind(crate::askable(&code)).bind(&group).execute(&s.db).await?;
     if done.rows_affected() == 0 {
         return Err(err(StatusCode::NOT_FOUND, NO_INVITE));
     }
@@ -1466,7 +1466,7 @@ async fn deny(State(s): State<AppState>, Path((group, name)): Path<(String, Stri
     let name = name.trim().to_lowercase();
     let done = sqlx::query("DELETE FROM group_join_requests r USING users u WHERE u.id = r.user_id AND r.group_name = $1 AND u.name = $2")
         .bind(&group)
-        .bind(&name)
+        .bind(crate::askable(&name))
         .execute(&s.db)
         .await?;
     if done.rows_affected() > 0 {
