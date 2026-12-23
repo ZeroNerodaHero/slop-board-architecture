@@ -97,7 +97,7 @@ fn still_webp(body: &[u8]) -> Result<Result<pictures::Stored, ()>, &'static str>
     let format = pictures::format_of(body).ok_or(pictures::NOT_A_PICTURE)?;
     let img = pictures::decode_still(body, format)?;
     if format == pictures::Format::WebP && body.len() <= MAX_BYTES {
-        return Ok(Ok(pictures::Stored { bytes: body.to_vec(), animated: false }));
+        return Ok(Ok(pictures::Stored { bytes: pictures::bare_webp(body), animated: false }));
     }
     for quality in STILL_QUALITIES {
         let bytes = pictures::encode_still_at(&img, quality)?;
