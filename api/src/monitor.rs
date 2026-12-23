@@ -1609,12 +1609,17 @@ async fn metrics_loop(app: App) {
 async fn service_alerts(app: &App, name: &str, looks: &[crate::monitor_checks::Look]) -> Vec<String> {
     let _round = app.round.lock().await;
     let mut store = app.store.lock().await;
+    let going_down = |t: &TargetState| t.failures > 0 && t.failures + 1 >= app.cfg.down_after;
+    let site = app.targets().iter().find(|t| t.name == name).map(|t| storage_owner(&app.cfg, t));
+    let site_down = store.targets.iter().any(|t| Some(&t.name) == site.as_ref() && (t.status == Status::Down || going_down(t)));
     let Some(t) = store.targets.iter_mut().find(|t| t.name == name) else { return vec![] };
     if t.status != Status::Up {
         crate::monitor_checks::box_away(&mut t.services, looks);
         return vec![];
     }
-    let box_going_down = t.failures > 0 && t.failures + 1 >= app.cfg.down_after;
+    let well = site_down.then(|| crate::monitor_checks::without_unwell(looks));
+    let looks = well.as_deref().unwrap_or(looks);
+    let box_going_down = going_down(t);
     let said = if box_going_down {
         crate::monitor_checks::services(&mut t.services, name, &crate::monitor_checks::without_apis(looks), app.cfg.down_after)
     } else {
@@ -8139,6 +8144,58 @@ mod tests {
         assert!(say_samples(&again, hour(480, "exited")).await.is_empty(), "a restarted stats has said so already");
         assert_eq!(say_samples(&again, hour(720, "running")).await, vec!["prod api-2 UP after 2h 00m"]);
         assert_eq!(event_lines(&again).await, vec![down, ("service-up".to_owned(), "prod api-2 UP after 2h 00m".to_owned())]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn apis_of_three(from: i64, unhealthy: &'static [&'static str]) -> impl Iterator<Item = Sample> {
+        (from..from + 8).map(move |i| Sample {
+            at: at(i * 15),
+            containers: ["api", "api-2", "api-3"].map(|s| Container { health: Some(if unhealthy.contains(&s) { "unhealthy" } else { "healthy" }.into()), ..app_container(s, "running") }).to_vec(),
+            ..Default::default()
+        })
+    }
+
+    #[tokio::test]
+    async fn an_api_that_runs_but_never_answers_is_one_alert_and_one_line_and_so_is_its_return() {
+        let (app, dir) = watching("hung-api", vec![tgt("prod", "http://127.0.0.1:9")]);
+        app.store.lock().await.targets[0].status = Status::Up;
+        assert!(say_samples(&app, apis_of_three(0, &[])).await.is_empty());
+        assert_eq!(say_samples(&app, (1..9).flat_map(|k| apis_of_three(k * 8, &["api-2"]))).await, vec!["prod api-2 DOWN: it runs but fails its health check"]);
+        assert_eq!(say_samples(&app, apis_of_three(72, &[])).await, vec!["prod api-2 UP after 16m 00s"]);
+        let lines: Vec<String> = event_lines(&app).await.into_iter().map(|(kind, _)| kind).collect();
+        assert_eq!(lines, vec!["service-down", "service-up"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_database_outage_is_the_site_s_line_and_not_one_more_for_each_api() {
+        let node = Target { fleet: true, ..tgt("node", "http://127.0.0.1:9") };
+        let (mut app, dir) = watching("no-database", vec![tgt("prod", "http://127.0.0.1:9"), node]);
+        Arc::get_mut(&mut app.cfg).unwrap().targets = vec![tgt("prod", "http://127.0.0.1:9")];
+        for t in app.store.lock().await.targets.iter_mut() {
+            t.status = Status::Up;
+        }
+        const ALL: &[&str] = &["api", "api-2", "api-3"];
+        let say = |samples: Vec<Sample>| {
+            let app = app.clone();
+            async move {
+                let mut said = vec![];
+                for s in samples {
+                    said.extend(service_alerts(&app, "node", &crate::monitor_checks::looks(&[s])).await);
+                }
+                said
+            }
+        };
+        say(apis_of_three(0, &[]).collect()).await;
+        app.store.lock().await.targets[0].failures = 2;
+        assert!(say(apis_of_three(8, ALL).collect()).await.is_empty(), "the site is one miss from down");
+        app.store.lock().await.targets[0].status = Status::Down;
+        assert!(say(apis_of_three(16, ALL).collect()).await.is_empty(), "the site's own line says it");
+        app.store.lock().await.targets[0].status = Status::Up;
+        app.store.lock().await.targets[0].failures = 0;
+        assert!(say(apis_of_three(24, ALL).take(2).collect()).await.is_empty(), "docker asks again within 15 s");
+        assert!(say(apis_of_three(26, &[]).collect()).await.is_empty());
+        assert_eq!(say(apis_of_three(34, &["api-3"]).collect()).await, vec!["node api-3 DOWN: it runs but fails its health check"], "the site still answers through the others");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
