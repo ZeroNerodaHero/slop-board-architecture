@@ -1,5 +1,6 @@
 import { atom } from 'jotai';
 
+import { keepOnlyOf } from '@/infra/about-kept';
 import { api, ApiError, type MeInfo, messageOf, type OAuthProvider } from '@/infra/api';
 import { renameFailed } from '@/infra/failed-lines';
 import { lastLogin, loginChangedSince, tellLogin } from '@/infra/login-mark';
@@ -56,6 +57,7 @@ function takeName(name: string) {
 
 function setMeInfo(r: MeInfo) {
   known = r.id && r.name ? { name: r.name, id: r.id } : null;
+  keepOnlyOf(r.id ?? null);
   store.set(myIdAtom, r.id ?? null);
   store.set(renamedAtAtom, r.renamed_at ?? null);
   store.set(hasPasswordAtom, r.has_password !== false);
@@ -214,6 +216,7 @@ function clearMe(name: null | undefined) {
   asked = null;
   known = null;
   forgetMisses();
+  if (name === null) keepOnlyOf(null);
   store.set(meAtom, name);
   store.set(myIdAtom, null);
   store.set(renamedAtAtom, null);

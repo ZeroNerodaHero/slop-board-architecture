@@ -587,6 +587,7 @@ interface RequestOptions {
   cache?: RequestCache;
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  keepalive?: boolean;
 }
 
 const LINES_WAIT_MS = 30_000;
@@ -623,7 +624,8 @@ export async function request<T>(method: string, path: string, body?: unknown, o
     headers: { ...(body === undefined ? {} : { 'content-type': raw ? body.type : 'application/json' }), ...pageAccount(method), ...options.headers },
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     signal: options.signal ?? (options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs)),
-    cache: options.cache
+    cache: options.cache,
+    keepalive: options.keepalive
   });
   return tellingEdits(method, path, answerOf<T>(method, path, res, options));
 }
@@ -989,8 +991,8 @@ export const api = {
   saveBio: (name: string, bio: string) => request<{ name: string; bio: string }>('PUT', `/api/users/${name}`, { bio }),
   aboutBlocks: (name: string) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`).then(withCols),
   aboutDraft: (name: string) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/draft`).then(withCols),
-  saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols?: number) =>
-    request<AboutPage>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(withCols),
+  saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols?: number, keepalive?: boolean) =>
+    request<AboutPage>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }, { keepalive }).then(withCols),
   publishAbout: (name: string) => request<AboutPage>('POST', `/api/users/${encodeURIComponent(name)}/about-blocks/publish`).then(withCols),
   aboutPresets: (name: string) => request<unknown>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/presets`).then(slotsOf),
   saveAboutPreset: (name: string, slot: number, blocks: AboutBlock[], cols: number, pcols?: number) =>

@@ -117,8 +117,11 @@ test('history keeps at most its limit and steps nothing when empty', () => {
 
 test('the editor wires reset, presets and the split publish', () => {
   const ed = src('shared-components/about/AboutEditor.tsx');
-  assert.match(ed, /pushed\(past\.current, snap\(\), HISTORY\)/);
-  assert.match(ed, /stepped\(from\.current, to\.current, snap\(\), HISTORY\)/);
+  const desk = src('infra/about-desk.ts');
+  assert.match(desk, /pushed\(this\.past, this\.now\(\), HISTORY\)/);
+  assert.match(desk, /stepped\(back \? this\.past : this\.future, back \? this\.future : this\.past, this\.now\(\), HISTORY\)/);
+  assert.match(ed, /desk\.remember\(/);
+  assert.match(ed, /desk\.step\(way\)/);
   assert.match(ed, /const removeAll = \(\) => \{[\s\S]*?record\(\);\s*apply\(\[\]\);/);
   assert.match(ed, /const loadPreset = [\s\S]*?presetSnap\(slot\);[\s\S]*?record\(\);\s*apply\(next\.blocks, next\.cols\);/);
   assert.match(ed, /saveAboutPreset\(name, i \+ 1, latest\.current\.map\(wireBlock\), latestCols\.current, keptPcols\)/);
