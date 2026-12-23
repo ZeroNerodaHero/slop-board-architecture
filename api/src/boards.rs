@@ -771,7 +771,8 @@ async fn find_thread(s: &AppState, board: &str, slug: &str) -> Result<FoundThrea
     .bind(crate::askable(board))
     .bind(crate::askable(slug))
     .fetch_optional(&s.db);
-    let (loaded, row) = tokio::try_join!(load_board(s, board, true), async { thread.await.map_err(ApiError::from) })?;
+    let (loaded, row) = tokio::join!(load_board(s, board, true), thread);
+    let (loaded, row) = (loaded?, row?);
     let Some(row) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such thread", "not_found")) };
     Ok(FoundThread {
         id: row.0,
@@ -4090,6 +4091,45 @@ mod tests {
         assert_eq!(row["removed"], json!(true), "{listed}");
         sqlx::query("DELETE FROM media_removed WHERE id = $1").bind(image).execute(&s.db).await.unwrap();
         sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(image).execute(&s.db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_board_nobody_has_costs_no_connection() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let mut s = admin_state().await;
+        let taken = std::sync::Arc::new((AtomicBool::new(false), AtomicUsize::new(0), tokio::sync::Notify::new()));
+        let (on_take, on_return) = (taken.clone(), taken.clone());
+        s.db = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(2)
+            .test_before_acquire(false)
+            .before_acquire(move |_, _| {
+                let taken = on_take.clone();
+                Box::pin(async move {
+                    if taken.0.load(Ordering::SeqCst) && taken.1.fetch_add(1, Ordering::SeqCst) % 2 == 1 {
+                        taken.2.notified().await;
+                    }
+                    Ok(true)
+                })
+            })
+            .after_release(move |_, _| {
+                if on_return.0.load(Ordering::SeqCst) {
+                    on_return.2.notify_one();
+                }
+                Box::pin(async { Ok(true) })
+            })
+            .connect(&std::env::var("TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        drop(tokio::try_join!(s.db.acquire(), s.db.acquire()).unwrap());
+        while s.db.num_idle() < 2 {
+            tokio::task::yield_now().await;
+        }
+        taken.0.store(true, Ordering::SeqCst);
+        let refused = find_thread(&s, "nobodyhasthis", "x").await.err().expect("no such board");
+        assert_eq!((refused.status(), refused.message()), (StatusCode::NOT_FOUND, "no such board"));
+        assert_eq!(taken.1.load(Ordering::SeqCst), 2, "both lookups took a connection");
+        assert_eq!(s.db.size(), 2, "a connection was lost");
     }
 
     #[tokio::test]
