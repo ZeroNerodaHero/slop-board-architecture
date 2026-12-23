@@ -163,13 +163,17 @@ jobs:
           [ "$(cat "$RUNNER_TEMP/buildx.rc" 2>/dev/null)" = 0 ] || { echo "buildx builder did not start"; exit 1; }
           build() {
             local name="$1" scope="$2" file="$3"; shift 3
-            docker buildx build --builder ci --platform linux/amd64 --provenance=false \
-              --file "$file" --build-context "build=$RUNNER_TEMP/bin" --build-arg "BUILD=$TAG" \
-              --label "org.opencontainers.image.source=$SOURCE" \
-              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-              --cache-from "type=gha,scope=$scope" --cache-to "type=gha,scope=$scope,mode=max" \
+            local args=(--builder ci --platform linux/amd64 --provenance=false
+              --file "$file" --build-context "build=$RUNNER_TEMP/bin" --build-arg "BUILD=$TAG"
+              --label "org.opencontainers.image.source=$SOURCE"
+              --label "org.opencontainers.image.revision=$GITHUB_SHA"
+              --cache-from "type=gha,scope=$scope" "$@")
+            docker buildx build "${args[@]}" \
               --output "type=image,name=$IMAGE-$name,push-by-digest=true,name-canonical=true,push=true" \
-              --metadata-file "$RUNNER_TEMP/$name.json" "$@" . > "$RUNNER_TEMP/$name.log" 2>&1
+              --metadata-file "$RUNNER_TEMP/$name.json" . > "$RUNNER_TEMP/$name.log" 2>&1 || return 1
+            timeout -k 5 30 docker buildx build "${args[@]}" \
+              --cache-to "type=gha,scope=$scope,mode=max,timeout=30s,ignore-error=true" . >> "$RUNNER_TEMP/$name.log" 2>&1 \
+              || echo "the $name cache was not kept, the image is pushed" >> "$RUNNER_TEMP/$name.log"
           }
           pids=()
           if [ "$API" = true ]; then
@@ -240,7 +244,22 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=pages
-          cache-to: type=gha,scope=pages,mode=max
+
+      - if: steps.meta.outputs.pages == 'true'
+        continue-on-error: true
+        uses: crazy-max/ghaction-github-runtime@v3
+
+      - name: keep the pages cache
+        if: steps.meta.outputs.pages == 'true'
+        continue-on-error: true
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          timeout -k 5 30 docker buildx build --platform linux/amd64 --provenance=false \
+            --file frontend/Dockerfile --build-arg "BUILD=$TAG" \
+            --cache-from type=gha,scope=pages \
+            --cache-to type=gha,scope=pages,mode=max,timeout=30s,ignore-error=true frontend \
+            || echo "the pages cache was not kept, the image is pushed"
 
   release:
     needs: [rust, pages]
