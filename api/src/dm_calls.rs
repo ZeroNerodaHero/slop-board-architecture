@@ -31,7 +31,8 @@ const CALLS_PER_MINUTE: i64 = 10;
 const RATE_WINDOW_SECS: i64 = 60;
 
 const RING: &str = r"
-if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+if redis.call('HEXISTS', KEYS[1], 'id') == 1 then return 0 end
+redis.call('DEL', KEYS[1])
 redis.call('HSET', KEYS[1], 'id', ARGV[1], 'caller', ARGV[2], 'callee', ARGV[3], 'state', 'ringing', 'rung', ARGV[4])
 redis.call('EXPIRE', KEYS[1], ARGV[5])
 return 1";
@@ -52,6 +53,11 @@ if ARGV[2] ~= '' and redis.call('HGET', KEYS[1], 'state') ~= ARGV[2] then return
 local all = redis.call('HGETALL', KEYS[1])
 redis.call('DEL', KEYS[1])
 return all";
+
+const MARK_AWAY: &str = r"
+if redis.call('HGET', KEYS[1], 'id') ~= ARGV[1] then return 0 end
+if ARGV[2] == '' then return redis.call('HDEL', KEYS[1], 'away') end
+return redis.call('HSETNX', KEYS[1], 'away', ARGV[2])";
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -271,6 +277,21 @@ async fn free_for_call(s: &AppState, user: Uuid, room: &str, tab: Option<&str>) 
     voice::free_to_sit(s, user, &here, tab).await
 }
 
+async fn ring(s: &AppState, room: &str, id: &str, caller: Uuid, callee: Uuid, now: i64) -> Result<bool, ApiError> {
+    let made: i64 = redis::cmd("EVAL")
+        .arg(RING)
+        .arg(1)
+        .arg(call_key(room))
+        .arg(id)
+        .arg(caller.to_string())
+        .arg(callee.to_string())
+        .arg(now)
+        .arg(RING_SECS + 30)
+        .query_async(&mut s.redis.clone())
+        .await?;
+    Ok(made == 1)
+}
+
 async fn start(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Option<Json<IdBody>>, JsonRejection>) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
     let (_, tab) = asked_of(body)?;
@@ -292,18 +313,7 @@ async fn start(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
     let id = new_id();
     let now = now_ms();
     let mut redis = s.redis.clone();
-    let made: i64 = redis::cmd("EVAL")
-        .arg(RING)
-        .arg(1)
-        .arg(call_key(&room))
-        .arg(&id)
-        .arg(me.id.to_string())
-        .arg(other.id.to_string())
-        .arg(now)
-        .arg(RING_SECS + 30)
-        .query_async(&mut redis)
-        .await?;
-    if made == 0 {
+    if !ring(&s, &room, &id, me.id, other.id, now).await? {
         let call = load(&s, &room).await?.ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "try again"))?;
         return Ok(Json(answer(&call, &room, &other.name)));
     }
@@ -545,6 +555,18 @@ async fn hang_up_if_gone(s: &AppState, room: &str, user: Uuid) -> Result<(), Api
     Ok(())
 }
 
+async fn mark_away(s: &AppState, room: &str, id: &str, since: Option<i64>) -> Result<(), ApiError> {
+    let _: i64 = redis::cmd("EVAL")
+        .arg(MARK_AWAY)
+        .arg(1)
+        .arg(call_key(room))
+        .arg(id)
+        .arg(since.map(|at| at.to_string()).unwrap_or_default())
+        .query_async(&mut s.redis.clone())
+        .await?;
+    Ok(())
+}
+
 pub(crate) async fn sweep_once(s: &AppState) -> Result<usize, ApiError> {
     let mut redis = s.redis.clone();
     let rooms: Vec<String> = redis::cmd("SMEMBERS").arg(CALLS_KEY).query_async(&mut redis).await?;
@@ -562,10 +584,10 @@ pub(crate) async fn sweep_once(s: &AppState) -> Result<usize, ApiError> {
         match due(&call, now, both_in) {
             Due::Nothing => {}
             Due::Back => {
-                let _: i64 = redis::cmd("HDEL").arg(call_key(&room)).arg("away").query_async(&mut redis).await?;
+                mark_away(s, &room, &call.id, None).await?;
             }
             Due::Away => {
-                let _: i64 = redis::cmd("HSETNX").arg(call_key(&room)).arg("away").arg(now).query_async(&mut redis).await?;
+                mark_away(s, &room, &call.id, Some(now)).await?;
             }
             Due::Missed => {
                 if finish(s, &room, &call.id, Some(Phase::Ringing), How::Timeout).await? {
@@ -753,5 +775,39 @@ mod tests {
         assert_eq!(due(&away, 100_000, false), Due::Nothing);
         assert_eq!(due(&away, 90_001 + AWAY_MS, false), Due::Over);
         assert_eq!(due(&away, 100_000, true), Due::Back);
+    }
+
+    mod db {
+        use super::*;
+
+        async fn fields(s: &AppState, room: &str) -> HashMap<String, String> {
+            redis::cmd("HGETALL").arg(call_key(room)).query_async(&mut s.redis.clone()).await.unwrap()
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_call_that_ends_during_the_sweep_does_not_block_the_next_one() {
+            let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+            let (a, b) = (Uuid::from_u128(rand::random()), Uuid::from_u128(rand::random()));
+            let room = room_of(a, b);
+            assert!(ring(&s, &room, "c1", a, b, 1_000).await.unwrap());
+            assert!(!ring(&s, &room, "c2", a, b, 1_000).await.unwrap(), "one call at a time");
+            mark_away(&s, &room, "c1", Some(5_000)).await.unwrap();
+            mark_away(&s, &room, "c1", Some(6_000)).await.unwrap();
+            assert_eq!(load(&s, &room).await.unwrap().unwrap().away, Some(5_000));
+            mark_away(&s, &room, "c1", None).await.unwrap();
+            assert_eq!(load(&s, &room).await.unwrap().unwrap().away, None);
+
+            assert!(finish(&s, &room, "c1", None, How::Hangup).await.unwrap());
+            mark_away(&s, &room, "c1", Some(7_000)).await.unwrap();
+            assert!(fields(&s, &room).await.is_empty(), "an ended call leaves nothing behind");
+
+            let _: i64 = redis::cmd("HSET").arg(call_key(&room)).arg("away").arg(7_000).query_async(&mut s.redis.clone()).await.unwrap();
+            assert!(ring(&s, &room, "c3", a, b, 8_000).await.unwrap(), "a leftover is not a call");
+            mark_away(&s, &room, "c1", Some(9_000)).await.unwrap();
+            let call = load(&s, &room).await.unwrap().unwrap();
+            assert_eq!((call.id.as_str(), call.away), ("c3", None));
+            assert!(finish(&s, &room, "c3", None, How::Hangup).await.unwrap());
+        }
     }
 }
