@@ -2870,6 +2870,59 @@ for (const [what, want] of [
   }
 }
 
+async function discardedOverQueued(retried: boolean) {
+  disk.clear();
+  live = doc('a');
+  draft = null;
+  save = 'ok';
+  const two = await (await openTab()).edit();
+  const old = await (await openTab()).edit();
+  const saves: (() => void)[] = [];
+  held = saves;
+  old.set(true, 'a', 'one');
+  await wait(5);
+  old.set(true, 'a', 'one', 'two');
+  await wait(5);
+  const [first] = saves.splice(0);
+  if (retried) save = 'cut';
+  await discard(two);
+  save = 'ok';
+  let pressed: Promise<boolean> | null = null;
+  if (retried) {
+    await letGo(saves);
+    assert.equal(two.desk.unsaved, true);
+    pressed = two.desk.flush();
+    await wait(5);
+    await settle();
+  }
+  const [reset] = saves.splice(0);
+  await letGo([first!]);
+  await letGo(saves);
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+  held = null;
+  return { two, land: () => letGo([reset!]), pressed };
+}
+
+for (const press of ['discard', 'retry of a discard'] as const) {
+  test(`a press on ${press} goes over an older edit another tab sends later`, async () => {
+    const { two, land, pressed } = await discardedOverQueued(press !== 'discard');
+    await land();
+    if (pressed) assert.equal(await pressed, true);
+    isDiscarded(two, 'a');
+    assert.deepEqual(shownIn(await (await openTab()).edit()), ['a']);
+  });
+
+  test(`what another device saved after a press on ${press} stays, also behind an older edit of this one`, async () => {
+    const { two, land, pressed } = await discardedOverQueued(press !== 'discard');
+    draft = doc('a', 'theirs');
+    setMark('phone-1');
+    await land();
+    if (pressed) assert.equal(await pressed, false);
+    assert.deepEqual([idsOf(draft), two.desk.unsaved], [['a', 'theirs'], true]);
+    assert.deepEqual(shownIn(await (await openTab()).edit()), ['a', 'theirs']);
+  });
+}
+
 test('a press on retry in another tab after the typing is not gone over', async () => {
   const { e: old } = await failedEdit('a', 'one');
   const saves: (() => void)[] = [];

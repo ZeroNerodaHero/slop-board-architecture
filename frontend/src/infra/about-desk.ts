@@ -385,7 +385,7 @@ export class AboutDesk {
       if (other || reset.version === null) {
         const { page, draft, version, changed } = await this.readLive();
         if (!this.mine() || this.reset !== reset) throw new Error('left');
-        const strange = changed && (version ? !knows(this.known(), version) : !pressed && foundIn(this.known(), draft) === 'newer');
+        const strange = changed && (version ? !knows(this.knownNow(), version) : !pressed && foundIn(this.known(), draft) === 'newer');
         const ask = strange && version !== '' && !other;
         if (strange && !ask && !isAfter(since, this.wroteAt({ version, age: other?.version === version ? other.age : 0 }))) {
           this.lost(false);
