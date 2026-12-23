@@ -73,6 +73,7 @@ Object.assign(globalThis, {
   addEventListener: nothing,
   removeEventListener: nothing,
   dispatchEvent: nothing,
+  cancelAnimationFrame: nothing,
   document: { ...page, documentElement: { ...nodeOf('html'), classList: { toggle: nothing, add: nothing, remove: nothing } }, body: nodeOf('body'), querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, visibilityState: 'visible' }
 })
 

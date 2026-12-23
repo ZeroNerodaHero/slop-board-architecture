@@ -69,6 +69,7 @@ const nodeOf = (name: string): Record<string, unknown> =>
     querySelector: () => null,
     querySelectorAll: () => [],
     contains: () => false,
+    hasAttribute: () => false,
     getBoundingClientRect: () => ({ top: 0, left: 0, width: 0, height: 0 })
   });
 const page: Record<string, unknown> = {
@@ -117,7 +118,10 @@ Object.assign(globalThis, {
   }),
   addEventListener: nothing,
   removeEventListener: nothing,
-  dispatchEvent: nothing
+  dispatchEvent: nothing,
+  scrollY: 0,
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame: nothing
 });
 
 type Doc = { cols: number; blocks: AboutBlock[] };
