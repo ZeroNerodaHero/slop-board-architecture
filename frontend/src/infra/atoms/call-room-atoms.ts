@@ -14,7 +14,8 @@ export const callRoomAtom = atom<GroupRoom | null>(null);
 
 let held = '';
 let asked = 0;
-const loads = new Set<GroupChange[]>();
+let moving = false;
+const loads = new Map<number, GroupChange[]>();
 
 function callServer(): string {
   const call = store.get(voiceCallAtom);
@@ -28,14 +29,14 @@ function onPage(server: string): boolean {
 async function loadCallRoom(server: string): Promise<void> {
   const mine = ++asked;
   const heard: GroupChange[] = [];
-  loads.add(heard);
+  loads.set(mine, heard);
   try {
     const room = await api.group(server, pageFor(MEMBER_ROW_PX));
-    if (mine === asked && callServer() === server && !onPage(server)) store.set(callRoomAtom, replayVoice(room, heard));
+    if (mine === asked && callServer() === server && !onPage(server)) store.set(callRoomAtom, replayVoice(replayChannels(room, heard), heard));
   } catch {
     return;
   } finally {
-    loads.delete(heard);
+    loads.delete(mine);
   }
 }
 
@@ -52,11 +53,13 @@ function sync(): void {
     if (store.get(callRoomAtom) !== room) store.set(callRoomAtom, room);
     return;
   }
-  if (server && store.get(callRoomAtom)?.name === server) return;
+  if (server && (moving || store.get(callRoomAtom)?.name === server)) return;
   asked++;
   if (store.get(callRoomAtom)) store.set(callRoomAtom, null);
   if (server) void loadCallRoom(server);
 }
+
+const has = (room: GroupRoom, channel: string): boolean => (room.channels ?? []).some((c) => c.name === channel);
 
 function renamed(room: GroupRoom, from: string, to: string): GroupRoom {
   return {
@@ -66,19 +69,49 @@ function renamed(room: GroupRoom, from: string, to: string): GroupRoom {
   };
 }
 
+function removed(room: GroupRoom, channel: string): GroupRoom {
+  return {
+    ...room,
+    channels: (room.channels ?? []).filter((c) => c.name !== channel),
+    voice: room.voice ? Object.fromEntries(Object.entries(room.voice).filter(([c]) => c !== channel)) : room.voice
+  };
+}
+
+function nameTakenAgain(room: GroupRoom, channel: string, later: GroupChange[]): boolean {
+  return later.some((change) =>
+    change.what === 'channel' ? change.channel.name === channel : change.what === 'channel_renamed' && change.name === channel && !has(room, change.channel)
+  );
+}
+
+function replayChannels(answer: GroupRoom, heard: GroupChange[]): GroupRoom {
+  let room = answer;
+  heard.forEach((change, i) => {
+    if (change.what === 'channel_renamed') {
+      if (has(room, change.channel) && !has(room, change.name)) room = renamed(room, change.channel, change.name);
+    } else if (change.what === 'unchannel') {
+      if (has(room, change.channel) && !nameTakenAgain(room, change.channel, heard.slice(i + 1))) room = removed(room, change.channel);
+    }
+  });
+  return room;
+}
+
+function moveCall(from: string, to: string): void {
+  moving = loads.has(asked);
+  renameCallChannel(callServer(), from, to);
+  moving = false;
+}
+
 function apply(change: GroupChange): void {
-  if (replaysOnLoad(change)) for (const heard of loads) heard.push(change);
+  if (replaysOnLoad(change)) for (const heard of loads.values()) heard.push(change);
   const room = store.get(callRoomAtom);
-  if (!room) return;
   if (change.what === 'channel_renamed') {
-    if (change.channel === change.name || !(room.channels ?? []).some((c) => c.name === change.channel)) return;
-    store.set(callRoomAtom, renamed(room, change.channel, change.name));
-    renameCallChannel(room.name, change.channel, change.name);
+    if (room && change.channel !== change.name && has(room, change.channel)) store.set(callRoomAtom, renamed(room, change.channel, change.name));
+    moveCall(change.channel, change.name);
     return;
   }
+  if (!room) return;
   if (change.what === 'unchannel') {
-    const voice = room.voice ? Object.fromEntries(Object.entries(room.voice).filter(([c]) => c !== change.channel)) : room.voice;
-    store.set(callRoomAtom, { ...room, channels: (room.channels ?? []).filter((c) => c.name !== change.channel), voice });
+    store.set(callRoomAtom, removed(room, change.channel));
     return;
   }
   const next = withVoiceChange(room, change);

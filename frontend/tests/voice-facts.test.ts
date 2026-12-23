@@ -80,12 +80,14 @@ test('a join for a channel renamed during the load lands under the name the answ
   assert.deepEqual(names(replayVoice(before, [came('bo', 'voice'), renamed])), { voice: ['al', 'bo'] });
 });
 
-test('only voice facts and renames are kept for the replay', () => {
+test('only voice and channel facts are kept for the replay', () => {
   assert.equal(replaysOnLoad(came('al', 'voice')), true);
   assert.equal(replaysOnLoad(left('al', 'voice')), true);
   assert.equal(replaysOnLoad(mute('al', true)), true);
   assert.equal(replaysOnLoad({ what: 'channel_renamed', channel: 'a', name: 'b' }), true);
-  assert.equal(replaysOnLoad({ what: 'unchannel', channel: 'a' }), false);
+  assert.equal(replaysOnLoad({ what: 'unchannel', channel: 'a' }), true);
+  assert.equal(replaysOnLoad({ what: 'channel', channel: { name: 'a', about: '', made_by: null } }), true);
+  assert.equal(replaysOnLoad({ what: 'channel_about', channel: 'a', about: 'b' }), false);
   assert.equal(replaysOnLoad({ what: 'deleted' }), false);
 });
 
