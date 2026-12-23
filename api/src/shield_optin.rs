@@ -137,11 +137,13 @@ pub(crate) enum Accepted {
     Already { by: Option<String>, at: Option<i64>, id: Option<i64> },
     AskFirst,
     Yours,
+    KeysMoved,
 }
 
-pub(crate) async fn accept(db: &PgPool, me: Uuid, other: Uuid, env: &Value, mid: &[u8]) -> Result<Accepted, ApiError> {
+pub(crate) async fn accept(db: &PgPool, me: Uuid, other: Uuid, keys: &shield::PairKeys, env: &Value, mid: &[u8]) -> Result<Accepted, ApiError> {
     let mut tx = db.begin().await?;
     dms::lock_pair(&mut tx, me, other).await?;
+    shield::hold_pair_keys(&mut tx, me, other).await?;
     let taken: Option<Uuid> = sqlx::query_scalar(
         "DELETE FROM dm_shield_requests
          WHERE a = LEAST($1, $2) AND b = GREATEST($1, $2) AND requested_by = $2 AND requested_at > now() - interval '7 days'
@@ -169,6 +171,10 @@ pub(crate) async fn accept(db: &PgPool, me: Uuid, other: Uuid, env: &Value, mid:
             Some(p) if p.by == me => Accepted::Yours,
             _ => Accepted::AskFirst,
         });
+    }
+    if !shield::still_current(&mut tx, me, other, keys).await? {
+        tx.rollback().await?;
+        return Ok(Accepted::KeysMoved);
     }
     let (id, at) = dms::insert_sealed(&mut *tx, me, other, env, mid, Some("shield_on")).await?;
     dms::upsert_shield(&mut *tx, me, other, true, id).await?;
@@ -482,7 +488,8 @@ mod tests {
 
             let (status, said) = flip(&s, &b, &a, true).await;
             assert_eq!((status, said["on"].clone()), (StatusCode::OK, json!(true)), "accepting twice is the same answer");
-            let raced = accept(&s.db, b.who.id, a.who.id, &env(&b, &a), &rand::random::<[u8; 16]>()).await.unwrap();
+            let keys = shield::PairKeys { mine: shield::current_key(&s.db, b.who.id).await.unwrap().unwrap(), theirs: shield::current_key(&s.db, a.who.id).await.unwrap().unwrap() };
+            let raced = accept(&s.db, b.who.id, a.who.id, &keys, &env(&b, &a), &rand::random::<[u8; 16]>()).await.unwrap();
             assert!(matches!(raced, Accepted::Already { .. }), "{raced:?}");
             assert_eq!(notices(&s, &a, &b, "shield_on").await, 1, "and no second notice");
 
@@ -605,6 +612,167 @@ mod tests {
                 assert!(shield_seen(&s, me, other).await["pending"].is_null(), "and no old ask is back once it is off");
             }
             gone(&s, &[&a, &b]).await;
+        }
+
+        async fn reset_of(s: &AppState, who: &Person) -> StatusCode {
+            code(&shield::delete_keys(State(s.clone()), Me(Some(who.who.clone()))).await)
+        }
+
+        async fn new_keys(s: &AppState, of: &Person) {
+            let mut tx = s.db.begin().await.unwrap();
+            sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(of.who.id).execute(&mut *tx).await.unwrap();
+            sqlx::query("UPDATE shield_keys SET kid = $2 WHERE user_id = $1").bind(of.who.id).bind(&rand::random::<[u8; 16]>()[..]).execute(&mut *tx).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Moved {
+            MineGone,
+            TheirsGone,
+            MineNew,
+            TheirsNew,
+        }
+
+        async fn key_moves_before_the_lock(optin: bool, was: Option<bool>, on: bool, moved: Moved) {
+            let flags: &[&str] = if optin { &ALL } else { &ALL[..2] };
+            let s = crate::test_state(test_db().await, config(flags, "")).await;
+            let (watch, other) = (test_db().await, crate::test_state(test_db().await, config(&ALL, "")).await);
+            let a = person(&s, "p", true).await;
+            let b = person(&s, "q", true).await;
+            befriend(&s, &a, &b).await;
+            if optin {
+                ask(&s.db, a.who.id, b.who.id).await.unwrap();
+            }
+            if let Some(was) = was {
+                sqlx::query("INSERT INTO dm_shield (a, b, enabled) VALUES (LEAST($1, $2), GREATEST($1, $2), $3)").bind(a.who.id).bind(b.who.id).bind(was).execute(&s.db).await.unwrap();
+            }
+            let mut held = watch.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *held).await.unwrap();
+            crate::dms::lock_pair(&mut held, a.who.id, b.who.id).await.unwrap();
+            let (said, ()) = tokio::join!(flip(&s, &b, &a, on), async {
+                until_waiting_on(&other.db, holder).await;
+                match moved {
+                    Moved::MineGone => assert_eq!(reset_of(&other, &b).await, StatusCode::NO_CONTENT),
+                    Moved::TheirsGone => assert_eq!(reset_of(&other, &a).await, StatusCode::NO_CONTENT),
+                    Moved::MineNew => new_keys(&other, &b).await,
+                    Moved::TheirsNew => new_keys(&other, &a).await,
+                }
+                held.rollback().await.unwrap();
+            });
+            let case = format!("optin {optin}, on {on}, {moved:?}: {said:?}");
+            let reset = matches!(moved, Moved::MineGone | Moved::TheirsGone);
+            if on {
+                assert_ne!(shield_row(&s, &a, &b).await, Some(true), "{case}");
+                assert_eq!(said.0, StatusCode::CONFLICT, "{case}");
+                match moved {
+                    Moved::MineGone => assert_eq!(said.1, json!({ "error": "set up private messaging first" }), "{case}"),
+                    Moved::TheirsGone => assert_eq!(said.1, json!({ "error": "they haven't set up private messaging", "nudge": true }), "{case}"),
+                    _ => assert_eq!(said.1["error"], "keys changed", "{case}"),
+                }
+                assert_eq!(notices(&s, &a, &b, "shield_on").await, 0, "{case}");
+                assert_eq!(requests(&s, &a, &b).await, i64::from(optin), "{case}");
+            } else if reset {
+                assert_eq!((said.0, said.1["on"].clone()), (StatusCode::OK, json!(false)), "{case}");
+                assert_eq!(shield_row(&s, &a, &b).await, Some(false), "{case}");
+                assert_eq!(notices(&s, &a, &b, "shield_off").await, 1, "{case}");
+            } else {
+                assert_eq!((said.0, said.1["error"].clone()), (StatusCode::CONFLICT, json!("keys changed")), "{case}");
+                assert_eq!(shield_row(&s, &a, &b).await, Some(true), "{case}");
+                assert_eq!(notices(&s, &a, &b, "shield_off").await, 0, "{case}");
+            }
+            gone(&s, &[&a, &b]).await;
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn an_accept_sees_a_key_reset_or_changed_before_it_has_the_locks() {
+            for moved in [Moved::TheirsGone, Moved::MineGone, Moved::TheirsNew, Moved::MineNew] {
+                key_moves_before_the_lock(true, None, true, moved).await;
+            }
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn one_side_turning_it_on_or_off_sees_a_key_reset_or_changed_before_it_has_the_locks() {
+            for moved in [Moved::TheirsGone, Moved::MineGone, Moved::TheirsNew, Moved::MineNew] {
+                key_moves_before_the_lock(false, None, true, moved).await;
+                key_moves_before_the_lock(false, Some(true), false, moved).await;
+            }
+        }
+
+        async fn reset_waits_for_it_to_turn_on(optin: bool, by_accepter: bool) {
+            let flags: &[&str] = if optin { &ALL } else { &ALL[..2] };
+            let s = crate::test_state(test_db().await, config(flags, "")).await;
+            let (watch, other) = (test_db().await, crate::test_state(test_db().await, config(&ALL, "")).await);
+            let a = person(&s, "r", true).await;
+            let b = person(&s, "s", true).await;
+            befriend(&s, &a, &b).await;
+            if optin {
+                ask(&s.db, a.who.id, b.who.id).await.unwrap();
+            }
+            let mut held = watch.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *held).await.unwrap();
+            sqlx::query("INSERT INTO dm_shield (a, b, enabled) VALUES (LEAST($1, $2), GREATEST($1, $2), false)").bind(a.who.id).bind(b.who.id).execute(&mut *held).await.unwrap();
+            let (said, reset, ()) = tokio::join!(
+                flip(&s, &b, &a, true),
+                async {
+                    until_waiting_on(&watch, holder).await;
+                    reset_of(&other, if by_accepter { &b } else { &a }).await
+                },
+                async {
+                    until_waiting_on(&watch, holder).await;
+                    let turning: i32 = sqlx::query_scalar("SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))").bind(holder).fetch_one(&watch).await.unwrap();
+                    until_waiting_on(&watch, turning).await;
+                    let mut sends = watch.begin().await.unwrap();
+                    sqlx::query("SET LOCAL lock_timeout = '1s'").execute(&mut *sends).await.unwrap();
+                    for (from, to) in [(&a, &b), (&b, &a)] {
+                        sqlx::query("INSERT INTO dms (from_id, to_id, text) VALUES ($1, $2, 'hi')").bind(from.who.id).bind(to.who.id).execute(&mut *sends).await.expect("a send does not wait");
+                    }
+                    sends.commit().await.unwrap();
+                    held.rollback().await.unwrap();
+                }
+            );
+            assert_eq!((said.0, said.1["on"].clone()), (StatusCode::OK, json!(true)));
+            assert_eq!(reset, StatusCode::NO_CONTENT);
+            assert_eq!(shield_row(&s, &a, &b).await, Some(false), "the reset waited and turned it off");
+            assert_eq!((notices(&s, &a, &b, "shield_on").await, notices(&s, &a, &b, "shield_off").await), (1, 1));
+            gone(&s, &[&a, &b]).await;
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_reset_during_a_turn_on_waits_and_turns_it_off_while_sends_go_through() {
+            for optin in [true, false] {
+                for by_accepter in [true, false] {
+                    reset_waits_for_it_to_turn_on(optin, by_accepter).await;
+                }
+            }
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn turning_it_on_never_holds_one_person_while_it_waits_for_the_other() {
+            for busy_first in [true, false] {
+                let s = crate::test_state(test_db().await, config(&ALL, "")).await;
+                let watch = test_db().await;
+                let a = person(&s, "t", true).await;
+                let b = person(&s, "u", true).await;
+                befriend(&s, &a, &b).await;
+                ask(&s.db, a.who.id, b.who.id).await.unwrap();
+                let (low, high) = if a.who.id < b.who.id { (&a, &b) } else { (&b, &a) };
+                let (busy, idle) = if busy_first { (low, high) } else { (high, low) };
+                let mut held = watch.begin().await.unwrap();
+                let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(busy.who.id).fetch_one(&mut *held).await.unwrap();
+                let (said, ()) = tokio::join!(flip(&s, &b, &a, true), async {
+                    until_waiting_on(&watch, holder).await;
+                    let renaming: Result<i32, sqlx::Error> = sqlx::query_scalar("SELECT 1 FROM users WHERE id = $1 FOR UPDATE NOWAIT").bind(idle.who.id).fetch_one(&watch).await;
+                    held.rollback().await.unwrap();
+                    renaming.expect("the other person is not held");
+                });
+                assert_eq!((said.0, said.1["on"].clone()), (StatusCode::OK, json!(true)));
+                assert_eq!(shield_row(&s, &a, &b).await, Some(true));
+                gone(&s, &[&a, &b]).await;
+            }
         }
 
         #[tokio::test]

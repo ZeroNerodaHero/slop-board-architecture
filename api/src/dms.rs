@@ -1080,7 +1080,7 @@ pub(crate) async fn friend_of(s: &AppState, me: &Account, name: String) -> Resul
     Ok(other)
 }
 
-fn checked_env(raw: &Value, me: Uuid, other: Uuid, mine: &(Vec<u8>, Vec<u8>, Vec<u8>), theirs: &(Vec<u8>, Vec<u8>, Vec<u8>)) -> Result<Option<[u8; 16]>, ApiError> {
+fn checked_env(raw: &Value, me: Uuid, other: Uuid, mine: &shield::CurrentKey, theirs: &shield::CurrentKey) -> Result<Option<[u8; 16]>, ApiError> {
     match shield::check_env(raw, me, other, &mine.0, &theirs.0, &mine.2) {
         Ok(mid) => Ok(Some(mid)),
         Err(shield::EnvRefusal::KeysChanged) => Ok(None),
@@ -1136,16 +1136,31 @@ async fn send_sealed(s: &AppState, me: Account, name: String, body: TextBody, sa
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "from": me.name, "to": other.name, "text": "", "at": at, "images": [], "reply": null, "sealed": env }))))
 }
 
+async fn keys_to_turn(db: &PgPool, me: Uuid, other: Uuid) -> Result<Result<shield::PairKeys, (StatusCode, Json<Value>)>, ApiError> {
+    let Some(mine) = shield::current_key(db, me).await? else {
+        return Err(ApiError::new(StatusCode::CONFLICT, "set up private messaging first"));
+    };
+    let Some(theirs) = shield::current_key(db, other).await? else {
+        return Ok(Err((StatusCode::CONFLICT, Json(json!({ "error": "they haven't set up private messaging", "nudge": true })))));
+    };
+    Ok(Ok(shield::PairKeys { mine, theirs }))
+}
+
+async fn keys_moved(db: &PgPool, me: Uuid, other: Uuid) -> Result<(StatusCode, Json<Value>), ApiError> {
+    match keys_to_turn(db, me, other).await? {
+        Ok(_) => shield::keys_changed(db, me, other).await,
+        Err(missing) => Ok(missing),
+    }
+}
+
 pub(crate) async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Json<ShieldBody>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
     let me = shield::gate(&s, me, s.shield.dms)?;
     let Json(body) = body?;
     let other = friend_of(&s, &me, name).await?;
     crate::auth::limit(&s, &format!("rl:dmshield:{}", me.id), HOUR_SECS, DMSHIELD_PER_HOUR, "too many shield changes").await?;
-    let Some(mine) = shield::current_key(&s.db, me.id).await? else {
-        return Err(ApiError::new(StatusCode::CONFLICT, "set up private messaging first"));
-    };
-    let Some(theirs) = shield::current_key(&s.db, other.id).await? else {
-        return Ok((StatusCode::CONFLICT, Json(json!({ "error": "they haven't set up private messaging", "nudge": true }))));
+    let keys = match keys_to_turn(&s.db, me.id, other.id).await? {
+        Ok(keys) => keys,
+        Err(missing) => return Ok(missing),
     };
     let optin = shield_optin::on_for(&s, &me);
     if optin && !body.on {
@@ -1155,21 +1170,23 @@ pub(crate) async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(m
     if now["on"] == body.on {
         return Ok((StatusCode::OK, Json(now)));
     }
-    let Some(mid) = checked_env(&body.sealed, me.id, other.id, &mine, &theirs)? else {
+    let Some(mid) = checked_env(&body.sealed, me.id, other.id, &keys.mine, &keys.theirs)? else {
         return shield::keys_changed(&s.db, me.id, other.id).await;
     };
     let notice = if body.on { "shield_on" } else { "shield_off" };
     let (id, at) = if optin {
-        match shield_optin::accept(&s.db, me.id, other.id, &body.sealed, &mid).await? {
+        match shield_optin::accept(&s.db, me.id, other.id, &keys, &body.sealed, &mid).await? {
             shield_optin::Accepted::On { id, at } => (id, at),
             shield_optin::Accepted::Already { by, at, id } => return Ok((StatusCode::OK, Json(json!({ "on": true, "by": by, "at": at, "id": id })))),
             shield_optin::Accepted::AskFirst => return Ok((StatusCode::CONFLICT, Json(json!({ "error": shield_optin::ASK_FIRST, "code": "ask_first" })))),
             shield_optin::Accepted::Yours => return Ok((StatusCode::CONFLICT, Json(json!({ "error": shield_optin::WAITING, "code": "yours" })))),
+            shield_optin::Accepted::KeysMoved => return keys_moved(&s.db, me.id, other.id).await,
         }
     } else {
-        match flip(&s.db, me.id, other.id, body.on, &body.sealed, &mid).await? {
-            Some(done) => done,
-            None => return Ok((StatusCode::OK, Json(shield_now(&s.db, me.id, other.id).await?))),
+        match flip(&s.db, me.id, other.id, body.on, &keys, &body.sealed, &mid).await? {
+            Flipped::Done(id, at) => (id, at),
+            Flipped::Already => return Ok((StatusCode::OK, Json(shield_now(&s.db, me.id, other.id).await?))),
+            Flipped::KeysMoved => return keys_moved(&s.db, me.id, other.id).await,
         }
     };
     mark_read(&s.db, me.id, other.id, id).await?;
@@ -1204,9 +1221,14 @@ pub(crate) async fn shield_off(State(s): State<AppState>, Name(name): Name, Me(m
     let Some(mid) = checked_env(&body.sealed, me.id, other.id, &mine, &theirs)? else {
         return shield::keys_changed(&s.db, me.id, other.id).await;
     };
-    let Some((id, at)) = flip(&s.db, me.id, other.id, false, &body.sealed, &mid).await? else {
-        let (_, by, at) = shield_of(&s.db, me.id, other.id).await?;
-        return already(by, at);
+    let keys = shield::PairKeys { mine, theirs };
+    let (id, at) = match flip(&s.db, me.id, other.id, false, &keys, &body.sealed, &mid).await? {
+        Flipped::Done(id, at) => (id, at),
+        Flipped::Already => {
+            let (_, by, at) = shield_of(&s.db, me.id, other.id).await?;
+            return already(by, at);
+        }
+        Flipped::KeysMoved => return shield::keys_changed(&s.db, me.id, other.id).await,
     };
     mark_read(&s.db, me.id, other.id, id).await?;
     let mut r = s.redis.clone();
@@ -1231,16 +1253,32 @@ async fn shield_now(db: &PgPool, me: Uuid, other: Uuid) -> Result<Value, sqlx::E
     })
 }
 
-async fn flip(db: &PgPool, me: Uuid, other: Uuid, on: bool, env: &Value, mid: &[u8]) -> Result<Option<(i64, i64)>, ApiError> {
+enum Flipped {
+    Done(i64, i64),
+    Already,
+    KeysMoved,
+}
+
+async fn flip(db: &PgPool, me: Uuid, other: Uuid, on: bool, keys: &shield::PairKeys, env: &Value, mid: &[u8]) -> Result<Flipped, ApiError> {
     let notice = if on { "shield_on" } else { "shield_off" };
     let mut tx = db.begin().await?;
+    lock_pair(&mut tx, me, other).await?;
+    shield::hold_pair_keys(&mut tx, me, other).await?;
+    if shield_of(&mut *tx, me, other).await?.0 == on {
+        tx.rollback().await?;
+        return Ok(Flipped::Already);
+    }
+    if !shield::still_current(&mut tx, me, other, keys).await? {
+        tx.rollback().await?;
+        return Ok(Flipped::KeysMoved);
+    }
     let (id, at) = insert_sealed(&mut *tx, me, other, env, mid, Some(notice)).await?;
     if !upsert_shield(&mut *tx, me, other, on, id).await? {
         tx.rollback().await?;
-        return Ok(None);
+        return Ok(Flipped::Already);
     }
     tx.commit().await?;
-    Ok(Some((id, at)))
+    Ok(Flipped::Done(id, at))
 }
 
 pub(crate) async fn upsert_shield<'e, E: sqlx::PgExecutor<'e>>(ex: E, me: Uuid, other: Uuid, on: bool, control: i64) -> Result<bool, sqlx::Error> {

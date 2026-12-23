@@ -429,8 +429,33 @@ fn plan_put<'a>(account: Uuid, current: Option<&'a KeyRow>, body: &KeyBody, now_
 
 const KEY_COLUMNS: &str = "k.user_id, u.name, k.kid, k.x25519, k.ed25519, k.binding_sig, k.created_ms";
 
-pub(crate) async fn current_key(db: &PgPool, user: Uuid) -> Result<Option<(Vec<u8>, Vec<u8>, Vec<u8>)>, sqlx::Error> {
+pub(crate) type CurrentKey = (Vec<u8>, Vec<u8>, Vec<u8>);
+
+pub(crate) struct PairKeys {
+    pub(crate) mine: CurrentKey,
+    pub(crate) theirs: CurrentKey,
+}
+
+pub(crate) async fn current_key<'e, E: sqlx::PgExecutor<'e>>(db: E, user: Uuid) -> Result<Option<CurrentKey>, sqlx::Error> {
     sqlx::query_as("SELECT kid, x25519, ed25519 FROM shield_keys WHERE user_id = $1").bind(user).fetch_optional(db).await
+}
+
+pub(crate) async fn hold_pair_keys(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, a: Uuid, b: Uuid) -> Result<(), sqlx::Error> {
+    let (mut first, mut second) = if a < b { (a, b) } else { (b, a) };
+    loop {
+        let mut both = sqlx::Acquire::begin(&mut **tx).await?;
+        let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM users WHERE id = $1 FOR SHARE").bind(first).fetch_optional(&mut *both).await?;
+        let free: Option<i32> = sqlx::query_scalar("SELECT 1 FROM users WHERE id = $1 FOR SHARE SKIP LOCKED").bind(second).fetch_optional(&mut *both).await?;
+        if there.is_none() || free.is_some() {
+            return both.commit().await;
+        }
+        both.rollback().await?;
+        std::mem::swap(&mut first, &mut second);
+    }
+}
+
+pub(crate) async fn still_current(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, me: Uuid, other: Uuid, keys: &PairKeys) -> Result<bool, sqlx::Error> {
+    Ok(current_key(&mut **tx, me).await?.as_ref() == Some(&keys.mine) && current_key(&mut **tx, other).await?.as_ref() == Some(&keys.theirs))
 }
 
 async fn key_of(db: &PgPool, user: Uuid) -> Result<Option<KeyRow>, sqlx::Error> {
