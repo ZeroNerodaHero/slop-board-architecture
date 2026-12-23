@@ -2,7 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router-dom';
 
-import { loadMe } from '@/infra/atoms/auth-atoms';
+import { askOnReturn, loadMe } from '@/infra/atoms/auth-atoms';
 import { followLogin } from '@/infra/atoms/profile-atoms';
 import { applyStoredShape, applyStoredTextSize, applyStoredTheme } from '@/infra/atoms/settings-atoms';
 import { installChunkReload } from '@/infra/chunk-reload';
@@ -34,6 +34,8 @@ installChunkReload();
 followLogin();
 
 void loadMe();
+
+askOnReturn();
 
 startEvents();
 

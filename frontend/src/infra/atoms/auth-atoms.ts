@@ -39,7 +39,73 @@ declare global {
   }
 }
 
+const ASK_TRIES = 10;
+const ASK_GAP_MS = 2_000;
+const MISSES_ON_RETURN = 3;
+const LONGEST_REFUSAL_S = 3600;
+
+let misses = 0;
+let notBefore = 0;
+let nextAsk: { at: number; timer: ReturnType<typeof setTimeout> } | null = null;
+
+function dropNextAsk() {
+  clearTimeout(nextAsk?.timer);
+  nextAsk = null;
+}
+
+function askAt(at: number) {
+  if (nextAsk && nextAsk.at <= at) return;
+  dropNextAsk();
+  const ask = () => {
+    nextAsk = null;
+    void loadMe();
+  };
+  nextAsk = { at, timer: setTimeout(ask, Math.max(0, at - Date.now())) };
+}
+
+function forgetMisses() {
+  dropNextAsk();
+  misses = 0;
+}
+
+const mayRecover = (err: unknown): boolean => !(err instanceof ApiError) || err.status === 429 || err.status >= 500;
+
+function refusedForMs(err: unknown): number {
+  const data = err instanceof ApiError ? err.data : null;
+  const secs = data && typeof data === 'object' && 'retry_after' in data ? Number(data.retry_after) : 0;
+  return secs > 0 ? Math.min(secs, LONGEST_REFUSAL_S) * 1000 : 0;
+}
+
+function missed(err: unknown) {
+  if (!mayRecover(err)) {
+    forgetMisses();
+    return;
+  }
+  misses += 1;
+  const refused = refusedForMs(err);
+  notBefore = Date.now() + Math.max(ASK_GAP_MS, refused);
+  if (misses < ASK_TRIES) askAt(Date.now() + refused + retryDelay(misses, Math.random));
+}
+
+export function askOnReturn() {
+  const returned = () => {
+    if (misses === 0 || document.visibilityState !== 'visible') return;
+    misses = Math.min(misses, MISSES_ON_RETURN);
+    if (!asked) askAt(Math.max(Date.now(), notBefore));
+  };
+  for (const type of ['online', 'focus', 'pageshow']) window.addEventListener(type, returned);
+  document.addEventListener('visibilitychange', returned);
+}
+
+const nameBack = new Set<() => void>();
+
+export function onNameBack(run: () => void): () => void {
+  nameBack.add(run);
+  return () => nameBack.delete(run);
+}
+
 function askMe(): Promise<MeInfo> {
+  if (misses > 0) return api.meAgain(WHO_WAIT_MS);
   const boot = window.__bootMe;
   delete window.__bootMe;
   return boot && !loginChangedSince(performance.timeOrigin) ? api.meAsked(boot) : api.me();
@@ -47,18 +113,30 @@ function askMe(): Promise<MeInfo> {
 
 export function loadMe(): Promise<void> {
   if (!asked) {
+    dropNextAsk();
     const from = turn;
-    asked = askMe()
+    const login = lastLogin();
+    const mine: Promise<void> = askMe()
       .then((r) => {
-        if (from !== turn) return;
+        const known = store.get(meAtom);
+        if (from !== turn || (asked !== mine && known !== undefined)) return;
+        if (known === null && login !== lastLogin()) {
+          asked = null;
+          return loadMe();
+        }
+        const back = misses > 0 && r.name !== null;
         setMeInfo(r);
         store.set(meAtom, r.name);
+        forgetMisses();
+        if (back) for (const run of nameBack) run();
       })
-      .catch(() => {
-        if (from !== turn) return;
+      .catch((err: unknown) => {
+        if (from !== turn || asked !== mine) return;
         store.set(meAtom, null);
         asked = null;
+        missed(err);
       });
+    asked = mine;
   }
   return asked;
 }
@@ -66,6 +144,7 @@ export function loadMe(): Promise<void> {
 function clearMe(name: null | undefined) {
   turn += 1;
   asked = null;
+  forgetMisses();
   store.set(meAtom, name);
   store.set(myIdAtom, null);
   store.set(renamedAtAtom, null);
@@ -197,6 +276,7 @@ export function newLogin(): Promise<void> {
 function signedIn(name: string) {
   tellLogin('in');
   turn += 1;
+  forgetMisses();
   store.set(meAtom, name);
   store.set(viewerUnsureAtom, false);
   void fillMeInfo();
