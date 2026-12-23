@@ -3,6 +3,11 @@ import { atom } from 'jotai';
 import type { Attached } from '@/infra/chat-attach';
 import { store } from '@/infra/store';
 
+export interface Way {
+  open: boolean;
+  fixed: boolean;
+}
+
 export interface FailedLine<Reply = unknown> extends Attached {
   turn: number;
   who: string;
@@ -11,9 +16,10 @@ export interface FailedLine<Reply = unknown> extends Attached {
   text: string;
   reply: Reply | null;
   after?: string | null;
+  way?: Way;
 }
 
-export type BoxedLine = Pick<FailedLine, 'turn' | 'who' | 'place' | 'key' | 'after'>;
+export type BoxedLine = Pick<FailedLine, 'turn' | 'who' | 'place' | 'key' | 'after' | 'way'>;
 
 export const BOX_REST_MS = 700;
 

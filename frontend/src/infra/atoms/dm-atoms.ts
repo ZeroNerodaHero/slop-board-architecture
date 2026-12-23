@@ -22,7 +22,7 @@ import { eventsSteady, onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
 import { MOBILE_QUERY } from '@/infra/mobile';
 import { sizesOf } from '@/infra/picture-size';
-import { type FailedLine, firstName, moveFailed } from '@/infra/failed-lines';
+import { type FailedLine, firstName, moveFailed, type Way } from '@/infra/failed-lines';
 import { holdsKey, letGo, NO_DRAFT_KEPT_MS, type SendKey, sendKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { applyReaction, type Reaction, reacted, reactionsOf, redoReaction } from '@/shared-components/reaction-list';
@@ -636,6 +636,11 @@ function knownRoute(name: string, media: boolean): Route | null {
   return routeWhen(on, media);
 }
 
+export function dmPress(name: string, media: boolean): Way {
+  const route = knownRoute(name, media);
+  return { open: route === 'plain' || route === 'unsealed', fixed: false };
+}
+
 async function learnOn(name: string, over: () => boolean): Promise<boolean> {
   while (!over()) {
     const known = knownOn(name);
@@ -694,7 +699,11 @@ function holdLocked(name: string): string {
 
 type Boxed = Attached & { text: string; reply: DmLine | null };
 
-export const dmHolds = (name: string, who: string, box: Boxed, key: string): boolean => ROUTES.some((route) => holdsKey(dmPlace(name), dmSign(name, who, box, route), key));
+export function dmHeldAs(name: string, who: string, box: Boxed, key: string): unknown[] | null {
+  return ROUTES.map((route) => dmSign(name, who, box, route)).find((sign) => holdsKey(dmPlace(name), sign, key)) ?? null;
+}
+
+export const dmBackAs = (name: string, line: Boxed & Pick<FailedLine, 'who' | 'way'>): unknown[] => dmSign(name, line.who, line, line.way?.fixed && !line.way.open ? 'sealed' : undefined);
 
 export function dmSign(name: string, who: string, { text, reply, ...taken }: Boxed, route = routeOf(name, anyAttached({ ...taken, voice: taken.voice ?? null }))): unknown[] {
   return [firstName(who), route, trimBlankLines(text), idsOf(taken.pictures), reply?.id ?? null, taken.video?.video?.id ?? null, taken.voice?.audio?.id ?? null, sealedParts(taken)];
@@ -722,7 +731,8 @@ export async function sendDm(
   video: string | null = null,
   audio: string | null = null,
   parts: SealedParts | null = null,
-  keyFor: (what: unknown) => SendKey = (what) => boxKey(name, what)
+  keyFor: (what: unknown) => SendKey = (what) => boxKey(name, what),
+  pressed?: Way
 ): Promise<string | null> {
   const text = trimBlankLines(raw);
   const me = store.get(meAtom);
@@ -732,22 +742,29 @@ export async function sendDm(
   const sealedMedia = !!parts && (parts.images.length > 0 || !!parts.video || !!parts.audio);
   if (!text && !plainMedia && !sealedMedia) return 'nothing to say';
   const media = plainMedia || sealedMedia;
+  const way = pressed ?? dmPress(name, media);
+  const held = (as: Route, words: () => string): string => {
+    keyFor([signer, as, text, images, reply, video, audio, parts]).lost();
+    return words();
+  };
   let route = knownRoute(name, media);
+  const known = route !== null;
   if (!route) {
-    const held = (words: () => string): string => {
-      keyFor([signer, routeOf(name, media), text, images, reply, video, audio, parts]).lost();
-      return words();
-    };
     try {
       route = await learnRoute(name, media);
     } catch (err) {
-      return store.get(accountAtom) === account ? held(() => refusedBy(err)) : NOT_LOADED;
+      return store.get(accountAtom) === account ? held(routeOf(name, media), () => refusedBy(err)) : NOT_LOADED;
     }
     if (store.get(accountAtom) !== account) return NOT_LOADED;
-    if (route === 'unsealed') return held(() => holdLocked(name));
+  }
+  if (route === 'unsealed' && !(known && way.open)) {
+    const as = way.fixed && way.open ? route : 'sealed';
+    Object.assign(way, { open: false, fixed: true });
+    return held(as, () => holdLocked(name));
   }
   if (route === 'refuse') return refused(NO_MEDIA);
   if (route === 'sealed' ? plainMedia : sealedMedia) return refused(RESEND);
+  if (!way.fixed) Object.assign(way, { open: route !== 'sealed', fixed: true });
   const sending = keyFor([signer, route, text, images, reply, video, audio, parts]);
   const as = store.get(meAtom) ?? '';
   if (route === 'sealed') {

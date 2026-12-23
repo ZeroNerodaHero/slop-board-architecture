@@ -20,6 +20,7 @@ registerHooks({
   },
   load(url, context, next) {
     if (url.endsWith('/shield/dm-crypto.ts')) return { format: 'module', source: 'export const sendSealed = (...asked) => globalThis.sealed(...asked); export const forgetKeys = () => undefined', shortCircuit: true }
+    if (url.endsWith('/shield/media.ts')) return { format: 'module', source: 'const seal = () => new Promise((done) => globalThis.seals.push(done)); export const sealPicture = seal; export const sealVideo = seal; export const sealVoice = seal', shortCircuit: true }
     if (!url.endsWith('.tsx')) return next(url, context)
     const probe = Object.entries(PROBES).find(([name]) => url.endsWith(name))?.[1]
     if (probe) return { format: 'module', source: probe, shortCircuit: true }
@@ -107,16 +108,22 @@ Object.assign(globalThis, {
 
 const keys: (string | null)[] = []
 const peers: string[] = []
-const bodies: { text?: string; images?: string[]; audio?: string; reply?: number }[] = []
+const bodies: { kind?: string; text?: string; images?: string[]; audio?: string; reply?: number }[] = []
 const spoken: { id: number; from: string; text: string }[] = []
 let lost = false
 let hold: Promise<void> | null = null
 let load: Promise<void> | null = null
 let away = false
+const secret = new Set<string>()
+const SHIELD = { on: true, by: 'bob', at: 50 }
+const KEYS = { me: { user_id: 'ann', kid: 'a' }, them: { user_id: 'bob', kid: 'b' } }
 globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
   if (init.method !== 'POST') await load
   if (away && init.method !== 'POST') throw new TypeError('Failed to fetch')
-  if (init.method !== 'POST' || !String(input).startsWith('/api/dm/')) return Response.json({ lines: spoken.map((one) => ({ to: 'bob', at: 1, images: [], reply: null, ...one })) })
+  if (init.method !== 'POST' || !String(input).startsWith('/api/dm/')) {
+    const peer = String(input).split('?')[0]!.split('/').at(-1)!
+    return Response.json({ ...(secret.has(peer) ? { shield: SHIELD, keys: KEYS } : {}), lines: spoken.map((one) => ({ to: 'bob', at: 1, images: [], reply: null, ...one })) })
+  }
   keys.push(new Headers(init.headers).get('idempotency-key'))
   bodies.push(JSON.parse(String(init.body)))
   peers.push(String(input).split('/').at(-1)!)
@@ -146,11 +153,16 @@ Object.assign(globalThis, {
 })
 
 const sealedKeys: string[] = []
+const sealedOut: unknown[][] = []
+const seals: ((what: unknown) => void)[] = []
 Object.assign(globalThis, {
-  sealed: async (_name: string, _text: string, _reply: number | null, _parts: unknown, key: string) => {
+  seals,
+  sealed: async (name: string, text: string, reply: number | null, _parts: unknown, key: string) => {
+    sealedOut.push([name, text, reply, key])
     keys.push(key)
     sealedKeys.push(key)
     await hold
+    if (lost) showDmNotice('lost')
     return lost ? 'lost' : null
   }
 })
@@ -163,10 +175,11 @@ const { createRoot } = await import('react-dom/client')
 const { MemoryRouter } = await import('react-router-dom')
 const { FriendChat } = await import('../src/shared-components/FriendChat.tsx')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { append, closeAllDms, dmActiveAtom, dmAttach, dmMovedAtom, dmNoticeAtom, openDm, patchShield, selectDm } = await import('../src/infra/atoms/dm-atoms.ts')
-const { keepFailed } = await import('../src/infra/failed-lines.ts')
+const { append, closeAllDms, dmActiveAtom, dmAttach, dmMovedAtom, dmNoticeAtom, dmPromptAtom, dmThreadsAtom, openDm, patchShield, selectDm, showDmNotice } = await import('../src/infra/atoms/dm-atoms.ts')
+const { failedLinesAtom, keepFailed } = await import('../src/infra/failed-lines.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
+const { shieldConfigAtom, shieldStateAtom, unlockSheetAtom } = await import('../src/infra/atoms/shield-state.ts')
 
 const until = async (done: () => boolean) => {
   for (let i = 0; i < 300 && !done(); i += 1) await new Promise((next) => setTimeout(next, 10))
@@ -1336,3 +1349,300 @@ test('trying again in the chat on screen submits its box', async () => {
   assert.equal(box().value, '')
   await drained()
 })
+
+const FROM = ['the same chat', 'another chat'] as const
+type From = (typeof FROM)[number]
+const turn = (state: 'ready' | 'locked' | 'off' | 'unsupported' | 'hidden') => flushSync(() => store.set(shieldStateAtom, state))
+const shieldBob = (on = true) =>
+  flushSync(() => {
+    if (on) secret.add('bob')
+    else secret.delete('bob')
+    const threads = store.get(dmThreadsAtom)
+    store.set(dmThreadsAtom, { ...threads, bob: { ...threads.bob!, shield: on ? SHIELD : { ...SHIELD, on: false }, keys: KEYS as never } })
+  })
+async function shielded(state: 'ready' | 'locked' | 'off' | 'unsupported') {
+  as('ann')
+  flushSync(() => store.set(shieldConfigAtom, { enabled: { keys: true, dms: true, media: true, link: true }, allowed: true } as never))
+  turn(state)
+  await until(() => !!store.get(dmThreadsAtom).bob?.loaded)
+  shieldBob()
+  for (const list of [keys, bodies, peers, sealedKeys, sealedOut, seals]) list.length = 0
+  flushSync(() => {
+    store.set(dmPromptAtom, {})
+    store.set(unlockSheetAtom, false)
+    store.set(dmNoticeAtom, null)
+  })
+}
+async function unshielded() {
+  goTo('cat')
+  type('')
+  goTo('bob')
+  shieldBob(false)
+  flushSync(() => store.set(unlockSheetAtom, false))
+  await drained()
+  turn('hidden')
+}
+async function failsSealed(text: string) {
+  type(text)
+  lost = true
+  await press()
+  lost = false
+  assert.equal(sealedKeys.length, 1)
+}
+const lookFrom = (from: From) => {
+  if (from === 'the same chat') return
+  goTo('cat')
+  type('for cat')
+}
+const stays = (text: string, prompt = 'unlock') => {
+  assert.deepEqual(bodies, [])
+  assert.equal(store.get(dmNoticeAtom)?.words, 'unlock private messages first')
+  assert.equal(store.get(dmPromptAtom).bob, prompt)
+  assert.equal(store.get(unlockSheetAtom), prompt === 'unlock')
+  goTo('bob')
+  assert.equal(box().value, text)
+}
+const held = async () => {
+  await until(() => store.get(dmNoticeAtom)?.words === 'unlock private messages first' && !!store.get(dmNoticeAtom)?.retry)
+}
+const bobsAside = () => store.get(failedLinesAtom).flatMap((line) => (line.who === 'ann' && line.place === 'dm:bob' ? [[line.text, line.key]] : []))
+const freshNotice = () => flushSync(() => store.set(dmNoticeAtom, null))
+const seat = (from: From) => {
+  if (from === 'another chat') assert.equal(box().value, 'for cat')
+  goTo('bob')
+  assert.equal(box().value, '')
+}
+
+for (const from of FROM) {
+  for (const state of ['locked', 'off'] as const) {
+    test(`trying again from ${from} keeps a direct message that waited (${state})`, async () => {
+      await shielded(state)
+      flushSync(() => store.set(dmThreadsAtom, {}))
+      type('held words')
+      submit()
+      await held()
+      assert.equal(keys.length, 0)
+      let retry = sayRetry()
+      lookFrom(from)
+      for (let i = 0; i < 2; i += 1) {
+        freshNotice()
+        flushSync(() => store.set(unlockSheetAtom, false))
+        tryAgain(retry)
+        await held()
+        retry = sayRetry()
+      }
+      stays('held words', state === 'off' ? 'setup' : 'unlock')
+      lookFrom(from)
+      turn('ready')
+      tryAgain(retry)
+      tryAgain(retry)
+      await until(() => sealedOut.length > 0)
+      await rest(50)
+      assert.deepEqual(sealedOut.map(([name, text]) => [name, text]), [['bob', 'held words']])
+      assert.deepEqual(bodies, [])
+      seat(from)
+      await unshielded()
+    })
+  }
+
+  test(`trying again from ${from} keeps to how the direct message was first sent`, async () => {
+    await shielded('ready')
+    await failsSealed('first words')
+    const retry = sayRetry()
+    lookFrom(from)
+    turn('locked')
+    freshNotice()
+    tryAgain(retry)
+    await held()
+    const again = sayRetry()
+    stays('first words')
+    lookFrom(from)
+    turn('ready')
+    tryAgain(again)
+    await until(() => sealedOut.length === 2)
+    await rest(50)
+    assert.equal(sealedOut.length, 2)
+    assert.equal(sealedKeys[1], sealedKeys[0])
+    assert.deepEqual(bodies, [])
+    seat(from)
+    await unshielded()
+  })
+
+  test(`trying again from ${from} keeps to how a direct message set aside was first sent`, async () => {
+    await shielded('ready')
+    const reply = { id: 77, from: 'bob', text: 'a question', at: 1, images: [], reply: null }
+    flushSync(() => keepFailed({ turn: 0, who: 'ann', place: 'dm:bob', key: 'own-key', text: 'an answer', reply, pictures: [], video: null }))
+    await until(() => box().value === 'an answer')
+    const answer = holdNext()
+    submit()
+    await until(() => keys.length === 1)
+    type('next words')
+    await answer(true)
+    hold = null
+    const retry = sayRetry()
+    assert.deepEqual(bobsAside(), [['an answer', 'own-key']])
+    lookFrom(from)
+    turn('locked')
+    freshNotice()
+    tryAgain(retry)
+    await held()
+    const again = sayRetry()
+    stays('next words')
+    assert.deepEqual(bobsAside(), [['an answer', 'own-key']])
+    lookFrom(from)
+    turn('ready')
+    tryAgain(again)
+    await until(() => sealedOut.length === 2)
+    await rest(50)
+    assert.deepEqual(sealedOut, [
+      ['bob', 'an answer', 77, 'own-key'],
+      ['bob', 'an answer', 77, 'own-key']
+    ])
+    assert.deepEqual(bodies, [])
+    goTo('bob')
+    assert.equal(box().value, 'next words')
+    await unshielded()
+  })
+
+  test(`trying again from ${from} keeps to how the direct message was pressed`, async () => {
+    await shielded('locked')
+    type('on purpose')
+    lost = true
+    await press()
+    lost = false
+    const retry = sayRetry()
+    lookFrom(from)
+    tryAgain(retry)
+    await until(() => keys.length === 2)
+    await rest(50)
+    assert.deepEqual(bodies.map((body) => [body.text, body.kind]), [
+      ['on purpose', 'plain'],
+      ['on purpose', 'plain']
+    ])
+    assert.equal(keys[1], keys[0])
+    assert.deepEqual(sealedOut, [])
+    seat(from)
+    await unshielded()
+  })
+
+  test(`trying again from ${from} sends an ordinary direct message as its chat is now`, async () => {
+    await shielded('locked')
+    shieldBob(false)
+    type('ordinary')
+    lost = true
+    await press()
+    lost = false
+    const retry = sayRetry()
+    lookFrom(from)
+    shieldBob()
+    tryAgain(retry)
+    await until(() => keys.length === 2)
+    await rest(50)
+    assert.deepEqual(bodies.map((body) => [body.text, body.kind]), [
+      ['ordinary', undefined],
+      ['ordinary', 'plain']
+    ])
+    seat(from)
+    await unshielded()
+  })
+
+  test(`trying again from ${from} keeps a direct message whose file was removed while it waited`, async () => {
+    await shielded('ready')
+    dmAttach('bob').addVoice(new Blob(['voice']), 1000)
+    type('only words')
+    await until(() => seals.length === 1)
+    submit()
+    await settle(20)
+    lookFrom(from)
+    turn('locked')
+    flushSync(() => dmAttach('bob').removeVoice())
+    seals[0]!({ sealed: 'voice' })
+    await held()
+    const retry = sayRetry()
+    freshNotice()
+    tryAgain(retry)
+    await held()
+    const again = sayRetry()
+    stays('only words')
+    lookFrom(from)
+    turn('ready')
+    tryAgain(again)
+    await until(() => sealedOut.length === 1)
+    await rest(50)
+    assert.deepEqual([sealedOut.length, bodies], [1, []])
+    seat(from)
+    await unshielded()
+  })
+}
+
+for (const state of ['locked', 'off', 'unsupported'] as const)
+  test(`pressing send works while ${state}`, async () => {
+    await shielded(state)
+    type('on purpose')
+    await press()
+    assert.deepEqual(bodies.map((body) => [body.text, body.kind]), [['on purpose', 'plain']])
+    assert.equal(box().value, '')
+    await unshielded()
+  })
+
+test('pressing send works for a direct message that waited', async () => {
+  await shielded('locked')
+  flushSync(() => store.set(dmThreadsAtom, {}))
+  type('held words')
+  submit()
+  await held()
+  await press()
+  assert.deepEqual(bodies.map((body) => [body.text, body.kind]), [['held words', 'plain']])
+  await unshielded()
+})
+
+for (const [what, friend, move] of [
+  [
+    'an account switch',
+    'bob',
+    async () => {
+      as('dan')
+      await rest(50)
+      as('ann')
+      await until(() => !!store.get(dmThreadsAtom).bob?.loaded)
+    }
+  ],
+  [
+    'its friend changed their name',
+    'bobby',
+    async () => {
+      secret.add('bobby')
+      flushSync(() => openDm(person('bobby')))
+      await until(() => !!store.get(dmThreadsAtom).bobby?.loaded)
+      flushSync(() => store.set(dmMovedAtom, { from: 'bob', to: 'bobby' }))
+    }
+  ]
+] as const)
+  for (const from of FROM)
+    test(`trying again from ${from} keeps to how the direct message was first sent after ${what}`, async () => {
+      await shielded('ready')
+      await failsSealed('first words')
+      const retry = sayRetry()
+      turn('locked')
+      await move()
+      await until(() => box().value === 'first words')
+      if (from === 'another chat') goTo('cat')
+      freshNotice()
+      tryAgain(retry)
+      await held()
+      const again = sayRetry()
+      assert.deepEqual(bodies, [])
+      assert.equal(store.get(dmPromptAtom)[friend], 'unlock')
+      turn('ready')
+      tryAgain(again)
+      await until(() => sealedOut.length === 2)
+      await rest(50)
+      assert.deepEqual(sealedOut.map(([name, text]) => [name, text]), [
+        ['bob', 'first words'],
+        [friend, 'first words']
+      ])
+      assert.equal(sealedKeys[1], sealedKeys[0])
+      assert.deepEqual(bodies, [])
+      secret.delete('bobby')
+      await unshielded()
+    })
