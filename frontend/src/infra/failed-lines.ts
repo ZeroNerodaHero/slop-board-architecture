@@ -31,7 +31,7 @@ export interface LeftVoice {
   peaks?: number[];
 }
 
-export const leftVoicesAtom = atom<(Seat & { voice: LeftVoice })[]>([]);
+export const leftVoicesAtom = atom<(Seat & { voice: LeftVoice | null })[]>([]);
 
 interface Move {
   from: string;
@@ -68,9 +68,19 @@ export const takeSeat = (who: string, place: string): Seat => ({ who, place, tur
 
 export const seatIs = (seat: Seat, who: string, place: string): boolean => followed(seat.who, seat.turn, renames) === who && followed(seat.place, seat.turn, moves) === place;
 
-export function leaveVoice({ who, place, turn }: Seat, { blob, durationMs, peaks }: LeftVoice) {
-  store.set(leftVoicesAtom, [...store.get(leftVoicesAtom), { who, place, turn, voice: { blob, durationMs, peaks } }]);
+export function leaveVoice(seat: Seat): (clip: LeftVoice | null) => void {
+  const waiting = { ...seat, voice: null };
+  store.set(leftVoicesAtom, [...store.get(leftVoicesAtom), waiting]);
+  return (clip) => {
+    const voice = clip && { blob: clip.blob, durationMs: clip.durationMs, peaks: clip.peaks };
+    store.set(
+      leftVoicesAtom,
+      store.get(leftVoicesAtom).flatMap((one) => (one !== waiting ? [one] : voice ? [{ ...seat, voice }] : []))
+    );
+  };
 }
+
+export const voiceWaits = (who: string, place: string): boolean => store.get(leftVoicesAtom).some((seat) => seatIs(seat, who, place));
 
 function lookAgain() {
   const left = store.get(leftVoicesAtom);
@@ -79,7 +89,7 @@ function lookAgain() {
 
 export function takeVoice(who: string, place: string): LeftVoice | null {
   const left = store.get(leftVoicesAtom);
-  const one = left.find((seat) => seatIs(seat, who, place));
+  const one = left.find((seat) => seat.voice && seatIs(seat, who, place));
   if (!one) return null;
   store.set(
     leftVoicesAtom,

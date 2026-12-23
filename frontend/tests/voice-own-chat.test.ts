@@ -74,6 +74,8 @@ page.createTextNode = () => ({ nodeType: 3, ownerDocument: page })
 const said: { to: string; text: unknown; audio: unknown; images: unknown }[] = []
 const letters: { to: string; text: unknown; audio: unknown; images: unknown }[] = []
 let ids = 0
+let holdSays = false
+const refuseHeld: (() => void)[] = []
 
 class Socket {
   readyState = 0
@@ -94,6 +96,10 @@ class Socket {
     if (frame.type === 'hello') this.hear({ type: 'ready', v: 1, beat: 25_000 })
     if (frame.type === 'sub') this.hear({ type: 'subbed', rev: frame.rev, topics: frame.topics, refused: [], evicted: [] })
     if (frame.type !== 'say') return
+    if (holdSays) {
+      refuseHeld.push(() => this.hear({ type: 'nack', rid: frame.rid, error: 'chat is busy, try again' }))
+      return
+    }
     said.push({ to: String(frame.topic).split('/').at(-1)!, text: frame.text, audio: frame.audio ?? null, images: frame.images ?? [] })
     this.hear({ type: 'ack', rid: frame.rid, id: `${++ids}-0` })
   }
@@ -221,7 +227,7 @@ const { ChatPanel } = await import('../src/shared-components/ChatPanel.tsx')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { closeAllDms, dmAttach, dmMovedAtom, dmPlace, hideDms, openDm, pickDm, selectDm, showDms } = await import('../src/infra/atoms/dm-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
-const { moveFailed, renameFailed } = await import('../src/infra/failed-lines.ts')
+const { keepFailed, moveFailed, nextTurn, renameFailed } = await import('../src/infra/failed-lines.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { startRt } = await import('../src/infra/rt/client.ts')
 const { store } = await import('../src/infra/store.ts')
@@ -280,7 +286,8 @@ store.set(meAtom, 'ann')
 startRt()
 
 beforeEach(() => {
-  for (const list of [said, letters, uploads, tracks, recorders]) list.length = 0
+  for (const list of [said, letters, uploads, tracks, recorders, refuseHeld]) list.length = 0
+  holdSays = false
   stopTakes = 5
   askTakes = 0
 })
@@ -550,5 +557,249 @@ test('pictures attached for one friend stay with that friend', async () => {
   assert.deepEqual(letters, [{ to: 'cat', text: 'hi', audio: null, images: [] }])
   assert.equal(dmAttach('ben').pictures().length, 1)
   dmAttach('ben').take()
+  await tidy()
+})
+
+type Room = ReturnType<typeof serverChat>
+const REST = 900
+const inBox = (room: Room) => ({ text: store.get(room.draftAtom), pictures: store.get(room.picturesAtom).length, voice: store.get(room.voiceAtom)?.audio?.id ?? null })
+const NOTHING = { text: '', pictures: 0, voice: null }
+
+async function failWhileRecording(text: string, words: string, voice?: string) {
+  holdSays = true
+  if (voice) {
+    await stopped(voice)
+    type(text)
+    press()
+    await until(() => uploads.length === 1)
+    uploads[0]!.finish(voice)
+  } else {
+    type(text)
+    press()
+  }
+  await until(() => refuseHeld.length === 1)
+  await stopped(words)
+  refuseHeld[0]!()
+  holdSays = false
+  await settle()
+}
+
+async function sendRecording(id: string) {
+  const [before, lines] = [uploads.length, said.length]
+  press()
+  await until(() => uploads.length === before + 1)
+  uploads[before]!.finish(id)
+  await until(() => said.length === lines + 1)
+  return said[lines]
+}
+
+for (const [what, voice] of [
+  ['words', undefined],
+  ['voice message', 'failed-voice']
+] as const) {
+  test(`a failed ${what} waits under a recording that was left and comes back after it`, async () => {
+    const { room, channel } = await group()
+    await failWhileRecording('failed', 'kept', voice)
+    channel('side')
+    await settle()
+    channel('general')
+    assert.deepEqual(inBox(room), NOTHING, 'the failed line slipped in under the recording')
+    await until(() => recorder().phase === 'stopped')
+    await settle(REST)
+    assert.deepEqual(inBox(room), NOTHING)
+    assert.deepEqual(await sendRecording('kept'), { to: 'general', text: '', audio: 'kept', images: [] })
+    await until(() => box().value === 'failed')
+    assert.deepEqual(inBox(room), { text: 'failed', pictures: 0, voice: voice ?? null })
+    type('')
+  })
+}
+
+test('a failed line comes back once the recording that was left is thrown away', async () => {
+  const { room, channel } = await group()
+  await failWhileRecording('failed', 'kept')
+  channel('side')
+  await settle()
+  channel('general')
+  await until(() => recorder().phase === 'stopped')
+  assert.deepEqual(inBox(room), NOTHING)
+  flushSync(() => recorder().discard())
+  await until(() => box().value === 'failed')
+})
+
+test('words left beside a recording come back with it, the failed line does not', async () => {
+  const { room, channel } = await group()
+  await failWhileRecording('failed', 'kept')
+  type('beside')
+  channel('side')
+  await settle()
+  channel('general')
+  await until(() => recorder().phase === 'stopped')
+  assert.equal(box().value, 'beside')
+  assert.deepEqual(await sendRecording('kept'), { to: 'general', text: 'beside', audio: 'kept', images: [] })
+  await until(() => box().value === 'failed')
+  assert.deepEqual(inBox(room), { text: 'failed', pictures: 0, voice: null })
+})
+
+test('a message still uploading goes out by itself while a recording waits', async () => {
+  const { room, channel } = await group()
+  const picture = { key: 'slow', file: new File(['x'], 'x.png'), previewUrl: 'blob:slow', status: 'uploading' as const }
+  let finish = nothing as () => void
+  const inside = room.attach as unknown as { uploads: Map<string, Promise<void>>; patchPicture: (key: string, patch: object) => void }
+  inside.uploads.set(
+    'slow',
+    new Promise<void>((done) => {
+      finish = () => {
+        inside.patchPicture('slow', { status: 'ready', id: 'photo' })
+        inside.uploads.delete('slow')
+        done()
+      }
+    })
+  )
+  flushSync(() => store.set(room.picturesAtom, [picture]))
+  type('look')
+  press()
+  await stopped('kept')
+  channel('side')
+  await settle()
+  channel('general')
+  assert.deepEqual(inBox(room), NOTHING, 'the message came back under the recording')
+  await until(() => recorder().phase === 'stopped')
+  assert.deepEqual(await sendRecording('kept'), { to: 'general', text: '', audio: 'kept', images: [] })
+  finish()
+  await until(() => said.length === 2)
+  assert.deepEqual(said[1], { to: 'general', text: 'look', audio: null, images: ['photo'] })
+})
+
+for (const [how, held] of [
+  ['leaving the group', false],
+  ['hiding the chat of a group that stays open', true]
+] as const) {
+  test(`a failed line stays out from under the recording after ${how}`, async () => {
+    const { room } = await group()
+    const leave = held ? room.join() : nothing
+    await failWhileRecording('failed', 'kept')
+    show(null)
+    await settle(REST)
+    show(createElement(ChatPanel, { name: room.server, channel: 'general' }))
+    const back = serverChat(room.server)
+    await until(() => recorder().phase === 'stopped')
+    assert.deepEqual(inBox(back), NOTHING)
+    await until(() => store.get(back.phaseAtom) === 'open')
+    assert.deepEqual(await sendRecording('kept'), { to: 'general', text: '', audio: 'kept', images: [] })
+    await until(() => box().value === 'failed')
+    leave()
+  })
+}
+
+test('a failed line waits for its recording after the channel and the account were renamed', async () => {
+  const { room, channel } = await group()
+  await failWhileRecording('failed', 'kept')
+  channel('side')
+  await settle()
+  flushSync(() => {
+    room.moveChannelLines('general', 'lobby')
+    renameFailed('ann', 'annie')
+    store.set(meAtom, 'annie')
+  })
+  await until(() => store.get(room.phaseAtom) === 'open')
+  channel('lobby')
+  assert.deepEqual(inBox(room), NOTHING)
+  await until(() => recorder().phase === 'stopped')
+  assert.equal(await heardIn(), 'kept')
+  assert.deepEqual(await sendRecording('kept'), { to: 'lobby', text: '', audio: 'kept', images: [] })
+  await until(() => box().value === 'failed')
+  flushSync(() => store.set(meAtom, 'ann'))
+})
+
+for (const [what, words] of [
+  ['comes back after', 'kept'],
+  ['is not held by an empty', '']
+] as const) {
+  test(`a failed line ${what} recording that is still being closed`, async () => {
+    const { room, channel } = await group()
+    holdSays = true
+    type('failed')
+    press()
+    await until(() => refuseHeld.length === 1)
+    stopTakes = 80
+    await record(words)
+    refuseHeld[0]!()
+    holdSays = false
+    channel('side')
+    channel('general')
+    assert.deepEqual(inBox(room), NOTHING)
+    if (words) {
+      await until(() => recorder().phase === 'stopped')
+      assert.deepEqual(await sendRecording('kept'), { to: 'general', text: '', audio: 'kept', images: [] })
+    }
+    await until(() => box().value === 'failed')
+    assert.equal(recorder().phase, 'idle')
+  })
+}
+
+test('a voice message in the box and a recording of the same channel both survive', async () => {
+  const { room, channel } = await group()
+  stopTakes = 80
+  await record('first')
+  channel('side')
+  channel('general')
+  await record('second')
+  await settle(120)
+  stopTakes = 5
+  press()
+  await until(() => uploads.length === 1)
+  assert.equal(await uploads[0]!.body.text(), 'second')
+  assert.equal(recorder().phase, 'idle', 'the recording lies over the voice message')
+  channel('side')
+  await settle()
+  channel('general')
+  await until(() => recorder().phase === 'stopped')
+  assert.equal(await heardIn(), 'first')
+  assert.deepEqual(inBox(room), NOTHING)
+  uploads[0]!.finish('second')
+  await until(() => said.length === 1)
+  await sendRecording('first')
+  assert.deepEqual(
+    said.map((line) => line.audio),
+    ['second', 'first']
+  )
+})
+
+test('a parked voice message is back before the recording that waits, and neither is lost', async () => {
+  const { room, channel } = await group()
+  const chip = { key: 'chip', blob: new Blob(['chip']), durationMs: 1000, previewUrl: 'blob:chip', status: 'ready' as const, audio: { id: 'chip', duration_ms: 1000 }, progress: 1 }
+  flushSync(() => store.set(room.voiceAtom, chip))
+  await stopped('kept')
+  channel('side')
+  await settle()
+  channel('general')
+  await settle()
+  assert.deepEqual([store.get(room.voiceAtom)?.key, recorder().phase], ['chip', 'idle'])
+  press()
+  await until(() => said.length === 1)
+  await until(() => recorder().phase === 'stopped')
+  await sendRecording('kept')
+  assert.deepEqual(
+    said.map((line) => line.audio),
+    ['chip', 'kept']
+  )
+})
+
+test('a letter that waits stays out from under the recording left with that friend', async () => {
+  await friends()
+  await stopped('for ben')
+  flushSync(() => selectDm('cat'))
+  await settle()
+  keepFailed({ turn: nextTurn(), who: 'ann', place: dmPlace('ben'), key: 'waits', text: 'failed', reply: null, pictures: [], video: null, voice: null })
+  flushSync(() => selectDm('ben'))
+  await until(() => recorder().phase === 'stopped')
+  await settle(REST)
+  assert.equal(box().value, '')
+  press()
+  await until(() => uploads.length === 1)
+  uploads[0]!.finish('voice')
+  await until(() => letters.length === 1)
+  assert.deepEqual(letters, [{ to: 'ben', text: '', audio: 'voice', images: [] }])
+  await until(() => box().value === 'failed')
   await tidy()
 })

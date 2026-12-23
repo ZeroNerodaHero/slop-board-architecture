@@ -1077,21 +1077,22 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
     lines
   });
 
-  useEffect(() => room.join(), [room, me]);
-
-  useEffect(() => room.showChannel(channel), [room, channel]);
-
   const resume = () => room.resume(touch ? smoothOnPhone() : smoothResume(linesRef.current?.querySelector<HTMLElement>('[data-virtuoso-scroller]') ?? null));
   const attachRef = useRef<AttachHandle | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
   const showAttachError = setAttachError;
   const shown = useAtomValue(room.channelAtom);
-  const recorder = useChatRecorder(me, shown ? chatTopicOf(`${room.server}/${shown}`) : null, showAttachError);
+  const recorder = useChatRecorder(me, shown ? chatTopicOf(`${room.server}/${shown}`) : null, showAttachError, voice !== null);
   const recording = recorder.phase !== 'idle';
   useEffect(() => {
-    room.setRecording(recording);
+    room.setRecording(recording || recorder.busy());
     return () => room.setRecording(false);
   }, [room, recording, shown]);
+
+  useEffect(() => room.join(), [room, me]);
+
+  useEffect(() => room.showChannel(channel), [room, channel]);
+
   const { cancel } = recorder;
   useEffect(() => onViewerChange(cancel), [cancel]);
 

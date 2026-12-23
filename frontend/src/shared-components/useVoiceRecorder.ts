@@ -23,8 +23,9 @@ export interface VoiceRecorder {
   start: () => void;
   stop: () => void;
   stopThen: (done: (clip: RecordedClip) => boolean | void) => void;
-  handOff: (done: (clip: RecordedClip) => void) => void;
-  leave: (done: (clip: RecordedClip) => void) => void;
+  handOff: (done: (clip: RecordedClip) => void, lost?: () => void) => void;
+  leave: (done: (clip: RecordedClip | null) => void) => void;
+  busy: () => boolean;
   cancel: () => void;
   discard: () => void;
   restore: (clip: LeftVoice) => void;
@@ -44,6 +45,7 @@ interface Take {
   dropped: boolean;
   after: ((clip: RecordedClip) => boolean | void) | null;
   left: ((clip: RecordedClip) => void) | null;
+  lost: (() => void) | null;
   meter: MicLevel | null;
   heard: number[];
 }
@@ -107,6 +109,7 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
         } catch {
           release(now.stream);
           take.current = null;
+          now.lost?.();
         }
       } else {
         release(now.stream);
@@ -149,7 +152,19 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
           fail(`${HERE} cannot record`);
           return;
         }
-        const now: Take = { stream, recorder, chunks: [], bytes: 0, startedAt: Date.now(), dropped: false, after: null, left: null, meter: meterOf(stream), heard: [] };
+        const now: Take = {
+          stream,
+          recorder,
+          chunks: [],
+          bytes: 0,
+          startedAt: Date.now(),
+          dropped: false,
+          after: null,
+          left: null,
+          lost: null,
+          meter: meterOf(stream),
+          heard: []
+        };
         take.current = now;
         recorder.ondataavailable = (e) => {
           if (e.data.size === 0) return;
@@ -166,6 +181,7 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
             release(stream);
             if (take.current === now) take.current = null;
             if (!now.left) setPhase('idle');
+            now.lost?.();
           }
         };
         recorder.onstop = () => {
@@ -177,6 +193,7 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
           const blob = new Blob(now.chunks, { type: recorder.mimeType || type || now.chunks[0]?.type || 'audio/webm' });
           if (now.left) {
             if (!now.dropped && blob.size > 0) now.left({ blob, durationMs, url: '', peaks: peaksFrom(now.heard) });
+            else now.lost?.();
             return;
           }
           if (now.dropped || blob.size === 0) {
@@ -239,8 +256,9 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
   );
 
   const handOff = useCallback(
-    (done: (clip: RecordedClip) => void) => {
-      if (take.current) take.current.left = done;
+    (done: (clip: RecordedClip) => void, lost?: () => void) => {
+      if (take.current) Object.assign(take.current, { left: done, lost: lost ?? null });
+      else lost?.();
       end(false);
       take.current = null;
       keepClip(null);
@@ -251,12 +269,13 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
   );
 
   const leave = useCallback(
-    (done: (clip: RecordedClip) => void) => {
+    (done: (clip: RecordedClip | null) => void) => {
       const send = take.current?.after;
-      if (clipRef.current) done(clipRef.current);
-      handOff((clip) => {
-        if (!send || send(clip) === false) done(clip);
-      });
+      const kept = clipRef.current;
+      handOff(
+        (clip) => done(!send || send(clip) === false ? clip : null),
+        () => done(kept)
+      );
     },
     [handOff]
   );
@@ -308,20 +327,22 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
     [keepClip]
   );
 
-  return { phase, elapsedMs, levels, clip, start, stop, stopThen, handOff, leave, cancel, discard, restore };
+  const busy = useCallback(() => take.current !== null || clipRef.current !== null, []);
+
+  return { phase, elapsedMs, levels, clip, start, stop, stopThen, handOff, leave, busy, cancel, discard, restore };
 }
 
-export function useChatRecorder(who: string | null | undefined, place: string | null, onError: (words: string) => void): VoiceRecorder {
+export function useChatRecorder(who: string | null | undefined, place: string | null, onError: (words: string) => void, boxHasVoice = false): VoiceRecorder {
   const recorder = useVoiceRecorder(onError);
-  const { phase, leave, restore } = recorder;
+  const { phase, leave, busy, restore } = recorder;
   const left = useAtomValue(leftVoicesAtom);
   const seat = useRef<Seat | null>(null);
 
   const getUp = useCallback(() => {
     const was = seat.current;
     seat.current = null;
-    if (was) leave((clip) => leaveVoice(was, clip));
-  }, [leave]);
+    if (was) leave(busy() ? leaveVoice(was) : () => undefined);
+  }, [leave, busy]);
 
   useLayoutEffect(() => {
     if (seat.current && who && place && seatIs(seat.current, who, place)) return;
@@ -330,10 +351,10 @@ export function useChatRecorder(who: string | null | undefined, place: string | 
   }, [who, place, getUp]);
 
   useLayoutEffect(() => {
-    if (phase !== 'idle' || !who || !place) return;
+    if (phase !== 'idle' || boxHasVoice || !who || !place) return;
     const back = takeVoice(who, place);
     if (back) restore(back);
-  }, [phase, who, place, left, restore]);
+  }, [phase, boxHasVoice, who, place, left, restore]);
 
   useLayoutEffect(() => getUp, [getUp]);
 
