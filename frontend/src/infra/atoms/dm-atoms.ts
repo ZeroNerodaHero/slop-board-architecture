@@ -22,7 +22,7 @@ import { eventsSteady, onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
 import { MOBILE_QUERY } from '@/infra/mobile';
 import { sizesOf } from '@/infra/picture-size';
-import { type FailedLine, firstName, moveFailed, type Way } from '@/infra/failed-lines';
+import { type FailedLine, firstName, moveFailed, nextTurn, type Way } from '@/infra/failed-lines';
 import { holdsKey, letGo, NO_DRAFT_KEPT_MS, type SendKey, sendKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { applyReaction, type Reaction, reacted, reactionsOf, redoReaction } from '@/shared-components/reaction-list';
@@ -60,7 +60,7 @@ const PAGE = 50;
 const NOTICE_MS = FLASH_MS;
 const PROMPT_MS = 8000;
 const LEARN_MS = 20_000;
-const NOT_LOADED = 'could not load the chat';
+export const NOT_LOADED = 'could not load the chat';
 
 let sealing: Promise<typeof import('@/infra/shield/dm-crypto')> | null = null;
 const sealer = () => (sealing ??= import('@/infra/shield/dm-crypto').catch((err: unknown) => {
@@ -736,7 +736,8 @@ export async function sendDm(
   audio: string | null = null,
   parts: SealedParts | null = null,
   keyFor: (what: unknown) => SendKey = (what) => boxKey(name, what),
-  pressed?: Way
+  pressed?: Way,
+  press = nextTurn()
 ): Promise<string | null> {
   const text = trimBlankLines(raw);
   const me = store.get(meAtom);
@@ -772,7 +773,7 @@ export async function sendDm(
   const sending = keyFor([signer, route, text, images, reply, video, audio, parts]);
   const as = store.get(meAtom) ?? '';
   if (route === 'sealed') {
-    const failed = await sendSealed(name, text, reply, parts, sending.key, as);
+    const failed = await sendSealed(name, text, reply, parts, sending.key, as, press);
     if (failed) sending.lost();
     else sending.sent();
     return failed;
@@ -801,17 +802,18 @@ function refused(error: string): string {
   return error;
 }
 
-async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null, key: string, as: string): Promise<string | null> {
+async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null, key: string, as: string, press: number): Promise<string | null> {
   try {
-    return await (await sealer()).sendSealed(name, text, reply, parts, key, as);
+    return await (await sealer()).sendSealed(name, text, reply, parts, key, as, press);
   } catch (err) {
     return refused(messageOf(err));
   }
 }
 
 export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'nudge' | 'failed'> {
+  const press = nextTurn();
   try {
-    return await (await sealer()).toggleShield(name, on);
+    return await (await sealer()).toggleShield(name, on, press);
   } catch (err) {
     refused(messageOf(err));
     return 'failed';
@@ -885,8 +887,9 @@ export async function dropShieldAsk(name: string, how: 'cancel' | 'decline'): Pr
 
 export async function acceptShield(name: string): Promise<boolean> {
   const me = store.get(meAtom);
+  const press = nextTurn();
   const done = await sealer()
-    .then((s) => s.acceptShield(name))
+    .then((s) => s.acceptShield(name, press))
     .catch((err: unknown) => {
       refused(messageOf(err));
       return false;
@@ -922,6 +925,9 @@ export async function verifyPeer(name: string, sure: boolean): Promise<void> {
 
 export function seenKeysChanged(name: string) {
   patchThread(name, { keysChanged: false });
+  void sealer()
+    .then((s) => s.sawKeys(name))
+    .catch(() => undefined);
 }
 
 function checkPeerKey(name: string, them: ShieldKey | null): Promise<void> {

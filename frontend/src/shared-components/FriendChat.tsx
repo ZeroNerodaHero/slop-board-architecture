@@ -157,7 +157,7 @@ import { backTo, type Place, placeIn, showSpot, type Spot, spotIn } from '@/infr
 import { cantGrab } from '@/infra/modal-guard';
 
 type DmFailed = FailedLine<DmLine>;
-type Out = { peer: string; line: DmFailed; sending: SendKey | null; boxed: boolean; aside: boolean; replaced: boolean; keys: ReadonlySet<string>; held: Attached | null; uploading: boolean };
+type Out = { peer: string; line: DmFailed; sending: SendKey | null; boxed: boolean; aside: boolean; replaced: boolean; keys: ReadonlySet<string>; held: Attached | null; uploading: boolean; press: number };
 
 const fromBox = (outs: Out[], peer: string) => outs.find((one) => one.peer === peer && one.boxed && !one.aside);
 
@@ -1419,7 +1419,7 @@ export function FriendChat() {
     if (!name || store.get(accountAtom) !== account) return false;
     const peer = dmPeerOf(placeNow(dmPlace(name), pressed));
     dmAttach(peer).addVoice(clip.blob, clip.durationMs, clip.peaks);
-    void send(peer);
+    void send(peer, pressed);
     return true;
   }
 
@@ -1440,7 +1440,7 @@ export function FriendChat() {
     void send(name);
   }
 
-  async function send(peer: string) {
+  async function send(peer: string, press = nextTurn()) {
     if (isGoing(peer)) return;
     if (!draft.trim() && !dmAttach(peer).any()) return;
     if ([...trimBlankLines(latest.current.drafts[peer] ?? '')].length > MAX_CHARS) {
@@ -1448,17 +1448,17 @@ export function FriendChat() {
       return;
     }
     if (composerState.kind === 'blocked' || composerState.kind === 'busy') return;
-    if (await sendBox(peer, again.current)) input.current?.focus();
+    if (await sendBox(peer, again.current, press)) input.current?.focus();
   }
 
   const isGoing = (peer: string) => going.current.some((one) => one.peer === peer && !one.held);
 
-  async function sendBox(forThread: string, way?: Way): Promise<boolean> {
+  async function sendBox(forThread: string, way?: Way, press = nextTurn()): Promise<boolean> {
     const into = dmAttach(forThread);
     const asked = Date.now();
     const now = boxOf(forThread);
     const line: DmFailed = { ...now, turn: backs.current[forThread]?.turn ?? nextTurn(), who: store.get(meAtom) ?? '', place: dmPlace(forThread), key: '', after: lastDmId(forThread), way: way ?? dmPress(forThread, anyAttached(now)) };
-    const out: Out = { peer: forThread, line, sending: null, boxed: true, aside: false, replaced: false, keys: new Set(attachedKeys(now)), held: null, uploading: true };
+    const out: Out = { peer: forThread, line, sending: null, boxed: true, aside: false, replaced: false, keys: new Set(attachedKeys(now)), held: null, uploading: true, press };
     nowGoing([...going.current, out]);
     await into.settle(() => out.held ?? into.pick(out.keys));
     if (!out.aside && store.get(meAtom) !== nameNow(line.who, line.turn)) setAside(forThread, forThread);
@@ -1505,7 +1505,7 @@ export function FriendChat() {
     const { peer, line, boxed } = out;
     if (!going.current.includes(out)) nowGoing([...going.current, out]);
     sentJump.current.add(peer);
-    const error = await sendDm(peer, line.text, idsOf(line.pictures), line.reply?.id ?? null, line.video?.video?.id ?? null, line.voice?.audio?.id ?? null, sealedParts(line), (what) => (out.sending = boxed && !out.aside ? boxKey(peer, what) : ownKey(out.line.key)), line.way);
+    const error = await sendDm(peer, line.text, idsOf(line.pictures), line.reply?.id ?? null, line.video?.video?.id ?? null, line.voice?.audio?.id ?? null, sealedParts(line), (what) => (out.sending = boxed && !out.aside ? boxKey(peer, what) : ownKey(out.line.key)), line.way, out.press);
     nowGoing(going.current.filter((one) => one !== out));
     if (error) sentJump.current.delete(peer);
     if (out.aside) {
@@ -1565,7 +1565,7 @@ export function FriendChat() {
       return;
     }
     takeFailed((one) => one === line);
-    void deliver({ peer, line, sending: null, boxed: false, aside: false, replaced: false, keys: new Set(), held: null, uploading: false }, Date.now());
+    void deliver({ peer, line, sending: null, boxed: false, aside: false, replaced: false, keys: new Set(), held: null, uploading: false, press: nextTurn() }, Date.now());
   }
 
   function unpause() {

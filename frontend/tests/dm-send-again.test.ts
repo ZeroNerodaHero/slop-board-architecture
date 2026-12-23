@@ -155,11 +155,15 @@ Object.assign(globalThis, {
 
 const sealedKeys: string[] = []
 const sealedOut: unknown[][] = []
+const sealedParts: unknown[] = []
+const presses: (number | undefined)[] = []
 const seals: ((what: unknown) => void)[] = []
 Object.assign(globalThis, {
   seals,
-  sealed: async (name: string, text: string, reply: number | null, _parts: unknown, key: string) => {
+  sealed: async (name: string, text: string, reply: number | null, parts: unknown, key: string, _as: string, press?: number) => {
     sealedOut.push([name, text, reply, key])
+    sealedParts.push(parts)
+    presses.push(press)
     keys.push(key)
     sealedKeys.push(key)
     await hold
@@ -177,7 +181,7 @@ const { MemoryRouter } = await import('react-router-dom')
 const { FriendChat } = await import('../src/shared-components/FriendChat.tsx')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { append, closeAllDms, dmActiveAtom, dmAttach, dmMovedAtom, dmNoticeAtom, dmPromptAtom, dmThreadsAtom, openDm, patchShield, selectDm, showDmNotice } = await import('../src/infra/atoms/dm-atoms.ts')
-const { failedLinesAtom, keepFailed } = await import('../src/infra/failed-lines.ts')
+const { failedLinesAtom, keepFailed, nextTurn } = await import('../src/infra/failed-lines.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 const { shieldConfigAtom, shieldStateAtom, unlockSheetAtom } = await import('../src/infra/atoms/shield-state.ts')
@@ -1369,7 +1373,7 @@ async function shielded(state: 'ready' | 'locked' | 'off' | 'unsupported') {
   turn(state)
   await until(() => !!store.get(dmThreadsAtom).bob?.loaded)
   shieldBob()
-  for (const list of [keys, bodies, peers, sealedKeys, sealedOut, seals]) list.length = 0
+  for (const list of [keys, bodies, peers, sealedKeys, sealedOut, sealedParts, presses, seals]) list.length = 0
   flushSync(() => {
     store.set(dmPromptAtom, {})
     store.set(unlockSheetAtom, false)
@@ -1649,3 +1653,30 @@ for (const [what, friend, move] of [
       secret.delete('bobby')
       await unshielded()
     })
+
+test('a private message stopped before sending keeps its words, picture and voice, and says when each press was', async () => {
+  await shielded('ready')
+  const into = dmAttach('bob')
+  flushSync(() => store.set(into.picturesAtom, [{ ...picture('photo'), id: undefined, sealed: 'photo' } as never]))
+  into.addVoice(new Blob(['voice']), 1000)
+  type('only words')
+  await until(() => seals.length === 1)
+  const before = nextTurn()
+  submit()
+  const after = nextTurn()
+  lost = true
+  seals[0]!('voice')
+  await until(() => sealedOut.length === 1 && idle())
+  lost = false
+  const parts = { images: ['photo'], video: null, audio: 'voice' }
+  assert.equal(box().value, 'only words')
+  assert.deepEqual([into.pictures().map((one) => one.sealed), into.voice()?.sealed], [['photo'], 'voice'])
+  assert.ok(before < presses[0]! && presses[0]! < after, 'the press counts from the press, not from the end of the upload')
+  const later = nextTurn()
+  tryAgain(sayRetry())
+  await until(() => sealedOut.length === 2 && idle())
+  assert.ok(presses[1]! > later, 'trying again is a press of its own')
+  assert.deepEqual([sealedParts, bodies, sealedKeys[1]], [[parts, parts], [], sealedKeys[0]])
+  assert.deepEqual([box().value, into.any()], ['', false])
+  await unshielded()
+})
