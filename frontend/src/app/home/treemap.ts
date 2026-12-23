@@ -22,6 +22,11 @@ export function grouped(boards: readonly Tile[]): Listed[] {
   }
   return [...groups].map(([name, listed]) => ({ name, boards: listed }))
 }
+export function keptTiles(held: Tile[], next: Tile[]): Tile[] {
+  const slugs = new Set(held.map((board) => board.slug))
+  return held.length === next.length && next.every((board) => slugs.has(board.slug)) ? held : next
+}
+
 export const LABEL = 14
 export const EDGE = 4
 export const TAP = 44

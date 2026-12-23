@@ -219,7 +219,7 @@ export function useEveryBoardThreads(listed: readonly Board[] | undefined) {
     (results: UseQueryResult<ThreadCard[]>[]) => {
       const broken = results.filter((result) => failed(result))
       return {
-        lists: boards.map((board, i) => ({ board, cards: results[i]?.data ?? NO_CARDS })),
+        lists: boards.map((board, i) => ({ board, cards: results[i]?.data ?? NO_CARDS, failed: broken.includes(results[i]!) })),
         settled: results.every(answered),
         failure: broken[0]?.error ?? null,
         retry: () => {

@@ -26,9 +26,9 @@ const SPAN: Record<StoryPlace, string> = {
   classified: 'col-span-6 bg-backgroundSecondary'
 }
 
-export const LEDGER = 'mt-3 flex min-h-[34px] flex-wrap items-center justify-between gap-x-2 border-y border-primaryStroke font-code text-[10.5px] text-textTertiary'
+const LEDGER = 'mt-3 flex min-h-[34px] flex-wrap items-center justify-between gap-x-2 border-y border-primaryStroke font-code text-[10.5px] text-textTertiary'
 
-export function Sum({ value, word }: { value: number | undefined; word: string }) {
+function Sum({ value, word }: { value: number | undefined; word: string }) {
   return (
     <span>
       <b className="font-semibold text-textPrimary">{value === undefined ? '\u2007' : compactCount(value)}</b> {word}
