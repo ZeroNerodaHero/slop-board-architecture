@@ -1,4 +1,4 @@
-import { isAnimatedFile } from './animated.ts';
+import { isAnimatedFile, isCutWebp } from './animated.ts';
 import { EMOTE_SIDE } from './emote-text.ts';
 import { isHeic } from './heic.ts';
 import { type TurnedWebp, turnedWebp, turnTransform } from './webp-turn.ts';
@@ -431,21 +431,22 @@ async function shrinkNow(file: Blob, max: number, keeps: (file: Blob) => boolean
   }
 }
 
+async function keepsMoving(file: Blob, max: number): Promise<boolean> {
+  if (!(await isAnimatedFile(file))) return false;
+  if (file.size > max) throw new Error(`that animation is too big. ${kb(max)} at most`);
+  if (isCutWebp(new Uint8Array(await file.arrayBuffer()))) throw new Error(UNREADABLE_PICTURE);
+  return true;
+}
+
 export async function compressChatImage(file: Blob): Promise<Blob> {
-  if (await isAnimatedFile(file)) {
-    if (file.size > CHAT_ANIMATED_MAX_BYTES) throw new Error(`that animation is too big. ${kb(CHAT_ANIMATED_MAX_BYTES)} at most`);
-    return file;
-  }
+  if (await keepsMoving(file, CHAT_ANIMATED_MAX_BYTES)) return file;
   return shrinkPicture(file, CHAT_MAX_BYTES, (f) => f.type === 'image/webp');
 }
 
 export const ABOUT_PICTURE_MAX = 2 * 1024 * 1024;
 
 export async function fitPicture(file: Blob, max: number): Promise<Blob> {
-  if (await isAnimatedFile(file)) {
-    if (file.size > max) throw new Error(`that animation is too big. ${kb(max)} at most`);
-    return file;
-  }
+  if (await keepsMoving(file, max)) return file;
   const turned = await turnedWebp(file).catch(() => null);
   return shrinkPicture(file, max, (f) => !turned && KEPT_TYPES.includes(f.type));
 }

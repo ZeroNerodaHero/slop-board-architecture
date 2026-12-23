@@ -58,6 +58,9 @@ pub async fn upload(State(app): State<App>, headers: HeaderMap, body: axum::body
     if body.len() < 12 {
         return Err(ApiError::Bad("not an image"));
     }
+    if clean::is_cut(&body, mime) {
+        return Err(ApiError::Bad("not an image"));
+    }
     let turn = if mime == "image/png" { webp::turn().await } else { None };
     let (body, mime, ext) = off_the_workers(move || {
         let body = clean::clean(&body, mime);
@@ -294,6 +297,23 @@ mod tests {
             assert_eq!(mime, sample.mime, "{}", sample.name);
             assert!(kept == sample.kept, "{}", sample.name);
             assert_eq!(url.rsplit('.').next(), mime.rsplit('/').next().map(|kind| if kind == "jpeg" { "jpg" } else { kind }));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_animation_cut_short_is_refused_and_never_stored() {
+        let (store, held) = spawn_storage().await;
+        let url = spawn_upload_server_with(store).await;
+        let send = |body: Vec<u8>| reqwest::Client::new().post(&url).header("x-blog-admin-token", "secret").body(body).send();
+        for (mime, whole) in crate::clean::tests::moving() {
+            assert_eq!(send(whole.clone()).await.unwrap().status(), reqwest::StatusCode::OK, "{mime}");
+            assert!(held.lock().unwrap().pop().is_some());
+            for len in [whole.len() * 6 / 10, whole.len() - if mime == "image/webp" { 3 } else { 14 }] {
+                let res = send(whole[..len].to_vec()).await.unwrap();
+                assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST, "{mime} cut to {len} of {}", whole.len());
+                assert!(res.text().await.unwrap().contains("not an image"));
+                assert!(held.lock().unwrap().is_empty(), "{mime} cut to {len} was stored");
+            }
         }
     }
 }

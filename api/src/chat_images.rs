@@ -95,6 +95,9 @@ pub(crate) async fn prepare(body: Bytes) -> Result<pictures::Stored, ApiError> {
 
 fn still_webp(body: &[u8]) -> Result<Result<pictures::Stored, ()>, &'static str> {
     let format = pictures::format_of(body).ok_or(pictures::NOT_A_PICTURE)?;
+    if format == pictures::Format::WebP && pictures::is_cut_webp(body) {
+        return Err(pictures::NOT_A_PICTURE);
+    }
     let img = pictures::decode_still(body, format)?;
     let turned = pictures::is_turned_webp(body);
     if format == pictures::Format::WebP && !turned && body.len() <= MAX_BYTES {
