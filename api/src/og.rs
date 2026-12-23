@@ -267,6 +267,10 @@ fn strip_tags(raw: &str) -> String {
                 out.push(' ');
                 rest = &after[gt + 1..];
             }
+            (true, None) => {
+                rest = &rest[lt..];
+                break;
+            }
             _ => {
                 out.push('<');
                 rest = after;
@@ -420,6 +424,15 @@ mod tests {
 
     fn base() -> Url {
         Url::parse("https://en.wikipedia.org/wiki/Anime").unwrap()
+    }
+
+    #[test]
+    fn tags_that_never_close_are_read_once() {
+        assert_eq!(strip_tags("a <b>c</b> <i 1 < 2"), "a  c  <i 1 < 2");
+        let open = "<a".repeat(256 * 1024);
+        let start = std::time::Instant::now();
+        assert_eq!(strip_tags(&open), open);
+        assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
     }
 
     #[test]
