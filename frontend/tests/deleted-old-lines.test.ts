@@ -44,6 +44,7 @@ let lines: { id: number; reactions?: Frame[] }[] = []
 let pins: number[] = []
 let others: Record<string, typeof lines> = {}
 let tags = true
+let keptFrom: number | null = 0
 const lineOf = ({ id, reactions = [] }: (typeof lines)[number]) => ({ id: `${id}-0`, from: 'bob', text: words(id), at: id, verified: true, groups: [], avatar: null, images: [], reactions })
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false }
 
@@ -79,7 +80,7 @@ const pastTo = (path: string, query: URLSearchParams): [string, ResponseInit] =>
     return [JSON.stringify({ lines: all.slice(Math.max(0, at - 40), at + 41).map(lineOf) }), {}]
   }
   const [ms, seq] = query.get('id')!.split('-').map(Number)
-  return [JSON.stringify({ lines: all.filter(({ id }) => id < ms! || (id === ms && seq! > 0)).slice(-50).map(lineOf) }), {}]
+  return [JSON.stringify({ lines: all.filter(({ id }) => id < ms! || (id === ms && seq! > 0)).slice(-50).map(lineOf), ...(keptFrom === null ? {} : { kept_from: `${keptFrom}-0` }) }), {}]
 }
 
 globalThis.fetch = ((input: string | URL | Request) => {
@@ -141,6 +142,7 @@ beforeEach(() => {
   hold = false
   holdPast = false
   noList = false
+  keptFrom = 0
   history.clear()
   asks = []
 })
@@ -242,6 +244,85 @@ for (const empty of [true, false])
     await link()
     assert.deepEqual(shown(), ids(1, empty ? 60 : 62).filter((id) => id !== 7))
   })
+
+test('lines that fell out of what the server keeps stay under a reader, and a deleted one it still keeps goes', async () => {
+  lines = many(1, 500)
+  await enter()
+  await link()
+  chat().setFollowing(false)
+  for (let i = 0; i < 8; i++) await chat().loadOlder()
+  assert.equal(shown()[0], 28)
+  await drop()
+  lines = many(121, 620)
+  without(130)
+  keptFrom = 121
+  asks = []
+  await link()
+  assert.deepEqual(shown().filter((id) => id <= 500), ids(28, 500).filter((id) => id !== 130))
+  await pass(60_000)
+  assert.ok(pastAsks().length <= 9, `${pastAsks().length} asks`)
+})
+
+test('once nothing the server keeps is left to check, no older line is asked about', async () => {
+  lines = many(1, 300)
+  await enter()
+  await link()
+  chat().setFollowing(false)
+  for (let i = 0; i < 4; i++) await chat().loadOlder()
+  await drop()
+  lines = many(171, 300)
+  keptFrom = 171
+  asks = []
+  await link()
+  await pass(60_000)
+  assert.deepEqual(shown(), ids(28, 300))
+  assert.equal(pastAsks().length, 1)
+})
+
+for (const said of [0, 1])
+  test(`lines stay when all of them ran out while the link was down${said ? ' and one new line was said to a reader further up' : ''}`, async () => {
+    lines = many(1, 30)
+    await enter()
+    await link()
+    if (said) chat().setFollowing(false)
+    await drop()
+    lines = said ? many(900, 900) : []
+    keptFrom = said ? 800 : null
+    await link()
+    await pass(60_000)
+    assert.deepEqual(shown(), ids(1, 30))
+    chat().backToLatest()
+    assert.equal(shown().at(-1), said ? 900 : 30)
+    assert.equal(pastAsks().length, 1)
+  })
+
+test('an answer that does not say what is kept takes off only a line with an older one beside it', async () => {
+  lines = many(1, 40)
+  await enter()
+  await link()
+  await chat().openLine('20-0')
+  await drop()
+  keptFrom = null
+  without(1)
+  without(20)
+  await link()
+  await pass(60_000)
+  assert.deepEqual(shown(), ids(1, 40).filter((id) => id !== 20))
+})
+
+test('without word of what is kept, a deleted line further back than one answer still goes', async () => {
+  lines = many(1, 300)
+  await enter()
+  await link()
+  chat().setFollowing(false)
+  for (let i = 0; i < 4; i++) await chat().loadOlder()
+  await drop()
+  keptFrom = null
+  for (const id of [90, 180]) without(id)
+  await link()
+  await pass(60_000)
+  assert.deepEqual(shown(), ids(28, 300).filter((id) => id !== 90 && id !== 180))
+})
 
 test('a load with nothing deleted asks for nothing more, in quiet, short and full channels', async () => {
   history.set('general', ids(1, 60))

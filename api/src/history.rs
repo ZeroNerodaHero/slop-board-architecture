@@ -4,13 +4,14 @@ use axum::routing::get;
 use axum::Router;
 use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveTime, Utc};
 use redis::streams::StreamRangeReply;
-use redis::AsyncCommands;
+use redis::{AsyncCommands, FromRedisValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::PgPool;
+use std::collections::HashMap;
 use uuid::Uuid;
 
-use crate::chat::{line_from, room_key, with_faces, ChatState, Line, Reply};
+use crate::chat::{line_from, room_key, with_faces, ChatState, Line, Reply, KEEP_LINES, ROOM_TTL_SECS};
 use crate::groups::Badge;
 use crate::reactions::with_reactions;
 use crate::{valid_name, ApiError};
@@ -19,6 +20,8 @@ use axum::http::StatusCode;
 
 const PAGE: i64 = 50;
 const WINDOW: usize = 40;
+const TTL_MARGIN_MS: i64 = 3600 * 1000;
+const BOOT_MARGIN_MS: i64 = 2000;
 const SEARCH_LIMIT: i64 = 50;
 pub(crate) const SEARCH_CHARS: usize = 200;
 pub(crate) const LINK: &str = r"(^|[^[:alnum:]])(https?://|www\.)[^[:space:]]";
@@ -69,7 +72,36 @@ async fn before_channel(
 ) -> Result<JsonLines, ApiError> {
     let (room, me) = room_of_channel(&s, &headers, &server, &channel).await?;
     let lines = page(&s, &room, q.id.as_deref()).await?;
-    Ok(json_lines(&s, &room, me, lines).await)
+    let kept = if q.id.is_some() { kept_from(&s, &room).await } else { None };
+    let mut answer = json_lines(&s, &room, me, lines).await;
+    if let Some(kept) = kept {
+        answer["kept_from"] = json!(kept);
+    }
+    Ok(answer)
+}
+
+async fn kept_from(s: &ChatState, room: &str) -> Option<String> {
+    if s.persist {
+        return Some("0-0".into());
+    }
+    let (stream, server): (HashMap<String, redis::Value>, redis::InfoDict) =
+        redis::pipe().cmd("XINFO").arg("STREAM").arg(room_key(room)).cmd("INFO").arg("server").query_async(&mut s.redis.clone()).await.ok()?;
+    let added = usize::from_redis_value_ref(stream.get("entries-added")?).ok()?;
+    let first = Option::<(String, redis::Value)>::from_redis_value_ref(stream.get("first-entry")?).ok()?.map(|(id, _)| id);
+    let now = server.get::<i64>("server_time_usec")? / 1000;
+    let up = server.get::<i64>("uptime_in_seconds")?.checked_mul(1000)?;
+    kept_since(added, first, now, up)
+}
+
+fn kept_since(added: usize, first: Option<String>, now: i64, up: i64) -> Option<String> {
+    if added > KEEP_LINES {
+        return first;
+    }
+    let since = (now - ROOM_TTL_SECS * 1000 + TTL_MARGIN_MS).max(now - up + BOOT_MARGIN_MS);
+    match first {
+        Some(id) if at_seq(&id)?.0.timestamp_millis() < since => Some(id),
+        _ => Some(format!("{since}-0")),
+    }
 }
 
 async fn page(s: &ChatState, room: &str, id: Option<&str>) -> Result<Vec<Line>, ApiError> {
@@ -747,6 +779,22 @@ mod tests {
         assert_eq!(older_bound("0-1").as_deref(), Some("(0-1"));
         assert_eq!(older_bound("1729000000000-0").as_deref(), Some("(1729000000000-0"));
         assert_eq!(older_bound("garbage"), None);
+    }
+
+    #[test]
+    fn a_line_is_known_deleted_only_from_where_the_stream_could_have_lost_none() {
+        const DAY: i64 = 24 * 3600 * 1000;
+        let now = 1_800_000_000_000;
+        let ms = |kept: Option<String>| kept.unwrap().strip_suffix("-0").unwrap().parse::<i64>().unwrap();
+        let recent = || Some(format!("{}-0", now - DAY));
+        let week = now - 7 * DAY + TTL_MARGIN_MS;
+        assert_eq!(ms(kept_since(30, recent(), now, 90 * DAY)), week, "never trimmed: a week, less the margin");
+        assert_eq!(ms(kept_since(KEEP_LINES, None, now, 90 * DAY)), week, "every line deleted");
+        assert_eq!(ms(kept_since(30, Some(format!("{}-0", now - 20 * DAY)), now, 90 * DAY)), now - 20 * DAY, "an old line still there: nothing after it ran out");
+        assert_eq!(ms(kept_since(30, recent(), now, DAY / 2)), now - DAY, "nothing after the first line left is lost");
+        assert_eq!(ms(kept_since(1, None, now, DAY / 2)), now - DAY / 2 + BOOT_MARGIN_MS, "redis started half a day ago with nothing in it");
+        assert_eq!(kept_since(KEEP_LINES + 1, recent(), now, 90 * DAY), recent(), "trimmed: from the first line left");
+        assert_eq!(kept_since(KEEP_LINES + 1, None, now, 90 * DAY), None, "trimmed, and the rest deleted");
     }
 
     async fn face_of_the_line_in(pool: &PgPool, room: &str, speaker: &str) -> Option<i64> {

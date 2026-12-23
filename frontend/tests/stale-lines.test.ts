@@ -79,7 +79,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   const older = /^\/chat\/(.+)\/before$/.exec(path)
   if (older) {
     const [ms, seq] = (url.searchParams.get('id') ?? '').split('-').map(Number)
-    return Response.json({ lines: (rooms.get(older[1]!) ?? []).filter((n) => n < ms! || (n === ms && seq! > 0)).slice(-50).map(lineOf) })
+    return Response.json({ lines: (rooms.get(older[1]!) ?? []).filter((n) => n < ms! || (n === ms && seq! > 0)).slice(-50).map(lineOf), kept_from: '0-0' })
   }
   const group = /^\/api\/groups\/([^/]+)\/messages$/.exec(path)
   const thread = /^\/api\/dm\/bob$/.test(path)
