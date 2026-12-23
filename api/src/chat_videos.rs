@@ -420,7 +420,7 @@ fn prepare(body: &[u8], mime: &'static str, limits: Limits) -> Result<Ready, Fai
         Err(why) => {
             log::info!("chat video: copy failed ({why}), encoding again");
             let encoded = scratch.file("encoded.mp4");
-            encode(&input, demuxer, &encoded)?;
+            encode(&input, demuxer, &encoded, limits)?;
             (encoded, "video/mp4", "mov", true)
         }
     };
@@ -672,9 +672,10 @@ fn remux(input: &FsPath, demuxer: &str, out: &FsPath, mime: &str) -> Result<(), 
     }
 }
 
-fn encode(input: &FsPath, demuxer: &str, out: &FsPath) -> Result<(), Failed> {
+fn encode(input: &FsPath, demuxer: &str, out: &FsPath, limits: Limits) -> Result<(), Failed> {
+    let most = format!("{}ms", limits.max_ms + SLACK_MS);
     let mut cmd = ffmpeg_reading(input, demuxer);
-    cmd.args(["-map", "0:v:0", "-map", "0:a:0?", "-t", "30.5"])
+    cmd.args(["-map", "0:v:0", "-map", "0:a:0?", "-t", &most])
         .args(["-vf", "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"])
         .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p", "-threads", "2"])
         .args(["-c:a", "aac", "-b:a", "96k", "-ac", "2"]);
@@ -1259,7 +1260,7 @@ mod tests {
         let input = scratch.file("again-in.mp4");
         std::fs::write(&input, &mp4).unwrap();
         let out = scratch.file("again.mp4");
-        encode(&input, "mov", &out).expect("encodes");
+        encode(&input, "mov", &out, CHAT_LIMITS).expect("encodes");
         let again = std::fs::read(&out).unwrap();
         assert_eq!(probe(&again).map(|p| p.mime), Ok("video/mp4"));
         assert!(!again.windows(12).any(|w| w == b"SECRET-TITLE"));
@@ -1271,6 +1272,20 @@ mod tests {
         assert!((2_900..=3_200).contains(&ready.duration_ms), "{}", ready.duration_ms);
         assert_eq!(ready.size, Some((64, 48)));
         assert!(!ready.video.windows(12).any(|w| w == b"SECRET-TITLE"));
+    }
+
+    #[test]
+    fn a_board_video_encoded_again_keeps_its_whole_length() {
+        if !have_ffmpeg() {
+            return;
+        }
+        let scratch = Scratch::new().unwrap();
+        let input = scratch.file("board-in.mp4");
+        std::fs::write(&input, clip(&scratch, 45, false)).unwrap();
+        let out = scratch.file("board-out.mp4");
+        encode(&input, "mov", &out, BOARD_LIMITS).expect("encodes");
+        let ms = probe(&std::fs::read(&out).unwrap()).unwrap().duration_ms.unwrap();
+        assert!((44_900..=45_300).contains(&ms), "{ms}");
     }
 
     #[test]
