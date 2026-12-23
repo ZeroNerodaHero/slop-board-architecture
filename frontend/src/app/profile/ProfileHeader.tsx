@@ -21,7 +21,7 @@ import { cn } from '@/utils/cn';
 
 export const GHOST = 'h-9 w-9 border-transparent bg-transparent text-textSecondary hover:border-transparent hover:bg-backgroundTertiary hover:text-textPrimary';
 const PICTURE =
-  'relative flex size-8 shrink-0 rounded-avatar transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100';
+  'relative flex size-8 shrink-0 rounded-avatar transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100 [&:hover>:first-child]:outline [&:hover>:first-child]:outline-1 [&:hover>:first-child]:outline-secondaryStroke';
 const PHONE_PICTURE =
   'flex size-11 shrink-0 items-center justify-center rounded-avatar focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue';
 export const BELL = cn(GHOST, '[&>span]:right-[3px] [&>span]:top-[3px] [&>svg]:size-[18px]');
@@ -121,7 +121,7 @@ function TheirPicture({ name, avatar, peek }: { name: string; avatar: number | n
   );
 }
 
-function Who({ name, picture, children }: { name: string; picture: ReactNode; children: ReactNode }) {
+function Who({ name, picture, editing = false, children }: { name: string; picture: ReactNode; editing?: boolean; children?: ReactNode }) {
   return (
     <>
       {picture}
@@ -129,7 +129,7 @@ function Who({ name, picture, children }: { name: string; picture: ReactNode; ch
         <h1 id="profile-title" className="truncate text-[15px] font-semibold leading-[18px]">
           {name}
         </h1>
-        <div className="flex h-[18px] min-w-0 items-center gap-2 text-[13px] leading-[18px] text-textSecondary">{children}</div>
+        <div className={cn('flex h-[18px] min-w-0 items-center gap-x-2 text-[13px] leading-[18px] text-textSecondary', editing && '-mr-2 flex-wrap content-end overflow-hidden')}>{children}</div>
       </div>
     </>
   );
@@ -163,14 +163,14 @@ function Person({ name, mine, state, pageAvatar, editing, noteRef }: ProfileHead
     <TheirPicture name={name} avatar={avatar} peek={peek} />
   );
   return (
-    <Who name={name} picture={picture}>
+    <Who name={name} picture={picture} editing={editing}>
       {editing ? (
         <>
           <span className="shrink-0 text-textPrimary">editing about</span>
-          <span ref={noteRef} className="flex min-w-0 items-center" />
+          <span ref={noteRef} className="contents" />
         </>
       ) : ready ? (
-        <p id="profile-line" className="truncate">
+        <p id="profile-line" dir="auto" className="truncate">
           {peek.card?.bio}
         </p>
       ) : (
@@ -216,9 +216,7 @@ export function ProfileHeader(props: ProfileHeaderProps) {
       <div className="flex min-w-0 items-center gap-2.5">
         <HomeLink arrow className={GHOST} />
         {state === 'gone' ? (
-          <h1 id="profile-title" className="truncate text-[15px] font-semibold leading-[18px]">
-            {name}
-          </h1>
+          <Who name={name} picture={<span aria-hidden className="size-8 shrink-0 rounded-avatar bg-backgroundTertiary" />} />
         ) : (
           <Person {...props} />
         )}

@@ -84,6 +84,7 @@ import { BlockActions } from './BlockActions';
 import { BlockDock } from './BlockDock';
 import { BlockModal } from './BlockModal';
 import { PHONE_SEG_TOOL, SEG_TOOL, TOOL } from './tool';
+import { usePressGuard } from './usePressGuard';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
 import { tapOpens } from './gesture';
@@ -172,10 +173,18 @@ export function AboutEditor({
   const [unsaved, setUnsavedState] = useState(false);
   const [sending, setSending] = useState(false);
   const unsavedRef = useRef(false);
-  const setUnsaved = useCallback((next: boolean) => {
-    unsavedRef.current = next;
-    setUnsavedState(next);
-  }, []);
+  const inFlight = useRef(0);
+  const [running, setRunning] = useState(false);
+  const finger = usePressGuard(inFlight);
+  const failedPress = finger.setFailed;
+  const setUnsaved = useCallback(
+    (next: boolean) => {
+      unsavedRef.current = next;
+      setUnsavedState(next);
+      failedPress(next);
+    },
+    [failedPress]
+  );
   const [asking, setAsking] = useState(false);
   const [wiping, setWiping] = useState(false);
   const [sheet, setSheet] = useState(false);
@@ -252,6 +261,8 @@ export function AboutEditor({
 
   const save = useCallback(
     (list: AboutBlock[], at: number) => {
+      inFlight.current += 1;
+      setRunning(true);
       const run = saving.current.then(async () => {
         try {
           const page = await api.saveAboutDraft(name, list.map(wireBlock), at, keptPcols);
@@ -263,6 +274,8 @@ export function AboutEditor({
           setUnsaved(true);
           return false;
         } finally {
+          inFlight.current -= 1;
+          setRunning(inFlight.current > 0);
           setSending(dirty.current || saving.current !== run);
         }
       });
@@ -1505,7 +1518,8 @@ export function AboutEditor({
     </>
   );
   const retrying = bar !== null && unsaved;
-  const sayNow = unsaved && !(bar && sending) ? NOT_SAVED : status || (changed ? 'draft' : '');
+  const off = !unsaved && !publishing && (running || finger.held);
+  const sayNow = unsaved ? NOT_SAVED : status || (changed ? 'draft' : '');
   const retryButton = unsaved && (
     <Button id="about-retry-save" size="sm" className={act} onClick={retry}>
       retry
@@ -1541,7 +1555,7 @@ export function AboutEditor({
         bar
           ? cn(
               compact ? 'h-11 rounded-control' : 'h-9 rounded-control',
-              (changed || unsaved) && 'outline outline-2 outline-offset-2 outline-caution',
+              (changed || unsaved) && 'outline outline-2 outline-offset-2 outline-caution has-[:focus-visible]:outline-offset-4',
               compact && (retrying ? 'outline-decrease' : sending && 'outline-caution/50')
             )
           : undefined
@@ -1562,14 +1576,17 @@ export function AboutEditor({
             'sm'
           ),
           'l'
-        )}
+        ).concat(off ? ' cursor-default opacity-50' : '')}
+        aria-disabled={off || undefined}
         aria-label={compact && retrying ? 'draft not saved, retry' : compact && publishing ? 'publishing…' : undefined}
         disabled={publishing || (unsaved && !bar)}
         aria-busy={publishing}
+        {...finger.on}
         onClick={(e) => {
-          if (bar && e.detail > 1) return;
-          if (retrying) retry();
-          else void done();
+          const means = finger.take(e);
+          if (e.detail > 1) return;
+          if (means === 'retry') retry();
+          else if (means === 'go') void done();
         }}
       >
         {retrying ? 'retry' : compact ? finishWord(changed) : publishWord}
@@ -1607,13 +1624,13 @@ export function AboutEditor({
   const quiet = sayNow === 'draft' || !sayNow;
   const barNote = (
     <>
-      {quiet && sending && (
+      {(quiet || unsaved) && sending && (
         <span aria-hidden className="shrink-0 font-code text-[11px] text-textTertiary">
           saving…
         </span>
       )}
-      <Tooltip content={quiet ? null : sayNow}>
-        <span id="about-draft" role="status" className={quiet ? 'sr-only' : 'min-w-0 truncate font-code text-[11px] text-decrease'}>
+      <Tooltip content={quiet || (unsaved && sending) ? null : sayNow}>
+        <span id="about-draft" role="status" className={quiet || (unsaved && sending) ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', unsaved ? 'shrink-0' : 'grow basis-[5.5rem]')}>
           {sayNow}
         </span>
       </Tooltip>
@@ -1673,12 +1690,15 @@ export function AboutEditor({
           cols={cols}
           meta={meta}
           changed={changed}
-          busy={publishing || unsaved}
+          busy={publishing || unsaved || running || finger.held}
           publishWord={publishWord}
           presets={presets}
           onSavePreset={savePreset}
           onDiscard={() => setAsking(true)}
-          onPublish={() => void done()}
+          press={finger.on}
+          onPublish={(e) => {
+            if (finger.take(e) === 'go') void done();
+          }}
           onClose={() => setPreview(false)}
         />
       )}

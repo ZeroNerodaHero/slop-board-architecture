@@ -30,12 +30,12 @@ test('only your own profile has edit about, and focus returns to it', () => {
 });
 
 test('a draft in the header is an outline on publish, with its word kept for screen readers', () => {
-  assert.match(editor, /\(changed \|\| unsaved\) && 'outline outline-2 outline-offset-2 outline-caution'/);
-  assert.match(editor, /id="about-draft" role="status" className=\{quiet \? 'sr-only'/);
+  assert.match(editor, /\(changed \|\| unsaved\) && 'outline outline-2 outline-offset-2 outline-caution has-\[:focus-visible\]:outline-offset-4'/);
+  assert.match(editor, /id="about-draft" role="status" className=\{quiet \|\| \(unsaved && sending\) \? 'sr-only'/);
   assert.match(editor, /const barStart = \(\s*<div role="group" aria-label="about tools"[^>]*>\s*\{tools\}/);
 });
 
 test('a failed save in the header offers retry where publish was', () => {
   assert.match(editor, /\{retrying \? 'retry' : compact \? finishWord\(changed\) : publishWord\}/);
-  assert.match(editor, /if \(bar && e\.detail > 1\) return;\s*if \(retrying\) retry\(\);\s*else void done\(\);/);
+  assert.match(editor, /const means = finger\.take\(e\);\s*if \(e\.detail > 1\) return;\s*if \(means === 'retry'\) retry\(\);\s*else if \(means === 'go'\) void done\(\);/);
 });

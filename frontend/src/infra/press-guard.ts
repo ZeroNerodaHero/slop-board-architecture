@@ -1,0 +1,79 @@
+export const CLEAR_MS = 1000;
+export const KEY_LOST_MS = 3000;
+
+export type PressBy = 'mouse' | 'touch' | 'keys';
+export type PressMeans = 'retry' | 'go' | null;
+
+export class PressGuard {
+  private failed = false;
+  private locked = false;
+  private since = 0;
+  private keyAt = 0;
+  private down = new Set<PressBy>();
+  private left = new Set<PressBy>();
+  private began = new Map<PressBy, 'retry' | 'go' | 'off'>();
+
+  setFailed(failed: boolean, now: number) {
+    if (failed) this.locked = true;
+    else if (this.failed) this.restart(now);
+    this.failed = failed;
+  }
+
+  start(by: PressBy, off: boolean, now: number) {
+    this.settle(now);
+    if (this.locked && !this.failed && this.down.size === 0 && this.left.has(by)) this.locked = false;
+    this.down.add(by);
+    if (by === 'keys') this.keyAt = now;
+    this.began.set(by, this.failed ? 'retry' : this.locked || off ? 'off' : 'go');
+    if (this.locked) this.restart(now);
+  }
+
+  repeat(now: number) {
+    this.keyAt = now;
+  }
+
+  end(by: PressBy, now: number) {
+    if (this.down.delete(by)) this.since = now;
+  }
+
+  endAll(now: number) {
+    if (this.down.size > 0) this.since = now;
+    this.down.clear();
+    this.began.clear();
+  }
+
+  leave(by: PressBy) {
+    if (this.locked && !this.failed && this.down.size === 0) this.left.add(by);
+  }
+
+  take(by: PressBy, off: boolean, now: number): PressMeans {
+    this.settle(now);
+    const began = this.began.get(by) ?? this.unseen(by, off);
+    this.began.delete(by);
+    if (this.locked) this.restart(now);
+    if (this.failed) return began === 'retry' ? 'retry' : null;
+    return began === 'go' && !this.locked ? 'go' : null;
+  }
+
+  waitMs(now: number): number | null {
+    this.settle(now);
+    if (!this.locked || this.failed) return 0;
+    if (this.down.has('keys') && this.down.size === 1) return this.keyAt + KEY_LOST_MS - now;
+    return this.down.size > 0 ? null : this.since + CLEAR_MS - now;
+  }
+
+  private unseen(by: PressBy, off: boolean): 'retry' | 'go' | 'off' {
+    if (this.failed) return 'retry';
+    return by === 'keys' && !off && this.down.size === 0 ? 'go' : 'off';
+  }
+
+  private restart(now: number) {
+    this.since = now;
+    this.left.clear();
+  }
+
+  private settle(now: number) {
+    if (this.down.has('keys') && now - this.keyAt >= KEY_LOST_MS) this.end('keys', now);
+    if (this.locked && !this.failed && this.down.size === 0 && now - this.since >= CLEAR_MS) this.locked = false;
+  }
+}

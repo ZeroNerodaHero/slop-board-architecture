@@ -121,6 +121,7 @@ export function SplitPublish({
         name={name}
         meta={meta}
         items={items}
+        gap={caret ? 6 : undefined}
         className={splitSide(
           buttonClassName(
             'primary',
