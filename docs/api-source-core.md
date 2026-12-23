@@ -159,8 +159,9 @@ the hold at the same moment, a race with everyone else for the name. Otherwise o
 RENAME_DAYS.
 
 `pub`: Takes the free row (no account) under `new` for `me`, who is about to be renamed onto it:
-its followers move to `me` (they followed the name, docs/follows.md), then the row
-goes. Returns its picture keys in the bucket, to drop after the commit. `name taken`
+its followers move to `me` (they followed the name, docs/follows.md) by an update of the edge,
+which takes no lock on a follower's account, then its inbox rows are locked by id and the row
+goes. The caller holds the free row already. Returns its picture keys in the bucket, to drop after the commit. `name taken`
 when the row is not free any more: a signup claimed it between the check and here, and the
 caller's early return rolls the transaction back.
 
@@ -170,7 +171,11 @@ for this account at any time, `rename_wait`), with the password (a stolen cookie
 walk off with the name; an account with no password, made with a provider, has only its
 cookie). The old name is held HOLD_DAYS for this account. See docs/ids.md. It holds the account's
 memberships (`groups::hold_memberships`) first, then the groups it made, then the account row, so no group
-of theirs is made in between.
+of theirs is made in between, and the free row under the new name last.
+
+`async fn hold_rooms`: The groups `me` made, and the groups and channels where the free row under `new` has
+inbox rows, lines or a channel it made. Before any account row: a channel delete takes its channel first and
+the inbox rows by id last, and so does the rename.
 
 `pub`: A new random password for a name, printed once. The reset, since there is no
 email. Works on a name with no account too: it becomes one.

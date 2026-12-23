@@ -745,19 +745,39 @@ pub(crate) async fn take_free_row(conn: &mut PgConnection, free: Uuid, me: Uuid,
     }
     sqlx::query("DELETE FROM about_files WHERE name = $1").bind(new).execute(&mut *conn).await?;
     sqlx::query(
-        "INSERT INTO follows (follower_id, followed_id, followed_at)
-         SELECT follower_id, $2, followed_at FROM follows WHERE followed_id = $1 AND follower_id <> $2
-         ON CONFLICT DO NOTHING",
+        "UPDATE follows SET followed_id = $2 WHERE followed_id = $1 AND follower_id <> $2
+           AND follower_id NOT IN (SELECT follower_id FROM follows WHERE followed_id = $2)",
     )
     .bind(free)
     .bind(me)
     .execute(&mut *conn)
     .await?;
+    sqlx::query("SELECT 1 FROM notifications WHERE user_id = $1 OR actor_id = $1 ORDER BY id FOR UPDATE").bind(free).execute(&mut *conn).await?;
     let gone = sqlx::query("DELETE FROM users WHERE id = $1 AND password_hash IS NULL").bind(free).execute(&mut *conn).await?;
     if gone.rows_affected() == 0 {
         return Err(name_taken());
     }
     Ok(orphaned)
+}
+
+async fn hold_rooms(conn: &mut PgConnection, me: &str, new: &str) -> Result<(), sqlx::Error> {
+    let rooms: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT r.room FROM users u CROSS JOIN LATERAL (
+             SELECT channel FROM notifications WHERE user_id = u.id
+             UNION ALL SELECT channel FROM notifications WHERE actor_id = u.id
+             UNION ALL SELECT channel FROM chat_lines WHERE user_id = u.id
+             UNION ALL SELECT server || '/' || name FROM channels WHERE created_by_id = u.id
+         ) r(room) WHERE u.name = $1 AND u.password_hash IS NULL AND r.room IS NOT NULL",
+    )
+    .bind(new)
+    .fetch_all(&mut *conn)
+    .await?;
+    let groups: Vec<&str> = rooms.iter().filter_map(|room| Some(room.split_once('/')?.0)).collect();
+    sqlx::query("SELECT 1 FROM groups WHERE created_by = ANY($1) OR name = ANY($2) ORDER BY name FOR NO KEY UPDATE").bind([me, new].as_slice()).bind(&groups).execute(&mut *conn).await?;
+    if !rooms.is_empty() {
+        sqlx::query("SELECT 1 FROM channels WHERE server = ANY($1) AND server || '/' || name = ANY($2) ORDER BY uid FOR NO KEY UPDATE").bind(&groups).bind(&rooms).execute(&mut *conn).await?;
+    }
+    Ok(())
 }
 
 async fn change_name(
@@ -779,12 +799,13 @@ async fn change_name(
 
     let mut tx = s.db.begin().await?;
     crate::groups::hold_memberships(&mut tx, me.id).await?;
-    sqlx::query("SELECT 1 FROM groups WHERE created_by = ANY($1) ORDER BY name FOR NO KEY UPDATE").bind([me.name.as_str(), new.as_str()].as_slice()).execute(&mut *tx).await?;
+    hold_rooms(&mut tx, &me.name, &new).await?;
     let (called, last): (String, Option<DateTime<Utc>>) =
         sqlx::query_as("SELECT name, renamed_at FROM users WHERE id = $1 FOR UPDATE").bind(me.id).fetch_optional(&mut *tx).await?.ok_or_else(not_logged_in)?;
     if called != me.name {
         return Err(writer_changed());
     }
+    let free: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = $1 AND password_hash IS NULL AND id <> $2 FOR UPDATE").bind(&new).bind(me.id).fetch_optional(&mut *tx).await?;
     sqlx::query("DELETE FROM held_names WHERE until < now()").execute(&mut *tx).await?;
     let own_hold: Option<DateTime<Utc>> = sqlx::query_scalar("SELECT until FROM held_names WHERE name = $1 AND user_id = $2 AND until > now()")
         .bind(&new)
@@ -803,7 +824,6 @@ async fn change_name(
     if taken {
         return Err(name_taken());
     }
-    let free: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = $1").bind(&new).fetch_optional(&mut *tx).await?;
     let orphaned = match free {
         Some(free) => take_free_row(&mut tx, free, me.id, &new).await?,
         None => Vec::new(),
@@ -1397,5 +1417,176 @@ pub(crate) mod tests {
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![maker, member]).execute(&pool).await.unwrap();
         assert_eq!(renamed, Ok(()));
         assert!(matches!(done, Ok(true)), "{done:?}");
+    }
+
+    struct Town {
+        db: PgPool,
+        base: String,
+        tag: String,
+    }
+
+    impl Town {
+        async fn new(tag: &str) -> Town {
+            test_db().await.close().await;
+            let db = sqlx::postgres::PgPoolOptions::new().max_connections(12).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+            let s = crate::test_state(db.clone(), crate::shield::Config::from_vars(|_| None)).await;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}/api", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, crate::router(s)).await.unwrap() });
+            Town { db, base, tag: format!("{tag}{}{}", std::process::id(), rand::random::<u16>()) }
+        }
+
+        fn name(&self, who: &str) -> String {
+            format!("{}-{who}", self.tag)
+        }
+
+        async fn person(&self, who: &str) -> (Uuid, String) {
+            let name = self.name(who);
+            let id = row(&self.db, &name, Some(NO_PASSWORD)).await;
+            (id, format!("login={}", open_login(&self.db, &Account { id, name }).await.unwrap()))
+        }
+
+        async fn unclaimed(&self, name: &str) -> Uuid {
+            let id = row(&self.db, &self.name(name), None).await;
+            sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) VALUES ($1, 1, 'image', 'image/webp', 1)").bind(self.name(name)).execute(&self.db).await.unwrap();
+            id
+        }
+
+        fn ask(&self, cookie: &str, path: String, body: Value) -> tokio::task::JoinHandle<u16> {
+            let ask = reqwest::Client::new().post(format!("{}/{path}", self.base)).header("cookie", cookie).json(&body);
+            tokio::spawn(async move { ask.send().await.unwrap().status().as_u16() })
+        }
+
+        fn rename(&self, cookie: &str, to: &str) -> tokio::task::JoinHandle<u16> {
+            self.ask(cookie, "name".into(), json!({ "name": self.name(to), "password": "" }))
+        }
+
+        fn follow(&self, cookie: &str, whom: &str) -> tokio::task::JoinHandle<u16> {
+            self.ask(cookie, format!("users/{}/follow", self.name(whom)), json!({}))
+        }
+
+        fn unfollow(&self, cookie: &str, whom: &str) -> tokio::task::JoinHandle<u16> {
+            self.ask(cookie, format!("users/{}/unfollow", self.name(whom)), json!({}))
+        }
+
+        async fn waiting_on(&self, pid: i32, many: usize) -> Vec<i32> {
+            for _ in 0..1000 {
+                let waits: Vec<i32> = sqlx::query_scalar("SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))").bind(pid).fetch_all(&self.db).await.unwrap();
+                if waits.len() >= many {
+                    return waits;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            panic!("{many} did not wait");
+        }
+
+        async fn followed(&self, follower: Uuid) -> Vec<Uuid> {
+            edges_of(&self.db, follower).await.into_iter().map(|(id, _)| id).collect()
+        }
+
+        async fn close(self) {
+            for table in ["about_files", "groups", "users"] {
+                sqlx::query(&format!("DELETE FROM {table} WHERE starts_with(name, $1)")).bind(&self.tag).execute(&self.db).await.unwrap();
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn two_people_taking_names_the_other_follows_at_once_both_get_them() {
+        let town = Town::new("two").await;
+        let ((ann, ann_in), (bob, bob_in)) = (town.person("ann").await, town.person("bob").await);
+        let (north, south) = (town.unclaimed("north").await, town.unclaimed("south").await);
+        edge(&town.db, ann, south, Utc::now()).await;
+        edge(&town.db, bob, north, Utc::now()).await;
+        let mut held = town.db.begin().await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM about_files WHERE starts_with(name, $1) FOR UPDATE").bind(&town.tag).fetch_all(&mut *held).await.unwrap()[0];
+        let (one, two) = (town.rename(&ann_in, "north"), town.rename(&bob_in, "south"));
+        town.waiting_on(pid, 2).await;
+        held.rollback().await.unwrap();
+        let answers = (one.await.unwrap(), two.await.unwrap());
+        let now = (town.followed(ann).await, town.followed(bob).await);
+        let left = (rows_named(&town.db, &town.name("ann")).await, rows_named(&town.db, &town.name("bob")).await);
+        town.close().await;
+        assert_eq!(answers, (200, 200));
+        assert_eq!(now, (vec![bob], vec![ann]), "each follows the other under the new name");
+        assert_eq!(left, (0, 0));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_follow_or_unfollow_while_the_name_is_taken_counts() {
+        let mut wrong = Vec::new();
+        for late in [false, true] {
+            let town = Town::new("fwt").await;
+            let (ann, ann_in) = town.person("ann").await;
+            let ((stays, _), (goes, goes_in), (comes, comes_in), (both, both_in)) = (town.person("stays").await, town.person("goes").await, town.person("comes").await, town.person("both").await);
+            let north = town.unclaimed("north").await;
+            for follower in [stays, goes, both] {
+                edge(&town.db, follower, north, Utc::now()).await;
+            }
+            edge(&town.db, both, ann, Utc::now()).await;
+            let mut held = Some(town.db.begin().await.unwrap());
+            let (what, id) = if late { ("logins WHERE user_id = $1 FOR UPDATE", ann) } else { ("users WHERE id = $1 FOR KEY SHARE", north) };
+            let pid: i32 = sqlx::query_scalar(&format!("SELECT pg_backend_pid() FROM {what}")).bind(id).fetch_one(&mut **held.as_mut().unwrap()).await.unwrap();
+            let renamed = town.rename(&ann_in, "north");
+            let rename = town.waiting_on(pid, 1).await[0];
+            let asked = [town.unfollow(&goes_in, "north"), town.follow(&comes_in, "north"), town.unfollow(&both_in, "north")];
+            if late {
+                town.waiting_on(rename, 3).await;
+                held.take().unwrap().rollback().await.unwrap();
+            }
+            let mut answers = Vec::new();
+            for asked in asked {
+                answers.push(tokio::time::timeout(std::time::Duration::from_secs(10), asked).await.expect("an answer").unwrap());
+            }
+            if let Some(held) = held {
+                held.rollback().await.unwrap();
+            }
+            answers.push(renamed.await.unwrap());
+            let both_want = if late { vec![] } else { vec![ann] };
+            for (who, id, want) in [("stays", stays, vec![ann]), ("goes", goes, vec![]), ("comes", comes, vec![ann]), ("both", both, both_want)] {
+                let got = town.followed(id).await;
+                if got != want {
+                    wrong.push(format!("late {late}: {who} follows {} names, not {}", got.len(), want.len()));
+                }
+            }
+            if answers != [204, 204, 204, 200] {
+                wrong.push(format!("late {late}: {answers:?}"));
+            }
+            town.close().await;
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_name_with_inbox_rows_is_taken_while_their_channel_goes() {
+        let town = Town::new("ich").await;
+        let ((ann, ann_in), (bob, bob_in)) = (town.person("ann").await, town.person("bob").await);
+        let north = town.unclaimed("north").await;
+        let (group, room) = (town.name("g"), format!("{}/memes", town.name("g")));
+        sqlx::query("INSERT INTO groups (name, badge, color, created_by_id) VALUES ($1, 'ICH', '#5865f2', $2)").bind(&group).bind(bob).execute(&town.db).await.unwrap();
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, true)").bind(town.name("bob")).bind(&group).bind(bob).execute(&town.db).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, home, created_by_id) VALUES ($1, 'general', true, $2), ($1, 'memes', false, $2)").bind(&group).bind(bob).execute(&town.db).await.unwrap();
+        let mut rows = Vec::new();
+        for (to, from) in [(north, bob), (bob, north)] {
+            rows.push(sqlx::query_scalar::<_, i64>("INSERT INTO notifications (user_id, kind, actor_id, text, channel) VALUES ($1, 'chat', $2, 'words', $3) RETURNING id").bind(to).bind(from).bind(&room).fetch_one(&town.db).await.unwrap());
+        }
+        let mut held = town.db.begin().await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM notifications WHERE id = $1 FOR UPDATE").bind(rows[0]).fetch_one(&mut *held).await.unwrap();
+        let ask = reqwest::Client::new().delete(format!("{}/groups/{group}/channels/memes", town.base)).header("cookie", bob_in);
+        let deleted = tokio::spawn(async move { ask.send().await.unwrap().status().as_u16() });
+        let delete = town.waiting_on(pid, 1).await[0];
+        let renamed = town.rename(&ann_in, "north");
+        town.waiting_on(delete, 1).await;
+        held.rollback().await.unwrap();
+        let answers = (deleted.await.unwrap(), renamed.await.unwrap());
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE channel = $1").bind(&room).fetch_one(&town.db).await.unwrap();
+        let named: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(ann).fetch_one(&town.db).await.unwrap();
+        let north = town.name("north");
+        town.close().await;
+        assert_eq!(answers, (204, 200));
+        assert_eq!((left, named), (0, north));
     }
 }

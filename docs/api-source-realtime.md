@@ -160,6 +160,7 @@ name it has now when the edge is new; None when it was there already.
 
 `async fn unfollow`: `POST /api/users/:name/unfollow`: 204, also when not following. The exact name
 first, then the account a held name became: a bare row left under a held name can still be unfollowed.
+Not held: the same name once more, for a rename onto it that finished while the first try waited.
 
 `async fn following`: `GET /api/following`: the login's, by how they are, then newest follow first.
 `mutual` is the other edge: they follow this login too. Nothing stores "friends"; the join is the list.
