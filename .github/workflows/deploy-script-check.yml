@@ -38,6 +38,7 @@ on:
       - 'api/src/node_ctl.rs'
       - 'api/src/script_run.rs'
       - 'test/fleet/api-stop-test.sh'
+      - 'test/fleet/lower-count-test.sh'
       - '.github/workflows/**'
   push:
     branches: [main]
@@ -77,6 +78,7 @@ on:
       - 'api/src/node_ctl.rs'
       - 'api/src/script_run.rs'
       - 'test/fleet/api-stop-test.sh'
+      - 'test/fleet/lower-count-test.sh'
       - '.github/workflows/**'
 
 concurrency:
@@ -118,3 +120,5 @@ jobs:
       - run: bash test/fleet/slot-stop-test.sh
 
       - run: bash test/fleet/api-stop-test.sh
+
+      - run: bash test/fleet/lower-count-test.sh

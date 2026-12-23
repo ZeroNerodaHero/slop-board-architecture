@@ -58,7 +58,7 @@ case " $* " in
   *" info "*) [ -z "${FAKE_NO_DAEMON:-}" ] || exit 1; echo 27 ;;
   *" config --services "*) printf '%s\n' api chat events agent agent-docker node-ctl ctl-docker database-replica redis-replica database redis s3 ;;
   *" config --no-interpolate "*) cat "$FAKE_CONFIG" ;;
-  *" ps --all "*) for s in ${FAKE_PS:-}; do printf '{"Service":"%s","Name":"%s","State":"running","Health":"healthy"}\n' "$s" "$(cname "$s")"; done ;;
+  *" ps --all "*) for s in ${FAKE_PS:-}; do grep -qxF "rm -f $(cname "$s")" "$FAKE_LOG" && [ ! -e "${FAKE_STATE:-}/stuck-$(cname "$s")" ] && continue; printf '{"Service":"%s","Name":"%s","State":"running","Health":"healthy"}\n' "$s" "$(cname "$s")"; done ;;
   *" logs "*) echo "log line from the fake" ;;
   *" wait "*) echo "${FAKE_WAIT:-0}" ;;
 esac
