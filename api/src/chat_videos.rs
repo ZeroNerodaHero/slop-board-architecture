@@ -13,10 +13,10 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
-use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::auth::Me;
+use crate::encoding::Line;
 use crate::media::{self, Kind};
 use crate::pictures::WEBP;
 use crate::{chat_images, s3};
@@ -35,7 +35,7 @@ pub(crate) const BOARD_LIMITS: Limits = Limits { max_bytes: 25 * 1024 * 1024, ma
 const SLACK_MS: u64 = 500;
 const RATE_PER_WINDOW: i64 = 5;
 const RATE_WINDOW_SECS: i64 = 600;
-static JOBS: Semaphore = Semaphore::const_new(2);
+pub(crate) static JOBS: Line = Line::of("video");
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -130,12 +130,12 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
 pub(crate) async fn processed(s: &AppState, me: &crate::auth::Account, body: Bytes) -> Result<Ready, ApiError> {
     let mime = checked(&body, CHAT_LIMITS)?;
     crate::auth::limit(s, &format!("rl:chatvid:{}", me.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
-    finish(body, mime, CHAT_LIMITS, &me.name).await
+    finish(body, mime, CHAT_LIMITS, &me.name, &me.id.to_string()).await
 }
 
-pub(crate) async fn process_board(body: Bytes) -> Result<Ready, ApiError> {
+pub(crate) async fn process_board(body: Bytes, sender: &str) -> Result<Ready, ApiError> {
     let mime = checked(&body, BOARD_LIMITS)?;
-    finish(body, mime, BOARD_LIMITS, "board").await
+    finish(body, mime, BOARD_LIMITS, "board", sender).await
 }
 
 fn checked(body: &[u8], limits: Limits) -> Result<&'static str, ApiError> {
@@ -152,9 +152,9 @@ fn checked(body: &[u8], limits: Limits) -> Result<&'static str, ApiError> {
     Ok(probe.mime)
 }
 
-async fn finish(body: Bytes, mime: &'static str, limits: Limits, who: &str) -> Result<Ready, ApiError> {
+async fn finish(body: Bytes, mime: &'static str, limits: Limits, who: &str, sender: &str) -> Result<Ready, ApiError> {
     let ready = {
-        let job = crate::finish::while_here(JOBS.acquire()).await.and_then(Result::ok).ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
+        let job = JOBS.place(sender, body.len()).await?;
         match crate::encoding::holding(job, move || prepare(&body, mime, limits)).await {
             Ok(ready) => ready,
             Err(e) => Err(Failed::Broken(format!("the ffmpeg thread: {e}"))),
@@ -469,11 +469,10 @@ fn sample_frames(scratch: &Scratch, video: &FsPath, demuxer: &str, duration_ms: 
     Ok(frames)
 }
 
-pub(crate) async fn sample_upload(body: &[u8], mime: &str) -> Result<Vec<Vec<u8>>, ApiError> {
+pub(crate) async fn sample_upload(body: Bytes, mime: &str, sender: &str) -> Result<Vec<Vec<u8>>, ApiError> {
     let demuxer = if mime == "video/webm" { "matroska" } else { "mov" };
-    let body = body.to_vec();
     let sampled = {
-        let job = crate::finish::while_here(JOBS.acquire()).await.and_then(Result::ok).ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
+        let job = JOBS.place(sender, body.len()).await?;
         crate::encoding::holding(job, move || -> Result<Vec<Vec<u8>>, Failed> {
             let scratch = Scratch::new().map_err(|e| Failed::Broken(format!("scratch dir: {e}")))?;
             let input = scratch.file("in");

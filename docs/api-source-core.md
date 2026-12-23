@@ -306,7 +306,7 @@ rest of it moves to a task of its own and runs to the end.
 
 - **a body cut short** is an error, never a shorter body, so half an upload is refused.
 - **a wait for a turn** that goes through `while_here` ends when the caller leaves, and its place is free at once: the
-  pictures' line (encoding.rs), video, voice message and pdf jobs, frame sampling, password hashing. A new queue in a
+  lines of encoding.rs (pictures, videos, voice messages, pdfs), frame sampling, password hashing. A new queue in a
   writing route wraps its wait the same way. It gives `None` then, and the caller of `while_here` must refuse, never go
   on without the turn. A job that has its turn keeps it until it is done.
 - **a panic** ends the action where it is, as before, and holds nothing.

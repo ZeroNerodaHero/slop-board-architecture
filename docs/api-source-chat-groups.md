@@ -405,6 +405,16 @@ the next reader asks for the cut again. A link card goes without its picture, an
 on while any of them still waits and is dropped, with its place in the line, when the last one leaves. A
 banner's missing cut is drawn this way, one per bucket key.
 
+`Line::of`: Videos, voice clips and pdfs have a line each, with the pictures' places, minute and `WAITING_KB`. Past
+them the answer is 503 `try again`. A file over `SMALL_BYTES` is big.
+
+`const SMALL_ONLY_KB`: The part of `WAITING_KB` that big files leave to small ones.
+
+`struct Sender`: What one sender has in a line. A sender is an account, or an address for a visitor without one
+(`fn sender`). At most two of their big files and two of their small ones are next in line or running, so somebody
+else goes before their third, and `OWN_KB` of theirs may wait: two of the biggest files. It is forgotten once they
+have nothing in line. A running job counts as theirs until it is done, also when they leave.
+
 ## `api/src/chat_videos.rs`
 
 A short video on a chat line, the pictures' way (chat_images.rs): the page posts the file
@@ -437,7 +447,7 @@ who may read them. A site admin may take one down (`take_down`).
 `const RATE_PER_WINDOW`: Videos per login per ten minutes, on top of ratelimit.rs's `VIDEO_UPLOAD`. Stricter than the
 pictures' 30: each is up to forty times the bytes.
 
-`static JOBS`: ffmpeg jobs at once, across every upload: the box has few cores and the site to serve.
+`static JOBS`: The videos' line (encoding.rs), across every upload: the box has few cores and the site to serve.
 
 `pub`: The poster of the video `id`, when the api kept one by that id and it still has its poster.
 The say checks this before it keeps a line that names a video, and puts both ids on the line.

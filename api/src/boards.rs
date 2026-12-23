@@ -1855,7 +1855,7 @@ async fn upload_audio(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
     banned(&s, poster.account, &poster.hash, &ip).await?;
     auth::limit(&s, &format!("rl:board:audio:who:{}", hex_of(&poster.hash)), 600, 10, "slow down").await?;
     auth::limit(&s, &format!("rl:board:audio:ip:{}", crate::ratelimit::counted_as(&ip)), 600, 10, "slow down").await?;
-    let ready = chat_audio::ingest(&s, "board", None, body).await?;
+    let ready = chat_audio::ingest(&s, "board", &crate::encoding::sender(poster.account, &ip), None, body).await?;
     let id = fresh_id();
     let key = chat_audio::key_of(id, ready.mime);
     s3::put(&s.s3, &key, &ready.audio, ready.mime).await.map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "could not save the voice message"))?;
@@ -5878,6 +5878,48 @@ mod tests {
         sqlx::query("DELETE FROM board_post_images WHERE post_id IN (SELECT p.id FROM board_posts p JOIN board_threads t ON t.id = p.thread_id WHERE t.board_id = $1)").bind(board).execute(&s.db).await.unwrap();
         drop_boards(&s.db, &[board]).await;
         sqlx::query("DELETE FROM users WHERE id = $1").bind(me).execute(&s.db).await.unwrap();
+    }
+
+    async fn sent_files(s: &AppState, voice: bool, senders: usize, each: usize, over: usize, body: &[u8]) -> (usize, Vec<(StatusCode, String)>) {
+        let mut jobs = tokio::task::JoinSet::new();
+        for _ in 0..senders {
+            let me = Account { id: Uuid::from_u128(rand::random()), name: "sends".into() };
+            let headers = send_headers("files");
+            for _ in 0..each {
+                let (s, me, headers, mut req) = (State(s.clone()), Me(Some(me.clone())), headers.clone(), Request::new(axum::body::Body::from(body.to_vec())));
+                DefaultBodyLimit::max(board_files::MAX_BYTES).apply(&mut req);
+                jobs.spawn(async move { if voice { upload_audio(s, headers, me, req).await } else { board_files::upload(s, headers, me, req).await } });
+            }
+        }
+        let mut answers = Vec::new();
+        while let Ok(Some(done)) = tokio::time::timeout(Duration::from_secs(if answers.len() < over { 40 } else { 1 }), jobs.join_next()).await {
+            let e = done.unwrap().expect_err("no place is free");
+            answers.push((e.status(), e.1.to_string()));
+        }
+        (jobs.len(), answers)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn db_videos_voice_clips_and_pdfs_wait_their_turn_like_pictures() {
+        const MB: usize = 1024 * 1024;
+        let s = send_state().await;
+        let filled = |mut head: Vec<u8>, len: usize| {
+            head.resize(len, 0);
+            head
+        };
+        let video = filled(board_files::tests::mp4(), 24 * MB);
+        let pdf = filled(b"%PDF-1.7\n".to_vec(), 24 * MB);
+        let clip = filled(chat_audio::tests::mp4(b"M4A ", 5, &[chat_audio::tests::trak(b"soun", b"mp4a")]), 2 * MB);
+        for (what, line, voice, senders, each, body) in [("pdf", &board_files::PDF_JOBS, false, 4, 2, pdf), ("video", &crate::chat_videos::JOBS, false, 4, 2, video), ("voice clip", &chat_audio::JOBS, true, 9, 8, clip)] {
+            let held = line.all_places().await;
+            let fit = 120 * MB / body.len();
+            let over = senders * each - fit;
+            let (waiting, answers) = sent_files(&s, voice, senders, each, over, &body).await;
+            drop(held);
+            assert_eq!((waiting, answers.len()), (fit, over), "{what}: {answers:?}");
+            assert!(answers.iter().all(|a| *a == (StatusCode::SERVICE_UNAVAILABLE, "try again".to_owned())), "{what}: {answers:?}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

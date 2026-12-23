@@ -124,7 +124,7 @@ async fn put_file(
     let looked = match kind.kind {
         "image" => crate::moderate::check(&s, up, &body).await?,
         "video" if crate::moderate::enabled() => {
-            let frames = crate::chat_videos::sample_upload(&body, kind.mime).await?;
+            let frames = crate::chat_videos::sample_upload(body.clone(), kind.mime, &row.to_string()).await?;
             crate::moderate::check_frames(&s, up, &body, frames).await?
         }
         _ => crate::moderate::Passed::default(),
