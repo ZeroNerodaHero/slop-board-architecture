@@ -267,6 +267,7 @@ function putLinesAway(room: GroupRoom): void {
 const loads = new Set<{ heard: GroupChange[]; crossed: boolean }>();
 let roomAsk = 0;
 let roomLanded = 0;
+let linkReturned = false;
 
 function memberWaits(room: GroupRoom): Pick<ServerWaits, 'timeout' | 'role'> {
   const me = store.get(meAtom);
@@ -300,6 +301,7 @@ async function loadRoom(carried: GroupChange[] = []): Promise<void> {
   const mine = attempt;
   const account = store.get(accountAtom);
   const ask = ++roomAsk;
+  linkReturned = false;
   const had = store.get(roomAtom);
   const shown = had?.name === server ? (had.roster?.length ?? 0) : 0;
   const load = { heard: [...carried], crossed: false };
@@ -331,11 +333,12 @@ async function loadRoom(carried: GroupChange[] = []): Promise<void> {
       else if (joined) void loadLines();
       else if (closed) putLinesAway(room);
     } else catchUpLines(room, load.heard);
-    if (before ? asks.has('roster') : asks.size > 0) void loadRoom();
+    if (linkReturned || (before ? asks.has('roster') : asks.size > 0)) void loadRoom();
   } catch (err) {
     if (stale()) return;
     if (statusOf(err) === 404) roomLanded = ask;
     store.set(roomErrorAtom, statusOf(err) === 404 ? 'no such group' : messageOf(err));
+    if (linkReturned) void loadRoom();
   } finally {
     loads.delete(load);
   }
@@ -554,6 +557,7 @@ onEvents((event) => {
     if (event.group === open) apply(event);
   } else if (event.type === 'link' && event.phase === 'open') {
     if (store.get(roomAtom)) void loadRoom();
+    else linkReturned = true;
     linesAgain.returned();
   }
 });
