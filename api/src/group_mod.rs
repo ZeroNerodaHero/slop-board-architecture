@@ -1636,6 +1636,9 @@ async fn lift_timeout(State(s): State<AppState>, Path((group, name)): Path<(Stri
     need(&s, who.id, &group, KICK).await?;
     let name = name.trim().to_lowercase();
     let user = account(&s.db, &name).await?;
+    if user == who.id {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "you can't lift your own timeout"));
+    }
     let lifted = sqlx::query("DELETE FROM timeouts WHERE group_name = $1 AND user_id = $2").bind(&group).bind(user).execute(&s.db).await?;
     if lifted.rows_affected() > 0 {
         log::info!("{}: lifted the timeout on {name} in {group}", who.name);
@@ -3355,6 +3358,68 @@ mod tests {
             let seen: Vec<&str> = room["channels"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
             if status != want || seen != ["general"] || k.all_kept().await != kept {
                 wrong.push(format!("{method} {path}: {status}, sees {seen:?}"));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn nobody_lifts_their_own_timeout() {
+        let k = keeps("own").await;
+        let id = |who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+        let name = |who: &str| format!("{}-{who}", k.group);
+        let role = |word: &'static str, perms: i32| sqlx::query_scalar::<_, uuid::Uuid>("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, $2, '#ffffff', $3) RETURNING id").bind(&k.group).bind(word).bind(perms).fetch_one(&k.db);
+        let (kickers, chiefs) = (role("kickers", KICK).await.unwrap(), role("chiefs", KICK | ROLES).await.unwrap());
+        k.hold("holder", kickers).await;
+        k.hold("member", kickers).await;
+        k.hold("helper", chiefs).await;
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(name("admin")).bind(&k.group).bind(id("admin")).execute(&k.db).await.unwrap();
+        let left = |who: &'static str| {
+            sqlx::query_scalar::<_, i64>("SELECT COALESCE((SELECT EXTRACT(EPOCH FROM until - now())::bigint FROM timeouts WHERE group_name = $1 AND user_id = $2), 0)").bind(&k.group).bind(id(who)).fetch_one(&k.db)
+        };
+        let week = 7 * 24 * 60 * 60;
+        let mut wrong = Vec::new();
+
+        for who in ["holder", "helper", "owner", "admin"] {
+            crate::group_mod::time_out(&k.db, &k.redis, &k.group, (id(who), &name(who)), week, Some(id("member")), "").await.unwrap();
+            for (what, method, path, body) in [
+                ("lifts it", "DELETE", format!("/timeout/{}", name(who)), Value::Null),
+                ("lifts it in capitals", "DELETE", format!("/timeout/{}", name(who).to_uppercase()), Value::Null),
+                ("makes it shorter", "POST", "/timeout".to_owned(), json!({ "name": name(who), "seconds": 10 })),
+            ] {
+                let (status, said) = k.send(method, who, &path, body).await;
+                let left = left(who).await.unwrap();
+                if status != StatusCode::BAD_REQUEST || left < week - 60 {
+                    wrong.push(format!("{who} {what}: {status} {}, {left}s left", said["error"]));
+                }
+            }
+        }
+
+        let given = k.send("POST", "helper", &format!("/roles/{kickers}/members"), json!({ "name": name("helper") })).await.0;
+        let lifted = k.send("DELETE", "helper", &format!("/timeout/{}", name("helper")), Value::Null).await.0;
+        if given != StatusCode::NO_CONTENT || lifted != StatusCode::BAD_REQUEST || left("helper").await.unwrap() < week - 60 {
+            wrong.push(format!("helper takes one more role ({given}) and lifts it: {lifted}"));
+        }
+
+        let gone = k.send("POST", "holder", "/leave", Value::Null).await.0;
+        let outside = k.send("DELETE", "holder", &format!("/timeout/{}", name("holder")), Value::Null).await.0;
+        let back = k.send("POST", "holder", "/join", Value::Null).await.0;
+        let plain = k.send("DELETE", "holder", &format!("/timeout/{}", name("holder")), Value::Null).await.0;
+        let again = k.send("POST", "owner", &format!("/roles/{kickers}/members"), json!({ "name": name("holder") })).await.0;
+        let lifted = k.send("DELETE", "holder", &format!("/timeout/{}", name("holder")), Value::Null).await.0;
+        let steps = [gone, outside, back, plain, again, lifted].map(|s| s.as_u16());
+        if steps != [204, 403, 204, 403, 204, 400] || left("holder").await.unwrap() < week - 60 {
+            wrong.push(format!("holder leaves, joins again and gets the role back: {steps:?}"));
+        }
+
+        for who in ["holder", "helper", "owner", "admin"] {
+            let by = if who == "owner" { "admin" } else { "member" };
+            let status = k.send("DELETE", by, &format!("/timeout/{}", name(who)), Value::Null).await.0;
+            let left = left(who).await.unwrap();
+            if status != StatusCode::NO_CONTENT || left != 0 {
+                wrong.push(format!("{by} lifts it for {who}: {status}, {left}s left"));
             }
         }
         k.done().await;
