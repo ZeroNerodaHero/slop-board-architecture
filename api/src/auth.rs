@@ -133,7 +133,7 @@ pub(crate) async fn password_matches(db: &PgPool, id: Uuid, password: &str) -> b
     matches!(verify_blocking(password.to_owned(), stored).await, Verdict::Right { .. })
 }
 
-async fn upgrade_hash(db: &PgPool, id: Uuid, old: &str, new: &str) {
+async fn upgrade_hash(db: &PgPool, id: Uuid, old: &str, new: &str) -> bool {
     let result = sqlx::query("UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2")
         .bind(id)
         .bind(old)
@@ -141,9 +141,22 @@ async fn upgrade_hash(db: &PgPool, id: Uuid, old: &str, new: &str) {
         .execute(db)
         .await;
     match result {
-        Ok(done) if done.rows_affected() == 1 => log::info!("{id}: password hash moved to the current argon2 settings"),
-        Ok(_) => {}
-        Err(e) => log::warn!("{id}: could not store the rehashed password: {e}"),
+        Ok(done) if done.rows_affected() == 1 => {
+            log::info!("{id}: password hash moved to the current argon2 settings");
+            true
+        }
+        Ok(_) => false,
+        Err(e) => {
+            log::warn!("{id}: could not store the rehashed password: {e}");
+            false
+        }
+    }
+}
+
+async fn kept_hash(db: &PgPool, id: Uuid, old: String, upgraded: Option<String>) -> String {
+    match upgraded {
+        Some(new) if upgrade_hash(db, id, &old, &new).await => new,
+        _ => old,
     }
 }
 
@@ -209,18 +222,25 @@ fn clear_cookie() -> String {
     format!("{COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax")
 }
 
-pub(crate) async fn open_login(db: &PgPool, account: &Account) -> Result<String, sqlx::Error> {
+async fn open_login_with(db: impl PgExecutor<'_>, id: Uuid, verified: Option<&str>) -> Result<Option<(String, String)>, sqlx::Error> {
     let token = new_token();
-    sqlx::query(
-        "WITH swept AS (DELETE FROM logins WHERE user_id = $2 AND expires_at < now())
-         INSERT INTO logins (token_hash, user_id, name, expires_at) VALUES ($1, $2, $3, now() + make_interval(days => $4))",
+    let name: Option<String> = sqlx::query_scalar(
+        "WITH swept AS (DELETE FROM logins WHERE user_id = $2 AND expires_at < now()),
+              who AS (SELECT id, name FROM users WHERE id = $2 AND ($3::text IS NULL OR password_hash = $3) FOR SHARE)
+         INSERT INTO logins (token_hash, user_id, name, expires_at) SELECT $1, id, name, now() + make_interval(days => $4) FROM who
+         RETURNING name",
     )
     .bind(token_hash(&token))
-    .bind(account.id)
-    .bind(&account.name)
+    .bind(id)
+    .bind(verified)
     .bind(LOGIN_DAYS as i32)
-    .execute(db)
+    .fetch_optional(db)
     .await?;
+    Ok(name.map(|name| (token, name)))
+}
+
+pub(crate) async fn open_login(db: &PgPool, account: &Account) -> Result<String, sqlx::Error> {
+    let (token, _) = open_login_with(db, account.id, None).await?.ok_or(sqlx::Error::RowNotFound)?;
     Ok(token)
 }
 
@@ -230,7 +250,11 @@ pub(crate) struct SignedIn {
 }
 
 pub(crate) async fn sign_in(s: &AppState, headers: &HeaderMap, account: &Account) -> Result<SignedIn, sqlx::Error> {
-    let login = set_cookie(&open_login(&s.db, account).await?);
+    let token = open_login(&s.db, account).await?;
+    Ok(signed_in(s, headers, account, &token).await)
+}
+
+async fn signed_in(s: &AppState, headers: &HeaderMap, account: &Account, token: &str) -> SignedIn {
     let kept = match crate::boards::claim_asks(&s.db, headers, account).await {
         Ok(kept) => kept,
         Err(e) => {
@@ -238,7 +262,7 @@ pub(crate) async fn sign_in(s: &AppState, headers: &HeaderMap, account: &Account
             None
         }
     };
-    Ok(SignedIn { login, guest: kept.unwrap_or_else(|| CLEAR_BOARD_POSTER.to_owned()) })
+    SignedIn { login: set_cookie(token), guest: kept.unwrap_or_else(|| CLEAR_BOARD_POSTER.to_owned()) }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -550,20 +574,23 @@ async fn login(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<
         .bind(&name)
         .fetch_optional(&s.db)
         .await?;
-    let (id, hash) = match stored {
+    let (id, mut hash) = match stored {
         Some((id, hash)) => (Some(id), hash),
         None => (None, None),
     };
-    let Verdict::Right { upgraded } = verify_blocking(password, hash.clone()).await else {
-        return Err(wrong());
+    let (me, token) = loop {
+        let Verdict::Right { upgraded } = verify_blocking(password.clone(), hash.clone()).await else {
+            return Err(wrong());
+        };
+        let (Some(id), Some(old)) = (id, hash) else { return Err(wrong()) };
+        let verified = kept_hash(&s.db, id, old, upgraded).await;
+        if let Some((token, name)) = open_login_with(&s.db, id, Some(&verified)).await? {
+            break (Account { id, name }, token);
+        }
+        hash = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1").bind(id).fetch_optional(&s.db).await?.flatten();
     };
-    let Some(id) = id else { return Err(wrong()) };
-    if let (Some(new), Some(old)) = (upgraded, hash) {
-        upgrade_hash(&s.db, id, &old, &new).await;
-    }
     let _: () = s.redis.clone().del(&name_key).await?;
-    let me = Account { id, name };
-    let signed = sign_in(&s, &headers, &me).await?;
+    let signed = signed_in(&s, &headers, &me, &token).await;
     crate::ip_bans::seen(&s.db, &s.redis, me.id, &ip);
     log::info!("{}: logged in", me.name);
     Ok(with_cookie(StatusCode::OK, signed.login, json!({ "id": me.id, "name": me.name })))
@@ -629,7 +656,7 @@ async fn me(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     Ok(Json(json!({ "id": me.id, "name": me.name, "renamed_at": renamed_at, "has_password": has_password, "oauth_verified": oauth_verified, "held": held })))
 }
 
-async fn check_password(s: &AppState, headers: &HeaderMap, me: &Account, raw: &str) -> Result<(), ApiError> {
+async fn check_password(s: &AppState, headers: &HeaderMap, me: &Account, raw: &str) -> Result<String, ApiError> {
     let Some(password) = clean_password(raw) else { return Err(wrong_password()) };
     let key = login_key(&client_ip(headers), &me.name);
     limit(s, &key, LOGIN_WINDOW_SECS, LOGIN_PER_NAME, "too many tries. wait 15 minutes").await?;
@@ -641,11 +668,9 @@ async fn check_password(s: &AppState, headers: &HeaderMap, me: &Account, raw: &s
     let Verdict::Right { upgraded } = verify_blocking(password, Some(hash.clone())).await else {
         return Err(wrong_password());
     };
-    if let Some(new) = upgraded {
-        upgrade_hash(&s.db, me.id, &hash, &new).await;
-    }
+    let verified = kept_hash(&s.db, me.id, hash, upgraded).await;
     let _: () = s.redis.clone().del(&key).await?;
-    Ok(())
+    Ok(verified)
 }
 
 async fn change_password(
@@ -657,20 +682,22 @@ async fn change_password(
     let me = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
     let new = clean_new_password(&body.new)?;
-    if has_password(&s.db, me.id).await? {
-        check_password(&s, &headers, &me, &body.old).await?;
-    }
+    let was = if has_password(&s.db, me.id).await? { Some(check_password(&s, &headers, &me, &body.old).await?) } else { None };
     let hash = hash_blocking(new).await?;
     let keep = cookie_token(&headers).map(|t| token_hash(&t)).unwrap_or_default();
-    sqlx::query(
-        "WITH changed AS (UPDATE users SET password_hash = $2 WHERE id = $1)
-         DELETE FROM logins WHERE user_id = $1 AND token_hash <> $3",
-    )
-    .bind(me.id)
-    .bind(&hash)
-    .bind(&keep)
-    .execute(&s.db)
-    .await?;
+    let mut tx = s.db.begin().await?;
+    let changed = sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1 AND COALESCE(password_hash, $4) = COALESCE($3, $4)")
+        .bind(me.id)
+        .bind(&hash)
+        .bind(&was)
+        .bind(NO_PASSWORD)
+        .execute(&mut *tx)
+        .await?;
+    if changed.rows_affected() == 0 {
+        return Err(wrong_password());
+    }
+    sqlx::query("DELETE FROM logins WHERE user_id = $1 AND token_hash <> $2").bind(me.id).bind(&keep).execute(&mut *tx).await?;
+    tx.commit().await?;
     tell_logins_ended(&s, me.id);
     crate::voice::cut_grants(&s, me.id).await;
     crate::voice::drop_everywhere(&s, me.id).await;
@@ -1128,6 +1155,64 @@ pub(crate) mod tests {
         assert!(!name_free(&pool, "Bad Name").await.unwrap(), "not a name");
         assert!(name_free(&pool, &bare).await.unwrap(), "a name with no account");
         assert!(name_free(&pool, &format!("nf-nobody-{run}")).await.unwrap(), "a name nobody used");
+    }
+
+    async fn logins_of(pool: &PgPool, id: Uuid) -> Vec<String> {
+        sqlx::query_scalar("SELECT name FROM logins WHERE user_id = $1").bind(id).fetch_all(pool).await.unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_login_checked_against_the_old_password_does_not_outlive_its_change() {
+        let (pool, watch) = (test_db().await, test_db().await);
+        let id = row(&pool, &format!("pwl-{}", std::process::id()), Some("old-hash")).await;
+        let mut change = watch.begin().await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *change).await.unwrap();
+        sqlx::query("UPDATE users SET password_hash = 'new-hash' WHERE id = $1").bind(id).execute(&mut *change).await.unwrap();
+        let db = pool.clone();
+        let asked = tokio::spawn(async move { open_login_with(&db, id, Some("old-hash")).await });
+        until_waiting_on(&watch, pid).await;
+        change.commit().await.unwrap();
+        assert_eq!(asked.await.unwrap().unwrap(), None);
+        assert_eq!(logins_of(&pool, id).await, Vec::<String>::new());
+        assert!(open_login_with(&pool, id, Some("new-hash")).await.unwrap().is_some());
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_password_change_ends_a_login_still_being_written() {
+        let (pool, watch) = (test_db().await, test_db().await);
+        let name = format!("pwc-{}", std::process::id());
+        let id = row(&pool, &name, Some(NO_PASSWORD)).await;
+        let s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let mut login = watch.begin().await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *login).await.unwrap();
+        open_login_with(&mut *login, id, Some(NO_PASSWORD)).await.unwrap().unwrap();
+        let body = PasswordChange { old: String::new(), new: "a long enough one 7!".into() };
+        let asked = tokio::spawn(change_password(State(s), HeaderMap::new(), Me(Some(Account { id, name })), Ok(Json(body))));
+        until_waiting_on(&watch, pid).await;
+        login.commit().await.unwrap();
+        assert_eq!(asked.await.unwrap().unwrap(), StatusCode::NO_CONTENT);
+        assert_eq!(logins_of(&pool, id).await, Vec::<String>::new());
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn logging_in_during_a_rename_works() {
+        let (pool, watch) = (test_db().await, test_db().await);
+        let run = std::process::id();
+        let (old, new) = (format!("lgo-{run}"), format!("lgn-{run}"));
+        let id = row(&pool, &old, Some("hash")).await;
+        let (rename, pid) = rename_unfinished(&watch, id, &old, &new).await;
+        let (db, name) = (pool.clone(), old.clone());
+        let asked = tokio::spawn(async move { open_login(&db, &Account { id, name }).await });
+        until_waiting_on(&watch, pid).await;
+        rename.commit().await.unwrap();
+        asked.await.unwrap().expect("a login");
+        assert_eq!(logins_of(&pool, id).await, vec![new]);
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&pool).await.unwrap();
     }
 
     #[test]
