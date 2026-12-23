@@ -35,10 +35,11 @@ pub(crate) enum Seen {
 impl Seen {
     fn rank(&self) -> u8 {
         match self {
-            Seen::Failed(_) | Seen::Stopped(_) | Seen::Unwell(_) => 0,
+            Seen::Failed(_) | Seen::Stopped(_) => 0,
             Seen::Waiting(..) => 1,
-            Seen::Unsettled | Seen::Unknown => 2,
-            Seen::Answers(_) | Seen::Ok => 3,
+            Seen::Unwell(_) => 2,
+            Seen::Unsettled | Seen::Unknown => 3,
+            Seen::Answers(_) | Seen::Ok => 4,
         }
     }
 }
@@ -506,6 +507,24 @@ mod tests {
                 sample(i * 15, three(Container { check, ..feels(health, api("api-2", -3600, 0)) }))
             }).collect::<Vec<_>>());
             assert_eq!(said.len(), (every > 5) as usize, "one answer in {every}: {said:?}");
+        }
+    }
+
+    #[test]
+    fn a_left_over_container_does_not_speak_for_the_running_one() {
+        for left in ["exited", "created", "dead"] {
+            for first in [true, false] {
+                let both = |i: i64, health: &str, up: i64| {
+                    let mut pair = vec![state("api-2", left), feels(health, api("api-2", up, 0))];
+                    if !first {
+                        pair.reverse();
+                    }
+                    sample(i * 15, pair)
+                };
+                let mut w = BTreeMap::new();
+                assert!(feed(&mut w, &(0..80).map(|i| both(i, if i < 4 { "starting" } else if i < 30 { "unhealthy" } else { "healthy" }, 0)).collect::<Vec<_>>()).is_empty(), "a slow start beside one {left}");
+                assert_eq!(feed(&mut w, &(80..160).map(|i| both(i, "unhealthy", 0)).collect::<Vec<_>>()), vec!["pc1 api-2 DOWN: it runs but fails its health check"], "beside one {left}");
+            }
         }
     }
 
