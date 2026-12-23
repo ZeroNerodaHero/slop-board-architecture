@@ -893,3 +893,96 @@ test('older lines and direct messages that trickle in for longer than the limit 
   assert.equal(numbers()[0], 151)
   assert.deepEqual(store.get(dmThreadsAtom).bob?.lines.map((line) => line.id), [1, 2, 3])
 })
+
+const searchAsks = () => asks.filter((ask) => ask.path.endsWith('/search'))
+const found = () => store.get(chat().resultsAtom)?.map((line) => Number.parseInt(line.id)) ?? null
+async function slowSearch(q: string, lines: number[]) {
+  pages = { general: lines }
+  hang = (path) => path.endsWith('/search')
+  void chat().search(q)
+  await settle()
+  return searchAsks().at(-1)!
+}
+
+for (const how of ['answer', 'fail'] as const)
+  test(`a search that ${how}s after a newer one changes nothing`, async () => {
+    await enter()
+    const older = await slowSearch('a', [1])
+    const newer = await slowSearch('b', [2])
+    newer.answer()
+    await settle()
+    older[how]()
+    await settle()
+    assert.deepEqual(found(), [2])
+    assert.equal(store.get(chat().resultsForAtom), 'b')
+    assert.equal(store.get(chat().noticeAtom), null)
+  })
+
+for (const [what, away] of [
+  ['the results are closed', async () => chat().clearResults()],
+  ['the group is left and opened again', async () => {
+    leaveRoom()
+    await enter(server)
+  }],
+  ['the account is switched', async () => {
+    store.set(meAtom, 'bob')
+    await settle()
+  }]
+] as const) {
+  for (const how of ['answer', 'fail'] as const)
+    test(`a search that ${how}s after ${what} changes nothing`, async () => {
+      await enter()
+      const room = chat()
+      const old = await slowSearch('a', [1])
+      await away()
+      assert.equal(chat(), room)
+      old[how]()
+      await settle()
+      assert.equal(found(), null)
+      assert.equal(store.get(chat().resultsForAtom), '')
+      assert.equal(store.get(chat().noticeAtom), null)
+    })
+
+  test(`a search still trickling in ends at the next piece after ${what}`, async () => {
+    await enter()
+    const old = await slowSearch('a', range(1, 100))
+    old.trickle(70_000)
+    await pass(5_000)
+    assert.equal(old.over, false)
+    await away()
+    await pass(1_100)
+    assert.equal(old.over, true)
+    assert.equal(found(), null)
+    assert.equal(store.get(chat().noticeAtom), null)
+  })
+}
+
+test('a search still trickling in ends at the next piece after a newer one', async () => {
+  await enter()
+  const older = await slowSearch('a', range(1, 100))
+  older.trickle(70_000)
+  await pass(5_000)
+  const newer = await slowSearch('b', [2])
+  await pass(1_100)
+  assert.equal(older.over, true)
+  newer.answer()
+  await settle()
+  assert.deepEqual(found(), [2])
+  assert.equal(store.get(chat().noticeAtom), null)
+})
+
+for (const [what, change] of [
+  ['a reconnect of the same login', async () => chat().reconnect()],
+  ['an own rename', async () => assert.equal(await renameMe('anna', 'secret'), true)]
+] as const)
+  test(`a search running through ${what} still shows its hits`, async () => {
+    await enter()
+    const old = await slowSearch('a', [1])
+    await change()
+    await settle()
+    hang = () => false
+    old.answer()
+    await settle()
+    assert.deepEqual(found(), [1])
+    assert.equal(store.get(chat().resultsForAtom), 'a')
+  })

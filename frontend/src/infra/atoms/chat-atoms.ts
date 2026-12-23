@@ -392,6 +392,7 @@ export class ChatRoom {
 
   private leave(token: symbol) {
     if (!this.joins.delete(token) || this.joins.size > 0 || this.leaving) return;
+    this.searching = null;
     this.leaving = setTimeout(() => {
       this.leaving = null;
       if (this.joins.size === 0) this.close();
@@ -441,7 +442,7 @@ export class ChatRoom {
       this.resetHistory();
     }
     this.markSeams();
-    this.clearResults();
+    this.hideResults();
     store.set(this.phaseAtom, 'off');
     return reached.size > 0;
   }
@@ -1569,7 +1570,7 @@ export class ChatRoom {
     this.sealNext.delete(name);
     if (name === this.channel) {
       this.resetHistory();
-      this.clearResults();
+      this.hideResults();
       this.scrollPlan = 'bottom';
       store.set(this.linesAtom, []);
       store.set(this.replyAtom, null);
@@ -1822,21 +1823,25 @@ export class ChatRoom {
     const q = raw.trim();
     if (!q) return;
     const asked = { q };
+    const account = store.get(accountAtom);
+    const wanted = () => this.searching === asked && store.get(accountAtom) === account;
     this.searching = asked;
     let crossed = true;
-    while (crossed && this.searching === asked) crossed = await this.askSearch(asked.q);
+    while (crossed && wanted()) crossed = await this.askSearch(asked.q, wanted);
   }
 
-  private async askSearch(q: string): Promise<boolean> {
+  private async askSearch(q: string, wanted: () => boolean): Promise<boolean> {
     const name = this.httpRoom();
     if (!name) return false;
     const late = this.late.open();
     try {
-      const lines = await chatGet(`/chat/${chatPath(name)}/search?q=${encodeURIComponent(q)}`);
+      const lines = await chatGet(`/chat/${chatPath(name)}/search?q=${encodeURIComponent(q)}`, wanted);
+      if (!wanted()) return false;
       if (late.crossed()) return true;
       store.set(this.resultsAtom, lines.flatMap((line) => late.redo([line], line.channel ?? this.channel)));
       store.set(this.resultsForAtom, q);
     } catch (err) {
+      if (!wanted()) return false;
       if (late.crossed()) return true;
       store.set(this.resultsAtom, null);
       this.showNotice(err instanceof Error ? err.message : 'search failed');
@@ -1847,6 +1852,11 @@ export class ChatRoom {
   }
 
   clearResults() {
+    this.searching = null;
+    this.hideResults();
+  }
+
+  private hideResults() {
     store.set(this.resultsAtom, null);
     store.set(this.resultsForAtom, '');
   }
@@ -2003,8 +2013,8 @@ function withChannelRenamed(q: string, from: string, to: string): string {
   return q.replace(/(?<!\S)((?:channel|in):#?)(\S+)/gi, (word, key: string, name: string) => (name.toLowerCase() === from.toLowerCase() ? key + to : word));
 }
 
-function chatGet(path: string): Promise<ChatLine[]> {
-  return linesInTime(({ signal, heard }) => linesOf(fetch(path, { cache: 'no-store', signal }), heard));
+function chatGet(path: string, wanted?: () => boolean): Promise<ChatLine[]> {
+  return linesInTime(({ signal, heard }) => linesOf(fetch(path, { cache: 'no-store', signal }), heard), wanted);
 }
 
 async function linesOf(response: Promise<Response>, heard: () => void): Promise<ChatLine[]> {
