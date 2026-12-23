@@ -153,7 +153,7 @@ import { SealedMedia } from '@/shared-components/shield/SealedMedia';
 import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
 import { SealedRaw } from '@/shared-components/shield/SealedRaw';
 import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
-import { backTo, type Place, placeIn } from '@/infra/keep-place';
+import { backTo, type Place, placeIn, showSpot, type Spot, spotIn } from '@/infra/keep-place';
 import { cantGrab } from '@/infra/modal-guard';
 
 type DmFailed = FailedLine<DmLine>;
@@ -951,6 +951,9 @@ export function FriendChat() {
   const hold = useRef(0);
   const prepending = useRef(false);
   const anchor = useRef<Place>([]);
+  const spot = useRef<Spot | null>(null);
+  const landed = useRef<number | null>(null);
+  const wide = useRef(0);
   const sentJump = useRef(new Set<string>());
   const shownThread = useRef<string | undefined>(undefined);
   const oldestShown = useRef<number | undefined>(undefined);
@@ -1205,6 +1208,24 @@ export function FriendChat() {
     return () => document.removeEventListener('visibilitychange', onShow);
   }, [name, open]);
 
+  const keepSpot = useCallback((el: HTMLElement) => {
+    wide.current = el.clientWidth;
+    settling.current = false;
+    const shown = !!spot.current && showSpot(el, spot.current);
+    stuck.current = !shown || el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX;
+    if (stuck.current) el.scrollTop = el.scrollHeight;
+    if (!shown) spot.current = null;
+    if (stuck.current) setFresh(0);
+    setPaused(!stuck.current);
+    landed.current = el.scrollTop;
+    hold.current = el.scrollHeight;
+    anchor.current = [];
+  }, []);
+
+  useLayoutEffect(() => {
+    if (log.current && shownThread.current === name) keepSpot(log.current);
+  }, [mobile]);
+
   useLayoutEffect(() => {
     const el = log.current;
     if (!el) {
@@ -1226,6 +1247,7 @@ export function FriendChat() {
       el.scrollTop += el.scrollHeight - hold.current;
       prepending.current = false;
     } else if (stuck.current || shownThread.current !== name) {
+      wide.current = el.clientWidth;
       el.scrollTop = el.scrollHeight;
       stuck.current = true;
       unpause();
@@ -1254,6 +1276,9 @@ export function FriendChat() {
     el.scrollTop += node.getBoundingClientRect().top - el.getBoundingClientRect().top - (el.clientHeight - node.offsetHeight) / 2;
     stuck.current = false;
     settling.current = false;
+    spot.current = spotIn(el);
+    landed.current = null;
+    wide.current = el.clientWidth;
     setPaused(true);
   }, [jump, name]);
 
@@ -1261,7 +1286,17 @@ export function FriendChat() {
     if (searching) searchInput.current?.focus();
   }, [searching]);
 
-  useBottomPin(log, stuck, `${name}:${open}`);
+  useBottomPin(log, stuck, `${name}:${open}:${mobile}`);
+
+  useEffect(() => {
+    const el = log.current;
+    if (!el) return;
+    const seen = new ResizeObserver(() => {
+      if (el.clientWidth !== wide.current) keepSpot(el);
+    });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [name, open, mobile, keepSpot]);
 
   useEffect(
     () =>
@@ -1534,6 +1569,7 @@ export function FriendChat() {
   }
 
   function unpause() {
+    spot.current = null;
     setPaused(false);
     setFresh(0);
   }
@@ -1550,14 +1586,19 @@ export function FriendChat() {
 
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
+    if (el.clientWidth !== wide.current) return;
     if (settling.current) {
       if (el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX) settling.current = false;
       return;
     }
     stuck.current = stuckAfterScroll(el, stuck.current, FOLLOW_PX);
     if (stuck.current && el.scrollHeight - el.scrollTop - el.clientHeight > 1 && !userScrolling(el)) el.scrollTop = el.scrollHeight;
-    if (stuck.current) unpause();
-    else setPaused(true);
+    if (el.scrollTop !== landed.current) {
+      landed.current = null;
+      spot.current = stuck.current ? null : spotIn(el);
+      if (stuck.current) unpause();
+      else setPaused(true);
+    }
     if (el.scrollTop < 48 && name && thread?.loaded && !thread.start && !prepending.current) {
       prepending.current = true;
       hold.current = el.scrollHeight;
