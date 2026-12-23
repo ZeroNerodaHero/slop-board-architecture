@@ -389,6 +389,9 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   more when a board is tapped, and at 0, 2, 6 and 15 seconds after the browser is online again or the tab is back in view
   (`picture-moments.ts`), then not until the next such moment. A try goes on top of what is drawn, so a drawn picture never goes
   away for one that fails. The tile, strip and site pictures are asked for once the page starts to come into view (`page-shown.ts`).
+  Every other lead picture (`LeadThumb` and `RowThumb`: the catalog, the board list, the thread lists, the board index, the phone board, both bulletins, new posts) is asked for
+  again at the same moments after it fails, never oftener (`lost-picture.ts`). One that loaded is left alone, and a video keeps its
+  film tile under the new try until the picture is there. `RowThumb` keeps its failed picture in place between tries.
 - The groups page (`phone-groups.tsx`) is a two-column deck of cards in trending order. A card is two siblings in a column: the
   link that opens the group, then join. Neither is inside or over the other, so a tap can only do one of the two. `joined` is a
   mark, not a control: leaving is done in the group. It still takes its own taps, because a phone gives a tap on a dead area to

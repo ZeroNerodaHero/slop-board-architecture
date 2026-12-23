@@ -4,12 +4,12 @@ import { Link } from 'react-router-dom'
 import { useNow } from '@/app/board/clock'
 import { boardColor, useBoards, useEveryBoardThreads, useFeedFrames } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
+import { RowThumb } from '@/app/board/lead-thumb'
 import type { ThreadCard } from '@/contracts/model'
 import { useTabTitle } from '@/infra/use-tab-title'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
-import { thumbSrc } from '@/infra/thumb'
 import { cn } from '@/utils/cn'
 import { counted } from '@/utils/count'
 
@@ -115,7 +115,7 @@ function Thumbs({ thumbs }: { thumbs: Activity['thumbs'] }) {
         const shot = thumbs[i]
         return (
           <span key={i} className="block h-9 w-9 overflow-hidden rounded-control bg-backgroundTertiary md:h-10 md:w-10">
-            {shot && <img src={thumbSrc(shot, 160)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover opacity-80 group-hover:opacity-100" />}
+            {shot && <RowThumb src={shot} className="opacity-80 group-hover:opacity-100" />}
           </span>
         )
       })}
