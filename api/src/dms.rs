@@ -1146,19 +1146,9 @@ pub(crate) async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(m
     if optin && !body.on {
         return Ok((StatusCode::CONFLICT, Json(json!({ "error": shield_optin::STAYS_ON, "code": "stays_on" }))));
     }
-    let now: Option<(bool, Option<String>, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT d.enabled, u.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint, d.control_id
-         FROM dm_shield d LEFT JOIN users u ON u.id = d.changed_by
-         WHERE d.a = LEAST($1, $2) AND d.b = GREATEST($1, $2)",
-    )
-    .bind(me.id)
-    .bind(other.id)
-    .fetch_optional(&s.db)
-    .await?;
-    let was_on = now.as_ref().is_some_and(|n| n.0);
-    if was_on == body.on {
-        let (by, at, id) = now.map(|(_, by, at, id)| (by, Some(at), id)).unwrap_or((None, None, None));
-        return Ok((StatusCode::OK, Json(json!({ "on": body.on, "by": by, "at": at, "id": id }))));
+    let now = shield_now(&s.db, me.id, other.id).await?;
+    if now["on"] == body.on {
+        return Ok((StatusCode::OK, Json(now)));
     }
     let Some(mid) = checked_env(&body.sealed, me.id, other.id, &mine, &theirs)? else {
         return shield::keys_changed(&s.db, me.id, other.id).await;
@@ -1172,7 +1162,10 @@ pub(crate) async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(m
             shield_optin::Accepted::Yours => return Ok((StatusCode::CONFLICT, Json(json!({ "error": shield_optin::WAITING, "code": "yours" })))),
         }
     } else {
-        flip(&s.db, me.id, other.id, body.on, &body.sealed, &mid).await?
+        match flip(&s.db, me.id, other.id, body.on, &body.sealed, &mid).await? {
+            Some(done) => done,
+            None => return Ok((StatusCode::OK, Json(shield_now(&s.db, me.id, other.id).await?))),
+        }
     };
     mark_read(&s.db, me.id, other.id, id).await?;
     let mut r = s.redis.clone();
@@ -1195,9 +1188,10 @@ pub(crate) async fn shield_off(State(s): State<AppState>, Name(name): Name, Me(m
     let Json(body) = body?;
     let other = friend_of(&s, &me, name).await?;
     crate::auth::limit(&s, &format!("rl:dmshield:{}", me.id), HOUR_SECS, DMSHIELD_PER_HOUR, "too many shield changes").await?;
+    let already = |by: Option<String>, at: Option<i64>| Ok((StatusCode::OK, Json(json!({ "on": false, "by": by, "at": at, "id": null }))));
     let (on, by, at) = shield_of(&s.db, me.id, other.id).await?;
     if !on {
-        return Ok((StatusCode::OK, Json(json!({ "on": false, "by": by, "at": at, "id": null }))));
+        return already(by, at);
     }
     let (Some(mine), Some(theirs)) = (shield::current_key(&s.db, me.id).await?, shield::current_key(&s.db, other.id).await?) else {
         return Err(ApiError::new(StatusCode::CONFLICT, "set up private messaging first"));
@@ -1205,7 +1199,10 @@ pub(crate) async fn shield_off(State(s): State<AppState>, Name(name): Name, Me(m
     let Some(mid) = checked_env(&body.sealed, me.id, other.id, &mine, &theirs)? else {
         return shield::keys_changed(&s.db, me.id, other.id).await;
     };
-    let (id, at) = flip(&s.db, me.id, other.id, false, &body.sealed, &mid).await?;
+    let Some((id, at)) = flip(&s.db, me.id, other.id, false, &body.sealed, &mid).await? else {
+        let (_, by, at) = shield_of(&s.db, me.id, other.id).await?;
+        return already(by, at);
+    };
     mark_read(&s.db, me.id, other.id, id).await?;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&body.sealed), Some("shield_off")).await;
@@ -1213,19 +1210,39 @@ pub(crate) async fn shield_off(State(s): State<AppState>, Name(name): Name, Me(m
     Ok((StatusCode::OK, Json(json!({ "on": false, "by": me.name, "at": at, "id": id }))))
 }
 
-async fn flip(db: &PgPool, me: Uuid, other: Uuid, on: bool, env: &Value, mid: &[u8]) -> Result<(i64, i64), ApiError> {
+async fn shield_now(db: &PgPool, me: Uuid, other: Uuid) -> Result<Value, sqlx::Error> {
+    let now: Option<(bool, Option<String>, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT d.enabled, u.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint, d.control_id
+         FROM dm_shield d LEFT JOIN users u ON u.id = d.changed_by
+         WHERE d.a = LEAST($1, $2) AND d.b = GREATEST($1, $2)",
+    )
+    .bind(me)
+    .bind(other)
+    .fetch_optional(db)
+    .await?;
+    Ok(match now {
+        Some((on, by, at, id)) => json!({ "on": on, "by": by, "at": at, "id": id }),
+        None => json!({ "on": false, "by": null, "at": null, "id": null }),
+    })
+}
+
+async fn flip(db: &PgPool, me: Uuid, other: Uuid, on: bool, env: &Value, mid: &[u8]) -> Result<Option<(i64, i64)>, ApiError> {
     let notice = if on { "shield_on" } else { "shield_off" };
     let mut tx = db.begin().await?;
     let (id, at) = insert_sealed(&mut *tx, me, other, env, mid, Some(notice)).await?;
-    upsert_shield(&mut *tx, me, other, on, id).await?;
+    if !upsert_shield(&mut *tx, me, other, on, id).await? {
+        tx.rollback().await?;
+        return Ok(None);
+    }
     tx.commit().await?;
-    Ok((id, at))
+    Ok(Some((id, at)))
 }
 
-pub(crate) async fn upsert_shield<'e, E: sqlx::PgExecutor<'e>>(ex: E, me: Uuid, other: Uuid, on: bool, control: i64) -> Result<(), sqlx::Error> {
-    sqlx::query(
+pub(crate) async fn upsert_shield<'e, E: sqlx::PgExecutor<'e>>(ex: E, me: Uuid, other: Uuid, on: bool, control: i64) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
         "INSERT INTO dm_shield (a, b, enabled, changed_by, control_id, changed_at) VALUES (LEAST($1, $2), GREATEST($1, $2), $3, $1, $4, now())
-         ON CONFLICT (a, b) DO UPDATE SET enabled = EXCLUDED.enabled, changed_by = EXCLUDED.changed_by, control_id = EXCLUDED.control_id, changed_at = now()",
+         ON CONFLICT (a, b) DO UPDATE SET enabled = EXCLUDED.enabled, changed_by = EXCLUDED.changed_by, control_id = EXCLUDED.control_id, changed_at = now()
+         WHERE dm_shield.enabled <> EXCLUDED.enabled",
     )
     .bind(me)
     .bind(other)
@@ -1233,7 +1250,7 @@ pub(crate) async fn upsert_shield<'e, E: sqlx::PgExecutor<'e>>(ex: E, me: Uuid, 
     .bind(control)
     .execute(ex)
     .await?;
-    Ok(())
+    Ok(done.rows_affected() > 0)
 }
 
 #[derive(Deserialize)]
