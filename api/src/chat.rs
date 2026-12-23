@@ -3548,6 +3548,67 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn older_lines_say_from_where_on_none_is_missing_but_the_deleted() {
+        let rig = rig().await;
+        let server = format!("kept{}{}", std::process::id(), rand::random::<u16>());
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'KP', '#5865f2')").bind(&server).execute(&rig.pool).await.unwrap();
+        for channel in ["short", "long", "gone"] {
+            sqlx::query("INSERT INTO channels (server, name, home) VALUES ($1, $2, $2 = 'short')").bind(&server).bind(channel).execute(&rig.pool).await.unwrap();
+        }
+        let older = async |rig: &Rig, channel: &str| {
+            let (status, _, answer) = latest_of(rig, &format!("/chat/{server}/{channel}/before?id=9999999999999-0"), None).await;
+            assert_eq!(status, 200);
+            (ids_of(&answer), answer.get("kept_from").map(|id| id.as_str().unwrap().to_owned()))
+        };
+        let ms = |id: &str| id.split_once('-').unwrap().0.parse::<i64>().unwrap();
+        let fields = [("from", "ann"), ("text", "hi"), ("v", "1")];
+        let mut r = rig.redis.clone();
+        let said = async |channel: &str, count: usize| {
+            let key = room_key(&format!("{server}/{channel}"));
+            let mut ids: Vec<String> = Vec::new();
+            for _ in 0..count {
+                let id: Option<String> = rig.redis.clone().xadd_maxlen(&key, StreamMaxlen::Approx(KEEP_LINES), "*", &fields).await.unwrap();
+                ids.push(id.unwrap());
+            }
+            let _: bool = rig.redis.clone().expire(&key, ROOM_TTL_SECS).await.unwrap();
+            ids
+        };
+
+        let short = said("short", 3).await;
+        let key = room_key(&format!("{server}/short"));
+        let _: i64 = r.xdel(&key, &[&short[0]]).await.unwrap();
+        let (left, kept) = older(&rig, "short").await;
+        assert_eq!(left, short[1..]);
+        assert!(ms(&kept.unwrap()) <= ms(&short[0]), "the oldest line of a short channel is known deleted");
+        let _: i64 = r.xdel(&key, &short[1..]).await.unwrap();
+        let (left, kept) = older(&rig, "short").await;
+        assert_eq!(left, Vec::<String>::new());
+        assert!(ms(&kept.unwrap()) <= ms(&short[0]), "and so is every line of it");
+
+        let long = said("long", 2 * KEEP_LINES).await;
+        let (_, kept) = older(&rig, "long").await;
+        let kept = kept.unwrap();
+        let at = long.iter().position(|id| *id == kept).unwrap();
+        assert!(at > 0 && at <= KEEP_LINES, "{at}");
+        let (from, to) = (format!("{server}/long"), format!("{server}/moved"));
+        sqlx::query("UPDATE channels SET name = 'moved' WHERE server = $1 AND name = 'long'").bind(&server).execute(&rig.pool).await.unwrap();
+        crate::set_aside::move_stream(&rig.redis, &from, &to).await.ok().unwrap();
+        assert_eq!(older(&rig, "moved").await.1, Some(kept), "a renamed channel keeps what it knows");
+
+        assert_eq!(older(&rig, "gone").await, (Vec::new(), None), "no stream: nothing is claimed");
+        let (_, _, latest) = latest_of(&rig, &format!("/chat/{server}/moved/before"), None).await;
+        assert!(latest.get("kept_from").is_none(), "the newest lines are answered as before");
+
+        let persisting = rig_of(true).await;
+        assert_eq!(older(&persisting, "gone").await.1.as_deref(), Some("0-0"));
+        assert_eq!(older(&persisting, "moved").await.1.as_deref(), Some("0-0"));
+
+        let _: i64 = r.del(&[key, room_key(&to)]).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&rig.pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn the_latest_lines_come_over_http_with_the_sockets_rules() {
         use crate::auth::tests::row;
 

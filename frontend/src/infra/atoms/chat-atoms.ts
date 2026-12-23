@@ -16,7 +16,7 @@ import type { ChatVideo } from '@/infra/chat-video';
 import { acquireTopic, listenTopic, onRtFrame, onRtPhase, onRtResume, pressTopic, rtAsk, rtFill, rtFresh, rtHolds, rtIdentify } from '@/infra/rt/client';
 import { rtPerfAnswer, rtPerfBegin, rtPerfMark, rtPerfSay } from '@/infra/rt/perf';
 import type { Release } from '@/infra/rt/refs';
-import { channelOf, chatTopicOf, compareIds, type RtFrame, type Subbed } from '@/infra/rt/wire';
+import { channelOf, chatTopicOf, compareIds, isLineId, type RtFrame, type Subbed } from '@/infra/rt/wire';
 import { store } from '@/infra/store';
 import { noticeVpn, VPN_WORDS } from '@/infra/vpn';
 import { fromWire } from '@/infra/chat-wire';
@@ -111,6 +111,11 @@ interface Seam {
 interface Fresh extends Asked {
   pages: Record<string, ChatLine[]>;
   first?: Record<string, ChatLine[]>;
+}
+
+interface ChatPage {
+  lines: ChatLine[];
+  keptFrom?: string;
 }
 
 interface Doubts {
@@ -1395,9 +1400,9 @@ export class ChatRoom {
       const { channel, newest } = next;
       this.doubtAgain.asking();
       try {
-        const lines = await chatGet(`/chat/${chatPath(`${this.server}/${channel}`)}/before?id=${encodeURIComponent(justAfter(newest))}`, wanted);
+        const page = await chatPage(`/chat/${chatPath(`${this.server}/${channel}`)}/before?id=${encodeURIComponent(justAfter(newest))}`, wanted);
         if (!wanted()) return;
-        this.settleDoubts(channel, lines);
+        this.settleDoubts(channel, page);
       } catch (err) {
         if (!wanted()) return;
         failed.add(channel);
@@ -1407,16 +1412,19 @@ export class ChatRoom {
     if (failed.size === 0 || !this.doubtAgain.missed(miss)) this.doubtAgain.stop();
   }
 
-  private settleDoubts(channel: string, lines: ChatLine[]) {
+  private settleDoubts(channel: string, { lines, keptFrom }: ChatPage) {
     const doubts = this.doubts.get(channel);
     if (!doubts) return;
     const there = new Set(lines.map((line) => line.id));
-    const oldest = lines.length < OLDER_PAGE ? undefined : lines[0]?.id;
+    const first = lines[0]?.id;
+    const oldest = lines.length < OLDER_PAGE ? undefined : first;
+    const from = first !== undefined && (keptFrom === undefined || compareIds(first, keptFrom) < 0) ? first : keptFrom;
+    const sure = (id: string) => from !== undefined && compareIds(id, from) >= 0;
     const reached = (id: string) => oldest === undefined || compareIds(id, oldest) >= 0;
-    const missed = doubts.ids.filter((id) => reached(id) && !there.has(id));
+    const missed = doubts.ids.filter((id) => reached(id) && sure(id) && !there.has(id));
     const gone = missed.filter((id) => doubts.missed.includes(id));
     this.dropLines(channel, gone);
-    const ids = doubts.ids.filter((id) => !gone.includes(id) && !(reached(id) && there.has(id)));
+    const ids = doubts.ids.filter((id) => !gone.includes(id) && (reached(id) ? missed.includes(id) : keptFrom === undefined || sure(id)));
     if (ids.length > 0) this.doubts.set(channel, { ...doubts, ids, missed });
     else this.doubts.delete(channel);
   }
@@ -2148,13 +2156,17 @@ function withChannelRenamed(q: string, from: string, to: string): string {
   return q.replace(/(?<!\S)((?:channel|in):#?)(\S+)/gi, (word, key: string, name: string) => (name.toLowerCase() === from.toLowerCase() ? key + to : word));
 }
 
-function chatGet(path: string, wanted?: () => boolean): Promise<ChatLine[]> {
-  return linesInTime(({ signal, heard }) => linesOf(fetch(path, { cache: 'no-store', signal }), heard), wanted);
+async function chatGet(path: string, wanted?: () => boolean): Promise<ChatLine[]> {
+  return (await chatPage(path, wanted)).lines;
 }
 
-async function linesOf(response: Promise<Response>, heard: () => void): Promise<ChatLine[]> {
+function chatPage(path: string, wanted?: () => boolean): Promise<ChatPage> {
+  return linesInTime(({ signal, heard }) => pageOf(fetch(path, { cache: 'no-store', signal }), heard), wanted);
+}
+
+async function pageOf(response: Promise<Response>, heard: () => void): Promise<ChatPage> {
   const res = await response;
-  let data: { lines?: ChatLine[]; error?: string } | null = null;
+  let data: { lines?: ChatLine[]; kept_from?: unknown; error?: string } | null = null;
   try {
     data = JSON.parse(await textInPieces(res, heard));
   } catch (err) {
@@ -2162,7 +2174,7 @@ async function linesOf(response: Promise<Response>, heard: () => void): Promise<
   }
   if (!res.ok) throw new Error(data?.error || `http ${res.status}`);
   if (!data?.lines) throw new Error('no answer');
-  return data.lines.map(fromWire);
+  return { lines: data.lines.map(fromWire), keptFrom: isLineId(data.kept_from) ? data.kept_from : undefined };
 }
 
 function quoteOf(line: ChatLine): ChatReply {
