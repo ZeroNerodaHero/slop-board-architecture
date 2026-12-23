@@ -6,8 +6,14 @@ import { test } from 'node:test';
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
 const chat = read('shared-components/FriendChat.tsx');
 
-test('the phone sidebar comes from the friends corner on the right', () => {
+test('the phone account page is full screen and slides in from the right', () => {
   assert.match(read('shared-components/UserPanel.tsx'), /id="user-drawer"\s+side="right"/);
+  assert.match(read('shared-components/UserPanel.tsx'), /label="your account"\s+className="w-full border-l-0"/);
+});
+
+test('the chat sheet opens over the account page and leaves it open', () => {
+  assert.doesNotMatch(chat, /friendsOpenAtom/);
+  assert.match(read('shared-components/SwipeDrawer.tsx'), /'dialog:modal, \[data-sheet-open\]'/);
 });
 
 test('the phone chat sheet has a half list and a full chat', () => {

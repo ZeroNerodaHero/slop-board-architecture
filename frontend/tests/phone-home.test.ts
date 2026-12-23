@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { editionDay, frontPage, homePath, HOME_VIEWS, smallStories, viewAt } = await import('../src/app/home/front-page.ts')
+const { editionDay, frontPage, homePath, HOME_VIEWS, railAt, smallStories, viewAt } = await import('../src/app/home/front-page.ts')
 const { isValidName } = await import('../src/infra/names.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
@@ -52,4 +52,29 @@ test('no view on the phone home starts a thread', () => {
   for (const path of ['app/home/PhoneHome.tsx', 'app/home/phone-bulletin.tsx', 'app/home/phone-lists.tsx', 'app/home/phone-groups.tsx', 'shared-components/PhoneTop.tsx']) {
     assert.doesNotMatch(read(path), /new thread|new-thread/, path)
   }
+})
+
+test('the rail block rests under a word and stretches between two', () => {
+  const marks = [{ x: 12, w: 66 }, { x: 123, w: 62 }, { x: 234, w: 62 }]
+  marks.forEach((mark, at) => assert.deepEqual(railAt(marks, at), mark))
+  let x = 12
+  for (let part = 0.05; part < 2; part += 0.05) {
+    const block = railAt(marks, part)
+    assert.ok(block.x >= x, `${part}`)
+    assert.ok(block.x + block.w <= 296.001, `${part}`)
+    x = block.x
+  }
+  const half = railAt(marks, 0.5)
+  assert.ok(half.w > 66)
+  assert.ok(half.x > 12 && half.x < 123)
+  assert.deepEqual(railAt([], 1), { x: 0, w: 0 })
+})
+
+test('the phone header has the three words and your picture, no title and no counts', () => {
+  const top = read('shared-components/PhoneTop.tsx')
+  const home = read('app/home/PhoneHome.tsx')
+  assert.doesNotMatch(top, /nodentity|icon-192|compactCount|dmUnreadAtom/)
+  assert.doesNotMatch(home, /compactCount|useBoards/)
+  assert.match(top, /aria-label="you, friends and dms"/)
+  assert.match(top, /openAuthDialog\('login'\)/)
 })

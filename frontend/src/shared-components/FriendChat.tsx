@@ -84,7 +84,7 @@ import {
 import { type ComposerAction, type ComposerFlash, type ComposerState, DM_PROMPT_WORDS, type DmPrompt, dmShieldPrompt, READY } from '@/infra/composer-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atoms/dm-call-atoms';
-import { followingAtom, followingFailedAtom, friendsOpenAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
+import { followingAtom, followingFailedAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/infra/atoms/settings-atoms';
 import { openShieldSetup, openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
@@ -1122,9 +1122,6 @@ export function FriendChat() {
     return () => window.removeEventListener('resize', fit);
   }, [open, mobile]);
 
-  useEffect(() => {
-    if (mobile && open) store.set(friendsOpenAtom, false);
-  }, [mobile, open]);
   const lastPath = useRef(pathname);
   useEffect(() => {
     if (pathname === lastPath.current) return;

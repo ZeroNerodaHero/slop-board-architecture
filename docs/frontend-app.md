@@ -346,7 +346,7 @@ formatter.
 ## The home page on a phone
 
 Under the phone breakpoint `HomePage` draws `PhoneHome` (`src/app/home/PhoneHome.tsx`) instead of the desktop columns. It is
-a fixed shell: `PhoneTop`, the switcher, then three pages side by side that swipe and snap.
+a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by side that swipe and snap.
 
 - The address says which page is open: `/` is the bulletin, `/?view=boards` and `/?view=groups` the others. A swipe or a tap
   replaces the address once it settles, so back from a board or a thread lands on the page it was opened from. A back
@@ -360,8 +360,11 @@ a fixed shell: `PhoneTop`, the switcher, then three pages side by side that swip
 - The groups page (`phone-groups.tsx`) is a two-column deck of cards in trending order. A card is two siblings in a column: the
   link that opens the group, then join. Neither is inside or over the other, so a tap can only do one of the two. `joined` is a
   mark, not a control: leaving is done in the group. A group with no banner or icon gets the bury wall and bury mark of its name.
-- `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the shared phone header: the site mark, and the friends peek that
-  opens the drawer.
+- `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the one-row phone header, 56px: the three words, and the viewer's
+  picture in its own cell, which opens the account page (`PhoneAccount.tsx`). The cell keeps its size while the viewer is
+  loading, and holds a log in button when nobody is signed in.
+- `railAt` in `front-page.ts` places the blue block under the words from the scroll position, so it follows the finger. It
+  rests under a word and is longer between two.
 
 ## `frontend/src/app/board/phone-board.tsx` and `phone-thread.tsx`
 

@@ -7,6 +7,8 @@ const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', 
 const input = read('shared-components/input.ts');
 const frame = read('shared-components/PageFrame.tsx');
 const panel = read('shared-components/UserPanel.tsx');
+const account = read('shared-components/PhoneAccount.tsx');
+const top = read('shared-components/PhoneTop.tsx');
 const viewMenu = read('app/board/view-menu.tsx');
 
 test('composer buttons reach 44px tall on phones and meet their neighbours mid-gap', () => {
@@ -18,9 +20,12 @@ test('the home crumb reaches 44px on phones', () => {
   assert.match(frame, /max-md:w-8 [^"]*max-md:after:-inset-x-1\.5 max-md:after:-inset-y-\[7px\]/);
 });
 
-test('drawer sign up, log in and you reach 44px on phones', () => {
-  assert.match(panel, /const AUTH_ROW_BUTTON =\s+"h-9 [^"]*max-md:after:-inset-y-\[5px\]/);
-  assert.equal(panel.match(/className=\{cn\(BOX, AUTH_ROW_BUTTON\)\}/g)?.length, 2);
+test('account page sign up, log in, rows and tools reach 44px on phones', () => {
+  assert.equal(account.match(/<Button id="(?:signup-link|account-login)" [^\n]* className="h-11 w-full/g)?.length, 2);
+  assert.match(account, /'flex h-14 w-full items-center justify-center/);
+  assert.match(account, /'flex h-16 w-full flex-col/);
+  assert.match(top, /className="relative h-7 w-\[46px\] [^"]*after:-bottom-\[17px\] after:-top-\[12px\]/);
+  assert.match(top, /h-14 w-full items-center justify-center/);
   assert.match(panel, /const YOU =\n\s+"relative [^"]*max-md:after:-inset-\[2px\]/);
 });
 
