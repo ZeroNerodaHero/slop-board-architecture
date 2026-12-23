@@ -55,7 +55,7 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
       setAt(here.current)
     }
     const settle = () => {
-      if (settled.current === here.current) return
+      if (settled.current === here.current || window.location.pathname !== '/') return
       settled.current = here.current
       void navigate(homePath(here.current), { replace: true, preventScrollReset: true })
     }
@@ -63,6 +63,9 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
       draw()
       window.clearTimeout(timer)
       timer = window.setTimeout(settle, SETTLE_MS)
+    }
+    const onClick = (e: MouseEvent) => {
+      if ((e.target as Element).closest('a')) settle()
     }
     const measure = () => {
       const left = row.getBoundingClientRect().left
@@ -82,10 +85,12 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
     watch.observe(row)
     for (const word of words) watch.observe(word)
     el.addEventListener('scroll', onScroll, { passive: true })
+    el.addEventListener('click', onClick, { capture: true })
     return () => {
       window.clearTimeout(timer)
       watch.disconnect()
       el.removeEventListener('scroll', onScroll)
+      el.removeEventListener('click', onClick, { capture: true })
     }
   }, [pages, tabs, bar, fill, navigate])
 
