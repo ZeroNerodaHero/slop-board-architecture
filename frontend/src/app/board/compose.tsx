@@ -1221,6 +1221,10 @@ export function NewThreadDialog({
     if (!onNew || draft.blank || draft.busy) close()
     else setAsking('leave')
   }
+  const stay = () => {
+    setAsking(null)
+    if (dialogRef.current) dialogRef.current.style.transform = ''
+  }
   const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
     pressedBackdrop.current = e.target === e.currentTarget
   }
@@ -1591,7 +1595,7 @@ export function NewThreadDialog({
               setAsking(null)
               close()
             }}
-            onStay={() => setAsking(null)}
+            onStay={stay}
           />
         )}
         <HumanCheck id="thread-human" human={human} />
