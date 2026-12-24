@@ -24,6 +24,31 @@ const ORDINARY = ['', '# ', '- '].flatMap((start) =>
       .join('\n')
   )
 );
+const fill = (unit, n = 9900) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
+const TANGLED = [
+  fill('aא'),
+  fill('سa'),
+  fill('س1'),
+  fill('ס\u200e'),
+  fill('a\u200f'),
+  fill('\u202ea\u202c'),
+  fill('\u2067a\u2069'),
+  fill('سก'),
+  fill('س\u00a0字\u00a0'),
+  fill('س**a**', 9898),
+  `# ${fill('سa', 9000)}`,
+  `- ${fill('سa', 9000)}`,
+  `> ${fill('سa', 9000)}`,
+  (fill('س', 32) + 'a').repeat(300)
+];
+const BILINGUAL = [
+  'שלום hello עולם, נפגש ב-5:30 ביום 24.12.2024 😀 [האתר שלי](https://x.example/חדשות/2024) תודה!',
+  'مرحبا hello بالعالم، رقمي ١٢٣٤ أو 5678 (GitHub) و**bold كلمة** 😀 https://x.example/مرحبا?a=1',
+  'an english line with שלום עולם and مرحبا بالعالم inside, then 42.',
+  '# ה-API של ה-SDK\n- ראשון first\n- ثاني second\n\n> א.ב.ג ארה"ב צה"ל',
+  '\u200fשלום\u200f \u202a+972-50-123-4567\u202c \u2067עולם\u2069 end',
+  fill('שלום hello עולם 2024, ב-5:30 ', 2900)
+];
 const block = (md, i) => ({
   id: `tttttttt${100 + i}`, kind: 'text', col: 1 + (i % 2) * 8, row: 1 + 4 * Math.floor(i / 2), w: 8, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
   font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md, file: 0, bg: 0
@@ -95,6 +120,56 @@ const letters = (page, root) =>
     return out;
   }, root);
 
+const drawn = (page, root) =>
+  page.evaluate((where) => {
+    const order = (el) => {
+      const out = [];
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let t = walk.nextNode(); t; t = walk.nextNode())
+        for (let i = 0; i < Math.min(t.length, 200); i += 1) {
+          range.setStart(t, i);
+          range.setEnd(t, i + 1);
+          const r = range.getBoundingClientRect();
+          out.push(`${Math.round(r.x)},${Math.round(r.y)}`);
+        }
+      return out.join(' ');
+    };
+    return [...document.querySelectorAll(`${where} .about-md`)].map((el) => {
+      const parts = [...el.querySelectorAll('p,h2,h3,li,blockquote')];
+      const typed = parts.filter((part) => getComputedStyle(part).unicodeBidi === 'isolate-override').length;
+      if (typed) return { typed, same: false };
+      const before = order(el);
+      const plain = el.cloneNode(true);
+      for (const part of plain.querySelectorAll('*')) part.style.unicodeBidi = part.matches('p,h2,h3,li,blockquote,ul,ol') ? 'isolate' : 'normal';
+      el.replaceWith(plain);
+      const same = order(plain) === before;
+      plain.replaceWith(el);
+      return { typed, same };
+    });
+  }, root);
+
+async function directions(browser, phone, place) {
+  const run = async (texts) => {
+    const { context, page } = await open(browser, phone, 100, texts.map(block));
+    try {
+      const start = Date.now();
+      const root = await PLACES[place](page, block('', texts.length - 1).id);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      return { ms: Date.now() - start, seen: await drawn(page, root) };
+    } finally {
+      await context.close();
+    }
+  };
+  const tangled = await run(TANGLED);
+  expect(tangled.seen.length === TANGLED.length, `${tangled.seen.length} tangled texts drawn`);
+  tangled.seen.forEach((t, i) => expect(t.typed === 1, `tangled text ${i} is drawn in ${t.typed} plain lines`));
+  expect(tangled.ms < 20000, `the tangled page took ${tangled.ms} ms`);
+  const bilingual = await run(BILINGUAL);
+  expect(bilingual.seen.length === BILINGUAL.length, `${bilingual.seen.length} bilingual texts drawn`);
+  bilingual.seen.forEach((t, i) => expect(t.typed === 0 && t.same, `bilingual text ${i} changed its order`));
+}
+
 async function enterInDeepMarks(browser, phone) {
   const { context, page } = await open(browser, phone, 100, [block(nest(Array(6).fill('lg'), 'hello') + '\nafter', 0)]);
   try {
@@ -159,6 +234,17 @@ async function enterInDeepMarks(browser, phone) {
       console.log(`FAIL ${name}: ${err.message.split('\n')[0]}`);
     }
   }
+  for (const phone of [true, false])
+    for (const place of Object.keys(PLACES)) {
+      const name = `${ENGINE} ${phone ? 'phone' : 'desktop'} ${place}: letters of two directions`;
+      try {
+        await directions(browser, phone, place);
+        console.log(`ok   ${name}`);
+      } catch (err) {
+        failed += 1;
+        console.log(`FAIL ${name}: ${err.message.split('\n')[0]}`);
+      }
+    }
   await browser.close();
   process.exit(failed ? 1 : 0);
 })();
