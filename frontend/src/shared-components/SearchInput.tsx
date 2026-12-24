@@ -1,6 +1,7 @@
 import { RiCloseLine, RiSearchLine } from '@remixicon/react';
 import type { InputHTMLAttributes, ReactNode, Ref } from 'react';
 
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { FIELD_BOX } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -27,7 +28,7 @@ interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, '
   inputClassName?: string;
 }
 
-export function SearchInput({ id, label, value, ref, chips, bare, folded, mirrored, onClear, className, inputClassName, ...input }: SearchInputProps) {
+export function SearchInput({ id, label, value, ref, chips, bare, folded, mirrored, onClear, className, inputClassName, onKeyDown, ...input }: SearchInputProps) {
   const focus = () => document.getElementById(id)?.focus();
   return (
     <div
@@ -60,6 +61,10 @@ export function SearchInput({ id, label, value, ref, chips, bare, folded, mirror
           folded && 'min-w-0 text-transparent placeholder:text-transparent',
           inputClassName
         )}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && shouldIgnore(e.nativeEvent)) e.preventDefault();
+          onKeyDown?.(e);
+        }}
         {...input}
       />
       {onClear && !folded && (value !== '' || bare) && (

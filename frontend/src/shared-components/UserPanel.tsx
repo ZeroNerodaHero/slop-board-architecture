@@ -14,6 +14,7 @@ import { panelSideAtom } from '@/infra/atoms/settings-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { useIsMobile } from '@/infra/mobile';
 import { isValidName } from '@/infra/names';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
@@ -351,7 +352,7 @@ export function UserPanel() {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null) && !hovered.current) leaveSoon();
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && friendsOpen) {
+        if (e.key === 'Escape' && friendsOpen && !shouldIgnore(e.nativeEvent)) {
           e.stopPropagation();
           parked.current = true;
           closeFriends();

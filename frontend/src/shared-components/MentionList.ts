@@ -13,6 +13,7 @@ import {
   moveMention,
   nearMentions
 } from '@/infra/mentions';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import type { MentionLink } from '@/shared-components/MentionComplete';
 import { MATCH_TEXT, matchParts, PICK_DIM, PICK_LIT, PICK_PANEL, PICK_ROW } from '@/utils/match';
 
@@ -90,7 +91,7 @@ export function mentionList({ h, useState, useEffect, useLayoutEffect }: Mention
     useLayoutEffect(() => {
       link.bind(
         (e) => {
-          if (e.nativeEvent.isComposing) return false;
+          if (shouldIgnore(e.nativeEvent)) return false;
           if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault();
             setSel({ key, at: moveMention(lit, e.key, found.length) });

@@ -1,6 +1,7 @@
 import { RiDraggable } from '@remixicon/react';
 import { type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -110,7 +111,7 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
   useEffect(() => {
     if (!byPointer) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || shouldIgnore(e)) return;
       e.preventDefault();
       e.stopPropagation();
       finishRef.current(false);

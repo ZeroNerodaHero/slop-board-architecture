@@ -2,6 +2,7 @@ import { type KeyboardEvent, type MouseEvent, type ReactNode, useLayoutEffect, u
 import { createPortal } from 'react-dom';
 
 import { focusBack } from '@/infra/focus-back';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -88,7 +89,7 @@ export function MenuButton({
       setOpen(false);
     };
     const escape = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || shouldIgnore(e)) return;
       setOpen(false);
     };
     document.addEventListener('pointerdown', outside, true);

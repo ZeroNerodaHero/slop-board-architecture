@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { FOCUSABLE, shouldRestore, tabWrap } from '@/infra/focus-trap';
 import { EASE_OUT_CLASS } from '@/infra/motion';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { useSheetBack } from '@/shared-components/MobileSheet';
 import { cn } from '@/utils/cn';
 
@@ -56,7 +57,7 @@ export function SwipeDrawer({ side, open, covered = false, onOpenChange, label, 
     const box = panel.current;
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector('dialog:modal, [data-sheet-open]')) return;
-      if (e.key === 'Escape') change.current(false);
+      if (e.key === 'Escape' && !shouldIgnore(e)) change.current(false);
       if (e.key !== 'Tab' || e.defaultPrevented || !box) return;
       const at = document.activeElement;
       if (at instanceof HTMLElement && at !== document.body && !box.contains(at)) return;

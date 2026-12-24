@@ -94,6 +94,7 @@ import { Tooltip } from '@/shared-components/Tooltip'
 import { useVoiceRecorder, type RecordedClip, type VoiceRecorder } from '@/shared-components/useVoiceRecorder'
 import { WaveBars } from '@/shared-components/ChatAudioPlayer'
 import { barsOf, clockOf } from '@/infra/chat-audio'
+import { shouldIgnore } from '@/infra/save-shortcut'
 import { HUMAN_GONE, HumanCheck, useHumanTokens } from '@/app/board/human'
 import { cn } from '@/utils/cn'
 import { TAB, TAB_OFF, TAB_ON } from '@/utils/tabs'
@@ -1027,7 +1028,7 @@ function BoardComposer({
             autoComplete="off"
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape' && reply) {
+              if (e.key === 'Escape' && reply && !shouldIgnore(e.nativeEvent)) {
                 e.preventDefault()
                 e.stopPropagation()
                 onClearReply?.()

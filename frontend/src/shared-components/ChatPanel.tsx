@@ -77,6 +77,7 @@ import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoice
 import { backTo, type LineSpot, lineSpotIn, type Place, placeIn, showLineSpot } from '@/infra/keep-place';
 import { forgetScroll, keepFocus, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf } from '@/infra/rt/wire';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
 import { cn } from '@/utils/cn';
 
@@ -1442,7 +1443,7 @@ export function ChatPanel({
               }}
               onKeyDown={(e) => {
                 if (mentions.box.onKeyDown(e)) return;
-                if (e.key === 'Escape' && replyTo) {
+                if (e.key === 'Escape' && replyTo && !shouldIgnore(e.nativeEvent)) {
                   e.preventDefault();
                   e.stopPropagation();
                   room.setReply(null);

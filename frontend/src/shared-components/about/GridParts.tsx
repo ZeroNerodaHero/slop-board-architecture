@@ -31,6 +31,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { ADD_KINDS, type BlockKind, cellPx, gapFor, kindWord, PICK_COLS, PICK_GRID, type Rect, reach, spareFade, type Edge } from '@/infra/about-blocks';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -412,7 +413,7 @@ export function CellPicker({
       latest.current.onClose(false);
     };
     const escape = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || shouldIgnore(e)) return;
       e.preventDefault();
       latest.current.onClose(true);
     };

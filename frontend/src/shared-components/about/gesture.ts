@@ -1,3 +1,5 @@
+import { shouldIgnore } from '../../infra/save-shortcut.ts';
+
 export const STRAY_TAP = 600;
 export const AFTER_DRAG = 400;
 const HELD = { capture: true };
@@ -10,7 +12,7 @@ export function tapOpens(at: number, draggedAt: number, strayAt: number, scaled:
 export function whileHeld(pointer: number, stop: () => void): () => void {
   const wide = window.innerWidth;
   const onKey = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' || shouldIgnore(e)) return;
     e.preventDefault();
     e.stopPropagation();
     stop();

@@ -115,6 +115,7 @@ import { Button } from '@/shared-components/Button';
 import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/shared-components/ChatSearch';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { groupKeysAtom } from '@/infra/atoms/shield-group-atoms';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { groupApi } from '@/infra/shield/group-api';
 import { Face } from '@/shared-components/Face';
 import { type DropSink, DropSinkContext, DropTarget, useFileDrop } from '@/shared-components/FileDrop';
@@ -332,7 +333,7 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
       if (e.target instanceof Node && !boxRef.current?.contains(e.target) && !inDialog(e.target)) setOpen(false);
     };
     const key = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && !inDialog(e.target)) setOpen(false);
+      if (e.key === 'Escape' && !shouldIgnore(e) && !inDialog(e.target)) setOpen(false);
     };
     document.addEventListener('pointerdown', away);
     document.addEventListener('keydown', key);
@@ -494,7 +495,7 @@ function RoomSearch({ search, input, className }: { search: ChatSearch; input: R
         input={input}
         label="search members and every channel"
         onKeyDown={(e) => {
-          if (e.key === 'Escape') search.setQuery('');
+          if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) search.setQuery('');
         }}
       />
       <SearchFilters

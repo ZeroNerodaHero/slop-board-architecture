@@ -8,6 +8,7 @@ import { LeadThumb } from '@/app/board/lead-thumb'
 import { useLostPicture } from '@/app/board/lost-picture'
 import { greenLine, matchesQuery, plainSnippet } from '@/app/board/post-format'
 import { TOP_VIEW } from '@/infra/page-snap'
+import { shouldIgnore } from '@/infra/save-shortcut'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { buttonClassName } from '@/shared-components/Button'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -245,7 +246,7 @@ export function BoardSearch({ board, id }: { board: string; id: string }) {
           autoComplete="off"
           onChange={(e) => setBoardQuery(board, e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') close()
+            if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) close()
           }}
           className="h-7 w-28 min-w-0 shrink rounded-control border border-transparent bg-background px-2 text-xs text-textPrimary outline-none placeholder:text-textTertiary focus-visible:border-primaryBlue max-md:text-base"
         />
@@ -287,10 +288,9 @@ export function BoardSearchBox({ board, id = 'board-search' }: { board: string; 
         enterKeyHint="search"
         onChange={(e) => setBoardQuery(board, e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && query) {
-            e.preventDefault()
-            setBoardQuery(board, '')
-          }
+          if (e.key !== 'Escape' || !query) return
+          e.preventDefault()
+          if (!shouldIgnore(e.nativeEvent)) setBoardQuery(board, '')
         }}
         className="h-full w-full min-w-0 appearance-none rounded-control border border-primaryStroke bg-backgroundSecondary pl-8 pr-8 text-sm text-textPrimary outline-none placeholder:text-textTertiary hover:border-secondaryStroke focus:border-primaryBlue max-md:pr-11 max-md:text-base [&::-webkit-search-cancel-button]:hidden"
       />
