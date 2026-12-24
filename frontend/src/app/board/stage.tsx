@@ -49,7 +49,7 @@ export function BoardStage() {
   else if (composing && composing.board !== slug) setComposing(mobile || !listShown ? null : { ...composing, board: slug })
   const lead = open ? subject : archive ? 'archive' : null
   useTabTitle(board ? (lead ? `${lead} · /${board.title}/` : `/${board.title}/`) : null)
-  const listFailure = active.failure ?? archived.failure
+  const listFailure = archive ? archived.failure : mobile && open ? null : active.failure
   const titleId = open ? 'thread-title' : 'board-title'
   const error = board ? null : (listed.failure ?? posts.failure)
   const failure = error ? failureOf(error) : null
@@ -84,10 +84,7 @@ export function BoardStage() {
       id="threads-failed"
       retry
       words={listError}
-      onClose={() => {
-        if (active.failure) void active.retry()
-        if (archived.failure) void archived.retry()
-      }}
+      onClose={() => void (archive ? archived : active).retry()}
     />
   )
   const withComposer = (page: ReactNode) => (
@@ -150,7 +147,7 @@ export function BoardStage() {
       </>
     )
   }
-  const listLoading = !ready || !active.settled
+  const listLoading = !listReady
   const total = listFailure ? null : (archive ? archived.cards : active.cards).length
   const cards = arrange(
     (ready ? (archive ? archived.cards : active.cards) : []).filter(

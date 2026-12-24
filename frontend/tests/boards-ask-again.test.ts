@@ -163,6 +163,139 @@ for (const [what, at, phone, broken, wanted] of LISTS)
     await settled()
   })
 
+const archiveDown = () => (failing = (path) => (path.endsWith('/archive') ? down : null))
+const listDown = () => (failing = (path) => (path.endsWith('/threads') ? down : null))
+
+for (const [where, to, phone, wanted] of [
+  ['its board', '/board/tech', false, ['list tech-a']],
+  ['its board', '/board/tech', true, ['row tech-a']],
+  ['a thread', '/board/tech/t', false, ['post t 1', 'side tech-a']],
+  ['a thread', '/board/tech/t', true, ['post t 1']]
+] as const) {
+  const on = phone ? 'phone' : 'desktop'
+  const old = phone ? ['row old'] : ['list old']
+  test(`the window of a failed archive does not follow to ${where}, ${on}`, async () => {
+    stage.phone = phone
+    await open('/board/tech/t')
+    archiveDown()
+    go('/board/tech/archive')
+    await pass(12_000)
+    assert.ok(shown().includes('threads-failed'))
+    go(to)
+    await pass(200)
+    assert.deepEqual(shown(), wanted)
+    const before = asks(/\/archive$/).length
+    await pass(65_000)
+    assert.deepEqual(shown(), wanted)
+    assert.equal(asks(/\/archive$/).length, before, 'an archive out of sight is not asked for')
+    up()
+    await settled()
+    go('/board/tech/archive')
+    await pass(1_000)
+    assert.deepEqual(shown(), old)
+    await settled()
+  })
+
+  test(`${where} opened from an archive while everything is down comes back alone, ${on}`, async () => {
+    stage.phone = phone
+    allDown()
+    await open('/board/tech/archive')
+    await pass(12_000)
+    go(to)
+    await pass(12_000)
+    assert.deepEqual(shown(), ['board-failed', 'loading'])
+    up()
+    await pass(65_000)
+    assert.deepEqual(shown(), wanted)
+    await settled()
+  })
+}
+
+for (const phone of [false, true])
+  test(`an archive that still fails on return shows its window and goes on asking, ${phone ? 'phone' : 'desktop'}`, async () => {
+    stage.phone = phone
+    archiveDown()
+    await open('/board/tech/archive')
+    await pass(12_000)
+    go('/board/tech')
+    await pass(60_000)
+    stage.asks.length = 0
+    go('/board/tech/archive')
+    await pass(12_000)
+    assert.deepEqual(shown(), ['list ', 'threads-failed'])
+    assert.ok(asks(/\/archive$/).length >= 1)
+    await pass(60_000)
+    stage.asks.length = 0
+    await pass(60_000)
+    const round = asks(/\/archive$/).length
+    assert.ok(round >= 2 && round <= 8, String(round))
+    up()
+    await pass(35_000)
+    assert.deepEqual(shown(), [phone ? 'row old' : 'list old'])
+    await settled()
+  })
+
+test('the button on an archive asks for it at once', async () => {
+  archiveDown()
+  await open('/board/tech/archive')
+  await pass(12_000)
+  up()
+  stage.press()
+  await pass(200)
+  assert.deepEqual(shown(), ['list old'])
+  await settled()
+})
+
+for (const phone of [false, true])
+  test(`an archive shows while the thread list of its board fails, ${phone ? 'phone' : 'desktop'}`, async () => {
+    stage.phone = phone
+    listDown()
+    await open('/board/tech/archive')
+    const old = [phone ? 'row old' : 'list old']
+    assert.deepEqual(shown(), old)
+    await pass(12_000)
+    assert.deepEqual(shown(), old)
+    go('/board/tech')
+    await pass(200)
+    assert.deepEqual(shown(), ['list ', 'threads-failed'])
+    up()
+    await pass(35_000)
+    assert.deepEqual(shown(), [phone ? 'row tech-a' : 'list tech-a'])
+    await settled()
+  })
+
+for (const [phone, broken, wanted] of [
+  [false, ['post t 1', 'side ', 'threads-failed'], ['post t 1', 'side tech-a']],
+  [true, ['post t 1'], ['post t 1']]
+] as const)
+  test(`a thread shows the failure of its thread list only beside that list, ${phone ? 'phone' : 'desktop'}`, async () => {
+    stage.phone = phone
+    listDown()
+    await open('/board/tech/t')
+    await pass(12_000)
+    assert.deepEqual(shown(), broken)
+    up()
+    await pass(35_000)
+    assert.deepEqual(shown(), wanted)
+    await settled()
+  })
+
+test('a half written thread and reply stay when a failed archive is left', async () => {
+  archiveDown()
+  await open('/board/tech/archive')
+  await pass(12_000)
+  play.compose()
+  await pass(200)
+  play.write('half')
+  await pass(200)
+  go('/board/tech')
+  await pass(35_000)
+  assert.deepEqual(shown(), ['list tech-a', 'new thread half'])
+  up()
+  await pass(35_000)
+  assert.deepEqual(shown(), ['list tech-a', 'new thread half'])
+})
+
 test('the lists of the index cost two asks a round while the api is away', async () => {
   failing = (path) => (/threads/.test(path) ? down : null)
   await open('/board')
