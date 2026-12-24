@@ -75,6 +75,13 @@ test('a board that takes the place of a thread keeps the page the thread came fr
   assert.deepEqual(boardTrailFor(at('/board/tech/hi', 'a'), at('/board/tech', 'b'), 'REPLACE', () => ({ origin: '/', depth: 2 })), { origin: '/', depth: 2 })
 })
 
+test('a board that takes the place of a thread never goes back to that thread or to itself', () => {
+  assert.equal(boardTrailFor(at('/board/tech/hi', 'a'), at('/board/tech', 'b'), 'REPLACE', none), null)
+  assert.equal(boardTrailFor(at('/board/tech/hi', 'a'), at('/board/tech', 'b'), 'REPLACE', () => ({ origin: '/board/tech', depth: 1 })), null)
+  assert.deepEqual(boardTrailFor(at('/board/tech', 'a'), at('/board/tech', 'b'), 'REPLACE', () => ({ origin: '/board/tech/archive', depth: 1 })), { origin: '/board/tech/archive', depth: 1 })
+  assert.match(read('infra/back-trail.ts'), /replace: thread !== null \|\| archive/)
+})
+
 test('an anonymous post on a phone never draws a face', () => {
   const thread = read('app/board/phone-thread.tsx')
   assert.match(thread, /if \(!author\) return <span [^>]*>anonymous<\/span>/)

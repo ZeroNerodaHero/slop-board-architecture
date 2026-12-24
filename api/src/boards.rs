@@ -801,7 +801,7 @@ fn thread_json(found: &FoundThread, from: Option<&Vec<Value>>, into: Option<&Vec
     json!({
         "id": found.id, "slug": found.slug, "subject": found.subject, "bumpedAt": ms(found.bumped), "createdAt": ms(found.created),
         "archived": found.archived, "closed": found.archived || found.locked || found.board_archived, "sunk": found.sunk, "sticky": found.sticky,
-        "replies": found.replies, "images": found.images,
+        "replies": found.replies, "images": found.images, "views": found.views,
         "continuesFrom": from.and_then(|v| v.first()).cloned(),
         "continuedIn": into.cloned().unwrap_or_default(),
         "op": op, "posts": posts, "hasMoreBefore": has_before, "hasMoreAfter": has_after,
