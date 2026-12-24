@@ -23,6 +23,7 @@ import {
   zoomedRect,
   zoomOf
 } from '@/infra/picture';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { turnedWebp } from '@/infra/webp-turn';
 import { BadgedIcon } from '@/shared-components/BadgedIcon';
 import { Button } from '@/shared-components/Button';
@@ -432,7 +433,7 @@ function CropBox({ request }: { request: CropRequest }) {
               value={name}
               onChange={(e) => setName(named.clean(e.target.value))}
               onKeyDown={(e) => {
-                if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent)) return;
                 e.preventDefault();
                 void use();
               }}

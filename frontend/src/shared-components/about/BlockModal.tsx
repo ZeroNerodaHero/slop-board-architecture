@@ -3,6 +3,7 @@ import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { type AboutBlock, kindWord } from '@/infra/about-blocks';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
@@ -116,7 +117,7 @@ export function BlockModal({
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Escape') {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || shouldIgnore(e.nativeEvent)) return;
       e.preventDefault();
       e.stopPropagation();
       onClose();

@@ -41,6 +41,7 @@ import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { ago } from '@/utils/since';
 import { groupPath } from '@/infra/group-slugs';
+import { shouldIgnore } from '@/infra/save-shortcut';
 
 const WIDTH = 400;
 const ROWS_GUESS = 4;
@@ -354,7 +355,7 @@ function NotificationsList() {
       closeNotifications();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeNotifications();
+      if (e.key === 'Escape' && !shouldIgnore(e)) closeNotifications();
     };
     document.addEventListener('pointerdown', onDown, true);
     document.addEventListener('keydown', onKey);

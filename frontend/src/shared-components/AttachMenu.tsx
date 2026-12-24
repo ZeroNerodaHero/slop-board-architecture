@@ -7,6 +7,7 @@ import { meAtom } from '@/infra/atoms/auth-atoms';
 import { ATTACH_CLOSED, ATTACH_TITLES, attachCount, attachEscape, type AttachNav, attachPick, attachToggle, type AttachView } from '@/infra/attach-menu';
 import type { Mood } from '@/infra/mascot';
 import { MOBILE_QUERY } from '@/infra/mobile';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { type AttachImages, AttachHeader, type AttachVoice, EmotesView, ImageView, VoiceView } from '@/shared-components/AttachViews';
 import type { ComposerElement } from '@/shared-components/ChatTextBox';
 import type { MoodGrid } from '@/shared-components/MoodGrid';
@@ -168,7 +169,7 @@ export function AttachMenu({
       close();
     };
     const escape = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || shouldIgnore(e)) return;
       if (pop.current?.contains(document.activeElement) || kept(document.activeElement)) return;
       close();
     };
@@ -197,7 +198,7 @@ export function AttachMenu({
   }, [shown, view]);
 
   function keys(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) {
       e.preventDefault();
       e.stopPropagation();
       const next = attachEscape(nav);

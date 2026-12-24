@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useId, useState } from 'react';
 
 import { type Emote, emoteQueryAt, emoteSrc, matchEmotes, notePicked, useUsableEmotes } from '@/infra/emotes';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { EMOTE_TIP, EmoteCard } from '@/shared-components/EmoteCard';
 import { Tooltip } from '@/shared-components/Tooltip';
 import type { CaretSource, CaretTarget } from '@/shared-components/ChatTextBox';
@@ -58,7 +59,7 @@ export function useEmoteComplete({
 
   const box: EmoteCompleteBox = {
     onKeyDown: (e) => {
-      if (!open || e.nativeEvent.isComposing) return false;
+      if (!open || shouldIgnore(e.nativeEvent)) return false;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         const step = e.key === 'ArrowDown' ? 1 : -1;

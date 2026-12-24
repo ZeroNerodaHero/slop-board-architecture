@@ -14,6 +14,7 @@ import {
 
 import { searchRoom } from '@/infra/atoms/chat-atoms';
 import { plainEmotes } from '@/infra/emotes';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { Button } from '@/shared-components/Button';
 import { stamp, when } from '@/shared-components/ChatLine';
 import { Face } from '@/shared-components/Face';
@@ -277,7 +278,7 @@ export function useChatSearch(input: RefObject<HTMLInputElement | null>, ask: (q
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>): boolean {
-    if (e.nativeEvent.isComposing) return false;
+    if (shouldIgnore(e.nativeEvent)) return false;
     const box = e.currentTarget;
     if (e.key === 'Backspace' && chips.length > 0 && box.selectionStart === 0 && box.selectionEnd === 0) {
       e.preventDefault();
@@ -420,7 +421,7 @@ export function SearchField({ search, input, id, label, onKeyDown, className }: 
         onSelect={search.onSelect}
         onKeyDown={(e) => {
           const day = search.day;
-          if (day && !e.nativeEvent.isComposing && (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey) || e.key === 'Enter')) {
+          if (day && !shouldIgnore(e.nativeEvent) && (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey) || e.key === 'Enter')) {
             e.preventDefault();
             if (e.key === 'Enter' && isDay(day.typed)) search.pickDay(day.typed);
             else dayInput.current?.focus();
@@ -518,6 +519,7 @@ function SearchDay({ search, id, input }: { search: ChatSearch; id: string; inpu
         value={value}
         onChange={(e) => setDraft({ for: forWord, value: e.target.value })}
         onKeyDown={(e) => {
+          if (shouldIgnore(e.nativeEvent)) return;
           if (e.key === 'Enter') {
             e.preventDefault();
             search.pickDay(value);

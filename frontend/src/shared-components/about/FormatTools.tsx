@@ -2,6 +2,7 @@ import { RiBold, RiCheckLine, RiItalic, RiLinkM, RiLinkUnlinkM, RiListUnordered,
 import { type ReactNode, type RefObject, useEffect, useState } from 'react';
 
 import { SIZE_LEVELS, SIZE_WORDS, sizeLevel, type TextSize } from '@/infra/about-blocks';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { INPUT } from '@/shared-components/input';
 import { Stepper } from '@/shared-components/Stepper';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -128,6 +129,7 @@ export function FormatTools({
           inputMode="url"
           onChange={(e) => link.type(e.target.value)}
           onKeyDown={(e) => {
+            if (shouldIgnore(e.nativeEvent)) return;
             if (e.key === 'Enter') {
               e.preventDefault();
               save();

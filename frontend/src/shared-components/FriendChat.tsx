@@ -155,6 +155,7 @@ import { SealedRaw } from '@/shared-components/shield/SealedRaw';
 import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
 import { backTo, type Place, placeIn, showSpot, type Spot, spotIn } from '@/infra/keep-place';
 import { cantGrab } from '@/infra/modal-guard';
+import { shouldIgnore } from '@/infra/save-shortcut';
 
 type DmFailed = FailedLine<DmLine>;
 type Out = { peer: string; line: DmFailed; sending: SendKey | null; boxed: boolean; aside: boolean; replaced: boolean; keys: ReadonlySet<string>; held: Attached | null; uploading: boolean; press: number };
@@ -486,7 +487,7 @@ function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull:
       tipped = tipShown();
     };
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && !tipped && !document.querySelector('dialog:modal')) setLeaving(true);
+      if (e.key === 'Escape' && !shouldIgnore(e) && !tipped && !document.querySelector('dialog:modal')) setLeaving(true);
     };
     window.addEventListener('keydown', look, true);
     window.addEventListener('keydown', onKey);
@@ -1820,7 +1821,7 @@ export function FriendChat() {
                     input={searchInput}
                     label={`search the chat with ${name}`}
                     onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
+                      if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) {
                         e.stopPropagation();
                         closeSearch();
                       }
@@ -2049,7 +2050,7 @@ export function FriendChat() {
                     }}
                     onKeyDown={(e) => {
                       if (mentions.box.onKeyDown(e)) return;
-                      if (e.key === 'Escape') {
+                      if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) {
                         e.stopPropagation();
                         if (replyTo) setReply(null);
                         else hideDms();
@@ -2123,7 +2124,7 @@ export function FriendChat() {
       aria-label={name ? `chat with ${name}` : 'chat'}
       data-with={name}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !e.defaultPrevented && !tipShown() && !document.querySelector('dialog:modal')) hideDms();
+        if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent) && !e.defaultPrevented && !tipShown() && !document.querySelector('dialog:modal')) hideDms();
       }}
       style={style}
       className={panelClassName(

@@ -9,6 +9,7 @@ import { pinsTickAtom, roleColorsAtom } from '@/infra/atoms/room-atoms';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { Badge } from '@/shared-components/Badge';
 import { pictureSrc } from '@/infra/chat-video';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { clock } from '@/shared-components/ChatLine';
 import { Face } from '@/shared-components/Face';
 import { SHEET_FLICK, SHEET_MS, SHEET_SNAP, useSheetBack } from '@/shared-components/MobileSheet';
@@ -192,7 +193,7 @@ export function PinSheet({
     const before = document.activeElement;
     panel.current?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('dialog:modal, [data-drawer-open]')) change.current(false);
+      if (e.key === 'Escape' && !shouldIgnore(e) && !document.querySelector('dialog:modal, [data-drawer-open]')) change.current(false);
     };
     window.addEventListener('keydown', onKey);
     return () => {

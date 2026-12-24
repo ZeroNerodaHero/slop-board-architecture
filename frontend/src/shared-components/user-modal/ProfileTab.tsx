@@ -50,6 +50,7 @@ import { peeksAtom } from '@/infra/atoms/follow-atoms';
 import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
 import { cleanSocials, type Socials as SocialsDoc } from '@/infra/socials';
 import { cleanName, isValidName } from '@/infra/names';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
 import { AvatarDialog } from '@/shared-components/AvatarDialog';
 import { Badge } from '@/shared-components/Badge';
@@ -286,7 +287,7 @@ function Rename({ me }: { me: string }) {
               void rename();
             }}
             onKeyDown={(e) => {
-              if (e.key !== 'Enter' || e.nativeEvent.isComposing || !(e.target instanceof HTMLInputElement)) return;
+              if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent) || !(e.target instanceof HTMLInputElement)) return;
               e.preventDefault();
               e.stopPropagation();
               void rename();
@@ -382,7 +383,7 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
           onChange={(e) => change(e.target.value)}
           onBlur={() => void flush()}
           onKeyDown={(e) => {
-            if (e.key !== 'Enter') return;
+            if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent)) return;
             e.preventDefault();
             void flush();
           }}

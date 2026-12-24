@@ -15,6 +15,7 @@ import {
 
 import { confirmSetup, resetShield, shieldBusyAtom, shieldErrorAtom } from '@/infra/atoms/shield-atoms';
 import { closeShieldSetup, shieldOfferAtom, shieldPasskeysOnAtom, shieldSetupAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { SHIELD_REMEMBER } from '@/infra/shield/flags';
 import { prfSupport, resetNudge } from '@/infra/shield/passkey';
 import { confirmPositions, newPhrase, normalize } from '@/infra/shield/phrase';
@@ -293,7 +294,7 @@ function Confirm({ n, phrase, ask, reset, onBack, onDone }: { n: number; phrase:
   }
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter' || ok) return;
+    if (e.key !== 'Enter' || ok || shouldIgnore(e.nativeEvent)) return;
     e.preventDefault();
     flag(ask.map((_, i) => i));
   };

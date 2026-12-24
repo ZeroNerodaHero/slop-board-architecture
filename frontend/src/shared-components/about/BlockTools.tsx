@@ -13,6 +13,7 @@ import {
 import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
 
 import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, PAD_MAX, PAD_MIN, PAD_STEP, VALIGNS, WANTS, cleanLink, isVideo } from '@/infra/about-blocks';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
 import { Segmented } from '@/shared-components/Segmented';
@@ -197,7 +198,7 @@ export function BlockSettings({
   };
   const onTargetKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!picking) return;
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) {
       e.preventDefault();
       e.stopPropagation();
       shut(true);
