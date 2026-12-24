@@ -3,6 +3,7 @@ import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useRef, useSta
 import { type Box, BOXES_KEY, clampBox, parseBoxes, saveBox, type WindowId } from '@/infra/debug/window-store';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cantGrab } from '@/infra/modal-guard';
+import { openModals, passEscape } from '@/infra/window-escape';
 
 export const FRAME = 'rounded-panel border border-primaryStroke bg-backgroundSecondary';
 export const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
@@ -30,8 +31,10 @@ export function useDialogBox(id: WindowId) {
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
+    const stopEscape = passEscape(openModals());
     if (dialog && !dialog.open) dialog.show();
     return () => {
+      stopEscape();
       stop.current?.();
       if (dialog?.open) dialog.close();
     };
