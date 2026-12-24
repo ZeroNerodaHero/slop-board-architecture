@@ -1185,6 +1185,91 @@ for (const [what, misses] of noAnswers) {
   })
 }
 
+for (const [what, misses] of noAnswers)
+  test(`${what} to the newer of two refreshes, then the older answer lands: asked once more, which brings what changed`, async () => {
+    await awayAndBack()
+    truth = { ...truth, about: 'new words', title: 'new title', public: false }
+    await back()
+    await misses(asks[1]!)
+    await asks[0]!.answer()
+    assert.equal(shown()?.about, 'old words')
+    await pass(3_000)
+    assert.equal(asks.length, 3)
+    await asks[2]!.answer()
+    assert.deepEqual([shown()?.about, shown()?.title, shown()?.public], ['new words', 'new title', false])
+    await pass(120_000)
+    assert.equal(asks.length, 3)
+  })
+
+test('the newer of two refreshes fails, then the older answer lands: the next ask finds the group deleted', async () => {
+  await awayAndBack()
+  await back()
+  await asks[1]!.fail(503)
+  await asks[0]!.answer()
+  assert.equal(isGone(), false)
+  await pass(3_000)
+  assert.equal(asks.length, 3)
+  await asks[2]!.fail(404)
+  assert.equal(isGone(), true)
+  await pass(120_000)
+  assert.equal(asks.length, 3)
+})
+
+test('the newer of two refreshes fails, then the older 404 lands for a name used again: the next ask shows the new group', async () => {
+  await awayAndBack()
+  truth = { ...truth, about: 'another group', channels: [channel('general', { uid: 'u-other' })] }
+  await back()
+  await asks[1]!.fail(503)
+  await asks[0]!.fail(404)
+  await pass(3_000)
+  assert.equal(asks.length, 3)
+  await asks[2]!.answer()
+  assert.equal(isGone(), false)
+  assert.equal(shown()?.about, 'another group')
+  await pass(120_000)
+  assert.equal(asks.length, 3)
+})
+
+test('the newer of two refreshes fails, the older answer lands and every later ask fails: asked less and less often', async () => {
+  await awayAndBack()
+  await back()
+  await asks[1]!.fail(503)
+  await asks[0]!.answer()
+  assert.equal(asks.length, 2)
+  await pass(3_000)
+  assert.equal(asks.length, 3)
+  const gaps = await failFor(300_000)
+  assert.ok(asks.length >= 8 && asks.length <= 18, `${asks.length} asks in five minutes`)
+  assert.ok(gaps.at(-1)! > 20_000)
+  assert.deepEqual(names(), ['general', 'side', 'talk'])
+})
+
+test('the newer of two refreshes is told to wait, then the older answer lands: the next ask waits that long', async () => {
+  await awayAndBack()
+  await back()
+  await asks[1]!.say(respond({ error: 'slow down', retry_after: 30 }, 429))
+  await asks[0]!.answer()
+  await pass(29_000)
+  assert.equal(asks.length, 2)
+  await pass(5_000)
+  assert.equal(asks.length, 3)
+})
+
+test('the middle of three refreshes fails and the oldest answers: the newest is waited for and no fourth is made', async () => {
+  await awayAndBack()
+  await back()
+  truth = { ...truth, about: 'new words' }
+  await back()
+  await asks[1]!.fail(503)
+  await asks[0]!.answer()
+  await pass(30_000)
+  assert.equal(asks.length, 3)
+  await asks[2]!.answer()
+  assert.equal(shown()?.about, 'new words')
+  await pass(120_000)
+  assert.equal(asks.length, 3)
+})
+
 test('no answer at all leaves the group open', async () => {
   await awayAndBack()
   await pass(300_000)
