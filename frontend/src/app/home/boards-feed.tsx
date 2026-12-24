@@ -15,17 +15,16 @@ import { NewsPreview } from '@/app/home/news-text'
 import { getSiteNews } from '@/contracts/get-site-news'
 import type { FeedPost } from '@/contracts/model'
 import { againOptions, comesBack, useFirstLoad } from '@/infra/first-load'
+import { useReducedMotion } from '@/infra/mobile'
 import { olderThan } from '@/infra/tab-return'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
-const NEW_ROWS = 8
-const NEWS_ROWS = 12
+const ROWS = 8
 const PHONE_NEWS_ROWS = 4
-const NEW_SLOTS = Array.from({ length: NEW_ROWS }, (_, i) => i)
-const NEWS_SLOTS = Array.from({ length: NEWS_ROWS }, (_, i) => i)
+const SLOTS = Array.from({ length: ROWS }, (_, i) => i)
 const TABLE = 'overflow-hidden font-code text-[11.5px] max-md:text-[11px]'
 const HEAD = 'grid h-5 items-center border-b border-secondaryStroke text-[10.5px] font-medium tracking-[0.02em] text-textTertiary'
 const ROW = 'h-6 shrink-0 odd:bg-backgroundSecondary max-md:h-8'
@@ -75,6 +74,7 @@ function NewPosts() {
   const { filters } = useFilters()
   const shown = posts.filter((post) => allows(filters, `${post.subject} ${plainSnippet(post.text, 280)} ${quoteOf(post) ?? ''}`))
   const arrived = useArrivals(shown.map((post) => post.postId))
+  const still = useReducedMotion()
   const box = useRef<HTMLDivElement>(null)
   const top = useRef<number | undefined>(undefined)
   const first = shown[0]?.postId
@@ -93,6 +93,13 @@ function NewPosts() {
       ref={box}
       id="home-feed"
       className={NEW_BOX}
+      onScrollEnd={(e) => {
+        const el = e.currentTarget
+        const row = el.querySelector('li')?.getBoundingClientRect().height
+        if (!row) return
+        const top = Math.round(el.scrollTop / row) * row
+        if (Math.abs(top - el.scrollTop) >= 1) el.scrollTo({ top, behavior: still ? 'auto' : 'smooth' })
+      }}
       onPointerEnter={(e) => {
         if (e.pointerType === 'touch') return
         setFeedHover(true)
@@ -138,7 +145,7 @@ function NewPosts() {
             </li>
           )
         })}
-        {NEW_SLOTS.slice(shown.length).map((slot) => (
+        {SLOTS.slice(shown.length).map((slot) => (
           <li key={`slot-${slot}`} aria-hidden className={EMPTY_ROW} />
         ))}
       </ul>
@@ -162,13 +169,13 @@ export function useSiteNews() {
   }
 }
 
-const PANE = 'flex min-w-0 flex-col'
+const PANE = 'flex min-w-0 flex-col justify-between'
 
 export function SiteNews() {
   const { posts: headlines, loading, failed, retrying, retry } = useSiteNews()
   const show = newsSlot({ loading, failed, count: headlines.length })
   return (
-    <div className="grid shrink-0 gap-6 md:min-h-[24.5rem] md:grid-cols-[minmax(0,4fr)_minmax(0,7fr)]">
+    <div className="grid shrink-0 gap-6 md:grid-cols-[minmax(0,4fr)_minmax(0,7fr)]">
       <section aria-labelledby="home-news-title" data-title="site news" className={PANE}>
         <h2 className="flex min-h-9 items-center justify-between gap-2">
           <span id="home-news-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
@@ -186,7 +193,7 @@ export function SiteNews() {
           </div>
           <div className="relative">
             <ul id="home-news" className="flex flex-col">
-              {NEWS_SLOTS.map((slot) => {
+              {SLOTS.map((slot) => {
                 const item = headlines[slot]
                 const phone = slot >= PHONE_NEWS_ROWS && 'max-md:hidden'
                 if (!item) return <li key={`slot-${slot}`} aria-hidden className={cn(EMPTY_ROW, phone)} />

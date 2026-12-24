@@ -65,7 +65,7 @@ test('home, groups and a group room share one page container and header row', ()
   const row = block(frame, 'function ShellRow(', '\n}\n');
   assert.match(row, /<div className="ml-auto flex shrink-0 items-center gap-2">\s*\{end\}\s*<TopActions \/>/);
   assert.doesNotMatch(block(frame, '  if (shell) {', '\n  }\n'), /BUBBLE_HEADER|flex-wrap|min-h-12|border-b /);
-  assert.match(home, /<PageFrame wide shell fit>/);
+  assert.match(home, /<PageFrame wide shell fit fitMin="md:min-h-\[40rem\]">/);
   const room = read('app/explore/ServerRoom.tsx');
   assert.equal(room.match(/<PageFrame\s+wide\s+fluid\s+shell\b/g)?.length, 2);
   assert.doesNotMatch(frame, /max-w-\[1360px\] px-5/);

@@ -34,8 +34,8 @@ test('new posts replaces live posts across home', () => {
   assert.doesNotMatch(feed, /id="new-title"[\s\S]{0,400}<button|resume|RiPlayLine|RiPauseLine|setPaused|aria-pressed/)
   assert.doesNotMatch(feed, /LivePill|LiveFeed|live-title|live\b/)
   assert.match(feed, /setFeedHover\(true\)/)
-  assert.doesNotMatch(`${feed}${feedHold}`, /setFeedAway|\baway\b|ResizeObserver|onScroll/)
-  assert.match(feed, /const NEW_ROWS = 8\n/)
+  assert.doesNotMatch(`${feed}${feedHold}`, /setFeedAway|\baway\b|ResizeObserver|onScroll\b/)
+  assert.match(feed, /const ROWS = 8\n/)
   assert.doesNotMatch(feed, /export function (NewPill|NewPosts)|limit/)
 })
 
@@ -356,12 +356,11 @@ test('board and home files this branch touches do not animate', () => {
 })
 
 test('home news and new posts are dense table rows with slots kept from first paint', () => {
-  assert.match(feed, /const NEW_ROWS = 8\n/)
-  assert.match(feed, /const NEWS_ROWS = 12\n/)
+  assert.match(feed, /const ROWS = 8\n/)
   assert.match(feed, /const PHONE_NEWS_ROWS = 4\n/)
   assert.match(feed, /const ROW = 'h-6 shrink-0 odd:bg-backgroundSecondary max-md:h-8'/)
-  assert.match(feed, /NEW_SLOTS\.slice\(shown\.length\)\.map\(\(slot\) =>/)
-  assert.match(feed, /NEWS_SLOTS\.map\(\(slot\) =>/)
+  assert.match(feed, /\{SLOTS\.slice\(shown\.length\)\.map\(\(slot\) =>/)
+  assert.match(feed, /\{SLOTS\.map\(\(slot\) =>/)
   assert.match(feed, /<li key=\{`slot-\$\{slot\}`\} aria-hidden className=\{cn\(EMPTY_ROW, phone\)\} \/>/)
   assert.match(feed, /<li key=\{`slot-\$\{slot\}`\} aria-hidden className=\{EMPTY_ROW\} \/>/)
   assert.match(feed, /<Ago short at=\{post\.at\} \/>/)
@@ -374,7 +373,15 @@ test('new posts is 8 rows tall and scrolls to every older post it holds', () => 
   assert.match(feed, /const HEAD = 'grid h-5 /)
   assert.match(feed, /id="home-feed"\s+className=\{NEW_BOX\}/)
   assert.match(feed, /\{shown\.map\(\(post\) =>/)
-  assert.doesNotMatch(feed, /\.slice\(0, NEW_ROWS\)|PHONE_NEW_ROWS/)
+  assert.doesNotMatch(feed, /\.slice\(0, (NEW_)?ROWS\)|PHONE_NEW_ROWS/)
   assert.match(feed, /if \(el && added > 0 && el\.scrollTop > 0\) el\.scrollTop \+= added \*/)
   assert.equal(13.25 * 4, 5 + 8 * 6)
+})
+
+test('site news and new posts share one row size and sit at the bottom of a computer screen', () => {
+  assert.doesNotMatch(feed, /NEWS_ROWS = 12|min-h-\[24\.5rem\]/)
+  assert.match(feed, /onScrollEnd=/)
+  assert.match(feed, /Math\.round\(el\.scrollTop \/ row\) \* row/)
+  assert.match(home, /<PageFrame wide shell fit fitMin="md:min-h-\[40rem\]">/)
+  assert.match(home, /<div className="flex min-h-0 flex-col gap-6 md:h-full">\s*<Bulletin \/>\s*<SiteNews \/>/)
 })
