@@ -420,15 +420,16 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
 ## `frontend/src/app/board/phone-board.tsx` and `phone-thread.tsx`
 
 Under 768px a board and a thread are pages of their own, drawn by `stage.tsx` inside `PageFrame`'s `phoneBar`
-in place of the usual phone header. The bar itself is `shared-components/PhoneBar.tsx`: a back control named
-after where it goes, and on a thread a `/board/` link.
+in place of the usual phone header. A thread's bar is `shared-components/PhoneBar.tsx`: a back control named
+after where it goes, and a `/board/` link. A board's is `PhoneBoardBar`.
 
 - Back: `usePhoneBack` (`infra/back-trail.ts`) steps back through history to the page the thread or board was
   opened from. After a reload or a shared link there is no such page, so a thread goes to its board and a board
   to `/?view=boards`. The board link on a thread opened from that board steps back too, so the list keeps its place.
 - `PhoneBoard` keeps its scroll by history entry (`place`), so back lands on the same row and a fresh visit starts
   at the top. It always sorts by bump and ignores the desktop search and sort; hidden words still apply.
-- `PhoneBoardBar` holds the only new-thread button on a phone. The archive has none.
+- `PhoneBoardBar` is a board's one header row, 56px: the back arrow, the board's name and its thread count are one link, with a
+  rule in the board's colour under the row. It holds the only new-thread button on a phone. The archive has none.
 - `PhonePost` floats a lone picture or clip beside the text; several files keep the attachment row. Anonymous
   posts draw no face, since a bury would name the account.
 - `ThreadPage` takes `phone`: the reply dock is always at the foot, everything else is shared with desktop.
