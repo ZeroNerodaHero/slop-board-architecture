@@ -18,7 +18,7 @@ const BLOCKS = 'p,div,li,ul,ol,h2,h3,blockquote';
 const JOINT = /^[,./:+\u00a0\u060c\u202f\u2044-]$/;
 
 export const RUN_MOST = 10_000_000;
-export const LINE_MOST = 15_000_000;
+export const LINE_MOST = 10_000_000;
 export const TEXT_TURNS = 3_000;
 
 type Side = '' | 'left' | 'right' | 'number' | 'mark';
