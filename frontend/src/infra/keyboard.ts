@@ -307,7 +307,7 @@ export function keepFocus(e: ReactPointerEvent) {
   if (e.pointerType !== 'mouse' && typedIn(document.activeElement)) e.preventDefault();
 }
 
-const handled = new WeakMap<HTMLElement, { touching: boolean; finger: boolean; at: number; follows: () => boolean }>();
+const handled = new WeakMap<HTMLElement, { touching: boolean; finger: boolean; at: number; moved: number; follows: () => boolean }>();
 const HAND_MS = 600;
 const END_PX = 1;
 const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
@@ -315,7 +315,7 @@ const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
 export const MEDIA_SIZED = 'chat-media-sized';
 
 export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () => void {
-  const hand = { touching: false, finger: false, at: 0, follows: () => follows() && !left() };
+  const hand = { touching: false, finger: false, at: 0, moved: -HAND_MS, follows: () => follows() && !left() };
   handled.set(el, hand);
   let byHand = false;
   let last = el.scrollTop;
@@ -326,6 +326,12 @@ export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () =
     else if (rose && userScrolling(el)) byHand = true;
     return byHand;
   };
+  const moves = () => {
+    hand.moved = performance.now();
+  };
+  const glides = () => {
+    if (!follows() && performance.now() - hand.moved < HAND_MS) moves();
+  };
   const down = () => {
     hand.touching = true;
   };
@@ -334,6 +340,7 @@ export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () =
     const lift = (e: Event) => {
       if ((e as TouchEvent).touches.length > 0) return;
       hand.finger = false;
+      moves();
       on?.removeEventListener('touchend', lift);
       on?.removeEventListener('touchcancel', lift);
     };
@@ -346,11 +353,14 @@ export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () =
     if (!hand.touching) return;
     hand.touching = false;
     hand.at = performance.now();
+    moves();
   };
   const wheel = (e: WheelEvent) => {
+    moves();
     if (e.deltaY < 0) hand.at = performance.now();
   };
   const key = (e: KeyboardEvent) => {
+    moves();
     if (UP_KEYS.has(e.key) || (e.key === ' ' && e.shiftKey)) hand.at = performance.now();
   };
   const win = el.ownerDocument.defaultView ?? window;
@@ -363,6 +373,7 @@ export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () =
   el.addEventListener('wheel', wheel, { passive: true });
   el.addEventListener('keydown', key);
   el.addEventListener('scroll', left, { passive: true });
+  el.addEventListener('scroll', glides, { passive: true });
   return () => {
     el.removeEventListener('touchstart', finger);
     el.removeEventListener('pointerdown', down);
@@ -373,6 +384,7 @@ export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () =
     el.removeEventListener('wheel', wheel);
     el.removeEventListener('keydown', key);
     el.removeEventListener('scroll', left);
+    el.removeEventListener('scroll', glides);
     if (handled.get(el) === hand) handled.delete(el);
   };
 }
@@ -380,6 +392,11 @@ export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () =
 export function userScrolling(el: HTMLElement): boolean {
   const hand = handled.get(el);
   return !!hand && (hand.touching || performance.now() - hand.at < HAND_MS);
+}
+
+export function handOn(el: HTMLElement): boolean {
+  const hand = handled.get(el);
+  return !!hand && (hand.touching || hand.finger || performance.now() - hand.moved < HAND_MS);
 }
 
 export function pressing(el: HTMLElement): boolean {
