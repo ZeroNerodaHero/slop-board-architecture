@@ -6,18 +6,19 @@ import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
 
-import type { AboutBlock, AboutPage, BlockKind, Rect } from '../src/infra/about-blocks.ts';
+import type { AboutBlock, AboutPage, BlockKind, GridPreset, Rect } from '../src/infra/about-blocks.ts';
+import type { AboutDesk as Desk } from '../src/infra/about-desk.ts';
 import { blankBlock, cellPx, gapFor, overlaps, startRows } from '../src/infra/about-blocks.ts';
 
 const NOTHING = '() => null';
 const STUBS: Record<string, string> = {
   'about/EditorCell.tsx': 'export const EditorCell = ({ b, on, h }) => { globalThis.seen.cells.set(b.id, { b, on }); globalThis.seen.hand = h; return null };',
   'about/AboutGrid.tsx':
-    'import { createElement } from "react"; export const PHONE_AT = 560; export const useWidth = () => globalThis.seen.wide; export const GridFrame = ({ gridRef, onPointerDown, children }) => { globalThis.seen.gridDown = onPointerDown; return createElement("grid", { ref: gridRef }, children) };',
+    'import { createElement, useEffect, useReducer } from "react"; export const PHONE_AT = 560; export const useWidth = () => { const [, again] = useReducer((n) => n + 1, 0); useEffect(() => { const watch = new ResizeObserver(again); watch.observe(); return () => watch.disconnect() }, []); return globalThis.seen.wide }; export const GridFrame = ({ gridRef, onPointerDown, children }) => { globalThis.seen.gridDown = onPointerDown; return createElement("grid", { ref: gridRef }, children) };',
   'about/GridParts.tsx': `export const KIND_ICON = {}; export const buzz = () => undefined; export const drawFoot = buzz; export const drawHoverKnock = buzz; export const drawKnock = buzz; export const geoOf = (width, cols, rows) => ({ pitch: width / cols, cell: width / cols, gap: 0, cols, rows }); export const CellCursor = ${NOTHING}; export const Footprint = ({ bad }) => { globalThis.seen.footBad = bad; return null }; export const HoverMark = ${NOTHING}; export const MarkerLayer = ${NOTHING}; export const CellPicker = ({ onPick }) => { globalThis.seen.pick = onPick; return null };`,
   'about/AboutPreview.tsx': 'export const AboutPreview = ({ blocks }) => { globalThis.seen.preview = blocks; return null };',
   'about/AboutSheet.tsx': 'export const AboutSheet = ({ children }) => children;',
-  'about/AboutSettings.tsx': `export const AboutSettings = ${NOTHING};`,
+  'about/AboutSettings.tsx': 'export const AboutSettings = ({ onDensity }) => { globalThis.seen.grid = onDensity; return null };',
   'about/BlockActions.tsx': 'export const BlockActions = ({ onDuplicate }) => { globalThis.seen.duplicate = onDuplicate; return null };',
   'about/BlockDock.tsx': 'export const BlockDock = ({ onDuplicate }) => { globalThis.seen.duplicate = onDuplicate; return null };',
   'about/BlockModal.tsx': `export const BlockModal = ${NOTHING};`,
@@ -60,6 +61,7 @@ type Seen = {
   duplicate: (() => void) | null;
   preview: AboutBlock[] | null;
   footBad?: boolean;
+  grid: ((preset: GridPreset) => void) | null;
 };
 const COLS = 16;
 const GAP = gapFor(COLS);
@@ -69,13 +71,16 @@ const PHONE = 390;
 const WORDS_PX = 200;
 let manyPx = WORDS_PX;
 const nothing = () => undefined;
-const seen: Seen = { wide: NARROW, cells: new Map(), buttons: new Map(), hand: null, gridDown: null, pick: null, duplicate: null, preview: null };
+let desk: Desk;
+const seen: Seen = { wide: NARROW, cells: new Map(), buttons: new Map(), hand: null, gridDown: null, pick: null, duplicate: null, preview: null, grid: null };
 const pitch = () => cellPx(seen.wide, COLS) + GAP;
 let jumped: number | null = null;
+let locked = false;
 const wideNow = () => jumped ?? seen.wide;
-const layoutPitch = () => cellPx(wideNow() === PHONE ? NARROW : wideNow(), COLS) + GAP;
+const colsNow = () => desk?.latestCols.current ?? COLS;
+const layoutPitch = () => cellPx(wideNow() === PHONE ? NARROW : wideNow(), colsNow()) + gapFor(colsNow());
 const wordsPx = (b: AboutBlock) => (b.md === 'many words' || b.title === 'many words' ? manyPx : 20);
-const rowsNeeded = (b: AboutBlock) => Math.ceil((wordsPx(b) + GAP) / layoutPitch());
+const rowsNeeded = (b: AboutBlock) => Math.ceil((wordsPx(b) + gapFor(colsNow())) / layoutPitch());
 
 const watchers = new Set<() => void>();
 const hears = new Map<string, Set<(e: unknown) => void>>();
@@ -99,7 +104,7 @@ const fitNode = (id: string) => {
   const node = fitNodes.get(id) ?? {
     style: { height: '' },
     get clientHeight() {
-      return parseFloat(this.style.height) || seen.cells.get(id)!.b.h * layoutPitch() - GAP;
+      return parseFloat(this.style.height) || seen.cells.get(id)!.b.h * layoutPitch() - gapFor(colsNow());
     },
     get scrollHeight() {
       return Math.max(this.clientHeight, wordsPx(seen.cells.get(id)!.b));
@@ -158,7 +163,13 @@ const page: Record<string, unknown> = {
   visibilityState: 'visible',
   fonts: []
 };
-Object.assign(page, { documentElement: { ...nodeOf('html'), classList: { toggle: nothing, add: nothing, remove: nothing } }, body: nodeOf('body') });
+Object.assign(page, { documentElement: {
+    ...nodeOf('html'),
+    get clientWidth() {
+      return wideNow();
+    },
+    classList: { toggle: nothing, add: nothing, remove: nothing }
+  }, body: nodeOf('body') });
 const disk = new Map<string, string>();
 const frames: (() => void)[] = [];
 Object.assign(globalThis, {
@@ -176,7 +187,7 @@ Object.assign(globalThis, {
   },
   location: new URL('http://localhost/'),
   CSS: { escape: (text: string) => text },
-  getComputedStyle: () => ({ overflowY: '' }),
+  getComputedStyle: () => ({ overflowY: locked ? 'hidden' : '' }),
   HTMLIFrameElement: class {},
   HTMLElement: Box,
   Element: Box,
@@ -223,7 +234,6 @@ const text = (id: string, at: Rect, md: string) => blankBlock('text', { id, ...a
 const tall = (at: Rect = TALL) => text('tall', at, 'many words');
 const small = (at: Rect = SMALL) => text('small', at, 'one');
 
-let desk: InstanceType<typeof AboutDesk>;
 const cleanups: (() => void)[] = [];
 const settle = async () => {
   for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done));
@@ -303,13 +313,14 @@ beforeEach(() => {
   page.fonts = [1, 2].map(() => ({ status: 'loading', loaded: new Promise<void>((done) => fontsToCome.push(done)) }));
   frames.length = 0;
   jumped = null;
+  locked = false;
   manyPx = WORDS_PX;
   disk.clear();
   hears.clear();
   fitNodes.clear();
   seen.cells.clear();
   seen.buttons.clear();
-  Object.assign(seen, { hand: null, gridDown: null, pick: null, duplicate: null, preview: null });
+  Object.assign(seen, { hand: null, gridDown: null, pick: null, duplicate: null, preview: null, grid: null });
   store.set(meAtom, 'ann');
   store.set(myIdAtom, 'id-ann');
 });
@@ -721,4 +732,71 @@ test('a block put back in the same place by mouse makes no undo step and no save
   await act(() => tell('pointermove', mouse(x, y)));
   await act(() => tell('pointerup', mouse(x, y)));
   assert.deepEqual([desk.past.length, desk.changed], [0, false], 'undo and publish are lit after nothing changed');
+});
+
+const undone = () => act(() => tell('keydown', { key: 'z', ctrlKey: true }));
+const redone = () => act(() => tell('keydown', { key: 'z', ctrlKey: true, shiftKey: true }));
+const gridPressed = (preset: GridPreset) => act(() => seen.grid!(preset));
+
+for (const preset of ['small', 'large'] as const)
+  test(`the ${preset} grid saves the same page from every window, and cuts no words in any`, async () => {
+    const bodies = [];
+    for (const wide of [NARROW, ROOMY, PHONE]) {
+      sent = [];
+      await opened([tall(), small()], wide);
+      const was = desk.latest.current;
+      await gridPressed(preset);
+      wholeWords(`at ${wide} px, after the ${preset} grid`);
+      const tallest = drawnAt('tall').h;
+      assert.equal(tallest, Math.max(saved('tall').h, rowsNeeded(saved('tall'))), 'the box is taller than its words need');
+      await until(() => sent.length > 0, 'the grid size is saved');
+      bodies.push(sent.at(-1)!.blocks.map(({ id, col, row, w, h }) => [id, col, row, w, h].join(' ')).join(', '));
+      await undone();
+      assert.deepEqual(desk.latest.current, was, 'one undo does not give back the page');
+      wholeWords(`at ${wide} px, after an undo`);
+      await redone();
+      assert.equal(drawnAt('tall').h, tallest);
+      wholeWords(`at ${wide} px, after a redo`);
+      assert.equal(desk.past.length, 1);
+      cleanups.splice(0).forEach((run) => run());
+      await settle();
+    }
+    assert.equal(new Set(bodies).size, 1, `visitors get another page from another window: ${bodies.join(' / ')}`);
+  });
+
+test('twenty grid sizes in a row end with the page they began with', async () => {
+  await opened([tall({ ...TALL, h: 4 }), small({ ...SMALL, row: 13 })]);
+  const was = desk.latest.current;
+  for (let i = 0; i < 20; i++) {
+    await gridPressed((['small', 'large', 'normal'] as const)[i % 3]!);
+    wholeWords(`after grid size ${i + 1}`);
+  }
+  await gridPressed('normal');
+  assert.deepEqual(desk.latest.current, was, 'the page grew on the way');
+  const steps = desk.past.length;
+  await gridPressed('normal');
+  assert.equal(desk.past.length, steps, 'the size already set is an edit');
+});
+
+test('a coloured heading keeps its saved height through the small grid and back', async () => {
+  await opened([blankBlock('heading', { id: 'tall', ...TALL, h: 2, fill: 'accent', title: 'many words' }), small()]);
+  await gridPressed('small');
+  wholeWords('after the small grid');
+  await gridPressed('normal');
+  wholeWords('after the normal grid');
+  assert.equal(saved('tall').h, 2, 'visitors get empty colour under the heading');
+});
+
+test('a grid size picked in the settings is measured again when they close', async () => {
+  await opened([tall(), small()], NARROW);
+  const before = drawnAt('tall').h;
+  locked = true;
+  await widened(ROOMY);
+  assert.equal(drawnAt('tall').h, before, 'the boxes move behind the open settings');
+  await gridPressed('large');
+  locked = false;
+  await widened(NARROW);
+  wholeWords('after the settings close');
+  await until(() => sent.length > 0, 'the grid size is saved');
+  assert.deepEqual([sent.length, sent[0]!.blocks.map((b) => b.h).join()], [1, '6,4']);
 });

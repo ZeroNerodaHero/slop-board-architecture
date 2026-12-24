@@ -286,18 +286,19 @@ test('a box drawn taller that is made too small is drawn at that size before it 
   assert.equal(desk.past.length, 1);
 });
 
-test('a grid size change starts from the boxes as they are drawn, and saves them in one step', async () => {
+test('a grid size change saves the sizes of the page, and draws the boxes as tall as their words here', async () => {
   await opened(false);
   const drawn = () => ['one', 'two'].map((id) => Number(seen.drawn.findLast((line) => line.startsWith(`${id} `))!.split(' ')[1]));
-  const before = drawn();
-  assert.ok(before.every((h) => h > 2));
+  const [before, own] = [drawn(), desk.latest.current.map((b) => b.h)];
+  assert.ok(before.every((h, i) => h > own[i]!));
   flushSync(() => seen.grid('large'));
   await settle();
-  assert.ok(drawn().every((h, i) => h >= before[i]! * 2));
-  assert.equal(drawn().join(), heights());
+  const twice = own.map((h) => h * 2).join();
+  assert.equal(heights(), twice, 'the heights of this window are written into the page');
+  assert.ok(drawn().every((h, i) => h > own[i]! * 2), 'words are cut here after a grid size change');
   assert.equal(desk.past.length, 1);
   await rested();
-  assert.deepEqual([sent.length, draft?.cols, draft?.blocks.map((b) => b.h).join()], [1, 32, heights()]);
+  assert.deepEqual([sent.length, draft?.cols, draft?.blocks.map((b) => b.h).join()], [1, 32, twice]);
 });
 
 const pressed = (key: string) => {
