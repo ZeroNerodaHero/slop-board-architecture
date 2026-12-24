@@ -109,6 +109,12 @@ export function ExplorePage() {
     openAuthDialog('login');
     void navigate('.', { replace: true, state: null });
   }, [wantsMake, me, query.data, navigate]);
+
+  const turnedDown = wantsMake && !!me && !!query.data && !canMake && query.isFetchedAfterMount && !query.isFetching;
+  useEffect(() => {
+    if (!turnedDown || (window.history.state as { key?: string } | null)?.key !== location.key) return;
+    void navigate('.', { replace: true, state: null });
+  }, [turnedDown, location.key, navigate]);
   const ownPrivate = query.data ? privateOwned(query.data.yours) : null;
   const clearSearch = () => {
     setText('');
