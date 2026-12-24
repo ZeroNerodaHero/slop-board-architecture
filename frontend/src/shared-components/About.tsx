@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
 import { type AboutDesk, type DeskHold, draftWaits, openDesk } from '@/infra/about-desk';
@@ -12,10 +12,11 @@ import { Button } from '@/shared-components/Button';
 import { useAboutBar } from '@/shared-components/about/AboutBar';
 import { type AboutDocValue, useAboutDoc } from '@/shared-components/about/AboutDoc';
 import { PageView } from '@/shared-components/about/PageView';
+import { lazyPart } from '@/shared-components/lazy-part';
 
 const loadEditor = () => import('@/shared-components/about/AboutEditor');
 
-const AboutEditor = lazy(() => loadEditor().then((m) => ({ default: m.AboutEditor })));
+const AboutEditor = lazyPart(() => loadEditor().then((m) => ({ default: m.AboutEditor })));
 
 interface AboutProps {
   name: string;

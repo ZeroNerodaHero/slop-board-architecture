@@ -1,6 +1,6 @@
 import { RiCameraLine, RiCloseLine, RiKey2Line, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { lazy, type MouseEvent, type PointerEvent, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type MouseEvent, type PointerEvent, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { addShieldPasskey, type PasskeyUnlock, removeShieldPasskey, shieldBusyAtom, unlockPasskey } from '@/infra/atoms/shield-atoms';
@@ -19,6 +19,7 @@ import { dismissNudge, nudgeDue, PASSKEY_WORDS, type PrfSupport, prfSupport } fr
 import { isPhone, probeDevice, sheetOptions, type UnlockOption } from '@/infra/shield/unlock-logic';
 import { TOOL } from '@/shared-components/about/tool';
 import { Button } from '@/shared-components/Button';
+import { lazyPart } from '@/shared-components/lazy-part';
 import { focusOnOpen, SHEET_ACTIONS, SHEET_DIALOG, SHEET_PINNED, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { FaceIdHero } from '@/shared-components/shield/FaceIdHero';
@@ -32,7 +33,7 @@ const REMEMBER_SHEET = 'h-[27.25rem] max-md:h-[35.25rem]';
 const BODY = 'mt-4 flex min-h-0 flex-1 flex-col';
 const ZONE = 'relative flex min-h-0 flex-1 flex-col';
 
-const LinkReceiver = lazy(() => import('@/shared-components/shield/LinkReceiver').then((m) => ({ default: m.LinkReceiver })));
+const LinkReceiver = lazyPart(() => import('@/shared-components/shield/LinkReceiver').then((m) => ({ default: m.LinkReceiver })));
 
 export function ShieldUnlockSheet() {
   const open = useAtomValue(unlockSheetAtom);

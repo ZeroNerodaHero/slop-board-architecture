@@ -1,6 +1,7 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 
 import type { UserTab } from '@/infra/atoms/user-modal-atoms';
+import { lazyPart } from '@/shared-components/lazy-part';
 import { AdvancedTab } from '@/shared-components/user-modal/AdvancedTab';
 import { AppearanceTab } from '@/shared-components/user-modal/AppearanceTab';
 import { ChatTab } from '@/shared-components/user-modal/ChatTab';
@@ -9,7 +10,7 @@ import { NotificationsTab } from '@/shared-components/user-modal/NotificationsTa
 import { ProfileTab } from '@/shared-components/user-modal/ProfileTab';
 import { SecurityTab } from '@/shared-components/user-modal/SecurityTab';
 import { SidebarTab } from '@/shared-components/user-modal/SidebarTab';
-const VoiceTab = lazy(() => import('@/shared-components/user-modal/VoiceTab').then((m) => ({ default: m.VoiceTab })));
+const VoiceTab = lazyPart(() => import('@/shared-components/user-modal/VoiceTab').then((m) => ({ default: m.VoiceTab })));
 
 export function TabBody({ tab }: { tab: UserTab }) {
   return (

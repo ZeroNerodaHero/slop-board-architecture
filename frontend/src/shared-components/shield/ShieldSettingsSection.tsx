@@ -1,6 +1,6 @@
 import { RiFingerprintLine, RiKey2Line, RiLockLine, RiRefreshLine, RiRestartLine, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
+import { type FormEvent, Suspense, useEffect, useState } from 'react';
 
 import {
   addShieldPasskey,
@@ -36,6 +36,7 @@ import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
 import { INPUT } from '@/shared-components/input';
+import { lazyPart } from '@/shared-components/lazy-part';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { REMEMBER_LABEL } from '@/shared-components/shield/RememberCheck';
@@ -45,7 +46,7 @@ import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { Block, Checkbox, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
-const LinkGiver = lazy(() => import('@/shared-components/shield/LinkGiver').then((m) => ({ default: m.LinkGiver })));
+const LinkGiver = lazyPart(() => import('@/shared-components/shield/LinkGiver').then((m) => ({ default: m.LinkGiver })), 'quiet');
 
 const ROW = 'flex min-h-11 items-center justify-between gap-x-3 py-1';
 const LABEL = 'flex min-w-0 items-center gap-2.5 text-sm font-semibold text-textPrimary';

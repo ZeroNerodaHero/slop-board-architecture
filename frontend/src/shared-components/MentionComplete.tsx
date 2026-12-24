@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { createElement, type KeyboardEvent, lazy, type ReactNode, type RefObject, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createElement, type KeyboardEvent, type ReactNode, type RefObject, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { api, type Mention } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
@@ -8,9 +8,11 @@ import type { MentionLine } from '@/infra/mentions';
 import { Avatar } from '@/shared-components/Avatar';
 import type { CaretTarget } from '@/shared-components/ChatTextBox';
 import type { EmoteCompleteBox, useEmoteComplete } from '@/shared-components/EmoteComplete';
+import { lazyPart } from '@/shared-components/lazy-part';
 
-const MentionList = lazy(() =>
-  import('@/shared-components/MentionList').then((m) => ({ default: m.mentionList({ h: createElement, useState, useEffect, useLayoutEffect }) }))
+const MentionList = lazyPart(
+  () => import('@/shared-components/MentionList').then((m) => ({ default: m.mentionList({ h: createElement, useState, useEffect, useLayoutEffect }) })),
+  'quiet'
 );
 
 export type MentionKeys = ((e: KeyboardEvent<HTMLElement>) => boolean) | null;

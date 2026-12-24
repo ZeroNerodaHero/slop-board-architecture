@@ -1,12 +1,13 @@
 import { RiCloseLine } from '@remixicon/react';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 
 import { FIRST_STEP, type InstallStep, type NativeUpdate, stepText, watchUpdates } from '@/infra/update-check';
 import { Button } from '@/shared-components/Button';
+import { lazyPart } from '@/shared-components/lazy-part';
 import { Tooltip } from '@/shared-components/Tooltip';
 
 const loadUpdateDialog = () => import('@/shared-components/UpdateDialog');
-const UpdateDialog = lazy(() => loadUpdateDialog().then((m) => ({ default: m.UpdateDialog })));
+const UpdateDialog = lazyPart(() => loadUpdateDialog().then((m) => ({ default: m.UpdateDialog })), 'quiet');
 
 type Install = { at: 'idle' } | { at: 'working'; step: InstallStep } | { at: 'failed'; open: boolean };
 

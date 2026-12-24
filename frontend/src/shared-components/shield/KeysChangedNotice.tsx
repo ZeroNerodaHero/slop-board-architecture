@@ -1,11 +1,12 @@
 import { RiShieldLine } from '@remixicon/react';
-import { lazy, Suspense, useState } from 'react';
+import { Suspense, useState } from 'react';
 
 import type { ShieldKey } from '@/infra/api';
 import { seenKeysChanged, verifyPeer } from '@/infra/atoms/dm-atoms';
 import { Button } from '@/shared-components/Button';
+import { lazyPart } from '@/shared-components/lazy-part';
 
-const SafetyCodeDialog = lazy(() => import('@/shared-components/shield/SafetyCodeDialog').then((m) => ({ default: m.SafetyCodeDialog })));
+const SafetyCodeDialog = lazyPart(() => import('@/shared-components/shield/SafetyCodeDialog').then((m) => ({ default: m.SafetyCodeDialog })), (props) => props.onClose());
 
 export function KeysChangedNotice({ name, them }: { name: string; them: ShieldKey | null }) {
   const [code, setCode] = useState<{ name: string; them: ShieldKey } | null>(null);

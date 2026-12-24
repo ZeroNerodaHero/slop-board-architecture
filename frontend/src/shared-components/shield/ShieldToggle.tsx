@@ -1,11 +1,12 @@
 import { RiDeleteBinLine, RiKey2Line, RiShieldCheckFill, RiShieldFill, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 
 import type { ShieldKey } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import {
   clearDmPrompt,
+  closeShieldScreen,
   deleteMyPlaintext,
   dmThreadsAtom,
   dropShieldAsk,
@@ -22,12 +23,13 @@ import { store } from '@/infra/store';
 import { ColorPop, popFocusables } from '@/shared-components/about/ColorPop';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { lazyPart } from '@/shared-components/lazy-part';
 import { TurnOffChat } from '@/shared-components/shield/TurnOffChat';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
-const SafetyCodeDialog = lazy(() => import('@/shared-components/shield/SafetyCodeDialog').then((m) => ({ default: m.SafetyCodeDialog })));
-const ShieldOptinScreen = lazy(() => import('@/shared-components/shield/ShieldOptinScreen').then((m) => ({ default: m.ShieldOptinScreen })));
+const SafetyCodeDialog = lazyPart(() => import('@/shared-components/shield/SafetyCodeDialog').then((m) => ({ default: m.SafetyCodeDialog })), (props) => props.onClose());
+const ShieldOptinScreen = lazyPart(() => import('@/shared-components/shield/ShieldOptinScreen').then((m) => ({ default: m.ShieldOptinScreen })), closeShieldScreen);
 
 const PURGE_LABEL = 'delete my old unencrypted messages';
 
