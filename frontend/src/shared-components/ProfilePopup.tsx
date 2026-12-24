@@ -4,11 +4,13 @@ import { lazy, type RefObject, Suspense, useEffect, useLayoutEffect, useMemo, us
 import { Link, useLocation } from 'react-router-dom';
 
 import { openDm } from '@/infra/atoms/dm-atoms';
-import { followingAtom, goneNamesAtom, loadPeek, peeksAtom, peeksForgottenAtom } from '@/infra/atoms/follow-atoms';
+import { followingAtom, askPeek, goneNamesAtom, loadPeek, peeksAtom, peeksForgottenAtom } from '@/infra/atoms/follow-atoms';
 import { presencesAtom } from '@/infra/atoms/presence-atoms';
 import { myNameAtom } from '@/infra/atoms/profile-atoms';
 import { closeProfilePopup, profilePopupAtom, type ProfilePopupTarget } from '@/infra/atoms/profile-popup-atoms';
+import { askUntilAnswered } from '@/infra/ask-until-answered';
 import { onEvents, wantsPresence } from '@/infra/events';
+import { worthAsking } from '@/infra/first-load';
 import { useIsMobile } from '@/infra/mobile';
 import { cleanSocials } from '@/infra/socials';
 import { store } from '@/infra/store';
@@ -41,7 +43,8 @@ export function ProfilePopup() {
   return target ? <ProfileDialog key={target.name} target={target} /> : null;
 }
 
-export function useProfileCard(name: string, on = true) {
+export function useProfileCard(name: string, on = true, popup = false) {
+  const [tries, setTries] = useState(0);
   const [failed, setFailed] = useState(false);
   const card = useAtomValue(peeksAtom)[name]?.card;
   const gone = useAtomValue(goneNamesAtom)[name] === true;
@@ -50,7 +53,18 @@ export function useProfileCard(name: string, on = true) {
   const [trusted, setTrusted] = useState(() => wantsPresence(name));
 
   useEffect(() => {
-    if (failed || !on) return;
+    if (!popup) return;
+    const shows = () => !!store.get(peeksAtom)[name] || !!store.get(goneNamesAtom)[name];
+    return askUntilAnswered(
+      (again, timeoutMs) => askPeek(name, timeoutMs, again),
+      () => setFailed(false),
+      () => setFailed(!shows()),
+      (err) => worthAsking(err) && !shows()
+    );
+  }, [name, tries, forgotten, popup]);
+
+  useEffect(() => {
+    if (failed || !on || popup) return;
     let left = false;
     void loadPeek(name).then(() => {
       if (!left && store.get(peeksForgottenAtom) === forgotten && !store.get(peeksAtom)[name] && !store.get(goneNamesAtom)[name]) setFailed(true);
@@ -58,7 +72,7 @@ export function useProfileCard(name: string, on = true) {
     return () => {
       left = true;
     };
-  }, [name, failed, forgotten, on]);
+  }, [name, failed, forgotten, on, popup]);
 
   useTopic(on ? `presence:${name}` : null);
   useEffect(
@@ -70,7 +84,11 @@ export function useProfileCard(name: string, on = true) {
   );
 
   const presence = (trusted ? heard : undefined) ?? card?.presence;
-  return { card, presence, failed, gone, retry: () => setFailed(false) };
+  const retry = () => {
+    setFailed(false);
+    if (popup) setTries((n) => n + 1);
+  };
+  return { card, presence, failed, gone, retry };
 }
 
 export type ProfilePeek = ReturnType<typeof useProfileCard>;
@@ -83,7 +101,7 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
   const pressedBackdrop = useRef(false);
   const { pathname } = useLocation();
   const [openedOn] = useState(pathname);
-  const peek = useProfileCard(name);
+  const peek = useProfileCard(name, true, true);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;

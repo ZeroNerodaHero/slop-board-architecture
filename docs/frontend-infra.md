@@ -26,6 +26,10 @@ up after 30 s, and only the first failure is reported. When the page is in, the 
 name's card once more if that had failed too. A published page is the same for every login, so
 signing in or out changes nothing here.
 
+The profile popup asks for its card and for the page under it the same way. There only a cut or a 5xx
+is asked again (the `worth` argument), and a card that is already on screen stays when a later ask
+fails.
+
 ## `first-load.ts`
 
 The first load of a react-query query, once its own quick tries are used up. A query with

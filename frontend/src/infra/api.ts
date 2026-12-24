@@ -969,7 +969,7 @@ export const api = {
   siteJannies: () => request<Janny[]>('GET', '/api/jannies'),
   addSiteJanny: (who: string) => request<null>('POST', '/api/jannies', { name: who }),
   removeSiteJanny: (who: string) => request<null>('DELETE', `/api/jannies/${encodeURIComponent(who)}`),
-  user: (name: string) => request<UserCard>('GET', `/api/users/${name}`),
+  user: (name: string, timeoutMs?: number, again = false) => request<UserCard>('GET', `/api/users/${name}`, undefined, { timeoutMs, report: !again }),
   following: (again = false, timeoutMs?: number) => request<Followed[]>('GET', '/api/following', undefined, { report: !again, timeoutMs }),
   follow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/follow`),
   unfollow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/unfollow`),

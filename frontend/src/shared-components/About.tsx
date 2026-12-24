@@ -4,7 +4,9 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
 import { type AboutDesk, type DeskHold, draftWaits, openDesk } from '@/infra/about-desk';
 import { api } from '@/infra/api';
+import { askUntilAnswered } from '@/infra/ask-until-answered';
 import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
+import { worthAsking } from '@/infra/first-load';
 import { Button } from '@/shared-components/Button';
 import { useAboutBar } from '@/shared-components/about/AboutBar';
 import { type AboutDocValue, useAboutDoc } from '@/shared-components/about/AboutDoc';
@@ -75,18 +77,15 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
       seeded.current = false;
       return;
     }
-    let live = true;
-    api
-      .aboutBlocks(name)
-      .then((p) => {
-        if (live) setPage(p);
-      })
-      .catch(() => {
-        if (live) setFailed(true);
-      });
-    return () => {
-      live = false;
-    };
+    return askUntilAnswered(
+      (again, timeoutMs) => api.aboutBlocks(name, timeoutMs, again),
+      (p) => {
+        setFailed(false);
+        setPage(p);
+      },
+      () => setFailed(true),
+      worthAsking
+    );
   }, [name, tries]);
 
   useEffect(() => {

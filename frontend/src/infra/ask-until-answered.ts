@@ -3,7 +3,12 @@ import { onEvents } from '@/infra/events';
 
 const AGAIN_WAIT_MS = 30_000;
 
-export function askUntilAnswered<T>(ask: (again: boolean, timeoutMs?: number) => Promise<T>, answered: (answer: T) => void, failed: (err: unknown) => void): () => void {
+export function askUntilAnswered<T>(
+  ask: (again: boolean, timeoutMs?: number) => Promise<T>,
+  answered: (answer: T) => void,
+  failed: (err: unknown) => void,
+  worth: (err: unknown) => boolean = () => true
+): () => void {
   let left = false;
   let linkReturned = false;
   const load = () => {
@@ -18,7 +23,7 @@ export function askUntilAnswered<T>(ask: (again: boolean, timeoutMs?: number) =>
       },
       (err: unknown) => {
         if (left) return;
-        if (!asks.missed(err)) asks.stop();
+        if (!worth(err) || !asks.missed(err)) asks.stop();
         else if (linkReturned) asks.returned();
         failed(err);
       }
