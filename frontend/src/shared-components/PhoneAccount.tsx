@@ -10,10 +10,10 @@ import { openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { dmOpenAtom, openChats, openDmList } from '@/infra/atoms/dm-atoms';
 import { followingAtom, friendsOpenAtom, searchQueryAtom, setSearchQuery } from '@/infra/atoms/follow-atoms';
 import { myServersAtom } from '@/infra/atoms/groups-atoms';
-import { openNotificationsOver, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
+import { closeNotifications, openNotificationsOver, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
 import { sidebarFoldsAtom } from '@/infra/atoms/settings-atoms';
 import { dmUnreadAtom } from '@/infra/atoms/unread-atoms';
-import { openUserModal, openUserModalOver } from '@/infra/atoms/user-modal-atoms';
+import { closeUserModal, openUserModal, openUserModalOver } from '@/infra/atoms/user-modal-atoms';
 import { BLUR_GRACE_MS } from '@/infra/keyboard';
 import { useAsks } from '@/infra/use-asks';
 import { Button } from '@/shared-components/Button';
@@ -31,6 +31,16 @@ const CELL =
 const YOU_ROW = cn(CELL, 'flex w-full items-center gap-3.5 px-3.5 py-4 text-left');
 const FIND_HIDES = 'group-data-[finding]/account:hidden';
 const DIVIDED = 'min-w-0 border-l border-primaryStroke first:border-l-0';
+
+function showNotifications(opener: string) {
+  closeUserModal();
+  openNotificationsOver(opener);
+}
+
+function showSettings() {
+  closeNotifications();
+  openUserModalOver('settings');
+}
 
 function Tally({ id, count, word, lit = false, onClick }: { id: string; count: number; word: string; lit?: boolean; onClick: () => void }) {
   return (
@@ -63,7 +73,7 @@ function Tallies() {
         id="notifications-new"
         count={news}
         word={news === 1 ? 'notification' : 'notifications'}
-        onClick={() => openNotificationsOver('notifications-new')}
+        onClick={() => showNotifications('notifications-new')}
       />
     </div>
   );
@@ -460,14 +470,14 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
             id="drawer-notifications"
             icon={<RiNotification3Line aria-hidden size={16} />}
             word="notifications"
-            onClick={() => openNotificationsOver('drawer-notifications')}
+            onClick={() => showNotifications('drawer-notifications')}
           />
         )}
         <Tool
           id="settings"
           icon={<RiSettings3Line aria-hidden size={16} />}
           word="settings"
-          onClick={() => openUserModalOver('settings')}
+          onClick={showSettings}
         />
         {me && <LogoutTool />}
       </div>
