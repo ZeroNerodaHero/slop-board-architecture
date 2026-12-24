@@ -103,6 +103,8 @@ pub(crate) async fn hold(db: &PgPool, uid: Uuid) -> Result<Option<Held>, ApiErro
             Look::Gone => return Ok(None),
             Look::Taken => tx.rollback().await?,
         }
+        #[cfg(test)]
+        testing::turn_away(uid);
         drop(slot);
         let next = Instant::now() + pause.next();
         if next >= until {
@@ -138,6 +140,24 @@ pub(crate) async fn free_name(tx: &mut PgConnection, redis: &Redis, room: &str) 
         move_key(redis, &key, &aside_key(&key, uid)).await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+
+    use uuid::Uuid;
+
+    static TURNED_AWAY: LazyLock<Mutex<HashMap<Uuid, usize>>> = LazyLock::new(Mutex::default);
+
+    pub(super) fn turn_away(uid: Uuid) {
+        *TURNED_AWAY.lock().unwrap().entry(uid).or_default() += 1;
+    }
+
+    pub(crate) fn turned_away(uid: Uuid) -> usize {
+        TURNED_AWAY.lock().unwrap().get(&uid).copied().unwrap_or(0)
+    }
 }
 
 #[cfg(test)]

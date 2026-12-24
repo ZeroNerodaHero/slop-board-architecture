@@ -6121,7 +6121,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn db_two_friend_asks_at_the_same_moment_make_one() {
-        let room = AskRoom::new("rac").await;
+        let room = AskRoom::new("rao").await;
         let (a, b, c) = tokio::join!(room.ask(room.posts[0]), room.ask(room.posts[1]), room.ask(room.posts[2]));
         assert!(a != b && b != c && a != c);
         assert_eq!(room.rows().await, 1);
