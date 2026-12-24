@@ -198,11 +198,11 @@ function FriendRow({ person, busy, onRemove }: { person: Followed; busy: boolean
           <RiChat3Line aria-hidden size={16} />
         </button>
       </Tooltip>
-      <Tooltip content="remove friend">
+      <Tooltip content="unfriend">
         <button
           id={`friend-row-${person.name}-remove`}
           type="button"
-          aria-label={`remove ${person.name}`}
+          aria-label={`unfriend ${person.name}`}
           disabled={busy}
           onClick={onRemove}
           className={cn(TOOL, 'hover:text-decrease')}

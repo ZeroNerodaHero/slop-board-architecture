@@ -190,13 +190,13 @@ export async function follow(name: string): Promise<boolean> {
   const me = store.get(meAtom);
   if (me === null) return followAsGuest(name);
   if (me === undefined) {
-    store.set(followNoteAtom, `not followed: ${UNREACHED}`);
+    store.set(followNoteAtom, `not added: ${UNREACHED}`);
     return false;
   }
   try {
     await api.follow(name);
   } catch (err) {
-    store.set(followNoteAtom, `not followed: ${messageOf(err)}`);
+    store.set(followNoteAtom, `not added: ${messageOf(err)}`);
     return false;
   }
   if (store.get(meAtom) !== me) return true;
@@ -220,13 +220,13 @@ export async function unfollow(name: string): Promise<boolean> {
   const me = store.get(meAtom);
   if (me === null) return unfollowAsGuest(name);
   if (me === undefined) {
-    store.set(followNoteAtom, `not unfollowed: ${UNREACHED}`);
+    store.set(followNoteAtom, `not removed: ${UNREACHED}`);
     return false;
   }
   try {
     await api.unfollow(name);
   } catch (err) {
-    store.set(followNoteAtom, `not unfollowed: ${messageOf(err)}`);
+    store.set(followNoteAtom, `not removed: ${messageOf(err)}`);
     return false;
   }
   if (store.get(meAtom) !== me) return true;

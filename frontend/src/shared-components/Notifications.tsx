@@ -7,6 +7,7 @@ import { type Notification, roomOf } from '@/infra/api';
 import { openFriendManager } from '@/infra/atoms/ask-atoms';
 import { incomingAsks } from '@/contracts/ask';
 import { acceptRequest, declineRequest } from '@/infra/friend-asks';
+import { addedYouWords } from '@/infra/friend-words';
 import { useAsks } from '@/infra/use-asks';
 import { Asker, AskerName, postWords } from '@/shared-components/FriendManager';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
@@ -65,7 +66,7 @@ const KIND_ICON: Record<NotificationKind, typeof RiUserFollowLine> = {
   friend_ask: RiUserAddLine
 };
 const KIND_WORDS: Record<NotificationKind, string> = {
-  follow: 'followed you',
+  follow: '',
   dm: '',
   chat: '',
   mention: 'mentioned you',
@@ -119,6 +120,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
   const [onTime, setOnTime] = useState(false);
   const lined = n.kind === 'dm' || n.kind === 'chat' || n.kind === 'mention' || n.kind === 'shield';
   const servers = useAtomValue(myServersAtom);
+  const following = useAtomValue(followingAtom);
   const found = at ? (n.badge ?? servers?.find((s) => s.name === at.server)) : null;
   const group = found?.badge ? found : null;
   const className = cn(
@@ -162,7 +164,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
               )}
             </span>
           )}
-          {!lined && <span className="text-textSecondary">{KIND_WORDS[n.kind]}</span>}
+          {!lined && <span className="text-textSecondary">{n.kind === 'follow' ? addedYouWords(n.at, following?.find((f) => f.name === n.name), following !== undefined) : KIND_WORDS[n.kind]}</span>}
         </span>
         {lined && <span className="truncate text-sm text-textSecondary [overflow-wrap:anywhere]">{plainEmotes(n.text) || 'a picture or a video'}</span>}
         <Tooltip content={when.toLocaleString()}>

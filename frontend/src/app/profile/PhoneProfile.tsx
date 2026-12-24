@@ -5,6 +5,7 @@ import { meAtom } from '@/infra/atoms/auth-atoms';
 import { openChats, openDm } from '@/infra/atoms/dm-atoms';
 import { follow, followingAtom, followingFailedAtom, loadFollowing, unfollow } from '@/infra/atoms/follow-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
+import { FRIEND_WORDS, friendState } from '@/infra/friend-words';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -50,10 +51,12 @@ export function PhoneProfileLoading() {
   );
 }
 
-function FriendButton({ name }: { name: string }) {
+function FriendButton({ name, addedYou }: { name: string; addedYou?: boolean }) {
+  const guest = useAtomValue(meAtom) === null;
   const row = useAtomValue(followingAtom)?.find((f) => f.name === name);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
+  const state = friendState({ guest, added: !!row, addedYou: row ? addedYou || row.mutual : addedYou });
   const run = (act: (name: string) => Promise<boolean>) => {
     setBusy(true);
     void act(name).finally(() => {
@@ -72,17 +75,17 @@ function FriendButton({ name }: { name: string }) {
         onClick={() => (row ? setAsking(true) : run(follow))}
         className={ACTION}
       >
-        {row ? (row.mutual ? 'friends ✓' : 'following') : 'add friend'}
+        {state === 'follow' ? 'add friend' : state === 'friends' ? 'friends ✓' : FRIEND_WORDS[state].word}
       </Button>
       {asking && row && (
         <ConfirmDialog
           id="profile-unfriend"
-          title={row.mutual ? 'remove friend?' : 'stop following?'}
+          title={guest ? 'stop following?' : `${FRIEND_WORDS[state].act}?`}
           message={name}
           closable
           stayOpen
           busy={busy}
-          yes={row.mutual ? 'remove' : 'unfollow'}
+          yes={FRIEND_WORDS[state].act}
           no="keep"
           onYes={() => run(unfollow)}
           onNo={() => setAsking(false)}
@@ -139,7 +142,7 @@ export function PhoneProfile({ phone = true, name, mine, editing, peek, joined, 
               </>
             ) : (
               <>
-                <FriendButton name={name} />
+                <FriendButton name={name} addedYou={card?.follows_you} />
                 <Button
                   id="profile-message"
                   size="sm"

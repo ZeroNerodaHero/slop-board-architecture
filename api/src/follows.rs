@@ -141,7 +141,7 @@ pub(crate) async fn follow_as(db: &PgPool, me_id: Uuid, me_name: &str, name: Str
     sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(me_id).execute(&mut *tx).await?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM follows WHERE follower_id = $1").bind(me_id).fetch_one(&mut *tx).await?;
     if count >= FOLLOWS_PER_LOGIN {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("you follow {FOLLOWS_PER_LOGIN} names already. unfollow one first")));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("{FOLLOWS_PER_LOGIN} is the max. remove one")));
     }
     let (followed, name) = account_named(&mut tx, name).await?;
     if followed == me_id {
