@@ -15,6 +15,12 @@ const SIZES = [
   [430, 932],
   [740, 360]
 ];
+const ROOM = [
+  { width: 320, height: 568, text: 100, counts: 9, bar: 4.3 },
+  { width: 360, height: 740, text: 100, counts: 15, bar: 6.5 },
+  { width: 320, height: 568, text: 125, counts: 7, bar: 3.5 },
+  { width: 360, height: 740, text: 125, counts: 2.5, bar: 5.5 }
+];
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -48,7 +54,7 @@ function answer(p) {
   return null;
 }
 
-async function open(browser, engine, path, motion) {
+async function open(browser, engine, path, motion, text = 100) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
   const context = await browser.newContext({ ...device, viewport: { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: motion ? 'no-preference' : 'reduce' });
   await context.addInitScript(() => {
@@ -68,6 +74,7 @@ async function open(browser, engine, path, motion) {
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   await page.goto(`${BASE}${BEFORE}`);
+  await page.evaluate((size) => localStorage.setItem('settings.textSize', size), String(text));
   await page.goto(`${BASE}${path}`);
   await page.locator('#user-drawer-open').waitFor();
   await page.waitForFunction(() => document.querySelector('#user-drawer-open')?.tagName === 'BUTTON' && !!document.querySelector('#user-drawer'));
@@ -169,6 +176,66 @@ const CASES = {
       expect(cut.length === 0, `words do not fit at ${width}: ${cut}`);
     }
   },
+  'the words of the counts and the bottom bar keep their room at a larger text size': async (start) => {
+    const pages = {};
+    for (const { width, height, text, counts, bar } of ROOM) {
+      if (!pages[text]) {
+        pages[text] = (await start('/', false, text)).page;
+        await show(pages[text]);
+      }
+      const page = pages[text];
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction(([w, h]) => innerWidth === w && document.querySelector('#user-drawer').getBoundingClientRect().height === h, [width, height]);
+      const now = await page.evaluate(async () => {
+        await document.fonts.ready;
+        const room = (sel) =>
+          [...document.querySelectorAll(sel)].map((b) => {
+            const words = document.createRange();
+            words.selectNodeContents(b.lastElementChild?.tagName === 'SPAN' ? b.lastElementChild : b);
+            const box = b.getBoundingClientRect();
+            const at = words.getBoundingClientRect();
+            return { id: b.id, left: at.left - box.left, right: box.right - at.right };
+          });
+        return { root: getComputedStyle(document.documentElement).fontSize, counts: room('#friends-manage, #dms-open, #notifications-new'), bar: room('#user-drawer-tools button') };
+      });
+      const at = `at ${width} wide, text size ${text}`;
+      expect(now.root === `${text * 0.16}px`, `the text is ${now.root} ${at}`);
+      expect(now.counts.length === 3 && now.bar.length === 3, `${now.counts.length} counts and ${now.bar.length} buttons ${at}`);
+      for (const [floor, words] of [[counts, now.counts], [bar, now.bar]]) {
+        for (const { id, left, right } of words) expect(left >= Math.min(floor, 7.5) && right >= floor, `${id} has ${left.toFixed(1)} px before it and ${right.toFixed(1)} px after it, under ${floor}, ${at}`);
+      }
+    }
+  },
+  'the head holds the back arrow and the title and nothing else to press': async (start) => {
+    const { page } = await start('/');
+    await show(page);
+    const now = await page.evaluate(() => {
+      const drawer = document.querySelector('#user-drawer');
+      const back = document.querySelector('#user-drawer-back');
+      const head = back.parentElement.getBoundingClientRect();
+      const pressed = [...drawer.querySelectorAll('button, a, input, [role="button"], [tabindex], [onclick]')].filter((el) => {
+        const at = el.getBoundingClientRect();
+        return at.width > 0 && at.height > 0 && at.top < head.bottom - 1 && at.bottom > head.top + 1;
+      });
+      return { pressed: pressed.map((el) => el.id || el.outerHTML.slice(0, 80)), words: back.parentElement.textContent, arrow: back.querySelectorAll('svg').length, pictures: back.parentElement.querySelectorAll('svg, img').length, wide: Math.abs(back.getBoundingClientRect().right - head.right) };
+    });
+    expect(JSON.stringify(now.pressed) === '["user-drawer-back"]', `the head holds ${now.pressed.join(', ')}`);
+    expect(now.words === 'you' && now.arrow === 1 && now.pictures === 1 && now.wide < 1, `the head is ${JSON.stringify(now)}`);
+  },
+  'nothing of the page shows through the sheet': async (start) => {
+    const { page } = await start('/');
+    await show(page);
+    const now = await page.evaluate(() => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
+      const drawer = document.querySelector('#user-drawer');
+      canvas.fillStyle = getComputedStyle(drawer).backgroundColor;
+      canvas.fillRect(0, 0, 1, 1);
+      let opacity = 1;
+      for (let el = drawer; el; el = el.parentElement) opacity *= Number(getComputedStyle(el).opacity);
+      return { alpha: canvas.getImageData(0, 0, 1, 1).data[3], opacity, colour: getComputedStyle(drawer).backgroundColor };
+    });
+    expect(now.alpha === 255 && now.opacity === 1, `the sheet is see-through: ${JSON.stringify(now)}`);
+  },
   'a tap on the strip only closes the sheet': async (start) => {
     const { page } = await start('/');
     await show(page);
@@ -223,7 +290,6 @@ const CASES = {
     const { page } = await start('/', true);
     const frames = await page.evaluate(async () => {
       const drawer = document.querySelector('#user-drawer');
-      const strip = document.querySelector('[data-drawer-strip]');
       const under = document.querySelector('#page');
       const still = under.getBoundingClientRect();
       const out = [];
@@ -231,9 +297,13 @@ const CASES = {
       for (const end = performance.now() + 500; performance.now() < end; ) {
         await new Promise(requestAnimationFrame);
         const at = drawer.getBoundingClientRect();
+        const strip = document.querySelector('[data-drawer-strip]');
+        const beside = strip ? strip.getBoundingClientRect().right - 1 : -innerWidth;
+        const later = drawer.getBoundingClientRect();
+        const gap = Math.max(0, beside - Math.max(at.left, later.left), Math.min(at.left, later.left) - beside);
         const now = under.getBoundingClientRect();
-        const look = getComputedStyle(strip);
-        out.push({ left: at.left, gap: at.left + 1 - strip.getBoundingClientRect().right, blur: look.backdropFilter || look.webkitBackdropFilter, moved: now.left !== still.left || now.top !== still.top || now.width !== still.width });
+        const look = strip ? getComputedStyle(strip) : {};
+        out.push({ left: at.left, gap, blur: look.backdropFilter || look.webkitBackdropFilter, moved: now.left !== still.left || now.top !== still.top || now.width !== still.width });
       }
       return out;
     });
@@ -241,7 +311,7 @@ const CASES = {
     expect(Math.abs(rest - 19.5) < 0.6, `the sheet rests at ${rest}`);
     expect(frames.every((f) => f.left >= rest - 0.6), 'the sheet covered the strip on its way');
     expect(frames.every((f, i) => !i || f.left <= frames[i - 1].left + 0.6), 'the sheet went back on its way');
-    expect(frames.every((f) => Math.abs(f.gap) < 1.6 && /blur/.test(f.blur)), 'the blur is not beside the sheet all the way');
+    expect(frames.every((f) => f.gap < 1.6 && /blur/.test(f.blur)), 'the blur is not beside the sheet all the way');
     expect(frames.every((f) => !f.moved), 'the page under the sheet moved');
   },
   'the group drawer is as it was': async (start) => {
@@ -269,8 +339,8 @@ const CASES = {
         Array.from({ length: LANES }, async () => {
           for (let job = jobs.shift(); job; job = jobs.shift()) {
             const contexts = [];
-            const start = async (path, motion) => {
-              const got = await open(browser, engine, path, motion);
+            const start = async (path, motion, text) => {
+              const got = await open(browser, engine, path, motion, text);
               contexts.push(got.context);
               return got;
             };

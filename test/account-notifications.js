@@ -62,7 +62,7 @@ function answer(p) {
   return null;
 }
 
-async function open(browser, engine, path, none = []) {
+async function open(browser, engine, path, none = [], ready = 'button#user-drawer-open') {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
   const context = await browser.newContext({ ...device, viewport: { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
@@ -96,7 +96,7 @@ async function open(browser, engine, path, none = []) {
   page.setDefaultTimeout(20000);
   await page.goto(`${BASE}${BEFORE}`);
   await page.goto(`${BASE}${path}`);
-  await page.waitForFunction(() => document.querySelector('#user-drawer-open')?.tagName === 'BUTTON' && !!document.querySelector('#user-drawer'));
+  await page.waitForFunction((sel) => !!document.querySelector(sel) && !!document.querySelector('#user-drawer'), ready);
   await wait(500);
   return { context, page, net };
 }
@@ -124,6 +124,18 @@ async function shows(page, want, when) {
   await page.waitForFunction(([all, names]) => Object.keys(all).filter((name) => document.querySelector(all[name])).join(' ') === names, [LAYERS, want], { timeout: 8000 }).catch(() => undefined);
   await wait(150);
   same(await layers(page), want, when);
+}
+
+async function sideways(page) {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.locator('#user-panel').waitFor();
+  await wait(400);
+}
+
+async function upright(page) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => !!document.querySelector('#user-drawer'));
+  await wait(400);
 }
 
 async function account(page) {
@@ -372,6 +384,32 @@ const CASES = {
     await page.locator('#groups-find').tap();
     await shows(page, '', 'after find groups');
     same(await page.evaluate(() => [location.pathname, document.querySelector('#page').inert]), ['/groups', false], 'the page after find groups');
+  },
+  'the settings link to your own page closes both sheets there too': async (start) => {
+    const { page } = await start('/profile/ann', [], '#user-drawer');
+    await sideways(page);
+    await page.mouse.move(400, 200);
+    await page.mouse.move(30, 150);
+    await page.waitForFunction(() => document.querySelector('#user-panel').dataset.open === 'true');
+    await upright(page);
+    await shows(page, 'account', 'turned with the side panel open');
+    await page.locator('#settings').tap();
+    await page.locator('#tab-profile').tap();
+    await page.locator('#profile-your-page').tap();
+    await shows(page, '', 'after the link to your own page');
+    same(await page.evaluate(() => [location.pathname, document.querySelector('#page').inert]), ['/profile/ann', false], 'the page after the link');
+  },
+  'the settings link to the group you are in closes both sheets, turned sideways': async (start) => {
+    const { page } = await start('/groups/club');
+    await account(page);
+    await page.locator('#settings').tap();
+    await page.locator('#tab-groups').tap();
+    await sideways(page);
+    await page.locator('#group-goto-club').tap();
+    await shows(page, '', 'after the link to the group');
+    await upright(page);
+    await shows(page, '', 'after the turn back');
+    same(await page.evaluate(() => [location.pathname, document.querySelector('#page').inert]), ['/groups/club', false], 'the page after the link');
   }
 };
 
@@ -384,8 +422,8 @@ const CASES = {
       Array.from({ length: LANES }, async () => {
         for (let job = jobs.shift(); job; job = jobs.shift()) {
           const contexts = [];
-          const start = async (path, none) => {
-            const got = await open(browser, engine, path, none);
+          const start = async (path, none, ready) => {
+            const got = await open(browser, engine, path, none, ready);
             contexts.push(got.context);
             return got;
           };
