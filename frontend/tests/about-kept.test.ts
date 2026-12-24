@@ -2381,6 +2381,101 @@ test('after a publish that asked who is logged in a hidden page sends its newest
   await settle();
 });
 
+const typedAt = ['before the save is refused', 'during the first read', 'during the second read'];
+for (const [steps, typed] of typedAt.entries()) {
+  for (const way of ['by a link', 'by hiding the page', 'both ways'] as const) {
+    test(`words typed ${typed} in an editor opened on an api without stamps are never lost, left ${way}`, async () => {
+      for (let ends = 0; ends < 5; ends++) {
+        const { tab, e, next } = await refusedOnNewApi('a', 'mine');
+        for (let i = 0; i < steps; i++) await next();
+        e.set(false, 'a', 'mine', 'newest');
+        if (way !== 'by hiding the page') e.close();
+        await settle();
+        if (way !== 'by a link') await tab.hide();
+        for (let i = 0; i < ends; i++) await next();
+        const saved = idsOf(draft)?.includes('newest');
+        held = null;
+        reads = null;
+        calls = [];
+        const back = await (await openTab()).edit();
+        assert.ok(saved || shows(back.desk).includes('newest'), `the page ends after ${ends} answers`);
+        assert.deepEqual([calls.some((c) => c.url.endsWith('/publish')), idsOf(live)], [false, ['a']]);
+      }
+    });
+  }
+}
+
+async function refusedOnNewApi(...ids: string[]) {
+  disk.clear();
+  draft = null;
+  live = doc('a');
+  stamps = false;
+  const tab = await openTab();
+  const e = await tab.edit();
+  stamps = true;
+  held = [];
+  e.set(true, ...ids);
+  await wait(5);
+  await settle();
+  draft = doc('a', 'theirs');
+  version();
+  await wait(5);
+  reads = [];
+  const next = async () => {
+    (held?.shift() ?? reads?.shift())?.();
+    await settle();
+  };
+  return { tab, e, next };
+}
+
+for (const change of ['typed and undone', 'the grid size changed'] as const) {
+  test(`an edit made while a save is refused stays on the device, ${change}`, async () => {
+    for (let ends = 0; ends < 5; ends++) {
+      const { e, next } = await refusedOnNewApi('a', 'mine');
+      if (change === 'typed and undone') {
+        e.set(false, 'a', 'mine', 'newest');
+        const back = e.desk.step('undo')!;
+        e.desk.edit(back.blocks, back.cols, false);
+      } else {
+        e.desk.remember(true);
+        e.desk.edit(e.desk.latest.current, 32, false);
+      }
+      e.close();
+      await settle();
+      for (let i = 0; i < ends; i++) await next();
+      const saved = idsOf(draft)?.includes('mine') && (change === 'typed and undone' || draft?.cols === 32);
+      held = null;
+      reads = null;
+      const { desk } = await (await openTab()).edit();
+      assert.ok(saved || (shows(desk).includes('mine') && (change === 'typed and undone' || desk.latestCols.current === 32)), `the page ends after ${ends} answers`);
+    }
+  });
+}
+
+test('a picture that lands while a save is refused is not lost when the next save fails', async () => {
+  for (const mode of ['ok', 'cut', 'fail'] as const) {
+    let land: (part: { file: number; video: boolean }) => void = () => undefined;
+    const { e } = await refusedOnNewApi('a', 'mine');
+    reads = null;
+    const done = e.desk.carry('a', () => new Promise((go) => (land = go)));
+    e.close();
+    await settle();
+    land({ file: 7, video: false });
+    await settle();
+    save = mode;
+    const go = held;
+    held = null;
+    go?.forEach((run) => run());
+    await done;
+    await wait(20);
+    await settle();
+    save = 'ok';
+    const { desk } = await (await openTab()).edit();
+    await settle();
+    assert.equal(desk.latest.current.find((b) => b.id === 'a')?.file, 7, mode);
+  }
+});
+
 test('a publish is refused when the draft is no longer the one shown, and a press on retry saves it', async () => {
   const e = await (await openTab()).edit();
   e.set(true, 'a', 'mine');
