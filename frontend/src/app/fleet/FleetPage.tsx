@@ -1,6 +1,6 @@
 import { RiRestartLine, RiStopCircleLine } from '@remixicon/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { type FormEvent, type ReactNode, lazy, Suspense, useEffect, useState } from 'react';
+import { type FormEvent, type ReactNode, Suspense, useEffect, useState } from 'react';
 
 import {
   type ContainerAction,
@@ -23,10 +23,11 @@ import {
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
+import { lazyPart } from '@/shared-components/lazy-part';
 import { NoticeDialog } from '@/shared-components/NoticeDialog';
 import { cn } from '@/utils/cn';
 
-const FleetTerminal = lazy(() => import('@/app/fleet/FleetTerminal').then((m) => ({ default: m.FleetTerminal })));
+const FleetTerminal = lazyPart(() => import('@/app/fleet/FleetTerminal').then((m) => ({ default: m.FleetTerminal })));
 
 const POLL_MS = 10_000;
 

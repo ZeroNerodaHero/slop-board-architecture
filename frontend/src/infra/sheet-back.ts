@@ -16,7 +16,7 @@ let listening = false;
 let leaving = false;
 let closing = false;
 
-const marked = () => Boolean((window.history.state as Record<string, unknown> | null)?.[KEY]);
+export const marked = () => Boolean((window.history.state as Record<string, unknown> | null)?.[KEY]);
 
 function mark() {
   if (!marked()) window.history.pushState({ ...(window.history.state as object | null), [KEY]: true }, '');

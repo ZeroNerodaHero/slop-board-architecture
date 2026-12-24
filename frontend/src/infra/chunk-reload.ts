@@ -85,7 +85,27 @@ function loadedAssets(): string[] {
   return sameOriginAssets([...links, ...scripts], location.origin);
 }
 
+export const PROBE_WAIT_MS = 4000;
+
+export async function isOffline(err: unknown): Promise<boolean> {
+  if (!navigator.onLine) return true;
+  const file = err instanceof Error ? /https?:\/\/\S+/.exec(err.message)?.[0] : undefined;
+  try {
+    await fetch(file ?? '/', { method: 'HEAD', cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(PROBE_WAIT_MS) });
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+const owned = new WeakSet<object>();
+
+export function ownChunkError(err: unknown): void {
+  if (err instanceof Error) owned.add(err);
+}
+
 export async function reloadOnChunkError(err: unknown): Promise<boolean> {
+  if (!isChunkLoadError(err) || (await isOffline(err))) return false;
   const event = chunkEventFor(err, sessionStorage, Date.now());
   if (!event) return false;
   beacon(event);
@@ -99,5 +119,10 @@ export async function reloadOnChunkError(err: unknown): Promise<boolean> {
 }
 
 export function installChunkReload(target: Window = window): void {
-  target.addEventListener('vite:preloadError', (event) => void reloadOnChunkError(preloadFailure(event)));
+  target.addEventListener('vite:preloadError', (event) => {
+    const err = preloadFailure(event);
+    setTimeout(() => {
+      if (!(err instanceof Error && owned.has(err))) void reloadOnChunkError(err);
+    }, 0);
+  });
 }

@@ -1,6 +1,6 @@
 import { RiArrowRightLine, RiCloseLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { lazy, type ReactNode, type RefObject, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { openDm } from '@/infra/atoms/dm-atoms';
@@ -19,6 +19,7 @@ import { Badge } from '@/shared-components/Badge';
 import { buttonClassName } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { FollowButton } from '@/shared-components/FollowButton';
+import { lazyPart } from '@/shared-components/lazy-part';
 import { NoSuchUser } from '@/shared-components/NoSuchUser';
 import { SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { Marks, Word } from '@/shared-components/PersonRow';
@@ -43,7 +44,7 @@ const SIZE = {
   voiced: 'md:h-[min(15.6875rem,calc(92dvh-1.5rem))] max-md:h-[calc(26.6875rem+env(safe-area-inset-bottom))]'
 };
 
-const About = lazy(() => import('@/shared-components/About').then((m) => ({ default: m.About })));
+const About = lazyPart(() => import('@/shared-components/About').then((m) => ({ default: m.About })));
 
 export function ProfilePopup() {
   const target = useAtomValue(profilePopupAtom);

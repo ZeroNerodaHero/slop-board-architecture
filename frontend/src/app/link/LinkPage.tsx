@@ -1,14 +1,15 @@
 import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { shieldConfigAtom, shieldLinkOnAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { Button } from '@/shared-components/Button';
+import { lazyPart } from '@/shared-components/lazy-part';
 import { PageFrame } from '@/shared-components/PageFrame';
 
-const LinkReceiver = lazy(() => import('@/shared-components/shield/LinkReceiver').then((m) => ({ default: m.LinkReceiver })));
+const LinkReceiver = lazyPart(() => import('@/shared-components/shield/LinkReceiver').then((m) => ({ default: m.LinkReceiver })));
 const linkModule = () => import('@/infra/shield/link');
 
 const HOLD_MS = 120_000;

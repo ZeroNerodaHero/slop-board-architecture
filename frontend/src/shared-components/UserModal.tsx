@@ -1,6 +1,6 @@
 import { RiCloseLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { Fragment, type KeyboardEvent, lazy, type RefObject, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, type KeyboardEvent, type RefObject, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { groupsLoadedAtom, myGroupsAtom } from '@/infra/atoms/groups-atoms';
@@ -10,6 +10,7 @@ import { DEFAULT_TAB, type UserTab, closeUserModal, pickTab, tabsFor, userModalO
 import { useIsMobile } from '@/infra/mobile';
 import { Badge } from '@/shared-components/Badge';
 import { Face } from '@/shared-components/Face';
+import { lazyPart } from '@/shared-components/lazy-part';
 import { SHEET_CLOSE, useSheetBack } from '@/shared-components/MobileSheet';
 import { HERE } from '@/infra/here';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
@@ -19,7 +20,7 @@ import { cn } from '@/utils/cn';
 import { PHONE_TAB, TAB_OFF, TAB_ON } from '@/utils/tabs';
 import { useTabTitle } from '@/infra/use-tab-title';
 
-const TabBody = lazy(() => import('@/shared-components/user-modal/TabBody').then((m) => ({ default: m.TabBody })));
+const TabBody = lazyPart(() => import('@/shared-components/user-modal/TabBody').then((m) => ({ default: m.TabBody })));
 
 const TABS: Record<UserTab, { label: string; group: string }> = {
   profile: { label: 'profile', group: 'you' },

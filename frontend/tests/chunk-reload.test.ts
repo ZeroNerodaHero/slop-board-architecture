@@ -8,8 +8,11 @@ import {
   chunkEventFor,
   claimChunkReload,
   clientEventBody,
+  installChunkReload,
   isChunkLoadError,
+  ownChunkError,
   preloadFailure,
+  reloadOnChunkError,
   sameOriginAssets,
   sendClientEvent
 } from '../src/infra/chunk-reload.ts';
@@ -111,4 +114,69 @@ test('the beacon carries the build and the kind, nothing else', () => {
   assert.deepEqual(Object.keys(JSON.parse(clientEventBody('chunk_stuck', 'x'.repeat(80)))), ['build', 'kind']);
   assert.equal(JSON.parse(clientEventBody('chunk_stuck', 'x'.repeat(80))).build.length, 40);
   assert.equal(sendClientEvent('chunk_stuck', 'aa18f3d', () => { throw new Error('no beacon'); }), false);
+});
+
+const MISSING = 'Failed to fetch dynamically imported module: http://site.test/assets/Notifications-old.js';
+
+function browser({ onLine = true, answer = () => new Response(null, { status: 404 }) as Response } = {}) {
+  const store = memory();
+  const asked: string[] = [];
+  const seen = { reloads: 0, asked, store };
+  const globals: Record<string, unknown> = {
+    __BUILD__: 'b1',
+    navigator: { onLine, sendBeacon: () => true },
+    sessionStorage: store,
+    location: { origin: 'http://site.test', reload: () => void (seen.reloads += 1) },
+    document: { querySelectorAll: () => [] },
+    fetch: async (url: string) => {
+      asked.push(url);
+      return answer();
+    }
+  };
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  return seen;
+}
+
+test('offline, a part that does not load never reloads the page', async () => {
+  const seen = browser({ onLine: false });
+  assert.equal(await reloadOnChunkError(new TypeError(MISSING)), false);
+  assert.equal(seen.reloads, 0);
+  assert.equal(seen.store.data.size, 0);
+});
+
+test('a network error never reloads the page, even when the browser says it is online', async () => {
+  const seen = browser({
+    answer: () => {
+      throw new TypeError('Failed to fetch');
+    }
+  });
+  assert.equal(await reloadOnChunkError(new TypeError(MISSING)), false);
+  assert.deepEqual(seen.asked, ['http://site.test/assets/Notifications-old.js']);
+  assert.equal(await reloadOnChunkError(new TypeError('Importing a module script failed.')), false);
+  assert.equal(seen.asked[1], '/');
+  assert.equal(seen.reloads, 0);
+  assert.equal(seen.store.data.size, 0);
+});
+
+test('a file missing after a deploy reloads the page once, not over and over', async () => {
+  const seen = browser();
+  assert.equal(await reloadOnChunkError(new TypeError(MISSING)), true);
+  assert.equal(seen.reloads, 1);
+  assert.equal(await reloadOnChunkError(new TypeError(MISSING)), false);
+  assert.equal(seen.reloads, 1);
+});
+
+test('a failed preload reloads unless a part on screen is handling it', async () => {
+  const seen = browser();
+  const target = new EventTarget();
+  installChunkReload(target as unknown as Window);
+  const fail = async (err: Error, own: boolean) => {
+    target.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: err }));
+    if (own) ownChunkError(err);
+    await new Promise((done) => setTimeout(done, 30));
+  };
+  await fail(new TypeError(MISSING), true);
+  assert.equal(seen.reloads, 0);
+  await fail(new TypeError(MISSING), false);
+  assert.equal(seen.reloads, 1);
 });

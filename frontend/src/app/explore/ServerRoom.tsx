@@ -32,7 +32,6 @@ import { useAtom, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import {
   Fragment,
-  lazy,
   memo,
   Suspense,
   useCallback,
@@ -146,6 +145,7 @@ import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
 import { FavoriteButton } from '@/shared-components/FavoriteButton';
+import { lazyPart } from '@/shared-components/lazy-part';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { UploadProgress } from '@/shared-components/UploadProgress';
@@ -1895,7 +1895,7 @@ const RAIL_STEP: Record<string, number | undefined> = {
 
 const loadManageBody = () => import('@/app/explore/ManageSections');
 
-const ManageBody = lazy(() => loadManageBody().then((m) => ({ default: m.ManageBody })));
+const ManageBody = lazyPart(() => loadManageBody().then((m) => ({ default: m.ManageBody })));
 
 function ManageBodySkeleton() {
   return (

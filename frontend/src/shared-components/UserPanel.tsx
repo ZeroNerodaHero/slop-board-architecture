@@ -1,6 +1,6 @@
 import { RiLoginBoxLine, RiLogoutBoxRLine, RiMenuLine, RiSettings3Line, RiUserAddLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useEffect, useRef } from 'react';
+import { Suspense, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { accountAtom, loadMe, loadOAuthProviders, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
@@ -20,6 +20,7 @@ import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { FriendsSkeleton, RAIL_FACE } from '@/shared-components/FriendsSkeleton';
+import { lazyPart } from '@/shared-components/lazy-part';
 import { PhoneAccount } from '@/shared-components/PhoneAccount';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
@@ -52,7 +53,7 @@ const BOX = 'shrink-0 gap-1 px-2 py-0.5 font-normal';
 const ICON = 14;
 const YOU =
   "relative inline-flex shrink-0 rounded-avatar border border-transparent transition-colors duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:absolute max-md:after:-inset-[2px] max-md:after:content-['']";
-const Friends = lazy(() => import('@/shared-components/Friends').then((m) => ({ default: m.Friends })));
+const Friends = lazyPart(() => import('@/shared-components/Friends').then((m) => ({ default: m.Friends })));
 
 function SettingsOpener() {
   return (
