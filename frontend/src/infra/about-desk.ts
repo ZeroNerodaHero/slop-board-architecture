@@ -2,7 +2,9 @@ import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/i
 import { pushed, stepped } from '@/infra/about-presets';
 import { afterKept, anyKept, dropCopies, dropKept, hashed, type KeptCopy, type KeptEdit, keptOf, type MadeOn, mostOf, notePress, noteSent, readKept, sentBefore, sentFrom, unprint, writeKept } from '@/infra/about-kept';
 import { api, ApiError, type DraftTurn } from '@/infra/api';
-import { idOfThisLogin, meAtom, myIdAtom, refreshMeInfo } from '@/infra/atoms/auth-atoms';
+import { type AskAgain, askAgain } from '@/infra/ask-again';
+import { idOfThisLogin, mayRecover, meAtom, myIdAtom, refreshMeInfo, viewerSure } from '@/infra/atoms/auth-atoms';
+import { onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
 import { store } from '@/infra/store';
 
@@ -115,6 +117,8 @@ const timeFor = (size: number) => SAVE_GIVE_UP_MS + Math.ceil(size / SLOWEST_BYT
 
 const loggedOut = () => lastLogin().split(' ')[1];
 
+class Overtaken extends Error {}
+
 export class AboutDesk {
   readonly name: string;
   readonly pcols: number | undefined;
@@ -158,6 +162,12 @@ export class AboutDesk {
   private placing: When | null = null;
   private reset: Reset | null = null;
   private wentLive: string[] = [];
+  private curable = false;
+  private linkReturned = false;
+  private readonly again: AskAgain = askAgain(
+    () => this.retry(),
+    () => this.watch !== null && this.unsaved && !this.dirty && !this.sending && newest.get(this.name) === this && this.own()
+  );
 
   constructor(name: string, draft: AboutPage, kept?: KeptEdit, aside: string[] = [], known: MadeOn | undefined = kept) {
     this.name = name;
@@ -326,7 +336,7 @@ export class AboutDesk {
     const alive = keptAlive + size <= KEEPALIVE_MAX;
     if (alive) keptAlive += size;
     try {
-      return await api.saveAboutDraft(this.name, list, cols, this.pcols, turn, { keepalive: alive, cache: 'no-store', timeoutMs: timeFor(size) });
+      return await api.saveAboutDraft(this.name, list, cols, this.pcols, turn, { keepalive: alive, cache: 'no-store', timeoutMs: timeFor(size), report: !this.again.missing() });
     } finally {
       if (alive) keptAlive -= size;
     }
@@ -388,12 +398,12 @@ export class AboutDesk {
     for (let left = LAND_TRIES; ; left--) {
       if (other || reset.version === null) {
         const { page, draft, version, changed } = await this.readLive();
-        if (!this.mine() || this.reset !== reset) throw new Error('left');
+        if (!this.mine() || this.reset !== reset) throw new Overtaken('left');
         const strange = changed && (version ? !knows(this.knownNow(), version) : !pressed && foundIn(this.known(), draft) === 'newer');
         const ask = strange && version !== '' && !other;
         if (strange && !ask && !isAfter(since, this.wroteAt({ version, age: other?.version === version ? other.age : 0 }))) {
           this.lost(false);
-          throw new Error('newer');
+          throw new Overtaken('newer');
         }
         if (printOf(page) !== printOf(this.now())) {
           this.latest.current = gridded(page.blocks, page.cols);
@@ -421,14 +431,14 @@ export class AboutDesk {
   private async clear(edited: When): Promise<void> {
     if (!this.bare && !this.away) return;
     const draft = await api.aboutDraft(this.name, SAVE_GIVE_UP_MS);
-    if (!this.mine() || newest.get(this.name) !== this) throw new Error('left');
+    if (!this.mine() || newest.get(this.name) !== this) throw new Overtaken('left');
     if (['ours', 'same'].includes(foundIn(this.knownNow(), draft))) return;
     if (draft.version || isAfter(edited, this.wroteAt({ version: PRINT + printOf(draft), age: 0 }))) return;
     this.opened = PRINT;
     this.prints = [];
     this.keep(false);
     this.lost(false);
-    throw new Error('newer');
+    throw new Overtaken('newer');
   }
 
   private wroteAt({ version, age }: Other): When {
@@ -449,7 +459,7 @@ export class AboutDesk {
 
   private async save(blocks: AboutBlock[], cols: number, pressed: boolean, from: When): Promise<void> {
     const { edited, reset } = this;
-    if (this.careful && !pressed && this.keptElsewhere(this.aside)) throw new Error('left');
+    if (this.careful && !pressed && this.keptElsewhere(this.aside)) throw new Overtaken('left');
     if (reset && reset.blocks === blocks) {
       if (pressed || (this.bare && this.careful)) reset.version = null;
       await this.restore(reset, pressed, from);
@@ -458,7 +468,7 @@ export class AboutDesk {
     }
     if (this.careful && !pressed) await this.clear(edited);
     for (let left = OVER_TRIES; ; left--) {
-      if (this.careful && !pressed && (!this.mine() || newest.get(this.name) !== this)) throw new Error('left');
+      if (this.careful && !pressed && (!this.mine() || newest.get(this.name) !== this)) throw new Overtaken('left');
       const asked = rightNow();
       let n = 0;
       try {
@@ -486,6 +496,8 @@ export class AboutDesk {
   private put(pressed: boolean, careful = false, again = false, from = rightNow()): Promise<boolean> {
     this.stopTimer();
     this.dirty = false;
+    this.linkReturned = false;
+    this.again.asking();
     if (!again) this.sending = true;
     const go = async (): Promise<boolean> => {
       if (before && this.last !== run) return false;
@@ -500,9 +512,11 @@ export class AboutDesk {
         await this.save(blocks, cols, pressed, from);
         if (!again) this.watch?.saved();
         return true;
-      } catch {
+      } catch (err) {
         this.unsaved = true;
         this.careful = true;
+        this.curable = !(err instanceof Overtaken) && mayRecover(err);
+        this.missed(err);
         return false;
       } finally {
         this.unsure = false;
@@ -517,6 +531,24 @@ export class AboutDesk {
     lines.set(this.name, run);
     this.tell();
     return run;
+  }
+
+  private missed(err: unknown): void {
+    if (!this.watch || !this.curable) return this.again.stop();
+    this.again.missed(err);
+    if (this.linkReturned) this.again.returned();
+  }
+
+  private retry(): void {
+    const unknown = this.id !== null && idOfThisLogin() === null;
+    if (unknown && viewerSure()) void refreshMeInfo();
+    if (unknown || this.pressing || !viewerSure()) {
+      this.again.missed(null);
+      return;
+    }
+    void this.put(false, false, true).then((saved) => {
+      if (saved) this.watch?.saved();
+    });
   }
 
   private heard(page: AboutPage, stamp: string): void {
@@ -534,6 +566,7 @@ export class AboutDesk {
     this.changed = page.changed ?? true;
     this.unsaved = false;
     this.careful = false;
+    this.again.stop();
     if (whole && !this.pressing) this.unkeep();
     else this.keep(false);
   }
@@ -715,6 +748,7 @@ export class AboutDesk {
 
   private setAside(): void {
     this.stopTimer();
+    this.again.stop();
     this.away = true;
     if (!this.stored && this.out === loggedOut()) return;
     this.dirty = false;
@@ -763,13 +797,21 @@ export class AboutDesk {
     newest.set(this.name, this);
     this.out = loggedOut();
     if (this.dirty && this.timer === null) this.wait(SAVE_WAIT_MS);
+    if (this.unsaved && this.curable && !this.dirty && !this.sending && !this.again.missing()) this.again.missed(null);
+    const unhear = onEvents((event) => {
+      if (event.type !== 'link' || event.phase !== 'open') return;
+      this.linkReturned = true;
+      this.again.returned();
+    });
     this.listen();
     watch.changed();
     return () => {
+      unhear();
       if (this.watch !== watch) return;
       this.watch = null;
       queueMicrotask(() => {
         if (this.watch) return;
+        this.again.stop();
         this.leave();
         this.listen();
       });

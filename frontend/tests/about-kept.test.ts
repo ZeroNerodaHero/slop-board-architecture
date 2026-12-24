@@ -135,6 +135,7 @@ const settle = async () => {
 };
 
 let tabs = 0;
+const neverAgain = { asking: () => undefined, missed: () => false, missing: () => false, waiting: () => false, returned: () => undefined, stop: () => undefined };
 async function openTab(who = ANN) {
   cookie = who;
   const window = new EventTarget();
@@ -150,6 +151,7 @@ async function openTab(who = ANN) {
   const edit = async (name = who.name) => {
     world();
     const desk = await desks.openDesk(name);
+    Object.assign(desk, { again: neverAgain });
     const seen = { saved: 0 };
     const close = desk.open({ changed: () => undefined, saved: () => (seen.saved += 1), place: () => undefined, stopped: () => undefined });
     await settle();
