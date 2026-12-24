@@ -1,5 +1,5 @@
 import type { Board, Thread } from '@/contracts/model'
-import { request } from '@/infra/api'
+import { request, type RequestOptions } from '@/infra/api'
 
 export interface GetThreadResponse {
   board: Board
@@ -14,8 +14,8 @@ function threadPath(board: string, slug: string): string {
   return `/api/boards/${encodeURIComponent(board)}/threads/${encodeURIComponent(slug)}`
 }
 
-export function getThread(board: string, slug: string, after: number, seen = after): Promise<GetThreadResponse> {
-  return request<GetThreadResponse>('GET', `${threadPath(board, slug)}?after=${after}${seen > after ? `&seen=${seen}` : ''}`)
+export function getThread(board: string, slug: string, after: number, seen = after, options?: RequestOptions): Promise<GetThreadResponse> {
+  return request<GetThreadResponse>('GET', `${threadPath(board, slug)}?after=${after}${seen > after ? `&seen=${seen}` : ''}`, undefined, options)
 }
 
 export function getMine(board: string, slug: string): Promise<MineResponse> {

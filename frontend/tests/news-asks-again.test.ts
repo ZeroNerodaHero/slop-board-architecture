@@ -25,6 +25,7 @@ const { SiteNews } = await import('../src/app/home/boards-feed.tsx')
 let failure: (() => Response) | null = null
 let edition = 1
 const post = (slug: string) => ({ id: slug, slug, title: slug, body: `${slug} ${edition}`, href: null, publishedAt: '2026-01-01T00:00:00Z' })
+stage.holds = /^\/api\/news/
 stage.answer = (path) => {
   if (!path.startsWith('/api/news')) return says(200, {})
   if (failure) return failure

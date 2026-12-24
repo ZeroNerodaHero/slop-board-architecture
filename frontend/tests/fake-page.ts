@@ -25,6 +25,7 @@ export const stage = {
   press: nothing as () => void,
   answer: (() => says(200, {})) as (path: string, search: URLSearchParams) => Answer,
   line: null as (() => void)[] | null,
+  holds: /./,
   hangs: false
 }
 
@@ -89,13 +90,21 @@ export const see = async (state: 'visible' | 'hidden') => {
 export let go: (to: string) => void = nothing
 export let leave: () => void = nothing
 
-export async function setStage(stubs: [RegExp, string][], at: string) {
+function emptied(source: string, written: string): string {
+  const own = [...source.matchAll(/^export (?:const|function|class) (\w+)/gm)].map((found) => found[1]!)
+  const passed = [...source.matchAll(/^export \{([^}]+)\}/gm)].flatMap((found) => found[1]!.split(',').map((name) => name.trim().split(' as ').at(-1)!))
+  const names = [...own, ...passed].filter((name) => name && !name.startsWith('type ') && !new RegExp(`export (?:const|function) ${name}\\b`).test(written))
+  return `${written}; const none = () => null; export { ${names.map((name) => `none as ${name}`).join(', ')} }`
+}
+
+export async function setStage(stubs: [RegExp, string][], at: string, real: RegExp | null = null) {
   registerHooks({
     resolve: (specifier, context, next) => next(/^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}.ts` : specifier, context),
     load(url, context, next) {
       const stub = stubs.find(([file]) => file.test(url))
-      if (stub) return { format: 'module', source: IMPORTS + stub[1], shortCircuit: true }
-      if (!url.endsWith('.tsx')) return next(url, context)
+      if (stub && !real) return { format: 'module', source: IMPORTS + stub[1], shortCircuit: true }
+      if (!stub && !url.endsWith('.tsx')) return next(url, context)
+      if (real && !real.test(url)) return { format: 'module', source: emptied(readFileSync(fileURLToPath(url), 'utf8'), IMPORTS + (stub?.[1] ?? '')), shortCircuit: true }
       const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext }
       return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true }
     }
@@ -143,7 +152,7 @@ export async function setStage(stubs: [RegExp, string][], at: string) {
     const { pathname, searchParams } = new URL(String(input), 'http://local/')
     stage.asks.push({ path: pathname, at: Date.now(), signal: init?.signal ?? null })
     const answer = stage.answer(pathname, searchParams)
-    const { line } = stage
+    const line = stage.holds.test(pathname) ? stage.line : null
     if (stage.hangs) await new Promise((_, stop) => init?.signal?.addEventListener('abort', () => stop(init.signal!.reason)))
     if (line) await new Promise<void>((next) => line.push(next))
     return typeof answer === 'function' ? answer() : answer

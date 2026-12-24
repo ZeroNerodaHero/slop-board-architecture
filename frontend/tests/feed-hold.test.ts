@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm'
 
 import type { FeedPost } from '../src/contracts/model.ts'
 
-const DATA = 'export const FEED_MAX = 72; export const FRAMED = {}; export const loadFeed = () => null; export const boardKeys = { feed: ["feed"] }; export const useFeedEvents = (take, drop) => { globalThis.frames = { take, drop } };'
+const DATA = 'export const FEED_MAX = 72; export const FRAMED = {}; export const COMES_BACK = {}; export const loadFeed = () => null; export const boardKeys = { feed: ["feed"] }; export const useFeedEvents = (take, drop) => { globalThis.frames = { take, drop } };'
 
 registerHooks({
   load(url, context, next) {

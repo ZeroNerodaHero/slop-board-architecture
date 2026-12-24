@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
-import { boardKeys, FEED_MAX, FRAMED, loadFeed, useFeedEvents } from '@/app/board/data'
+import { boardKeys, COMES_BACK, FEED_MAX, FRAMED, loadFeed, useFeedEvents } from '@/app/board/data'
 import { prependFeed } from '@/app/board/patch'
 import type { GetFeedResponse } from '@/contracts/get-feed'
 import type { FeedPost } from '@/contracts/model'
@@ -42,7 +42,7 @@ export function useFeedHeld(): boolean {
 }
 
 export function useFeedPosts(): FeedPost[] {
-  return useQuery({ queryKey: boardKeys.feed, queryFn: loadFeed, ...FRAMED }).data?.posts ?? NO_POSTS
+  return useQuery({ queryKey: boardKeys.feed, meta: COMES_BACK, queryFn: loadFeed, ...FRAMED }).data?.posts ?? NO_POSTS
 }
 
 export function useHeldFeed() {

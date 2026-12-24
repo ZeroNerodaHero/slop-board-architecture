@@ -1,5 +1,5 @@
 import type { ThreadCard } from '@/contracts/model'
-import { request } from '@/infra/api'
+import { request, type RequestOptions } from '@/infra/api'
 
 export interface BoardThreads {
   slug: string
@@ -11,6 +11,6 @@ export interface GetBoardThreadsResponse {
   boards: BoardThreads[]
 }
 
-export function getBoardThreads(seen = 0): Promise<GetBoardThreadsResponse> {
-  return request<GetBoardThreadsResponse>('GET', `/api/board-threads${seen > 0 ? `?seen=${seen}` : ''}`)
+export function getBoardThreads(seen = 0, options?: RequestOptions): Promise<GetBoardThreadsResponse> {
+  return request<GetBoardThreadsResponse>('GET', `/api/board-threads${seen > 0 ? `?seen=${seen}` : ''}`, undefined, options)
 }
