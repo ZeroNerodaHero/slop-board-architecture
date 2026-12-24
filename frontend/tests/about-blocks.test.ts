@@ -301,8 +301,8 @@ test('rescaling keeps sizes, never drops below a cell, and pushes clashes down',
   assert.ok(tiny.every((b) => b.w >= 1 && b.h >= 1));
   assert.deepEqual(tiny.map(rect), [
     [1, 1, 1, 1],
-    [1, 2, 1, 1],
-    [2, 1, 1, 1]
+    [2, 1, 1, 1],
+    [3, 1, 1, 1]
   ]);
   for (let i = 0; i < tiny.length; i++) for (let j = i + 1; j < tiny.length; j++) assert.equal(overlaps(tiny[i]!, tiny[j]!), false);
   const wide = rescaled([at('a', 1, 1, 32, 64)], GRID_PRESETS.large, GRID_PRESETS.small);
@@ -313,6 +313,50 @@ test('rescaling keeps sizes, never drops below a cell, and pushes clashes down',
     ['late', 'early']
   );
   assert.deepEqual(rescaled(ten, L, L), ten);
+});
+
+const strip = (...widths: number[]) => {
+  let col = 1;
+  return widths.map((w, i) => {
+    col += w;
+    return at(`s${i}`, col - w, 1, w, 3);
+  });
+};
+
+test('boxes side by side stay side by side on the small grid when they still fit there', () => {
+  for (const [from, to] of [
+    [[5, 4, 7], [3, 2, 3]],
+    [[9, 7], [5, 3]],
+    [[7, 9], [4, 4]],
+    [[5, 6, 5], [3, 3, 2]],
+    [[5, 3, 3, 5], [2, 2, 2, 2]],
+    [[13, 3], [6, 2]],
+    [[1, 1, 1, 13], [1, 1, 1, 5]]
+  ] as const) {
+    const out = rescaled(strip(...from), GRID_PRESETS.normal, GRID_PRESETS.small);
+    assert.deepEqual([out.map((b) => b.w), out.map((b) => b.row)], [to, to.map(() => 1)], `${from}: a box is pushed under its neighbour, whose words are then cut in the editor`);
+    out.slice(1).forEach((b, i) => assert.equal(overlaps(out[i]!, b), false));
+  }
+});
+
+test('a row that fits as it is keeps every width, and moves aside before it gets narrower', () => {
+  const small = (...blocks: ReturnType<typeof at>[]) => rescaled(blocks, GRID_PRESETS.normal, GRID_PRESETS.small).map(rect);
+  assert.deepEqual(small(at('a', 2, 1, 5, 2)), [[2, 1, 3, 1]]);
+  assert.deepEqual(small(at('a', 1, 1, 4, 2), at('b', 5, 1, 4, 2), at('c', 9, 1, 8, 2)), [
+    [1, 1, 2, 1],
+    [3, 1, 2, 1],
+    [5, 1, 4, 1]
+  ]);
+  assert.deepEqual(small(at('a', 2, 1, 3, 2), at('b', 5, 1, 5, 2)), [
+    [2, 1, 2, 1],
+    [4, 1, 3, 1]
+  ]);
+});
+
+test('a row with more boxes than the small grid has columns still loses none', () => {
+  const out = rescaled(strip(...Array.from({ length: 16 }, () => 1)), GRID_PRESETS.normal, GRID_PRESETS.small);
+  assert.equal(out.length, 16);
+  assert.ok(out.every((b, i) => onGrid(b, GRID_PRESETS.small) && out.slice(i + 1).every((c) => !overlaps(b, c))));
 });
 
 test('rescaling a crowded page still leaves every block on the grid without overlaps', () => {

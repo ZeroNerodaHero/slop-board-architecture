@@ -556,13 +556,82 @@ export function sizeIn(b: Pick<Rect, 'w' | 'h'>, from: number, to: number, round
   return { w: Math.min(to, Math.max(1, round.w(b.w * k))), h: Math.min(hMax(to), Math.max(1, round.h(b.h * k))) };
 }
 
-export function rescaled<T extends Rect & { id: string }>(blocks: readonly T[], from: number, to: number, round = NEAREST): T[] {
+type Across = Map<string, { col: number; w: number }>;
+const NARROWEST = 0.8;
+
+export function across(blocks: readonly (Rect & { id: string; kind?: string })[], from: number, to: number, round = NEAREST): Across {
+  const k = to / from;
+  const pictures = blocks.filter((b) => b.kind === 'image');
+  const all = [...blocks]
+    .sort((a, b) => a.col - b.col)
+    .map((b) => ({ id: b.id, row: b.row, end: b.row + b.h, col: b.col, edge: b.col + b.w, w: sizeIn(b, from, to, round).w, picture: pictures.some((p) => p.col === b.col && p.w === b.w), start: 0, left: 0, right: 0 }));
+  type Box = (typeof all)[number];
+  const beside = (a: Box, b: Box) => a.row < b.end && b.row < a.end;
+  const at = (col: number) => Math.round((col - 1) * k);
+  const room = (list: Box[]) => {
+    list.forEach((b, i) => {
+      b.left = Math.max(0, ...list.slice(0, i).map((a) => (beside(a, b) && a.edge <= b.col ? a.left + a.w : 0)));
+    });
+    list.reduceRight<Box[]>((after, b) => {
+      b.right = Math.max(0, ...after.map((c) => (beside(b, c) && b.edge <= c.col ? c.right + c.w : 0)));
+      return [b, ...after];
+    }, []);
+    return list.filter((b) => b.left + b.w + b.right > to);
+  };
+  const lined = new Set<Box>();
+  const over = room(all);
+  const halfDown = (col: number) => -Math.round((1 - col) * k);
+  const thinned = (side: typeof at) => over.filter((b) => b.picture && side(b.edge) - side(b.col) < b.w).length;
+  const line = thinned(halfDown) < thinned(at) ? halfDown : at;
+  while (over.length > 0) {
+    const group = over.splice(0, 1);
+    for (const b of group) for (const c of over.filter((o) => beside(o, b))) group.push(...over.splice(over.indexOf(c), 1));
+    if (group.every((b) => line(b.edge) - line(b.col) >= NARROWEST * (b.edge - b.col) * k)) group.forEach((b) => lined.add(b));
+  }
+  for (const b of lined) b.w = Math.max(1, Math.min(b.w, line(b.edge) - line(b.col)));
+  let list = all;
+  for (let full = room(list); full.length > 0; full = room(list)) {
+    const loss = (b: Box) => (b.w - 1) / (b.edge - b.col);
+    const wide = full.reduce((a, b) => (loss(b) > loss(a) || (loss(b) === loss(a) && a.picture) ? b : a));
+    if (wide.w > 1) wide.w -= 1;
+    else {
+      full.forEach((b) => {
+        b.w = Math.min(to, Math.max(1, round.w((b.edge - b.col) * k)));
+        b.start = Math.min(to - b.w, at(b.col));
+      });
+      list = list.filter((b) => !full.includes(b));
+    }
+  }
+  list.forEach((b, i) => {
+    const near = Math.max(b.left, Math.min(to - b.w - b.right, at(b.col)));
+    b.start = Math.max(near, ...list.slice(0, i).map((a) => (beside(a, b) && a.edge <= b.col ? a.start + a.w : 0)));
+  });
+  return new Map(all.map((b) => [b.id, { col: b.start + 1, w: b.w }]));
+}
+
+function rowsAdded(blocks: readonly (Rect & { id: string })[], from: number, to: number, round: Round, cols: Across): number[] {
+  const k = to / from;
+  const at = (row: number) => Math.round((row - 1) * k);
+  const starts = blocks.flatMap((b) => {
+    const { w, h } = sizeIn(b, from, to, round);
+    if ((cols.get(b.id)?.w ?? w) >= w) return [];
+    const end = b.row + b.h;
+    const next = Math.min(...blocks.filter((c) => c.row >= end && c.col < b.col + b.w && b.col < c.col + c.w).map((c) => c.row));
+    return next > end && next < Infinity && at(next) <= at(b.row) + h ? [next] : [];
+  });
+  return [...new Set(starts)];
+}
+
+export function rescaled<T extends Rect & { id: string }>(blocks: readonly T[], from: number, to: number, round = NEAREST, roomy = false): T[] {
   if (from === to) return [...blocks];
   const k = to / from;
   const placed: T[] = [];
+  const cols = across(blocks, from, to, round);
+  const added = roomy ? rowsAdded(blocks, from, to, round, cols) : [];
   for (const b of readingOrder(blocks)) {
-    const { w, h } = sizeIn(b, from, to, round);
-    const r = { ...b, w, h, col: Math.min(to - w + 1, Math.max(1, Math.round((b.col - 1) * k) + 1)), row: Math.max(1, Math.round((b.row - 1) * k) + 1) };
+    const { w: wide, h } = sizeIn(b, from, to, round);
+    const { col, w } = cols.get(b.id) ?? { col: 1, w: wide };
+    const r = { ...b, w, h, col, row: Math.max(1, Math.round((b.row - 1) * k) + 1) + added.filter((row) => row <= b.row).length };
     while (r.row + h - 1 <= rowsMax(to) && placed.some((p) => overlaps(p, r))) r.row += 1;
     if (fits(placed, r, to)) {
       placed.push(r);

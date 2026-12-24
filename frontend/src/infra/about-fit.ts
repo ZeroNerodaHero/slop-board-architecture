@@ -1,4 +1,4 @@
-import { type AboutBlock, biggest, rescaled, type Round, sizeIn } from './about-blocks.ts';
+import { type AboutBlock, across, biggest, rescaled, type Round, sizeIn } from './about-blocks.ts';
 
 export type Taller = ReadonlyMap<string, number>;
 
@@ -58,21 +58,25 @@ const ROUNDS: Round[] = [
   { w: Math.floor, h: Math.floor }
 ];
 
-function whole(list: AboutBlock[], from: number, to: number, round?: Round): AboutBlock[] | null {
-  const blocks = rescaled(list, from, to, round);
+function whole(list: AboutBlock[], from: number, to: number, round: Round, roomy: boolean, inPlace: boolean): AboutBlock[] | null {
+  const blocks = rescaled(list, from, to, round, roomy);
   const at = new Map(blocks.map((b) => [b.id, b]));
+  const cols = across(list, from, to, round);
   const kept = list.every((b) => {
     const now = at.get(b.id);
-    const { w, h } = sizeIn(b, from, to, round);
-    return now !== undefined && now.w === w && now.h === h;
+    const { h } = sizeIn(b, from, to, round);
+    const place = cols.get(b.id);
+    return now !== undefined && now.w === place?.w && now.h === h && (!inPlace || now.col === place.col);
   });
   return kept ? blocks : null;
 }
 
 export function regridded(saved: AboutBlock[], from: number, to: number): AboutBlock[] {
-  for (const round of ROUNDS) {
-    const blocks = whole(saved, from, to, round);
-    if (blocks) return blocks;
-  }
+  for (const inPlace of [true, false])
+    for (const roomy of [true, false])
+      for (const round of ROUNDS) {
+        const blocks = whole(saved, from, to, round, roomy, inPlace);
+        if (blocks) return blocks;
+      }
   return rescaled(saved, from, to);
 }
