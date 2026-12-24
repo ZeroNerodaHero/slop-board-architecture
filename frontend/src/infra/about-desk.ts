@@ -152,6 +152,7 @@ export class AboutDesk {
   private passed = false;
   private unsure = false;
   private stored = false;
+  private copied = false;
   private away = false;
   private pressing = false;
   private placing: When | null = null;
@@ -245,6 +246,7 @@ export class AboutDesk {
     const id = this.keeper();
     if (id === null || newest.get(this.name) !== this) return;
     if (!edited && this.keptElsewhere()) return;
+    this.copied = true;
     this.stored = writeKept(id, { by: this.by, at: this.edited.day, blocks: this.latest.current.map(wireBlock), cols: this.latestCols.current, reset: this.reset !== null, ...this.known() }, this.from);
   }
 
@@ -295,6 +297,7 @@ export class AboutDesk {
     this.sending = true;
     this.changed = true;
     this.stored = false;
+    this.copied = false;
     if (!this.placing) this.note(id);
     this.keep(!this.placing);
     this.wait(now ? 0 : SAVE_WAIT_MS);
@@ -347,7 +350,7 @@ export class AboutDesk {
     mark.sent = this.sent;
     mark.prints = this.prints;
     const later = newest.get(this.name);
-    if (later && later.mark.nth > mark.nth && later.stored) later.keep(false);
+    if (later && later.mark.nth > mark.nth && later.copied) later.keep(false);
     return { stamp, over };
   }
 

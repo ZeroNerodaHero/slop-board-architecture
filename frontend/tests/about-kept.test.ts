@@ -17,17 +17,26 @@ await import('./alias.ts');
 
 const disk = new Map<string, string>();
 let full = false;
+let blocked = false;
+let room = Number.POSITIVE_INFINITY;
+const used = () => [...disk].reduce((sum, [key, value]) => sum + key.length + value.length, 0);
+const open = () => {
+  if (blocked) throw new Error('blocked');
+  return disk;
+};
 const localStorage = {
   get length() {
-    return disk.size;
+    return open().size;
   },
-  key: (i: number) => [...disk.keys()][i] ?? null,
-  getItem: (key: string) => disk.get(key) ?? null,
+  key: (i: number) => [...open().keys()][i] ?? null,
+  getItem: (key: string) => open().get(key) ?? null,
   setItem: (key: string, value: string) => {
     if (full) throw new Error('full');
+    const was = open().get(key);
+    if (used() + value.length - (was === undefined ? -key.length : was.length) > room) throw new Error('full');
     disk.set(key, value);
   },
-  removeItem: (key: string) => void disk.delete(key)
+  removeItem: (key: string) => void open().delete(key)
 };
 
 type Doc = { cols: number; blocks: AboutBlock[] };
@@ -184,6 +193,8 @@ const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 beforeEach(() => {
   disk.clear();
   full = false;
+  blocked = false;
+  room = Number.POSITIVE_INFINITY;
   live = doc('a');
   draft = null;
   save = 'ok';
@@ -1462,7 +1473,7 @@ test('an edit the device could not store never goes over what came after', async
   assert.deepEqual(idsOf(draft), ['a', 'theirs']);
 });
 
-test('an edit the device could not store is not sent beside a newer save on its way', async () => {
+test('an edit the device could not store is put back, and is never sent beside or after a newer save', async () => {
   full = true;
   const { tab } = await leftBehind(loginEnds['ended by itself']!);
   const next = await tab.edit();
@@ -1475,7 +1486,8 @@ test('an edit the device could not store is not sent beside a newer save on its 
   go.forEach((run) => run());
   assert.equal(await saved, true);
   await settle();
-  assert.deepEqual(puts().map((c) => c.blocks), [['a', 'new']]);
+  await tab.hide();
+  assert.deepEqual(puts().map((c) => c.blocks), [['a', 'old'], ['a', 'new']]);
   assert.deepEqual(idsOf(draft), ['a', 'new']);
 });
 
@@ -3103,4 +3115,212 @@ test('what is typed after publish was pressed in another tab stays, however late
   assert.equal(two.desk.unsaved, false);
   assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
   assert.deepEqual(idsOf(live), ['a', 'one']);
+});
+
+const refusing: Record<string, () => void> = {
+  'is full': () => {
+    full = true;
+  },
+  'cannot be reached': () => {
+    blocked = true;
+  }
+};
+
+async function failedWithoutRoom(refuse: () => void, ...ids: string[]) {
+  const tab = await openTab();
+  const e = await tab.edit();
+  refuse();
+  save = 'fail';
+  await typed(e, ...ids);
+  await settle();
+  assert.equal(e.desk.unsaved, true);
+  assert.deepEqual(keptIds(), []);
+  return { tab, e };
+}
+
+async function leaveBy(e: { close: () => void }) {
+  e.close();
+  await settle();
+  save = 'ok';
+  calls = [];
+}
+
+for (const [how, refuse] of Object.entries(refusing)) {
+  test(`an edit whose save failed is there after leaving by a link while the storage ${how}`, async () => {
+    const { tab, e } = await failedWithoutRoom(refuse, 'a', 'mine');
+    await leaveBy(e);
+    const back = await tab.edit();
+    assert.deepEqual(shownIn(back), ['a', 'mine']);
+    assert.deepEqual(idsOf(draft), ['a', 'mine']);
+    back.close();
+    await settle();
+    assert.deepEqual(shownIn(await tab.edit()), ['a', 'mine']);
+    await tab.hide();
+    assert.equal(puts().length, 1);
+  });
+}
+
+const olderCopy = async (tab: Tab, ids: string[], pad = '') => {
+  const print = tab.desks.printOf(pageOf(live));
+  const blocks = doc(...ids).blocks.map((b) => (b.id === ids.at(-1) ? { ...b, md: b.md + pad } : b));
+  disk.set('about-kept:id-ann:', JSON.stringify({ by: 'older', at: Date.now() - 1000, blocks, cols: 16, base: print, sent: [], pubs: [print] }));
+};
+
+test('an older copy never comes back over an edit the device had no room for', async () => {
+  const tab = await openTab();
+  await olderCopy(tab, ['a', 'old']);
+  full = true;
+  save = 'fail';
+  const e = await tab.edit();
+  assert.deepEqual(shownIn(e), ['a', 'old']);
+  await typed(e, 'a', 'old', 'new');
+  await settle();
+  assert.deepEqual(keptIds(), []);
+  await leaveBy(e);
+  assert.deepEqual(shownIn(await tab.edit()), ['a', 'old', 'new']);
+  assert.deepEqual(idsOf(draft), ['a', 'old', 'new']);
+});
+
+test('older copies make room for the newest edit, which is there after a reload', async () => {
+  const tab = await openTab();
+  await olderCopy(tab, ['a', 'old'], 'x'.repeat(5000));
+  room = used() + 200;
+  save = 'fail';
+  const e = await tab.edit();
+  await typed(e, 'a', 'new');
+  await settle();
+  assert.deepEqual(keptIds(), [['about-edit:id-ann:3', ['a', 'new']]]);
+  save = 'ok';
+  assert.deepEqual(shownIn(await (await openTab()).edit()), ['a', 'new']);
+  assert.deepEqual(idsOf(draft), ['a', 'new']);
+});
+
+test('a discard on a full device stays after leaving by a link', async () => {
+  const { tab, e } = await failedWithoutRoom(refusing['is full']!, 'a', 'mine');
+  const from = await e.desk.readLive();
+  e.desk.edit(from.page.blocks, 16, true, from);
+  await wait(5);
+  await settle();
+  await leaveBy(e);
+  assert.deepEqual(shownIn(await tab.edit()), ['a']);
+  await tab.hide();
+  assert.deepEqual(idsOf(draft), ['a']);
+});
+
+test('an edit the device had no room for gives way to a draft saved later elsewhere', async () => {
+  const { tab, e } = await failedWithoutRoom(refusing['is full']!, 'a', 'mine');
+  await leaveBy(e);
+  draft = doc('a', 'theirs');
+  assert.deepEqual(shownIn(await tab.edit()), ['a', 'theirs']);
+  await tab.hide();
+  assert.deepEqual(idsOf(draft), ['a', 'theirs']);
+  assert.equal(puts().length, 0);
+});
+
+test('the later of an edit held in this tab and one another tab stored is put back', async () => {
+  for (const last of ['here', 'there'] as const) {
+    disk.clear();
+    draft = null;
+    full = false;
+    const there = await openTab();
+    const other = await there.edit();
+    const tab = await openTab();
+    const e = await tab.edit();
+    save = 'fail';
+    const type = async (where: 'here' | 'there') => {
+      full = where === 'here';
+      await wait(3);
+      if (where === 'here') await typed(e, 'a', 'here');
+      else await typed(other, 'a', 'there');
+      await settle();
+    };
+    await type(last === 'here' ? 'there' : 'here');
+    await type(last);
+    full = false;
+    await leaveBy(e);
+    assert.deepEqual(shownIn(await tab.edit()), ['a', last]);
+    assert.deepEqual(idsOf(draft), ['a', last]);
+  }
+});
+
+for (const [how, end] of Object.entries(loginEnds)) {
+  for (const running of [true, false]) {
+    test(`an edit held in the tab is only ever for its account, the login ${how}${running ? ' with a save running' : ''}`, async () => {
+      const { tab, e } = await failedWithoutRoom(refusing['is full']!, 'a', 'mine');
+      save = 'ok';
+      calls = [];
+      const saves: (() => void)[] = [];
+      if (running) {
+        held = saves;
+        save = 'cut';
+        void e.desk.flush();
+        await settle();
+        save = 'ok';
+      }
+      const mine = live;
+      await end(tab);
+      e.close();
+      await settle();
+      calls = [];
+      cookie = BOB;
+      live = doc('bobs');
+      const fetched = globalThis.fetch;
+      let failing = 2;
+      globalThis.fetch = (async (url: string, init?: RequestInit) => {
+        if (url === '/api/me' && failing-- > 0) throw new TypeError('failed to fetch');
+        return fetched(url, init);
+      }) as typeof fetch;
+      try {
+        await tab.auth.login('bob', 'password');
+        await settle();
+        await tab.auth.reloadMe();
+        await settle();
+        await tab.auth.reloadMe();
+      } finally {
+        globalThis.fetch = fetched;
+      }
+      held = null;
+      await letGo(saves);
+      const bobs = await tab.edit('bob');
+      assert.deepEqual(shownIn(bobs), ['bobs']);
+      await tab.hide();
+      bobs.close();
+      await settle();
+      assert.deepEqual(puts(), []);
+      cookie = ANN;
+      live = mine;
+      await tab.auth.login('ann', 'password');
+      await settle();
+      assert.deepEqual(shownIn(await tab.edit()), ['a']);
+      assert.equal(draft, null);
+    });
+  }
+}
+
+test('an edit held in the tab is put back when its own login is back, and not after a pressed log out', async () => {
+  for (const [how, want] of [['ended by itself', ['a', 'mine']], ['was ended by a pressed log out', ['a']]] as const) {
+    full = false;
+    draft = null;
+    const { tab, e } = await failedWithoutRoom(refusing['is full']!, 'a', 'mine');
+    await loginEnds[how]!(tab);
+    await leaveBy(e);
+    cookie = ANN;
+    await tab.auth.login('ann', 'password');
+    await settle();
+    assert.deepEqual(shownIn(await tab.edit()), want);
+    assert.deepEqual(idsOf(draft), want.length > 1 ? want : null);
+  }
+});
+
+test('a log out pressed in another tab ends an edit held in this one', async () => {
+  const { tab, e } = await failedWithoutRoom(refusing['is full']!, 'a', 'mine');
+  await leaveBy(e);
+  full = false;
+  await (await openTab()).auth.logout();
+  await tab.auth.reloadMe();
+  cookie = ANN;
+  await tab.auth.login('ann', 'password');
+  await settle();
+  assert.deepEqual(shownIn(await tab.edit()), ['a']);
+  assert.equal(draft, null);
 });
