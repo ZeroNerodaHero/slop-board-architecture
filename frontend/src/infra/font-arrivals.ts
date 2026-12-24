@@ -2,7 +2,8 @@ const waiting = new Set<() => void>();
 const watched = new WeakSet<FontFace>();
 const nothing = () => undefined;
 const tell = () => {
-  for (const run of [...waiting]) run();
+  const now = Array.from(waiting);
+  for (const run of now) run();
 };
 
 function watchFonts(): void {
