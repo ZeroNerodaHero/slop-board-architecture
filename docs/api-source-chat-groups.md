@@ -321,7 +321,7 @@ under way, or gone. It never waits in postgres, so whoever finds it taken gives 
 `async fn begin_in`: A transaction holding channel `uid`, and the room its rows belong in now. It waits for a rename or a
 delete under way as long as its caller does. The channel's row is locked before its lines, here as in a rename and a delete.
 
-`const HOLDS`: Channels held at once in a process, of its 8 connections: a redis that does not answer keeps each held one
+`const HOLDS`: Channels held at once in a process, of its 8 connections (4 in a preview): a redis that does not answer keeps each held one
 for its timeout. The next one waits for a slot, without a connection.
 
 `async fn hold`: A channel by its `uid`, held the same way until `Held.tx` ends, with the room it is now; None when it
@@ -1380,6 +1380,10 @@ everything else, not axum's plain-text page.
 
 `const HEALTH_PART`: The debug db, the dropped reports and the emote count get this long in /api/health,
 less than fleet's 1.5s for a whole answer. The bucket has its own limit (s3.rs `HEALTH_PROBE`).
+
+`fn shared_connections`: The connections the whole process shares: 4 in a preview (`api slot`, which only `fleet/slots.yml`
+starts), 8 in every other. All pools full at once are 93 of the 100 postgres allows, and admin and blog are refused from
+97 on. A roll adds none: the old container is gone before the new one starts.
 
 `const RELEASE_PART`: What /api/health waits for the release deployed. After that it gives the last one read.
 

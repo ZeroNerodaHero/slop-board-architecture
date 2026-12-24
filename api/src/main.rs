@@ -508,9 +508,17 @@ fn routes(state: AppState) -> Router {
         .with_state(state)
 }
 
+fn shared_connections(role: Option<&str>) -> u32 {
+    if role == Some("slot") {
+        4
+    } else {
+        8
+    }
+}
+
 async fn connect_postgres(url: &str, limited: bool) -> PgPool {
     let options = db_pool::watched()
-        .max_connections(8)
+        .max_connections(shared_connections(env::args().nth(1).as_deref()))
         .acquire_timeout(Duration::from_secs(5));
     let connect: PgConnectOptions = url.parse().expect("bad DATABASE_URL");
     let connect = if limited { db_pool::with_limit(connect) } else { connect };
@@ -876,6 +884,41 @@ mod tests {
         }
         let bad = new_name_ok("Bad Name").expect_err("not a name");
         assert_eq!(bad.1, ApiError::bad_name().1);
+    }
+
+    #[tokio::test]
+    async fn every_pool_full_still_leaves_postgres_room() {
+        let read = |path: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path)).unwrap();
+        let written = |path: &str, before: &str| -> u32 {
+            let text = read(path);
+            let (_, after) = text.split_once(before).unwrap_or_else(|| panic!("{path} has no {before}"));
+            after.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap()
+        };
+        let (live_apis, previews) = (3, slots::PREVIEW.len() as u32);
+        let shared = PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
+        let health = db_pool::apart(&shared).options().get_max_connections();
+        let reports = written("api/src/debug.rs", ".max_connections(");
+        let one_api = shared_connections(None) + health + reports;
+        let one_preview = shared_connections(Some("slot")) + health;
+        let fleet = written("api/src/fleet.rs", "db_pool::options().max_connections(");
+        let admin = written("admin/api/src/main.rs", "serving_pool(url, ") + written("admin/api/src/main.rs", "serving_pool(&rw_url, ");
+        let blog = written("blog/api/src/main.rs", "fn serving_pool(url: &str) -> sqlx::PgPool {\n    db_pool::options().max_connections(");
+        let all = live_apis * one_api + shared_connections(Some("chat")) + shared_connections(Some("events")) + previews * one_preview + fleet + admin + blog;
+        assert!(all <= 97, "{all} connections: {live_apis} apis of {one_api}, {previews} previews of {one_preview}, fleet {fleet}, admin {admin}, blog {blog}");
+        assert!(read("scripts/slot-up.sh").contains("|DEBUG_DATABASE_URL|"), "a preview has no error reports pool");
+    }
+
+    #[test]
+    fn only_a_preview_gets_the_small_pool() {
+        for live in [None, Some("chat"), Some("events"), Some("migrate-additive"), Some("release"), Some("passwd"), Some("slots-runner")] {
+            assert_eq!(shared_connections(live), 8, "{live:?}");
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let starts_a_preview = |path: &str| std::fs::read_to_string(root.join(path)).unwrap().contains(r#"command: ["slot"]"#);
+        assert!(starts_a_preview("fleet/slots.yml"));
+        for live in ["docker-compose.yml", "fleet/node.yml", "fleet/node-core.yml", "fleet/hub.yml", "fleet/edge.yml"] {
+            assert!(!starts_a_preview(live), "{live}");
+        }
     }
 
     #[tokio::test]

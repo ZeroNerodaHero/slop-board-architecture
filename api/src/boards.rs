@@ -3492,7 +3492,10 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     .bind(me.id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((from_hash, to_hash, to_user)) = taken else { return Err(if stale_ask(&s, id).await? { ask_expired() } else { not_pending() }) };
+    let Some((from_hash, to_hash, to_user)) = taken else {
+        tx.rollback().await?;
+        return Err(if stale_ask(&s, id).await? { ask_expired() } else { not_pending() });
+    };
     let chat: Uuid = sqlx::query_scalar("INSERT INTO board_anon_chats (request_id) VALUES ($1) RETURNING id")
         .bind(id)
         .fetch_one(&mut *tx)
@@ -5692,8 +5695,12 @@ mod tests {
         let accepting = tokio::spawn(anon_accept(State(s.clone()), poster_cookie(&token), Path(id), Me(Some(holder.clone()))));
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert!(!accepting.is_finished());
+        let last = db.acquire().await.unwrap();
+        assert_eq!((db.size(), db.num_idle()), (2, 0));
         tx.commit().await.unwrap();
-        assert_eq!(accepting.await.unwrap().unwrap_err().status(), StatusCode::CONFLICT);
+        let answer = tokio::time::timeout(Duration::from_secs(8), accepting).await.expect("it asks for no second connection while it holds one");
+        assert_eq!(answer.unwrap().unwrap_err().status(), StatusCode::CONFLICT);
+        drop(last);
         assert!(!crate::follows::friends(&db, asker.id, holder.id).await.unwrap());
         let row: (String, Option<Uuid>) = sqlx::query_as("SELECT status, to_user FROM board_anon_requests WHERE id = $1").bind(id).fetch_one(&db).await.unwrap();
         assert_eq!(row, ("pending".to_owned(), Some(claimer)));
