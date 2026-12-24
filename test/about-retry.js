@@ -38,7 +38,7 @@ async function open(browser, { shape, width, touch, phone, bare }) {
   const host = new URL(BASE).host;
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const api = { fail: false, publishFails: false, saveMs: 0, held: null, publishMs: 0, sent: [] };
+  const api = { fail: false, again: false, publishFails: false, saveMs: 0, held: null, publishMs: 0, sent: [] };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname;
@@ -50,7 +50,7 @@ async function open(browser, { shape, width, touch, phone, bare }) {
       api.sent.push('save');
       const failing = api.fail;
       await (api.held ?? wait(api.saveMs));
-      return failing ? json({ error: 'refused' }, 400) : json({ ...page, ...req.postDataJSON(), changed: true });
+      return failing ? json({ error: 'refused' }, api.again ? 500 : 400) : json({ ...page, ...req.postDataJSON(), changed: true });
     }
     if (p === '/api/users/billy/about-blocks/publish') {
       api.sent.push('publish');
@@ -236,6 +236,64 @@ async function double(browser, view, by, then) {
     const sent = await sentBy(api);
     expect(sent === PUBLISHED, `a press on publish sent ${sent}`);
     return 'saved once, then a new press published';
+  } finally {
+    await context.close();
+  }
+}
+
+async function doubleBeside(browser, view, by) {
+  const at = await open(browser, { ...view, touch: view.touch || by !== 'mouse' });
+  const { context, page, api } = at;
+  try {
+    let letGo;
+    api.again = true;
+    await breakSave(at);
+    api.held = new Promise((done) => (letGo = done));
+    api.fail = false;
+    api.sent.length = 0;
+    while (!api.sent.length) await wait(10);
+    const r = await page.locator('#about-retry-save').boundingBox();
+    const x = r.x + r.width / 2;
+    const y = r.y + r.height / 2;
+    if (by === 'mouse') await page.mouse.dblclick(x, y, { delay: 20 });
+    else if (by === 'tap') {
+      await page.touchscreen.tap(x, y);
+      await page.touchscreen.tap(x, y);
+    } else await merged(page, x, y);
+    await wait(300);
+    expect(api.sent.join() === 'save', `beside the automatic save sent ${api.sent}`);
+    api.held = null;
+    letGo();
+    await wait(600);
+    expect(['save', 'save,save'].includes(api.sent.join()), `sent ${api.sent}`);
+    expect(await page.locator('#about-undo').count(), 'the editor closed');
+    await wait(CLEAR_MS + 300);
+    api.sent.length = 0;
+    await (by === 'mouse' ? page.mouse.click(x, y) : page.touchscreen.tap(x, y));
+    const sent = await sentBy(api);
+    expect(sent === PUBLISHED, `a press on publish sent ${sent}`);
+    return 'published nothing, then a new press published';
+  } finally {
+    await context.close();
+  }
+}
+
+async function savedAgain(browser, view) {
+  const at = await open(browser, view);
+  const { context, page, api } = at;
+  try {
+    api.again = true;
+    await breakSave(at);
+    api.fail = false;
+    api.sent.length = 0;
+    await page.locator('#about-done').waitFor();
+    await wait(CLEAR_MS + 300);
+    expect(api.sent.join() === 'save', `with no press sent ${api.sent.join() || 'nothing'}`);
+    api.sent.length = 0;
+    await page.locator('#about-done').click();
+    const sent = await sentBy(api);
+    expect(sent === PUBLISHED, `a press on publish sent ${sent}`);
+    return 'saved once by itself, then a press published';
   } finally {
     await context.close();
   }
@@ -441,6 +499,9 @@ async function focus(browser, view) {
     for (const by of [...(view.phone ? [] : ['mouse']), 'touch', 'enter', 'assistive click']) for (const gap of [300, 800, 1500]) jobs.push([`${label}: ${by} twice, ${gap} ms apart`, () => twice(browser, view, by, gap)]);
     for (const by of [...(view.phone ? [] : ['mouse']), 'tap', 'merged tap'])
       for (const then of ENGINE === 'webkit' && by === 'tap' ? ['works', 'slow'] : ['works', 'slow', 'fails']) jobs.push([`${label}: double ${by} on retry, the save ${then === 'slow' ? 'is slow' : then}`, () => double(browser, view, by, then)]);
+    for (const by of [...(view.phone ? [] : ['mouse']), 'tap', 'merged tap'])
+      jobs.push([`${label}: double ${by} on retry beside the automatic save`, () => doubleBeside(browser, view, by)]);
+    jobs.push([`${label}: a failed save is made again with no press`, () => savedAgain(browser, view)]);
     for (const by of [...(view.phone ? [] : ['mouse']), 'tap', 'merged tap'])
       for (const where of ['bar', 'preview']) jobs.push([`${label}: double ${by} on publish in the ${where}`, () => doublePublish(browser, view, by, where)]);
     if (!view.phone) jobs.push([`${label}: double click on edit about`, () => doubleEdit(browser, view)]);
