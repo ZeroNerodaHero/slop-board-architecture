@@ -22,7 +22,7 @@ export function withVoiceChange(room: GroupRoom, change: GroupChange): GroupRoom
   switch (change.what) {
     case 'voice': {
       const voice = withoutVoice(room.voice ?? {}, (p) => p.uid === change.uid);
-      const came: VoiceMember = { name: change.who, uid: change.uid, since: Date.now(), muted: change.muted, avatar: change.avatar, has_page: change.has_page };
+      const came: VoiceMember = { name: change.who, uid: change.uid, since: Date.now(), muted: change.muted, avatar: change.avatar, ...(typeof change.has_page === 'boolean' && { has_page: change.has_page }) };
       const kept = (room.voice?.[change.channel] ?? []).find((p) => p.uid === change.uid);
       if ((room.channels ?? []).some((c) => c.name === change.channel)) voice[change.channel] = [...(voice[change.channel] ?? []), kept ?? came];
       return { ...room, voice };

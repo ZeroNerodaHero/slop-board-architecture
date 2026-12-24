@@ -676,7 +676,7 @@ mod tests {
     #[test]
     fn a_hit_says_its_channel_for_a_servers_search_alone() {
         let row = |room: &str| -> LineRow {
-            LineRow(("1729000000000-0".to_owned(), DateTime::from_timestamp_millis(1729000000000).unwrap(), "bob".to_owned(), None, "hi".to_owned(), false, json!([]), None, None, room.to_owned(), false, None, None, Vec::new(), None))
+            LineRow(("1729000000000-0".to_owned(), DateTime::from_timestamp_millis(1729000000000).unwrap(), "bob".to_owned(), None, "hi".to_owned(), false, json!([]), None, None, room.to_owned(), false, None, None, Vec::new(), None, None))
         };
         assert_eq!(hit_of(row("vip/clips"), "vip").channel.as_deref(), Some("clips"));
         let text = serde_json::to_string(&hit_of(row("vip/clips"), "vip")).unwrap();
