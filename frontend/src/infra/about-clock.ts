@@ -1,0 +1,51 @@
+export type When = { day: number; tick: number };
+export type Span = { first: number; last: number | null };
+export type Order = 'after' | 'before' | 'unsure';
+type Heard = { asked: When; answered: When; now: number };
+export type Written = { age: number; now?: number; asked: When; answered: When };
+
+const HEARD_MAX = 50;
+const CLOSE_MS = 1;
+const ASLEEP_MS = 50;
+const DRIFT = 2e-4;
+
+let heard: Heard[] = [];
+
+export const rightNow = (): When => ({ day: Date.now(), tick: performance.now() });
+
+export const isAfter = (a: When, b: When) => a.tick > b.tick;
+
+const least = (from: When, to: When) => (to.tick - from.tick) * (1 - DRIFT);
+
+function most(from: When, to: When): number {
+  const ran = to.tick - from.tick;
+  const day = to.day - from.day;
+  return Math.abs(day - ran) > ASLEEP_MS + ran * DRIFT ? Number.POSITIVE_INFINITY : Math.max(ran, day) * (1 + DRIFT);
+}
+
+export function hear(asked: When, now: unknown): void {
+  if (typeof now === 'number' && Number.isFinite(now)) heard = [...heard, { asked, answered: rightNow(), now }].slice(-HEARD_MAX);
+}
+
+function spanIn(at: When, all: Heard[]): { first: number; last: number } {
+  const first = all.map(({ answered, now }) => (at.tick >= answered.tick ? now + least(answered, at) : now - most(at, answered)));
+  const last = all.map(({ asked, now }) => (at.tick >= asked.tick ? now + most(asked, at) : now - least(at, asked)));
+  return { first: Math.max(...first), last: Math.min(...last) };
+}
+
+export function serverTime(at: When): Span | null {
+  if (heard.length === 0) return null;
+  const { first, last } = spanIn(at, heard);
+  return Number.isFinite(first) ? { first: Math.floor(first), last: Number.isFinite(last) ? Math.ceil(last) : null } : null;
+}
+
+function orderIn({ first, last }: { first: number; last: number | null }, written: number): Order {
+  if (first > written + CLOSE_MS) return 'after';
+  return last !== null && last < written - CLOSE_MS ? 'before' : 'unsure';
+}
+
+export const orderOf = (typed: Span | null | undefined, { age, now }: { age?: number; now?: number }): Order =>
+  typed && typeof age === 'number' && typeof now === 'number' ? orderIn(typed, now - age) : 'unsure';
+
+export const orderNow = (at: When, { age, now, asked, answered }: Written): Order =>
+  orderIn(spanIn(at, now === undefined ? [{ asked, answered, now: 0 }] : [...heard, { asked, answered, now }]), (now ?? 0) - age);
