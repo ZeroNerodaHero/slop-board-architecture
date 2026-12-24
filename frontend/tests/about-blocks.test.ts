@@ -720,3 +720,13 @@ test('the spare rows fade below the lowest block, and an empty page shows its te
   assert.equal(usedRows([]), 0);
   assert.equal(usedRows([at('a', 1, 3, 1, 2), at('b', 2, 1, 1, 1)]), 4);
 });
+
+test('words on a panel, on a colour and in a days block show in full while their box is measured', () => {
+  const view = aboutSrc('BlockView.tsx');
+  const part = (name: string) => new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`).exec(view)?.[0] ?? '';
+  const open = /overflow-hidden[^']*\[\[data-fitting\]_&\]:overflow-visible/;
+  assert.match(part('Panel'), open, 'the last lines of a panel are cut in the editor');
+  assert.match(part('Shell'), open, 'the last lines on a colour or a picture are cut in the editor');
+  assert.match(part('Schedule'), /<Shell [^>]*\[\[data-fitting\]_&\]:h-auto \[\[data-fitting\]_&\]:min-h-full/, 'the last line of a days block is cut in the editor');
+  assert.match(part('Schedule'), /overflow-hidden[^"]*\[\[data-fitting\]_&\]:flex-none/, 'the last line of a days block is cut in the editor');
+});

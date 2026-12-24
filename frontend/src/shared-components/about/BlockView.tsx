@@ -584,7 +584,7 @@ function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolea
   const id = `about-days-${useId().replace(/:/g, '')}`;
   const shows = dayShows(b, day);
   return (
-    <Shell b={b} name={name}>
+    <Shell b={b} name={name} className="[[data-fitting]_&]:h-auto [[data-fitting]_&]:min-h-full">
       <Segmented
         id={id}
         label="day"
@@ -594,7 +594,7 @@ function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolea
         disabled={edit}
         className="w-full shrink-0 [&>*]:flex-1"
       />
-      <div id={`${id}-panel`} aria-live="polite" className="relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary [overflow-wrap:anywhere] [[data-fitting]_&]:overflow-visible">
+      <div id={`${id}-panel`} aria-live="polite" className="relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary [overflow-wrap:anywhere] [[data-fitting]_&]:flex-none">
         {shows === 'day' ? (
           <p className="whitespace-pre-line">{b.days?.[day]}</p>
         ) : shows === 'md' ? (

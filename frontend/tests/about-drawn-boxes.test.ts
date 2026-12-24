@@ -99,6 +99,7 @@ class Watcher {
   }
 }
 class Box {}
+let gridNode: { dataset: Record<string, string> } | null = null;
 const fitNodes = new Map<string, { style: { height: string }; clientHeight: number; scrollHeight: number }>();
 const fitNode = (id: string) => {
   const node = fitNodes.get(id) ?? {
@@ -107,7 +108,9 @@ const fitNode = (id: string) => {
       return parseFloat(this.style.height) || seen.cells.get(id)!.b.h * layoutPitch() - gapFor(colsNow());
     },
     get scrollHeight() {
-      return Math.max(this.clientHeight, wordsPx(seen.cells.get(id)!.b));
+      const { b } = seen.cells.get(id)!;
+      const hides = b.fill === 'accent' || b.fill === 'image' || b.kind === 'panel' || b.kind === 'schedule';
+      return hides && gridNode?.dataset.fitting === undefined ? this.clientHeight : Math.max(this.clientHeight, wordsPx(b));
     }
   };
   fitNodes.set(id, node);
@@ -154,7 +157,11 @@ const page: Record<string, unknown> = {
   addEventListener: nothing,
   removeEventListener: nothing,
   activeElement: null,
-  createElement: (name: string) => nodeOf(name),
+  createElement: (name: string) => {
+    const node = nodeOf(name);
+    if (name === 'grid') gridNode = node as unknown as typeof gridNode;
+    return node;
+  },
   createElementNS: (_: string, name: string) => nodeOf(name),
   createTextNode: () => ({ nodeType: 3, ownerDocument: page }),
   querySelector: () => null,
@@ -223,6 +230,7 @@ const { createElement } = await import('react');
 const { flushSync } = await import('react-dom');
 const { createRoot } = await import('react-dom/client');
 const { meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
+const { setTextSize } = await import('../src/infra/atoms/settings-atoms.ts');
 const { store } = await import('../src/infra/store.ts');
 const { AboutDesk } = await import('../src/infra/about-desk.ts');
 const { AboutEditor } = await import('../src/shared-components/about/AboutEditor.tsx');
@@ -321,6 +329,7 @@ beforeEach(() => {
   seen.cells.clear();
   seen.buttons.clear();
   Object.assign(seen, { hand: null, gridDown: null, pick: null, duplicate: null, preview: null, grid: null });
+  setTextSize(100);
   store.set(meAtom, 'ann');
   store.set(myIdAtom, 'id-ann');
 });
@@ -799,4 +808,38 @@ test('a grid size picked in the settings is measured again when they close', asy
   wholeWords('after the settings close');
   await until(() => sent.length > 0, 'the grid size is saved');
   assert.deepEqual([sent.length, sent[0]!.blocks.map((b) => b.h).join()], [1, '6,4']);
+});
+
+for (const [what, look] of [
+  ['a panel', { kind: 'panel' }],
+  ['a days block', { kind: 'schedule' }],
+  ['a colour', { fill: 'accent' }],
+  ['a picture', { fill: 'image' }]
+] as const)
+  test(`the box grows for words on ${what}, which hides what does not fit`, async () => {
+    await opened([{ ...tall(), ...look }, small()]);
+    startsTaller();
+    assert.equal(gridNode!.dataset.fitting, undefined, 'words spill out of their boxes after the measuring');
+    untouched();
+  });
+
+test('every font that arrives late is measured, not only the first', async () => {
+  await opened([tall(), small()]);
+  await fontArrives();
+  manyPx = WORDS_PX * 1.5;
+  await fontArrives();
+  wholeWords('after the second font');
+  untouched();
+});
+
+test('larger text picked in another tab behind the settings cuts no words when they close', async () => {
+  await opened([tall(), small()]);
+  startsTaller();
+  locked = true;
+  manyPx = WORDS_PX * 1.5;
+  await act(() => setTextSize(125));
+  locked = false;
+  await widened(NARROW);
+  wholeWords('after the settings close');
+  untouched();
 });

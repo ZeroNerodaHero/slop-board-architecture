@@ -66,6 +66,7 @@ import { finish, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED } from '@/infr
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
+import { onFontArrives } from '@/infra/font-arrivals';
 import { isHeic } from '@/infra/heic';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { shapeAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
@@ -185,6 +186,7 @@ export function AboutEditor({
   const { latest, latestCols } = desk;
   const mine = useRef(new Set<string>());
   const [refit, setRefit] = useState(0);
+  const textSize = useAtomValue(textSizeAtom);
   const refitNow = useCallback(() => setRefit((n) => n + 1), []);
   const fitWidth = useRef(0);
   const drawing = useRef({ saved, cols, taller, blocks });
@@ -1282,21 +1284,12 @@ export function AboutEditor({
       if (Math.abs(g.getBoundingClientRect().width - trueWidth) >= 0.5) refitNow();
     });
     return () => window.cancelAnimationFrame(again);
-  }, [saved, cols, width, resizing, moving, refit]);
+  }, [saved, cols, width, textSize, resizing, moving, refit]);
   useLayoutEffect(() => {
     if (gridWidth === 0 || getComputedStyle(document.documentElement).overflowY === 'hidden') return;
     if (Math.abs(fitWidth.current - gridWidth) >= 0.5) refitNow();
   }, [gridWidth, refitNow]);
-  useEffect(() => {
-    let open = true;
-    const arrived = () => {
-      if (open) refitNow();
-    };
-    for (const face of document.fonts) if (face.status !== 'loaded') face.loaded.then(arrived, () => undefined);
-    return () => {
-      open = false;
-    };
-  }, [refitNow]);
+  useEffect(() => onFontArrives(refitNow), [refitNow]);
 
   const cellOf = (id: string) => gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"] > [role=button]`);
 
