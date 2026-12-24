@@ -41,6 +41,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
   type MouseEvent,
@@ -152,6 +153,7 @@ import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { TypeToConfirm } from '@/shared-components/TypeToConfirm';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
+import { PHONE_TAB } from '@/utils/tabs';
 import {
   ABOUT_CAP,
   POWERS,
@@ -1873,9 +1875,12 @@ const RAIL_GROUP = 'hidden px-3 pb-1 pt-4 text-xs font-semibold text-textTertiar
 
 const RAIL_TAB = cn(
   'flex shrink-0 items-center gap-2.5 whitespace-nowrap px-3 py-2 text-left font-semibold leading-tight transition-colors duration-150',
-  'border-b-2 sm:w-full sm:border-b-0 sm:border-l-2 bubble:rounded-control bubble:border-transparent',
+  PHONE_TAB,
+  'border-b-2 sm:w-full sm:border-b-0 sm:border-l-2 sm:bubble:rounded-control bubble:border-transparent',
   'focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue'
 );
+
+const phoneColumns = (cells: number) => (cells > 6 ? Math.ceil(cells / 2) : cells);
 
 const RAIL_TAB_ON = 'border-primaryBlue bg-backgroundTertiary text-textPrimary';
 
@@ -1999,14 +2004,15 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
             <span className="block text-xs text-textTertiary">{words.tag ? `#${words.tag}` : 'manage'}</span>
           </span>
         </div>
-        <div className="flex min-h-0 flex-row overflow-x-auto sm:flex-1 sm:flex-col sm:overflow-y-auto sm:overflow-x-hidden">
+        <div className="relative flex min-h-0 flex-col sm:flex-1 sm:overflow-y-auto sm:overflow-x-hidden">
           <div
             id="manage-tabs"
             role="tablist"
             aria-orientation="vertical"
             aria-label="sections"
             onKeyDown={rove}
-            className="flex flex-row gap-1 p-2 sm:flex-col sm:gap-0"
+            style={{ '--phone-columns': phoneColumns(tabs.length + (room.owner ? 2 : 0)) } as CSSProperties}
+            className="grid grid-cols-[repeat(var(--phone-columns),auto)] gap-x-0.5 gap-y-1 p-2 sm:flex sm:flex-col sm:gap-0"
           >
             {tabs.map((item, i) => {
               const on = item.id === tab;
@@ -2037,12 +2043,12 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
             })}
           </div>
           {room.owner && (
-            <div className="flex shrink-0 items-center border-l border-primaryStroke p-2 sm:mt-auto sm:border-l-0 sm:border-t bubble:border-transparent">
+            <div className="flex shrink-0 items-center border-primaryStroke max-sm:absolute max-sm:bottom-2 max-sm:right-2 sm:mt-auto sm:border-t sm:p-2 bubble:border-transparent">
               <button
                 id="room-delete-ask"
                 type="button"
                 onClick={() => setDeleting(true)}
-                className={cn(RAIL_TAB, 'border-transparent text-decrease hover:bg-decrease/10')}
+                className={cn(RAIL_TAB, 'border-transparent text-decrease hover:bg-decrease/10 max-sm:px-3')}
               >
                 <RiDeleteBinLine aria-hidden size={18} />
                 delete group

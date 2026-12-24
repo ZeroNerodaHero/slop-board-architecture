@@ -19,3 +19,5 @@ export const TAB =
   '-mb-px border-b-2 px-3 py-1.5 font-semibold leading-tight transition-colors duration-150 soft:rounded-t-control bubble:rounded-control bubble:border-transparent';
 export const TAB_ON = 'border-primaryBlue bg-backgroundTertiary text-textPrimary';
 export const TAB_OFF = 'border-transparent text-textSecondary hover:bg-backgroundTertiary/60 hover:text-textPrimary';
+export const PHONE_TAB =
+  'max-sm:min-h-12 max-sm:min-w-11 max-sm:flex-col max-sm:justify-center max-sm:gap-1 max-sm:rounded-card max-sm:px-0 max-sm:py-1 max-sm:text-[11px] max-sm:leading-none';
