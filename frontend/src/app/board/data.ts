@@ -124,9 +124,9 @@ function fillAfter(mark: string, queryKey: QueryKey) {
   setTimeout(() => fillGap(mark, queryKey), 0)
 }
 
-async function withFrames<T>(mark: string, queryKey: QueryKey, ask: (seen: number) => Promise<T>, newest: (data: T) => number, land: (data: T, post: FeedPost) => T): Promise<T> {
+async function withFrames<T>(mark: string, queryKey: QueryKey, ask: (seen: number) => Promise<T>, newest: (data: T) => number, land: (data: T, post: FeedPost) => T, waiting = 0): Promise<T> {
   const held = queryClient.getQueryData<T>(queryKey)
-  const seen = held === undefined ? 0 : Math.max(newest(held), newestKnown(mark))
+  const seen = held === undefined ? 0 : Math.max(newest(held), newestKnown(mark), waiting)
   const frames = [...(arriving.get(mark) ?? [])]
   arriving.set(mark, frames)
   const answeredUpTo = asking(mark)
@@ -169,13 +169,13 @@ function listThreads(board: string, load: LoadThreads): Promise<ThreadCard[]> {
   return withFrames(listMark(board), boardKeys.threads(board), ask, newestCard, landCard)
 }
 
-export function loadFeed(): Promise<GetFeedResponse> {
+export function loadFeed(waiting = 0): Promise<GetFeedResponse> {
   const options = loadOptions(boardKeys.feed)
   const ask = async (seen: number) => {
     const data = await getFeed(seen, options)
     return { ...data, posts: data.posts.filter((post) => !removedIds.has(post.postId)) }
   }
-  return withFrames(FEED_MARK, boardKeys.feed, ask, newestInFeed, (data, post) => prependFeed(data, [post], FEED_MAX) ?? data)
+  return withFrames(FEED_MARK, boardKeys.feed, ask, newestInFeed, (data, post) => prependFeed(data, [post], FEED_MAX) ?? data, waiting)
 }
 
 function newestInFeed(data: GetFeedResponse): number {

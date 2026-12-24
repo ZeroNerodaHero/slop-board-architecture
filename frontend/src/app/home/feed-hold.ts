@@ -12,6 +12,7 @@ const WAITING_MAX = FEED_MAX * 2
 
 let hover = false
 let queued: FeedPost[] = []
+let reads = 0
 const listeners = new Set<() => void>()
 
 function held(): boolean {
@@ -41,8 +42,15 @@ export function useFeedHeld(): boolean {
   return useSyncExternalStore(subscribe, held, () => false)
 }
 
+async function readFeed(): Promise<GetFeedResponse> {
+  const read = ++reads
+  const data = await loadFeed(Math.max(0, ...queued.map((post) => post.postId)))
+  if (read === reads && data !== queryClient.getQueryData(boardKeys.feed)) queued = []
+  return data
+}
+
 export function useFeedPosts(): FeedPost[] {
-  return useQuery({ queryKey: boardKeys.feed, meta: COMES_BACK, queryFn: loadFeed, ...FRAMED }).data?.posts ?? NO_POSTS
+  return useQuery({ queryKey: boardKeys.feed, meta: COMES_BACK, queryFn: readFeed, ...FRAMED }).data?.posts ?? NO_POSTS
 }
 
 export function useHeldFeed() {
