@@ -264,6 +264,7 @@ function hearRenameEarly(from: string, to: string): void {
   crossLoads(open);
   renameMark(open, from, to);
   store.set(channelRenamedAtom, { from, to });
+  findServerChat(open)?.followChannel();
   void loadLines();
 }
 
@@ -275,7 +276,10 @@ function hearRename(room: GroupRoom, from: string, to: string): void {
   crossLoads(room.name);
   renameMark(room.name, from, to);
   if (has(from)) applyRename(room, from, to);
-  else if (has(to) && loads.size === 0) void loadRoom();
+  else if (has(to)) {
+    findServerChat(room.name)?.followChannel();
+    if (loads.size === 0) void loadRoom();
+  }
 }
 
 const reads = (room: GroupRoom): boolean => room.public !== false || room.mine || !!room.admin;

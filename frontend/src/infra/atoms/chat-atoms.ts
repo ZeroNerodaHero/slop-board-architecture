@@ -90,6 +90,8 @@ const NEWEST_PAGE = 100;
 const MAX_LOADED = 2000;
 const OLDER_RETRY_MS = 3000;
 const LEAVE_MS = 100;
+const FOLLOW_REST_MS = 500;
+const FOLLOW_SPREAD_MS = 2000;
 
 let asks = 0;
 
@@ -341,6 +343,9 @@ export class ChatRoom {
     () => store.get(this.phaseAtom) === 'open' && store.get(this.loadedAtom)
   );
 
+  private followed = false;
+  private followCheck: ReturnType<typeof setTimeout> | null = null;
+
   private doubts = new Map<string, Doubts>();
   private doubtRun = {};
   private readonly doubtAgain = askAgain(
@@ -507,6 +512,7 @@ export class ChatRoom {
     this.uids.clear();
     this.sealNext.clear();
     this.wasOpen = false;
+    this.followed = false;
     this.uncheckedTo = 0;
     this.unchecked = undefined;
     this.dropDoubts();
@@ -1126,6 +1132,7 @@ export class ChatRoom {
       onRtPhase((phase) => {
         if (this.rt !== rt || phase === 'open') return;
         rt.synced = false;
+        this.dropFollowCheck();
         this.markSeams();
         if (store.get(this.phaseAtom) === 'open') store.set(this.phaseAtom, 'closed');
       }),
@@ -1157,12 +1164,24 @@ export class ChatRoom {
     if (!seen) void this.fillGap();
   }
 
+  private settleAcked(page: ChatLine[]) {
+    for (const { id } of page) {
+      const key = this.acked.get(id);
+      if (key === undefined) continue;
+      this.acked.delete(id);
+      const at = this.inFlight.findIndex((p) => p.key === key);
+      if (at < 0) continue;
+      releaseAttached(this.inFlight.splice(at, 1)[0]!);
+      this.dropPending(key);
+    }
+  }
+
   private onWire(msg: Wire, tagged: string | null) {
     if (msg.type === 'message' && msg.id) {
       const ackedKey = this.acked.get(msg.id);
       this.acked.delete(msg.id);
       let sent = ackedKey === undefined ? -1 : this.inFlight.findIndex((p) => p.key === ackedKey);
-      if (sent < 0)
+      if (sent < 0 && !this.mine.has(msg.id))
         sent = this.inFlight.findIndex((p) => p.who === msg.from && (tagged === null || p.place === this.placeOf(tagged)) && saidAs(p, msg));
       if (sent >= 0) {
         const echoed = this.inFlight.splice(sent, 1)[0]!;
@@ -1197,6 +1216,7 @@ export class ChatRoom {
     const rt = this.rt;
     this.rt = null;
     this.freshAgain.stop();
+    this.dropFollowCheck();
     if (!rt) return;
     for (const off of rt.offs.splice(0)) off();
     rt.release();
@@ -1204,7 +1224,10 @@ export class ChatRoom {
 
   private onRtSubbed(rt: RtHold, frame: Subbed) {
     if ((frame.topics ?? []).includes(rt.topic)) {
+      const owed = this.followed && store.get(this.phaseAtom) === 'open';
+      this.followed = false;
       this.rtOpened(rt);
+      if (owed) this.checkFollowed();
       return;
     }
     const refused = (frame.refused ?? []).find((r) => r.topic === rt.topic);
@@ -1657,6 +1680,7 @@ export class ChatRoom {
         this.showMerged(this.merge(name, near, shown, this.shownCap()));
       }
       if (name === this.channel) this.countNewer(shown);
+      this.settleAcked(shown);
       this.dropDeleted(name, fresh, asked);
     }
     this.startDoubts();
@@ -1677,7 +1701,23 @@ export class ChatRoom {
   }
 
   followChannel() {
-    if (this.rt) rtFresh(this.rt.topic);
+    if (!this.rt) return;
+    this.dropFollowCheck();
+    this.followed = true;
+    rtFresh(this.rt.topic);
+  }
+
+  private checkFollowed() {
+    this.dropFollowCheck();
+    this.followCheck = setTimeout(() => {
+      this.followCheck = null;
+      void this.fillGap();
+    }, FOLLOW_REST_MS + Math.random() * FOLLOW_SPREAD_MS);
+  }
+
+  private dropFollowCheck() {
+    if (this.followCheck) clearTimeout(this.followCheck);
+    this.followCheck = null;
   }
 
   dropChannel(name: string) {
