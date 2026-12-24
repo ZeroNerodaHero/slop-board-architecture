@@ -357,6 +357,7 @@ function useDraft({
   setSubject,
   images = MAX_CHAT_IMAGES,
   single = false,
+  onStart,
   onSend
 }: {
   mode: 'thread' | 'reply'
@@ -369,6 +370,7 @@ function useDraft({
   setSubject?: Dispatch<SetStateAction<string>>
   images?: number
   single?: boolean
+  onStart?: () => void
   onSend: OnSend
 }) {
   const account = useAccount()
@@ -692,6 +694,7 @@ function useDraft({
     const draft = storedAs(saveId, sign.own)
     setBusy(true)
     sending.current = true
+    onStart?.()
     const pressed = shown
     const remembered = files.some((item) => item.id || item.sent || hasUpload(item.key)) || (!!clip && voice?.clip === clip)
     const { key, kept, sent } = sendKeyOf({ draft: saveId, mode, board, slug: place?.slug, subject, text, files: files.map((item) => item.key), voice: clip?.blob ?? null, replyTo, as: pressed }, draft?.sendKey ?? redo.current?.sendKey)
@@ -829,6 +832,7 @@ function BoardComposer({
   onTray,
   onClearReply,
   place,
+  onStart,
   onSend
 }: {
   id: string
@@ -841,10 +845,11 @@ function BoardComposer({
   onTray?: (open: boolean) => void
   onClearReply?: () => void
   place?: DraftPlace
+  onStart?: () => void
   onSend: OnSend
 }) {
   const { account, me, shown, stored, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, starFile, moveFile, over } =
-    useDraft({ mode, board, seed, take, place, replyTo: reply?.id, onSend })
+    useDraft({ mode, board, seed, take, place, replyTo: reply?.id, onStart, onSend })
   const textRef = useRef<ComposerElement | null>(null)
   const trayOpen = files.length > 0
   const strip = useStrip(files, moveFile)
@@ -1841,6 +1846,7 @@ export function ReplyComposer({
   take,
   onTray,
   onClearReply,
+  onStart,
   onSent
 }: {
   board: string
@@ -1851,7 +1857,8 @@ export function ReplyComposer({
   take: TakeToken
   onTray: (open: boolean) => void
   onClearReply: () => void
-  onSent: () => Promise<unknown>
+  onStart: () => void
+  onSent: (id: number) => Promise<unknown>
 }) {
   const here = useRef(true)
   useEffect(() => {
@@ -1872,11 +1879,12 @@ export function ReplyComposer({
       onTray={onTray}
       onClearReply={onClearReply}
       place={place}
+      onStart={onStart}
       onSend={async (draft, postAs, key) => {
         const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take(), ...(await postAs()) }, key)
         takePost(board, slug, made.post)
         void queryClient.invalidateQueries({ queryKey: boardKeys.mine(board, slug) })
-        return here.current ? { reload: onSent() } : null
+        return here.current ? { reload: onSent(made.post.id) } : null
       }}
     />
   )

@@ -6,6 +6,7 @@ const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 
 const LONG = 40;
 const SHORT = 2;
 const UPLOAD_MS = 700;
+const GROWTH = 130;
 const AT_END = 40;
 const ROUNDING = 4;
 const postOf = (id) => ({ id, text: `line ${id}`, at: 1765000000000 + id * 60000, op: id === 1, images: [], audio: null, file: null, reply: null });
@@ -39,7 +40,7 @@ async function step(name, fn) {
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
 };
-async function open(browser, { view = 'desktop', shape = 'block', count = LONG, sends = 201 } = {}) {
+async function open(browser, { view = 'desktop', shape = 'block', count = LONG, sends = 201, live = false } = {}) {
   const host = new URL(BASE).host;
   const context = await browser.newContext({ ...VIEWS[view], serviceWorkers: 'block' });
   await context.addInitScript((shape) => {
@@ -48,6 +49,18 @@ async function open(browser, { view = 'desktop', shape = 'block', count = LONG, 
     localStorage.setItem('settings.shape', JSON.stringify(shape));
   }, shape);
   await context.routeWebSocket(/.*/, () => {});
+  let push = () => {};
+  let answer = () => {};
+  const answered = new Promise((done) => (answer = done));
+  if (live)
+    await context.routeWebSocket(/\/rt$/, (ws) => {
+      push = (frame) => ws.send(JSON.stringify(frame));
+      ws.onMessage((raw) => {
+        const said = JSON.parse(String(raw));
+        if (said.type === 'hello') push({ type: 'ready' });
+        if (said.type === 'sub') push({ type: 'subbed', rev: said.rev, topics: said.topics, refused: [], evicted: [] });
+      });
+    });
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   let uploads = 0;
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|events)\//, async (route) => {
@@ -59,6 +72,12 @@ async function open(browser, { view = 'desktop', shape = 'block', count = LONG, 
       const id = `upload-${uploads}`;
       await new Promise((done) => setTimeout(done, UPLOAD_MS));
       return json({ id }, 201);
+    }
+    if (req.method() === 'POST' && p.endsWith('/posts') && live) {
+      const post = { ...postOf(count + 1), text: 'sent', images: [1, 2, 3].map((id) => ({ id: `sent-${id}`, aspect: 1 })) };
+      push({ type: 'board_post', board: 'random', slug: 'hello', post, closed: false });
+      await answered;
+      return json({ post }, 201);
     }
     if (req.method() === 'POST' && p.endsWith('/posts')) return sends === 201 ? json({ post: { ...postOf(count + 1), text: 'sent' } }, 201) : json({ error: 'could not save' }, sends);
     if (p === '/api/me') return json({ id: UID, name: 'billy', renamed_at: null, has_password: true, held: [], oauth_verified: true });
@@ -81,7 +100,7 @@ async function open(browser, { view = 'desktop', shape = 'block', count = LONG, 
   await page.locator('#reply-text').waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.waitForTimeout(400);
-  return { context, page };
+  return { context, page, answer };
 }
 const calm = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 30)))));
 const tiles = (page, n) => page.waitForFunction((n) => document.querySelectorAll('#reply-tray [data-attach-tile]').length === n, n);
@@ -455,15 +474,138 @@ const SENT = [
     }
   ]
 ];
+const press = (page) => page.locator('#reply-send').click();
+const landed = (page) => page.locator(`#p${LONG + 1}`).waitFor();
+const closed = async (page) => {
+  await page.locator('#reply-tray').waitFor({ state: 'detached' });
+  await calm(page);
+};
+const grow = async (page) => {
+  await page.locator(`#p${LONG + 1}`).evaluate((el, by) => {
+    el.style.paddingTop = `${by}px`;
+  }, GROWTH);
+  await calm(page);
+};
+const inView = async (page, when) => {
+  const now = await look(page);
+  const { top, bottom } = lastOf(now);
+  expect(lastOf(now).id === LONG + 1 && top > 0 && bottom <= now.dock.top + 0.6, `${when}, the new post ends ${bottom - now.dock.top}px under the top of the box`);
+};
+const kept = async (page, place, when) => {
+  const { scroll } = await look(page);
+  expect(near(scroll, place), `${when}, the thread is at ${scroll}, not ${place}`);
+};
+const readUp = async (page) => {
+  await scrollTo(page, 'middle');
+  return (await look(page)).scroll;
+};
+const FOLLOWED = [
+  [
+    'the new post stays in view when it grows late',
+    async (page) => {
+      await scrollTo(page, 'end');
+      await attach(page, pictures(3));
+      await press(page);
+      await landed(page);
+      await closed(page);
+      await inView(page, 'once the row closed');
+      await grow(page);
+      await inView(page, 'once it grew');
+    }
+  ],
+  [
+    'a comment sent from further up brings the reader to it',
+    async (page) => {
+      await attach(page, pictures(3));
+      await scrollTo(page, 'middle');
+      await press(page);
+      await landed(page);
+      await closed(page);
+      await inView(page, 'once the row closed');
+    }
+  ],
+  [
+    'a reader who scrolls up during the upload is left there',
+    async (page) => {
+      await scrollTo(page, 'end');
+      await attach(page, pictures(3));
+      await press(page);
+      const place = await readUp(page);
+      await landed(page);
+      await closed(page);
+      await grow(page);
+      await kept(page, place, 'once it was sent');
+    }
+  ],
+  [
+    'a reader who scrolls up once the post is there is left there',
+    async (page) => {
+      await scrollTo(page, 'end');
+      await attach(page, pictures(3));
+      await press(page);
+      await landed(page);
+      await closed(page);
+      const place = await readUp(page);
+      await grow(page);
+      await kept(page, place, 'once it grew');
+    }
+  ]
+];
+const EARLY = [
+  [
+    'the new post is in view when it lands before the row closes',
+    async (page, _, answer) => {
+      await scrollTo(page, 'end');
+      await attach(page, pictures(3));
+      await press(page);
+      await landed(page);
+      expect(await page.locator('#reply-tray').count(), 'the row closed first');
+      answer();
+      await closed(page);
+      await inView(page, 'once the row closed');
+      await grow(page);
+      await inView(page, 'once it grew');
+    }
+  ],
+  [
+    'the new post is in view when it grows before the row closes',
+    async (page, _, answer) => {
+      await scrollTo(page, 'end');
+      await attach(page, pictures(3));
+      await press(page);
+      await landed(page);
+      await grow(page);
+      expect(await page.locator('#reply-tray').count(), 'the row closed first');
+      answer();
+      await closed(page);
+      await inView(page, 'once the row closed');
+    }
+  ],
+  [
+    'a reader who scrolls up before the row closes is left there',
+    async (page, _, answer) => {
+      await scrollTo(page, 'end');
+      await attach(page, pictures(3));
+      await press(page);
+      await landed(page);
+      const place = await readUp(page);
+      expect(await page.locator('#reply-tray').count(), 'the row closed first');
+      answer();
+      await closed(page);
+      await grow(page);
+      await kept(page, place, 'once the row closed');
+    }
+  ]
+];
 (async () => {
   const browser = await { chromium, webkit }[process.env.ENGINE || 'chromium'].launch();
   const run = async (options, cases) => {
     const { view = 'desktop', shape = 'block', count = LONG } = options;
-    const { context, page } = await open(browser, options);
+    const { context, page, answer } = await open(browser, options);
     for (const [name, fn] of cases) {
       const title = `${view}, ${shape}, ${count === LONG ? 'long' : count === SHORT ? 'short' : 'nearly full'}: ${name}`;
       if (!title.includes(process.env.ONLY || '')) continue;
-      if (!(await step(title, () => fn(page, count)))) {
+      if (!(await step(title, () => fn(page, count, answer)))) {
         await strip(page).catch(() => {});
         if (await page.locator('#chat-replying').count()) await cancel(page).catch(() => {});
       }
@@ -480,7 +622,8 @@ const SENT = [
     [{ view: 'phone', shape: 'bubble', sends: 500 }, FAILED],
     [{ count: SHORT, sends: 500 }, SLIPPED],
     [{}, SENT],
-    [{ view: 'phone', shape: 'bubble' }, SENT]
+    [{ view: 'phone', shape: 'bubble' }, SENT],
+    ...[{}, { view: 'phone', shape: 'bubble' }].flatMap((options) => [...FOLLOWED.map((one) => [options, [one]]), ...EARLY.map((one) => [{ ...options, live: true }, [one]])])
   ];
   const [part, parts] = (process.env.PART || '1/1').split('/').map(Number);
   jobs.splice(0, jobs.length, ...jobs.filter((_, i) => i % parts === part - 1));

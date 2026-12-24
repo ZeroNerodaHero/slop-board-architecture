@@ -261,7 +261,9 @@ export function ThreadPage({
   const [askFailed, setAskFailed] = useState<string | null>(null)
   const [askSure, setAskSure] = useState<((sure: boolean) => void) | null>(null)
   const [moreFailed, setMoreFailed] = useState<string | null>(null)
-  const follow = useRef(false)
+  const sent = useRef<number | null>(null)
+  const held = useRef(0)
+  const away = useRef(false)
   const meName = typeof me === 'string' ? me : null
   const tail = found?.posts[found.posts.length - 1]?.id
   const pane = useRef<HTMLDivElement>(null)
@@ -279,6 +281,28 @@ export function ThreadPage({
     const el = scroller.current
     if (el) toEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight
   }, [])
+  const sentPost = () => (sent.current === null ? null : document.getElementById(`p${sent.current}`))
+  const follow = useCallback(() => {
+    const el = scroller.current
+    const post = sentPost()
+    if (!el || !post || away.current) return
+    post.scrollIntoView({ block: 'nearest' })
+    held.current = el.scrollTop
+  }, [])
+  const heed = () => {
+    const el = scroller.current
+    if (!el || el.scrollTop === held.current) return
+    const post = sentPost()
+    if (!post) {
+      away.current = el.scrollTop < held.current && toEnd.current > END_PX
+      held.current = Math.max(held.current, el.scrollTop)
+      return
+    }
+    const box = el.getBoundingClientRect()
+    const at = post.getBoundingClientRect()
+    if (at.top < box.top - 1 || at.bottom > box.bottom + 1) sent.current = null
+    held.current = el.scrollTop
+  }
   const dockKey = found ? `${board}:${slug}:${found.posts.length}` : ''
   const threadPosts = found?.posts
   const byId = useMemo(() => new Map((threadPosts ?? []).map((post) => [post.id, post])), [threadPosts])
@@ -326,6 +350,7 @@ export function ThreadPage({
   useLayoutEffect(() => {
     baseDock.current = Infinity
     toEnd.current = Infinity
+    sent.current = null
   }, [board, slug])
 
   useLayoutEffect(() => {
@@ -350,30 +375,36 @@ export function ThreadPage({
 
   useLayoutEffect(() => {
     if (!scroller.current || !posts.current) return
-    const ro = new ResizeObserver(note)
+    const ro = new ResizeObserver(() => {
+      follow()
+      note()
+    })
     ro.observe(scroller.current)
     ro.observe(posts.current)
     return () => ro.disconnect()
-  }, [dockKey, note])
+  }, [dockKey, note, follow])
 
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el || (!tray && !hadTray.current)) return
     hadTray.current = tray
     if (toEnd.current <= END_PX) el.scrollTop = el.scrollHeight - el.clientHeight - toEnd.current
+    follow()
     window.dispatchEvent(new Event('resize'))
-  }, [tray, pinned])
+  }, [tray, pinned, follow])
 
-  useLayoutEffect(() => {
-    if (!follow.current || tail === undefined) return
-    follow.current = false
-    document.getElementById(`p${tail}`)?.scrollIntoView({ block: 'nearest' })
-  }, [tail])
+  useLayoutEffect(follow, [tail, follow])
 
   const loadOn = () =>
     void loadMore().then((err) => {
       if (err) setMoreFailed(failureOf(err))
     })
+
+  const onScroll = () => {
+    note()
+    heed()
+    loadNear()
+  }
 
   const loadNear = () => {
     note()
@@ -450,7 +481,7 @@ export function ThreadPage({
               id="thread"
               ref={scroller}
               data-style={shape}
-              onScroll={loadNear}
+              onScroll={onScroll}
               className={cn('isolate min-h-0 text-sm', phone ? 'px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'px-1', pinned ? 'flex-1 overflow-y-auto overscroll-contain' : 'overflow-visible')}
             >
               {phone && <PhoneThreadHead subject={thread.subject} />}
@@ -509,8 +540,14 @@ export function ThreadPage({
                   take={human.take}
                   onTray={setTray}
                   onClearReply={() => setReply(null)}
-                  onSent={() => {
-                    follow.current = true
+                  onStart={() => {
+                    sent.current = null
+                    away.current = false
+                    held.current = scroller.current?.scrollTop ?? 0
+                  }}
+                  onSent={(id) => {
+                    sent.current = id
+                    follow()
                     setReply((now) => (now === reply ? null : now))
                     return loadToEnd()
                   }}
