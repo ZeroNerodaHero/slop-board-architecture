@@ -9,11 +9,13 @@ use axum::{Json, Router};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::auth::{Account, Me};
+use crate::timings::Redis;
 use crate::{dms, follows, presence, voice};
 use crate::{ApiError, ApiResult, AppState, Name};
 
@@ -27,6 +29,8 @@ const PAIR_SECS: i64 = 24 * 3600;
 const LEFT_GRACE: Duration = Duration::from_secs(8);
 const AWAY_MS: i64 = 15_000;
 const CALLS_KEY: &str = "dmcalls";
+const CALL_PREFIX: &str = "dmcall:";
+const CALLS_OF_PREFIX: &str = "dmcallsof:";
 const CALLS_PER_MINUTE: i64 = 10;
 const RATE_WINDOW_SECS: i64 = 60;
 
@@ -35,6 +39,10 @@ if redis.call('HEXISTS', KEYS[1], 'id') == 1 then return 0 end
 redis.call('DEL', KEYS[1])
 redis.call('HSET', KEYS[1], 'id', ARGV[1], 'caller', ARGV[2], 'callee', ARGV[3], 'state', 'ringing', 'rung', ARGV[4])
 redis.call('EXPIRE', KEYS[1], ARGV[5])
+for i = 2, 3 do
+  redis.call('SADD', KEYS[i], ARGV[6])
+  redis.call('EXPIRE', KEYS[i], ARGV[7])
+end
 return 1";
 
 const ACCEPT: &str = r"
@@ -51,8 +59,19 @@ if not id then return false end
 if ARGV[1] ~= '' and id ~= ARGV[1] then return false end
 if ARGV[2] ~= '' and redis.call('HGET', KEYS[1], 'state') ~= ARGV[2] then return false end
 local all = redis.call('HGETALL', KEYS[1])
+for _, who in ipairs(redis.call('HMGET', KEYS[1], 'caller', 'callee')) do
+  if who then redis.call('SREM', ARGV[3] .. who, ARGV[4]) end
+end
 redis.call('DEL', KEYS[1])
 return all";
+
+const ON_NOW: &str = r"
+local on = {}
+for _, room in ipairs(redis.call('SMEMBERS', KEYS[1])) do
+  local call = redis.call('HGETALL', ARGV[1] .. room)
+  if #call > 0 then on[#on + 1] = {room, call} else redis.call('SREM', KEYS[1], room) end
+end
+return on";
 
 const MARK_AWAY: &str = r"
 if redis.call('HGET', KEYS[1], 'id') ~= ARGV[1] then return 0 end
@@ -113,6 +132,28 @@ impl Call {
 
     fn has(&self, user: Uuid) -> bool {
         user == self.caller || user == self.callee
+    }
+
+    fn told_to(&self, user: Uuid, room: &str, now: i64) -> Option<(&'static str, Map<String, Value>)> {
+        if !self.has(user) {
+            return None;
+        }
+        let more = match self.phase {
+            Phase::Ringing => {
+                let left = RING_SECS - (now - self.rung).max(0) / 1000;
+                if user == self.caller || left <= 0 {
+                    return None;
+                }
+                ("ring", left)
+            }
+            Phase::Accepted => ("secs", (now - self.accepted?).max(0) / 1000),
+        };
+        let mut data = Map::new();
+        data.insert("id".into(), json!(self.id));
+        data.insert("server".into(), json!(room));
+        data.insert("channel".into(), json!(CHANNEL));
+        data.insert(more.0.into(), json!(more.1));
+        Some((self.phase.word(), data))
     }
 }
 
@@ -204,7 +245,11 @@ fn may_join(call: &Call, room: &str, user: Uuid) -> Result<(), &'static str> {
 }
 
 fn call_key(room: &str) -> String {
-    format!("dmcall:{room}")
+    format!("{CALL_PREFIX}{room}")
+}
+
+fn calls_of_key(user: Uuid) -> String {
+    format!("{CALLS_OF_PREFIX}{user}")
 }
 
 fn pair_key(room: &str) -> String {
@@ -246,18 +291,41 @@ pub(crate) async fn may_talk(s: &AppState, user: Uuid, room: &str, channel: &str
     Ok(())
 }
 
-async fn avatar_of(s: &AppState, user: Uuid) -> Result<Option<i64>, sqlx::Error> {
+async fn avatar_of(db: &PgPool, user: Uuid) -> Result<Option<i64>, sqlx::Error> {
     let row: Option<Option<i64>> = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM avatar_at))::bigint FROM users WHERE id = $1")
         .bind(user)
-        .fetch_optional(&s.db)
+        .fetch_optional(db)
         .await?;
     Ok(row.flatten())
 }
 
-async fn accounts(s: &AppState, caller: Uuid, callee: Uuid) -> Result<Option<(Account, Account)>, sqlx::Error> {
-    let rows: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE id = ANY($1)").bind(vec![caller, callee]).fetch_all(&s.db).await?;
+async fn accounts(db: &PgPool, caller: Uuid, callee: Uuid) -> Result<Option<(Account, Account)>, sqlx::Error> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE id = ANY($1)").bind(vec![caller, callee]).fetch_all(db).await?;
     let find = |id: Uuid| rows.iter().find(|(r, _)| *r == id).map(|(id, name)| Account { id: *id, name: name.clone() });
     Ok(find(caller).zip(find(callee)))
+}
+
+pub(crate) struct OnNow {
+    pub(crate) caller: String,
+    pub(crate) callee: String,
+    pub(crate) what: &'static str,
+    pub(crate) data: Map<String, Value>,
+}
+
+pub(crate) async fn on_now(db: &PgPool, redis: &Redis, user: Uuid) -> Result<Vec<OnNow>, ApiError> {
+    let found: Vec<(String, Vec<String>)> = redis::cmd("EVAL").arg(ON_NOW).arg(1).arg(calls_of_key(user)).arg(CALL_PREFIX).query_async(&mut redis.clone()).await?;
+    let mut calls: Vec<(String, Call)> = found.into_iter().filter_map(|(room, flat)| Some((room, Call::from_fields(&fields_of(flat))?))).collect();
+    calls.sort_by_key(|(_, call)| call.rung);
+    let mut on = Vec::new();
+    for (room, call) in calls {
+        let Some((what, mut data)) = call.told_to(user, &room, now_ms()) else { continue };
+        let Some((caller, callee)) = accounts(db, call.caller, call.callee).await? else { continue };
+        if call.phase == Phase::Ringing {
+            data.insert("avatar".into(), json!(avatar_of(db, call.caller).await?));
+        }
+        on.push(OnNow { caller: caller.name, callee: callee.name, what, data });
+    }
+    Ok(on)
 }
 
 async fn say(s: &AppState, caller: &str, callee: &str, what: &str, data: Value) {
@@ -280,13 +348,17 @@ async fn free_for_call(s: &AppState, user: Uuid, room: &str, tab: Option<&str>) 
 async fn ring(s: &AppState, room: &str, id: &str, caller: Uuid, callee: Uuid, now: i64) -> Result<bool, ApiError> {
     let made: i64 = redis::cmd("EVAL")
         .arg(RING)
-        .arg(1)
+        .arg(3)
         .arg(call_key(room))
+        .arg(calls_of_key(caller))
+        .arg(calls_of_key(callee))
         .arg(id)
         .arg(caller.to_string())
         .arg(callee.to_string())
         .arg(now)
         .arg(RING_SECS + 30)
+        .arg(room)
+        .arg(PAIR_SECS)
         .query_async(&mut s.redis.clone())
         .await?;
     Ok(made == 1)
@@ -330,7 +402,7 @@ async fn start(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
         .ignore()
         .query_async(&mut redis)
         .await?;
-    let avatar = avatar_of(&s, me.id).await?;
+    let avatar = avatar_of(&s.db, me.id).await?;
     say(&s, &me.name, &other.name, "ringing", json!({ "id": id, "server": room, "channel": CHANNEL, "avatar": avatar, "ring": RING_SECS })).await;
     log::info!("{}: calling {}", me.name, other.name);
     let timer = (s.clone(), room.clone(), id.clone());
@@ -455,6 +527,8 @@ async fn finish(s: &AppState, room: &str, id: &str, need: Option<Phase>, how: Ho
         .arg(call_key(room))
         .arg(id)
         .arg(need.map(Phase::word).unwrap_or_default())
+        .arg(CALLS_OF_PREFIX)
+        .arg(room)
         .query_async(&mut redis)
         .await?;
     let Some(call) = taken.map(fields_of).as_ref().and_then(Call::from_fields) else { return Ok(false) };
@@ -464,7 +538,7 @@ async fn finish(s: &AppState, room: &str, id: &str, need: Option<Phase>, how: Ho
     let outcome = Outcome::of(&call, how, now_ms());
     let line = outcome.line();
     let kept = json!({ "outcome": outcome.what(), "secs": outcome.secs() });
-    let (who, read) = match accounts(s, call.caller, call.callee).await {
+    let (who, read) = match accounts(&s.db, call.caller, call.callee).await {
         Ok(who) => (who, Ok(())),
         Err(e) => (None, Err(ApiError::from(e))),
     };
@@ -519,7 +593,7 @@ pub(crate) async fn tell(s: &AppState, room: &str, what: &str, mut data: Value) 
     };
     let mut ids = pair.split(' ').filter_map(|id| Uuid::parse_str(id).ok());
     let (Some(caller), Some(callee)) = (ids.next(), ids.next()) else { return };
-    match accounts(s, caller, callee).await {
+    match accounts(&s.db, caller, callee).await {
         Ok(Some((caller, callee))) => {
             data["server"] = json!(room);
             say(s, &caller.name, &callee.name, what, data).await;
@@ -701,6 +775,23 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_missed_it_is_told_the_call_as_it_is_now() {
+        let room = room_of(Uuid::from_u128(1), Uuid::from_u128(2));
+        let told = |call: &Call, user, now| call.told_to(Uuid::from_u128(user), &room, now).map(|(what, data)| (what, Value::Object(data)));
+        let ringing = call(Phase::Ringing);
+        assert_eq!(told(&ringing, 2, 11_000), Some(("ringing", json!({ "id": "c1", "server": room, "channel": "call", "ring": 20 }))));
+        assert_eq!(told(&ringing, 2, 1_000 + RING_SECS * 1000), None, "it has rung out");
+        assert_eq!(told(&ringing, 1, 11_000), None, "the caller hears no ring");
+        let talking = Call { accepted: Some(10_000), ..call(Phase::Accepted) };
+        for user in [1, 2] {
+            assert_eq!(told(&talking, user, 17_900), Some(("accepted", json!({ "id": "c1", "server": room, "channel": "call", "secs": 7 }))));
+        }
+        for call in [&ringing, &talking] {
+            assert_eq!(told(call, 3, 11_000), None, "only the two in it are told");
+        }
+    }
+
+    #[test]
     fn what_the_thread_says_when_it_is_over() {
         let ringing = call(Phase::Ringing);
         assert_eq!(Outcome::of(&ringing, How::Timeout, 9_000), Outcome::Missed);
@@ -808,6 +899,58 @@ mod tests {
             let call = load(&s, &room).await.unwrap().unwrap();
             assert_eq!((call.id.as_str(), call.away), ("c3", None));
             assert!(finish(&s, &room, "c3", None, How::Hangup).await.unwrap());
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn only_the_two_in_a_call_read_it_and_only_while_it_is_on() {
+            let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+            let mut who = Vec::new();
+            for one in ["ann", "bob", "cat"] {
+                who.push(crate::auth::tests::row(&s.db, &format!("dcn{}-{one}", rand::random::<u32>()), None).await);
+            }
+            let (ann, bob, cat) = (who[0], who[1], who[2]);
+            let (room, other) = (room_of(ann, bob), room_of(cat, bob));
+            let told = |user: Uuid| {
+                let s = s.clone();
+                async move { on_now(&s.db, &s.redis, user).await.unwrap().into_iter().map(|on| (on.what, on.data["id"].as_str().unwrap().to_owned())).collect::<Vec<_>>() }
+            };
+            assert_eq!(told(bob).await, []);
+
+            let now = now_ms();
+            assert!(ring(&s, &room, "c1", ann, bob, now - 5_000).await.unwrap());
+            assert!(ring(&s, &other, "c2", cat, bob, now - 1_000).await.unwrap());
+            assert_eq!(told(bob).await, [("ringing", "c1".to_owned()), ("ringing", "c2".to_owned())], "the newest ring comes last");
+            assert_eq!((told(ann).await, told(cat).await), (vec![], vec![]));
+            let rung = on_now(&s.db, &s.redis, bob).await.unwrap();
+            assert!((24..=25).contains(&rung[0].data["ring"].as_i64().unwrap()));
+            let names: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE id = ANY($1)").bind(vec![ann, bob]).fetch_all(&s.db).await.unwrap();
+            let name = |id| names.iter().find(|(one, _)| *one == id).unwrap().1.clone();
+            assert_eq!((rung[0].caller.clone(), rung[0].callee.clone()), (name(ann), name(bob)));
+
+            let (me, them) = (Account { id: bob, name: name(bob) }, Account { id: ann, name: name(ann) });
+            let call = load(&s, &room).await.unwrap().unwrap();
+            take_up(&s, &room, &call, &me, &them).await.map(|_| ()).unwrap();
+            assert_eq!(told(ann).await, [("accepted", "c1".to_owned())]);
+            assert_eq!(told(cat).await, []);
+
+            assert!(finish(&s, &room, "c1", None, How::Hangup).await.unwrap());
+            assert!(finish(&s, &other, "c2", None, How::Declined).await.unwrap());
+            for user in [ann, bob, cat] {
+                assert_eq!(told(user).await, []);
+                let kept: i64 = redis::cmd("EXISTS").arg(calls_of_key(user)).query_async(&mut s.redis.clone()).await.unwrap();
+                assert_eq!(kept, 0, "nothing is kept for somebody not in a call");
+            }
+
+            assert!(ring(&s, &room, "c4", ann, bob, now_ms()).await.unwrap());
+            let _: i64 = redis::cmd("DEL").arg(call_key(&room)).query_async(&mut s.redis.clone()).await.unwrap();
+            assert_eq!(told(bob).await, [], "a call an older server ended");
+            assert!(ring(&s, &room, "c5", ann, bob, now_ms()).await.unwrap());
+            assert_eq!(told(bob).await, [("ringing", "c5".to_owned())]);
+            assert!(finish(&s, &room, "c5", None, How::Hangup).await.unwrap());
+            for user in [ann, bob, cat] {
+                sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(&s.db).await.unwrap();
+            }
         }
     }
 }
