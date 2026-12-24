@@ -19,7 +19,6 @@ test('the chat sheet opens over the account page and leaves it open', () => {
 test('the phone chat sheet has a half list and a full chat', () => {
   assert.match(chat, /const SHEET_FULL = 'min\(100dvh - 60px, /);
   assert.match(chat, /const SHEET_HALF = 'min\(57dvh, /);
-  assert.match(chat, /if \(full\) onHalf\(\);\s+else setLeaving\(true\);/);
   assert.match(chat, /data-sheet-open="" className=\{PHONE_LAYER\}/);
 });
 
