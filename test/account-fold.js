@@ -102,13 +102,14 @@ async function keyboard(page, height) {
 }
 
 async function fold(page, id, from) {
-  await page.evaluate(
-    ([of, off]) => {
-      const at = document.querySelector('#account-page');
-      at.scrollTop += document.getElementById(of).getBoundingClientRect().top - at.getBoundingClientRect().top - off;
-    },
-    [id, from]
-  );
+  if (from !== null)
+    await page.evaluate(
+      ([of, off]) => {
+        const at = document.querySelector('#account-page');
+        at.scrollTop += document.getElementById(of).getBoundingClientRect().top - at.getBoundingClientRect().top - off;
+      },
+      [id, from]
+    );
   await frames(page);
   const before = await look(page, id);
   expect(before.whole, 'the heading is not in view to begin with');
@@ -135,6 +136,13 @@ async function sideways(page, { width, height }) {
   await page.setViewportSize({ width: height, height: width });
   await page.waitForFunction((low) => innerHeight === low && document.querySelector('#account-page').getBoundingClientRect().bottom <= low, width);
   await frames(page);
+}
+
+async function widthFirst(page, size) {
+  await page.setViewportSize({ width: size.height, height: size.height });
+  await page.waitForFunction((wide) => innerWidth === wide, size.height);
+  await frames(page);
+  await sideways(page, size);
 }
 
 async function noBlank(page, id, when) {
@@ -205,6 +213,27 @@ const CASES = {
       const want = Math.min(before.top, now.bottom - now.height);
       expect(now.whole, `the folded heading is off the screen at ${Math.round(now.top)}, the screen ends at ${Math.round(now.bottom)}`);
       expect(Math.abs(now.top - want) <= 1.5, `the folded heading is at ${Math.round(now.top)}, not at ${Math.round(want)} near where it was tapped`);
+    }
+  },
+  'a folded heading is still on the screen when the phone is sideways width first': async (start) => {
+    for (const [friends, id, from] of [
+      [3, 'groups-list-fold', null],
+      [40, 'mutual-list-fold', null],
+      [12, 'friends-list-fold', 0]
+    ]) {
+      const { page, size } = await start(friends);
+      const before = await fold(page, id, from);
+      await wait(900);
+      await widthFirst(page, size);
+      const now = await look(page, id);
+      const want = Math.max(now.top - (now.room - now.scroll), Math.min(before.top, now.bottom - now.height));
+      expect(now.whole, `the folded heading is off the screen at ${Math.round(now.top)}, the screen ends at ${Math.round(now.bottom)}`);
+      expect(Math.abs(now.top - want) <= 1.5, `the folded heading is at ${Math.round(now.top)}, not at ${Math.round(want)} near where it was tapped`);
+      if (from !== null) continue;
+      await page.setViewportSize(size);
+      await page.waitForFunction((tall) => innerHeight === tall && document.querySelector('#account-page').getBoundingClientRect().bottom > tall / 2, size.height);
+      await frames(page);
+      expect((await look(page, id)).scroll === before.scroll, 'the page is not at its top again after turning back');
     }
   },
   'the phone turned sideways and back has no blank to scroll to': async (start, engine) => {

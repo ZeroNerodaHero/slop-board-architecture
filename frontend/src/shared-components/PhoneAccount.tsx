@@ -148,6 +148,8 @@ interface Pin {
   y: number;
   shape: Shape;
   seen: boolean;
+  left: number;
+  turned: boolean;
   watch: ResizeObserver;
 }
 
@@ -250,6 +252,7 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
     const by = kept.at.getBoundingClientRect().top - kept.y;
     hold(by);
     page.scrollTop += by;
+    kept.left = page.scrollTop;
     trim();
   };
   const follow = () => {
@@ -266,19 +269,23 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
     if (same && !turned && near(grown, 0) && near(risen, 0)) return;
     if (!same && !turned) return letGo();
     kept.shape = now;
+    if (turned) kept.turned = true;
     if (!turned && closing.current && risen <= 1 && near(grown, freed)) return settle();
     closing.current = false;
     rows.style.minHeight = '';
-    if (!kept.seen || (!turned && page.scrollTop <= 0)) return;
-    page.scrollTop += kept.at.getBoundingClientRect().top - wholeAt(kept.at, kept.y);
+    if (kept.seen && (kept.turned || page.scrollTop > 0)) page.scrollTop += kept.at.getBoundingClientRect().top - wholeAt(kept.at, kept.y);
+    kept.left = page.scrollTop;
   };
   const scrolled = () => {
     follow();
+    const page = body.current;
     const kept = pin.current;
-    const area = body.current?.getBoundingClientRect();
-    if (kept && area) {
+    if (page && kept && !near(page.scrollTop, kept.left)) {
+      const area = page.getBoundingClientRect();
       kept.y = kept.at.getBoundingClientRect().top;
       kept.seen = kept.y >= area.top - 1 && kept.y < area.bottom;
+      kept.left = page.scrollTop;
+      kept.turned = false;
     }
     trim();
   };
@@ -289,7 +296,7 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
     if (pinned) {
       pin.current?.watch.disconnect();
       const watch = new ResizeObserver(follow);
-      pin.current = { at, y, shape: shapeOf(page, rows, at), seen: true, watch };
+      pin.current = { at, y, shape: shapeOf(page, rows, at), seen: true, left: page.scrollTop, turned: false, watch };
       for (const part of [page, ...page.children, rows.lastElementChild]) if (part && part !== rows) watch.observe(part);
       return settle();
     }
