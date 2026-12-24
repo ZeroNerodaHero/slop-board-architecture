@@ -1,6 +1,7 @@
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { onFontArrives } from '@/infra/font-arrivals';
 import { useSheetBack } from '@/shared-components/MobileSheet';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 
@@ -23,10 +24,10 @@ export function useCut(line: HTMLElement | null, text: string | undefined): bool
     measure();
     const sized = new ResizeObserver(measure);
     sized.observe(line);
-    document.fonts.addEventListener('loadingdone', measure);
+    const stopFonts = onFontArrives(measure);
     return () => {
       sized.disconnect();
-      document.fonts.removeEventListener('loadingdone', measure);
+      stopFonts();
     };
   }, [line, text]);
   return line !== null && cut;

@@ -49,6 +49,7 @@
     { "script": "monitor-mock", "on": "build", "engines": ["chromium"], "pool": "monitor", "seconds": 98, "variant": "part 10 of 10", "env": { "PART": "10/10", "SKIP": "statusSlotHolds,reviewAsksHold,touchTargetsKeepApart,staleOnReturn,hintsStayTrue" } },
     { "script": "new-posts", "on": "build", "engines": ["both"], "seconds": 10 },
     { "script": "offline-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
+    { "script": "profile-bio-font", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium", "webkit"], "seconds": 15 },
     { "script": "profile-grid", "on": "dev", "engines": ["chromium"], "seconds": 60 },
     { "script": "rt-roll", "on": "build", "engines": ["chromium"], "seconds": 25 },
     { "script": "scrollbar-flip", "on": "build", "engines": ["both"], "mac": ["both"], "seconds": 65 },
