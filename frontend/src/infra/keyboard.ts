@@ -170,7 +170,7 @@ export function installMobileKeyboard() {
     }, BLUR_GRACE_MS);
   };
   const gone = new MutationObserver(() => {
-    if (focused && !focused.isConnected) focusout();
+    if (focused && document.activeElement !== focused) focusout();
   });
 
   let tap: { x: number; y: number; on: EventTarget | null } | null = null;
