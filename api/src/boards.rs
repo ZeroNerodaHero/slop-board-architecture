@@ -3177,6 +3177,9 @@ pub(crate) fn unsettled_ask_sql(ask: &str, days: &str) -> String {
         "({ask}.status = 'pending' AND {ask}.created_at > now() - make_interval(days => {days}::int) AND NOT EXISTS (
             SELECT 1 FROM follows there JOIN follows back ON back.follower_id = there.followed_id AND back.followed_id = there.follower_id
             WHERE there.follower_id = {ask}.from_user AND there.followed_id = {ask}.to_user AND GREATEST(there.followed_at, back.followed_at) > {ask}.created_at
+         ) AND NOT EXISTS (
+            SELECT 1 FROM board_anon_requests met JOIN board_anon_chats opened ON opened.request_id = met.id
+            WHERE met.status = 'accepted' AND met.from_user = {ask}.to_user AND met.to_user = {ask}.from_user AND opened.created_at > {ask}.created_at
          ))"
     )
 }
@@ -5808,7 +5811,11 @@ mod tests {
         }
 
         async fn ask(&self, post: i64) -> Uuid {
-            let res = ask(State(self.s.clone()), self.ip.clone(), Path(("tech".into(), self.slug.clone(), post)), Me(Some(self.asker.clone()))).await.unwrap();
+            self.ask_as(&self.asker, post).await
+        }
+
+        async fn ask_as(&self, who: &Account, post: i64) -> Uuid {
+            let res = ask(State(self.s.clone()), self.ip.clone(), Path(("tech".into(), self.slug.clone(), post)), Me(Some(who.clone()))).await.unwrap();
             assert_eq!(res.status(), StatusCode::CREATED);
             let body = body_of(res).await;
             assert_eq!(body.as_object().unwrap().len(), 1);
@@ -6135,6 +6142,56 @@ mod tests {
         room.decline(first).await;
         assert_eq!(room.sent().await, vec![(two, "declined".to_owned())]);
         room.gone().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_crossed_friend_ask_stays_away_after_unfriending() {
+        let room = AskRoom::new("crs").await;
+        let (s, db) = (&room.s, &room.s.db);
+        let hash = poster_from(&HeaderMap::new(), Some(&room.asker), false).unwrap().unwrap().hash;
+        let (theirs, later) = (room.post(&hash, Some(room.asker.id)).await, room.post(&hash, Some(room.asker.id)).await);
+        let shown = || async {
+            let list = incoming(s, HeaderMap::new(), Some(&room.asker)).await.iter().filter(|r| r["status"] == "pending").count();
+            let bell = crate::notify::requests_shown(db, room.asker.id).await.iter().filter(|(kind, _)| kind == "friend_ask").count();
+            (list, bell)
+        };
+        let unfollow = |from: Uuid, to: Uuid| async move {
+            sqlx::query("DELETE FROM follows WHERE follower_id = $1 AND followed_id = $2").bind(from).bind(to).execute(db).await.unwrap();
+        };
+
+        let id = room.ask(room.posts[0]).await;
+        let crossed = room.ask_as(&room.target, theirs).await;
+        assert_eq!(shown().await, (1, 1));
+        room.accept(id).await;
+        assert_eq!(shown().await, (0, 0));
+        unfollow(room.asker.id, room.target.id).await;
+        assert_eq!(shown().await, (0, 0), "one of them unfriended");
+        unfollow(room.target.id, room.asker.id).await;
+        assert_eq!(shown().await, (0, 0), "both unfriended");
+        let own: Vec<(Value, Value)> = room.listed_by(&room.target).await.iter().map(|r| (r["id"].clone(), r["status"].clone())).collect();
+        assert_eq!(own, vec![(json!(crossed.to_string()), json!("pending"))], "their own list does not change");
+
+        room.ask_as(&room.target, later).await;
+        assert_eq!(shown().await.0, 1, "a new request after that is shown");
+        room.gone().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_crossed_friend_asks_accepted_at_once_both_finish() {
+        for round in 0..5 {
+            let room = AskRoom::new(&format!("cr{round}")).await;
+            let hash = poster_from(&HeaderMap::new(), Some(&room.asker), false).unwrap().unwrap().hash;
+            let theirs = room.post(&hash, Some(room.asker.id)).await;
+            let one = room.ask(room.posts[0]).await;
+            let two = room.ask_as(&room.target, theirs).await;
+            let accept = |id: Uuid, me: &Account| anon_accept(State(room.s.clone()), HeaderMap::new(), Path(id), Me(Some(me.clone())));
+            let (a, b) = tokio::time::timeout(Duration::from_secs(60), async { tokio::join!(accept(one, &room.target), accept(two, &room.asker)) }).await.expect("both finish");
+            assert_eq!((a.unwrap().status(), b.unwrap().status()), (StatusCode::OK, StatusCode::OK));
+            assert!(crate::follows::friends(&room.s.db, room.asker.id, room.target.id).await.unwrap());
+            room.gone().await;
+        }
     }
 
     #[tokio::test]
