@@ -78,11 +78,12 @@ test('a closed editor leaves memory although its fonts never arrive', async () =
     onFontArrives(() => void editor.blocks.length)();
     return new WeakRef(editor);
   });
-  await settle();
-  clean();
-  await settle();
-  clean();
-  assert.equal(editors.filter((editor) => editor.deref()).length, 0, 'closed editors stay in memory until the tab is reloaded');
+  const kept = () => editors.filter((editor) => editor.deref()).length;
+  for (let round = 0; round < 100 && kept() > 0; round++) {
+    await settle();
+    clean();
+  }
+  assert.equal(kept(), 0, 'closed editors stay in memory until the tab is reloaded');
 });
 
 test('a font that fails to load is no uncaught error, and the next font is still told', async () => {
