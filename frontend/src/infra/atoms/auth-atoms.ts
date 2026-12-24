@@ -4,7 +4,7 @@ import { dropAllKept, guestKept, keepOnlyOf, markLeaving } from '@/infra/about-k
 import { api, ApiError, type MeInfo, messageOf, type OAuthProvider } from '@/infra/api';
 import { renameFailed } from '@/infra/failed-lines';
 import { lastLogin, loginChangedSince, tellLogin } from '@/infra/login-mark';
-import { pageShows } from '@/infra/page-account';
+import { pageShows, tellWriterChanged } from '@/infra/page-account';
 import { retryDelay } from '@/infra/rt/wire';
 import { sessionGoneWith } from '@/infra/session-check';
 import { wipe as wipeShield } from '@/infra/shield/db';
@@ -348,6 +348,19 @@ async function fillMeInfo(): Promise<void> {
     const r = await api.me();
     if (from === turn) setMeInfo(r);
   } catch {
+  }
+}
+
+export async function whoIsLoggedIn(timeoutMs: number): Promise<MeInfo> {
+  for (;;) {
+    const from = turn;
+    const login = lastLogin();
+    const r = await api.me(timeoutMs);
+    if (login !== lastLogin()) continue;
+    if (from !== turn) return r;
+    if (r.name === store.get(meAtom)) setMeInfo(r);
+    else if (r.id === null || r.id !== store.get(myIdAtom)) tellWriterChanged();
+    return r;
   }
 }
 

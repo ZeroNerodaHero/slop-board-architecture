@@ -2040,6 +2040,347 @@ test('publish in an editor of the account before sends nothing', async () => {
   assert.equal(seen.closed, null);
 });
 
+const OTHER_ANN = { id: 'id-new', name: 'ann' };
+const loggedInElsewhere = (change: 'in' | 'out') => {
+  const [last = '0', out = '0'] = (disk.get('login-mark') ?? '0 0').split(' ');
+  const now = `${Date.now()}.${++made}`;
+  disk.set('login-mark', change === 'in' ? `${now} ${out}` : `${last} ${now}`);
+};
+const accountChanges: Record<string, { who: typeof cookie; mark?: 'in' | 'out' }> = {
+  'another account in another tab': { who: BOB, mark: 'in' },
+  'another account that nothing on the device tells of': { who: BOB },
+  'another account that has the name now': { who: OTHER_ANN },
+  'another account that has the name now, in another tab': { who: OTHER_ANN, mark: 'in' },
+  'a log out in another tab': { who: { id: null, name: null }, mark: 'out' },
+  'a login that ended by itself': { who: { id: null, name: null } }
+};
+const sentTo = () => calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.url}`);
+
+for (const [how, { who, mark: change }] of Object.entries(accountChanges)) {
+  test(`a publish pressed while a save runs is never sent after ${how}`, async () => {
+    const tab = await openTab();
+    const e = await tab.edit();
+    answers = [];
+    e.set(true, 'a', 'mine');
+    await wait(5);
+    await settle();
+    const pressed = pressPublish(e.desk);
+    await settle();
+    cookie = who;
+    if (change) loggedInElsewhere(change);
+    calls = [];
+    const go = answers;
+    answers = null;
+    go.forEach((run) => run());
+    const seen = await pressed;
+    await settle();
+    assert.deepEqual([seen.closed, seen.status, sentTo(), idsOf(live)], [null, 'not published: not logged in', [], ['a']]);
+    const { store } = (await import(new URL(`../src/infra/store.ts?tab=k${tabs - 1}`, import.meta.url).href)) as typeof import('../src/infra/store.ts');
+    assert.deepEqual(store.get(tab.desks.unsentAtom), { name: 'ann', why: 'not published: not logged in' });
+    e.close();
+    await settle();
+    assert.deepEqual(sentTo(), []);
+  });
+}
+
+test('a press on retry and on publish never goes over the draft of another account that has the name now', async () => {
+  for (const change of [undefined, 'in'] as const) {
+    draft = null;
+    calls = [];
+    disk.clear();
+    const tab = await openTab();
+    const e = await tab.edit();
+    e.set(true, 'a', 'mine');
+    await wait(5);
+    await settle();
+    cookie = OTHER_ANN;
+    if (change) loggedInElsewhere(change);
+    draft = doc('a', 'theirs');
+    age = 60_000;
+    e.set(false, 'a', 'mine', 'more');
+    await pressPublish(e.desk);
+    await e.desk.flush(true);
+    await pressPublish(e.desk);
+    e.close();
+    await settle();
+    assert.deepEqual([puts().length, calls.some((c) => c.url.endsWith('/publish')), idsOf(draft), idsOf(live)], [1, false, ['a', 'theirs'], ['a']], String(change));
+  }
+});
+
+test('a publish waits for who is logged in, and is not sent when that is not answered', async () => {
+  const e = await (await openTab()).edit();
+  e.set(true, 'a', 'mine');
+  assert.equal(await e.desk.flush(), true);
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => (url === '/api/me' ? says({ error: 'no' }, 503) : real(url, init))) as typeof fetch;
+  calls = [];
+  await assert.rejects(e.desk.goLive(apiPublish));
+  globalThis.fetch = real;
+  assert.deepEqual([sentTo(), idsOf(draft)], [[], ['a', 'mine']]);
+  await e.desk.goLive(apiPublish);
+  assert.deepEqual(idsOf(live), ['a', 'mine']);
+});
+
+test('after a login in another tab a save asks who it is first: the same account goes on, another one gets nothing', async () => {
+  for (const who of [ANN, BOB, OTHER_ANN]) {
+    draft = null;
+    disk.clear();
+    const e = await (await openTab()).edit();
+    cookie = who;
+    loggedInElsewhere('in');
+    calls = [];
+    e.set(true, 'a', 'mine');
+    await wait(5);
+    await settle();
+    const preset = await e.desk.asOwner(async () => 'sent').catch(() => 'held');
+    assert.deepEqual([puts().length, preset], who === ANN ? [1, 'sent'] : [0, 'held'], `${who.id} ${who.name}`);
+    e.close();
+    await settle();
+  }
+});
+
+const askedWho = (run: (nth: number) => Promise<Response | null>) => {
+  const real = globalThis.fetch;
+  let nth = 0;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (url !== '/api/me') return real(url, init);
+    const said = says(cookie);
+    return (await run(++nth)) ?? said;
+  }) as typeof fetch;
+  return () => void (globalThis.fetch = real);
+};
+const once = () => {
+  let go: () => void = () => undefined;
+  const free = askedWho((nth) => (nth === 1 ? new Promise((done) => (go = () => done(null))) : Promise.resolve(null)));
+  return { answer: () => go(), free };
+};
+const theirsOnServer = () => {
+  draft = doc('a', 'theirs');
+  setMark('~theirs00000');
+};
+
+test('a publish after the own account got a new name elsewhere is not sent and leaves the account id alone', async () => {
+  const tab = await openTab();
+  await import(new URL(`../src/infra/atoms/profile-atoms.ts?tab=k${tabs - 1}`, import.meta.url).href);
+  const e = await tab.edit();
+  e.set(true, 'a', 'mine');
+  assert.equal(await e.desk.flush(), true);
+  const ids = await tab.idsSeen();
+  cookie = { id: 'id-ann', name: 'annie' };
+  calls = [];
+  await assert.rejects(e.desk.goLive(apiPublish), /that is not your name/);
+  await wait(50);
+  await settle();
+  assert.deepEqual([[...new Set(ids)], sentTo(), idsOf(draft)], [['id-ann'], [], ['a', 'mine']]);
+});
+
+for (const without of [false, true]) {
+  test(`what is typed while a publish waits for who is logged in stays the newest, ${without ? 'without' : 'with'} room on the device`, async () => {
+    const tab = await openTab();
+    const e = await tab.edit();
+    e.set(true, 'a', 'one');
+    assert.equal(await e.desk.flush(), true);
+    const { answer, free } = once();
+    const pressed = e.desk.goLive(apiPublish).then(
+      () => 'published',
+      (err: Error) => err.message
+    );
+    await settle();
+    full = without;
+    e.set(false, 'a', 'one', 'two');
+    await tab.hide();
+    assert.deepEqual([idsOf(draft), keptIds().length], without ? [['a', 'one', 'two'], 0] : [['a', 'one'], 1]);
+    answer();
+    const said = await pressed;
+    await settle();
+    free();
+    full = false;
+    assert.deepEqual([said, idsOf(live)], without ? ['the draft changed since', ['a']] : ['published', ['a', 'one']]);
+    assert.deepEqual([idsOf(draft), e.desk.unsaved, keptIds().length], [['a', 'one', 'two'], false, 0]);
+    e.close();
+    await settle();
+    assert.deepEqual(shows((await (await openTab()).edit()).desk), ['a', 'one', 'two']);
+  });
+}
+
+test('an account that changes while the publish asks who is logged in is asked for again', async () => {
+  const e = await (await openTab()).edit();
+  e.set(true, 'a', 'mine');
+  assert.equal(await e.desk.flush(), true);
+  const { answer, free } = once();
+  calls = [];
+  const pressed = assert.rejects(e.desk.goLive(apiPublish), /not logged in/);
+  await settle();
+  cookie = OTHER_ANN;
+  loggedInElsewhere('in');
+  answer();
+  await pressed;
+  free();
+  assert.deepEqual(sentTo(), []);
+});
+
+test('an editor opened before the account id is known works only for the account whose draft it read', async () => {
+  for (const who of [ANN, OTHER_ANN]) {
+    disk.clear();
+    draft = null;
+    live = doc('a');
+    const tab = await openTab();
+    loggedInElsewhere('in');
+    const free = askedWho(() => new Promise(() => undefined));
+    const e = await tab.edit();
+    free();
+    e.set(false, 'a', 'mine');
+    cookie = who;
+    if (who !== ANN) theirsOnServer();
+    age = who === ANN ? null : 60_000;
+    calls = [];
+    await pressPublish(e.desk);
+    e.close();
+    await settle();
+    assert.deepEqual([idsOf(draft), idsOf(live)], who === ANN ? [null, ['a', 'mine']] : [['a', 'theirs'], ['a']], who.id);
+  }
+});
+
+test('discard, a preset and a read never touch another account that has the name now', async () => {
+  const e = await (await openTab()).edit();
+  e.set(true, 'a', 'mine');
+  assert.equal(await e.desk.flush(), true);
+  const now = await e.desk.readLive();
+  cookie = OTHER_ANN;
+  theirsOnServer();
+  age = 60_000;
+  calls = [];
+  await assert.rejects(e.desk.readLive(), /not logged in/);
+  e.desk.remember(true);
+  e.desk.edit(now.page.blocks, 16, true, now);
+  await wait(10);
+  await settle();
+  assert.deepEqual([puts().length, idsOf(draft)], [0, ['a', 'theirs']]);
+  let sent = false;
+  await assert.rejects(e.desk.asOwner(async () => (sent = true)), /not logged in/);
+  assert.equal(sent, false);
+});
+
+test('an edit the device could not store does not wait for who is logged in when the page ends', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  loggedInElsewhere('in');
+  const free = askedWho(() => new Promise(() => undefined));
+  full = true;
+  e.set(false, 'a', 'mine');
+  await tab.hide();
+  free();
+  full = false;
+  assert.deepEqual(idsOf(draft), ['a', 'mine']);
+});
+
+test('once the page knows of another account nothing is sent from the editor of the one before', async () => {
+  for (const known of [true, false]) {
+    disk.clear();
+    draft = null;
+    const tab = await openTab();
+    if (!known) loggedInElsewhere('in');
+    const free = known ? () => undefined : askedWho(() => new Promise(() => undefined));
+    const e = await tab.edit();
+    free();
+    cookie = OTHER_ANN;
+    await tab.auth.reloadMe();
+    calls = [];
+    e.set(false, 'a', 'mine');
+    assert.equal(await e.desk.flush(), false);
+    e.close();
+    await tab.hide();
+    assert.deepEqual([sentTo(), draft], [[], null], String(known));
+  }
+});
+
+test('a late answer about who is logged in does not send a publish once the page knows of a log out', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  e.set(true, 'a', 'mine');
+  assert.equal(await e.desk.flush(), true);
+  const { answer, free } = once();
+  calls = [];
+  const pressed = assert.rejects(e.desk.goLive(apiPublish), /not logged in/);
+  await settle();
+  tab.auth.forgetMe();
+  answer();
+  await pressed;
+  free();
+  assert.deepEqual(sentTo(), []);
+});
+
+test('a preset holds the page of the press, not what is typed while it asks who is logged in', async () => {
+  const e = await (await openTab()).edit();
+  e.set(true, 'a', 'pressed');
+  assert.equal(await e.desk.flush(), true);
+  const text = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutEditor.tsx'), 'utf8');
+  const source = text.match(/ {2}const savePreset = [\s\S]*?\n {2}\};/)![0].replace('(i: number)', '(i)');
+  const got: string[][] = [];
+  const world = {
+    desk: e.desk,
+    api: { saveAboutPreset: async (_name: string, _slot: number, blocks: AboutBlock[]) => void got.push(blocks.map((b) => b.id)) },
+    name: 'ann',
+    latest: e.desk.latest,
+    latestCols: e.desk.latestCols,
+    wireBlock: (b: AboutBlock) => b,
+    keptPcols: 3,
+    setPresets: () => undefined,
+    setPresetError: () => undefined,
+    PRESET_NOT_SAVED: ''
+  };
+  const press = new Function(...Object.keys(world), `${source}; return savePreset;`)(...Object.values(world)) as (i: number) => void;
+  const { answer, free } = once();
+  press(0);
+  await settle();
+  e.set(false, 'a', 'later');
+  answer();
+  await settle();
+  free();
+  assert.deepEqual(got, [['a', 'pressed']]);
+  e.close();
+  await settle();
+});
+
+test('without room on the device a publish that a newer save overtook does not go over it', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  e.set(true, 'a', 'one');
+  assert.equal(await e.desk.flush(), true);
+  stalled = [];
+  const pressed = assert.rejects(e.desk.goLive(apiPublish), /the draft changed since/);
+  await settle();
+  full = true;
+  e.set(false, 'a', 'one', 'two');
+  await tab.hide();
+  const go = stalled;
+  stalled = null;
+  go.forEach((run) => run());
+  await pressed;
+  await settle();
+  full = false;
+  assert.deepEqual([idsOf(draft), idsOf(live)], [['a', 'one', 'two'], ['a']]);
+});
+
+test('after a publish that asked who is logged in a hidden page sends its newest edit ahead again', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  e.set(true, 'a', 'one');
+  assert.equal(await e.desk.flush(), true);
+  await e.desk.goLive(apiPublish);
+  held = [];
+  e.set(true, 'a', 'one', 'two');
+  await wait(5);
+  e.set(false, 'a', 'one', 'two', 'three');
+  calls = [];
+  await tab.hide();
+  assert.deepEqual(puts().map((c) => c.blocks), [['a', 'one', 'two', 'three']]);
+  const go = held;
+  held = null;
+  go.forEach((run) => run());
+  await settle();
+});
+
 test('a publish is refused when the draft is no longer the one shown, and a press on retry saves it', async () => {
   const e = await (await openTab()).edit();
   e.set(true, 'a', 'mine');

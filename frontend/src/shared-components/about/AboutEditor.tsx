@@ -546,14 +546,16 @@ export function AboutEditor({
     keepSel(next.blocks);
   };
   const savePreset = (i: number) => {
-    api
-      .saveAboutPreset(name, i + 1, latest.current.map(wireBlock), latestCols.current, keptPcols)
+    const blocks = latest.current.map(wireBlock);
+    const { current } = latestCols;
+    desk
+      .asOwner(() => api.saveAboutPreset(name, i + 1, blocks, current, keptPcols))
       .then(setPresets)
       .catch(() => setPresetError(PRESET_NOT_SAVED));
   };
   const clearPreset = (i: number) => {
-    api
-      .clearAboutPreset(name, i + 1)
+    desk
+      .asOwner(() => api.clearAboutPreset(name, i + 1))
       .then(setPresets)
       .catch(() => setPresetError(PRESET_NOT_CLEARED));
   };
@@ -608,11 +610,15 @@ export function AboutEditor({
       if (dropped()) return null;
       const saved = await uploads.run(`${id}:file`, preview, (onProgress) =>
         carry(async (seen) =>
-          api.saveAboutFile(name, kind, video ? file : await fitPicture(file, ABOUT_PICTURE_MAX), (sent) => {
-            seen();
-            onProgress(sent);
-          })
-        )
+{
+          const fitted = video ? file : await fitPicture(file, ABOUT_PICTURE_MAX);
+          return desk.asOwner(() =>
+            api.saveAboutFile(name, kind, fitted, (sent) => {
+              seen();
+              onProgress(sent);
+            })
+          );
+        })
       );
       return saved && { file: saved.id, video };
     });

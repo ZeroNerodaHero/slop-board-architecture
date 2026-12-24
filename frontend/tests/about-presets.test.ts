@@ -124,7 +124,7 @@ test('the editor wires reset, presets and the split publish', () => {
   assert.match(ed, /desk\.step\(way\)/);
   assert.match(ed, /const removeAll = \(\) => \{[\s\S]*?record\(\);\s*apply\(\[\]\);/);
   assert.match(ed, /const loadPreset = [\s\S]*?presetSnap\(slot\);[\s\S]*?record\(\);\s*apply\(next\.blocks, next\.cols\);/);
-  assert.match(ed, /saveAboutPreset\(name, i \+ 1, latest\.current\.map\(wireBlock\), latestCols\.current, keptPcols\)/);
+  assert.match(ed, /const blocks = latest\.current\.map\(wireBlock\);\s*const \{ current \} = latestCols;\s*desk\s*\.asOwner\(\(\) => api\.saveAboutPreset\(name, i \+ 1, blocks, current, keptPcols\)\)/);
   assert.match(ed, /<SplitPublish\s+id="about-save-preset"/);
   assert.match(ed, /onDiscard=\{\(\) => setAsking\(true\)\}/);
   const settings = src('shared-components/about/AboutSettings.tsx');

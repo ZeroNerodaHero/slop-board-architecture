@@ -24,6 +24,10 @@ export function isWriterChanged(data: unknown): boolean {
   return !!data && typeof data === 'object' && 'code' in data && data.code === 'post_as_changed';
 }
 
+export function tellWriterChanged(): void {
+  for (const run of askWho) run();
+}
+
 export function writerChanged(data: unknown): void {
-  if (isWriterChanged(data)) for (const run of askWho) run();
+  if (isWriterChanged(data)) tellWriterChanged();
 }

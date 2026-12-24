@@ -220,6 +220,7 @@ AbortSignal.timeout = (ms) => {
 };
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const { pathname } = new URL(String(input instanceof Request ? input.url : input), 'http://localhost/');
+  if (pathname === '/api/me') return Response.json({ id: 'id-ann', name: 'ann' });
   if (init?.method === 'PUT') {
     const sent = JSON.parse(String(init.body)) as { blocks: AboutBlock[]; stamp: string };
     saves.push(sent.blocks[0]!.md!);
