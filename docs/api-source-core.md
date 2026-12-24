@@ -685,6 +685,10 @@ a restart would lose it. See docs/debugging.md, "health".
 
 `pub`: The newest deploy: its release and when. None on a box no deploy.sh run has finished on.
 
+`struct Latest`: The newest deploy this process has read. `within` reads it again, waits for that at most `limit` and
+gives the last one read when there is no answer yet. One read at a time: a slow one goes on after the limit and the next
+caller waits for it, so slow reads never pile up in postgres.
+
 `pub`: `api release <version> [commit]`: one more row. The version is `v<n>`, or `v<n>+<commit>`
 for a tree past the last tag (deploy.sh says which); any short printable word is taken. The waiting
 migrations are applied first (api/migrations/README.md).

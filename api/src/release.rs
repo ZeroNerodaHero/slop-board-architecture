@@ -1,4 +1,7 @@
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -19,6 +22,31 @@ pub(crate) type Current = Option<(String, DateTime<Utc>)>;
 
 pub(crate) async fn current<'a>(db: impl sqlx::PgExecutor<'a>) -> Result<Current, sqlx::Error> {
     sqlx::query_as("SELECT release, deployed_at FROM deploys ORDER BY id DESC LIMIT 1").fetch_optional(db).await
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Latest {
+    known: Arc<Mutex<Current>>,
+    turn: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Latest {
+    pub(crate) async fn within(&self, limit: Duration, ask: impl Future<Output = Result<Current, sqlx::Error>> + Send + 'static) -> Current {
+        let read = async {
+            let turn = self.turn.clone().lock_owned().await;
+            let known = self.known.clone();
+            let _ = tokio::spawn(async move {
+                let _turn = turn;
+                match ask.await {
+                    Ok(newest) => *known.lock().unwrap_or_else(|e| e.into_inner()) = newest,
+                    Err(e) => log::warn!("the release could not be read, health gives the last one: {e}"),
+                }
+            })
+            .await;
+        };
+        let _ = tokio::time::timeout(limit, read).await;
+        self.known.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
 }
 
 pub(crate) fn clean(v: &str, max: usize) -> String {

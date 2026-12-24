@@ -1381,6 +1381,10 @@ everything else, not axum's plain-text page.
 `const HEALTH_PART`: The debug db, the dropped reports and the emote count get this long in /api/health,
 less than fleet's 1.5s for a whole answer. The bucket has its own limit (s3.rs `HEALTH_PROBE`).
 
+`const RELEASE_PART`: What /api/health waits for the release deployed. After that it gives the last one read.
+
+`async fn ask_postgres`: One question on a connection of `health_db`, `LONGEST_STATEMENT` at most.
+
 `async fn health`: 200 when postgres and redis answer, 503 otherwise. The rest of the body is for
 a monitor: the release deployed (`version`, release.rs) and when, the bucket reachable,
 the uptime (it goes backwards after a restart), the build, reports the limits dropped,
