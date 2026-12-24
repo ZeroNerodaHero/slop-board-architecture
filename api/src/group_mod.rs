@@ -1452,20 +1452,21 @@ async fn members_of(db: &sqlx::PgPool, group: &str, order: &str, page: Option<&P
     members_where(db, group, order, page, None).await
 }
 
-async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option<&Page>, only: Option<&str>) -> Result<(Vec<Value>, Option<String>), sqlx::Error> {
-    let after = page.and_then(|p| p.after.as_ref());
-    #[allow(clippy::type_complexity)]
-    let mut rows: Vec<(String, bool, Option<i64>, i64, Option<i64>, i64, bool)> = sqlx::query_as(concat!(
-        "SELECT x.name, x.owner, x.avatar, x.joined, x.timeout, x.j, ",
-        crate::about_blocks::has_page_sql!("x"),
-        " FROM (
+macro_rules! member_rows_sql {
+    ($columns:expr, $more:literal, $only:literal) => {
+        concat!(
+            "SELECT x.name, x.owner, x.avatar, x.joined, x.timeout, x.j",
+            $columns,
+            " FROM (
              SELECT u.name, m.owner, (EXTRACT(EPOCH FROM u.avatar_at))::bigint AS avatar, (EXTRACT(EPOCH FROM m.joined_at))::bigint AS joined,
                     (SELECT (EXTRACT(EPOCH FROM t.until))::bigint FROM timeouts t WHERE t.group_name = m.group_name AND t.user_id = m.user_id AND t.until > now()) AS timeout,
-                    (EXTRACT(EPOCH FROM m.joined_at) * 1000000)::bigint AS j,
-                    u.password_hash, u.about_published, u.socials
-             FROM memberships m JOIN users u ON u.id = m.user_id
+                    (EXTRACT(EPOCH FROM m.joined_at) * 1000000)::bigint AS j",
+            $more,
+            " FROM memberships m JOIN users u ON u.id = m.user_id
              WHERE m.group_name = $1
-               AND ($9::text IS NULL OR u.name = $9)
+               AND ($9::text IS NULL OR ",
+            $only,
+            ")
                AND ($7::text IS NULL OR u.name ILIKE $7 OR EXISTS (
                     SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
                     WHERE rm.user_id = m.user_id AND r.group_name = m.group_name AND r.name ILIKE $7))
@@ -1478,19 +1479,45 @@ async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option
                   CASE WHEN $2 = 'newest' THEN j END DESC,
                   CASE WHEN $2 = 'oldest' THEN j END ASC,
                   name
-         LIMIT $8",
-    ))
-    .bind(group)
-    .bind(order)
-    .bind(after.is_some())
-    .bind(after.is_some_and(|c| c.owner))
-    .bind(after.map_or(0, |c| c.joined))
-    .bind(after.map_or("", |c| c.name.as_str()))
-    .bind(page.and_then(|p| p.q.as_deref()).map(like_pattern))
-    .bind(page.map_or(i64::MAX, |p| p.limit + 1))
-    .bind(only)
-    .fetch_all(db)
-    .await?;
+         LIMIT $8"
+        )
+    };
+}
+
+const MEMBERS_PAGE: &str = concat!(
+    "SELECT x.name, x.owner, x.avatar, x.joined, x.timeout, x.j, ",
+    crate::about_blocks::has_page_sql!("u"),
+    " FROM (",
+    member_rows_sql!("", "", "u.name = $9"),
+    ") x JOIN users u ON u.name = x.name
+     ORDER BY x.owner DESC,
+              CASE WHEN $2 = 'newest' THEN x.j END DESC,
+              CASE WHEN $2 = 'oldest' THEN x.j END ASC,
+              x.name",
+);
+
+const MEMBERS_ALL: &str = member_rows_sql!(
+    concat!(", ", crate::about_blocks::has_page_sql!("x")),
+    ", u.password_hash, u.about_published, u.socials",
+    "m.user_id = (SELECT id FROM users WHERE name = $9)"
+);
+
+async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option<&Page>, only: Option<&str>) -> Result<(Vec<Value>, Option<String>), sqlx::Error> {
+    let after = page.and_then(|p| p.after.as_ref());
+    let sql = if page.is_some() { MEMBERS_PAGE } else { MEMBERS_ALL };
+    #[allow(clippy::type_complexity)]
+    let mut rows: Vec<(String, bool, Option<i64>, i64, Option<i64>, i64, bool)> = sqlx::query_as(sql)
+        .bind(group)
+        .bind(order)
+        .bind(after.is_some())
+        .bind(after.is_some_and(|c| c.owner))
+        .bind(after.map_or(0, |c| c.joined))
+        .bind(after.map_or("", |c| c.name.as_str()))
+        .bind(page.and_then(|p| p.q.as_deref()).map(like_pattern))
+        .bind(page.map_or(i64::MAX, |p| p.limit + 1))
+        .bind(only)
+        .fetch_all(db)
+        .await?;
     let next = match page {
         Some(p) if rows.len() as i64 > p.limit => {
             rows.truncate(p.limit as usize);
@@ -2516,6 +2543,59 @@ mod tests {
         let still = crate::pictures::tests::gif(&[[255, 0, 0]], 64, 64);
         assert_eq!(picked(Ok(Bytes::from(still)), MAX_ICON, fit, MAX_STORED_ANIMATED_ICON_BYTES).err().unwrap().0, StatusCode::BAD_REQUEST);
         assert_eq!(picked(Ok(Bytes::from(vec![0xff; MAX_ICON + 1])), MAX_ICON, fit, MAX_STORED_ANIMATED_ICON_BYTES).err().unwrap().0, StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn pages_of_members_say_the_same_as_the_whole_list() {
+        let db = crate::auth::tests::test_db().await;
+        let run = std::process::id();
+        let group = format!("pg{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'PG', '#ffffff')").bind(&group).execute(&db).await.unwrap();
+        let mut ids = Vec::new();
+        for n in 0..9_i64 {
+            let name = format!("pg{run}-{n}");
+            let id = crate::auth::tests::row(&db, &name, (n != 4).then_some("h")).await;
+            let page = match n % 3 {
+                0 => json!({ "cols": 16, "blocks": [{ "kind": "text", "md": "hi" }] }),
+                1 => json!({ "cols": 16, "blocks": [{ "kind": "text", "md": "word ".repeat(900) }] }),
+                _ => json!({ "cols": 16, "blocks": [] }),
+            };
+            sqlx::query("UPDATE users SET about_published = $2 WHERE id = $1").bind(id).bind(page).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, joined_at, owner) VALUES ($1, $2, $3, now() - $4 * interval '1 minute', $5)")
+                .bind(&name)
+                .bind(&group)
+                .bind(id)
+                .bind((n * 5 % 9 / 2) as f64)
+                .bind(n == 7)
+                .execute(&db)
+                .await
+                .unwrap();
+            ids.push(id);
+        }
+        for order in ["name", "newest", "oldest"] {
+            let (whole, _) = members_of(&db, &group, order, None).await.unwrap();
+            assert_eq!(whole.len(), 9, "{order}");
+            assert_eq!(whole[0]["name"], format!("pg{run}-7"), "{order}: the owner first");
+            for member in &whole {
+                let n: i64 = member["name"].as_str().unwrap().rsplit('-').next().unwrap().parse().unwrap();
+                assert_eq!(member["has_page"], n % 3 != 2 && n != 4, "{order}: {member}");
+                let (one, _) = members_where(&db, &group, "name", None, member["name"].as_str()).await.unwrap();
+                assert_eq!(&one, std::slice::from_ref(member), "{order}");
+            }
+            let mut paged = Vec::new();
+            let mut after = None;
+            loop {
+                let page = Page { limit: 2, after: after.take(), q: None };
+                let (rows, next) = members_of(&db, &group, order, Some(&page)).await.unwrap();
+                paged.extend(rows);
+                let Some(next) = next else { break };
+                after = Some(Cursor::read(&next).unwrap_or_else(|_| panic!("a cursor")));
+            }
+            assert_eq!(paged, whole, "{order}");
+        }
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&ids).execute(&db).await.unwrap();
     }
 
     #[tokio::test]
