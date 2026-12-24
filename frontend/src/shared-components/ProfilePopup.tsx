@@ -41,7 +41,7 @@ export function ProfilePopup() {
   return target ? <ProfileDialog key={target.name} target={target} /> : null;
 }
 
-export function useProfileCard(name: string) {
+export function useProfileCard(name: string, on = true) {
   const [failed, setFailed] = useState(false);
   const card = useAtomValue(peeksAtom)[name]?.card;
   const gone = useAtomValue(goneNamesAtom)[name] === true;
@@ -50,7 +50,7 @@ export function useProfileCard(name: string) {
   const [trusted, setTrusted] = useState(() => wantsPresence(name));
 
   useEffect(() => {
-    if (failed) return;
+    if (failed || !on) return;
     let left = false;
     void loadPeek(name).then(() => {
       if (!left && store.get(peeksForgottenAtom) === forgotten && !store.get(peeksAtom)[name] && !store.get(goneNamesAtom)[name]) setFailed(true);
@@ -58,9 +58,9 @@ export function useProfileCard(name: string) {
     return () => {
       left = true;
     };
-  }, [name, failed, forgotten]);
+  }, [name, failed, forgotten, on]);
 
-  useTopic(`presence:${name}`);
+  useTopic(on ? `presence:${name}` : null);
   useEffect(
     () =>
       onEvents((event) => {

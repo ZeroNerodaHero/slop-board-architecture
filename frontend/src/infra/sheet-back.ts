@@ -1,8 +1,15 @@
 const KEY = 'mobileSheet';
 
-const stack: { dismiss: () => void }[] = [];
+interface Hold {
+  dismiss: () => void;
+  nth?: number;
+}
+
+const stack: Hold[] = [];
+let opened = 0;
 let listening = false;
 let leaving = false;
+let closing = false;
 
 const marked = () => Boolean((window.history.state as Record<string, unknown> | null)?.[KEY]);
 
@@ -11,6 +18,8 @@ function mark() {
 }
 
 function onPop() {
+  const closed = closing;
+  closing = false;
   if (leaving) {
     if (marked()) return;
     leaving = false;
@@ -21,6 +30,7 @@ function onPop() {
     if (stack.length === 0) window.history.back();
     return;
   }
+  if (closed && stack.length > 0) return mark();
   const top = stack.pop();
   if (!top) return;
   top.dismiss();
@@ -44,9 +54,13 @@ export function installSheetBack() {
   window.history.back();
 }
 
-export function holdBack(entry: { dismiss: () => void }): () => void {
+export const nextSheet = () => ++opened;
+
+export function holdBack(entry: Hold): () => void {
   listen();
-  stack.push(entry);
+  const nth = (entry.nth ??= nextSheet());
+  const above = stack.findIndex((other) => (other.nth ?? 0) > nth);
+  stack.splice(above < 0 ? stack.length : above, 0, entry);
   mark();
   return () => {
     const at = stack.indexOf(entry);
@@ -54,7 +68,9 @@ export function holdBack(entry: { dismiss: () => void }): () => void {
     stack.splice(at, 1);
     if (stack.length > 0) return;
     window.setTimeout(() => {
-      if (stack.length === 0 && !leaving && marked()) window.history.back();
+      if (stack.length > 0 || leaving || closing || !marked()) return;
+      closing = true;
+      window.history.back();
     }, 0);
   };
 }

@@ -53,11 +53,11 @@ function usePage(name: string) {
   return { load, retry, published };
 }
 
-function PhoneBody({ name, mine, editing, page, children }: { name: string; mine: boolean; editing: boolean; page: AboutPage; children: ReactNode }) {
-  const peek = useProfileCard(name);
-  if (!peek.card && !peek.failed && !peek.gone && !editing) return <PhoneProfileLoading />;
+function PageBody({ phone, name, mine, editing, page, children }: { phone: boolean; name: string; mine: boolean; editing: boolean; page: AboutPage; children: ReactNode }) {
+  const peek = useProfileCard(name, phone);
+  if (phone && !peek.card && !peek.failed && !peek.gone && !editing) return <PhoneProfileLoading />;
   return (
-    <PhoneProfile name={name} mine={mine} editing={editing} peek={peek} joined={page.joined} followers={page.followers}>
+    <PhoneProfile phone={phone} name={name} mine={mine} editing={editing} peek={peek} joined={page.joined} followers={page.followers}>
       {children}
     </PhoneProfile>
   );
@@ -179,28 +179,22 @@ function Body({ name }: { name: string }) {
               ))}
             </div>
           )}
-          {load.kind === 'page' &&
-            me !== undefined &&
-            (mobile ? (
-              <PhoneBody key={String(mine)} name={name} mine={mine} editing={editing && mine} page={load.page}>
-                <AboutBar value={bar}>
-                  <Loaded
-                    name={name}
-                    page={mine ? load.page : withoutSocials(load.page)}
-                    mine={mine}
-                    editing={editing && mine}
-                    setEditing={setEditing}
-                    setPending={setPending}
-                    onPage={published}
-                    held={held}
-                  />
-                </AboutBar>
-              </PhoneBody>
-            ) : (
-              <AboutBar key={String(mine)} value={bar}>
-                <Loaded name={name} page={load.page} mine={mine} editing={editing && mine} setEditing={setEditing} setPending={setPending} onPage={published} held={held} />
-              </AboutBar>
-            ))}
+          {load.kind === 'page' && me !== undefined && (
+            <AboutBar key={String(mine)} value={bar}>
+              <PageBody phone={mobile} name={name} mine={mine} editing={editing && mine} page={load.page}>
+                <Loaded
+                  name={name}
+                  page={mine || !mobile ? load.page : withoutSocials(load.page)}
+                  mine={mine}
+                  editing={editing && mine}
+                  setEditing={setEditing}
+                  setPending={setPending}
+                  onPage={published}
+                  held={held}
+                />
+              </PageBody>
+            </AboutBar>
+          )}
           {load.kind === 'gone' && <NoSuchUser id="profile-gone" />}
           {load.kind === 'failed' && (
             <div className="flex flex-col items-center gap-3 py-16 text-center">
