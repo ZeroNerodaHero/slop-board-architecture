@@ -558,14 +558,23 @@ export function sizeIn(b: Pick<Rect, 'w' | 'h'>, from: number, to: number, round
 
 type Across = Map<string, { col: number; w: number; apart?: boolean }>;
 const NARROWEST = 0.8;
-export type Rows = 'readable' | 'tight' | 'loose';
+export type Rows = 'titled' | 'readable' | 'tight' | 'loose';
 const NEEDS_WIDTH: ReadonlySet<string | undefined> = new Set<BlockKind>(['heading', 'schedule']);
-const leastWide = (cells: number, kind: string | undefined, to: number) => {
+type Worded = Rect & { id: string } & Partial<Pick<AboutBlock, 'kind' | 'fill' | 'title' | 'file' | 'bg'>>;
+const TITLE_PX = { letter: 19, i: 11, wide: 26, sides: 38 };
+const NARROW_CELL_PX = 72;
+const letterPx = (letter: string) => (letter === 'I' ? TITLE_PX.i : /[MW]|[^\u0020-\u024f]/.test(letter) ? TITLE_PX.wide : TITLE_PX.letter);
+const titleWide = ({ kind, fill, title, file, bg }: Worded, to: number) => {
+  if (kind !== 'panel' || !title || !(file || (fill === 'image' && bg))) return 0;
+  const longest = Math.max(...title.toUpperCase().split(/\s+/).map((word) => [...word].reduce((sum, letter) => sum + letterPx(letter), 0)));
+  return Math.ceil(((longest + TITLE_PX.sides) * to) / (NARROW_CELL_PX * GRID_PRESETS.small));
+};
+const leastWide = (b: Worded, cells: number, to: number, rows: Rows) => {
   const least = cells < 1.5 ? 1 : Math.max(2, Math.min(Math.floor(cells), Math.ceil(cells * 0.7)));
-  return NEEDS_WIDTH.has(kind) ? Math.max(least, Math.min(Math.round(cells), to / 2)) : least;
+  return NEEDS_WIDTH.has(b.kind) ? Math.max(least, Math.min(Math.round(cells), to / 2)) : Math.max(least, Math.min(Math.ceil(cells), rows === 'titled' ? titleWide(b, to) : 0));
 };
 
-export function across(blocks: readonly (Rect & { id: string; kind?: string })[], from: number, to: number, round = NEAREST, rows: Rows = 'readable'): Across {
+export function across(blocks: readonly Worded[], from: number, to: number, round = NEAREST, rows: Rows = 'readable'): Across {
   const k = to / from;
   const at = (col: number) => Math.round((col - 1) * k);
   if (rows === 'loose')
@@ -579,7 +588,7 @@ export function across(blocks: readonly (Rect & { id: string; kind?: string })[]
   const all = [...blocks]
     .sort((a, b) => a.col - b.col)
     .map((b) => {
-      const least = rows === 'tight' ? 1 : leastWide(b.w * k, b.kind, to);
+      const least = rows === 'tight' ? 1 : leastWide(b, b.w * k, to, rows);
       const w = Math.max(least, sizeIn(b, from, to, round).w);
       return { id: b.id, row: b.row, end: b.row + b.h, col: b.col, edge: b.col + b.w, w, wide: w, least, picture: pictures.some((p) => p.col === b.col && p.w === b.w), start: 0, left: 0, right: 0 };
     });
