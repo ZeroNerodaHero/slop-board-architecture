@@ -3,9 +3,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { LINE_TURNS, RUN_TURNS, tangled } from '../src/shared-components/about/directions.ts';
+import { loadOf, RUN_TURNS, tangled as over, TEXT_TURNS } from '../src/shared-components/about/directions.ts';
 
 const src = (file: string) => readFileSync(join(import.meta.dirname, '../src/shared-components/about', file), 'utf8');
+const tangled = (...lines: string[]) => over(lines.map(loadOf)).length > 0;
 const fill = (unit: string, n = 9_900) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
 
 test('text that switches direction at every letter is tangled, whatever makes it switch', () => {
@@ -50,8 +51,14 @@ test('text people write is not tangled, however long', () => {
 test('the bounds are where they say', () => {
   assert.equal(tangled(fill('אa', RUN_TURNS + 1)), false);
   assert.equal(tangled(fill('אa', RUN_TURNS + 2)), true);
-  assert.equal(tangled('אa '.repeat(LINE_TURNS)), false);
-  assert.equal(tangled('אa '.repeat(LINE_TURNS + 1)), true);
+  assert.equal(tangled('אa '.repeat(TEXT_TURNS)), false);
+  assert.equal(tangled('אa '.repeat(TEXT_TURNS + 1)), true);
+});
+
+test('many short paragraphs add up, and the worst ones go first', () => {
+  assert.equal(tangled(...Array<string>(500).fill(fill('אa', 17))), true);
+  assert.deepEqual(over(['שלום ב-5', fill('אa'), 'hello עולם'].map(loadOf)), [1]);
+  assert.deepEqual(over(['שלום ב-5', 'אa '.repeat(TEXT_TURNS), 'hello עולם'].map(loadOf)), [1]);
 });
 
 test('a text box that is being edited is left alone', () => {

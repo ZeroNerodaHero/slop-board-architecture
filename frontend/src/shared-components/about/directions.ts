@@ -12,13 +12,13 @@ const NUMBER =
   /[0-9\u00b2\u00b3\u00b9\u2070\u2074-\u2079\u2080-\u2089\u2488-\u249b\uff10-\uff19\u{102e1}-\u{102fb}\u{1d7ce}-\u{1d7ff}\u{1f100}-\u{1f10a}\u{1fbf0}-\u{1fbf9}]/u;
 const SIGN_LETTER =
   /[\p{L}\p{Mc}\p{Nl}\u2336-\u237a\u2395\u249c-\u24e9\u26ac\u2800-\u28ff\u{1f110}-\u{1f12e}\u{1f130}-\u{1f169}\u{1f170}-\u{1f1ac}\u{1f1e6}-\u{1f202}\u{1f210}-\u{1f23b}\u{1f240}-\u{1f248}\u{1f250}\u{1f251}]/u;
-const SIGN = /[\u0000-\u0385\u2000-\u2bff\u2e00-\u303f\ufe00-\ufe6f\uff00-\uffff\u{1f000}-\u{1fbff}]/u;
+const SIGN = /[ -\u02ff\u0370-\u0385\u2000-\u2bff\u2e00-\u303f\ufe10-\ufe6f\uff00-\uffff\u{1f000}-\u{1fbff}]/u;
 const BLOCKS = 'p,div,li,ul,ol,h2,h3,blockquote';
 
 export const RUN_MOST = 2_000;
 export const RUN_TURNS = 16;
-export const LINE_TURNS = 600;
-export const LINE_MOST = 10_000;
+export const TEXT_TURNS = 600;
+export const TEXT_MOST = 5_000;
 
 type Side = '' | 'left' | 'right' | 'number' | 'mark';
 
@@ -31,23 +31,25 @@ function sideOf(c: string, last: Side): Side {
   return 'left';
 }
 
-export function tangled(line: string): boolean {
-  if (!MIXES.test(line)) return false;
+type Load = { turns: number; cost: number };
+
+export function loadOf(line: string): Load {
+  const load = { turns: 0, cost: 0 };
+  if (!MIXES.test(line)) return load;
   let last: Side = '';
   let before = '';
   let letters = 0;
   let turns = 0;
-  let lineTurns = 0;
-  let lineCost = 0;
+  const end = () => {
+    load.turns += turns;
+    load.cost += turns * letters;
+    last = '';
+    letters = 0;
+    turns = 0;
+  };
   for (const c of line) {
     const space = SPACE.test(c);
-    if (space || (TILE.test(c) && PLAIN.test(before)) || (TILE.test(before) && PLAIN.test(c))) {
-      lineTurns += turns;
-      lineCost += turns * letters;
-      last = '';
-      letters = 0;
-      turns = 0;
-    }
+    if (space || (TILE.test(c) && PLAIN.test(before)) || (TILE.test(before) && PLAIN.test(c))) end();
     before = c;
     if (space) continue;
     letters += 1;
@@ -56,24 +58,40 @@ export function tangled(line: string): boolean {
       if (last !== '' && (side !== last || side === 'mark')) turns += 1;
       last = side;
     }
-    const cost = turns * letters;
-    if (turns > RUN_TURNS || cost > RUN_MOST || lineTurns + turns > LINE_TURNS || lineCost + cost > LINE_MOST) return true;
+    if (turns > RUN_TURNS || turns * letters > RUN_MOST) return { turns: Infinity, cost: Infinity };
   }
-  return false;
+  end();
+  return load;
+}
+
+export function tangled(loads: readonly Load[]): number[] {
+  const share = ({ turns, cost }: Load) => Math.max(turns / TEXT_TURNS, cost / TEXT_MOST);
+  const order = loads.map((_, i) => i).sort((a, b) => share(loads[a]!) - share(loads[b]!));
+  let turns = 0;
+  let cost = 0;
+  const kept = order.findIndex((i) => {
+    turns += loads[i]!.turns;
+    cost += loads[i]!.cost;
+    return turns > TEXT_TURNS || cost > TEXT_MOST;
+  });
+  return kept < 0 ? [] : order.slice(kept);
 }
 
 export function untangle(root: Element): void {
   if (!MIXES.test(root.textContent ?? '')) return;
-  const found = new Set<Element>();
-  const line = { block: root, text: '' };
+  const loads = new Map<Element, Load>();
+  let owner = root;
+  let line = '';
   const end = (next: Element) => {
-    if (tangled(line.text)) found.add(line.block);
-    line.block = next;
-    line.text = '';
+    const { turns, cost } = loadOf(line);
+    const sum = loads.get(owner);
+    if (turns) loads.set(owner, { turns: turns + (sum?.turns ?? 0), cost: cost + (sum?.cost ?? 0) });
+    owner = next;
+    line = '';
   };
   const walk = (el: Element, block: Element) => {
     for (const node of el.childNodes) {
-      if (node.nodeType === Node.TEXT_NODE) line.text += node.textContent ?? '';
+      if (node.nodeType === Node.TEXT_NODE) line += node.textContent ?? '';
       else if (node instanceof Element) {
         if (node.matches(BLOCKS)) {
           end(node);
@@ -86,7 +104,9 @@ export function untangle(root: Element): void {
   };
   walk(root, root);
   end(root);
-  for (const block of found) {
+  const blocks = [...loads.keys()];
+  for (const i of tangled([...loads.values()])) {
+    const block = blocks[i]!;
     block.setAttribute('data-typed', '');
     const texts = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
     for (let text = texts.nextNode(); text; text = texts.nextNode()) text.nodeValue = (text.nodeValue ?? '').replace(MARKS, '');
