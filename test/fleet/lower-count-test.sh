@@ -26,6 +26,8 @@ def container(name):
     return f"{svc}-node9-{i}" if i.isdigit() else f"{name}-node9"
 def service(c):
     return c.replace("-node9", "")
+def dead(name):
+    return os.path.exists(os.path.join(state, "dead-" + name))
 def say(line):
     with open(os.path.join(state, "log"), "a") as f:
         f.write(line + "\n")
@@ -43,14 +45,20 @@ elif args[0] == "compose" and "up" in args:
     for name in [a for a in args[args.index("--no-build") + 1:] if not a.startswith("-")]:
         with open(os.path.join(state, "up", name), "w") as f:
             f.write(os.environ["TAG"])
+        if dead(name):
+            os.unlink(os.path.join(state, "dead-" + name))
+            say(f"started {name}")
 elif args[0] == "compose" and "ps" in args:
-    rows = [json.dumps({"Service": name.split("_")[-1], "Name": container(name), "State": "running", "Health": "healthy"}) for name in names()]
+    rows = [json.dumps({"Service": name.split("_")[-1], "Name": container(name), "State": "exited" if dead(name) else "running", "Health": "" if dead(name) else "healthy"}) for name in names()]
     path = os.path.join(state, "listings")
     left = open(path).read().split() if os.path.exists(path) else []
     if left:
         with open(path, "w") as f:
             f.write(" ".join(left if left[0].startswith("always-") else left[1:]))
     how = left[0].replace("always-", "") if left else "good"
+    if how.startswith("dies-"):
+        open(os.path.join(state, "dead-" + how[5:]), "w").close()
+        how = "fails"
     if how != "good":
         say(f"listing {how}")
     if how == "fails":
@@ -83,8 +91,12 @@ elif args[0] == "compose" and "--no-interpolate" in args:
     print(open(os.path.join(state, "config.json")).read())
 elif args[0] == "image":
     print("sha256:" + os.environ["TAG"])
+elif args[0] == "inspect" and os.path.exists(os.path.join(state, "inspect-fails")):
+    sys.exit("Error: timeout")
 elif args[0] == "inspect" and "State.Status" in args[2]:
-    print("running 0")
+    with open(os.path.join(state, "asked"), "a") as f:
+        f.write(service(args[-1]) + "\n")
+    print("exited 0" if dead(service(args[-1])) else "running 0")
 elif args[0] == "inspect":
     with open(os.path.join(state, "up", service(args[-1]))) as f:
         image = f.read()
@@ -101,7 +113,7 @@ if how == "fails":
 first, block = {"api": 4000, "chat": 4100, "events": 4101}, {"api": 4010, "chat": 4020, "events": 4030}
 for name in sorted(os.listdir(os.path.join(state, "up"))) if how != "nothing" else []:
     svc, _, i = name.partition("-")
-    if svc in first and (not i or i.isdigit()):
+    if svc in first and (not i or i.isdigit()) and not os.path.exists(os.path.join(state, "dead-" + name)):
         port = block[svc] + int(i) if i else first[svc]
         print(f"LISTEN 0 4096 127.0.0.1:{port} 0.0.0.0:*" + (f' users:(("docker-proxy",pid=4242,fd=7))' if how == "names" else ""))
 '''
@@ -148,7 +160,7 @@ class Machine:
             f.write(text)
 
     def up(self):
-        return {n for n in os.listdir(os.path.join(self.state, "up")) if n.split("-")[0] in APPS and n not in ("agent-docker",)}
+        return {n for n in os.listdir(os.path.join(self.state, "up")) if n.split("-")[0] in APPS and n not in ("agent-docker",) and not os.path.exists(os.path.join(self.state, "dead-" + n))}
 
     def routed(self):
         return {instance(s, i) for s, n in self.counts.items() for i in range(1, n + 1) if instance(s, i) in self.up() and (s, i) not in self.leases}
@@ -697,6 +709,53 @@ for how in ("fails", "part", "good fails", "good part", "good always-fails"):
     check(f"{how}: each is drained and removed before the next", r.returncode == 0 and drains(m) == ["drained api-3", "gone api-3", "drained api-2", "gone api-2"] and m.up() == m.routed() == {"api"}, r.stdout + r.stderr + str(m.log()))
     one_out(m)
     m.close()
+
+
+
+def asked(m):
+    path = os.path.join(m.state, "asked")
+    return open(path).read().split() if os.path.exists(path) else []
+
+
+for ss in ("names", "ports", "fails", "nothing"):
+    print(f"an api dies while the second listing of --start fails, and ss answers: {ss}")
+    for count, dies, tag, then in (
+        (1, "api", "same", []),
+        (2, "api-2", "same", []),
+        (1, "api", "new", []),
+        (2, "api-2", "new", ROLLED[:2]),
+        (3, "api-3", "new", ROLLED[:4]),
+    ):
+        m = Machine({"api": count})
+        m.put("state/ss", ss)
+        listings(m, f"good dies-{dies} fails fails")
+        r = m.run("--start", tag=tag)
+        check(f"{dies} of {count}, {tag} image: it is started first, then the others roll", r.returncode == 0 and [l for l in m.log() if l.startswith(("started", "drained", "done", "gone"))] == [f"started {dies}", *then], r.stdout + r.stderr + str(m.log()))
+        check("all serve the wanted image and no drain is left", images(m) == {instance("api", i): tag for i in range(1, count + 1)} and m.routed() == m.up() and not m.leases, images(m))
+        m.close()
+    m = Machine({"api": 3})
+    m.put("state/ss", ss)
+    m.put("state/inspect-fails", "")
+    listings(m, "good dies-api-3 fails fails")
+    r = m.run("--start", tag="new")
+    check(f"docker inspect fails too: the first list counts, and {ONE_BY_ONE}", r.returncode == 0 and rolled(m) == ROLLED and m.log().index("started api-3") > m.log().index("drained api-3") and set(images(m).values()) == {"new"}, r.stdout + r.stderr + str(m.log()))
+    one_out(m)
+    m.close()
+
+print("an api that died before a good second listing")
+m = Machine({"api": 2})
+listings(m, "dies-api-2")
+r = m.run("--start")
+check("is started, and docker inspect isn't asked what runs", r.returncode == 0 and "started api-2" in m.log() and m.up() == {"api", "api-2"} and asked(m) == [], r.stdout + r.stderr + str(asked(m)))
+m.close()
+
+print("an api dies after a lower count was applied, and docker stays silent")
+m = Machine({"api": 3})
+listings(m, "good good dies-api-2 always-fails")
+r = m.run("--replicas", "api=2", "--start", tag="new")
+check("it is started before the other one rolls", r.returncode == 0 and rolled(m) == ["drained api-3", "gone api-3", *ROLLED[:2]] and m.log().index("started api-2") < m.log().index("drained api") and images(m) == {"api": "new", "api-2": "new"}, r.stdout + r.stderr + str(m.log()))
+check("no drain is left", not m.leases, m.leases)
+m.close()
 
 print("the waits between the tries")
 m = Machine({"api": 1})

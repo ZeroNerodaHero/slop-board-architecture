@@ -421,11 +421,17 @@ class Node:
             self.stop(gone)
         self.shrink(wanted, ps, force)
         self.write_replicas(wanted)
-        ps = self.fresh_rows(ps)
+        listed = ps
+        ps = self.fresh_rows(listed)
         fresh, rolled = [], []
         for name in self.compose_names(wanted):
             base, i = instance_of(name)
-            if base in REPLICABLE and roll and (ps.get(name) or {}).get("State") == "running":
+            row = ps.get(name) or {}
+            up = base in REPLICABLE and roll and row.get("State") == "running"
+            if up and ps is listed:
+                state = self.inspect(row.get("Name") or self.container_name(base, i), "{{.State.Status}} {{.RestartCount}}").split()
+                up = not state or state[0] == "running"
+            if up:
                 rolled.append((base, i))
             else:
                 fresh.append(name)
