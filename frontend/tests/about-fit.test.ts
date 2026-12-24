@@ -212,6 +212,43 @@ test('a longer text never gets a smaller box beside pictures', () => {
   assert.deepEqual(areas, [...areas].sort((a, b) => a - b));
 });
 
+const BREAD = 'On weekends I bake bread and sell it at the small market by the river. Come early, because the rye loaves are gone before ten most days. ';
+
+test('in a row of four texts of one height, the one that gets longer never gets a box that is shorter and no wider', () => {
+  const rows = splits(16, 4).filter((widths) => Math.min(...widths) > 2);
+  assert.equal(rows.length, 35);
+  for (const widths of rows)
+    for (const seat of [0, 1, 2, 3]) {
+      let last = { w: 0, h: 0 };
+      for (let letters = 40; letters <= 1200; letters += 40) {
+        const row = rowOf(widths).map((b, i) => ({ ...b, h: 6, pad: 12, md: BREAD.repeat(9).slice(0, i === seat ? letters : 70 + i * 20) }));
+        const now = regridded([...row, block('under', 1, 8, 16, 3)], 16, 8)[seat]!;
+        assert.ok(now.h >= last.h || now.w > last.w, `${widths}, seat ${seat}, ${letters} letters: ${last.w}x${last.h} became ${now.w}x${now.h}`);
+        last = now;
+      }
+    }
+});
+
+const HAIKU = '漢字かなはい、今日は猫と庭の絵を描きました。';
+
+for (const [what, h, rows, mid] of [
+  ['a list', 5, 5, { md: Array.from({ length: 7 }, (_, i) => `- thing number ${i}`).join('\n') }],
+  ['a large text', 9, 7, { md: `{lg|${BREAD.repeat(2).slice(0, 160)}}` }],
+  ['a very large text', 9, 7, { md: `{xl|${BREAD.slice(0, 120)}}` }],
+  ['the largest text', 14, 10, { md: `{2xl|${BREAD.slice(0, 88)}}` }],
+  ['a text with a wide margin', 8, 7, { md: BREAD.slice(0, 120), pad: 48 }],
+  ['a text of wide letters', 8, 6, { md: 'W'.repeat(120) }],
+  ['a chinese text', 8, 6, { md: HAIKU.repeat(5) }],
+  ['a chinese quote', 9, 6, { md: HAIKU.repeat(4), kind: 'quote' as const }]
+] as const)
+  test(`${what} in a box made narrower gets the rows it needs, and what is under the row moves down`, () => {
+    const row = rowOf([5, 5, 6]).map((b, i) => ({ ...b, h, pad: 12, md: 'A few words.', ...(i === 1 ? mid : {}) }));
+    const small = regridded([...row, block('under', 1, h + 1, 16, 2)], 16, 8);
+    assert.equal(small[1]!.w, 2);
+    assert.ok(small[1]!.h >= rows, `${small[1]!.h} rows, not ${rows}`);
+    assert.equal(small[3]!.row, small[1]!.h + 1);
+  });
+
 const besidePictures = (seat: number, kind: AboutBlock['kind'], letters: number, pad?: number) => {
   const row = rowOf([3, 3, 3, 3, 4], 'image').map((b, i) => ({ ...b, h: 3, ...(i === seat ? { kind, pad, md: 'ab '.repeat(Math.floor(letters / 3)) } : {}) }));
   return regridded(row, 16, 8);
