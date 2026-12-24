@@ -294,6 +294,12 @@ enum Out {
     NotifyRead { name: String, id: i64 },
     #[serde(rename = "notify_removed")]
     NotifyRemoved { name: String, id: i64 },
+    #[serde(rename = "follows_changed")]
+    FollowsChanged {
+        to: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        to_id: Option<Uuid>,
+    },
     #[serde(rename = "chat_read")]
     ChatRead { name: String, channel: String },
     Group {
@@ -1030,6 +1036,9 @@ impl Gateway {
                 }
                 let Some(id): Option<i64> = entry.get("id") else { return };
                 self.tell(&[&name], Out::NotifyRemoved { name: name.clone(), id }).await;
+            }
+            "follows_changed" => {
+                self.tell(&[&name], Out::FollowsChanged { to: name.clone(), to_id: self.registry.account_of(&name) }).await;
             }
             "chat_read" => {
                 let Some(channel): Option<String> = entry.get("channel") else { return };
@@ -1785,6 +1794,34 @@ mod tests {
             .collect();
         let [(ann, ann_id), (bob, bob_id)] = &people;
         assert_eq!(heard, [vec![json!([ann, ann_id, 4, "cat", "hi"])], vec![json!([bob, bob_id, 5, "cat", "hi"])]]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_new_follow_is_told_to_the_followed_login_alone() {
+        let (_db, g, _stop) = on_one_connection().await;
+        let people = [("a", Some(1)), ("b", Some(2)), ("c", None)].map(|(who, id)| (format!("evf{}-{who}", std::process::id()), id.map(Uuid::from_u128)));
+        let mut open = Vec::new();
+        for (name, account) in [&people[0], &people[0], &people[1], &people[2]] {
+            let (tx, rx) = mpsc::channel(OUT_QUEUE);
+            open.push((g.sit(tx, Arc::new(Notify::new()), Some(name.clone()), *account).await, rx));
+        }
+        let (tx, rx) = mpsc::channel(OUT_QUEUE);
+        open.push((g.sit(tx, Arc::new(Notify::new()), None, None).await, rx));
+        for name in [&people[0].0, &people[2].0] {
+            let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
+            for (k, v) in [("type", "follows_changed"), ("name", name.as_str())] {
+                entry.map.insert(k.into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+            }
+            g.deliver(entry).await;
+        }
+        let heard: Vec<Vec<Value>> = open
+            .iter_mut()
+            .map(|(_, rx)| std::iter::from_fn(|| rx.try_recv().ok()).map(|frame| serde_json::from_str::<Value>(&frame).unwrap()).filter(|frame| frame["type"] == "follows_changed").collect())
+            .collect();
+        let ann = json!({ "type": "follows_changed", "to": people[0].0, "to_id": people[0].1 });
+        let cat = json!({ "type": "follows_changed", "to": people[2].0 });
+        assert_eq!(heard, [vec![ann.clone()], vec![ann], vec![], vec![cat], vec![]]);
     }
 
     #[tokio::test]

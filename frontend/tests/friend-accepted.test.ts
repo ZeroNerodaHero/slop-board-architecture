@@ -14,14 +14,15 @@ await setStage(
 
 const { createElement, useLayoutEffect } = await import('react')
 const { startEvents } = await import('../src/infra/events.ts')
-const { meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { asksChanged } = await import('../src/infra/atoms/ask-atoms.ts')
+const { reloadMe, meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { followingAtom, followingFailedAtom, forgetFollowing, loadFollowing, unfollow } = await import('../src/infra/atoms/follow-atoms.ts')
-const { forgetNotifications, loadNotifications } = await import('../src/infra/atoms/notification-atoms.ts')
+const { forgetNotifications, loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 const { addedYouWords } = await import('../src/infra/friend-words.ts')
 const { tellLogin } = await import('../src/infra/login-mark.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
-const { incomingAsks } = await import('../src/contracts/ask.ts')
+const { incomingAsks, outgoingAsks } = await import('../src/contracts/ask.ts')
 const { useAsks } = await import('../src/infra/use-asks.ts')
 const { FollowButton } = await import('../src/shared-components/FollowButton.tsx')
 const { PhoneProfile } = await import('../src/app/profile/PhoneProfile.tsx')
@@ -35,14 +36,17 @@ let accepted = false
 let removed = false
 let failing: (() => Response) | null = null
 let requests: string[] = []
+let sent: string[] = []
+let known: string | null = null
 let manage: number | undefined
+let waits: number | undefined
 const row = (name: string, mutual: boolean) => ({ name, verified: true, avatar: null, bio: '', presence: 'online', followed_at: new Date(START - 60_000).toISOString(), mutual })
 const lists = () => (who === 'ann' ? (removed ? [] : [row('bob', accepted)]) : who ? [row(`${who}pal`, true)] : [])
 stage.answer = (path) => {
-  if (path === '/api/me') return says(200, { name: who, account: true })
+  if (path === '/api/me') return says(200, { name: who, account: true, ...(known && { id: known }) })
   if (path === FOLLOWING) return failing ?? says(200, lists())
   if (path === '/api/notifications') return says(200, { settings: {}, items: requests.map((id, i) => ({ id: 900 + i, kind: 'friend_ask', name: 'eve', actor: 'id-eve', verified: true, avatar: null, at: START, read: false, text: id, session: null, channel: null })) })
-  if (path === ASKS) return says(200, { requests: requests.map((id) => ({ id, board: 'tech', slug: 'a', postId: 1, status: 'pending', incoming: true })) })
+  if (path === ASKS) return says(200, { requests: [...requests, ...sent].map((id) => ({ id, board: 'tech', slug: 'a', postId: 1, status: 'pending', incoming: !sent.includes(id) })) })
   if (path.endsWith('/unfollow')) {
     removed = true
     return new Response(null, { status: 204 })
@@ -51,7 +55,10 @@ stage.answer = (path) => {
 }
 const Page = () => {
   const asks = useAsks().data
-  useLayoutEffect(() => void (manage = asks && incomingAsks(asks).length), [asks])
+  useLayoutEffect(() => {
+    manage = asks && incomingAsks(asks).length
+    waits = asks && outgoingAsks(asks).length
+  }, [asks])
   const phone = { name: 'bob', mine: false, editing: false, peek: { card: { name: 'bob', follows_you: accepted } } as never, children: null }
   return [createElement(FollowButton, { key: 'button', id: 'b', name: 'bob' }), createElement(PhoneProfile, { key: 'phone', ...phone })]
 }
@@ -62,6 +69,14 @@ const SENT = ['button: cancel friend request to bob', 'phone: request sent']
 const FRIENDS = ['button: unfriend bob', 'phone: friends ✓']
 let id = 0
 const notice = (kind = 'follow', name = 'bob') => event({ kind: 'frame', frame: { type: 'notification', id: ++id, kind, name, actor: `id-${name}`, verified: true, avatar: null, at: Date.now(), text: '', session: null } })
+const changed = (to = 'ann', to_id?: string) => event({ kind: 'frame', frame: { type: 'follows_changed', to, ...(to_id && { to_id }) } })
+const sendOne = async () => {
+  sent = ['s1']
+  asksChanged()
+  await pass(1_000)
+  assert.equal(waits, 1)
+  stage.asks.length = 0
+}
 const taken = (gone: number) => event({ kind: 'frame', frame: { type: 'notify_removed', name: who, id: gone } })
 const words = () => {
   const list = store.get(followingAtom)
@@ -89,6 +104,8 @@ beforeEach(async () => {
   removed = false
   failing = null
   requests = []
+  sent = []
+  known = null
   stage.line = null
   stage.holds = /^\/api\/following$/
   store.set(viewerUnsureAtom, false)
@@ -250,4 +267,89 @@ test('another row taken from the bell asks for no requests', async () => {
   taken(id)
   await pass(5_000)
   assert.equal(count(ASKS), before)
+})
+
+test('a new follow with no notice is read on the open page and adds no row', async () => {
+  accepted = true
+  changed()
+  await pass(3_000)
+  assert.equal(count(FOLLOWING), 1)
+  assert.deepEqual(shown(), FRIENDS)
+  assert.deepEqual(store.get(notificationsAtom), [])
+})
+
+test('a new follow and its notice make one ask of each list', async () => {
+  await sendOne()
+  accepted = true
+  sent = []
+  for (let i = 0; i < 20; i++) {
+    changed()
+    notice('follow', i ? `fan${i}` : 'bob')
+  }
+  await pass(10_000)
+  assert.deepEqual([count(FOLLOWING), count(ASKS)], [1, 1])
+  assert.deepEqual(shown(), FRIENDS)
+  assert.equal(waits, 0)
+})
+
+test('a new follow for another account asks for nothing', async () => {
+  await sendOne()
+  changed('cat')
+  await pass(10_000)
+  assert.deepEqual([count(FOLLOWING), count(ASKS)], [0, 0])
+})
+
+test('the account id decides whose new follow it is', async () => {
+  known = 'id-ann'
+  await reloadMe()
+  stage.asks.length = 0
+  changed('ann', 'id-cat')
+  await pass(5_000)
+  assert.equal(count(FOLLOWING), 0)
+  changed('anna', 'id-ann')
+  await pass(5_000)
+  assert.equal(count(FOLLOWING), 1)
+})
+
+for (const [what, tell] of [['notice', () => notice()], ['new follow', () => changed()]] as const)
+  test(`a sent request leaves the list when a ${what} says it was accepted`, async () => {
+    await sendOne()
+    accepted = true
+    sent = []
+    tell()
+    await pass(5_000)
+    assert.equal(waits, 0)
+    assert.equal(count(ASKS), 1)
+  })
+
+test('a follow asks for no requests when none was sent', async () => {
+  requests = ['r1']
+  asksChanged()
+  await pass(1_000)
+  assert.equal(manage, 1)
+  stage.asks.length = 0
+  notice()
+  changed()
+  await pass(5_000)
+  assert.deepEqual([count(FOLLOWING), count(ASKS)], [1, 0])
+})
+
+test('a request read that is under way when the follow lands is made again', async () => {
+  asksChanged()
+  await pass(1_000)
+  stage.asks.length = 0
+  stage.holds = /^\/api\/anon-requests$/
+  const held = hold()
+  sent = ['s1']
+  asksChanged()
+  await pass(100)
+  assert.equal(count(ASKS), 1)
+  sent = []
+  accepted = true
+  changed()
+  await pass(1_000)
+  await release(held)
+  await pass(3_000)
+  assert.equal(waits, 0)
+  assert.equal(count(ASKS), 2)
 })

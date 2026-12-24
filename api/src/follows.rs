@@ -465,6 +465,40 @@ mod tests {
         assert_eq!(edges_of(&pool, fan).await, vec![], "with no leftover the old name still means the renamed account");
     }
 
+    #[tokio::test]
+    #[ignore]
+    async fn a_follow_is_told_once_whether_or_not_a_notice_is_made() {
+        let s = crate::test_state(test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let fan = auth::Account { id: row(&s.db, &format!("ftell{run}-fan"), Some("h")).await, name: format!("ftell{run}-fan") };
+        let star = format!("ftell{run}-star");
+        let star_id = row(&s.db, &star, Some("h")).await;
+        let last: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut s.redis.clone(), presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+        let since = last.ids.first().map_or("0-0".to_owned(), |e| e.id.clone());
+        let told = || async {
+            let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut s.redis.clone(), presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+            let count = |kind: &str| after.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some(kind) && e.map.values().any(|v| redis::from_redis_value_ref::<String>(v).is_ok_and(|v| v.contains(&star)))).count();
+            (count("follows_changed"), count("notify"))
+        };
+        let press = || follow(State(s.clone()), Name(star.clone()), Me(Some(fan.clone())));
+        press().await.unwrap();
+        let first = told().await;
+        press().await.unwrap();
+        let again = told().await;
+        assert!(unfollow_named(&s.db, fan.id, &star).await.unwrap());
+        press().await.unwrap();
+        let older_notice = told().await;
+        assert!(unfollow_named(&s.db, fan.id, &star).await.unwrap());
+        sqlx::query("DELETE FROM notifications WHERE user_id = $1").bind(star_id).execute(&s.db).await.unwrap();
+        sqlx::query("UPDATE users SET notify = '{\"follow\": false}' WHERE id = $1").bind(star_id).execute(&s.db).await.unwrap();
+        press().await.unwrap();
+        let switched_off = told().await;
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE user_id = $1").bind(star_id).fetch_one(&s.db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![fan.id, star_id]).execute(&s.db).await.unwrap();
+        assert_eq!([first, again, older_notice, switched_off], [(1, 1), (1, 1), (2, 1), (3, 1)]);
+        assert_eq!(rows, 0);
+    }
+
     #[test]
     fn queries_keep_the_name_letters() {
         assert_eq!(clean_query(" Ali ce! "), "alice");

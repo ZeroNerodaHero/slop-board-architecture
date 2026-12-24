@@ -18,7 +18,7 @@ own name without asking: `me` carries the word and the choice.
 
 Facts come from one redis stream, `events`, written by the api
 (`status`, `renamed`, and `dm` / `dm_react` / `dm_read` for the direct messages of docs/dms.md and
-`notify` / `notify_read` / `notify_removed` / `chat_read` for the inbox of docs/notifications.md, which go to
+`notify` / `notify_read` / `notify_removed` / `follows_changed` / `chat_read` for the inbox of docs/notifications.md, which go to
 the sockets that *are* a name rather than to its watchers; the chat process writes `notify`
 too, for a line in a channel) and by this module (`seen`).
 One task per process tails it and routes
@@ -361,7 +361,11 @@ notification is stored by then, and is still told live.
 handle, not the api's state: the chat process writes a kind of its own (`channel_line`).
 
 `pub`: `follower` followed the login `followed` (follows.rs, once the edge is new): one row, if they
-are a login who keeps `follow` and have none from this follower among the rows kept.
+are a login who keeps `follow` and have none from this follower among the rows kept. A `follows_changed`
+fact goes out first, row or no row, so the followed login's open pages read the friends list again.
+
+`async fn friend_accepted`: A friend request was accepted (boards.rs `anon_accept`, after the commit): the
+`follows_changed` fact once to each of the two, whichever follows were new, then a row for each new follow.
 
 `pub`: `from` wrote `text` to `to` (dms.rs, once the line is kept): the newest line from a friend
 is the one unread row from them, so a conversation is one line of the list that says what

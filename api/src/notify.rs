@@ -161,6 +161,26 @@ type MadeRow = (i64, String, Uuid, i64);
 
 pub(crate) async fn followed(s: &AppState, followed: Uuid, followed_name: &str, follower: &Account) {
     friend_asks_settled(s, followed, follower.id).await;
+    presence::publish_follows_changed(&mut s.redis.clone(), followed_name).await;
+    follow_noticed(s, followed, followed_name, follower).await;
+}
+
+pub(crate) async fn friend_accepted(s: &AppState, me: &Account, from: &Account, (followed, followed_back): (bool, bool)) {
+    if followed || followed_back {
+        friend_asks_settled(s, me.id, from.id).await;
+    }
+    for name in [&from.name, &me.name] {
+        presence::publish_follows_changed(&mut s.redis.clone(), name).await;
+    }
+    if followed {
+        follow_noticed(s, from.id, &from.name, me).await;
+    }
+    if followed_back {
+        follow_noticed(s, me.id, &me.name, from).await;
+    }
+}
+
+async fn follow_noticed(s: &AppState, followed: Uuid, followed_name: &str, follower: &Account) {
     if let Err(e) = follow_row(s, followed, followed_name, follower).await {
         log::warn!("notify: {} followed {followed_name}: {}", follower.name, e.message());
     }
@@ -289,7 +309,7 @@ pub(crate) async fn friend_ask_withdrawn(s: &AppState, request: Uuid) {
         .fetch_optional(&s.db)
         .await;
         match follower {
-            Ok(Some(follower)) => followed(s, to, &name, &Account { id: from, name: follower }).await,
+            Ok(Some(follower)) => follow_noticed(s, to, &name, &Account { id: from, name: follower }).await,
             Ok(None) => {}
             Err(e) => log::warn!("notify: friend ask {request} withdrawn: {e}"),
         }

@@ -372,6 +372,10 @@ pub(crate) async fn publish_notify_gone<C: AsyncCommands>(r: &mut C, to: &serde_
     publish(r, &[("type", "notify_removed".into()), ("name", String::new()), ("to", to.to_string())]).await;
 }
 
+pub(crate) async fn publish_follows_changed<C: AsyncCommands>(r: &mut C, followed: &str) {
+    publish(r, &[("type", "follows_changed".into()), ("name", followed.into())]).await;
+}
+
 pub(crate) async fn publish_chat_read<C: AsyncCommands>(r: &mut C, reader: &str, channel: &str) {
     publish(r, &[("type", "chat_read".into()), ("name", reader.into()), ("channel", channel.into())]).await;
 }
