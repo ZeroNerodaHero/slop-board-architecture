@@ -330,6 +330,9 @@ right after the transaction ends. Whatever is written by room name goes inside i
 line (`remove_line`), a hidden link card (unfurl.rs `hide_line`). Ask only `Held.tx` while it is open, not the pool:
 enough holders waiting for a second connection would wait on each other.
 
+`mod testing`: Built for tests only: how often `hold` found a channel taken. Postgres shows no waiter for it, so a test counts here to know
+that a line waits.
+
 `async fn move_stream`: `RENAMENX`: the stream keeps its expiry and never lands on another one.
 
 `async fn free_name`: Sets aside whatever is under a room's name: the rows, and in redis the lines and the reactions stream,

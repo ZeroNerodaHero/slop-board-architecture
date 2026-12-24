@@ -165,7 +165,7 @@ mod tests {
         tx.execute("INSERT INTO users (name) SELECT 'nci' || n FROM generate_series(1, 20) n").await.unwrap();
         tx.execute(
             "INSERT INTO notifications (user_id, kind, actor_id, text, channel)
-             SELECT u.id, CASE n % 3 WHEN 0 THEN 'follow' WHEN 1 THEN 'chat' ELSE 'mention' END, u.id, 'words', CASE WHEN n % 3 > 0 THEN 'nci' || n % 100 || '/room' || n % 1000 END
+             SELECT u.id, CASE n % 3 WHEN 0 THEN 'follow' WHEN 1 THEN 'chat' ELSE 'mention' END, u.id, repeat('words ', 80), CASE WHEN n % 3 > 0 THEN 'nci' || n % 100 || '/room' || n % 1000 END
              FROM users u, generate_series(1, 2000) n WHERE u.name LIKE 'nci%'",
         )
         .await

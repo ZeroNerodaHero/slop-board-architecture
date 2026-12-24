@@ -4897,7 +4897,7 @@ mod tests {
         }
 
         async fn until_waited_for(&mut self, what: &str) -> (i32, String) {
-            let until = tokio::time::Instant::now() + Duration::from_secs(10);
+            let until = tokio::time::Instant::now() + PATIENCE;
             loop {
                 if let Some(waiter) = self.waiter().await {
                     return waiter;
@@ -4907,9 +4907,32 @@ mod tests {
             }
         }
 
+        async fn until_behind(&mut self, pid: i32, what: &str) {
+            let until = tokio::time::Instant::now() + PATIENCE;
+            while !sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))").bind(pid).fetch_one(&mut self.eye).await.unwrap() {
+                assert!(tokio::time::Instant::now() < until, "{what}");
+                real_pause(10).await;
+            }
+        }
+
         async fn let_go(mut self) {
             sqlx::query("ROLLBACK").execute(&mut self.hold).await.unwrap();
         }
+    }
+
+    async fn until_turned_away(uid: Uuid) {
+        use crate::set_aside::testing::turned_away;
+        let (before, until) = (turned_away(uid), tokio::time::Instant::now() + PATIENCE);
+        while turned_away(uid) == before {
+            assert!(tokio::time::Instant::now() < until, "nobody waits for the channel");
+            real_pause(5).await;
+        }
+    }
+
+    #[derive(PartialEq)]
+    enum Asked {
+        BeforeTheMove,
+        AfterTheMove,
     }
 
     const TRIES: usize = 4;
@@ -4962,18 +4985,30 @@ mod tests {
             texts(&latest["lines"])
         }
 
+        async fn uid(&self, channel: &str) -> Uuid {
+            sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&self.server).bind(channel).fetch_one(&self.rig.pool).await.unwrap()
+        }
+
+        async fn line_there(&self, channel: &str, text: &str, kept: bool) -> String {
+            let (room, uid) = (self.room(channel), self.user.to_string());
+            let id = say_in(&self.rig.redis, &room, &[("from", "someone"), ("text", text), ("v", "1"), ("uid", &uid)]).await;
+            if kept {
+                history::store(&self.rig.pool, &room, &id, ("someone", Some(self.user)), text, None, (None, None), true, &[], None, &[]).await.unwrap();
+            }
+            id
+        }
+
         async fn say_held(&self, channel: &str, text: &str, meanwhile: impl std::future::Future<Output = ()>) -> serde_json::Value {
-            use sqlx::Connection;
             let picture = self.picture().await;
-            let mut other = apart().await;
-            let mut held = other.begin().await.unwrap();
-            sqlx::query("SELECT 1 FROM chat_images WHERE id = $1 FOR UPDATE").bind(picture).execute(&mut *held).await.unwrap();
             let room = self.room(channel);
-            let say = rt_ask(&self.rig, &room, &self.cookie, serde_json::json!({ "type": "say", "text": text, "images": [picture] }));
+            let mut ws = rt_open(&self.rig, &room, &self.cookie).await;
+            heard_until(&mut ws, "the channel opens", |f| f["type"] == "subbed").await;
+            let mut held = Lock::on(&format!("chat_images WHERE id = '{picture}' FOR UPDATE")).await;
+            let say = rt_tell(&mut ws, &room, serde_json::json!({ "type": "say", "text": text, "images": [picture] }));
             let meanwhile = async {
-                soon().await;
+                held.until_waited_for("the line does not wait for its picture").await;
                 meanwhile.await;
-                held.rollback().await.unwrap();
+                held.let_go().await;
             };
             tokio::join!(say, meanwhile).0
         }
@@ -4984,16 +5019,27 @@ mod tests {
             said["id"].as_str().unwrap().to_owned()
         }
 
-        async fn while_renaming(&self, from: &str, to: &str, ask: impl std::future::Future<Output = serde_json::Value>) -> serde_json::Value {
+        async fn while_renaming(&self, from: &str, to: &str, asked: Asked, ask: impl std::future::Future<Output = serde_json::Value>) -> serde_json::Value {
             use sqlx::Connection;
+            let uid = self.uid(from).await;
+            let (moved, once_moved) = tokio::sync::oneshot::channel();
             let mut other = apart().await;
             let mut tx = other.begin().await.unwrap();
             sqlx::query("UPDATE channels SET name = $3 WHERE server = $1 AND name = $2").bind(&self.server).bind(from).bind(to).execute(&mut *tx).await.unwrap();
+            let ask = async {
+                if asked == Asked::AfterTheMove {
+                    once_moved.await.unwrap();
+                }
+                ask.await
+            };
             let rest = async {
-                soon().await;
+                if asked == Asked::BeforeTheMove {
+                    until_turned_away(uid).await;
+                }
                 crate::set_aside::move_rows(&mut tx, &self.room(from), &self.room(to)).await.unwrap();
                 crate::set_aside::move_stream(&self.rig.redis, &self.room(from), &self.room(to)).await.ok().unwrap();
-                soon().await;
+                let _ = moved.send(());
+                until_turned_away(uid).await;
                 tx.commit().await.unwrap();
             };
             tokio::join!(ask, rest).0
@@ -5058,17 +5104,13 @@ mod tests {
         for persist in [false, true] {
             let desk = Desk::with("rrw", persist).await;
             assert_eq!(desk.add("old", "text").await, 201);
-            let room = desk.room("old");
-            let say = async {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                rt_ask(&desk.rig, &room, &desk.cookie, serde_json::json!({ "type": "say", "text": "words" })).await
-            };
+            let (room, uid) = (desk.room("old"), desk.uid("old").await);
+            let say = rt_ask(&desk.rig, &room, &desk.cookie, a_line("words"));
             let mut tx = desk.rig.pool.begin().await.unwrap();
             sqlx::query("UPDATE channels SET name = 'new' WHERE server = $1 AND name = 'old'").bind(&desk.server).execute(&mut *tx).await.unwrap();
             crate::set_aside::move_stream(&desk.rig.redis, &desk.room("old"), &desk.room("new")).await.ok().unwrap();
             let commit = async {
-                soon().await;
-                soon().await;
+                until_turned_away(uid).await;
                 tx.commit().await.unwrap();
             };
             let said = tokio::join!(say, commit).0;
@@ -5102,32 +5144,31 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore]
     async fn rename_race_a_reaction_goes_with_its_channel() {
-        use sqlx::Connection;
         for persist in [false, true] {
             let desk = Desk::with("rrr", persist).await;
             assert_eq!(desk.add("old", "text").await, 201);
-            let id = desk.say_plain("old", "words").await;
+            let id = desk.line_there("old", "words", persist).await;
             let room = desk.room("old");
-            let mut other = apart().await;
-            let mut held = other.begin().await.unwrap();
-            sqlx::query("SELECT pg_advisory_xact_lock(7310, hashtext($1))").bind(format!("{room} {id}")).execute(&mut *held).await.unwrap();
+            let mut held = Lock::on(&format!("pg_advisory_xact_lock(7310, hashtext('{room} {id}'))")).await;
+            let (waits, reaction_waits) = tokio::sync::oneshot::channel();
             let react = |on: bool| serde_json::json!({ "type": "react", "id": id, "emoji": "🔥", "on": on });
             let on = rt_ask(&desk.rig, &room, &desk.cookie, react(true));
             let rename = async {
-                soon().await;
+                reaction_waits.await.unwrap();
                 assert_eq!(desk.rename("old", "new").await, 200);
             };
             let let_go = async {
-                soon().await;
-                soon().await;
-                held.rollback().await.unwrap();
+                let (reaction, _) = held.until_waited_for("the reaction does not wait for its line").await;
+                waits.send(()).unwrap();
+                held.until_behind(reaction, "a rename does not wait for a reaction").await;
+                held.let_go().await;
             };
             let (on, ..) = tokio::join!(on, rename, let_go);
             assert_eq!(on["type"], "ack", "{on}");
             assert_eq!(desk.reacted(&id).await, [desk.room("new")], "persist {persist}: the reaction is with the line");
 
             let room = desk.room("new");
-            let off = desk.while_renaming("new", "again", rt_ask(&desk.rig, &room, &desk.cookie, react(false))).await;
+            let off = desk.while_renaming("new", "again", Asked::BeforeTheMove, rt_ask(&desk.rig, &room, &desk.cookie, react(false))).await;
             assert_eq!(off["type"], "ack", "{off}");
             assert_eq!(desk.reacted(&id).await, <[String; 0]>::default(), "persist {persist}: a reaction taken off is off");
             desk.close().await;
@@ -5140,12 +5181,11 @@ mod tests {
         for persist in [false, true] {
             let desk = Desk::with("rrg", persist).await;
             assert_eq!(desk.add("old", "text").await, 201);
-            let id = desk.say_plain("old", "words").await;
-            desk.say_plain("old", "stays").await;
-            soon().await;
+            let id = desk.line_there("old", "words", persist).await;
+            desk.line_there("old", "stays", persist).await;
             assert_eq!(desk.ask(reqwest::Method::POST, &format!("channels/old/pins/{id}"), serde_json::json!({})).await / 100, 2);
             reactions::set_line(&desk.rig.pool, &desk.room("old"), &id, desk.user, "🔥", true).await.unwrap();
-            let gone = desk.while_renaming("old", "new", desk.delete(format!("channels/old/messages/{id}"))).await;
+            let gone = desk.while_renaming("old", "new", Asked::BeforeTheMove, desk.delete(format!("channels/old/messages/{id}"))).await;
             assert_eq!(gone, 204);
             assert_eq!(desk.shown("new").await, ["stays"], "persist {persist}: a deleted line stays deleted");
             assert_eq!(desk.rows(&id).await.len(), 0);
@@ -5161,15 +5201,10 @@ mod tests {
     async fn rename_race_a_hidden_link_card_stays_hidden() {
         let desk = Desk::with("rrh", true).await;
         assert_eq!(desk.add("old", "text").await, 201);
-        let id = desk.say_plain("old", "words").await;
-        soon().await;
+        let id = desk.line_there("old", "words", true).await;
         sqlx::query("INSERT INTO chat_embeds (channel, line_id, embed) VALUES ($1, $2, '{}')").bind(desk.room("old")).bind(&id).execute(&desk.rig.pool).await.unwrap();
-        let hide = async {
-            soon().await;
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            serde_json::json!(desk.ask(reqwest::Method::POST, &format!("channels/old/messages/{id}/embed/hide"), serde_json::json!({})).await)
-        };
-        assert_eq!(desk.while_renaming("old", "new", hide).await, 204);
+        let hide = async { serde_json::json!(desk.ask(reqwest::Method::POST, &format!("channels/old/messages/{id}/embed/hide"), serde_json::json!({})).await) };
+        assert_eq!(desk.while_renaming("old", "new", Asked::AfterTheMove, hide).await, 204);
         let kept: Vec<(String, bool)> = sqlx::query_as("SELECT channel, hidden FROM chat_embeds WHERE line_id = $1 AND starts_with(channel, $2)").bind(&id).bind(&desk.server).fetch_all(&desk.rig.pool).await.unwrap();
         assert_eq!(kept, [(desk.room("new"), true)]);
         desk.close().await;
@@ -5338,7 +5373,6 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore]
     async fn pinning_a_message_and_deleting_it_take_turns() {
-        use sqlx::Connection;
         let mut wrong = Vec::new();
         for (sealed, pin_first) in [(false, false), (false, true), (true, false), (true, true)] {
             let desk = Desk::wide("ptt").await;
@@ -5353,34 +5387,30 @@ mod tests {
                     .unwrap();
                 format!("s{id}")
             } else {
-                desk.say_plain("busy", "words").await
+                desk.line_there("busy", "words", true).await
             };
-            soon().await;
-            let mut other = apart().await;
-            let mut slow = other.begin().await.unwrap();
-            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *slow).await.unwrap();
-            if pin_first {
-                sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE").bind(desk.user).execute(&mut *slow).await.unwrap();
-            } else {
-                sqlx::query("SELECT 1 FROM channels WHERE server = $1 AND name = 'busy' FOR KEY SHARE").bind(&desk.server).execute(&mut *slow).await.unwrap();
-            }
+            let uid = desk.uid("busy").await;
+            let row = if pin_first { format!("users WHERE id = '{}' FOR UPDATE", desk.user) } else { format!("channels WHERE uid = '{uid}' FOR KEY SHARE") };
+            let mut slow = Lock::on(&row).await;
             let path = format!("channels/busy/pins/{id}");
             let pin = desk.ask(reqwest::Method::POST, &path, serde_json::json!({}));
+            let (waits, pin_waits) = tokio::sync::oneshot::channel();
             let (done, deleted_first) = tokio::sync::oneshot::channel();
             let delete = async {
-                until_one_waits(&desk.rig.pool, holder).await;
+                pin_waits.await.unwrap();
                 let deleted = desk.delete(format!("channels/busy/messages/{id}")).await;
                 let _ = done.send(());
                 deleted
             };
             let let_go = async {
-                if pin_first {
-                    until_one_waits(&desk.rig.pool, holder).await;
-                    soon().await;
-                } else {
-                    deleted_first.await.unwrap();
+                let (pinning, _) = slow.until_waited_for("the pin does not wait").await;
+                waits.send(()).unwrap();
+                match (pin_first, sealed) {
+                    (true, true) => slow.until_behind(pinning, "the delete does not wait for the pin").await,
+                    (true, false) => until_turned_away(uid).await,
+                    (false, _) => deleted_first.await.unwrap(),
                 }
-                slow.rollback().await.unwrap();
+                slow.let_go().await;
             };
             let (pinned, deleted, ()) = tokio::join!(pin, delete, let_go);
             assert_eq!(deleted, 204);
