@@ -130,7 +130,7 @@ async function remember(name: string, id: number, at: number, mid: string, inner
   void keepSeen(signer.userId, book);
   const place = placeOf(name);
   const cache = shieldCacheKey();
-  if (inner && place && cache) await cachePut(cache, place, { id, from: signer.userId, at, mid, inner }).catch(() => undefined);
+  if (inner && place && cache) await cachePut(cache, place, { id, from: signer.userId, at, mid, inner }, same).catch(() => undefined);
 }
 
 async function cardFor(name: string, words: string): Promise<EmbedCard | null> {
