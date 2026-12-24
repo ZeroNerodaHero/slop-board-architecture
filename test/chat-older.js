@@ -277,6 +277,20 @@ const firstSeen = async (page) => {
 };
 const atLine = (page, n) => async () => (await look(page)).seen.some((row) => numberOf(row.id) === n);
 
+async function comeToRest(page, quiet = 500, limit = 5000) {
+  const end = Date.now() + limit;
+  let was = null;
+  let since = Date.now();
+  while (Date.now() < end) {
+    const { top } = await look(page);
+    if (top !== was) since = Date.now();
+    else if (Date.now() - since >= quiet) return;
+    was = top;
+    await page.waitForTimeout(50);
+  }
+  throw new Error(`the list was still moving after ${limit} ms`);
+}
+
 const CASES = {
   'scrolling up reaches the first line': async ({ page, net }) => {
     expect(await wheelUntil(page, atLine(page, 0)), `stopped at line ${await firstSeen(page)} after ${net.older.length} older pages`);
@@ -303,6 +317,7 @@ const CASES = {
   },
   'search results close back to the same place': async ({ page }) => {
     await wheelUntil(page, atLine(page, 150));
+    await comeToRest(page);
     const was = await firstSeen(page);
     await page.evaluate(async (name) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name).search('car'), NAME);
     await page.waitForSelector('#chat-results', { timeout: 5000 });
