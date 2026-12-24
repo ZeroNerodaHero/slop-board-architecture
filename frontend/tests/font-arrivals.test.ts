@@ -27,12 +27,29 @@ test('a late font reaches every open editor once and no closed one', async () =>
   assert.deepEqual(heard, ['one', 'two']);
 });
 
+test('an editor that closes and opens another while they are told is told once', async () => {
+  const late = face();
+  Object.assign(globalThis, { document: { fonts: [late] } });
+  const heard: string[] = [];
+  const again = (name: string) => {
+    const close = onFontArrives(() => {
+      heard.push(name);
+      close();
+      if (heard.length < 5) again(`after ${name}`);
+    });
+  };
+  again('first');
+  late.arrive();
+  await settle();
+  assert.deepEqual(heard, ['first']);
+});
+
 test('a closed editor leaves memory although its fonts never arrive', async () => {
   setFlagsFromString('--expose-gc');
   const clean = runInNewContext('gc') as () => void;
   Object.assign(globalThis, { document: { fonts: [face(), face()] } });
   const editors = Array.from({ length: 20 }, () => {
-    const editor = { blocks: new Array(1000).fill(0) };
+    const editor = { blocks: Array.from({ length: 1000 }, () => 0) };
     onFontArrives(() => void editor.blocks.length)();
     return new WeakRef(editor);
   });
