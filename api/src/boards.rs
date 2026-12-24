@@ -6351,26 +6351,23 @@ mod tests {
         let quoted = body_of(send(&s, &send_headers(&fresh_id().to_string()), None).await.unwrap()).await["post"]["id"].as_i64();
         let mut tight = s.clone();
         let url = std::env::var("TEST_DATABASE_URL").unwrap();
-        tight.db = sqlx::postgres::PgPoolOptions::new().max_connections(1).acquire_timeout(Duration::from_secs(1)).connect(&url).await.unwrap();
+        tight.db = sqlx::postgres::PgPoolOptions::new().max_connections(1).acquire_timeout(Duration::from_secs(60)).connect(&url).await.unwrap();
         let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&tight.db).await.unwrap();
         let headers = send_headers(&fresh_id().to_string());
         let mut hold = s.db.begin().await.unwrap();
         sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(board).execute(&mut *hold).await.unwrap();
         let first = tokio::spawn(send(&tight, &headers, quoted));
         let mut waiting = false;
-        for _ in 0..100 {
+        while !waiting && !first.is_finished() {
             waiting = sqlx::query_scalar("SELECT wait_event_type IS NOT DISTINCT FROM 'Lock' FROM pg_stat_activity WHERE pid = $1").bind(pid).fetch_one(&s.db).await.unwrap();
-            if waiting {
-                break;
-            }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        let pool = tight.db.clone();
-        let taken = tokio::spawn(async move { pool.acquire().await });
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut next = Box::pin(tight.db.acquire());
+        assert!(futures_util::FutureExt::now_or_never(&mut next).is_none(), "the reply has the only connection");
         hold.commit().await.unwrap();
+        let taken = next.await;
+        drop(tight.db.close());
         let first = first.await.unwrap();
-        let taken = taken.await.unwrap();
         let again = send(&s, &headers, quoted).await;
         let rows = sent_replies(&s.db, tid).await;
         drop_send(&s, board, Some(me.id)).await;

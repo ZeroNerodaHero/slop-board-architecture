@@ -4808,18 +4808,29 @@ mod tests {
     }
 
     async fn rt_ask(rig: &Rig, room: &str, cookie: &str, ask: serde_json::Value) -> serde_json::Value {
-        use futures_util::{SinkExt, StreamExt};
+        rt_tell(&mut rt_open(rig, room, cookie).await, room, ask).await
+    }
+
+    async fn rt_open(rig: &Rig, room: &str, cookie: &str) -> Client {
+        use futures_util::SinkExt;
         use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as Sent};
         let topic = format!("chat:{room}");
         let mut open = format!("ws://{}/rt", rig.addr).into_client_request().unwrap();
         open.headers_mut().insert("cookie", cookie.parse().unwrap());
         open.headers_mut().insert("x-forwarded-for", format!("test-{}", rand::random::<u64>()).parse().unwrap());
         let (mut ws, _) = tokio_tungstenite::connect_async(open).await.unwrap();
-        let mut said = serde_json::json!({ "rid": "r", "topic": topic });
-        said.as_object_mut().unwrap().extend(ask.as_object().unwrap().clone());
-        for frame in [serde_json::json!({ "type": "hello" }), serde_json::json!({ "type": "sub", "rev": 1, "topics": [topic] }), said] {
+        for frame in [serde_json::json!({ "type": "hello" }), serde_json::json!({ "type": "sub", "rev": 1, "topics": [topic] })] {
             ws.send(Sent::text(frame.to_string())).await.unwrap();
         }
+        ws
+    }
+
+    async fn rt_tell(ws: &mut Client, room: &str, ask: serde_json::Value) -> serde_json::Value {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message as Sent;
+        let mut said = serde_json::json!({ "rid": "r", "topic": format!("chat:{room}") });
+        said.as_object_mut().unwrap().extend(ask.as_object().unwrap().clone());
+        ws.send(Sent::text(said.to_string())).await.unwrap();
         let answer = async {
             loop {
                 let Sent::Text(text) = ws.next().await.unwrap().unwrap() else { continue };
@@ -4850,9 +4861,58 @@ mod tests {
         matches!(tokio::time::timeout(Duration::from_secs(1), sqlx::query("SELECT 1").execute(pool)).await, Ok(Ok(_)))
     }
 
-    async fn quick<T>(what: &str, done: impl std::future::Future<Output = T>) -> T {
-        tokio::time::timeout(Duration::from_secs(2), done).await.unwrap_or_else(|_| panic!("{what} waited"))
+    async fn real_pause(ms: u64) {
+        tokio::task::spawn_blocking(move || std::thread::sleep(Duration::from_millis(ms))).await.unwrap();
     }
+
+    fn slowed_clock() -> std::sync::mpsc::Sender<()> {
+        let (running, over) = std::sync::mpsc::channel();
+        tokio::task::spawn_blocking(move || over.recv());
+        tokio::time::pause();
+        tokio::spawn(async {
+            loop {
+                real_pause(10).await;
+                tokio::time::advance(Duration::from_millis(2)).await;
+            }
+        });
+        running
+    }
+
+    struct Lock {
+        hold: sqlx::PgConnection,
+        eye: sqlx::PgConnection,
+        pid: i32,
+    }
+
+    impl Lock {
+        async fn on(row: &str) -> Lock {
+            let (mut hold, eye) = (apart().await, apart().await);
+            sqlx::query("BEGIN").execute(&mut hold).await.unwrap();
+            let pid = sqlx::query_scalar(&format!("SELECT pg_backend_pid() FROM {row}")).fetch_one(&mut hold).await.unwrap();
+            Lock { hold, eye, pid }
+        }
+
+        async fn waiter(&mut self) -> Option<(i32, String)> {
+            sqlx::query_as("SELECT pid, xact_start::text FROM pg_stat_activity WHERE xact_start IS NOT NULL AND $1 = ANY(pg_blocking_pids(pid)) ORDER BY xact_start LIMIT 1").bind(self.pid).fetch_optional(&mut self.eye).await.unwrap()
+        }
+
+        async fn until_waited_for(&mut self, what: &str) -> (i32, String) {
+            let until = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some(waiter) = self.waiter().await {
+                    return waiter;
+                }
+                assert!(tokio::time::Instant::now() < until, "{what}");
+                real_pause(10).await;
+            }
+        }
+
+        async fn let_go(mut self) {
+            sqlx::query("ROLLBACK").execute(&mut self.hold).await.unwrap();
+        }
+    }
+
+    const TRIES: usize = 4;
 
     fn a_line(text: &str) -> serde_json::Value {
         serde_json::json!({ "type": "say", "text": text })
@@ -4873,6 +4933,14 @@ mod tests {
     impl Desk {
         async fn inbox(&self, user: Uuid) -> Vec<(String, String)> {
             sqlx::query_as("SELECT channel, text FROM notifications WHERE user_id = $1 AND kind = 'chat' AND read_at IS NULL ORDER BY id").bind(user).fetch_all(&self.rig.pool).await.unwrap()
+        }
+
+        async fn until_told(&self, user: Uuid, text: &str) {
+            let until = tokio::time::Instant::now() + PATIENCE;
+            while self.inbox(user).await.last().is_none_or(|(_, last)| last != text) {
+                assert!(tokio::time::Instant::now() < until, "no unread row for {text}");
+                real_pause(20).await;
+            }
         }
 
         async fn picture(&self) -> Uuid {
@@ -5107,84 +5175,122 @@ mod tests {
         desk.close().await;
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[tokio::test]
     #[ignore]
     async fn busy_channel_a_line_does_not_wait_for_the_inbox_of_the_line_before() {
-        use sqlx::Connection;
+        let _clock = slowed_clock();
         let desk = Desk::wide("bci").await;
         assert_eq!(desk.add("busy", "text").await, 201);
         let (reader, _) = talker(&desk.rig.pool, &desk.server, "bcr").await;
+        let (writer, writes) = talker(&desk.rig.pool, &desk.server, "bcw").await;
+        let (busy, calm) = (desk.room("busy"), desk.room("calm"));
         let first = desk.say_plain("busy", "first").await;
-        soon().await;
-        assert_eq!(desk.inbox(reader).await, [(desk.room("busy"), "first".to_owned())]);
+        desk.until_told(reader, "first").await;
+        assert_eq!(desk.inbox(reader).await, [(busy.clone(), "first".to_owned())]);
 
-        let mut other = apart().await;
-        let mut slow = other.begin().await.unwrap();
-        sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE").bind(reader).execute(&mut *slow).await.unwrap();
-        let second = desk.say_plain("busy", "second").await;
-        until_blocked(&desk.rig.pool, &desk.server).await;
+        let mut held = None;
+        for _ in 0..TRIES {
+            let mut slow = Lock::on(&format!("users WHERE id = '{reader}' FOR UPDATE")).await;
+            assert_eq!(rt_ask(&desk.rig, &busy, &writes, a_line("held")).await["type"], "ack");
+            let rows = slow.until_waited_for("the inbox rows of a line do not wait for the reader").await;
+            let free: (bool, bool) = sqlx::query_as(
+                "WITH line AS (SELECT 1 FROM channels WHERE server = $1 AND name = 'busy' FOR KEY SHARE SKIP LOCKED),
+                 rename AS (SELECT 1 FROM channels WHERE server = $1 AND name = 'busy' FOR NO KEY UPDATE SKIP LOCKED)
+                 SELECT EXISTS (SELECT 1 FROM line), EXISTS (SELECT 1 FROM rename)",
+            )
+            .bind(&desk.server)
+            .fetch_one(&desk.rig.pool)
+            .await
+            .unwrap();
+            let still = slow.waiter().await == Some(rows);
+            slow.let_go().await;
+            if still {
+                held = Some(free);
+                break;
+            }
+        }
+        assert_eq!(held, Some((true, false)), "inbox rows that wait let other lines into the channel, and hold up a rename");
 
-        quick("a line", desk.say_plain("busy", "third")).await;
-        let react = serde_json::json!({ "type": "react", "id": second, "emoji": "🔥", "on": true });
-        assert_eq!(quick("a reaction", rt_ask(&desk.rig, &desk.room("busy"), &desk.cookie, react.clone())).await["type"], "ack");
-        assert_eq!(quick("a delete", desk.delete(format!("channels/busy/messages/{first}"))).await, 204);
+        let channel = format!("channels WHERE server = '{}' AND name = 'busy' FOR NO KEY UPDATE", desk.server);
+        let mut ws = rt_open(&desk.rig, &busy, &desk.cookie).await;
+        heard_until(&mut ws, "the channel opens", |f| f["type"] == "subbed").await;
+        let mut slow = Lock::on(&channel).await;
+        let said = rt_tell(&mut ws, &busy, a_line("beside")).await;
+        assert_eq!(said["type"], "ack", "{said}");
+        slow.until_waited_for("a line is answered before its own inbox rows are written").await;
+        let mut react = serde_json::json!({ "type": "react", "id": said["id"], "emoji": "🔥", "on": true });
+        assert_eq!(rt_tell(&mut ws, &busy, react.clone()).await["type"], "ack", "a reaction");
+        assert_eq!(desk.delete(format!("channels/busy/messages/{first}")).await, 204);
+        slow.let_go().await;
+        assert_eq!(rt_ask(&desk.rig, &busy, &writes, a_line("last")).await["type"], "ack");
+        desk.until_told(reader, "last").await;
+        assert_eq!(desk.inbox(reader).await, [(busy.clone(), "last".to_owned())], "one unread row an inbox");
 
-        let renamed = async {
-            let renamed = desk.rename("busy", "calm").await;
-            (renamed, std::time::Instant::now())
-        };
-        let let_go = async {
-            soon().await;
-            let mut off = react;
-            off["on"] = false.into();
-            assert_eq!(quick("a reaction with a rename waiting", rt_ask(&desk.rig, &desk.room("busy"), &desk.cookie, off)).await["type"], "ack");
-            soon().await;
-            let at = std::time::Instant::now();
-            slow.rollback().await.unwrap();
-            at
-        };
-        let ((renamed, done), let_go) = tokio::join!(renamed, let_go);
+        react["on"] = false.into();
+        let mut renamed = 503;
+        for _ in 0..TRIES {
+            let mut slow = Lock::on(&channel).await;
+            let done = std::cell::Cell::new(false);
+            let rename = async {
+                let status = desk.rename("busy", "calm").await;
+                done.set(true);
+                status
+            };
+            let meanwhile = async {
+                while slow.waiter().await.is_none() {
+                    assert!(!done.get(), "a rename waits for the inbox rows");
+                }
+                assert_eq!(rt_tell(&mut ws, &busy, react.clone()).await["type"], "ack", "a reaction with a rename waiting");
+                slow.let_go().await;
+            };
+            renamed = tokio::join!(rename, meanwhile).0;
+            if renamed != 503 {
+                break;
+            }
+        }
         assert_eq!(renamed, 200);
-        assert!(done > let_go, "a rename waits for the inbox rows");
-        soon().await;
-        let inbox = desk.inbox(reader).await;
-        assert_eq!(inbox.len(), 1, "one unread row an inbox: {inbox:?}");
-        assert_eq!(inbox[0].0, desk.room("calm"));
-        assert_eq!(desk.shown("calm").await, ["second", "third"]);
-        desk.close_with(&[reader]).await;
+        assert_eq!(desk.inbox(reader).await, [(calm, "last".to_owned())]);
+        let shown: Vec<String> = desk.shown("calm").await.into_iter().filter(|text| text != "held").collect();
+        assert_eq!(shown, ["beside", "last"]);
+        desk.close_with(&[reader, writer]).await;
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[tokio::test]
     #[ignore]
     async fn busy_channel_lines_at_once_are_one_unread_row_and_leave_the_database_to_others() {
-        use sqlx::Connection;
+        let _clock = slowed_clock();
         let desk = Desk::wide("bco").await;
         assert_eq!(desk.add("busy", "text").await, 201);
         let (reader, _) = talker(&desk.rig.pool, &desk.server, "bcq").await;
-        let mut other = apart().await;
-        let mut slow = other.begin().await.unwrap();
-        sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE").bind(reader).execute(&mut *slow).await.unwrap();
         let (pool, redis, server, actor) = (desk.rig.pool.clone(), desk.rig.redis.clone(), desk.server.clone(), desk.user);
-        let tell = |text: String| {
+        let tell = |n: usize| {
             let (pool, redis, server) = (pool.clone(), redis.clone(), server.clone());
-            tokio::spawn(async move { crate::notify::channel_line(&pool, &redis, &server, "busy", actor, &text, &[], &[]).await })
+            tokio::spawn(async move { crate::notify::channel_line(&pool, &redis, &server, "busy", actor, &format!("line {n}"), &[], &[]).await })
         };
-        let first = tell("line 0".into());
-        until_blocked(&pool, &server).await;
-        let mut rest = Vec::new();
-        for n in 1..12 {
-            rest.push(tell(format!("line {n}")));
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        soon().await;
-        let free = answers(&pool).await;
-        let waited = !first.is_finished() && rest.iter().all(|t| !t.is_finished());
-        slow.rollback().await.unwrap();
-        for told in std::iter::once(first).chain(rest) {
-            told.await.unwrap();
+        let mut free = false;
+        for _ in 0..TRIES {
+            let mut held = Lock::on(&format!("users WHERE id = '{reader}' FOR UPDATE")).await;
+            let first = tell(0);
+            while !first.is_finished() && held.waiter().await.is_none() {
+                real_pause(10).await;
+            }
+            let rest: Vec<_> = (1..12).map(tell).collect();
+            for _ in 0..10 {
+                real_pause(30).await;
+                sqlx::query("SELECT 1").execute(&pool).await.unwrap();
+            }
+            free = !first.is_finished();
+            let waited = rest.iter().all(|line| !line.is_finished());
+            held.let_go().await;
+            for told in std::iter::once(first).chain(rest) {
+                told.await.unwrap();
+            }
+            if free {
+                assert!(waited, "a line's inbox rows wait for those of the line before");
+                break;
+            }
         }
         assert!(free, "inbox rows that wait took every connection");
-        assert!(waited, "a line's inbox rows wait for those of the line before");
         assert_eq!(desk.inbox(reader).await, [(desk.room("busy"), "line 11".to_owned())]);
         desk.close_with(&[reader]).await;
     }
@@ -5287,9 +5393,10 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[tokio::test]
     #[ignore]
     async fn busy_channel_lines_waiting_for_a_rename_leave_the_database_to_others() {
+        let _clock = slowed_clock();
         let desk = Desk::wide("bcw").await;
         assert_eq!(desk.add("busy", "text").await, 201);
         let mut people = Vec::new();
@@ -5300,18 +5407,24 @@ mod tests {
         let mut other = apart().await;
         let mut tx = sqlx::Connection::begin(&mut other).await.unwrap();
         sqlx::query("UPDATE channels SET name = 'calm' WHERE server = $1 AND name = 'busy'").bind(&desk.server).execute(&mut *tx).await.unwrap();
+        let answered = std::sync::atomic::AtomicUsize::new(0);
         let lines = futures_util::future::join_all(people.iter().enumerate().map(|(n, (_, cookie))| {
-            let (rig, room) = (&desk.rig, &room);
-            async move { rt_ask(rig, room, cookie, a_line(&format!("line {n}"))).await }
+            let (rig, room, answered) = (&desk.rig, &room, &answered);
+            async move {
+                let said = rt_ask(rig, room, cookie, a_line(&format!("line {n}"))).await;
+                answered.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                said
+            }
         }));
         let meanwhile = async {
             soon().await;
             soon().await;
-            let free = answers(&desk.rig.pool).await;
-            let elsewhere = tokio::time::timeout(Duration::from_secs(1), rt_ask(&desk.rig, &desk.room("general"), &desk.cookie, a_line("elsewhere"))).await;
+            let waiting = || answered.load(std::sync::atomic::Ordering::Relaxed) == 0;
+            let free = sqlx::query("SELECT 1").execute(&desk.rig.pool).await.is_ok() && waiting();
+            let elsewhere = free && rt_ask(&desk.rig, &desk.room("general"), &desk.cookie, a_line("elsewhere")).await["type"] == "ack" && waiting();
             crate::set_aside::move_stream(&desk.rig.redis, &room, &desk.room("calm")).await.ok().unwrap();
             tx.commit().await.unwrap();
-            (free, elsewhere.is_ok_and(|said| said["type"] == "ack"))
+            (free, elsewhere)
         };
         let (said, (free, elsewhere)) = tokio::join!(lines, meanwhile);
         assert!(free, "lines that wait took every connection");

@@ -55,6 +55,15 @@ let held: (() => void)[] | null = null;
 let answers: (() => void)[] | null = null;
 let reads: (() => void)[] | null = null;
 let onPublish: (() => void) | null = null;
+let hanging = 0;
+const hang = (signal?: AbortSignal | null) =>
+  new Promise<Response>((_, no) => {
+    hanging += 1;
+    signal?.addEventListener('abort', () => {
+      hanging -= 1;
+      no(signal.reason);
+    });
+  });
 
 const block = (id: string, md = id, row = 1): AboutBlock =>
   ({ id, kind: 'text', col: 1, row, w: 4, h: 2, phone: 'full', fill: 'none', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'top', pad: 1, href: '', title: '', sub: '', md, file: 0, bg: 0 }) as unknown as AboutBlock;
@@ -95,7 +104,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const call: Call = { method, url, keepalive: init?.keepalive === true, blocks: body?.blocks ? (idsOf(body) ?? []) : [], turn: { stamp: body?.stamp, over: body?.over } };
   calls.push(call);
   if (url.endsWith('/publish')) {
-    if (publish === 'hang') return new Promise((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal?.reason)));
+    if (publish === 'hang') return hang(init?.signal);
     if (stalled) await new Promise<void>((go) => stalled?.push(go));
     if (publish === 'fail') return says({ error: 'no' }, 500);
     onPublish?.();
@@ -116,7 +125,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (method === 'GET') return says(pageOf(live));
   const mode = save;
   if (held) await new Promise<void>((go) => held?.push(go));
-  if (mode === 'hang') return new Promise((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal?.reason)));
+  if (mode === 'hang') return hang(init?.signal);
   if (mode === 'cut') throw new TypeError('failed to fetch');
   if (mode === 'fail') return says({ error: 'nope' }, 500);
   const moved = refused(body!);
@@ -1243,27 +1252,39 @@ test('text the server cleans reads the same as what was sent', async () => {
 });
 
 const endless = AbortSignal.timeout;
-async function hung(ms: number, run: () => Promise<void>) {
+async function hung(run: (timeUp: () => void) => Promise<void>) {
+  hanging = 0;
+  let limits: AbortController[] = [];
   AbortSignal.timeout = (asked) => {
     assert.ok(asked >= 15_000 && asked < 16_000, String(asked));
-    return endless.call(AbortSignal, ms);
+    const limit = new AbortController();
+    limits.push(limit);
+    return limit.signal;
+  };
+  const timeUp = () => {
+    assert.equal(hanging, 1, 'one request has no answer yet');
+    const over = limits;
+    limits = [];
+    over.forEach((limit) => limit.abort(new DOMException('no answer in time', 'TimeoutError')));
+    assert.equal(hanging, 0, 'a request that never answers has a time limit');
   };
   try {
-    await run();
+    await run(timeUp);
   } finally {
     AbortSignal.timeout = endless;
   }
 }
 
 test('a save that never answers fails after its time, shows retry, and later saves and publish work', () =>
-  hung(60, async () => {
+  hung(async (timeUp) => {
     const tab = await openTab();
     const e = await tab.edit();
     save = 'hang';
     e.set(true, 'a', 'b');
     await wait(5);
     assert.equal(e.desk.sending, true);
-    await wait(80);
+    timeUp();
+    await settle();
     assert.deepEqual([e.desk.unsaved, e.desk.sending], [true, false]);
     save = 'ok';
     assert.equal(await e.desk.flush(), true);
@@ -1274,7 +1295,7 @@ test('a save that never answers fails after its time, shows retry, and later sav
   }));
 
 test('edits made while a save hangs wait as one save, and a press waits for the newest', () =>
-  hung(80, async () => {
+  hung(async (timeUp) => {
     const e = await (await openTab()).edit();
     save = 'hang';
     e.set(true, 'a', 'b');
@@ -1286,6 +1307,8 @@ test('edits made while a save hangs wait as one save, and a press waits for the 
     }
     const pressed = e.desk.flush();
     e.set(true, 'a', 'f');
+    await wait(5);
+    timeUp();
     assert.equal(await pressed, true);
     assert.deepEqual(puts().map((c) => c.blocks), [['a', 'b'], ['a', 'f']]);
     assert.deepEqual(idsOf(draft), ['a', 'f']);
@@ -1293,7 +1316,7 @@ test('edits made while a save hangs wait as one save, and a press waits for the 
   }));
 
 test('an editor opened again behind a hung save saves once that one is given up', () =>
-  hung(200, async () => {
+  hung(async (timeUp) => {
     const tab = await openTab();
     const first = await tab.edit();
     save = 'hang';
@@ -1304,7 +1327,9 @@ test('an editor opened again behind a hung save saves once that one is given up'
     const again = await tab.edit();
     assert.deepEqual(again.desk.latest.current.map((b) => b.id), ['a', 'b']);
     again.set(true, 'a', 'b', 'c');
-    assert.equal(await again.desk.flush(), true);
+    const pressed = again.desk.flush();
+    timeUp();
+    assert.equal(await pressed, true);
     assert.deepEqual(idsOf(draft), ['a', 'b', 'c']);
   }));
 
@@ -2271,7 +2296,7 @@ test('an edit made while publish runs is saved when the publish fails, and publi
 });
 
 test('a publish that never answers ends after its time and the edit is saved', () =>
-  hung(60, async () => {
+  hung(async (timeUp) => {
     const e = await (await openTab()).edit();
     e.set(true, 'a', 'ready');
     await wait(5);
@@ -2282,6 +2307,7 @@ test('a publish that never answers ends after its time and the edit is saved', (
     e.set(true, 'a', 'ready', 'more');
     await wait(5);
     assert.deepEqual([idsOf(draft), keptIds().length], [['a', 'ready'], 1]);
+    timeUp();
     const seen = await pressed;
     await settle();
     assert.equal(seen.status, 'not published: no answer');
