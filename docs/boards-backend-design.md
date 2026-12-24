@@ -337,6 +337,18 @@ A hit refuses new threads and replies with 403 `banned` (code `board_banned`). A
 
 Check `from_hash <> to_hash`. Unique `(to_post_id, from_hash)` where status is `pending`, so one open ask per post per asker.
 
+### board_anon_request_posts
+
+| column | type | notes |
+| --- | --- | --- |
+| id | uuid pk | the ask id its asker was given |
+| request_id | uuid not null | fk requests, deleted with it |
+| thread_id | uuid not null | |
+| to_public_id | bigint not null | the post that was asked |
+| created_at | timestamptz not null | |
+
+Unique `(request_id, to_public_id)`. Empty until one person asks the same person twice: then every post they asked has a row here, the first one included, and the request itself stays one row.
+
 ### board_anon_chats
 
 | column | type | notes |
@@ -739,7 +751,11 @@ Auth account. Replaces the whole set. Words are trimmed, lowercased, 1 to 32 cha
 
 ### POST /api/boards/:slug/threads/:threadSlug/posts/:postId/ask
 
-Auth an account: the "add friend" on a post. Rate 10 per hour per poster hash. Asks the author of that post to be friends. 201 `{ "id" }`. 400 `that is you` (also when the post is your own account's). 401 `sign_in` when logged out. 403 `banned`. 404 `no such post`. 409 `already asked`. When the post has an account, that account gets a `friend_ask` notification whose actor is the asker.
+Auth an account: the "add friend" on a post. Rate 10 per hour per poster hash. Asks the author of that post to be friends. 201 `{ "id" }`. 400 `that is you` (also when the post is your own account's). 401 `sign_in` when logged out. 403 `banned`. 404 `no such post`. When the post has an account, that account gets a `friend_ask` notification whose actor is the asker.
+
+One person has one pending request to another. A second ask, from any other post of theirs, joins the open request (`boards::send_ask`, in a transaction that holds the asker's `users` row): the target keeps one row with the first post on it, gets no second notification, and the 7 days start again. The asker gets the same 201 with an id of its own, and their list keeps one row per post, each with its own 7 days and its own cancel. Asking the same post again answers 201 with the id it already has. Pending duplicates from before this are left in the table and read as one: the target's list and notifications show the oldest. Accept and decline settle every pending request from that asker to the target. After a decline the asker sees only the first post as declined; the others read `pending` until their own 7 days end, so nobody learns that two anonymous posts are one person. A request is also hidden from the target once the two became friends after it was sent.
+
+A follow and an ask from the same person share one notification too: whichever came first stays, and the other adds none. If the ask is cancelled or expires while the follow still waits, its notification turns into the follow's.
 
 The target sees an ask when its poster hash is the post's, or its account wrote the post. A logged-out target sees asks with the same cookie. A logged-in target sees asks for their account, for their cookie, and for any post their account wrote, so a post made before signing in still finds them. Signing in or up, by password or with a provider, first gives the guest cookie's pending asks to that account (`boards::claim_asks`), since password sign-in clears the cookie. An ask with a `to_user` belongs to that account alone, and the cookie no longer opens it. When the browser was already signed in, the asks go to the account it was signed in as; when it holds a login that no longer works, nobody gets them. A provider sign-in keeps the guest cookie, but only for as long as its own login lasts, and clears it when the browser last belonged to another account or to a dead login. A cookie one account has claimed asks from never pays out to another account, and nobody is given an ask they sent themselves. Asking shows the asker: the target's `GET /api/anon-requests` row has `from` (name, avatar, verified) and the `friend_ask` notification's actor is the asker. The asker never learns the target's account before an accept; their rows have `from: null`.
 
@@ -761,11 +777,11 @@ Auth the target, by cookie or account. 204.
 
 ### POST /api/anon-requests/:id/cancel
 
-Auth the asker, by cookie or account. Deletes a pending ask. 204. 404 `no such ask`.
+Auth the asker, by cookie or account. Deletes a pending ask, or only that post of a request with several. 204. 404 `no such ask`.
 
 A pending ask lives 7 days from `created_at`. After that it is gone at read time: `GET /api/anon-requests` leaves it out (live rows carry `expiresAt`), its `friend_ask` notification is left out of the list, and accept, decline and cancel answer 410 `expired` ("request expired"). An hourly sweep (`boards::sweep_asks`, one box at a time under a redis lease) deletes expired pending rows and their notifications, and asking the same post again clears the old one first.
 
-Each ask to a post with an account is one `friend_ask` notification whose text is the ask id. Accept, decline and cancel delete it and send `notify_removed`, so every tab drops it.
+Each request to a post with an account is one `friend_ask` notification whose text is the request id. Accept, decline and cancel delete it and send `notify_removed`, so every tab drops it.
 
 ### GET /api/anon-chats/:id
 
