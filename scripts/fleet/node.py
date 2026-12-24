@@ -770,7 +770,7 @@ class Node:
         ps = self.container_rows()
         have = {svc: {instance_of(n)[1] for n in ps if instance_of(n)[0] == svc} | set(range(1, old.get(svc, 1) + 1)) for svc in REPLICABLE}
         known, last = self.last_registered(), self.last_counts()
-        for svc in known & set(last):
+        for svc in known & set(last) if not ps else ():
             have[svc] |= set(range(1, last[svc] + 1))
         serving = (set(self.chosen()) | known) & set(wanted)
 

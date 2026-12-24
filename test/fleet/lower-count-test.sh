@@ -495,6 +495,15 @@ check("the extras are still drained and removed", r.returncode == 0 and drains(m
 check("one api serves", m.up() == m.routed() == {"api"}, m.up())
 m.close()
 
+print("api-2 is long gone but still registered, and the only api is down")
+m = Machine({"api": 2})
+m.run("--replicas", "api=1", "--roll", "api")
+for name in ("api", "api-2"):
+    os.unlink(os.path.join(m.state, "up", name))
+r = m.run("--start")
+check("the api is started without waiting for api-2", r.returncode == 0 and m.up() == m.routed() == {"api"} and m.counts == {"api": 1}, r.stdout + r.stderr)
+m.close()
+
 print("--force doesn't wait for a stuck one")
 m = Machine({"api": 3})
 m.put("state/stuck-api-3", "")
