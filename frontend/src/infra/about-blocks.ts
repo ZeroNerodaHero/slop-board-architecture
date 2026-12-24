@@ -295,6 +295,8 @@ export interface AboutPage {
   joined?: string | null;
   changed?: boolean;
   version?: string | null;
+  age?: number | null;
+  now?: number | null;
   owner?: string | null;
 }
 

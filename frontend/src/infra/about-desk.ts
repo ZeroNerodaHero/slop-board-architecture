@@ -1,6 +1,7 @@
 import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/infra/about-blocks';
+import { hear, isAfter, type Order, orderNow, orderOf, rightNow, serverTime, type Span, type When, type Written } from '@/infra/about-clock';
 import { pushed, stepped } from '@/infra/about-presets';
-import { afterKept, anyKept, dropCopies, dropKept, hashed, type KeptCopy, type KeptEdit, keptOf, type MadeOn, mostOf, notePress, noteSent, readKept, sentBefore, sentFrom, unprint, writeKept } from '@/infra/about-kept';
+import { afterKept, anyKept, dropCopies, dropKept, dropSeen, hashed, type KeptCopy, type KeptEdit, keptOf, type MadeOn, mostOf, notePress, noteSent, readKept, sentBefore, sentFrom, type Source, unprint, writeKept } from '@/infra/about-kept';
 import { api, ApiError, type DraftTurn } from '@/infra/api';
 import { type AskAgain, askAgain } from '@/infra/ask-again';
 import { idOfThisLogin, mayRecover, meAtom, myIdAtom, refreshMeInfo, viewerSure } from '@/infra/atoms/auth-atoms';
@@ -15,10 +16,9 @@ export type Carry = <T>(send: (seen: () => void) => Promise<T>) => Promise<T>;
 type Carried = { from: When; desk: AboutDesk; id: string; was: number | undefined; seen: number; failed: boolean; dropped: boolean; quit: () => void; done: Promise<void> };
 type Found = 'same' | 'ours' | 'newer' | 'unsure';
 type Tries = { name: string; id: string | null; nth: number; key: string; n: number; sent: string[]; prints: string[] };
-type Other = { version: string; age: number };
-type Written = { first: number; last: number };
+type Other = Written & { version: string };
 type Reset = { version: string | null; blocks: AboutBlock[] };
-type When = { day: number; tick: number };
+type Edited = When & { typed?: Span | null };
 
 export const SAVE_WAIT_MS = 700;
 const KEEPALIVE_MAX = 60_000;
@@ -36,7 +36,6 @@ const LOOK_MS = 1000;
 const LAND_TRIES = 5;
 const NO_ANSWER = 'TimeoutError';
 const OVER_TRIES = 3;
-const ASK_TRIES = 4;
 const PRINT = 'p:';
 
 let keptAlive = 0;
@@ -88,28 +87,41 @@ const knows = (made: MadeOn, version: string) => version === made.base || made.s
 
 const unstamped = (version: string) => version.startsWith('~');
 
-export function foundIn(edit: MadeOn & Partial<Pick<KeptCopy, 'at' | 'dated'>>, draft: AboutPage, written?: Written): Found {
+export function foundIn(edit: MadeOn & Partial<Pick<KeptCopy, 'timed' | 'typed'>>, draft: AboutPage): Found {
   const print = PRINT + printOf(draft);
   const told = !draft.version || edit.base.startsWith(PRINT);
   if (told && [edit.opened, ...edit.prints].includes(print)) return 'ours';
-  if (!draft.version) return edit.dated ? 'unsure' : 'newer';
+  const timed = edit.timed || edit.typed;
+  if (!draft.version) return timed ? 'unsure' : 'newer';
   if (!told && edit.whole.includes(draft.version)) return 'same';
   if (!told && (knows(edit, draft.version) || (unstamped(draft.version) && edit.prints.includes(print)))) return 'ours';
-  if (!edit.dated || edit.at === undefined) return told ? 'newer' : 'unsure';
-  if (!written) return 'unsure';
-  if (edit.at > written.last) return 'ours';
-  return edit.at <= written.first && !unstamped(draft.version) ? 'newer' : 'unsure';
+  if (!timed) return told ? 'newer' : 'unsure';
+  const order = orderOf(edit.typed, { age: draft.age ?? undefined, now: draft.now ?? undefined });
+  if (order === 'after') return 'ours';
+  return order === 'before' && !unstamped(draft.version) ? 'newer' : 'unsure';
 }
 
-function movedTo(err: unknown): Other | null {
+const writtenAt = (asked: When, age: unknown, now: unknown): Written => ({
+  age: typeof age === 'number' ? age : 0,
+  now: typeof now === 'number' ? now : undefined,
+  asked,
+  answered: rightNow()
+});
+
+function movedTo(err: unknown, asked = rightNow()): Other | null {
   if (!(err instanceof ApiError) || err.status !== 409) return null;
-  const { code, version, age } = (err.data ?? {}) as { code?: unknown; version?: unknown; age?: unknown };
-  return code === 'draft_moved' && typeof version === 'string' ? { version, age: typeof age === 'number' ? age : 0 } : null;
+  const { code, version, age, now } = (err.data ?? {}) as { code?: unknown; version?: unknown; age?: unknown; now?: unknown };
+  return code === 'draft_moved' && typeof version === 'string' ? { version, ...writtenAt(asked, age, now) } : null;
 }
 
-const rightNow = (): When => ({ day: Date.now(), tick: performance.now() });
+async function readDraft(name: string, timeoutMs?: number): Promise<{ draft: AboutPage; written: Written | null }> {
+  const asked = rightNow();
+  const draft = await api.aboutDraft(name, timeoutMs);
+  hear(asked, draft.now);
+  return { draft, written: typeof draft.age === 'number' ? writtenAt(asked, draft.age, draft.now) : null };
+}
 
-const isAfter = (a: When, b: When) => a.day > b.day && (a.tick > b.tick || b.tick === Number.POSITIVE_INFINITY);
+const orderFor = (edit: Edited, written: Written): Order => (edit.tick === Number.NEGATIVE_INFINITY ? orderOf(edit.typed, written) : orderNow(edit, written));
 
 const sizeOf = (list: AboutBlock[]) => new Blob([JSON.stringify(list)]).size + 100;
 
@@ -133,7 +145,7 @@ export class AboutDesk {
   private readonly mark: Tries = { name: '', id: null, nth: ++desks, key: stamped(), n: 0, sent: [], prints: [] };
   private readonly by = Math.random().toString(36).slice(2);
   private readonly aside: string[];
-  private readonly from: Pick<KeptEdit, 'by' | 'at'> | undefined;
+  private readonly from: Source | undefined;
   private id = idOfThisLogin();
   private out = loggedOut();
   private base: string;
@@ -143,11 +155,15 @@ export class AboutDesk {
   private whole: string[] = [];
   private prints: string[] = [];
   private bare: boolean;
-  private other: { version: string; at: When } | null = null;
+  private seen: { print: string; at: When } | null = null;
+  private asks: MadeOn | null = null;
+  private readonly older: Pick<KeptEdit, 'by' | 'at'>[];
   private careful: boolean;
   private dirty = false;
-  private edited = rightNow();
+  private edited: Edited = rightNow();
   private notedAt = 0;
+  private typings = 0;
+  private answered = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private last: Promise<boolean> = Promise.resolve(true);
   private wired: AboutBlock[] | null = null;
@@ -169,9 +185,10 @@ export class AboutDesk {
     () => this.watch !== null && this.unsaved && !this.dirty && !this.sending && newest.get(this.name) === this && this.own()
   );
 
-  constructor(name: string, draft: AboutPage, kept?: KeptEdit, aside: string[] = [], known: MadeOn | undefined = kept) {
+  constructor(name: string, draft: AboutPage, kept?: KeptEdit, aside: string[] = [], known: MadeOn | undefined = kept, asks = false, older: Pick<KeptEdit, 'by' | 'at'>[] = []) {
     this.name = name;
     this.aside = aside;
+    this.older = older;
     this.pcols = draft.pcols;
     this.changed = Boolean(draft.changed);
     this.base = versionOf(draft);
@@ -184,14 +201,21 @@ export class AboutDesk {
     if (known) this.stamps = known.own;
     if (known) this.sent = known.sent.slice(known.sent.indexOf(this.base) + 1);
     if (!newest.get(name)?.watch) newest.set(name, this);
-    this.from = kept && { by: kept.by, at: kept.at };
+    this.from = kept && { by: kept.by, at: kept.at, source: kept.source };
     if (!kept) return;
-    this.edited = { day: kept.at, tick: Number.POSITIVE_INFINITY };
+    this.typings = 1;
+    this.edited = { day: kept.at, tick: Number.NEGATIVE_INFINITY, typed: kept.typed };
     if (kept.reset) this.reset = { version: null, blocks: this.latest.current };
     this.whole = kept.whole;
     this.prints = this.bare ? [kept.opened, ...kept.prints] : kept.prints;
     this.changed = true;
-    void this.put(false);
+    if (!asks) {
+      void this.put(false);
+      return;
+    }
+    this.asks = { base: kept.base, opened: kept.opened, own: kept.own, sent: kept.sent, whole: kept.whole, prints: kept.prints };
+    this.unsaved = true;
+    this.past = pushed(this.past, { blocks: gridded(draft.blocks, colsOf(draft.cols)), cols: colsOf(draft.cols) }, HISTORY);
   }
 
   private now(): Snap {
@@ -220,7 +244,7 @@ export class AboutDesk {
 
   private typedAt(): number {
     const { day, tick } = rightNow();
-    return Math.min(this.edited.day, Math.ceil(day - (tick - this.edited.tick)));
+    return this.edited.tick === Number.NEGATIVE_INFINITY ? this.edited.day : Math.min(this.edited.day, Math.ceil(day - (tick - this.edited.tick)));
   }
 
   private note(id: string | null): void {
@@ -240,6 +264,7 @@ export class AboutDesk {
   }
 
   private known(): MadeOn {
+    if (this.asks) return this.asks;
     const before = earlier.filter((one) => one.name === this.name && one.id === this.id && one.nth < this.mark.nth);
     const all = [...before, this.mark];
     return {
@@ -257,7 +282,16 @@ export class AboutDesk {
     if (id === null || newest.get(this.name) !== this) return;
     if (!edited && this.keptElsewhere()) return;
     this.copied = true;
-    this.stored = writeKept(id, { by: this.by, at: this.edited.day, blocks: this.latest.current.map(wireBlock), cols: this.latestCols.current, reset: this.reset !== null, ...this.known() }, this.from);
+    this.stored = writeKept(id, { by: this.by, at: this.edited.day, blocks: this.latest.current.map(wireBlock), cols: this.latestCols.current, reset: this.reset !== null, typed: this.typed(), ...this.known() }, this.from, this.asks !== null);
+  }
+
+  private decided(saved = false): void {
+    const id = this.keeper();
+    if (id !== null && (saved || this.stored)) dropSeen(id, this.older.splice(0));
+  }
+
+  private typed(): Span | null {
+    return this.edited.tick === Number.NEGATIVE_INFINITY ? (this.edited.typed ?? null) : serverTime(this.edited);
   }
 
   private unkeep(): void {
@@ -295,11 +329,13 @@ export class AboutDesk {
     if (!this.watch) return;
     if (live) this.stamps = { ...this.stamps, ...live.own };
     if (live && !live.version) this.prints = [...this.prints, PRINT + printOf(live.draft)].slice(-PRINTS_MAX);
+    if (!this.placing) this.asks = null;
+    this.typings += 1;
     this.reset = live ? { version: !live.changed || knows(this.known(), live.version) ? live.version : '', blocks } : null;
     this.latest.current = blocks;
     this.latestCols.current = cols;
     if (!this.placing) this.edited = live?.at ?? rightNow();
-    else if (isAfter(this.placing, this.edited)) this.edited = this.placing;
+    else if (!this.asks && isAfter(this.placing, this.edited)) this.edited = this.placing;
     this.whole = [];
     const id = this.keeper();
     if (id !== null && !this.placing && !live) this.stamps = { ...this.stamps, ...sentFrom(id) };
@@ -310,6 +346,7 @@ export class AboutDesk {
     this.copied = false;
     if (!this.placing) this.note(id);
     this.keep(!this.placing);
+    if (!this.asks) this.decided();
     this.wait(now ? 0 : SAVE_WAIT_MS);
     this.tell();
   }
@@ -335,8 +372,14 @@ export class AboutDesk {
     const size = sizeOf(list) + JSON.stringify(turn).length;
     const alive = keptAlive + size <= KEEPALIVE_MAX;
     if (alive) keptAlive += size;
+    const asked = rightNow();
     try {
-      return await api.saveAboutDraft(this.name, list, cols, this.pcols, turn, { keepalive: alive, cache: 'no-store', timeoutMs: timeFor(size), report: !this.again.missing() });
+      const page = await api.saveAboutDraft(this.name, list, cols, this.pcols, turn, { keepalive: alive, cache: 'no-store', timeoutMs: timeFor(size), report: !this.again.missing() });
+      hear(asked, page.now);
+      return page;
+    } catch (err) {
+      hear(asked, movedTo(err)?.now);
+      throw err;
     } finally {
       if (alive) keptAlive -= size;
     }
@@ -374,8 +417,11 @@ export class AboutDesk {
     const turn = this.turn({ blocks, cols }, false, ahead);
     if (now()) this.whole = [...this.whole, turn.stamp].slice(-SENT_MAX);
     this.keep(false);
+    const typings = now() ? this.typings : 0;
     const page = await this.write(blocks, cols, turn);
-    if (this.sent.includes(turn.stamp) && (page.version || !ahead)) this.took(page, turn.stamp, now());
+    if (!this.sent.includes(turn.stamp) || (!page.version && ahead)) return;
+    this.answered = Math.max(this.answered, typings);
+    this.took(page, turn.stamp, now());
   }
 
   private lost(sure: boolean): void {
@@ -383,13 +429,13 @@ export class AboutDesk {
     if (sure && !this.watch && newest.get(this.name) === this) this.unkeep();
   }
 
-  async readLive(oneLimit = false): Promise<{ page: AboutPage; draft: AboutPage; version: string; changed: boolean; at: When; own: Record<string, number> }> {
+  async readLive(oneLimit = false): Promise<{ page: AboutPage; draft: AboutPage; written: Written | null; version: string; changed: boolean; at: When; own: Record<string, number> }> {
     const at = rightNow();
     const id = this.keeper();
     const own = id === null ? {} : sentFrom(id);
-    const draft = await api.aboutDraft(this.name, SAVE_GIVE_UP_MS);
+    const { draft, written } = await readDraft(this.name, SAVE_GIVE_UP_MS);
     const left = oneLimit ? Math.max(1, Math.ceil(SAVE_GIVE_UP_MS - (performance.now() - at.tick))) : SAVE_GIVE_UP_MS;
-    return { page: await api.aboutBlocks(this.name, left), draft, version: draft.version ?? '', changed: Boolean(draft.changed), at, own };
+    return { page: await api.aboutBlocks(this.name, left), draft, written, version: draft.version ?? '', changed: Boolean(draft.changed), at, own };
   }
 
   private async restore(reset: Reset, pressed: boolean, from: When): Promise<void> {
@@ -397,11 +443,12 @@ export class AboutDesk {
     let other: Other | null = null;
     for (let left = LAND_TRIES; ; left--) {
       if (other || reset.version === null) {
-        const { page, draft, version, changed } = await this.readLive();
+        const { page, draft, written, version, changed } = await this.readLive();
         if (!this.mine() || this.reset !== reset) throw new Overtaken('left');
         const strange = changed && (version ? !knows(this.knownNow(), version) : !pressed && foundIn(this.known(), draft) === 'newer');
-        const ask = strange && version !== '' && !other;
-        if (strange && !ask && !isAfter(since, this.wroteAt({ version, age: other?.version === version ? other.age : 0 }))) {
+        const when = version === '' ? null : (written ?? (other?.version === version ? other : null));
+        const ask = strange && version !== '' && !when && pressed;
+        if (strange && !ask && (!when || orderFor(since, when) !== 'after')) {
           this.lost(false);
           throw new Overtaken('newer');
         }
@@ -415,6 +462,7 @@ export class AboutDesk {
         if (!ask) this.base = version || PRINT + printOf(page);
       }
       const { current } = this.latest;
+      const asked = rightNow();
       try {
         await this.wire(current, this.latestCols.current);
         if (!this.bare || this.reset !== reset) return;
@@ -422,7 +470,7 @@ export class AboutDesk {
         if (this.reset !== reset || printOf(page) === printOf(this.now())) return;
         reset.version = null;
       } catch (err) {
-        other = movedTo(err);
+        other = movedTo(err, asked);
         if (!other || left <= 1) throw err;
       }
     }
@@ -430,10 +478,10 @@ export class AboutDesk {
 
   private async clear(edited: When): Promise<void> {
     if (!this.bare && !this.away) return;
-    const draft = await api.aboutDraft(this.name, SAVE_GIVE_UP_MS);
+    const { draft } = await readDraft(this.name, SAVE_GIVE_UP_MS);
     if (!this.mine() || newest.get(this.name) !== this) throw new Overtaken('left');
     if (['ours', 'same'].includes(foundIn(this.knownNow(), draft))) return;
-    if (draft.version || isAfter(edited, this.wroteAt({ version: PRINT + printOf(draft), age: 0 }))) return;
+    if (draft.version || isAfter(edited, this.firstSeen(PRINT + printOf(draft)))) return;
     this.opened = PRINT;
     this.prints = [];
     this.keep(false);
@@ -441,18 +489,17 @@ export class AboutDesk {
     throw new Overtaken('newer');
   }
 
-  private wroteAt({ version, age }: Other): When {
-    const { day, tick } = rightNow();
-    const was = this.other?.version === version ? this.other.at : null;
-    const at = { day: Math.min(day - age, was?.day ?? day), tick: Math.min(tick - age, was?.tick ?? tick) };
-    this.other = { version, at };
-    return at;
+  private firstSeen(print: string): When {
+    if (this.seen?.print !== print) this.seen = { print, at: rightNow() };
+    return this.seen.at;
   }
 
   private async isMine(other: Other, look: boolean): Promise<boolean> {
     if (knows(this.knownNow(), other.version)) return true;
     if (!look && !unstamped(other.version)) return false;
-    const draft = await api.aboutDraft(this.name, SAVE_GIVE_UP_MS).catch(() => null);
+    const draft = await readDraft(this.name, SAVE_GIVE_UP_MS)
+      .then((read) => read.draft)
+      .catch(() => null);
     if (draft?.version !== other.version) return false;
     return foundIn(this.knownNow(), draft) === 'ours';
   }
@@ -476,14 +523,13 @@ export class AboutDesk {
         n = this.mark.n;
         return await saving;
       } catch (err) {
-        const other = movedTo(err);
+        const other = movedTo(err, asked);
         if (!other || left <= 1 || !this.mine()) throw err;
         if (other.version.startsWith(`${this.mark.key}-`) && this.since(other.version) < this.mark.n - n) return;
-        const said = pressed ? from : edited;
-        const at = this.wroteAt(other);
-        const own = await this.isMine(other, !isAfter(said, at));
-        if (!own && !isAfter(said, this.other?.at ?? at)) {
-          this.lost(!unstamped(other.version) && !isAfter(edited, { day: asked.day - other.age, tick: asked.tick - other.age }));
+        const over = orderFor(pressed ? from : edited, other) === 'after';
+        const own = await this.isMine(other, !over);
+        if (!own && !over) {
+          this.lost(!unstamped(other.version) && orderFor(edited, other) === 'before');
           throw err;
         }
         this.sent = own ? this.sent.slice(this.sent.indexOf(other.version) + 1) : [];
@@ -496,6 +542,17 @@ export class AboutDesk {
   private put(pressed: boolean, careful = false, again = false, from = rightNow()): Promise<boolean> {
     this.stopTimer();
     this.dirty = false;
+    if (this.asks && !pressed) {
+      this.sending = false;
+      this.unsaved = true;
+      this.tell();
+      return Promise.resolve(false);
+    }
+    if (this.asks) {
+      this.asks = null;
+      this.keep(false);
+      this.decided();
+    }
     this.linkReturned = false;
     this.again.asking();
     if (!again) this.sending = true;
@@ -569,6 +626,7 @@ export class AboutDesk {
     this.again.stop();
     if (whole && !this.pressing) this.unkeep();
     else this.keep(false);
+    this.decided(true);
   }
 
   async flush(again = false): Promise<boolean> {
@@ -589,6 +647,7 @@ export class AboutDesk {
 
   async goLive(send: (screen: Snap, turn: DraftTurn, timeoutMs: number) => Promise<AboutPage>): Promise<AboutPage> {
     const screen = this.now();
+    const { typings } = this;
     let turn: DraftTurn = {} as DraftTurn;
     const ask = async (left: number): Promise<AboutPage> => {
       turn = this.turn(screen, true);
@@ -611,6 +670,7 @@ export class AboutDesk {
       const answer = ask(OVER_TRIES);
       this.join(answer);
       const page = await answer;
+      this.answered = Math.max(this.answered, typings);
       this.pressing = false;
       const known = page.version === turn.stamp || this.prints.includes(PRINT + printOf(page));
       if (known && this.sent.includes(turn.stamp)) this.heard(page, turn.stamp);
@@ -683,6 +743,7 @@ export class AboutDesk {
       const elsewhere = at.keptElsewhere(at.aside);
       if (!elsewhere && (await at.slip(run, part))) continue;
       if (!elsewhere && !at.passed && newest.get(this.name) === at) return;
+      if (!elsewhere && at.answered === at.typings) at.unkeep();
       if (this.own() && newest.get(this.name) === at) await (opening.get(this.name) ?? openDesk(this.name).catch(() => undefined));
     }
   }
@@ -838,7 +899,7 @@ const lineDone = (name: string) => Promise.race([lines.get(name), new Promise((d
 
 export async function draftWaits(name: string): Promise<boolean> {
   if (lines.has(name)) await lineDone(name);
-  const { changed } = await api.aboutDraft(name);
+  const { changed } = (await readDraft(name)).draft;
   return Boolean(changed) || newest.get(name)?.waits() === true;
 }
 
@@ -850,27 +911,6 @@ export function openDesk(name: string, wanted?: () => boolean): Promise<AboutDes
   const ended: Promise<void> = read.then(over, over);
   opening.set(name, ended);
   return read;
-}
-
-async function writtenAt(name: string, draft: AboutPage, edits: KeptCopy[]): Promise<Written | null> {
-  let near = await askWritten(name, draft);
-  for (let left = ASK_TRIES; near && left > 1 && edits.some((edit) => edit.at > near!.first && edit.at <= near!.last); left--) {
-    const again = await askWritten(name, draft);
-    near = again && { first: Math.max(near.first, again.first), last: Math.min(near.last, again.last) };
-  }
-  return near;
-}
-
-async function askWritten(name: string, draft: AboutPage): Promise<Written | null> {
-  const first = Date.now();
-  try {
-    await api.saveAboutDraft(name, draft.blocks.map(wireBlock), draft.cols, draft.pcols, { stamp: stamped(), over: [stamped()] }, { cache: 'no-store', timeoutMs: SAVE_GIVE_UP_MS });
-    return null;
-  } catch (err) {
-    const other = movedTo(err);
-    if (!other) throw err;
-    return other.version === draft.version ? { first: first - other.age, last: Date.now() - other.age } : null;
-  }
 }
 
 const madeOf = (copies: KeptCopy[]) => JSON.stringify(copies.map((edit) => (edit.dated ? edit : { ...edit, at: 0 })));
@@ -887,7 +927,7 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const before = id === null ? [] : keptOf(id, name);
   const running = lines.has(name);
   const loose = newest.get(name)?.loose() === true;
-  const draft = await api.aboutDraft(name);
+  const { draft } = await readDraft(name);
   check();
   if (id !== null && draft.owner && draft.owner !== id) {
     await Promise.race([refreshMeInfo(), new Promise((done) => setTimeout(done, ID_WAIT_MS))]);
@@ -900,19 +940,19 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const moved = madeOf(kept) !== madeOf(before);
   const late = running || lines.has(name);
   if (mine && kept.length === 0 && (moved || (loose && late))) return readDesk(name, wanted);
-  const asks = draft.version ? kept.filter((edit) => edit.dated && foundIn(edit, draft) === 'unsure') : [];
-  const written = asks.length > 0 ? await writtenAt(name, draft, asks) : undefined;
-  if (written === null) return readDesk(name, wanted);
-  if (written) {
-    check();
-    if (id === null || idOfThisLogin() !== id || madeOf(keptOf(id, name)) !== madeOf(kept)) return readDesk(name, wanted);
-  }
-  const found = new Map(kept.map((edit) => [edit, foundIn(edit, draft, written)]));
+  const found = new Map(kept.map((edit) => [edit, foundIn(edit, draft)]));
   const latest = kept[0] && found.get(kept[0]);
   if (latest && latest !== 'ours' && latest !== 'same' && (moved || late)) return readDesk(name, wanted);
   const ours = kept.find((edit) => found.get(edit) === 'ours');
   const same = kept.find((edit) => found.get(edit) === 'same');
-  const aside = kept.filter((edit) => !ours && found.get(edit) === 'unsure' && (draft.version || unprint(edit)));
+  const aside = kept.filter((edit) => !ours && found.get(edit) === 'unsure');
+  if (!draft.version) aside.forEach(unprint);
   dropCopies(kept.filter((edit) => edit !== ours && !aside.includes(edit) && (!ours || edit.base.startsWith(PRINT))));
-  return new AboutDesk(name, draft, ours, aside.map((edit) => edit.by), ours ?? same);
+  const last = ours || same ? undefined : aside[0];
+  const asks = last && !draft.version ? { ...last, opened: PRINT, prints: [] } : last;
+  if (asks && printOf(asks) === printOf(draft)) {
+    dropCopies([asks]);
+    return new AboutDesk(name, draft, undefined, aside.map((edit) => edit.by), asks);
+  }
+  return new AboutDesk(name, draft, ours ?? asks, aside.map((edit) => edit.by), ours ?? same ?? asks, asks !== undefined, asks && aside.slice(1).map(({ by, at }) => ({ by, at })));
 }

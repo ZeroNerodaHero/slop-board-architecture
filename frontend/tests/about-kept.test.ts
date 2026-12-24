@@ -64,19 +64,23 @@ let cleaned = (blocks: AboutBlock[]) => blocks;
 const says = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const pageOf = (d: Doc): AboutPage => ({ ...d, avatar: null, socials: { links: [] } }) as unknown as AboutPage;
 let stamps = true;
-let age: number | (() => number) = 0;
+let age: number | (() => number) | null = null;
+let clocked = true;
+const written = () => ({ age: age === null ? serverNow() - mark.at : typeof age === 'number' ? age : age(), ...(clocked ? { now: serverNow() } : {}) });
+const realNow = () => Math.round(performance.timeOrigin + performance.now());
+let serverNow = realNow;
 let made = 0;
-let mark: { draft: Doc | null; live: Doc | null; version: string } = { draft: null, live: null, version: '' };
+let mark: { draft: Doc | null; live: Doc | null; version: string; at: number } = { draft: null, live: null, version: '', at: 0 };
 const setMark = (version: string) => {
-  mark = { draft, live, version };
+  mark = { draft, live, version, at: serverNow() };
 };
 const version = () => {
   if (mark.draft !== draft || mark.live !== live) setMark(`elsewhere${++made}`);
   return mark.version;
 };
 const unstamped = () => `~${String(++made).padStart(32, '0')}`;
-const refused = (turn: Turn) => (stamps && turn.over && !turn.over.includes(version()) && turn.stamp !== version() ? says({ error: 'the draft changed since', code: 'draft_moved', version: version(), age: typeof age === 'number' ? age : age() }, 409) : null);
-const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null && JSON.stringify(draft) !== JSON.stringify(live), ...(stamps ? { version: version(), owner: cookie.id } : {}) });
+const refused = (turn: Turn) => (stamps && turn.over && !turn.over.includes(version()) && turn.stamp !== version() ? says({ error: 'the draft changed since', code: 'draft_moved', version: version(), ...written() }, 409) : null);
+const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null && JSON.stringify(draft) !== JSON.stringify(live), ...(stamps ? { version: version(), owner: cookie.id, ...(clocked ? written() : {}) } : {}) });
 
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const method = init?.method ?? 'GET';
@@ -208,7 +212,9 @@ beforeEach(() => {
   held = null;
   onPublish = null;
   stamps = true;
-  age = 0;
+  age = null;
+  clocked = true;
+  serverNow = realNow;
   cleaned = (blocks) => blocks;
 });
 
@@ -334,12 +340,14 @@ test('what is typed after a refused save is saved by itself', async () => {
   await typed(e, 'a', 'mine');
   await wait(3);
   draft = doc('a', 'theirs');
+  const wrote = Date.now();
+  age = () => Date.now() - wrote;
   const go = held;
   held = null;
   go[0]!();
   await settle();
   assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'theirs'], true]);
-  age = 1;
+  await wait(5);
   await typed(e, 'a', 'mine', 'more');
   assert.deepEqual([idsOf(draft), e.desk.unsaved, keptIds()], [['a', 'mine', 'more'], false, []]);
   await typed(e, 'a', 'mine', 'last');
@@ -363,90 +371,28 @@ test('an edit typed after another device saved is put back, one typed before is 
   }
 });
 
-test('a slow answer about the age of the newer draft is asked again until it decides', async () => {
-  const e = await (await openTab()).edit();
-  draft = doc('a', 'theirs');
-  const wrote = Date.now();
-  await wait(20);
-  save = 'cut';
-  await typed(e, 'a', 'mine');
-  save = 'ok';
-  await wait(20);
-  const tab = await openTab();
-  held = [];
-  const opened = tab.edit();
-  while (held.length === 0) await wait(1);
-  const early = Date.now() - wrote;
-  let asked = 0;
-  age = () => (asked++ === 0 ? early : Date.now() - wrote);
-  await wait(150);
-  const go = held;
-  held = null;
-  go[0]!();
-  const { desk } = await opened;
-  assert.deepEqual([desk.latest.current.map((b) => b.id), asked > 1], [['a', 'mine'], true]);
-  await settle();
-  assert.deepEqual([idsOf(draft), keptIds()], [['a', 'mine'], []]);
-});
-
-test('what one tab types while another asks for the age of a draft stays on the device', async () => {
+test('what one tab types while another reads the draft stays on the device', async () => {
   const one = await (await openTab()).edit();
   save = 'cut';
   await typed(one, 'a', 'mine');
   await wait(5);
   draft = doc('a', 'theirs');
   const wrote = Date.now();
-  save = 'ok';
+  age = () => Date.now() - wrote;
   const tab = await openTab();
-  held = [];
+  reads = [];
   const opened = tab.edit();
-  while (held.length === 0) await wait(1);
-  await wait(100);
-  const go = held;
-  held = null;
-  save = 'cut';
+  while (reads.length === 0) await wait(1);
+  await wait(20);
+  const go = reads;
+  reads = null;
   one.set(true, 'a', 'mine', 'more');
   await settle();
   save = 'ok';
-  age = () => Date.now() - wrote;
   go[0]!();
   const two = await opened;
   assert.deepEqual(two.desk.latest.current.map((b) => b.id), ['a', 'mine', 'more']);
 });
-
-test('with the age of the newer draft unknown the editor does not open and the edit stays', async () => {
-  await failedEdit('a', 'mine');
-  draft = doc('a', 'theirs');
-  const tab = await openTab();
-  save = 'cut';
-  await assert.rejects(tab.desks.openDesk('ann'));
-  assert.deepEqual(keptIds().map(([, ids]) => ids), [['a', 'mine']]);
-  save = 'ok';
-  age = 60_000;
-  assert.deepEqual((await tab.edit()).desk.latest.current.map((b) => b.id), ['a', 'mine']);
-});
-
-for (const tries of [55, 200])
-  test(`an editor knows its own save after ${tries} that failed, also when opened again`, async () => {
-    for (const again of [false, true]) {
-      disk.clear();
-      draft = null;
-      const e = await (await openTab()).edit();
-      save = 'lost';
-      await typed(e, 'a', 'first');
-      save = 'cut';
-      for (let i = 0; i < tries; i++) {
-        e.set(true, 'a', 'first', `n${i}`);
-        await wait(0);
-        await settle();
-      }
-      save = 'ok';
-      assert.deepEqual(idsOf(draft), ['a', 'first']);
-      if (again) await openedAgain();
-      else await typed(e, 'a', 'first', `n${tries - 1}`);
-      assert.deepEqual([idsOf(draft), keptIds()], [['a', 'first', `n${tries - 1}`], []]);
-    }
-  });
 
 test('a save an api without stamps answered in between is known as its own', async () => {
   for (const mode of ['ok', 'lost'] as const)
@@ -1127,8 +1073,8 @@ test('a copy of an older build never comes back over a later edit or discard of 
   draft = doc('a', 'x');
   older(Date.now() + 1000, 'a', 'stale');
   await wait(1100);
-  assert.deepEqual((await (await openTab()).edit()).desk.latest.current.map((b) => b.id), ['a', 'x']);
-  assert.deepEqual(keptKeys(), []);
+  const { desk } = await (await openTab()).edit();
+  assert.deepEqual([desk.latest.current.map((b) => b.id), desk.unsaved, idsOf(draft)], [['a', 'stale'], true, ['a', 'x']]);
 });
 
 test('a discarded edit whose copy has no time of its own stays discarded', async () => {
@@ -2509,22 +2455,29 @@ test('a refused publish is not sent again once the login ended', async () => {
 });
 
 test('time the computer slept counts for how old a press is', async () => {
-  const e = await (await openTab()).edit();
-  const line: (() => void)[] = [];
-  held = line;
-  e.set(true, 'a', 'b');
-  await wait(5);
-  draft = doc('a', 'theirs');
-  version();
-  age = 3_600_000;
-  const real = Date.now;
-  Date.now = () => real() + 7_200_000;
-  held = null;
-  line.forEach((go) => go());
-  await wait(5);
-  await settle();
-  Date.now = real;
-  assert.deepEqual(idsOf(draft), ['a', 'theirs']);
+  for (const told of [true, false]) {
+    draft = null;
+    age = null;
+    clocked = told;
+    serverNow = realNow;
+    const e = await (await openTab()).edit();
+    const line: (() => void)[] = [];
+    held = line;
+    e.set(true, 'a', 'b');
+    await wait(5);
+    draft = doc('a', 'theirs');
+    version();
+    age = 3_600_000;
+    const real = Date.now;
+    serverNow = () => realNow() + 7_200_000;
+    Date.now = () => real() + 7_200_000;
+    held = null;
+    line.forEach((go) => go());
+    await wait(5);
+    await settle();
+    Date.now = real;
+    assert.deepEqual(idsOf(draft), ['a', 'theirs']);
+  }
 });
 
 test('a publish that another device was faster than is refused and not sent again', async () => {
@@ -2814,7 +2767,7 @@ test('a copy whose time cannot be told or noted never keeps the editor from open
     disk.clear();
     draft = null;
     await failedEdit('a', 'mine');
-    const { at: _, ...copy } = JSON.parse(disk.get('about-edit:id-ann:3')!) as { at: number };
+    const { at: _, typed: _typed, ...copy } = JSON.parse(disk.get('about-edit:id-ann:3')!) as { at: number; typed: unknown };
     disk.set('about-edit:id-ann:3', JSON.stringify({ ...copy, at }));
     draft = doc('a', 'theirs');
     full = true;
@@ -2825,7 +2778,8 @@ test('a copy whose time cannot be told or noted never keeps the editor from open
     Date.now = () => clock() + ++ticks;
     try {
       const opened = tab.desks.openDesk('ann', () => calls.length < 20);
-      assert.deepEqual((await opened).latest.current.map((b) => b.id), ['a', 'theirs']);
+      const desk = await opened;
+      assert.deepEqual([desk.latest.current.map((b) => b.id), desk.unsaved], [['a', 'mine'], true]);
     } finally {
       Date.now = clock;
     }
@@ -3326,4 +3280,412 @@ test('a log out pressed in another tab ends an edit held in this one', async () 
   await settle();
   assert.deepEqual(shownIn(await tab.edit()), ['a']);
   assert.equal(draft, null);
+});
+
+const clockFast = async (ms: number, work: () => Promise<unknown>) => {
+  const real = Date.now;
+  Date.now = () => real() + ms;
+  try {
+    await work();
+  } finally {
+    Date.now = real;
+  }
+};
+
+test('a clock that ran ahead and is corrected never puts an old edit over a newer draft', async () => {
+  for (const ahead of [6000, 300_000, 3_600_000]) {
+    disk.clear();
+    draft = null;
+    save = 'ok';
+    serverNow = realNow;
+    await clockFast(ahead, () => failedEdit('a', 'mine'));
+    await wait(5);
+    draft = doc('a', 'theirs');
+    version();
+    serverNow = () => realNow() + ahead / 2;
+    calls = [];
+    const { desk } = await (await openTab()).edit();
+    assert.deepEqual([desk.latest.current.map((b) => b.id), idsOf(draft), keptIds()], [['a', 'theirs'], ['a', 'theirs'], []]);
+    assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
+  }
+});
+
+test('a clock that ran behind and is corrected never drops the newer edit', async () => {
+  for (const behind of [6000, 3_600_000]) {
+    disk.clear();
+    save = 'ok';
+    serverNow = realNow;
+    draft = doc('a', 'theirs');
+    version();
+    await wait(5);
+    await clockFast(-behind, () => failedEdit('a', 'mine'));
+    const text = JSON.parse(disk.get('about-edit:id-ann:3')!) as object;
+    disk.set('about-edit:id-ann:3', JSON.stringify({ ...text, base: 'somebodyelse', own: {}, sent: [], whole: [] }));
+    const { desk } = await (await openTab()).edit();
+    await settle();
+    assert.deepEqual([desk.latest.current.map((b) => b.id), idsOf(draft)], [['a', 'mine'], ['a', 'mine']]);
+  }
+});
+
+const untold = {
+  'the copy has only the time of the device': () => {
+    const { typed: _, ...copy } = JSON.parse(disk.get('about-edit:id-ann:3')!) as { typed: unknown };
+    disk.set('about-edit:id-ann:3', JSON.stringify(copy));
+  },
+  'the api does not say how old the draft is': () => {
+    clocked = false;
+  },
+  'the api has no stamps': () => {
+    stamps = false;
+  },
+  'the computer may have slept before the edit': () => {
+    const copy = JSON.parse(disk.get('about-edit:id-ann:3')!) as { typed: { first: number } };
+    disk.set('about-edit:id-ann:3', JSON.stringify({ ...copy, typed: { first: copy.typed.first, last: null } }));
+  }
+};
+for (const [why, make] of Object.entries(untold))
+  test(`an edit stays on retry and nothing is sent until a press when ${why}`, async () => {
+    for (const way of ['retry', 'type', 'undo'] as const) {
+      disk.clear();
+      stamps = true;
+      clocked = true;
+      save = 'ok';
+      draft = null;
+      await failedEdit('a', 'mine');
+      await wait(5);
+      draft = doc('a', 'theirs');
+      version();
+      make();
+      calls = [];
+      for (let visit = 0; visit < 2; visit++) {
+        const tab = await openTab();
+        const e = await tab.edit();
+        assert.deepEqual([e.desk.latest.current.map((b) => b.id), e.desk.unsaved, e.desk.sending], [['a', 'mine'], true, false]);
+        await tab.hide();
+        e.close();
+        await settle();
+        assert.deepEqual([idsOf(draft), keptIds().map(([, ids]) => ids)], [['a', 'theirs'], [['a', 'mine']]]);
+      }
+      const e = await (await openTab()).edit();
+      assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
+      await wait(5);
+      if (way === 'retry') assert.equal(await e.desk.flush(), true);
+      if (way === 'type') await typed(e, 'a', 'mine', 'more');
+      if (way === 'undo') {
+        const back = e.desk.step('undo')!;
+        e.desk.edit(back.blocks, back.cols, true);
+        await wait(5);
+      }
+      await settle();
+      const end = { retry: ['a', 'mine'], type: ['a', 'mine', 'more'], undo: ['a', 'theirs'] }[way];
+      assert.deepEqual([idsOf(draft), e.desk.unsaved, keptIds()], [end, false, []]);
+    }
+  });
+
+test('opening the editor sends nothing but an edit that is newer than the draft', async () => {
+  for (const kept of ['none', 'older', 'same words', 'newer'] as const) {
+    disk.clear();
+    draft = null;
+    save = 'ok';
+    age = null;
+    if (kept !== 'none') await failedEdit('a', 'mine');
+    await wait(5);
+    if (kept !== 'none') draft = doc('a', kept === 'same words' ? 'mine' : 'theirs');
+    if (kept === 'newer') age = 60_000;
+    calls = [];
+    const e = await (await openTab()).edit();
+    await settle();
+    e.close();
+    await settle();
+    assert.deepEqual([kept, calls.filter((c) => c.method !== 'GET').map((c) => c.blocks)], [kept, kept === 'newer' ? [['a', 'mine']] : []]);
+  }
+});
+
+test('a picture that lands after an undecided edit was left keeps it undecided', async () => {
+  await failedEdit('a', 'mine');
+  untold['the copy has only the time of the device']();
+  draft = doc('a', 'theirs');
+  const tab = await openTab();
+  const e = await tab.edit();
+  let end: (part: { file: number; video: boolean }) => void = () => undefined;
+  const done = e.desk.carry('mine', () => new Promise((go) => (end = go)));
+  e.close();
+  await settle();
+  end({ file: 7, video: false });
+  await done;
+  await settle();
+  assert.deepEqual(idsOf(draft), ['a', 'theirs']);
+  const back = await (await openTab()).edit();
+  assert.deepEqual([back.desk.latest.current.map((b) => [b.id, b.file]), back.desk.unsaved, idsOf(draft)], [[['a', 0], ['mine', 7]], true, ['a', 'theirs']]);
+});
+
+test('a copy is found only under the account id it was kept for', async () => {
+  const kept = (await import('../src/infra/about-kept.ts')) as typeof import('../src/infra/about-kept.ts');
+  await failedEdit('a', 'mine');
+  const text = disk.get('about-edit:id-ann:3')!;
+  for (const key of ['about-edit:id-bob:3', 'about-edit:id-bob:2', 'about-kept:id-bob:', 'about-kept:id-bob:ann', 'about-edit:id-ann2:3']) disk.set(key, text);
+  assert.deepEqual(kept.keptOf('id-ann', 'ann').map((edit) => edit.key), ['about-edit:id-ann:3']);
+  disk.delete('about-edit:id-ann:3');
+  assert.deepEqual(kept.keptOf('id-ann', 'ann'), []);
+  assert.deepEqual(kept.keptOf('id-carl', 'ann'), []);
+});
+
+test('a picture that lands in the open editor of an undecided edit keeps it undecided', async () => {
+  await failedEdit('a', 'mine');
+  untold['the copy has only the time of the device']();
+  draft = doc('a', 'theirs');
+  version();
+  await wait(5);
+  const { desks } = await openTab();
+  const desk = await desks.openDesk('ann');
+  const place = (id: string, part: { file?: number }) => desk.edit(desk.latest.current.map((b) => (b.id === id ? { ...b, ...part } : b)), 16, true);
+  desk.open({ changed: () => undefined, saved: () => undefined, place, stopped: () => undefined });
+  await desk.carry('mine', async () => ({ file: 7, video: false }));
+  await wait(5);
+  await settle();
+  calls = [];
+  const back = await (await openTab()).edit();
+  assert.deepEqual([back.desk.latest.current.map((b) => [b.id, b.file]), back.desk.unsaved, idsOf(draft)], [[['a', 0], ['mine', 7]], true, ['a', 'theirs']]);
+  assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
+});
+
+test('a press on the latest undecided edit ends the older ones, also when its save fails', async () => {
+  for (const way of ['press', 'fails', 'full', 'rewritten', 'type'] as const) {
+    disk.clear();
+    save = 'ok';
+    draft = null;
+    await failedEdit('a', 'last');
+    untold['the copy has only the time of the device']();
+    const last = JSON.parse(disk.get('about-edit:id-ann:3')!) as { at: number };
+    const older = { ...last, v: undefined, own: undefined, by: 'older', at: last.at - 1000, ...doc('a', 'first') };
+    disk.set('about-kept:id-ann:', JSON.stringify(older));
+    draft = doc('a', 'theirs');
+    version();
+    await wait(5);
+    const e = await (await openTab()).edit();
+    assert.deepEqual(e.desk.latest.current.map((b) => b.id), ['a', 'last']);
+    if (way === 'rewritten') disk.set('about-kept:id-ann:', JSON.stringify({ ...older, at: older.at - 1000 }));
+    full = way === 'full';
+    save = way === 'press' ? 'ok' : 'cut';
+    if (way === 'type') await typed(e, 'a', 'last', 'more');
+    else assert.equal(await e.desk.flush(), way === 'press');
+    full = false;
+    assert.equal(disk.has('about-kept:id-ann:'), way === 'full' || way === 'rewritten', way);
+    save = 'ok';
+    if (way !== 'fails' && way !== 'type') continue;
+    e.close();
+    await settle();
+    for (let visit = 0; visit < 2; visit++) {
+      const back = await (await openTab()).edit();
+      await settle();
+      assert.deepEqual([back.desk.latest.current.map((b) => b.id), back.desk.unsaved, idsOf(draft)], [way === 'type' ? ['a', 'last', 'more'] : ['a', 'last'], false, way === 'type' ? ['a', 'last', 'more'] : ['a', 'last']]);
+    }
+  }
+});
+
+test('a saved press ends the older undecided copies, also when nothing could be stored at the press', async () => {
+  for (const way of ['full', 'full and dated ahead', 'older copy in the slot'] as const) {
+    disk.clear();
+    save = 'ok';
+    draft = null;
+    await failedEdit('a', 'last');
+    untold['the copy has only the time of the device']();
+    const last = JSON.parse(disk.get('about-edit:id-ann:3')!) as { at: number };
+    const past = { by: 'older', at: last.at - 1000, ...doc('a', 'first') };
+    const under = { ...last, v: undefined, own: undefined };
+    const ahead = way === 'full and dated ahead';
+    if (way === 'full') disk.set('about-kept:id-ann:', JSON.stringify({ ...under, ...past }));
+    else if (ahead) {
+      disk.delete('about-edit:id-ann:3');
+      disk.set('about-kept:id-ann:', JSON.stringify({ ...under, ...past, at: last.at + 3_600_000 }));
+      disk.set('about-edit:id-ann:3', JSON.stringify({ ...last, at: last.at + 3_601_000 }));
+    }
+    else {
+      disk.set('about-kept:id-ann:', JSON.stringify(under));
+      disk.set('about-edit:id-ann:3', JSON.stringify({ ...last, ...past }));
+    }
+    draft = doc('a', 'theirs');
+    version();
+    await wait(5);
+    full = ahead;
+    const e = await (await openTab()).edit();
+    assert.deepEqual([way, shownIn(e)], [way, ['a', 'last']]);
+    full = way !== 'older copy in the slot';
+    assert.equal(await e.desk.flush(), true);
+    full = false;
+    e.close();
+    await settle();
+    assert.deepEqual([way, keptIds()], [way, []]);
+    const back = await (await openTab()).edit();
+    assert.deepEqual([shownIn(back), back.desk.unsaved, idsOf(draft)], [['a', 'last'], false, ['a', 'last']]);
+  }
+});
+
+test('an undecided edit stays on a full device through a picture, a failed press and an api without stamps', async () => {
+  for (const [way, where] of ['picture', 'press', 'no stamps'].flatMap((one) => ['slot', 'future', 'v2', 'older key'].map((two) => [one, two]))) {
+    disk.clear();
+    stamps = true;
+    save = 'ok';
+    draft = null;
+    await failedEdit('a', 'mine');
+    untold['the copy has only the time of the device']();
+    draft = doc('a', 'theirs');
+    version();
+    await wait(5);
+    const slot = JSON.parse(disk.get('about-edit:id-ann:3')!);
+    const { opened, ...rest } = slot;
+    const copies: Record<string, [string, unknown]> = {
+      slot: ['about-edit:id-ann:3', slot],
+      future: ['about-edit:id-ann:3', { ...slot, at: Date.now() + 3_600_000 }],
+      v2: ['about-edit:id-ann:2', { ...rest, v: 2, prints: [opened, ...slot.prints] }],
+      'older key': ['about-kept:id-ann:', { ...slot, v: undefined, own: undefined }]
+    };
+    const [key, copy] = copies[where!]!;
+    disk.delete('about-edit:id-ann:3');
+    disk.set(key, JSON.stringify(copy));
+    stamps = way !== 'no stamps';
+    full = true;
+    const { desks } = await openTab();
+    const desk = await desks.openDesk('ann');
+    const place = (id: string, part: { file?: number }) => desk.edit(desk.latest.current.map((b) => (b.id === id ? { ...b, ...part } : b)), 16, true);
+    const close = desk.open({ changed: () => undefined, saved: () => undefined, place, stopped: () => undefined });
+    save = 'cut';
+    if (way === 'picture') await desk.carry('mine', async () => ({ file: 7, video: false }));
+    if (way === 'press') assert.equal(await desk.flush(), false);
+    await wait(5);
+    assert.deepEqual([way, where, keptIds()], [way, where, [[key, ['a', 'mine']]]]);
+    if (way === 'picture') assert.deepEqual([where, (await desks.openDesk('ann')).latest.current.map((b) => b.file)], [where, [0, 7]]);
+    close();
+    await settle();
+    full = false;
+    const back = await (await openTab()).edit();
+    assert.deepEqual([way, where, shownIn(back), back.desk.unsaved, idsOf(draft)], [way, where, ['a', 'mine'], true, ['a', 'theirs']]);
+    save = 'ok';
+  }
+});
+
+test('a picture that lands on an undecided edit leaves the older copies on the device', async () => {
+  await failedEdit('a', 'mine');
+  untold['the copy has only the time of the device']();
+  const slot = JSON.parse(disk.get('about-edit:id-ann:3')!) as { at: number };
+  disk.set('about-kept:id-ann:', JSON.stringify({ ...slot, v: undefined, own: undefined, by: 'older', at: slot.at - 1000, base: 'p:old', ...doc('a', 'first') }));
+  draft = doc('a', 'theirs');
+  version();
+  await wait(5);
+  const e = await (await openTab()).edit();
+  assert.deepEqual(shownIn(e), ['a', 'mine']);
+  const done = e.desk.carry('mine', async () => ({ file: 7, video: false }));
+  e.close();
+  await done;
+  await settle();
+  assert.deepEqual(keptIds().map(([, ids]) => ids).sort(), [['a', 'first'], ['a', 'mine']]);
+});
+
+test('an edit put back from an older key on a full device does not come back once it is saved', async () => {
+  for (const key of ['about-kept:id-ann:', 'about-edit:id-ann:2'] as const)
+    for (const more of [false, true]) {
+      disk.clear();
+      full = false;
+      save = 'ok';
+      draft = null;
+      await failedEdit('a', 'mine');
+      untold['the copy has only the time of the device']();
+      const { opened, ...slot } = JSON.parse(disk.get('about-edit:id-ann:3')!);
+      disk.delete('about-edit:id-ann:3');
+      disk.set(key, JSON.stringify({ ...slot, v: key.endsWith('2') ? 2 : undefined, prints: [opened, ...slot.prints] }));
+      draft = doc('a', 'theirs');
+      version();
+      await wait(5);
+      full = true;
+      const tab = await openTab();
+      const e = await tab.edit();
+      save = 'cut';
+      assert.equal(await e.desk.flush(), false);
+      await leaveBy(e);
+      const back = await tab.edit();
+      await settle();
+      if (more) await typed(back, 'a', 'mine', 'more');
+      await settle();
+      const end = more ? ['a', 'mine', 'more'] : ['a', 'mine'];
+      assert.deepEqual([key, idsOf(draft), keptIds()], [key, end, []]);
+      back.close();
+      await settle();
+      const later = await (await openTab()).edit();
+      assert.deepEqual([key, shownIn(later), later.desk.unsaved], [key, end, false]);
+    }
+});
+
+test('a typed edit on the device stays there when a later try to save it no longer fits', async () => {
+  for (const way of ['press', 'leave'] as const) {
+    disk.clear();
+    room = Number.POSITIVE_INFINITY;
+    save = 'fail';
+    draft = null;
+    const e = await (await openTab()).edit();
+    await typed(e, 'a', 'mine');
+    await settle();
+    assert.deepEqual(keptIds(), [['about-edit:id-ann:3', ['a', 'mine']]]);
+    room = used();
+    if (way === 'press') assert.equal(await e.desk.flush(), false);
+    else e.close();
+    await settle();
+    assert.deepEqual([way, keptIds()], [way, [['about-edit:id-ann:3', ['a', 'mine']]]]);
+    room = Number.POSITIVE_INFINITY;
+    save = 'ok';
+    assert.deepEqual(shownIn(await (await openTab()).edit()), ['a', 'mine']);
+  }
+});
+
+test('a picture that cannot be told from a newer draft lands in it when the text before it was saved', async () => {
+  for (const saved of [true, false]) {
+    disk.clear();
+    stamps = false;
+    save = 'ok';
+    draft = null;
+    const e = await (await openTab()).edit();
+    save = saved ? 'ok' : 'cut';
+    await typed(e, 'a', 'mine');
+    save = 'ok';
+    let end: (part: { file: number; video: boolean }) => void = () => undefined;
+    const done = e.desk.carry('a', () => new Promise((go) => (end = go)));
+    if (saved) e.close();
+    await settle();
+    draft = doc('a', 'theirs');
+    if (!saved) e.close();
+    end({ file: 7, video: false });
+    await done;
+    await settle();
+    const back = await (await openTab()).edit();
+    assert.deepEqual([back.desk.latest.current.map((b) => [b.id, b.file]), back.desk.unsaved], saved ? [[['a', 7], ['theirs', 0]], false] : [[['a', 7], ['mine', 0]], true]);
+    assert.deepEqual(idsOf(draft), ['a', 'theirs']);
+  }
+});
+
+test('a page set ahead whose answer has no version does not count as the last typing saved', async () => {
+  stamps = false;
+  const tab = await openTab();
+  const e = await tab.edit();
+  let end: (part: { file: number; video: boolean }) => void = () => undefined;
+  const done = e.desk.carry('a', () => new Promise((go) => (end = go)));
+  const line: (() => void)[] = [];
+  held = line;
+  e.set(true, 'a', 'one');
+  await wait(5);
+  held = null;
+  e.set(false, 'a', 'one', 'two');
+  await tab.hide();
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+  save = 'cut';
+  line.forEach((go) => go());
+  await wait(5);
+  await settle();
+  e.close();
+  await settle();
+  draft = doc('a', 'theirs');
+  save = 'ok';
+  end({ file: 7, video: false });
+  await done;
+  await settle();
+  const back = await (await openTab()).edit();
+  assert.deepEqual([back.desk.latest.current.map((b) => b.id), back.desk.unsaved, idsOf(draft)], [['a', 'one', 'two'], true, ['a', 'theirs']]);
 });

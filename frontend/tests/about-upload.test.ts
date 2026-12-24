@@ -59,7 +59,7 @@ const version = () => {
   if (!marks.has(now)) marks.set(now, `fromserver${++made}`);
   return marks.get(now)!;
 };
-const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null && JSON.stringify(draft) !== JSON.stringify(live), ...(stamps ? { version: version(), owner: cookie.id } : {}) });
+const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null && JSON.stringify(draft) !== JSON.stringify(live), ...(stamps ? { version: version(), owner: cookie.id, age, now: Date.now() } : {}) });
 
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const method = init?.method ?? 'GET';
@@ -77,7 +77,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (url.endsWith('/publish')) {
     if (publish === 'fail') return says({ error: 'no' }, 500);
     if (stamps && body?.stamp && body.stamp === version()) return draftSays();
-    if (stamps && body?.over && !body.over.includes(version())) { return says({ error: 'the draft changed since', code: 'draft_moved', version: version(), age }, 409); }
+    if (stamps && body?.over && !body.over.includes(version())) { return says({ error: 'the draft changed since', code: 'draft_moved', version: version(), age, now: Date.now() }, 409); }
     live = body?.blocks ? { cols: body.cols, blocks: body.blocks } : { ...(draft ?? live) };
     draft = null;
     if (stamps) marks.set(live, body?.stamp ?? `fromserver${++made}`);
@@ -95,7 +95,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (mode === 'fail') return says({ error: 'nope' }, 500);
   if (stamps && body!.over && !body!.over.includes(version()) && body!.stamp !== version()) {
     refusals += 1;
-    return says({ error: 'the draft changed since', code: 'draft_moved', version: version(), age }, 409);
+    return says({ error: 'the draft changed since', code: 'draft_moved', version: version(), age, now: Date.now() }, 409);
   }
   draft = { cols: body!.cols, blocks: body!.blocks };
   if (stamps && body!.stamp) marks.set(draft, body!.stamp);
@@ -107,6 +107,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
 
 const settle = async () => {
   for (let i = 0; i < 25; i++) await new Promise((done) => setImmediate(done));
+  for (const from = performance.now(); performance.now() < from + 4; );
 };
 
 let tabs = 0;

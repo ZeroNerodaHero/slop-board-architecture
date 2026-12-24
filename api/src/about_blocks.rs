@@ -145,6 +145,7 @@ enum Place {
 struct Version {
     stamp: String,
     age_ms: i64,
+    now_ms: i64,
 }
 
 enum Saved {
@@ -764,7 +765,7 @@ struct Loaded {
     version: Option<Version>,
 }
 
-type LoadRow = (uuid::Uuid, Option<Value>, Option<Value>, Value, Option<DateTime<Utc>>, Option<i64>, Option<String>, Option<i64>);
+type LoadRow = (uuid::Uuid, Option<Value>, Option<Value>, Value, Option<DateTime<Utc>>, Option<i64>, Option<String>, Option<i64>, i64);
 
 const PUT_DRAFT: &str = "UPDATE users SET about_draft = $2, updated_at = now(), about_stamp = $3, about_stamp_at = clock_timestamp(),
         about_stamp_of = md5(id::text || chr(31) || coalesce($2::jsonb::text, '') || chr(31) || coalesce(about_published::text, ''))
@@ -787,7 +788,8 @@ async fn load(conn: &mut PgConnection, name: &str, versioned: bool) -> Result<Lo
         "SELECT id, about_draft, about_published, socials, CASE WHEN password_hash IS NOT NULL THEN created_at END,
                 (EXTRACT(EPOCH FROM avatar_at))::bigint,
                 CASE WHEN about_stamp_of = state.sum THEN about_stamp ELSE '~' || state.sum END,
-                (EXTRACT(EPOCH FROM clock_timestamp() - CASE WHEN about_stamp_of = state.sum THEN about_stamp_at ELSE updated_at END) * 1000)::bigint
+                (EXTRACT(EPOCH FROM clock_timestamp() - CASE WHEN about_stamp_of = state.sum THEN about_stamp_at ELSE updated_at END) * 1000)::bigint,
+                (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint
          FROM users
          LEFT JOIN LATERAL (SELECT md5(id::text || chr(31) || coalesce(about_draft::text, '') || chr(31) || coalesce(about_published::text, '')) AS sum WHERE $2) state ON true
          WHERE name = $1",
@@ -797,7 +799,7 @@ async fn load(conn: &mut PgConnection, name: &str, versioned: bool) -> Result<Lo
     .fetch_optional(&mut *conn)
     .await?;
     let have = files_for(conn, name).await?;
-    let Some((row, draft, published, socials, joined, avatar, stamp, age)) = row else {
+    let Some((row, draft, published, socials, joined, avatar, stamp, age, now)) = row else {
         return Ok(Loaded { row: None, draft: None, published: None, have, socials: Value::Null, joined: None, avatar: None, version: None });
     };
     let doc = |v: Option<Value>| v.and_then(|v| serde_json::from_value::<Doc>(v).ok());
@@ -809,7 +811,7 @@ async fn load(conn: &mut PgConnection, name: &str, versioned: bool) -> Result<Lo
         socials,
         joined,
         avatar,
-        version: stamp.map(|stamp| Version { stamp, age_ms: age.unwrap_or(0).max(0) }),
+        version: stamp.map(|stamp| Version { stamp, age_ms: age.unwrap_or(0), now_ms: now }),
     })
 }
 
@@ -843,7 +845,7 @@ fn stamp_of(turn: Turn) -> String {
 }
 
 fn moved(version: &Version) -> Response {
-    let body = json!({ "error": "the draft changed since", "code": "draft_moved", "version": version.stamp, "age": version.age_ms });
+    let body = json!({ "error": "the draft changed since", "code": "draft_moved", "version": version.stamp, "age": version.age_ms, "now": version.now_ms });
     (StatusCode::CONFLICT, Json(body)).into_response()
 }
 
@@ -943,6 +945,8 @@ async fn draft_answer(s: &AppState, name: &str, l: &Loaded) -> ApiResult {
     let mut out = answer(s, name, l, &draft).await?;
     out["changed"] = json!(draft != published);
     out["version"] = json!(l.version.as_ref().map(|v| &v.stamp));
+    out["age"] = json!(l.version.as_ref().map(|v| v.age_ms));
+    out["now"] = json!(l.version.as_ref().map(|v| v.now_ms));
     out["owner"] = json!(l.row);
     Ok(Json(out))
 }
@@ -2130,7 +2134,7 @@ mod tests {
         assert!(checked(turn(Some(&"a".repeat(65)), None)).is_err());
         assert!(checked(turn(Some("abcdefgh"), Some(vec!["~abcdefgh", "ijklmnop"]))).is_ok());
         assert!(checked(turn(None, Some(vec!["abcdefgh"; OVER_MAX + 1]))).is_err());
-        let now = Version { stamp: "current1".into(), age_ms: 5 };
+        let now = Version { stamp: "current1".into(), age_ms: 5, now_ms: 9 };
         assert_eq!(turn_at(&turn(None, None), Some(&now)), Place::Next);
         assert_eq!(turn_at(&turn(Some("newstamp"), None), Some(&now)), Place::Next);
         assert_eq!(turn_at(&turn(Some("newstamp"), Some(vec!["earlier1", "current1"])), Some(&now)), Place::Next);
@@ -2206,8 +2210,18 @@ mod tests {
         assert_eq!((code, version(&page).as_str()), (StatusCode::OK, "stamp-02"));
         let (code, late) = put("one", Some("stamp-01"), Some(vec![start.clone()])).await;
         assert_eq!((code, late["code"].as_str(), version(&late).as_str()), (StatusCode::CONFLICT, Some("draft_moved"), "stamp-02"));
+        let written = |v: &Value| v["now"].as_i64().unwrap() - v["age"].as_i64().unwrap();
         assert!(late["age"].as_i64().unwrap() < 60_000);
-        assert_eq!(md(&read().await), "two");
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        let later = read().await;
+        assert_eq!(md(&later), "two");
+        assert!(later["now"].as_i64() > late["now"].as_i64() && later["age"].as_i64() > late["age"].as_i64());
+        assert!((written(&later) - written(&late)).abs() <= 2 && (written(&later) - written(&page)).abs() <= 2);
+
+        sqlx::query("UPDATE users SET about_stamp_at = about_stamp_at + interval '1 hour' WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
+        let ahead = read().await;
+        assert!(ahead["age"].as_i64().unwrap() < 0);
+        assert!((written(&ahead) - written(&later) - 3_600_000).abs() <= 2);
 
         let (code, again) = put("ignored", Some("stamp-02"), Some(vec![start.clone()])).await;
         assert_eq!((code, md(&again).as_str()), (StatusCode::OK, "two"));

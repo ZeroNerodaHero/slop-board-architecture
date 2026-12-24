@@ -433,6 +433,32 @@ test('an edit put back from the device whose save failed before the editor showe
   assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'b'], false]);
 });
 
+test('an edit that cannot be told from a newer draft waits for a press, also when the connection comes back', async () => {
+  const first = await (await openTab()).edit();
+  failure = 'cut';
+  await first.type('a', 'b');
+  first.close();
+  await pass(3_000);
+  failure = null;
+  elsewhere('a', 'other');
+  const tab = await openTab();
+  const e = await tab.edit();
+  const made = saves.length;
+  tab.link(false);
+  tab.link(true);
+  heard.dispatchEvent(new Event('online'));
+  await show('hidden');
+  await show('visible');
+  await pass(60_000);
+  assert.deepEqual([e.desk.latest.current.map((b) => b.id), e.desk.unsaved, e.desk.sending, saves.length, idsOf(draft)], [['a', 'b'], true, false, made, ['a', 'other']]);
+  failure = 'cut';
+  void e.desk.flush();
+  await pass(3_000);
+  failure = null;
+  await pass(40_000);
+  assert.deepEqual([kept().length, saves.some((save) => save.landed && !save.ids.includes('b'))], [idsOf(draft)?.includes('b') ? 0 : 1, false]);
+});
+
 test('a page in the background waits until it is looked at', async () => {
   const e = await (await openTab()).edit();
   failure = 'cut';
