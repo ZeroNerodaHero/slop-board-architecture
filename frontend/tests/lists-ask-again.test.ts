@@ -37,6 +37,7 @@ stage.answer = (path) => {
   if (fails) return fails
   if (path === DMS) return says(200, who ? [chat(`${who}pal`, 1)] : [])
   if (path === NOTES) return says(200, { settings: {}, items: inbox ?? (who ? [note(1, `${who}fan`)] : []) })
+  if (path === '/api/following') return says(200, [])
   if (path === ASKS) return says(200, { requests: [{ id: `ask-${who}`, board: 'tech', slug: 'a', postId: 1, status: 'pending', incoming: true }] })
   if (path.endsWith('/avatar/use')) return says(200, { avatar, custom_avatar: avatar })
   if (path.endsWith('/avatar')) return says(200, { avatar })

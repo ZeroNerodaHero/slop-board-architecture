@@ -1,0 +1,253 @@
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, mock, test } from 'node:test'
+
+import { down, event, hold, leave, link, openPage, pass, release, says, setStage, stage } from './fake-page.ts'
+
+await setStage(
+  [
+    [/\/Tooltip\.tsx$/, `export const Tooltip = ({ content }) => shows('button: ' + content)`],
+    [/\/Button\.tsx$/, `export const Button = ({ id, children }) => shows(id === 'profile-friend' ? 'phone: ' + children : '')`]
+  ],
+  '/',
+  /\/(FollowButton|PhoneProfile)\.tsx$/
+)
+
+const { createElement, useLayoutEffect } = await import('react')
+const { startEvents } = await import('../src/infra/events.ts')
+const { meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { followingAtom, followingFailedAtom, forgetFollowing, loadFollowing, unfollow } = await import('../src/infra/atoms/follow-atoms.ts')
+const { forgetNotifications, loadNotifications } = await import('../src/infra/atoms/notification-atoms.ts')
+const { addedYouWords } = await import('../src/infra/friend-words.ts')
+const { tellLogin } = await import('../src/infra/login-mark.ts')
+const { queryClient } = await import('../src/infra/query-client.ts')
+const { store } = await import('../src/infra/store.ts')
+const { incomingAsks } = await import('../src/contracts/ask.ts')
+const { useAsks } = await import('../src/infra/use-asks.ts')
+const { FollowButton } = await import('../src/shared-components/FollowButton.tsx')
+const { PhoneProfile } = await import('../src/app/profile/PhoneProfile.tsx')
+
+const FOLLOWING = '/api/following'
+const ASKS = '/api/anon-requests'
+const START = 1_800_000_000_000
+
+let who: string | null = 'ann'
+let accepted = false
+let removed = false
+let failing: (() => Response) | null = null
+let requests: string[] = []
+let manage: number | undefined
+const row = (name: string, mutual: boolean) => ({ name, verified: true, avatar: null, bio: '', presence: 'online', followed_at: new Date(START - 60_000).toISOString(), mutual })
+const lists = () => (who === 'ann' ? (removed ? [] : [row('bob', accepted)]) : who ? [row(`${who}pal`, true)] : [])
+stage.answer = (path) => {
+  if (path === '/api/me') return says(200, { name: who, account: true })
+  if (path === FOLLOWING) return failing ?? says(200, lists())
+  if (path === '/api/notifications') return says(200, { settings: {}, items: requests.map((id, i) => ({ id: 900 + i, kind: 'friend_ask', name: 'eve', actor: 'id-eve', verified: true, avatar: null, at: START, read: false, text: id, session: null, channel: null })) })
+  if (path === ASKS) return says(200, { requests: requests.map((id) => ({ id, board: 'tech', slug: 'a', postId: 1, status: 'pending', incoming: true })) })
+  if (path.endsWith('/unfollow')) {
+    removed = true
+    return new Response(null, { status: 204 })
+  }
+  return says(200, path === '/api/dms' ? [] : {})
+}
+const Page = () => {
+  const asks = useAsks().data
+  useLayoutEffect(() => void (manage = asks && incomingAsks(asks).length), [asks])
+  const phone = { name: 'bob', mine: false, editing: false, peek: { card: { name: 'bob', follows_you: accepted } } as never, children: null }
+  return [createElement(FollowButton, { key: 'button', id: 'b', name: 'bob' }), createElement(PhoneProfile, { key: 'phone', ...phone })]
+}
+const count = (path: string) => stage.asks.filter((ask) => ask.path === path).length
+const names = () => store.get(followingAtom)?.map((f) => `${f.name} ${f.mutual}`)
+const shown = () => stage.shown.filter((what) => /^(button|phone): /.test(what)).sort()
+const SENT = ['button: cancel friend request to bob', 'phone: request sent']
+const FRIENDS = ['button: unfriend bob', 'phone: friends ✓']
+let id = 0
+const notice = (kind = 'follow', name = 'bob') => event({ kind: 'frame', frame: { type: 'notification', id: ++id, kind, name, actor: `id-${name}`, verified: true, avatar: null, at: Date.now(), text: '', session: null } })
+const taken = (gone: number) => event({ kind: 'frame', frame: { type: 'notify_removed', name: who, id: gone } })
+const words = () => {
+  const list = store.get(followingAtom)
+  return addedYouWords(START, list?.find((f) => f.name === 'bob'), list !== undefined)
+}
+const become = async (name: string | null) => {
+  who = name
+  tellLogin(name ? 'in' : 'out')
+  store.set(meAtom, name)
+  forgetFollowing()
+  forgetNotifications()
+  if (name) {
+    void loadFollowing()
+    void loadNotifications()
+  }
+  await pass(50)
+}
+
+mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START })
+startEvents()
+link(true)
+
+beforeEach(async () => {
+  accepted = false
+  removed = false
+  failing = null
+  requests = []
+  stage.line = null
+  stage.holds = /^\/api\/following$/
+  store.set(viewerUnsureAtom, false)
+  await become('ann')
+  await openPage('/', { '/': Page })
+  await pass(100)
+  assert.deepEqual(names(), ['bob false'])
+  assert.deepEqual(shown(), SENT)
+  stage.asks.length = 0
+})
+afterEach(async () => {
+  leave()
+  await become(null)
+  await pass(5_000)
+  queryClient.clear()
+})
+
+test('a friend who accepts is read as a friend on the open page', async () => {
+  accepted = true
+  notice()
+  await pass(3_000)
+  assert.equal(count(FOLLOWING), 1)
+  assert.deepEqual(shown(), FRIENDS)
+  assert.equal(words(), 'accepted your friend request')
+})
+
+test('many notices at once make one ask', async () => {
+  accepted = true
+  for (let i = 0; i < 40; i++) notice('follow', i ? `fan${i}` : 'bob')
+  await pass(10_000)
+  assert.equal(count(FOLLOWING), 1)
+  assert.deepEqual(shown(), FRIENDS)
+})
+
+test('a notice during a slow ask is followed by one more ask', async () => {
+  notice()
+  const held = hold()
+  await pass(1_500)
+  assert.equal(count(FOLLOWING), 1)
+  accepted = true
+  for (let i = 0; i < 10; i++) {
+    notice()
+    await pass(500)
+  }
+  assert.equal(count(FOLLOWING), 1)
+  await release(held)
+  await pass(3_000)
+  assert.equal(count(FOLLOWING), 2)
+  assert.deepEqual(shown(), FRIENDS)
+})
+
+test('other notices ask for no friends', async () => {
+  for (const kind of ['dm', 'chat', 'mention', 'shield']) notice(kind)
+  await pass(10_000)
+  assert.equal(count(FOLLOWING), 0)
+})
+
+test('a link that comes back reads the friends once', async () => {
+  accepted = true
+  link(false)
+  link(true)
+  await pass(10_000)
+  assert.equal(count(FOLLOWING), 1)
+  assert.deepEqual(shown(), FRIENDS)
+})
+
+test('a link that comes back after failed asks makes one ask, not two', async () => {
+  accepted = true
+  failing = down
+  notice()
+  await pass(30_000)
+  failing = null
+  const missed = count(FOLLOWING)
+  link(false)
+  link(true)
+  await pass(10_000)
+  assert.equal(count(FOLLOWING), missed + 1)
+  assert.deepEqual(shown(), FRIENDS)
+})
+
+test('a refresh that fails keeps the list and is made again', async () => {
+  accepted = true
+  failing = down
+  notice()
+  await pass(5_000)
+  const missed = count(FOLLOWING)
+  assert.ok(missed >= 1)
+  assert.equal(store.get(followingFailedAtom), true)
+  assert.deepEqual(names(), ['bob false'])
+  failing = null
+  await pass(30_000)
+  assert.equal(count(FOLLOWING), missed + 1)
+  assert.deepEqual(shown(), FRIENDS)
+})
+
+test('a friend removed during the refresh stays removed', async () => {
+  accepted = true
+  notice()
+  const held = hold()
+  await pass(1_500)
+  assert.equal(count(FOLLOWING), 1)
+  await unfollow('bob')
+  await release(held)
+  await pass(3_000)
+  assert.deepEqual(names(), [])
+})
+
+for (const to of ['cat', null, 'ann'] as const)
+  for (const late of ['waits', 'lands', 'fails'] as const)
+    test(`a refresh of ann's that ${late} after ${to ? `signing in as ${to}` : 'signing out'} shows nothing of hers`, async () => {
+      accepted = true
+      if (late === 'fails') failing = down
+      const held = hold()
+      notice()
+      await pass(late === 'waits' ? 500 : 1_500)
+      assert.equal(count(FOLLOWING), late === 'waits' ? 0 : 1)
+      failing = null
+      await become(null)
+      assert.deepEqual(names(), [])
+      if (to) await become(to)
+      await release(held)
+      const mine = to === 'cat' ? ['catpal true'] : to ? ['bob true'] : []
+      assert.deepEqual(names(), mine)
+      await pass(20_000)
+      assert.deepEqual(names(), mine)
+      assert.equal(count(FOLLOWING), (late === 'waits' ? 0 : 1) + (to ? 1 : 0))
+    })
+
+test('while it is not known who is signed in nothing is asked', async () => {
+  accepted = true
+  store.set(viewerUnsureAtom, true)
+  notice()
+  await pass(10_000)
+  assert.equal(count(FOLLOWING), 0)
+  store.set(viewerUnsureAtom, false)
+  await pass(3_000)
+  assert.equal(count(FOLLOWING), 1)
+  assert.deepEqual(shown(), FRIENDS)
+})
+
+test('cancelled requests leave the number of requests with one ask', async () => {
+  requests = ['r1', 'r2', 'r3']
+  void loadNotifications()
+  notice('friend_ask', 'eve')
+  await pass(1_000)
+  assert.equal(manage, 3)
+  const before = count(ASKS)
+  requests = []
+  for (const gone of [900, 901, 902]) taken(gone)
+  await pass(5_000)
+  assert.equal(manage, 0)
+  assert.equal(count(ASKS), before + 1)
+})
+
+test('another row taken from the bell asks for no requests', async () => {
+  notice()
+  await pass(3_000)
+  const before = count(ASKS)
+  taken(id)
+  await pass(5_000)
+  assert.equal(count(ASKS), before)
+})

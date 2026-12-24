@@ -2,10 +2,11 @@ import { atom } from 'jotai';
 
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
 import { AGAIN_WAIT_MS, askAgain } from '@/infra/ask-again';
-import { asksChanged, asksStale } from '@/infra/atoms/ask-atoms';
+import { asksChanged, asksChangedSoon, asksStale } from '@/infra/atoms/ask-atoms';
 import { meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom } from '@/infra/atoms/chat-atoms';
 import { dmActiveAtom, dmOpenAtom } from '@/infra/atoms/dm-atoms';
+import { catchUpFollowing } from '@/infra/atoms/follow-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { onEvents } from '@/infra/events';
 import type { NotificationKind } from '@/infra/frames';
@@ -380,6 +381,7 @@ function arrived(frame: {
 }) {
   if (!store.get(meAtom)) return;
   if (frame.kind === 'friend_ask') asksChanged();
+  if (frame.kind === 'follow') void catchUpFollowing();
   if (goneIds.has(frame.id)) return;
   const list = store.get(notificationsAtom);
   const row = rowOf(frame);
@@ -474,7 +476,9 @@ function readElsewhere(frame: { name: string; id: number }) {
 
 function removedElsewhere(frame: { name: string; id: number }) {
   if (frame.name !== store.get(meAtom)) return;
-  asksStale();
+  const row = [...pending, ...(store.get(notificationsAtom) ?? [])].find((n) => n.id === frame.id);
+  if (row?.kind === 'friend_ask') asksChangedSoon();
+  else asksStale();
   goneIds.add(frame.id);
   dropRow(frame.id);
 }
