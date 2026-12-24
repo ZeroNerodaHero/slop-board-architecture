@@ -44,6 +44,29 @@ test('an editor that closes and opens another while they are told is told once',
   assert.deepEqual(heard, ['first']);
 });
 
+test('an editor closed or opened while a font is being told changes only the next round', async () => {
+  const [first, second] = [face(), face()];
+  Object.assign(globalThis, { document: { fonts: [first, second] } });
+  const heard: string[] = [];
+  const stops: (() => void)[] = [];
+  stops.push(
+    onFontArrives(() => {
+      heard.push('closes the next one');
+      stops[1]!();
+      if (stops.length === 2) stops.push(onFontArrives(() => heard.push('opened')));
+    })
+  );
+  stops.push(onFontArrives(() => heard.push('closed')));
+  first.arrive();
+  await settle();
+  const round = heard.splice(0);
+  second.arrive();
+  await settle();
+  stops.forEach((stop) => stop());
+  assert.deepEqual(round, ['closes the next one', 'closed'], 'an editor is left out or told too early');
+  assert.deepEqual(heard, ['closes the next one', 'opened']);
+});
+
 test('a closed editor leaves memory although its fonts never arrive', async () => {
   setFlagsFromString('--expose-gc');
   const clean = runInNewContext('gc') as () => void;
