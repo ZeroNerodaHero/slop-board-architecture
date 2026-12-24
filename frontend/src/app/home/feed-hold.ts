@@ -8,6 +8,7 @@ import type { FeedPost } from '@/contracts/model'
 import { queryClient } from '@/infra/query-client'
 
 const NO_POSTS: FeedPost[] = []
+const WAITING_MAX = FEED_MAX * 2
 
 let hover = false
 let queued: FeedPost[] = []
@@ -47,7 +48,7 @@ export function useFeedPosts(): FeedPost[] {
 export function useHeldFeed() {
   useFeedEvents(
     (post) => {
-      if (hover) queued = [post, ...queued]
+      if (hover) queued = [post, ...queued.filter((held) => held.postId !== post.postId)].slice(0, WAITING_MAX)
       else prepend([post])
     },
     (postId) => {
