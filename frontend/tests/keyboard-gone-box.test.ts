@@ -108,6 +108,10 @@ function removeLikeSafari(box: HTMLElement) {
   if (doc.activeElement === box) doc.activeElement = body;
   changed();
 }
+function moveLikeSafari(box: HTMLElement) {
+  if (doc.activeElement === box) doc.activeElement = body;
+  changed();
+}
 
 beforeEach(() => {
   if (doc.activeElement !== body) blur();
@@ -194,6 +198,34 @@ test('a box still focused after the window lost focus lets go when it is removed
   settle(GRACE);
   assert.equal(locked(), true);
   removeLikeSafari(box);
+  settle(GRACE);
+  assert.equal(locked(), false);
+});
+
+test('a focused box that moves inside the page without a focusout lets the page go', () => {
+  view.scrollY = 300;
+  const box = new HTMLTextAreaElement();
+  focus(box);
+  view.scrollY = 0;
+  moveLikeSafari(box);
+  settle(GRACE - 1);
+  assert.equal(locked(), true);
+  settle(1);
+  assert.equal(box.isConnected, true);
+  assert.equal(locked(), false);
+  assert.equal(view.scrollY, 300);
+});
+
+test('a moved box that is focused again in time keeps the page held, and lets go when it moves again', () => {
+  const box = new HTMLTextAreaElement();
+  focus(box);
+  moveLikeSafari(box);
+  settle(GRACE / 2);
+  focus(box);
+  settle(GRACE * 2);
+  assert.equal(locked(), true);
+  assert.deepEqual(scrolls, []);
+  moveLikeSafari(box);
   settle(GRACE);
   assert.equal(locked(), false);
 });
