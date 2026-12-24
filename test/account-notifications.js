@@ -62,7 +62,7 @@ function answer(p) {
   return null;
 }
 
-async function open(browser, engine, path, none = [], ready = 'button#user-drawer-open') {
+async function open(browser, engine, path, none = [], ready = 'button#user-drawer-open', slow = false) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
   const context = await browser.newContext({ ...device, viewport: { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
@@ -91,6 +91,20 @@ async function open(browser, engine, path, none = [], ready = 'button#user-drawe
     const body = none.includes(at) ? [] : answer(at);
     return route.fulfill({ status: body ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
+  const files = Object.fromEntries(
+    Object.keys(FILES).map((name) => {
+      const file = { asked: false };
+      file.held = new Promise((done) => (file.come = done));
+      return [name, file];
+    })
+  );
+  for (const [name, match] of slow ? Object.entries(FILES) : []) {
+    await context.route(match, async (route) => {
+      files[name].asked = true;
+      await files[name].held;
+      await route.continue().catch(() => undefined);
+    });
+  }
   await context.route(`${BASE}${BEFORE}`, (route) => route.fulfill({ contentType: 'text/html', body: '<title>before</title>' }));
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
@@ -98,7 +112,7 @@ async function open(browser, engine, path, none = [], ready = 'button#user-drawe
   await page.goto(`${BASE}${path}`);
   await page.waitForFunction((sel) => !!document.querySelector(sel) && !!document.querySelector('#user-drawer'), ready);
   await wait(500);
-  return { context, page, net };
+  return { context, page, net, files };
 }
 
 const shot = async (page, name) => {
@@ -118,6 +132,7 @@ const look = (page) =>
       folds: [...document.querySelectorAll('#friends [aria-expanded]')].map((b) => `${b.id}:${b.ariaExpanded}`).join(' ')
     };
   });
+const FILES = { news: /\/Notifications[-.][^/]*(js|tsx)(\?.*)?$/, settings: /\/UserModal[-.][^/]*(js|tsx)(\?.*)?$/ };
 const LAYERS = { news: '#notifications-panel', settings: '#user-modal', chat: '#friend-chat', account: '[data-drawer-open]' };
 const layers = (page) => page.evaluate((all) => Object.keys(all).filter((name) => document.querySelector(all[name])).join(' '), LAYERS);
 async function shows(page, want, when) {
@@ -191,6 +206,36 @@ const leaves = async (page, path = '/news') => {
   await back(page);
   await page.waitForURL(`**${BEFORE}`);
 };
+async function slowly(start, presses, order, turn) {
+  const { page, files } = await start('/news', [], undefined, true);
+  await account(page);
+  const steps = await page.evaluate(() => history.length);
+  for (const id of presses) {
+    await page.locator(`#${id}`).tap();
+    await wait(100);
+    same(await layers(page), 'account', `after pressing ${id} with its file on the way`);
+  }
+  for (const id of presses) expect(files[id === 'settings' ? 'settings' : 'news'].asked, `the file behind ${id} was not asked for`);
+  for (const name of order) {
+    files[name].come();
+    await wait(400);
+  }
+  for (const file of Object.values(files)) file.come();
+  const top = presses.at(-1) === 'settings' ? 'settings' : 'news';
+  await shows(page, `${top} account`, 'once the files came');
+  if (turn) {
+    await sideways(page);
+    await upright(page);
+    await shows(page, `${top} account`, 'after a turn');
+  }
+  same(await page.evaluate(() => history.length), steps, 'the steps with both open');
+  await back(page);
+  await shows(page, 'account', 'the first back');
+  await back(page);
+  await shows(page, '', 'the second back');
+  same(await page.evaluate(() => history.length), steps, 'the steps at the end');
+  await leaves(page);
+}
 const focused = (page) => page.evaluate(() => ({ id: document.activeElement.id, ring: document.activeElement.matches(':focus-visible') }));
 
 const CASES = {
@@ -376,6 +421,43 @@ const CASES = {
     await shows(page, '', 'the account sheet closed');
     await leaves(page);
   },
+  ...Object.fromEntries(
+    [
+      ['drawer-notifications', 'settings'],
+      ['notifications-new', 'settings'],
+      ['settings', 'drawer-notifications'],
+      ['settings', 'notifications-new'],
+      ['drawer-notifications', 'settings', 'drawer-notifications'],
+      ['drawer-notifications', 'drawer-notifications'],
+      ['settings', 'settings']
+    ].map((presses) => [
+      `a slow first load, ${presses.join(' then ')}: the last press wins and one back closes it`,
+      async (start) => {
+        const names = [...new Set(presses.map((id) => (id === 'settings' ? 'settings' : 'news')))];
+        for (const order of names.length > 1 ? [names, names.toReversed()] : [names]) {
+          for (const turn of [false, true]) await slowly(start, presses, order, turn);
+        }
+      }
+    ])
+  ),
+  [`notifications and settings by turns ${TIMES} times, no step is left`]: async (start) => {
+    const { page } = await start('/news');
+    const steps = await page.evaluate(() => history.length);
+    await account(page);
+    for (let i = 0; i < TIMES; i += 1) {
+      const [id, name] = i % 2 ? ['settings', 'settings'] : ['drawer-notifications', 'news'];
+      await page.locator(`#${id}`).tap();
+      await page.waitForFunction((sel) => !!document.querySelector(sel), LAYERS[name]);
+      same(await layers(page), `${name} account`, `open, time ${i + 1}`);
+      await back(page);
+      await page.waitForFunction((sel) => !document.querySelector(sel) && history.state?.mobileSheet, LAYERS[name]);
+      same(await layers(page), 'account', `closed, time ${i + 1}`);
+      same(await page.evaluate(() => history.length), steps + 1, `the steps after time ${i + 1}`);
+    }
+    await back(page);
+    await shows(page, '', 'the account sheet closed');
+    await leaves(page);
+  },
   'a link in settings shows its page, also from that page': async (start) => {
     const { page } = await start('/groups', ['/api/groups']);
     await account(page);
@@ -422,8 +504,8 @@ const CASES = {
       Array.from({ length: LANES }, async () => {
         for (let job = jobs.shift(); job; job = jobs.shift()) {
           const contexts = [];
-          const start = async (path, none, ready) => {
-            const got = await open(browser, engine, path, none, ready);
+          const start = async (path, none, ready, slow) => {
+            const got = await open(browser, engine, path, none, ready, slow);
             contexts.push(got.context);
             return got;
           };

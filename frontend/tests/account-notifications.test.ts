@@ -92,8 +92,8 @@ const { useAtomValue, Provider } = await import('jotai');
 const { store } = await import('../src/infra/store.ts');
 const { queryClient } = await import('../src/infra/query-client.ts');
 const { friendsOpenAtom } = await import('../src/infra/atoms/follow-atoms.ts');
-const { closeNotifications, notificationsAtom, notificationsOpenAtom } = await import('../src/infra/atoms/notification-atoms.ts');
-const { closeUserModal, userModalOpenAtom } = await import('../src/infra/atoms/user-modal-atoms.ts');
+const { closeNotifications, notificationsAtom, notificationsOpenAtom, notificationsOverAtom } = await import('../src/infra/atoms/notification-atoms.ts');
+const { closeUserModal, userModalOpenAtom, userModalOverAtom } = await import('../src/infra/atoms/user-modal-atoms.ts');
 const { PhoneAccount } = await import('../src/shared-components/PhoneAccount.tsx');
 
 function Sheet() {
@@ -102,7 +102,11 @@ function Sheet() {
 }
 
 let drop: () => void = nothing;
-afterEach(() => drop());
+afterEach(() => {
+  drop();
+  closeNotifications();
+  closeUserModal();
+});
 after(() => queryClient.clear());
 const find = (node: Node, id: string): Node | undefined => (node.id === id ? node : node.kids.map((kid) => find(kid, id)).find(Boolean));
 const press = (node: Node | undefined) => {
@@ -147,6 +151,19 @@ test('settings open and leave the account sheet as it was', () => {
   assert.equal(find(host, 'account-page'), list);
   assert.equal(list.scrollTop, 240);
 });
+
+for (const [first, second] of [['drawer-notifications', 'settings'], ['notifications-new', 'settings'], ['settings', 'drawer-notifications'], ['settings', 'notifications-new']] as const) {
+  test(`${second} pressed after ${first} is the only one open`, () => {
+    const { host } = start();
+    press(find(host, first));
+    press(find(host, second));
+    assert.equal(store.get(userModalOpenAtom), second === 'settings');
+    assert.equal(store.get(userModalOverAtom), second === 'settings' ? second : null);
+    assert.equal(store.get(notificationsOpenAtom), second !== 'settings');
+    assert.equal(store.get(notificationsOverAtom), second === 'settings' ? null : second);
+    assert.equal(store.get(friendsOpenAtom), true);
+  });
+}
 
 test('the head of the account sheet holds the back arrow and nothing else to press', () => {
   const { host } = start();
