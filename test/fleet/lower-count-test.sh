@@ -43,12 +43,40 @@ elif args[0] == "compose" and "up" in args:
     for name in [a for a in args[args.index("--no-build") + 1:] if not a.startswith("-")]:
         with open(os.path.join(state, "up", name), "w") as f:
             f.write(os.environ["TAG"])
-elif args[0] == "compose" and "ps" in args and os.path.exists(os.path.join(state, "ps-fails")):
-    os.unlink(os.path.join(state, "ps-fails"))
-    sys.exit("Error: timeout")
 elif args[0] == "compose" and "ps" in args:
-    for name in names():
-        print(json.dumps({"Service": name.split("_")[-1], "Name": container(name), "State": "running", "Health": "healthy"}))
+    rows = [json.dumps({"Service": name.split("_")[-1], "Name": container(name), "State": "running", "Health": "healthy"}) for name in names()]
+    path = os.path.join(state, "listings")
+    left = open(path).read().split() if os.path.exists(path) else []
+    if left:
+        with open(path, "w") as f:
+            f.write(" ".join(left if left[0].startswith("always-") else left[1:]))
+    how = left[0].replace("always-", "") if left else "good"
+    if how != "good":
+        say(f"listing {how}")
+    if how == "fails":
+        sys.exit("Error: timeout")
+    elif how == "part":
+        print(rows[0])
+        sys.exit("Error: timeout")
+    elif how == "cut":
+        print("\n".join(rows)[:-20])
+    elif how == "text":
+        print("no answer from the daemon")
+    elif how == "bytes":
+        sys.stdout.buffer.write(b"\xff\xfe\n")
+    elif how == "nameless":
+        print("\n".join(json.dumps({"Name": "x", "State": "running"}) for _ in rows))
+    elif how == "stateless":
+        print("\n".join(json.dumps({"Service": json.loads(row)["Service"]}) for row in rows))
+    elif how == "null":
+        print("null")
+    elif how == "array":
+        print("[" + ",".join(rows) + "]")
+    elif how == "noise":
+        print("[notice] a new version is out")
+        print("\n".join(rows))
+    else:
+        print("\n".join(rows))
 elif args[0] == "compose" and "--services" in args:
     print("\n".join(["api", "chat", "events", "agent", "agent-docker", "node-ctl", "ctl-docker"]))
 elif args[0] == "compose" and "--no-interpolate" in args:
@@ -61,6 +89,21 @@ elif args[0] == "inspect":
     with open(os.path.join(state, "up", service(args[-1]))) as f:
         image = f.read()
     print(f"sha256:{image} ghcr.io/o/nodentity-api:{image}" if "Config.Image" in args[2] else f"sha256:{image}")
+'''
+
+SS = r'''#!/usr/bin/env python3
+import os, sys
+state = os.environ["FAKE_STATE"]
+path = os.path.join(state, "ss")
+how = open(path).read() if os.path.exists(path) else "nothing"
+if how == "fails":
+    sys.exit("Cannot open netlink socket: Operation not permitted")
+first, block = {"api": 4000, "chat": 4100, "events": 4101}, {"api": 4010, "chat": 4020, "events": 4030}
+for name in sorted(os.listdir(os.path.join(state, "up"))) if how != "nothing" else []:
+    svc, _, i = name.partition("-")
+    if svc in first and (not i or i.isdigit()):
+        port = block[svc] + int(i) if i else first[svc]
+        print(f"LISTEN 0 4096 127.0.0.1:{port} 0.0.0.0:*" + (f' users:(("docker-proxy",pid=4242,fd=7))' if how == "names" else ""))
 '''
 
 
@@ -88,7 +131,7 @@ class Machine:
             self.put(f"node/secrets/{s}.env", "X=1\n")
         self.put("bin/docker", DOCKER)
         os.chmod(os.path.join(self.dir, "bin/docker"), 0o755)
-        self.put("bin/ss", "#!/bin/sh\n")
+        self.put("bin/ss", SS)
         os.chmod(os.path.join(self.dir, "bin/ss"), 0o755)
         service = lambda s: {"container_name": f"{s}-${{NODE_NAME:?}}", "image": "x", "environment": {"PORT": "4100"}, "ports": ["127.0.0.1:4100:4100"], "networks": {"default": None}}
         self.put("state/config.json", json.dumps({"name": "nodentity", "services": {s: service(s) for s in (*APPS, "agent")}}))
@@ -212,7 +255,7 @@ class Machine:
             "SLOP_NODE_DIR": self.node_dir, "SLOP_FLEET_PORT": str(self.server.server_address[1]), "SLOP_NODE_NO_SUDO": "1",
             "SLOP_ROLL_FILE": os.path.join(self.dir, "roll.json"), "no_proxy": "127.0.0.1",
             "SLOP_NODE_HEALTH": f"http://127.0.0.1:{self.server.server_address[1]}/{{service}}/{{i}}",
-            "SLOP_ROLL_TIMES": "stop=0,drain_api=0,drain=0,ready=1,soak=0,wait=1,retry=0.2,done=1,poll=0.1",
+            "SLOP_ROLL_TIMES": "stop=0,drain_api=0,drain=0,ready=1,soak=0,wait=1,retry=0.2,done=1,poll=0.1,list=0",
         })
         return subprocess.run([sys.executable, "-B", *args], capture_output=True, text=True, env=env, timeout=60)
 
@@ -531,7 +574,7 @@ print("docker doesn't list anything once, after a deploy wrote the lower count")
 m = Machine({"api": 3})
 m.run("--replicas", "api=1", "--roll", "api")
 m.put("state/log", "")
-m.put("state/ps-fails", "")
+m.put("state/listings", "fails")
 r = m.run("--start")
 check("the extras are still drained and removed", r.returncode == 0 and drains(m) == ["drained api-3", "gone api-3", "drained api-2", "gone api-2"], r.stdout + r.stderr)
 check("one api serves", m.up() == m.routed() == {"api"}, m.up())
@@ -551,6 +594,160 @@ m = Machine({"api": 3})
 m.put("state/stuck-api-3", "")
 r = m.run("--replicas", "api=1", "--start", "--force")
 check("the rest goes on", r.returncode == 0 and m.up() == {"api", "api-3"} and m.routed() == {"api"}, r.stdout + r.stderr)
+m.close()
+
+ROLLED = ["drained api", "done api", "drained api-2", "done api-2", "drained api-3", "done api-3"]
+ONE_BY_ONE = "each api is drained and back before the next"
+
+
+def one_out(m):
+    check("never more than one out of traffic", m.out_at_once <= 1, m.out_at_once)
+
+
+def rolled(m):
+    return [l for l in m.log() if l.startswith(("drained", "done", "gone"))]
+
+
+def images(m):
+    out = {}
+    for name in m.up():
+        with open(os.path.join(m.state, "up", name)) as f:
+            out[name] = f.read()
+    return out
+
+
+def listings(m, how):
+    m.put("state/log", "")
+    m.put("state/listings", how)
+
+
+for ss in ("names", "ports", "fails", "nothing"):
+    print(f"docker doesn't list the containers, and ss answers: {ss}")
+    m = Machine({"api": 3})
+    m.put("state/ss", ss)
+    listings(m, "fails")
+    r = m.run("--roll", "api", tag="new")
+    check(f"first listing of a deploy: {ONE_BY_ONE}", r.returncode == 0 and rolled(m) == ROLLED, r.stdout + r.stderr + str(m.log()))
+    check("and all three run the new image", set(images(m).values()) == {"new"}, images(m))
+    listings(m, "good fails")
+    r = m.run("--start", tag="newer")
+    check(f"second listing of --start: {ONE_BY_ONE}", r.returncode == 0 and rolled(m) == ROLLED, r.stdout + r.stderr + str(m.log()))
+    listings(m, "good good good good fails")
+    r = m.run("--roll", "api", tag="newest")
+    check("last listing of a deploy: a good roll is reported as good", r.returncode == 0 and rolled(m) == ROLLED and "listing fails" in m.log(), r.stdout + r.stderr + str(m.log()))
+    one_out(m)
+    before = images(m)
+    listings(m, "always-fails")
+    r = m.run("--roll", "api", tag="late")
+    check("docker never answers a deploy: it stops, says why and touches nothing", r.returncode != 0 and "docker did not list the containers in 3 tries, so the roll of api did not start" in r.stderr and images(m) == before and m.log() == ["listing fails"] * 3, r.stdout + r.stderr + str(m.log()))
+    listings(m, "always-fails")
+    r = m.run("--start", tag="late")
+    check("docker never answers --start: it stops, says why and touches nothing", r.returncode != 0 and "in 3 tries, so nothing was started, stopped or rolled" in r.stderr and images(m) == before and rolled(m) == [], r.stdout + r.stderr + str(m.log()))
+    m.put("state/listings", "")
+    r = m.run("--start", tag="late")
+    check("the same command finishes once docker answers", r.returncode == 0 and set(images(m).values()) == {"late"}, r.stdout + r.stderr)
+    one_out(m)
+    m.close()
+
+print("docker goes silent after a good roll")
+m = Machine({"api": 3})
+listings(m, "good good good good always-fails")
+r = m.run("--roll", "api", tag="new")
+check("the run says that the last check is missing, not that something is stale", r.returncode != 0 and "the roll finished" in r.stderr and "not there" not in r.stderr and rolled(m) == ROLLED, r.stdout + r.stderr + str(m.log()))
+one_out(m)
+m.close()
+
+print("a lower count, and docker is silent from the start")
+m = Machine({"api": 3})
+listings(m, "always-fails")
+r = m.run("--replicas", "api=2", "--start", tag="new")
+check("the run stops before it drains or removes one", r.returncode != 0 and "stopped or rolled" in r.stderr and rolled(m) == [] and not m.leases and images(m) == {"api": "same", "api-2": "same", "api-3": "same"}, r.stdout + r.stderr)
+m.close()
+
+for ss in ("names", "fails"):
+    print(f"docker goes silent after an api or a service was removed, and ss answers: {ss}")
+    m = Machine({"api": 3})
+    m.put("state/ss", ss)
+    listings(m, "good good always-fails")
+    r = m.run("--replicas", "api=2", "--start", tag="new")
+    check("a lower count goes on with what docker said before, one by one", r.returncode == 0 and rolled(m) == ["drained api-3", "gone api-3", *ROLLED[:4]] and images(m) == {"api": "new", "api-2": "new"}, r.stdout + r.stderr + str(m.log()))
+    check("no drain is left, and fleet and node-ctl count two", not m.leases and m.counts == m.wanted() == {"api": 2}, m.leases)
+    m.put("state/listings", "")
+    r = m.run("--roll", "api", tag="newer")
+    check("so the next deploy passes", r.returncode == 0, r.stdout + r.stderr)
+    one_out(m)
+    m.close()
+    m = Machine({"api": 2, "events": 1})
+    m.put("state/ss", ss)
+    listings(m, "good good good always-fails")
+    r = m.run("--services", "api", tag="new")
+    check("a service taken off is saved as off", r.returncode == 0 and m.up() == m.routed() == {"api", "api-2"}, r.stdout + r.stderr)
+    m.put("state/listings", "")
+    r = [m.run("--roll", "all", tag=t).returncode for t in ("newer", "newest")]
+    check("so it stays off and the next deploys pass", r == [0, 0] and m.up() == {"api", "api-2"}, r)
+    one_out(m)
+    m.close()
+
+print("three apis become one, and one listing fails or is cut short")
+for how in ("fails", "part", "good fails", "good part", "good always-fails"):
+    m = Machine({"api": 3})
+    m.run("--replicas", "api=1", "--roll", "api")
+    listings(m, how)
+    r = m.run("--start")
+    check(f"{how}: each is drained and removed before the next", r.returncode == 0 and drains(m) == ["drained api-3", "gone api-3", "drained api-2", "gone api-2"] and m.up() == m.routed() == {"api"}, r.stdout + r.stderr + str(m.log()))
+    one_out(m)
+    m.close()
+
+print("the waits between the tries")
+m = Machine({"api": 1})
+m.put("state/listings", "always-fails")
+r = m.python("-c", "import os, sys; sys.path.insert(0, sys.argv[1]); del os.environ['SLOP_ROLL_TIMES']; import node; waits = []; node.time.sleep = waits.append; print(node.Node().fresh_rows({}), waits)", os.path.join(ROOT, "scripts/fleet"))
+check("are one and three seconds", r.stdout.endswith("{} [1.0, 3.0]\n"), r.stdout + r.stderr)
+m.close()
+
+print("docker answers, but not with a readable list")
+for how in ("part", "cut", "text", "bytes", "nameless", "stateless"):
+    m = Machine({"api": 3})
+    listings(m, f"{how} {how}")
+    r = m.run("--roll", "api", tag="new")
+    check(f"{how}, twice: {ONE_BY_ONE}", r.returncode == 0 and rolled(m) == ROLLED and m.log().count(f"listing {how}") == 2, r.stdout + r.stderr + str(m.log()))
+    before = images(m)
+    listings(m, f"always-{how}")
+    r = m.run("--roll", "api", tag="late")
+    check(f"{how}, every time: the run stops and touches nothing", r.returncode != 0 and "in 3 tries" in r.stderr and images(m) == before, r.stdout + r.stderr)
+    one_out(m)
+    m.close()
+
+print("good answers are taken at the first try")
+for how in ("array", "noise"):
+    m = Machine({"api": 3})
+    listings(m, f"always-{how}")
+    r = m.run("--roll", "api", tag="new")
+    check(f"{how}: {ONE_BY_ONE}", r.returncode == 0 and rolled(m) == ROLLED and m.log().count(f"listing {how}") == 5, r.stdout + r.stderr + str(m.log()))
+    one_out(m)
+    m.close()
+for how in ("good", "null"):
+    m = Machine({"api": 3})
+    for name in os.listdir(os.path.join(m.state, "up")):
+        os.unlink(os.path.join(m.state, "up", name))
+    listings(m, f"good {how}")
+    r = m.run("--start", tag="new")
+    check(f"an empty answer ({how}) still means nothing runs, and all three start at once", r.returncode == 0 and images(m) == {"api": "new", "api-2": "new", "api-3": "new"} and rolled(m) == [] and "asking again" not in r.stdout, r.stdout + r.stderr + str(m.log()))
+    m.close()
+
+print("three services roll side by side and one listing fails")
+m = Machine({"api": 2, "chat": 2, "events": 2})
+listings(m, "fails")
+r = m.run("--roll", "api,chat,events", tag="new")
+check("every instance is drained", r.returncode == 0 and sorted(l for l in m.log() if l.startswith("drained")) == [f"drained {instance(s, i)}" for s in APPS for i in (1, 2)], r.stdout + r.stderr + str(m.log()))
+one_out(m)
+m.close()
+
+print("a dry run doesn't need docker's answer")
+m = Machine({"api": 3})
+listings(m, "always-fails")
+r = m.run("--start", "--dry-run", tag="new")
+check("it prints its steps and ends well", r.returncode == 0 and "[dry-run]" in r.stdout and set(images(m).values()) == {"same"}, r.stdout + r.stderr)
 m.close()
 
 print(f"\n{passed} passed, {failed} failed")
