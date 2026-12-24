@@ -1,4 +1,4 @@
-import { type AboutBlock, across, biggest, rescaled, type Round, sizeIn } from './about-blocks.ts';
+import { type AboutBlock, across, biggest, NEAREST, rescaled, type Round, type Rows, sizeIn } from './about-blocks.ts';
 
 export type Taller = ReadonlyMap<string, number>;
 
@@ -58,10 +58,10 @@ const ROUNDS: Round[] = [
   { w: Math.floor, h: Math.floor }
 ];
 
-function whole(list: AboutBlock[], from: number, to: number, round: Round, roomy: boolean, inPlace: boolean): AboutBlock[] | null {
-  const blocks = rescaled(list, from, to, round, roomy);
+function whole(list: AboutBlock[], from: number, to: number, round: Round, { rows, roomy, inPlace }: (typeof FITS)[number]): AboutBlock[] | null {
+  const blocks = rescaled(list, from, to, round, roomy, rows);
   const at = new Map(blocks.map((b) => [b.id, b]));
-  const cols = across(list, from, to, round);
+  const cols = across(list, from, to, round, rows);
   const kept = list.every((b) => {
     const now = at.get(b.id);
     const { h } = sizeIn(b, from, to, round);
@@ -71,12 +71,21 @@ function whole(list: AboutBlock[], from: number, to: number, round: Round, roomy
   return kept ? blocks : null;
 }
 
+const FITS: { rows: Rows; roomy: boolean; inPlace: boolean }[] = [
+  { rows: 'readable', roomy: true, inPlace: true },
+  { rows: 'readable', roomy: false, inPlace: true },
+  { rows: 'loose', roomy: false, inPlace: true },
+  { rows: 'readable', roomy: false, inPlace: false },
+  { rows: 'loose', roomy: false, inPlace: false },
+  { rows: 'tight', roomy: false, inPlace: true },
+  { rows: 'tight', roomy: false, inPlace: false }
+];
+
 export function regridded(saved: AboutBlock[], from: number, to: number): AboutBlock[] {
-  for (const inPlace of [true, false])
-    for (const roomy of [true, false])
-      for (const round of ROUNDS) {
-        const blocks = whole(saved, from, to, round, roomy, inPlace);
-        if (blocks) return blocks;
-      }
-  return rescaled(saved, from, to);
+  for (const fit of FITS)
+    for (const round of ROUNDS) {
+      const blocks = whole(saved, from, to, round, fit);
+      if (blocks) return blocks;
+    }
+  return rescaled(saved, from, to, NEAREST, false, 'loose');
 }
