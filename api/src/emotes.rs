@@ -404,7 +404,9 @@ async fn remove(State(s): State<AppState>, Path((group, id)): Path<(String, Stri
     let id = emote_id(&id)?;
     let key: Option<String> = sqlx::query_scalar("DELETE FROM group_emotes WHERE group_name = $1 AND id = $2 RETURNING key").bind(&group).bind(id).fetch_optional(&s.db).await?;
     let Some(key) = key else { return Err(ApiError::new(StatusCode::NOT_FOUND, NO_SUCH_EMOTE)) };
-    crate::reactions::drop_emote(&s.db, id).await?;
+    if let Err(e) = crate::db_pool::follow_up(|| crate::reactions::drop_emote(&s.db, id)).await {
+        log::warn!("emote {id}: its reactions stay: {e}");
+    }
     if let Err(e) = s3::delete(&s.s3, &key).await {
         log::warn!("s3 emote {key}: {e}");
     }

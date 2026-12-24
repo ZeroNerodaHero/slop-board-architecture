@@ -1,8 +1,96 @@
-use sqlx::postgres::{PgConnection, PgPoolOptions};
-use sqlx::Connection;
+use std::future::Future;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use sqlx::pool::PoolConnection;
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
+use sqlx::{Connection, Executor, Postgres};
+
+pub(crate) const LONGEST_STATEMENT: Duration = Duration::from_secs(3);
+const LONGEST_BIG_CHANGE: Duration = Duration::from_secs(300);
+const LONGEST_BIG_WAIT: Duration = Duration::from_secs(8);
+const LONGEST_STILL: Duration = Duration::from_secs(10);
+const FOLLOW_UP_TRIES: u32 = 10;
+
+static LAST_TAKEN: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub(crate) fn options() -> PgPoolOptions {
     PgPoolOptions::new().test_before_acquire(false).before_acquire(|conn, _| Box::pin(leave_clean(conn)))
+}
+
+pub(crate) fn watched() -> PgPoolOptions {
+    options()
+        .before_acquire(|conn, _| {
+            Box::pin(async move {
+                let clean = leave_clean(conn).await;
+                if matches!(clean, Ok(true)) {
+                    taken();
+                }
+                clean
+            })
+        })
+        .after_connect(|_, _| {
+            Box::pin(async {
+                taken();
+                Ok(())
+            })
+        })
+}
+
+fn taken() {
+    *LAST_TAKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+}
+
+pub(crate) fn moves(db: &PgPool, now: Instant) -> bool {
+    let all_out = db.size() >= db.options().get_max_connections() && db.num_idle() == 0;
+    let last = *LAST_TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+    !all_out || last.is_none_or(|last| now.saturating_duration_since(last) < LONGEST_STILL)
+}
+
+pub(crate) fn with_limit(connect: PgConnectOptions) -> PgConnectOptions {
+    connect.options([("statement_timeout", LONGEST_STATEMENT.as_millis())])
+}
+
+pub(crate) fn apart(db: &PgPool) -> PgPool {
+    options().max_connections(3).acquire_timeout(db.options().get_acquire_timeout()).connect_lazy_with(db.connect_options().as_ref().clone())
+}
+
+pub(crate) async fn without_limit(db: &PgPool) -> Result<PoolConnection<Postgres>, sqlx::Error> {
+    let mut conn = follow_up(|| db.acquire()).await?;
+    conn.close_on_drop();
+    conn.execute("SET statement_timeout = 0").await?;
+    Ok(conn)
+}
+
+pub(crate) async fn allow_big_change(tx: &mut PgConnection) -> Result<(), sqlx::Error> {
+    let (whole, wait) = (LONGEST_BIG_CHANGE.as_millis(), LONGEST_BIG_WAIT.as_millis());
+    tx.execute(format!("SET LOCAL statement_timeout = {whole}; SET LOCAL lock_timeout = {wait}").as_str()).await.map(|_| ())
+}
+
+pub(crate) trait Cut {
+    fn cut(&self) -> bool;
+}
+
+impl Cut for sqlx::Error {
+    fn cut(&self) -> bool {
+        matches!(self, sqlx::Error::PoolTimedOut) || self.as_database_error().and_then(|e| e.code()).is_some_and(|code| matches!(code.as_ref(), "57014" | "55P03"))
+    }
+}
+
+impl Cut for crate::ApiError {
+    fn cut(&self) -> bool {
+        self.status() == axum::http::StatusCode::INTERNAL_SERVER_ERROR
+    }
+}
+
+pub(crate) async fn follow_up<T, E: Cut, R: Future<Output = Result<T, E>>>(ask: impl Fn() -> R) -> Result<T, E> {
+    for _ in 1..FOLLOW_UP_TRIES {
+        match ask().await {
+            Err(e) if e.cut() => log::warn!("the database did not answer in time, it is asked again"),
+            done => return done,
+        }
+    }
+    ask().await
 }
 
 async fn leave_clean(conn: &mut PgConnection) -> Result<bool, sqlx::Error> {

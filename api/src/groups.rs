@@ -316,7 +316,11 @@ pub(crate) fn group_segment(path: &str) -> Option<(&str, &str)> {
 
 pub(crate) async fn alias_paths(State(s): State<AppState>, mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
     if let Some((slug, tail)) = group_segment(req.uri().path()) {
-        if let Ok(Some(key)) = alias_of(&s.db, slug).await {
+        let key = match alias_of(&s.db, slug).await {
+            Ok(key) => key,
+            Err(e) => return ApiError::from(e).into_response(),
+        };
+        if let Some(key) = key {
             let query = req.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
             if let Ok(uri) = format!("/api/groups/{key}{tail}{query}").parse() {
                 *req.uri_mut() = uri;
@@ -540,7 +544,7 @@ pub(crate) fn owned_cap_words(cap: i64) -> String {
 }
 
 pub(crate) async fn member_count(db: &PgPool, group: &str) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1").bind(group).fetch_one(db).await
+    crate::db_pool::follow_up(|| sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1").bind(group).fetch_one(db)).await
 }
 
 pub(crate) async fn tell(s: &AppState, group: &str, what: &str, data: Value) {
@@ -810,7 +814,7 @@ async fn new_group(s: AppState, me: Option<Account>, body: Result<Json<NewGroup>
     let (slug, tag) = make_group(&s.db, &s.redis, maker.id, &maker.name, &title, &badge, &color, &about, body.public, s.groups_per_owner).await?;
     saved.keep(&json!(slug)).await;
     if text_color.is_some() {
-        sqlx::query("UPDATE groups SET text_color = $2 WHERE name = $1").bind(&slug).bind(&text_color).execute(&s.db).await?;
+        crate::db_pool::follow_up(|| sqlx::query("UPDATE groups SET text_color = $2 WHERE name = $1").bind(&slug).bind(&text_color).execute(&s.db)).await?;
     }
     log::info!("{}: made the group {slug} ({badge})", maker.name);
     tell_also(&s, &slug, "joined", json!({ "who": maker.name, "members": 1 }), std::slice::from_ref(&maker.name)).await;
@@ -844,13 +848,15 @@ pub(crate) async fn join(State(s): State<AppState>, Path(group): Path<String>, M
     };
     log::info!("{name}: joined {group}");
     crate::trending::bump(&s.redis, &group, crate::trending::Event::Join);
-    let row: Option<(Option<i64>, i64)> = sqlx::query_as(
-        "SELECT (EXTRACT(EPOCH FROM st.avatar_at))::bigint, (EXTRACT(EPOCH FROM m.joined_at))::bigint
-         FROM memberships m JOIN users st ON st.id = m.user_id WHERE m.user_id = $1 AND m.group_name = $2",
-    )
-    .bind(me.id)
-    .bind(&group)
-    .fetch_optional(&s.db)
+    let row: Option<(Option<i64>, i64)> = crate::db_pool::follow_up(|| {
+        sqlx::query_as(
+            "SELECT (EXTRACT(EPOCH FROM st.avatar_at))::bigint, (EXTRACT(EPOCH FROM m.joined_at))::bigint
+             FROM memberships m JOIN users st ON st.id = m.user_id WHERE m.user_id = $1 AND m.group_name = $2",
+        )
+        .bind(me.id)
+        .bind(&group)
+        .fetch_optional(&s.db)
+    })
     .await?;
     let (avatar, joined) = row.unwrap_or((None, 0));
     let members = member_count(&s.db, &group).await?;
@@ -982,6 +988,7 @@ async fn delete_empty_in(tx: &mut sqlx::PgConnection, group: &str) -> Result<Opt
 }
 
 async fn delete_in(tx: &mut sqlx::PgConnection, group: &str, only_empty: bool) -> Result<Option<Emptied>, sqlx::Error> {
+    crate::db_pool::allow_big_change(tx).await?;
     let found: Option<(bool, bool, Option<i64>)> =
         sqlx::query_as("SELECT public, adult_content, (EXTRACT(EPOCH FROM banner_at))::bigint FROM groups WHERE name = $1 FOR UPDATE").bind(group).fetch_optional(&mut *tx).await?;
     let Some((public, adult, banner)) = found else { return Ok(None) };
@@ -1671,6 +1678,7 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
     let new_room = format!("{server}/{name}");
     let mut tx = s.db.begin().await?;
     if renaming {
+        crate::db_pool::allow_big_change(&mut tx).await?;
         hold_channels(&mut tx, &server, &[&channel, &name]).await?;
     }
     let done: Result<Option<String>, sqlx::Error> =
@@ -1752,6 +1760,7 @@ async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<
 
 async fn delete_channel_and_tell(s: AppState, server: String, channel: String, (uid, kind): (Uuid, String), by: String) -> Result<(), ApiError> {
     let mut tx = s.db.begin().await?;
+    crate::db_pool::allow_big_change(&mut tx).await?;
     if kind == CHANNEL_KINDS[1] {
         crate::group_mod::hold_keeps(&mut tx, &server).await?;
     }
