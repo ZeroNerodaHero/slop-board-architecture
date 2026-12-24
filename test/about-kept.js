@@ -22,12 +22,12 @@ async function until(check, what) {
 }
 
 function server() {
-  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, who: { id: ID, name: 'ann' } };
+  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, who: { id: ID, name: 'ann' } };
   api.now = () => Date.now() + api.shift;
   api.save = (md, version) => Object.assign(api, { md, version, at: api.now() });
   api.says = () => ({
     blocks: [words(api.md)], cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] },
-    changed: api.md !== 'start', version: api.version, owner: ID, age: api.now() - api.at, now: api.now()
+    changed: api.md !== 'start', ...(api.bare ? {} : { version: api.version, owner: ID, age: api.now() - api.at, now: api.now() })
   });
   api.answer = async (route) => {
     const req = route.request();
@@ -58,7 +58,12 @@ function server() {
       api.save(api.published.at(-1), req.postDataJSON().stamp);
       return json({ ...api.says(), changed: false });
     }
-    if (p === '/api/users/ann/about-blocks/draft') return json(api.says());
+    if (p === '/api/users/ann/about-blocks/draft') {
+      const said = api.says();
+      api.reads += 1;
+      await api.read;
+      return json(said).catch(() => undefined);
+    }
     if (p === '/api/users/ann/about-blocks/presets') return json([null, null, null]);
     if (p === '/api/users/ann/about-blocks') return json({ ...api.says(), blocks: [words('start')] });
     if (p === '/api/notifications') return json({ settings: {}, items: [] });
@@ -261,7 +266,33 @@ const publishAfter = (who, mark) => async ({ api, open }) => {
 };
 const BOB = { id: '00000000-0000-0000-0000-000000000002', name: 'bob' };
 
+const rollout = async ({ api, open }) => {
+  api.bare = true;
+  const page = await open();
+  api.bare = false;
+  let answer;
+  api.first = () => {
+    api.save('theirs', 'theirs001');
+    api.reads = 0;
+    api.read = new Promise((done) => (answer = done));
+  };
+  await type(page, ' mine');
+  await until(() => api.sent.includes('refused') && api.reads > 0, 'the read after the refused save');
+  await page.keyboard.type(' newest');
+  await page.evaluate(() => [...document.querySelectorAll('a[href^="/"]')].find((a) => !/profile|about/.test(a.getAttribute('href'))).click());
+  await page.locator('#about-undo').waitFor({ state: 'detached' });
+  api.read = new Promise(() => {});
+  answer();
+  await wait(500);
+  await page.close();
+  api.read = null;
+  const back = await open();
+  await until(async () => (await seen(back)).text.includes('newest') || api.md.includes('newest'), 'the newest words at the next visit');
+  same(api.published, [], 'published');
+};
+
 const CASES = {
+  'words typed after a refused save while an api without stamps is replaced are kept': rollout,
   'a publish pressed during a save is sent': publishAfter(null),
   'a publish pressed during a save is not sent after another login': publishAfter(BOB, 'in'),
   'a publish pressed during a save is not sent when nothing tells of the other login': publishAfter(BOB),

@@ -593,7 +593,8 @@ export class AboutDesk {
 
   private async save(blocks: AboutBlock[], cols: number, pressed: boolean, from: When): Promise<void> {
     const { reset, chosen } = this;
-    const edited = chosen ?? this.edited;
+    const typed = this.edited;
+    const edited = chosen ?? typed;
     if (this.careful && !pressed && this.keptElsewhere(this.aside)) throw new Overtaken('left');
     if (reset && reset.blocks === blocks) {
       if (pressed || (this.bare && this.careful)) reset.version = null;
@@ -619,7 +620,7 @@ export class AboutDesk {
         const own = await this.isMine(other, !over);
         if (!own && !over) {
           if (await this.holds(other, blocks, cols, n)) return;
-          this.lost(!this.chosen && !unstamped(other.version) && orderFor(edited, other) === 'before');
+          if (this.edited === typed) this.lost(!this.chosen && !unstamped(other.version) && orderFor(edited, other) === 'before');
           throw err;
         }
         this.sent = own ? this.sent.slice(this.sent.indexOf(other.version) + 1) : [];
