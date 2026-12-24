@@ -182,7 +182,7 @@ const fillThread = async (page, count) => {
       await fillThread(page, 2);
       await page.click('#thread-tab-drafts');
       await page.click('#thread-draft-delete');
-      await page.click('#draft-delete button:text-is("delete")');
+      await page.click('#draft-delete-yes');
       await waitIn(page, () => JSON.parse(localStorage.getItem('board.drafts') ?? '[]').length === 0);
       await page.click('#thread-drafts-close');
       await page.locator('#new-thread-dialog').waitFor({ state: 'detached' });

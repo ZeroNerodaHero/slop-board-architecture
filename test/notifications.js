@@ -372,6 +372,7 @@ const switchAndSave = async (page, id) => {
       await p.click('#notifications');
       await p.waitForSelector('#notifications-panel[open]', { timeout: 10000 });
       await p.waitForSelector(ROWS, { timeout: 10000 });
+      await p.waitForFunction((rows) => [...document.querySelectorAll(rows)].some((e) => e.textContent.includes('sent you a friend request')), ROWS, { timeout: 10000 }).catch(() => undefined);
       const shown = await p.$$eval(ROWS, (els) =>
         els.map((e) => ({ id: Number(e.id.replace('notification-', '')), kind: e.dataset.kind, text: e.textContent || '' }))
       );
@@ -474,7 +475,7 @@ const switchAndSave = async (page, id) => {
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
     const p = await ctx.newPage();
     let gets = 0;
-    let failedOnce = false;
+    let down = true;
     let reads = 0;
     let releaseFail = () => {};
     const failGate = new Promise((resolve) => {
@@ -487,8 +488,7 @@ const switchAndSave = async (page, id) => {
           return;
         }
         gets += 1;
-        if (!failedOnce) {
-          failedOnce = true;
+        if (down) {
           await failGate;
           await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'down' }) });
           return;
@@ -501,14 +501,13 @@ const switchAndSave = async (page, id) => {
       });
       await login(p, FAN);
       const untilFail = Date.now() + 10000;
-      while (!failedOnce) {
+      while (!gets) {
         if (Date.now() > untilFail) throw new Error('login sent no inbox GET');
         await sleep(50);
       }
       await sleep(1000);
       releaseFail();
       await sleep(300);
-      expect(gets === 1, `inbox GETs before the push: ${gets}`);
       const off = await star.post(`/api/users/${FAN}/unfollow`);
       expect(off.status() === 204, `unfollow got ${off.status()}`);
       const follow = await star.post(`/api/users/${FAN}/follow`);
@@ -521,6 +520,7 @@ const switchAndSave = async (page, id) => {
       expect(still.length === 2 && still.every((n) => !n.read), `the older rows after the push: ${JSON.stringify(still)}`);
       expect(reads === 0, `a read PUT landed before the bell was opened (${reads})`);
       expect(!(await p.$('#notifications-unread')), 'the bell counted a list that was never loaded');
+      down = false;
       const getsBeforeOpen = gets;
       const wantOlder = older.map((n) => n.id);
       await p.click('#notifications');

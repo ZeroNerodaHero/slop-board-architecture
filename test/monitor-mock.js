@@ -3657,7 +3657,7 @@ async function deployChoicePressComparesDrawn(browser) {
   }
 }
 
-const FROZEN = { slotInfo: '11ab16fb29b3093a', deploySlot: 'b0718588e00f667a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '131718960e17f100', slotStrip: 'ea0bb8995e89e09d', pickRows: 'b0836d7f24d16cb0', placePicker: '3c83c462d5aaec3b', openPicker: 'dbc9eb9bbc89a9b5', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: '2c3dded3dd04bfa0', loadDeploys: '4e7d785f95c21886', note: '1a0f60a846f7fe62', openSlotDeploy: '9cc13df8c18c6732', openPromote: '1f1198507857c171', sendJson: 'e74b0d95d2644c67' };
+const FROZEN = { slotInfo: '11ab16fb29b3093a', deploySlot: 'b0718588e00f667a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '131718960e17f100', slotStrip: 'ea0bb8995e89e09d', pickRows: '7e3ed944fef81bb4', placePicker: '58a437348a8092c0', openPicker: 'dbc9eb9bbc89a9b5', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: '2c3dded3dd04bfa0', loadDeploys: '4e7d785f95c21886', note: '1a0f60a846f7fe62', openSlotDeploy: '9cc13df8c18c6732', openPromote: '1f1198507857c171', sendJson: 'e74b0d95d2644c67' };
 
 async function oneWayToSend() {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'api', 'src', 'monitor.html'), 'utf8');
@@ -3871,6 +3871,9 @@ const NEW = [
 async function main() {
   FAKE = await startFake();
   const only = (process.env.ONLY || '').split(',').filter(Boolean);
+  const skip = (process.env.SKIP || '').split(',');
+  const [part, parts] = (process.env.PART || '1/1').split('/').map(Number);
+  let asked = 0;
   const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
   let browser;
   try {
@@ -3880,8 +3883,12 @@ async function main() {
     throw e;
   }
   const results = [];
+  const ran = new Set();
   const run = async (name, fn, writes = [], setup = {}) => {
-    if (only.length && !only.includes(name)) return;
+    if ((only.length && !only.includes(name)) || skip.includes(name)) return;
+    asked += 1;
+    if (asked % parts !== part % parts) return;
+    ran.add(name);
     FAKE.reset(setup);
     FAKE.test = name;
     const before = FAKE.posts.length;
@@ -3907,7 +3914,7 @@ async function main() {
   const end = [];
   if (aborted.length) end.push(`FAIL  requests to another host: ${[...new Set(aborted)].join(', ')}`);
   else end.push('PASS  no request left 127.0.0.1');
-  if (!only.length || only.includes('deployFlowStaysOnTheFake')) {
+  if (ran.has('deployFlowStaysOnTheFake')) {
     const ok = deploysPosted.length === 1 && deploysPosted[0].test === 'deployFlowStaysOnTheFake';
     end.push(`${ok ? 'PASS' : 'FAIL'}  deploy and promote posts: ${deploysPosted.length}${deploysPosted.length ? `, ${deploysPosted.map((p) => `${p.path} [${p.keys.join(',')}] in ${p.test}`).join('; ')}` : ''}`);
   }

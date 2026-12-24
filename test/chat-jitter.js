@@ -2,7 +2,7 @@ const { chromium } = require('playwright');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const NAME = 'jitter';
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false };
-const ROOM = { name: NAME, badge: 'jit', color: '#f2cc60', about: '', members: 1, mine: false, owner: false, icon: null, banner: null, perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true, can_delete: false }], roster: [], roster_next: null };
+const ROOM = { name: NAME, badge: 'jit', color: '#f2cc60', about: '', members: 1, mine: true, owner: false, icon: null, banner: null, perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true, can_delete: false }], roster: [], roster_next: null };
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
 const results = [];
 async function step(name, fn) {
@@ -37,6 +37,9 @@ async function open(browser, view, mobile) {
   );
   await context.route(/^https?:\/\/[^/]+\/(api|chat|avatars?|media|u|events)\//, (route) =>
     route.fulfill({ status: route.request().method() === 'GET' ? 404 : 403, contentType: 'application/json', body: 'null' })
+  );
+  await context.route(/^https?:\/\/[^/]+\/api\/me$/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: '00000000-0000-0000-0000-000000000001', name: 'tester', renamed_at: null, has_password: true, held: [], oauth_verified: true }) })
   );
   await context.route(new RegExp(`^https?://[^/]+/api/groups/${NAME}(\\?.*)?$`), (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ROOM) }));
   await context.route(new RegExp(`^https?://[^/]+/api/groups/${NAME}/messages(\\?.*)?$`), (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));

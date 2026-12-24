@@ -297,6 +297,7 @@ const dropAll = async (ctx, names) => {
     await p.fill('#auth-password', PW);
     await p.click('#auth-submit');
     await p.waitForSelector('#chat[data-phase="open"]', { timeout: 15000 });
+    await p.waitForTimeout(1000);
     await p.fill('#chat-text', 'hi from a member');
     await p.click('#chat-send');
     await p.waitForFunction(
@@ -1100,6 +1101,7 @@ const dropAll = async (ctx, names) => {
     await q.fill('#auth-name', MEMBER);
     await q.fill('#auth-password', PW);
     await q.click('#auth-submit');
+    await q.waitForURL((u) => u.pathname === '/', { timeout: 15000 });
     await q.waitForSelector('#user-panel', { timeout: 15000 });
     await q.hover('#user-panel');
     await q.waitForSelector('#user-panel[data-open="true"]', { timeout: 10000 });

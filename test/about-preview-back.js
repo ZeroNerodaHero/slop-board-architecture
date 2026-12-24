@@ -262,6 +262,8 @@ const CASES = {
     await at.preview();
     await at.back();
     await at.leaves('with an unsaved edit');
+    await at.page.waitForLoadState('load');
+    await wait(500);
     await at.page.evaluate(() => window.history.forward());
     await at.page.waitForURL(`**${PROFILE}`);
     await at.edit();

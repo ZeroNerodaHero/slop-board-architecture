@@ -8,7 +8,7 @@ const SHORT = 2;
 const UPLOAD_MS = 700;
 const GROWTH = 130;
 const AT_END = 40;
-const ROUNDING = 4;
+const ROUNDING = Number(process.env.ROUNDING || 4);
 const postOf = (id) => ({ id, text: `line ${id}`, at: 1765000000000 + id * 60000, op: id === 1, images: [], audio: null, file: null, reply: null });
 const PHONE = { isMobile: true, hasTouch: true };
 const VIEWS = {

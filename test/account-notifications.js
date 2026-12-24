@@ -193,7 +193,12 @@ const WAYS = {
       const cdp = await page.context().newCDPSession(page);
       const touch = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at === undefined ? [] : [{ x, y: at }] });
       await touch('touchStart', y);
-      for (let by = 40; by <= 320; by += 40) await touch('touchMove', y + by);
+      for (let by = 40; by <= 320; by += 40) {
+        await touch('touchMove', y + by);
+        await wait(20);
+      }
+      await wait(100);
+      await touch('touchMove', y + 321);
       await touch('touchEnd');
       return cdp.detach();
     }

@@ -3,6 +3,7 @@ const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, ''
 const ID = '00000000-0000-0000-0000-000000000001';
 const ENGINE = process.env.ENGINE || 'chromium';
 const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 99);
 const VIEWS = { computer: { width: 1280, height: 800, phone: false }, phone: { width: 390, height: 844, phone: true } };
 const words = (md) => ({
   id: 'tttttttttt1', kind: 'text', col: 1, row: 1, w: 16, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
@@ -253,8 +254,10 @@ const CASES = {
   const browser = await playwright[ENGINE].launch();
   let failed = 0;
   const jobs = Object.keys(VIEWS).flatMap((view) => Object.keys(CASES).map((name) => [`${view}: ${name}`, view, CASES[name]])).filter(([name]) => ONLY.test(name));
-  await Promise.all(
-    jobs.map(async ([name, view, run]) => {
+  const count = jobs.length;
+  const next = async () => {
+    while (jobs.length) {
+      const [name, view, run] = jobs.shift();
       const at = await browserOf(browser, VIEWS[view]);
       try {
         await run(at);
@@ -265,9 +268,10 @@ const CASES = {
       } finally {
         await at.context.close();
       }
-    })
-  );
+    }
+  };
+  await Promise.all(Array.from({ length: LANES }, next));
   await browser.close();
-  console.log(failed ? `${failed} of ${jobs.length} failed` : `all ${jobs.length} passed`);
+  console.log(failed ? `${failed} of ${count} failed` : `all ${count} passed`);
   process.exit(failed ? 1 : 0);
 })();

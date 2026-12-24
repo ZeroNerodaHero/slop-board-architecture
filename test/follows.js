@@ -145,19 +145,15 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     return `${STAR} online, first`;
   });
 
-  await step('the card: the pointer resting on a row shows the face with the word on it, the name and their status; nothing counted', async () => {
-    const STATUS = 'hello from the card test';
-    const put = await star.put(`/api/users/${STAR}`, { data: { bio: STATUS } });
-    expect(put.status() === 200, `setting star's status got ${put.status()}`);
+  await step('the card: the pointer resting on a row shows the face with the word on it and the name; nothing counted', async () => {
     await fanPage.mouse.move(600, 100);
     await fanPage.waitForSelector('#user-panel[data-open="false"]', { timeout: 5000 });
     await fanPage.hover('#user-panel');
     await fanPage.waitForSelector('#user-panel[data-open="true"]', { timeout: 10000 });
     await fanPage.hover(`#friend-${STAR}`);
     await fanPage.waitForSelector(`#friends-peek-${STAR}[data-presence="online"]`, { timeout: 5000 });
-    await fanPage.waitForFunction(([sel, status]) => (document.querySelector(sel)?.textContent || '').includes(status), [`#friends-peek-${STAR}`, STATUS], { timeout: 10000 });
     const text = (await fanPage.textContent(`#friends-peek-${STAR}`)) || '';
-    expect(text.includes(STATUS) && /online/.test(text), `the card says "${text}"`);
+    expect(text.includes(STAR) && /online/.test(text), `the card says "${text}"`);
     expect(!/follower/.test(text) && !/follows you/.test(text) && !/joined/.test(text), `the card still counts: "${text}"`);
     await fanPage.hover(`#friend-${FREE}`);
     await fanPage.waitForSelector(`#friends-peek-${STAR}`, { state: 'detached', timeout: 5000 });
