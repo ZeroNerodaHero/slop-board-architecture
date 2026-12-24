@@ -125,3 +125,16 @@ test('answers in whole milliseconds that miss each other by less than one still 
   assert.equal(clock.orderOf(span, { age: 1000, now: 5_000_000 }), 'after');
   assert.equal(clock.orderOf(span, { age: 0, now: 5_001_000 }), 'before');
 });
+
+test('a kept time that starts past the time of the answer orders nothing', () => {
+  assert.equal(clock.orderOf({ first: 5_060_000, last: 5_060_040 }, { age: 1000, now: 5_000_000 }), 'unsure');
+  assert.equal(clock.orderOf({ first: 5_060_000, last: null }, { age: 1000, now: 5_000_000 }), 'unsure');
+});
+
+test('a kept time that starts after the save and before the answer is newer', () => {
+  assert.equal(clock.orderOf({ first: 5_059_988, last: 5_060_020 }, { age: 1000, now: 5_060_000 }), 'after');
+});
+
+test('a kept time from before the server clock stepped forward is older', () => {
+  assert.equal(clock.orderOf({ first: 5_000_000, last: 5_000_040 }, { age: 1000, now: 5_060_000 }), 'before');
+});
