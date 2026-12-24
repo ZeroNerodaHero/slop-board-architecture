@@ -26,6 +26,11 @@ export function sameTaller(a: Taller, b: Taller): boolean {
   return a.size === b.size && [...a].every(([id, h]) => b.get(id) === h);
 }
 
+export function sameLayout(a: readonly AboutBlock[], b: readonly AboutBlock[]): boolean {
+  const same = (x: AboutBlock, y: AboutBlock | undefined) => y?.id === x.id && y.col === x.col && y.row === x.row && y.w === x.w && y.h === x.h;
+  return a === b || (a.length === b.length && a.every((x, i) => same(x, b[i])));
+}
+
 export function clips(b: Pick<AboutBlock, 'kind' | 'fill'>): boolean {
   return b.fill === 'accent' || b.fill === 'image' || b.kind === 'panel' || b.kind === 'schedule';
 }
