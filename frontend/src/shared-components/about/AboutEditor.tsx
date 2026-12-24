@@ -273,7 +273,6 @@ export function AboutEditor({
     setTurned(keepNotice);
     setStatus('');
     setPick(null);
-    setPickKind(null);
   }
   const [home, setHome] = useState<string | null>(null);
   const [say, setSay] = useState('');
