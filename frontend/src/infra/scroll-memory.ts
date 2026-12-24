@@ -1,6 +1,8 @@
 import { useLayoutEffect } from 'react';
 import { type Location, useLocation } from 'react-router-dom';
 
+import { pageTop, pinNewPage } from '@/infra/keyboard';
+
 type Action = 'POP' | 'PUSH' | 'REPLACE';
 type Routed = { state: { location: Location; historyAction: Action }; subscribe: (fn: (state: { location: Location; historyAction: Action }) => void) => unknown };
 export type Landing = number | 'mark';
@@ -70,7 +72,7 @@ export function markTop(): { y: number; final: boolean } | null {
 function keep(): void {
   if (!last) return;
   tops.delete(last.key);
-  tops.set(last.key, window.scrollY);
+  tops.set(last.key, pageTop());
   save();
 }
 
@@ -90,6 +92,7 @@ export function landScroll(key: string, find: () => { y: number; final: boolean 
   const { to } = wanted;
   wanted = null;
   quit();
+  pinNewPage();
   let tries = to === 'mark' ? SETTLE_TRIES : TRIES;
   let waits = to === 'mark' ? WAIT_TRIES : 0;
   let steady = 0;
