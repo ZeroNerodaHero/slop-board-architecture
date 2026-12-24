@@ -115,7 +115,7 @@ async fn put_file(
         Ok((q, row))
     };
     let (q, row) = file.once(allowed).await?;
-    let (file, _place) = file.counted(&row.to_string()).await?;
+    let (file, place) = file.counted(&row.to_string()).await?;
     let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
@@ -135,6 +135,7 @@ async fn put_file(
         }
         _ => crate::moderate::Passed::default(),
     };
+    let body = place.keeps(body);
     for _ in 0..2 {
         let id = ((OsRng.next_u64() >> 11) as i64).max(1);
         let (who, mime, bytes) = (name.clone(), kind.mime, body.len());

@@ -542,7 +542,7 @@ async fn put_blob(State(s): State<AppState>, Me(me): Me, q: Result<Query<BlobQue
     };
     let (me, id, token) = file.once(allowed).await?;
     let tid = token.trim();
-    let (file, _place) = file.counted(&me.id.to_string()).await?;
+    let (file, place) = file.counted(&me.id.to_string()).await?;
     let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, WRONG_SIZE)),
@@ -601,7 +601,7 @@ async fn put_blob(State(s): State<AppState>, Me(me): Me, q: Result<Query<BlobQue
         Err(e) if crate::unique_violation(&e) => return Err(ApiError::new(StatusCode::CONFLICT, "id taken")),
         Err(e) => return Err(e.into()),
     }
-    if let Err(e) = s3::put_file(&s.s3, &blob_key(id), &body, OCTET).await {
+    if let Err(e) = s3::put_file(&s.s3, &blob_key(id), &place.keeps(body.clone()), OCTET).await {
         let _ = sqlx::query("DELETE FROM shield_blobs WHERE id = $1").bind(id).execute(&s.db).await;
         log::warn!("shield blob {id}: {e}");
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not save the file"));

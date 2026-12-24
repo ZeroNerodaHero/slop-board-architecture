@@ -687,6 +687,20 @@ a restart would lose it. See docs/debugging.md, "health".
 for a tree past the last tag (deploy.sh says which); any short printable word is taken. The waiting
 migrations are applied first (api/migrations/README.md).
 
+## `api/src/sending.rs`
+
+How a file goes to storage, so that its bytes are gone when the request ends.
+
+`struct Pieces`: The request's body. It hands hyper the file in pieces that share its bytes, at most `ON_THE_WAY` at
+once. That is less than hyper buffers, so hyper always comes back for the next piece and hears at once that the file has
+ended: an error from the body closes the connection and drops what was still waiting in it. The last `LAST` bytes are a
+copy and go out when all the others have left, because hyper asks no more after the last one.
+
+`async fn ask`: Sends the request in a task of its own and waits for the answer. `None` is no answer in time. When the
+caller goes away, the file ends there too, and the task drops its request only after the bytes are gone.
+
+`async fn end`: Ends the file and waits until its bytes are gone.
+
 ## `api/src/s3.rs`
 
 One s3 bucket.
@@ -720,7 +734,8 @@ bucket is not made yet.
 so a card made right after a reboot keeps its picture.
 
 `pub async fn put_file`: Saves a file that may be big. The request shares the caller's bytes, so a file waiting to be
-stored is in memory once. `put` copies, for small pictures.
+stored is in memory once. `put` copies, for small pictures. Storage has `ANSWER_WITHIN` (10 s) for all of it. When this
+returns, nothing of the file is kept for storage any more, whatever the answer was (sending.rs).
 
 `pub`: `Ok(None)` is a missing key.
 

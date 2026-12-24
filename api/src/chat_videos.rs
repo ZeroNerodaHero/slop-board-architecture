@@ -67,7 +67,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     let me = me.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "log in to send a video"))?;
     let kind = crate::vpn::upload_kind(query.as_deref());
     crate::vpn::upload(&s, me.id, &headers, kind, "chat video upload").await?;
-    let (file, _place) = Arriving(req).counted(&me.id.to_string()).await?;
+    let (file, place) = Arriving(req).counted(&me.id.to_string()).await?;
     let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(too_big(CHAT_LIMITS)),
@@ -103,7 +103,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
             return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the video"));
         }
     };
-    let video = Bytes::from(ready.video);
+    let video = place.keeps(Bytes::from(ready.video));
     if let Err(e) = s3::put_file(&s.s3, &key_of(id, ready.mime), &video, ready.mime).await {
         let _ = sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(id).execute(&s.db).await;
         chat_images::discard(&s, poster, WEBP).await;
