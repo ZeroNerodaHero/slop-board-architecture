@@ -3,6 +3,7 @@ const KEY = 'mobileSheet';
 const stack: { dismiss: () => void }[] = [];
 let listening = false;
 let leaving = false;
+let closing = false;
 
 const marked = () => Boolean((window.history.state as Record<string, unknown> | null)?.[KEY]);
 
@@ -11,6 +12,8 @@ function mark() {
 }
 
 function onPop() {
+  const closed = closing;
+  closing = false;
   if (leaving) {
     if (marked()) return;
     leaving = false;
@@ -21,6 +24,7 @@ function onPop() {
     if (stack.length === 0) window.history.back();
     return;
   }
+  if (closed && stack.length > 0) return mark();
   const top = stack.pop();
   if (!top) return;
   top.dismiss();
@@ -54,7 +58,9 @@ export function holdBack(entry: { dismiss: () => void }): () => void {
     stack.splice(at, 1);
     if (stack.length > 0) return;
     window.setTimeout(() => {
-      if (stack.length === 0 && !leaving && marked()) window.history.back();
+      if (stack.length > 0 || leaving || closing || !marked()) return;
+      closing = true;
+      window.history.back();
     }, 0);
   };
 }

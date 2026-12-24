@@ -153,3 +153,22 @@ test('the preview footer takes a second row before its link gets too narrow', ()
   assert.match(preview, /id="about-preview-link" className="flex min-w-\[5\.5rem\] max-w-\[380px\] flex-1 bubble:min-w-\[5\.75rem\]"/);
   assert.match(preview, /id="about-preview-footer"\s+className="flex shrink-0 flex-wrap /);
 });
+
+test('a sheet that lets go and holds again while the step back is on its way stays open', async () => {
+  const on = tab([page('people'), page('profile')]);
+  const { holdBack } = await boot(on);
+  let closed = 0;
+  const entry = { dismiss: () => (closed += 1) };
+  const letGo = holdBack(entry);
+  assert.equal(on.where(), 2);
+  letGo();
+  await new Promise((done) => setTimeout(done, 1));
+  holdBack(entry);
+  await on.settle();
+  assert.equal(closed, 0);
+  assert.equal(on.where(), 2);
+  on.history.back();
+  await on.settle();
+  assert.equal(closed, 1);
+  assert.equal(on.where(), 1);
+});

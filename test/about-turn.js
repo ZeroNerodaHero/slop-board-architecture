@@ -1,0 +1,525 @@
+const playwright = require('playwright');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 4);
+const ROUNDS = Number(process.env.ROUNDS || 1);
+const SLOW_MS = 15000;
+const NAME = 'billy';
+const UID = '00000000-0000-0000-0000-000000000001';
+const TEXT = 'tttttttttt1';
+const PIC = 'tttttttttt2';
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+const until = async (ready, what, ms = SLOW_MS) => {
+  for (const end = Date.now() + ms; Date.now() < end; await wait(30)) if (await ready()) return;
+  throw new Error(`never: ${what}`);
+};
+const block = (id, row, md, kind = 'text') => ({
+  id, kind, col: 1, row, w: 6, h: 3, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
+  font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md, file: 0, bg: 0
+});
+const doc = (md) => ({ cols: 16, blocks: [block(TEXT, 1, md), block(PIC, 5, '', 'image')] });
+const words = (page) => page.blocks.filter((b) => b.kind === 'text').map((b) => b.md).join('|');
+
+async function open(browser, engine, { desktop = false, sideways = false } = {}) {
+  const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
+  const upright = desktop ? { width: 1280, height: 900 } : engine === 'webkit' ? { width: 390, height: 844 } : device.viewport;
+  const wide = desktop ? { width: 700, height: 900 } : { width: upright.height, height: upright.width };
+  const context = await browser.newContext({ ...(desktop ? {} : device), viewport: upright, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(() => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+  });
+  await context.routeWebSocket(/.*/, () => {});
+  const host = new URL(BASE).host;
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  const api = { live: doc('LIVE'), draft: null, version: '~start', log: [], ms: {}, fails: {}, puts: 0 };
+  const own = (page, changed) => ({ pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, ...page, changed });
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const req = route.request();
+    const p = new URL(req.url()).pathname;
+    const put = req.method() === 'PUT';
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+    const blocks = `/api/users/${NAME}/about-blocks`;
+    const what = p === `${blocks}/draft` ? 'draft' : p === blocks ? (put ? 'save' : 'page') : p === `/api/users/${NAME}/about-file` && put ? 'file' : '';
+    if (what) {
+      api.log.push(what);
+      await wait(api.ms[what] || 0);
+      if (api.fails[what] > 0) {
+        api.fails[what] -= 1;
+        return json({ error: 'down' }, 503);
+      }
+    }
+    const draft = () => ({ ...own(api.draft || api.live, api.draft !== null && JSON.stringify(api.draft) !== JSON.stringify(api.live)), version: api.version, owner: UID });
+    if (what === 'save') {
+      const { blocks: sent, cols, stamp, over } = req.postDataJSON();
+      if (over && !over.includes(api.version) && stamp !== api.version) return json({ error: 'the draft changed since', code: 'draft_moved', version: api.version, age: 0 }, 409);
+      api.draft = { cols, blocks: sent };
+      api.version = stamp || '~old';
+      api.puts += 1;
+      return json(draft());
+    }
+    if (what === 'draft') return json(draft());
+    if (what === 'page') return json(own(api.live, undefined));
+    if (what === 'file') return json({ id: 77, type: 'image', src: '' });
+    if (p === '/api/me') return json({ id: UID, name: NAME, renamed_at: null, has_password: true, held: [], oauth_verified: true });
+    if (p === `/api/users/${NAME}`) return json({ name: NAME, bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
+    if (p === `${blocks}/presets`) return json({ slots: [null, null, null] });
+    if (p === '/api/notifications') return json({ settings: {}, items: [] });
+    if (['/api/following', '/api/groups', '/api/dms', '/api/boards', '/api/news'].includes(p)) return json([]);
+    return json(null, req.method() === 'GET' ? 404 : 403);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(SLOW_MS);
+  const at = { page, api, context, desktop, errors: [], turned: false };
+  page.on('pageerror', (e) => e.message.includes('access control checks') || at.errors.push(e.message));
+  at.hit = (sel) => (desktop ? page.locator(sel).click() : page.locator(sel).tap());
+  at.turn = async () => {
+    at.turned = !at.turned;
+    await page.setViewportSize(at.turned ? wide : upright);
+  };
+  at.settled = async () => {
+    const phone = desktop ? at.turned : !at.turned;
+    await until(async () => (await page.locator('#about-more').count()) === (phone ? 1 : 0), `the ${phone ? 'phone' : 'computer'} layout`);
+    await wait(150);
+  };
+  at.shown = () => page.evaluate((id) => document.querySelector(`#about-editor [data-block="${id}"]`)?.innerText.trim(), TEXT);
+  at.field = page.locator('#about-block-modal [contenteditable="true"]').first();
+  at.opened = async (id = TEXT) => {
+    await at.hit(`#about-editor [data-block="${id}"] > [role=button]`);
+    await at.field.waitFor();
+    await until(() => page.evaluate(() => document.activeElement?.isContentEditable), 'the field has the caret');
+    await page.evaluate(() => {
+      const field = document.activeElement;
+      window.turns = { field, lost: 0 };
+      field.addEventListener('blur', () => (window.turns.lost += 1));
+    });
+  };
+  at.held = async (text) => {
+    const now = await page.evaluate(() => {
+      const { field, lost } = window.turns;
+      const range = document.createRange();
+      const s = window.getSelection();
+      range.selectNodeContents(field);
+      if (s.rangeCount) range.setStart(s.getRangeAt(0).endContainer, s.getRangeAt(0).endOffset);
+      return { same: field.isConnected && document.activeElement === field, lost, after: range.toString().trim(), text: field.innerText.trim() };
+    });
+    expect(now.same, 'the field with the caret is gone');
+    expect(now.lost === 0, `the field lost the keyboard ${now.lost} times`);
+    expect(now.after === '', `the caret is before "${now.after}"`);
+    expect(now.text === text, `the field holds "${now.text}", not "${text}"`);
+  };
+  at.saved = (text) => until(() => api.draft && words(api.draft) === text, `the draft holds "${text}"`);
+  at.usable = async () => {
+    const word = await at.shown();
+    await at.opened();
+    await page.keyboard.type('Z');
+    await at.held(`${word}Z`);
+    await at.hit('#about-modal-close');
+    await at.field.waitFor({ state: 'detached' });
+    await until(() => at.api.draft?.blocks.find((b) => b.id === TEXT)?.md === `${word}Z`, 'the editor still takes an edit');
+  };
+  at.edited = async () => {
+    await at.opened();
+    await page.keyboard.type('AAA');
+    await at.hit('#about-modal-close');
+    await at.field.waitFor({ state: 'detached' });
+    await at.saved('LIVEAAA');
+    await until(async () => (await page.locator('#about-done').textContent()) === 'publish', 'publish is lit');
+    await wait(100);
+    api.live = doc('ELSEWHERE');
+    api.log.length = 0;
+    api.puts = 0;
+  };
+  at.ask = async () => {
+    await at.hit(await page.locator('#about-more').count() ? '#about-more' : '#about-save-preset');
+    await at.hit('#about-discard');
+    await page.locator('#about-discard-confirm-yes').waitFor();
+    await wait(300);
+  };
+  at.yes = () => page.evaluate(() => document.querySelector('#about-discard-confirm-yes').click());
+  at.discarded = async (puts = 1) => {
+    await page.locator('#about-discard-confirm').waitFor({ state: 'detached' });
+    await at.saved('ELSEWHERE');
+    await wait(900);
+    expect((await at.shown()) === 'ELSEWHERE', `the editor shows "${await at.shown()}"`);
+    expect(words(api.draft) === 'ELSEWHERE', `the draft holds "${words(api.draft)}"`);
+    expect(api.puts === puts, `${api.puts} saves from one press`);
+    await at.settled();
+    await at.hit('#about-undo');
+    await until(async () => (await at.shown()) === 'LIVEAAA', 'one undo brings the edit back');
+    await at.saved('LIVEAAA');
+  };
+  if (sideways) await at.turn();
+  await page.goto(`${BASE}/profile/${NAME}`);
+  await page.locator('#about-edit:not([disabled])').click();
+  await page.locator('#about-canvas [data-block]').first().waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await wait(200);
+  return at;
+}
+
+const typed = async (at, { pause = 250, fast = false } = {}) => {
+  await at.opened();
+  await at.page.keyboard.type('abc');
+  await at.turn();
+  if (!fast) await wait(pause);
+  await at.page.keyboard.type('de');
+  await at.turn();
+  if (!fast) await wait(pause);
+  await at.page.keyboard.type('fgh');
+  await at.settled();
+  await at.held('LIVEabcdefgh');
+};
+const letters = async (at) => {
+  await typed(at);
+  await at.saved('LIVEabcdefgh');
+  expect((await at.shown()) === 'LIVEabcdefgh', 'the block has every letter');
+};
+const discardTurned = (ms, { back = false, lag = 250 } = {}) => async (at) => {
+  await at.edited();
+  await at.ask();
+  at.api.ms = { draft: lag, page: lag, save: lag };
+  const pressed = at.yes();
+  if (ms) await wait(ms);
+  await at.turn();
+  if (back) {
+    await wait(back === true ? 0 : back);
+    await at.turn();
+  }
+  await pressed;
+  await at.discarded();
+};
+const during = (what) => async (at) => {
+  await at.edited();
+  await at.ask();
+  at.api.ms = { [what]: 900 };
+  await at.yes();
+  await until(() => at.api.log.includes(what), `the ${what} is asked`);
+  await wait(100);
+  await at.turn();
+  await at.discarded();
+};
+const picture = (page) =>
+  page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 60;
+    canvas.height = 40;
+    canvas.getContext('2d').fillRect(0, 0, 60, 40);
+    const url = canvas.toDataURL('image/png');
+    return url.slice(url.indexOf(',') + 1);
+  });
+const choose = async (at) => {
+  const buffer = Buffer.from(await picture(at.page), 'base64');
+  await at.hit(`#about-editor [data-block="${PIC}"] > [role=button]`);
+  await at.page.locator('#about-block-modal').waitFor();
+  await at.page.locator('#about-picture-file').evaluate((el) => (el.click = () => undefined));
+  await at.hit('#about-change-image');
+  await at.page.locator('#about-picture-file').setInputFiles({ name: 'p.png', mimeType: 'image/png', buffer });
+  await at.page.locator('#crop-use:not([disabled])').waitFor();
+};
+const landed = (at) => until(() => at.api.draft?.blocks.find((b) => b.id === PIC)?.file === 77, 'the picture is in the draft');
+const gone = async (at, sel) => {
+  await at.page.locator(sel).waitFor({ state: 'detached' });
+  expect((await at.page.locator('dialog[open]').count()) === 0, 'a dialog is stuck');
+};
+const grab = async (at, sel) => {
+  const r = await at.page.locator(sel).first().boundingBox();
+  return [r.x + r.width / 2, r.y + r.height / 2];
+};
+
+const CASES = {
+  'letters: turn and back': { run: letters },
+  'letters: turn and back, twice fast': {
+    run: async (at) => {
+      await at.opened();
+      await at.page.keyboard.type('ab');
+      for (let i = 0; i < 4; i += 1) await at.turn();
+      await at.page.keyboard.type('cd');
+      await at.settled();
+      await at.held('LIVEabcd');
+      await at.saved('LIVEabcd');
+    }
+  },
+  'letters: typed while it turns': {
+    run: async (at) => {
+      await at.opened();
+      const typing = at.page.keyboard.type('abcdefghijklmnop', { delay: 40 });
+      await wait(150);
+      await at.turn();
+      await wait(200);
+      await at.turn();
+      await typing;
+      await at.settled();
+      await at.held('LIVEabcdefghijklmnop');
+      await at.saved('LIVEabcdefghijklmnop');
+    }
+  },
+  'letters: in the middle of a save': {
+    run: async (at) => {
+      at.api.ms.save = 1200;
+      await at.opened();
+      await at.page.keyboard.type('abc');
+      await until(() => at.api.log.includes('save'), 'the save goes out');
+      await at.turn();
+      await at.page.keyboard.type('de');
+      await at.settled();
+      await at.held('LIVEabcde');
+      await at.saved('LIVEabcde');
+    }
+  },
+  'letters: a save that fails': {
+    run: async (at) => {
+      at.api.fails.save = 1;
+      await at.opened();
+      await at.page.keyboard.type('abc');
+      await until(() => at.api.fails.save === 0, 'the save fails');
+      await at.page.locator('#about-retry-save').waitFor({ state: 'attached' });
+      await at.turn();
+      await at.settled();
+      await at.held('LIVEabc');
+      expect((await at.page.locator('#about-retry-save').count()) === 1, 'retry is gone');
+      await at.hit('#about-modal-close');
+      await at.hit('#about-retry-save');
+      await at.saved('LIVEabc');
+    }
+  },
+  'letters: right after an add': {
+    phoneOnly: true,
+    run: async (at) => {
+      await at.hit('#about-add');
+      await at.hit('#about-add-sheet #about-pick-text');
+      await until(async () => (await at.page.locator('#about-canvas [data-block]').count()) === 3, 'the block is added');
+      const id = await at.page.evaluate(() => [...document.querySelectorAll('#about-canvas [data-block]')].at(-1).dataset.block);
+      await at.opened(id);
+      const was = await at.field.innerText();
+      await at.page.keyboard.type('abc');
+      await at.turn();
+      await at.page.keyboard.type('de');
+      await at.settled();
+      await at.held(`${was.trim()}abcde`);
+      await until(() => at.api.draft?.blocks.length === 3 && at.api.draft.blocks.find((b) => b.id === id)?.md.endsWith('abcde'), 'the new block is saved once');
+    }
+  },
+  'letters: opened sideways': { sideways: true, run: letters },
+  'letters: a window dragged across 768': { desktop: true, run: letters },
+  'letters: undo after a turn': {
+    run: async (at) => {
+      await letters(at);
+      await at.hit('#about-modal-close');
+      await at.turn();
+      await at.settled();
+      await until(async () => {
+        if ((await at.shown()) === 'LIVE') return true;
+        await at.hit('#about-undo');
+        return false;
+      }, 'undo goes back to the start');
+    }
+  },
+  'discard: turned with the press': { run: discardTurned(0) },
+  'discard: turned after 100 ms': { run: discardTurned(100) },
+  'discard: turned after 200 ms': { run: discardTurned(200) },
+  'discard: turned after 700 ms': { run: discardTurned(700, { lag: 1000 }) },
+  'discard: turned and back at once': { run: discardTurned(50, { back: true }) },
+  'discard: turned and back after 200 ms': { run: discardTurned(100, { back: 200 }) },
+  'discard: turned in the first read': { run: during('draft') },
+  'discard: turned in the second read': { run: during('page') },
+  'discard: turned in the save': { run: during('save') },
+  'discard: opened sideways': { sideways: true, run: discardTurned(100) },
+  'discard: a window dragged across 768': { desktop: true, run: discardTurned(100) },
+  'discard: the page cannot be read': {
+    run: async (at) => {
+      await at.edited();
+      await at.ask();
+      at.api.ms = { draft: 300, page: 300 };
+      at.api.fails.page = 1;
+      await at.yes();
+      await at.turn();
+      await at.page.getByText('could not load this page').last().waitFor();
+      await at.settled();
+      expect((await at.shown()) === 'LIVEAAA' && words(at.api.draft) === 'LIVEAAA' && at.api.puts === 0, 'something changed');
+      await at.hit('#about-discard-confirm-error-dialog-ok');
+      await at.yes();
+      await at.discarded();
+    }
+  },
+  'discard: keep pressed before the turn': {
+    run: async (at) => {
+      await at.edited();
+      await at.ask();
+      at.api.ms = { draft: 300, page: 300 };
+      await at.yes();
+      await at.hit('#about-discard-confirm-no');
+      await at.turn();
+      await at.settled();
+      await wait(900);
+      expect((await at.shown()) === 'LIVEAAA' && at.api.puts === 0, 'the discard went on');
+      await gone(at, '#about-discard-confirm');
+      await at.usable();
+    }
+  },
+  'open: settings': {
+    run: async (at) => {
+      await at.hit('[aria-label="settings"]');
+      await at.page.locator('#about-settings-dialog').waitFor();
+      await at.turn();
+      await at.settled();
+      await gone(at, '#about-settings-dialog');
+      await at.usable();
+    }
+  },
+  'open: the more menu': {
+    phoneOnly: true,
+    run: async (at) => {
+      await at.hit('#about-more');
+      await at.page.locator('#about-more-menu').waitFor();
+      await at.turn();
+      await at.settled();
+      await gone(at, '#about-more-menu');
+      await at.usable();
+    }
+  },
+  'open: preview': {
+    phoneOnly: true,
+    run: async (at) => {
+      await at.hit('#about-more');
+      await at.hit('#about-preview');
+      await at.page.locator('#about-preview-modal').waitFor();
+      await at.hit('#about-preview-view >> text=mobile');
+      await at.turn();
+      await at.settled();
+      expect((await at.page.locator('#about-preview-body').getAttribute('data-view')) === 'phone', 'the preview went back to its first view');
+      await at.turn();
+      await at.settled();
+      await at.hit('#about-preview-close');
+      await gone(at, '#about-preview-modal');
+      await at.usable();
+    }
+  },
+  'open: remove all': {
+    run: async (at) => {
+      await at.hit('#about-remove-all');
+      await at.page.locator('#about-remove-all-confirm-yes').waitFor();
+      await at.turn();
+      await at.settled();
+      expect((await at.page.locator('#about-canvas [data-block]').count()) === 2, 'the turn removed the blocks');
+      await at.hit('#about-remove-all-confirm-yes');
+      await until(() => at.api.draft?.blocks.length === 0, 'the page is emptied');
+      await at.hit('#about-undo');
+      await until(() => at.api.draft?.blocks.length === 2, 'undo brings the blocks back');
+      await at.usable();
+    }
+  },
+  'open: the add sheet': {
+    phoneOnly: true,
+    run: async (at) => {
+      await at.hit('#about-add');
+      await at.page.locator('#about-add-sheet').waitFor();
+      await at.turn();
+      await at.settled();
+      await at.hit('#about-add-sheet #about-pick-text');
+      await until(() => at.api.draft?.blocks.length === 3, 'one block is added');
+      await gone(at, '#about-add-sheet');
+      await at.usable();
+    }
+  },
+  'open: crop': {
+    run: async (at) => {
+      await choose(at);
+      await at.turn();
+      await at.settled();
+      await at.hit('#crop-use');
+      await landed(at);
+    }
+  },
+  'open: an upload on its way': {
+    run: async (at) => {
+      at.api.ms.file = 1500;
+      await choose(at);
+      await at.hit('#crop-use');
+      await until(() => at.api.log.includes('file'), 'the upload starts');
+      await at.turn();
+      await at.settled();
+      await landed(at);
+    }
+  },
+  ...Object.fromEntries(
+    [
+      ['a move', `#about-editor [data-block="${TEXT}"]`, '#about-lifted'],
+      ['a resize', '#about-editor [data-block] #about-resize-se, #about-editor [data-block] [aria-label="resize"]', '#about-size-pill']
+    ].map(([what, sel, sign]) => [
+      `held: ${what}`,
+      {
+        desktop: true,
+        run: async (at) => {
+          await at.page.locator(`#about-editor [data-block="${TEXT}"] > [role=button]`).focus();
+          const was = await at.page.locator(`#about-editor [data-block="${TEXT}"]`).getAttribute('style');
+          const [x, y] = await grab(at, sel);
+          await at.page.mouse.move(x, y);
+          await at.page.mouse.down();
+          await at.page.mouse.move(x + 150, y + 150, { steps: 6 });
+          await at.page.locator(sign).first().waitFor({ state: 'attached' });
+          await at.turn();
+          await at.settled();
+          await at.page.mouse.up();
+          await at.page.locator('#about-lifted').waitFor({ state: 'detached' });
+          await wait(900);
+          expect((await at.page.locator(`#about-editor [data-block="${TEXT}"]`).getAttribute('style')) === was, 'the block is not back in its place');
+          expect(at.api.puts === 0, 'the held block was saved');
+          await at.usable();
+        }
+      }
+    ])
+  ),
+  'held: cells drawn for a new block': {
+    desktop: true,
+    run: async (at) => {
+      const r = await at.page.locator('#about-canvas').boundingBox();
+      await at.page.mouse.move(r.x + r.width * 0.6, r.y + 20);
+      await at.page.mouse.down();
+      await at.page.mouse.move(r.x + r.width * 0.8, r.y + 90, { steps: 6 });
+      await at.page.locator('#about-footprint').waitFor();
+      await at.turn();
+      await at.settled();
+      await at.page.mouse.up();
+      await wait(200);
+      expect((await at.page.locator('#about-footprint, #about-cell-picker').count()) === 0, 'the drawn cells are stuck');
+      await at.usable();
+    }
+  }
+};
+
+(async () => {
+  const jobs = ENGINES.flatMap((engine) => Object.entries(CASES).filter(([name]) => ONLY.test(name)).flatMap(([name, one]) => Array.from({ length: ROUNDS }, (_, i) => ({ engine, name, one, i }))));
+  const browsers = Object.fromEntries(await Promise.all(ENGINES.map(async (engine) => [engine, await playwright[engine].launch(engine === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {})])));
+  const bad = new Map();
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: LANES * ENGINES.length }, async () => {
+      while (next < jobs.length) {
+        const { engine, name, one, i } = jobs[next++];
+        let at;
+        try {
+          at = await open(browsers[engine], engine, one);
+          await one.run(at);
+          expect(at.errors.length === 0, `the page threw: ${at.errors[0]}`);
+          if (ROUNDS === 1) console.log(`ok   ${engine} ${name}`);
+        } catch (err) {
+          const key = `${engine} ${name}`;
+          bad.set(key, (bad.get(key) || 0) + 1);
+          console.log(`FAIL ${key}${ROUNDS > 1 ? ` round ${i + 1}` : ''}: ${String(err.message).split('\n')[0]}`);
+        } finally {
+          await at?.context.close().catch(() => undefined);
+        }
+      }
+    })
+  );
+  await Promise.all(Object.values(browsers).map((b) => b.close()));
+  const failed = [...bad.values()].reduce((a, b) => a + b, 0);
+  console.log(`${jobs.length - failed} of ${jobs.length} passed`);
+  for (const [key, n] of bad) console.log(`  ${key}: ${n} of ${ROUNDS} failed`);
+  process.exit(failed ? 1 : 0);
+})();

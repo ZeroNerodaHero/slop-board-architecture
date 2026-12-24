@@ -249,6 +249,15 @@ export function AboutEditor({
   const [pick, setPick] = useState<Pick | null>(null);
   const [pickKind, setPickKind] = useState<BlockKind | null>(null);
   const [paint, setPaint] = useState<Paint | null>(null);
+  const painting = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => painting.current?.(), [keepNotice]);
+  const [turned, setTurned] = useState(keepNotice);
+  if (turned !== keepNotice) {
+    setTurned(keepNotice);
+    setStatus('');
+    setPick(null);
+    setPickKind(null);
+  }
   const [home, setHome] = useState<string | null>(null);
   const [say, setSay] = useState('');
   const [pill, setPill] = useState<{ id: string; on: boolean } | null>(null);
@@ -815,14 +824,18 @@ export function AboutEditor({
       }
       if (!gone && (drawing || held(ev.timeStamp))) ev.preventDefault();
     };
-    const done = (ev: globalThis.PointerEvent) => {
-      if (ev.pointerId !== pointer) return;
+    const off = () => {
+      painting.current = null;
       if (hold !== null) window.clearTimeout(hold);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', done);
       window.removeEventListener('pointercancel', done);
       window.removeEventListener('touchmove', onTouch);
       setPaint(null);
+    };
+    const done = (ev: globalThis.PointerEvent) => {
+      if (ev.pointerId !== pointer) return;
+      off();
       if (ev.type !== 'pointerup' || gone) return;
       if (!painted) openPick(col, row, null);
       else if (fitsIn(occOf(), rect)) openPick(rect.col, rect.row, rect);
@@ -830,6 +843,7 @@ export function AboutEditor({
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', done);
     window.addEventListener('pointercancel', done);
+    painting.current = off;
     if (drawy) window.addEventListener('touchmove', onTouch, { passive: false });
   };
   const onCellKey = (e: KeyboardEvent<HTMLButtonElement>, col: number, row: number) => {

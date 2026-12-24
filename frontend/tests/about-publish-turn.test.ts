@@ -13,15 +13,18 @@ const STUBS: Record<string, string> = {
   'profile/PhoneProfile.tsx': 'export const PhoneProfileLoading = () => null; export const ProfileEmpty = () => null; export const PhoneProfile = ({ children }) => children;',
   'profile/PhoneProfileBar.tsx': `${BAR} export const PhoneProfileBar = bar;`,
   'profile/ProfileHeader.tsx': `${BAR} export const ProfileHeader = bar;`,
-  'shared-components/PageFrame.tsx': 'import { createElement, Fragment } from "react"; export const PageFrame = ({ phoneBar, deskBar, children }) => createElement(Fragment, null, globalThis.seen.phone ? phoneBar : deskBar, children);',
+  'shared-components/UserPanel.tsx': 'export const DrawerOpener = () => null;',
+  'shared-components/NotificationsBell.tsx': 'export const NotificationsBell = () => null;',
+  'shared-components/ConfirmDialog.tsx': 'import { useEffect } from "react"; export const ConfirmDialog = (props) => { globalThis.seen.confirm = props; useEffect(() => () => { globalThis.seen.confirm = null; props.onNo(); }, []); return null };',
+  'about/BlockModal.tsx': 'import { useEffect } from "react"; export const BlockModal = ({ b, onPatch }) => { globalThis.seen.modal = { id: b.id, onPatch }; useEffect(() => { globalThis.seen.modals += 1; return () => { globalThis.seen.modal = null; }; }, []); return null };',
   'about/PageView.tsx': 'export const PageView = ({ blocks }) => { globalThis.seen.page = blocks.map((b) => b.id).join(); return null };',
   'about/PresetParts.tsx': 'export const splitSide = (name) => name; export const SplitPublish = ({ children }) => { globalThis.seen.button = children.props; return null };',
   'about/AboutPreview.tsx': 'export const AboutPreview = () => null;',
   'about/AboutSettings.tsx': 'export const AboutSettings = () => null;',
-  'about/EditorCell.tsx': 'export const EditorCell = () => null;',
+  'about/EditorCell.tsx': 'export const EditorCell = ({ h, b }) => { globalThis.seen.press = () => h.click({ timeStamp: 1e9 }, b); return null };',
   'shared-components/NoticeDialog.tsx': 'export const NoticeDialog = () => null; export const TextNotice = ({ text }) => { globalThis.seen.notice = text; return null };',
   'shared-components/Tooltip.tsx': 'export const Tooltip = ({ content, children }) => { if (typeof content === "string" && content.startsWith("not published")) globalThis.seen.notice = content; return children };',
-  'shared-components/MenuButton.tsx': 'export const MenuButton = () => null;'
+  'shared-components/MenuButton.tsx': 'export const MenuButton = ({ items }) => { globalThis.seen.more = items; return null };'
 };
 
 registerHooks({
@@ -45,7 +48,9 @@ registerHooks({
 await import('./alias.ts');
 
 type Button = { disabled: boolean; 'aria-busy': boolean; onClick: (e: unknown) => void };
-const seen = { phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null };
+type Confirm = { onYes: () => void; onNo: () => void; error: string };
+type Modal = { id: string; onPatch: (part: { md: string }) => void };
+const seen = { more: [] as { key: string; onPick: () => void }[], confirm: null as Confirm | null, modal: null as Modal | null, modals: 0, press: () => undefined as void, phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null };
 const nothing = () => undefined;
 const turns = new Set<() => void>();
 const disk = new Map<string, string>();
@@ -133,6 +138,7 @@ let live = doc('old');
 let draft: Doc | null = null;
 let saves: (() => void)[] | null = null;
 let publishes: ((works: boolean) => void)[] = [];
+let reads: { what: string; go: (works: boolean) => void }[] | null = null;
 const says = (body: unknown, status = 200) => Response.json(body, { status });
 const pageOf = (d: Doc) => ({ ...d, avatar: null, joined: null, followers: 1, socials: { layout: 'row', size: 'medium', links: [] } });
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -146,6 +152,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     live = sent;
     draft = null;
     return says({ ...pageOf(live), changed: false });
+  }
+  if (method === 'GET' && reads && /\/about-blocks(\/draft)?$/.test(pathname)) {
+    const line = reads;
+    if (!(await new Promise<boolean>((go) => line.push({ what: pathname.endsWith('/draft') ? 'draft' : 'page', go })))) return says({ error: 'down' }, 503);
   }
   if (method === 'PUT' && saves) await new Promise<void>((go) => saves?.push(go));
   if (method === 'PUT') draft = JSON.parse(String(init?.body)) as Doc;
@@ -195,7 +205,7 @@ const edit = async () => {
   seen.edit();
   await becomes(false);
 };
-const publishing = async (phone: boolean) => {
+const opening = async (phone: boolean) => {
   seen.phone = phone;
   draft = doc('new');
   const root = createRoot(nodeOf('div') as unknown as Element);
@@ -204,6 +214,9 @@ const publishing = async (phone: boolean) => {
   cleanups.push(() => flushSync(() => root.unmount()));
   await shows('old');
   await edit();
+};
+const publishing = async (phone: boolean) => {
+  await opening(phone);
   press();
   await until(() => publishes.length === 1, 'publish goes out');
   await becomes(true);
@@ -219,8 +232,9 @@ beforeEach(() => {
   draft = null;
   publishes = [];
   saves = null;
+  reads = null;
   disk.clear();
-  Object.assign(seen, { page: '', notice: '', pending: false, button: null });
+  Object.assign(seen, { page: '', notice: '', pending: false, button: null, confirm: null, modal: null, modals: 0 });
   store.set(meAtom, 'ann');
   store.set(myIdAtom, 'id-ann');
 });
@@ -229,6 +243,8 @@ afterEach(async () => {
   publishes.splice(0).forEach((done) => done(false));
   saves?.forEach((go) => go());
   saves = null;
+  reads?.forEach(({ go }) => go(false));
+  reads = null;
   await settle();
 });
 after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref());
@@ -333,5 +349,73 @@ for (const [way, phone] of [
     seen.button = null;
     await answer(false);
     assert.deepEqual([seen.page, seen.notice, seen.button], ['old', '', null]);
+  });
+}
+
+const answered = async (what: string, works = true) => {
+  await until(() => reads?.length === 1, `the ${what} is asked`);
+  const [read] = reads!.splice(0);
+  assert.equal(read!.what, what);
+  if (what === 'page') reads = null;
+  read!.go(works);
+  await settle();
+};
+const discarding = async () => {
+  await opening(true);
+  seen.more.find((item) => item.key === 'discard')!.onPick();
+  await until(() => seen.confirm !== null, 'the dialog asks');
+  reads = [];
+  seen.confirm!.onYes();
+};
+
+for (const when of ['the first read', 'the second read']) {
+  test(`a pressed discard goes through when the phone is turned during ${when}`, async () => {
+    await discarding();
+    if (when === 'the first read') await turn();
+    await answered('draft');
+    if (when === 'the second read') await turn();
+    await answered('page');
+    await until(() => draft?.blocks[0]?.id === 'old', 'the published page is saved');
+    assert.equal(seen.confirm, null);
+    assert.deepEqual(desk.latest.current.map((b) => b.id), ['old']);
+    assert.deepEqual(desk.past.at(-1)?.blocks.map((b) => b.id), ['new']);
+    assert.equal(desk.past.length, 1);
+  });
+}
+
+test('a discard that cannot read the page says so after a turn and changes nothing', async () => {
+  await discarding();
+  await turn();
+  await answered('draft');
+  await answered('page', false);
+  assert.equal(seen.confirm?.error, 'could not load this page');
+  assert.deepEqual(draft?.blocks.map((b) => b.id), ['new']);
+  assert.deepEqual(desk.latest.current.map((b) => b.id), ['new']);
+});
+
+test('keep pressed before a turn still stops the discard', async () => {
+  await discarding();
+  seen.confirm!.onNo();
+  await turn();
+  await answered('draft');
+  await answered('page');
+  assert.equal(seen.confirm, null);
+  assert.deepEqual(desk.latest.current.map((b) => b.id), ['new']);
+  assert.equal(desk.past.length, 0);
+});
+
+for (const phone of [true, false]) {
+  test(`an open block stays the same open block when a ${phone ? 'phone' : 'window'} is turned and turned back`, async () => {
+    await opening(phone);
+    flushSync(() => seen.press());
+    await until(() => seen.modal !== null, 'the block opens');
+    for (const md of ['abc', 'abcde', 'abcdefgh']) {
+      seen.modal!.onPatch({ md });
+      await settle();
+      await turn();
+      assert.equal(seen.modal?.id, 'new');
+    }
+    assert.equal(seen.modals, 1);
+    assert.equal(desk.latest.current[0]!.md, 'abcdefgh');
   });
 }

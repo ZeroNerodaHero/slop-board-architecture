@@ -93,6 +93,7 @@ function FriendButton({ name }: { name: string }) {
 }
 
 interface PhoneProfileProps {
+  phone?: boolean;
   name: string;
   mine: boolean;
   editing: boolean;
@@ -102,7 +103,7 @@ interface PhoneProfileProps {
   children: ReactNode;
 }
 
-export function PhoneProfile({ name, mine, editing, peek, joined, followers, children }: PhoneProfileProps) {
+export function PhoneProfile({ phone = true, name, mine, editing, peek, joined, followers, children }: PhoneProfileProps) {
   const following = useAtomValue(followingAtom);
   const unknown = useAtomValue(meAtom) !== null && following === undefined;
   const { card, presence } = peek;
@@ -113,12 +114,12 @@ export function PhoneProfile({ name, mine, editing, peek, joined, followers, chi
   const count = mine ? following && counted(friends.length, 'friend') : typeof fans === 'number' ? counted(fans, 'follower') : null;
 
   useEffect(() => {
-    if (store.get(followingFailedAtom)) void loadFollowing();
-  }, []);
+    if (phone && store.get(followingFailedAtom)) void loadFollowing();
+  }, [phone]);
 
   return (
-    <div className={cn(!editing && '-mx-4')}>
-      {!editing && (
+    <div className={phone ? cn(!editing && '-mx-4') : 'contents'}>
+      {phone && !editing && (
         <div id="profile-card" className={CARD}>
           <Facts id="profile-facts" since={since} count={count} />
           <div aria-busy={!mine && unknown ? true : undefined} className="flex gap-2">
@@ -155,7 +156,7 @@ export function PhoneProfile({ name, mine, editing, peek, joined, followers, chi
           </div>
         </div>
       )}
-      <div className={editing ? 'pt-3' : 'p-3'}>{children}</div>
+      <div className={!phone ? 'contents' : editing ? 'pt-3' : 'p-3'}>{children}</div>
     </div>
   );
 }
