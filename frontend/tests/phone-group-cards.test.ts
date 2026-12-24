@@ -350,6 +350,22 @@ test('a search that did not load offers another try', async () => {
   close()
 })
 
+test('a search that did not load keeps the cards that match and offers another try under them', async () => {
+  searchDown = true
+  const { box, close } = mount()
+  type(box, 'open')
+  assert.deepEqual(names(box), ['open #0007'])
+  assert.doesNotMatch(words(box), /groups did not load/)
+  await until(() => /groups did not load/.test(words(box)))
+  assert.deepEqual(names(box), ['open #0007'])
+  assert.match(words(box), /open.*groups did not load/)
+  assert.doesNotMatch(words(box), /no groups found/)
+  type(box, '')
+  assert.deepEqual(names(box), ['mine #0007', 'open #0007'])
+  assert.doesNotMatch(words(box), /groups did not load/)
+  close()
+})
+
 const COVERS = /^(?:absolute|fixed|sticky|relative|pointer-events-.*|z-.*|-?inset-.*|-?(?:top|bottom|left|right)-.*|-m.*|m[btlrxy]?-.*|-?translate-.*|before|after|float-.*|order-.*)$/
 const parts = (list: string) => list.split(/\s+/).flatMap((one) => one.split(/:(?![^[]*\])/))
 
