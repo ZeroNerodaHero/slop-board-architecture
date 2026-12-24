@@ -182,7 +182,7 @@ export function AboutPreview({
   const peek = useProfileCard(name);
   const doc = useMemo(() => ({ blocks, cols, meta }), [blocks, cols, meta]);
   useStackedWindow(root, 'about-preview');
-  useSheetBack(onClose);
+  useSheetBack(onClose, true, true);
 
   useLayoutEffect(() => {
     const back = document.activeElement as HTMLElement | null;

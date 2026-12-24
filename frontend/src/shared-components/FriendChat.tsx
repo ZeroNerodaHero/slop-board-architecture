@@ -478,7 +478,7 @@ function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull:
     return () => window.clearTimeout(done);
   }, [sizing]);
 
-  useSheetBack(() => setLeaving(true), active);
+  useSheetBack(() => setLeaving(true), active, true);
 
   useEffect(() => {
     if (!active) return;
@@ -914,7 +914,7 @@ export function FriendChat() {
     },
     pickDm
   );
-  useSheetBack(pickDm, mobile && open && active !== null);
+  useSheetBack(pickDm, mobile && open && active !== null, true);
   const { pathname } = useLocation();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [searching, setSearching] = useState(false);

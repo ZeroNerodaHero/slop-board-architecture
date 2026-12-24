@@ -36,7 +36,7 @@ function BioPanel({ name, bio, opener, onClose }: { name: string; bio: string; o
   const root = useRef<HTMLDivElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   useStackedWindow(root, 'profile-bio');
-  useSheetBack(onClose);
+  useSheetBack(onClose, true, true);
 
   useLayoutEffect(() => {
     const el = panel.current;

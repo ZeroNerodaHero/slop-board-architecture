@@ -37,7 +37,7 @@ export function SwipeDrawer({ side, open, covered = false, onOpenChange, label, 
     change.current = onOpenChange;
   });
 
-  useSheetBack(() => change.current(false), open);
+  useSheetBack(() => change.current(false), open, true);
 
   const [wasOpen, setWasOpen] = useState(open);
   if (wasOpen !== open) {

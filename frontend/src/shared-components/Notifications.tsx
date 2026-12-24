@@ -389,7 +389,7 @@ function NotificationsList() {
     openUserModal('notifications');
   };
 
-  useSheetBack(closeNotifications);
+  useSheetBack(closeNotifications, true, true);
 
   return (
     <dialog

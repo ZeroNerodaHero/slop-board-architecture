@@ -144,7 +144,7 @@ test('the site installs it at the start, and every sheet goes through it', () =>
 
 test('back closes the about preview through the same code', () => {
   const preview = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutPreview.tsx'), 'utf8');
-  assert.match(preview, /^  useSheetBack\(onClose\);$/m);
+  assert.match(preview, /^  useSheetBack\(onClose, true, true\);$/m);
   assert.doesNotMatch(preview, /history|popstate|holdBack/);
 });
 

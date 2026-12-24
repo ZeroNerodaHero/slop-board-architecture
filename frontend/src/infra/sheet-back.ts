@@ -1,8 +1,13 @@
 const KEY = 'mobileSheet';
 
-interface Hold {
+export interface SheetPlace {
+  nth: number;
+  turned: boolean;
+}
+
+interface Hold extends Partial<SheetPlace> {
   dismiss: () => void;
-  nth?: number;
+  low?: boolean;
 }
 
 const stack: Hold[] = [];
@@ -56,10 +61,15 @@ export function installSheetBack() {
 
 export const nextSheet = () => ++opened;
 
+function isOver(one: Hold, other: Hold): boolean {
+  if (one.low !== other.low && (one.low ? other : one).turned) return !one.low;
+  return (one.nth ?? 0) > (other.nth ?? 0);
+}
+
 export function holdBack(entry: Hold): () => void {
   listen();
-  const nth = (entry.nth ??= nextSheet());
-  const above = stack.findIndex((other) => (other.nth ?? 0) > nth);
+  entry.nth ??= nextSheet();
+  const above = stack.findIndex((other) => isOver(other, entry));
   stack.splice(above < 0 ? stack.length : above, 0, entry);
   mark();
   return () => {
