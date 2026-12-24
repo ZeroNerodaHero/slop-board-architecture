@@ -16,6 +16,7 @@ import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, PAD_MAX, PAD
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
+import { useSheetBack } from '@/shared-components/MobileSheet';
 import { Segmented } from '@/shared-components/Segmented';
 import { Select } from '@/shared-components/Select';
 import { Stepper } from '@/shared-components/Stepper';
@@ -196,6 +197,7 @@ export function BlockSettings({
     setOpen(false);
     if (back && target) document.getElementById(chipId(target))?.focus();
   };
+  useSheetBack(() => shut(true), picking !== null, true);
   const onTargetKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!picking) return;
     if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) {
