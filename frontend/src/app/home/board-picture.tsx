@@ -1,18 +1,15 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 
 import { type LeadMark, LeadThumb } from '@/app/board/lead-thumb'
-import { afterLoss, mayTry, onPictureMoments } from '@/app/home/picture-moments'
+import { afterLoss, onPictureMoments } from '@/app/home/picture-moments'
 import { firstTries, pictureDrawn, pictureLayers, pictureLost, triedAgain } from '@/app/home/picture-tries'
 import type { ThumbSide } from '@/infra/thumb'
 
-export function usePictureRound(): [number, () => void] {
+export function usePictureRound(): number {
   const [round, setRound] = useState(0)
   const again = useCallback(() => setRound((was) => was + 1), [])
   useEffect(() => onPictureMoments(again), [again])
-  const tapped = useCallback(() => {
-    if (mayTry()) again()
-  }, [again])
-  return [round, tapped]
+  return round
 }
 
 type Look = { side: ThumbSide; mark: LeadMark | null; still: boolean; video?: boolean }

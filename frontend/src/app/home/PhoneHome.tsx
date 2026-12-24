@@ -173,7 +173,7 @@ export function PhoneHome() {
         <Page at={0} name="bulletin" restore={restore}>
           <PhoneBulletin />
         </Page>
-        <Page at={1} name="boards" restore={restore}>
+        <Page at={1} name="boards" restore={restore} className="flex min-h-full flex-col pb-[max(0.25rem,env(safe-area-inset-bottom))]">
           <PhoneBoards />
         </Page>
         <Page at={2} name="groups" restore={restore}>

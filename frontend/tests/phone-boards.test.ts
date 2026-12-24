@@ -57,32 +57,30 @@ test('a thread with a hidden word gives neither the words nor the picture', () =
   }
 })
 
-test('the phone boards wait for the filters, and hidden threads are not a failed load', () => {
+test('the phone boards wait for the filters', () => {
   const src = readFileSync(new URL('../src/app/home/phone-boards.tsx', import.meta.url), 'utf8')
   assert.match(src, /ready \? latestOf\(allowedCards\(cards, filters\)\) : null/)
-  assert.match(src, /settled=\{settled && ready\}/)
-  assert.match(src, /hidden \? 'no threads match' : /)
 })
 
-test('a tap on a tile only peeks, and the strip is what opens the board', () => {
+test('a tile is a link that opens its board in one tap, and says so', () => {
   const src = readFileSync(new URL('../src/app/home/phone-boards.tsx', import.meta.url), 'utf8')
-  assert.equal(src.match(/<Link /g)?.length, 1)
-  assert.match(src, /<Link id="home-boards-open" to=\{`\/board\/\$\{board\.slug\}`\}/)
-  for (const [, name] of src.matchAll(/<GeneratedAvatar name=\{([^}]+\})/g)) assert.equal(name, '`no.${thread.opNum}')
+  assert.equal(src.match(/<Link\b/g)?.length, 1)
+  assert.match(src, /<Tooltip content=\{`open \/\$\{board\.slug\}\/`\}>\s+<Link\s+to=\{`\/board\/\$\{board\.slug\}`\}/)
+  assert.match(src, /aria-label=\{`open \/\$\{board\.slug\}\/, /)
+  assert.doesNotMatch(src, /aria-pressed|onClick|latest in|<h2/)
 })
 
-test('the picture behind a count stands still, and the one in the strip does when motion is reduced', () => {
+test('the site stats fill the rest of the screen and never get shorter than their rows', () => {
+  const read = (file: string) => readFileSync(new URL(`../src/app/home/${file}`, import.meta.url), 'utf8')
+  assert.match(read('PhoneHome.tsx'), /name="boards" restore=\{restore\} className="flex min-h-full flex-col /)
+  assert.match(read('phone-boards.tsx'), /<div ref=\{box\} className="flex flex-1 flex-col pt-2\.5">/)
+  assert.match(read('phone-boards.tsx'), /<dl aria-label="site stats" className="flex min-w-0 flex-1 flex-col self-stretch">/)
+  assert.match(read('phone-boards.tsx'), /'flex min-h-\[30px\] flex-1 items-center justify-between'/)
+})
+
+test('the picture behind a count stands still', () => {
   const src = readFileSync(new URL('../src/app/home/phone-boards.tsx', import.meta.url), 'utf8')
   assert.match(src, /<BoardPicture srcs=\{latest\.images\} [^>]*mark=\{null\} still \/>/)
-  assert.match(src, /const still = useReducedMotion\(\)/)
-  assert.match(src, /mark="sm"\s+still=\{still\}/)
-})
-
-test('the chosen board is kept for the way back', async () => {
-  const { keepBoard, keptBoard } = await import('../src/app/home/kept-board.ts')
-  assert.equal(keptBoard(), '')
-  keepBoard('music')
-  assert.equal(keptBoard(), 'music')
 })
 
 const PICTURES = ['/c.png', '/b.png', '/a.png']
@@ -227,18 +225,9 @@ test('after online or a tab return pictures are tried at 0, 2, 6 and 15 seconds,
   assert.deepEqual(triesAt([300_000]), [2])
 })
 
-test('a tap on a board tries the pictures once', () => {
-  const read = (file: string) => readFileSync(new URL(`../src/app/home/${file}`, import.meta.url), 'utf8')
-  assert.match(read('board-picture.tsx'), /useEffect\(\(\) => onPictureMoments\(again\), \[again\]\)/)
-  assert.match(read('board-picture.tsx'), /if \(mayTry\(\)\) again\(\)/)
-  assert.match(read('phone-boards.tsx'), /setAsked\(slug\)\s+tryPictures\(\)/)
-})
-
-test('the strip stays on screen, and only a real failure offers another try', () => {
-  const src = readFileSync(new URL('../src/app/home/phone-boards.tsx', import.meta.url), 'utf8')
-  assert.match(src, /"sticky bottom-/)
-  assert.match(src, /\{failed \? \([\s\S]*threads did not load[\s\S]*id="home-boards-retry"[\s\S]*\) : \(/)
-  assert.match(src, /'no threads to show' : 'no threads yet'/)
+test('the pictures are tried again at every picture moment', () => {
+  const src = readFileSync(new URL('../src/app/home/board-picture.tsx', import.meta.url), 'utf8')
+  assert.match(src, /useEffect\(\(\) => onPictureMoments\(again\), \[again\]\)/)
 })
 
 test('the boards pictures wait until the page is near', () => {
@@ -246,7 +235,6 @@ test('the boards pictures wait until the page is near', () => {
   const picture = readFileSync(new URL('../src/app/home/board-picture.tsx', import.meta.url), 'utf8')
   assert.match(src, /\{near && !!latest\?\.images\.length && \(/)
   assert.match(src, /\{near && <img /)
-  assert.match(src, /near=\{near\}\s+spare=/)
   assert.match(picture, /\{near &&\s+shown\.layers\.map/)
   assert.match(src, /const near = useShownOnce\(box\)/)
 })
