@@ -790,6 +790,9 @@ macro_rules! has_page_sql {
             $row,
             ".about_published, '$.blocks[*] ? (!((@.kind == \"text\" || @.kind == \"quote\") && !(@.md like_regex \"[^[:space:]]\"))",
             " && !((@.kind == \"image\" || @.kind == \"clip\" || @.kind == \"sound\") && !(@.file > 0))",
+            " && !(@.kind == \"gallery\" && !exists(@.items[*]))",
+            " && !(@.kind == \"buttons\" && !exists(@.items[*] ? (@.label like_regex \"[^[:space:]]\")))",
+            " && !(@.kind == \"panel\" && !(@.title like_regex \"[^[:space:]]\") && !(@.md like_regex \"[^[:space:]]\") && !(@.label like_regex \"[^[:space:]]\") && !(@.file > 0))",
             " && !(@.kind == \"socials\" && $links == false))', jsonb_build_object('links', COALESCE(",
             $row,
             ".socials->'links', '[]') <> '[]'), true) END)"
@@ -1289,6 +1292,20 @@ mod tests {
             (json!({ "cols": 16, "blocks": [{ "kind": "socials" }] }), false),
             (json!({ "cols": 16, "blocks": [{ "kind": "heading", "title": "hi" }] }), true),
             (json!({ "cols": 16, "blocks": [{ "kind": "text", "md": long }] }), true),
+            (json!({ "cols": 16, "blocks": [{ "kind": "gallery" }] }), false),
+            (json!({ "cols": 16, "blocks": [{ "kind": "gallery", "items": [] }] }), false),
+            (json!({ "cols": 16, "blocks": [{ "kind": "gallery", "items": [{ "file": 3 }] }] }), true),
+            (json!({ "cols": 16, "blocks": [{ "kind": "buttons" }] }), false),
+            (json!({ "cols": 16, "blocks": [{ "kind": "buttons", "items": [{ "href": "https://a.co" }, { "label": " " }] }] }), false),
+            (json!({ "cols": 16, "blocks": [{ "kind": "buttons", "items": [{ "label": " " }, { "label": "go" }] }] }), true),
+            (json!({ "cols": 16, "blocks": [{ "kind": "panel" }] }), false),
+            (json!({ "cols": 16, "blocks": [{ "kind": "panel", "title": " ", "md": "\n", "file": 0, "label": "" }] }), false),
+            (json!({ "cols": 16, "blocks": [{ "kind": "panel", "title": "hi" }] }), true),
+            (json!({ "cols": 16, "blocks": [{ "kind": "panel", "md": "hi" }] }), true),
+            (json!({ "cols": 16, "blocks": [{ "kind": "panel", "file": 3 }] }), true),
+            (json!({ "cols": 16, "blocks": [{ "kind": "panel", "label": "go" }] }), true),
+            (json!({ "cols": 16, "blocks": [{ "kind": "gallery" }, { "kind": "buttons" }, { "kind": "panel" }] }), false),
+            (json!({ "cols": 16, "blocks": [{ "kind": "gallery" }, { "kind": "divider" }] }), true),
         ];
         let said = |sql: &'static str| sqlx::query_scalar::<_, bool>(sql).bind(id).fetch_one(&s.db);
         const FLAG: &str = concat!("SELECT ", has_page_sql!("u"), " FROM users u WHERE u.id = $1");
