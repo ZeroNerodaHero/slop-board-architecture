@@ -3482,7 +3482,7 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
         .bind(to_user.or(Some(me.id)))
         .execute(&mut *tx)
         .await?;
-    let rest = settle_rest(&mut tx, "accepted", &from_hash, &hashes, Some(me.id)).await?;
+    let rest = settle_rest(&mut tx, &from_hash, &hashes, Some(me.id)).await?;
     tx.commit().await?;
     for done in std::iter::once(id).chain(rest) {
         crate::notify::friend_ask_done(&s, done).await;
@@ -3496,19 +3496,47 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     Ok(private_json(StatusCode::OK, json!({ "chatId": chat, "name": from.name }), None))
 }
 
-async fn settle_rest(tx: &mut sqlx::PgConnection, status: &str, from_hash: &[u8], hashes: &[Vec<u8>], me: Option<Uuid>) -> Result<Vec<Uuid>, sqlx::Error> {
+async fn settle_rest(tx: &mut sqlx::PgConnection, from_hash: &[u8], hashes: &[Vec<u8>], me: Option<Uuid>) -> Result<Vec<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
-        "UPDATE board_anon_requests SET status = $1, to_user = CASE $1 WHEN 'accepted' THEN COALESCE(to_user, $4) ELSE to_user END
-         WHERE from_hash = $2 AND status = 'pending' AND created_at > now() - make_interval(days => $5::int) AND ((to_user IS NULL AND to_hash = ANY($3)) OR ($4::uuid IS NOT NULL AND to_user = $4))
+        "UPDATE board_anon_requests SET status = 'accepted', to_user = COALESCE(to_user, $3)
+         WHERE from_hash = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $4::int) AND ((to_user IS NULL AND to_hash = ANY($2)) OR ($3::uuid IS NOT NULL AND to_user = $3))
          RETURNING id",
     )
-    .bind(status)
     .bind(from_hash)
     .bind(hashes)
     .bind(me)
     .bind(ASK_DAYS as i32)
     .fetch_all(tx)
     .await
+}
+
+async fn fold_rest(tx: &mut sqlx::PgConnection, declined: Uuid, from_hash: &[u8], hashes: &[Vec<u8>], me: Option<Uuid>) -> Result<Vec<Uuid>, sqlx::Error> {
+    let rest: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM board_anon_requests
+         WHERE from_hash = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $4::int) AND ((to_user IS NULL AND to_hash = ANY($2)) OR ($3::uuid IS NOT NULL AND to_user = $3))
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(from_hash)
+    .bind(hashes)
+    .bind(me)
+    .bind(ASK_DAYS as i32)
+    .fetch_all(&mut *tx)
+    .await?;
+    if rest.is_empty() {
+        return Ok(rest);
+    }
+    for sql in [
+        "INSERT INTO board_anon_request_posts (id, request_id, thread_id, to_public_id, created_at)
+         SELECT r.id, $1, r.thread_id, r.to_public_id, r.created_at FROM board_anon_requests r
+         WHERE (r.id = $1 OR r.id = ANY($2)) AND NOT EXISTS (SELECT 1 FROM board_anon_request_posts p WHERE p.request_id = r.id)
+         ON CONFLICT DO NOTHING",
+        "UPDATE board_anon_request_posts p SET request_id = $1
+         WHERE p.request_id = ANY($2) AND NOT EXISTS (SELECT 1 FROM board_anon_request_posts d WHERE d.request_id = $1 AND d.to_public_id = p.to_public_id)",
+        "DELETE FROM board_anon_requests WHERE id <> $1 AND id = ANY($2)",
+    ] {
+        sqlx::query(sql).bind(declined).bind(&rest).execute(&mut *tx).await?;
+    }
+    Ok(rest)
 }
 
 async fn anon_decline(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Me(me): Me) -> Result<Response, ApiError> {
@@ -3531,7 +3559,7 @@ async fn anon_decline(State(s): State<AppState>, headers: HeaderMap, Path(id): P
         tx.rollback().await?;
         return Err(if stale_ask(&s, id).await? { ask_expired() } else { coded(StatusCode::NOT_FOUND, "no such ask", "not_found") });
     };
-    let rest = settle_rest(&mut tx, "declined", &from_hash, &hashes, me).await?;
+    let rest = fold_rest(&mut tx, id, &from_hash, &hashes, me).await?;
     tx.commit().await?;
     for done in std::iter::once(id).chain(rest) {
         crate::notify::friend_ask_done(&s, done).await;
@@ -5736,6 +5764,13 @@ mod tests {
                 .unwrap()
         }
 
+        async fn guest(&self) -> (HeaderMap, i64, i64) {
+            let mut cookie = HeaderMap::new();
+            cookie.insert(header::COOKIE, HeaderValue::from_str(&format!("board_poster={}{}", fresh_id().simple(), fresh_id().simple())).unwrap());
+            let hash = poster_from(&cookie, None, false).unwrap().unwrap().hash;
+            (cookie, self.post(&hash, None).await, self.post(&hash, None).await)
+        }
+
         async fn ask(&self, post: i64) -> Uuid {
             let res = ask(State(self.s.clone()), self.ip.clone(), Path(("tech".into(), self.slug.clone(), post)), Me(Some(self.asker.clone()))).await.unwrap();
             assert_eq!(res.status(), StatusCode::CREATED);
@@ -5756,7 +5791,11 @@ mod tests {
         }
 
         async fn waiting(&self) -> Vec<(String, i64)> {
-            incoming(&self.s, HeaderMap::new(), Some(&self.target)).await.iter().filter(|r| r["status"] == "pending").map(|r| (r["id"].as_str().unwrap().to_owned(), r["postId"].as_i64().unwrap())).collect()
+            self.waiting_with(&HeaderMap::new()).await
+        }
+
+        async fn waiting_with(&self, headers: &HeaderMap) -> Vec<(String, i64)> {
+            incoming(&self.s, headers.clone(), Some(&self.target)).await.iter().filter(|r| r["status"] == "pending").map(|r| (r["id"].as_str().unwrap().to_owned(), r["postId"].as_i64().unwrap())).collect()
         }
 
         async fn sent(&self) -> Vec<(i64, String)> {
@@ -5779,7 +5818,11 @@ mod tests {
         }
 
         async fn decline(&self, id: Uuid) {
-            assert_eq!(anon_decline(State(self.s.clone()), HeaderMap::new(), Path(id), Me(Some(self.target.clone()))).await.unwrap().status(), StatusCode::NO_CONTENT);
+            self.decline_with(&HeaderMap::new(), id).await
+        }
+
+        async fn decline_with(&self, headers: &HeaderMap, id: Uuid) {
+            assert_eq!(anon_decline(State(self.s.clone()), headers.clone(), Path(id), Me(Some(self.target.clone()))).await.unwrap().status(), StatusCode::NO_CONTENT);
         }
 
         async fn cancel(&self, id: Uuid) {
@@ -5851,10 +5894,7 @@ mod tests {
     #[ignore]
     async fn db_a_guest_poster_gets_one_friend_ask_a_person() {
         let room = AskRoom::new("gst").await;
-        let mut cookie = HeaderMap::new();
-        cookie.insert(header::COOKIE, HeaderValue::from_str(&format!("board_poster={}{}", fresh_id().simple(), fresh_id().simple())).unwrap());
-        let hash = poster_from(&cookie, None, false).unwrap().unwrap().hash;
-        let (one, two) = (room.post(&hash, None).await, room.post(&hash, None).await);
+        let (cookie, one, two) = room.guest().await;
         let first = room.ask(one).await;
         room.ask(two).await;
         assert_eq!(room.rows().await, 1);
@@ -5891,6 +5931,55 @@ mod tests {
         assert!(room.told().await.iter().all(|(kind, _)| kind == "follow"));
         assert!(room.sent().await.iter().all(|(_, status)| status != "pending"));
         room.gone().await;
+    }
+
+    async fn decline_guest_and_account_asks(tag: &str, claimed: bool) {
+        for guest_declined in [true, false] {
+            let room = AskRoom::new(tag).await;
+            let (cookie, one, two) = room.guest().await;
+            let account = room.posts[0];
+            let guest_ask = room.ask(one).await;
+            let second = room.ask(two).await;
+            let account_ask = room.ask(account).await;
+            assert_eq!(room.rows().await, 2);
+            let headers = if claimed {
+                sqlx::query("UPDATE board_anon_requests SET to_user = $2 WHERE id = $1").bind(guest_ask).bind(room.target.id).execute(&room.s.db).await.unwrap();
+                crate::notify::friend_asked(&room.s, room.target.id, guest_ask, room.asker.id).await;
+                HeaderMap::new()
+            } else {
+                cookie
+            };
+            let (declined, shown, folded) = if guest_declined { (guest_ask, one, account_ask) } else { (account_ask, account, second) };
+            room.decline_with(&headers, declined).await;
+
+            let expected = |posts: &[i64]| {
+                let mut list: Vec<(i64, String)> = posts.iter().map(|p| (*p, if *p == shown { "declined" } else { "pending" }.to_owned())).collect();
+                list.sort();
+                list
+            };
+            let all = expected(&[one, two, account]);
+            assert_eq!(room.sent().await, all, "the asker is not told the guest and the account are one person");
+            assert!(room.waiting_with(&headers).await.is_empty() && room.waiting().await.is_empty());
+            assert!(room.told().await.is_empty());
+            assert_eq!((room.rows().await, room.stored_notes().await), (0, 0));
+
+            room.cancel(folded).await;
+            let left = expected(&if guest_declined { [one, two] } else { [one, account] });
+            assert_eq!(room.sent().await, left, "a folded post keeps the id the asker has");
+            room.gone().await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_declining_with_the_guest_cookie_never_links_the_guest_to_the_account() {
+        decline_guest_and_account_asks("lnk", false).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_declining_a_claimed_guest_ask_never_links_the_guest_to_the_account() {
+        decline_guest_and_account_asks("clm", true).await;
     }
 
     #[tokio::test]
