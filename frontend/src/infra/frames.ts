@@ -70,7 +70,7 @@ export type GroupChange =
 
 export type CallChange =
   | { what: 'ringing'; id: string; server: string; channel: string; avatar: number | null; ring: number }
-  | { what: 'accepted'; id: string; server: string; channel: string }
+  | { what: 'accepted'; id: string; server: string; channel: string; secs?: number }
   | { what: 'declined' | 'missed' | 'ended'; id: string; server: string; channel: string; secs: number | null }
   | { what: 'voice' | 'voice_left'; server: string; who: string; uid: string; channel: string };
 

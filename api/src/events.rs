@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use crate::auth::{session_hash, whoami, Account};
 use crate::chat_access::{may_end_access, Access, CHECK_EVERY};
+use crate::dm_calls;
 use crate::open_logins::OpenLogins;
 use crate::presence::{self, Presence, Status, EVENTS_KEEP, EVENTS_KEY, LOGINS_ENDED, SEEN_TTL_SECS, SEEN_WINDOW_MS};
 use crate::socket::{close_for_login, first_text, frame_of, locked, ping, send, send_frame, Beat, Heartbeat, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
@@ -467,15 +468,18 @@ impl Gateway {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let sid = format!("{}:{id}", self.host);
         let seat = self.seat(id, sid.clone(), tx, kick, name.clone(), account);
-        self.announce(id, &sid, name.as_deref()).await;
+        self.announce(id, &sid, name.as_deref(), account).await;
         seat
     }
 
-    async fn announce(&self, id: SocketId, sid: &str, name: Option<&str>) {
+    async fn announce(&self, id: SocketId, sid: &str, name: Option<&str>, account: Option<Uuid>) {
         match name {
             Some(n) => {
                 self.mark_first(sid, n).await;
                 self.tell_me(id, n).await;
+                if let Some(account) = account {
+                    self.tell_calls(id, account).await;
+                }
             }
             None => {
                 if let Some(e) = self.registry.lock().by_id.get(&id) {
@@ -510,22 +514,22 @@ impl Gateway {
         if let Some(o) = old.as_deref().filter(|o| Some(*o) != name.as_deref()) {
             self.mark_last(&seat.sid, o).await;
         }
-        self.announce(id, &seat.sid, name.as_deref()).await;
+        self.announce(id, &seat.sid, name.as_deref(), account).await;
         for group in groups {
             self.regate(&group, Some(id)).await;
         }
     }
 
     pub(crate) async fn retell(&self, seat: &Seat) {
-        let (names, me) = {
+        let (names, me, account) = {
             let mut s = self.registry.lock();
             let Some(e) = s.by_id.get_mut(&seat.id) else { return };
             e.told.clear();
             e.me = None;
             let names: Vec<String> = e.watching.iter().filter(|w| !is_topic(w)).cloned().collect();
-            (names, e.name.clone())
+            (names, e.name.clone(), e.account)
         };
-        self.announce(seat.id, &seat.sid, me.as_deref()).await;
+        self.announce(seat.id, &seat.sid, me.as_deref(), account).await;
         for name in names {
             self.tell_word(seat.id, &name).await;
         }
@@ -870,6 +874,21 @@ impl Gateway {
                 e.me = Some((word, status));
                 e.put(Out::Me { name: Some(name.to_owned()), presence: word, status });
             }
+        }
+    }
+
+    async fn tell_calls(&self, id: SocketId, account: Uuid) {
+        let calls = match dm_calls::on_now(&self.db, &self.redis, account).await {
+            Ok(calls) => calls,
+            Err(e) => {
+                log::warn!("events: cannot read the call that is on: {}", e.message());
+                return;
+            }
+        };
+        let s = self.registry.lock();
+        let Some(e) = s.by_id.get(&id).filter(|e| e.account == Some(account)) else { return };
+        for dm_calls::OnNow { caller, callee, what, data } in calls {
+            e.put(Out::Call { caller, callee, what: what.to_owned(), data });
         }
     }
 
