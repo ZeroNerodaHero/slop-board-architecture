@@ -527,6 +527,7 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
     const apart = () => !whole && lines[0]!.id > (lastHeard(store.get(dmThreadsAtom)[name]) ?? Infinity);
     while (apart() && store.get(dmReadingAtom) === name) {
       patchThread(name, stateOf(store.get(dmThreadsAtom)[name]));
+      if (answer.keys) void checkPeerKey(name, answer.keys.them);
       load.hear('state');
       const older = (await api.dmThread(name, lines[0]!.id)).lines.map(lineOf);
       if (passed()) return;
