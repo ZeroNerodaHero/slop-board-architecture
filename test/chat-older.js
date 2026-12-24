@@ -587,7 +587,7 @@ const SHORT = {
   const next = async () => {
     for (let run = runs.shift(); run; run = runs.shift()) await run();
   };
-  await Promise.all([next(), next(), next(), next()]);
+  await Promise.all(Array.from({ length: Number(process.env.LANES || 4) }, next));
   await browser.close();
   const passed = results.filter(Boolean).length;
   console.log(`${passed}/${results.length} passed`);

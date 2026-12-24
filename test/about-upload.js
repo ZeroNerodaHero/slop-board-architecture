@@ -3,7 +3,8 @@ const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, ''
 const ENGINE = process.env.ENGINE || 'chromium';
 const ONLY = new RegExp(process.env.ONLY || '');
 const UID = '00000000-0000-0000-0000-000000000001';
-const HELD_MS = 1500;
+const HELD_MS = Number(process.env.HELD || 1500);
+const LANES = Number(process.env.LANES || 99);
 const PIC = 'tttttttttt2';
 const block = (id, col, kind = 'text') => ({
   id, kind, col, row: 1, w: 5, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
@@ -250,8 +251,9 @@ const tests = {
   const jobs = [false, true].flatMap((phone) => Object.entries(tests).map(([name, run]) => [`${phone ? 'phone' : 'desktop'}: ${name}`, phone, run])).filter(([name]) => ONLY.test(name));
   expect(jobs.length, `no test is called ${ONLY}`);
   let failed = 0;
-  await Promise.all(
-    jobs.map(async ([name, phone, run]) => {
+  const next = async () => {
+    while (jobs.length) {
+      const [name, phone, run] = jobs.shift();
       const at = await open(browser, phone).catch((e) => ({ broken: e }));
       try {
         if (at.broken) throw at.broken;
@@ -263,8 +265,9 @@ const tests = {
       } finally {
         await at.context?.close();
       }
-    })
-  );
+    }
+  };
+  await Promise.all(Array.from({ length: LANES }, next));
   await browser.close();
   process.exit(failed ? 1 : 0);
 })();

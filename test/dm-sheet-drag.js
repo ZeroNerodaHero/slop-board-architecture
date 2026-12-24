@@ -134,6 +134,7 @@ const WAYS = {
   },
   notifications: {
     path: '/news',
+    under: '#user-drawer',
     go: async (at) => {
       await account(at);
       await at.tap('#notifications-new');
