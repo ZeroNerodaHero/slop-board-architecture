@@ -227,7 +227,7 @@ export function ProfileCard({
       </header>
 
       <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-primaryStroke px-5 py-3 bubble:border-b-0 bubble:pb-4 max-md:grid max-md:auto-cols-fr max-md:grid-flow-col max-md:items-stretch max-md:gap-x-2">
-        <FollowButton id="profile-popup-follow" name={name} addedYou={card?.follows_you} asks className="max-md:min-h-11" />
+        <FollowButton id="profile-popup-follow" name={name} added={card?.following} addedYou={card?.follows_you} asks className="max-md:min-h-11" />
         {friend && (
           <button
             id="profile-popup-message"

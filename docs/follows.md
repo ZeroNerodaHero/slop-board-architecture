@@ -11,10 +11,11 @@ two people are friends when each follows the other, so one follow works like a r
 | no | no | `send friend request` | `send friend request` |
 | no | not known | `add friend` | `add friend` |
 | no | yes | `accept request` | `accept request` |
+| yes | not known | `added` | `remove` |
 | yes | no | `request sent` | `cancel request` |
 | yes | yes | `friends` | `unfriend` |
 
-- **who knows what.** "they follow you" is `follows_you` on the profile read, which the popup and the phone profile ask for anyway, and `mutual` on `GET /api/following`. the people page and the search have neither for a name you do not follow, so they say `add friend`. the hover card in a group and on a thread asks for nothing of its own: it says `add friend` until that person's profile was read on this page.
+- **who knows what.** "they follow you" is `follows_you` on the profile read, which the popup and the phone profile ask for anyway, and `mutual` on `GET /api/following`. the people page and the search have neither for a name you do not follow, so they say `add friend`. the hover card in a group and on a thread asks for nothing of its own: it says `add friend` until that person's profile was read on this page. somebody just added from a list reads `added` until `GET /api/following` is back, and keeps it when that fails. while your own list is not there, the popup and the hover card take `following` from the profile read.
 - **nobody logged in** keeps `follow`, `following` and `unfollow` (the phone profile: `add friend`, `following`, `unfollow`): that follow stays in the browser and tells no one.
 - **the bell** (`addedYouWords`): `sent you a friend request`, or `accepted your friend request` when your own follow is the older one. `added you as a friend` while the list is not loaded, and when both follows are under 5 s apart: accepting a request from a thread writes both at once.
 - the lists are still headed `friends` and `following`, and the count is still `N followers`.
