@@ -175,8 +175,22 @@ function personFor(name: string): Person {
     : { id: '', name, avatar: null, verified: true, bio: '', presence: 'offline' };
 }
 
-function viewing(name: string): boolean {
-  return store.get(dmOpenAtom) && store.get(dmActiveAtom) === name && document.visibilityState === 'visible';
+let shown = false;
+let readOwed: number | null = null;
+
+export function dmsShown(): () => void {
+  shown = true;
+  const active = store.get(dmActiveAtom);
+  const owed = readOwed === store.get(accountAtom);
+  readOwed = null;
+  if (owed && active && viewingDm(active)) markRead(active);
+  return () => {
+    shown = false;
+  };
+}
+
+export function viewingDm(name: string): boolean {
+  return shown && store.get(dmOpenAtom) && store.get(dmActiveAtom) === name && document.visibilityState === 'visible';
 }
 
 export function openDm(person: Person) {
@@ -209,7 +223,7 @@ export function removeDm(name: string) {
     store.set(dmActiveAtom, next);
     if (next) {
       void loadThread(next);
-      if (viewing(next)) markRead(next);
+      if (viewingDm(next)) markRead(next);
     }
   }
   if (store.get(dmResultsAtom)?.name === name) clearDmResults();
@@ -338,7 +352,7 @@ export async function loadDms(): Promise<void> {
   store.set(dmsAtom, [...fresh, ...have.filter((d) => !names.has(d.name))]);
   if (restoredFor !== me) restoreDmWindow(me);
   const active = store.get(dmActiveAtom);
-  if (active && viewing(active) && store.get(dmThreadsAtom)[active]?.loaded && find(active)?.unread) markRead(active);
+  if (active && viewingDm(active) && store.get(dmThreadsAtom)[active]?.loaded && find(active)?.unread) markRead(active);
   for (const d of fresh) if (d.last?.sealed) openLast(d.name, d.last);
   if (gone) void loadDms();
   else if (mine.again) askListAgain(mine);
@@ -582,7 +596,7 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
     for (const id of held) if (!there.has(id) && (whole || id >= lines[0]!.id)) hearGone(name, id);
     if (answer.keys) void checkPeerKey(name, answer.keys.them);
     openThread(name);
-    if (viewing(name)) markRead(name);
+    if (viewingDm(name)) markRead(name);
   } catch (err) {
     if (passed()) return;
     load.error = err;
@@ -1076,9 +1090,13 @@ export function moveDmAttach(from: string, to: string) {
 }
 
 export function markRead(name: string) {
+  if (!shown) {
+    readOwed = store.get(accountAtom);
+    return;
+  }
   const dm = find(name);
   const last = store.get(dmThreadsAtom)[name]?.lines.at(-1);
-  if (!dm || !last || (dm.unread === 0 && !viewing(name))) return;
+  if (!dm || !last || (dm.unread === 0 && !viewingDm(name))) return;
   setUnread(name, 0);
   const read = { id: last.id, asks: Infinity };
   reads.set(name, read);
@@ -1424,7 +1442,7 @@ function arrived(frame: {
   if (line.notice === 'shield_on' || line.notice === 'shield_off') patchShield(peer, { on: line.notice === 'shield_on', by: line.from, at: line.at });
   if (line.sealed) openThread(peer);
   if (frame.from === me) return;
-  if (viewing(peer)) markRead(peer);
+  if (viewingDm(peer)) markRead(peer);
   else {
     const dm = find(peer);
     if (dm && line.id > (dm.last?.id ?? 0)) setUnread(peer, dm.unread + 1);

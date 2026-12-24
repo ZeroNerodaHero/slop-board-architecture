@@ -59,6 +59,7 @@ import {
   dmPress,
   dmPromptAtom,
   dmSheetAtom,
+  dmsShown,
   dmReadingAtom,
   dmResultsAtom,
   dmSign,
@@ -926,6 +927,7 @@ export function FriendChat() {
     const kept = keptDmBox();
     return kept && fitted(kept);
   });
+  useLayoutEffect(() => (open ? dmsShown() : undefined), [open]);
   const ref = useRef<HTMLElement | null>(null);
   useStackedWindow(ref, 'dm', open && !mobile);
   useLayoutEffect(() => {

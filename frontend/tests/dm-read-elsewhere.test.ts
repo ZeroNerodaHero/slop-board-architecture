@@ -113,8 +113,8 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
 }) as typeof fetch
 
 const { store } = await import('../src/infra/store.ts')
-const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { closeAllDms, dmsAtom, dmThreadsAtom, hideDms, loadDms, openDmWith } = await import('../src/infra/atoms/dm-atoms.ts')
+const { accountAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { closeAllDms, dmsAtom, dmsShown, dmThreadsAtom, hideDms, loadDms, openDmWith } = await import('../src/infra/atoms/dm-atoms.ts')
 const { startEvents } = await import('../src/infra/events.ts')
 
 const settle = (ms = 15) => new Promise<void>((done) => setTimeout(done, ms))
@@ -153,6 +153,7 @@ async function drop(meanwhile: () => void) {
   await settle(40)
 }
 async function openAndRead() {
+  dmsShown()
   openDmWith('bob')
   await until(() => store.get(dmThreadsAtom).bob?.loaded === true)
   await settle()
@@ -365,4 +366,57 @@ test('signing back in does not take the list of the first visit', async () => {
   assert.equal(unread(), 0)
   await first.answer(rows)
   assert.equal(unread(), 0)
+})
+
+test('a chat that is not drawn yet stays unread, and is read once when it is', async () => {
+  const away = dmsShown()
+  away()
+  puts = []
+  openDmWith('bob')
+  await until(() => store.get(dmThreadsAtom).bob?.loaded === true)
+  await settle()
+  send(5)
+  hear(5)
+  await loadDms()
+  await settle()
+  assert.equal(unread(), 5)
+  openDmWith('bob')
+  await settle()
+  assert.deepEqual(puts, [])
+  const hide = dmsShown()
+  await settle()
+  assert.equal(unread(), 0)
+  assert.deepEqual(puts, [{ path: '/api/dm/bob/read', id: 5 }])
+  hide()
+})
+
+test('a chat dropped before it is drawn stays unread, also when another one is drawn later', async () => {
+  dmsShown()()
+  puts = []
+  openDmWith('bob')
+  await until(() => store.get(dmThreadsAtom).bob?.loaded === true)
+  hideDms()
+  dmsShown()
+  await loadDms()
+  await settle()
+  assert.equal(unread(), 4)
+  assert.deepEqual(puts, [])
+})
+
+test('a window drawn again reads nothing by itself, also for another login', async () => {
+  const away = dmsShown()
+  openDmWith('bob')
+  await until(() => store.get(dmThreadsAtom).bob?.loaded === true)
+  await settle()
+  away()
+  send(5)
+  hear(5)
+  puts = []
+  dmsShown()()
+  assert.deepEqual(puts, [])
+  hideDms()
+  openDmWith('bob')
+  store.set(accountAtom, store.get(accountAtom) + 1)
+  dmsShown()
+  assert.deepEqual(puts, [])
 })

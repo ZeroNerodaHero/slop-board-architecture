@@ -271,6 +271,44 @@ async function opensOnline(page, top) {
   await shows(page, '', 'the second back');
   await leaves(page);
 }
+const lines = [1, 2, 3].map((id) => ({ id, from: 'pal1', text: `line ${id}`, at: NOW - (4 - id) * 60000 }));
+async function withUnread(start) {
+  const box = { read: 1, puts: 0 };
+  const own = {
+    get '/api/dms'() {
+      return [{ id: 'pal1', ...person('pal1'), last: lines.at(-1), unread: lines.filter((l) => l.id > box.read).length }];
+    },
+    '/api/dm/pal1': { name: 'pal1', friends: true, lines }
+  };
+  const got = await start('/news', [], undefined, true, own);
+  got.page.on('request', (request) => {
+    if (request.method() !== 'PUT' || !request.url().endsWith('/api/dm/pal1/read')) return;
+    box.puts += 1;
+    box.read = request.postDataJSON().id;
+  });
+  await account(got.page);
+  return { ...got, box };
+}
+const unread = (page) =>
+  page.evaluate(() => [document.querySelector('#dms-open span').textContent, document.querySelector('#friend-pal1').lastElementChild.textContent]);
+async function staysUnread(page, box) {
+  await wait(300);
+  same(box.puts, 0, 'the times the chat was marked read');
+  if (!(await page.evaluate(() => !!document.querySelector('[data-drawer-open]')))) await account(page);
+  same(await unread(page), ['2', '2 new'], 'the unread numbers');
+  await page.reload();
+  await page.locator('#user-drawer-open').waitFor();
+  await wait(800);
+  same(box.puts, 0, 'the times it was marked read after a reload');
+  if (!(await page.evaluate(() => !!document.querySelector('[data-drawer-open]')))) await account(page);
+  same(await unread(page), ['2', '2 new'], 'the unread numbers after a reload');
+}
+async function pressChat(page) {
+  const thread = page.waitForResponse('**/api/dm/pal1');
+  await page.locator('#friend-pal1').tap();
+  await thread;
+  await wait(150);
+}
 const focused = (page) => page.evaluate(() => ({ id: document.activeElement.id, ring: document.activeElement.matches(':focus-visible') }));
 
 const CASES = {
@@ -605,6 +643,79 @@ const CASES = {
       ]
     ])
   ),
+  ...Object.fromEntries(
+    [
+      ...['settings', 'drawer-notifications', 'dms-open'].map((id) => [
+        `${id} pressed before it opens`,
+        async (page, files) => {
+          await page.locator(`#${id}`).tap();
+          for (const file of Object.values(files)) file.come();
+          await shows(page, `${SHEET_OF[id]} account`, 'the last press');
+          await back(page);
+          await shows(page, 'account', 'closed again');
+        }
+      ]),
+      [
+        'the account sheet closed before it opens',
+        async (page, files) => {
+          await back(page);
+          await shows(page, '', 'closed');
+          for (const file of Object.values(files)) file.come();
+        }
+      ],
+      [
+        'its offline notice closed',
+        async (page, files, net) => {
+          net.off = true;
+          cutOff(files);
+          await shows(page, 'account notice', 'offline');
+          await back(page);
+          await shows(page, 'account', 'the notice closed');
+          await online(page, net);
+          await wait(2500);
+          same(await layers(page), 'account', 'back online');
+        }
+      ]
+    ].map(([what, end]) => [
+      `a chat with unread messages, ${what}: they stay unread, also after a reload`,
+      async (start) => {
+        const { page, files, net, box } = await withUnread(start);
+        await pressChat(page);
+        same(await layers(page), 'account', 'the chat on its way');
+        await end(page, files, net);
+        await staysUnread(page, box);
+      }
+    ])
+  ),
+  'a chat with unread messages that opens is marked read once': async (start) => {
+    for (const way of ['late', 'loaded', 'offline']) {
+      const { page, files, net, box } = await withUnread(start);
+      if (way !== 'late') for (const [name, file] of Object.entries(files)) if (way === 'loaded' || name !== 'chat') file.come();
+      if (way === 'loaded') {
+        await page.locator('#dms-open').tap();
+        await shows(page, 'chat account', 'the list of chats');
+        await back(page);
+        await shows(page, 'account', 'the list closed');
+      }
+      same(box.puts, 0, 'marked read before the press');
+      await pressChat(page);
+      if (way !== 'loaded') same(box.puts, 0, 'marked read before it opened');
+      net.off = way === 'offline';
+      cutOff(files);
+      if (way === 'offline') {
+        await shows(page, 'account notice', 'offline');
+        same(box.puts, 0, 'marked read behind the notice');
+        await online(page, net);
+      }
+      await shows(page, 'chat account', `open, ${way}`);
+      await page.locator('#friend-chat').getByText('line 3').first().waitFor();
+      await wait(300);
+      same([box.puts, box.read], [1, 3], `marked read, ${way}`);
+      await back(page);
+      await shows(page, 'account', 'closed');
+      same(await unread(page), ['0', 'dm'], `the unread numbers, ${way}`);
+    }
+  },
   [`notifications and settings by turns ${TIMES} times, no step is left`]: async (start) => {
     const { page } = await start('/news');
     const steps = await page.evaluate(() => history.length);
