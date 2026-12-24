@@ -103,7 +103,10 @@ functions for every transition.
 Who the login follows (docs/follows.md), and the panel in the corner that shows them. The
 list comes from `GET /api/following` each time the panel opens, so the words beside the names
 (online, offline) are fresh; a follow or an unfollow changes the list at once and
-asks again behind it. Search goes to `GET /api/search` a beat after the last letter
+asks again behind it. A `follow` notification, and a connection that comes back, reads the list
+too (`catchUpFollowing`), so a friend who accepts is a friend on the open page: a second later,
+since accepting writes the two follows one after the other, once for however many notices came
+in that second, and after any ask already under way. Search goes to `GET /api/search` a beat after the last letter
 (`setSearchQuery`), and what it answered is kept a short while, so letters it has seen, or
 more letters than an answer that was complete, are shown without asking. What the person
 card needs past what its row holds (a chat line's speaker: the word and the status) comes

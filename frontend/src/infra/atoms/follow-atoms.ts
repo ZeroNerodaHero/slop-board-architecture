@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { api, cleanSearch, type Followed, isMissingPage, messageOf, nameMatches, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, type UserCard } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
-import { loadMe, meAtom, onViewerChange, refusedForMs, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { loadMe, meAtom, onViewerChange, refusedForMs, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { PRESENCE_RANK } from '@/infra/atoms/presence-atoms';
 import { onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
@@ -36,6 +36,7 @@ export const searchResultsAtom = atom<SearchAnswer>({ hits: [], settled: true })
 
 const TRIES = 5;
 const ANSWER_WAIT_MS = 10_000;
+const CATCH_UP_MS = 1_000;
 
 const SEARCH_WAIT_MS = 200;
 const SEARCH_FRESH_MS = 30_000;
@@ -53,8 +54,10 @@ const PEEK_FRESH_MS = 30_000;
 const peeking = new Map<string, Promise<void>>();
 
 let viewer = 0;
+let catchingUp = false;
 onViewerChange(() => {
   viewer += 1;
+  catchingUp = false;
   peeking.clear();
 });
 
@@ -75,8 +78,12 @@ function askNow() {
   searchAgain.returned();
 }
 
+let linkWasOpen = false;
 onEvents((event) => {
-  if (event.type === 'link' && event.phase === 'open') askNow();
+  if (event.type !== 'link' || event.phase !== 'open') return;
+  if (linkWasOpen && !followingAgain.missing() && (asking || store.get(loginFollowingAtom))) void catchUpFollowing();
+  askNow();
+  linkWasOpen = true;
 });
 store.sub(viewerUnsureAtom, () => {
   if (viewerSure()) followingAgain.returned();
@@ -185,6 +192,19 @@ function markPeek(name: string, following: boolean) {
 export function askAfterChange(): Promise<void> {
   asking = null;
   return loadFollowing();
+}
+
+export async function catchUpFollowing(): Promise<void> {
+  if (catchingUp || !store.get(meAtom)) return;
+  catchingUp = true;
+  const from = viewer;
+  await new Promise((done) => setTimeout(done, CATCH_UP_MS));
+  await untilViewerSure();
+  while (asking && from === viewer) await asking;
+  if (from !== viewer) return;
+  catchingUp = false;
+  if (followingAgain.missing()) followingAgain.returned();
+  else await askFollowing();
 }
 
 const UNREACHED = 'could not reach the server';

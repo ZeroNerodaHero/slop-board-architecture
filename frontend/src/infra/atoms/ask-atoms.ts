@@ -21,6 +21,17 @@ export function asksChanged() {
   void queryClient.invalidateQueries({ queryKey: ASKS_KEY });
 }
 
+const SOON_MS = 300;
+let soon: ReturnType<typeof setTimeout> | null = null;
+
+export function asksChangedSoon() {
+  asksStale();
+  soon ??= setTimeout(() => {
+    soon = null;
+    asksChanged();
+  }, SOON_MS);
+}
+
 export function asksStale() {
   void queryClient.invalidateQueries({ queryKey: ASKS_KEY, refetchType: 'none' });
 }
