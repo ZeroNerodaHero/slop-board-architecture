@@ -6,6 +6,7 @@ const KEYBOARD_GAP = 120;
 export const BLUR_GRACE_MS = 150;
 const TAP_SLOP = 10;
 const KEEP = 12;
+const IN_PAGE = { childList: true, subtree: true };
 
 export type Keyboard = {
   height: number;
@@ -145,6 +146,7 @@ export function installMobileKeyboard() {
     if (!typedIn(e.target as Element)) return;
     window.clearTimeout(grace);
     focused = e.target as HTMLElement;
+    gone.observe(document, IN_PAGE);
     pin();
     measure();
     requestAnimationFrame(() => {
@@ -152,12 +154,14 @@ export function installMobileKeyboard() {
     });
   };
   const focusout = () => {
+    gone.disconnect();
     window.clearTimeout(grace);
     measure();
     grace = window.setTimeout(() => {
       const now = document.activeElement;
       if (typedIn(now)) {
         focused = now;
+        gone.observe(document, IN_PAGE);
       } else {
         focused = null;
         unpin();
@@ -165,6 +169,9 @@ export function installMobileKeyboard() {
       measure();
     }, BLUR_GRACE_MS);
   };
+  const gone = new MutationObserver(() => {
+    if (focused && !focused.isConnected) focusout();
+  });
 
   let tap: { x: number; y: number; on: EventTarget | null } | null = null;
   const touchstart = (e: TouchEvent) => {
@@ -206,6 +213,7 @@ export function installMobileKeyboard() {
     document.addEventListener('focusout', focusout);
     if (typedIn(document.activeElement)) {
       focused = document.activeElement;
+      gone.observe(document, IN_PAGE);
       pin();
     }
     measure();
@@ -222,6 +230,7 @@ export function installMobileKeyboard() {
     document.removeEventListener('touchend', touchend, { capture: true });
     document.removeEventListener('focusin', focusin);
     document.removeEventListener('focusout', focusout);
+    gone.disconnect();
     window.clearTimeout(grace);
     cancelAnimationFrame(frame);
     frame = 0;
