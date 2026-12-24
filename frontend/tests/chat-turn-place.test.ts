@@ -18,7 +18,7 @@ const VIRTUOSO = `
   import { createElement, useEffect, useImperativeHandle, useRef } from 'react'
   export function Virtuoso({ ref, scrollerRef, data, firstItemIndex, initialTopMostItemIndex, itemContent, onScroll, atBottomStateChange }) {
     const box = useRef(null)
-    useImperativeHandle(ref, () => ({ scrollToIndex: ({ index, align }) => { globalThis.jumps += 1; box.current.scrollTop = index === 'LAST' ? box.current.scrollHeight : (index + globalThis.short) * globalThis.row - (align === 'center' ? (box.current.clientHeight - globalThis.row) / 2 : 0) } }))
+    useImperativeHandle(ref, () => ({ scrollToIndex: ({ index, align, offset, behavior }) => { if (offset !== undefined) { globalThis.ended.push(behavior); box.current.scrollTop = offset; return } globalThis.jumps += 1; box.current.scrollTop = index === 'LAST' ? box.current.scrollHeight : (index + globalThis.short) * globalThis.row - (align === 'center' ? (box.current.clientHeight - globalThis.row) / 2 : 0) } }))
     useEffect(() => {
       const { index, align } = initialTopMostItemIndex
       box.current.scrollTop = align === 'end' ? box.current.scrollHeight : index * globalThis.row
@@ -95,7 +95,9 @@ class FakeElement {
   set scrollTop(to: number) {
     this.scrolled = Math.min(Math.max(0, to), this.scrollHeight - VIEW)
   }
-  scrollTo = ({ top }: { top: number }) => void (this.scrollTop = top)
+  scrollTo({ top }: { top: number }) {
+    this.scrollTop = top
+  }
   setAttribute = (name: string, value: unknown) => void (this.attributes[name] = String(value))
   removeAttribute = (name: string) => void delete this.attributes[name]
   addEventListener = (type: string, run: (e: unknown) => void) => void (this.heard[type] ??= []).push(run)
@@ -137,6 +139,7 @@ declare global {
   var row: number
   var short: number
   var jumps: number
+  var ended: string[]
 }
 
 class Sizes {
@@ -160,6 +163,7 @@ Object.assign(globalThis, {
   row: 20,
   short: 0,
   jumps: 0,
+  ended: [],
   window: globalThis,
   innerWidth: 1280,
   innerHeight: 800,
@@ -202,7 +206,8 @@ Object.assign(globalThis, {
     visibilityState: 'visible'
   }
 })
-globalThis.fetch = (async () => Response.json({ lines: [] })) as typeof fetch
+let older: Promise<unknown[]> = Promise.resolve([])
+globalThis.fetch = (async () => Response.json({ lines: await older })) as typeof fetch
 
 const { QueryClientProvider } = await import('@tanstack/react-query')
 const { Provider } = await import('jotai')
@@ -294,6 +299,7 @@ const crossTo = (width: number, row: number) => {
 
 beforeEach(() => {
   globalThis.short = 0
+  globalThis.ended = []
   turn(1280, 20)
   act(() => room.resume(false))
   draw()
@@ -396,9 +402,10 @@ test('a jump that lands is not aimed twice', () => {
 })
 
 test('a hand on the wheel, a finger, or a key ends the jump where it is', () => {
+  const row = new FakeElement('p')
   const hands = {
     wheel: () => log().heard.wheel!.forEach((run) => run({ deltaY: 1 })),
-    touchstart: () => log().heard.touchstart!.forEach((run) => run({})),
+    touchstart: () => log().heard.touchstart!.forEach((run) => run({ target: row })),
     keydown: () => tellWindow('keydown')
   }
   for (const [name, take] of Object.entries(hands)) {
@@ -409,10 +416,92 @@ test('a hand on the wheel, a finger, or a key ends the jump where it is', () => 
     act(take)
     draw(200)
     assert.equal(log().scrollTop, top, name)
-    if (name === 'touchstart') tellWindow('touchend')
+    if (name === 'touchstart') {
+      row.heard.touchend!.forEach((run) => run({ touches: [] }))
+      tellWindow('touchend')
+    }
     act(() => room.resume(false))
     draw()
   }
+})
+
+test('a hand after the jump ends what the list still does for it, once', () => {
+  jumpTo(20)
+  draw(20)
+  assert.deepEqual(globalThis.ended, [], 'no hand, nothing to end')
+  const top = log().scrollTop
+  act(() => log().heard.wheel!.forEach((run) => run({ deltaY: -1 })))
+  assert.deepEqual(globalThis.ended, ['smooth'])
+  assert.equal(log().scrollTop, top)
+  act(() => log().heard.wheel!.forEach((run) => run({ deltaY: -1 })))
+  assert.equal(globalThis.ended.length, 1)
+  jumpTo(20)
+  draw(20)
+  act(() => room.resume(false))
+  draw()
+  act(() => tellWindow('keydown'))
+  assert.equal(globalThis.ended.length, 1, 'back at the newest line there is no jump to end')
+})
+
+test('a press still held when the jump starts is a hand, the press that asked is not', () => {
+  const row = new FakeElement('p')
+  const mouse = [() => log().heard.pointerdown!.forEach((run) => run({})), () => tellWindow('pointerup')]
+  const finger = [
+    () => {
+      log().heard.touchstart!.forEach((run) => run({ target: row }))
+      tellWindow('pointercancel')
+    },
+    () => row.heard.touchend!.forEach((run) => run({ touches: [] }))
+  ]
+  for (const [name, [press, lift]] of Object.entries({ mouse, finger })) {
+    globalThis.short = 15
+    act(press!)
+    jumpTo(20)
+    const top = log().scrollTop
+    draw(40)
+    assert.equal(log().scrollTop, top, `${name} held`)
+    act(lift!)
+    act(() => room.resume(false))
+    draw()
+    act(press!)
+    act(lift!)
+    jumpTo(20)
+    draw(40)
+    assert.equal(log().scrollTop, middleOf(20), `${name} let go`)
+    globalThis.short = 0
+    act(() => room.resume(false))
+    draw()
+    act(press!)
+    jumpTo(20)
+    draw(2)
+    assert.deepEqual(globalThis.ended.splice(0), ['smooth'], `${name}: the line is on screen, the rest is theirs`)
+    act(lift!)
+    act(() => room.resume(false))
+    draw()
+  }
+})
+
+test('older lines that land after a jump aim at its line again only with no hand', async () => {
+  let first = 0
+  for (const hand of [false, true]) {
+    let land: (lines: unknown[]) => void = nothing
+    older = new Promise((done) => (land = done))
+    Object.assign(room, { noMoreOlder: false })
+    const loading = room.loadOlder()
+    jumpTo(20)
+    draw(20)
+    assert.equal(globalThis.jumps, 1)
+    if (hand) act(() => log().heard.wheel!.forEach((run) => run({ deltaY: 1 })))
+    first -= 50
+    land(Array.from({ length: 50 }, (_, n) => line(first + n)))
+    await loading
+    for (let turn = 0; turn < 5 || log().lines.length < COUNT + 50; turn += 1) await new Promise((done) => setImmediate(done))
+    draw(1)
+    assert.equal(globalThis.jumps, hand ? 1 : 2, hand ? 'a hand' : 'no hand')
+    act(() => room.resume(false))
+    draw()
+  }
+  older = Promise.resolve([])
 })
 
 test('a jump given up for the newest line stays at the newest line', () => {

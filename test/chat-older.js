@@ -3,6 +3,7 @@ const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, ''
 const NAME = 'older';
 const PAGE = 50;
 const STILL_PX = 20;
+const PULL_LINES = 10;
 const PICTURE_MS = 250;
 const HASTY_MS = [150, 5];
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false };
@@ -32,7 +33,7 @@ async function open(browser, view, mobile, count, hasty) {
   const host = new URL(BASE).host;
   const all = Array.from({ length: count }, (_, n) => lineOf(n));
   if (count > 200) all.at(-1).reply = { id: all[100].id, from: all[100].from, text: all[100].text, verified: false };
-  const net = { older: [], fail: false, delay: 60 };
+  const net = { older: [], fail: false, delay: 60, gate: null };
   const context = await browser.newContext(mobile ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: 1280, height: 800 } });
   await context.addInitScript((view) => {
     delete window.SharedWorker;
@@ -62,6 +63,7 @@ async function open(browser, view, mobile, count, hasty) {
       const at = url.searchParams.has('id') ? all.findIndex((l) => l.id === url.searchParams.get('id')) : all.length;
       net.older.push(at);
       await new Promise((done) => setTimeout(done, net.delay));
+      await net.gate;
       if (net.fail) return json(route, { error: 'database error' }, 500);
       return json(route, { lines: all.slice(Math.max(0, at - PAGE), at) });
     }
@@ -468,6 +470,95 @@ const HASTY = {
   }
 };
 
+const watchPull = (page, ms, moving = false) =>
+  page.evaluate(
+    ([ms, moving]) =>
+      new Promise((done) => {
+        const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+        const end = performance.now() + ms;
+        let least = Infinity;
+        let hand = moving;
+        list.addEventListener('wheel', () => (hand = true), { once: true, passive: true });
+        let pull = 0;
+        const look = () => {
+          const top = list.getBoundingClientRect().top;
+          const row = [...list.querySelectorAll('[data-id]')].find((one) => one.getBoundingClientRect().top <= top + 10 && one.getBoundingClientRect().bottom > top);
+          if (row && hand) {
+            const at = Number(row.getAttribute('data-id').split('-')[0]) / 20000;
+            pull = Math.max(pull, at - least);
+            least = Math.min(least, at);
+          }
+          if (performance.now() < end) requestAnimationFrame(look);
+          else done(pull);
+        };
+        requestAnimationFrame(look);
+      }),
+    [ms, moving]
+  );
+
+const AWAY = {
+  'a wheel away over new lines after a jump is not pulled back': async ({ page }) => {
+    const start = await loadMany(page);
+    const pulls = [];
+    for (const [i, wait] of [0, 100, 250, 400, 600].entries()) {
+      await page.locator('#chat-lines').hover();
+      await tell(page, [{ jump: lineOf(start + 320 + i * 100).id, frames: 1 }]);
+      await page.waitForTimeout(wait);
+      const watch = watchPull(page, 2000);
+      for (let turn = 0; turn < 4; turn++) {
+        await page.mouse.wheel(0, -900);
+        await page.waitForTimeout(40);
+      }
+      const pull = await watch;
+      if (pull > PULL_LINES) pulls.push(`${pull} lines, ${wait} ms in`);
+      await tell(page, [{ resume: true, frames: 60 }]);
+    }
+    expect(pulls.length === 0, `pulled back ${pulls.join('; ')}`);
+  },
+  'an older page that lands after a jump does not pull a hand back': async ({ page, net }) => {
+    let open;
+    net.gate = new Promise((done) => (open = done));
+    const asked = net.older.length;
+    expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
+    const had = (await look(page)).height;
+    await tell(page, [{ jump: lineOf(790).id, frames: 8 }]);
+    const watch = watchPull(page, 2000);
+    await page.mouse.wheel(0, -900);
+    await page.waitForTimeout(50);
+    open();
+    const pull = await watch;
+    expect((await look(page)).height > had + 500, 'the older page did not arrive');
+    expect(pull <= PULL_LINES, `pulled back ${pull} lines`);
+    expect(await wheelUntil(page, atLine(page, 590)), `stopped at line ${await firstSeen(page)}`);
+  }
+};
+
+const DRAG = {
+  'a finger already moving when a jump starts keeps the chat': async ({ context, page }) => {
+    const box = await page.locator('#chat-lines').boundingBox();
+    const x = box.x + box.width / 2;
+    let y = box.y + 10;
+    const cdp = await context.newCDPSession(page);
+    const touch = (type) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    const drag = async (by, turns) => {
+      for (let turn = 0; turn < turns; turn++) {
+        y += by;
+        await touch('touchMove');
+      }
+    };
+    await touch('touchStart');
+    await drag(5, 8);
+    const shown = page.waitForFunction((id) => document.querySelector(`#chat-lines [data-id="${id}"]`), lineOf(200).id, { polling: 'raf' });
+    await tell(page, [{ jump: lineOf(200).id }]);
+    await shown;
+    const watch = watchPull(page, 2500, true);
+    for (let turn = 0; turn < 8; turn++) await drag((box.y + box.height - 10 - y) / (8 - turn), 1);
+    const pull = await watch;
+    await touch('touchEnd');
+    expect(pull <= PULL_LINES, `pulled back ${pull} lines`);
+  }
+};
+
 const SHORT_QUOTES = {
   'a jump in a channel too short to scroll keeps it going': async ({ page }) => {
     await tell(page, [{ lines: [quoting(5, 0)] }]);
@@ -561,6 +652,8 @@ const SHORT = {
     [QUOTES, 262],
     [LOADED, 812],
     [HASTY, 812, true],
+    [AWAY, 812],
+    [DRAG, 262],
     [FROZEN, 262],
     [SHORT_QUOTES, 5]
   ])
@@ -572,7 +665,7 @@ const SHORT = {
         ['blocks', true]
       ]) {
         const title = `${view} ${mobile ? 'phone' : 'desktop'}: ${name}`;
-        if ((process.env.WEBKIT && mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
+        if ((process.env.WEBKIT && mobile) || (cases === DRAG && !mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         runs.push(() =>
           step(title, async () => {
             const opened = await open(browser, view, mobile, count, hasty);
