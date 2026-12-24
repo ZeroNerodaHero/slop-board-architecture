@@ -78,6 +78,10 @@ async function full(browser, engine) {
   await landed(page, HELD + 2);
   const read = await look(page);
   check(`${engine}: a live post leaves older rows in place`, reading.seen.length === ROWS && reading.seen[0] === HELD - 9 && same(read.seen, reading.seen), `${reading.seen[0]} to ${read.seen[0]}`);
+  await page.evaluate(() => (document.querySelector('#home-feed').scrollTop = 103));
+  await page.waitForTimeout(600);
+  const rest = await page.evaluate(() => document.querySelector('#home-feed').scrollTop);
+  check(`${engine}: the list rests on whole rows`, rest === 96, `${rest}`);
   await page.evaluate(() => (document.querySelector('#home-feed').scrollTop = 0));
   const spot = await page.locator('#home-feed').boundingBox();
   await page.mouse.move(spot.x + 100, spot.y + 60);

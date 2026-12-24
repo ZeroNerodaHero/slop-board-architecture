@@ -31,6 +31,7 @@ interface PageFrameProps {
   section?: Section;
   titleEnd?: ReactNode;
   fit?: boolean;
+  fitMin?: string;
   boardHead?: boolean;
   backTo?: string;
   viewTransition?: boolean;
@@ -232,6 +233,7 @@ export function PageFrame({
   section,
   titleEnd,
   fit = false,
+  fitMin,
   boardHead = false,
   backTo,
   viewTransition,
@@ -402,7 +404,8 @@ export function PageFrame({
           SHELL,
           titled && '[--page-top:calc(var(--title-row,4rem)+1.5rem)]',
           fill && 'pb-3',
-          fit && 'md:flex md:h-[calc(100dvh-var(--banner-h,0px))] md:max-h-[calc(100dvh-var(--banner-h,0px))] md:flex-col md:overflow-hidden md:!pb-0'
+          fit && 'md:flex md:h-[calc(100dvh-var(--banner-h,0px))] md:max-h-[calc(100dvh-var(--banner-h,0px))] md:flex-col md:overflow-hidden md:!pb-0',
+          fit && fitMin
         )}
       >
         <ShellRow

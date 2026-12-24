@@ -254,7 +254,7 @@ function WideHome() {
   }, []);
 
   return (
-    <PageFrame wide shell fit>
+    <PageFrame wide shell fit fitMin="md:min-h-[40rem]">
       <div id="home-top" className="grid h-auto gap-6 max-md:grid-cols-1 md:h-full md:min-h-0 md:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]">
           <div className="flex min-h-0 flex-col">
             <Part
