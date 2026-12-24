@@ -81,7 +81,7 @@ cat > "$T/config.fake.json" <<'JSON'
 "agent":{"container_name":"agent-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","environment":{"TIMINGS_FROM":"api=http://api:9300,chat=http://chat:9300","HEALTH_FROM":"chat=http://chat:4100/health","COUNTS_FROM":"events=http://events:4100/online,chat=http://chat:4100/online"},"networks":{"default":null,"agent-dock":null}}
 }}
 JSON
-printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\nNODE_TRUSTED=no\nNODE_REPLICA=no\n' > "$T/node/pair.env"
+printf 'NODE_NAME=node9\nNODE_IP=127.0.0.9\nHUB_IP=127.0.0.1\nNODE_TRUSTED=no\nNODE_REPLICA=no\n' > "$T/node/pair.env"
 printf 'secret\n' > "$T/node/node_secret"
 printf 'opstoken\n' > "$T/node/ops_token"
 mkdir -p "$T/node/secrets"
@@ -158,10 +158,10 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import node
 n = node.Node()
-lines = node.hub_lines(n, node.kv_lines("name=node9\nip=10.66.0.9\ntrusted=no\nreplica=no\npriority=10\nhub_priority=100\n"))
+lines = node.hub_lines(n, node.kv_lines("name=node9\nip=127.0.0.9\ntrusted=no\nreplica=no\npriority=10\nhub_priority=100\n"))
 assert "priority 10" in lines[0] and "trusted no" in lines[0], lines
 assert any("--trusted" in l for l in lines[1:]), lines
-old = node.hub_lines(n, node.kv_lines("name=node9\nip=10.66.0.9\ntrusted=yes\nreplica=no\n"))
+old = node.hub_lines(n, node.kv_lines("name=node9\nip=127.0.0.9\ntrusted=yes\nreplica=no\n"))
 assert len(old) == 1 and "slop-fleet-hub priority node9" in old[0], old
 PY
 check "restart recreates only that service" sh -c ": > '$T/docker.log' && python3 -B '$ROOT/scripts/fleet/node.py' --start >/dev/null && python3 -B - '$ROOT/scripts/fleet' <<'PY'
@@ -188,7 +188,7 @@ cp "$T/pair.untrusted" "$T/node/pair.env"
 
 echo "== replicas: the extra instances' compose services"
 replicas() { python3 -B "$ROOT/scripts/fleet/replicas.py" "$@"; }
-printf 'POSTGRES_PASSWORD=plantedPW4c1d9e\nNODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\n' > "$T/planted.env"
+printf 'POSTGRES_PASSWORD=plantedPW4c1d9e\nNODE_NAME=node9\nNODE_IP=127.0.0.9\nHUB_IP=127.0.0.1\n' > "$T/planted.env"
 check "replicas.py writes the node's file" replicas --node --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -f "$ROOT/fleet/node.yml" --env-file "$T/planted.env" --out "$T/replicas.json" api=3 chat=2 events=2
 check "names, ports, labels and INSTANCE on every instance" python3 -B - "$T/replicas.json" <<'PY2'
 import json, sys
@@ -267,7 +267,7 @@ echo "== rolls: one instance at a time through fleet"
 R="$T/rnode"
 S="$T/rstate"
 mkdir -p "$R/secrets" "$S"
-printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=127.0.0.1\nNODE_TRUSTED=yes\nNODE_REPLICA=no\n' > "$R/pair.env"
+printf 'NODE_NAME=node9\nNODE_IP=127.0.0.9\nHUB_IP=127.0.0.1\nNODE_TRUSTED=yes\nNODE_REPLICA=no\n' > "$R/pair.env"
 printf 'secret\n' > "$R/node_secret"
 printf 'opstoken\n' > "$R/ops_token"
 for s in api chat events agent; do printf 'POSTGRES_PASSWORD=p\n' > "$R/secrets/$s.env"; done
@@ -342,8 +342,8 @@ refuse "nor 9 api" rnode --replicas api=9
 check "--replicas api=3 is saved" rnode --replicas api=3
 is_eq "in node.env" "$(awk -F= '$1 == "REPLICAS" { print $2 "=" $3 }' "$R/node.env")" "api=3"
 : > "$T/rdocker.log"
-out="$(FAKE_SS='LISTEN 0 4096 10.66.0.9:4013 0.0.0.0:* users:(("nginx",pid=4242,fd=6))' rnode --services api,chat 2>&1 || true)"
-check "a port already taken stops the start and names who has it" sh -c "printf '%s' \"\$1\" | grep -q 'api-3: 10.66.0.9:4013 is already taken by nginx (pid 4242)'" _ "$out"
+out="$(FAKE_SS='LISTEN 0 4096 127.0.0.9:4013 0.0.0.0:* users:(("nginx",pid=4242,fd=6))' rnode --services api,chat 2>&1 || true)"
+check "a port already taken stops the start and names who has it" sh -c "printf '%s' \"\$1\" | grep -q 'api-3: 127.0.0.9:4013 is already taken by nginx (pid 4242)'" _ "$out"
 refuse "and nothing was started" grep -q ' up ' "$T/rdocker.log"
 : > "$T/rdocker.log"
 check "a fresh start brings up every instance at once: nothing serves yet, so nothing drains" rnode --services api,chat
@@ -537,7 +537,7 @@ unset FAKE_PS
 
 echo "== node compose file"
 if [ -n "$REAL_DOCKER" ] && "$REAL_DOCKER" compose version >/dev/null 2>&1; then
-  printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\nNODE_OPS_TOKEN=t\n' > "$T/compose.env"
+  printf 'NODE_NAME=node9\nNODE_IP=127.0.0.9\nHUB_IP=127.0.0.1\nNODE_OPS_TOKEN=t\n' > "$T/compose.env"
   "$REAL_DOCKER" compose -p nodentity --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -f "$ROOT/fleet/node.yml" --env-file "$T/compose.env" config --format json > "$T/config.json"
   check "api finds s3 on the hub: s3 is the hub's container, and without it the node's api has no pictures" python3 -B - "$T/config.json" <<'PY2'
 import json, sys
@@ -545,7 +545,7 @@ svc = json.load(open(sys.argv[1]))["services"]
 hosts = svc["api"].get("extra_hosts") or []
 if isinstance(hosts, dict):
     hosts = [f"{k}={v[0] if isinstance(v, list) else v}" for k, v in hosts.items()]
-sys.exit(0 if any(h.replace(":", "=", 1) == "s3=10.66.0.1" for h in hosts) else 1)
+sys.exit(0 if any(h.replace(":", "=", 1) == "s3=127.0.0.1" for h in hosts) else 1)
 PY2
   check "node-ctl's healthcheck asks node-ctl on 4301, not the image's api check on 4000" python3 -B - "$T/config.json" <<'PY2'
 import json, sys
@@ -581,7 +581,7 @@ want = {"api": 4000, "api-2": 4012, "api-3": 4013, "chat-2": 4022, "events-2": 4
 for name, port in want.items():
     s = svc[name]
     pub = [(p.get("host_ip"), int(p["published"])) for p in s["ports"]]
-    assert pub == [("10.66.0.9", port)], (name, pub)
+    assert pub == [("127.0.0.9", port)], (name, pub)
     assert not s.get("hostname"), name
     assert s["labels"]["slop.instance"] == ("1" if name == "api" else name.split("-")[1]), (name, s["labels"])
 assert svc["api-2"]["container_name"] == "api-node9-2" and svc["api-2"]["environment"]["INSTANCE"] == "2"

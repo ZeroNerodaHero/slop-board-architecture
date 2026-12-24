@@ -134,7 +134,7 @@ srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
 open(os.path.join(state, "port"), "w").write(str(srv.server_address[1]))
 srv.serve_forever()
 PY
-printf 'PUBLIC_IP=1.2.3.4\nOPS_TOKEN=opstoken-test\nCOMPOSE_FILE=docker-compose.yml:fleet/hub.yml\n' > "$D/repo/.env"
+printf 'PUBLIC_IP=127.0.0.1\nOPS_TOKEN=opstoken-test\nCOMPOSE_FILE=docker-compose.yml:fleet/hub.yml\n' > "$D/repo/.env"
 python3 -B "$D/fleet.py" "$S" "$D/log" "$D/repo/.env" &
 FLEET_PID=$!
 for _ in $(seq 1 50); do [ -s "$S/port" ] && break; sleep 0.1; done
@@ -284,7 +284,7 @@ has "naming what's missing" "$out" "need fleet to route and drain them"
 if [ -e "$D/repo/.replicas.json" ]; then bad "and nothing is generated"; else ok "and nothing is generated"; fi
 
 echo "== fleet down"
-printf 'PUBLIC_IP=1.2.3.4\nOPS_TOKEN=opstoken-test\nCOMPOSE_FILE=docker-compose.yml:fleet/hub.yml\n' > "$D/repo/.env"
+printf 'PUBLIC_IP=127.0.0.1\nOPS_TOKEN=opstoken-test\nCOMPOSE_FILE=docker-compose.yml:fleet/hub.yml\n' > "$D/repo/.env"
 reset
 kill "$FLEET_PID" 2>/dev/null || true
 wait "$FLEET_PID" 2>/dev/null || true

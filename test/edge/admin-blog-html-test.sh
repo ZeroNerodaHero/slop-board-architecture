@@ -55,7 +55,7 @@ for app in admin blog; do
     "$ROOT/$app/web/Caddyfile" > "$D/$app.caddy"
 done
 sed -e "s#:443 {#:$HTTPS {#" -e "s#^\(https://.*nodentity\.xyz\) {#\1:$HTTPS {#" \
-  -e "s#^http:// {#http://:$PLAIN {#" -e "s#:8081 {#:$VOICE {#" -e "s#/certs/#$D/#g" \
+  -e "s#^http:// {#http://:$PLAIN {#" -e "s#:8081 {#:$VOICE {#" -e "s#/certs/#$D/#g" -e "s#10\.66\.7\.2#127.0.0.1#g" \
   "$ROOT/frontend/Caddyfile.edge" > "$D/edge.caddy"
 cat >> "$D/edge.caddy" <<STUB
 

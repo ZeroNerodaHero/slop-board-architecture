@@ -21,7 +21,7 @@ run() { (cd "$D" && ENV_FILE=.env && . "$D/fns.sh" && ensure_db_password) >/dev/
 pw() { sed -n 's/^POSTGRES_PASSWORD=//p' "$D/.env"; }
 
 echo "a fresh machine"
-printf 'PUBLIC_IP=1.2.3.4\nPOSTGRES_PASSWORD=\n' > "$D/.env"
+printf 'PUBLIC_IP=127.0.0.1\nPOSTGRES_PASSWORD=\n' > "$D/.env"
 run
 is "a database password is made on first boot" "$([[ $(pw) =~ ^[0-9a-f]{48}$ ]] && echo yes)" yes
 before="$(pw)"
