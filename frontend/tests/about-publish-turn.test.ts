@@ -15,10 +15,10 @@ const STUBS: Record<string, string> = {
   'profile/ProfileHeader.tsx': `${BAR} export const ProfileHeader = bar;`,
   'shared-components/UserPanel.tsx': 'export const DrawerOpener = () => null;',
   'shared-components/NotificationsBell.tsx': 'export const NotificationsBell = () => null;',
-  'shared-components/ConfirmDialog.tsx': 'import { useEffect } from "react"; export const ConfirmDialog = (props) => { globalThis.seen.confirm = props; useEffect(() => () => { globalThis.seen.confirm = null; props.onNo(); }, []); return null };',
+  'shared-components/ConfirmDialog.tsx': 'import { useEffect, useRef } from "react"; export const ConfirmDialog = (props) => { const open = useRef(true); const shut = () => { open.current = false; props.onNo(); }; const yes = async () => { if (!props.waits || (await props.waits(() => open.current))) props.onYes(); }; globalThis.seen.confirm = { error: props.error, onYes: yes, onNo: shut }; useEffect(() => () => { globalThis.seen.confirm = null; shut(); }, []); return null };',
   'about/BlockModal.tsx': 'import { useEffect } from "react"; export const BlockModal = ({ b, onPatch }) => { globalThis.seen.modal = { id: b.id, onPatch }; useEffect(() => { globalThis.seen.modals += 1; return () => { globalThis.seen.modal = null; }; }, []); return null };',
-  'about/PageView.tsx': 'export const PageView = ({ blocks }) => { globalThis.seen.page = blocks.map((b) => b.id).join(); return null };',
-  'about/PresetParts.tsx': 'export const splitSide = (name) => name; export const SplitPublish = ({ children }) => { globalThis.seen.button = children.props; return null };',
+  'about/PageView.tsx': 'export const PageView = ({ blocks }) => { globalThis.seen.page = blocks.map((b) => b.id).join(); globalThis.seen.saw.push(globalThis.seen.page); return null };',
+  'about/PresetParts.tsx': 'export const splitSide = (name) => name; export const SplitPublish = ({ children, items }) => { globalThis.seen.button = children.props; globalThis.seen.more = items ?? globalThis.seen.more; return null };',
   'about/AboutPreview.tsx': 'export const AboutPreview = () => null;',
   'about/AboutSettings.tsx': 'export const AboutSettings = () => null;',
   'about/EditorCell.tsx': 'export const EditorCell = ({ h, b }) => { globalThis.seen.press = () => h.click({ timeStamp: 1e9 }, b); return null };',
@@ -48,11 +48,12 @@ registerHooks({
 await import('./alias.ts');
 
 type Button = { disabled: boolean; 'aria-busy': boolean; onClick: (e: unknown) => void };
-type Confirm = { onYes: () => void; onNo: () => void; error: string };
+type Confirm = { onYes: () => void | Promise<void>; onNo: () => void; error: string };
 type Modal = { id: string; onPatch: (part: { md: string }) => void };
-const seen = { more: [] as { key: string; onPick: () => void }[], confirm: null as Confirm | null, modal: null as Modal | null, modals: 0, press: () => undefined as void, phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null };
+const seen = { saw: [] as string[], more: [] as { key: string; onPick: () => void }[], confirm: null as Confirm | null, modal: null as Modal | null, modals: 0, press: () => undefined as void, phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null };
 const nothing = () => undefined;
 const turns = new Set<() => void>();
+const resized = new Set<() => void>();
 const disk = new Map<string, string>();
 class Watcher {
   observe = nothing;
@@ -122,8 +123,8 @@ Object.assign(globalThis, {
     addEventListener: (_: string, run: () => void) => void turns.add(run),
     removeEventListener: (_: string, run: () => void) => void turns.delete(run)
   }),
-  addEventListener: nothing,
-  removeEventListener: nothing,
+  addEventListener: (what: string, run: () => void) => void (what === 'resize' && resized.add(run)),
+  removeEventListener: (_: string, run: () => void) => void resized.delete(run),
   dispatchEvent: nothing,
   scrollY: 0,
   requestAnimationFrame: () => 0,
@@ -134,6 +135,7 @@ type Doc = { cols: number; blocks: AboutBlock[] };
 const block = (id: string, row: number) =>
   ({ id, kind: 'text', col: 1, row, w: 4, h: 2, phone: 'full', fill: 'none', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'top', pad: 1, href: '', title: '', sub: '', md: id, file: 0, bg: 0 }) as unknown as AboutBlock;
 const doc = (...ids: string[]): Doc => ({ cols: 16, blocks: ids.map((id, i) => block(id, 1 + i * 2)) });
+const idsOf = (d: Doc) => d.blocks.map((b) => b.id).join();
 let live = doc('old');
 let draft: Doc | null = null;
 let saves: (() => void)[] | null = null;
@@ -153,14 +155,15 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     draft = null;
     return says({ ...pageOf(live), changed: false });
   }
+  const asked = live;
   if (method === 'GET' && reads && /\/about-blocks(\/draft)?$/.test(pathname)) {
     const line = reads;
     if (!(await new Promise<boolean>((go) => line.push({ what: pathname.endsWith('/draft') ? 'draft' : 'page', go })))) return says({ error: 'down' }, 503);
   }
   if (method === 'PUT' && saves) await new Promise<void>((go) => saves?.push(go));
   if (method === 'PUT') draft = JSON.parse(String(init?.body)) as Doc;
-  if (method === 'PUT' || pathname.endsWith('/draft')) return says({ ...pageOf(draft ?? live), changed: draft !== null });
-  if (pathname.endsWith('/about-blocks')) return says(pageOf(live));
+  if (method === 'PUT' || pathname.endsWith('/draft')) return says({ ...pageOf(draft ?? live), changed: draft !== null && idsOf(draft) !== idsOf(live) });
+  if (pathname.endsWith('/about-blocks')) return says(pageOf(asked));
   if (pathname.startsWith('/api/users/')) return says({ name: 'ann', followers: 1, presence: 'offline', verified: true, avatar: null, following: false });
   return says({});
 }) as typeof fetch;
@@ -205,13 +208,16 @@ const edit = async () => {
   seen.edit();
   await becomes(false);
 };
-const opening = async (phone: boolean) => {
-  seen.phone = phone;
-  draft = doc('new');
+const profile = () => {
   const root = createRoot(nodeOf('div') as unknown as Element);
   const route = createElement(Route, { path: '/profile/:name', element: createElement(ProfilePage) });
   flushSync(() => root.render(createElement(Provider, { store }, createElement(MemoryRouter, { initialEntries: ['/profile/ann'] }, createElement(Routes, null, route)))));
   cleanups.push(() => flushSync(() => root.unmount()));
+};
+const opening = async (phone: boolean) => {
+  seen.phone = phone;
+  draft = doc('new');
+  profile();
   await shows('old');
   await edit();
 };
@@ -248,6 +254,67 @@ afterEach(async () => {
   await settle();
 });
 after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref());
+
+for (const phone of [true, false]) {
+  const where = phone ? 'phone' : 'desktop';
+  const opened = async () => {
+    seen.phone = phone;
+    profile();
+    await shows('old');
+    await edit();
+  };
+
+  test(`${where}: done shows what another device published meanwhile`, async () => {
+    await opened();
+    live = doc('elsewhere');
+    press();
+    await until(() => seen.page === 'elsewhere', 'the own profile shows the published page after done, it kept the old one');
+    assert.equal(publishes.length, 0);
+  });
+
+  test(`${where}: done after a discard shows the published page at once`, async () => {
+    draft = doc('new');
+    await opened();
+    live = doc('elsewhere');
+    flushSync(() => seen.more.find((item) => item.key === 'discard')!.onPick());
+    await seen.confirm!.onYes();
+    await new Promise((done) => setTimeout(done, 5));
+    await settle();
+    assert.equal(desk.changed, false);
+    seen.saw = [];
+    press();
+    await until(() => seen.saw.length > 0, 'the page shows');
+    await settle();
+    assert.deepEqual([...new Set(seen.saw)], ['elsewhere'], 'the old page flashes after done');
+  });
+
+  test(`${where}: a page read before a publish never replaces it`, async () => {
+    await publishing(phone);
+    const line: NonNullable<typeof reads> = [];
+    reads = line;
+    flushSync(() => {
+      store.set(meAtom, null);
+      store.set(myIdAtom, null);
+    });
+    await until(() => line.some(({ what }) => what === 'page'), 'the page is read again');
+    await answer(true);
+    await shows('new');
+    reads = null;
+    line.forEach(({ go }) => go(true));
+    await settle();
+    assert.equal(seen.page, 'new', 'the profile goes back to the page from before the publish');
+  });
+
+  test(`${where}: done with nothing published elsewhere draws the page once`, async () => {
+    await opened();
+    seen.saw = [];
+    press();
+    await until(() => seen.saw.length > 0, 'the page shows');
+    const drawn = seen.saw.length;
+    await settle();
+    assert.deepEqual([seen.page, seen.saw.length], ['old', drawn]);
+  });
+}
 
 for (const [way, phone] of [
   ['phone to desktop', true],
@@ -367,6 +434,16 @@ const discarding = async () => {
   reads = [];
   seen.confirm!.onYes();
 };
+
+test('a phone turned there and back within one frame gets its layout again', async () => {
+  await opening(true);
+  await turn();
+  seen.phone = true;
+  seen.more = [];
+  flushSync(() => [...resized].forEach((run) => run()));
+  await settle();
+  assert.ok(seen.more.some((item) => item.key === 'preview'), 'the phone keeps the computer layout');
+});
 
 for (const when of ['the first read', 'the second read']) {
   test(`a pressed discard goes through when the phone is turned during ${when}`, async () => {

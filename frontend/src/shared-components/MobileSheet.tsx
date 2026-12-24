@@ -51,7 +51,7 @@ function sizeAt(sheet: HTMLElement, tall: boolean): number {
   return sheet.getBoundingClientRect().height;
 }
 
-export function SheetGrab({ onDismiss, tall = false, className }: { onDismiss: () => void; tall?: boolean; className?: string }) {
+export function SheetGrab({ onDismiss, onLetGo, tall = false, className }: { onDismiss: () => void; onLetGo?: () => void; tall?: boolean; className?: string }) {
   const held = useRef<Held | null>(null);
   const timer = useRef(0);
   const settle = useRef(0);
@@ -106,6 +106,7 @@ export function SheetGrab({ onDismiss, tall = false, className }: { onDismiss: (
     h.sheet.style.transition = still ? 'none' : `transform ${SHEET_MS}ms ${EASE_OUT}, height ${SHEET_MS}ms ${EASE_OUT}`;
     h.sheet.style.transform = gone ? 'translateY(100%)' : '';
     if (gone) {
+      onLetGo?.();
       timer.current = window.setTimeout(onDismiss, still ? 0 : SHEET_MS);
       return;
     }

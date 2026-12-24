@@ -373,12 +373,13 @@ export class AboutDesk {
     if (sure && !this.watch && newest.get(this.name) === this) this.unkeep();
   }
 
-  async readLive(): Promise<{ page: AboutPage; draft: AboutPage; version: string; changed: boolean; at: When; own: Record<string, number> }> {
+  async readLive(oneLimit = false): Promise<{ page: AboutPage; draft: AboutPage; version: string; changed: boolean; at: When; own: Record<string, number> }> {
     const at = rightNow();
     const id = this.keeper();
     const own = id === null ? {} : sentFrom(id);
     const draft = await api.aboutDraft(this.name, SAVE_GIVE_UP_MS);
-    return { page: await api.aboutBlocks(this.name, SAVE_GIVE_UP_MS), draft, version: draft.version ?? '', changed: Boolean(draft.changed), at, own };
+    const left = oneLimit ? Math.max(1, Math.ceil(SAVE_GIVE_UP_MS - (performance.now() - at.tick))) : SAVE_GIVE_UP_MS;
+    return { page: await api.aboutBlocks(this.name, left), draft, version: draft.version ?? '', changed: Boolean(draft.changed), at, own };
   }
 
   private async restore(reset: Reset, pressed: boolean, from: When): Promise<void> {

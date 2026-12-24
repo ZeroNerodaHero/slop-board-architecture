@@ -10,6 +10,7 @@ import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
 
 const FOOT = 'mt-6 flex items-center justify-end';
+const BUSY_AFTER_MS = 300;
 
 interface ConfirmDialogProps {
   id: string;
@@ -29,7 +30,7 @@ interface ConfirmDialogProps {
   yesVariant?: 'danger' | 'primary' | 'secondary';
   onNoClick?: () => void;
   stayOpen?: boolean;
-  waits?: boolean;
+  waits?: (wanted: () => boolean) => Promise<boolean>;
   alone?: boolean;
   busy?: boolean;
   error?: string;
@@ -71,7 +72,7 @@ function ConfirmBox({
   yesVariant = 'danger',
   onNoClick,
   stayOpen = false,
-  waits = false,
+  waits,
   alone = false,
   busy = false,
   error,
@@ -83,6 +84,11 @@ function ConfirmBox({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const yesRef = useSaveShortcut({ dirty, busy, enabled: !!onSave && stayOpen && !alone, press: false, save: () => onSave?.() });
   const saidYes = useRef(false);
+  const yesButton = useRef<HTMLButtonElement | null>(null);
+  const working = useRef(false);
+  const swiped = useRef(false);
+  const [slow, setSlow] = useState(false);
+  const [refused, setRefused] = useState(0);
   const pressedBackdrop = useRef(false);
   const [closedError, setClosedError] = useState('');
   if (!error && closedError) setClosedError('');
@@ -99,6 +105,10 @@ function ConfirmBox({
     };
   }, []);
 
+  useLayoutEffect(() => {
+    if (refused > 0) yesButton.current?.focus();
+  }, [refused]);
+
   const said = message && (
     <p id={`${id}-message`} className={cn('text-textSecondary', closable && 'text-sm')}>
       {message}
@@ -107,6 +117,23 @@ function ConfirmBox({
 
   const close = () => {
     if (!busy) dialogRef.current?.close();
+  };
+  const sayYes = () => {
+    saidYes.current = true;
+    close();
+  };
+  const waitThenYes = async (ready: NonNullable<typeof waits>) => {
+    if (working.current) return;
+    working.current = true;
+    const timer = setTimeout(() => setSlow(true), BUSY_AFTER_MS);
+    const wanted = () => dialogRef.current?.open === true && !swiped.current;
+    const done = await ready(wanted).catch(() => false);
+    clearTimeout(timer);
+    working.current = false;
+    if (!wanted()) return;
+    if (done) return sayYes();
+    setSlow(false);
+    setRefused((n) => n + 1);
   };
   const onCancel = (e: SyntheticEvent<HTMLDialogElement>) => {
     if (busy) e.preventDefault();
@@ -141,7 +168,12 @@ function ConfirmBox({
         className
       )}
     >
-      <SheetGrab onDismiss={close} />
+      <SheetGrab
+        onDismiss={close}
+        onLetGo={() => {
+          swiped.current = true;
+        }}
+      />
       <h2
         id={`${id}-title`}
         className={cn('border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight', icon && 'flex items-center gap-2', closable && 'pr-10')}
@@ -230,16 +262,20 @@ function ConfirmBox({
             {no}
           </button>
           <Button
+            ref={yesButton}
             id={`${id}-yes`}
             variant="danger"
-            className="px-4 py-2"
-            onClick={() => {
-              if (waits) return onYes();
-              saidYes.current = true;
-              close();
-            }}
+            className="relative px-4 py-2"
+            disabled={slow}
+            aria-busy={slow}
+            onClick={() => (waits ? void waitThenYes(waits) : sayYes())}
           >
-            {yes}
+            <span className={cn(slow && 'invisible')}>{yes}</span>
+            {slow && (
+              <span className="absolute inset-0 flex items-center justify-center">
+                <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />
+              </span>
+            )}
           </Button>
         </div>
       )}
