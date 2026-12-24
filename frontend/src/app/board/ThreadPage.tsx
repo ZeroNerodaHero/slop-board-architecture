@@ -19,6 +19,7 @@ import type { Author, Board, Post, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
+import { type RowSpot, rowSpotIn, showRowSpot } from '@/infra/keep-place'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
 import { mediaKey, stepIn } from '@/infra/media-gallery'
 import { isWriterChanged } from '@/infra/page-account'
@@ -281,6 +282,24 @@ export function ThreadPage({
     const el = scroller.current
     if (el) toEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight
   }, [])
+  const spot = useRef<RowSpot | null>(null)
+  const wide = useRef(0)
+  const settled = useRef(-1)
+  const keepSpot = () => {
+    const el = scroller.current
+    if (!el || !posts.current || el.clientWidth !== wide.current || el.scrollTop === settled.current) return
+    settled.current = -1
+    spot.current = rowSpotIn(el, posts.current)
+  }
+  const backToSpot = useCallback(() => {
+    const el = scroller.current
+    if (!el || !posts.current || el.clientWidth === wide.current) return
+    const first = wide.current === 0
+    wide.current = el.clientWidth
+    if (first || !spot.current) return
+    showRowSpot(el, posts.current, spot.current)
+    held.current = settled.current = el.scrollTop
+  }, [])
   const sentPost = () => (sent.current === null ? null : document.getElementById(`p${sent.current}`))
   const follow = useCallback(() => {
     const el = scroller.current
@@ -351,7 +370,13 @@ export function ThreadPage({
     baseDock.current = Infinity
     toEnd.current = Infinity
     sent.current = null
+    spot.current = null
+    settled.current = -1
   }, [board, slug])
+
+  useLayoutEffect(() => {
+    if (wide.current) wide.current = -1
+  }, [phone])
 
   useLayoutEffect(() => {
     const paneEl = pane.current
@@ -376,13 +401,14 @@ export function ThreadPage({
   useLayoutEffect(() => {
     if (!scroller.current || !posts.current) return
     const ro = new ResizeObserver(() => {
+      backToSpot()
       follow()
       note()
     })
     ro.observe(scroller.current)
     ro.observe(posts.current)
     return () => ro.disconnect()
-  }, [dockKey, note, follow])
+  }, [dockKey, note, follow, backToSpot])
 
   useLayoutEffect(() => {
     const el = scroller.current
@@ -402,6 +428,7 @@ export function ThreadPage({
 
   const onScroll = () => {
     note()
+    keepSpot()
     heed()
     loadNear()
   }

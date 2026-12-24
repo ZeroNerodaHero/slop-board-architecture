@@ -51,6 +51,33 @@ export function showSpot(el: HTMLElement, { id, into, below }: Spot): boolean {
   return true;
 }
 
+export type RowSpot = { id: string; into: number; below: number } | 'top' | 'end';
+
+const END_PX = 40;
+
+function bring(el: HTMLElement, row: Element, into: number, below: number): void {
+  const { top, height } = row.getBoundingClientRect();
+  const off = top - el.getBoundingClientRect().top + into * height - below;
+  if (Math.abs(off) > 0.5) el.scrollTop += off;
+}
+
+export function rowSpotIn(el: HTMLElement, list: Element): RowSpot {
+  if (el.scrollTop <= 0) return 'top';
+  if (el.scrollHeight - el.scrollTop - el.clientHeight <= END_PX) return 'end';
+  const edge = el.getBoundingClientRect().top;
+  const row = rowsBelow(list.children, edge)[0];
+  return row ? { id: row.id, ...partShown(row, edge) } : 'end';
+}
+
+export function showRowSpot(el: HTMLElement, list: Element, spot: RowSpot): void {
+  if (spot === 'top') el.scrollTop = 0;
+  else if (spot === 'end') el.scrollTop = el.scrollHeight;
+  else {
+    const row = [...list.children].find((one) => one.id === spot.id);
+    if (row) bring(el, row, spot.into, spot.below);
+  }
+}
+
 export type LineSpot = { id: string; into: number; below: number };
 
 export function lineSpotIn(el: HTMLElement, list: Element): LineSpot | null {
@@ -65,8 +92,6 @@ export function lineSpotIn(el: HTMLElement, list: Element): LineSpot | null {
 export function showLineSpot(el: HTMLElement, { id, into, below }: LineSpot): boolean {
   const row = el.querySelector(`[data-id="${CSS.escape(id)}"]`);
   if (!row) return false;
-  const { top, height } = row.getBoundingClientRect();
-  const off = top - el.getBoundingClientRect().top + into * height - below;
-  if (Math.abs(off) > 0.5) el.scrollTop += off;
+  bring(el, row, into, below);
   return true;
 }
