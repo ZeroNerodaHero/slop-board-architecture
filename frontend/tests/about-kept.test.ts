@@ -551,8 +551,8 @@ test('a discarded draft does not come back, even when the discard could not be s
 test('the discard button reads the published page at the press, or says it could not', async () => {
   const { gridded, colsOf } = await import('../src/infra/about-blocks.ts');
   const text = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutEditor.tsx'), 'utf8');
-  const body = text.match(/const discard = async \(\) => \{\n([\s\S]*?)\n {2}\};/)?.[1] ?? '';
-  const names = ['desk', 'gridded', 'colsOf', 'letGo', 'record', 'keepSel', 'dropUploads', 'mine', 'reading', 'setUnread', 'setAsking', 'setStatus', 'NOT_LOADED'];
+  const body = text.match(/const discard = async \(wanted: \(\) => boolean\) => \{\n([\s\S]*?)\n {2}\};/)?.[1] ?? '';
+  const names = ['desk', 'gridded', 'colsOf', 'letGo', 'record', 'keepSel', 'dropUploads', 'mine', 'wanted', 'published', 'setUnread', 'setStatus', 'NOT_LOADED'];
   const press = new Function(...names, `return (async () => {${body}})()`);
   const e = await (await openTab()).edit();
   live = doc('new1', 'new2');
@@ -562,16 +562,17 @@ test('the discard button reads the published page at the press, or says it could
   const said: unknown[] = [];
   const none = () => undefined;
   const mine = { current: new Set(['new1']) };
-  const go = () => press(e.desk, gridded, colsOf, none, none, none, () => e.desk.dropUploads(), mine, { current: null }, (why: string) => said.push(why), (on: boolean) => said.push(on), none, 'no page');
+  const shown = { current: null as AboutPage | null };
+  const go = () => press(e.desk, gridded, colsOf, none, none, none, () => e.desk.dropUploads(), mine, () => true, shown, (why: string) => said.push(why), none, 'no page');
   const real = globalThis.fetch;
   globalThis.fetch = (async (url: string, init?: RequestInit) => (url.endsWith('/about-blocks') && init?.method !== 'PUT' ? says({ error: 'down' }, 500) : real(url, init))) as typeof fetch;
-  await go();
+  assert.equal(await go(), false);
   globalThis.fetch = real;
-  assert.deepEqual([said, mine.current.size, idsOf(draft)], [['', 'no page'], 1, ['new1', 'mine']]);
-  await go();
+  assert.deepEqual([said, shown.current, mine.current.size, idsOf(draft)], [['', 'no page'], null, 1, ['new1', 'mine']]);
+  assert.equal(await go(), true);
   await wait(5);
   await settle();
-  assert.deepEqual([said.slice(2), mine.current.size, idsOf(draft), e.desk.changed], [['', false], 0, ['new1', 'new2'], false]);
+  assert.deepEqual([said.slice(2), idsOf(shown.current), mine.current.size, idsOf(draft), e.desk.changed], [[''], ['new1', 'new2'], 0, ['new1', 'new2'], false]);
 });
 
 test('after a publish whose answer was lost, discard knows the page that went out', async () => {

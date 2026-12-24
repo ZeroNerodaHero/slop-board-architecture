@@ -176,7 +176,6 @@ export function AboutEditor({
   const [asking, setAsking] = useState(false);
   const failed = useRef(desk.unsaved);
   const [unread, setUnread] = useState('');
-  const reading = useRef<object | null>(null);
   const [wiping, setWiping] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [resizing, setResizing] = useState(false);
@@ -482,28 +481,27 @@ export function AboutEditor({
     desk.dropUploads();
     Object.keys(uploads.states).forEach(uploads.clear);
   };
-  const discard = async () => {
-    if (reading.current) return;
-    const read = {};
-    reading.current = read;
+  const discard = async (wanted: () => boolean) => {
     setUnread('');
-    const published = await desk.readLive().catch(() => null);
-    if (reading.current !== read) return;
-    reading.current = null;
-    if (!published) return setUnread(NOT_LOADED);
-    setAsking(false);
+    const now = await desk.readLive(true).catch(() => null);
+    if (!wanted()) return false;
+    if (!now) {
+      setUnread(NOT_LOADED);
+      return false;
+    }
     letGo();
     dropUploads();
     mine.current.clear();
-    const { page } = published;
+    const { page } = now;
+    published.current = page;
     const back = gridded(page.blocks, page.cols).map((b) => ({ ...b }));
     record();
     if (desk.unsaved) setStatus('');
-    desk.edit(back, colsOf(page.cols), true, published);
+    desk.edit(back, colsOf(page.cols), true, now);
     keepSel(back);
+    return true;
   };
   const keep = () => {
-    reading.current = null;
     setUnread('');
     setAsking(false);
   };
@@ -1895,9 +1893,9 @@ export function AboutEditor({
           heroDanger
           yes="discard"
           no="keep"
-          waits
+          waits={discard}
           error={unread}
-          onYes={() => void discard()}
+          onYes={() => setAsking(false)}
           onNo={keep}
         />
       )}

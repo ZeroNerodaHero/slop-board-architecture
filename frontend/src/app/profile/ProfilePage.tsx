@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
 import { KeepPlace } from '@/app/profile/KeepPlace';
@@ -26,6 +26,8 @@ import { cn } from '@/utils/cn';
 
 type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'gone' } | { kind: 'failed' };
 
+const shownOf = (page: AboutPage) => JSON.stringify({ ...page, changed: undefined, version: undefined, owner: undefined });
+
 function usePage(name: string) {
   const [load, setLoad] = useState<Load>(isValidName(name) ? { kind: 'loading' } : { kind: 'gone' });
   const [tries, setTries] = useState(0);
@@ -49,8 +51,24 @@ function usePage(name: string) {
     setLoad({ kind: 'loading' });
     setTries((n) => n + 1);
   };
-  const published = (page: AboutPage) => setLoad({ kind: 'page', page });
-  return { load, retry, published };
+  const rereads = useRef(0);
+  const published = (page: AboutPage) => {
+    rereads.current += 1;
+    setLoad({ kind: 'page', page });
+  };
+  const reread = useCallback(() => {
+    const nth = ++rereads.current;
+    api
+      .aboutBlocks(name)
+      .then((page) => {
+        if (rereads.current === nth) setLoad((was) => (was.kind === 'page' && shownOf(was.page) === shownOf(page) ? was : { kind: 'page', page }));
+      })
+      .catch(() => undefined);
+    return () => {
+      rereads.current += 1;
+    };
+  }, [name]);
+  return { load, retry, published, reread };
 }
 
 function PageBody({ phone, name, mine, editing, page, children }: { phone: boolean; name: string; mine: boolean; editing: boolean; page: AboutPage; children: ReactNode }) {
@@ -110,7 +128,7 @@ function Loaded({
 }
 
 function Body({ name }: { name: string }) {
-  const { load, retry, published } = usePage(name);
+  const { load, retry, published, reread } = usePage(name);
   useBarShift();
   const me = useAtomValue(meAtom);
   const mine = me === name;
@@ -123,6 +141,13 @@ function Body({ name }: { name: string }) {
     held.set(null);
     setEditing(true);
   };
+  const inEditor = editing && mine;
+  const wasInEditor = useRef(false);
+  useEffect(() => {
+    const left = wasInEditor.current && !inEditor;
+    wasInEditor.current = inEditor;
+    return left ? reread() : undefined;
+  }, [inEditor, reread]);
   const [start, setStart] = useState<HTMLElement | null>(null);
   const [end, setEnd] = useState<HTMLElement | null>(null);
   const [note, setNote] = useState<HTMLElement | null>(null);
