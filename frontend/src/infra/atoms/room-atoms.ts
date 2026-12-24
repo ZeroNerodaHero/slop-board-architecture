@@ -299,13 +299,17 @@ const loads = new Set<{ heard: GroupChange[]; crossed: boolean; stale: () => boo
 let roomAsk = 0;
 let roomLanded = 0;
 let linkReturned = false;
-const roomAgain = askAgain(
-  () => void loadRoom(),
-  () => !store.get(roomAtom) && viewerSure()
-);
+const roomAgain = askAgain(() => void loadRoom(), viewerSure);
 store.sub(viewerUnsureAtom, () => {
   if (viewerSure()) roomAgain.returned();
 });
+
+const saysGone = (err: unknown): boolean => statusOf(err) === 404 && messageOf(err) === 'no such group';
+
+function nameReused(was: GroupRoom, now: GroupRoom): boolean {
+  const [before, after] = [was, now].map((room) => room.channels?.find((c) => c.home)?.uid);
+  return !!before && !!after && before !== after;
+}
 
 function memberWaits(room: GroupRoom): Pick<ServerWaits, 'timeout' | 'role'> {
   const me = store.get(meAtom);
@@ -376,6 +380,7 @@ async function loadRoom(carried: GroupChange[] = []): Promise<void> {
     if (again) awaitLines(room);
     store.set(roomAtom, room);
     store.set(roomErrorAtom, '');
+    if (before?.name === server && nameReused(before, room)) store.set(roomGoneAtom, false);
     if (before?.name === server && !samePins(before.pins, room.pins)) store.set(pinsTickAtom, store.get(pinsTickAtom) + 1);
     if (waits) findServerChat(server)?.settleWaits(memberWaits(room), room.channels ?? [], waits);
     const remade = findServerChat(server)?.emptyRemade(room.channels ?? []) ?? [];
@@ -393,8 +398,9 @@ async function loadRoom(carried: GroupChange[] = []): Promise<void> {
     if (stale()) return;
     if (statusOf(err) === 404) roomLanded = ask;
     store.set(roomErrorAtom, statusOf(err) === 404 ? 'no such group' : messageOf(err));
+    if (store.get(roomAtom) && saysGone(err)) store.set(roomGoneAtom, true);
     if ([...loads].some((other) => other !== load && !other.stale())) return;
-    if (store.get(roomAtom) || !roomAgain.missed(err)) roomAgain.stop();
+    if (!roomAgain.missed(err)) roomAgain.stop();
     if (linkReturned) void loadRoom();
   } finally {
     loads.delete(load);
