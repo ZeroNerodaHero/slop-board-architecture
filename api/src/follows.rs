@@ -16,7 +16,7 @@ use crate::notify;
 use crate::presence::{self, Presence, Status, SEEN_WINDOW_MS};
 use crate::{ApiError, ApiResult, AppState, Name};
 
-const FOLLOWS_PER_LOGIN: i64 = 500;
+pub(crate) const FOLLOWS_PER_LOGIN: i64 = 500;
 const CHURN_PER_HOUR: i64 = 120;
 const CHURN_WINDOW_SECS: i64 = 3600;
 const SEARCH_LIMIT: i64 = 20;
@@ -139,24 +139,43 @@ pub(crate) async fn follow_as(db: &PgPool, me_id: Uuid, me_name: &str, name: Str
     }
     let mut tx = db.begin().await?;
     sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(me_id).execute(&mut *tx).await?;
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM follows WHERE follower_id = $1").bind(me_id).fetch_one(&mut *tx).await?;
-    if count >= FOLLOWS_PER_LOGIN {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("{FOLLOWS_PER_LOGIN} is the max. remove one")));
-    }
+    room_for_one(&mut tx, me_id).await?;
     let (followed, name) = account_named(&mut tx, name).await?;
     if followed == me_id {
         return Err(that_is_you());
     }
-    let made: Option<Uuid> = sqlx::query_scalar("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING followed_id")
-        .bind(me_id)
-        .bind(followed)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let made = add_follow(&mut tx, me_id, followed).await?;
     tx.commit().await?;
-    if made.is_some() {
+    if made {
         log::info!("{me_name}: follows {name}");
     }
-    Ok(made.map(|id| (id, name)))
+    Ok(made.then_some((followed, name)))
+}
+
+async fn room_for_one(tx: &mut PgConnection, me: Uuid) -> Result<(), ApiError> {
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM follows WHERE follower_id = $1").bind(me).fetch_one(tx).await?;
+    if count >= FOLLOWS_PER_LOGIN {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("{FOLLOWS_PER_LOGIN} is the max. remove one")));
+    }
+    Ok(())
+}
+
+async fn add_follow(tx: &mut PgConnection, me: Uuid, followed: Uuid) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(me).bind(followed).execute(tx).await?;
+    Ok(done.rows_affected() > 0)
+}
+
+async fn follow_once(tx: &mut PgConnection, me: Uuid, them: Uuid) -> Result<bool, ApiError> {
+    let there: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM follows WHERE follower_id = $1 AND followed_id = $2)").bind(me).bind(them).fetch_one(&mut *tx).await?;
+    if there {
+        return Ok(false);
+    }
+    room_for_one(tx, me).await?;
+    Ok(add_follow(tx, me, them).await?)
+}
+
+pub(crate) async fn befriend(tx: &mut PgConnection, a: Uuid, b: Uuid) -> Result<(bool, bool), ApiError> {
+    Ok((follow_once(tx, a, b).await?, follow_once(tx, b, a).await?))
 }
 
 async fn unfollow(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> Result<StatusCode, ApiError> {
