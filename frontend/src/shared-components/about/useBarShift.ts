@@ -17,13 +17,22 @@ function onSize(el: Element, run: () => void) {
   };
 }
 
+function onWindowWidth(run: () => void) {
+  const line = document.createElement('div');
+  line.style.cssText = 'position:fixed;inset:0 0 auto;height:0;pointer-events:none';
+  document.body.appendChild(line);
+  const stop = onSize(line, run);
+  return () => {
+    stop();
+    document.body.removeChild(line);
+  };
+}
+
 export function useBarShift() {
   useLayoutEffect(() => {
     const root = document.documentElement;
     const { style } = document.body;
     const page = document.getElementById('root');
-    const line = document.createElement('div');
-    line.style.cssText = 'position:fixed;inset:0 0 auto;height:0;pointer-events:none';
     let bar = 0;
     let frame = 0;
     let left = 0;
@@ -77,9 +86,8 @@ export function useBarShift() {
     const onDialog = () => {
       if (frame === 0 && bar > 0 && locked()) keepHeight();
     };
-    document.body.appendChild(line);
     keepWidth();
-    const stop = onSize(line, keepWidth);
+    const stop = onWindowWidth(keepWidth);
     const dialogs = new MutationObserver(onDialog);
     dialogs.observe(document, { subtree: true, attributeFilter: ['open'] });
     window.addEventListener('resize', onResize);
@@ -89,7 +97,6 @@ export function useBarShift() {
       window.removeEventListener('resize', onResize);
       cancelAnimationFrame(frame);
       cancelAnimationFrame(second);
-      document.body.removeChild(line);
       free();
       style.maxWidth = '';
       style.minHeight = '';
@@ -112,7 +119,8 @@ export function useSteadyWidth(el: HTMLElement | null, local = false): number {
       setWidth(local ? el.clientWidth : el.getBoundingClientRect().width);
     };
     check();
-    return onSize(el, check);
+    const stops = [onSize(el, check), onWindowWidth(check)];
+    return () => stops.forEach((stop) => stop());
   }, [el, local]);
   return width;
 }
