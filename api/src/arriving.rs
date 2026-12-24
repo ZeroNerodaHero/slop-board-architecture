@@ -179,7 +179,22 @@ impl Drop for Place<'_> {
     }
 }
 
+struct Stored {
+    file: Bytes,
+    _place: Arc<Place<'static>>,
+}
+
+impl AsRef<[u8]> for Stored {
+    fn as_ref(&self) -> &[u8] {
+        &self.file
+    }
+}
+
 impl Place<'static> {
+    pub(crate) fn keeps(self: &Arc<Self>, file: Bytes) -> Bytes {
+        Bytes::from_owner(Stored { file, _place: Arc::clone(self) })
+    }
+
     fn holds(self: Arc<Self>, given_up: GivenUp, body: Body) -> Body {
         let ended = || Some((Err(axum::Error::new("others needed the place")), None));
         Body::from_stream(stream::unfold(Some((self, given_up, body.into_data_stream())), move |arriving| async move {
@@ -584,6 +599,142 @@ pub(crate) mod tests {
         assert_eq!(room.all_kb.available_permits(), 100);
         assert!(room.files().is_empty());
         assert!(room.senders.lock().unwrap().values().all(|sender| sender.strong_count() == 0));
+    }
+
+    pub(crate) fn a_place() -> Arc<Place<'static>> {
+        Arc::new(room().place("amy", KB).unwrap().0)
+    }
+
+    #[test]
+    fn a_place_is_kept_while_any_of_the_file_is() {
+        let room = room();
+        let place = Arc::new(room.place("amy", 50 * KB).unwrap().0);
+        let file = place.keeps(Bytes::from(vec![7; 50 * KB]));
+        let part = file.slice(9..99);
+        drop((place, file));
+        assert_eq!(room.all_kb.available_permits(), 50);
+        drop(part);
+        assert_eq!(room.all_kb.available_permits(), 100);
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Storage {
+        Busy,
+        Slow,
+        Silent,
+        AnswersEarly(u16),
+        HangsUp,
+        Away,
+    }
+
+    const STORED: usize = 8 * MB;
+
+    async fn stores(how: Storage, listener: tokio::net::TcpListener, begun: oneshot::Sender<()>) {
+        if how == Storage::Away {
+            drop(listener);
+            return begun.send(()).unwrap();
+        }
+        let (mut file, _) = listener.accept().await.unwrap();
+        let mut part = vec![0; 64 * KB];
+        file.read_exact(&mut part[..9]).await.unwrap();
+        match how {
+            Storage::Silent => {
+                let mut heard = 9;
+                while heard < STORED {
+                    heard += file.read(&mut part).await.unwrap();
+                }
+            }
+            Storage::AnswersEarly(status) => file.write_all(format!("HTTP/1.1 {status} Said\r\ncontent-length: 2\r\n\r\nok").as_bytes()).await.unwrap(),
+            Storage::HangsUp => return begun.send(()).unwrap(),
+            _ => {}
+        }
+        begun.send(()).unwrap();
+        while how == Storage::Slow {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if !matches!(file.read(&mut part).await, Ok(1..)) {
+                break;
+            }
+        }
+        std::future::pending::<()>().await;
+    }
+
+    #[tokio::test]
+    async fn a_place_comes_back_with_the_answer_whatever_storage_does() {
+        let stays = [Storage::Busy, Storage::Slow, Storage::Silent, Storage::AnswersEarly(200), Storage::AnswersEarly(503), Storage::HangsUp, Storage::Away].map(|how| (how, false));
+        for (how, leaves) in stays.into_iter().chain([(Storage::Busy, true), (Storage::Silent, true)]) {
+            let room: &'static Room = Box::leak(Box::new(Room::new(ALL_KB, SMALL_ONLY_KB, OWN_KB, 0)));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let store = crate::s3::tests::local_store(listener.local_addr().unwrap().port());
+            let (begun, begins) = oneshot::channel();
+            let storage = tokio::spawn(stores(how, listener, begun));
+            let up = move |file: Arriving| async move {
+                let (file, place) = file.counted_in(room, "amy").await?;
+                let body = place.keeps(file.all().await.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad body"))?);
+                crate::s3::put_file(&store, "a", &body, "video/mp4").await.map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "could not save the file"))
+            };
+            let uploads = Uploads::to(post(up).layer(DefaultBodyLimit::disable()));
+            let mut sender = uploads.begin(STORED, &vec![7; STORED]).await;
+            begins.await.unwrap();
+            tokio::time::pause();
+            let asked = Instant::now();
+            if leaves {
+                drop(sender);
+            } else {
+                let mut said = [0; 12];
+                tokio::time::timeout(Duration::from_secs(60), sender.read_exact(&mut said)).await.expect("an answer").unwrap();
+                assert_eq!(&said, if how == Storage::AnswersEarly(200) { b"HTTP/1.1 200" } else { b"HTTP/1.1 502" }, "{how:?}");
+            }
+            while free(room) != [ALL_KB, ALL_KB - SMALL_ONLY_KB, 0] {
+                assert!(asked.elapsed() < Duration::from_secs(12), "{how:?}, leaves {leaves}: {:?} free", free(room));
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert!(room.files().is_empty() && room.senders.lock().unwrap().values().all(|sender| sender.strong_count() == 0));
+            tokio::time::resume();
+            storage.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_place_comes_back_when_the_storing_is_cancelled() {
+        for how in [Storage::Busy, Storage::Slow, Storage::Silent] {
+            let room: &'static Room = Box::leak(Box::new(Room::new(ALL_KB, SMALL_ONLY_KB, OWN_KB, 0)));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let store = crate::s3::tests::local_store(listener.local_addr().unwrap().port());
+            let (begun, begins) = oneshot::channel();
+            let storage = tokio::spawn(stores(how, listener, begun));
+            let place = Arc::new(room.place("amy", STORED).unwrap().0);
+            let storing = tokio::spawn(async move {
+                let file = place.keeps(Bytes::from(vec![7; STORED]));
+                crate::s3::put_file(&store, "a", &file, "video/mp4").await
+            });
+            begins.await.unwrap();
+            assert_eq!(room.all_kb.available_permits(), ALL_KB - STORED / KB);
+            storing.abort();
+            assert!(storing.await.unwrap_err().is_cancelled());
+            for _ in 0..100 {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(room.all_kb.available_permits(), ALL_KB, "{how:?}");
+            storage.abort();
+        }
+    }
+
+    #[test]
+    fn a_place_comes_back_when_the_api_stops() {
+        let room: &'static Room = Box::leak(Box::new(Room::new(ALL_KB, SMALL_ONLY_KB, OWN_KB, 0)));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let store = crate::s3::tests::local_store(listener.local_addr().unwrap().port());
+        let api = tokio::runtime::Runtime::new().unwrap();
+        let place = Arc::new(room.place("amy", STORED).unwrap().0);
+        api.spawn(async move {
+            let file = place.keeps(Bytes::from(vec![7; STORED]));
+            crate::s3::put_file(&store, "a", &file, "video/mp4").await
+        });
+        let (mut storage, _) = listener.accept().unwrap();
+        std::io::Read::read_exact(&mut storage, &mut [0; 9]).unwrap();
+        assert_eq!(room.all_kb.available_permits(), ALL_KB - STORED / KB);
+        drop(api);
+        assert_eq!(room.all_kb.available_permits(), ALL_KB);
     }
 
     fn free(room: &Room) -> [usize; 3] {

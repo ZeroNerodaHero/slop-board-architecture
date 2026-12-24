@@ -398,6 +398,9 @@ file keeps its place until it is stored. A file that is too big, broken off, sil
 route, and its place is free again. Dropping the place is all it takes, so an error, a panic or a sender who leaves
 never keeps one.
 
+`fn keeps`: The file's bytes with the place inside them, for a file handed to storage (s3.rs `put_file`). The place is
+free once the route is done and the last of those bytes is gone.
+
 `fn arrived`: From here a file counts as big as it is, not as big as it announced.
 
 `fn move_arrived`: A file that is all there moves out of the room into the space beside it (`ARRIVED_KB`, what one line

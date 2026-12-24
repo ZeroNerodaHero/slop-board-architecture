@@ -139,6 +139,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "hmac",
+ "http-body",
  "image",
  "libc",
  "libwebp-sys",
