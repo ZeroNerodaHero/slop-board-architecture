@@ -4,6 +4,7 @@ const NAME = 'older';
 const PAGE = 50;
 const STILL_PX = 20;
 const PICTURE_MS = 250;
+const HASTY_MS = [150, 5];
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false };
 const ROOM = { name: NAME, badge: 'old', color: '#f2cc60', about: '', members: 1, mine: false, owner: false, icon: null, banner: null, perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true, can_delete: false }, { name: 'small', about: '', home: false, can_delete: false }], roster: [], roster_next: null };
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
@@ -27,7 +28,7 @@ const lineOf = (n) => ({ id: `${T0 + n * 20000}-0`, from: `user${(n >> 1) % 5}`,
 const SMALL = Array.from({ length: 5 }, (_, i) => ({ ...lineOf(9000 + i), channel: 'small' }));
 const numberOf = (id) => (Number(id.split('-')[0]) - T0) / 20000;
 
-async function open(browser, view, mobile, count) {
+async function open(browser, view, mobile, count, hasty) {
   const host = new URL(BASE).host;
   const all = Array.from({ length: count }, (_, n) => lineOf(n));
   if (count > 200) all.at(-1).reply = { id: all[100].id, from: all[100].from, text: all[100].text, verified: false };
@@ -40,6 +41,11 @@ async function open(browser, view, mobile, count) {
     localStorage.setItem('settings.chatStyle', JSON.stringify(view));
     localStorage.setItem('settings.theme', JSON.stringify({ kind: 'preset', name: 'dark' }));
   }, view);
+  if (hasty)
+    await context.addInitScript(([usual, cut]) => {
+      const real = window.setTimeout;
+      window.setTimeout = (fn, ms, ...rest) => real(fn, ms === usual ? cut : ms, ...rest);
+    }, HASTY_MS);
   await context.routeWebSocket(/.*/, () => {});
   await context.route(
     (url) => url.host !== host,
@@ -403,23 +409,62 @@ const QUOTES = {
   }
 };
 
+async function loadMany(page) {
+  const top = await hear(page, 812, 450);
+  expect(numberOf(top) === 762, `the first line is ${numberOf(top)}`);
+  await page.waitForTimeout(500);
+  for (let i = 0; i < 9; i++) await page.evaluate(async (name) => {
+    const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+    room.setFollowing(false);
+    await room.loadOlder();
+    room.setFollowing(true);
+  }, NAME);
+  await page.waitForTimeout(500);
+  const start = numberOf(await hear(page, 1262, 0));
+  expect(start <= 412, `only ${1262 - start} lines are loaded`);
+  return start;
+}
+
 const LOADED = {
   'a jump past 500 loaded lines stays on its line': async ({ page }) => {
-    const top = await hear(page, 812, 450);
-    expect(numberOf(top) === 762, `the first line is ${numberOf(top)}`);
-    await page.waitForTimeout(500);
-    for (let i = 0; i < 9; i++) await page.evaluate(async (name) => {
-      const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
-      room.setFollowing(false);
-      await room.loadOlder();
-      room.setFollowing(true);
-    }, NAME);
-    await page.waitForTimeout(500);
-    const start = numberOf(await hear(page, 1262, 0));
-    expect(start <= 412, `only ${1262 - start} lines are loaded`);
+    const start = await loadMany(page);
     await tell(page, [{ jump: lineOf(start + 200).id, frames: 60 }]);
     await staysOn(page, 1262, start + 200);
     return `${1262 - start} lines loaded`;
+  }
+};
+
+const HASTY = {
+  'a jump the list gives up on early still lands': async ({ page }) => {
+    const start = await loadMany(page);
+    const short = [];
+    for (let i = 0; i < 8; i++) {
+      const n = start + 20 + ((i * 137) % 700);
+      await tell(page, [{ jump: lineOf(n).id }]);
+      await page.waitForTimeout(1600);
+      for (let tries = 0; tries < 10 && (await state(page, n)).top === null; tries++) await page.waitForTimeout(200);
+      const now = await state(page, n);
+      if (now.top === null || !now.paused) short.push(`${n} (line ${await firstSeen(page)} is on screen)`);
+      if (i % 2) await tell(page, [{ resume: true, frames: 60 }]);
+    }
+    expect(short.length === 0, `${short.length} of 8 jumps stopped short: ${short.join(', ')}`);
+  },
+  'a wheel in the middle of a jump is not fought': async ({ page }) => {
+    const start = await loadMany(page);
+    for (let i = 0; i < 4; i++) {
+      await page.locator('#chat-lines').hover();
+      await tell(page, [{ jump: lineOf(start + 157 + i * 137).id, frames: i * 2 }]);
+      for (let turn = 0; turn < 5; turn++) {
+        await page.mouse.wheel(0, -200);
+        await page.waitForTimeout(50);
+      }
+      await page.waitForTimeout(400);
+      const was = (await look(page)).top;
+      await page.waitForTimeout(1000);
+      const now = (await look(page)).top;
+      expect(Math.abs(now - was) < 2, `it moved ${now - was}px on its own, ${i * 2} frames in`);
+      await tell(page, [{ resume: true, frames: 60 }]);
+    }
   }
 };
 
@@ -509,12 +554,13 @@ const SHORT = {
 (async () => {
   const browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: !process.env.HEADED });
   const runs = [];
-  for (const [cases, count] of [
+  for (const [cases, count, hasty] of [
     [CASES, 262],
     [LONG, 812],
     [SHORT, 5],
     [QUOTES, 262],
     [LOADED, 812],
+    [HASTY, 812, true],
     [FROZEN, 262],
     [SHORT_QUOTES, 5]
   ])
@@ -529,7 +575,7 @@ const SHORT = {
         if ((process.env.WEBKIT && mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         runs.push(() =>
           step(title, async () => {
-            const opened = await open(browser, view, mobile, count);
+            const opened = await open(browser, view, mobile, count, hasty);
             try {
               return await run(opened);
             } finally {
