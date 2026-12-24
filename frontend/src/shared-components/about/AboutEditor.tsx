@@ -350,7 +350,11 @@ export function AboutEditor({
     apply(next);
   };
 
-  const keepSel = (list: AboutBlock[]) => setSel((s) => (s !== null && list.some((b) => b.id === s) ? s : (list[0]?.id ?? null)));
+  const keepSel = (list: AboutBlock[]) => {
+    const kept = (id: string | null) => (list.some((b) => b.id === id) ? id : null);
+    setSel((s) => kept(s) ?? list[0]?.id ?? null);
+    setModal(kept);
+  };
   const step = (way: 'undo' | 'redo') => {
     letGo();
     const next = desk.step(way);

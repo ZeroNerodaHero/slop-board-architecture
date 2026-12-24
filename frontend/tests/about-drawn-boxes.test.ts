@@ -21,7 +21,7 @@ const STUBS: Record<string, string> = {
   'about/AboutSettings.tsx': 'export const AboutSettings = ({ onDensity }) => { globalThis.seen.grid = onDensity; return null };',
   'about/BlockActions.tsx': 'export const BlockActions = ({ onDuplicate }) => { globalThis.seen.duplicate = onDuplicate; return null };',
   'about/BlockDock.tsx': 'export const BlockDock = ({ onDuplicate }) => { globalThis.seen.duplicate = onDuplicate; return null };',
-  'about/BlockModal.tsx': `export const BlockModal = ${NOTHING};`,
+  'about/BlockModal.tsx': 'export const BlockModal = ({ b }) => { globalThis.seen.settings = b.id; return null };',
   'about/BlockView.tsx': `export const BlockView = ${NOTHING};`,
   'about/PresetParts.tsx': `export const splitSide = (name) => name; export const SplitPublish = ${NOTHING};`,
   'shared-components/Button.tsx': 'export const buttonClassName = () => ""; export const Button = ({ id, onClick }) => { globalThis.seen.buttons.set(id, onClick); return null };',
@@ -60,6 +60,7 @@ type Seen = {
   pick: ((kind: BlockKind) => void) | null;
   duplicate: (() => void) | null;
   preview: AboutBlock[] | null;
+  settings: string | null;
   footBad?: boolean;
   grid: ((preset: GridPreset) => void) | null;
 };
@@ -72,7 +73,7 @@ const WORDS_PX = 200;
 let manyPx = WORDS_PX;
 const nothing = () => undefined;
 let desk: Desk;
-const seen: Seen = { wide: NARROW, cells: new Map(), buttons: new Map(), hand: null, gridDown: null, pick: null, duplicate: null, preview: null, grid: null };
+const seen: Seen = { wide: NARROW, cells: new Map(), buttons: new Map(), hand: null, gridDown: null, pick: null, duplicate: null, preview: null, settings: null, grid: null };
 const pitch = () => cellPx(seen.wide, COLS) + GAP;
 let jumped: number | null = null;
 let locked = false;
@@ -328,7 +329,7 @@ beforeEach(() => {
   fitNodes.clear();
   seen.cells.clear();
   seen.buttons.clear();
-  Object.assign(seen, { hand: null, gridDown: null, pick: null, duplicate: null, preview: null, grid: null });
+  Object.assign(seen, { hand: null, gridDown: null, pick: null, duplicate: null, preview: null, settings: null, grid: null });
   setTextSize(100);
   store.set(meAtom, 'ann');
   store.set(myIdAtom, 'id-ann');
@@ -406,6 +407,35 @@ test('a duplicate lands under the words of its original and keeps the saved heig
   wholeWords('after a duplicate');
   await savedHeight(added()[0]!.id, 3, 'after a duplicate', 'new');
   await savedHeight('tall', 3, 'after a duplicate');
+});
+
+test('undo that takes a block away closes its settings for good', async () => {
+  const again = (shiftKey: boolean) => act(() => tell('keydown', { key: 'z', ctrlKey: true, shiftKey }));
+  await opened([small()]);
+  await act(() => seen.duplicate!());
+  const { id } = added()[0]!;
+  await key(id, 'Enter');
+  assert.equal(seen.settings, id, 'enter opens the settings of the new block');
+  await again(false);
+  assert.equal(added().length, 0, 'undo takes the new block away');
+  seen.settings = null;
+  await again(true);
+  assert.equal(added().length, 1, 'redo puts the new block back');
+  assert.equal(seen.settings, null, 'redo opens the settings by itself');
+  await key(id, 'Enter');
+  await again(false);
+  await key('small', 'Delete');
+  assert.equal(desk.latest.current.length, 0, 'delete does nothing on another block');
+});
+
+test('undo that keeps the block keeps its settings open', async () => {
+  await opened([small()]);
+  await act(() => seen.hand!.patch('small', { md: 'two' }));
+  await key('small', 'Enter');
+  seen.settings = null;
+  await act(() => tell('keydown', { key: 'z', ctrlKey: true }));
+  assert.equal(saved('small').md, 'one');
+  assert.equal(seen.settings, 'small');
 });
 
 test('a block picked up and dropped with the keyboard keeps its saved height', async () => {
