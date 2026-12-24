@@ -45,6 +45,8 @@ Used by `/news`, the news on home, a news post, and everything `app/board/data.t
 the boards, thread lists, archives, threads and the new posts on home, which wait together. A round
 for the lists of all boards is one ask to `/api/board-threads` and, if that fails, one board's own
 list to tell an outage from a broken shared answer, so it costs two asks and not one per board.
+Your friend requests (`use-asks.ts`) come back the same way while you are signed in. A visitor's do
+not, so an outage costs a signed out page nothing more; they are asked for on the next return to the tab.
 
 ## `atoms/auth-atoms.ts`
 
@@ -213,6 +215,8 @@ My profile, from anywhere: the status (one line beside the name; `bio` on the wi
 `status` is the presence choice's word, docs/status.md), and the picture. Read under
 the name I am (`myNameAtom`: the login, else the nick lowercased), written only while logged
 in. The user modal's profile tab edits them and the corner panel shows the picture.
+A read that fails (cut, 429, 5xx) is made again by `ask-again.ts`, at the pace of the message list
+(docs/dms.md), and one that is older than a save made meanwhile is thrown away and made again.
 
 ## `atoms/profile-popup-atoms.ts`
 

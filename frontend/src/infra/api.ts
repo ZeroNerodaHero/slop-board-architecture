@@ -1001,7 +1001,7 @@ export const api = {
       'could not send the voice message'
     ),
   people: () => request<Person[]>('GET', '/api/people'),
-  dms: () => linesInTime((wait) => request<DmThread[]>('GET', '/api/dms', undefined, wait)),
+  dms: (again = false) => linesInTime((wait) => request<DmThread[]>('GET', '/api/dms', undefined, { ...wait, report: !again })),
   dmThread: (name: string, before?: number) =>
     linesInTime((wait) =>
       request<{ name: string; friends: boolean; lines: DmLine[]; shield?: DmShield; keys?: DmKeys }>(
@@ -1046,7 +1046,8 @@ export const api = {
   endDmCall: (name: string, id: string) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/call/end`, { id }, { report: false }),
   searchDm: (name: string, q: string) =>
     linesInTime((wait) => request<{ lines: DmLine[] }>('GET', `/api/dm/${encodeURIComponent(name)}/search?q=${encodeURIComponent(q)}`, undefined, wait)),
-  notifications: (timeoutMs?: number) => request<{ settings: NotifySettings; items: Notification[] }>('GET', '/api/notifications', undefined, { timeoutMs }),
+  notifications: (timeoutMs?: number, again = false) =>
+    request<{ settings: NotifySettings; items: Notification[] }>('GET', '/api/notifications', undefined, { timeoutMs, report: !again }),
   readNotifications: (id: number) => request<null>('PUT', '/api/notifications/read', { id }),
   dismissNotification: (id: number) => request<null>('DELETE', `/api/notifications/${id}`),
   saveNotifySettings: (settings: NotifySettings, timeoutMs?: number) => request<NotifySettings>('PUT', '/api/notifications/settings', settings, { timeoutMs }),
@@ -1068,7 +1069,7 @@ export const api = {
     uploadWithProgress<{ id: number; type: string; src: string }>('PUT', `/api/users/${encodeURIComponent(name)}/about-file?type=${type}`, file, onProgress),
   saveAvatar: (name: string, jpeg: Blob, onProgress?: Progress) =>
     uploadWithProgress<{ name: string; avatar: number }>('PUT', `/api/users/${name}/avatar`, jpeg, onProgress),
-  avatarInUse: (name: string) => request<AvatarInUse>('GET', `/api/users/${name}/avatar/use`),
+  avatarInUse: (name: string, timeoutMs?: number, again = false) => request<AvatarInUse>('GET', `/api/users/${name}/avatar/use`, undefined, { timeoutMs, report: !again }),
   useAvatar: (name: string, pick: AvatarPick) => request<AvatarInUse>('PUT', `/api/users/${name}/avatar/use`, { use: pick }),
   saveSocials: (name: string, socials: Socials) => request<{ name: string; socials: Socials }>('PUT', `/api/users/${name}/socials`, socials),
   setPresence: (name: string, status: PresenceChoice) => request<{ status: PresenceChoice; presence: Presence }>('PUT', `/api/users/${name}/presence`, { status }),
