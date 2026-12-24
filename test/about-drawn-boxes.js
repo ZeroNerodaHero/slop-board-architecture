@@ -175,6 +175,14 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
     }
     return body.filter((b) => !blocks.some((was) => was.id === b.id));
   };
+  at.undone = async (when, times = 1) => {
+    for (let i = 0; i < times; i += 1) {
+      const before = api.saves.length;
+      await page.locator('#about-undo').click();
+      await until(() => api.saves.length > before, `${when}: the undo is saved`);
+    }
+    await at.saved(when);
+  };
   at.unsaved = async (when) => {
     await at.quiet();
     expect(api.saves.length === 0, `${when}: saved ${api.saves.length} times with nothing changed`);
@@ -724,8 +732,7 @@ const CASES = {
           expect(small.every((b) => b.w > 1), 'a block became one column wide');
           await at.pressed('normal');
           await at.whole('after small and normal');
-          for (let i = 0; i < 2; i += 1) await at.page.locator('#about-undo').click();
-          await at.saved('after two undos');
+          await at.undone('after two undos', 2);
         }
       }
     ]))
@@ -778,8 +785,7 @@ const CASES = {
           sameFromEveryWindow(at, 'a full page', small);
           expect(small.every((b) => b.row + b.h - 1 <= 80 && b.col + b.w - 1 <= 8), 'a block hangs over the end of the page');
           expect((await at.still()).length === FULL_PAGE.length, 'a block is not drawn');
-          await at.page.locator('#about-undo').click();
-          await at.saved('after undo');
+          await at.undone('after undo');
         }
       }
     ])
