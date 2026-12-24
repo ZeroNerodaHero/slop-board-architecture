@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{Container, Sample};
+use crate::agent::{Container, Disk, Sample};
 use crate::monitor::human;
 
 const API: &str = "api";
@@ -14,6 +14,9 @@ const START_GRACE: TimeDelta = TimeDelta::seconds(90);
 const LOOP_AFTER: TimeDelta = TimeDelta::seconds(180);
 const NEVER_STARTED_AFTER: TimeDelta = TimeDelta::minutes(10);
 const CLOCK_MOVED_BACK: TimeDelta = TimeDelta::hours(2);
+const DISK_FULL: f64 = 90.0;
+const DISK_ROOM: f64 = 85.0;
+const DISK_OLD_AFTER: TimeDelta = TimeDelta::minutes(5);
 const STORAGE_WHY: &str = "pictures and uploads fail";
 const LOOP_WHY: &str = "it keeps restarting";
 const UNWELL_WHY: &str = "it runs but fails its health check";
@@ -44,8 +47,14 @@ impl Seen {
     }
 }
 
+struct DiskUse {
+    mount: String,
+    percent: f64,
+}
+
 pub(crate) struct Look {
     at: DateTime<Utc>,
+    disk: Option<DiskUse>,
     services: BTreeMap<String, Seen>,
 }
 
@@ -111,17 +120,18 @@ impl Watch {
         self.why = why.chars().take(WHY_CHARS).collect();
     }
 
+    fn turned(&mut self, in_a_row: u32) -> Option<bool> {
+        let turned = if self.down { self.good >= in_a_row } else { self.failures >= in_a_row };
+        self.down ^= turned;
+        turned.then_some(self.down)
+    }
+
     fn settle(&mut self, who: &str, in_a_row: u32) -> Option<Said> {
-        if !self.down && self.failures >= in_a_row {
-            self.down = true;
+        if self.turned(in_a_row)? {
             return Some(("service-down", format!("{who} DOWN: {}", self.why)));
         }
-        if self.down && self.good >= in_a_row {
-            self.down = false;
-            let secs = self.back.zip(self.since).map(|(back, since)| (back - since).num_seconds().max(0) as u64).unwrap_or(0);
-            return Some(("service-up", format!("{who} UP after {}", human(secs))));
-        }
-        None
+        let secs = self.back.zip(self.since).map(|(back, since)| (back - since).num_seconds().max(0) as u64).unwrap_or(0);
+        Some(("service-up", format!("{who} UP after {}", human(secs))))
     }
 }
 
@@ -165,6 +175,14 @@ fn look_at(name: &str, c: &Container, at: DateTime<Utc>) -> Seen {
     Seen::Failed(run.error.clone().unwrap_or_else(|| "no answer".into()))
 }
 
+fn fullest(disks: &[Disk]) -> Option<DiskUse> {
+    let used = |d: &Disk| {
+        let usable = d.used as f64 + d.avail as f64;
+        (usable > 0.0).then(|| DiskUse { mount: d.mount.chars().take(WHY_CHARS).collect(), percent: d.used as f64 * 100.0 / usable })
+    };
+    disks.iter().filter_map(used).max_by(|a, b| a.percent.total_cmp(&b.percent))
+}
+
 pub(crate) fn looks(samples: &[Sample]) -> Vec<Look> {
     let mut out: Vec<Look> = samples
         .iter()
@@ -183,7 +201,7 @@ pub(crate) fn looks(samples: &[Sample]) -> Vec<Look> {
                     }
                 }
             }
-            Look { at: s.at, services }
+            Look { at: s.at, disk: fullest(&s.host.disk), services }
         })
         .collect();
     out.sort_by_key(|l| l.at);
@@ -206,12 +224,12 @@ pub(crate) fn services(watches: &mut BTreeMap<String, Watch>, name: &str, looks:
 
 pub(crate) fn without_apis(looks: &[Look]) -> Vec<Look> {
     let others = |l: &Look| l.services.iter().filter(|(name, _)| !instance_of(API, name)).map(|(name, seen)| (name.clone(), seen.clone())).collect();
-    looks.iter().map(|l| Look { at: l.at, services: others(l) }).collect()
+    looks.iter().map(|l| Look { at: l.at, disk: None, services: others(l) }).collect()
 }
 
 pub(crate) fn without_unwell(looks: &[Look], until: DateTime<Utc>) -> Vec<Look> {
     let others = |l: &Look| l.services.iter().filter(|(_, seen)| l.at > until || !matches!(seen, Seen::Unwell(_))).map(|(name, seen)| (name.clone(), seen.clone())).collect();
-    looks.iter().map(|l| Look { at: l.at, services: others(l) }).collect()
+    looks.iter().map(|l| Look { at: l.at, disk: None, services: others(l) }).collect()
 }
 
 pub(crate) fn box_away(watches: &mut BTreeMap<String, Watch>, looks: &[Look]) {
@@ -232,10 +250,25 @@ pub(crate) fn storage(watch: &mut Watch, name: &str, answer: Option<bool>, now: 
     watch.settle(&format!("{name} storage"), in_a_row)
 }
 
+pub(crate) fn disk(watch: &mut Watch, name: &str, looks: &[Look], now: DateTime<Utc>, in_a_row: u32) -> Option<Said> {
+    for look in looks {
+        let seen = match &look.disk {
+            Some(d) if now - look.at > DISK_OLD_AFTER || (DISK_ROOM..DISK_FULL).contains(&d.percent) => Seen::Unsettled,
+            Some(d) if d.percent >= DISK_FULL => Seen::Failed(String::new()),
+            Some(_) => Seen::Ok,
+            None => Seen::Unknown,
+        };
+        watch.see(look.at, &seen);
+    }
+    let DiskUse { mount, percent } = looks.iter().rev().find_map(|l| l.disk.as_ref())?;
+    let used = format!("{}% of {mount} used", percent.floor());
+    Some(if watch.turned(in_a_row)? { ("service-down", format!("{name} disk NEARLY FULL: {used}")) } else { ("service-up", format!("{name} disk has room again: {used}")) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::{ApiHealth, ApiRun};
+    use crate::agent::{ApiHealth, ApiRun, Host};
 
     fn at(secs: i64) -> DateTime<Utc> {
         DateTime::from_timestamp(1_800_000_000 + secs, 0).unwrap()
@@ -634,5 +667,53 @@ mod tests {
         let mut w = BTreeMap::new();
         assert!(feed(&mut w, &(0..20).map(|i| sample(i * 15, vec![stopped("api-2")])).collect::<Vec<_>>()).is_empty());
         assert!(w.is_empty());
+    }
+
+    fn disk(secs: i64, full: u64) -> Sample {
+        let (total, reserved) = (1_000_000_000_000, 50_000_000_000);
+        let used = (total - reserved) / 1000 * full;
+        let host = Host { disk: vec![Disk { mount: "/home/docker".into(), used, total, avail: total - reserved - used }], ..Default::default() };
+        Sample { host, ..sample(secs, vec![]) }
+    }
+
+    fn feed_disk(w: &mut Watch, samples: &[Sample]) -> Vec<(i64, &'static str, String)> {
+        samples.iter().filter_map(|s| super::disk(w, "pc1", &looks(std::slice::from_ref(s)), s.at, 3).map(|(kind, text)| ((s.at - at(0)).num_seconds(), kind, text))).collect()
+    }
+
+    #[test]
+    fn a_disk_over_90_percent_is_told_once_and_once_when_it_is_under_85() {
+        let mut w = Watch::default();
+        let levels = [(0..4, 899), (4..6, 950), (6..7, 899), (7..12, 903), (12..20, 899), (20..30, 851), (30..32, 849), (32..33, 851), (33..40, 849), (40..60, 899)];
+        let samples: Vec<Sample> = levels.into_iter().flat_map(|(ticks, full)| ticks.map(move |i| disk(i * 15, full))).collect();
+        assert_eq!(
+            feed_disk(&mut w, &samples),
+            vec![(135, "service-down", "pc1 disk NEARLY FULL: 90% of /home/docker used".to_owned()), (525, "service-up", "pc1 disk has room again: 84% of /home/docker used".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_missing_or_old_disk_reading_is_neither_full_nor_fine() {
+        let unread = |secs: i64| sample(secs, vec![]);
+        let odd = |secs: i64| Sample { host: Host { disk: vec![Disk::default()], ..Default::default() }, ..sample(secs, vec![]) };
+        let mut w = Watch::default();
+        assert!(feed_disk(&mut w, &[disk(0, 950), disk(15, 950), unread(30), disk(45, 950), disk(60, 950), odd(75), disk(90, 950), disk(105, 950)]).is_empty(), "a gap starts the count over");
+        let late: Vec<Look> = looks(&(8..60).map(|i| disk(i * 15, 950)).collect::<Vec<_>>());
+        assert_eq!(super::disk(&mut w, "pc1", &late, at(3600), 3), None, "an hour old says nothing");
+        assert_eq!(feed_disk(&mut w, &(240..260).map(|i| disk(i * 15, 950)).collect::<Vec<_>>()).len(), 1);
+        assert!(feed_disk(&mut w, &(260..500).map(|i| if i % 2 == 0 { unread(i * 15) } else { odd(i * 15) }).collect::<Vec<_>>()).is_empty(), "no reading is not room again");
+        let late: Vec<Look> = looks(&(500..510).map(|i| disk(i * 15, 100)).collect::<Vec<_>>());
+        assert_eq!(super::disk(&mut w, "pc1", &late, at(9000), 3), None, "nor is an old one");
+        assert_eq!(feed_disk(&mut w, &(600..610).map(|i| disk(i * 15, 100)).collect::<Vec<_>>()).len(), 1);
+    }
+
+    #[test]
+    fn the_fullest_disk_counts_and_root_s_reserve_is_not_room() {
+        let gb = |mount: &str, used: u64, total: u64, avail: u64| Disk { mount: mount.into(), used, total, avail };
+        let use_of = |disks: &[Disk]| fullest(disks).map(|d| (d.mount, d.percent.floor() as u64));
+        assert_eq!(use_of(&[]), None);
+        assert_eq!(use_of(&[gb("/", 0, 0, 0)]), None);
+        assert_eq!(use_of(&[gb("/", 40, 100, 60), gb("/home", 86, 100, 9)]), Some(("/home".into(), 90)));
+        assert_eq!(use_of(&[gb("/", 100, 100, 0)]), Some(("/".into(), 100)));
+        assert_eq!(use_of(&[gb("/", u64::MAX, u64::MAX, u64::MAX)]), Some(("/".into(), 50)));
     }
 }

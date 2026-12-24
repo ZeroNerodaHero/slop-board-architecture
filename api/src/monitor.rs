@@ -238,6 +238,7 @@ struct TargetState {
     errors_at: Option<DateTime<Utc>>,
     errors_from: Option<String>,
     storage: crate::monitor_checks::Watch,
+    disk: crate::monitor_checks::Watch,
     services: BTreeMap<String, crate::monitor_checks::Watch>,
     api_starts: Starts,
     agent_starts: Starts,
@@ -1637,17 +1638,20 @@ async fn service_alerts(app: &App, name: &str, looks: &[crate::monitor_checks::L
         .map(|t| if t.status == Status::Down || going_down(t) { DateTime::<Utc>::MAX_UTC } else { t.since.unwrap_or(started) })
         .fold(started, DateTime::max);
     let Some(t) = store.targets.iter_mut().find(|t| t.name == name) else { return vec![] };
+    let mut said = vec![];
+    if t.status != Status::Off {
+        said.extend(crate::monitor_checks::disk(&mut t.disk, name, looks, Utc::now(), app.cfg.down_after));
+    }
     if t.status != Status::Up {
         crate::monitor_checks::box_away(&mut t.services, looks);
-        return vec![];
-    }
-    let looks = &crate::monitor_checks::without_unwell(looks, told_until);
-    let box_going_down = going_down(t);
-    let said = if box_going_down {
-        crate::monitor_checks::services(&mut t.services, name, &crate::monitor_checks::without_apis(looks), app.cfg.down_after)
     } else {
-        crate::monitor_checks::services(&mut t.services, name, looks, app.cfg.down_after)
-    };
+        let looks = &crate::monitor_checks::without_unwell(looks, told_until);
+        said.extend(if going_down(t) {
+            crate::monitor_checks::services(&mut t.services, name, &crate::monitor_checks::without_apis(looks), app.cfg.down_after)
+        } else {
+            crate::monitor_checks::services(&mut t.services, name, looks, app.cfg.down_after)
+        });
+    }
     let mut alerts = vec![];
     for (kind, text) in said {
         push_event(t, Utc::now(), kind, text.clone());
@@ -8709,6 +8713,44 @@ mod tests {
         assert_eq!(say_samples(&again, hour(720, "running")).await, vec!["prod api-2 UP after 2h 00m"]);
         assert_eq!(event_lines(&again).await, vec![down, ("service-up".to_owned(), "prod api-2 UP after 2h 00m".to_owned())]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn disk_at(t: DateTime<Utc>, percent: u64) -> Sample {
+        let disk = crate::agent::Disk { mount: "/home/docker".into(), used: 8_330_000_000 * percent, total: 833_000_000_000, avail: 8_330_000_000 * (100 - percent) };
+        Sample { at: t, host: crate::agent::Host { disk: vec![disk], ..Default::default() }, ..Default::default() }
+    }
+
+    #[tokio::test]
+    async fn a_nearly_full_disk_is_one_alert_and_one_line_and_so_is_its_return() {
+        let (app, dir) = watching("full-disk", vec![tgt("prod", "http://127.0.0.1:9")]);
+        set(&app, 0, Status::Up, 0, None).await;
+        let t0 = Utc::now();
+        let run = |ticks: std::ops::Range<i32>, percent: u64| ticks.map(move |i| disk_at(t0 + TimeDelta::seconds(15) * i, percent)).collect::<Vec<_>>();
+        assert!(say_each(&app, "prod", run(0..8, 60)).await.is_empty() && event_lines(&app).await.is_empty());
+        assert_eq!(say_each(&app, "prod", run(8..48, 95)).await, vec!["prod disk NEARLY FULL: 95% of /home/docker used"]);
+        let full = ("service-down".to_owned(), "prod disk NEARLY FULL: 95% of /home/docker used".to_owned());
+        assert_eq!(event_lines(&app).await, vec![full.clone()]);
+        assert_eq!(app.store.lock().await.targets[0].status, Status::Up, "a full disk never makes the box down");
+        let again = App { store: Arc::new(Mutex::new(load(&dir).await)), ..app };
+        assert!(say_each(&again, "prod", run(48..60, 95)).await.is_empty(), "a restarted stats has said so already");
+        assert_eq!(say_each(&again, "prod", run(60..70, 60)).await, vec!["prod disk has room again: 60% of /home/docker used"]);
+        assert_eq!(event_lines(&again).await, vec![full, ("service-up".to_owned(), "prod disk has room again: 60% of /home/docker used".to_owned())]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_full_disk_is_told_while_the_box_is_down_and_never_for_one_switched_off() {
+        for (status, lines) in [(Status::Down, 1), (Status::Unknown, 1), (Status::Off, 0)] {
+            let (app, dir) = watching("full-disk-down", vec![tgt("prod", "http://127.0.0.1:9")]);
+            set(&app, 0, status, 3, None).await;
+            let t0 = Utc::now();
+            let said = say_batch(&app, "prod", (0..8).map(|i| disk_at(t0 + TimeDelta::seconds(15) * i, 100)).collect()).await;
+            assert_eq!((said.len(), event_lines(&app).await.len()), (lines, lines), "{status:?}: {said:?}");
+            let Json(v) = state(State(app.clone())).await;
+            assert!(v["targets"][0].get("disk").is_none());
+            assert_eq!(monitor_health(State(app.clone()), axum::http::HeaderMap::new()).await.0["ok"], true, "a full disk never fails health");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     const ALL_APIS: &[&str] = &["api", "api-2", "api-3"];
