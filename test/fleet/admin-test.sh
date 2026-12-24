@@ -138,12 +138,34 @@ PY
 python3 "$D/rolls.py" 14430 "$TARGETS_TOKEN" "$D/rolls.log" &
 PIDS+=("$!")
 sleep 0.5
-monitor "$D/mon-rolls" 14423 TARGETS_TOKEN="$TARGETS_TOKEN" TARGETS_URL="http://127.0.0.1:14430/stats-targets"
+mkdir -p "$D/mon-rolls"
+GITHUB_SECRET="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+STATS_COOKIE="$(python3 - "$D/mon-rolls/stats-github.json" "$GITHUB_SECRET" <<'PY'
+import hashlib, hmac, json, os, secrets, sys, time
+path, secret = sys.argv[1], sys.argv[2]
+def mac(key, *parts):
+    m = hmac.new(key, digestmod=hashlib.sha256)
+    for p in parts:
+        m.update(len(p).to_bytes(8, "big") + p)
+    return m.digest()
+token = secrets.token_hex(32)
+who = hashlib.sha256(token.encode()).digest()
+now = int(time.time())
+until = now + 3600
+n = lambda v: v.to_bytes(8, "big")
+proof = mac(mac(secret.encode(), b"stats-gh-grant-key"), b"stats-gh-grant", who, n(1), b"t", b"", b"", n(until), n(now)).hex()
+grant = {"id": 1, "login": "t", "avatar_url": "", "session": None, "until": until, "renewed": now, "proof": proof}
+with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+    json.dump({"v": 1, "sessions": {who.hex(): grant}}, f)
+print(f"__Host-stats_gh={token}")
+PY
+)"
+monitor "$D/mon-rolls" 14423 TARGETS_TOKEN="$TARGETS_TOKEN" TARGETS_URL="http://127.0.0.1:14430/stats-targets" \
+  STATS_GITHUB_CLIENT_ID=t STATS_GITHUB_CLIENT_SECRET="$GITHUB_SECRET" STATS_GITHUB_ALLOWED_IDS=1
 for _ in $(seq 1 40); do grep -q '^/rolls token$' "$D/rolls.log" 2>/dev/null && break; sleep 0.25; done
 mcheck "the monitor asks fleet's /rolls beside /stats-targets, with its targets token" grep -q '^/rolls token$' "$D/rolls.log"
 mcheck "and never without it" bash -c "! grep -q 'no-token' '$D/rolls.log'"
-curl -s -m 5 -c "$D/jar" -H 'content-type: application/json' -d '{"user":"t","password":"t-t-t-t-t-t"}' "127.0.0.1:14423/api/monitor/login" >/dev/null
-curl -s -m 5 -b "$D/jar" "127.0.0.1:14423/api/monitor/machines" > "$D/machines.json"
+curl -s -m 5 -H "cookie: $STATS_COOKIE" "127.0.0.1:14423/api/monitor/machines" > "$D/machines.json"
 mcheck "the hub's card carries the roll: api 2/3 restarting, with when it moved" python3 - "$D/machines.json" <<'PY'
 import json, sys
 m = json.load(open(sys.argv[1]))["machines"]
