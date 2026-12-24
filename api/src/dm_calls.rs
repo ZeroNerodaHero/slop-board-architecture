@@ -542,7 +542,7 @@ async fn finish(s: &AppState, room: &str, id: &str, need: Option<Phase>, how: Ho
     let outcome = Outcome::of(&call, how, now_ms());
     let line = outcome.line();
     let kept = json!({ "outcome": outcome.what(), "secs": outcome.secs() });
-    let (who, read) = match accounts(&s.db, call.caller, call.callee).await {
+    let (who, read) = match crate::db_pool::follow_up(|| accounts(&s.db, call.caller, call.callee)).await {
         Ok(who) => (who, Ok(())),
         Err(e) => (None, Err(ApiError::from(e))),
     };

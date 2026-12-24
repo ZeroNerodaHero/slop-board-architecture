@@ -1003,7 +1003,7 @@ async fn update_role(
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     }
     set_role(&s.db, &group, id, &name, &color, perms, cooldown).await?;
-    let channels = kept_and_seen(&s.db, id, who.id, me.admin).await?;
+    let channels = crate::db_pool::follow_up(|| kept_and_seen(&s.db, id, who.id, me.admin)).await?;
     let role = role_json(id, &name, &color, perms, &channels, cooldown);
     groups::tell(&s, &group, "role", role_fact(id, &name, &color, perms, cooldown, false)).await;
     crate::voice::drop_unseeing(&s, &group, None).await;
@@ -1124,12 +1124,13 @@ async fn set_channel_roles(
     log::info!("{}: #{channel} in {group} is kept to {} role(s)", who.name, roles.len());
     crate::voice::drop_unseeing(&s, &group, Some(&channel)).await;
     if !changed.is_empty() {
-        let roles: Vec<(uuid::Uuid, String, String, i32, i32)> =
+        let roles: Vec<(uuid::Uuid, String, String, i32, i32)> = crate::db_pool::follow_up(|| {
             sqlx::query_as("SELECT id, name, color, perms, cooldown FROM roles WHERE group_name = $1 AND id = ANY($2) ORDER BY created_at, name")
                 .bind(&group)
                 .bind(&changed)
                 .fetch_all(&s.db)
-                .await?;
+        })
+        .await?;
         for (id, name, color, perms, cooldown) in roles {
             groups::tell(&s, &group, "role", role_fact(id, &name, &color, perms, cooldown, true)).await;
         }
@@ -1599,7 +1600,9 @@ async fn kick(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
     groups::tell_also(&s, &group, "left", json!({ "who": name, "by": "kick", "members": members }), to).await;
     crate::shield_groups::tell_rotate(&s, &group, "remove", rotate).await;
     crate::voice::drop_from_voice(&s, &group, user).await;
-    groups::delete_if_empty(&s, &group).await?;
+    if let Err(e) = crate::db_pool::follow_up(|| groups::delete_if_empty(&s, &group)).await {
+        log::warn!("{group}: not deleted if it is empty: {e}");
+    }
     log::info!("{}: kicked {name} from {group}", who.name);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1767,7 +1770,9 @@ async fn ban(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, b
         return Err(an_owner_stays());
     }
     crate::voice::drop_from_voice(&s, &group, user).await;
-    groups::delete_if_empty(&s, &group).await?;
+    if let Err(e) = crate::db_pool::follow_up(|| groups::delete_if_empty(&s, &group)).await {
+        log::warn!("{group}: not deleted if it is empty: {e}");
+    }
     log::info!("{}: banned {name} from {group}", who.name);
     Ok(StatusCode::NO_CONTENT)
 }

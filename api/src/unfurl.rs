@@ -437,8 +437,8 @@ async fn keep_line(s: &AppState, room: &str, id: &str, embed: &Embed) -> Result<
         return Ok(());
     }
     let mut r = s.redis.clone();
-    if crate::history::line_at(&s.db, &mut r, room, id).await?.is_none() {
-        sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(room).bind(id).execute(&s.db).await?;
+    if crate::db_pool::follow_up(|| async { crate::history::line_at(&s.db, &mut s.redis.clone(), room, id).await }).await?.is_none() {
+        crate::db_pool::follow_up(|| sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(room).bind(id).execute(&s.db)).await?;
         return Ok(());
     }
     crate::chat::publish_embed(&mut r, room, id, Some(embed)).await?;

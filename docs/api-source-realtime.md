@@ -354,7 +354,8 @@ document says `false` for it. The settings tab's switches, and the json of the a
 `struct Made`: What one write made: a row per login reached, and when. The fact carries all of it.
 
 `async fn clip`: Every login's rows past the newest KEEP go. One statement for any number of logins. A row
-another write holds is skipped, and goes with the next write.
+another write holds is skipped, and goes with the next write. A trim that fails is only logged: the
+notification is stored by then, and is still told live.
 
 `async fn tell`: The fact, once per write: the gateway pushes a frame per login named in `to`. The redis
 handle, not the api's state: the chat process writes a kind of its own (`channel_line`).
@@ -443,6 +444,8 @@ whoever sees the channel (`groups::tell_channel`).
 carries them (`pins`), so the header's count and the lines' marks need no request.
 
 `type PinRow`: line, speaker_id, pinned_by (their name now), pinned_at (unix ms)
+
+`async fn sealed_of`: The pinned lines that are sealed, read by id. `pin` asks again when it is cut, the list shows the rest.
 
 `async fn pins_json`: The lines as kept, faced as they are now (`with_faces`), each with who pinned it and when.
 

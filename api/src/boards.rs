@@ -2250,7 +2250,7 @@ async fn filters_put(State(s): State<AppState>, Me(me): Me, body: Result<Json<Fi
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(private_json(StatusCode::OK, filters_of(&s, me.id).await?, None))
+    Ok(private_json(StatusCode::OK, crate::db_pool::follow_up(|| filters_of(&s, me.id)).await?, None))
 }
 
 fn clean_word(word: &str) -> Option<String> {

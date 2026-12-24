@@ -253,7 +253,7 @@ pub(crate) struct SignedIn {
 }
 
 pub(crate) async fn sign_in(s: &AppState, headers: &HeaderMap, account: &Account) -> Result<SignedIn, sqlx::Error> {
-    let token = open_login(&s.db, account).await?;
+    let token = crate::db_pool::follow_up(|| open_login(&s.db, account)).await?;
     Ok(signed_in(s, headers, account, &token).await)
 }
 
@@ -1035,6 +1035,42 @@ pub(crate) mod tests {
             .expect("the hold");
         let pid = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *tx).await.expect("a pid");
         (tx, pid)
+    }
+
+    pub(crate) async fn hold_rows(pool: &PgPool, name: &str, step: &str, when: &str) -> sqlx::Transaction<'static, sqlx::Postgres> {
+        let key = rand::random::<i64>();
+        sqlx::raw_sql(&format!(
+            "CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock({key}); RETURN COALESCE(NEW, OLD); END $$;
+             CREATE TRIGGER {name} BEFORE {step} FOR EACH ROW WHEN ({when}) EXECUTE FUNCTION {name}()"
+        ))
+        .execute(pool)
+        .await
+        .expect("a held row");
+        let mut tx = pool.begin().await.expect("a holder");
+        sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(key).execute(&mut *tx).await.expect("the lock");
+        tx
+    }
+
+    pub(crate) async fn let_go_after_a_cut(held: sqlx::Transaction<'static, sqlx::Postgres>) {
+        tokio::time::sleep(crate::db_pool::LONGEST_STATEMENT + std::time::Duration::from_secs(1)).await;
+        held.rollback().await.expect("let go");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_signup_whose_first_login_is_cut_still_signs_in_once() {
+        let pool = test_db().await;
+        let name = format!("scut{}", std::process::id());
+        let s = crate::test_state(crate::connect_postgres(&std::env::var("TEST_DATABASE_URL").unwrap(), true).await, crate::shield::Config::from_vars(|_| None)).await;
+        let held = hold_rows(&pool, &name, "INSERT ON logins", &format!("NEW.name = '{name}'")).await;
+        let body = Credentials { name: name.clone(), password: "long-enough-1!".into(), turnstile_token: None };
+        let (done, ()) = tokio::join!(signup(State(s), HeaderMap::new(), Ok(Json(body))), let_go_after_a_cut(held));
+        let logins: i64 = sqlx::query_scalar("SELECT count(*) FROM logins WHERE name = $1").bind(&name).fetch_one(&pool).await.unwrap();
+        let accounts = rows_named(&pool, &name).await;
+        sqlx::query(&format!("DROP FUNCTION {name} CASCADE")).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
+        assert_eq!(done.map(|r| r.status()).map_err(|e| e.message().to_owned()), Ok(StatusCode::CREATED));
+        assert_eq!((accounts, logins), (1, 1));
     }
 
     pub(crate) async fn until_waiting_on(pool: &PgPool, pid: i32) {

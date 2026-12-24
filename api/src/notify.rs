@@ -116,8 +116,8 @@ struct Made {
     sealed: bool,
 }
 
-async fn clip(db: &PgPool, users: &[Uuid]) -> Result<(), sqlx::Error> {
-    sqlx::query(
+async fn clip(db: &PgPool, users: &[Uuid]) {
+    let clipped = sqlx::query(
         "DELETE FROM notifications WHERE id IN (
             SELECT id FROM notifications WHERE id IN (
                 SELECT id FROM (
@@ -130,8 +130,10 @@ async fn clip(db: &PgPool, users: &[Uuid]) -> Result<(), sqlx::Error> {
     .bind(users)
     .bind(KEEP)
     .execute(db)
-    .await?;
-    Ok(())
+    .await;
+    if let Err(e) = clipped {
+        log::warn!("notify: old rows stay for now: {e}");
+    }
 }
 
 async fn tell(redis: &Redis, kind: Kind, actor: &Actor, made: &Made) {
@@ -181,7 +183,7 @@ async fn follow_row(s: &AppState, followed: Uuid, followed_name: &str, follower:
     .fetch_optional(&s.db)
     .await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
-    clip(&s.db, &[followed]).await?;
+    clip(&s.db, &[followed]).await;
     let made = Made { to: HashMap::from([(followed_name.to_owned(), id)]), at_ms, text: String::new(), channel: None, sealed: false };
     tell(&s.redis, Kind::Follow, &actor, &made).await;
     Ok(())
@@ -209,7 +211,7 @@ async fn friend_ask_row(s: &AppState, to: Uuid, request: Uuid, from: Uuid) -> Re
     .fetch_optional(&s.db)
     .await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
-    clip(&s.db, &[to]).await?;
+    clip(&s.db, &[to]).await;
     let made = Made { to: HashMap::from([(target.name, id)]), at_ms, text, channel: None, sealed: false };
     tell(&s.redis, Kind::FriendAsk, &actor, &made).await;
     Ok(())
@@ -251,7 +253,7 @@ async fn shield_row(s: &AppState, me: &Account, text: &str) -> Result<(), ApiErr
     .fetch_optional(&s.db)
     .await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
-    clip(&s.db, &[me.id]).await?;
+    clip(&s.db, &[me.id]).await;
     let made = Made { to: HashMap::from([(me.name.clone(), id)]), at_ms, text: words, channel: None, sealed: false };
     tell(&s.redis, Kind::Shield, &actor, &made).await;
     Ok(())
@@ -300,7 +302,7 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str, sealed: 
     .await?;
     tx.commit().await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
-    clip(&s.db, &[to.id]).await?;
+    clip(&s.db, &[to.id]).await;
     let made = Made { to: HashMap::from([(to.name.clone(), id)]), at_ms, text: words, channel: None, sealed };
     tell(&s.redis, Kind::Dm, &actor, &made).await;
     Ok(())
@@ -409,7 +411,7 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, acto
         return Ok(());
     }
     let users: Vec<Uuid> = rows.iter().map(|r| r.2).collect();
-    clip(db, &users).await?;
+    clip(db, &users).await;
     let made = Made {
         to: rows.iter().map(|(id, login, _, _)| (login.clone(), *id)).collect(),
         at_ms: rows.first().map_or_else(presence::now_ms, |r| r.3),
@@ -528,7 +530,7 @@ async fn mention_notes(db: &PgPool, redis: &Redis, (server, channel): (&str, &st
         return Ok(Vec::new());
     }
     let users: Vec<Uuid> = rows.iter().map(|r| r.2).collect();
-    clip(db, &users).await?;
+    clip(db, &users).await;
     let made = Made {
         to: rows.iter().map(|(id, login, _, _)| (login.clone(), *id)).collect(),
         at_ms: rows.first().map_or_else(presence::now_ms, |r| r.3),
@@ -1094,6 +1096,41 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn a_notification_is_told_live_even_when_the_trim_after_it_is_cut() {
+        use crate::auth::tests::{hold_rows, let_go_after_a_cut, row, test_db};
+        let pool = test_db().await;
+        let s = crate::test_state(crate::connect_postgres(&std::env::var("TEST_DATABASE_URL").unwrap(), true).await, crate::shield::Config::from_vars(|_| None)).await;
+        let run = format!("tcut{}", std::process::id());
+        let mut people = Vec::new();
+        for who in ["a", "b"] {
+            let name = format!("{run}-{who}");
+            people.push(Account { id: row(&pool, &name, Some("h")).await, name });
+        }
+        let (from, to) = (&people[0], &people[1]);
+        open_group(&pool, &run, &[from.id, to.id]).await;
+        sqlx::query("INSERT INTO notifications (user_id, kind, actor_id) SELECT $1, 'follow', $1 FROM generate_series(1, $2)").bind(to.id).bind(KEEP + 5).execute(&pool).await.unwrap();
+        let last: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut s.redis.clone(), presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+        let since = last.ids.first().map_or("0-0".to_owned(), |e| e.id.clone());
+        let held = hold_rows(&pool, &run, "DELETE ON notifications", &format!("OLD.kind = 'follow' AND OLD.user_id = '{}'", to.id)).await;
+        let (dm, chat, mention, ()) = tokio::join!(
+            dm_row(&s, to, from, "hi", false),
+            chat_rows(&s.db, &s.redis, &run, "general", from.id, "hi", &[], &[], false),
+            mention_notes(&s.db, &s.redis, (&run, "general"), from.id, "hi", std::slice::from_ref(&to.name), &[], false),
+            let_go_after_a_cut(held),
+        );
+        let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut s.redis.clone(), presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+        let mut told: Vec<String> = after.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some("notify") && e.get::<String>("actor") == Some(from.id.to_string())).filter_map(|e| e.get("kind")).collect();
+        told.sort();
+        sqlx::query(&format!("DROP FUNCTION {run} CASCADE")).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&run).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![from.id, to.id]).execute(&pool).await.unwrap();
+        assert_eq!(told, ["chat", "dm", "mention"]);
+        let words = |e: ApiError| e.message().to_owned();
+        assert_eq!((dm.map_err(words), chat.map_err(words), mention.map_err(words)), (Ok(()), Ok(()), Ok(vec![to.id])));
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn trimming_an_inbox_does_not_wait_for_a_row_someone_else_holds() {
         use crate::auth::tests::{row, test_db};
         let pool = test_db().await;
@@ -1108,10 +1145,10 @@ mod tests {
         let left = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM notifications WHERE user_id = ANY($1) GROUP BY user_id ORDER BY 1").bind(&ids).fetch_all(&pool);
         let mut held_open = pool.begin().await.unwrap();
         sqlx::query("SELECT 1 FROM notifications WHERE id = (SELECT min(id) FROM notifications WHERE user_id = $1) FOR UPDATE").bind(ids[0]).execute(&mut *held_open).await.unwrap();
-        let trimmed = tokio::time::timeout(std::time::Duration::from_secs(1), clip(&pool, &ids)).await.is_ok_and(|done| done.is_ok());
+        let trimmed = tokio::time::timeout(std::time::Duration::from_secs(1), clip(&pool, &ids)).await.is_ok();
         held_open.rollback().await.unwrap();
         let first = left().await.unwrap();
-        clip(&pool, &ids).await.unwrap();
+        clip(&pool, &ids).await;
         let second = left().await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&ids).execute(&pool).await.unwrap();
         assert!(trimmed);

@@ -723,7 +723,7 @@ async fn take_down(State(s): State<AppState>, Me(me): Me, Path(id): Path<String>
     }
     sqlx::query("INSERT INTO media_removed (id, kind, removed_by) VALUES ($1, 'shield', $2) ON CONFLICT (id) DO NOTHING").bind(id).bind(me.id).execute(&s.db).await?;
     sqlx::query("DELETE FROM shield_blobs WHERE id = $1").bind(id).execute(&s.db).await?;
-    sqlx::query("DELETE FROM shield_blobs_gone WHERE id = $1").bind(id).execute(&s.db).await?;
+    crate::db_pool::follow_up(|| sqlx::query("DELETE FROM shield_blobs_gone WHERE id = $1").bind(id).execute(&s.db)).await?;
     log::info!("{}: took down shield blob {id}", me.name);
     Ok(StatusCode::NO_CONTENT)
 }

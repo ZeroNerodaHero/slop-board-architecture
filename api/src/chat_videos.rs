@@ -275,9 +275,9 @@ async fn take_down(State(s): State<AppState>, Me(me): Me, Path(id): Path<String>
     };
     remove_without_poster(&s, &me, id, &mime, posted.as_deref()).await?;
     if let Some(poster) = poster {
-        let mime: Option<String> = sqlx::query_scalar("SELECT mime FROM chat_images WHERE id = $1").bind(poster).fetch_optional(&s.db).await?;
+        let mime: Option<String> = crate::db_pool::follow_up(|| sqlx::query_scalar("SELECT mime FROM chat_images WHERE id = $1").bind(poster).fetch_optional(&s.db)).await?;
         if let Some(mime) = mime {
-            chat_images::remove(&s, &me, poster, &mime).await?;
+            crate::db_pool::follow_up(|| chat_images::remove(&s, &me, poster, &mime)).await?;
         }
     }
     log::info!("{}: took down chat video {id}", me.name);

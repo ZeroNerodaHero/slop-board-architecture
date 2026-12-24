@@ -795,7 +795,7 @@ pub(crate) async fn refuse_public(db: &PgPool, group: &str, public: bool) -> Res
 }
 
 pub(crate) async fn tell_keepers(s: &AppState, group: &str, what: &str, data: Value, also: Option<&str>) {
-    let mut to = keepers_and_owners(&s.db, group).await.unwrap_or_default();
+    let mut to = crate::db_pool::follow_up(|| keepers_and_owners(&s.db, group)).await.unwrap_or_default();
     if let Some(also) = also {
         to.push(also.to_owned());
     }
@@ -1134,7 +1134,7 @@ async fn flip(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
     log::info!("{}: made {group} private ({} wraps)", me.name, body.wraps.len());
     groups::tell(&s, &group, "access", json!({ "public": false })).await;
     groups::tell(&s, &group, "shield", json!({ "shield_id": sid, "epoch": 1 })).await;
-    groups::tell(&s, &group, "keepers", json!({ "keepers": keeper_names(&s.db, &group).await? })).await;
+    groups::tell(&s, &group, "keepers", json!({ "keepers": crate::db_pool::follow_up(|| keeper_names(&s.db, &group)).await? })).await;
     Ok(no_store(StatusCode::CREATED, json!({ "shield_id": sid, "epoch": 1 })))
 }
 
@@ -1281,7 +1281,8 @@ async fn make_invite(State(s): State<AppState>, Path(group): Path<String>, Me(me
     .bind(body.expires_in_secs)
     .execute(&s.db)
     .await?;
-    let row: InviteRow = sqlx::query_as(&format!("SELECT {INVITE_COLUMNS} WHERE i.code = $1")).bind(&code).fetch_one(&s.db).await?;
+    let sql = format!("SELECT {INVITE_COLUMNS} WHERE i.code = $1");
+    let row: InviteRow = crate::db_pool::follow_up(|| sqlx::query_as(&sql).bind(&code).fetch_one(&s.db)).await?;
     log::info!("{}: made an invite to {group}", me.name);
     Ok(no_store(StatusCode::CREATED, invite_json(row)))
 }
@@ -1387,12 +1388,15 @@ async fn redeem(State(s): State<AppState>, Path(code): Path<String>, Me(me): Me,
         }
         Redeemed::Pending => {
             if !note.trim().is_empty() {
-                sqlx::query("UPDATE group_join_requests SET note = $3 WHERE group_name = $1 AND user_id = $2")
-                    .bind(&group)
-                    .bind(me.id)
-                    .bind(note.trim().chars().take(MAX_NOTE_CHARS).collect::<String>())
-                    .execute(&s.db)
-                    .await?;
+                let note: String = note.trim().chars().take(MAX_NOTE_CHARS).collect();
+                crate::db_pool::follow_up(|| {
+                    sqlx::query("UPDATE group_join_requests SET note = $3 WHERE group_name = $1 AND user_id = $2")
+                        .bind(&group)
+                        .bind(me.id)
+                        .bind(&note)
+                        .execute(&s.db)
+                })
+                .await?;
             }
             tell_keepers(&s, &group, "join_request", json!({ "name": me.name }), None).await;
             Ok(no_store(StatusCode::ACCEPTED, json!({ "pending": true, "group": group })))
@@ -1452,7 +1456,7 @@ async fn approve(State(s): State<AppState>, Path((group, name)): Path<(String, S
     let members = groups::member_count(&s.db, &group).await?;
     groups::tell_also(&s, &group, "joined", json!({ "who": name, "members": members }), std::slice::from_ref(&name)).await;
     if wrapped > 0 {
-        let epoch = shielded(&s.db, &group).await?.map_or(0, |g| g.epoch);
+        let epoch = crate::db_pool::follow_up(|| shielded(&s.db, &group)).await?.map_or(0, |g| g.epoch);
         groups::tell(&s, &group, "wrapped", json!({ "who": [name.clone()], "epoch": epoch })).await;
     } else {
         joined_with_keys(&s, &group, &name).await;
@@ -1652,7 +1656,8 @@ async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Acc
     let mid = check_group_env(&body.sealed, &place, &Author { id: me.id, kid: &kid, ed: &ed })?;
     let id = insert_sealed(&s.db, &at, me.id, &body.sealed, &mid, &blobs).await?;
     saved.keep(&json!(id)).await;
-    let line = sealed_lines_by_id(&s.db, Some(me.id), &at.server, &[id]).await?.into_iter().next().ok_or_else(|| err(StatusCode::NOT_FOUND, "no such line"))?;
+    let ids = [id];
+    let line = crate::db_pool::follow_up(|| sealed_lines_by_id(&s.db, Some(me.id), &at.server, &ids)).await?.into_iter().next().ok_or_else(|| err(StatusCode::NOT_FOUND, "no such line"))?;
     let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
     let told = crate::notify::mentioned_sealed(&s.db, &s.redis, (&at.server, &at.channel), me.id, &mentions, &admins).await;
     crate::notify::channel_line_sealed(&s.db, &s.redis, &at.server, &at.channel, me.id, &admins, &told).await;
@@ -1775,7 +1780,8 @@ async fn react_sealed(State(s): State<AppState>, Path((group, channel, id)): Pat
     }
     .rows_affected()
         > 0;
-    let line = sealed_lines_by_id(&s.db, Some(me.id), &at.server, &[id]).await?;
+    let ids = [id];
+    let line = crate::db_pool::follow_up(|| sealed_lines_by_id(&s.db, Some(me.id), &at.server, &ids)).await?;
     let reactions = line.first().map_or_else(|| json!([]), |l| l["reactions"].clone());
     if changed {
         groups::tell_channel(&s, &at.server, &at.channel, "sealed_react", json!({ "channel": at.channel, "id": format!("s{id}"), "emoji": emoji, "who": me.name, "on": body.on })).await;
@@ -2630,6 +2636,42 @@ mod tests {
             r.drop().await;
         }
 
+        fn envelope(sid: Uuid, cid: Uuid, by: &Who) -> Value {
+            let (mid, iv, ct) = (rand::random::<[u8; 16]>(), [6u8; 12], vec![7u8; MIN_CT]);
+            let mut msg = Vec::new();
+            enc(&mut msg, b"nodentity/shield/v1/sig");
+            msg.extend_from_slice(&group_header(sid, cid, 1, by.id, &mid, 1, &by.kid, &iv));
+            enc(&mut msg, &Sha256::digest(&ct));
+            json!({
+                "v": 1, "t": "group", "sid": sid.to_string(), "cid": cid.to_string(), "epoch": 1, "from": by.id.to_string(), "mid": B64U.encode(mid), "ts": 1,
+                "skid": B64U.encode(by.kid), "iv": B64U.encode(iv), "ct": B64U.encode(&ct), "sig": B64U.encode(by.sk.sign(&msg).to_bytes()),
+            })
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_sealed_line_whose_reading_back_is_cut_is_answered_and_told() {
+            use crate::auth::tests::let_go_after_a_cut;
+            let r = room("c").await;
+            let sid = Uuid::from_u128(rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62));
+            flip_core(&r.pool, &r.group, r.owner.id, &r.flip_body(sid, &[&r.owner, &r.bob]), 500).await.unwrap();
+            let cid: Uuid = sqlx::query_scalar("INSERT INTO channels (server, name) VALUES ($1, 'talk') RETURNING uid").bind(&r.group).fetch_one(&r.pool).await.unwrap();
+            let limited = crate::connect_postgres(&std::env::var("TEST_DATABASE_URL").unwrap(), true).await;
+            let s = crate::test_state(limited, shield::Config::from_vars(|k| k.starts_with("SHIELD_").then(|| "1".to_owned()))).await;
+            let mut held = r.pool.begin().await.unwrap();
+            sqlx::query("LOCK TABLE sealed_line_reactions IN ACCESS EXCLUSIVE MODE").execute(&mut *held).await.unwrap();
+            let body: SealedBody = serde_json::from_value(json!({ "sealed": envelope(sid, cid, &r.owner) })).unwrap();
+            let post = send_sealed(State(s.clone()), Path((r.group.clone(), "talk".into())), Me(Some(r.account(0, &r.owner))), HeaderMap::new(), Ok(Json(body)));
+            let (sent, ()) = tokio::join!(post, let_go_after_a_cut(held));
+            let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM sealed_lines WHERE server = $1").bind(&r.group).fetch_one(&r.pool).await.unwrap();
+            let events: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut s.redis.clone(), crate::presence::EVENTS_KEY, "+", "-", 1000).await.unwrap();
+            let told = events.ids.iter().filter(|e| e.get::<String>("name").as_ref() == Some(&r.group) && e.get::<String>("what").as_deref() == Some("sealed")).count();
+            r.drop().await;
+            assert_eq!(kept, 1);
+            assert_eq!(sent.map(|r| r.status()).map_err(|e| e.status()), Ok(StatusCode::CREATED));
+            assert_eq!(told, 1);
+        }
+
         #[tokio::test]
         #[ignore]
         async fn send_again_a_sealed_line_in_a_new_envelope_is_one_line() {
@@ -2638,17 +2680,7 @@ mod tests {
             flip_core(&r.pool, &r.group, r.owner.id, &r.flip_body(sid, &[&r.owner, &r.bob]), 500).await.unwrap();
             let cid: Uuid = sqlx::query_scalar("INSERT INTO channels (server, name) VALUES ($1, 'talk') RETURNING uid").bind(&r.group).fetch_one(&r.pool).await.unwrap();
             let s = crate::test_state(r.pool.clone(), shield::Config::from_vars(|k| k.starts_with("SHIELD_").then(|| "1".to_owned()))).await;
-            let envelope = |by: &Who| {
-                let (mid, iv, ct) = (rand::random::<[u8; 16]>(), [6u8; 12], vec![7u8; MIN_CT]);
-                let mut msg = Vec::new();
-                enc(&mut msg, b"nodentity/shield/v1/sig");
-                msg.extend_from_slice(&group_header(sid, cid, 1, by.id, &mid, 1, &by.kid, &iv));
-                enc(&mut msg, &Sha256::digest(&ct));
-                json!({
-                    "v": 1, "t": "group", "sid": sid.to_string(), "cid": cid.to_string(), "epoch": 1, "from": by.id.to_string(), "mid": B64U.encode(mid), "ts": 1,
-                    "skid": B64U.encode(by.kid), "iv": B64U.encode(iv), "ct": B64U.encode(&ct), "sig": B64U.encode(by.sk.sign(&msg).to_bytes()),
-                })
-            };
+            let envelope = |by: &Who| envelope(sid, cid, by);
             let key = Uuid::from_u128(rand::random()).to_string();
             let mut said = Vec::new();
             for (i, by, key) in [(0, &r.owner, Some(&key)), (0, &r.owner, Some(&key)), (1, &r.bob, Some(&key)), (1, &r.bob, None)] {
