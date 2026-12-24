@@ -25,10 +25,11 @@ async function openCached(cache: CryptoKey, row: Sealed): Promise<Cached | null>
   }
 }
 
-export async function cachePut(cache: CryptoKey, place: string, entry: Cached): Promise<void> {
+export async function cachePut(cache: CryptoKey, place: string, entry: Cached, still = () => true): Promise<void> {
   const k = keyOf(place, entry.id);
   const iv = random(12);
   const ct = await gcmSeal(cache, iv, utf8(JSON.stringify(entry)), aad(k));
+  if (!still()) return;
   await put('cache', k, { k, iv, ct } satisfies Sealed);
 }
 

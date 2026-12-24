@@ -328,6 +328,7 @@ export async function send(group: string, channel: string, text: string, reply: 
   if (!cid) return 'update the app to chat here';
   if (taken.pictures.some((p) => !p.sealed) || (taken.video && !taken.video.sealed) || (taken.voice && !taken.voice.sealed)) return NO_MEDIA;
   const account = store.get(accountAtom);
+  const same = () => store.get(accountAtom) === account;
   const words = encodeEmotes(text, group);
   if ([...plainEmotes(words)].length > SEALED_CHARS) return 'too long';
   const images = taken.pictures.map((p) => p.sealed as MediaRef);
@@ -361,9 +362,9 @@ export async function send(group: string, channel: string, text: string, reply: 
       if (!isSealedLine(answer)) return null;
       const line = lineOf(answer);
       const cache = shieldCacheKey();
-      if (cache) await cachePut(cache, placeOf(o.sid), { id: rowOf(line.id), from: signer.userId, at: line.at, mid: midOf(answer.sealed) ?? wire.mid, inner }).catch(() => undefined);
+      if (cache) await cachePut(cache, placeOf(o.sid), { id: rowOf(line.id), from: signer.userId, at: line.at, mid: midOf(answer.sealed) ?? wire.mid, inner }, same).catch(() => undefined);
       const shown = await shownOf(group, o.sid, line, inner, signer.userId);
-      if (store.get(accountAtom) === account) serverChat(group).addSealed(channel, { ...line, ...unlessLocked(shown) });
+      if (same()) serverChat(group).addSealed(channel, { ...line, ...unlessLocked(shown) });
       return null;
     } catch (err) {
       if (!(err instanceof ApiError) || err.status !== 409 || isWriterChanged(err.data)) return messageOf(err);
