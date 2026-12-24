@@ -332,7 +332,7 @@ test('words typed while it sends are the only thing left after it lands', async 
   await close()
   answer(true)
   await wait(100)
-  assert.deepEqual(drafts(), [['', 'first and more']])
+  assert.deepEqual(drafts(), [['', 'and more']])
   assert.deepEqual(readDrafts()[0]?.media, [])
 })
 
@@ -363,9 +363,19 @@ test('coming back and typing more keeps the new words once it lands', async () =
   answer(true)
   await wait(100)
   assert.equal(live('thread-subject').value, '')
-  assert.equal(live('thread-text').value, 'first and more')
+  assert.equal(live('thread-text').value, 'and more')
   leave()
-  assert.deepEqual(drafts(), [['', 'first and more']])
+  assert.deepEqual(drafts(), [['', 'and more']])
+})
+
+test('a subject changed while the thread sends stays whole', async () => {
+  await fill()
+  await start()
+  type('thread-subject', 'hello there')
+  await close()
+  answer(true)
+  await wait(100)
+  assert.deepEqual(drafts(), [['hello there', '']])
 })
 
 test('a new thread started from an opened draft keeps that draft', async () => {
@@ -703,7 +713,7 @@ for (const where of ['its own box', 'another draft open', 'a closed box', 'a box
     await wait(100)
     if (where === 'a box opened again on it') assert.equal(hasVoice(), false)
     assert.equal(posted[0]?.audioId, 'voice-a')
-    assert.equal(words(id), 'first and more')
+    assert.equal(words(id), 'and more')
     assert.equal(keptClip(id), undefined)
     leave()
     assert.equal(keptClip(id), undefined)

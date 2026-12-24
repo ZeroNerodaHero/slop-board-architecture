@@ -74,7 +74,7 @@ const { createRoot } = await import('react-dom/client')
 const { ReplyComposer } = await import('../src/app/board/compose.tsx')
 const { clearStrandedNotice, readPostAs, strandedNotice, writePostAs } = await import('../src/app/board/post-as.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { dropDraft, findDraft, replyDraftId, saveDraft } = await import('../src/app/board/drafts.ts')
+const { dropDraft, findDraft, replyDraftId, saveDraft, updateDraft } = await import('../src/app/board/drafts.ts')
 const { forgetUploads } = await import('../src/app/board/upload-once.ts')
 const { letGoKeys } = await import('../src/app/board/send-key.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
@@ -82,7 +82,7 @@ const { store } = await import('../src/infra/store.ts')
 
 interface Probe {
   flash: { words: string } | null
-  field: (slot: object) => ReactElement<{ value: string; onChange: (e: unknown) => void }>
+  field: (slot: object) => ReactElement<{ value: string; onChange: (e: unknown) => void; ref: { current: unknown }; onCompositionStart?: () => void; onCompositionEnd?: () => void }>
   send: ReactElement<{ children: ReactElement<{ disabled: boolean; onClick: () => void }> }>
   lead: ReactElement<{ onChange: (e: unknown) => void }>
   attach: ReactElement<{ children: [ReactNode, ReactElement<{ images: { pictures: { file: File }[]; onRemovePicture: (key: string) => void } }>] }>
@@ -221,14 +221,129 @@ test('text typed while a reply is sending stays, with its draft', async () => {
   await until(() => findDraft(DRAFT)?.text === 'second')
 })
 
-test('adding to the words while they send keeps the whole new text', async () => {
+test('typing on while the words send leaves only the new words, and only they go out next', async () => {
   type('first')
   await until(() => findDraft(DRAFT)?.text === 'first')
   await press()
   type('first and more')
   await arrive()
+  assert.equal(box().value, 'and more')
+  await until(() => findDraft(DRAFT)?.text === 'and more')
+  await press()
+  await arrive()
+  assert.deepEqual(posted.map((item) => item.text), ['first', 'and more'])
+  assert.notEqual(keys[1], keys[0])
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('the sent words typed once more right after them are taken out once', async () => {
+  type('lol')
+  await press()
+  type('lol lol lol')
+  await arrive()
+  assert.equal(box().value, 'lol lol')
+  await until(() => findDraft(DRAFT)?.text === 'lol lol')
+})
+
+test('sent words that are cleared and typed again as a new comment all stay', async () => {
+  type('ok')
+  await press()
+  type('')
+  type('ok so')
+  await arrive()
+  assert.equal(box().value, 'ok so')
+  await until(() => findDraft(DRAFT)?.text === 'ok so')
+})
+
+test('typing on while a send fails keeps every word', async () => {
+  type('first')
+  await press()
+  type('first and more')
+  answer(false)
+  await until(canSend)
   assert.equal(box().value, 'first and more')
   await until(() => findDraft(DRAFT)?.text === 'first and more')
+})
+
+test('typing on and leaving before the reply lands leaves a draft of the new words', async () => {
+  await sendAndLeave(() => type('first and more'))
+  await land()
+  assert.equal(findDraft(DRAFT)?.text, 'and more')
+  open()
+  assert.equal(box().value, 'and more')
+})
+
+test('a draft typed on in another tab keeps every word', async () => {
+  type('first')
+  await until(() => findDraft(DRAFT)?.text === 'first')
+  await press()
+  updateDraft({ ...findDraft(DRAFT)!, text: 'first and more' })
+  await arrive()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT)?.text, 'first and more')
+})
+
+test('an older reply landing leaves the longer words of the one still sending', async () => {
+  await sendAndLeave()
+  const old = answer
+  open()
+  type('first and more')
+  await press()
+  old(true)
+  await rest()
+  assert.equal(box().value, 'first and more')
+  await arrive()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('one reply sent twice under one key takes its words out once', async () => {
+  await sendAndLeave()
+  const old = answer
+  open()
+  await press()
+  assert.equal(keys[1], keys[0])
+  type('first first again')
+  old(true)
+  await rest()
+  assert.equal(box().value, 'first again')
+  await arrive()
+  assert.equal(box().value, 'first again')
+  await until(() => findDraft(DRAFT)?.text === 'first again')
+})
+
+test('the box stays as it is in the middle of a composed word and lets go of the sent words after it', async () => {
+  type('first')
+  await press()
+  box().onCompositionStart?.()
+  type('first に')
+  await arrive()
+  assert.equal(box().value, 'first に')
+  type('first にほ')
+  assert.equal(box().value, 'first にほ')
+  box().onCompositionEnd?.()
+  await rest()
+  assert.equal(box().value, 'にほ')
+  await until(() => findDraft(DRAFT)?.text === 'にほ')
+})
+
+test('the caret stays at the same words when the sent ones go', async () => {
+  const at: number[][] = []
+  const page = { activeElement: null as unknown }
+  const el = { ownerDocument: page, selectionStart: 9, selectionEnd: 12, get value() { return box().value }, setSelectionRange: (...range: number[]) => at.push(range), focus: nothing, scrollIntoView: nothing }
+  page.activeElement = el
+  type('first')
+  box().ref.current = el
+  await press()
+  type('first and more')
+  await arrive()
+  assert.equal(box().value, 'and more')
+  assert.deepEqual(at, [[3, 6]])
+  type('and more!')
+  assert.equal(at.length, 1)
+  page.activeElement = null
+  box().ref.current = null
 })
 
 test('a picture added while a reply is sending stays and the sent one goes', async () => {
@@ -300,14 +415,14 @@ test('a sent picture leaves the box opened while it was sending, a new one stays
   assert.deepEqual(pictures(), ['two.png'])
 })
 
-test('words changed in the box opened while the reply sends stay', async () => {
+test('new words typed on in the box opened while the reply sends stay', async () => {
   await sendAndLeave()
   open()
   type('first and more')
   await land()
-  assert.equal(box().value, 'first and more')
+  assert.equal(box().value, 'and more')
   reopen()
-  assert.equal(box().value, 'first and more')
+  assert.equal(box().value, 'and more')
 })
 
 test('text typed before leaving is in the box on return and stays when the reply lands', async () => {

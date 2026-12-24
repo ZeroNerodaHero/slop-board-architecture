@@ -1,4 +1,5 @@
 import type { BoardKind } from '@/app/board/files'
+import { parseLine, plainLine } from '@/app/board/post-format'
 import type { KeptKey } from '@/app/board/send-key'
 
 export const DRAFTS_KEY = 'board.drafts'
@@ -79,12 +80,19 @@ export function findDraft(id: string): SavedDraft | null {
   return readDrafts().find((draft) => draft.id === id) ?? null
 }
 
-export function saveDraft(draft: SavedDraft) {
+const typedHere = new Map<string, string>()
+
+export function updateDraft(draft: SavedDraft) {
   write([draft, ...readDrafts().filter((item) => item.id !== draft.id)])
 }
 
+export function saveDraft(draft: SavedDraft) {
+  typedHere.set(draft.id, draft.text)
+  updateDraft(draft)
+}
+
 export function setDraftKey(draft: SavedDraft, sendKey: KeptKey | undefined) {
-  if (draft.sendKey?.key !== sendKey?.key || draft.sendKey?.replyTo !== sendKey?.replyTo) saveDraft({ ...draft, sendKey })
+  if (draft.sendKey?.key !== sendKey?.key || draft.sendKey?.replyTo !== sendKey?.replyTo) updateDraft({ ...draft, sendKey })
 }
 
 export function dropDraft(id: string) {
@@ -94,28 +102,66 @@ export function dropDraft(id: string) {
 
 export interface SentDraft {
   id: string
+  key: string
   subject: string
   text: string
   files: ReadonlySet<string>
   voice?: Blob | null
+  rewritten?: boolean
 }
 
 const sentListeners = new Set<(sent: SentDraft) => void>()
+const flying = new Map<string, { id: string; text: string; rewritten: boolean }>()
+const ONLY_QUOTES = /^\s*(>>\d+\s*)+$/
+
+function standsAlone(before: string, after: string): boolean {
+  if (ONLY_QUOTES.test(before)) return false
+  if (!after.trim()) return true
+  if (parseLine(before).kind !== 'plain' || parseLine(after.trimStart()).kind !== 'plain') return false
+  return plainLine(before + after) === plainLine(before) + plainLine(after)
+}
+
+export function unlessSent(now: string, sent: string): string {
+  return now === sent ? '' : now
+}
 
 export function unsentWords(now: string, sent: string): string {
-  return now === sent ? '' : now
+  const said = sent.trimEnd()
+  if (now === sent || !said || !now.startsWith(said)) return unlessSent(now, sent)
+  const rest = now.slice(said.length)
+  if (!rest.trim()) return ''
+  if (!/^\s/.test(rest) || !standsAlone(said.slice(said.lastIndexOf('\n') + 1), rest.split('\n', 1)[0] ?? '')) return now
+  return rest.trimStart()
+}
+
+export function wordsLeft(now: string, sent: SentDraft): string {
+  return (sent.rewritten ? unlessSent : unsentWords)(now, sent.text)
+}
+
+export function sendStarts(key: string, id: string, text: string) {
+  for (const [other, flight] of flying) if (flight.id === id && other !== key) flight.rewritten = true
+  if (!flying.has(key)) flying.set(key, { id, text, rewritten: false })
+}
+
+export function typedOn(id: string, text: string) {
+  for (const flight of flying.values()) if (flight.id === id && !text.startsWith(flight.text.trimEnd())) flight.rewritten = true
 }
 
 export function unsentFiles<T extends { key: string }>(now: readonly T[], sent: SentDraft): T[] {
   return now.filter((item) => !sent.files.has(item.key))
 }
 
-export function dropSent(sent: SentDraft) {
+export function dropSent(landed: SentDraft) {
+  const flight = flying.get(landed.key)
+  if (!flight) return
+  flying.delete(landed.key)
+  const sent = { ...landed, rewritten: flight.rewritten }
   const draft = findDraft(sent.id)
   if (draft) {
-    const rest = { ...draft, subject: unsentWords(draft.subject, sent.subject), text: unsentWords(draft.text, sent.text), media: unsentFiles(draft.media, sent) }
+    const mine = typedHere.get(sent.id) === draft.text
+    const rest = { ...draft, subject: unlessSent(draft.subject, sent.subject), text: mine ? wordsLeft(draft.text, sent) : unlessSent(draft.text, sent.text), media: unsentFiles(draft.media, sent) }
     if (isBlank(rest)) dropDraft(sent.id)
-    else if (rest.subject !== draft.subject || rest.text !== draft.text || rest.media.length !== draft.media.length) saveDraft(rest)
+    else if (rest.subject !== draft.subject || rest.text !== draft.text || rest.media.length !== draft.media.length) (mine ? saveDraft : updateDraft)(rest)
   }
   sentListeners.forEach((fn) => fn(sent))
 }
@@ -132,7 +178,7 @@ export function setDraftMediaId(draftId: string, key: string, mediaId: string) {
   if (!draft) return
   const item = draft.media.find((one) => one.key === key)
   if (!item || item.id === mediaId) return
-  saveDraft({
+  updateDraft({
     ...draft,
     media: draft.media.map((one) => (one.key === key ? { ...one, id: mediaId } : one))
   })
@@ -141,7 +187,7 @@ export function setDraftMediaId(draftId: string, key: string, mediaId: string) {
 export function setDraftMediaSent(draftId: string, key: string, sent: SentFile) {
   const draft = findDraft(draftId)
   if (!draft?.media.some((one) => one.key === key && !one.id)) return
-  saveDraft({ ...draft, media: draft.media.map((one) => (one.key === key ? { ...one, sent } : one)) })
+  updateDraft({ ...draft, media: draft.media.map((one) => (one.key === key ? { ...one, sent } : one)) })
 }
 
 export function replyDraftId(board: string, slug: string): string {
