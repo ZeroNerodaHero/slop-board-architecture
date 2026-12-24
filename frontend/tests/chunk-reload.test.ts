@@ -10,6 +10,7 @@ import {
   clientEventBody,
   installChunkReload,
   isChunkLoadError,
+  mendPart,
   ownChunkError,
   preloadFailure,
   reloadOnChunkError,
@@ -178,5 +179,74 @@ test('a failed preload reloads unless a part on screen is handling it', async ()
   await fail(new TypeError(MISSING), true);
   assert.equal(seen.reloads, 0);
   await fail(new TypeError(MISSING), false);
+  assert.equal(seen.reloads, 1);
+});
+
+const NEWS = ['assets/News-1.js', 'assets/Panel-2.js', 'assets/News-3.css'];
+
+async function neededFileFailed(files: string[]) {
+  const err = new TypeError('Importing a module script failed.');
+  const target = new EventTarget();
+  installChunkReload(target as unknown as Window);
+  target.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: err, files }));
+  ownChunkError(err);
+  await new Promise((done) => setTimeout(done, 30));
+  return err;
+}
+const mended = () => (globalThis as { __mended?: Record<string, Promise<unknown>> }).__mended;
+
+test('a part whose needed file failed is brought back through a new door, without a reload', async () => {
+  const seen = browser({ answer: () => new Response('export {}') });
+  Object.defineProperty(globalThis, 'window', { value: globalThis, configurable: true });
+  const err = await neededFileFailed(NEWS);
+  const asked: string[] = [];
+  const news = { News: () => null };
+  const bring = async (url: string) => {
+    asked.push(url);
+    if (url === '/assets/News-1.js') throw err;
+    return news;
+  };
+  const doors = () => asked.filter((url) => url.includes('.again.js'));
+  assert.equal(await mendPart(err, bring), true);
+  assert.deepEqual(asked.slice(0, 3), ['/assets/News-1.js', '/assets/Panel-2.js', '/assets/News-1.js']);
+  assert.match(doors()[0]!, /^\/assets\/News-1\.again\.js\?\d+$/);
+  assert.equal(await mended()?.['./News-1.js'], news);
+  assert.equal(await mendPart(err, bring), true);
+  assert.equal(new Set(doors()).size, 2);
+  assert.equal(seen.reloads, 0);
+});
+
+test('a file the browser keeps as failed is fetched past its cache and asked for again', async () => {
+  const seen = browser({ answer: () => new Response('export {}') });
+  Object.defineProperty(globalThis, 'window', { value: globalThis, configurable: true });
+  const err = await neededFileFailed(NEWS);
+  const stuck = new Set(['/assets/Panel-2.js']);
+  const bring = async (url: string) => {
+    if (seen.asked.includes(url)) stuck.delete(url);
+    if (stuck.has(url) || (stuck.size && url.includes('.again.js'))) throw err;
+    return {};
+  };
+  assert.equal(await mendPart(err, bring), true);
+  assert.deepEqual(seen.asked, ['/assets/Panel-2.js']);
+  assert.equal(seen.reloads, 0);
+});
+
+test('a part whose files are still gone is not brought back, and a failure with no files is left alone', async () => {
+  browser();
+  Object.defineProperty(globalThis, 'window', { value: globalThis, configurable: true });
+  const gone = await neededFileFailed(['assets/Gone-1.js', 'assets/Panel-2.js']);
+  assert.equal(await mendPart(gone, async () => Promise.reject(gone)), false);
+  assert.equal(mended()?.['./Gone-1.js'], undefined);
+  const bare = await neededFileFailed([]);
+  assert.equal(await mendPart(bare, async () => assert.fail('nothing to ask for')), false);
+  assert.equal(await mendPart(new TypeError(MISSING), async () => assert.fail('nothing to ask for')), false);
+});
+
+test('a preload whose files are gone after a deploy still reloads the page once', async () => {
+  const seen = browser();
+  const target = new EventTarget();
+  installChunkReload(target as unknown as Window);
+  target.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: new TypeError(MISSING), files: NEWS }));
+  await new Promise((done) => setTimeout(done, 60));
   assert.equal(seen.reloads, 1);
 });

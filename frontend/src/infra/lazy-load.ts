@@ -1,6 +1,6 @@
 import { type ComponentType, lazy } from 'react';
 
-import { isChunkLoadError, isOffline, ownChunkError } from '@/infra/chunk-reload';
+import { isChunkLoadError, isOffline, mendPart, ownChunkError } from '@/infra/chunk-reload';
 import { marked } from '@/infra/sheet-back';
 
 export type AnyComponent = ComponentType<any>;
@@ -28,6 +28,8 @@ export async function loadOnline<T>(load: () => Promise<T>): Promise<T | null> {
     return await load();
   } catch (err) {
     if (await cutOff(err)) return null;
+    if (await mendPart(err)) return load();
+    if (await isOffline(err)) return null;
     throw err;
   }
 }
