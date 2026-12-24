@@ -3662,6 +3662,83 @@ test('a typed edit on the device stays there when a later try to save it no long
   }
 });
 
+for (const other of ['older', 'older without a time', 'newer'] as const)
+  test(`an ${other} copy on the device ${other === 'newer' ? 'stops' : 'does not stop'} the edit that is shown from saving by itself`, async () => {
+    await failedEdit('a', 'first');
+    const slot = JSON.parse(disk.get('about-edit:id-ann:3')!) as { at: number; typed?: unknown };
+    if (other !== 'older') delete slot.typed;
+    if (other === 'newer') Object.assign(slot, { at: slot.at + 5, base: 'elsewhere', opened: 'p:', prints: [], own: {}, sent: [], whole: [] });
+    disk.set('about-edit:id-ann:3', JSON.stringify(slot));
+    const print = (await openTab()).desks.printOf(doc('a'));
+    const last = { by: 'older page', at: slot.at + (other === 'newer' ? -5 : 5), ...doc('a', 'last'), base: 'p:' + print, sent: [], whole: [], prints: ['p:' + print] };
+    disk.set('about-kept:id-ann:', JSON.stringify(last));
+    await wait(20);
+    calls = [];
+    const e = await (await openTab()).edit();
+    await settle();
+    if (other === 'newer') {
+      assert.deepEqual([keptIds().some(([, ids]) => ids?.includes('first')), idsOf(draft)], [true, null]);
+      return;
+    }
+    assert.deepEqual([shownIn(e), e.desk.unsaved, idsOf(draft), puts().length], [['a', 'last'], false, ['a', 'last'], 1]);
+    e.close();
+    await settle();
+    assert.deepEqual(idsOf(draft), ['a', 'last']);
+    const back = await (await openTab()).edit();
+    if (other === 'older') assert.deepEqual([shownIn(back), back.desk.unsaved, keptIds()], [['a', 'last'], false, []]);
+  });
+
+for (const time of ['ahead of the clock', 'missing'] as const)
+  test(`a copy of a page before stamps whose time is ${time} does not go over words kept on the device`, async () => {
+    await failedEdit('a', 'last');
+    const print = 'p:' + (await openTab()).desks.printOf(doc('a'));
+    disk.set('about-kept:id-ann:', JSON.stringify({ by: 'older page', at: time === 'missing' ? undefined : Date.now() + 3_600_000, ...doc('a', 'stray'), base: print, sent: [], whole: [], prints: [print] }));
+    await wait(5);
+    const e = await (await openTab()).edit();
+    await settle();
+    assert.deepEqual([shownIn(e), idsOf(draft), puts().length], [['a', 'stray'], null, 0]);
+    assert.deepEqual(keptIds().map(([, ids]) => ids).sort(), [['a', 'last'], ['a', 'stray']]);
+  });
+
+test('a copy with stamps whose time is ahead of the clock does not go over words kept on the device', async () => {
+  await failedEdit('a', 'last');
+  const slot = JSON.parse(disk.get('about-edit:id-ann:3')!);
+  const { opened, ...rest } = slot;
+  disk.set('about-edit:id-ann:2', JSON.stringify({ ...rest, v: 2, by: 'older page', at: Date.now() + 3_600_000, ...doc('a', 'stray'), prints: [opened, ...slot.prints] }));
+  await wait(5);
+  calls = [];
+  const e = await (await openTab()).edit();
+  await settle();
+  assert.deepEqual([shownIn(e), idsOf(draft), puts().length], [['a', 'stray'], null, 0]);
+  assert.deepEqual(keptIds().map(([, ids]) => ids).sort(), [['a', 'last'], ['a', 'stray']]);
+});
+
+test('a tab whose save is refused because a second tab saved the same words shows them as saved', async () => {
+  for (const other of ['same', 'more'] as const) {
+    disk.clear();
+    draft = null;
+    const one = await (await openTab()).edit();
+    held = [];
+    one.set(true, 'a', 'mine');
+    await wait(5);
+    await settle();
+    const [slow] = held!;
+    held = null;
+    const two = await (await openTab()).edit();
+    await settle();
+    if (other === 'more') await typed(two, 'a', 'mine', 'more');
+    await settle();
+    const end = other === 'more' ? ['a', 'mine', 'more'] : ['a', 'mine'];
+    assert.deepEqual([shownIn(two), idsOf(draft)], [end, end]);
+    slow!();
+    await settle();
+    assert.deepEqual([other, one.desk.unsaved, one.desk.sending, idsOf(draft)], [other, other === 'more', false, end]);
+    await typed(one, 'a', 'mine', 'again');
+    await settle();
+    assert.deepEqual([one.desk.unsaved, idsOf(draft)], [false, ['a', 'mine', 'again']]);
+  }
+});
+
 test('a picture that cannot be told from a newer draft lands in it when the text before it was saved', async () => {
   for (const saved of [true, false]) {
     disk.clear();
