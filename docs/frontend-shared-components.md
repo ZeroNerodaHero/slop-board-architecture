@@ -496,6 +496,11 @@ it springs back. The sheet is the nearest `[data-sheet]` up from the bar.
 `export function useSheetBack`: The browser's back button shuts this sheet or page while it is up, on a phone, instead of
 leaving the page under it. `dismiss` is how it shuts any other way (a dialog's `close()`). The history part is
 `frontend/src/infra/sheet-back.ts`, installed in `main.tsx`: a reload with a sheet open shows the page without the sheet and steps off the sheet's history entry, so the next back leaves the page.
+A sheet's history entry is a marked copy of its page's entry. When the router replaces the address while a sheet is up,
+the copy keeps its mark and the page's own entry gets the new address on the step back to it, so no old page is left
+behind. `watchSheetPages()` runs right before the router is made: chromium runs window listeners in the order they were
+added, and the router has to read the corrected address. Forward passes over the entry of a closed sheet when a page was
+opened from that sheet.
 
 `export function focusOnOpen`: A dialog just opened with `showModal()`: the caret goes in its first box (`selector`) on a
 desktop. On a phone it does not: that raises the keyboard while the sheet is still sliding up,

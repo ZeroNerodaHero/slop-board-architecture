@@ -24,6 +24,7 @@ import { cleanName } from '@/infra/names';
 import { loadHomePage, loadServerPage } from '@/infra/prefetch';
 import { trackBackTrails } from '@/infra/back-trail';
 import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
+import { trackSheetPages, watchSheetPages } from '@/infra/sheet-back';
 import { IpBannedDialog } from '@/shared-components/IpBannedDialog';
 import { lazyPage, lazyPart, OfflineDialog } from '@/shared-components/lazy-part';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
@@ -293,6 +294,7 @@ function ServerRoute() {
   return <ServerPage key={key} server={key} />;
 }
 
+watchSheetPages();
 export const router = createBrowserRouter([
   {
     path: '/fleet',
@@ -343,6 +345,7 @@ export const router = createBrowserRouter([
     ]
   }
 ]);
+trackSheetPages(router);
 trackBackTrails(router);
 trackScroll(router);
 trackHeldPages(router);
