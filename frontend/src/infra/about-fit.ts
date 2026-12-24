@@ -87,6 +87,7 @@ const CELL_PX = 72;
 const GAP_PX = 8;
 const PAD_PX = 12;
 const TIGHT_PAD_PX = 7;
+const LEAST_PAD_PX = 4;
 const SMALL = 8;
 const FACE_PX = 72;
 const PLAIN = { letter: 7, line: 22.75 };
@@ -97,45 +98,146 @@ const BUTTON_PX = 36;
 const HEADING_LINES = 2;
 const MOST_LINES = 60;
 const MOST_GROWTH = 2;
+const FEW = 0.2;
 
-function linesOf(text: string, letters: number): number {
-  let lines = 0;
-  let read = 0;
-  const all = () => (lines * text.length) / Math.max(1, Math.min(read, text.length));
-  for (const line of text.slice(0, MOST_LINES * (letters + 2)).split(/\r\n|\r|\n/)) {
-    if (lines >= MOST_LINES) return all();
-    let used = 0;
-    lines += 1;
-    for (const word of line.trim().split(/\s+/)) {
-      const long = [...word].length;
-      read += word.length + 1;
-      if (used > 0 && used + 1 + long > letters) {
-        lines += 1;
-        used = 0;
-      }
-      used += long + (used > 0 ? 1 : 0);
-      if (lines >= MOST_LINES) return all();
-      while (used > letters) {
-        lines += 1;
-        used -= letters;
-      }
+type Word = { px: number; letter: number; line: number; space: number };
+type Line = { words: Word[]; line: number; indent: number; gap: number; after: number };
+
+const SIZES: Record<string, number> = { xs: 0.75, sm: 0.875, lg: 1.25, xl: 1.5, '2xl': 2 };
+const HEADS: Record<string, typeof PLAIN> = { h2: { letter: 8.5, line: 24 }, h3: { letter: 7.4, line: 20 } };
+const INDENTS: Record<string, number> = { ul: 20, ol: 20, blockquote: 14 };
+const PARTS_GAP_PX = 6;
+const MOST_SIZE = 8;
+const STARTS = /^((?:#{1,6} +|> ?|[-*+] |\d{1,3}[.)] )(?=\s*\S))?\s*(.*)$/;
+const MARKS = /\{(xs|sm|lg|xl|2xl)\||\}|\*+|~~|__|\[([^[\]]*)\]\([^()\s]*\)|[^{}*~_[]+|[^]/g;
+const FULL_WIDTH = /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\u{1f000}-\u{3ffff}]/u;
+const NEVER_FIRST = /[\u3001\u3002\u300d\u300f\u30fc\uff01\uff09\uff0c\uff1f]/;
+const BIGGER = 1.15;
+
+const lettersOf = (letter: string, mono: boolean, capitals: boolean) => (FULL_WIDTH.test(letter) ? 2.2 : mono ? MONO : /[\u0370-\u052f]/.test(letter) ? 1.2 : !capitals ? 1 : /[MW]/.test(letter) ? 1.9 : 1.35);
+
+function put(line: Line, text: string, { letter, line: tall }: typeof PLAIN, mono: boolean): void {
+  let space = line.after;
+  let open = line.words.length > 0 && space === 0;
+  for (const part of text.split(/(\s+)/)) {
+    if (part === '') continue;
+    if (part.trim() === '') {
+      space = letter * (mono ? MONO : 1);
+      open = false;
+      continue;
+    }
+    const capitals = /[A-Z]{2}/.test(part);
+    for (const c of part) {
+      const px = lettersOf(c, mono, capitals) * letter;
+      const last = line.words.at(-1);
+      if (last && (NEVER_FIRST.test(c) || (open && !FULL_WIDTH.test(c)))) Object.assign(last, { px: last.px + px, letter: Math.max(last.letter, px), line: Math.max(last.line, tall) });
+      else line.words.push({ px, letter: px, line: tall, space });
+      open = !FULL_WIDTH.test(c);
+      space = 0;
+    }
+  }
+  line.after = space;
+}
+
+function plainLines(text: string, type: typeof PLAIN, mono: boolean): Line[] {
+  return text.split(/\r\n|\r|\n/).map((part) => {
+    const line = { words: [], line: type.line, indent: 0, gap: 0, after: 0 };
+    put(line, part, type, mono);
+    return line;
+  });
+}
+
+function markedLines(md: string, base: typeof PLAIN, mono: boolean): Line[] {
+  const lines: Line[] = [];
+  let part = '';
+  for (const raw of md.split(/\r\n|\r|\n/)) {
+    const [, mark = '', words = ''] = STARTS.exec(raw.trim()) ?? [];
+    if (words === '') {
+      part = '';
+      continue;
+    }
+    const kind = mark.startsWith('#') ? (mark.length <= 3 ? 'h2' : 'h3') : mark.startsWith('>') ? 'blockquote' : /^\d/.test(mark) ? 'ol' : mark === '' ? 'p' : 'ul';
+    const type = HEADS[kind] ?? base;
+    const line: Line = { words: [], line: type.line, indent: INDENTS[kind] ?? 0, gap: lines.length > 0 && (kind !== part || kind in HEADS) ? PARTS_GAP_PX : 0, after: 0 };
+    part = kind;
+    lines.push(line);
+    const sizes = [1];
+    const closed = words.lastIndexOf('}');
+    for (const found of words.matchAll(MARKS)) {
+      const [text, size, label] = found;
+      const now = sizes.at(-1)!;
+      if (size && found.index < closed) sizes.push(Math.min(MOST_SIZE, now * SIZES[size]!));
+      else if (text === '}' && sizes.length > 1) sizes.pop();
+      else if (!/^(\*+|~~|__)$/.test(text)) put(line, label ?? text, { letter: type.letter * now * (now > 1 ? BIGGER : 1), line: now > 1 ? PLAIN.line * now : 0 }, mono);
     }
   }
   return lines;
 }
 
-function rowsOfWords(b: AboutBlock, w: number, cols: number): number | null {
+const read = new WeakMap<AboutBlock, Line[]>();
+
+function linesOf(b: AboutBlock): Line[] {
+  const lines = read.get(b) ?? markedLines(b.md ?? '', b.kind === 'quote' ? QUOTED : PLAIN, b.font === 'mono');
+  read.set(b, lines);
+  return lines;
+}
+
+function evenly(b: AboutBlock): boolean {
+  const { letter } = b.kind === 'quote' ? QUOTED : PLAIN;
+  const words = linesOf(b).flatMap((line) => line.words);
+  const px = (list: Word[]) => list.reduce((sum, word) => sum + word.px, 0);
+  if ((b.pad || PAD_PX) > 2 * PAD_PX || linesOf(b).some((line) => line.indent > 0 || line.words.some((word) => word.line > line.line))) return false;
+  return px(words.filter((word) => word.letter > letter * MONO)) <= FEW * px(words);
+}
+
+function tallOf(lines: Line[], wide: number): number {
+  let tall = 0;
+  let count = 0;
+  let seen = 0;
+  const all = lines.reduce((sum, line) => sum + line.words.length + 1, 0);
+  for (const { words, line, indent, gap } of lines) {
+    const room = Math.max(PLAIN.letter, wide - indent);
+    let used = 0;
+    let high = line;
+    tall += gap;
+    seen += 1;
+    for (const word of words) {
+      seen += 1;
+      if (used > 0 && used + word.space + word.px > room) {
+        tall += high;
+        count += 1;
+        high = line;
+        used = 0;
+      }
+      used += word.px + (used > 0 ? word.space : 0);
+      high = Math.max(high, word.line);
+      while (used > room) {
+        tall += high;
+        count += 1;
+        used -= Math.max(1, Math.floor(room / word.letter)) * word.letter;
+      }
+      if (count >= MOST_LINES) return (tall * all) / seen;
+    }
+    tall += high;
+    count += 1;
+    if (count >= MOST_LINES) return (tall * all) / seen;
+  }
+  return tall;
+}
+
+function rowsOfWords(b: AboutBlock, w: number, cols: number, padded = true): number | null {
   const pad = 2 * (b.pad || PAD_PX);
+  const mono = b.font === 'mono';
   const wide = (w * CELL_PX * SMALL) / cols - GAP_PX - pad - (b.kind === 'heading' ? FACE_PX : 0);
-  const tall = (text: string | undefined, { letter, line }: typeof PLAIN) => (text ? linesOf(text, Math.max(3, Math.floor(wide / (letter * (b.font === 'mono' ? MONO : 1))))) * line : 0);
-  const title = tall(b.title, b.kind === 'heading' || b.kind === 'panel' ? TITLES[b.kind] : PLAIN);
-  const sub = tall(b.sub, PLAIN);
-  const px = (inside: number) => Math.ceil(((inside + 2 * (b.pad || TIGHT_PAD_PX) + GAP_PX) * cols) / (CELL_PX * SMALL));
+  const plain = (text: string | undefined, type: typeof PLAIN) => (text ? tallOf(plainLines(text, type, mono), Math.max(3 * type.letter * (mono ? MONO : 1), wide)) : 0);
+  const title = plain(b.title, b.kind === 'heading' || b.kind === 'panel' ? TITLES[b.kind] : PLAIN);
+  const sub = plain(b.sub, PLAIN);
+  const px = (inside: number) => ((inside + 2 * (padded ? b.pad || TIGHT_PAD_PX : LEAST_PAD_PX) + GAP_PX) * cols) / (CELL_PX * SMALL);
   if (b.kind === 'heading') return px(Math.max(FACE_PX, Math.min(title, HEADING_LINES * TITLES.heading.line) + sub) + (b.fill === 'accent' || b.fill === 'image' ? pad : 0));
-  if (b.kind === 'text') return px(tall(b.md, PLAIN));
-  if (b.kind === 'quote') return px(tall(b.md, QUOTED) + sub);
-  if (b.kind === 'schedule') return px(2 * PLAIN.line + Math.max(0, ...(b.days ?? []).map((day) => tall(day, PLAIN))));
-  if (b.kind === 'panel' && b.file === 0) return px(title + tall(b.md, PLAIN) + (b.label ? BUTTON_PX : 0));
+  if (b.kind === 'text') return px(tallOf(linesOf(b), wide));
+  if (b.kind === 'quote') return px(tallOf(linesOf(b), wide) + sub);
+  if (b.kind === 'schedule') return px(2 * PLAIN.line + Math.max(0, ...(b.days ?? []).map((day) => plain(day, PLAIN))));
+  if (b.kind === 'panel' && b.file === 0) return px(title + tallOf(linesOf(b), wide) + (b.label ? BUTTON_PX : 0));
   return null;
 }
 
@@ -234,18 +336,24 @@ function straight(saved: AboutBlock[], from: number, to: number, rows: Rows): Ab
   const seen = new Map<string, number>();
   const wants = (b: AboutBlock, w: number) => {
     const key = `${b.id} ${w}`;
-    const rows = seen.get(key) ?? rowsOfWords(b, w, to) ?? 0;
+    const rows = seen.get(key) ?? Math.ceil(rowsOfWords(b, w, to) ?? 0);
     seen.set(key, rows);
     return rows;
   };
-  const needs = (b: AboutBlock, w: number) => Math.min(wants(b, w), Math.ceil(MOST_GROWTH * b.h * k * Math.max(1, (b.w * k) / w)) + 1);
+  const longer = (b: AboutBlock, w: number, free: number) =>
+    free < Infinity && !evenly(b) ? free * ((rowsOfWords(b, w, to, false) ?? 0) / (rowsOfWords(b, b.w, from, false) || Infinity)) + 1 : 0;
+  const capped = (b: AboutBlock, w: number) => Math.min(wants(b, w), Math.ceil(MOST_GROWTH * b.h * k * Math.max(1, (b.w * k) / w)) + 1);
+  const needs = (b: AboutBlock, w: number) => {
+    const room = Math.min(...saved.filter((c) => c.row >= b.row + b.h && c.col < b.col + b.w && b.col < c.col + c.w).map((c) => c.row)) - b.row;
+    return Math.max(capped(b, w), Math.min(wants(b, w), Math.ceil(longer(b, w, room))));
+  };
   for (const band of bands(saved)) {
     if (!band.some((b) => cols.get(b.id)?.apart)) continue;
     for (const b of band) moved.add(b.id);
     if (band.some((b) => b.row !== band[0]!.row)) continue;
     const row = [...band].sort((a, b) => a.col - b.col).map((b) => ({ b, w: spotOf(b).w, h: spotOf(b).h }));
     const full = row.reduce((sum, { b }) => sum + b.w, 0) === from;
-    linesOfRow(row, to, full, wants, needs).forEach((list, line) => {
+    linesOfRow(row, to, full, wants, capped).forEach((list, line) => {
       let col = 1;
       for (const { b, w } of list) {
         Object.assign(spotOf(b), { col, w, line, full: true });
@@ -265,7 +373,7 @@ function straight(saved: AboutBlock[], from: number, to: number, rows: Rows): Ab
         const free = Math.min(...under(b).map((c) => c.row)) - b.row;
         const thinner = k * Math.max(1, (b.w * k - pad) / Math.max(0.3, w - pad));
         const need = needs(b, w) || (w < b.w * k ? b.h * thinner : h);
-        return [b.id, Math.max(h, Math.min(hMax(to), Math.ceil(Math.min(free * thinner, need))))];
+        return [b.id, Math.max(h, Math.min(hMax(to), Math.ceil(Math.min(Math.max(free * thinner, longer(b, w, free)), need))))];
       })
   );
   for (const b of saved) spotOf(b).reach = reach.get(b.id) ?? spotOf(b).h;

@@ -33,6 +33,13 @@ const LONG = 'A rather long heading that needs two or three lines to fit in here
 const HEADINGS = Array.from({ length: 60 }, (_, i) => ({ ...block(`h${i}`, 1 + (i % 4) * 4, 1 + Math.floor(i / 4) * 9, 4, 2, ''), kind: 'heading', title: LONG.slice(0, 20 + i) }));
 const WORDS = 'I draw small comics about my cat and the garden, and most weeks I post a new one here.';
 const ROW = (widths) => [...widths.map((w, i) => block(`r${i}`, 1 + widths.slice(0, i).reduce((a, b) => a + b, 0), 1, w, 4, WORDS)), block('foot', 1, 9, 8, 2, 'thanks for reading')];
+const BREAD = 'On weekends I bake bread and sell it at the small market by the river. Come early, because the rye loaves are gone before ten most days.';
+const TALL_WORDS = {
+  'a list': [5, { md: Array.from({ length: 7 }, (_, i) => `- thing number ${i}`).join('\n') }],
+  'a very large text': [9, { md: `{xl|${BREAD.slice(0, 120)}}` }],
+  'a text with a wide margin': [8, { md: BREAD.slice(0, 120), pad: 48 }],
+  'a chinese text': [8, { md: '漢字かなはい、今日は猫と庭の絵を描きました。'.repeat(5) }]
+};
 const PANELS = ROW([3, 5, 3, 5]).map((b, i) => (i % 2 ? { ...b, h: 5, kind: 'panel', file: 7, title: i === 1 ? 'illustrations' : 'announcements' } : b));
 const FULL_PAGE = '1,1,9,5 12,1,5,5 3,6,3,13 6,6,4,13 10,6,7,13 1,19,14,3 1,22,16,11 1,33,5,15 9,33,2,15 11,33,3,15 14,33,3,15 1,48,7,7 8,48,9,7 1,55,6,12 8,55,4,12 12,55,4,12 4,67,7,17 11,67,3,17 14,67,2,17 16,67,1,17 1,84,16,4 1,88,10,10 11,88,2,10 13,88,4,10 4,98,4,14 8,98,4,14 12,98,1,14 13,98,1,14 14,98,3,14 1,112,6,15 9,112,5,15 14,112,2,15 16,112,1,15 1,127,3,14 4,127,3,14 7,127,3,14 10,127,4,14 1,141,16,9 1,150,16,1 1,151,3,10 4,151,1,10 5,151,2,10 7,151,5,10 12,151,5,10'
   .split(' ')
@@ -709,6 +716,20 @@ const CASES = {
           await at.whole('after small and normal');
           for (let i = 0; i < 2; i += 1) await at.page.locator('#about-undo').click();
           await at.saved('after two undos');
+        }
+      }
+    ])
+  ),
+  ...Object.fromEntries(
+    Object.entries(TALL_WORDS).map(([what, [h, mid]]) => [
+      `${what} in a full row keeps every word on the small grid`,
+      {
+        on: 'desktop',
+        blocks: [...[5, 5, 6].map((w, i) => ({ ...block(`r${i}`, [1, 6, 11][i], 1, w, h, 'a few words'), ...(i === 1 ? mid : {}) })), block('foot', 1, h + 1, 16, 2, 'thanks for reading')],
+        run: async (at) => {
+          await at.whole('before the press');
+          await at.pressed('small');
+          await at.whole('after small');
         }
       }
     ])
