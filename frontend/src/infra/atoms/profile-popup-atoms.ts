@@ -7,6 +7,13 @@ export interface ProfilePopupTarget {
   verified: boolean;
   oauth_verified?: boolean;
   avatar: number | null;
+  has_page?: boolean;
+}
+
+export const seenPagesAtom = atom<Record<string, { has: boolean; at: number }>>({});
+
+export function notePage(name: string, has: boolean) {
+  store.set(seenPagesAtom, { ...store.get(seenPagesAtom), [name]: { has, at: Date.now() } });
 }
 
 export const profilePopupAtom = atom<ProfilePopupTarget | null>(null);

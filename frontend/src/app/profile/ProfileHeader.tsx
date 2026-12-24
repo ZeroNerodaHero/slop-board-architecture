@@ -113,7 +113,7 @@ function TheirPicture({ name, avatar, peek }: { name: string; avatar: number | n
         type="button"
         aria-label={word}
         aria-haspopup="dialog"
-        onClick={() => openProfilePopup({ name, verified: peek.card?.verified ?? false, oauth_verified: peek.card?.oauth_verified, avatar })}
+        onClick={() => openProfilePopup({ name, verified: peek.card?.verified ?? false, oauth_verified: peek.card?.oauth_verified, avatar, has_page: peek.card?.has_page })}
         className={PICTURE}
       >
         <PictureFace name={name} version={avatar} presence={presence} />

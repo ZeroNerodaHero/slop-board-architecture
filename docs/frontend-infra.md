@@ -220,7 +220,13 @@ The profile popup (ProfilePopup.tsx, docs/follows.md): somebody's page over the 
 on, opened by a click on them in a group's roster or on their name in a chat, while this
 browser's setting says so (settings.profilePopup, on unless turned off). Who it is about
 lives here: one person at a time, and nobody while it is closed. Same shape as the user
-modal's atoms.
+modal's atoms. `seenPagesAtom` keeps whether each about page read in this tab had anything on
+it.
+
+## `known-page.ts`
+
+`knownPage`: whether somebody has an about page, from what is already in hand, or undefined.
+The popup takes its height from it before it opens (docs/follows.md).
 
 ## `atoms/room-atoms.ts`
 

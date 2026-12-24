@@ -1915,7 +1915,7 @@ mod tests {
     }
 
     fn profile(bio: &str) -> Profile {
-        Profile { name: "bob".into(), bio: bio.into(), avatar: Some(1), verified: true, oauth_verified: false, joined: None, socials: Default::default() }
+        Profile { name: "bob".into(), bio: bio.into(), avatar: Some(1), verified: true, oauth_verified: false, has_page: false, joined: None, socials: Default::default() }
     }
 
     #[test]

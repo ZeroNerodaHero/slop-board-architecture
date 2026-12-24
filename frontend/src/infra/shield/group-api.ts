@@ -29,6 +29,7 @@ export type SealedLine = {
   groups: GroupBadge[];
   avatar: number | null;
   oauth_verified?: boolean;
+  has_page?: boolean | null;
   at: number;
   sealed: GroupWire;
   reactions: Reaction[];

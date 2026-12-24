@@ -1,10 +1,11 @@
 import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
 import { type AboutDesk, type DeskHold, draftWaits, openDesk } from '@/infra/about-desk';
 import { api } from '@/infra/api';
 import { askUntilAnswered } from '@/infra/ask-until-answered';
+import { notePage } from '@/infra/atoms/profile-popup-atoms';
 import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
 import { worthAsking } from '@/infra/first-load';
 import { Button } from '@/shared-components/Button';
@@ -27,20 +28,24 @@ interface AboutProps {
   onPage?: (page: AboutPage) => void;
   hideSocials?: boolean;
   held?: DeskHold;
+  loading?: ReactNode;
+  empty?: (words: string) => ReactNode;
 }
 
 export function About(props: AboutProps) {
   const doc = useAboutDoc();
-  return doc ? <AboutDraft name={props.name} id={props.id} doc={doc} /> : <AboutLive {...props} />;
+  return doc ? <AboutDraft name={props.name} id={props.id} doc={doc} empty={props.empty} /> : <AboutLive {...props} />;
 }
 
-function AboutDraft({ name, id, doc }: { name: string; id?: string; doc: AboutDocValue }) {
+function AboutDraft({ name, id, doc, empty }: { name: string; id?: string; doc: AboutDocValue; empty?: AboutProps['empty'] }) {
   const box = id ?? `about-${name}`;
   const shown = shownBlocks(doc.blocks, doc.meta.socials.links.length);
   if (shown.length === 0) {
+    const words = `${name} hasn't made a page yet.`;
+    if (empty) return empty(words);
     return (
       <p id={box} data-draft className="text-sm text-textSecondary">
-        {name} hasn't made a page yet.
+        {words}
       </p>
     );
   }
@@ -53,7 +58,7 @@ function AboutDraft({ name, id, doc }: { name: string; id?: string; doc: AboutDo
   );
 }
 
-function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id, start, onPage, hideSocials = false, held }: AboutProps) {
+function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id, start, onPage, hideSocials = false, held, loading = null, empty }: AboutProps) {
   const box = id ?? `about-${name}`;
   const [read, setPage] = useState<AboutPage | null>(null);
   const loaded = start ?? read;
@@ -63,6 +68,9 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
     if (hideSocials) return withoutSocials(loaded);
     return fresh ? { ...loaded, socials: fresh } : loaded;
   }, [loaded, fresh, hideSocials]);
+  useEffect(() => {
+    if (loaded) notePage(name, shownBlocks(loaded.blocks, loaded.socials.links.length).length > 0);
+  }, [name, loaded]);
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
   const [draft, setDraft] = useState<AboutDesk | null>(() => (editing ? (held?.get() ?? null) : null));
@@ -165,7 +173,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
 
   if (editing && (!draft || !page)) return <EditorLoading box={box} name={name} bar={!!bar} />;
 
-  if (!page) return null;
+  if (!page) return loading;
 
   if (editing && draft) {
     return (
@@ -195,16 +203,11 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
 
   if (shown.length === 0) {
     if (!edit) {
-      if (hideSocials && page.blocks.length > 0) {
-        return (
-          <p id={box} className="text-sm text-textSecondary">
-            nothing here yet
-          </p>
-        );
-      }
+      const words = hideSocials && page.blocks.length > 0 ? 'nothing here yet' : `${name} hasn't made a page yet.`;
+      if (empty) return empty(words);
       return (
         <p id={box} className="text-sm text-textSecondary">
-          {name} hasn't made a page yet.
+          {words}
         </p>
       );
     }

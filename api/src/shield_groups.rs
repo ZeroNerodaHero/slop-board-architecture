@@ -1513,11 +1513,14 @@ pub(crate) async fn room_view(db: &PgPool, group: &str, user: Option<Uuid>, mine
     ))
 }
 
-type SealedRow = (i64, String, Option<Uuid>, String, Option<i64>, Value, bool, i64);
+type SealedRow = (i64, String, Option<Uuid>, String, Option<i64>, Value, bool, i64, Option<bool>);
 
-const SEALED_COLUMNS: &str = "l.id, l.channel, l.from_id, COALESCE(u.name, ''), (EXTRACT(EPOCH FROM u.avatar_at))::bigint, l.env, l.embed_hidden,
-                              (EXTRACT(EPOCH FROM l.sent_at) * 1000)::bigint
-                              FROM sealed_lines l LEFT JOIN users u ON u.id = l.from_id";
+const SEALED_COLUMNS: &str = concat!(
+    "l.id, l.channel, l.from_id, COALESCE(u.name, ''), (EXTRACT(EPOCH FROM u.avatar_at))::bigint, l.env, l.embed_hidden,
+                              (EXTRACT(EPOCH FROM l.sent_at) * 1000)::bigint, CASE WHEN u.id IS NOT NULL THEN ",
+    crate::about_blocks::has_page_sql!("u"),
+    " END FROM sealed_lines l LEFT JOIN users u ON u.id = l.from_id"
+);
 
 async fn sealed_json(db: &PgPool, viewer: Option<Uuid>, rows: Vec<SealedRow>) -> Result<Vec<Value>, sqlx::Error> {
     let ids: Vec<i64> = rows.iter().map(|r| r.0).collect();
@@ -1536,7 +1539,7 @@ async fn sealed_json(db: &PgPool, viewer: Option<Uuid>, rows: Vec<SealedRow>) ->
     let badges: HashMap<Uuid, Value> = groups::badges_by_id(db, &authors).await?.into_iter().map(|(id, b)| (id, json!([b]))).collect();
     Ok(rows
         .into_iter()
-        .map(|(id, channel, from_id, from, avatar, env, hidden, at)| {
+        .map(|(id, channel, from_id, from, avatar, env, hidden, at, has_page)| {
             let reactions: Vec<Value> = reacts
                 .iter()
                 .filter(|r| r.0 == id)
@@ -1556,6 +1559,7 @@ async fn sealed_json(db: &PgPool, viewer: Option<Uuid>, rows: Vec<SealedRow>) ->
                 "oauth_verified": false,
                 "groups": from_id.and_then(|u| badges.get(&u).cloned()).unwrap_or_else(|| json!([])),
                 "avatar": avatar,
+                "has_page": has_page,
                 "at": at,
                 "text": "",
                 "sealed": env,

@@ -37,6 +37,7 @@ export interface Dm {
   unread: number;
   last?: DmLine;
   shieldOn?: boolean;
+  has_page?: boolean;
 }
 
 export type Person = Omit<Dm, 'unread'>;
@@ -304,7 +305,8 @@ export async function loadDms(): Promise<void> {
       presence: t.presence,
       unread: lost ? (here?.unread ?? 0) : unreadOf(t, ask, before),
       last: lost ? here?.last : last,
-      shieldOn: t.shield_on
+      shieldOn: t.shield_on,
+      has_page: t.has_page
     };
   });
   const names = new Set(fresh.map((d) => d.name));

@@ -28,11 +28,9 @@ test("a phone never draws somebody else's socials", () => {
   assert.equal(full.socials.links.length, 1);
 });
 
-test('the phone profile sheet has no tabs and hides their socials', () => {
-  assert.match(popup, /shownTab = mobile \? 'about' : tab/);
-  assert.match(popup, /\{!mobile && \(\s*<div role="tablist"/);
-  assert.match(popup, /\{shownTab === 'about' \? \(/);
-  assert.match(popup, /id="profile-popup-about" hideSocials=\{mobile && !mine\}/);
+test('the profile popup has no tabs and its phone sheet hides their socials', () => {
+  assert.doesNotMatch(popup, /tablist|<Socials/);
+  assert.match(popup, /id="profile-popup-about"\s+hideSocials=\{mobile && !mine\}/);
   assert.match(about, /if \(hideSocials\) return withoutSocials\(loaded\)/);
 });
 

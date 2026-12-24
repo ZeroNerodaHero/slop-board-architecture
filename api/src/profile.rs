@@ -40,28 +40,31 @@ pub(crate) struct Profile {
     pub(crate) avatar: Option<i64>,
     pub(crate) verified: bool,
     pub(crate) oauth_verified: bool,
+    pub(crate) has_page: bool,
     pub(crate) joined: Option<DateTime<Utc>>,
     pub(crate) socials: Socials,
 }
 
-type ProfileRow = (String, Option<i64>, bool, Option<DateTime<Utc>>, Value, bool);
+type ProfileRow = (String, Option<i64>, bool, Option<DateTime<Utc>>, Value, bool, bool);
 
 pub(crate) async fn load_profile(db: &PgPool, name: &str) -> Result<Option<Profile>, sqlx::Error> {
     let row: Option<ProfileRow> = sqlx::query_as(concat!(
         "SELECT bio, (EXTRACT(EPOCH FROM avatar_at))::bigint, password_hash IS NOT NULL,
                 CASE WHEN password_hash IS NOT NULL THEN created_at END, socials, ",
         crate::oauth::linked_sql!("users"),
+        ", ",
+        crate::about_blocks::has_page_sql!("users"),
         " FROM users WHERE name = $1",
     ))
     .bind(name)
     .fetch_optional(db)
     .await?;
-    let Some((bio, avatar, verified, joined, socials, oauth_verified)) = row.filter(|r| r.2) else {
+    let Some((bio, avatar, verified, joined, socials, oauth_verified, has_page)) = row.filter(|r| r.2) else {
         return Ok(None);
     };
     let socials = serde_json::from_value(socials).unwrap_or_default();
     let oauth_verified = oauth_verified && verified;
-    Ok(Some(Profile { name: name.to_owned(), bio, avatar, verified, oauth_verified, joined, socials }))
+    Ok(Some(Profile { name: name.to_owned(), bio, avatar, verified, oauth_verified, has_page, joined, socials }))
 }
 
 fn avatar_key(id: Uuid) -> String {

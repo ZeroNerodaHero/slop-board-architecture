@@ -31,7 +31,9 @@ const LINE_COLUMNS: &str = concat!(
     "l.id, l.at, l.speaker, l.user_id, l.\"text\", l.verified, l.badges, l.image,
      (EXTRACT(EPOCH FROM u.avatar_at))::bigint, l.channel, (",
     crate::oauth::linked_sql!("u"),
-    "), l.reply, l.video, l.mentions, l.audio"
+    "), l.reply, l.video, l.mentions, l.audio, CASE WHEN u.id IS NOT NULL THEN ",
+    crate::about_blocks::has_page_sql!("u"),
+    " END"
 );
 const LINE_TABLES: &str = "chat_lines l
                            LEFT JOIN users u ON l.verified AND u.id = l.user_id
@@ -530,7 +532,7 @@ async fn pg_side(db: &PgPool, room: &str, at: DateTime<Utc>, seq: i64, side: Sid
     Ok(lines)
 }
 
-type LineCols = (String, DateTime<Utc>, String, Option<Uuid>, String, bool, Value, Option<String>, Option<i64>, String, bool, Option<Value>, Option<String>, Vec<String>, Option<String>);
+type LineCols = (String, DateTime<Utc>, String, Option<Uuid>, String, bool, Value, Option<String>, Option<i64>, String, bool, Option<Value>, Option<String>, Vec<String>, Option<String>, Option<bool>);
 
 struct LineRow(LineCols);
 
@@ -546,7 +548,7 @@ impl LineRow {
     }
 }
 
-fn line_of(LineRow((id, at, speaker, user_id, text, verified, badges, image, avatar, _room, oauth_verified, reply, video, mentions, audio)): LineRow) -> Line {
+fn line_of(LineRow((id, at, speaker, user_id, text, verified, badges, image, avatar, _room, oauth_verified, reply, video, mentions, audio, has_page)): LineRow) -> Line {
     let groups = serde_json::from_value::<Vec<Badge>>(badges).unwrap_or_default();
     let images = crate::chat::split_pictures(image);
     let image = images.first().cloned();
@@ -558,6 +560,7 @@ fn line_of(LineRow((id, at, speaker, user_id, text, verified, badges, image, ava
         groups,
         avatar,
         oauth_verified,
+        has_page,
         user_id,
         image,
         images,

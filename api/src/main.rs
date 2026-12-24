@@ -439,7 +439,7 @@ async fn get_user(State(s): State<AppState>, Name(name): Name, me: Me, headers: 
         "name": p.name, "bio": p.bio, "avatar": p.avatar, "verified": p.verified, "oauth_verified": p.oauth_verified, "presence": presence,
         "socials": p.socials,
         "followers": follows.followers, "following": follows.following, "follows_you": follows.follows_you,
-        "joined_at": p.joined, "badge": badge,
+        "joined_at": p.joined, "badge": badge, "has_page": p.has_page,
     })))
 }
 
@@ -1296,7 +1296,7 @@ mod tests {
         let Json(card) = ask(&real).await.expect("an account");
         let mut keys: Vec<&str> = card.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["avatar", "badge", "bio", "followers", "following", "follows_you", "joined_at", "name", "oauth_verified", "presence", "socials", "verified"]);
+        assert_eq!(keys, ["avatar", "badge", "bio", "followers", "following", "follows_you", "has_page", "joined_at", "name", "oauth_verified", "presence", "socials", "verified"]);
         assert_eq!(card["name"], real.as_str());
         assert_eq!(card["verified"], true);
         assert!(card["joined_at"].is_string());

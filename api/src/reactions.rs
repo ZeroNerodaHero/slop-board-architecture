@@ -283,6 +283,7 @@ mod tests {
             groups: Vec::new(),
             avatar: None,
             oauth_verified: false,
+            has_page: None,
             user_id: Some(alice),
             at: 1729000000000,
             image: None,

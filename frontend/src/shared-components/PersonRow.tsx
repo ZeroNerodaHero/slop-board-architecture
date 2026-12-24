@@ -24,15 +24,22 @@ export function Who({
   return (
     <span className={cn('flex min-w-0 items-center gap-1.5', className)}>
       <span className="truncate font-semibold">{name}</span>
-      {verified && (
-        <Tooltip content="has an account">
-          <span role="img" aria-label="has an account" className={cn('shrink-0 text-increase', lift && 'relative')}>
-            ✓
-          </span>
-        </Tooltip>
-      )}
-      {verified && oauthVerified && <OAuthMark className={lift ? 'relative' : undefined} />}
+      <Marks verified={verified} oauthVerified={oauthVerified} lift={lift} />
     </span>
+  );
+}
+
+export function Marks({ verified, oauthVerified, lift }: { verified: boolean; oauthVerified?: boolean; lift?: boolean }) {
+  if (!verified) return null;
+  return (
+    <>
+      <Tooltip content="has an account">
+        <span role="img" aria-label="has an account" className={cn('shrink-0 text-increase', lift && 'relative')}>
+          ✓
+        </span>
+      </Tooltip>
+      {oauthVerified && <OAuthMark className={lift ? 'relative' : undefined} />}
+    </>
   );
 }
 
