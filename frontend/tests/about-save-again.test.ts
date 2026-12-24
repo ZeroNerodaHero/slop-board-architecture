@@ -1,0 +1,594 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { afterEach, beforeEach, mock, test } from 'node:test';
+
+import type { AboutBlock, AboutPage } from '../src/infra/about-blocks.ts';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    const found = next(specifier, context);
+    const tab = context.parentURL?.match(/\?tab=\w+$/)?.[0];
+    return tab && found.url.includes('/frontend/src/') && !found.url.includes('?') ? { ...found, url: found.url + tab } : found;
+  }
+});
+await import('./alias.ts');
+
+type Doc = { cols: number; blocks: AboutBlock[] };
+type Turn = { stamp?: string; over?: string[] };
+type Failure = 'error' | 'cut' | 'silent' | 'busy' | 'refused' | 'too big' | 'logged out' | 'answer lost';
+type Who = { id: string | null; name: string | null };
+
+const START = 1_800_000_000_000;
+const ANN: Who = { id: 'id-ann', name: 'ann' };
+const BOB: Who = { id: 'id-bob', name: 'bob' };
+const nothing = () => undefined;
+
+const disk = new Map<string, string>();
+const localStorage = {
+  get length() {
+    return disk.size;
+  },
+  key: (i: number) => [...disk.keys()][i] ?? null,
+  getItem: (key: string) => disk.get(key) ?? null,
+  setItem: (key: string, value: string) => void disk.set(key, value),
+  removeItem: (key: string) => void disk.delete(key)
+};
+
+let cookie: Who = ANN;
+let whoFails = false;
+let live: Doc;
+let draft: Doc | null = null;
+let version = 'version-0';
+let writtenAt = 0;
+let failure: Failure | null = null;
+let line: (() => void)[] | null = null;
+let saves: { at: number; by: string | null; ids: string[]; landed: boolean }[] = [];
+let reports: string[] = [];
+
+const block = (id: string, row: number): AboutBlock =>
+  ({ id, kind: 'text', col: 1, row, w: 4, h: 2, phone: 'full', fill: 'none', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'top', pad: 1, href: '', title: '', sub: '', md: id, file: 0, bg: 0 }) as unknown as AboutBlock;
+const doc = (...ids: string[]): Doc => ({ cols: 16, blocks: ids.map((id, i) => block(id, 1 + i * 2)) });
+const idsOf = (d: Doc | null) => d?.blocks.map((b) => b.id) ?? null;
+const says = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const pageSays = (d: Doc) => says({ ...d, avatar: null, socials: { links: [] }, changed: draft !== null, version, owner: cookie.id } as unknown as AboutPage);
+const elsewhere = (...ids: string[]) => {
+  draft = doc(...ids);
+  version = `else${Date.now()}`;
+  writtenAt = Date.now();
+};
+
+AbortSignal.timeout = (ms) => {
+  const end = new AbortController();
+  setTimeout(() => end.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms);
+  return end.signal;
+};
+
+function failed(what: Failure, signal?: AbortSignal | null): Response | Promise<Response> {
+  if (what === 'cut' || what === 'answer lost') throw new TypeError('failed to fetch');
+  if (what === 'silent') return new Promise((_, no) => signal?.addEventListener('abort', () => no(signal.reason)));
+  if (what === 'busy') return says({ error: 'slow down', retry_after: 20 }, 429);
+  if (what === 'refused') return says({ error: 'a block is wrong' }, 400);
+  if (what === 'too big') return says({ error: 'too big' }, 413);
+  if (what === 'logged out') return says({ error: 'log in' }, 401);
+  return says({ error: 'down' }, 503);
+}
+
+globalThis.fetch = (async (input: string, init?: RequestInit) => {
+  const url = String(input);
+  if (url === '/api/me') return whoFails ? says({ error: 'down' }, 503) : says(cookie);
+  if (url === '/api/login') return says({ name: cookie.name });
+  if (url === '/api/logout') {
+    cookie = { id: null, name: null };
+    return says(null);
+  }
+  if (!url.startsWith('/api/users/')) return says({});
+  if (init?.method !== 'PUT') return pageSays(url.endsWith('/draft') ? (draft ?? live) : live);
+  const body = JSON.parse(String(init.body)) as Doc & Turn;
+  const save = { at: Date.now(), by: cookie.name, ids: idsOf(body)!, landed: false };
+  saves.push(save);
+  const what = failure;
+  const waiting = line;
+  if (waiting) await new Promise<void>((go) => waiting.push(go));
+  if (what && what !== 'answer lost') return failed(what, init.signal);
+  if (url !== `/api/users/${cookie.name}/about-blocks`) return says({ error: 'not yours' }, 403);
+  if (body.over && !body.over.includes(version) && body.stamp !== version) return says({ error: 'the draft changed since', code: 'draft_moved', version, age: Date.now() - writtenAt }, 409);
+  save.landed = true;
+  draft = { cols: body.cols, blocks: body.blocks };
+  version = body.stamp ?? `none${Date.now()}`;
+  writtenAt = Date.now();
+  return what ? failed(what) : pageSays(draft);
+}) as typeof fetch;
+
+const realNow = performance.now.bind(performance);
+const heard = new EventTarget();
+const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+type Port = { onmessage: ((e: { data: object }) => void) | null };
+let port: Port | null = null;
+Object.assign(globalThis, {
+  window: globalThis,
+  document: page,
+  localStorage,
+  location: new URL('http://localhost/'),
+  __BUILD__: 'test',
+  addEventListener: heard.addEventListener.bind(heard),
+  removeEventListener: heard.removeEventListener.bind(heard),
+  SharedWorker: class {
+    port = (port = Object.assign({ onmessage: null, start: nothing, close: nothing, postMessage: nothing }) as Port);
+  }
+});
+Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'test', sendBeacon: (_: string, body: string) => reports.push(body) > 0 } });
+
+const settle = async () => {
+  for (let i = 0; i < 15; i++) await new Promise((done) => setImmediate(done));
+};
+const pass = async (ms: number) => {
+  const step = ms > 20_000 ? 1_000 : ms > 5_000 ? 500 : 50;
+  for (let left = ms; left > 0; left -= step) {
+    mock.timers.tick(Math.min(step, left));
+    await settle();
+  }
+};
+
+let tabs = 0;
+const closing = new Set<() => void>();
+async function openTab() {
+  const tag = `s${++tabs}`;
+  const src = (file: string) => import(new URL(`../src/infra/${file}?tab=${tag}`, import.meta.url).href);
+  const desks = (await src('about-desk.ts')) as typeof import('../src/infra/about-desk.ts');
+  const auth = (await src('atoms/auth-atoms.ts')) as typeof import('../src/infra/atoms/auth-atoms.ts');
+  const events = (await src('events.ts')) as typeof import('../src/infra/events.ts');
+  const { store } = (await src('store.ts')) as typeof import('../src/infra/store.ts');
+  events.startEvents();
+  const own = port!;
+  const link = (up: boolean) => own.onmessage?.({ data: { kind: 'phase', phase: up ? 'open' : 'closed' } });
+  link(true);
+  await auth.loadMe();
+  const edit = async (name = cookie.name!) => {
+    const opening = desks.openDesk(name);
+    await settle();
+    await pass(2_100);
+    const desk = await opening;
+    const seen = { saved: 0, told: [] as string[] };
+    const open = () => {
+      const end = desk.open({
+        changed: () => {
+          const now = desk.unsaved ? (desk.sending ? 'sending again' : 'not saved') : desk.sending ? 'sending' : 'fine';
+          if (seen.told.at(-1) !== now) seen.told.push(now);
+        },
+        saved: () => (seen.saved += 1),
+        place: nothing,
+        stopped: nothing
+      });
+      closing.add(end);
+      return end;
+    };
+    let close = open();
+    await settle();
+    return {
+      desk,
+      seen,
+      open: () => void (close = open()),
+      close: () => close(),
+      type: async (...ids: string[]) => {
+        desk.remember(true);
+        desk.edit(doc(...ids).blocks, 16, true);
+        await pass(50);
+      }
+    };
+  };
+  return { auth, desks, store, edit, link };
+}
+const show = async (state: 'visible' | 'hidden') => {
+  page.visibilityState = state;
+  page.dispatchEvent(new Event('visibilitychange'));
+  await settle();
+};
+const release = async () => {
+  const waiting = line ?? [];
+  line = null;
+  for (const go of waiting) go();
+  await settle();
+};
+const kept = () => [...disk.keys()].filter((key) => key.startsWith('about-edit:'));
+
+beforeEach(() => {
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
+  performance.now = () => Date.now() - START + 1_000;
+  disk.clear();
+  cookie = ANN;
+  whoFails = false;
+  live = doc('a');
+  draft = null;
+  version = 'version-0';
+  writtenAt = START - 60_000;
+  failure = null;
+  line = null;
+  saves = [];
+  reports = [];
+  page.visibilityState = 'visible';
+});
+afterEach(async () => {
+  failure = null;
+  await release();
+  for (const end of closing) end();
+  closing.clear();
+  await pass(5_000);
+  mock.timers.reset();
+  performance.now = realNow;
+});
+
+for (const what of ['error', 'cut', 'silent', 'busy', 'answer lost'] as const)
+  test(`a save that failed (${what}) is made again without a press once the server is back`, async () => {
+    const e = await (await openTab()).edit();
+    failure = what;
+    await e.type('a', 'b');
+    await pass(16_000);
+    assert.equal(e.desk.unsaved, true);
+    failure = null;
+    await pass(32_000);
+    assert.deepEqual([idsOf(draft), e.desk.unsaved, e.desk.sending, kept()], [['a', 'b'], false, false, []]);
+    assert.ok(e.seen.saved > 0);
+    const made = saves.length;
+    await pass(60_000);
+    assert.equal(saves.length, made);
+  });
+
+test('the link that opens again makes the save again at once', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  tab.link(false);
+  failure = 'cut';
+  await e.type('a', 'b');
+  await pass(60_000);
+  failure = null;
+  const made = saves.length;
+  tab.link(true);
+  await pass(2_100);
+  assert.equal(saves.length, made + 1);
+  assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'b'], false]);
+});
+
+for (const type of ['online', 'focus', 'pageshow'])
+  test(`the browser's ${type} makes the save again at once`, async () => {
+    const e = await (await openTab()).edit();
+    failure = 'cut';
+    await e.type('a', 'b');
+    await pass(60_000);
+    failure = null;
+    const made = saves.length;
+    heard.dispatchEvent(new Event(type));
+    await pass(2_100);
+    assert.equal(saves.length, made + 1);
+    assert.equal(e.desk.unsaved, false);
+  });
+
+test('a link that opens while a try still hangs is not forgotten', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  failure = 'cut';
+  await e.type('a', 'b');
+  await pass(60_000);
+  failure = 'silent';
+  heard.dispatchEvent(new Event('online'));
+  await pass(2_100);
+  const made = saves.length;
+  tab.link(false);
+  tab.link(true);
+  failure = null;
+  await pass(14_000);
+  assert.equal(saves.length, made);
+  await pass(4_000);
+  assert.equal(saves.length, made + 1);
+  assert.equal(e.desk.unsaved, false);
+});
+
+test('the wait between tries grows, has chance in it and ends at half a minute', async () => {
+  const gapsOf = async () => {
+    saves = [];
+    const e = await (await openTab()).edit();
+    failure = 'error';
+    await e.type('a', 'b');
+    await pass(180_000);
+    failure = null;
+    e.close();
+    await settle();
+    return saves.slice(1).map((save, i) => save.at - saves[i]!.at);
+  };
+  const first = await gapsOf();
+  assert.ok(first.length < 20, String(first));
+  assert.ok(first[0]! <= 1_000 && first.at(-2)! >= 29_000, String(first));
+  assert.ok(first.every((gap) => gap <= 31_000), String(first));
+  assert.notDeepEqual(await gapsOf(), first);
+});
+
+test('only the first failure of a series is reported', async () => {
+  const e = await (await openTab()).edit();
+  failure = 'error';
+  reports = [];
+  await e.type('a', 'b');
+  await pass(60_000);
+  assert.ok(saves.length > 5);
+  assert.equal(reports.length, 1);
+});
+
+test('the words on the screen stay "not saved" between the tries', async () => {
+  const e = await (await openTab()).edit();
+  failure = 'error';
+  await e.type('a', 'b');
+  e.seen.told.length = 0;
+  await pass(60_000);
+  assert.ok(saves.length > 5);
+  assert.deepEqual(e.seen.told, ['not saved']);
+  failure = null;
+  await pass(31_000);
+  assert.deepEqual(e.seen.told, ['not saved', 'fine']);
+});
+
+for (const what of ['refused', 'too big', 'logged out'] as const)
+  test(`a save the server refuses (${what}) is not made again`, async () => {
+    const tab = await openTab();
+    const e = await tab.edit();
+    failure = what;
+    await e.type('a', 'b');
+    failure = null;
+    await pass(60_000);
+    tab.link(false);
+    tab.link(true);
+    heard.dispatchEvent(new Event('online'));
+    await pass(5_000);
+    assert.deepEqual([saves.length, e.desk.unsaved], [1, true]);
+    await e.type('a', 'b', 'c');
+    assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'b', 'c'], false]);
+  });
+
+test('a newer draft of another device stays, and the tries end', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  failure = 'cut';
+  await e.type('a', 'b');
+  await pass(10_000);
+  elsewhere('a', 'newer');
+  failure = null;
+  await pass(40_000);
+  const made = saves.length;
+  assert.deepEqual([idsOf(draft), e.desk.unsaved, saves.some((save) => save.landed)], [['a', 'newer'], true, false]);
+  tab.link(false);
+  tab.link(true);
+  await pass(60_000);
+  assert.deepEqual([idsOf(draft), saves.length], [['a', 'newer'], made]);
+});
+
+test('an older draft of another device gives way to what was typed after it', async () => {
+  const e = await (await openTab()).edit();
+  await pass(10_000);
+  elsewhere('a', 'older');
+  await pass(5_000);
+  failure = 'cut';
+  await e.type('a', 'b');
+  await pass(10_000);
+  failure = null;
+  await pass(31_000);
+  assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'b'], false]);
+});
+
+for (const second of ['saved', 'failed'] as const)
+  test(`words typed later in another tab (${second}) are never written over`, async () => {
+    const one = await (await openTab()).edit();
+    const two = await (await openTab()).edit();
+    failure = 'cut';
+    await one.type('a', 'one');
+    await pass(3_000);
+    if (second === 'saved') failure = null;
+    await two.type('a', 'two');
+    failure = second === 'saved' ? null : 'cut';
+    await pass(10_000);
+    failure = null;
+    await pass(60_000);
+    assert.deepEqual(idsOf(draft), ['a', 'two']);
+    assert.deepEqual([...new Set(saves.filter((save) => save.landed).map((save) => save.ids.at(-1)))].at(-1), 'two');
+    assert.equal(two.desk.unsaved, false);
+  });
+
+test('closing the editor ends the tries after the one on leaving', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  failure = 'cut';
+  await e.type('a', 'b');
+  await pass(10_000);
+  const made = saves.length;
+  e.close();
+  await pass(1_000);
+  assert.equal(saves.length, made + 1);
+  failure = null;
+  tab.link(false);
+  tab.link(true);
+  heard.dispatchEvent(new Event('online'));
+  await pass(60_000);
+  assert.equal(saves.length, made + 1);
+  assert.equal(kept().length, 1);
+});
+
+test('an editor opened again after its save failed on leaving goes on trying', async () => {
+  const e = await (await openTab()).edit();
+  failure = 'cut';
+  await e.type('a', 'b');
+  e.close();
+  await pass(5_000);
+  e.open();
+  failure = null;
+  await pass(5_000);
+  assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'b'], false]);
+});
+
+test('an edit put back from the device whose save failed before the editor showed is tried again', async () => {
+  const first = await (await openTab()).edit();
+  failure = 'cut';
+  await first.type('a', 'b');
+  first.close();
+  await pass(3_000);
+  const e = await (await openTab()).edit();
+  assert.deepEqual([e.desk.latest.current.map((b) => b.id), e.desk.unsaved], [['a', 'b'], true]);
+  failure = null;
+  await pass(5_000);
+  assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'b'], false]);
+});
+
+test('a page in the background waits until it is looked at', async () => {
+  const e = await (await openTab()).edit();
+  failure = 'cut';
+  await e.type('a', 'b');
+  await show('hidden');
+  await pass(100);
+  const made = saves.length;
+  failure = null;
+  await pass(60_000);
+  assert.equal(saves.length, made);
+  await show('visible');
+  await pass(2_100);
+  assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'b'], false]);
+});
+
+test('typing on while the tries run saves the last words', async () => {
+  const e = await (await openTab()).edit();
+  failure = 'cut';
+  await e.type('a', 'b');
+  await pass(8_000);
+  await e.type('a', 'b', 'c');
+  failure = null;
+  await pass(31_000);
+  assert.deepEqual([idsOf(draft), e.desk.unsaved, e.desk.sending], [['a', 'b', 'c'], false, false]);
+});
+
+test('a press while a try is on its way still saves', async () => {
+  const e = await (await openTab()).edit();
+  failure = 'cut';
+  await e.type('a', 'b');
+  failure = null;
+  line = [];
+  await pass(1_000);
+  assert.equal(line.length, 1);
+  const press = e.desk.flush();
+  await settle();
+  assert.equal(e.desk.sending, true);
+  await release();
+  assert.equal(await press, true);
+  assert.deepEqual([idsOf(draft), e.desk.unsaved, e.desk.sending], [['a', 'b'], false, false]);
+});
+
+for (const running of [false, true])
+  for (const askFails of [false, true]) {
+    const how = `${running ? 'with a try on its way' : 'between two tries'}${askFails ? ', the refresh failing' : ''}`;
+
+    test(`logging out and in as another account ends the tries (${how})`, async () => {
+      const tab = await openTab();
+      const e = await tab.edit();
+      failure = 'cut';
+      await e.type('a', 'b');
+      if (running) {
+        line = [];
+        await pass(1_000);
+        assert.equal(line.length, 1);
+      }
+      const made = saves.length;
+      await tab.auth.logout();
+      whoFails = askFails;
+      cookie = BOB;
+      await tab.auth.login('bob', 'x');
+      await settle();
+      failure = null;
+      await release();
+      tab.link(false);
+      tab.link(true);
+      heard.dispatchEvent(new Event('online'));
+      await pass(60_000);
+      assert.equal(saves.length, made);
+      assert.equal(draft, null);
+      assert.deepEqual(kept(), []);
+      whoFails = false;
+      const bob = await tab.edit('bob');
+      assert.deepEqual(bob.desk.latest.current.map((b) => b.id), ['a']);
+      assert.equal(bob.desk.unsaved, false);
+    });
+
+    test(`the same account back after its login ended goes on, another one never sees it (${how})`, async () => {
+      const tab = await openTab();
+      const e = await tab.edit();
+      failure = 'cut';
+      await e.type('a', 'b');
+      if (running) {
+        line = [];
+        await pass(1_000);
+      }
+      const made = saves.length;
+      cookie = { id: null, name: null };
+      tab.auth.forgetMe();
+      await release();
+      failure = null;
+      await pass(60_000);
+      assert.equal(saves.length, made);
+      cookie = ANN;
+      whoFails = askFails;
+      await tab.auth.login('ann', 'x');
+      await pass(3_000);
+      whoFails = false;
+      e.close();
+      await pass(3_000);
+      const back = await tab.edit('ann');
+      await pass(5_000);
+      assert.deepEqual([back.desk.latest.current.map((b) => b.id), idsOf(draft)], [['a', 'b'], ['a', 'b']]);
+      assert.ok(saves.every((save) => save.by === 'ann'));
+    });
+  }
+
+test('another tab logging in again as the same account does not end the tries', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  failure = 'cut';
+  await e.type('a', 'b');
+  const mark = (await import('../src/infra/login-mark.ts')) as typeof import('../src/infra/login-mark.ts');
+  mark.tellLogin('in');
+  assert.equal(tab.auth.idOfThisLogin(), null);
+  whoFails = true;
+  await pass(10_000);
+  failure = null;
+  whoFails = false;
+  await pass(61_000);
+  assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'b'], false]);
+});
+
+test('no try is made while the page is not sure who is logged in', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  failure = 'cut';
+  await e.type('a', 'b');
+  tab.store.set(tab.auth.viewerUnsureAtom, true);
+  failure = null;
+  const made = saves.length;
+  await pass(60_000);
+  assert.equal(saves.length, made);
+  tab.store.set(tab.auth.viewerUnsureAtom, false);
+  await pass(31_000);
+  assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'b'], false]);
+});
+
+test('words typed before the page knows the account id are saved, and kept once the id is known', async () => {
+  const tab = await openTab();
+  cookie = { id: null, name: null };
+  tab.auth.forgetMe();
+  cookie = ANN;
+  whoFails = true;
+  await tab.auth.login('ann', 'x');
+  await settle();
+  const e = await tab.edit('ann');
+  assert.equal(tab.auth.idOfThisLogin(), null);
+  failure = 'cut';
+  await e.type('a', 'b');
+  assert.deepEqual(kept(), []);
+  whoFails = false;
+  await tab.auth.refreshMeInfo();
+  await pass(5_000);
+  assert.equal(kept().length, 1);
+  failure = null;
+  await pass(31_000);
+  assert.deepEqual([idsOf(draft), e.desk.unsaved, kept()], [['a', 'b'], false, []]);
+});
