@@ -282,23 +282,28 @@ test('a link that opens while a try still hangs is not forgotten', async () => {
   assert.equal(e.desk.unsaved, false);
 });
 
-test('the wait between tries grows, has chance in it and ends at half a minute', async () => {
-  const gapsOf = async () => {
+test('the wait between tries grows, has chance in it and ends at half a minute', async (t) => {
+  const gapsOf = async (chance: number) => {
     saves = [];
     const e = await (await openTab()).edit();
+    const random = t.mock.method(Math, 'random', () => chance);
     failure = 'error';
     await e.type('a', 'b');
     await pass(180_000);
     failure = null;
     e.close();
     await settle();
+    random.mock.restore();
     return saves.slice(1).map((save, i) => save.at - saves[i]!.at);
   };
-  const first = await gapsOf();
-  assert.ok(first.length < 20, String(first));
-  assert.ok(first[0]! <= 1_000 && first.at(-2)! >= 29_000, String(first));
-  assert.ok(first.every((gap) => gap <= 31_000), String(first));
-  assert.notDeepEqual(await gapsOf(), first);
+  const short = await gapsOf(0.1);
+  const long = await gapsOf(0.9);
+  for (const gaps of [short, long]) {
+    assert.ok(gaps.length < 20, String(gaps));
+    assert.ok(gaps[0]! <= 1_000 && gaps.at(-2)! >= 29_000, String(gaps));
+    assert.ok(gaps.every((gap) => gap <= 31_000), String(gaps));
+  }
+  assert.notDeepEqual(long, short);
 });
 
 test('only the first failure of a series is reported', async () => {
