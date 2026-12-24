@@ -364,6 +364,14 @@ async fn ring(s: &AppState, room: &str, id: &str, caller: Uuid, callee: Uuid, no
     Ok(made == 1)
 }
 
+async fn join_call(s: &AppState, room: &str, call: &Call, me: &Account, other: &Account, tab: Option<&str>) -> ApiResult {
+    if call.phase == Phase::Ringing && call.callee == me.id {
+        free_for_call(s, me.id, room, tab).await?;
+        return take_up(s, room, call, me, other).await;
+    }
+    Ok(Json(answer(call, room, &other.name)))
+}
+
 async fn start(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Option<Json<IdBody>>, JsonRejection>) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
     let (_, tab) = asked_of(body)?;
@@ -374,11 +382,7 @@ async fn start(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
     }
     let room = room_of(me.id, other.id);
     if let Some(call) = load(&s, &room).await? {
-        if call.phase == Phase::Ringing && call.callee == me.id {
-            free_for_call(&s, me.id, &room, tab.as_deref()).await?;
-            return take_up(&s, &room, &call, &me, &other).await;
-        }
-        return Ok(Json(answer(&call, &room, &other.name)));
+        return join_call(&s, &room, &call, &me, &other, tab.as_deref()).await;
     }
     free_for_call(&s, me.id, &room, tab.as_deref()).await?;
     crate::auth::limit(&s, &format!("rl:dmcall:name:{}", me.name), RATE_WINDOW_SECS, CALLS_PER_MINUTE, "slow down").await?;
@@ -387,7 +391,7 @@ async fn start(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
     let mut redis = s.redis.clone();
     if !ring(&s, &room, &id, me.id, other.id, now).await? {
         let call = load(&s, &room).await?.ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "try again"))?;
-        return Ok(Json(answer(&call, &room, &other.name)));
+        return join_call(&s, &room, &call, &me, &other, tab.as_deref()).await;
     }
     let () = redis::pipe()
         .cmd("SADD")
@@ -950,6 +954,115 @@ mod tests {
             assert!(finish(&s, &room, "c5", None, How::Hangup).await.unwrap());
             for user in [ann, bob, cat] {
                 sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(&s.db).await.unwrap();
+            }
+        }
+
+        async fn told(s: &AppState, me: &Account, other: &Account) -> Result<(String, String), StatusCode> {
+            match start(State(s.clone()), Name(other.name.clone()), Me(Some(me.clone())), Ok(None)).await {
+                Ok(Json(v)) => Ok((v["id"].as_str().unwrap().to_owned(), v["state"].as_str().unwrap().to_owned())),
+                Err(e) => Err(e.0),
+            }
+        }
+
+        async fn hang_up(s: &AppState, me: &Account, other: &Account) {
+            let _ = end(State(s.clone()), Name(other.name.clone()), Me(Some(me.clone())), Ok(None)).await;
+        }
+
+        async fn after(s: &AppState, beats: usize) {
+            for _ in 0..beats {
+                let _: String = redis::cmd("PING").query_async(&mut s.redis.clone()).await.unwrap();
+            }
+        }
+
+        async fn said(s: &AppState, id: &str) -> Vec<String> {
+            let all: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut s.redis.clone(), presence::EVENTS_KEY, "+", "-", 500).await.unwrap();
+            let ours = |e: &&redis::streams::StreamId| {
+                let data: Option<Value> = e.get::<String>("data").and_then(|d| serde_json::from_str(&d).ok());
+                e.get::<String>("type").as_deref() == Some("call") && data.is_some_and(|d| d["id"] == id)
+            };
+            all.ids.iter().rev().filter(ours).filter_map(|e| e.get("what")).collect()
+        }
+
+        async fn two_friends(s: &AppState, round: usize) -> (Account, Account) {
+            let tag = &new_id()[..8];
+            let mut two = Vec::new();
+            for side in ["a", "b"] {
+                let name = format!("{side}{round}-{tag}");
+                two.push(Account { id: crate::auth::tests::row(&s.db, &name, Some("h")).await, name });
+            }
+            let (b, a) = (two.pop().unwrap(), two.pop().unwrap());
+            sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2), ($2, $1)").bind(a.id).bind(b.id).execute(&s.db).await.unwrap();
+            (a, b)
+        }
+
+        async fn forget(s: &AppState, a: &Account, b: &Account) {
+            sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![a.id, b.id]).execute(&s.db).await.unwrap();
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn two_who_call_each_other_at_once_are_in_one_call() {
+            let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+            for round in 0..40 {
+                let (a, b) = two_friends(&s, round).await;
+                let (late_a, late_b) = if round % 2 == 0 { (0, round / 4) } else { (round / 4, 0) };
+                let (x, y) = tokio::join!(
+                    async {
+                        after(&s, late_a).await;
+                        told(&s, &a, &b).await
+                    },
+                    async {
+                        after(&s, late_b).await;
+                        told(&s, &b, &a).await
+                    }
+                );
+                let (x, y) = (x.expect("the first is answered"), y.expect("the second is answered"));
+                assert_eq!(x.0, y.0, "round {round}: one call");
+                let mut states = [x.1.as_str(), y.1.as_str()];
+                states.sort_unstable();
+                assert_eq!(states, ["accepted", "ringing"], "round {round}");
+                let room = room_of(a.id, b.id);
+                let call = load(&s, &room).await.unwrap().unwrap();
+                assert_eq!((call.id.as_str(), call.phase), (x.0.as_str(), Phase::Accepted), "round {round}");
+                assert_eq!(call.caller, if x.1 == "ringing" { a.id } else { b.id }, "round {round}: the caller is the one told ringing");
+                for who in [&a, &b] {
+                    assert!(may_talk(&s, who.id, &room, CHANNEL).await.is_ok(), "round {round}: {} gets in", who.name);
+                }
+                let said = said(&s, &x.0).await;
+                assert_eq!(said.iter().filter(|w| *w == "accepted").count(), 1, "round {round}: {said:?}");
+                hang_up(&s, &a, &b).await;
+                forget(&s, &a, &b).await;
+            }
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_hang_up_between_two_calls_never_leaves_both_ringing() {
+            let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+            for round in 0..60 {
+                let (a, b) = two_friends(&s, round).await;
+                let (x, y, ()) = tokio::join!(told(&s, &a, &b), told(&s, &b, &a), async {
+                    after(&s, round / 4).await;
+                    let (who, other) = if round % 2 == 0 { (&a, &b) } else { (&b, &a) };
+                    hang_up(&s, who, other).await;
+                });
+                if let (Ok(x), Ok(y)) = (&x, &y) {
+                    assert!(x.0 != y.0 || x.1 != y.1, "round {round}: both told {} for one call", x.1);
+                }
+                for refused in [&x, &y].into_iter().filter_map(|t| t.as_ref().err()) {
+                    assert_eq!(*refused, StatusCode::CONFLICT, "round {round}");
+                }
+                let room = room_of(a.id, b.id);
+                if let Some(call) = load(&s, &room).await.unwrap() {
+                    let caller = if call.caller == a.id { &x } else { &y };
+                    let callee = if call.caller == a.id { &y } else { &x };
+                    assert_eq!(caller, &Ok((call.id.clone(), "ringing".to_owned())), "round {round}");
+                    let took = callee == &Ok((call.id.clone(), "accepted".to_owned()));
+                    assert_eq!(took, call.phase == Phase::Accepted, "round {round}: {callee:?}");
+                }
+                hang_up(&s, &a, &b).await;
+                assert!(load(&s, &room).await.unwrap().is_none());
+                forget(&s, &a, &b).await;
             }
         }
     }
