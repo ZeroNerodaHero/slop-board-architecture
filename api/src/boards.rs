@@ -3156,12 +3156,20 @@ async fn stale_ask(s: &AppState, id: Uuid) -> Result<bool, ApiError> {
 }
 
 async fn stale_sent(s: &AppState, id: Uuid) -> Result<bool, ApiError> {
-    let stale: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM board_anon_request_posts WHERE id = $1 AND created_at <= now() - make_interval(days => $2::int))")
-        .bind(id)
-        .bind(ASK_DAYS as i32)
-        .fetch_one(&s.db)
-        .await?;
+    let stale: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM board_anon_request_posts p JOIN board_anon_requests r ON r.id = p.request_id
+         WHERE p.id = $1 AND p.created_at <= now() - make_interval(days => $2::int) AND {})",
+        waiting_post_sql("p", "r")
+    ))
+    .bind(id)
+    .bind(ASK_DAYS as i32)
+    .fetch_one(&s.db)
+    .await?;
     Ok(stale || stale_ask(s, id).await?)
+}
+
+fn waiting_post_sql(post: &str, ask: &str) -> String {
+    format!("({ask}.status = 'pending' OR ({ask}.status = 'declined' AND {post}.to_public_id <> {ask}.to_public_id))")
 }
 
 pub(crate) fn unsettled_ask_sql(ask: &str, days: &str) -> String {
@@ -3186,7 +3194,19 @@ pub(crate) async fn sweep_asks_once(s: &AppState) -> Result<usize, ApiError> {
     for id in &gone {
         crate::notify::friend_ask_withdrawn(s, *id).await;
     }
-    Ok(gone.len())
+    let posts = sqlx::query(&format!(
+        "DELETE FROM board_anon_request_posts WHERE id IN (
+            SELECT p.id FROM board_anon_request_posts p JOIN board_anon_requests r ON r.id = p.request_id
+            WHERE p.created_at <= now() - make_interval(days => $1::int) AND {} LIMIT $2
+         )",
+        waiting_post_sql("p", "r")
+    ))
+    .bind(ASK_DAYS as i32)
+    .bind(ASK_SWEEP_BATCH)
+    .execute(&s.db)
+    .await?
+    .rows_affected();
+    Ok(gone.len() + posts as usize)
 }
 
 pub(crate) async fn sweep_asks(s: AppState) {
@@ -3276,13 +3296,14 @@ async fn hold_asker(tx: &mut sqlx::PgConnection, ask: Uuid) -> Result<(), sqlx::
 async fn send_ask(db: &sqlx::PgPool, ask: &NewAsk<'_>) -> Result<(Uuid, bool), ApiError> {
     let mut tx = db.begin().await?;
     sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(ask.from).execute(&mut *tx).await?;
-    let same_post: Option<Uuid> = sqlx::query_scalar(
+    let waiting = waiting_post_sql("p", "r");
+    let same_post: Option<Uuid> = sqlx::query_scalar(&format!(
         "SELECT COALESCE(p.id, r.id) FROM board_anon_requests r
          LEFT JOIN board_anon_request_posts p ON p.request_id = r.id
-         WHERE r.from_hash = $1 AND r.status = 'pending' AND r.created_at > now() - make_interval(days => $3::int)
-           AND CASE WHEN p.id IS NULL THEN r.to_public_id = $2 ELSE p.to_public_id = $2 AND p.created_at > now() - make_interval(days => $3::int) END
+         WHERE r.from_hash = $1 AND COALESCE(p.to_public_id, r.to_public_id) = $2 AND COALESCE(p.created_at, r.created_at) > now() - make_interval(days => $3::int)
+           AND {waiting}
          LIMIT 1",
-    )
+    ))
     .bind(ask.from_hash)
     .bind(ask.post)
     .bind(ASK_DAYS as i32)
@@ -3291,7 +3312,7 @@ async fn send_ask(db: &sqlx::PgPool, ask: &NewAsk<'_>) -> Result<(Uuid, bool), A
     if let Some(id) = same_post {
         return Ok((id, true));
     }
-    sqlx::query("DELETE FROM board_anon_request_posts p USING board_anon_requests r WHERE r.id = p.request_id AND r.from_hash = $1 AND r.status <> 'accepted' AND p.to_public_id = $2")
+    sqlx::query(&format!("DELETE FROM board_anon_request_posts p USING board_anon_requests r WHERE r.id = p.request_id AND r.from_hash = $1 AND p.to_public_id = $2 AND {waiting}"))
         .bind(ask.from_hash)
         .bind(ask.post)
         .execute(&mut *tx)
@@ -3389,15 +3410,16 @@ async fn anon_requests(State(s): State<AppState>, headers: HeaderMap, Me(me): Me
     type AskRow = (Uuid, String, String, i64, String, bool, Option<Uuid>, DateTime<Utc>, Option<String>, Option<i64>, Option<bool>, i64);
     let incoming = |ask: &str| format!("COALESCE(CASE WHEN {ask}.to_user IS NULL THEN {ask}.to_hash = ANY($1) ELSE {ask}.to_user = $2 END, false)");
     let (mine, theirs, open, other_open) = (incoming("r"), incoming("o"), unsettled_ask_sql("r", "$3"), unsettled_ask_sql("o", "$3"));
+    let waiting = waiting_post_sql("p", "r");
     let rows: Vec<AskRow> = sqlx::query_as(&format!(
         "SELECT COALESCE(p.id, r.id), b.slug, t.slug, COALESCE(p.to_public_id, r.to_public_id),
-                CASE WHEN r.status = 'declined' AND p.to_public_id <> r.to_public_id THEN 'pending' ELSE r.status END,
+                CASE WHEN {waiting} THEN 'pending' ELSE r.status END,
                 {mine}, c.id, COALESCE(p.created_at, r.created_at),
                 fu.name, (EXTRACT(EPOCH FROM fu.avatar_at))::bigint, fu.password_hash IS NOT NULL,
                 (EXTRACT(EPOCH FROM COALESCE(p.created_at, r.created_at) + make_interval(days => $3::int)) * 1000)::bigint
          FROM board_anon_requests r
          LEFT JOIN board_anon_request_posts p ON p.request_id = r.id AND NOT {mine}
-              AND (r.status = 'accepted' OR (r.status = 'declined' AND p.to_public_id = r.to_public_id) OR p.created_at > now() - make_interval(days => $3::int))
+              AND (NOT {waiting} OR p.created_at > now() - make_interval(days => $3::int))
          JOIN board_threads t ON t.id = COALESCE(p.thread_id, r.thread_id)
          JOIN boards b ON b.id = t.board_id
          LEFT JOIN board_anon_chats c ON c.request_id = r.id
@@ -3433,10 +3455,9 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     let hashes = viewer_hashes(&headers, me.as_ref())?;
     let row: Option<(Vec<u8>, Option<Uuid>, Option<Uuid>, String)> =
         sqlx::query_as("SELECT to_hash, to_user, from_user, status FROM board_anon_requests WHERE id = $1").bind(id).fetch_optional(&s.db).await?;
-    let Some((to_hash, to_user, from_user, status)) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such ask", "not_found")) };
-    if !asked_of(&hashes, me.as_ref().map(|m| m.id), &to_hash, to_user) {
-        return Err(coded(StatusCode::FORBIDDEN, "not your ask", "not_yours"));
-    }
+    let Some((to_hash, to_user, from_user, status)) = row.filter(|(hash, user, ..)| asked_of(&hashes, me.as_ref().map(|m| m.id), hash, *user)) else {
+        return Err(coded(StatusCode::NOT_FOUND, "no such ask", "not_found"));
+    };
     let Some(me) = me else { return Err(coded(StatusCode::UNAUTHORIZED, "sign in to accept", "sign_in")) };
     banned(&s, Some(me.id), &to_hash, &ip).await?;
     let not_pending = || coded(StatusCode::CONFLICT, "not pending", "not_pending");
@@ -3544,6 +3565,18 @@ async fn anon_decline(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     let me = me.map(|m| m.id);
     let mut tx = s.db.begin().await?;
     hold_asker(&mut tx, id).await?;
+    sqlx::query(
+        "UPDATE board_anon_requests r SET thread_id = f.thread_id, to_public_id = f.to_public_id
+         FROM (SELECT thread_id, to_public_id FROM board_anon_request_posts
+               WHERE request_id = $1 AND created_at > now() - make_interval(days => $2::int) ORDER BY created_at, id LIMIT 1) f
+         WHERE r.id = $1 AND r.status = 'pending' AND NOT EXISTS (
+           SELECT 1 FROM board_anon_request_posts p WHERE p.request_id = r.id AND p.to_public_id = r.to_public_id AND p.created_at > now() - make_interval(days => $2::int)
+         )",
+    )
+    .bind(id)
+    .bind(ASK_DAYS as i32)
+    .execute(&mut *tx)
+    .await?;
     let declined: Option<(Vec<u8>, Option<Uuid>)> = sqlx::query_as(
         "UPDATE board_anon_requests SET status = 'declined'
          WHERE id = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $4::int) AND ((to_user IS NULL AND to_hash = ANY($2)) OR ($3::uuid IS NOT NULL AND to_user = $3))
@@ -3557,7 +3590,9 @@ async fn anon_decline(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     .await?;
     let Some((from_hash, from_user)) = declined else {
         tx.rollback().await?;
-        return Err(if stale_ask(&s, id).await? { ask_expired() } else { coded(StatusCode::NOT_FOUND, "no such ask", "not_found") });
+        let to: Option<(Vec<u8>, Option<Uuid>)> = sqlx::query_as("SELECT to_hash, to_user FROM board_anon_requests WHERE id = $1").bind(id).fetch_optional(&s.db).await?;
+        let mine = to.is_some_and(|(hash, user)| asked_of(&hashes, me, &hash, user));
+        return Err(if mine && stale_ask(&s, id).await? { ask_expired() } else { coded(StatusCode::NOT_FOUND, "no such ask", "not_found") });
     };
     let rest = fold_rest(&mut tx, id, &from_hash, &hashes, me).await?;
     tx.commit().await?;
@@ -3575,13 +3610,14 @@ async fn anon_cancel(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     let me = me.map(|m| m.id);
     let mut tx = s.db.begin().await?;
     hold_asker(&mut tx, id).await?;
-    let merged: Option<Uuid> = sqlx::query_scalar(
+    let merged: Option<Uuid> = sqlx::query_scalar(&format!(
         "DELETE FROM board_anon_request_posts p USING board_anon_requests r
          WHERE p.id = $1 AND r.id = p.request_id AND p.created_at > now() - make_interval(days => $4::int)
-           AND (r.status = 'pending' OR (r.status = 'declined' AND p.to_public_id <> r.to_public_id))
+           AND {}
            AND (r.from_hash = ANY($2) OR ($3::uuid IS NOT NULL AND r.from_user = $3))
          RETURNING r.id",
-    )
+        waiting_post_sql("p", "r")
+    ))
     .bind(id)
     .bind(&hashes)
     .bind(me)
@@ -5302,8 +5338,8 @@ mod tests {
         let id = ask_between(&db, tid, &asker, &target).await;
 
         let (status, body) = code_of(anon_accept(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(asker.clone()))).await.unwrap_err()).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert_eq!(body["code"], "not_yours");
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
 
         let (one, two) = tokio::join!(
             anon_accept(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(target.clone()))),
@@ -5582,13 +5618,13 @@ mod tests {
         shared.send(reqwest::Method::POST, "/api/logout", None).await;
         shared.login(&second).await;
         assert!(shared.waiting().await.is_empty(), "the next account on this computer");
-        assert_eq!(shared.accept(mine).await, StatusCode::FORBIDDEN);
+        assert_eq!(shared.accept(mine).await, StatusCode::NOT_FOUND);
 
         let later = ask_guest(&db, tid, 5, &asker, &guest).await;
         let mut stale = shared.clone();
         stale.jar.insert("board_poster".into(), kept.clone());
         assert!(!stale.waiting().await.contains(&mine.to_string()), "an old guest cookie does not open a claimed ask");
-        assert_eq!(stale.accept(mine).await, StatusCode::FORBIDDEN);
+        assert_eq!(stale.accept(mine).await, StatusCode::NOT_FOUND);
         stale.jar.remove("login");
         assert!(!stale.waiting().await.contains(&mine.to_string()), "nor signed out");
         stale.login(&second).await;
@@ -5618,7 +5654,7 @@ mod tests {
             for (way, browser) in [("password", &mut by_password), ("provider", &mut by_provider)] {
                 assert!(!browser.jar.contains_key("board_poster"), "{ended}, {way}: the guest cookie does not follow the next account");
                 assert!(!browser.waiting().await.contains(&late.to_string()), "{ended}, {way}");
-                assert_eq!(browser.accept(late).await, StatusCode::FORBIDDEN, "{ended}, {way}");
+                assert_eq!(browser.accept(late).await, StatusCode::NOT_FOUND, "{ended}, {way}");
             }
             assert_eq!(owner(late).await, (ended == "switched").then_some(one.id), "{ended}");
         }
@@ -5694,8 +5730,8 @@ mod tests {
         assert_eq!(told(db.clone()).await, (1, Some(asker.id), Some(id.to_string())));
 
         let (status, body) = code_of(anon_accept(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(asker.clone()))).await.unwrap_err()).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert_eq!(body["code"], "not_yours");
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
         assert_eq!(anon_decline(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(target.clone()))).await.unwrap().status(), StatusCode::NO_CONTENT);
         assert_eq!(told(db.clone()).await.0, 0);
         assert!(incoming(&s, HeaderMap::new(), Some(&target)).await.iter().all(|r| r["status"] == "declined"));
@@ -5803,6 +5839,27 @@ mod tests {
             let mut sent: Vec<(i64, String)> = listed["requests"].as_array().unwrap().iter().filter(|r| r["incoming"] == false).map(|r| (r["postId"].as_i64().unwrap(), r["status"].as_str().unwrap().to_owned())).collect();
             sent.sort();
             sent
+        }
+
+        async fn listed_by(&self, who: &Account) -> Vec<Value> {
+            let listed = body_of(anon_requests(State(self.s.clone()), HeaderMap::new(), Me(Some(who.clone()))).await.unwrap()).await;
+            listed["requests"].as_array().unwrap().iter().filter(|r| r["incoming"] == false).cloned().collect()
+        }
+
+        async fn age(&self, id: Uuid, days: i32) {
+            for table in ["board_anon_requests", "board_anon_request_posts"] {
+                sqlx::query(&format!("UPDATE {table} SET created_at = now() - make_interval(days => $2) WHERE id = $1")).bind(id).bind(days).execute(&self.s.db).await.unwrap();
+            }
+        }
+
+        async fn refused(&self, act: &str, id: Uuid) -> (StatusCode, Value) {
+            let (s, headers, id, me) = (State(self.s.clone()), HeaderMap::new(), Path(id), Me(Some(self.asker.clone())));
+            let refused = match act {
+                "accept" => anon_accept(s, headers, id, me).await,
+                "decline" => anon_decline(s, headers, id, me).await,
+                _ => anon_cancel(s, headers, id, me).await,
+            };
+            code_of(refused.unwrap_err()).await
         }
 
         async fn told(&self) -> Vec<(String, String)> {
@@ -5982,6 +6039,104 @@ mod tests {
         decline_guest_and_account_asks("clm", true).await;
     }
 
+    static SWEEPING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    async fn ask_again_after_a_decline(tag: &str, guest_declined: bool) {
+        let room = AskRoom::new(tag).await;
+        let (cookie, guest_post, _) = room.guest().await;
+        let (_, other_post, _) = room.guest().await;
+        let account_post = room.posts[0];
+        let guest_ask = room.ask(guest_post).await;
+        let account_ask = room.ask(account_post).await;
+        let other = room.ask(other_post).await;
+        let (declined, declined_post, folded, folded_post) = if guest_declined { (guest_ask, guest_post, account_ask, account_post) } else { (account_ask, account_post, guest_ask, guest_post) };
+        let before = room.listed_by(&room.asker).await;
+        room.decline_with(&cookie, declined).await;
+
+        for (post, id) in [(other_post, other), (folded_post, folded)] {
+            assert_eq!(room.ask(post).await, id, "a request that still waits keeps its id");
+        }
+        let mut after = room.listed_by(&room.asker).await;
+        for row in &mut after {
+            if row["postId"] == declined_post {
+                assert_eq!(row["status"], "declined");
+                row["status"] = json!("pending");
+            }
+        }
+        assert_eq!(after, before, "only the answered row changes");
+        assert!(room.waiting_with(&cookie).await.is_empty() && room.told().await.is_empty());
+        for act in ["accept", "decline"] {
+            assert_eq!(room.refused(act, folded).await, room.refused(act, other).await, "{act}");
+        }
+
+        let anew = room.ask(declined_post).await;
+        assert_ne!(anew, declined);
+        let mut shown: Vec<(i64, String)> = [(guest_post, "pending"), (account_post, "pending"), (other_post, "pending"), (declined_post, "declined")].map(|(post, status)| (post, status.to_owned())).to_vec();
+        shown.sort();
+        let mut sent = room.sent().await;
+        sent.sort();
+        assert_eq!(sent, shown, "the answered row stays");
+        room.cancel(anew).await;
+
+        for id in [folded, other] {
+            room.cancel(id).await;
+            assert_eq!(room.refused("cancel", id).await.0, StatusCode::NOT_FOUND);
+        }
+        let again = room.ask(folded_post).await;
+        assert!(again != folded && room.ask(other_post).await != other, "a cancelled request starts over");
+        assert_eq!(room.waiting_with(&cookie).await, vec![(again.to_string(), folded_post)]);
+        room.gone().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_asking_again_after_a_decline_gives_back_the_same_request() {
+        ask_again_after_a_decline("agn", false).await;
+        ask_again_after_a_decline("agm", true).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_requests_waiting_after_a_decline_end_after_seven_days() {
+        let _alone = SWEEPING.lock().await;
+        let room = AskRoom::new("end").await;
+        let (cookie, guest_post, _) = room.guest().await;
+        let (_, other_post, _) = room.guest().await;
+        let folded = room.ask(guest_post).await;
+        let declined = room.ask(room.posts[0]).await;
+        let other = room.ask(other_post).await;
+        room.decline_with(&cookie, declined).await;
+        for id in [folded, other, declined] {
+            room.age(id, 8).await;
+        }
+        assert_eq!(room.sent().await, vec![(room.posts[0], "declined".to_owned())]);
+        for act in ["accept", "decline", "cancel"] {
+            assert_eq!(room.refused(act, folded).await, room.refused(act, other).await, "{act} before the sweep");
+        }
+        assert_eq!(room.refused("cancel", declined).await.0, StatusCode::NOT_FOUND, "an answered request did not expire");
+        while sweep_asks_once(&room.s).await.unwrap() > 0 {}
+        for act in ["accept", "decline", "cancel"] {
+            assert_eq!(room.refused(act, folded).await, room.refused(act, other).await, "{act} after the sweep");
+        }
+        assert_eq!(room.sent().await, vec![(room.posts[0], "declined".to_owned())]);
+        assert_ne!(room.ask(guest_post).await, folded, "an expired request starts over");
+        room.gone().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_declining_leaves_an_expired_post_out_of_the_list() {
+        let room = AskRoom::new("frt").await;
+        let [one, two, _] = room.posts[..] else { unreachable!() };
+        let first = room.ask(one).await;
+        room.ask(two).await;
+        sqlx::query("UPDATE board_anon_request_posts SET created_at = now() - interval '8 days' WHERE id = $1").bind(first).execute(&room.s.db).await.unwrap();
+        assert_eq!(room.sent().await, vec![(two, "pending".to_owned())]);
+        room.decline(first).await;
+        assert_eq!(room.sent().await, vec![(two, "declined".to_owned())]);
+        room.gone().await;
+    }
+
     #[tokio::test]
     #[ignore]
     async fn db_friend_asks_doubled_before_the_merge_show_as_one() {
@@ -6039,6 +6194,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn db_a_friend_ask_expires_seven_days_after_it_was_sent() {
+        let _alone = SWEEPING.lock().await;
         board_keys();
         let s = admin_state().await;
         let db = s.db.clone();
