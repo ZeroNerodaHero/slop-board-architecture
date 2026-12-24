@@ -747,7 +747,7 @@ test('a tab opened after another one checked a new key says it once', async () =
 
 for (const [what, close] of [
   ['ok', (tab: Tab) => tab.dms.seenKeysChanged('ben')],
-  ['a matching safety code', (tab: Tab) => void tab.dms.verifyPeer('ben', true)]
+  ['a matching safety code', (tab: Tab) => void tab.dms.verifyPeer('ben', true, BEN.wire)]
 ] as const)
   test(`a new key answered with ${what} is told in every tab`, async () => {
     const one = await shielded()
@@ -792,13 +792,13 @@ const acts: [string, (tab: Tab) => Promise<unknown>, unknown, unknown][] = [
   ['a message', (tab) => tab.send(), TAP_AGAIN, null],
   ['turning private chat on', (tab) => tab.dms.toggleShield('ben', true), 'failed', 'ok']
 ]
-const replies: [string, (tab: Tab) => unknown][] = [
+const replies: [string, (tab: Tab) => unknown, boolean?][] = [
   ['ok', (tab) => tab.dms.seenKeysChanged('ben')],
-  ['a matching safety code', (tab) => tab.dms.verifyPeer('ben', true)],
+  ['a matching safety code', (tab) => tab.dms.verifyPeer('ben', true, tab.thread()!.keys!.them!), true],
   ['nothing', () => undefined]
 ]
 for (const [what, act, first, second] of acts) {
-  for (const [said, reply] of replies)
+  for (const [said, reply, told] of replies)
     test(`checks that end in another order: ${what}, after ${said}`, async () => {
       const tab = await shielded()
       asked = true
@@ -814,8 +814,8 @@ for (const [what, act, first, second] of acts) {
       await reply(tab)
       await hears(tab, BEN.wire)
       await settle()
-      assert.equal(await act(tab), first)
-      assert.deepEqual([sentFor, did(ACCEPT), tab.thread()?.keysChanged], [[], 0, true])
+      if (!told) assert.equal(await act(tab), first)
+      assert.deepEqual([sentFor, did(ACCEPT), tab.thread()?.keysChanged, !!tab.thread()?.verified], [[], 0, true, false])
       assert.equal(await act(tab), second)
       assert.deepEqual([sentFor.filter((kid) => kid !== BEN.wire.kid), sentFor.length + did(ACCEPT)], [[], 1])
     })
@@ -839,9 +839,202 @@ for (const [what, act, first, second] of acts) {
   })
 }
 
+const pin = () => disk.get('peers')!.get(BEN.id) as { kid: string; verified_kid: string | null }
+const third = () => person('ben', BEN.id).wire
+
+for (const checked of [false, true])
+  test(`mark verified belongs to the code that was open${checked ? ', also with the next key checked' : ''}`, async () => {
+    const tab = await shielded()
+    await newKey(tab)
+    await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+    const next = third()
+    const go = checked ? () => undefined : slowCheck()
+    await hears(tab, next)
+    await settle()
+    await tab.dms.verifyPeer('ben', true, BEN.wire)
+    assert.deepEqual([!!tab.thread()?.verified, tab.thread()?.keysChanged, pin().verified_kid], [false, true, null])
+    go()
+    await until(() => pinIs(next), 'the check never ended')
+    await settle()
+    assert.deepEqual([!!tab.thread()?.verified, tab.thread()?.keysChanged, pin().verified_kid], [false, true, null])
+    assert.equal(await tab.send(), TAP_AGAIN)
+    assert.deepEqual(sentFor, [])
+    assert.equal(await tab.send(), null)
+    assert.deepEqual(sentFor, [next.kid])
+  })
+
+test('mark verified for the code that was open brings up the words about the next key', async () => {
+  const tab = await shielded()
+  const go = slowCheck()
+  await hears(tab, BEN.wire)
+  await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  assert.deepEqual([!!tab.thread()?.verified, tab.thread()?.keysChanged], [false, true])
+  go()
+  await settle()
+  assert.equal(await tab.send(), TAP_AGAIN)
+  assert.equal(await tab.send(), null)
+})
+
+test('two messages pressed after a mark for an older code both wait', async () => {
+  const tab = await shielded()
+  await newKey(tab)
+  await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+  await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  assert.deepEqual(await Promise.all([tab.send(), tab.send()]), [TAP_AGAIN, TAP_AGAIN])
+  assert.equal(await tab.send(), null)
+})
+
+test('mark verified on the new code after one for the old lets the next message go', async () => {
+  const tab = await shielded()
+  await newKey(tab)
+  await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+  await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  await tab.dms.verifyPeer('ben', true, BEN.wire)
+  assert.deepEqual([tab.thread()?.verified, tab.thread()?.keysChanged, pin().verified_kid], [true, false, BEN.wire.kid])
+  assert.equal(await tab.send(), null)
+})
+
+test('mark verified holds when the key that was open is on show again', async () => {
+  const tab = await shielded()
+  await hears(tab, BEN.wire)
+  await settle()
+  await hears(tab, OLD_BEN.wire)
+  await settle()
+  await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  assert.deepEqual([tab.thread()?.verified, tab.thread()?.keysChanged, pin().verified_kid], [true, false, OLD_BEN.wire.kid])
+  assert.equal(await tab.send(), null)
+})
+
+test('mark verified pressed while the key is checked is kept, also after a reload', async () => {
+  const tab = await shielded()
+  const go = slowCheck()
+  await newKey(tab)
+  const marking = tab.dms.verifyPeer('ben', true, BEN.wire)
+  await settle()
+  assert.equal(!!tab.thread()?.verified, false)
+  go()
+  await marking
+  await settle()
+  assert.deepEqual([tab.thread()?.verified, tab.thread()?.keysChanged, pin().kid, pin().verified_kid], [true, false, BEN.wire.kid, BEN.wire.kid])
+  assert.equal((await open()).thread()?.verified, true)
+  assert.equal(await tab.send(), null)
+})
+
+test('a key that moves while mark verified waits is not marked', async () => {
+  const tab = await shielded()
+  await newKey(tab)
+  await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+  const go = slowCheck()
+  const marking = tab.dms.verifyPeer('ben', true, BEN.wire)
+  await settle()
+  const next = third()
+  await hears(tab, next)
+  go()
+  await marking
+  await settle()
+  assert.deepEqual([!!tab.thread()?.verified, tab.thread()?.keysChanged, pin().verified_kid], [false, true, null])
+  assert.equal(await tab.send(), TAP_AGAIN)
+  assert.equal(await tab.send(), null)
+  assert.deepEqual(sentFor, [next.kid])
+})
+
+test('a key that moves while the check of mark verified never ends is told', async () => {
+  const tab = await shielded()
+  await newKey(tab)
+  await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+  const go = slowCheck()
+  await waitsOut(async (tooLate) => {
+    const marking = tab.dms.verifyPeer('ben', true, BEN.wire)
+    await settle()
+    await hears(tab, OLD_BEN.wire)
+    await tooLate()
+    await marking
+  })
+  assert.deepEqual([!!tab.thread()?.verified, tab.thread()?.keysChanged], [false, true])
+  go()
+  await settle()
+  assert.equal(await tab.send(), TAP_AGAIN)
+  assert.equal(await tab.send(), null)
+  assert.deepEqual(sentFor, [OLD_BEN.wire.kid])
+})
+
+for (const [what, late] of [
+  ['breaks', false],
+  ['never ends', true]
+] as const)
+  test(`mark verified shows nothing when the check ${what}`, async () => {
+    const tab = await shielded()
+    const peers = disk.get('peers')!
+    const go = late ? slowCheck() : () => undefined
+    if (!late) disk.delete('peers')
+    await newKey(tab)
+    await waitsOut(async (tooLate) => {
+      const marking = tab.dms.verifyPeer('ben', true, BEN.wire)
+      if (late) await tooLate()
+      await marking
+    })
+    assert.equal(!!tab.thread()?.verified, false)
+    disk.set('peers', peers)
+    go()
+    await settle()
+    assert.deepEqual([!!tab.thread()?.verified, pin().verified_kid], [false, null])
+    const first = await tab.send()
+    if (first !== null) assert.equal(await tab.send(), null)
+    assert.deepEqual(sentFor, [BEN.wire.kid])
+  })
+
+test('not verified takes the mark away, also after a reload', async () => {
+  const tab = await shielded()
+  await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  assert.deepEqual([tab.thread()?.verified, pin().verified_kid], [true, OLD_BEN.wire.kid])
+  await tab.dms.verifyPeer('ben', false, OLD_BEN.wire)
+  assert.deepEqual([tab.thread()?.verified, pin().verified_kid], [false, null])
+  assert.equal(!!(await open()).thread()?.verified, false)
+  assert.equal(await tab.send(), null)
+})
+
+test('not verified for an older code leaves the words about the next key up', async () => {
+  const tab = await shielded()
+  await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  await newKey(tab)
+  await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+  await tab.dms.verifyPeer('ben', false, OLD_BEN.wire)
+  assert.deepEqual([tab.thread()?.verified, tab.thread()?.keysChanged], [false, true])
+})
+
+for (const reads of [false, true])
+  test(`a mark for one key never shows on the next while it is checked${reads ? ', also when the chat loads again' : ''}`, async () => {
+    const tab = await shielded()
+    await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+    const go = slowCheck()
+    if (reads) {
+      bensKey = BEN.wire
+      tab.dms.patchThread('ben', { loaded: false })
+      await tab.dms.loadThread('ben')
+    } else await newKey(tab)
+    assert.deepEqual([tab.thread()?.keys?.them?.kid, tab.thread()?.verified], [BEN.wire.kid, false])
+    go()
+    await settle()
+    assert.deepEqual([tab.thread()?.verified, tab.thread()?.keysChanged], [false, true])
+  })
+
+test('another account never gets a mark from this one', async () => {
+  const tab = await shielded()
+  const go = slowCheck()
+  const marking = tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  await settle()
+  holdPeer = null
+  await catComesIn(tab, OLD_BEN.wire)
+  const was = tab.thread()
+  go()
+  await marking
+  await settle()
+  assert.deepEqual([tab.thread(), !!was?.verified, pin().verified_kid], [was, false, null])
+})
+
 test('a badge belongs to the key on show', async () => {
   const tab = await shielded()
-  await tab.dms.verifyPeer('ben', true)
+  await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
   await settle()
   const go = slowCheck()
   tab.dms.patchThread('ben', { loaded: false })

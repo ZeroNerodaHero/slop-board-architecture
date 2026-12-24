@@ -387,10 +387,12 @@ function setThread(name: string, next: (prev: Thread | undefined) => Thread) {
   store.set(dmThreadsAtom, { ...threads, [name]: next(threads[name]) });
 }
 
+const unmarked = (prev: Thread | undefined, keys: Thread['keys']): Partial<Thread> => (prev?.verified && keys?.them && keys.them.kid !== prev.keys?.them?.kid ? { verified: false } : {});
+
 export function patchThread(name: string, patch: Partial<Thread>) {
   const threads = store.get(dmThreadsAtom);
   const thread = threads[name];
-  if (thread) store.set(dmThreadsAtom, { ...threads, [name]: { ...thread, ...patch } });
+  if (thread) store.set(dmThreadsAtom, { ...threads, [name]: { ...thread, ...unmarked(thread, patch.keys), ...patch } });
 }
 
 export function patchShield(name: string, patch: Partial<DmShield>) {
@@ -520,7 +522,7 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
     const stateOf = (prev: Thread | undefined): Partial<Thread> => ({
       asked,
       ...(answer.shield ? { shield: newerShield(prev?.shield, was, answer.shield) } : {}),
-      ...(answer.keys ? { keys: answer.keys } : {})
+      ...(answer.keys ? { keys: answer.keys, ...unmarked(prev, answer.keys) } : {})
     });
     let lines = answer.lines.map(lineOf);
     let whole = lines.length < PAGE;
@@ -948,9 +950,10 @@ export async function nudgeShield(name: string): Promise<boolean> {
   }
 }
 
-export async function verifyPeer(name: string, sure: boolean): Promise<void> {
-  if (!store.get(dmThreadsAtom)[name]?.keys?.them) return;
-  await (await sealer()).verifyPeer(name, sure);
+export async function verifyPeer(name: string, sure: boolean, them: ShieldKey): Promise<void> {
+  const same = accountStays();
+  const { verifyPeer: verify } = await sealer();
+  if (same()) await verify(name, sure, them);
 }
 
 export function seenKeysChanged(name: string) {

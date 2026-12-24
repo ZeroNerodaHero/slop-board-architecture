@@ -77,11 +77,11 @@ export async function pinPeer(key: PublicKey): Promise<{ pin: 'first' | 'same' |
   return { pin: had ? 'changed' : 'first', verified: false, untold: !!had };
 }
 
-export async function markVerified(userId: string, kid: string | null): Promise<void> {
+export async function markVerified(userId: string, kid: string | null, still = () => true): Promise<boolean> {
   const had = await get<Pinned>('peers', userId);
-  if (!had) return;
-  const sure = !!kid && had.kid === kid;
-  await put('peers', userId, { ...had, verified_kid: sure ? kid : null, untold: !sure && had.untold === true } satisfies Pinned);
+  if (!had || !still() || (kid && had.kid !== kid)) return false;
+  await put('peers', userId, { ...had, verified_kid: kid, untold: !kid && had.untold === true } satisfies Pinned);
+  return true;
 }
 
 export async function markTold(userId: string, kid: string): Promise<void> {

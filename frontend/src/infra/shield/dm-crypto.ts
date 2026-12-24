@@ -44,6 +44,7 @@ const accountStays = () => {
 };
 
 const checkedKeys = new Map<string, { kid: string; told: number | null }>();
+const stopNext = new Set<string>();
 
 async function pinKey(key: PublicKey) {
   const same = accountStays();
@@ -81,7 +82,9 @@ async function changedFor(press: number, name: string, key: PublicKey, came?: Sh
   const same = accountStays();
   const { verified, untold } = await inTime(pinKey(key));
   if (!same()) throw new Error(NOT_LOADED);
-  const told = checkedAs(key)?.told ?? null;
+  const now = checkedAs(key);
+  if (now && stopNext.delete(key.userId)) now.told = null;
+  const told = now?.told ?? null;
   const changed = told === null || told > press;
   if (came) patchThread(name, { keys: { me: store.get(dmThreadsAtom)[name]?.keys?.me ?? null, them: came }, verified });
   if (!shows(name, key)) return changed;
@@ -295,13 +298,37 @@ export async function shieldOff(name: string): Promise<string | null> {
   }
 }
 
-export async function verifyPeer(name: string, sure: boolean): Promise<void> {
-  const them = store.get(dmThreadsAtom)[name]?.keys?.them;
-  if (!them) return;
-  const key = sure ? peerKeyOf(name) : null;
-  if (key) tell(key);
-  await markVerified(them.user_id, sure ? them.kid : null).catch(() => undefined);
-  patchThread(name, { verified: sure, keysChanged: false });
+function keyMoved(name: string, userId: string) {
+  stopNext.add(userId);
+  if (peerKeyOf(name)) patchThread(name, { keysChanged: true });
+}
+
+async function markPeer(name: string, key: PublicKey): Promise<void> {
+  const same = accountStays();
+  const still = () => same() && shows(name, key);
+  const pinned = still() && (await inTime(pinKey(key)).catch(() => null));
+  const kept = pinned && still() && (await markVerified(key.userId, b64u.encode(key.kid), still).catch(() => false));
+  if (!same()) return;
+  if (!still()) {
+    keyMoved(name, key.userId);
+    return;
+  }
+  if (!kept) return;
+  stopNext.delete(key.userId);
+  tell(key);
+  patchThread(name, { verified: true, keysChanged: false });
+}
+
+export async function verifyPeer(name: string, sure: boolean, them: ShieldKey): Promise<void> {
+  const key = fromWire(them);
+  if (!key || key.userId !== them.user_id) return;
+  if (sure) {
+    await markPeer(name, key);
+    return;
+  }
+  const same = accountStays();
+  await markVerified(key.userId, null, same).catch(() => undefined);
+  if (same()) patchThread(name, { verified: false, ...(shows(name, key) ? { keysChanged: false } : {}) });
 }
 
 export async function checkPeerKey(name: string, them: ShieldKey | null) {
@@ -334,6 +361,7 @@ const keyCache = new Map<string, Promise<PublicKey | null>>();
 export const forgetKeys = () => {
   keyCache.clear();
   checkedKeys.clear();
+  stopNext.clear();
 };
 
 function senderKeyFor(name: string) {
