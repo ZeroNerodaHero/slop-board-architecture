@@ -1259,17 +1259,17 @@ async fn write_thread(s: AppState, headers: HeaderMap, slug: String, poster: Pos
     let net = crate::net_hash::net_hash(&s.db, &ip).await?;
     let mut tx = s.db.begin().await?;
     sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(board.0).execute(&mut *tx).await?;
+    let held = claim_images(&mut tx, &images, &slug, &poster.hash).await?;
+    let voice = match audio {
+        Some(id) => Some(claim_audio(&mut tx, id, &slug, &poster.hash).await?),
+        None => None,
+    };
     let video_poster = match file {
         Some(id) if images.is_empty() => {
             let held = hold_file(&mut tx, id, &poster.hash).await?;
             held.poster.filter(|_| held.kind == "video")
         }
         _ => None,
-    };
-    let held = claim_images(&mut tx, &images, &slug, &poster.hash).await?;
-    let voice = match audio {
-        Some(id) => Some(claim_audio(&mut tx, id, &slug, &poster.hash).await?),
-        None => None,
     };
     let (bump_limit, auto_archive): (i32, bool) = sqlx::query_as("SELECT bump_limit, auto_archive FROM boards WHERE id = $1").bind(board.0).fetch_one(&mut *tx).await?;
     if !leads_thread(held.len(), video_poster.is_some()) {
@@ -6069,6 +6069,60 @@ mod tests {
         drop_send(&s, board, Some(me.id)).await;
         sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(&ids).execute(&s.db).await.unwrap();
         assert_eq!((held, answered), (Ok(chosen), StatusCode::CONFLICT));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn db_a_thread_and_a_comment_take_the_voice_before_the_video() {
+        let s = send_state().await;
+        let me = sender(&s.db, "vid").await;
+        let hash = poster_from(&HeaderMap::new(), Some(&me), true).unwrap().unwrap().hash;
+        let mut seen = Vec::new();
+        for thread in [true, false] {
+            let (board, slug, _) = send_place(&s.db, if thread { "vth" } else { "vco" }).await;
+            let poster: Uuid = sqlx::query_scalar("INSERT INTO chat_images (id, mime, intended_kind) VALUES (gen_random_uuid(), 'image/webp', 'board') RETURNING id").fetch_one(&s.db).await.unwrap();
+            let video: Uuid = sqlx::query_scalar("INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, intended_kind) VALUES (gen_random_uuid(), 'video/mp4', 10, 1000, $1, 'board') RETURNING id").bind(poster).fetch_one(&s.db).await.unwrap();
+            let file: Uuid = sqlx::query_scalar(
+                "INSERT INTO board_post_files (kind, mime, name, bytes, video_id, poster, claim_poster_hash, claim_expires_at)
+                 VALUES ('video', 'video/mp4', 'clip.mp4', 10, $1, $2, $3, now() + interval '10 minutes') RETURNING id",
+            )
+            .bind(video)
+            .bind(poster)
+            .bind(&hash)
+            .fetch_one(&s.db)
+            .await
+            .unwrap();
+            let voice: Uuid = sqlx::query_scalar(
+                "INSERT INTO chat_audio (id, mime, bytes, duration_ms, intended_kind, claim_poster_hash, claim_expires_at)
+                 VALUES (gen_random_uuid(), 'audio/webm', 1, 1000, 'board', $1, now() + interval '10 minutes') RETURNING id",
+            )
+            .bind(&hash)
+            .fetch_one(&s.db)
+            .await
+            .unwrap();
+            let mut other = s.db.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM chat_audio WHERE id = $1 FOR UPDATE").bind(voice).fetch_one(&mut *other).await.unwrap();
+            let body = serde_json::from_value(json!({ "subject": "clip", "text": "both", "asAccount": true, "fileId": file, "audioId": voice })).unwrap();
+            let (state, headers, who) = (State(s.clone()), send_headers("voice"), Me(Some(me.clone())));
+            let sending = if thread {
+                tokio::spawn(open_thread(state, headers, Path(slug.clone()), who, Json(body)))
+            } else {
+                tokio::spawn(reply(state, headers, Path((slug.clone(), "here".into())), who, Json(body)))
+            };
+            crate::auth::tests::until_waiting_on(&s.db, holder).await;
+            let free: Option<i32> = sqlx::query_scalar("SELECT 1 FROM board_post_files WHERE id = $1 FOR UPDATE SKIP LOCKED").bind(file).fetch_optional(&mut *other).await.unwrap();
+            other.rollback().await.unwrap();
+            let answered = sending.await.unwrap().map_or_else(|e| e.status(), |r| r.status());
+            let lead: Option<Uuid> = sqlx::query_scalar("SELECT thumb_image_id FROM board_threads WHERE board_id = $1 AND subject = 'clip'").bind(board).fetch_optional(&s.db).await.unwrap().flatten();
+            sqlx::query("DELETE FROM board_post_files WHERE id = $1").bind(file).execute(&s.db).await.unwrap();
+            sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(video).execute(&s.db).await.unwrap();
+            drop_send(&s, board, None).await;
+            sqlx::query("DELETE FROM chat_audio WHERE id = $1").bind(voice).execute(&s.db).await.unwrap();
+            sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(poster).execute(&s.db).await.unwrap();
+            seen.push((thread, free.is_some(), answered, lead == Some(poster)));
+        }
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(me.id).execute(&s.db).await.unwrap();
+        assert_eq!(seen, vec![(true, true, StatusCode::CREATED, true), (false, true, StatusCode::CREATED, false)]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
