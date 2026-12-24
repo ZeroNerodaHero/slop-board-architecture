@@ -1,4 +1,5 @@
 import { api, ApiError, messageOf } from '@/infra/api';
+import { accountAtom } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, type ChatReply, serverChat } from '@/infra/atoms/chat-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
@@ -326,6 +327,7 @@ export async function send(group: string, channel: string, text: string, reply: 
   const cid = cidOf(channel);
   if (!cid) return 'update the app to chat here';
   if (taken.pictures.some((p) => !p.sealed) || (taken.video && !taken.video.sealed) || (taken.voice && !taken.voice.sealed)) return NO_MEDIA;
+  const account = store.get(accountAtom);
   const words = encodeEmotes(text, group);
   if ([...plainEmotes(words)].length > SEALED_CHARS) return 'too long';
   const images = taken.pictures.map((p) => p.sealed as MediaRef);
@@ -361,7 +363,7 @@ export async function send(group: string, channel: string, text: string, reply: 
       const cache = shieldCacheKey();
       if (cache) await cachePut(cache, placeOf(o.sid), { id: rowOf(line.id), from: signer.userId, at: line.at, mid: midOf(answer.sealed) ?? wire.mid, inner }).catch(() => undefined);
       const shown = await shownOf(group, o.sid, line, inner, signer.userId);
-      serverChat(group).addSealed(channel, { ...line, ...unlessLocked(shown) });
+      if (store.get(accountAtom) === account) serverChat(group).addSealed(channel, { ...line, ...unlessLocked(shown) });
       return null;
     } catch (err) {
       if (!(err instanceof ApiError) || err.status !== 409 || isWriterChanged(err.data)) return messageOf(err);

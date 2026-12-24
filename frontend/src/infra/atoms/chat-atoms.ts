@@ -368,6 +368,8 @@ export class ChatRoom {
   private tails = new Map<string, ChatLine[]>();
   private seams = new Map<string, Seam>();
   private uids = new Map<string, string>();
+  private putAway = new Set<string>();
+  private shut = false;
   private channel = '';
   private searching: { q: string } | null = null;
 
@@ -655,7 +657,13 @@ export class ChatRoom {
     for (const [key, tail] of this.tails) this.tails.set(key, shutLines(tail));
   }
 
+  private accountStays(): () => boolean {
+    const account = store.get(accountAtom);
+    return () => store.get(accountAtom) === account;
+  }
+
   deleteOwn(line: ChatLine) {
+    const same = this.accountStays();
     const channel = line.channel ?? this.channel;
     const lines = store.get(this.linesAtom);
     const at = lines.findIndex((l) => l.id === line.id);
@@ -663,6 +671,7 @@ export class ChatRoom {
     const hit = results?.findIndex((l) => l.id === line.id) ?? -1;
     this.takeOff(line.id, channel);
     api.deleteGroupMessage(this.server, channel, line.id).catch((err: unknown) => {
+      if (!same()) return;
       const now = store.get(this.linesAtom);
       if (at >= 0 && !now.some((l) => l.id === line.id)) store.set(this.linesAtom, [...now.slice(0, at), this.openNow(line), ...now.slice(at)]);
       const found = store.get(this.resultsAtom);
@@ -1108,6 +1117,7 @@ export class ChatRoom {
     const topic = this.every;
     if (this.me !== known) {
       if (!this.onlyRenamed()) this.unbox();
+      if (this.account !== store.get(accountAtom)) this.relock();
       this.unpark(null);
       this.unchecked = undefined;
       this.dropDoubts();
@@ -1271,6 +1281,7 @@ export class ChatRoom {
       void this.fillGap();
       return;
     }
+    if (this.shut && frame.type === 'message') return;
     if (frame.type === 'message' && this.rt) rtPerfMark(this.rt.topic, 'first-line');
     const msg: Record<string, unknown> = { ...frame };
     delete msg.topic;
@@ -1346,6 +1357,10 @@ export class ChatRoom {
 
   awaitChannels(names: string[]) {
     if (names.length > 0) store.set(this.awaitedAtom, new Map([...store.get(this.awaitedAtom), ...names.map((name) => [name, asks] as const)]));
+  }
+
+  awaitPutAway() {
+    this.awaitChannels([...this.putAway]);
   }
 
   private renameAwaited(from: string, to: string | null) {
@@ -1729,6 +1744,20 @@ export class ChatRoom {
     store.set(this.waitsAtom, movedWait(store.get(this.waitsAtom), this.placeOf(name), null));
   }
 
+  mayRead(on: boolean) {
+    this.shut = !on;
+  }
+
+  keepOnly(names: string[]) {
+    for (const name of new Set([...this.tails.keys(), this.channel])) {
+      if (names.includes(name)) continue;
+      this.renameAwaited(name, null);
+      if (this.tailOf(name).length === 0 && (name !== this.channel || store.get(this.linesAtom).length === 0)) continue;
+      this.putAway.add(name);
+      this.emptyChannel(name);
+    }
+  }
+
   emptyChannel(name: string, uid?: string) {
     this.dropChannel(name);
     this.hear(name, () => []);
@@ -1971,11 +2000,12 @@ export class ChatRoom {
     const cursor = this.sealNext.get(this.channel);
     if (!name || all.length === 0 || this.olderBusy || this.noMoreOlder || Date.now() < this.olderRetryAt) return;
     this.olderBusy = true;
+    const same = this.accountStays();
     const late = this.late.open();
     try {
       if (cursor && this.seal && !this.pinned) {
         const page = await this.seal.older(this.channel, cursor);
-        if (this.httpRoom() !== name || this.sealNext.get(this.channel) !== cursor) return;
+        if (!same() || this.httpRoom() !== name || this.sealNext.get(this.channel) !== cursor) return;
         this.sealNext.set(this.channel, page.next);
         if (!this.pinned) this.planKeep();
         this.putSealed(this.channel, late.redo(page.lines, this.channel));
@@ -1983,7 +2013,7 @@ export class ChatRoom {
         return;
       }
       const lines = await chatGet(oldest ? `/chat/${chatPath(name)}/before?id=${encodeURIComponent(oldest.id)}` : latestPath(name));
-      if (this.httpRoom() !== name) return;
+      if (!same() || this.httpRoom() !== name) return;
       if (store.get(this.linesAtom).find((l) => !l.sealed)?.id !== oldest?.id) return;
       const have = new Set(store.get(this.linesAtom).map((l) => l.id));
       const more = lines.filter((l) => !have.has(l.id));
@@ -1994,6 +2024,7 @@ export class ChatRoom {
       store.set(this.linesAtom, older.concat(store.get(this.linesAtom)));
       this.keepLoaded();
     } catch (err) {
+      if (!same()) return;
       this.olderRetryAt = Date.now() + OLDER_RETRY_MS;
       this.showNotice(err instanceof Error ? err.message : 'could not load older lines');
     } finally {
@@ -2054,10 +2085,11 @@ export class ChatRoom {
       store.set(this.scrollAtom, store.get(this.scrollAtom) + 1);
       return true;
     }
+    const same = this.accountStays();
     const late = this.late.open();
     try {
       const page = await chatGet(`/chat/${chatPath(name)}/around/${encodeURIComponent(id)}`);
-      if (this.httpRoom() !== name) return false;
+      if (!same() || this.httpRoom() !== name) return false;
       const lines = late.redo(page, this.channel);
       if (!lines.some((l) => l.id === id)) {
         this.showNotice(missing ?? 'could not open that line');
@@ -2070,6 +2102,7 @@ export class ChatRoom {
       store.set(this.linesAtom, lines);
       return true;
     } catch (err) {
+      if (!same()) return false;
       this.showNotice(missing ?? (err instanceof Error ? err.message : 'could not open that line'));
       return false;
     } finally {
