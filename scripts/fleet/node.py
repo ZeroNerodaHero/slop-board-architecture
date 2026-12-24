@@ -415,12 +415,13 @@ class Node:
             if s in WITH_SECRETS and (refresh or not os.path.exists(os.path.join(NODE_DIR, "secrets", f"{s}.env"))):
                 if not self.pair_sh("--fetch-secrets", s):
                     sys.exit(f"could not fetch what {s} needs from the hub")
+        ps = self.sure_rows("so nothing was started, stopped or rolled")
         gone = sorted(before - set(wanted))
         if gone:
             self.stop(gone)
-        self.shrink(wanted, force)
+        self.shrink(wanted, ps, force)
         self.write_replicas(wanted)
-        ps = self.sure_rows("so nothing was started or rolled")
+        ps = self.fresh_rows(ps)
         fresh, rolled = [], []
         for name in self.compose_names(wanted):
             base, i = instance_of(name)
@@ -515,7 +516,7 @@ class Node:
         if svc in REPLICABLE and roll:
             if not written:
                 self.write_replicas()
-            ps = self.sure_rows(f"so {replicas.instance_name(svc, i) if i else svc} was not restarted")
+            ps = self.sure_rows(f"so the roll of {replicas.instance_name(svc, i) if i else svc} did not start")
             items = [i] if i else list(range(1, self.count(svc) + 1))
             up = [x for x in items if (ps.get(replicas.instance_name(svc, x)) or {}).get("State") == "running"]
             down = [replicas.instance_name(svc, x) for x in items if x not in up]
@@ -765,9 +766,8 @@ class Node:
         self.write_roll(svc, k, n, "failed", i, why)
         sys.exit(f"roll stopped: {name} didn't come up on {self.tag} ({why}) and not on the image before either. it is stopped and stays drained; the other instances still serve. look at: docker logs {container}")
 
-    def shrink(self, wanted, force=False):
+    def shrink(self, wanted, ps, force=False):
         old = replicas.read_counts(REPLICAS_FILE)
-        ps = self.container_rows()
         have = {svc: {instance_of(n)[1] for n in ps if instance_of(n)[0] == svc} | set(range(1, old.get(svc, 1) + 1)) for svc in REPLICABLE}
         known, last = self.last_registered(), self.last_counts()
         for svc in known & set(last) if not ps else ():
@@ -793,7 +793,7 @@ class Node:
                     drained = self.ask_drain({"roll": rid, "service": svc, "i": i, "k": k, "n": n, "phase": "removing"}, removing=True)
                     time.sleep(TIMES["drain_api"] if svc == "api" else TIMES["drain"])
                 gone = self.remove_container((ps.get(name) or {}).get("Name") or self.container_name(svc, i))
-                left = self.container_rows() if gone and not self.dry else {}
+                left = self.fresh_rows({}) if gone and not self.dry else {}
                 if not force and (not gone or name in left):
                     if drained:
                         have[svc].discard(i)
@@ -974,7 +974,7 @@ class Node:
                 v = json.loads(line)
             except json.JSONDecodeError:
                 noise = True
-                broken = broken or line[0] in "{["
+                broken = broken or line.startswith(("{", "[{"))
                 continue
             for row in v if isinstance(v, list) else [v]:
                 if isinstance(row, dict):
@@ -987,17 +987,23 @@ class Node:
     def container_rows(self):
         return self.list_containers()[0]
 
-    def sure_rows(self, outcome):
+    def fresh_rows(self, known):
         if self.dry:
             return self.container_rows()
         for wait in (TIMES["list"], 3 * TIMES["list"], None):
             rows, sure = self.list_containers()
             if sure:
                 return rows
-            if wait is None:
-                sys.exit(f"docker did not list the containers in 3 tries, {outcome}. run the same command again")
-            print(f"docker did not list the containers. asking again in {wait:.0f}s")
-            time.sleep(wait)
+            if wait is not None:
+                print(f"docker did not list the containers. asking again in {wait:.0f}s")
+                time.sleep(wait)
+        return known
+
+    def sure_rows(self, outcome):
+        rows = self.fresh_rows(None)
+        if rows is None:
+            sys.exit(f"docker did not list the containers in 3 tries, {outcome}. run the same command again")
+        return rows
 
     def status_lines(self):
         lines = [

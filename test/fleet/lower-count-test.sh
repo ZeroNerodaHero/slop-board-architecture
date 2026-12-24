@@ -64,14 +64,16 @@ elif args[0] == "compose" and "ps" in args:
         print("no answer from the daemon")
     elif how == "bytes":
         sys.stdout.buffer.write(b"\xff\xfe\n")
-    elif how == "bare":
-        print("\n".join('{"Name":"x"}' for _ in rows))
+    elif how == "nameless":
+        print("\n".join(json.dumps({"Name": "x", "State": "running"}) for _ in rows))
+    elif how == "stateless":
+        print("\n".join(json.dumps({"Service": json.loads(row)["Service"]}) for row in rows))
     elif how == "null":
         print("null")
     elif how == "array":
         print("[" + ",".join(rows) + "]")
     elif how == "noise":
-        print("a new version is out")
+        print("[notice] a new version is out")
         print("\n".join(rows))
     else:
         print("\n".join(rows))
@@ -637,10 +639,10 @@ for ss in ("names", "ports", "fails", "nothing"):
     before = images(m)
     listings(m, "always-fails")
     r = m.run("--roll", "api", tag="late")
-    check("docker never answers a deploy: it stops, says why and touches nothing", r.returncode != 0 and "docker did not list the containers in 3 tries, so api was not restarted" in r.stderr and images(m) == before and m.log() == ["listing fails"] * 3, r.stdout + r.stderr + str(m.log()))
+    check("docker never answers a deploy: it stops, says why and touches nothing", r.returncode != 0 and "docker did not list the containers in 3 tries, so the roll of api did not start" in r.stderr and images(m) == before and m.log() == ["listing fails"] * 3, r.stdout + r.stderr + str(m.log()))
     listings(m, "always-fails")
     r = m.run("--start", tag="late")
-    check("docker never answers --start: it stops, says why and touches nothing", r.returncode != 0 and "in 3 tries, so nothing was started or rolled" in r.stderr and images(m) == before and rolled(m) == [], r.stdout + r.stderr + str(m.log()))
+    check("docker never answers --start: it stops, says why and touches nothing", r.returncode != 0 and "in 3 tries, so nothing was started, stopped or rolled" in r.stderr and images(m) == before and rolled(m) == [], r.stdout + r.stderr + str(m.log()))
     m.put("state/listings", "")
     r = m.run("--start", tag="late")
     check("the same command finishes once docker answers", r.returncode == 0 and set(images(m).values()) == {"late"}, r.stdout + r.stderr)
@@ -655,19 +657,56 @@ check("the run says that the last check is missing, not that something is stale"
 one_out(m)
 m.close()
 
-print("the count was just lowered, then docker goes silent")
+print("a lower count, and docker is silent from the start")
 m = Machine({"api": 3})
-listings(m, "good good always-fails")
+listings(m, "always-fails")
 r = m.run("--replicas", "api=2", "--start", tag="new")
-check("the run stops with two serving on the old image", r.returncode != 0 and "nothing was started or rolled" in r.stderr and "touched" not in r.stderr and images(m) == {"api": "same", "api-2": "same"}, r.stdout + r.stderr)
-m.put("state/listings", "")
-r = m.run("--start", tag="new")
-check("the same command finishes", r.returncode == 0 and m.up() == m.routed() == {"api", "api-2"} and not m.leases, r.stdout + r.stderr)
-one_out(m)
+check("the run stops before it drains or removes one", r.returncode != 0 and "stopped or rolled" in r.stderr and rolled(m) == [] and not m.leases and images(m) == {"api": "same", "api-2": "same", "api-3": "same"}, r.stdout + r.stderr)
+m.close()
+
+for ss in ("names", "fails"):
+    print(f"docker goes silent after an api or a service was removed, and ss answers: {ss}")
+    m = Machine({"api": 3})
+    m.put("state/ss", ss)
+    listings(m, "good good always-fails")
+    r = m.run("--replicas", "api=2", "--start", tag="new")
+    check("a lower count goes on with what docker said before, one by one", r.returncode == 0 and rolled(m) == ["drained api-3", "gone api-3", *ROLLED[:4]] and images(m) == {"api": "new", "api-2": "new"}, r.stdout + r.stderr + str(m.log()))
+    check("no drain is left, and fleet and node-ctl count two", not m.leases and m.counts == m.wanted() == {"api": 2}, m.leases)
+    m.put("state/listings", "")
+    r = m.run("--roll", "api", tag="newer")
+    check("so the next deploy passes", r.returncode == 0, r.stdout + r.stderr)
+    one_out(m)
+    m.close()
+    m = Machine({"api": 2, "events": 1})
+    m.put("state/ss", ss)
+    listings(m, "good good good always-fails")
+    r = m.run("--services", "api", tag="new")
+    check("a service taken off is saved as off", r.returncode == 0 and m.up() == m.routed() == {"api", "api-2"}, r.stdout + r.stderr)
+    m.put("state/listings", "")
+    r = [m.run("--roll", "all", tag=t).returncode for t in ("newer", "newest")]
+    check("so it stays off and the next deploys pass", r == [0, 0] and m.up() == {"api", "api-2"}, r)
+    one_out(m)
+    m.close()
+
+print("three apis become one, and one listing fails or is cut short")
+for how in ("fails", "part", "good fails", "good part"):
+    m = Machine({"api": 3})
+    m.run("--replicas", "api=1", "--roll", "api")
+    listings(m, how)
+    r = m.run("--start")
+    check(f"{how}: each is drained and removed before the next", r.returncode == 0 and drains(m) == ["drained api-3", "gone api-3", "drained api-2", "gone api-2"] and m.up() == m.routed() == {"api"}, r.stdout + r.stderr + str(m.log()))
+    one_out(m)
+    m.close()
+
+print("the waits between the tries")
+m = Machine({"api": 1})
+m.put("state/listings", "always-fails")
+r = m.python("-c", "import os, sys; sys.path.insert(0, sys.argv[1]); del os.environ['SLOP_ROLL_TIMES']; import node; waits = []; node.time.sleep = waits.append; print(node.Node().fresh_rows({}), waits)", os.path.join(ROOT, "scripts/fleet"))
+check("are one and three seconds", r.stdout.endswith("{} [1.0, 3.0]\n"), r.stdout + r.stderr)
 m.close()
 
 print("docker answers, but not with a readable list")
-for how in ("part", "cut", "text", "bytes", "bare"):
+for how in ("part", "cut", "text", "bytes", "nameless", "stateless"):
     m = Machine({"api": 3})
     listings(m, f"{how} {how}")
     r = m.run("--roll", "api", tag="new")
