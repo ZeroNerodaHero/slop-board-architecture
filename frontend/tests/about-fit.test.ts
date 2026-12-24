@@ -84,18 +84,19 @@ test('on a page with room a box keeps its free rows through the small grid and b
   }
 });
 
-test('a box made narrower on the small grid keeps the free row it had below', () => {
+const said = (b: AboutBlock, words: number) => ({ ...b, md: Array(words).fill('garden').join(' ') });
+
+test('a box made narrower on the small grid gets the free row its words need, and only then', () => {
   const page = [0, 1, 2].flatMap((r) => [block(`a${r}`, 1, 1 + r * 4, 5, 3), block(`b${r}`, 6, 1 + r * 4, 5, 3), block(`c${r}`, 11, 1 + r * 4, 6, 3)]);
-  const small = regridded(page, 16, 8);
-  assert.deepEqual(
-    small.map((b) => [b.col, b.row, b.w, b.h]),
-    [0, 1, 2].flatMap((r) => [
-      [1, 1 + r * 3, 3, 2],
-      [4, 1 + r * 3, 2, 2],
-      [6, 1 + r * 3, 3, 2]
-    ]),
-    'the middle boxes have no row for the words that no longer fit beside, so they are cut in the editor'
-  );
+  const rows = (list: AboutBlock[]) => regridded(list, 16, 8).map((b) => [b.col, b.row, b.w, b.h]);
+  const at = (step: number) => [0, 1, 2].flatMap((r) => [[1, 1 + r * step, 3, 2], [4, 1 + r * step, 2, 2], [6, 1 + r * step, 3, 2]]);
+  assert.deepEqual(rows(page.map((b) => said(b, 14))), at(3));
+  assert.deepEqual(rows(page.map((b) => said(b, 2))), at(2));
+});
+
+test('a row with no free row below grows as one when a box in it got narrower', () => {
+  const page = [0, 1].flatMap((r) => [3, 5, 3, 5].map((w, i) => said(block(`${r}${i}`, [1, 4, 9, 12][i]!, 1 + r * 4, w, 4), i === 1 ? 14 : 2)));
+  assert.deepEqual(regridded(page, 16, 8).map((b) => [b.col, b.row, b.w, b.h]), [[1, 3], [4, 2]].flatMap(([row, h]) => [1, 3, 5, 7].map((col) => [col, row, 2, h])));
 });
 
 test('from an even page the large and the small grid lead back to the page it was', () => {
@@ -132,7 +133,7 @@ test('a picture beside two texts keeps its shape when the row has to narrow', ()
 test('the last row of a page filled to its end stays the last row', () => {
   const saved = [block('a', 1, 68, 3, 23), block('b', 4, 68, 13, 21), block('c', 1, 91, 16, 32), block('d', 5, 159, 12, 2)];
   const small = regridded(saved, 16, 8);
-  assert.deepEqual(small.map((b) => [b.id, b.col, b.row, b.w, b.h]), [['a', 1, 35, 2, 11], ['b', 3, 35, 6, 10], ['c', 1, 46, 8, 16], ['d', 3, 80, 6, 1]]);
+  assert.deepEqual(small.map((b) => [b.id, b.col, b.row, b.w, b.h]), [['a', 1, 35, 2, 12], ['b', 3, 35, 6, 11], ['c', 1, 47, 8, 16], ['d', 3, 80, 6, 1]]);
 });
 
 test('of boxes that lose the same a picture is narrowed last', () => {
@@ -152,6 +153,7 @@ test('rows with the same columns narrow the same ones, also when only one of the
   assert.deepEqual(columns.slice(4), columns.slice(0, 4));
 });
 
+const isPage = (list: AboutBlock[], cols: number) => list.every((b, i) => fits(list.slice(0, i), b, cols));
 const rowOf = (widths: number[], kind: AboutBlock['kind'] = 'text') => widths.map((w, i) => ({ ...block(`b${i}`, 1 + widths.slice(0, i).reduce((a, b) => a + b, 0), 1, w, 4), kind }));
 const splits = (cells: number, n: number): number[][] => (n === 1 ? (cells > 1 ? [[cells]] : []) : Array.from({ length: Math.max(0, cells - 2 * n + 1) }, (_, i) => splits(cells - i - 2, n - 1).map((rest) => [i + 2, ...rest])).flat());
 
@@ -162,14 +164,77 @@ test('no block of three or more columns becomes a sliver of one, in any full row
   assert.deepEqual(slivers.map(String), []);
 });
 
-test('a row of blocks that would all be too narrow puts one below the others', () => {
+test('a row of blocks that would all be too narrow becomes two straight rows that are full like the one before', () => {
   const small = regridded(rowOf([3, 3, 3, 7]), 16, 8);
-  assert.deepEqual(small.map((b) => [b.col, b.row, b.w]), [[1, 1, 2], [3, 1, 2], [4, 3, 2], [5, 1, 4]]);
+  assert.deepEqual(small.map((b) => [b.col, b.row, b.w]), [[1, 1, 3], [4, 1, 3], [7, 1, 2], [1, 3, 8]]);
+});
+
+test('two straight rows are split where the words need the fewest rows', () => {
+  const small = regridded(rowOf([3, 3, 3, 3, 4]).map((b) => said(b, 12)), 16, 8);
+  assert.deepEqual(small.map((b) => [b.col, b.row, b.w, b.h]), [[1, 1, 4, 2], [5, 1, 4, 2], [1, 3, 3, 2], [4, 3, 3, 2], [7, 3, 2, 2]]);
+});
+
+test('a picture is not stretched to fill a new row, and a row that had a gap is not filled', () => {
+  const row = rowOf([3, 3, 3, 7]);
+  const pictured = regridded(row.map((b, i) => (i === 1 ? { ...b, kind: 'image' as const } : b)), 16, 8);
+  assert.deepEqual(pictured.map((b) => [b.col, b.row, b.w]), [[1, 1, 3], [4, 1, 2], [6, 1, 3], [1, 3, 8]]);
+  const gap = [[1, 3], [4, 3], [7, 3], [11, 6]].map(([col, w], i) => ({ ...block(`g${i}`, col!, 1, w!, 4), kind: 'heading' as const }));
+  assert.ok(regridded(gap, 16, 8).every((b, i) => b.w <= gap[i]!.w));
+});
+
+test('every full row of four to six stays in reading order on straight rows', () => {
+  for (const widths of [4, 5, 6].flatMap((n) => splits(16, n))) {
+    const small = regridded(rowOf(widths), 16, 8);
+    assert.ok(isPage(small, 8));
+    small.slice(1).forEach((b, i) => {
+      const before = small[i]!;
+      assert.ok(b.row === before.row ? b.col === before.col + before.w : b.col === 1 && b.row === before.row + before.h, `${widths}: block ${i + 1}`);
+    });
+  }
+});
+
+test('a very long text does not blow up the row it is in, and is measured fast', () => {
+  const long = 'a\n'.repeat(5000);
+  const small = regridded(rowOf([3, 3, 3, 3, 4]).map((b, i) => (i === 0 ? { ...b, md: long } : b)), 16, 8);
+  assert.ok(small.every((b) => b.h <= 5), small.map((b) => b.h).join());
+  const page = Array.from({ length: 56 }, (_, i) => ({ ...block(`l${i}`, 1 + (i % 14) * 2, 1 + Math.floor(i / 14) * 6, 2, 4), kind: 'heading' as const, title: long, md: long }));
+  const before = performance.now();
+  regridded(page, 32, 16);
+  assert.ok(performance.now() - before < 1000);
+});
+
+test('a longer text never gets a smaller box beside pictures', () => {
+  const areas = [100, 450, 600, 650, 1200, 2500].map((letters) => {
+    const row = rowOf([3, 3, 3, 3, 4]).map((b, i) => (i === 0 ? { ...b, h: 3, md: 'ab '.repeat(letters / 3) } : { ...b, h: 3, kind: i < 4 ? ('image' as const) : b.kind }));
+    const { w, h } = regridded(row, 16, 8)[0]!;
+    return w * h;
+  });
+  assert.deepEqual(areas, [...areas].sort((a, b) => a - b));
+});
+
+test('no empty row appears under a block that lost no width', () => {
+  const saved = [{ ...block('line', 1, 1, 32, 9), kind: 'divider' as const }, block('a', 1, 10, 19, 4), block('b', 20, 10, 13, 4)];
+  assert.deepEqual(regridded(saved, 32, 8).map((b) => b.row), [1, 3, 3]);
+});
+
+test('blocks that land on the same column are placed by where they were, not by how they are stored', () => {
+  const saved = [{ ...block('a', 1, 2, 7, 4), kind: 'schedule' as const }, { ...block('b', 8, 3, 2, 4), kind: 'gallery' as const }, { ...block('c', 10, 3, 7, 4), kind: 'schedule' as const }];
+  const at = (list: AboutBlock[]) => Object.fromEntries(regridded(list, 16, 8).map((b) => [b.id, [b.col, b.row, b.w, b.h]]));
+  assert.deepEqual(at([saved[0]!, saved[2]!, saved[1]!]), at(saved));
+});
+
+test('the order in which the blocks are stored changes nothing', () => {
+  for (const widths of [[5, 4, 7], [3, 5, 3, 5], [3, 3, 3, 7], [3, 3, 3, 3, 4], [2, 9, 5]]) {
+    const saved = [...rowOf(widths).map((b) => said(b, 9)), said(block('under', 1, 7, 9, 3), 20), block('next', 10, 7, 7, 3)];
+    const at = (list: AboutBlock[]) => Object.fromEntries(regridded(list, 16, 8).map((b) => [b.id, [b.col, b.row, b.w, b.h]]));
+    const mixed = saved.map((_, i) => saved[(i * 3 + 2) % saved.length]!);
+    for (const other of [[...saved].reverse(), ...(new Set(mixed).size === saved.length ? [mixed] : [])]) assert.deepEqual(at(other), at(saved), `${widths}`);
+  }
 });
 
 test('a heading or a days block is not made narrower than its share, so its title or its days stay whole', () => {
   for (const kind of ['heading', 'schedule'] as const) {
-    assert.deepEqual(regridded(rowOf([5, 5, 6], kind), 16, 8).map((b) => b.w), [3, 3, 3]);
+    assert.deepEqual(regridded(rowOf([5, 5, 6], kind), 16, 8).map((b) => [b.row, b.w]), [[1, 4], [1, 4], [3, 8]]);
     assert.deepEqual(regridded(rowOf([13, 3], kind), 16, 8).map((b) => [b.row, b.w]), [[1, 6], [1, 2]]);
     const mixed = rowOf([5, 6, 5]).map((b, i) => (i === 2 ? { ...b, kind } : b));
     assert.deepEqual(regridded(mixed, 16, 8).map((b) => [b.row, b.w]), [[1, 2], [1, 3], [1, 3]]);
@@ -191,7 +256,6 @@ test('a page that reaches the last row but has room gets no sliver', () => {
 });
 
 const PACKED = '1,1,9,5 12,1,5,5 3,6,3,13 6,6,4,13 10,6,7,13 1,19,14,3 1,22,16,11 1,33,5,15 9,33,2,15 11,33,3,15 14,33,3,15 1,48,7,7 8,48,9,7 1,55,6,12 8,55,4,12 12,55,4,12 4,67,7,17 11,67,3,17 14,67,2,17 16,67,1,17 1,84,16,4 1,88,10,10 11,88,2,10 13,88,4,10 4,98,4,14 8,98,4,14 12,98,1,14 13,98,1,14 14,98,3,14 1,112,6,15 9,112,5,15 14,112,2,15 16,112,1,15 1,127,3,14 4,127,3,14 7,127,3,14 10,127,4,14 1,141,16,9 1,150,16,1 1,151,3,10 4,151,1,10 5,151,2,10 7,151,5,10 12,151,5,10';
-const isPage = (list: AboutBlock[], cols: number) => list.every((b, i) => fits(list.slice(0, i), b, cols));
 
 test('a page used down to its last row keeps every block', () => {
   const saved = PACKED.split(' ').map((at, i) => {
