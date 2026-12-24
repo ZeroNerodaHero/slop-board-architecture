@@ -2,13 +2,26 @@ import { useSyncExternalStore } from 'react';
 
 export const MOBILE_QUERY = '(max-width: 767.98px)';
 
+const watchers = new Set<() => void>();
+let watched: MediaQueryList | null = null;
+
+function tellAll() {
+  for (const changed of watchers) changed();
+}
+
 function subscribe(changed: () => void): () => void {
-  const list = window.matchMedia(MOBILE_QUERY);
-  list.addEventListener('change', changed);
-  window.addEventListener('resize', changed);
+  watchers.add(changed);
+  if (!watched) {
+    watched = window.matchMedia(MOBILE_QUERY);
+    watched.addEventListener('change', tellAll);
+    window.addEventListener('resize', tellAll);
+  }
   return () => {
-    list.removeEventListener('change', changed);
-    window.removeEventListener('resize', changed);
+    watchers.delete(changed);
+    if (watchers.size > 0 || !watched) return;
+    watched.removeEventListener('change', tellAll);
+    window.removeEventListener('resize', tellAll);
+    watched = null;
   };
 }
 

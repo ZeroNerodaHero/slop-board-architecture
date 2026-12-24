@@ -275,7 +275,7 @@ export function PageFrame({
           <header className="border-b border-primaryStroke bg-background pt-[var(--safe-top,0px)]">{phoneBar}</header>
           <CallBarSlot />
         </div>
-        {children}
+        {fit ? <div>{children}</div> : children}
       </main>
     );
   }

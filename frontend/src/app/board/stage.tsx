@@ -99,12 +99,15 @@ export function BoardStage() {
     const card = active.cards.find((item) => item.slug === thread) ?? null
     return withComposer(
       <PageFrame
+        fit
         titleId={titleId}
         phoneBar={open ? <PhoneThreadBar board={board} slug={slug} card={card} /> : <PhoneBoardBar key={slug} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
       >
         <div className={PHONE_STAGE}>
           {open && board ? (
-            <ThreadPage phone spec={board} cards={[]} total={null} loading={false} listOpen={false} onList={setListOpen} />
+            <div key="thread" className="contents">
+              <ThreadPage phone spec={board} cards={[]} total={null} loading={false} listOpen={false} onList={setListOpen} />
+            </div>
           ) : open ? (
             <PhoneThreadBones />
           ) : board ? (
@@ -183,7 +186,7 @@ export function BoardStage() {
           />
         </BoardColumn>
         {open && (
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full">
+          <div key="thread" className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full">
             <ThreadPage spec={board} cards={cards} total={total} loading={listLoading} listOpen={listOpen} onList={setListOpen} />
           </div>
         )}

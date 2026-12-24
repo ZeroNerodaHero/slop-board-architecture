@@ -432,3 +432,8 @@ after where it goes, and on a thread a `/board/` link.
 - `PhonePost` floats a lone picture or clip beside the text; several files keep the attachment row. Anonymous
   posts draw no face, since a bury would name the account.
 - `ThreadPage` takes `phone`: the reply dock is always at the foot, everything else is shared with desktop.
+- An open thread is one `ThreadPage` on both sides of 768px: `stage.tsx` gives it the key `thread` in both layouts and
+  `PageFrame` wraps `fit` content in one box in both. So a turned phone keeps the comment box with its words, files, reply
+  target, voice clip and running uploads. `ThreadPage` keeps the reading place (`rowSpotIn` in `infra/keep-place.ts`) and
+  puts it back when its width changes. `useIsMobile` tells everyone in one step: told one by one, `PageFrame` would draw
+  the new layout with the old content first and build the thread anew.
