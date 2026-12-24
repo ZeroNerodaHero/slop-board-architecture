@@ -1,0 +1,171 @@
+const playwright = require('playwright');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ID = '00000000-0000-0000-0000-000000000001';
+const ENGINE = process.env.ENGINE || 'chromium';
+const ONLY = new RegExp(process.env.ONLY || '');
+const VIEWS = { computer: { width: 1280, height: 800, phone: false }, phone: { width: 390, height: 844, phone: true } };
+const words = (md) => ({
+  id: 'tttttttttt1', kind: 'text', col: 1, row: 1, w: 16, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
+  font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md, file: 0, bg: 0
+});
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const same = (got, want, what) => {
+  if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+};
+async function until(check, what) {
+  for (let i = 0; i < 200; i += 1) {
+    if (await check()) return;
+    await wait(50);
+  }
+  throw new Error(`never: ${what}`);
+}
+
+function server() {
+  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, tried: 0, sent: [] };
+  api.save = (md, version) => Object.assign(api, { md, version, at: Date.now() });
+  api.says = () => ({
+    blocks: [words(api.md)], cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] },
+    changed: api.md !== 'start', version: api.version, owner: ID, age: Date.now() - api.at, now: Date.now()
+  });
+  api.answer = async (route) => {
+    const req = route.request();
+    const p = new URL(req.url()).pathname;
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    if (p === '/api/me') return json({ id: ID, name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true });
+    if (p === '/api/users/ann') return json({ name: 'ann', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
+    if (p === '/api/users/ann/about-blocks' && req.method() === 'PUT') {
+      api.tried += 1;
+      if (!api.up) return route.abort();
+      const { blocks, stamp, over } = req.postDataJSON();
+      if (!over.includes(api.version) && stamp !== api.version) {
+        api.sent.push('refused');
+        return json({ error: 'the draft changed since', code: 'draft_moved', version: api.version, age: Date.now() - api.at, now: Date.now() }, 409);
+      }
+      api.save(blocks[0].md, stamp);
+      api.sent.push(api.md);
+      return json(api.says());
+    }
+    if (p === '/api/users/ann/about-blocks/draft') return json(api.says());
+    if (p === '/api/users/ann/about-blocks/presets') return json([null, null, null]);
+    if (p === '/api/users/ann/about-blocks') return json({ ...api.says(), blocks: [words('start')] });
+    if (p === '/api/notifications') return json({ settings: {}, items: [] });
+    if (['/api/following', '/api/groups', '/api/dms'].includes(p)) return json([]);
+    return json(null, req.method() === 'GET' ? 404 : 403);
+  };
+  return api;
+}
+
+async function browserOf(browser, { width, height, phone }) {
+  const context = await browser.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(() => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+  });
+  const host = new URL(BASE).host;
+  await context.routeWebSocket(/.*/, () => {});
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  const api = server();
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, api.answer);
+  const edit = async (page) => {
+    await page.locator('#about-edit').click();
+    await page.locator('#about-undo').waitFor();
+  };
+  const open = async () => {
+    const page = await context.newPage();
+    page.setDefaultTimeout(20000);
+    await page.goto(`${BASE}/profile/ann`, { waitUntil: 'domcontentloaded' });
+    await edit(page);
+    return page;
+  };
+  return { context, api, open, edit };
+}
+
+async function type(page, text) {
+  const field = page.locator('#about-block-modal [contenteditable="true"]').first();
+  if (!(await field.isVisible())) await page.locator('#about-editor [data-block]').first().locator('[role="button"]').first().click();
+  await field.waitFor();
+  await field.evaluate((el) => {
+    el.focus();
+    getSelection().selectAllChildren(el.lastElementChild ?? el);
+    getSelection().collapseToEnd();
+  });
+  await page.keyboard.type(text);
+}
+
+const seen = (page) =>
+  page.evaluate(() => ({
+    text: (document.querySelector('#about-block-modal [contenteditable="true"]') ?? document.querySelector('#about-editor [data-block]')).innerText.trim(),
+    retry: document.querySelector('#about-retry-save') !== null
+  }));
+
+const OLDER = { 'the key before stamps': { key: `about-kept:${ID}:` }, 'the key of version 2': { key: `about-edit:${ID}:2`, v: 2 } };
+const olderCopy = (v) => JSON.stringify({ v, by: 'older', at: Date.now() - 60_000, cols: 16, blocks: [words('older')], base: 'start0000', sent: ['olderpage-1'], whole: ['olderpage-1'], prints: [] });
+
+function older({ key, v }) {
+  return async ({ api, open }) => {
+    const first = await open();
+    const copy = olderCopy(v);
+    const keep = (page) => page.evaluate(([k, text]) => localStorage.setItem(k, text), [key, copy]);
+    await keep(first);
+    await type(first, ' newest');
+    await until(() => api.md === 'start newest', 'the newest text saved');
+    await wait(300);
+    await keep(first);
+    await first.close();
+    api.sent.length = 0;
+    for (let visit = 0; visit < 2; visit += 1) {
+      const page = await open();
+      await wait(300);
+      same(await seen(page), { text: 'start newest', retry: false }, 'the next visit shows');
+      same(await page.evaluate((k) => localStorage.getItem(k), key), null, 'the older copy left on the device');
+      await page.close();
+    }
+    same(api.sent, [], 'sent by opening');
+    const page = await open();
+    await type(page, ' more');
+    await until(() => api.sent.length > 0, 'typing on saved');
+    await until(() => api.md === 'start newest more', 'typing goes on from the newest text');
+  };
+}
+
+async function alone({ api, open }) {
+  const page = await open();
+  await page.evaluate(([k, text]) => localStorage.setItem(k, text), [`about-kept:${ID}:`, olderCopy()]);
+  await page.close();
+  api.save('theirs', 'theirs001');
+  for (let visit = 0; visit < 2; visit += 1) {
+    const back = await open();
+    await wait(300);
+    same(await seen(back), { text: 'older', retry: true }, 'a text not saved past shows');
+    await back.close();
+  }
+  same([api.sent, api.md], [[], 'theirs'], 'sent without a press');
+}
+
+const CASES = {
+  ...Object.fromEntries(Object.entries(OLDER).map(([name, at]) => [`an older text never covers a newer one saved here, ${name}`, older(at)])),
+  'an older text that was not saved past is offered': alone
+};
+
+(async () => {
+  const browser = await playwright[ENGINE].launch();
+  let failed = 0;
+  const jobs = Object.keys(VIEWS).flatMap((view) => Object.keys(CASES).map((name) => [`${view}: ${name}`, view, CASES[name]])).filter(([name]) => ONLY.test(name));
+  await Promise.all(
+    jobs.map(async ([name, view, run]) => {
+      const at = await browserOf(browser, VIEWS[view]);
+      try {
+        await run(at);
+        console.log(`ok   ${name}`);
+      } catch (err) {
+        failed += 1;
+        console.log(`FAIL ${name}: ${err.message.split('\n')[0]}`);
+      } finally {
+        await at.context.close();
+      }
+    })
+  );
+  await browser.close();
+  console.log(failed ? `${failed} of ${jobs.length} failed` : `all ${jobs.length} passed`);
+  process.exit(failed ? 1 : 0);
+})();
