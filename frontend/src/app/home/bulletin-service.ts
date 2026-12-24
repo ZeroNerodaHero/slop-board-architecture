@@ -1,5 +1,5 @@
 import { postLead } from '@/app/board/lead'
-import { plainSnippet } from '@/app/board/post-format'
+import { greenLine, plainSnippet } from '@/app/board/post-format'
 import type { FeedPost, ThreadCard } from '@/contracts/model'
 
 type SizeClass = 'big' | 'mid' | 'small'
@@ -7,7 +7,20 @@ type SizeClass = 'big' | 'mid' | 'small'
 interface BulletinReply {
   id: number
   text: string
+  green: boolean
   image: string | null
+}
+
+export interface ReplyRow {
+  id: number
+  text: string
+  green: boolean
+  picture: boolean
+}
+
+export interface CardBody {
+  own: string[]
+  replies: ReplyRow[]
 }
 
 export interface BulletinItem {
@@ -58,6 +71,8 @@ export interface BulletinLayout {
 
 const GAP = 6
 export const FRAME = 14
+export const REPLY_GAP = 3
+const POSTER_SLACK = 12
 
 function opLines(text: string, max: number): string[] {
   const out: string[] = []
@@ -104,7 +119,7 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
   const tail = replies
     .filter((post) => post.text.trim() || postLead(post).thumb)
     .slice(0, 6)
-    .map((post) => ({ id: post.postId, text: opLines(post.text, 280).join(' '), image: postLead(post).thumb }))
+    .map((post) => ({ id: post.postId, ...replyWords(opLines(post.text, 280)), image: postLead(post).thumb }))
   return {
     id: `${card.board}/${card.slug}`,
     board: card.board,
@@ -142,13 +157,46 @@ function clean(line: string): string {
   return line.replace(/https?:\/\/\S+/g, '').replace(/[ \t]+/g, ' ').trim()
 }
 
-export function bodyOf(item: BulletinItem): string[] {
-  const own = item.lines.map(clean).filter(Boolean)
-  const replies = item.tail
-    .map((reply) => clean(reply.text.replace(/^(>>\d+\s*)+/, '')))
+function replyWords(lines: string[]): { text: string; green: boolean } {
+  const said = lines.map((line) => clean(line.replace(/^(>>\d+\s*)+/, ''))).filter(Boolean)
+  const text = said
+    .map((line) => line.replace(/^(?:>>\d+|>|\s)+/, ''))
     .filter(Boolean)
-    .map((text) => '>> ' + text)
-  return own.length >= 3 ? own : [...own, ...replies]
+    .join(' ')
+  return { text, green: said.length > 0 && said.every(greenLine) }
+}
+
+export function bodyOf(item: BulletinItem): CardBody {
+  const own = item.lines.map(clean).filter(Boolean)
+  if (own.length >= 3) return { own, replies: [] }
+  const replies = item.tail.filter((reply) => reply.text).map(({ id, text, green, image }) => ({ id, text, green, picture: image !== null }))
+  return { own, replies }
+}
+
+export function replyNumber(id: number): string {
+  return '0x' + id.toString(16)
+}
+
+export function replyGap(body: CardBody): number {
+  return body.own.length && body.replies.length ? REPLY_GAP : 0
+}
+
+export function posterHeight({ avail, least, ownRows, replies, ownLine, line }: { avail: number; least: number; ownRows: number; replies: number; ownLine: number; line: number }): number {
+  const own = Math.min(ownRows, 2)
+  const rows = Math.min(replies, 2 - own)
+  const words = own * ownLine + rows * line + (own && rows ? REPLY_GAP : 0)
+  return Math.min(avail, Math.round(Math.max(least, avail - POSTER_SLACK - words)))
+}
+
+export interface ReplyFit {
+  rows: number
+  ownMax: number | null
+}
+
+export function replyFit({ box, own, ownLine, line, count }: { box: number; own: number; ownLine: number; line: number; count: number }): ReplyFit {
+  if (own > box + 0.5) return { rows: 0, ownMax: Math.floor(box / ownLine) * ownLine }
+  const room = box - own - (own > 0 ? REPLY_GAP : 0)
+  return { rows: Math.max(0, Math.min(count, Math.floor((room + 0.5) / line))), ownMax: null }
 }
 
 export function leadIsVideo(item: BulletinItem): boolean {

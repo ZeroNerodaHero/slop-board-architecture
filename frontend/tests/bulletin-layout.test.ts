@@ -6,7 +6,7 @@ import { test } from 'node:test'
 await import('./alias.ts')
 
 const { answered } = await import('../src/app/board/data.ts')
-const { bulletinFrame, bulletinView, classifiedThreads, composeBulletin, holdPool, liveLayout } = await import('../src/app/home/bulletin-service.ts')
+const { bodyOf, bulletinFrame, bulletinView, classifiedThreads, composeBulletin, gallery, holdPool, liveLayout, posterHeight, replyFit, replyNumber } = await import('../src/app/home/bulletin-service.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -284,4 +284,71 @@ test('the api sends the op text up to the longest post a board allows', () => {
   const api = readFileSync(join(import.meta.dirname, '../../api/src/boards.rs'), 'utf8')
   assert.match(api, /left\(op\.body, 8000\) AS op_text/)
   assert.match(api, /\(1\.\.=8000\)\.contains/)
+})
+
+const replyPost = (postId: number, text: string, images: { src: string }[] = []) => ({ kind: 'reply' as const, board: 'tech', slug: 'desk', postId, text, images }) as never
+const bodyFor = (op: string, replies: never[]) => bodyOf(classifiedThreads([{ color: 'a', cards: [card('tech', 'desk', replies.length, op)] }], replies)[0]!)
+
+test('replies stay apart from the own lines, in feed order', () => {
+  const body = bodyFor('new monitor arm\n> same old chair', [replyPost(0x23, 'cable management'), replyPost(0x24, 'what keyboard', [{ src: '/img/k' }])])
+  assert.deepEqual(body.own, ['new monitor arm', '> same old chair'])
+  assert.deepEqual(body.replies, [
+    { id: 0x23, text: 'cable management', green: false, picture: false },
+    { id: 0x24, text: 'what keyboard', green: false, picture: true }
+  ])
+  assert.equal(replyNumber(0x23), '0x23')
+})
+
+test('a greentext reply loses its > and is marked green', () => {
+  const texts = ['> zero sleep', '>one\n>two', '>>12 >quoted', '>> old habit', '> they said\nbut no']
+  const { replies } = bodyFor('lan party', texts.map((words, i) => replyPost(i + 1, words)))
+  assert.deepEqual(
+    replies.map(({ text: words, green }) => [words, green]),
+    [
+      ['zero sleep', true],
+      ['one two', true],
+      ['quoted', true],
+      ['old habit', true],
+      ['they said but no', false]
+    ]
+  )
+})
+
+test('a reply that starts with a post number drops it and is not green', () => {
+  const { replies } = bodyFor('lan party', [replyPost(1, '>>30 >>31 who hosts'), replyPost(2, '>>30\nme'), replyPost(3, '>>30')])
+  assert.deepEqual(
+    replies.map(({ text: words, green }) => [words, green]),
+    [
+      ['who hosts', false],
+      ['me', false]
+    ]
+  )
+})
+
+test('a picture-only reply adds its picture and no empty row', () => {
+  const [item] = classifiedThreads([{ color: 'a', cards: [card('tech', 'desk', 1, 'lan party')] }], [replyPost(1, '', [{ src: '/img/only' }])])
+  assert.deepEqual(bodyOf(item!).replies, [])
+  assert.deepEqual(gallery(item!), ['/img/only'])
+})
+
+test('three own lines leave no room for replies', () => {
+  assert.equal(bodyFor('a\nb', [replyPost(1, 'hey')]).replies.length, 1)
+  assert.deepEqual(bodyFor('a\nb\nc', [replyPost(1, 'hey')]), { own: ['a', 'b', 'c'], replies: [] })
+})
+
+test('reply rows are whole rows and the own text wins', () => {
+  const fit = (box: number, own: number, count = 5) => replyFit({ box, own, ownLine: 16, line: 17, count })
+  assert.deepEqual(fit(17, 17), { rows: 0, ownMax: null })
+  assert.deepEqual(fit(36, 17), { rows: 0, ownMax: null })
+  assert.deepEqual(fit(37, 17), { rows: 1, ownMax: null })
+  assert.deepEqual(fit(34, 0), { rows: 2, ownMax: null })
+  assert.deepEqual(fit(400, 17, 2), { rows: 2, ownMax: null })
+  assert.deepEqual(fit(40, 64), { rows: 0, ownMax: 32 })
+})
+
+test('a poster leaves exact room for its words and reply rows', () => {
+  const at = (ownRows: number, replies: number) => posterHeight({ avail: 200, least: 40, ownRows, replies, ownLine: 17, line: 17 })
+  assert.equal(at(1, 1), 200 - 12 - 37)
+  assert.equal(at(0, 2), 200 - 12 - 34)
+  assert.equal(at(1, 4), at(1, 1))
 })
