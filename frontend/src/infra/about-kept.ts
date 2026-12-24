@@ -286,7 +286,7 @@ function editIn(key: string): KeptCopy | null {
   if (!made || !blocks || typeof raw.by !== 'string' || typeof raw.cols !== 'number' || Date.now() - at >= KEPT_MS) return null;
   const mark = !isMs(raw.at) || (key.startsWith(PREFIX) && key.endsWith(`:${VERSION}`)) ? undefined : hashed(JSON.stringify([raw.by, raw.at, raw.cols, raw.blocks]));
   const pressed = isRaw(raw.pressed) && isMs(raw.pressed.at) ? { at: raw.pressed.at, typed: spanOf(raw.pressed.typed) } : undefined;
-  const past = words(raw.past) ? raw.past : [];
+  const past = words(raw.past) ? raw.past : undefined;
   return { key, mark, past, pressed, lost: key.startsWith(PREFIX) && key.endsWith(LOST), dated: isTime(raw.at), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, blocks, cols: raw.cols, reset: raw.reset === true, ...made };
 }
 
@@ -305,8 +305,8 @@ export function keptOf(id: string, name: string): KeptCopy[] {
   }
 }
 
-export function lyingBeside(id: string): string[] {
-  return keptOf(id, '').flatMap(({ mark }) => mark ?? []);
+export function lyingBeside(id: string, but: Writer[] = []): string[] {
+  return keptOf(id, '').filter((edit) => !but.some((one) => one.by === edit.by && one.at === edit.at)).flatMap(({ mark }) => mark ?? []);
 }
 
 export function savedPast(id: string): string[] {
