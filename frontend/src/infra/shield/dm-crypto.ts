@@ -77,19 +77,17 @@ function inTime<T>(work: Promise<T>): Promise<T> {
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
-async function checkFor(press: number, key: PublicKey): Promise<{ changed: boolean; verified: boolean }> {
+async function changedFor(press: number, name: string, key: PublicKey, came?: ShieldKey): Promise<boolean> {
   const same = accountStays();
   const { verified, untold } = await inTime(pinKey(key));
   if (!same()) throw new Error(NOT_LOADED);
   const told = checkedAs(key)?.told ?? null;
+  const changed = told === null || told > press;
+  if (came) patchThread(name, { keys: { me: store.get(dmThreadsAtom)[name]?.keys?.me ?? null, them: came }, verified });
+  if (!shows(name, key)) return changed;
+  if (changed) patchThread(name, { verified, keysChanged: true });
   tell(key);
   if (untold) keepTold(key);
-  return { changed: told === null || told > press, verified };
-}
-
-async function changedFor(press: number, name: string, key: PublicKey): Promise<boolean> {
-  const { changed, verified } = await checkFor(press, key);
-  if (changed) patchThread(name, { verified, keysChanged: true });
   return changed;
 }
 
@@ -104,6 +102,11 @@ function peerKeyOf(name: string): PublicKey | null {
   const them = store.get(dmThreadsAtom)[name]?.keys?.them;
   const key = them ? fromWire(them) : null;
   return key && key.userId === them?.user_id ? key : null;
+}
+
+function shows(name: string, key: PublicKey): boolean {
+  const shown = peerKeyOf(name);
+  return !!shown && b64u.encode(shown.kid) === b64u.encode(key.kid);
 }
 
 async function takeKeys(name: string, keys: { me: unknown; them: unknown }) {
@@ -244,9 +247,7 @@ export async function acceptShield(name: string, press = nextTurn()): Promise<bo
       refused(NO_PEER_KEY, name);
       return false;
     }
-    const { changed, verified } = await checkFor(press, key);
-    patchThread(name, { keys: { me: store.get(dmThreadsAtom)[name]?.keys?.me ?? null, them }, verified, ...(changed ? { keysChanged: true } : {}) });
-    if (changed) {
+    if (await changedFor(press, name, key, them)) {
       refused(CHECK_CODE, undefined, show);
       return false;
     }
@@ -313,7 +314,7 @@ export async function checkPeerKey(name: string, them: ShieldKey | null) {
   }
   const same = accountStays();
   const pinned = await pinKey(key).catch(() => null);
-  if (!pinned || !same()) return;
+  if (!pinned || !same() || !shows(name, key)) return;
   if (pinned.pin === 'changed') tell(key);
   patchThread(name, { verified: pinned.verified, ...(pinned.pin === 'changed' ? { keysChanged: true } : {}) });
 }
