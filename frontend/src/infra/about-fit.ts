@@ -108,13 +108,19 @@ const HEADS: Record<string, typeof PLAIN> = { h2: { letter: 8.5, line: 24 }, h3:
 const INDENTS: Record<string, number> = { ul: 20, ol: 20, blockquote: 14 };
 const PARTS_GAP_PX = 6;
 const MOST_SIZE = 8;
-const STARTS = /^((?:#{1,6} +|> ?|[-*+] |\d{1,3}[.)] )(?=\s*\S))?\s*(.*)$/;
-const MARKS = /\{(xs|sm|lg|xl|2xl)\||\}|\*+|~~|__|\[([^[\]]*)\]\([^()\s]*\)|[^{}*~_[]+|[^]/g;
+const BREAKS = /\r\n|[\r\n]/;
+const DRAWN_BREAKS = /\r\n|[\r\n\u2028\u2029]/;
 const FULL_WIDTH = /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\u{1f000}-\u{3ffff}]/u;
 const NEVER_FIRST = /[\u3001\u3002\u300d\u300f\u30fc\uff01\uff09\uff0c\uff1f]/;
 const BIGGER = 1.15;
 
-const lettersOf = (letter: string, mono: boolean, capitals: boolean) => (FULL_WIDTH.test(letter) ? 2.2 : mono ? MONO : /[\u0370-\u052f]/.test(letter) ? 1.2 : !capitals ? 1 : /[MW]/.test(letter) ? 1.9 : 1.35);
+const lettersOf = (letter: string, mono: boolean, capitals: boolean) => {
+  const other = letter >= '\u0370';
+  if (other && FULL_WIDTH.test(letter)) return 2.2;
+  if (mono) return MONO;
+  if (other && letter <= '\u052f') return 1.2;
+  return !capitals ? 1 : letter === 'M' || letter === 'W' ? 1.9 : 1.35;
+};
 
 function put(line: Line, text: string, { letter, line: tall }: typeof PLAIN, mono: boolean): void {
   let space = line.after;
@@ -127,12 +133,20 @@ function put(line: Line, text: string, { letter, line: tall }: typeof PLAIN, mon
       continue;
     }
     const capitals = /[A-Z]{2}/.test(part);
+    let last = line.words.at(-1);
     for (const c of part) {
-      const px = lettersOf(c, mono, capitals) * letter;
-      const last = line.words.at(-1);
-      if (last && (NEVER_FIRST.test(c) || (open && !FULL_WIDTH.test(c)))) Object.assign(last, { px: last.px + px, letter: Math.max(last.letter, px), line: Math.max(last.line, tall) });
-      else line.words.push({ px, letter: px, line: tall, space });
-      open = !FULL_WIDTH.test(c);
+      const times = lettersOf(c, mono, capitals);
+      const full = times > 2;
+      const px = times * letter;
+      if (last && ((open && !full) || NEVER_FIRST.test(c))) {
+        last.px += px;
+        last.letter = Math.max(last.letter, px);
+        last.line = Math.max(last.line, tall);
+      } else {
+        last = { px, letter: px, line: tall, space };
+        line.words.push(last);
+      }
+      open = !full;
       space = 0;
     }
   }
@@ -140,36 +154,99 @@ function put(line: Line, text: string, { letter, line: tall }: typeof PLAIN, mon
 }
 
 function plainLines(text: string, type: typeof PLAIN, mono: boolean): Line[] {
-  return text.split(/\r\n|\r|\n/).map((part) => {
+  return text.split(DRAWN_BREAKS).map((part) => {
     const line = { words: [], line: type.line, indent: 0, gap: 0, after: 0 };
     put(line, part, type, mono);
     return line;
   });
 }
 
+function startOf(line: string): [kind: string, words: string] {
+  const start = /^#{1,6}(?= )/.exec(line)?.[0] ?? /^(?:>|[-*+] |\d{1,3}[.)] )/.exec(line)?.[0] ?? '';
+  const words = line.slice(start.length).trim();
+  if (start === '' || words === '') return ['p', line];
+  if (start.startsWith('#')) return [start.length <= 2 ? 'h2' : 'h3', words];
+  return [start === '>' ? 'blockquote' : /\d/.test(start) ? 'ol' : 'ul', words];
+}
+
+function closings(words: string): Map<number, number> {
+  const ends = new Map<number, number>();
+  const open: number[] = [];
+  for (let i = 0; i < words.length; i += 1) {
+    if (words[i] === '\\') i += 1;
+    else if (words[i] === '{') open.push(i);
+    else if (words[i] === '}' && open.length > 0) ends.set(open.pop()!, i);
+  }
+  return ends;
+}
+
+function linkAt(words: string, at: number, last: number): [label: string, end: number] | null {
+  let close = at + 1;
+  while (close < last && words[close] !== '[' && words[close] !== ']') close += 1;
+  if (words[close] !== ']' || words[close + 1] !== '(') return null;
+  let end = close + 2;
+  while (end < last && !/[()\s]/.test(words[end]!)) end += 1;
+  return end < last && words[end] === ')' ? [words.slice(at + 1, close), end] : null;
+}
+
+function spansOf(words: string): { text: string; size: number }[] {
+  const spans: { text: string; size: number }[] = [];
+  const ends = closings(words);
+  const open: { end: number; size: number }[] = [];
+  let text = '';
+  const flush = () => {
+    if (text !== '') spans.push({ text, size: open.at(-1)?.size ?? 1 });
+    text = '';
+  };
+  for (let i = 0; i < words.length; i += 1) {
+    const c = words[i]!;
+    const next = words[i + 1];
+    if (c === '\\' && next !== undefined && /[!-/:-@[-`{-~]/.test(next)) {
+      text += next;
+      i += 1;
+    } else if (c === '{' && ends.has(i)) {
+      const size = /^(?:xs|sm|lg|xl|2xl)(?=\|)/.exec(words.slice(i + 1, i + 5))?.[0];
+      if (size) {
+        flush();
+        open.push({ end: ends.get(i)!, size: Math.min(MOST_SIZE, (open.at(-1)?.size ?? 1) * SIZES[size]!) });
+        i += size.length + 1;
+      } else text += c;
+    } else if (c === '}' && open.at(-1)?.end === i) {
+      flush();
+      open.pop();
+    } else if (c === '[') {
+      const link = linkAt(words, i, open.at(-1)?.end ?? words.length);
+      text += link ? link[0] : c;
+      if (link) i = link[1];
+    } else if ((c === '~' || c === '_') && next === c) i += 1;
+    else if (c !== '*') text += c;
+  }
+  flush();
+  return spans;
+}
+
 function markedLines(md: string, base: typeof PLAIN, mono: boolean): Line[] {
   const lines: Line[] = [];
   let part = '';
-  for (const raw of md.split(/\r\n|\r|\n/)) {
-    const [, mark = '', words = ''] = STARTS.exec(raw.trim()) ?? [];
+  for (const raw of md.split(BREAKS)) {
+    const [kind, words] = startOf(raw.trim());
     if (words === '') {
       part = '';
       continue;
     }
-    const kind = mark.startsWith('#') ? (mark.length <= 3 ? 'h2' : 'h3') : mark.startsWith('>') ? 'blockquote' : /^\d/.test(mark) ? 'ol' : mark === '' ? 'p' : 'ul';
     const type = HEADS[kind] ?? base;
-    const line: Line = { words: [], line: type.line, indent: INDENTS[kind] ?? 0, gap: lines.length > 0 && (kind !== part || kind in HEADS) ? PARTS_GAP_PX : 0, after: 0 };
+    const start = (gap: number) => {
+      const line: Line = { words: [], line: type.line, indent: INDENTS[kind] ?? 0, gap, after: 0 };
+      lines.push(line);
+      return line;
+    };
+    let line = start(lines.length > 0 && (kind !== part || kind in HEADS) ? PARTS_GAP_PX : 0);
     part = kind;
-    lines.push(line);
-    const sizes = [1];
-    const closed = words.lastIndexOf('}');
-    for (const found of words.matchAll(MARKS)) {
-      const [text, size, label] = found;
-      const now = sizes.at(-1)!;
-      if (size && found.index < closed) sizes.push(Math.min(MOST_SIZE, now * SIZES[size]!));
-      else if (text === '}' && sizes.length > 1) sizes.pop();
-      else if (!/^(\*+|~~|__)$/.test(text)) put(line, label ?? text, { letter: type.letter * now * (now > 1 ? BIGGER : 1), line: now > 1 ? PLAIN.line * now : 0 }, mono);
-    }
+    for (const { text, size } of spansOf(words))
+      text.split(DRAWN_BREAKS).forEach((drawn, i) => {
+        if (i > 0) line = start(0);
+        put(line, drawn, { letter: type.letter * size * (size > 1 ? BIGGER : 1), line: size > 1 ? PLAIN.line * size : 0 }, mono);
+      });
   }
   return lines;
 }
@@ -182,12 +259,28 @@ function linesOf(b: AboutBlock): Line[] {
   return lines;
 }
 
+const even = new WeakMap<AboutBlock, boolean>();
+
+function isEven(b: AboutBlock): boolean {
+  if ((b.pad || PAD_PX) > 2 * PAD_PX) return false;
+  const most = (b.kind === 'quote' ? QUOTED : PLAIN).letter * MONO;
+  let all = 0;
+  let wide = 0;
+  for (const line of linesOf(b)) {
+    if (line.indent > 0) return false;
+    for (const word of line.words) {
+      if (word.line > line.line) return false;
+      all += word.px;
+      if (word.letter > most) wide += word.px;
+    }
+  }
+  return wide <= FEW * all;
+}
+
 function evenly(b: AboutBlock): boolean {
-  const { letter } = b.kind === 'quote' ? QUOTED : PLAIN;
-  const words = linesOf(b).flatMap((line) => line.words);
-  const px = (list: Word[]) => list.reduce((sum, word) => sum + word.px, 0);
-  if ((b.pad || PAD_PX) > 2 * PAD_PX || linesOf(b).some((line) => line.indent > 0 || line.words.some((word) => word.line > line.line))) return false;
-  return px(words.filter((word) => word.letter > letter * MONO)) <= FEW * px(words);
+  const now = even.get(b) ?? isEven(b);
+  even.set(b, now);
+  return now;
 }
 
 function tallOf(lines: Line[], wide: number): number {
