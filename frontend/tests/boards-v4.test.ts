@@ -232,7 +232,7 @@ test('board errors say the api text or the offline line, in one shared dialog', 
   assert.match(thread, /const next = dockEl\.offsetHeight > free \+ 1 \|\| baseDock\.current \+ TRAY_ROOM > free/)
   assert.match(thread, /baseDock\.current = Math\.min\(baseDock\.current, dockEl\.offsetHeight - pictures\)/)
   assert.match(thread, /const TRAY_ROOM = 220/)
-  assert.match(compose, /return here\.current \? \{ reload: onSent\(\) \} : null/)
+  assert.match(compose, /return here\.current \? \{ reload: onSent\(made\.post\.id\) \} : null/)
   assert.match(compose, /useEffect\(\(\) => \{\s+here\.current = true\s+return \(\) => \{\s+here\.current = false/)
   assert.match(thread, /<div ref=\{posts\} className=\{cn\(!closed && 'pb-9'\)\}>/)
   assert.match(thread, /setReply\(\(now\) => \(now === reply \? null : now\)\)\s+return loadToEnd\(\)/)
