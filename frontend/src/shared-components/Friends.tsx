@@ -25,6 +25,7 @@ import {
   textSizeAtom
 } from '@/infra/atoms/settings-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
+import { FRIEND_WORDS, friendState } from '@/infra/friend-words';
 import { useIsMobile } from '@/infra/mobile';
 import { useAsks } from '@/infra/use-asks';
 import { EASE_OUT_CLASS } from '@/infra/motion';
@@ -220,13 +221,15 @@ function Row({ id, person, side, open, onPick, children }: RowProps) {
   );
 }
 
-function Unfollow({ id, name }: { id: string; name: string }) {
+function Unfollow({ id, person: { name, mutual } }: { id: string; person: Followed }) {
+  const guest = useAtomValue(meAtom) === null;
+  const words = FRIEND_WORDS[friendState({ guest, added: true, addedYou: mutual })];
   return (
-    <Tooltip content="unfollow">
+    <Tooltip content={words.act}>
       <button
         id={id}
         type="button"
-        aria-label={`stop following ${name}`}
+        aria-label={words.about(name)}
         onClick={() => void unfollow(name)}
         className={cn(ICON_BUTTON, ROW_ICON_REACH, 'hover:text-decrease max-md:ml-[18px] max-md:mr-[3px]')}
       >
@@ -564,7 +567,7 @@ function Lists({ side, open, onPick, stack, rows, face, head, spacing, shares, f
                 : block.people.map((f) => (
                     <Row key={f.name} id={`friend-${f.name}`} person={f} side={side} open={open} onPick={onPick}>
                       {block.kind === 'friends' && <Chat id={`friend-chat-${f.name}`} person={f} />}
-                      <Unfollow id={`friend-unfollow-${f.name}`} name={f.name} />
+                      <Unfollow id={`friend-unfollow-${f.name}`} person={f} />
                     </Row>
                   ))}
             </ul>
@@ -624,7 +627,7 @@ export function Results({ side, open, onPick, gap, className }: ListProps & { ga
         return (
           <Row key={`person ${h.name}`} id={`result-${h.name}`} person={h} side={side} open={open} onPick={onPick}>
             {f?.mutual && <Chat id={`result-chat-${h.name}`} person={h} />}
-            {f ? <Unfollow id={`result-unfollow-${h.name}`} name={h.name} /> : <FollowButton id={`result-follow-${h.name}`} name={h.name} small />}
+            {f ? <Unfollow id={`result-unfollow-${h.name}`} person={f} /> : <FollowButton id={`result-follow-${h.name}`} name={h.name} small />}
           </Row>
         );
       })}

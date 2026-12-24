@@ -2,6 +2,23 @@
 
 built, the first half. a login follows a name. the sidebar beside the page (pictures until you hover it or tab into it, and then it covers the page; the left side, or the right if this browser says so) says how each of them is, which of them follow you back, and has the search box, the site's one, to find more; the profile popup has the button and `N followers`. the settings gear is the far end of your own line in the sidebar, and your picture there is the way to your own page. a follow is one way, nobody approves it, anyone may be followed. **since**: a new follower is a row in the followed login's inbox under the bell at the top right (`notifications.md`: kept, read on every device at once, the kinds switched on the user modal's notifications tab). **not yet**: the `follow` fact and its push, the modal tab with the followers list. a friend's chat window is the direct messages of `dms.md`, built. the sections below are the whole design; "## built" says which parts are in the repo and how they differ.
 
+## the words on the buttons
+
+two people are friends when each follows the other, so one follow works like a request that waits, and following back works like accepting it. the site says it that way to a login. the table, the routes and the fields keep the word follow. all of it is `frontend/src/infra/friend-words.ts`:
+
+| you follow them | they follow you | the button | pressing it |
+| --- | --- | --- | --- |
+| no | no | `send friend request` | `send friend request` |
+| no | not known | `add friend` | `add friend` |
+| no | yes | `accept request` | `accept request` |
+| yes | no | `request sent` | `cancel request` |
+| yes | yes | `friends` | `unfriend` |
+
+- **who knows what.** "they follow you" is `follows_you` on the profile read, which the popup and the phone profile ask for anyway, and `mutual` on `GET /api/following`. the people page and the search have neither for a name you do not follow, so they say `add friend`. the hover card in a group and on a thread asks for nothing of its own: it says `add friend` until that person's profile was read on this page.
+- **nobody logged in** keeps `follow`, `following` and `unfollow` (the phone profile: `add friend`, `following`, `unfollow`): that follow stays in the browser and tells no one.
+- **the bell** (`addedYouWords`): `sent you a friend request`, or `accepted your friend request` when your own follow is the older one. `added you as a friend` while the list is not loaded, and when both follows are under 5 s apart: accepting a request from a thread writes both at once.
+- the lists are still headed `friends` and `following`, and the count is still `N followers`.
+
 ## built
 
 - `api/src/follows.rs`: the table (ids, below), `POST /api/users/:name/follow` and `/unfollow`, `GET /api/following` (the words in one round trip past the list), `GET /api/search?q=` (new: names holding the letters — starting with them, under three letters — the exact one first, then the ones that start with them, accounts before free names, 20 at most; `following` for the login; a trigram index on the name, `0001-baseline.sql`, so the box costs the same at a thousand names and a million; 180 a minute an ip, 429 past that), `follows::stats` for `followers` and `following` on `GET /api/users/:name`, and `follows_you` (the name follows the asking login) on the profile read; with it there `joined_at` (an account's `created_at`; null for a free name). the two were put there for the person card, which shows the status alone now; they stay on the wire, and `test/follows.js` reads them. the churn counter. no `follow` fact on the stream yet: nothing reads it until the push is built.
@@ -124,7 +141,7 @@ the gateway already keeps a name's **watchers**, the sockets that sent `watch` f
 
 | | route | does |
 |---|---|---|
-| POST | `/api/users/:name/follow` | 204, also when already. 401 nobody, 400 `bad name…` / `that is you`, 403 `you follow 500 names already. unfollow one first`, 429 `too many changes. wait an hour` |
+| POST | `/api/users/:name/follow` | 204, also when already. 401 nobody, 400 `bad name…` / `that is you`, 403 `500 is the max. remove one`, 429 `too many changes. wait an hour` |
 | POST | `/api/users/:name/unfollow` | 204, also when not. 401 nobody, 400, 429 |
 | GET | `/api/following` | the login's: `[{ name, verified, avatar, bio, presence, followed_at, mutual }]`, online first, then do not disturb, offline, and newest follow first inside a word. `mutual`: they follow this login back. 401 nobody |
 | GET | `/api/followers` | *not built yet.* the login's: `[{ name, verified, avatar, followed_at, mutual }]`, newest first, 100 at a time, `?before=<followed_at>` for the next 100. 401 nobody |

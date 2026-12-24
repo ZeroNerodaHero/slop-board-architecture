@@ -381,7 +381,7 @@ const switchAndSave = async (page, id) => {
         `the panel listed ${JSON.stringify(shown)} (want ${STAR}'s rows ${JSON.stringify([...ids])})`
       );
       expect(
-        shown.some((r) => r.kind === 'follow' && r.text.includes(FAN) && r.text.includes('followed you')),
+        shown.some((r) => r.kind === 'follow' && r.text.includes(FAN) && r.text.includes('sent you a friend request')),
         `the panel does not list ${FAN}'s follow: ${JSON.stringify(shown)}`
       );
       expect(!shown.some((r) => r.kind === 'dm'), `the previous login's dm rows are on the panel: ${JSON.stringify(shown)}`);
@@ -631,7 +631,7 @@ const switchAndSave = async (page, id) => {
         const el = await p.$(`#notification-${row.id}[data-kind="follow"]`);
         if (el) {
           lastText = (await el.textContent()) || '';
-          if (lastText.includes(PAL) && lastText.includes('followed you')) {
+          if (lastText.includes(PAL) && lastText.includes('your friend request')) {
             listed = true;
             break;
           }

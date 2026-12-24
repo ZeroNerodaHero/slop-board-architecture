@@ -3,6 +3,7 @@ import { RiArrowLeftLine, RiNotification3Line } from '@remixicon/react';
 import { ACTION, CARD, counted, Facts } from '@/app/profile/PhoneProfile';
 import { BIO, NAME, WORDS } from '@/app/profile/PhoneProfileBar';
 import { PhonePicture } from '@/app/profile/ProfileHeader';
+import { FRIEND_WORDS } from '@/infra/friend-words';
 import { buttonClassName } from '@/shared-components/Button';
 import type { ProfilePeek } from '@/shared-components/ProfilePopup';
 import { cn } from '@/utils/cn';
@@ -38,7 +39,7 @@ export function PhoneCardSample({ peek, joined, followers }: { peek: ProfilePeek
     <div id="about-preview-phone-card" className={CARD}>
       <Facts since={peek.card?.joined_at ?? joined} count={typeof fans === 'number' ? counted(fans, 'follower') : null} />
       <div aria-hidden className="pointer-events-none flex gap-2">
-        <span className={buttonClassName('primary', ACTION, 'sm')}>add friend</span>
+        <span className={buttonClassName('primary', ACTION, 'sm')}>{FRIEND_WORDS.none.word}</span>
         <span className={buttonClassName('secondary', cn(ACTION, 'opacity-50'), 'sm')}>message</span>
       </div>
     </div>

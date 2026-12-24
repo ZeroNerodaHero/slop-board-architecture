@@ -287,9 +287,11 @@ picture block in the about editor takes one picture (`#about-drop-<block>`).
 
 ## `frontend/src/shared-components/FollowButton.tsx`
 
-`export function FollowButton`: `follow` with the add glyph in the blue fill, or, for a name the login follows, `following`
-with the check glyph in the green fill, which turns to `unfollow` with the cross glyph, in red,
-while pointed at, so the word says what the click does. The same box in every state: a
+`export function FollowButton`: for a login, `send friend request` (`add friend` where there is no room or their side is
+not known, `accept request` when they follow you) with the add glyph in the blue fill, or, for a name the login follows,
+`request sent` or `friends` with the check glyph in the green fill, which turns to `cancel request` or `unfriend` with the
+cross glyph, in red, while pointed at, so the word says what the click does. The words are `infra/friend-words.ts`
+(docs/follows.md, "the words on the buttons"); a guest keeps `follow`, `following` and `unfollow`. The same box in every state: a
 follow does not turn the button into bare words. A guest's follow is this browser's own
 (follow-atoms.ts): kept here and told to nobody, so it is not one of the name's followers
 and `onChange` is not told. See docs/follows.md.
