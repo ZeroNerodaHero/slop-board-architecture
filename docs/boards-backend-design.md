@@ -769,7 +769,7 @@ Auth poster.
 
 ### POST /api/anon-requests/:id/accept
 
-Auth the target, signed in. Makes the two accounts friends (each follows the other) and opens the anon chat. 200 `{ "chatId": "uuid", "name": "asker" }`. 401 `sign_in` for a logged-out target. 404 `no such ask` for anyone else. 409 `not pending`, or `no_account` when the asker has none.
+Auth the target, signed in. Makes the two accounts friends (each follows the other) and opens the anon chat. 200 `{ "chatId": "uuid", "name": "asker" }`. 401 `sign_in` for a logged-out target. 404 `no such ask` for anyone else. 403 `500 is the max. remove one` when either of the two already follows 500 people: the follows are part of the same transaction (`follows::befriend`), so the ask keeps waiting. 409 `not pending`, or `no_account` when the asker has none.
 
 ### POST /api/anon-requests/:id/decline
 

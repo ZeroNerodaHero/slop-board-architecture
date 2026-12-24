@@ -3458,7 +3458,7 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     let hashes = viewer_hashes(&headers, me.as_ref())?;
     let row: Option<(Vec<u8>, Option<Uuid>, Option<Uuid>, String)> =
         sqlx::query_as("SELECT to_hash, to_user, from_user, status FROM board_anon_requests WHERE id = $1").bind(id).fetch_optional(&s.db).await?;
-    let Some((to_hash, to_user, from_user, status)) = row.filter(|(hash, user, ..)| asked_of(&hashes, me.as_ref().map(|m| m.id), hash, *user)) else {
+    let Some((to_hash, _, from_user, status)) = row.filter(|(hash, user, ..)| asked_of(&hashes, me.as_ref().map(|m| m.id), hash, *user)) else {
         return Err(coded(StatusCode::NOT_FOUND, "no such ask", "not_found"));
     };
     let Some(me) = me else { return Err(coded(StatusCode::UNAUTHORIZED, "sign in to accept", "sign_in")) };
@@ -3474,14 +3474,10 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     if from_user == me.id {
         return Err(coded(StatusCode::BAD_REQUEST, "that is you", "ask_self"));
     }
-    let from: Option<Account> = sqlx::query_as::<_, (Uuid, String)>("SELECT id, name FROM users WHERE id = $1")
-        .bind(from_user)
-        .fetch_optional(&s.db)
-        .await?
-        .map(|(id, name)| Account { id, name });
-    let Some(from) = from else { return Err(coded(StatusCode::CONFLICT, "they have no account", "no_account")) };
     let mut tx = s.db.begin().await?;
-    hold_asker(&mut tx, id).await?;
+    let both: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE").bind([me.id, from_user]).fetch_all(&mut *tx).await?;
+    let from = both.into_iter().find(|(id, _)| *id == from_user).map(|(id, name)| Account { id, name });
+    let Some(from) = from else { return Err(coded(StatusCode::CONFLICT, "they have no account", "no_account")) };
     let taken: Option<(Vec<u8>, Vec<u8>, Option<Uuid>)> = sqlx::query_as(
         "UPDATE board_anon_requests SET status = 'accepted', to_user = $3
          WHERE id = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $2::int) AND (to_user IS NULL OR to_user = $3)
@@ -3510,15 +3506,16 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
         .execute(&mut *tx)
         .await?;
     let rest = settle_rest(&mut tx, &from_hash, &hashes, Some(me.id)).await?;
+    let (followed, followed_back) = crate::follows::befriend(&mut tx, me.id, from.id).await?;
     tx.commit().await?;
     for done in std::iter::once(id).chain(rest) {
         crate::notify::friend_ask_done(&s, done).await;
     }
-    if let Some((id, name)) = crate::db_pool::follow_up(|| crate::follows::follow_as(&s.db, me.id, &me.name, from.name.clone())).await? {
-        crate::notify::followed(&s, id, &name, &me).await;
+    if followed {
+        crate::notify::followed(&s, from.id, &from.name, &me).await;
     }
-    if let Some((id, name)) = crate::db_pool::follow_up(|| crate::follows::follow_as(&s.db, from.id, &from.name, me.name.clone())).await? {
-        crate::notify::followed(&s, id, &name, &from).await;
+    if followed_back {
+        crate::notify::followed(&s, me.id, &me.name, &from).await;
     }
     Ok(private_json(StatusCode::OK, json!({ "chatId": chat, "name": from.name }), None))
 }
@@ -6197,6 +6194,42 @@ mod tests {
             let (a, b) = tokio::time::timeout(Duration::from_secs(60), async { tokio::join!(accept(one, &room.target), accept(two, &room.asker)) }).await.expect("both finish");
             assert_eq!((a.unwrap().status(), b.unwrap().status()), (StatusCode::OK, StatusCode::OK));
             assert!(crate::follows::friends(&room.s.db, room.asker.id, room.target.id).await.unwrap());
+            room.gone().await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_refused_accept_leaves_the_friend_ask_waiting() {
+        for asker_full in [true, false] {
+            let room = AskRoom::new(if asker_full { "fla5" } else { "flt5" }).await;
+            let db = &room.s.db;
+            let full = if asker_full { &room.asker } else { &room.target };
+            let crowd = format!("{}-c", full.name);
+            sqlx::query(
+                "WITH made AS (INSERT INTO users (name) SELECT $2 || i FROM generate_series(1, $3) i RETURNING id)
+                 INSERT INTO follows (follower_id, followed_id) SELECT $1, id FROM made",
+            )
+            .bind(full.id)
+            .bind(&crowd)
+            .bind(crate::follows::FOLLOWS_PER_LOGIN as i32)
+            .execute(db)
+            .await
+            .unwrap();
+            let id = room.ask(room.posts[0]).await;
+            for _ in 0..2 {
+                let refused = anon_accept(State(room.s.clone()), HeaderMap::new(), Path(id), Me(Some(room.target.clone()))).await.unwrap_err();
+                assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+            }
+            assert_eq!(room.waiting().await, vec![(id.to_string(), room.posts[0])]);
+            assert_eq!(room.told().await, vec![("friend_ask".to_owned(), id.to_string())]);
+            let edges: i64 = sqlx::query_scalar("SELECT count(*) FROM follows WHERE follower_id = ANY($1) AND followed_id = ANY($1)").bind([room.asker.id, room.target.id]).fetch_one(db).await.unwrap();
+            assert_eq!(edges, 0, "nobody follows anybody yet");
+
+            sqlx::query("DELETE FROM users WHERE name = $1 || '1'").bind(&crowd).execute(db).await.unwrap();
+            room.accept(id).await;
+            assert!(crate::follows::friends(db, room.asker.id, room.target.id).await.unwrap());
+            sqlx::query("DELETE FROM users WHERE name LIKE $1 || '%'").bind(&crowd).execute(db).await.unwrap();
             room.gone().await;
         }
     }
