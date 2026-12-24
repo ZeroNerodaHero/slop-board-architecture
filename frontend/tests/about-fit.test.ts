@@ -136,8 +136,8 @@ test('the last row of a page filled to its end stays the last row', () => {
 });
 
 test('of boxes that lose the same a picture is narrowed last', () => {
-  const saved = [block('a', 1, 1, 4, 4), { ...block('p', 5, 1, 4, 4), kind: 'image' as const }, { ...block('q', 9, 1, 3, 4), kind: 'image' as const }, { ...block('r', 12, 1, 3, 4), kind: 'image' as const }, block('e', 15, 1, 2, 4)];
-  assert.deepEqual(regridded(saved, 16, 8).map((b) => [b.id, b.col, b.w]), [['a', 1, 2], ['p', 3, 2], ['q', 5, 2], ['r', 7, 1], ['e', 8, 1]]);
+  const saved = [block('a', 1, 1, 1, 4), { ...block('p', 2, 1, 5, 4), kind: 'image' as const }, block('c', 7, 1, 5, 4), block('d', 12, 1, 5, 4)];
+  assert.deepEqual(regridded(saved, 16, 8).map((b) => [b.id, b.col, b.w]), [['a', 1, 1], ['p', 2, 3], ['c', 5, 2], ['d', 7, 2]]);
 });
 
 test('a page whose rows fit as they are gets no row added', () => {
@@ -146,9 +146,87 @@ test('a page whose rows fit as they are gets no row added', () => {
 });
 
 test('rows with the same columns narrow the same ones, also when only one of them holds a picture', () => {
-  const at = [1, 4, 7, 10, 13];
-  const saved = [1, 5].flatMap((row) => at.map((col, i) => ({ ...block(`${row}${i}`, col, row, i === 4 ? 4 : 3, 4), ...(row === 1 && i === 1 ? { kind: 'image' as const } : {}) })));
+  const saved = [1, 5].flatMap((row) => [[1, 1], [2, 5], [7, 5], [12, 5]].map(([col, w], i) => ({ ...block(`${row}${i}`, col!, row, w!, 4), ...(row === 1 && i === 1 ? { kind: 'image' as const } : {}) })));
   const columns = regridded(saved, 16, 8).map((b) => [b.col, b.w].join());
-  assert.deepEqual(columns.slice(0, 5), ['1,1', '2,2', '4,1', '5,2', '7,2']);
-  assert.deepEqual(columns.slice(5), columns.slice(0, 5));
+  assert.deepEqual(columns.slice(0, 4), ['1,1', '2,3', '5,2', '7,2']);
+  assert.deepEqual(columns.slice(4), columns.slice(0, 4));
+});
+
+const rowOf = (widths: number[], kind: AboutBlock['kind'] = 'text') => widths.map((w, i) => ({ ...block(`b${i}`, 1 + widths.slice(0, i).reduce((a, b) => a + b, 0), 1, w, 4), kind }));
+const splits = (cells: number, n: number): number[][] => (n === 1 ? (cells > 1 ? [[cells]] : []) : Array.from({ length: Math.max(0, cells - 2 * n + 1) }, (_, i) => splits(cells - i - 2, n - 1).map((rest) => [i + 2, ...rest])).flat());
+
+test('no block of three or more columns becomes a sliver of one, in any full row of two to six', () => {
+  const rows = [2, 3, 4, 5, 6].flatMap((n) => splits(16, n));
+  assert.equal(rows.length, 580);
+  const slivers = rows.filter((widths) => regridded(rowOf(widths), 16, 8).some((b, i) => widths[i]! > 2 && b.w < 2));
+  assert.deepEqual(slivers.map(String), []);
+});
+
+test('a row of blocks that would all be too narrow puts one below the others', () => {
+  const small = regridded(rowOf([3, 3, 3, 7]), 16, 8);
+  assert.deepEqual(small.map((b) => [b.col, b.row, b.w]), [[1, 1, 2], [3, 1, 2], [4, 3, 2], [5, 1, 4]]);
+});
+
+test('a heading or a days block is not made narrower than its share, so its title or its days stay whole', () => {
+  for (const kind of ['heading', 'schedule'] as const) {
+    assert.deepEqual(regridded(rowOf([5, 5, 6], kind), 16, 8).map((b) => b.w), [3, 3, 3]);
+    assert.deepEqual(regridded(rowOf([13, 3], kind), 16, 8).map((b) => [b.row, b.w]), [[1, 6], [1, 2]]);
+    const mixed = rowOf([5, 6, 5]).map((b, i) => (i === 2 ? { ...b, kind } : b));
+    assert.deepEqual(regridded(mixed, 16, 8).map((b) => [b.row, b.w]), [[1, 2], [1, 3], [1, 3]]);
+  }
+});
+
+const pageOf = (blocks: [number, number, number, number, AboutBlock['kind']?][]) => blocks.map(([col, row, w, h, kind = 'text'], i) => ({ ...block(`b${i}`, col, row, w, h), kind }));
+
+test('a row that gives up gives every block its width back', () => {
+  const saved = pageOf([[1, 1, 7, 2, 'heading'], [1, 3, 7, 3], [1, 6, 7, 2, 'image'], [8, 1, 2, 2, 'heading'], [8, 3, 2, 3, 'panel'], [8, 6, 2, 2, 'image'], [10, 1, 7, 7, 'heading']]);
+  assert.deepEqual(regridded(saved, 16, 8).map((b) => b.w), [4, 4, 4, 1, 1, 1, 4]);
+});
+
+test('a page that reaches the last row but has room gets no sliver', () => {
+  const saved = pageOf([[1, 129, 11, 13, 'image'], [1, 1, 10, 32, 'heading'], [12, 129, 3, 13, 'image'], [14, 1, 3, 32], [15, 129, 1, 13, 'image'], [1, 142, 5, 19, 'schedule'], [16, 36, 1, 29, 'schedule'], [10, 142, 7, 19, 'heading'], [6, 142, 4, 19, 'schedule'], [1, 65, 16, 1, 'heading'], [1, 33, 11, 30, 'heading'], [1, 63, 11, 2], [11, 1, 3, 32, 'image']]);
+  const small = regridded(saved, 16, 8);
+  assert.deepEqual(small.filter((b, i) => saved[i]!.w > 2 && b.w < 2), []);
+  assert.deepEqual([small[5]!.w, small[7]!.w], [3, 4]);
+});
+
+const PACKED = '1,1,9,5 12,1,5,5 3,6,3,13 6,6,4,13 10,6,7,13 1,19,14,3 1,22,16,11 1,33,5,15 9,33,2,15 11,33,3,15 14,33,3,15 1,48,7,7 8,48,9,7 1,55,6,12 8,55,4,12 12,55,4,12 4,67,7,17 11,67,3,17 14,67,2,17 16,67,1,17 1,84,16,4 1,88,10,10 11,88,2,10 13,88,4,10 4,98,4,14 8,98,4,14 12,98,1,14 13,98,1,14 14,98,3,14 1,112,6,15 9,112,5,15 14,112,2,15 16,112,1,15 1,127,3,14 4,127,3,14 7,127,3,14 10,127,4,14 1,141,16,9 1,150,16,1 1,151,3,10 4,151,1,10 5,151,2,10 7,151,5,10 12,151,5,10';
+const isPage = (list: AboutBlock[], cols: number) => list.every((b, i) => fits(list.slice(0, i), b, cols));
+
+test('a page used down to its last row keeps every block', () => {
+  const saved = PACKED.split(' ').map((at, i) => {
+    const [col, row, w, h] = at.split(',').map(Number) as [number, number, number, number];
+    return block(`q${i}`, col, row, w, h);
+  });
+  assert.equal(saved.length, 44);
+  const small = regridded(saved, 16, 8);
+  assert.deepEqual(small.map((b) => b.id), saved.map((b) => b.id));
+  assert.ok(isPage(small, 8));
+});
+
+test('no size change loses a block on random pages that use the last row', () => {
+  let seed = 7;
+  const upTo = (n: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 4294967296) * n);
+  };
+  for (let page = 0; page < 60; page += 1) {
+    const from = [16, 32][page % 2]!;
+    const saved: AboutBlock[] = [];
+    for (let row = 1; row <= from * 10 && saved.length < 60; ) {
+      const left = from * 10 - row + 1;
+      const n = Math.min(1 + upTo(7), 60 - saved.length);
+      const h = saved.length + n >= 53 ? Math.min(from * 2, left) : Math.min(from * 2, left, 1 + upTo(8));
+      const edges = [1, ...Array.from({ length: n - 1 }, () => 2 + upTo(from - 1)), from + 1].sort((a, b) => a - b);
+      edges.slice(1).forEach((edge, i) => {
+        if (edge > edges[i]!) saved.push(block(`p${saved.length}`, edges[i]!, row, edge - edges[i]!, h));
+      });
+      row += h;
+    }
+    for (const to of [8, 16, 32].filter((cols) => cols !== from)) {
+      const after = regridded(saved, from, to);
+      assert.deepEqual(after.map((b) => b.id), saved.map((b) => b.id), `page ${page}, ${from} to ${to}`);
+      assert.ok(isPage(after, to), `page ${page}, ${from} to ${to}`);
+    }
+  }
 });
