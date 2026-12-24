@@ -3949,3 +3949,252 @@ test('the list of copies saved past stays for its account only and ends with a l
   await (await openTab()).auth.logout();
   assert.equal(disk.has(pastKey), false);
 });
+
+async function refusedEdit() {
+  const tab = await openTab();
+  const e = await tab.edit();
+  held = [];
+  await typed(e, 'a', 'mine');
+  draft = doc('a', 'theirs');
+  version();
+  const go = held;
+  held = null;
+  go.forEach((run) => run());
+  await settle();
+  assert.deepEqual([e.desk.unsaved, idsOf(draft)], [true, ['a', 'theirs']]);
+  await wait(5);
+  return { tab, e };
+}
+const sentNow = () => calls.filter((c) => c.method !== 'GET').map((c) => c.blocks);
+
+test('a press on retry that could not be sent goes over what was there, also after a reload or a close', async () => {
+  for (const way of ['reload', 'close', 'close and leave', 'two visits offline', 'press again', 'queued'] as const) {
+    disk.clear();
+    draft = null;
+    save = 'ok';
+    const { tab, e } = await refusedEdit();
+    save = 'cut';
+    if (way === 'queued') {
+      const line: (() => void)[] = [];
+      held = line;
+      void e.desk.flush();
+      await settle();
+      held = null;
+    } else assert.equal(await e.desk.flush(), false);
+    if (way === 'press again') assert.equal(await e.desk.flush(), false);
+    if (way !== 'reload' && way !== 'queued') await tab.hide();
+    if (way === 'close and leave') e.close();
+    await settle();
+    if (way === 'two visits offline') {
+      const off = await (await openTab()).edit();
+      assert.deepEqual([shows(off.desk), off.desk.unsaved], [['a', 'mine'], true]);
+      off.close();
+      await settle();
+    }
+    assert.deepEqual([way, keptIds().map(([, ids]) => ids), idsOf(draft)], [way, [['a', 'mine']], ['a', 'theirs']]);
+    save = 'ok';
+    const back = await (await openTab()).edit();
+    await settle();
+    assert.deepEqual([way, shows(back.desk), back.desk.unsaved, idsOf(draft), keptIds()], [way, ['a', 'mine'], false, ['a', 'mine'], []]);
+    assert.equal(calls.some((c) => c.url.endsWith('/publish')), false);
+  }
+});
+
+test('a press that failed is made good by leaving the editor once the network is back', async () => {
+  const { e } = await refusedEdit();
+  save = 'cut';
+  assert.equal(await e.desk.flush(), false);
+  save = 'ok';
+  e.close();
+  await settle();
+  assert.deepEqual([idsOf(draft), keptIds()], [['a', 'mine'], []]);
+});
+
+test('what another device saves after the press stays, and the pressed text is one undo away', async () => {
+  for (const end of ['undo', 'type', 'undo and redo'] as const)
+    for (const left of ['closed', 'left with the network back'] as const) {
+      disk.clear();
+      draft = null;
+      save = 'ok';
+      const { e } = await refusedEdit();
+      save = 'cut';
+      assert.equal(await e.desk.flush(), false);
+      await wait(5);
+      draft = doc('a', 'later');
+      version();
+      if (left === 'left with the network back') save = 'ok';
+      e.close();
+      await settle();
+      save = 'ok';
+      assert.deepEqual([left, idsOf(draft)], [left, ['a', 'later']]);
+      calls = [];
+      for (let visit = 0; visit < 2; visit++) {
+        const back = await (await openTab()).edit();
+        assert.deepEqual([shows(back.desk), back.desk.unsaved, back.desk.past.length], [['a', 'later'], false, 1]);
+        back.close();
+        await settle();
+      }
+      assert.deepEqual([sentNow(), idsOf(draft)], [[], ['a', 'later']]);
+      const { desk, set } = await (await openTab()).edit();
+      const step = async (way: 'undo' | 'redo') => {
+        const to = desk.step(way)!;
+        desk.edit(to.blocks, to.cols, true);
+        await wait(5);
+        await settle();
+      };
+      if (end === 'type') await typed({ set }, 'a', 'later', 'more');
+      else await step('undo');
+      if (end === 'undo and redo') await step('redo');
+      const want = { undo: ['a', 'mine'], type: ['a', 'later', 'more'], 'undo and redo': ['a', 'later'] }[end];
+      assert.deepEqual([end, shows(desk), idsOf(draft), keptIds()], [end, want, want, []]);
+      const last = (await (await openTab()).edit()).desk;
+      assert.deepEqual([shows(last), last.past.length], [want, 0]);
+    }
+});
+
+test('without a press a refused text older than the draft still goes, and typing after a press counts from the typing', async () => {
+  const { e } = await refusedEdit();
+  e.close();
+  await settle();
+  const none = await (await openTab()).edit();
+  assert.deepEqual([shows(none.desk), none.desk.past.length, idsOf(draft), keptIds()], [['a', 'theirs'], 0, ['a', 'theirs'], []]);
+  for (const later of [false, true]) {
+    disk.clear();
+    draft = null;
+    save = 'ok';
+    const two = await refusedEdit();
+    save = 'cut';
+    assert.equal(await two.e.desk.flush(), false);
+    await typed(two.e, 'a', 'mine', 'more');
+    await wait(5);
+    if (later) draft = doc('a', 'later');
+    version();
+    two.e.close();
+    await settle();
+    save = 'ok';
+    const back = await (await openTab()).edit();
+    await settle();
+    const want = later ? ['a', 'later'] : ['a', 'mine', 'more'];
+    assert.deepEqual([shows(back.desk), idsOf(draft), keptIds()], [want, want, []]);
+  }
+});
+
+test('a press whose time cannot be told is asked for again, not dropped', async () => {
+  for (const why of ['slept', 'no time'] as const) {
+    disk.clear();
+    draft = null;
+    save = 'ok';
+    const { e } = await refusedEdit();
+    save = 'cut';
+    assert.equal(await e.desk.flush(), false);
+    e.close();
+    await settle();
+    save = 'ok';
+    const copy = JSON.parse(disk.get('about-edit:id-ann:3')!) as { typed: { first: number }; pressed: { at: number; typed: object } };
+    const unsure = why === 'slept' ? { first: copy.typed.first, last: null } : null;
+    disk.set('about-edit:id-ann:3', JSON.stringify({ ...copy, pressed: { at: copy.pressed.at, typed: unsure } }));
+    calls = [];
+    for (let visit = 0; visit < 2; visit++) {
+      const back = await (await openTab()).edit();
+      assert.deepEqual([why, shows(back.desk), back.desk.unsaved, sentNow()], [why, ['a', 'mine'], true, []]);
+      back.close();
+      await settle();
+    }
+    const last = await (await openTab()).edit();
+    assert.equal(await last.desk.flush(), true);
+    assert.deepEqual([idsOf(draft), keptIds()], [['a', 'mine'], []]);
+  }
+});
+
+test('a press on retry of a discard still discards after a reload', async () => {
+  const e = await (await openTab()).edit();
+  await typed(e, 'a', 'mine');
+  save = 'cut';
+  const read = await e.desk.readLive();
+  e.desk.edit(read.page.blocks, read.page.cols, true, read);
+  await wait(5);
+  await settle();
+  draft = doc('a', 'theirs');
+  version();
+  await wait(5);
+  assert.equal(await e.desk.flush(), false);
+  save = 'ok';
+  const back = await (await openTab()).edit();
+  await settle();
+  assert.deepEqual([shows(back.desk), idsOf(draft), keptIds()], [['a'], ['a'], []]);
+});
+
+test('a pressed text that lost to a later draft does not keep another tab from keeping its own', async () => {
+  for (const way of ['press', 'no press'] as const) {
+    disk.clear();
+    draft = null;
+    save = 'ok';
+    clocked = false;
+    const c = await (await openTab()).edit();
+    clocked = true;
+    const a = await (await openTab()).edit();
+    save = 'cut';
+    await typed(c, 'a', 'cc');
+    await typed(a, 'a', 'aa');
+    draft = doc('a', 'theirs');
+    version();
+    await wait(5);
+    assert.equal(await a.desk.flush(), false);
+    a.close();
+    await settle();
+    await wait(5);
+    draft = doc('a', 'later');
+    version();
+    save = 'ok';
+    const n = await (await openTab()).edit();
+    assert.deepEqual([shows(n.desk), n.desk.past.length, keptIds()], [['a', 'later'], 1, [['about-edit:id-ann:pressed', ['a', 'aa']]]]);
+    save = 'cut';
+    if (way === 'press') assert.equal(await c.desk.flush(), false);
+    c.close();
+    await settle();
+    assert.equal(keptIds().length, 2);
+    save = 'ok';
+    const back = await (await openTab()).edit();
+    await settle();
+    assert.deepEqual([way, shows(back.desk), back.desk.unsaved, idsOf(draft)], [way, ['a', 'cc'], true, ['a', 'later']]);
+  }
+});
+
+test('a press while the save before it runs is kept when that one is refused after leaving', async () => {
+  const e = await (await openTab()).edit();
+  held = [];
+  await typed(e, 'a', 'mine');
+  draft = doc('a', 'theirs');
+  version();
+  await wait(5);
+  void e.desk.flush();
+  await settle();
+  e.close();
+  save = 'cut';
+  const go = held;
+  held = null;
+  go.forEach((run) => run());
+  await settle();
+  save = 'ok';
+  const back = await (await openTab()).edit();
+  await settle();
+  assert.deepEqual([shows(back.desk), idsOf(draft)], [['a', 'mine'], ['a', 'mine']]);
+});
+
+test('a text whose publish a later draft refused is one undo away after a reload', async () => {
+  const e = await (await openTab()).edit();
+  await typed(e, 'a', 'mine');
+  await wait(5);
+  assert.equal(await e.desk.flush(true), true);
+  await wait(5);
+  onPublish = () => {
+    draft = doc('a', 'theirs');
+    version();
+  };
+  await assert.rejects(e.desk.goLive((screen, turn) => apiPublish({ ...doc('a', 'mine'), cols: screen.cols }, turn)));
+  onPublish = null;
+  assert.equal(e.desk.unsaved, true);
+  calls = [];
+  const back = await (await openTab()).edit();
+  assert.deepEqual([shows(back.desk), back.desk.unsaved, back.desk.past[0]?.blocks.map((b) => b.id), sentNow()], [['a', 'theirs'], false, ['a', 'mine'], []]);
+});

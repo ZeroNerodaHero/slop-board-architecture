@@ -21,7 +21,7 @@ async function until(check, what) {
 }
 
 function server() {
-  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, tried: 0, sent: [] };
+  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, tried: 0, sent: [], first: null };
   api.save = (md, version) => Object.assign(api, { md, version, at: Date.now() });
   api.says = () => ({
     blocks: [words(api.md)], cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] },
@@ -36,6 +36,8 @@ function server() {
     if (p === '/api/users/ann/about-blocks' && req.method() === 'PUT') {
       api.tried += 1;
       if (!api.up) return route.abort();
+      api.first?.();
+      api.first = null;
       const { blocks, stamp, over } = req.postDataJSON();
       if (!over.includes(api.version) && stamp !== api.version) {
         api.sent.push('refused');
@@ -142,9 +144,43 @@ async function alone({ api, open }) {
   same([api.sent, api.md], [[], 'theirs'], 'sent without a press');
 }
 
+const pressed = (end, later) => async ({ api, open, edit }) => {
+  let page = await open();
+  api.first = () => api.save('theirs', 'theirs001');
+  await type(page, ' mine');
+  await until(() => api.sent.includes('refused'), 'the save refused');
+  await page.locator('#about-retry-save').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  api.up = false;
+  const { tried } = api;
+  await page.locator('#about-retry-save').click();
+  await until(() => api.tried > tried, 'the press sent');
+  await wait(300);
+  api.sent.length = 0;
+  if (end === 'close') await page.close();
+  if (later) api.save('later', 'later0001');
+  if (end === 'reload') await page.reload({ waitUntil: 'domcontentloaded' });
+  api.up = true;
+  if (end === 'reload') await edit(page);
+  else page = await open();
+  await wait(600);
+  if (!later) {
+    await until(() => api.md === 'start mine', 'the pressed text saved');
+    same(await seen(page), { text: 'start mine', retry: false }, 'the next visit shows');
+    return;
+  }
+  same([await seen(page), api.sent, api.md], [{ text: 'later', retry: false }, [], 'later'], 'a later draft stays');
+  await page.locator('#about-undo').click();
+  await until(() => api.md === 'start mine', 'undo brings the pressed text');
+};
+
 const CASES = {
   ...Object.fromEntries(Object.entries(OLDER).map(([name, at]) => [`an older text never covers a newer one saved here, ${name}`, older(at)])),
-  'an older text that was not saved past is offered': alone
+  'an older text that was not saved past is offered': alone,
+  'a press on retry without network holds after a reload': pressed('reload'),
+  'a press on retry without network holds after a close': pressed('close'),
+  'what another device saves after the press stays, undo has the pressed text': pressed('close', true)
 };
 
 (async () => {
