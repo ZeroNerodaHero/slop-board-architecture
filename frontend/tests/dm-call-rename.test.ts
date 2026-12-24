@@ -13,6 +13,9 @@ const NOBODY = { id: null, name: null }
 let cookie: { id: string | null; name: string | null } = NOBODY
 let bob = 'bob'
 let me: 'works' | 'fails' | 'hangs' = 'works'
+let ending: 'works' | 'fails' | 'hangs' = 'works'
+let leavingWorks = true
+let answered: Promise<void> | null = null
 let asked: string[] = []
 let kept = new Map<string, string>()
 const page = new EventTarget()
@@ -122,12 +125,18 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
     return Response.json({ name: 'anna', renamed_at: null })
   }
   if (path === '/api/logout') {
+    if (!leavingWorks) return Response.json({ error: 'busy' }, { status: 503 })
     cookie = NOBODY
     return Response.json({})
   }
   if (path === '/api/rt/ticket') return Response.json({ ticket: 'a'.repeat(32), ttl: 30 })
   if (path === '/api/dms') return Response.json([{ id: 'id-bob', name: bob, avatar: 7, verified: false, bio: '', presence: 'online', unread: 0, last: null, shield_on: false }])
   if (path.endsWith('/call')) return Response.json(answerOf('ringing'))
+  if (path.endsWith('/call/end')) {
+    if (ending === 'fails') throw new TypeError('Failed to fetch')
+    if (ending === 'hangs') return new Promise(nothing)
+  }
+  if (path.endsWith('/call/accept')) await answered
   if (path.endsWith('/call/accept')) return Response.json(answerOf('accepted'))
   if (path.includes('voice') && init.method === 'POST') return Response.json({ url: '/voice', grant: 'grant' })
   return Response.json(/^\/api\/(friends|following|groups)/.test(path) ? [] : {})
@@ -198,6 +207,9 @@ function elsewhere(next: typeof cookie) {
 
 beforeEach(async () => {
   me = 'works'
+  ending = 'works'
+  leavingWorks = true
+  answered = null
   bob = 'bob'
   kept = new Map()
   page.dispatchEvent(new Event('storage'))
@@ -324,6 +336,64 @@ test('switching account in another tab ends the call when the question who you a
   assert.equal(store.get(auth.meAtom), 'dan')
   assert.deepEqual(now(), OVER)
   assert.equal(ring(), null)
+})
+
+const leaving = () => asked.filter((one) => /\/(call\/end|logout)$/.test(one))
+
+for (const how of ['works', 'fails', 'hangs'] as const) {
+  test(`signing out hangs up while the login is still good, and goes on when the hang up ${how}`, async () => {
+    await talk()
+    ending = how
+    assert.equal(await auth.logout(), true)
+    await settle()
+    assert.deepEqual(leaving(), ['POST /api/dm/bob/call/end', 'POST /api/logout'])
+    assert.equal(store.get(auth.meAtom), null)
+    assert.deepEqual(now(), OVER)
+  })
+
+  test(`signing out before the accept is answered hangs up and never joins when the hang up ${how}`, async () => {
+    let answer = nothing as () => void
+    answered = new Promise((done) => (answer = done))
+    await ringing()
+    const accepting = calls.acceptDmCall()
+    await settle()
+    ending = how
+    const left = auth.logout()
+    answer()
+    assert.equal(await left, true)
+    await accepting
+    await settle()
+    assert.deepEqual(leaving(), ['POST /api/dm/cat/call/end', 'POST /api/logout'])
+    assert.ok(!asked.some((one) => one.includes('voice')), 'the room is not joined')
+    assert.deepEqual(now(), OVER)
+    await signIn('id-dan', 'dan')
+    assert.deepEqual(now(), OVER)
+    assert.equal(store.get(calls.dmCallBusyAtom), false)
+  })
+}
+
+test('signing out in no call hangs nothing up, and a ring is left for another device', async () => {
+  await ringing()
+  assert.equal(await auth.logout(), true)
+  await settle()
+  assert.deepEqual(leaving(), ['POST /api/logout'])
+})
+
+test('a call can be taken again after a sign out that did not work', async () => {
+  await talk()
+  leavingWorks = false
+  const left = auth.logout()
+  for (let i = 0; i < 60; i += 1) {
+    mock.timers.tick(1000)
+    await settle()
+  }
+  assert.equal(await left, false)
+  assert.equal(store.get(auth.meAtom), 'ann')
+  assert.deepEqual(now(), OVER)
+  await ringing()
+  await calls.acceptDmCall()
+  await settle()
+  assert.deepEqual(now(), TALKING)
 })
 
 const chat = () => store.get(dms.dmActiveAtom)
