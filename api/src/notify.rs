@@ -233,38 +233,43 @@ async fn friend_ask_row(s: &AppState, to: Uuid, request: Uuid, from: Uuid) -> Re
     Ok(())
 }
 
-pub(crate) async fn friend_ask_done(s: &AppState, request: Uuid) {
-    let gone: Result<Vec<(i64, String)>, sqlx::Error> = sqlx::query_as(
-        "DELETE FROM notifications n USING users u WHERE u.id = n.user_id AND n.kind = 'friend_ask' AND n.text = $1 RETURNING n.id, u.name",
+pub(crate) async fn friend_ask_done(s: &AppState, request: Uuid) -> Vec<(Uuid, String, Uuid)> {
+    let gone: Result<Vec<(i64, Uuid, String, Uuid)>, sqlx::Error> = sqlx::query_as(
+        "DELETE FROM notifications n USING users u WHERE u.id = n.user_id AND n.kind = 'friend_ask' AND n.text = $1 RETURNING n.id, u.id, u.name, n.actor_id",
     )
     .bind(request.to_string())
     .fetch_all(&s.db)
     .await;
+    let mut told = Vec::new();
     match gone {
         Ok(rows) => {
-            for (id, name) in rows {
+            for (id, to, name, from) in rows {
                 presence::publish_notify_removed(&mut s.redis.clone(), &name, id).await;
+                told.push((to, name, from));
             }
         }
         Err(e) => log::warn!("notify: friend ask {request} done: {e}"),
     }
+    told
 }
 
 pub(crate) async fn friend_ask_withdrawn(s: &AppState, request: Uuid) {
-    let kept = sqlx::query(
-        "UPDATE notifications n SET kind = 'follow', text = '' FROM users u
-         WHERE n.kind = 'friend_ask' AND n.text = $1 AND u.id = n.user_id AND COALESCE((u.notify->>'follow')::boolean, true)
-           AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = n.actor_id AND f.followed_id = n.user_id)
-           AND NOT EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = n.user_id AND b.followed_id = n.actor_id)
-           AND NOT EXISTS (SELECT 1 FROM notifications o WHERE o.user_id = n.user_id AND o.kind = 'follow' AND o.actor_id = n.actor_id)",
-    )
-    .bind(request.to_string())
-    .execute(&s.db)
-    .await;
-    if let Err(e) = kept {
-        log::warn!("notify: friend ask {request} withdrawn: {e}");
+    for (to, name, from) in friend_ask_done(s, request).await {
+        let follower: Result<Option<String>, sqlx::Error> = sqlx::query_scalar(
+            "SELECT u.name FROM follows f JOIN users u ON u.id = f.follower_id
+             WHERE f.follower_id = $1 AND f.followed_id = $2
+               AND NOT EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = $2 AND b.followed_id = $1)",
+        )
+        .bind(from)
+        .bind(to)
+        .fetch_optional(&s.db)
+        .await;
+        match follower {
+            Ok(Some(follower)) => followed(s, to, &name, &Account { id: from, name: follower }).await,
+            Ok(None) => {}
+            Err(e) => log::warn!("notify: friend ask {request} withdrawn: {e}"),
+        }
     }
-    friend_ask_done(s, request).await;
 }
 
 pub(crate) async fn friend_declined(s: &AppState, me: Uuid, from: Uuid) {

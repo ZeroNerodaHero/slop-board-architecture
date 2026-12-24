@@ -3320,12 +3320,13 @@ async fn send_ask(db: &sqlx::PgPool, ask: &NewAsk<'_>) -> Result<(Uuid, bool), A
         .bind(ask.post)
         .execute(&mut *tx)
         .await?;
-    let open: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM board_anon_requests
-         WHERE from_hash = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $4::int)
-           AND (to_public_id = $5 OR CASE WHEN $3::uuid IS NULL THEN to_user IS NULL AND to_hash = $2 ELSE to_user = $3 END)
-         ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE",
-    )
+    let open: Option<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT r.id FROM board_anon_requests r
+         WHERE r.from_hash = $1 AND (r.to_public_id = $5 OR CASE WHEN $3::uuid IS NULL THEN r.to_user IS NULL AND r.to_hash = $2 ELSE r.to_user = $3 END)
+           AND {}
+         ORDER BY r.created_at DESC, r.id DESC LIMIT 1 FOR UPDATE OF r",
+        unsettled_ask_sql("r", "$4")
+    ))
     .bind(ask.from_hash)
     .bind(ask.to_hash)
     .bind(ask.to)
@@ -3507,8 +3508,9 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
         .await?;
     let rest = settle_rest(&mut tx, &from_hash, &hashes, Some(me.id)).await?;
     let (followed, followed_back) = crate::follows::befriend(&mut tx, me.id, from.id).await?;
+    let crossed: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM board_anon_requests WHERE from_user = $1 AND to_user = $2 AND status = 'pending'").bind(me.id).bind(from.id).fetch_all(&mut *tx).await?;
     tx.commit().await?;
-    for done in std::iter::once(id).chain(rest) {
+    for done in std::iter::once(id).chain(rest).chain(crossed) {
         crate::notify::friend_ask_done(&s, done).await;
     }
     if followed {
@@ -5873,6 +5875,32 @@ mod tests {
             code_of(refused.unwrap_err()).await
         }
 
+        async fn last_event(&self) -> String {
+            let last: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut self.s.redis.clone(), crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+            last.ids.first().map_or("0-0".to_owned(), |e| e.id.clone())
+        }
+
+        async fn heard(&self, who: &Account, since: &str) -> Vec<(String, i64)> {
+            let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut self.s.redis.clone(), crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+            let mut heard = Vec::new();
+            for e in &after.ids {
+                let field = |key: &str| e.get::<String>(key).unwrap_or_default();
+                match field("type").as_str() {
+                    "notify" => {
+                        let to: Value = serde_json::from_str(&field("to")).unwrap();
+                        heard.extend(to[&who.name].as_i64().map(|id| (field("kind"), id)));
+                    }
+                    "notify_removed" if field("name") == who.name => heard.push(("removed".to_owned(), field("id").parse().unwrap())),
+                    _ => {}
+                }
+            }
+            heard
+        }
+
+        async fn notes_of(&self, who: &Account) -> Vec<(String, i64)> {
+            sqlx::query_as("SELECT kind, id FROM notifications WHERE user_id = $1 ORDER BY id").bind(who.id).fetch_all(&self.s.db).await.unwrap()
+        }
+
         async fn told(&self) -> Vec<(String, String)> {
             crate::notify::requests_shown(&self.s.db, self.target.id).await
         }
@@ -6232,6 +6260,45 @@ mod tests {
             sqlx::query("DELETE FROM users WHERE name LIKE $1 || '%'").bind(&crowd).execute(db).await.unwrap();
             room.gone().await;
         }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_an_accept_of_crossed_friend_asks_tells_the_other_person() {
+        let room = AskRoom::new("tel").await;
+        let hash = poster_from(&HeaderMap::new(), Some(&room.asker), false).unwrap().unwrap().hash;
+        let (theirs, later) = (room.post(&hash, Some(room.asker.id)).await, room.post(&hash, Some(room.asker.id)).await);
+        let id = room.ask(room.posts[0]).await;
+        room.ask_as(&room.target, theirs).await;
+        let [(_, asked)] = room.notes_of(&room.asker).await[..] else { panic!("one friend ask") };
+        let since = room.last_event().await;
+        room.accept(id).await;
+        let notes = room.notes_of(&room.asker).await;
+        let [(kind, told)] = &notes[..] else { panic!("{notes:?}") };
+        assert!(kind == "follow" && *told != asked, "{notes:?}");
+        assert_eq!(room.heard(&room.asker, &since).await, vec![("removed".to_owned(), asked), ("follow".to_owned(), *told)]);
+        assert_eq!(crate::notify::requests_shown(&room.s.db, room.asker.id).await, vec![("follow".to_owned(), String::new())]);
+
+        sqlx::query("DELETE FROM follows WHERE follower_id = ANY($1)").bind([room.asker.id, room.target.id]).execute(&room.s.db).await.unwrap();
+        let again = room.ask_as(&room.target, later).await;
+        assert_eq!(crate::notify::requests_shown(&room.s.db, room.asker.id).await[0], ("friend_ask".to_owned(), again.to_string()), "a new request after unfriending rings again");
+        room.gone().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_cancelling_a_friend_ask_tells_the_follow_it_hid() {
+        let room = AskRoom::new("hid").await;
+        let id = room.ask(room.posts[0]).await;
+        room.follow(&room.asker, &room.target).await;
+        let [(_, asked)] = room.notes_of(&room.target).await[..] else { panic!("one friend ask") };
+        let since = room.last_event().await;
+        room.cancel(id).await;
+        let notes = room.notes_of(&room.target).await;
+        let [(kind, told)] = &notes[..] else { panic!("{notes:?}") };
+        assert!(kind == "follow" && *told != asked, "{notes:?}");
+        assert_eq!(room.heard(&room.target, &since).await, vec![("removed".to_owned(), asked), ("follow".to_owned(), *told)]);
+        room.gone().await;
     }
 
     #[tokio::test]
