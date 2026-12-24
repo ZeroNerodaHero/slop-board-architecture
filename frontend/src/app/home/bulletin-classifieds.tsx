@@ -5,7 +5,8 @@ import { Link } from 'react-router-dom'
 import { greenLine } from '@/app/board/catalog'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { BulletinGrid, BulletinOutline, placeStyle } from '@/app/home/bulletin-frame'
-import { bodyOf, type BulletinItem, gallery, leadIsVideo, type Placement } from '@/app/home/bulletin-service'
+import { ReplyText } from '@/app/home/bulletin-replies'
+import { bodyOf, type BulletinItem, type CardBody, gallery, leadIsVideo, type Placement, posterHeight, replyGap } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
@@ -17,6 +18,14 @@ const GAP = 6
 
 const BOX =
   'flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-none border border-primaryStroke bg-backgroundSecondary outline-none hover:border-secondaryStroke focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
+
+function Words({ lines, lineH }: { lines: string[]; lineH: number }) {
+  return lines.map((line, i) => (
+    <span key={i} className={cn('block', greenLine(line) && 'text-increase')} style={{ minHeight: lineH }}>
+      {line || '\u00a0'}
+    </span>
+  ))
+}
 
 function Lines({ lines, lineH, className }: { lines: string[]; lineH: number; className?: string }) {
   const box = useRef<HTMLSpanElement>(null)
@@ -44,14 +53,15 @@ function Lines({ lines, lineH, className }: { lines: string[]; lineH: number; cl
         className={cn('block min-w-0 overflow-hidden break-words', className)}
         style={{ maxHeight: fit ? fit.rows * lineH : undefined, maskImage: fade, WebkitMaskImage: fade, visibility: fit && fit.rows === 0 ? 'hidden' : undefined }}
       >
-        {lines.map((line, i) => (
-          <span key={i} className={cn('block', greenLine(line) && 'text-increase')} style={{ minHeight: lineH }}>
-            {line || '\u00a0'}
-          </span>
-        ))}
+        <Words lines={lines} lineH={lineH} />
       </span>
     </span>
   )
+}
+
+function BodyText({ body, lineH, className }: { body: CardBody; lineH: number; className: string }) {
+  if (!body.replies.length) return <Lines lines={body.own} lineH={lineH} className={className} />
+  return <ReplyText own={body.own.length ? <Words lines={body.own} lineH={lineH} /> : null} replies={body.replies} line={lineH} className={className} />
 }
 
 function Pic({ src, className, style, lead = false, video = false }: { src: string; className?: string; style?: CSSProperties; lead?: boolean; video?: boolean }) {
@@ -121,7 +131,7 @@ const Display = memo(function Display({ item, place, w, h }: { item: BulletinIte
         <span className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <span className="line-clamp-2 shrink-0 text-lg font-bold uppercase leading-6 tracking-tight text-textPrimary">{item.subject}</span>
           <span className="mt-1 flex min-h-0 flex-1 flex-col">
-            <Lines lines={body} lineH={17} className="text-xs leading-[17px] text-textSecondary" />
+            <BodyText body={body} lineH={17} className="text-xs leading-[17px] text-textSecondary" />
           </span>
         </span>
       </span>
@@ -142,7 +152,8 @@ const Ad = memo(function Ad({ item, place, w, h, phone }: { item: BulletinItem; 
   const avail = Math.max(0, h - pad - subjectH - countsH - 2)
   const lineH = phone ? 16 : 15
   const size = phone ? 12 : 11
-  const count = (width: number) => body.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / Math.max(6, width / (size * 0.55)))), 0)
+  const ownRows = (width: number) => body.own.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / Math.max(6, width / (size * 0.55)))), 0)
+  const count = (width: number) => ownRows(width) + body.replies.length
   let mode: 'none' | 'side' | 'stack' | 'poster' | 'grid' = 'none'
   if (pics.length) {
     if (wide) {
@@ -151,20 +162,22 @@ const Ad = memo(function Ad({ item, place, w, h, phone }: { item: BulletinItem; 
       else if (sideText <= 1 && tall) mode = 'poster'
       else mode = 'side'
     } else if (tall) {
-      mode = count(w - pad) * lineH < avail * 0.45 ? 'poster' : 'stack'
+      mode = count(w - pad) * lineH + replyGap(body) < avail * 0.45 ? 'poster' : 'stack'
     } else {
       mode = count(w - pad) <= 1 ? 'poster' : 'side'
     }
   }
   const sideW = Math.round((w - pad) * (wide ? 0.36 : 0.42))
   const textW = mode === 'side' ? w - pad - sideW - 8 : w - pad
-  const posterH = mode === 'poster' ? Math.round(Math.max(36, avail - Math.min(count(textW), 2) * lineH - (count(textW) ? 6 : 0))) : 0
+  const plainPosterH = Math.round(Math.max(36, avail - Math.min(count(textW), 2) * lineH - (count(textW) ? 6 : 0)))
+  const replyPosterH = posterHeight({ avail, least: 36, ownRows: ownRows(textW), replies: body.replies.length, ownLine: lineH, line: lineH })
+  const posterH = mode !== 'poster' ? 0 : body.replies.length ? replyPosterH : plainPosterH
   const stackH = Math.round(avail * 0.5)
   const textH = mode === 'poster' ? avail - posterH - 6 : mode === 'grid' ? 0 : mode === 'stack' ? avail - stackH - 6 : avail
   const gridCount = Math.max(2, Math.min(pics.length, Math.floor((w - pad) / 90)))
   const posterCount = posterH < (w - pad) * 0.55 ? (wide ? 3 : 2) : 1
   const lead = pics[0]
-  const text = textH >= lineH && body.length ? <Lines lines={body} lineH={lineH} className={cn('text-textSecondary', phone ? 'text-xs leading-[16px]' : 'text-[11px] leading-[15px]')} /> : null
+  const text = textH >= lineH && count(textW) ? <BodyText body={body} lineH={lineH} className={cn('text-textSecondary', phone ? 'text-xs leading-[16px]' : 'text-[11px] leading-[15px]')} /> : null
   return (
     <Link to={'/board/' + item.board + '/' + item.slug} className={cn(BOX, 'p-1.5')} data-size={place.size}>
       {item.subject ? <span className={cn('line-clamp-2 shrink-0 font-bold leading-4 text-textPrimary', wide && !phone ? 'text-[13px]' : 'text-xs')}>{item.subject}</span> : null}

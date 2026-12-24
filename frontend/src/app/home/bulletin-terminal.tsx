@@ -5,7 +5,8 @@ import { Link } from 'react-router-dom'
 import { greenLine } from '@/app/board/catalog'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { BulletinGrid, BulletinOutline, placeStyle } from '@/app/home/bulletin-frame'
-import { bodyOf, type BulletinItem, gallery, leadIsVideo, type Placement } from '@/app/home/bulletin-service'
+import { ReplyText } from '@/app/home/bulletin-replies'
+import { bodyOf, type BulletinItem, gallery, leadIsVideo, type Placement, posterHeight, replyGap } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
@@ -15,27 +16,32 @@ import { compactCount, counted } from '@/utils/count'
 
 const GAP = 6
 const LINE = 17
+const BIG_LINE = 21
 
 const TILE =
   'flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary font-code outline-none hover:border-secondaryStroke focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
+
+function Words({ lines }: { lines: string[] }) {
+  return lines.map((line, i) => (
+    <span key={i} className={cn('block', greenLine(line) && 'text-increase')} style={{ minHeight: LINE }}>
+      {line.split(/(>>\d+)/g).map((part, j) =>
+        /^>>\d+$/.test(part) ? (
+          <span key={j} className="text-primaryBlue">
+            {part}
+          </span>
+        ) : (
+          <span key={j}>{part || '\u00a0'}</span>
+        )
+      )}
+    </span>
+  ))
+}
 
 function Lines({ lines, clamp, className }: { lines: string[]; clamp: number; className?: string }) {
   if (clamp <= 0 || lines.length === 0) return null
   return (
     <span className={cn('block min-w-0 overflow-hidden whitespace-pre-wrap break-words', className)} style={{ maxHeight: clamp * LINE }}>
-      {lines.map((line, i) => (
-        <span key={i} className={cn('block', greenLine(line) && 'text-increase')} style={{ minHeight: LINE }}>
-          {line.split(/(>>\d+)/g).map((part, j) =>
-            /^>>\d+$/.test(part) ? (
-              <span key={j} className="text-primaryBlue">
-                {part}
-              </span>
-            ) : (
-              <span key={j}>{part || '\u00a0'}</span>
-            )
-          )}
-        </span>
-      ))}
+      <Words lines={lines} />
     </span>
   )
 }
@@ -86,7 +92,8 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
   const subjectH = subjectLines * subjectLine + (subjectLines ? 4 : 0)
   const body = bodyOf(item)
   const avail = Math.max(0, innerH - headH - subjectH)
-  const count = (width: number) => body.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / charsPer(width))), 0)
+  const ownRows = (width: number) => body.own.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / charsPer(width))), 0)
+  const count = (width: number) => ownRows(width) + body.replies.length
   let mode: 'none' | 'side' | 'stack' | 'poster' | 'grid' = 'none'
   if (pics.length) {
     if (wide) {
@@ -95,7 +102,7 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
       else if (sideText <= 1 && tall) mode = 'poster'
       else mode = 'side'
     } else if (tall) {
-      mode = count(innerW) * LINE < avail * 0.45 ? 'poster' : 'stack'
+      mode = count(innerW) * LINE + replyGap(body) < avail * 0.45 ? 'poster' : 'stack'
     } else {
       mode = count(innerW) <= 1 ? 'poster' : 'side'
     }
@@ -103,11 +110,13 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
   const sideW = Math.round(innerW * (wide ? (big ? 0.4 : 0.38) : 0.42))
   let posterH = 0
   if (mode === 'poster') posterH = Math.round(Math.max(40, avail - Math.min(count(innerW), 2) * LINE - (count(innerW) ? 6 : 0)))
+  if (mode === 'poster' && body.replies.length) posterH = posterHeight({ avail, least: 40, ownRows: ownRows(innerW), replies: body.replies.length, ownLine: big ? BIG_LINE : LINE, line: LINE })
   if (mode === 'poster' && posterH > avail) posterH = avail
   const textH = mode === 'poster' ? avail - posterH - 6 : mode === 'grid' ? 0 : avail
   const clamp = Math.max(0, Math.floor(textH / LINE))
   const gridPics = pics.slice(0, Math.max(2, Math.min(pics.length, Math.floor(innerW / 90))))
   const lead = pics[0]
+  const textClass = cn('text-textSecondary', big ? 'text-[12.5px]' : 'text-xs')
   return (
     <Link to={'/board/' + item.board + '/' + item.slug} className={cn(TILE, 'gap-1 px-2 py-2')} data-size={place.size}>
       <Head item={item} />
@@ -123,18 +132,20 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
           ))}
         </span>
       ) : (
-        <span className={cn('flex min-h-0 flex-1 gap-2 overflow-hidden', mode === 'side' ? 'flex-row' : 'flex-col')}>
+        <span className={cn('flex min-h-0 flex-1 gap-2 overflow-hidden', mode === 'side' ? 'flex-row' : 'flex-col', body.replies.length > 0 && '-mx-1 px-1')}>
           {mode === 'stack' && lead ? (
             <span className="block w-full shrink-0 overflow-hidden" style={{ height: Math.round(avail * 0.5) }}>
               <Frame pic={lead} lead video={leadIsVideo(item)} />
             </span>
           ) : null}
-          {clamp > 0 && body.length ? (
+          {clamp > 0 && body.replies.length ? (
+            <ReplyText own={body.own.length ? <Words lines={body.own} /> : null} replies={body.replies} line={LINE} round className={cn('whitespace-pre-wrap', textClass)} />
+          ) : clamp > 0 && body.own.length ? (
             <span className={cn('min-h-0 min-w-0 overflow-hidden', mode === 'side' ? 'flex-1' : 'shrink-0')}>
               <Lines
-                lines={body}
+                lines={body.own}
                 clamp={mode === 'stack' ? Math.max(0, Math.floor((avail - Math.round(avail * 0.5) - 6) / LINE)) : clamp}
-                className={cn('text-textSecondary', big ? 'text-[12.5px]' : 'text-xs')}
+                className={textClass}
               />
             </span>
           ) : mode === 'side' ? (
