@@ -1106,7 +1106,7 @@ test('a discarded edit whose copy has no time of its own stays discarded', async
 
 test('a newer copy of the tab the edit came from is not dropped', async () => {
   await failedEdit('a', 'mine');
-  const { v: _v, out: _out, ...from } = keptText();
+  const { v: _v, out: _out, nth: _nth, ...from } = keptText();
   disk.clear();
   disk.set('about-kept:id-ann:', JSON.stringify(from));
   const e = await (await openTab()).edit();
@@ -1136,7 +1136,7 @@ test('a log out whose answer was never heard ends the copy, also when an older p
     if (again) disk.set('login-mark', `${Date.now()}.new 0`);
     await wait(2);
     const before = disk.get('about-edit:id-ann:3')!;
-    disk.set('about-kept:id-ann:', JSON.stringify({ ...JSON.parse(before), v: undefined, out: undefined, at: Date.now(), blocks: doc('a', 'after').blocks }));
+    disk.set('about-kept:id-ann:', JSON.stringify({ ...JSON.parse(before), v: undefined, out: undefined, nth: undefined, at: Date.now(), blocks: doc('a', 'after').blocks }));
     await openTab();
     assert.deepEqual(keptIds().map(([, ids]) => ids), [...(left ? [['a', 'mine']] : []), ['a', 'after']]);
   }
@@ -3701,7 +3701,7 @@ test('a clock that was wrong and is corrected never drops the newer edit, and as
 
 const untold = {
   'the copy has only the time of the device': () => {
-    const { typed: _, ...copy } = JSON.parse(disk.get('about-edit:id-ann:3')!) as { typed: unknown };
+    const { typed: _, nth: _nth, ...copy } = JSON.parse(disk.get('about-edit:id-ann:3')!) as { typed: unknown; nth: unknown };
     disk.set('about-edit:id-ann:3', JSON.stringify(copy));
   },
   'the api does not say how old the draft is': () => {
@@ -4011,7 +4011,8 @@ test('a typed edit on the device stays there when a later try to save it no long
 for (const other of ['older', 'older without a time', 'newer'] as const)
   test(`an ${other} copy on the device ${other === 'newer' ? 'stops' : 'does not stop'} the edit that is shown from saving by itself`, async () => {
     await failedEdit('a', 'first');
-    const slot = JSON.parse(disk.get('about-edit:id-ann:3')!) as { at: number; typed?: unknown };
+    const slot = JSON.parse(disk.get('about-edit:id-ann:3')!) as { at: number; nth?: number; typed?: unknown };
+    delete slot.nth;
     if (other !== 'older') delete slot.typed;
     if (other === 'newer') Object.assign(slot, { at: slot.at + 5, base: 'elsewhere', opened: 'p:', prints: [], own: {}, sent: [], whole: [] });
     disk.set('about-edit:id-ann:3', JSON.stringify(slot));
@@ -4049,7 +4050,7 @@ for (const time of ['ahead of the clock', 'missing'] as const)
 test('a copy with stamps whose time is ahead of the clock does not go over words kept on the device', async () => {
   await failedEdit('a', 'last');
   const slot = JSON.parse(disk.get('about-edit:id-ann:3')!);
-  const { opened, ...rest } = slot;
+  const { opened, nth: _, ...rest } = slot;
   disk.set('about-edit:id-ann:2', JSON.stringify({ ...rest, v: 2, by: 'older page', at: Date.now() + 3_600_000, ...doc('a', 'stray'), prints: [opened, ...slot.prints] }));
   await wait(5);
   calls = [];
@@ -4815,7 +4816,7 @@ const besideOlder = async (undecided: boolean) => {
   if (undecided) draft = doc('a', 'theirs');
   version();
   await wait(5);
-  const typedOn = (...ids: string[]) => disk.set('about-edit:id-ann:3', JSON.stringify({ ...first, at: Date.now(), ...doc(...ids) }));
+  const typedOn = (...ids: string[]) => disk.set('about-edit:id-ann:3', JSON.stringify({ ...first, at: Date.now(), nth: Date.now(), ...doc(...ids) }));
   return { typedOn };
 };
 
@@ -5148,4 +5149,97 @@ test('a text left undecided gives way to what a second tab of this device saved 
   disk.set('about-edit:id-ann:3', copy);
   const back = await (await openTab()).edit();
   assert.deepEqual([shows(back.desk), back.desk.unsaved, idsOf(draft)], [['a', 'mine', 'more'], false, ['a', 'mine', 'more']]);
+});
+
+const slotNow = () => JSON.parse(disk.get('about-edit:id-ann:3')!) as { at: number; nth?: number; pressed?: { nth?: number }; source?: object };
+const withClock = async (ms: number, work: () => Promise<void>) => {
+  const real = Date.now;
+  Date.now = () => real() + ms;
+  try {
+    await work();
+  } finally {
+    Date.now = real;
+  }
+};
+
+for (const back of [0, 20_000, 60_000, 3_600_000])
+  for (const past of [false, true])
+    test(`words typed on in a second tab stay after a reload of the first, ${back} ms set back, ${past ? 'long' : 'right'} after`, async () => {
+      const { tab, e: one } = await failedEdit('a', 'one');
+      await withClock(-back, async () => {
+        const two = await (await openTab()).edit();
+        await settle();
+        assert.deepEqual([shownIn(two), idsOf(draft)], [['a', 'one'], ['a', 'one']]);
+        await typed(two, 'a', 'one', 'two');
+        two.close();
+        await settle();
+        assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+        await tab.hide();
+        await settle();
+        assert.deepEqual([one.desk.unsaved, idsOf(draft)], [true, ['a', 'one', 'two']]);
+      });
+      await withClock(past ? 5000 : 5000 - back, async () => {
+        const next = await (await openTab()).edit();
+        await settle();
+        assert.deepEqual([shownIn(next), idsOf(draft)], [['a', 'one', 'two'], ['a', 'one', 'two']]);
+      });
+    });
+
+test('of two open tabs the one typed in last wins, also when the clock went back between the two edits', async () => {
+  for (const back of [0, 60_000]) {
+    disk.clear();
+    draft = null;
+    const one = await (await openTab()).edit();
+    const two = await (await openTab()).edit();
+    one.set(false, 'a', 'one');
+    await wait(5);
+    await withClock(-back, async () => {
+      two.set(false, 'a', 'two');
+      await wait(900);
+      await settle();
+      assert.deepEqual([back, idsOf(draft), two.desk.unsaved], [back, ['a', 'two'], false]);
+      two.close();
+      await settle();
+      const next = await (await openTab()).edit();
+      assert.deepEqual([back, shownIn(next), idsOf(draft)], [back, ['a', 'two'], ['a', 'two']]);
+    });
+  }
+});
+
+test('every edit has a higher number than all before it on the device, whatever the clock says', async () => {
+  const { e: one } = await failedEdit('a', 'one');
+  const first = slotNow().nth!;
+  await withClock(-3_600_000, async () => {
+    save = 'fail';
+    one.set(true, 'a', 'one', 'more');
+    const second = slotNow().nth!;
+    const two = await (await openTab()).edit();
+    two.set(true, 'a', 'two');
+    const third = slotNow().nth!;
+    assert.ok(first < second && second < third, `${first} ${second} ${third}`);
+    assert.ok(slotNow().at < first);
+  });
+});
+
+test('a copy kept before edits had a number is read as before, and what is typed after it counts as later', async () => {
+  for (const back of [0, 60_000]) {
+    disk.clear();
+    draft = null;
+    await failedEdit('a', 'one');
+    const { nth, ...copy } = slotNow();
+    assert.equal(typeof nth, 'number');
+    disk.set('about-edit:id-ann:3', JSON.stringify(copy));
+    const sent = JSON.parse(disk.get('about-sent:id-ann')!) as { times: [string, number, number][] };
+    disk.set('about-sent:id-ann', JSON.stringify({ ...sent, times: sent.times.map(([desk, n]) => [desk, n, copy.at]) }));
+    await withClock(-back, async () => {
+      const next = await (await openTab()).edit();
+      await settle();
+      assert.deepEqual([back, shownIn(next), idsOf(draft), keptIds()], [back, ['a', 'one'], ['a', 'one'], []]);
+      save = 'fail';
+      next.set(true, 'a', 'one', 'two');
+      assert.ok(slotNow().nth! > copy.at);
+      save = 'ok';
+      await settle();
+    });
+  }
 });
