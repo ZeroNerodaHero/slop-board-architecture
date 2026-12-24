@@ -137,7 +137,8 @@ function useSpeakerPress(line: ChatLine) {
         name: line.from,
         verified: line.verified,
         oauth_verified: line.oauth_verified,
-        avatar: line.avatar
+        avatar: line.avatar,
+        has_page: line.has_page
       });
   };
   return { popup, pressable: popup && line.verified, press };

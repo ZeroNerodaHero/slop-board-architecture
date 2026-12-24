@@ -848,19 +848,20 @@ pub(crate) async fn join(State(s): State<AppState>, Path(group): Path<String>, M
     };
     log::info!("{name}: joined {group}");
     crate::trending::bump(&s.redis, &group, crate::trending::Event::Join);
-    let row: Option<(Option<i64>, i64)> = crate::db_pool::follow_up(|| {
-        sqlx::query_as(
-            "SELECT (EXTRACT(EPOCH FROM st.avatar_at))::bigint, (EXTRACT(EPOCH FROM m.joined_at))::bigint
-             FROM memberships m JOIN users st ON st.id = m.user_id WHERE m.user_id = $1 AND m.group_name = $2",
-        )
+    let row: Option<(Option<i64>, i64, bool)> = crate::db_pool::follow_up(|| {
+        sqlx::query_as(concat!(
+            "SELECT (EXTRACT(EPOCH FROM st.avatar_at))::bigint, (EXTRACT(EPOCH FROM m.joined_at))::bigint, ",
+            crate::about_blocks::has_page_sql!("st"),
+            " FROM memberships m JOIN users st ON st.id = m.user_id WHERE m.user_id = $1 AND m.group_name = $2",
+        ))
         .bind(me.id)
         .bind(&group)
         .fetch_optional(&s.db)
     })
     .await?;
-    let (avatar, joined) = row.unwrap_or((None, 0));
+    let (avatar, joined, has_page) = row.map_or((None, 0, None), |(avatar, joined, has_page)| (avatar, joined, Some(has_page)));
     let members = member_count(&s.db, &group).await?;
-    tell_also(&s, &group, "joined", json!({ "who": name, "avatar": avatar, "joined": joined, "members": members }), std::slice::from_ref(&name)).await;
+    tell_also(&s, &group, "joined", json!({ "who": name, "avatar": avatar, "joined": joined, "members": members, "has_page": has_page }), std::slice::from_ref(&name)).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

@@ -1041,7 +1041,7 @@ const dropAll = async (ctx, names) => {
     return 'switched twice, nothing asked, nothing opened';
   });
 
-  await step('a click on a member shows them over the room (the profile popup), and so does a name in the chat; its button goes to their page; turned off, the row is the link it was', async () => {
+  await step('a click on a member shows them over the room (the profile popup), and so does a name in the chat; its name goes to their page; turned off, the row is the link it was', async () => {
     const q = await fresh();
     await q.goto(`${BASE}/login?next=/groups/${slug}`, { waitUntil: 'domcontentloaded' });
     await q.fill('#auth-name', MEMBER);
@@ -1052,14 +1052,12 @@ const dropAll = async (ctx, names) => {
     await q.click(row);
     await q.waitForSelector(`#profile-popup[open][data-name="${MAKER}"]`, { timeout: 10000 });
     expect(new URL(q.url()).pathname === `/groups/${slug}`, `the click left the room for ${q.url()}`);
-    await q.waitForSelector('#profile-popup-tabs', { timeout: 15000 });
     const title = (await q.textContent('#profile-popup-title')) || '';
     expect(title.includes(MAKER), `the popup's head reads "${title}"`);
-    expect((await q.$('#profile-popup-follow')) && (await q.$('#profile-popup-followers')), 'the popup has no follow button, or no count beside it');
+    expect(await q.$('#profile-popup-follow'), 'the popup has no follow button');
+    expect(!(await q.$('#profile-popup-followers, #profile-popup [role="tab"]')), 'the popup still has a follower count or tabs');
     expect(!(await q.$('#profile-popup #chat')), 'the popup has a chat in it');
     await q.waitForSelector('#profile-popup-about', { timeout: 15000 });
-    await q.click('#profile-popup-tab-socials');
-    await q.waitForSelector('#profile-popup-socials', { timeout: 10000 });
     await q.keyboard.press('Escape');
     await q.waitForSelector('#profile-popup', { state: 'detached', timeout: 5000 });
     const back = await q.evaluate(() => document.activeElement?.closest('li')?.dataset.member || '');

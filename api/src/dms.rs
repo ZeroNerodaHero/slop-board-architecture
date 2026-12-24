@@ -996,9 +996,18 @@ async fn read(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Res
 
 type ThreadRow = (Uuid, String, bool, Option<i64>, String, String, i64, String, String, i64, i64, Option<String>, Option<String>, Vec<String>, Option<String>, Option<String>);
 
+struct PagedThread(ThreadRow, bool);
+
+impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for PagedThread {
+    fn from_row(row: &'r sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        use sqlx::Row;
+        Ok(PagedThread(ThreadRow::from_row(row)?, row.try_get(16)?))
+    }
+}
+
 async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
-    let rows: Vec<ThreadRow> = sqlx::query_as(
+    let rows: Vec<PagedThread> = sqlx::query_as(concat!(
         "WITH mine AS (
             SELECT CASE WHEN from_id = $1 THEN to_id ELSE from_id END AS peer_id, max(id) AS last_id
             FROM dms WHERE from_id = $1 OR to_id = $1
@@ -1009,23 +1018,24 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                 (SELECT count(*) FROM dms un
                   WHERE un.from_id = m.peer_id AND un.to_id = $1
                     AND un.id > COALESCE((SELECT r.last_read_id FROM dm_reads r WHERE r.reader_id = $1 AND r.peer_id = m.peer_id), 0)),
-                d.image, d.video, d.mentions, d.audio, d.mascot
-         FROM mine m
+                d.image, d.video, d.mentions, d.audio, d.mascot, ",
+        crate::about_blocks::has_page_sql!("u"),
+        " FROM mine m
          JOIN users u ON u.id = m.peer_id
          JOIN dms d ON d.id = m.last_id
          JOIN users f ON f.id = d.from_id
          ORDER BY d.id DESC
          LIMIT $2",
-    )
+    ))
     .bind(me.id)
     .bind(THREADS)
     .fetch_all(&s.db)
     .await?;
-    let people: Vec<_> = rows.iter().map(|r| follows::choice(&r.1, &r.5)).collect();
+    let people: Vec<_> = rows.iter().map(|r| follows::choice(&r.0 .1, &r.0 .5)).collect();
     let words = follows::words(&s, &people).await?;
     let gated = shield::gate(&s, Some(me.clone()), s.shield.dms).is_ok();
-    let (shielded, marks) = if gated { thread_marks(&s.db, me.id, &rows.iter().map(|r| r.6).collect::<Vec<_>>()).await? } else { Default::default() };
-    let out = rows.iter().map(|(peer, name, verified, avatar, bio, _, id, from, text, at, unread, image, video, mentions, audio, mascot)| {
+    let (shielded, marks) = if gated { thread_marks(&s.db, me.id, &rows.iter().map(|r| r.0 .6).collect::<Vec<_>>()).await? } else { Default::default() };
+    let out = rows.iter().map(|PagedThread((peer, name, verified, avatar, bio, _, id, from, text, at, unread, image, video, mentions, audio, mascot), has_page)| {
         let word = words.get(name).copied().unwrap_or(Presence::Offline);
         let mut last = json!({ "id": id, "from": from, "text": text, "at": at, "images": split_pictures(image.clone()), "video": Video::parse(video.as_deref()), "audio": Audio::parse(audio.as_deref()) });
         if !mentions.is_empty() {
@@ -1044,7 +1054,7 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
         let mut thread = json!({
             "id": peer.to_string(),
             "name": name, "verified": verified, "avatar": avatar, "bio": bio, "presence": word,
-            "last": last, "unread": unread,
+            "last": last, "unread": unread, "has_page": has_page,
         });
         if gated {
             thread["shield_on"] = json!(shielded.contains(peer));

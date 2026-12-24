@@ -551,38 +551,41 @@ async fn voice_in(s: &AppState, group: &str, seen: &[String]) -> Value {
     seated_by_channel(&fields, seen, &muted, &faces)
 }
 
-type Faces = std::collections::HashMap<String, (String, Option<i64>)>;
+type Faces = std::collections::HashMap<String, (String, Option<i64>, Option<bool>)>;
 
 async fn faces_of(db: &sqlx::PgPool, fields: &std::collections::HashMap<String, String>) -> Result<Faces, sqlx::Error> {
     let ids: Vec<uuid::Uuid> = fields.keys().filter_map(|uid| uuid::Uuid::parse_str(uid).ok()).collect();
     if ids.is_empty() {
         return Ok(Faces::new());
     }
-    let rows: Vec<(uuid::Uuid, String, Option<i64>)> = sqlx::query_as("SELECT id, name, (EXTRACT(EPOCH FROM avatar_at))::bigint FROM users WHERE id = ANY($1)")
+    let rows: Vec<(uuid::Uuid, String, Option<i64>, bool)> = sqlx::query_as(concat!("SELECT u.id, u.name, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, ", crate::about_blocks::has_page_sql!("u"), " FROM users u WHERE u.id = ANY($1)"))
         .bind(&ids)
         .fetch_all(db)
         .await?;
-    Ok(rows.into_iter().map(|(id, name, avatar)| (id.to_string(), (name, avatar))).collect())
+    Ok(rows.into_iter().map(|(id, name, avatar, has_page)| (id.to_string(), (name, avatar, Some(has_page)))).collect())
 }
 
 fn seated_by_channel(fields: &std::collections::HashMap<String, String>, seen: &[String], muted: &std::collections::HashSet<String>, faces: &Faces) -> Value {
-    let mut by: std::collections::BTreeMap<&str, Vec<(i64, &str, String, Option<i64>)>> = std::collections::BTreeMap::new();
+    let mut by: std::collections::BTreeMap<&str, Vec<(i64, &str, String, Option<i64>, Option<bool>)>> = std::collections::BTreeMap::new();
     for (uid, raw) in fields {
         let Ok(v) = serde_json::from_str::<Value>(raw) else { continue };
         let (Some(channel), Some(name), Some(since)) = (v["channel"].as_str(), v["name"].as_str(), v["since"].as_i64()) else {
             continue;
         };
         let Some(channel) = seen.iter().find(|c| *c == channel) else { continue };
-        let (name, avatar) = faces.get(uid).cloned().unwrap_or_else(|| (name.to_string(), None));
-        by.entry(channel).or_default().push((since, uid, name, avatar));
+        let (name, avatar, has_page) = faces.get(uid).cloned().unwrap_or_else(|| (name.to_string(), None, None));
+        by.entry(channel).or_default().push((since, uid, name, avatar, has_page));
     }
     let mut out = serde_json::Map::new();
     for (channel, mut people) in by {
         people.sort();
         let list = people
             .into_iter()
-            .map(|(since, uid, name, avatar)| {
+            .map(|(since, uid, name, avatar, has_page)| {
                 let mut one = json!({ "name": name, "uid": uid, "since": since, "avatar": avatar });
+                if let Some(has_page) = has_page {
+                    one["has_page"] = json!(has_page);
+                }
                 if muted.contains(uid) {
                     one["muted"] = json!(true);
                 }
@@ -1452,11 +1455,14 @@ async fn members_of(db: &sqlx::PgPool, group: &str, order: &str, page: Option<&P
 async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option<&Page>, only: Option<&str>) -> Result<(Vec<Value>, Option<String>), sqlx::Error> {
     let after = page.and_then(|p| p.after.as_ref());
     #[allow(clippy::type_complexity)]
-    let mut rows: Vec<(String, bool, Option<i64>, i64, Option<i64>, i64)> = sqlx::query_as(
-        "SELECT name, owner, avatar, joined, timeout, j FROM (
+    let mut rows: Vec<(String, bool, Option<i64>, i64, Option<i64>, i64, bool)> = sqlx::query_as(concat!(
+        "SELECT x.name, x.owner, x.avatar, x.joined, x.timeout, x.j, ",
+        crate::about_blocks::has_page_sql!("x"),
+        " FROM (
              SELECT u.name, m.owner, (EXTRACT(EPOCH FROM u.avatar_at))::bigint AS avatar, (EXTRACT(EPOCH FROM m.joined_at))::bigint AS joined,
                     (SELECT (EXTRACT(EPOCH FROM t.until))::bigint FROM timeouts t WHERE t.group_name = m.group_name AND t.user_id = m.user_id AND t.until > now()) AS timeout,
-                    (EXTRACT(EPOCH FROM m.joined_at) * 1000000)::bigint AS j
+                    (EXTRACT(EPOCH FROM m.joined_at) * 1000000)::bigint AS j,
+                    u.password_hash, u.about_published, u.socials
              FROM memberships m JOIN users u ON u.id = m.user_id
              WHERE m.group_name = $1
                AND ($9::text IS NULL OR u.name = $9)
@@ -1473,7 +1479,7 @@ async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option
                   CASE WHEN $2 = 'oldest' THEN j END ASC,
                   name
          LIMIT $8",
-    )
+    ))
     .bind(group)
     .bind(order)
     .bind(after.is_some())
@@ -1488,7 +1494,7 @@ async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option
     let next = match page {
         Some(p) if rows.len() as i64 > p.limit => {
             rows.truncate(p.limit as usize);
-            rows.last().map(|(name, owner, _, _, _, j)| Cursor { owner: *owner, joined: *j, name: name.clone() }.text())
+            rows.last().map(|(name, owner, _, _, _, j, _)| Cursor { owner: *owner, joined: *j, name: name.clone() }.text())
         }
         _ => None,
     };
@@ -1503,13 +1509,13 @@ async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option
     .bind(&names)
     .fetch_all(db)
     .await?;
-    let out = rows.into_iter().map(|(name, owner, avatar, joined, timeout, _)| {
+    let out = rows.into_iter().map(|(name, owner, avatar, joined, timeout, _, has_page)| {
         let mine: Vec<Value> = roles
             .iter()
             .filter(|(n, _, _, _)| n == &name)
             .map(|(_, id, role, color)| json!({ "id": id, "name": role, "color": color }))
             .collect();
-        json!({ "name": name, "owner": owner, "avatar": avatar, "joined": joined, "roles": mine, "timeout": timeout })
+        json!({ "name": name, "owner": owner, "avatar": avatar, "joined": joined, "roles": mine, "timeout": timeout, "has_page": has_page })
     });
     Ok((out.collect(), next))
 }
@@ -2775,11 +2781,11 @@ mod tests {
         fields.insert("u1".to_string(), seat("alice", 10));
         fields.insert("u2".to_string(), seat("bo", 20));
         let seen = vec!["lounge".to_string()];
-        let faces: Faces = [("u1".to_string(), ("alicia".to_string(), Some(1_700_000_000)))].into();
+        let faces: Faces = [("u1".to_string(), ("alicia".to_string(), Some(1_700_000_000), Some(true)))].into();
         assert_eq!(
             seated_by_channel(&fields, &seen, &std::collections::HashSet::new(), &faces),
             json!({ "lounge": [
-                { "name": "alicia", "uid": "u1", "since": 10, "avatar": 1_700_000_000 },
+                { "name": "alicia", "uid": "u1", "since": 10, "avatar": 1_700_000_000, "has_page": true },
                 { "name": "bo", "uid": "u2", "since": 20, "avatar": null }
             ] }),
             "a seat the database does not name keeps the name it sat with"
@@ -2804,10 +2810,10 @@ mod tests {
 
         let faces = faces_of(&pool, &fields).await.unwrap();
         assert_eq!(faces.len(), 2);
-        assert_eq!(faces[&renamed.to_string()], (now.clone(), Some(1_700_000_000)));
-        assert_eq!(faces[&plain.to_string()], (format!("vf{run}-c"), None));
+        assert_eq!(faces[&renamed.to_string()], (now.clone(), Some(1_700_000_000), Some(false)));
+        assert_eq!(faces[&plain.to_string()], (format!("vf{run}-c"), None, Some(false)));
         let voice = seated_by_channel(&fields, &["lounge".to_string()], &std::collections::HashSet::new(), &faces);
-        assert_eq!(voice["lounge"][0], json!({ "name": now, "uid": renamed.to_string(), "since": 10, "avatar": 1_700_000_000 }));
+        assert_eq!(voice["lounge"][0], json!({ "name": now, "uid": renamed.to_string(), "since": 10, "avatar": 1_700_000_000, "has_page": false }));
         assert_eq!(voice["lounge"][2]["name"], "gone");
         assert!(faces_of(&pool, &std::collections::HashMap::new()).await.unwrap().is_empty());
 

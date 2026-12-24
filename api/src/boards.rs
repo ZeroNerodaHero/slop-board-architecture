@@ -877,20 +877,21 @@ async fn page_posts(s: &AppState, thread: Uuid, after: Option<i64>, before: Opti
     Ok((posts, has_before, has_after))
 }
 
-fn author_json(name: &str, avatar: Option<i64>, verified: bool, oauth_verified: bool, groups: &[crate::groups::Badge]) -> Value {
+fn author_json(name: &str, avatar: Option<i64>, verified: bool, oauth_verified: bool, has_page: bool, groups: &[crate::groups::Badge]) -> Value {
     let badge = groups.first().cloned();
     json!({
         "name": name,
         "avatar": avatar,
         "verified": verified,
         "oauth_verified": oauth_verified,
+        "has_page": has_page,
         "groups": groups,
         "badge": badge,
     })
 }
 
 fn tombstone_author() -> Value {
-    author_json("deleted", None, false, false, &[])
+    author_json("deleted", None, false, false, false, &[])
 }
 
 fn author_on(show: bool, id: Option<Uuid>, authors: &HashMap<Uuid, Value>) -> Option<Value> {
@@ -907,9 +908,11 @@ async fn authors_of(db: &sqlx::PgPool, ids: &[Uuid]) -> Result<HashMap<Uuid, Val
     if wanted.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows: Vec<(Uuid, String, Option<i64>, bool, bool)> = sqlx::query_as(concat!(
+    let rows: Vec<(Uuid, String, Option<i64>, bool, bool, bool)> = sqlx::query_as(concat!(
         "SELECT u.id, u.name, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, u.password_hash IS NOT NULL, ",
         crate::oauth::linked_sql!("u"),
+        ", ",
+        crate::about_blocks::has_page_sql!("u"),
         " FROM users u WHERE u.id = ANY($1)",
     ))
     .bind(&wanted)
@@ -918,9 +921,9 @@ async fn authors_of(db: &sqlx::PgPool, ids: &[Uuid]) -> Result<HashMap<Uuid, Val
     let names: Vec<String> = rows.iter().filter(|row| row.3).map(|row| row.1.clone()).collect();
     let badges = crate::groups::badges_by_name(db, &names).await?;
     let mut out = HashMap::new();
-    for (id, name, avatar, verified, linked) in rows {
+    for (id, name, avatar, verified, linked, has_page) in rows {
         let groups = badges.get(&name).cloned().into_iter().collect::<Vec<_>>();
-        out.insert(id, author_json(&name, avatar, verified, linked && verified, &groups));
+        out.insert(id, author_json(&name, avatar, verified, linked && verified, has_page, &groups));
     }
     for id in wanted {
         out.entry(id).or_insert_with(tombstone_author);
@@ -4014,7 +4017,7 @@ mod tests {
             title: None,
             text_color: None,
         };
-        let author = author_json("bob", Some(7), true, false, &[badge.clone()]);
+        let author = author_json("bob", Some(7), true, false, true, &[badge.clone()]);
         assert!(author.get("id").is_none());
         assert_eq!(author["name"], "bob");
         assert_eq!(author["avatar"], 7);

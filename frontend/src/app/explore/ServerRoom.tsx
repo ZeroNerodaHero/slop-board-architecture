@@ -1488,7 +1488,7 @@ const Member = memo(function Member({ member, ownerRole, flat }: { member: Group
   return (
     <MemberPeek member={member} presence={presence} column="#group-roster">
       <ProfileLink
-        person={{ name: member.name, verified: true, avatar: member.avatar ?? null }}
+        person={{ name: member.name, verified: true, avatar: member.avatar ?? null, has_page: member.has_page }}
         className={cn(
           'flex min-w-0 flex-1 items-center gap-2 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue max-md:min-h-11',
           !flat && 'p-px'
@@ -1773,7 +1773,7 @@ function MembersStrip({ room, showRef, onShow, fill = false }: { room: GroupRoom
           return (
             <MemberPeek key={member.name} member={member} presence={presence} column="#group-members-strip">
               <ProfileLink
-                person={{ name: member.name, verified: true, avatar: member.avatar ?? null }}
+                person={{ name: member.name, verified: true, avatar: member.avatar ?? null, has_page: member.has_page }}
                 label={`${member.name} · ${PRESENCE_WORD[presence]}`}
                 className="flex rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue"
               >

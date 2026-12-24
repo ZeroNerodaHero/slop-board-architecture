@@ -1080,7 +1080,7 @@ async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Js
         }
     };
     let dm = matches!(gate, Gate::Dm);
-    let (name, avatar): (String, Option<i64>) = sqlx::query_as("SELECT name, (EXTRACT(EPOCH FROM avatar_at))::bigint FROM users WHERE id = $1")
+    let (name, avatar, has_page): (String, Option<i64>, bool) = sqlx::query_as(concat!("SELECT u.name, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, ", crate::about_blocks::has_page_sql!("u"), " FROM users u WHERE u.id = $1"))
         .bind(user)
         .fetch_optional(&s.db)
         .await?
@@ -1143,7 +1143,7 @@ async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Js
         }
     }
     let muted = !dm && is_muted(&s, &server, user).await.unwrap_or(false);
-    tell_room(&s, &server, "voice", json!({ "who": name, "uid": user, "channel": channel, "muted": muted, "avatar": avatar })).await;
+    tell_room(&s, &server, "voice", json!({ "who": name, "uid": user, "channel": channel, "muted": muted, "avatar": avatar, "has_page": has_page })).await;
     Ok(Json(json!({ "session": session })))
 }
 

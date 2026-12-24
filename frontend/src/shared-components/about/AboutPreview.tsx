@@ -89,10 +89,10 @@ function ProfileView({ name, peek, avatar }: { name: string; peek: ProfilePeek; 
   return (
     <div
       id="about-preview-profile"
-      className="mx-auto flex w-full max-w-[720px] flex-col overflow-hidden border border-primaryStroke bg-backgroundSecondary text-base text-textPrimary md:rounded-panel max-md:rounded-panel"
+      className="mx-auto flex h-[31.625rem] max-h-full w-full max-w-[720px] flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary text-base text-textPrimary max-md:h-full"
     >
-      <ReadOnly className="flex flex-col pb-0 pt-0 max-md:pt-5">
-        <ProfileCard target={{ name, verified: false, avatar }} peek={peek} openedOn="" close={() => undefined} />
+      <ReadOnly className="flex min-h-0 flex-1 flex-col max-md:pt-6">
+        <ProfileCard target={{ name, verified: false, avatar }} peek={peek} openedOn="" close={() => undefined} sample />
       </ReadOnly>
     </div>
   );

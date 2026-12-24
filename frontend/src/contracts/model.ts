@@ -53,6 +53,7 @@ export interface Author {
   avatar: number | null
   verified: boolean
   oauth_verified: boolean
+  has_page?: boolean
   groups: GroupBadge[]
 }
 

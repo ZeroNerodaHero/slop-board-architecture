@@ -89,7 +89,7 @@ function AuthorName({ author, post }: { author: Author; post: Post }) {
       </span>
     )
   }
-  const person = { name: author.name, verified: author.verified, oauth_verified: author.oauth_verified, avatar: author.avatar, groups: author.groups }
+  const person = { name: author.name, verified: author.verified, oauth_verified: author.oauth_verified, avatar: author.avatar, groups: author.groups, has_page: author.has_page }
   return (
     <>
       <span

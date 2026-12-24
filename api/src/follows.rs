@@ -96,7 +96,7 @@ fn rank(word: Presence) -> u8 {
     }
 }
 
-type FollowedRow = (String, bool, Option<i64>, String, DateTime<Utc>, bool, String, bool);
+type FollowedRow = (String, bool, Option<i64>, String, DateTime<Utc>, bool, String, bool, bool);
 
 async fn follow(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
@@ -182,8 +182,8 @@ async fn unfollow_named(db: &PgPool, me: Uuid, name: &str) -> Result<bool, sqlx:
     Ok(done.rows_affected() > 0)
 }
 
-fn followed_json((name, verified, avatar, bio, followed_at, mutual, _, oauth_verified): &FollowedRow, word: Presence) -> Value {
-    json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "bio": bio, "presence": word, "followed_at": followed_at, "mutual": mutual })
+fn followed_json((name, verified, avatar, bio, followed_at, mutual, _, oauth_verified, has_page): &FollowedRow, word: Presence) -> Value {
+    json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "bio": bio, "presence": word, "followed_at": followed_at, "mutual": mutual, "has_page": has_page })
 }
 
 async fn following_rows(db: &PgPool, me: Uuid) -> Result<Vec<FollowedRow>, sqlx::Error> {
@@ -191,6 +191,8 @@ async fn following_rows(db: &PgPool, me: Uuid) -> Result<Vec<FollowedRow>, sqlx:
         "SELECT u.name, u.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, u.bio, f.followed_at,
                 EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = u.id AND b.followed_id = $1), u.status, ",
         crate::oauth::linked_sql!("u"),
+        ", ",
+        crate::about_blocks::has_page_sql!("u"),
         " FROM follows f JOIN users u ON u.id = f.followed_id
          WHERE f.follower_id = $1
          ORDER BY f.followed_at DESC",
@@ -236,13 +238,15 @@ fn search_pattern(q: &str) -> String {
     }
 }
 
-type HitRow = (String, bool, Option<i64>, String, bool, String, bool);
+type HitRow = (String, bool, Option<i64>, String, bool, String, bool, bool);
 
 async fn search_rows(db: &PgPool, q: &str, me: Option<Uuid>) -> Result<Vec<HitRow>, sqlx::Error> {
     sqlx::query_as(concat!(
         "SELECT u.name, u.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, u.bio,
                 EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.followed_id = u.id), u.status, ",
         crate::oauth::linked_sql!("u"),
+        ", ",
+        crate::about_blocks::has_page_sql!("u"),
         " FROM users u
          WHERE u.name LIKE $4
          ORDER BY u.name = $1 DESC, starts_with(u.name, $1) DESC, (u.password_hash IS NOT NULL) DESC, u.name
@@ -261,6 +265,8 @@ async fn people_rows(db: &PgPool, me: Option<Uuid>) -> Result<Vec<HitRow>, sqlx:
         "SELECT u.name, u.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, u.bio,
                 EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.followed_id = u.id), u.status, ",
         crate::oauth::linked_sql!("u"),
+        ", ",
+        crate::about_blocks::has_page_sql!("u"),
         " FROM users u
          ORDER BY (u.password_hash IS NOT NULL) DESC, u.updated_at DESC
          LIMIT $2",
@@ -281,9 +287,9 @@ async fn search(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Re
     let rows = search_rows(&s.db, &q, me.as_ref().map(|a| a.id)).await?;
     let people: Vec<(String, Status)> = rows.iter().map(|r| choice(&r.0, &r.5)).collect();
     let words = words(&s, &people).await?;
-    let out = rows.into_iter().map(|(name, verified, avatar, bio, following, _, oauth_verified)| {
+    let out = rows.into_iter().map(|(name, verified, avatar, bio, following, _, oauth_verified, has_page)| {
         let word = words.get(&name).copied().unwrap_or(Presence::Offline);
-        json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "bio": bio, "presence": word, "following": following })
+        json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "bio": bio, "presence": word, "following": following, "has_page": has_page })
     });
     Ok(Json(Value::Array(out.collect())))
 }
@@ -295,9 +301,9 @@ async fn people(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let mut list: Vec<(u8, usize, Value)> = rows
         .into_iter()
         .enumerate()
-        .map(|(i, (name, verified, avatar, bio, following, _, oauth_verified))| {
+        .map(|(i, (name, verified, avatar, bio, following, _, oauth_verified, has_page))| {
             let word = words.get(&name).copied().unwrap_or(Presence::Offline);
-            (rank(word), i, json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "bio": bio, "presence": word, "following": following }))
+            (rank(word), i, json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "bio": bio, "presence": word, "following": following, "has_page": has_page }))
         })
         .collect();
     list.sort_by_key(|(r, i, _)| (*r, *i));

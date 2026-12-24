@@ -15,7 +15,7 @@ export interface HeldRole {
 }
 
 export type GroupChange =
-  | { what: 'joined'; who: string; avatar: number | null; joined: number; members: number }
+  | { what: 'joined'; who: string; avatar: number | null; joined: number; members: number; has_page?: boolean | null }
   | { what: 'left'; who: string; by: 'leave' | 'kick'; members: number }
   | { what: 'banned'; who: string; reason: string; members: number }
   | { what: 'unbanned'; who: string }
@@ -52,7 +52,7 @@ export type GroupChange =
   | { what: 'pin'; channel: string; id: string }
   | { what: 'unpin'; channel: string; id: string }
   | { what: 'voice_mute'; who: string; uid: string; muted: boolean }
-  | { what: 'voice'; who: string; uid: string; channel: string; muted?: boolean; avatar?: number | null }
+  | { what: 'voice'; who: string; uid: string; channel: string; muted?: boolean; avatar?: number | null; has_page?: boolean }
   | { what: 'voice_left'; who: string; uid: string; channel: string }
   | { what: 'deleted' }
   | { what: 'shield'; shield_id: string; epoch: number }

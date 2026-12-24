@@ -53,7 +53,7 @@ export function PhoneThreadHead({ subject }: { subject: string }) {
 function Poster({ author }: { author?: Author }) {
   if (!author) return <span className="font-code text-[10.5px] font-semibold text-increase">anonymous</span>
   const face = <Face name={author.name} version={author.avatar} className="h-4 w-4 shrink-0 rounded-avatar text-[8px]" />
-  const person = { name: author.name, verified: author.verified, oauth_verified: author.oauth_verified, avatar: author.avatar, groups: author.groups }
+  const person = { name: author.name, verified: author.verified, oauth_verified: author.oauth_verified, avatar: author.avatar, groups: author.groups, has_page: author.has_page }
   return (
     <>
       {author.verified ? (

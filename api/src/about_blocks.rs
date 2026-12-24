@@ -775,6 +775,29 @@ const PUBLISH: &str = "UPDATE users SET about_published = $2, about_draft = NULL
         about_stamp_of = md5(id::text || chr(31) || chr(31) || coalesce($2::jsonb::text, ''))
      WHERE name = $1";
 
+macro_rules! has_page_sql {
+    ($row:literal) => {
+        concat!(
+            "(",
+            $row,
+            ".password_hash IS NOT NULL AND ",
+            $row,
+            ".about_published IS NOT NULL AND CASE WHEN pg_column_size(",
+            $row,
+            ".about_published) > 2000 THEN true ELSE jsonb_typeof(",
+            $row,
+            ".about_published->'blocks') IS NOT DISTINCT FROM 'array' AND jsonb_path_exists(",
+            $row,
+            ".about_published, '$.blocks[*] ? (!((@.kind == \"text\" || @.kind == \"quote\") && !(@.md like_regex \"[^[:space:]]\"))",
+            " && !((@.kind == \"image\" || @.kind == \"clip\" || @.kind == \"sound\") && !(@.file > 0))",
+            " && !(@.kind == \"socials\" && $links == false))', jsonb_build_object('links', COALESCE(",
+            $row,
+            ".socials->'links', '[]') <> '[]'), true) END)"
+        )
+    };
+}
+pub(crate) use has_page_sql;
+
 const STAMP_LEN: std::ops::RangeInclusive<usize> = 8..=64;
 const OVER_MAX: usize = 64;
 
@@ -1243,6 +1266,50 @@ mod tests {
         assert_eq!(keys, ["avatar", "blocks", "cols", "followers", "joined", "pcols", "socials"]);
         assert!(page["joined"].is_string());
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![id, bare_id]).execute(&s.db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn has_page_says_what_the_page_shows() {
+        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let name = format!("hp{run}");
+        let id = crate::auth::tests::row(&s.db, &name, Some("h")).await;
+        let long = "word ".repeat(900);
+        let cases = [
+            (Value::Null, false),
+            (json!({ "cols": 16, "blocks": [] }), false),
+            (json!({ "cols": 16 }), false),
+            (json!([]), false),
+            (json!({ "blocks": "odd" }), false),
+            (json!({ "cols": 16, "blocks": [{ "kind": "text", "md": " \n " }] }), false),
+            (json!({ "cols": 16, "blocks": [{ "kind": "text", "md": "\n hi" }] }), true),
+            (json!({ "cols": 16, "blocks": [{ "kind": "image", "file": 0 }] }), false),
+            (json!({ "cols": 16, "blocks": [{ "kind": "image", "file": 0 }, { "kind": "image", "file": 3 }] }), true),
+            (json!({ "cols": 16, "blocks": [{ "kind": "socials" }] }), false),
+            (json!({ "cols": 16, "blocks": [{ "kind": "heading", "title": "hi" }] }), true),
+            (json!({ "cols": 16, "blocks": [{ "kind": "text", "md": long }] }), true),
+        ];
+        let said = |sql: &'static str| sqlx::query_scalar::<_, bool>(sql).bind(id).fetch_one(&s.db);
+        const FLAG: &str = concat!("SELECT ", has_page_sql!("u"), " FROM users u WHERE u.id = $1");
+        for (doc, want) in cases {
+            let doc = (!doc.is_null()).then_some(doc);
+            sqlx::query("UPDATE users SET about_published = $2 WHERE id = $1").bind(id).bind(&doc).execute(&s.db).await.unwrap();
+            assert_eq!(said(FLAG).await.unwrap(), want, "{doc:?}");
+            assert_eq!(crate::profile::load_profile(&s.db, &name).await.unwrap().unwrap().has_page, want);
+        }
+        let linked = json!({ "layout": "row", "size": "medium", "links": [{ "kind": "github", "url": "https://github.com/a" }] });
+        sqlx::query("UPDATE users SET socials = $2, about_published = $3 WHERE id = $1")
+            .bind(id)
+            .bind(linked)
+            .bind(json!({ "cols": 16, "blocks": [{ "kind": "socials" }] }))
+            .execute(&s.db)
+            .await
+            .unwrap();
+        assert!(said(FLAG).await.unwrap(), "a socials block with links shows");
+        sqlx::query("UPDATE users SET about_draft = about_published, about_published = NULL WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
+        assert!(!said(FLAG).await.unwrap(), "a draft is the owner's alone");
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
     }
 
     fn files() -> Files {

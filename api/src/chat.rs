@@ -338,6 +338,8 @@ pub(crate) struct Line {
     pub(crate) groups: Vec<Badge>,
     pub(crate) avatar: Option<i64>,
     pub(crate) oauth_verified: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) has_page: Option<bool>,
     #[serde(skip)]
     pub(crate) user_id: Option<Uuid>,
     pub(crate) at: u64,
@@ -811,11 +813,11 @@ pub(crate) async fn identify_as(s: &ChatState, room: &str, me: Result<Option<cra
 }
 
 async fn face_now(db: &PgPool, room: &str, w: &Who) -> Face {
-    const BY_ID: &str = concat!("SELECT (EXTRACT(EPOCH FROM u.avatar_at))::bigint, ", crate::oauth::linked_sql!("u"), " FROM users u WHERE u.id = $1");
+    const BY_ID: &str = concat!("SELECT (EXTRACT(EPOCH FROM u.avatar_at))::bigint, ", crate::oauth::linked_sql!("u"), ", ", crate::about_blocks::has_page_sql!("u"), " FROM users u WHERE u.id = $1");
     let query = sqlx::query_as(BY_ID).bind(w.user_id);
     let looked: Result<Result<Option<FaceRow>, sqlx::Error>, _> = tokio::time::timeout(Duration::from_secs(2), query.fetch_optional(db)).await;
     match looked {
-        Ok(Ok(row)) => row.map(|(avatar, oauth_verified)| Face { avatar, oauth_verified }).unwrap_or_default(),
+        Ok(Ok(row)) => row.map(|(avatar, oauth_verified, has_page)| Face { avatar, oauth_verified, has_page: Some(has_page) }).unwrap_or_default(),
         Ok(Err(e)) => {
             log::warn!("{room}: cannot read the picture of {}: {e}", w.from);
             Face::default()
@@ -827,14 +829,15 @@ async fn face_now(db: &PgPool, room: &str, w: &Who) -> Face {
     }
 }
 
-type FaceRow = (Option<i64>, bool);
+type FaceRow = (Option<i64>, bool, bool);
 
-type FacesRow = (Uuid, String, Option<i64>, Vec<String>, bool);
+type FacesRow = (Uuid, String, Option<i64>, Vec<String>, bool, bool);
 
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
 struct Face {
     avatar: Option<i64>,
     oauth_verified: bool,
+    has_page: Option<bool>,
 }
 
 fn face_key(line: &Line) -> Option<Uuid> {
@@ -907,6 +910,8 @@ pub(crate) async fn with_faces<'a>(db: &PgPool, lines: impl IntoIterator<Item = 
             "SELECT u.id, u.name, (EXTRACT(EPOCH FROM u.avatar_at))::bigint,
                     ARRAY(SELECT h.name FROM held_names h WHERE h.user_id = u.id AND h.until > now())::text[], ",
             crate::oauth::linked_sql!("u"),
+            ", ",
+            crate::about_blocks::has_page_sql!("u"),
             " FROM users u WHERE u.id = ANY($1::uuid[])",
         ))
         .bind(&ids)
@@ -926,9 +931,10 @@ pub(crate) async fn with_faces<'a>(db: &PgPool, lines: impl IntoIterator<Item = 
     };
     for line in lines {
         let Some(id) = face_key(line) else { continue };
-        let row = rows.iter().find(|(row, _, _, _, _)| *row == id).filter(|(_, name, _, held, _)| *name == line.from || held.iter().any(|h| *h == line.from));
-        line.avatar = row.and_then(|(_, _, v, _, _)| *v);
-        line.oauth_verified = row.is_some_and(|(_, _, _, _, linked)| *linked);
+        let row = rows.iter().find(|(row, ..)| *row == id).filter(|(_, name, _, held, _, _)| *name == line.from || held.iter().any(|h| *h == line.from));
+        line.avatar = row.and_then(|(_, _, v, _, _, _)| *v);
+        line.oauth_verified = row.is_some_and(|(_, _, _, _, linked, _)| *linked);
+        line.has_page = row.map(|(_, _, _, _, _, has_page)| *has_page);
     }
 }
 
@@ -1624,6 +1630,9 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
     }
     if face.oauth_verified {
         fields.push(("o", "1"));
+    }
+    if let Some(has_page) = face.has_page {
+        fields.push(("page", if has_page { "1" } else { "0" }));
     }
     if let Some(image) = images.first() {
         fields.push(("img", image.as_str()));
@@ -2407,6 +2416,7 @@ pub(crate) fn line_from(entry: StreamId) -> Option<Line> {
     let avatar: Option<i64> = entry.get::<String>("a").and_then(|a| a.parse().ok());
     let user_id: Option<Uuid> = entry.get::<String>("uid").and_then(|u| Uuid::parse_str(&u).ok());
     let oauth_verified = entry.get::<String>("o").as_deref() == Some("1");
+    let has_page = entry.get::<String>("page").map(|v| v == "1");
     let images = {
         let mut images = split_pictures(entry.get::<String>("img"));
         for part in split_pictures(entry.get::<String>("imgs")) {
@@ -2431,6 +2441,7 @@ pub(crate) fn line_from(entry: StreamId) -> Option<Line> {
         groups,
         avatar,
         oauth_verified,
+        has_page,
         user_id,
         image,
         sizes: images.iter().filter_map(|id| sizes.get(id).map(|size| (id.clone(), *size))).collect(),
@@ -2567,6 +2578,7 @@ mod tests {
             groups: Vec::new(),
             avatar: None,
             oauth_verified: false,
+            has_page: None,
             user_id: Some(Uuid::nil()),
             at: 1729000000000,
             image: None,
@@ -2602,6 +2614,7 @@ mod tests {
             groups: Vec::new(),
             avatar: Some(1700000000),
             oauth_verified: false,
+            has_page: None,
             user_id: Some(Uuid::nil()),
             at: 1729000000000,
             image: Some("6b1e0c3a-7c2d-4e5f-9a10-11b12c13d14e".into()),
@@ -3321,6 +3334,7 @@ mod tests {
             groups: Vec::new(),
             avatar: Some(7),
             oauth_verified: true,
+            has_page: None,
             user_id: Some(Uuid::nil()),
             at: 1729000000000,
             image: None,
@@ -3359,6 +3373,7 @@ mod tests {
             groups: Vec::new(),
             avatar: None,
             oauth_verified: false,
+            has_page: None,
             user_id: Some(alice),
             at: 1729000000000,
             image: None,
@@ -3432,6 +3447,7 @@ mod tests {
             groups: Vec::new(),
             avatar: Some(7),
             oauth_verified: true,
+            has_page: None,
             user_id: Some(Uuid::nil()),
             at: 1729000000000,
             image: None,

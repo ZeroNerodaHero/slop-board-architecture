@@ -60,6 +60,7 @@ export function lineOf(s: SealedLine): ChatLine {
     groups: Array.isArray(s.groups) ? s.groups : [],
     avatar: typeof s.avatar === 'number' ? s.avatar : null,
     oauth_verified: s.oauth_verified,
+    has_page: s.has_page ?? undefined,
     at: s.at,
     images: [],
     channel: s.channel,

@@ -613,6 +613,8 @@ up from it in the bottom half.
 
 `export function Who`: A name, its ✓ when it has an account, the verified mark when the account has a provider linked.
 
+`export function Marks`: Those marks alone, for a name drawn another way (ProfilePopup.tsx).
+
 `export function Word`: The square and the word, the colours of docs/status.md. `square={false}`: the word alone, where the face beside it already carries the square.
 
 `export function PersonRow`: Somebody, as a link to their page (`/profile/<name>`): the face with the presence square on its corner,

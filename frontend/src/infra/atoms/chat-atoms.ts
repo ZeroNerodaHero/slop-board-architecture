@@ -39,6 +39,7 @@ export interface ChatLine {
   groups: GroupBadge[];
   avatar: number | null;
   oauth_verified?: boolean;
+  has_page?: boolean;
   at: number;
   image?: string | null;
   images: string[];

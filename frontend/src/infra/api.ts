@@ -37,6 +37,7 @@ export class ApiError extends Error {
 
 interface OAuthVerified {
   oauth_verified?: boolean;
+  has_page?: boolean;
 }
 
 export interface UserCard extends OAuthVerified {
@@ -126,6 +127,7 @@ export interface DmThread {
   last: DmLine;
   unread: number;
   shield_on?: boolean;
+  has_page?: boolean;
 }
 
 export interface Notification {
@@ -267,6 +269,7 @@ export interface VoiceMember {
   since: number;
   muted?: boolean;
   avatar?: number | null;
+  has_page?: boolean;
 }
 
 export interface VoiceGrant {
@@ -386,6 +389,7 @@ export interface GroupMember {
   roles: { id: string; name: string; color: string }[];
   timeout?: number | null;
   possible_alt?: boolean;
+  has_page?: boolean;
 }
 
 export type MemberLine = ChatLine & { channel: string };

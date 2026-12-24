@@ -86,7 +86,7 @@ export function withGroupChange(room: GroupRoom, change: GroupChange, me: Me): G
   switch (change.what) {
     case 'joined': {
       if (isMe(change.who, me)) return room;
-      const came: GroupMember = { name: change.who, owner: false, avatar: change.avatar, joined: change.joined, roles: [] };
+      const came: GroupMember = { name: change.who, owner: false, avatar: change.avatar, joined: change.joined, roles: [], ...(typeof change.has_page === 'boolean' && { has_page: change.has_page }) };
       const adds = room.roster && !room.roster.some((m) => m.name === change.who) && withinLoaded(room, came);
       return { ...room, members: change.members, roster: adds ? sortMembers([...room.roster!, came], room.member_order) : room.roster };
     }
