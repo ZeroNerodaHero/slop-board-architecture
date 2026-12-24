@@ -1044,7 +1044,8 @@ export const api = {
   dismissNotification: (id: number) => request<null>('DELETE', `/api/notifications/${id}`),
   saveNotifySettings: (settings: NotifySettings, timeoutMs?: number) => request<NotifySettings>('PUT', '/api/notifications/settings', settings, { timeoutMs }),
   saveBio: (name: string, bio: string) => request<{ name: string; bio: string }>('PUT', `/api/users/${name}`, { bio }),
-  aboutBlocks: (name: string, timeoutMs?: number) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`, undefined, { timeoutMs }).then(withCols),
+  aboutBlocks: (name: string, timeoutMs?: number, again = false) =>
+    request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`, undefined, { timeoutMs, report: !again }).then(withCols),
   aboutDraft: (name: string, timeoutMs?: number) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/draft`, undefined, { timeoutMs }).then(withCols),
   saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols: number | undefined, turn: DraftTurn, options: RequestOptions = {}) =>
     request<AboutPage>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }), ...turn }, options).then(withCols),

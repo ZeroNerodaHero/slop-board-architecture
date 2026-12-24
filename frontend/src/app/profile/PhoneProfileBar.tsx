@@ -62,8 +62,8 @@ function Person({ name, mine, avatar, state }: { name: string; mine: boolean; av
   const [line, setLine] = useState<HTMLElement | null>(null);
   const cut = useCut(line, bio);
   useEffect(() => {
-    if (loading && failed) retry();
-  }, [loading]);
+    if (state !== 'failed' && failed) retry();
+  }, [state]);
   const real = mine || Boolean(card) || state === 'page';
   if ((!card && !failed && !gone) || (!real && loading)) return <PersonLoading name={name} />;
   const version = card ? card.avatar : avatar;

@@ -9,6 +9,7 @@ import { ProfileHeader } from '@/app/profile/ProfileHeader';
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
 import { deskHold, type DeskHold } from '@/infra/about-desk';
 import { api, isMissingPage } from '@/infra/api';
+import { askUntilAnswered } from '@/infra/ask-until-answered';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { usePhoneBack } from '@/infra/back-trail';
 import { useIsMobile } from '@/infra/mobile';
@@ -33,19 +34,11 @@ function usePage(name: string) {
   const [tries, setTries] = useState(0);
   useEffect(() => {
     if (!isValidName(name)) return;
-    let live = true;
-    api
-      .aboutBlocks(name)
-      .then((page) => {
-        if (live) setLoad({ kind: 'page', page });
-      })
-      .catch((err: unknown) => {
-        if (!live) return;
-        setLoad(isMissingPage(err) ? { kind: 'gone' } : { kind: 'failed' });
-      });
-    return () => {
-      live = false;
-    };
+    return askUntilAnswered(
+      (again, timeoutMs) => api.aboutBlocks(name, timeoutMs, again),
+      (page) => setLoad({ kind: 'page', page }),
+      (err) => setLoad(isMissingPage(err) ? { kind: 'gone' } : { kind: 'failed' })
+    );
   }, [name, tries]);
   const retry = () => {
     setLoad({ kind: 'loading' });
