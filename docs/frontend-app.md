@@ -172,6 +172,12 @@ thread, the group composer with the attach menu. Its + menu has a `format` row u
 voice message that opens the format dialog (`format-help.tsx`); the bar itself has no format
 button, so it keeps its height.
 
+Pictures and files added to a comment sit inside its box, in one row above the typing line, each a
+card with its file name under it. The row has one fixed height, so the box grows once when the first
+is added and shrinks back when the last goes. In a long thread it grows upward and `ThreadPage`
+keeps the last post right above it for a reader at the end; a reader further up keeps their scroll
+place. In a short window the row gives way first, so the typing line and send stay in view.
+
 Attached files live in the tab's memory in `kept-files.ts`, because a saved draft can only store
 their names and thumbs. A file is let go as soon as no open composer shows it and no saved draft
 lists it: after it is removed, refused or posted, or after its draft is deleted.

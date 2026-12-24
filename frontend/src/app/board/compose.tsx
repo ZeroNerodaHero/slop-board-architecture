@@ -9,6 +9,7 @@ import {
   RiComputerLine,
   RiDeleteBinLine,
   RiFileLine,
+  RiFileTextLine,
   RiImageLine,
   RiMicLine,
   RiPauseFill,
@@ -52,7 +53,6 @@ import { dropDraft, dropSent, type DraftMedia, findDraft, readDrafts, replyDraft
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
 import { leadFirst, movedIn, orderBody, removedFrom, starred } from '@/app/board/attach-order'
 import { dropClip, holdFiles, keepClip, keptClip, keptFile, releaseFiles } from '@/app/board/kept-files'
-import { type NearBar, nearBar } from '@/app/board/near-bar'
 import { leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
 import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
@@ -75,7 +75,6 @@ import { identityChanged, myAvatarVersionAtom } from '@/infra/atoms/profile-atom
 import { queryClient } from '@/infra/query-client'
 import { MAX_CHAT_IMAGES, type PendingPicture } from '@/infra/chat-attach'
 import { AttachMenu } from '@/shared-components/AttachMenu'
-import { AttachTile } from '@/shared-components/AttachViews'
 import { Button } from '@/shared-components/Button'
 import { quoteWords } from '@/shared-components/ChatLine'
 import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox'
@@ -102,6 +101,10 @@ import { TAB, TAB_OFF, TAB_ON } from '@/utils/tabs'
 const CHANGED = new PostAsChanged().message
 const freshMe = () => void reloadMe().then(identityChanged)
 const SEND = cn('h-8 w-8 shrink-0 px-0 py-0', FIELD_BUTTON, FIELD_BUTTON_SQUARE)
+const BOX = '-m-1 flex min-h-0 flex-col rounded-card border bg-background p-[3px] bubble:m-0 bubble:p-1 bubble:max-md:p-[3px]'
+const BOX_EDGE = 'border-primaryStroke focus-within:border-primaryBlue'
+const IN_BOX = 'border-transparent bg-transparent focus:border-transparent'
+const CARD = 'relative flex h-full w-[120px] shrink-0 flex-col overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary max-md:w-[104px]'
 const STALE_UPLOAD = new Set(['image', 'audio', 'file'].flatMap((kind) => [`${kind}_missing`, `${kind}_used`, `${kind}_not_yours`]))
 
 type TakeFiles = (files: File[]) => void
@@ -823,7 +826,6 @@ function BoardComposer({
   reply,
   quoteAt,
   take,
-  trayBelow,
   onTray,
   onClearReply,
   place,
@@ -836,7 +838,6 @@ function BoardComposer({
   reply?: ReplyTarget | null
   quoteAt?: { id: number; n: number } | null
   take: TakeToken
-  trayBelow?: boolean
   onTray?: (open: boolean) => void
   onClearReply?: () => void
   place?: DraftPlace
@@ -846,13 +847,9 @@ function BoardComposer({
     useDraft({ mode, board, seed, take, place, replyTo: reply?.id, onSend })
   const textRef = useRef<ComposerElement | null>(null)
   const trayOpen = files.length > 0
-  const floating = trayOpen && !trayBelow
-  const [lastNear, setLastNear] = useState<NearBar>(null)
-  const near = nearBar(lastNear, floating, !!reply)
-  if (near !== lastNear) setLastNear(near)
   const strip = useStrip(files, moveFile)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onTray?.(trayOpen)
   }, [onTray, trayOpen])
 
@@ -881,36 +878,43 @@ function BoardComposer({
   const tray = trayOpen && (
     <div
       id={`${id}-tray`}
-      data-tray={trayBelow ? 'below' : 'above'}
+      data-tray=""
       {...strip.list}
-      className="pointer-events-auto relative flex max-w-full gap-2 overflow-x-auto rounded-panel border border-primaryStroke bg-backgroundSecondary p-2"
+      className="relative flex h-[136px] min-h-0 gap-2 overflow-x-auto overflow-y-hidden px-1 pb-2 pt-1 [scrollbar-width:thin] max-md:h-[120px]"
     >
       {strip.order.flatMap((key) => {
         const item = files.find((one) => one.key === key)
         if (!item) return []
         return (
-          <AttachTile key={item.key} {...strip.item(item.key)} data-media={item.kind} data-primary={strip.primary === item.key || undefined}>
-            {item.kind === 'image' && item.url ? (
-              <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
-            ) : item.kind === 'video' && isFile(item.file) ? (
-              <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-            ) : (
-              <span className="flex h-full w-full items-center justify-center px-1 text-center text-xs text-textSecondary">{item.file.name}</span>
-            )}
-            {item.gone && <GoneMark />}
-            {item.kind === 'image' && <StarButton id={`${id}-star-${item.key}`} primary={strip.primary === item.key} onStar={() => starFile(item.key)} />}
-            {strip.movable(item.key) && <DragHandle id={`${id}-drag-${item.key}`} {...strip.handle(item.key)} className={TILE_HANDLE} />}
-            <Tooltip content="remove">
-              <button
-                type="button"
-                aria-label="remove"
-                className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-control bg-background/85 text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
-                onClick={() => removeFile(item.key)}
-              >
-                <RiCloseLine aria-hidden size={14} />
-              </button>
-            </Tooltip>
-          </AttachTile>
+          <div key={item.key} {...strip.item(item.key)} data-attach-tile="" data-media={item.kind} data-primary={strip.primary === item.key || undefined} className={CARD}>
+            <div className="relative min-h-0 flex-1 bg-backgroundTertiary">
+              {item.kind === 'image' && item.url ? (
+                <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
+              ) : item.kind === 'video' && isFile(item.file) ? (
+                <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+              ) : (
+                <span aria-hidden className="flex h-full w-full items-center justify-center text-textSecondary">
+                  <KindIcon kind={item.kind} />
+                </span>
+              )}
+              {item.gone && <GoneMark />}
+              {item.kind === 'image' && <StarButton id={`${id}-star-${item.key}`} primary={strip.primary === item.key} onStar={() => starFile(item.key)} />}
+              {strip.movable(item.key) && <DragHandle id={`${id}-drag-${item.key}`} {...strip.handle(item.key)} className={TILE_HANDLE} />}
+              <Tooltip content="remove">
+                <button
+                  type="button"
+                  aria-label="remove"
+                  className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-control bg-background/85 text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+                  onClick={() => removeFile(item.key)}
+                >
+                  <RiCloseLine aria-hidden size={14} />
+                </button>
+              </Tooltip>
+            </div>
+            <span data-attach-name="" className="shrink-0 truncate px-2 text-xs leading-6 text-textSecondary">
+              {item.file.name}
+            </span>
+          </div>
         )
       })}
       {strip.status}
@@ -918,137 +922,134 @@ function BoardComposer({
   )
 
   return (
-    <div className="relative" onPaste={paste}>
-      {near && (
-        <div className={cn('pointer-events-none absolute inset-x-0 bottom-full mb-3 flex items-start gap-1.5 max-md:gap-3', near === 'tray' ? 'flex-col-reverse' : 'flex-col')}>
-          {floating && tray}
-          {reply && (
-            <div
-              id="chat-replying"
-              data-reply-to={reply.id}
-              className="pointer-events-auto flex w-full items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
+    <div className={cn('relative', trayOpen && 'flex min-h-0 flex-col')} onPaste={paste}>
+      {reply && (
+        <div
+          id="chat-replying"
+          data-reply-to={reply.id}
+          className="absolute inset-x-0 bottom-full mb-3 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
+        >
+          <span className="min-w-0 flex-1 truncate text-textSecondary">
+            replying to <span className="font-semibold text-textPrimary">{reply.name}</span>
+            <span className="text-textTertiary">: {quoteWords({ text: replyWords, images: reply.images, file: reply.file, audio: reply.audio })}</span>
+          </span>
+          <Tooltip content="cancel reply">
+            <button
+              id="chat-reply-cancel"
+              type="button"
+              aria-label="cancel reply"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-textTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:-my-2.5 max-md:h-11 max-md:w-11"
+              onClick={() => {
+                onClearReply?.()
+                textRef.current?.focus()
+              }}
             >
-              <span className="min-w-0 flex-1 truncate text-textSecondary">
-                replying to <span className="font-semibold text-textPrimary">{reply.name}</span>
-                <span className="text-textTertiary">: {quoteWords({ text: replyWords, images: reply.images, file: reply.file, audio: reply.audio })}</span>
-              </span>
-              <Tooltip content="cancel reply">
-                <button
-                  id="chat-reply-cancel"
-                  type="button"
-                  aria-label="cancel reply"
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-textTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:-my-2.5 max-md:h-11 max-md:w-11"
-                  onClick={() => {
-                    onClearReply?.()
-                    textRef.current?.focus()
-                  }}
-                >
-                  <RiCloseLine aria-hidden size={14} />
-                </button>
-              </Tooltip>
-            </div>
-          )}
+              <RiCloseLine aria-hidden size={14} />
+            </button>
+          </Tooltip>
         </div>
       )}
-      {trayOpen && trayBelow && <div className="pointer-events-none absolute inset-x-0 top-full mt-3 flex">{tray}</div>}
-      <ComposerSlot
-        id={id}
-        state={READY}
-        flash={flash}
-        onFlashClear={() => setFlash(null)}
-        empty={!text}
-        count={left}
-        countId={`${id}-left`}
-        placeholder="comment"
-        className={cn('flex items-end gap-2', PILL, 'bubble:has-[[data-composer][data-multi]]:rounded-card')}
-        slotClassName={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-        sendClassName={SEND}
-        actionClassName={SEND}
-        fieldClassName={FIELD_TAP}
-        lead={
-          <input
-            ref={fileRef}
-            id={`${id}-image-file`}
-            type="file"
-            accept={BOARD_ACCEPT}
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              const picked = [...(e.target.files ?? [])]
-              e.target.value = ''
-              addFiles(picked)
-            }}
-          />
-        }
-        attach={
-          <>
-            <PostAsChip id={`${id}-as`} board={board} me={me} account={account} shown={shown} stored={stored} size="reply" />
-            <AttachMenu
-            id={`${id}-attach`}
-            className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-            boardFiles
-            images={{
-              pictures,
-              video: null,
-              max: MAX_CHAT_IMAGES,
-              input: fileRef,
-              onRemovePicture: removeFile,
-              onRetryPicture: () => undefined,
-              onRemoveVideo: () => undefined,
-              onRetryVideo: () => undefined
-            }}
-            voice={{
-              recorder,
-              pending: null,
-              onStart: () => recorder.start(),
-              onSend: (clip) => void publish(clip),
-              onRemove: () => undefined,
-              onRetry: () => undefined
-            }}
-            over={over}
-            error={null}
-            onError={fail}
-            actions={[{ key: 'format', label: 'format', icon: <RiText aria-hidden size={18} />, onPick: () => setFormatOpen(true) }]}
-          />
-          {formatOpen && <FormatDialog id={`${id}-format-dialog`} onClose={() => setFormatOpen(false)} />}
-          </>
-        }
-        field={(slot) => (
-          <ChatTextBox
-            ref={textRef}
-            id={`${id}-text`}
-            value={text}
-            emotes={false}
-            placeholder={slot.placeholder}
-            disabled={slot.disabled}
-            aria-describedby={slot['aria-describedby']}
-            aria-invalid={slot['aria-invalid']}
-            data-shake={slot['data-shake']}
-            aria-label="comment"
-            autoComplete="off"
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && reply && !shouldIgnore(e.nativeEvent)) {
+      <div className={cn(trayOpen && [BOX, flash?.kind === 'error' ? 'border-decrease' : BOX_EDGE])}>
+        {tray}
+        <ComposerSlot
+          id={id}
+          state={READY}
+          flash={flash}
+          onFlashClear={() => setFlash(null)}
+          empty={!text}
+          count={left}
+          countId={`${id}-left`}
+          placeholder="comment"
+          className={cn('flex items-end gap-2', trayOpen ? 'shrink-0 bubble:gap-1' : [PILL, 'bubble:has-[[data-composer][data-multi]]:rounded-card'])}
+          slotClassName={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+          sendClassName={SEND}
+          actionClassName={SEND}
+          fieldClassName={FIELD_TAP}
+          lead={
+            <input
+              ref={fileRef}
+              id={`${id}-image-file`}
+              type="file"
+              accept={BOARD_ACCEPT}
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                const picked = [...(e.target.files ?? [])]
+                e.target.value = ''
+                addFiles(picked)
+              }}
+            />
+          }
+          attach={
+            <>
+              <PostAsChip id={`${id}-as`} board={board} me={me} account={account} shown={shown} stored={stored} size="reply" />
+              <AttachMenu
+              id={`${id}-attach`}
+              className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+              boardFiles
+              images={{
+                pictures,
+                video: null,
+                max: MAX_CHAT_IMAGES,
+                input: fileRef,
+                onRemovePicture: removeFile,
+                onRetryPicture: () => undefined,
+                onRemoveVideo: () => undefined,
+                onRetryVideo: () => undefined
+              }}
+              voice={{
+                recorder,
+                pending: null,
+                onStart: () => recorder.start(),
+                onSend: (clip) => void publish(clip),
+                onRemove: () => undefined,
+                onRetry: () => undefined
+              }}
+              over={over}
+              error={null}
+              onError={fail}
+              actions={[{ key: 'format', label: 'format', icon: <RiText aria-hidden size={18} />, onPick: () => setFormatOpen(true) }]}
+            />
+            {formatOpen && <FormatDialog id={`${id}-format-dialog`} onClose={() => setFormatOpen(false)} />}
+            </>
+          }
+          field={(slot) => (
+            <ChatTextBox
+              ref={textRef}
+              id={`${id}-text`}
+              value={text}
+              emotes={false}
+              placeholder={slot.placeholder}
+              disabled={slot.disabled}
+              aria-describedby={slot['aria-describedby']}
+              aria-invalid={slot['aria-invalid']}
+              data-shake={slot['data-shake']}
+              aria-label="comment"
+              autoComplete="off"
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && reply && !shouldIgnore(e.nativeEvent)) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  onClearReply?.()
+                  return
+                }
+                if (!isSendKey(e)) return
                 e.preventDefault()
-                e.stopPropagation()
-                onClearReply?.()
-                return
-              }
-              if (!isSendKey(e)) return
-              e.preventDefault()
-              if (ready) void publish(recorder.clip)
-            }}
-            className={cn(INPUT, 'min-h-8 min-w-0 flex-1 text-sm', IN_PILL, slot.className)}
-          />
-        )}
-        send={
-          <Tooltip content="send">
-            <Button id={`${id}-send`} variant="primary" aria-label="send" disabled={!ready} onClick={() => void publish(recorder.clip)} className={SEND}>
-              <RiArrowUpLine aria-hidden size={18} />
-            </Button>
-          </Tooltip>
-        }
-      />
+                if (ready) void publish(recorder.clip)
+              }}
+              className={cn(INPUT, 'min-h-8 min-w-0 flex-1 text-sm', IN_PILL, slot.className, trayOpen && IN_BOX)}
+            />
+          )}
+          send={
+            <Tooltip content="send">
+              <Button id={`${id}-send`} variant="primary" aria-label="send" disabled={!ready} onClick={() => void publish(recorder.clip)} className={SEND}>
+                <RiArrowUpLine aria-hidden size={18} />
+              </Button>
+            </Tooltip>
+          }
+        />
+      </div>
     </div>
   )
 }
@@ -1076,6 +1077,12 @@ function TileRemove({ onRemove }: { onRemove: () => void }) {
       </button>
     </Tooltip>
   )
+}
+
+function KindIcon({ kind }: { kind: BoardKind }) {
+  if (kind === 'image') return <RiImageLine size={36} />
+  if (kind === 'video') return <RiVideoOnLine size={36} />
+  return kind === 'text' ? <RiFileTextLine size={36} /> : <RiFileLine size={36} />
 }
 
 function GoneMark() {
@@ -1832,7 +1839,6 @@ export function ReplyComposer({
   reply,
   quoteAt,
   take,
-  trayBelow,
   onTray,
   onClearReply,
   onSent
@@ -1843,7 +1849,6 @@ export function ReplyComposer({
   reply: ReplyTarget | null
   quoteAt?: { id: number; n: number } | null
   take: TakeToken
-  trayBelow: boolean
   onTray: (open: boolean) => void
   onClearReply: () => void
   onSent: () => Promise<unknown>
@@ -1864,7 +1869,6 @@ export function ReplyComposer({
       reply={reply}
       quoteAt={quoteAt}
       take={take}
-      trayBelow={trayBelow}
       onTray={onTray}
       onClearReply={onClearReply}
       place={place}

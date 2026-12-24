@@ -39,7 +39,7 @@ import { cn } from '@/utils/cn'
 const PEEK_MS = 200
 const MORE_PX = 400
 const TRAY_ROOM = 220
-const RESERVE_PX = 132
+const END_PX = 40
 
 function labelOf(post: { author?: Author }): string {
   return post.author?.name ?? 'anonymous'
@@ -271,23 +271,14 @@ export function ThreadPage({
   const [tall, setPinned] = useState(true)
   const pinned = phone || tall
   const [lit, setLit] = useState<number | null>(null)
-  const [roomy, setRoomy] = useState(false)
+  const [tray, setTray] = useState(false)
+  const hadTray = useRef(false)
+  const toEnd = useRef(Infinity)
   const baseDock = useRef(Infinity)
-  const trayOpen = useRef(false)
-  const release = useCallback(() => {
-    if (trayOpen.current) return
+  const note = useCallback(() => {
     const el = scroller.current
-    if (el && el.scrollTop > Math.max(0, el.scrollHeight - el.clientHeight - RESERVE_PX)) return
-    setRoomy(false)
+    if (el) toEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight
   }, [])
-  const onTray = useCallback(
-    (open: boolean) => {
-      trayOpen.current = open
-      if (open) setRoomy(true)
-      else release()
-    },
-    [release]
-  )
   const dockKey = found ? `${board}:${slug}:${found.posts.length}` : ''
   const threadPosts = found?.posts
   const byId = useMemo(() => new Map((threadPosts ?? []).map((post) => [post.id, post])), [threadPosts])
@@ -334,6 +325,7 @@ export function ThreadPage({
 
   useLayoutEffect(() => {
     baseDock.current = Infinity
+    toEnd.current = Infinity
   }, [board, slug])
 
   useLayoutEffect(() => {
@@ -342,7 +334,8 @@ export function ThreadPage({
     const dockEl = dock.current
     if (phone || !paneEl || !postsEl || !dockEl) return
     const measure = () => {
-      baseDock.current = Math.min(baseDock.current, dockEl.offsetHeight)
+      const pictures = dockEl.querySelector<HTMLElement>('[data-tray]')?.offsetHeight ?? 0
+      baseDock.current = Math.min(baseDock.current, dockEl.offsetHeight - pictures)
       const free = paneEl.clientHeight - postsEl.scrollHeight
       const next = dockEl.offsetHeight > free + 1 || baseDock.current + TRAY_ROOM > free
       setPinned((cur) => (cur === next ? cur : next))
@@ -355,6 +348,21 @@ export function ThreadPage({
     return () => ro.disconnect()
   }, [dockKey, phone])
 
+  useLayoutEffect(() => {
+    if (!scroller.current || !posts.current) return
+    const ro = new ResizeObserver(note)
+    ro.observe(scroller.current)
+    ro.observe(posts.current)
+    return () => ro.disconnect()
+  }, [dockKey, note])
+
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el || (!tray && !hadTray.current)) return
+    hadTray.current = tray
+    if (toEnd.current <= END_PX) el.scrollTop = el.scrollHeight - el.clientHeight - toEnd.current
+    window.dispatchEvent(new Event('resize'))
+  }, [tray, pinned])
 
   useLayoutEffect(() => {
     if (!follow.current || tail === undefined) return
@@ -368,7 +376,7 @@ export function ThreadPage({
     })
 
   const loadNear = () => {
-    release()
+    note()
     const el = scroller.current
     if (!el || !more || moreFailed || el.scrollHeight - el.scrollTop - el.clientHeight > MORE_PX) return
     loadOn()
@@ -411,7 +419,7 @@ export function ThreadPage({
     setReply(null)
     setQuoteAt(null)
     setLit(null)
-    setRoomy(false)
+    setTray(false)
   }
 
   if (missing) return <Navigate to={`/board/${board}`} replace />
@@ -479,12 +487,11 @@ export function ThreadPage({
                 </OpenMediaContext.Provider>
               ))}
               </div>
-              {roomy && pinned && !closed && <div aria-hidden className="h-[132px] shrink-0" />}
             </div>
             <div
               ref={dock}
               data-dock={!closed || undefined}
-              className={cn('relative shrink-0 border-t border-primaryStroke px-2 py-1.5', phone && 'bg-backgroundSecondary py-2', !closed && [!phone && 'bubble:border-transparent', COMPOSER_BOTTOM])}
+              className={cn('relative shrink-0 border-t border-primaryStroke px-2 py-1.5', phone && 'bg-backgroundSecondary py-2', !closed && [!phone && 'bubble:border-transparent', COMPOSER_BOTTOM], tray && !closed && ['flex min-h-0 shrink flex-col', !phone && 'border-transparent'])}
             >
               <div id="reply-human-slot" aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
                 {human.widget}
@@ -500,13 +507,12 @@ export function ThreadPage({
                   reply={reply}
                   quoteAt={quoteAt}
                   take={human.take}
-                  trayBelow={!pinned}
-                  onTray={onTray}
+                  onTray={setTray}
                   onClearReply={() => setReply(null)}
                   onSent={() => {
                     follow.current = true
                     setReply((now) => (now === reply ? null : now))
-                    return loadToEnd().finally(() => setRoomy(false))
+                    return loadToEnd()
                   }}
                 />
               )}
