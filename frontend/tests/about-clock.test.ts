@@ -138,3 +138,31 @@ test('a kept time that starts after the save and before the answer is newer', ()
 test('a kept time from before the server clock stepped forward is older', () => {
   assert.equal(clock.orderOf({ first: 5_000_000, last: 5_000_040 }, { age: 1000, now: 5_060_000 }), 'before');
 });
+
+test('two times one millisecond apart are not put in an order', () => {
+  const at = 5_000_000;
+  const orders = [-2, -1, 0, 1, 2].map((by) => clock.orderOf({ first: at + by, last: at + by }, { age: 1000, now: at + 1000 }));
+  assert.deepEqual(orders, ['before', 'unsure', 'unsure', 'unsure', 'after']);
+});
+
+test('a sleep of a few seconds leaves the latest time open too', () => {
+  answer(5_000_000);
+  pass(1000);
+  sleep(3000);
+  const typed = clock.rightNow();
+  assert.equal(clock.serverTime(typed)!.last, null);
+  assert.equal(clock.orderOf(clock.serverTime(typed), { age: 0, now: 5_003_000 }), 'unsure');
+});
+
+test('a steady clock that runs a little fast or slow for hours does not decide', async () => {
+  for (const off of [1e-4, -1e-4]) {
+    await fresh();
+    answer(5_000_000, 0);
+    const hours = 36_000_000;
+    pass(hours);
+    const really = Math.round(5_000_000 + hours * (1 + off));
+    const { first, last } = clock.serverTime(clock.rightNow())!;
+    assert.ok(first <= really && last! >= really);
+    for (const by of [-1000, 1000]) assert.equal(clock.orderOf({ first, last }, { age: 0, now: really + by }), 'unsure');
+  }
+});
