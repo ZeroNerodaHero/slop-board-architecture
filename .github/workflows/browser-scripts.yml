@@ -10,8 +10,8 @@ on:
         default: ''
 
 concurrency:
-  group: browser-scripts-${{ github.ref }}
-  cancel-in-progress: false
+  group: browser-scripts
+  queue: max
 
 permissions:
   contents: read
@@ -26,8 +26,19 @@ jobs:
     outputs:
       pages: ${{ steps.plan.outputs.pages }}
       stack: ${{ steps.plan.outputs.stack }}
+      newest: ${{ steps.newest.outputs.newest }}
     steps:
       - uses: actions/checkout@v4
+
+      - id: newest
+        run: |
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] && [ -n "$head" ] && [ "$head" != "$GITHUB_SHA" ]; then
+            echo "newest=no" >> "$GITHUB_OUTPUT"
+            echo "Not run: main has moved on to ${head::7}, and the run for that commit covers this one." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "newest=yes" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-node@v4
         with:
@@ -37,6 +48,8 @@ jobs:
         run: node test/ci/plan.mjs
 
   frontend:
+    needs: plan
+    if: needs.plan.outputs.newest == 'yes'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -119,6 +132,7 @@ jobs:
     if: needs.plan.outputs.pages != '[]'
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.pages) }}
     name: ${{ matrix.shard.name }}
@@ -180,6 +194,7 @@ jobs:
     needs: [plan, images]
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.stack) }}
     name: ${{ matrix.shard.name }}
@@ -272,7 +287,7 @@ jobs:
 
   report:
     needs: [plan, frontend, images, pages, stack]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.outputs.newest == 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
