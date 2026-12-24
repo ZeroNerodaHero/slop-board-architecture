@@ -240,21 +240,27 @@ const wordy = (kind: AboutBlock['kind'], puts: Put[]) =>
   });
 const boxes = (list: AboutBlock[]) => list.map((b) => [b.col, b.row, b.w, b.h].join('.')).join(' ');
 
+const WRAPS = { sub: 'a longer line that wraps in a narrow box' };
+const SHORT = { sub: 'a line' };
+const LAST: Put = [1, 3, 16, 2, 24];
+
 for (const [what, kind, puts, small] of [
-  ['the words of a heading', 'heading', [[1, 1, 7, 2, 80], [8, 1, 5, 2, 112], [13, 1, 4, 2, 24]], '1.1.8.2 1.3.6.1 7.3.2.1'],
-  ['the words of a quote', 'quote', [[1, 1, 5, 4, 120], [6, 1, 11, 4, 64], [1, 5, 16, 6, 88]], '1.1.3.2 4.1.5.2 1.3.8.3'],
-  ['the words of a day', 'schedule', [[1, 1, 7, 3, 96], [8, 1, 6, 3, 144], [14, 1, 3, 3, 64]], '1.1.8.2 1.3.6.2 7.3.2.2'],
-  ['the title of a panel', 'panel', [[1, 1, 5, 4, 120], [6, 1, 11, 4, 64], [1, 5, 16, 6, 88]], '1.1.3.2 4.1.5.2 1.3.8.3'],
-  ['the inner margin', 'text', [[1, 1, 3, 4, 40, { pad: 32 }], [4, 1, 13, 4, 152], [1, 5, 16, 5, 32]], '1.1.2.2 3.1.6.2 1.4.8.3'],
-  ['the wider letters of the typewriter font', 'text', [[1, 1, 11, 3, 152, { font: 'mono' }], [12, 1, 5, 3, 104, { font: 'mono' }], [1, 6, 16, 3, 80]], '1.1.6.2 7.1.2.2 1.5.8.2'],
-  ['two lines of a long heading, not more', 'heading', [[1, 1, 6, 1, 80, { sub: saying(32) }], [7, 1, 7, 1, 8, { sub: saying(48) }], [14, 1, 1, 1, 112], [15, 1, 2, 1, 56, { sub: saying(64) }], [1, 2, 16, 2, 24]], '1.1.4.1 5.1.4.1 1.2.3.1 4.2.5.1 1.3.8.1'],
-  ['a heading in the typewriter font', 'heading', ([[1, 1, 5, 1, 104, { sub: saying(24) }], [6, 1, 2, 1, 104, { sub: saying(48) }], [8, 1, 3, 1, 96, { sub: saying(64) }], [11, 1, 6, 1, 40, { sub: saying(32) }], [1, 2, 16, 2, 24]] as Put[]).map(([col, row, w, h, letters, over]) => [col, row, w, h, letters, { ...over, font: 'mono' }]), '1.1.3.1 4.1.5.1 1.2.5.1 6.2.3.1 1.3.8.1']
+  ['the words of a heading', 'heading', [[1, 1, 7, 1, 56, WRAPS], [8, 1, 6, 1, 144, WRAPS], [14, 1, 3, 1, 56, WRAPS], LAST], '1.1.8.1 1.2.5.1 6.2.3.1 1.3.8.1'],
+  ['the words of a quote', 'quote', [[1, 1, 11, 2, 120], [12, 1, 5, 2, 144], LAST], '1.1.6.2 7.1.2.2 1.3.8.1'],
+  ['the words of a day', 'schedule', [[1, 1, 11, 2, 56], [12, 1, 5, 2, 144], LAST], '1.1.5.2 6.1.3.2 1.3.8.1'],
+  ['the title of a panel', 'panel', [[1, 1, 3, 2, 80], [4, 1, 13, 2, 144], LAST], '1.1.2.2 3.1.6.2 1.3.8.1'],
+  ['the inner margin', 'text', [[1, 1, 11, 2, 80, { pad: 32 }], [12, 1, 5, 2, 24, { pad: 32 }], LAST], '1.1.6.2 7.1.2.2 1.3.8.1'],
+  ['the wider letters of the typewriter font', 'text', [[1, 1, 5, 2, 40, { font: 'mono' }], [6, 1, 11, 2, 80, { font: 'mono' }], LAST], '1.1.3.2 4.1.5.2 1.3.8.1'],
+  ['two lines of a long heading, not more', 'heading', [[1, 1, 11, 4, 80, SHORT], [12, 1, 5, 4, 80, SHORT], [1, 5, 16, 2, 24]], '1.1.5.2 6.1.3.2 1.3.8.1'],
+  ['a heading in the typewriter font', 'heading', [[1, 1, 5, 1, 8, { font: 'mono', ...SHORT }], [6, 1, 5, 1, 80, { font: 'mono', ...SHORT }], [11, 1, 6, 1, 56, { font: 'mono', ...SHORT }], LAST], '1.1.8.1 1.2.5.1 6.2.3.1 1.3.8.1'],
+  ['the indent of a quote', 'quote', [[1, 1, 11, 3, 24], [12, 1, 5, 3, 56], [1, 4, 16, 2, 24]], '1.1.6.3 7.1.2.3 1.4.8.1'],
+  ['the wider letters of bold words', 'text', [[1, 1, 5, 2, 0, { md: `**${saying(120)}**` }], [6, 1, 11, 2, 0, { md: `**${saying(96)}**` }], [1, 3, 16, 2, 24]], '1.1.3.2 4.1.5.2 1.3.8.1']
 ] as [string, AboutBlock['kind'], Put[], string][])
   test(`a press counts ${what}`, () => assert.equal(boxes(regridded(wordy(kind, puts), 16, 8)), small));
 
 test('the boxes of one new row are as tall as the tallest of them', () => {
   const saved = wordy('text', [[1, 1, 9, 1, 16], [10, 1, 3, 1, 80], [13, 1, 1, 1, 72], [14, 1, 3, 1, 152]]);
-  assert.equal(boxes(regridded(saved, 16, 8)), '1.1.5.2 6.1.3.2 1.3.3.1 4.3.5.1');
+  assert.equal(boxes(regridded(saved, 16, 8)), '1.1.5.2 6.1.3.2 1.3.4.1 5.3.4.1');
 });
 
 test('of two blocks that would land on each other one moves a row down', () => {
@@ -299,8 +305,9 @@ for (const [what, h, rows, mid] of [
   ['a large text', 9, 7, { md: `{lg|${BREAD.repeat(2).slice(0, 160)}}` }],
   ['a very large text', 9, 7, { md: `{xl|${BREAD.slice(0, 120)}}` }],
   ['the largest text', 14, 10, { md: `{2xl|${BREAD.slice(0, 88)}}` }],
-  ['a text with a wide margin', 8, 7, { md: BREAD.slice(0, 120), pad: 48 }],
-  ['a text of wide letters', 8, 6, { md: 'W'.repeat(120) }],
+  ['a text with a wide margin', 8, 8, { md: BREAD.slice(0, 120), pad: 48 }],
+  ['a list with a wide margin', 5, 6, { md: '- thing one\n- thing two\n- thing three', pad: 48 }],
+  ['a text of wide letters', 8, 5, { md: 'W'.repeat(120) }],
   ['a chinese text', 8, 6, { md: HAIKU.repeat(5) }],
   ['a chinese quote', 9, 6, { md: HAIKU.repeat(4), kind: 'quote' as const }]
 ] as const)
@@ -311,6 +318,50 @@ for (const [what, h, rows, mid] of [
     assert.ok(small[1]!.h >= rows, `${small[1]!.h} rows, not ${rows}`);
     assert.equal(small[3]!.row, small[1]!.h + 1);
   });
+
+const rowsAt800 = (px: number) => Math.ceil((px + 21) / 72.4);
+const CYRILLIC = 'Я рисую небольшие комиксы о моей кошке и саде, почти каждую неделю выкладываю новый. Если хотите напечатать, напишите мне.';
+const GREEK = 'Σχεδιάζω μικρά κόμικς για τη γάτα μου και τον κήπο, και κάθε εβδομάδα ανεβάζω ένα καινούργιο εδώ.';
+const GEORGIAN = 'ჩვენ ვაცხობთ პურს სახლში და შაბათობით ვყიდით მას პატარა ბაზარში მდინარის პირას. მოდით ადრე, რადგან პური მალე იყიდება. ';
+const things = (count: number) => Array.from({ length: count }, (_, i) => `- thing number ${i}`).join('\n');
+
+for (const [what, over, two, three] of [
+  ['a list', { md: things(7) }, 313.9, 154.7],
+  ['a large text', { md: `{lg|${BREAD.repeat(2).slice(0, 160).trim()}}` }, 392.7, 222.1],
+  ['the largest text', { md: `{2xl|${BREAD.slice(0, 88).trim()}}` }, 627.9, 309.4],
+  ['a text with a margin of 32', { md: BREAD, pad: 32 }, 359.5, 154.7],
+  ['a text with a margin of 48', { md: BREAD.slice(0, 120).trim(), pad: 48 }, 518.7, 177.4],
+  ['a text in capitals', { md: BREAD.repeat(2).slice(0, 150).toUpperCase() }, 268.4, 177.4],
+  ['a typewriter text', { md: BREAD, font: 'mono' }, 266.7, 153],
+  ['a chinese text', { md: HAIKU.repeat(5) }, 359.3, 200.2],
+  ['a russian text', { md: CYRILLIC }, 245.7, 132],
+  ['a greek text', { md: GREEK }, 154.7, 86.5],
+  ['a georgian text', { md: GEORGIAN.repeat(2) }, 450.5, 268.5],
+  ['a text with no margin', { md: BREAD.repeat(4), pad: 0 }, 671.5, 398.5]
+] as [string, Partial<AboutBlock>, number, number][])
+  test(`${what} in a box made narrower gets at most one row more than browsers need for it`, () => {
+    for (const widths of [[5, 5, 6], [4, 4, 4, 4], [3, 5, 3, 5]])
+      for (let h = 1; h <= 16; h += 1) {
+        const row = rowOf(widths).map((b, i) => ({ ...b, h, pad: 12, md: 'A few words.', ...(i === 1 ? over : {}) }));
+        const now = regridded([...row, block('under', 1, h + 1, 16, 2)], 16, 8)[1]!;
+        assert.ok(now.w === 2 || now.w === 3, `${widths}: ${now.w} wide`);
+        const need = rowsAt800(now.w === 2 ? two : three);
+        assert.ok(now.h <= Math.max(Math.ceil(h / 2), need + 1), `${widths}, ${h} high: ${now.h} rows, ${need} needed`);
+      }
+  });
+
+test('a little more margin or other letters do not double the rows of a box', () => {
+  const rows = (over: Partial<AboutBlock>) =>
+    [[5, 5, 6], [3, 5, 3, 5]].map((widths) => {
+      const row = rowOf(widths).map((b, i) => ({ ...b, h: 3, pad: 12, md: 'A few words.', ...(i === 1 ? over : {}) }));
+      return regridded([...row, block('under', 1, 4, 16, 2)], 16, 8)[1]!.h;
+    });
+  const english = 'I draw a few small comics of my old cat and a garden, almost every week I post a new one. If you would like it, write to me.';
+  assert.deepEqual(rows({ md: english, pad: 25 }), rows({ md: english, pad: 24 }));
+  assert.deepEqual(rows({ md: english, pad: 0 }), rows({ md: english, pad: 1 }));
+  assert.deepEqual(rows({ md: CYRILLIC }), rows({ md: english }));
+  assert.deepEqual(rows({ md: english.replace('draw', 'drаw') }), rows({ md: english }));
+});
 
 const besideTwo = (md: string) => regridded([...rowOf([5, 5, 6]).map((b, i) => ({ ...b, h: 7, pad: 12, md: i === 1 ? md : 'A few words.' })), block('under', 1, 8, 16, 2)], 16, 8)[1]!;
 
