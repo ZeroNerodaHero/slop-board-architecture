@@ -130,7 +130,7 @@ globalThis.fetch = (async (input: string | URL | Request) => {
 
 const { QueryClientProvider } = await import('@tanstack/react-query')
 const { Provider } = await import('jotai')
-const { createElement, useLayoutEffect } = await import('react')
+const { createElement, useLayoutEffect, useState } = await import('react')
 const { flushSync } = await import('react-dom')
 const { createRoot } = await import('react-dom/client')
 const { MemoryRouter, Route, Routes, useNavigate } = await import('react-router-dom')
@@ -217,6 +217,29 @@ test('everything that asks for the phone layout hears of a turn at once', async 
   await turn(1000)
   await until(() => seen.includes('outer false'))
   assert.deepEqual(seen, ['drawn false', 'inner false', 'outer false'])
+  flushSync(() => other.unmount())
+})
+
+test('a part drawn again before a turn is told keeps the layout of the rest', async () => {
+  const other = createRoot(nodeOf('div') as unknown as Element)
+  let redraw: (n: number) => void = nothing
+  let drawn: boolean | null = null
+  const Alone = (): ReactNode => {
+    const mobile = useIsMobile()
+    const [, set] = useState(0)
+    useLayoutEffect(() => {
+      redraw = set
+      drawn = mobile
+    })
+    return null
+  }
+  await turn(1000)
+  flushSync(() => other.render(createElement(Alone)))
+  globalThis.innerWidth = 390
+  flushSync(() => redraw(1))
+  assert.equal(drawn, false)
+  await turn(390)
+  await until(() => drawn === true)
   flushSync(() => other.unmount())
 })
 

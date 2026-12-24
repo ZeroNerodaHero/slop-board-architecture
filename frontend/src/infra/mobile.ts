@@ -4,8 +4,12 @@ export const MOBILE_QUERY = '(max-width: 767.98px)';
 
 const watchers = new Set<() => void>();
 let watched: MediaQueryList | null = null;
+let told = false;
+
+const isNarrow = () => window.matchMedia(MOBILE_QUERY).matches;
 
 function tellAll() {
+  told = isNarrow();
   for (const changed of watchers) changed();
 }
 
@@ -13,6 +17,7 @@ function subscribe(changed: () => void): () => void {
   watchers.add(changed);
   if (!watched) {
     watched = window.matchMedia(MOBILE_QUERY);
+    told = watched.matches;
     watched.addEventListener('change', tellAll);
     window.addEventListener('resize', tellAll);
   }
@@ -28,7 +33,7 @@ function subscribe(changed: () => void): () => void {
 export function useIsMobile(): boolean {
   return useSyncExternalStore(
     subscribe,
-    () => window.matchMedia(MOBILE_QUERY).matches,
+    () => (watched ? told : isNarrow()),
     () => false
   );
 }
