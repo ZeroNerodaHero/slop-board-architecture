@@ -115,17 +115,29 @@ shown, whether it is sure who is here, `login-mark` and `groups-mark` (any tab),
 this tab (`onGroupEdit`, api.ts) and the room on screen. A request under way when one of these
 changes is asked again before anyone sees its answer, or dropped if the account changed.
 
-Two of these only mean the answer may be old: the live link opening again and the room on screen
-changing (`exploreDoubts`). While the sidebar has no list yet, such an answer is shown and the new one
-replaces it, so a link that keeps dropping never holds the first list back. While no list has
-landed yet, a failed ask is asked again up to 5 times (`askAgain`), and once more when you come back to
-the page or it is online again. A failed refresh of a list already shown is not.
+Two of these only mean the answer may be old: the live link opening again (`exploreDoubts`) and the
+room on screen changing (`exploreStirs`). While the sidebar has no list yet, such an answer is shown
+and the new one replaces it, so a link that keeps dropping never holds the first list back. For a room
+that changed, the list is asked for once more and that answer is taken, however often the room changes
+meanwhile, so a busy group on a slow line does not keep the sidebar asking.
 
-When the live link opens again (never on its first open), `catchUp` in `groups-atoms.ts` asks for
+An ask for either list (`loadServers`, `loadGroups`) that fails (cut, 429, 5xx) is asked again until one
+lands, first load or refresh, with the growing wait of `ask-again.ts` (30 s at most, some chance in it),
+at once when you come back to the page, and never from a hidden or signed out page. An ask without an
+answer for 10 s (`SLOW_MS`) counts as failed too: later asks no longer wait for it, but its answer is still
+taken when nothing newer has landed, and then the ask made in its place is not repeated. An ask made
+again ends after 30 s, so asks that hang do not pile up, and skips the browser's cache (`no-store`),
+where Chromium would hold it behind the hanging one for the same address for 20 s. Any other 4xx is an answer. Nothing is shown
+while it is unsure who is here. A mute or star pressed while a list is on its way stays on it, as in the
+room (`own-marks.ts`).
+
+When the live link opens again, `catchUp` in `groups-atoms.ts` asks for
 `/api/explore` and `/api/groups` once each, so a group joined, left or deleted meanwhile is right in
-the sidebar. It waits a random part of `CHECK_SPREAD_MS` (3 s) first, so pages that come back
-together after a deploy spread out. A list read since the link opened is not asked for again, a
-failed answer changes nothing on the page, and an answer for another account is dropped.
+the sidebar. The first time it opens it does so only when the lists were first asked for more than 3 s
+before (`LISTS_OLD_MS`), so a normal load asks once. It waits a random part of `CHECK_SPREAD_MS` (3 s)
+first, so pages that come back together after a deploy spread out. A list read since the link opened is
+not asked for again, a failed answer changes nothing on the page, and an answer for another account is
+dropped.
 
 Both lists follow the socket too. `left` and `banned` about me take the group out and ask again,
 `joined` about me asks again, and `deleted` only takes the group out: everyone who was in it hears
@@ -215,7 +227,9 @@ way: each ask collects what is heard until it lands and puts it on its rows (`re
 page asked for before the list was loaded anew is dropped. An answer older
 than one that already landed, or for the account before, is dropped. A first ask for the room that
 fails (cut, 429, 5xx) shows its error words and is asked again the way the lines are (below), while
-nothing else for the room is running; a 4xx is an answer and is left alone. While it is unsure who is
+nothing else for the room is running; a 4xx is an answer and is left alone. An ask for the room, first
+or refresh, without an answer for 10 s counts as failed as well, with no error words; its answer is still
+taken when it comes before a newer one. While it is unsure who is
 logged in (`viewerUnsureAtom`) nothing is asked again and an answer to a second ask is thrown away. Once the room
 is in, lines that had failed or been refused with it are asked for again. An ask for the lines that
 fails (cut,

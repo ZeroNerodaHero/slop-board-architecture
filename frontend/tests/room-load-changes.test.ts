@@ -794,7 +794,7 @@ test('one of two asks fails while the other runs: no third is made', async () =>
   void reloadRoom()
   await settle()
   await asks[1]!.fail(503)
-  await pass(30_000)
+  await pass(8_000)
   assert.equal(asks.length, 2)
   await asks[0]!.answer()
   assert.equal(shown()?.about, 'old words')
@@ -840,7 +840,7 @@ for (const [from, to] of [['ann', null], [null, 'bob'], ['ann', 'bob']] as const
     become()
     leaveRoom()
     enterRoom(server)
-    await pass(30_000)
+    await pass(8_000)
     assert.deepEqual(asks.map((ask) => ask.who), [from, to])
     await asks[1]!.answer()
     assert.equal(shown()?.about, `for ${now}`)
@@ -1262,7 +1262,7 @@ test('the middle of three refreshes fails and the oldest answers: the newest is 
   await back()
   await asks[1]!.fail(503)
   await asks[0]!.answer()
-  await pass(30_000)
+  await pass(8_000)
   assert.equal(asks.length, 3)
   await asks[2]!.answer()
   assert.equal(shown()?.about, 'new words')
@@ -1275,7 +1275,7 @@ test('no answer at all leaves the group open', async () => {
   await pass(300_000)
   assert.equal(isGone(), false)
   assert.deepEqual(names(), ['general', 'side', 'talk'])
-  assert.equal(asks.length, 1)
+  assert.ok(asks.length >= 8 && asks.length <= 18, `${asks.length} asks in five minutes`)
 })
 
 test('an open group whose every ask fails stays open and is asked for less and less often', async () => {
@@ -1451,7 +1451,7 @@ for (const [from, to] of [['ann', null], [null, 'bob'], ['ann', 'bob']] as const
     await asks[0]!.fail(503)
     const { seen, off } = watched()
     await turnOver()
-    await pass(60_000)
+    await pass(8_000)
     assert.deepEqual(asks.map((ask) => ask.who), [from, to])
     await asks[1]!.answer()
     off()
@@ -1488,4 +1488,123 @@ test('who is reading becomes unsure while a failed refresh waits: nothing is ask
   assert.equal(asks.length, 2)
   await asks[1]!.answer()
   assert.deepEqual(names(), ['general', 'side', 'talk'])
+})
+
+const SLOW_MS = 10_000
+async function hangs(first: 'the first load' | 'a refresh') {
+  await (first === 'the first load' ? arrive(true) : openThenAsk())
+  truth = { ...truth, about: 'newer words' }
+  return asks[0]!
+}
+for (const first of ['the first load', 'a refresh'] as const) {
+  test(`${first} never gets an answer: asked again, and the group shows`, async () => {
+    await hangs(first)
+    await pass(SLOW_MS + 1_000)
+    assert.equal(asks.length, 2)
+    await asks[1]!.answer()
+    assert.equal(shown()?.about, 'newer words')
+    assert.deepEqual(texts(), ['line one'])
+    await pass(120_000)
+    assert.equal(asks.length, 2)
+  })
+
+  test(`${first} answers late, after the second ask went out: it shows and nothing more is asked`, async () => {
+    const old = await hangs(first)
+    await pass(SLOW_MS + 1_000)
+    await tell({ what: 'joined', who: 'dan', avatar: null, joined: 9, members: 4 })
+    await old.answer()
+    assert.deepEqual([shown()?.about, people()?.includes('dan')], ['old words', true])
+    await pass(120_000)
+    assert.equal(asks.length, 2)
+    await asks[1]!.answer()
+    assert.equal(shown()?.about, 'newer words')
+  })
+
+  test(`${first} answers after a newer one: it is dropped`, async () => {
+    const old = await hangs(first)
+    await pass(SLOW_MS + 1_000)
+    await asks[1]!.answer()
+    await old.answer()
+    assert.equal(shown()?.about, 'newer words')
+    assert.equal(asks.length, 2)
+  })
+
+  test(`${first} never gets an answer and the second ask fails: asked less and less often`, async () => {
+    await hangs(first)
+    await pass(SLOW_MS + 1_000)
+    await asks[1]!.fail(503)
+    await failFor(300_000)
+    assert.ok(asks.length >= 8 && asks.length <= 18, `${asks.length} asks in five minutes`)
+  })
+
+  test(`${first} never gets an answer and the reader leaves: nothing more is asked`, async () => {
+    await hangs(first)
+    await pass(SLOW_MS / 2)
+    leaveRoom()
+    await pass(120_000)
+    assert.equal(asks.length, 1)
+  })
+
+  test(`${first} never gets an answer in a hidden page: asked again only when it is looked at`, async () => {
+    await hangs(first)
+    page.visibilityState = 'hidden'
+    await pass(120_000)
+    assert.equal(asks.length, 1)
+    page.visibilityState = 'visible'
+    page.dispatchEvent(new Event('visibilitychange'))
+    await pass(3_000)
+    assert.equal(asks.length, 2)
+  })
+
+  for (const [from, to] of [['ann', null], ['ann', 'bob']] as const)
+    for (const how of ['answers', 'fails'] as const)
+      test(`${from} becomes ${to ?? 'a guest'} after ${first} hung, and the new ask ${how}: nobody sees the other's answer`, async () => {
+        seenBy = mineOf
+        await hangs(first)
+        await pass(SLOW_MS + 1_000)
+        const before = [...asks]
+        account = to
+        store.set(meAtom, to)
+        const seen: string[] = []
+        const off = store.sub(roomAtom, () => seen.push(shown()?.about ?? ''))
+        leaveRoom()
+        enterRoom(server)
+        await settle()
+        const next = asks.at(-1)!
+        if (how === 'answers') await next.answer()
+        else await next.fail(503)
+        for (const ask of before) await ask.answer()
+        off()
+        assert.deepEqual(asks.map((ask) => ask.who), ['ann', 'ann', to])
+        assert.equal(seen.includes('for ann'), false)
+        assert.equal(shown()?.about, how === 'answers' ? `for ${to ?? 'a guest'}` : undefined)
+      })
+}
+
+test('the link comes back after the first load hung, then its answer lands late: one newer answer stays', async () => {
+  const old = await hangs('the first load')
+  await pass(SLOW_MS + 20)
+  await back()
+  await pass(3_000)
+  assert.equal(asks.length, 2)
+  await old.answer()
+  assert.equal(shown()?.about, 'old words')
+  await asks[1]!.fail(503)
+  await pass(3_000)
+  assert.equal(asks.length, 3)
+  await asks[2]!.answer()
+  assert.equal(shown()?.about, 'newer words')
+  await pass(120_000)
+  assert.equal(asks.length, 3)
+})
+
+test('who is reading becomes unsure after the first load hung: its late answer is not shown', async () => {
+  const old = await hangs('the first load')
+  await pass(SLOW_MS + 1_000)
+  store.set(viewerUnsureAtom, true)
+  await old.answer()
+  assert.equal(shown(), null)
+  store.set(viewerUnsureAtom, false)
+  await asks[1]!.answer()
+  assert.equal(shown()?.about, 'newer words')
 })

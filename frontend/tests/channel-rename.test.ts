@@ -45,7 +45,7 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
   asked.push(`${init?.method ?? 'GET'} ${path}`)
   const body = path.startsWith('/api/groups/club?') ? club
     : path === '/api/notifications' ? { settings: SETTINGS, items: items[who] ?? [] }
-    : path === '/api/dms' ? []
+    : path === '/api/dms' || path === '/api/groups' ? []
     : path === '/api/explore' ? { yours, discover: [] }
     : path.startsWith('/api/groups/club/messages') ? pages
     : path.includes('/search?') ? { lines: Object.entries(pages).flatMap(([where, lines]) => lines.map((one) => ({ ...one, channel: where }))) }

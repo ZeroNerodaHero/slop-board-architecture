@@ -1,6 +1,7 @@
 import { mayRecover, refusedForMs } from '@/infra/atoms/auth-atoms';
 import { retryDelay } from '@/infra/rt/wire';
 
+export const SLOW_MS = 10_000;
 const RETURN_GAP_MS = 2_000;
 const MISSES_ON_RETURN = 3;
 const RETURNS = ['online', 'focus', 'pageshow'];

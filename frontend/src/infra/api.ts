@@ -605,6 +605,8 @@ export interface DraftTurn {
 }
 
 const LINES_WAIT_MS = 30_000;
+const AGAIN_WAIT_MS = 30_000;
+const askedAgain = (again: boolean): RequestOptions => (again ? { report: false, timeoutMs: AGAIN_WAIT_MS, cache: 'no-store' } : {});
 const TIMED_OUT = ['TimeoutError', 'AbortError'];
 
 export interface LinesWait {
@@ -838,7 +840,7 @@ export const api = {
   oauthSignup: (name: string, turnstile_token?: string) => request<{ id: string; name: string }>('POST', '/api/oauth/signup', { name, turnstile_token }),
   oauthHandoff: (code: string, state: string) => request<{ next: 'done' | 'pick'; provider?: OAuthProvider }>('POST', '/api/oauth/handoff', { code, state }),
   rename: (name: string, password: string) => request<{ id: string; name: string; renamed_at: string }>('POST', '/api/name', { name, password }),
-  groups: () => request<Group[]>('GET', '/api/groups').then(learnedAll),
+  groups: (again = false) => request<Group[]>('GET', '/api/groups', undefined, askedAgain(again)).then(learnedAll),
   createGroup: (group: NewGroup, key: string) => request<Group>('POST', '/api/groups', group, keyed(key)).finally(tellGroupsChanged),
   joinGroup: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/join`).finally(tellGroupsChanged),
   askPastIpBan: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/ip-appeal`).finally(tellGroupsChanged),
@@ -849,9 +851,10 @@ export const api = {
   unfavoriteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}/favorite`),
   deleteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}`).finally(tellGroupsChanged),
   group: (name: string, roster?: number, again = false) =>
-    request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`, undefined, { tellsTime: true, report: !again }).then(
-      learnedOne
-    ),
+    request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`, undefined, {
+      tellsTime: true,
+      ...askedAgain(again)
+    }).then(learnedOne),
   groupMessages: async (name: string, limit?: number, again = false, wanted?: () => boolean, seen?: GroupLines): Promise<GroupLines> => {
     let same = false;
     let tag: string | null = null;
@@ -866,7 +869,7 @@ export const api = {
     );
     return seen && same ? seen : { pages, tag };
   },
-  explore: (again = false) => request<Explore>('GET', '/api/explore', undefined, { report: !again }).then(learnedExplore),
+  explore: (again = false) => request<Explore>('GET', '/api/explore', undefined, askedAgain(again)).then(learnedExplore),
   trendingGroups: () => request<Trending>('GET', '/api/groups/trending'),
   createChannel: (server: string, name: string, about = '', kind: ChannelKind = 'text') =>
     request<Channel>('POST', `/api/groups/${encodeURIComponent(server)}/channels`, { name, about, kind }),

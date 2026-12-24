@@ -21,6 +21,7 @@ Object.assign(globalThis, {
   fetch: (url: string) => {
     const path = new URL(url, page.location.href).pathname;
     asked.push(path);
+    if (path === '/api/explore') return Promise.resolve(json({ yours: [], discover: [] }));
     if (path !== '/api/groups/trending') return Promise.resolve(json(path === '/api/groups' ? [] : {}));
     const waiting = held;
     if (waiting) return new Promise<Response>((reply) => waiting.push(reply));
