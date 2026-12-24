@@ -323,7 +323,7 @@ export function UserPanel() {
         covered={chatting && sheetUp}
         onOpenChange={(to) => store.set(friendsOpenAtom, to)}
         label="your account"
-        className="w-full border-l-0"
+        strip
       >
         {(shown) => <PhoneAccount shown={shown} me={me} page={myPage} avatar={avatar} onClose={closeFriends} />}
       </SwipeDrawer>

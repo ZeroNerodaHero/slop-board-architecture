@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import ts from 'typescript';
+
+registerHooks({
+  load(url, context, next) {
+    if (!url.endsWith('.tsx')) return next(url, context);
+    const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext };
+    return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8').replace("import { createPortal } from 'react-dom';", 'const createPortal = (what: unknown) => what;'), { compilerOptions }).outputText, shortCircuit: true };
+  }
+});
+await import('./alias.ts');
+Object.assign(globalThis, { document: { body: null } });
+
+const { createElement } = await import('react');
+const { renderToStaticMarkup } = await import('react-dom/server');
+const { SwipeDrawer } = await import('../src/shared-components/SwipeDrawer.tsx');
+
+const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
+const draw = (given: { strip?: boolean; open?: boolean }) => {
+  const props = { side: 'right' as const, open: true, onOpenChange: () => undefined, label: 'you', children: () => 'inside', ...given };
+  return renderToStaticMarkup(createElement(SwipeDrawer, props));
+};
+
+test('a drawer with a strip leaves 5% of the page, at least 16px, blurred and not dimmed', () => {
+  const html = draw({ strip: true });
+  assert.match(html, /w-\[calc\(100%-max\(16px,5vw\)\)\]/);
+  assert.match(html, /<div aria-hidden="true" data-drawer-strip="" class="pointer-events-none [^"]*w-\[max\(16px,5vw\)\] backdrop-blur-\[3px\] right-\[calc\(100%\+1px\)\]"/);
+  assert.match(html, /background-color:rgb\(0 0 0 \/ 0\)/);
+});
+
+test('a closed drawer with a strip is off the screen with its strip', () => {
+  assert.match(draw({ strip: true, open: false }), /transform:translateX\(calc\(100% \+ 1 \* max\(16px, 5vw\)\)\)/);
+});
+
+test('a drawer without a strip looks as it always did', () => {
+  const html = draw({});
+  assert.match(html, /class="absolute inset-y-0 flex flex-col [^"]* w-\[90%\] right-0 border-l /);
+  assert.match(html, /background-color:rgb\(0 0 0 \/ 0\.6\)/);
+  assert.match(html, /transform:translateX\(0%\)/);
+  assert.doesNotMatch(html, /data-drawer-strip|backdrop-blur/);
+});
+
+test('only the account page has the strip, and it has a back arrow and no x', () => {
+  assert.match(read('shared-components/UserPanel.tsx'), /<SwipeDrawer\s+id="user-drawer"[\s\S]*?\sstrip\s+>/);
+  assert.match(read('app/explore/ServerRoom.tsx'), /<SwipeDrawer id="group-drawer" side="right" open=\{drawer\} onOpenChange=\{setDrawer\} label=\{[^}]*\}[^}]*\}>/);
+  const account = read('shared-components/PhoneAccount.tsx');
+  assert.match(account, /id="user-drawer-back"/);
+  assert.doesNotMatch(account, /user-drawer-close|RiCloseLine/);
+});
