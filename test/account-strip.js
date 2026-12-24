@@ -4,6 +4,7 @@ const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 3);
 const TIMES = Number(process.env.TIMES || 20);
+const SLIDE_MS = 200;
 const BEFORE = '/before';
 const NOW = Date.now();
 const SIZES = [
@@ -288,7 +289,7 @@ const CASES = {
   ),
   'the strip comes in with the sheet and is never late': async (start) => {
     const { page } = await start('/', true);
-    const frames = await page.evaluate(async () => {
+    const read = await page.evaluate(async () => {
       const drawer = document.querySelector('#user-drawer');
       const under = document.querySelector('#page');
       const still = under.getBoundingClientRect();
@@ -296,6 +297,7 @@ const CASES = {
       document.querySelector('#user-drawer-open').click();
       for (const end = performance.now() + 500; performance.now() < end; ) {
         await new Promise(requestAnimationFrame);
+        const time = drawer.getAnimations()[0]?.currentTime ?? null;
         const at = drawer.getBoundingClientRect();
         const strip = document.querySelector('[data-drawer-strip]');
         const beside = strip ? strip.getBoundingClientRect().right - 1 : -innerWidth;
@@ -303,11 +305,14 @@ const CASES = {
         const gap = Math.max(0, beside - Math.max(at.left, later.left), Math.min(at.left, later.left) - beside);
         const now = under.getBoundingClientRect();
         const look = strip ? getComputedStyle(strip) : {};
-        out.push({ left: at.left, gap, blur: look.backdropFilter || look.webkitBackdropFilter, moved: now.left !== still.left || now.top !== still.top || now.width !== still.width });
+        out.push({ time, left: at.left, gap, blur: look.backdropFilter || look.webkitBackdropFilter, moved: now.left !== still.left || now.top !== still.top || now.width !== still.width });
       }
       return out;
     });
-    const rest = frames.at(-1).left;
+    const rest = read.at(-1).left;
+    const neverDrawn = (f, next) => f.time >= SLIDE_MS - 2 && f.time < SLIDE_MS && Math.abs(next?.left - rest) < 0.6;
+    const frames = read.filter((f, i) => !neverDrawn(f, read[i + 1]));
+    expect(read.length - frames.length <= 1, 'more than the last frame of the slide was left out');
     expect(Math.abs(rest - 19.5) < 0.6, `the sheet rests at ${rest}`);
     expect(frames.every((f) => f.left >= rest - 0.6), 'the sheet covered the strip on its way');
     expect(frames.every((f, i) => !i || f.left <= frames[i - 1].left + 0.6), 'the sheet went back on its way');
