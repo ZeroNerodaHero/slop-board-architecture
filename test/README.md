@@ -134,6 +134,12 @@ cd test && npm install && node account-notifications.js
 
 `new-posts.js` is not in the default suite and needs no server stack: it loads the home page from `frontend/` (`BASE_URL`, default http://localhost:5173) with a mocked api and live socket in chromium and webkit, and checks that new posts shows 8 rows while loading, at first and after a live post, that nothing moves when posts arrive, that scrolling the list reaches every older post once, that a live post leaves the older rows being read in place, that the list rests on whole rows, and that 3 posts do not scroll.
 
+`profile-bio-font.js` is not in the default suite and needs no server stack: it loads `/profile/fo3` from `frontend/` (`BASE_URL`, default http://localhost:5173, best a production build) with a mocked api in chromium and webkit (`ENGINE` for one of them) as a phone and holds the font back. it checks that a bio that fits once the font is there loses the button that opens it, that a longer one keeps it, and that a bio that fits has none when the font is there from the start. it needs a mac: the first bio is cut in the mac's own font and fits in the site's:
+
+```
+cd test && npm install && node profile-bio-font.js
+```
+
 `profile-grid.js` is not in the default suite and needs no server stack: it loads `/profile/billy` from a vite dev server of `frontend/` (`BASE_URL`, default http://localhost:5173) with a mocked api and a page of a heading, a picture, two text blocks and a links block. on desktop and at 390px it checks that a visitor sees the grid read only (the links block with its link) and no edit controls, that 390px stacks the blocks in one full-width column top to bottom while desktop keeps the grid, that the owner's `edit about` opens the editor with every block, offers text and image, and saves a draft after adding one, and that the owner edits links in settings, profile, links (the list asks before leaving, a save puts the document, a cancelled edit keeps the list). `SHOTS=<dir>` saves a screenshot of each view and edit.
 
 `edge/restore-steps-test.sh` takes the picture restore out of `docs/edge.md` and runs it as written against a fake node: the archive is checked before the node is asked anything, the storage is stopped and what it held moved aside before the unpack, and a failed part ends it there. With docker it runs the same steps against a real storage of its own, with pictures in both buckets. The first part needs no docker; in CI both run.
