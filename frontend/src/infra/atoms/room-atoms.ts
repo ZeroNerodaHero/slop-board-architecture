@@ -85,7 +85,10 @@ export function enterRoom(server: string): void {
   linesAgain.stop();
   lastRename = '';
   chatHold?.();
-  chatHold = serverChat(server).join();
+  const chat = serverChat(server);
+  chat.mayRead(true);
+  chatHold = chat.join();
+  chat.awaitPutAway();
   store.set(roomAtom, null);
   store.set(roomErrorAtom, '');
   store.set(roomGoneAtom, false);
@@ -293,6 +296,10 @@ function pickUpLines(server: string): void {
   void loadLines();
 }
 
+function startClean(room: GroupRoom): void {
+  findServerChat(room.name)?.keepOnly(reads(room) ? (room.channels ?? []).map((c) => c.name) : []);
+}
+
 function putLinesAway(room: GroupRoom): void {
   const chat = findServerChat(room.name);
   for (const c of room.channels ?? []) if (!isVoice(c)) chat?.emptyChannel(c.name, c.uid);
@@ -385,6 +392,8 @@ async function loadRoom(carried: GroupChange[] = []): Promise<void> {
     const again = (joined || opened) && !room.shield;
     const closed = before?.name === server && reads(before) && !reads(room) && !room.shield;
     if (again) awaitLines(room);
+    if (before?.name !== server) startClean(room);
+    findServerChat(server)?.mayRead(reads(room));
     store.set(roomAtom, room);
     store.set(roomErrorAtom, '');
     if (before?.name === server && nameReused(before, room)) store.set(roomGoneAtom, false);
@@ -593,6 +602,7 @@ function apply(change: GroupChange): void {
   if (opens) awaitLines(room);
   if (next !== room) store.set(roomAtom, next);
   const chat = findServerChat(room.name);
+  chat?.mayRead(reads(next));
   switch (change.what) {
     case 'banned':
       if (change.who !== me) tellModLists({ what: 'banned', who: change.who, reason: change.reason });
