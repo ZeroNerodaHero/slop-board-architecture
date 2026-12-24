@@ -17,7 +17,7 @@ import type { FeedPost } from '@/contracts/model'
 import { loadOptions, comesBack, useFirstLoad } from '@/infra/first-load'
 import { useReducedMotion } from '@/infra/mobile'
 import { olderThan } from '@/infra/tab-return'
-import { Button, buttonClassName } from '@/shared-components/Button'
+import { Button } from '@/shared-components/Button'
 import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -170,6 +170,8 @@ export function useSiteNews() {
 }
 
 const PANE = 'flex min-w-0 flex-col justify-between'
+const NEWS_LINK =
+  'outline-none hover:border-textPrimary focus-visible:border-textPrimary bubble:hover:bg-secondaryStroke bubble:focus-visible:bg-secondaryStroke'
 
 export function SiteNews() {
   const { posts: headlines, loading, failed, retrying, retry } = useSiteNews()
@@ -177,12 +179,9 @@ export function SiteNews() {
   return (
     <div className="grid shrink-0 gap-6 md:grid-cols-[minmax(0,4fr)_minmax(0,7fr)]">
       <section aria-labelledby="home-news-title" data-title="site news" className={PANE}>
-        <h2 className="flex min-h-9 items-center justify-between gap-2">
-          <span id="home-news-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
+        <h2 className="flex min-h-9 items-center">
+          <Link id="home-news-title" to="/news" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm', NEWS_LINK)}>
             site news
-          </span>
-          <Link id="home-news-all" to="/news" className={buttonClassName('secondary', 'shrink-0', 'sm')}>
-            all news
           </Link>
         </h2>
         <div className={TABLE}>

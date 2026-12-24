@@ -123,6 +123,13 @@ test('the phone header finds home sections at any depth', () => {
   assert.match(feed, /aria-labelledby="new-title" data-title="new posts"/);
 });
 
+test('the site news heading is the link to every news post', () => {
+  const feed = read('app/home/boards-feed.tsx');
+  assert.match(feed, /<h2 className="flex min-h-9 items-center">\s*<Link id="home-news-title" to="\/news" className=\{cn\(SECTION_TITLE, OFFLINE_LINE, 'text-sm', NEWS_LINK\)\}>\s*site news\s*<\/Link>\s*<\/h2>/);
+  assert.match(feed, /const NEWS_LINK =\s*'[^']*hover:border-textPrimary focus-visible:border-textPrimary/);
+  assert.doesNotMatch(feed, /all news|home-news-all/);
+});
+
 test('a fitted desktop page leaves room for the update banner', () => {
   assert.match(frame, /md:h-\[calc\(100dvh-var\(--banner-h,0px\)\)\] md:max-h-\[calc\(100dvh-var\(--banner-h,0px\)\)\]/);
   assert.doesNotMatch(frame, /md:h-dvh|md:max-h-dvh/);
