@@ -1963,6 +1963,11 @@ mod tests {
     }
 
     #[test]
+    fn the_optional_parts_of_health_leave_room_in_the_probe_limit() {
+        assert!(crate::HEALTH_PART + Duration::from_millis(400) <= PROBE_TIMEOUT);
+    }
+
+    #[test]
     fn healthy_nodes_go_before_the_hub_by_priority() {
         let mut reg = vec![node("slow", "10.66.0.2", true), node("beefy", "10.66.0.3", true), node("spare", "10.66.0.4", true)];
         reg[0].priority = 20;

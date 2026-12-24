@@ -316,6 +316,7 @@ struct BioBody {
 }
 
 pub(crate) const OPTIONAL_PROBE: Duration = Duration::from_millis(1500);
+pub(crate) const HEALTH_PART: Duration = Duration::from_millis(1000);
 
 async fn health(State(s): State<AppState>) -> Response {
     let (deploy, redis, debug_db, errors_dropped, s3_ok, emotes, pages) = tokio::join!(
@@ -323,13 +324,13 @@ async fn health(State(s): State<AppState>) -> Response {
         async { redis::cmd("PING").query_async::<String>(&mut s.redis.clone()).await.is_ok() },
         async {
             match &s.debug {
-                Some(db) => tokio::time::timeout(OPTIONAL_PROBE, sqlx::query("SELECT 1").execute(db)).await.is_ok_and(|r| r.is_ok()),
+                Some(db) => tokio::time::timeout(HEALTH_PART, sqlx::query("SELECT 1").execute(db)).await.is_ok_and(|r| r.is_ok()),
                 None => false,
             }
         },
-        debug::dropped(&s),
+        async { tokio::time::timeout(HEALTH_PART, debug::dropped(&s)).await.unwrap_or(0) },
         s3::ready(&s.s3),
-        async { tokio::time::timeout(OPTIONAL_PROBE, emotes::total(&s.db)).await.ok().flatten() },
+        async { tokio::time::timeout(HEALTH_PART, emotes::total(&s.db)).await.ok().flatten() },
         release::pages_published(),
     );
     let postgres = deploy.is_ok();
@@ -847,6 +848,37 @@ mod tests {
         }
         let bad = new_name_ok("Bad Name").expect_err("not a name");
         assert_eq!(bad.1, ApiError::bad_name().1);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_emote_count_in_health_ends_within_its_own_limit() {
+        let shared = crate::auth::tests::test_db().await;
+        let own = format!("health_{}", &crate::github_gate::random_hex()[..16]);
+        sqlx::query(&format!("CREATE DATABASE {own}")).execute(&shared).await.unwrap();
+        let at = env::var("TEST_DATABASE_URL").unwrap().parse::<PgConnectOptions>().unwrap().database(&own);
+        let pool = db_pool::options().max_connections(2).connect_with(at.clone()).await.unwrap();
+        schema::ensure(&pool).await.unwrap();
+        let s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let other = db_pool::options().max_connections(1).connect_with(at).await.unwrap();
+        let mut held = other.begin().await.unwrap();
+        sqlx::query("LOCK TABLE group_emotes").execute(&mut *held).await.unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            let asked = Instant::now();
+            let answer = health(State(s.clone())).await;
+            let took = asked.elapsed();
+            let body: Value = serde_json::from_slice(&axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap()).unwrap();
+            seen.push((body["postgres"].clone(), body["emotes"].clone(), took < Duration::from_millis(1300), took));
+        }
+        let running: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state = 'active' AND query LIKE '%FROM group_emotes'").fetch_one(&mut *held).await.unwrap();
+        held.rollback().await.unwrap();
+        let after = emotes::total(&pool).await;
+        pool.close().await;
+        other.close().await;
+        sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
+        assert!(seen.iter().all(|(postgres, emotes, soon, _)| *postgres == json!(true) && emotes.is_null() && *soon), "{seen:?}");
+        assert_eq!((running, after), (0, Some(0)));
     }
 
     async fn broken<T: serde::de::DeserializeOwned>() -> JsonRejection {

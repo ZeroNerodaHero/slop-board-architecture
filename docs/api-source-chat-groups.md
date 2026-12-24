@@ -1373,8 +1373,10 @@ everything else, not axum's plain-text page.
 
 `pub`: A name from the path.
 
-`pub`: The optional dependencies (debug db, the bucket, the emote count) get this long in /api/health,
-so a sick one cannot push the answer past docker's 3s healthcheck.
+`const OPTIONAL_PROBE`: How long the container's `/health` waits for redis, and a start for a real bucket.
+
+`const HEALTH_PART`: The debug db, the dropped reports and the emote count get this long in /api/health,
+less than fleet's 1.5s for a whole answer. The bucket has its own limit (s3.rs `HEALTH_PROBE`).
 
 `async fn health`: 200 when postgres and redis answer, 503 otherwise. The rest of the body is for
 a monitor: the release deployed (`version`, release.rs) and when, the bucket reachable,
