@@ -1,4 +1,5 @@
 import { type AboutBlock, across, biggest, hMax, NEAREST, rescaled, type Round, type Rows, rowsMax, sizeIn } from './about-blocks.ts';
+import { FULL_WIDTH, NEVER_FIRST } from './about-letters.ts';
 
 export type Taller = ReadonlyMap<string, number>;
 
@@ -110,8 +111,6 @@ const PARTS_GAP_PX = 6;
 const MOST_SIZE = 8;
 const BREAKS = /\r\n|[\r\n]/;
 const DRAWN_BREAKS = /\r\n|[\r\n\u2028\u2029]/;
-const FULL_WIDTH = /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\u{1f000}-\u{3ffff}]/u;
-const NEVER_FIRST = /[\u3001\u3002\u300d\u300f\u30fc\uff01\uff09\uff0c\uff1f]/;
 const BIGGER = 1.15;
 
 const lettersOf = (letter: string, mono: boolean, capitals: boolean) => {
