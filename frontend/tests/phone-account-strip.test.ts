@@ -39,9 +39,15 @@ const HEADING = 34
 const SCREEN = 700
 let size = 1
 let turned = false
+let late = false
+let notch = 0
+let wide = 0
+let banner = 0
+let groupTall = 0
+let hiddenRows = 0
 let keyboard = 0
 let strip = 0
-let viewed = nothing
+let viewers: (() => void)[] = []
 let watchers: Watcher[] = []
 let box: FakeElement
 
@@ -52,9 +58,12 @@ const find = (id: string) => {
 }
 const finding = () => box.all().some((node) => 'data-finding' in node.attributes)
 const tools = () => 56 * size + 1
-const room = () => (turned ? 360 : SCREEN) - BAR - keyboard - strip - (finding() ? 0 : tools())
-const above = () => (finding() ? 60 : 280) * size
-const tall = (node: FakeElement) => ('aria-expanded' in node.attributes ? HEADING : 48) * size
+const bar = () => BAR + (turned ? 0 : notch)
+const screen = () => (turned ? 360 : SCREEN)
+const written = () => (late ? SCREEN : screen()) - keyboard
+const room = () => written() - bar() - strip - (finding() ? 0 : tools())
+const above = () => (finding() ? 60 : 280) * size + banner
+const tall = (node: FakeElement) => ('aria-expanded' in node.attributes ? HEADING : 48 + (node.attributes.id?.startsWith('group-') ? groupTall : 0)) * size
 const rows = () => box.all().find((node) => node.attributes.id === 'friends')?.children ?? []
 const listed = () => rows().reduce((sum, node) => sum + tall(node), 0)
 const minHeight = () => {
@@ -62,12 +71,23 @@ const minHeight = () => {
   return parseFloat(style?.minHeight || '0')
 }
 
+const sizeOf = (part: FakeElement) => String(part.attributes.id === 'account-page' ? [part.clientWidth, room()] : part.attributes.id === 'friends' ? listed() : above())
+
 class Watcher {
   tell: () => void
   constructor(tell: () => void) {
     this.tell = tell
   }
-  observe = () => void (watchers.includes(this) || watchers.push(this))
+  seen = new Map<FakeElement, string>()
+  observe = (part: FakeElement) => {
+    this.seen.set(part, sizeOf(part))
+    if (!watchers.includes(this)) watchers.push(this)
+  }
+  check = () => {
+    const changed = [...this.seen].filter(([part, was]) => was !== sizeOf(part))
+    for (const [part] of changed) this.seen.set(part, sizeOf(part))
+    if (changed.length) this.tell()
+  }
   disconnect = () => void (watchers = watchers.filter((other) => other !== this))
 }
 
@@ -75,7 +95,7 @@ class FakeElement {
   [key: string]: unknown
   nodeType = 1
   namespaceURI = 'http://www.w3.org/1999/xhtml'
-  style = { setProperty: nothing, removeProperty: nothing, getPropertyValue: () => `${SCREEN - keyboard}px` }
+  style = { setProperty: nothing, removeProperty: nothing, getPropertyValue: () => `${written()}px` }
   textContent = ''
   children: FakeElement[] = []
   parentElement: FakeElement | null = null
@@ -96,11 +116,14 @@ class FakeElement {
     this.scrolled = to
     this.scrolled = this.scrollTop
   }
+  get id() {
+    return this.attributes.id ?? ''
+  }
   get lastElementChild() {
     return this.children.at(-1)
   }
   get clientWidth() {
-    return turned ? SCREEN : 360
+    return (turned ? SCREEN : 360) + wide
   }
   get props() {
     return this[Object.keys(this).find((key) => key.startsWith('__reactProps$')) ?? ''] as Record<string, (e: unknown) => void>
@@ -113,10 +136,10 @@ class FakeElement {
   focus = nothing
   blur = nothing
   closest = (what: string) => (what === '[data-finding]' ? finding() : rows().includes(this)) ? this : null
-  querySelectorAll = () => rows().filter((node) => !('aria-expanded' in node.attributes))
+  querySelectorAll = () => [...rows().filter((node) => !('aria-expanded' in node.attributes)), ...Array.from({ length: hiddenRows }, () => this)]
   getBoundingClientRect = () => {
-    if (this.attributes.id === 'account-page') return { top: BAR, bottom: BAR + room() }
-    const start = BAR + above() - find('account-page').scrollTop
+    if (this.attributes.id === 'account-page') return { top: bar(), bottom: bar() + room() }
+    const start = bar() + above() - find('account-page').scrollTop
     const at = rows().indexOf(this)
     if (at < 0) {
       assert.ok(this === find('friends') || this.children.includes(find('friends')))
@@ -157,20 +180,20 @@ const globals: Record<string, unknown> = {
   HTMLElement: FakeElement,
   HTMLIFrameElement: class {},
   ResizeObserver: Watcher,
-  innerHeight: SCREEN,
   visualViewport: {
     scale: 1,
     get height() {
-      return SCREEN - keyboard
+      return screen() - keyboard
     },
-    addEventListener: (_: string, tell: () => void) => void (viewed = tell),
-    removeEventListener: () => void (viewed = nothing)
+    addEventListener: (_: string, tell: () => void) => void viewers.push(tell),
+    removeEventListener: (_: string, tell: () => void) => void (viewers = viewers.filter((other) => other !== tell))
   },
   addEventListener: nothing,
   dispatchEvent: nothing,
   removeEventListener: nothing
 }
 for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true, writable: true })
+Object.defineProperty(globalThis, 'innerHeight', { get: screen, configurable: true })
 startClock()
 const view = window.visualViewport
 performance.now = () => Date.now()
@@ -194,9 +217,10 @@ afterEach(() => leave())
 
 async function search(friends: number, scale = 1, groups = 0) {
   size = scale
-  turned = false
-  keyboard = 0
-  strip = 0
+  turned = late = false
+  notch = 0
+  keyboard = strip = wide = banner = groupTall = hiddenRows = 0
+  page.activeElement = null
   Object.assign(globalThis, { friendCount: friends, groupCount: groups })
   setSidebarFolded('friends', false)
   setSidebarFolded('groups', false)
@@ -225,6 +249,7 @@ async function tap(id: string) {
   assert.ok(!finding())
 }
 
+const body = () => find('account-page')
 const spot = (id: string) => find(id).getBoundingClientRect()
 const bottom = () => spot('account-page').bottom
 
@@ -286,8 +311,14 @@ test('a heading tapped on a short list stays under the finger, and the height he
 
 async function change(what: () => void) {
   what()
-  for (const watcher of watchers) watcher.tell()
+  for (const watcher of watchers) watcher.check()
   await pass(20)
+}
+
+function resized(what: () => void) {
+  what()
+  for (const tell of viewers) tell()
+  if (body().scrollTop !== body().scrolled) body().props.onScroll!({})
 }
 
 async function held() {
@@ -298,9 +329,8 @@ async function held() {
   assert.ok(minHeight() > listed())
 }
 
-function letGo() {
-  assert.equal(minHeight(), 0)
-  assert.equal(watchers.length, 0)
+function letGo(why = 'the page can be scrolled into blank space') {
+  assert.equal(minHeight(), 0, why)
   const account = find('account-page')
   account.scrollTop = 1e6
   assert.equal(account.scrollTop, Math.max(0, above() + listed() - room()))
@@ -329,6 +359,169 @@ test('a phone turned sideways lets the held height go at once, and turned back i
   letGo()
   await change(() => (turned = false))
   letGo()
+})
+
+test('a phone turned sideways keeps the folded heading on the screen, at the place it was tapped', async () => {
+  await held()
+  const was = spot('fold').top
+  resized(() => (turned = late = true))
+  assert.ok(minHeight() > 0, 'the page is cut to its upright end while it still has its upright height')
+  await change(() => (late = false))
+  assert.equal(spot('fold').top, was, 'the folded heading is not where it was tapped')
+  letGo()
+})
+
+test('a heading folded low on the screen comes up to the bottom edge when the phone turns', async () => {
+  await search(30, 1, 40)
+  body().scrollTop = 1100
+  await tap('last-fold')
+  body().scrollTop = 1234
+  body().props.onScroll!({})
+  assert.ok(spot('last-fold').top > 360)
+  resized(() => (turned = late = true))
+  await change(() => (late = false))
+  assert.equal(spot('last-fold').bottom, bottom(), 'the folded heading is below the bottom edge')
+})
+
+test('a heading folded with the page at its top is on the screen once the phone is turned', async () => {
+  await search(3, 1, 3)
+  await tap('last-fold')
+  body().scrollTop = 0
+  body().props.onScroll!({})
+  assert.ok(spot('last-fold').top > 360)
+  await change(() => (turned = true))
+  assert.equal(spot('last-fold').bottom, bottom(), 'the folded heading is below the bottom edge')
+})
+
+test('a heading scrolled away before the phone turns does not pull the page back', async () => {
+  await search(30, 1, 40)
+  await tap('fold')
+  body().scrollTop = 900
+  body().props.onScroll!({})
+  await change(() => (turned = true))
+  assert.equal(body().scrollTop, 900, 'the page jumped back to a heading that was scrolled away')
+})
+
+test('a turn that comes in two steps still ends with the folded heading on the screen', async () => {
+  await search(30, 1, 40)
+  await tap('last-fold')
+  await change(() => (turned = true))
+  await change(() => (strip = 40))
+  assert.equal(spot('last-fold').bottom, bottom(), 'the folded heading is below the bottom edge')
+})
+
+test('a turn that changes the height first and the width after it ends the same with the page at its top', async () => {
+  await search(3, 1, 3)
+  await tap('last-fold')
+  body().scrollTop = 0
+  body().props.onScroll!({})
+  await change(() => (strip = 380))
+  await change(() => {
+    strip = 0
+    turned = true
+  })
+  assert.equal(spot('last-fold').bottom, bottom(), 'the folded heading is below the bottom edge')
+})
+
+test('a heading low on a phone with a notch is on the screen once the phone is turned', async () => {
+  await search(30, 1, 40)
+  notch = 47
+  body().scrollTop = 5000
+  await tap('last-fold')
+  body().scrollTop -= bottom() - spot('last-fold').bottom
+  body().props.onScroll!({})
+  assert.equal(spot('last-fold').bottom, bottom())
+  await change(() => (turned = true))
+  assert.equal(spot('last-fold').bottom, bottom(), 'the folded heading is below the bottom edge')
+})
+
+test('a window that gets lower leaves a page at its top there', async () => {
+  await search(3, 1, 3)
+  await tap('last-fold')
+  body().scrollTop = 0
+  body().props.onScroll!({})
+  await change(() => (strip = 200))
+  assert.equal(body().scrollTop, 0, 'the page scrolled away from its top by itself')
+})
+
+test('a keyboard that closes after the turn brings no blank space back', async () => {
+  await search(30, 1, 1)
+  keyboard = 100
+  page.activeElement = find('friends-search')
+  body().scrollTop = 40
+  find('friends-search').props.onBlur!({})
+  page.activeElement = null
+  body().props.onClickCapture!({ target: find('fold') })
+  setSidebarFolded('friends', true)
+  await pass(20)
+  keyboard = 0
+  await change(() => (turned = true))
+  assert.equal(minHeight(), 0)
+  await pass(300)
+  letGo()
+})
+
+test('a page that only gets wider lets the held height go', async () => {
+  await held()
+  await change(() => (wide = 200))
+  letGo()
+})
+
+test('a strip that comes above the list lets the held height go', async () => {
+  await held()
+  await change(() => (banner = 40))
+  letGo('a strip above the list pushes the heading down and leaves blank space to scroll into')
+})
+
+test('rows below the heading that get taller let the held height go', async () => {
+  await held()
+  await change(() => (groupTall = 4))
+  letGo()
+})
+
+test('a reload that changes only the folded list lets the held height go', async () => {
+  await held()
+  hiddenRows = 5
+  store.set(myServersAtom, [])
+  await pass(20)
+  letGo('a shorter list came back and the page still has blank space at its end')
+})
+
+test('a search box left long after the tap gives no blank space, not even until the search ends', async () => {
+  await search(30, 1, 8)
+  keyboard = 250
+  page.activeElement = find('friends-search')
+  body().scrollTop = 40
+  body().props.onClickCapture!({ target: find('fold') })
+  setSidebarFolded('friends', true)
+  await pass(1000)
+  assert.equal(watchers.length, 1)
+  page.activeElement = null
+  find('friends-search').props.onBlur!({})
+  await change(() => (keyboard = 0))
+  letGo()
+})
+
+test('the search box used again right after a tap leaves no blank space above the keyboard', async () => {
+  await search(30, 1, 2)
+  keyboard = 250
+  body().scrollTop = 40
+  find('friends-search').props.onBlur!({})
+  body().props.onClickCapture!({ target: find('fold') })
+  setSidebarFolded('friends', true)
+  await pass(20)
+  page.activeElement = find('friends-search')
+  find('friends-search').props.onFocus!({})
+  const start = spot('friends').top
+  assert.ok(start + Math.max(listed(), minHeight()) <= Math.max(start + listed(), bottom()) + 1, 'the page scrolls on into blank space behind the keyboard')
+})
+
+test('a closed account page stops listening to the screen', async () => {
+  await held()
+  assert.equal(viewers.length, 1)
+  leave()
+  await pass(20)
+  assert.equal(viewers.length, 0, 'every opening leaves one more listener and the phone gets slower')
 })
 
 test('a list that comes back shorter with the heading in view shows the whole page from its top', async () => {
@@ -362,6 +555,7 @@ test('a keyboard that closes because of the tap keeps the heading under the fing
   assert.equal(spot('fold').top, was)
   assert.ok(minHeight() > listed())
   await pass(1000)
+  page.activeElement = find('friends-search')
   await change(() => (keyboard = 250))
   letGo()
 })
@@ -381,7 +575,7 @@ test('a keyboard over the page lets the held height go even when the page keeps 
   await held()
   await pass(1000)
   Object.assign(globalThis, { visualViewport: { height: 400, scale: 1 } })
-  viewed()
+  for (const tell of viewers) tell()
   letGo()
   Object.assign(globalThis, { visualViewport: view })
 })
