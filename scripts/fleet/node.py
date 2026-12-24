@@ -333,12 +333,20 @@ class Node:
         except (OSError, ValueError, KeyError, TypeError):
             return set()
 
+    def last_counts(self):
+        try:
+            with open(WANTED) as f:
+                last = json.load(f).get("replicas") or {}
+            return {s: int(last.get(s, 1)) for s in REPLICABLE}
+        except (OSError, ValueError, AttributeError, TypeError):
+            return {}
+
     def forget_registration(self):
         if not self.dry and os.path.exists(WANTED):
             os.unlink(WANTED)
 
-    def register(self, services):
-        body = self.want_registration(services)
+    def register(self, services, up=None):
+        body = self.want_registration(services, up)
         ok, why = self.fleet("/node/register", body)
         if not ok:
             print(f"fleet didn't take the registration ({why}). the services run, but the hub won't send them traffic until it does")
@@ -457,7 +465,9 @@ class Node:
             self.forget_registration()
             ok, _ = self.fleet("/node/off", {})
         elif routed:
-            self.want_registration(sorted(set(self.chosen()) - set(services)))
+            last = self.last_counts()
+            if last:
+                self.want_registration(self.last_registered() - set(services), last)
             ok, _ = self.fleet("/node/deregister", {"services": routed})
         else:
             ok = False
@@ -519,7 +529,7 @@ class Node:
         if r.returncode != 0:
             sys.exit(f"restarting {svc} failed")
         if svc in ROUTED:
-            self.register(self.chosen())
+            self.register(self.chosen(), self.last_counts())
         print(f"restarted {svc}")
 
     def container_name(self, svc, i):
@@ -647,7 +657,10 @@ class Node:
             except (ValueError, AttributeError):
                 pass
             if code == 409 and removing and "isn't registered" in reason:
-                return False
+                last = self.last_counts()
+                if body["i"] > last.get(body["service"], 0) or body["service"] not in self.last_registered():
+                    return False
+                self.fleet("/node/register", self.want_registration(self.last_registered(), last))
             if code == 409:
                 if time.time() >= deadline:
                     sys.exit(f"fleet kept refusing the drain of {replicas.instance_name(body['service'], body['i'])} for {TIMES['wait']:.0f}s: {reason}. it wasn't restarted")
@@ -772,8 +785,8 @@ class Node:
                     time.sleep(TIMES["drain_api"] if svc == "api" else TIMES["drain"])
                 gone = self.remove_container((ps.get(name) or {}).get("Name") or self.container_name(svc, i))
                 left = self.container_rows() if gone and not self.dry else {}
-                if drained and n > 1 and (not gone or name in left):
-                    sys.exit(f"docker still has {name}, so it keeps its drain and nothing else was touched. run the same command again")
+                if not force and (not gone or name in left):
+                    sys.exit(f"docker still has {name}, so it {'keeps its drain' if drained else 'stays without traffic'} and nothing else was touched. run the same command again")
                 if left and name not in left:
                     have[svc].discard(i)
                     if drained and k < n:
