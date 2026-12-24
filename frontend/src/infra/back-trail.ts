@@ -109,6 +109,7 @@ export function useBackTarget(): { to: string; label: string; onClick?: (e: Mous
 export interface PhoneBack {
   to: string;
   label: string;
+  replace?: boolean;
   onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
 }
 
@@ -127,12 +128,20 @@ export function phoneBackLabel(origin: string): string {
   return board === null ? 'back' : path.endsWith('/archive') ? 'archive' : `/${board}/`;
 }
 
+export function leadsToBoard(origin: string, board: string): boolean {
+  return boardOfPage(origin.split(/[?#]/)[0] ?? '') === board;
+}
+
 export function usePhoneBack(): PhoneBack {
   const location = useLocation();
   const navigate = useNavigate();
   const thread = boardOfThread(location.pathname);
   const board = boardOfPage(location.pathname);
   const trail = walked.has(location.key) ? trails.get(location.key) : undefined;
+  if (trail && thread !== null && !leadsToBoard(trail.origin, thread)) {
+    const to = `/board/${thread}`;
+    return { to, label: phoneBackLabel(to), replace: true };
+  }
   if (trail) {
     return {
       to: trail.origin,
