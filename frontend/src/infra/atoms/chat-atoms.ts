@@ -112,7 +112,7 @@ interface Seam {
 
 interface Fresh extends Asked {
   pages: Record<string, ChatLine[]>;
-  first?: Record<string, ChatLine[]>;
+  first: boolean;
 }
 
 interface ChatPage {
@@ -357,6 +357,8 @@ export class ChatRoom {
   private following = true;
   private spot: LineSpot | null = null;
   private olderBusy = false;
+  private olderEdge: { id?: string } = {};
+  private checks = 0;
   private noMoreOlder = false;
   private olderRetryAt = 0;
   private readCap = MAX_LOADED;
@@ -673,7 +675,11 @@ export class ChatRoom {
     api.deleteGroupMessage(this.server, channel, line.id).catch((err: unknown) => {
       if (!same()) return;
       const now = store.get(this.linesAtom);
-      if (at >= 0 && !now.some((l) => l.id === line.id)) store.set(this.linesAtom, [...now.slice(0, at), this.openNow(line), ...now.slice(at)]);
+      if (at >= 0 && !now.some((l) => l.id === line.id)) {
+        const newer = now.findIndex((l) => lineOrder(line, l) < 0);
+        const to = newer < 0 ? now.length : newer;
+        store.set(this.linesAtom, [...now.slice(0, to), this.openNow(line), ...now.slice(to)]);
+      }
       const found = store.get(this.resultsAtom);
       if (found && hit >= 0 && !found.some((l) => l.id === line.id)) store.set(this.resultsAtom, [...found.slice(0, hit), this.openNow(line), ...found.slice(hit)]);
       this.showNotice(`could not delete it: ${messageOf(err)}`);
@@ -693,6 +699,7 @@ export class ChatRoom {
     } else {
       const lines = store.get(this.linesAtom);
       const next = drop(lines);
+      if (this.olderEdge.id === id && oldestOf(lines) === id) this.olderEdge.id = oldestOf(next);
       if (next !== lines) store.set(this.linesAtom, next);
       if (this.savedTail) this.savedTail = drop(this.savedTail);
     }
@@ -1293,7 +1300,7 @@ export class ChatRoom {
     const me = store.get(meAtom);
     const passed = () => !link || this.rt !== link || store.get(meAtom) !== me;
     let seen = this.unchecked;
-    const first = this.wasOpen ? undefined : seen?.pages;
+    const first = !this.wasOpen && seen !== undefined;
     this.unchecked = undefined;
     for (;;) {
       const again = this.freshAgain.missing();
@@ -1387,7 +1394,7 @@ export class ChatRoom {
     if (this.wasOpen) for (const channel of [...this.tails.keys(), this.channel]) this.markSeam(channel);
   }
 
-  private dropDeleted(channel: string, page: ChatLine[], asked: (AskedAt & Pick<Fresh, 'first'>) | undefined) {
+  private dropDeleted(channel: string, page: ChatLine[], asked: (AskedAt & Partial<Pick<Fresh, 'first'>>) | undefined) {
     const held = asked?.held.get(channel);
     if (!held || this.sealNext.get(channel)) return;
     const first = page[0]?.id;
@@ -1395,11 +1402,16 @@ export class ChatRoom {
     const missing = [...held].filter((id) => !there.has(id));
     const within = (id: string) => first !== undefined && compareIds(id, first) >= 0;
     this.dropLines(channel, missing.filter(within));
-    const begun = asked?.first && !(this.pinned && channel === this.channel) ? new Set(asked.first[channel]?.map((line) => line.id)) : held;
-    const ids = missing.filter((id) => !within(id) && begun.has(id));
+    const ids = [...this.heldIn(channel)].filter((id) => !there.has(id) && !within(id));
     this.doubts.delete(channel);
     if (ids.length === 0) return;
-    this.doubts.set(channel, { ids, short: page.length < NEWEST_PAGE, first: asked?.first !== undefined, missed: [] });
+    this.doubts.set(channel, { ids, short: page.length < NEWEST_PAGE, first: asked?.first === true, missed: [] });
+  }
+
+  private doubtOlder(older: ChatLine[]) {
+    const known = this.doubts.get(this.channel);
+    this.doubts.set(this.channel, { first: false, missed: [], ...known, ids: [...(known?.ids ?? []), ...older.map((line) => line.id)], short: true });
+    this.startDoubts();
   }
 
   private dropLines(channel: string, gone: string[]) {
@@ -1667,7 +1679,7 @@ export class ChatRoom {
     if (this.doubts.has(next)) this.startDoubts();
   }
 
-  seedChannels(pages: Record<string, ChatLine[]>, asked?: Asked & Pick<Fresh, 'first'>) {
+  seedChannels(pages: Record<string, ChatLine[]>, asked?: Asked & Partial<Pick<Fresh, 'first'>>) {
     const named = Object.entries(pages);
     const order = asked?.order ?? ++asks;
     if (named.length > 0) this.lands(order);
@@ -1836,6 +1848,7 @@ export class ChatRoom {
   }
 
   private async refreshReactions() {
+    this.checks++;
     const asked = await this.freshPages();
     if (!asked) return;
     this.lands(asked.order);
@@ -1996,10 +2009,10 @@ export class ChatRoom {
   async loadOlder() {
     const name = this.httpRoom();
     const all = store.get(this.linesAtom);
-    const oldest = all.find((l) => !l.sealed);
     const cursor = this.sealNext.get(this.channel);
     if (!name || all.length === 0 || this.olderBusy || this.noMoreOlder || Date.now() < this.olderRetryAt) return;
     this.olderBusy = true;
+    const edge = (this.olderEdge = { id: oldestOf(all) });
     const same = this.accountStays();
     const late = this.late.open();
     try {
@@ -2012,9 +2025,10 @@ export class ChatRoom {
         this.keepLoaded();
         return;
       }
-      const lines = await chatGet(oldest ? `/chat/${chatPath(name)}/before?id=${encodeURIComponent(oldest.id)}` : latestPath(name));
+      const { checks } = this;
+      const lines = await chatGet(edge.id ? `/chat/${chatPath(name)}/before?id=${encodeURIComponent(edge.id)}` : latestPath(name));
       if (!same() || this.httpRoom() !== name) return;
-      if (store.get(this.linesAtom).find((l) => !l.sealed)?.id !== oldest?.id) return;
+      if (oldestOf(store.get(this.linesAtom)) !== edge.id) return;
       const have = new Set(store.get(this.linesAtom).map((l) => l.id));
       const more = lines.filter((l) => !have.has(l.id));
       if (more.length < OLDER_PAGE) this.noMoreOlder = true;
@@ -2023,6 +2037,7 @@ export class ChatRoom {
       this.planKeep();
       store.set(this.linesAtom, older.concat(store.get(this.linesAtom)));
       this.keepLoaded();
+      if (this.checks !== checks) this.doubtOlder(older);
     } catch (err) {
       if (!same()) return;
       this.olderRetryAt = Date.now() + OLDER_RETRY_MS;
@@ -2193,6 +2208,10 @@ function signOf(who: string, place: string, { text, pictures, video, voice, repl
 
 function lineOrder(a: ChatLine, b: ChatLine): number {
   return a.sealed || b.sealed ? a.at - b.at || (a.sealed ? 1 : 0) - (b.sealed ? 1 : 0) : compareIds(a.id, b.id);
+}
+
+function oldestOf(lines: ChatLine[]): string | undefined {
+  return lines.find((line) => !line.sealed)?.id;
 }
 
 function withLine(lines: ChatLine[], id: string, next: (line: ChatLine) => ChatLine): ChatLine[] {
