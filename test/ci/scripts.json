@@ -63,7 +63,7 @@
     { "script": "follows", "on": "stack", "engines": ["chromium"], "seconds": 10 },
     { "script": "groups", "on": "stack", "engines": ["chromium"], "seconds": 300 },
     { "script": "notifications", "on": "stack", "engines": ["chromium"], "seconds": 100 },
-    { "script": "presence", "on": "stack", "engines": ["chromium"], "seconds": 90, "bug": "escape no longer closes settings once the messages inspector is opened from it, chrome gives the key to neither" },
+    { "script": "presence", "on": "stack", "engines": ["chromium"], "seconds": 90 },
     { "script": "rt", "on": "stack", "engines": ["api"], "seconds": 20, "env": { "RT_SLOW": "1" } },
     { "script": "shield-api", "on": "stack", "engines": ["api"], "seconds": 5, "variant": "switched off" },
     { "script": "shield-api", "on": "shield", "engines": ["api"], "seconds": 660, "variant": "switched on" },
