@@ -60,7 +60,7 @@ test('the profile avatar opens the dialog with the kept upload and the red remov
 test('the owner read fills the kept upload and the switch goes through avatar/use', () => {
   const atoms = src('infra/atoms/profile-atoms.ts');
   const api = src('infra/api.ts');
-  assert.match(atoms, /await api\.avatarInUse\(name\)/);
+  assert.match(atoms, /await api\.avatarInUse\(name, wait, again\)/);
   assert.match(atoms, /await api\.useAvatar\(name, pick\)/);
   assert.match(api, /'PUT', `\/api\/users\/\$\{name\}\/avatar\/use`, \{ use: pick \}/);
 });

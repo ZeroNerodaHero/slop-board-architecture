@@ -1,4 +1,4 @@
-import { request } from '@/infra/api'
+import { request, type RequestOptions } from '@/infra/api'
 
 export const ASKS_KEY = ['board-asks'] as const
 
@@ -27,8 +27,8 @@ export function ask(board: string, slug: string, postId: number): Promise<{ id: 
   return request<{ id: string }>('POST', `/api/boards/${encodeURIComponent(board)}/threads/${encodeURIComponent(slug)}/posts/${postId}/ask`)
 }
 
-export function getAsks(): Promise<GetAsksResponse> {
-  return request<GetAsksResponse>('GET', '/api/anon-requests')
+export function getAsks(options?: RequestOptions): Promise<GetAsksResponse> {
+  return request<GetAsksResponse>('GET', '/api/anon-requests', undefined, options)
 }
 
 export function acceptAsk(id: string): Promise<{ name: string }> {

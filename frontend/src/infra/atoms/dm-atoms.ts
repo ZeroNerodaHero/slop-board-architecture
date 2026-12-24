@@ -1,7 +1,8 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type DmKeys, type DmLine, type DmShield, type DmShieldPending, type DmThread, messageOf, type ShieldKey } from '@/infra/api';
-import { accountAtom, loginRefused, meAtom, onOwnRename, untilViewerSure, viewerSure } from '@/infra/atoms/auth-atoms';
+import { askAgain } from '@/infra/ask-again';
+import { accountAtom, loginRefused, meAtom, onOwnRename, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { openUnlockSheet, shieldConfigAtom, shieldDmsAtom, shieldLocksAtom, shieldStateAtom, shieldStill, unlockSheetAtom, untilShieldStill } from '@/infra/atoms/shield-state';
 import { keepDmWindow, keptDmWindow } from '@/infra/atoms/chat-layout-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
@@ -260,34 +261,57 @@ export function closeAllDms() {
   asks++;
 }
 
+function cameSince(name: string, above: number, before: Record<string, Thread>): DmLine[] {
+  const had = new Set(before[name]?.lines.map((l) => l.id));
+  return (store.get(dmThreadsAtom)[name]?.lines ?? []).filter((l) => l.id > above && !had.has(l.id));
+}
+
 function unreadOf({ name, unread, last }: DmThread, ask: number, before: Record<string, Thread>): number {
   const newest = last?.id ?? 0;
   const read = reads.get(name);
   const upTo = read && read.asks >= ask ? read.id : 0;
-  const had = new Set(before[name]?.lines.map((l) => l.id));
-  const came = (store.get(dmThreadsAtom)[name]?.lines ?? []).filter((l) => l.from === name && l.id > Math.max(newest, upTo) && !had.has(l.id));
+  const came = cameSince(name, Math.max(newest, upTo), before).filter((l) => l.from === name);
   return (upTo > 0 && upTo >= newest ? 0 : unread) + came.length;
 }
+
+const listAgain = askAgain(
+  () => void loadDms(),
+  () => !!store.get(meAtom) && viewerSure()
+);
+onViewerChange(listAgain.stop);
+store.sub(viewerUnsureAtom, () => {
+  if (viewerSure()) listAgain.returned();
+});
 
 export async function loadDms(): Promise<void> {
   const me = store.get(meAtom);
   if (!me) return;
+  const login = lastLogin();
   const ask = ++listAsks;
   const mine: ListAsk = { account: store.get(accountAtom), busy: true, again: false };
   listAsked = mine;
   const before = store.get(dmThreadsAtom);
+  const stale = () => store.get(meAtom) !== me || mine.account !== store.get(accountAtom);
   let list;
   const late = lateDms.open();
+  const again = listAgain.missing();
+  listAgain.asking();
   try {
-    list = await api.dms();
-  } catch {
+    list = await api.dms(again);
+  } catch (err) {
     if (mine.again) askListAgain(mine);
+    else if (mine === listAsked && !stale() && !listAgain.missed(err)) listAgain.stop();
     return;
   } finally {
     late.close();
     mine.busy = false;
   }
-  if (store.get(meAtom) !== me || mine.account !== store.get(accountAtom) || ask < listShown) return;
+  if (stale() || ask < listShown) return;
+  if (login !== lastLogin() || !viewerSure()) {
+    if (mine === listAsked) listAgain.missed(null);
+    return;
+  }
+  if (mine === listAsked) listAgain.stop();
   listShown = ask;
   let gone = false;
   const have = store.get(dmsAtom);
@@ -304,7 +328,7 @@ export async function loadDms(): Promise<void> {
       bio: t.bio,
       presence: t.presence,
       unread: lost ? (here?.unread ?? 0) : unreadOf(t, ask, before),
-      last: lost ? here?.last : last,
+      last: lost ? here?.last : (cameSince(t.name, last?.id ?? 0, before).at(-1) ?? last),
       shieldOn: t.shield_on,
       has_page: t.has_page
     };

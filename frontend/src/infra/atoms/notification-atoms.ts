@@ -1,13 +1,15 @@
 import { atom } from 'jotai';
 
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
+import { AGAIN_WAIT_MS, askAgain } from '@/infra/ask-again';
 import { asksChanged, asksStale } from '@/infra/atoms/ask-atoms';
-import { meAtom, onViewerChange, untilViewerSure, viewerSure } from '@/infra/atoms/auth-atoms';
+import { meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom } from '@/infra/atoms/chat-atoms';
 import { dmActiveAtom, dmOpenAtom } from '@/infra/atoms/dm-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { onEvents } from '@/infra/events';
 import type { NotificationKind } from '@/infra/frames';
+import { lastLogin } from '@/infra/login-mark';
 import { store } from '@/infra/store';
 
 export const KEEP = 30;
@@ -52,20 +54,41 @@ let removedDuring = new Set<number>();
 
 let goneIds = new Set<number>();
 
+const listAgain = askAgain(
+  () => void askNotifications(),
+  () => !!store.get(meAtom) && viewerSure()
+);
+onViewerChange(listAgain.stop);
+store.sub(viewerUnsureAtom, () => {
+  if (viewerSure()) listAgain.returned();
+});
+
 export function loadNotifications(): Promise<void> {
   const me = store.get(meAtom);
   if (!me) {
     store.set(notificationsAtom, []);
     return Promise.resolve();
   }
-  if (asking?.me === me) return asking.promise;
   store.set(notificationsFailedAtom, false);
+  return asking?.me === me ? asking.promise : askNotifications();
+}
+
+function askNotifications(): Promise<void> {
+  const me = store.get(meAtom);
+  if (!me) return Promise.resolve();
   const asked = settingsGen;
-  const promise = api
-    .notifications()
+  const login = lastLogin();
+  const again = listAgain.missing();
+  listAgain.asking();
+  const promise: Promise<void> = api
+    .notifications(again ? AGAIN_WAIT_MS : undefined, again)
     .then(({ settings, items }) => {
       if (store.get(meAtom) !== me) return;
       if (asking?.promise !== promise) return;
+      if (login !== lastLogin() || !viewerSure()) {
+        listAgain.missed(null);
+        return;
+      }
       if (asking.crossed || asking.reads.some((hit) => items.some(hit))) return askOnceMore();
       if (asked === settingsGen) {
         savedSettings = withEveryKind(settings);
@@ -79,14 +102,17 @@ export function loadNotifications(): Promise<void> {
       const had = store.get(notificationsAtom);
       const list = foldIn(items.map(sealedRow), remembered).filter((n) => !removed.has(n.id));
       store.set(notificationsAtom, list);
+      store.set(notificationsFailedAtom, false);
+      listAgain.stop();
       if (had && list.some((n) => n.kind === 'friend_ask' && !had.some((h) => h.id === n.id))) asksChanged();
       readViewed();
       if (asking.again) return askOnceMore();
     })
-    .catch(() => {
+    .catch((err: unknown) => {
       if (asking?.promise !== promise || store.get(meAtom) !== me) return;
-      store.set(notificationsFailedAtom, true);
       if (asking.again) return askOnceMore();
+      store.set(notificationsFailedAtom, true);
+      if (!listAgain.missed(err)) listAgain.stop();
     })
     .finally(() => {
       if (asking?.promise === promise) asking = null;
@@ -97,7 +123,7 @@ export function loadNotifications(): Promise<void> {
 
 function askOnceMore(): Promise<void> {
   asking = null;
-  return loadNotifications();
+  return askNotifications();
 }
 
 function linkOpened() {
@@ -109,6 +135,7 @@ function linkOpened() {
 
 export function forgetNotifications() {
   asking = null;
+  listAgain.stop();
   pending = [];
   readTo = 0;
   removedDuring = new Set();

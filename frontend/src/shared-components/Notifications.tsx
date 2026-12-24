@@ -7,8 +7,9 @@ import { type Notification, roomOf } from '@/infra/api';
 import { openFriendManager } from '@/infra/atoms/ask-atoms';
 import { incomingAsks } from '@/contracts/ask';
 import { acceptRequest, declineRequest } from '@/infra/friend-asks';
+import { useFirstLoad } from '@/infra/first-load';
 import { addedYouWords } from '@/infra/friend-words';
-import { useAsks } from '@/infra/use-asks';
+import { asksKey, useAsks } from '@/infra/use-asks';
 import { Asker, AskerName, postWords } from '@/shared-components/FriendManager';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { dmsAtom, openDm } from '@/infra/atoms/dm-atoms';
@@ -250,7 +251,8 @@ function Row({ n, fresh, now, onPick }: RowProps) {
 function FriendAskRow({ n, fresh, now, className, onPick }: { n: Notification; fresh: boolean; now: number; className: string; onPick: () => void }) {
   const asks = useAsks('always');
   const ask = incomingAsks(asks.data).find((a) => a.id === n.text);
-  const open = !!ask || asks.isPending;
+  const { failure } = useFirstLoad(asksKey(useAtomValue(meAtom)), asks.refetch);
+  const open = !!ask || (asks.isPending && !failure);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
   const act = (run: (id: string) => Promise<void>) => {

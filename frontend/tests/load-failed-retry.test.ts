@@ -17,9 +17,9 @@ test('a failed notifications load is remembered only for the current request', (
   const atoms = src('infra/atoms/notification-atoms.ts');
   assert.match(atoms, /export const notificationsFailedAtom = atom\(false\)/);
   const load = between(atoms, 'export function loadNotifications', 'export function forgetNotifications');
-  assert.match(load, /store\.set\(notificationsFailedAtom, false\);\s*const asked/);
+  assert.match(load, /store\.set\(notificationsFailedAtom, false\);\s*return asking/);
   const caught = between(load, '.catch(', '.finally(');
-  assert.match(caught, /asking\?\.promise !== promise \|\| store\.get\(meAtom\) !== me\) return;\s*store\.set\(notificationsFailedAtom, true\)/);
+  assert.match(caught, /asking\?\.promise !== promise \|\| store\.get\(meAtom\) !== me\) return;\s*if \(asking\.again\) return askOnceMore\(\);\s*store\.set\(notificationsFailedAtom, true\)/);
   const forget = between(atoms, 'export function forgetNotifications', 'export function closeNotifications');
   assert.match(forget, /store\.set\(notificationsFailedAtom, false\)/);
 });
