@@ -6,10 +6,10 @@ import { Navigate, useLocation, useParams } from 'react-router-dom'
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { askedPosts, boardKeys, useAsks, useMine, useThreadPosts, useThreadView } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
-import { rowOf } from '@/app/board/attach-order'
-import { chatVideoOf, PostAttachments, viewable } from '@/app/board/attach-row'
+import { PostAttachments } from '@/app/board/attach-row'
 import { HumanCheck, useHumanTokens } from '@/app/board/human'
 import { plainSnippet } from '@/app/board/post-format'
+import { postMedia } from '@/app/board/post-media'
 import { AuthorMark, backlinkCounts, PostText } from '@/app/board/quotes'
 import { PhonePost, PhoneThreadHead } from '@/app/board/phone-thread'
 import { PhoneThreadBones, ThreadBones } from '@/app/board/skeleton'
@@ -20,7 +20,7 @@ import { ApiError } from '@/infra/api'
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
-import { type MediaItem, mediaKey, type Sender } from '@/infra/media-gallery'
+import { mediaKey, stepIn } from '@/infra/media-gallery'
 import { isWriterChanged } from '@/infra/page-account'
 import { queryClient } from '@/infra/query-client'
 import { Badge } from '@/shared-components/Badge'
@@ -119,8 +119,6 @@ const PostLine = memo(function PostLine({
   me,
   mine,
   asked,
-  start,
-  total,
   onReply,
   onAsk,
   onJump,
@@ -133,8 +131,6 @@ const PostLine = memo(function PostLine({
   me: string | null
   mine: boolean
   asked: boolean
-  start: number
-  total: number
   onReply: (post: Post) => void
   onAsk: (id: number) => Promise<void>
   onJump: (id: number) => void
@@ -220,7 +216,7 @@ const PostLine = memo(function PostLine({
           )}
           {(post.images.length > 0 || post.file || post.audio) && (
             <div className="mb-2 mt-1">
-              <PostAttachments post={post} at={start} total={total} />
+              <PostAttachments post={post} />
             </div>
           )}
           {post.text && (
@@ -260,7 +256,7 @@ export function ThreadPage({
   const asked = askedPosts(useAsks().data, board, slug)
   const closed = !!found && (found.closed || found.archived)
   const human = useHumanTokens('reply-turnstile', !closed, true)
-  const [at, setAt] = useState<number | null>(null)
+  const [view, setView] = useState<{ post: number; key: string } | null>(null)
   const [reply, setReply] = useState<ReplyTarget | null>(null)
   const [askFailed, setAskFailed] = useState<string | null>(null)
   const [askSure, setAskSure] = useState<((sure: boolean) => void) | null>(null)
@@ -296,15 +292,6 @@ export function ThreadPage({
   const threadPosts = found?.posts
   const byId = useMemo(() => new Map((threadPosts ?? []).map((post) => [post.id, post])), [threadPosts])
   const backlinks = useMemo(() => backlinkCounts(threadPosts ?? []), [threadPosts])
-  const starts = useMemo(() => {
-    const out: number[] = []
-    let sum = 0
-    for (const post of threadPosts ?? []) {
-      out.push(sum)
-      sum += viewable(post)
-    }
-    return out
-  }, [threadPosts])
   const askLatest = useRef<(id: number) => Promise<void>>(async () => undefined)
   const onAsk = useCallback((id: number) => askLatest.current(id), [])
   useLayoutEffect(() => {
@@ -438,24 +425,17 @@ export function ThreadPage({
     )
   }
   const thread = found
-  const shots = thread.posts.flatMap((post) => {
-    const sender = { from: labelOf(post), avatar: post.author?.avatar ?? null, at: post.at } satisfies Sender
-    return rowOf(post).flatMap((entry): MediaItem[] => {
-      if (entry.kind === 'image') return [{ kind: 'picture', id: entry.image.id, sender }]
-      if (entry.kind === 'file' && entry.file.kind === 'video' && entry.file.videoId) return [{ kind: 'video', video: chatVideoOf(entry.file), sender }]
-      return []
-    })
-  })
-  const closeShot = () => setAt(null)
-  const openMedia = (key: string) => {
-    const index = shots.findIndex((shot) => mediaKey(shot) === key)
-    if (index < 0) return false
-    setAt(index)
+  const viewed = view ? byId.get(view.post) : undefined
+  const shots = viewed ? postMedia(viewed) : []
+  const at = view ? shots.findIndex((shot) => mediaKey(shot) === view.key) : -1
+  const openFrom = (post: Post) => (key: string) => {
+    if (!postMedia(post).some((shot) => mediaKey(shot) === key)) return false
+    setView({ post: post.id, key })
     return true
   }
 
   return (
-      <OpenMediaContext.Provider value={openMedia}>
+      <>
         <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col items-stretch">
           <BoardDropZone ref={pane} id="thread-drop" off={closed} className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div
@@ -467,38 +447,36 @@ export function ThreadPage({
             >
               {phone && <PhoneThreadHead subject={thread.subject} />}
               <div ref={posts} className={cn(!closed && 'pb-9')}>
-              {thread.posts.map((post, index) => phone ? (
-                <PhonePost
-                  key={post.id}
-                  post={post}
-                  mine={mine.has(post.id)}
-                  asked={asked.has(post.id)}
-                  lit={lit === post.id}
-                  start={starts[index] ?? 0}
-                  total={shots.length}
-                  onReply={onReply}
-                  onAsk={onAsk}
-                  onJump={jump}
-                  onQuote={onQuote}
-                  known={byId}
-                />
-              ) : (
-                <PostLine
-                  key={post.id}
-                  post={post}
-                  me={meName}
-                  mine={mine.has(post.id)}
-                  asked={asked.has(post.id)}
-                  start={starts[index] ?? 0}
-                  total={shots.length}
-                  onReply={onReply}
-                  onAsk={onAsk}
-                  onJump={jump}
-                  onQuote={onQuote}
-                  known={byId}
-                  replies={backlinks.get(post.id) ?? 0}
-                  op={post.op}
-                />
+              {thread.posts.map((post) => (
+                <OpenMediaContext.Provider key={post.id} value={openFrom(post)}>
+                  {phone ? (
+                    <PhonePost
+                      post={post}
+                      mine={mine.has(post.id)}
+                      asked={asked.has(post.id)}
+                      lit={lit === post.id}
+                      onReply={onReply}
+                      onAsk={onAsk}
+                      onJump={jump}
+                      onQuote={onQuote}
+                      known={byId}
+                    />
+                  ) : (
+                    <PostLine
+                      post={post}
+                      me={meName}
+                      mine={mine.has(post.id)}
+                      asked={asked.has(post.id)}
+                      onReply={onReply}
+                      onAsk={onAsk}
+                      onJump={jump}
+                      onQuote={onQuote}
+                      known={byId}
+                      replies={backlinks.get(post.id) ?? 0}
+                      op={post.op}
+                    />
+                  )}
+                </OpenMediaContext.Provider>
               ))}
               </div>
               {roomy && pinned && !closed && <div aria-hidden className="h-[132px] shrink-0" />}
@@ -536,13 +514,13 @@ export function ThreadPage({
           </BoardDropZone>
         </div>
         {listOpen && <ThreadListSheet board={spec} active={cards} total={total} currentSlug={slug} loading={loading} onClose={() => onList(false)} />}
-        {at !== null && (
+        {view && at >= 0 && (
           <MediaView
             items={shots}
             at={at}
             shown={shots.map((shot) => (shot.kind === 'picture' ? shot.id : shot.video.poster))}
-            onStep={shots.length > 1 ? (by) => setAt((cur) => (cur === null ? cur : (cur + by + shots.length) % shots.length)) : undefined}
-            onClose={closeShot}
+            onStep={shots.length > 1 ? (by) => setView((cur) => (cur ? { ...cur, key: stepIn(shots, cur.key, by) ?? cur.key } : cur)) : undefined}
+            onClose={() => setView(null)}
           />
         )}
         {askFailed && <BoardError id="ask-failed" words={askFailed} onClose={() => setAskFailed(null)} />}
@@ -579,6 +557,6 @@ export function ThreadPage({
           />
         )}
         <HumanCheck id="ask-human" human={human} />
-      </OpenMediaContext.Provider>
+      </>
   )
 }
