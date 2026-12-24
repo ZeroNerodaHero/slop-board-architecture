@@ -582,7 +582,7 @@ export interface ClientError {
   extra: Record<string, unknown> | null;
 }
 
-interface RequestOptions {
+export interface RequestOptions {
   report?: boolean;
   timeoutMs?: number;
   cache?: RequestCache;
