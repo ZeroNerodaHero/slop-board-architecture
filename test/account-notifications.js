@@ -62,7 +62,7 @@ function answer(p) {
   return null;
 }
 
-async function open(browser, engine, path) {
+async function open(browser, engine, path, none = []) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
   const context = await browser.newContext({ ...device, viewport: { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
@@ -88,7 +88,7 @@ async function open(browser, engine, path) {
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const at = new URL(route.request().url()).pathname;
     if (at === '/api/following') await net.wait;
-    const body = answer(at);
+    const body = none.includes(at) ? [] : answer(at);
     return route.fulfill({ status: body ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
   await context.route(`${BASE}${BEFORE}`, (route) => route.fulfill({ contentType: 'text/html', body: '<title>before</title>' }));
@@ -353,9 +353,25 @@ const CASES = {
       same(await look(page), was, 'the account sheet after settings');
       same(await focused(page), { id: 'settings', ring: false }, 'the focus after settings');
     }
+    await page.locator('#drawer-notifications').tap();
+    await page.locator('#notifications-settings').tap();
+    await shows(page, 'settings account', 'the gear on notifications');
+    await wait(300);
+    await back(page);
+    await shows(page, 'account', 'after the gear');
+    same(await focused(page), { id: 'drawer-notifications', ring: false }, 'the focus after the gear');
     await back(page);
     await shows(page, '', 'the account sheet closed');
     await leaves(page);
+  },
+  'a link in settings shows its page, also from that page': async (start) => {
+    const { page } = await start('/groups', ['/api/groups']);
+    await account(page);
+    await page.locator('#settings').tap();
+    await page.locator('#tab-groups').tap();
+    await page.locator('#groups-find').tap();
+    await shows(page, '', 'after find groups');
+    same(await page.evaluate(() => [location.pathname, document.querySelector('#page').inert]), ['/groups', false], 'the page after find groups');
   }
 };
 
@@ -368,8 +384,8 @@ const CASES = {
       Array.from({ length: LANES }, async () => {
         for (let job = jobs.shift(); job; job = jobs.shift()) {
           const contexts = [];
-          const start = async (path) => {
-            const got = await open(browser, engine, path);
+          const start = async (path, none) => {
+            const got = await open(browser, engine, path, none);
             contexts.push(got.context);
             return got;
           };

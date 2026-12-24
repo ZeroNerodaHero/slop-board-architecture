@@ -18,7 +18,7 @@ import {
   myServersAtom,
   setPrimaryGroup
 } from '@/infra/atoms/groups-atoms';
-import { closeUserModal } from '@/infra/atoms/user-modal-atoms';
+import { leaveUserModal } from '@/infra/atoms/user-modal-atoms';
 import { groupPath } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
 import { Button, buttonClassName } from '@/shared-components/Button';
@@ -90,7 +90,7 @@ export function GroupsTab() {
           <div id="groups-empty" className="flex flex-col items-center gap-2 rounded-card border border-dashed border-secondaryStroke px-4 py-8 text-sm text-textTertiary">
             <RiGroupLine aria-hidden size={28} />
             no groups yet
-            <Link id="groups-find" to="/groups" onClick={closeUserModal} className={buttonClassName('outline', undefined, 'sm')}>
+            <Link id="groups-find" to="/groups" onClick={leaveUserModal} className={buttonClassName('outline', undefined, 'sm')}>
               find groups
             </Link>
           </div>
@@ -163,7 +163,7 @@ function GroupPick({ group, server, busy, mobile }: { group: Group; server: Serv
           <Link
             id={`group-goto-${group.name}`}
             to={groupPath(group.name)}
-            onClick={closeUserModal}
+            onClick={leaveUserModal}
             aria-label={`go to ${words.title}`}
             className={buttonClassName(
               'secondary',

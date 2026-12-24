@@ -25,7 +25,7 @@ import {
   notificationsOverAtom,
   notificationsSheetAtom
 } from '@/infra/atoms/notification-atoms';
-import { openUserModal } from '@/infra/atoms/user-modal-atoms';
+import { openUserModal, openUserModalOver } from '@/infra/atoms/user-modal-atoms';
 import type { NotificationKind } from '@/infra/frames';
 import { QUIET } from '@/infra/focus-trap';
 import { useIsMobile } from '@/infra/mobile';
@@ -415,7 +415,8 @@ function NotificationsList({ opener }: { opener: string | null }) {
 
   const toSettings = () => {
     closeNotifications();
-    openUserModal('notifications');
+    if (opener) openUserModalOver(opener, 'notifications');
+    else openUserModal('notifications');
   };
 
   useSheetBack(closeNotifications, true, !over);

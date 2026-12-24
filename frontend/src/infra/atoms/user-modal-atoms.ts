@@ -1,5 +1,6 @@
 import { atom } from 'jotai';
 
+import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { store } from '@/infra/store';
 import { storedAtom } from '@/infra/stored-atom';
 
@@ -30,14 +31,19 @@ export function openUserModal(tab?: UserTab) {
   store.set(userModalOpenAtom, true);
 }
 
-export function openUserModalOver(opener: string) {
+export function openUserModalOver(opener: string, tab?: UserTab) {
   store.set(userModalOverAtom, opener);
-  openUserModal();
+  openUserModal(tab);
 }
 
 export function closeUserModal() {
   store.set(userModalOverAtom, null);
   store.set(userModalOpenAtom, false);
+}
+
+export function leaveUserModal() {
+  if (store.get(userModalOverAtom)) store.set(friendsOpenAtom, false);
+  closeUserModal();
 }
 
 export function pickTab(tab: UserTab) {
