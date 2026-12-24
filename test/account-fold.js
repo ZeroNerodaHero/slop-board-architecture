@@ -80,6 +80,8 @@ const look = (page, id) =>
     return {
       top: spot.top,
       middle: spot.top + spot.height / 2,
+      bottom: area.bottom,
+      height: spot.height,
       whole: spot.top >= area.top - 1 && spot.bottom <= area.bottom + 1,
       open: document.getElementById(of).ariaExpanded,
       scroll: at.scrollTop,
@@ -126,6 +128,13 @@ async function held(page, id = 'groups-list-fold', from = 150) {
   const now = await under(page, id, before, 'after the tap');
   expect(now.open === 'false', 'the heading did not fold');
   expect(now.blank > 1, 'no space is held, so there is nothing to check');
+  return now;
+}
+
+async function sideways(page, { width, height }) {
+  await page.setViewportSize({ width: height, height: width });
+  await page.waitForFunction((low) => innerHeight === low && document.querySelector('#account-page').getBoundingClientRect().bottom <= low, width);
+  await frames(page);
 }
 
 async function noBlank(page, id, when) {
@@ -183,13 +192,27 @@ const CASES = {
       expect(now.open === before.open, `a tap ${gap} ms later did not fold back`);
     }
   },
+  'a folded heading is still on the screen once the phone is turned sideways': async (start) => {
+    for (const [id, from] of [
+      ['groups-list-fold', 120],
+      ['friends-list-fold', 120],
+      ['groups-list-fold', -1e6]
+    ]) {
+      const { page, size } = await start(40);
+      const before = await held(page, id, from);
+      await sideways(page, size);
+      const now = await look(page, id);
+      const want = Math.min(before.top, now.bottom - now.height);
+      expect(now.whole, `the folded heading is off the screen at ${Math.round(now.top)}, the screen ends at ${Math.round(now.bottom)}`);
+      expect(Math.abs(now.top - want) <= 1.5, `the folded heading is at ${Math.round(now.top)}, not at ${Math.round(want)} near where it was tapped`);
+    }
+  },
   'the phone turned sideways and back has no blank to scroll to': async (start, engine) => {
     const speeds = engine === 'chromium' ? [0, 600, 3000, 6000, 10000] : [0];
     for (const speed of speeds) {
       const { page, size } = await start(40);
       await held(page);
-      await page.setViewportSize({ width: size.height, height: size.width });
-      await frames(page);
+      await sideways(page, size);
       if (speed) for (let i = 0; i < 2; i += 1) await flick(page, speed);
       await noBlank(page, 'groups-list-fold', 'sideways');
       await page.setViewportSize(size);
