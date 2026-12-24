@@ -129,6 +129,9 @@ focus along the tabs and open the one landed on, Home and End go to the ends. Th
 `onKeyDown`. The profile popup's tabs; the user modal's do the same
 from its own list of tabs.
 
+`export const PHONE_TAB`: How a tab of the user modal and of the group manage window looks under 640px: an icon over
+its name, at least 44px each way.
+
 ## `frontend/src/app/explore/ServerRoom.tsx`
 
 `export function ServerPage`: A group as a server: `/groups/<server>` and `/groups/<server>/<channel>`, one page, keyed

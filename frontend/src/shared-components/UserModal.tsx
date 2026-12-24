@@ -15,7 +15,7 @@ import { HERE } from '@/infra/here';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { TAB_ICONS } from '@/shared-components/user-modal/tab-icons';
 import { cn } from '@/utils/cn';
-import { TAB_OFF, TAB_ON } from '@/utils/tabs';
+import { PHONE_TAB, TAB_OFF, TAB_ON } from '@/utils/tabs';
 import { useTabTitle } from '@/infra/use-tab-title';
 
 const TabBody = lazy(() => import('@/shared-components/user-modal/TabBody').then((m) => ({ default: m.TabBody })));
@@ -36,8 +36,8 @@ const GATE_FILL = 'flex-1 max-w-[760px] has-[#account-gate]:flex has-[#account-g
 
 const GROUP_LABEL = 'hidden px-3 pb-1 pt-3 text-xs font-semibold text-textTertiary first:pt-0 sm:block';
 const SIDE_TAB = cn(
-  'flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm font-semibold leading-tight transition-colors duration-150 max-sm:min-h-12',
-  'max-sm:min-w-11 max-sm:flex-col max-sm:justify-center max-sm:gap-1 max-sm:rounded-card max-sm:px-0 max-sm:py-1 max-sm:text-[11px] max-sm:leading-none',
+  'flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm font-semibold leading-tight transition-colors duration-150',
+  PHONE_TAB,
   'rounded-control border-b-2 sm:w-full sm:border-b-0 sm:border-l-2 bubble:border-transparent',
   'focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue'
 );
