@@ -51,7 +51,15 @@ function sizeAt(sheet: HTMLElement, tall: boolean): number {
   return sheet.getBoundingClientRect().height;
 }
 
-export function SheetGrab({ onDismiss, onLetGo, tall = false, className }: { onDismiss: () => void; onLetGo?: () => void; tall?: boolean; className?: string }) {
+interface SheetGrabProps {
+  onDismiss: () => void;
+  onLetGo?: () => void;
+  tall?: boolean;
+  busy?: boolean;
+  className?: string;
+}
+
+export function SheetGrab({ onDismiss, onLetGo, tall = false, busy = false, className }: SheetGrabProps) {
   const held = useRef<Held | null>(null);
   const timer = useRef(0);
   const settle = useRef(0);
@@ -65,7 +73,7 @@ export function SheetGrab({ onDismiss, onLetGo, tall = false, className }: { onD
 
   function down(e: ReactPointerEvent<HTMLDivElement>) {
     const sheet = e.currentTarget.closest<HTMLElement>('[data-sheet]');
-    if (e.button !== 0 || held.current || !sheet) return;
+    if (busy || e.button !== 0 || held.current || !sheet) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     window.clearTimeout(settle.current);
     sheet.style.animation = 'none';
@@ -94,7 +102,7 @@ export function SheetGrab({ onDismiss, onLetGo, tall = false, className }: { onD
     if (tall) h.sheet.style.height = `${Math.min(h.high, Math.max(h.low, want))}px`;
     h.sheet.style.transform = `translateY(${Math.max(0, (tall ? h.low : h.from) - want)}px)`;
   }
-  function up(e: ReactPointerEvent<HTMLDivElement>, cancelled = false) {
+  function up(e: ReactPointerEvent<HTMLDivElement>, cancelled = busy) {
     const h = held.current;
     if (!h || e.pointerId !== h.id) return;
     held.current = null;
@@ -149,7 +157,7 @@ export function useSheetPlace(open: boolean): RefObject<SheetPlace> {
   return place;
 }
 
-export function useSheetBack(dismiss: () => void, up = true, low = false, held?: RefObject<SheetPlace>) {
+export function useSheetBack(dismiss: () => void | false, up = true, low = false, held?: RefObject<SheetPlace>) {
   const mobile = useIsMobile();
   const latest = useRef(dismiss);
   useLayoutEffect(() => {

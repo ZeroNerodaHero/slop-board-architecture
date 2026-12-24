@@ -328,3 +328,32 @@ test('the sheets see a step back before the router does, and hear when a page mo
   assert.match(router, /^watchSheetPages\(\);\nexport const router = createBrowserRouter\(/m);
   assert.match(router, /^trackSheetPages\(router\);$/m);
 });
+
+test('a window that will not close yet stays the first that back closes, and the sheet under it stays', async () => {
+  const on = tab([page('people'), page('group')]);
+  const { holdBack } = await boot(on);
+  const closed: string[] = [];
+  let busy = true;
+  holdBack({ dismiss: () => void closed.push('drawer') });
+  holdBack({
+    dismiss: () => {
+      if (busy) return false;
+      closed.push('window');
+    }
+  });
+  const back = async () => {
+    on.history.back();
+    await on.settle();
+  };
+  for (let i = 0; i < 3; i += 1) await back();
+  assert.deepEqual(closed, []);
+  assert.deepEqual(on.history.state, sheet('group'));
+  busy = false;
+  await back();
+  assert.deepEqual(closed, ['window']);
+  await back();
+  assert.deepEqual(closed, ['window', 'drawer']);
+  assert.equal(on.where(), 1);
+  await back();
+  assert.equal(on.where(), 0);
+});

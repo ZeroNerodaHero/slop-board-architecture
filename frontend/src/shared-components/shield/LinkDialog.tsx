@@ -48,7 +48,7 @@ function LinkBox({ id, title, busy = false, onClose, children }: LinkDialogProps
   const onCancel = (e: SyntheticEvent<HTMLDialogElement>) => {
     if (busy) e.preventDefault();
   };
-  useSheetBack(close);
+  useSheetBack(() => !busy && close());
   const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
     pressedBackdrop.current = e.target === e.currentTarget;
   };
@@ -74,7 +74,7 @@ function LinkBox({ id, title, busy = false, onClose, children }: LinkDialogProps
         SHEET_DIALOG
       )}
     >
-      <SheetGrab onDismiss={close} />
+      <SheetGrab onDismiss={close} busy={busy} />
       <h2 id={`${id}-title`} className="border-l-4 border-primaryBlue pl-3 pr-10 text-xl font-semibold leading-tight">
         {title}
       </h2>

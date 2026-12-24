@@ -491,10 +491,11 @@ no stroke. Its close is `SHEET_CLOSE`.
 `export function SheetGrab`: The bar a sheet is pulled down by, first thing in it, a phone's only: the sheet follows the
 finger (its own transform, no render per move), and let go past `SHEET_SNAP` of its height,
 or flicked, it slides the rest of the way out and `onDismiss` takes it off. Anything less and
-it springs back. The sheet is the nearest `[data-sheet]` up from the bar.
+it springs back. With `busy` it does not move. The sheet is the nearest `[data-sheet]` up from the bar.
 
 `export function useSheetBack`: The browser's back button shuts this sheet or page while it is up, on a phone, instead of
-leaving the page under it. `dismiss` is how it shuts any other way (a dialog's `close()`). The history part is
+leaving the page under it. `dismiss` is how it shuts any other way (a dialog's `close()`). A `dismiss` that
+answers `false` could not shut (a confirm that is working): the sheet stays the first one back asks. The history part is
 `frontend/src/infra/sheet-back.ts`, installed in `main.tsx`: a reload with a sheet open shows the page without the sheet and steps off the sheet's history entry, so the next back leaves the page.
 A sheet's history entry is a marked copy of its page's entry. When the router replaces the address while a sheet is up,
 the copy keeps its mark and the page's own entry gets the new address on the step back to it, so no old page is left
