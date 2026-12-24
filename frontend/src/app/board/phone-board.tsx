@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
 import { NoThreads, OpText } from '@/app/board/catalog'
-import { Ago } from '@/app/board/clock'
+import { LastPost } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { plainSnippet } from '@/app/board/post-format'
@@ -94,14 +94,12 @@ function Row({ card }: { card: ThreadCard }) {
           <span className="mt-auto flex min-w-0 items-center gap-1.5 whitespace-nowrap font-code text-[10.5px] leading-[14px] tabular-nums text-textTertiary">
             {card.sticky && <RiPushpinLine role="img" aria-label="pinned" size={11} className="shrink-0 text-caution" />}
             {card.closed && <RiLockLine role="img" aria-label="locked" size={11} className="shrink-0 text-decrease" />}
-            <span>
-              {`no.${card.opNum} · `}
-              <Ago at={card.createdAt} short />
-            </span>
-            <span className="ml-auto text-textSecondary">
+            <span className="shrink-0">{`no.${card.opNum} ·`}</span>
+            <span className="shrink-0 text-textSecondary">
               <b className="font-semibold text-textPrimary">{shortCount(card.replies)}</b>
               {` re · ${shortCount(card.views)} ${card.views === 1 ? 'view' : 'views'}`}
             </span>
+            <LastPost card={card} className="h-[14px] leading-[14px]" />
           </span>
         </span>
       </Link>

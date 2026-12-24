@@ -3,6 +3,7 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect
 import { Link } from 'react-router-dom'
 
 import { afterPictures, inSight } from '@/app/board/banner-wait'
+import { LastPost } from '@/app/board/clock'
 import { boardColor, useThreads } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { useLostPicture } from '@/app/board/lost-picture'
@@ -110,17 +111,18 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
       </span>
       <span className="flex items-center gap-2 font-code text-xs tabular-nums text-textTertiary">
         <Tooltip content="replies">
-          <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex items-center gap-0.5">
+          <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex shrink-0 items-center gap-0.5">
             <RiChat3Line aria-hidden size={12} />
             {card.replies}
           </span>
         </Tooltip>
         <Tooltip content="images">
-          <span role="img" aria-label={counted(card.images, 'image', 'images')} className="inline-flex items-center gap-0.5">
+          <span role="img" aria-label={counted(card.images, 'image', 'images')} className="inline-flex shrink-0 items-center gap-0.5">
             <RiImageLine aria-hidden size={12} />
             {card.images}
           </span>
         </Tooltip>
+        <LastPost card={card} className="pr-1" />
       </span>
       <span className="mt-0.5 flex items-start gap-1 text-sm font-semibold leading-snug" style={{ color }}>
         {card.sticky && (
