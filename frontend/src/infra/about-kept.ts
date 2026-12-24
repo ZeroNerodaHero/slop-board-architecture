@@ -12,6 +12,7 @@ const SENT_PREFIX = 'about-sent:';
 const SENT_DESKS = 50;
 const SENT_TIMES = 100;
 const PAST = ':past';
+const LOST = ':pressed';
 const PAST_MAX = 50;
 const OLDER_LEAVING = 'about-kept-leaving';
 const KEPT_DAYS = 30;
@@ -32,14 +33,16 @@ export interface KeptEdit {
   typed?: Span | null;
   source?: Writer;
   past?: string[];
+  pressed?: Pressed;
   mark?: string;
 }
 
+export type Pressed = { at: number; typed: Span | null };
 type Writer = { by: string; at: number };
 export type Source = Pick<KeptEdit, 'by' | 'at' | 'source'>;
 
 export type MadeOn = Pick<KeptEdit, 'base' | 'opened' | 'own' | 'sent' | 'whole' | 'prints'>;
-export type KeptCopy = KeptEdit & { key: string; dated: boolean; timed: boolean };
+export type KeptCopy = KeptEdit & { key: string; dated: boolean; timed: boolean; lost: boolean };
 
 type Raw = Record<string, unknown>;
 
@@ -281,9 +284,10 @@ function editIn(key: string): KeptCopy | null {
   const blocks = blocksIn(raw.blocks);
   const at = atOf(key, raw);
   if (!made || !blocks || typeof raw.by !== 'string' || typeof raw.cols !== 'number' || Date.now() - at >= KEPT_MS) return null;
-  const mark = !isMs(raw.at) || (key.startsWith(PREFIX) && raw.v === VERSION) ? undefined : hashed(JSON.stringify([raw.by, raw.at, raw.cols, raw.blocks]));
+  const mark = !isMs(raw.at) || (key.startsWith(PREFIX) && key.endsWith(`:${VERSION}`)) ? undefined : hashed(JSON.stringify([raw.by, raw.at, raw.cols, raw.blocks]));
+  const pressed = isRaw(raw.pressed) && isMs(raw.pressed.at) ? { at: raw.pressed.at, typed: spanOf(raw.pressed.typed) } : undefined;
   const past = words(raw.past) ? raw.past : [];
-  return { key, mark, past, dated: isTime(raw.at), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, blocks, cols: raw.cols, reset: raw.reset === true, ...made };
+  return { key, mark, past, pressed, lost: key.startsWith(PREFIX) && key.endsWith(LOST), dated: isTime(raw.at), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, blocks, cols: raw.cols, reset: raw.reset === true, ...made };
 }
 
 export function keptOf(id: string, name: string): KeptCopy[] {
@@ -344,6 +348,16 @@ export function dropSeen(id: string, seen: Writer[]): void {
 export function unprint({ key }: KeptCopy): void {
   const raw = rawIn(key);
   if (READS.includes(raw?.v)) put(key, JSON.stringify({ ...raw, opened: 'p:', prints: [] }), true);
+}
+
+export function keepLost(id: string, { key }: KeptCopy): void {
+  const text = textIn(key);
+  const lost = PREFIX + id + LOST;
+  if (key === lost || text === null) return;
+  try {
+    localStorage.setItem(lost, text);
+    drop(key);
+  } catch {}
 }
 
 export function dropCopies(copies: KeptCopy[]): void {
