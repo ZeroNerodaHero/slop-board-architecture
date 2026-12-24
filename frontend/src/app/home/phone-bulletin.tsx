@@ -3,13 +3,13 @@ import { type CSSProperties, memo, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { greenLine } from '@/app/board/catalog'
-import { Ago, useNow } from '@/app/board/clock'
+import { Ago } from '@/app/board/clock'
 import { useBoards } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import type { BulletinItem } from '@/app/home/bulletin-service'
 import { useBulletinSource } from '@/app/home/bulletin-window'
-import { editionDay, FRONT_STORIES, frontPage, smallStories, type StoryPlace } from '@/app/home/front-page'
+import { FRONT_STORIES, frontPage, smallStories, type StoryPlace } from '@/app/home/front-page'
 import { Button } from '@/shared-components/Button'
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
@@ -208,7 +208,6 @@ function FrontBones() {
 export function PhoneBulletin() {
   const { pool, held, show, failure, retry } = useBulletinSource()
   const data = useBoards().data
-  const now = useNow(60_000)
   const fresh = new Map(pool.map((item) => [item.id, item]))
   const stories = (held ?? []).slice(0, FRONT_STORIES).map((item) => fresh.get(item.id) ?? item)
   const places = frontPage(stories.length)
@@ -216,10 +215,6 @@ export function PhoneBulletin() {
   const words = failure && show === 'tiles' ? failureOf(failure) : null
   return (
     <>
-      <div className="flex h-10 items-center justify-between gap-2 whitespace-nowrap border-b-[3px] border-double border-secondaryStroke">
-        <h2 className="text-[15px] font-bold italic tracking-[-0.01em] text-textPrimary">the bulletin</h2>
-        <span className="font-code text-[10px] text-textTertiary">{editionDay(new Date(now))} · hot by replies</span>
-      </div>
       {show === 'outline' && <FrontBones />}
       {(show === 'failed' || show === 'empty') && (
         <div id={`bulletin-box-${show}`} aria-live="polite" className="flex h-72 flex-col items-center justify-center gap-3 text-center">
