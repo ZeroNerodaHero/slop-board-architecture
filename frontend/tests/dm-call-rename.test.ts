@@ -16,6 +16,8 @@ let me: 'works' | 'fails' | 'hangs' = 'works'
 let ending: 'works' | 'fails' | 'hangs' = 'works'
 let leavingWorks = true
 let answered: Promise<void> | null = null
+let started: Promise<void> | null = null
+let bodies: { path: string; id?: string }[] = []
 let asked: string[] = []
 let kept = new Map<string, string>()
 const page = new EventTarget()
@@ -115,6 +117,7 @@ const answerOf = (state: string) => ({ id: 'c1', server: ROOM, channel: 'call', 
 globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
   const path = new URL(String(input instanceof Request ? input.url : input), 'http://localhost/').pathname
   asked.push(`${init.method ?? 'GET'} ${path}`)
+  if (path.includes('/call')) bodies.push({ path, id: JSON.parse(String(init.body)).id })
   if (path === '/api/me') {
     if (me === 'fails') throw new TypeError('Failed to fetch')
     if (me === 'hangs') return new Promise((_, no) => init.signal?.addEventListener('abort', () => no(new DOMException('aborted', 'AbortError'))))
@@ -131,6 +134,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   }
   if (path === '/api/rt/ticket') return Response.json({ ticket: 'a'.repeat(32), ttl: 30 })
   if (path === '/api/dms') return Response.json([{ id: 'id-bob', name: bob, avatar: 7, verified: false, bio: '', presence: 'online', unread: 0, last: null, shield_on: false }])
+  if (path.endsWith('/call')) await started
   if (path.endsWith('/call')) return Response.json(answerOf('ringing'))
   if (path.endsWith('/call/end')) {
     if (ending === 'fails') throw new TypeError('Failed to fetch')
@@ -210,6 +214,8 @@ beforeEach(async () => {
   ending = 'works'
   leavingWorks = true
   answered = null
+  started = null
+  bodies = []
   bob = 'bob'
   kept = new Map()
   page.dispatchEvent(new Event('storage'))
@@ -394,6 +400,117 @@ test('a call can be taken again after a sign out that did not work', async () =>
   await calls.acceptDmCall()
   await settle()
   assert.deepEqual(now(), TALKING)
+})
+
+const PRESSES = {
+  'answering a call': () => calls.acceptDmCall(),
+  'starting a call': () => calls.startDmCall('bob')
+}
+const outcome = async (left: Promise<boolean>) => {
+  for (let i = 0; i < 60; i += 1) {
+    mock.timers.tick(1000)
+    await settle()
+  }
+  return left
+}
+
+for (const [how, leave] of Object.entries({ 'signing out': auth.logout, 'signing out everywhere': auth.logoutAll })) {
+  test(`${how} while the voice code loads for an answer hangs up at once and never accepts`, async () => {
+    await ringing()
+    const pressed = calls.acceptDmCall()
+    const left = leave()
+    const atOnce = asked.includes('POST /api/dm/cat/call/end')
+    assert.equal(await left, true)
+    assert.ok(atOnce, 'hung up at once')
+    await pressed
+    await settle()
+    assert.deepEqual(bodies, [{ path: '/api/dm/cat/call/end', id: 'c2' }])
+    assert.deepEqual(now(), OVER)
+    assert.equal(store.get(calls.dmCallBusyAtom), false)
+  })
+
+  test(`${how} while the voice code loads for a start never rings anybody`, async () => {
+    const pressed = calls.startDmCall('bob')
+    assert.equal(await leave(), true)
+    await pressed
+    await settle()
+    assert.deepEqual(bodies, [])
+    assert.deepEqual(now(), OVER)
+    assert.equal(store.get(calls.dmCallBusyAtom), false)
+  })
+
+  test(`${how} before the start is answered hangs up that start and never joins`, async () => {
+    let answer = nothing as () => void
+    started = new Promise((done) => (answer = done))
+    const pressed = calls.startDmCall('bob')
+    await settle()
+    ending = 'hangs'
+    const left = leave()
+    const atOnce = [...bodies]
+    assert.equal(await left, true)
+    assert.equal(atOnce.length, 2, 'hung up at once')
+    assert.match(atOnce[0].id ?? '', /^[0-9a-f]{16}$/)
+    assert.deepEqual(atOnce[1], { path: '/api/dm/bob/call/end', id: atOnce[0].id })
+    await signIn('id-dan', 'dan')
+    answer()
+    await pressed
+    await settle()
+    assert.equal(bodies.length, 2)
+    assert.ok(!asked.some((one) => one.includes('voice')), 'the room is not joined')
+    assert.deepEqual(now(), OVER)
+    assert.equal(store.get(calls.dmCallBusyAtom), false)
+  })
+}
+
+for (const [what, press] of Object.entries(PRESSES)) {
+  test(`${what} before a sign out that did not work leaves a call button that works`, async () => {
+    leavingWorks = false
+    let answer = nothing as () => void
+    started = answered = new Promise((done) => (answer = done))
+    await ringing()
+    const pressed = press()
+    await settle()
+    const left = auth.logout()
+    const busy = store.get(calls.dmCallBusyAtom)
+    assert.equal(await outcome(left), false)
+    assert.equal(busy, false)
+    answer()
+    await pressed
+    await settle()
+    assert.equal(store.get(auth.meAtom), 'ann')
+    assert.deepEqual(now(), OVER)
+    assert.equal(store.get(calls.dmCallBusyAtom), false)
+    await talk()
+  })
+}
+
+test('a second sign out press hangs up once', async () => {
+  started = new Promise(nothing)
+  void calls.startDmCall('bob')
+  await settle()
+  await Promise.all([auth.logout(), auth.logout()])
+  await settle()
+  assert.deepEqual(leaving(), ['POST /api/dm/bob/call/end', 'POST /api/logout'])
+})
+
+test('signing out in a call hangs up that call and the start under way to another friend', async () => {
+  await talk()
+  started = new Promise(nothing)
+  void calls.startDmCall('cat')
+  await settle()
+  await auth.logout()
+  await settle()
+  assert.deepEqual(leaving(), ['POST /api/dm/bob/call/end', 'POST /api/dm/cat/call/end', 'POST /api/logout'])
+  assert.deepEqual(now(), OVER)
+})
+
+test('every start is its own press', async () => {
+  await talk()
+  calls.endDmCall()
+  await settle()
+  await talk()
+  const ids = bodies.filter((one) => one.path.endsWith('/call')).map((one) => one.id)
+  assert.equal(new Set(ids).size, 2)
 })
 
 const chat = () => store.get(dms.dmActiveAtom)

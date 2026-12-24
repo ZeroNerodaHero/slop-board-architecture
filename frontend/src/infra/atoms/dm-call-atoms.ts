@@ -38,11 +38,18 @@ let ringTimer: ReturnType<typeof setTimeout> | null = null;
 let briefTimer: ReturnType<typeof setTimeout> | null = null;
 let lastId = '';
 let logins = 0;
-let answering: Pick<DmRing, 'id' | 'from'> | null = null;
+const pressed = new Set<Press>();
 const early: { event: CallFrame; at: number }[] = [];
 const heard = new HeardCalls<number>();
 
+interface Press {
+  id: string;
+  peer: string;
+}
+
 type CallFrame = Extract<ServerFrame, { type: 'call' }>;
+
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 const voice = () => import('@/infra/atoms/voice-atoms');
 
@@ -97,7 +104,7 @@ async function stays(login: number): Promise<boolean> {
   return login === logins;
 }
 
-async function enter(answer: DmCallAnswer, login: number): Promise<void> {
+async function enter(answer: DmCallAnswer, login: number, press: Press): Promise<void> {
   const { joinVoice } = await voice();
   const me = store.get(meAtom);
   if (!me || login !== logins) return;
@@ -109,6 +116,7 @@ async function enter(answer: DmCallAnswer, login: number): Promise<void> {
   }
   const since = answer.state === 'accepted' ? Date.now() : news?.what === 'accepted' ? news.kept : null;
   const joined = joinVoice(answer.server, answer.channel, me);
+  pressed.delete(press);
   setCall({ ...call, phase: since === null ? 'calling' : 'live', since });
   await joined;
 }
@@ -117,16 +125,19 @@ export async function startDmCall(peer: string): Promise<void> {
   if (store.get(dmCallBusyAtom)) return;
   store.set(dmCallBusyAtom, true);
   const login = logins;
+  const press = { id: newId(), peer };
   try {
     const { TAB } = await voice();
     if (login !== logins) return;
-    const answer = await api.startDmCall(peer, TAB);
+    pressed.add(press);
+    const answer = await api.startDmCall(peer, press.id, TAB);
     if (!(await stays(login))) return;
     if (store.get(dmRingAtom)?.id === answer.id) stopRing();
-    await enter(answer, login);
+    await enter(answer, login, press);
   } catch (err) {
     if (await stays(login)) showDmNotice(messageOf(err));
   } finally {
+    pressed.delete(press);
     if (login === logins) store.set(dmCallBusyAtom, false);
   }
 }
@@ -137,17 +148,18 @@ export async function acceptDmCall(): Promise<void> {
   stopRing();
   heard.hear(ring.id, 'accepted', Date.now());
   const login = logins;
+  const press = { id: ring.id, peer: ring.from };
+  pressed.add(press);
   try {
     const { TAB } = await voice();
     if (login !== logins) return;
-    answering = ring;
     const answer = await api.acceptDmCall(ring.from, ring.id, TAB);
     if (!(await stays(login))) return;
-    await enter(answer, login);
+    await enter(answer, login, press);
   } catch (err) {
     if (await stays(login)) showDmNotice(messageOf(err));
   } finally {
-    if (answering === ring) answering = null;
+    pressed.delete(press);
   }
 }
 
@@ -256,12 +268,10 @@ store.sub(voiceCallAtom, () => {
 });
 
 onLeaving(() => {
-  const taken = answering;
-  if (store.get(dmCallAtom)) endDmCall();
-  else if (taken) api.endDmCall(taken.from, taken.id).catch(() => undefined);
-  if (!taken) return;
-  answering = null;
   logins += 1;
+  endDmCall();
+  for (const { peer, id } of pressed) api.endDmCall(peer, id).catch(() => undefined);
+  pressed.clear();
   store.set(dmCallBusyAtom, false);
 });
 
@@ -272,6 +282,7 @@ function signedChanged() {
   if (!signedAway(was, signedAs)) return;
   logins += 1;
   heard.clear();
+  pressed.clear();
   store.set(dmCallBusyAtom, false);
   stopRing();
   setCall(null);

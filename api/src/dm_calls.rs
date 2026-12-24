@@ -32,11 +32,15 @@ const AWAY_MS: i64 = 15_000;
 const CALLS_KEY: &str = "dmcalls";
 const CALL_PREFIX: &str = "dmcall:";
 const CALLS_OF_PREFIX: &str = "dmcallsof:";
+const OVER_PREFIX: &str = "dmcallover:";
+const OVER_SECS: i64 = 60;
+const ID_CHARS: usize = 16;
 const CALLS_PER_MINUTE: i64 = 10;
 const RATE_WINDOW_SECS: i64 = 60;
 
 const RING: &str = r"
 if redis.call('HEXISTS', KEYS[1], 'id') == 1 then return 0 end
+if redis.call('EXISTS', KEYS[4]) == 1 then return 0 end
 redis.call('DEL', KEYS[1])
 redis.call('HSET', KEYS[1], 'id', ARGV[1], 'caller', ARGV[2], 'callee', ARGV[3], 'state', 'ringing', 'rung', ARGV[4])
 redis.call('EXPIRE', KEYS[1], ARGV[5])
@@ -50,7 +54,8 @@ const ACCEPT: &str = r"
 if redis.call('HGET', KEYS[1], 'id') ~= ARGV[1] then return 0 end
 if redis.call('HGET', KEYS[1], 'state') ~= 'ringing' then return 0 end
 if redis.call('HGET', KEYS[1], 'callee') ~= ARGV[2] then return 0 end
-redis.call('HSET', KEYS[1], 'state', 'accepted', 'accepted', ARGV[3])
+if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
+redis.call('HSET', KEYS[1], 'state', 'accepted', 'accepted', ARGV[3], 'took', ARGV[5])
 redis.call('EXPIRE', KEYS[1], ARGV[4])
 return 1";
 
@@ -111,6 +116,7 @@ struct Call {
     rung: i64,
     accepted: Option<i64>,
     away: Option<i64>,
+    took: Option<String>,
 }
 
 impl Call {
@@ -128,6 +134,7 @@ impl Call {
             rung: f.get("rung")?.parse().ok()?,
             accepted: f.get("accepted").and_then(|a| a.parse().ok()),
             away: f.get("away").and_then(|a| a.parse().ok()),
+            took: f.get("took").cloned(),
         })
     }
 
@@ -253,6 +260,10 @@ fn calls_of_key(user: Uuid) -> String {
     format!("{CALLS_OF_PREFIX}{user}")
 }
 
+fn over_key(user: Uuid, press: &str) -> String {
+    format!("{OVER_PREFIX}{user}:{press}")
+}
+
 fn pair_key(room: &str) -> String {
     format!("dmpair:{room}")
 }
@@ -261,6 +272,18 @@ fn new_id() -> String {
     let mut bytes = [0u8; 8];
     OsRng.fill_bytes(&mut bytes);
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn is_id(id: &str) -> bool {
+    id.len() == ID_CHARS && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn press_of(asked: Option<String>) -> Result<String, ApiError> {
+    match asked {
+        None => Ok(new_id()),
+        Some(id) if is_id(&id) => Ok(id),
+        Some(_) => Err(ApiError::new(StatusCode::BAD_REQUEST, "bad id")),
+    }
 }
 
 fn now_ms() -> i64 {
@@ -349,10 +372,11 @@ async fn free_for_call(s: &AppState, user: Uuid, room: &str, tab: Option<&str>) 
 async fn ring(s: &AppState, room: &str, id: &str, caller: Uuid, callee: Uuid, now: i64) -> Result<bool, ApiError> {
     let made: i64 = redis::cmd("EVAL")
         .arg(RING)
-        .arg(3)
+        .arg(4)
         .arg(call_key(room))
         .arg(calls_of_key(caller))
         .arg(calls_of_key(callee))
+        .arg(over_key(caller, id))
         .arg(id)
         .arg(caller.to_string())
         .arg(callee.to_string())
@@ -365,17 +389,18 @@ async fn ring(s: &AppState, room: &str, id: &str, caller: Uuid, callee: Uuid, no
     Ok(made == 1)
 }
 
-async fn join_call(s: &AppState, room: &str, call: &Call, me: &Account, other: &Account, tab: Option<&str>) -> ApiResult {
+async fn join_call(s: &AppState, room: &str, call: &Call, me: &Account, other: &Account, press: &str, tab: Option<&str>) -> ApiResult {
     if call.phase == Phase::Ringing && call.callee == me.id {
         free_for_call(s, me.id, room, tab).await?;
-        return take_up(s, room, call, me, other).await;
+        return take_up(s, room, call, me, other, press).await;
     }
     Ok(Json(answer(call, room, &other.name)))
 }
 
 async fn start(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Option<Json<IdBody>>, JsonRejection>) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
-    let (_, tab) = asked_of(body)?;
+    let (asked, tab) = asked_of(body)?;
+    let id = press_of(asked)?;
     voice::voice_ready()?;
     let other = dms::peer(&s.db, &me, name).await?;
     if !follows::friends(&s.db, me.id, other.id).await? {
@@ -383,16 +408,15 @@ async fn start(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
     }
     let room = room_of(me.id, other.id);
     if let Some(call) = load(&s, &room).await? {
-        return join_call(&s, &room, &call, &me, &other, tab.as_deref()).await;
+        return join_call(&s, &room, &call, &me, &other, &id, tab.as_deref()).await;
     }
     free_for_call(&s, me.id, &room, tab.as_deref()).await?;
     crate::auth::limit(&s, &format!("rl:dmcall:name:{}", me.name), RATE_WINDOW_SECS, CALLS_PER_MINUTE, "slow down").await?;
-    let id = new_id();
     let now = now_ms();
     let mut redis = s.redis.clone();
     if !ring(&s, &room, &id, me.id, other.id, now).await? {
         let call = load(&s, &room).await?.ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "try again"))?;
-        return join_call(&s, &room, &call, &me, &other, tab.as_deref()).await;
+        return join_call(&s, &room, &call, &me, &other, &id, tab.as_deref()).await;
     }
     let () = redis::pipe()
         .cmd("SADD")
@@ -418,7 +442,7 @@ async fn start(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
             log::warn!("dm call {room}: {}", e.message());
         }
     });
-    let call = Call { id, caller: me.id, callee: other.id, phase: Phase::Ringing, rung: now, accepted: None, away: None };
+    let call = Call { id, caller: me.id, callee: other.id, phase: Phase::Ringing, rung: now, accepted: None, away: None, took: None };
     Ok(Json(answer(&call, &room, &other.name)))
 }
 
@@ -446,15 +470,17 @@ fn same_call(call: &Call, asked: Option<&str>) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn take_up(s: &AppState, room: &str, call: &Call, me: &Account, other: &Account) -> ApiResult {
+async fn take_up(s: &AppState, room: &str, call: &Call, me: &Account, other: &Account, press: &str) -> ApiResult {
     let took: i64 = redis::cmd("EVAL")
         .arg(ACCEPT)
-        .arg(1)
+        .arg(2)
         .arg(call_key(room))
+        .arg(over_key(me.id, press))
         .arg(&call.id)
         .arg(me.id.to_string())
         .arg(now_ms())
         .arg(KEEP_SECS)
+        .arg(press)
         .query_async(&mut s.redis.clone())
         .await?;
     if took == 0 {
@@ -463,7 +489,7 @@ async fn take_up(s: &AppState, room: &str, call: &Call, me: &Account, other: &Ac
     say(s, &other.name, &me.name, "accepted", json!({ "id": call.id, "server": room, "channel": CHANNEL })).await;
     log::info!("{}: took the call from {}", me.name, other.name);
     over_if_never_in(s.clone(), room.to_owned(), call.id.clone());
-    let now = Call { id: call.id.clone(), caller: call.caller, callee: call.callee, phase: Phase::Accepted, rung: call.rung, accepted: Some(now_ms()), away: None };
+    let now = Call { id: call.id.clone(), caller: call.caller, callee: call.callee, phase: Phase::Accepted, rung: call.rung, accepted: Some(now_ms()), away: None, took: Some(press.to_owned()) };
     Ok(Json(answer(&now, room, &other.name)))
 }
 
@@ -485,7 +511,7 @@ async fn accept(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: R
         return Ok(Json(answer(&call, &room, &other.name)));
     }
     free_for_call(&s, me.id, &room, tab.as_deref()).await?;
-    take_up(&s, &room, &call, &me, &other).await
+    take_up(&s, &room, &call, &me, &other, &call.id).await
 }
 
 async fn decline(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Option<Json<IdBody>>, JsonRejection>) -> Result<StatusCode, ApiError> {
@@ -505,10 +531,15 @@ async fn decline(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: 
 async fn end(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Option<Json<IdBody>>, JsonRejection>) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let asked = id_of(body)?;
+    if let Some(press) = asked.as_deref().filter(|id| is_id(id)) {
+        let () = redis::cmd("SET").arg(over_key(me.id, press)).arg(1).arg("EX").arg(OVER_SECS).query_async(&mut s.redis.clone()).await?;
+    }
     let other = dms::peer(&s.db, &me, name).await?;
     let room = room_of(me.id, other.id);
     let Some(call) = load(&s, &room).await? else { return Ok(StatusCode::NO_CONTENT) };
-    same_call(&call, asked.as_deref())?;
+    if asked.is_none() || asked != call.took {
+        same_call(&call, asked.as_deref())?;
+    }
     if !call.has(me.id) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "not your call"));
     }
@@ -750,7 +781,7 @@ mod tests {
     use super::*;
 
     fn call(phase: Phase) -> Call {
-        Call { id: "c1".into(), caller: Uuid::from_u128(1), callee: Uuid::from_u128(2), phase, rung: 1_000, accepted: None, away: None }
+        Call { id: "c1".into(), caller: Uuid::from_u128(1), callee: Uuid::from_u128(2), phase, rung: 1_000, accepted: None, away: None, took: None }
     }
 
     #[test]
@@ -968,7 +999,7 @@ mod tests {
 
             let (me, them) = (Account { id: bob, name: name(bob) }, Account { id: ann, name: name(ann) });
             let call = load(&s, &room).await.unwrap().unwrap();
-            take_up(&s, &room, &call, &me, &them).await.map(|_| ()).unwrap();
+            take_up(&s, &room, &call, &me, &them, &call.id).await.map(|_| ()).unwrap();
             assert_eq!(told(ann).await, [("accepted", "c1".to_owned())]);
             assert_eq!(told(cat).await, []);
 
@@ -1193,6 +1224,102 @@ mod tests {
                 assert!(load(&s, &room).await.unwrap().is_none());
                 forget(&s, &a, &b).await;
             }
+        }
+
+        async fn pressed(s: &AppState, me: &Account, other: &Account, press: &str) -> Result<(String, String), StatusCode> {
+            let body = Ok(Some(Json(IdBody { id: Some(press.to_owned()), tab: None })));
+            match start(State(s.clone()), Name(other.name.clone()), Me(Some(me.clone())), body).await {
+                Ok(Json(v)) => Ok((v["id"].as_str().unwrap().to_owned(), v["state"].as_str().unwrap().to_owned())),
+                Err(e) => Err(e.0),
+            }
+        }
+
+        async fn left(s: &AppState, me: &Account, other: &Account, press: &str) -> StatusCode {
+            let body = Ok(Some(Json(IdBody { id: Some(press.to_owned()), tab: None })));
+            end(State(s.clone()), Name(other.name.clone()), Me(Some(me.clone())), body).await.unwrap_or_else(|e| e.0)
+        }
+
+        async fn on(s: &AppState, a: &Account, b: &Account) -> Option<(String, Phase)> {
+            load(s, &room_of(a.id, b.id)).await.unwrap().map(|call| (call.id, call.phase))
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_start_hung_up_by_its_press_is_over_in_either_order() {
+            let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+            let (a, b) = two_friends(&s, 0).await;
+            let press = new_id();
+            assert_eq!(pressed(&s, &a, &b, &press).await, Ok((press.clone(), "ringing".to_owned())));
+            assert_eq!(left(&s, &a, &b, &press).await, StatusCode::NO_CONTENT);
+            assert_eq!(on(&s, &a, &b).await, None);
+            assert_eq!(said(&s, &press).await, ["ringing", "missed"]);
+
+            let press = new_id();
+            assert_eq!(left(&s, &a, &b, &press).await, StatusCode::NO_CONTENT);
+            assert_eq!(pressed(&s, &a, &b, &press).await, Err(StatusCode::CONFLICT));
+            assert_eq!(on(&s, &a, &b).await, None);
+            assert!(said(&s, &press).await.is_empty(), "nobody is rung");
+            assert_eq!(told(&s, &a, &b).await.unwrap().1, "ringing", "the next press rings");
+            hang_up(&s, &a, &b).await;
+            forget(&s, &a, &b).await;
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_start_and_its_hang_up_at_once_leave_no_call() {
+            let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+            for round in 0..40 {
+                let (a, b) = two_friends(&s, round).await;
+                let theirs = if round % 2 == 0 { None } else { Some(told(&s, &b, &a).await.unwrap().0) };
+                let press = new_id();
+                let (_, _) = tokio::join!(pressed(&s, &a, &b, &press), async {
+                    after(&s, round / 4).await;
+                    left(&s, &a, &b, &press).await
+                });
+                match (on(&s, &a, &b).await, theirs) {
+                    (None, _) => {}
+                    (Some(now), Some(theirs)) => assert_eq!(now, (theirs, Phase::Ringing), "round {round}: not taken up by somebody who left"),
+                    (now, None) => panic!("round {round}: {now:?}"),
+                }
+                hang_up(&s, &a, &b).await;
+                forget(&s, &a, &b).await;
+            }
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_start_that_took_up_their_ring_is_hung_up_by_its_press() {
+            let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+            let (a, b) = two_friends(&s, 0).await;
+            let (theirs, _) = told(&s, &b, &a).await.unwrap();
+            let press = new_id();
+            assert_eq!(left(&s, &a, &b, &press).await, StatusCode::CONFLICT);
+            assert_eq!(pressed(&s, &a, &b, &press).await, Err(StatusCode::CONFLICT));
+            assert_eq!(on(&s, &a, &b).await, Some((theirs.clone(), Phase::Ringing)), "it can be answered on another device");
+
+            let press = new_id();
+            assert_eq!(pressed(&s, &a, &b, &press).await, Ok((theirs, "accepted".to_owned())));
+            assert_eq!(left(&s, &a, &b, &press).await, StatusCode::NO_CONTENT);
+            assert_eq!(on(&s, &a, &b).await, None);
+            forget(&s, &a, &b).await;
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_press_never_hangs_up_the_call_of_another_device() {
+            let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+            let (a, b) = two_friends(&s, 0).await;
+            let (there, here) = (new_id(), new_id());
+            pressed(&s, &a, &b, &there).await.unwrap();
+            for state in ["ringing", "accepted"] {
+                assert_eq!(pressed(&s, &a, &b, &here).await, Ok((there.clone(), state.to_owned())));
+                assert_eq!(left(&s, &a, &b, &here).await, StatusCode::CONFLICT);
+                assert_eq!(on(&s, &a, &b).await.map(|(id, _)| id), Some(there.clone()));
+                told(&s, &b, &a).await.unwrap();
+            }
+            hang_up(&s, &a, &b).await;
+            assert_eq!(pressed(&s, &a, &b, "c 1").await, Err(StatusCode::BAD_REQUEST));
+            forget(&s, &a, &b).await;
         }
     }
 }
