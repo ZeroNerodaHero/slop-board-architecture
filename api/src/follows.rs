@@ -247,10 +247,12 @@ async fn search_rows(db: &PgPool, q: &str, me: Option<Uuid>) -> Result<Vec<HitRo
         crate::oauth::linked_sql!("u"),
         ", ",
         crate::about_blocks::has_page_sql!("u"),
-        " FROM users u
-         WHERE u.name LIKE $4
-         ORDER BY u.name = $1 DESC, starts_with(u.name, $1) DESC, (u.password_hash IS NOT NULL) DESC, u.name
-         LIMIT $3",
+        " FROM (SELECT u.id FROM users u
+               WHERE u.name LIKE $4
+               ORDER BY u.name = $1 DESC, starts_with(u.name, $1) DESC, (u.password_hash IS NOT NULL) DESC, u.name
+               LIMIT $3) hit
+         JOIN users u ON u.id = hit.id
+         ORDER BY u.name = $1 DESC, starts_with(u.name, $1) DESC, (u.password_hash IS NOT NULL) DESC, u.name",
     ))
     .bind(q)
     .bind(me)

@@ -35,9 +35,15 @@ const LINE_COLUMNS: &str = concat!(
     crate::about_blocks::has_page_sql!("u"),
     " END"
 );
-const LINE_TABLES: &str = "chat_lines l
-                           LEFT JOIN users u ON l.verified AND u.id = l.user_id
-                               AND (u.name = l.speaker OR EXISTS (SELECT 1 FROM held_names h WHERE h.user_id = u.id AND h.name = l.speaker AND h.until > now()))";
+const LINE_SPEAKER: &str = "LEFT JOIN users u ON l.verified AND u.id = l.user_id
+                                AND (u.name = l.speaker OR EXISTS (SELECT 1 FROM held_names h WHERE h.user_id = u.id AND h.name = l.speaker AND h.until > now()))";
+
+fn lines_sql(wanted: &str, order: &str, limit: &str) -> String {
+    format!(
+        "SELECT {LINE_COLUMNS} FROM (SELECT * FROM chat_lines l WHERE {wanted} ORDER BY {order} LIMIT {limit}) l
+         {LINE_SPEAKER} ORDER BY {order}"
+    )
+}
 
 pub(crate) fn routes() -> Router<ChatState> {
     Router::new()
@@ -385,13 +391,12 @@ fn search_sql(search: &Search, account: Option<Uuid>) -> (String, Vec<Bind>) {
         clauses.push(format!("l.at >= {at}"));
     }
     let limit = binds.len() + 2;
-    let mut sql = format!("SELECT {LINE_COLUMNS} FROM {LINE_TABLES} WHERE l.channel = ANY($1)");
+    let mut wanted = String::from("l.channel = ANY($1)");
     for clause in &clauses {
-        sql.push_str(" AND ");
-        sql.push_str(clause);
+        wanted.push_str(" AND ");
+        wanted.push_str(clause);
     }
-    sql.push_str(&format!(" ORDER BY l.at DESC, l.seq DESC LIMIT ${limit}"));
-    (sql, binds)
+    (lines_sql(&wanted, "l.at DESC, l.seq DESC", &format!("${limit}")), binds)
 }
 
 async fn window(s: &ChatState, room: &str, id: &str, viewer: Option<Uuid>) -> Result<JsonLines, ApiError> {
@@ -405,7 +410,7 @@ async fn window(s: &ChatState, room: &str, id: &str, viewer: Option<Uuid>) -> Re
     let Some((at, seq)) = at_seq(&id) else {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad id"));
     };
-    let sql = format!("SELECT {LINE_COLUMNS} FROM {LINE_TABLES} WHERE l.channel = $1 AND l.id = $2");
+    let sql = format!("SELECT {LINE_COLUMNS} FROM chat_lines l {LINE_SPEAKER} WHERE l.channel = $1 AND l.id = $2");
     let hit: Option<LineRow> = sqlx::query_as(&sql).bind(room).bind(&id).fetch_optional(&s.db).await?;
     let Some(hit) = hit else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such line"));
@@ -474,17 +479,17 @@ pub(crate) async fn line_at(db: impl sqlx::PgExecutor<'_>, redis: &mut crate::ti
     if let Some(line) = hit.ids.into_iter().find_map(line_from) {
         return Ok(Some(line));
     }
-    let sql = format!("SELECT {LINE_COLUMNS} FROM {LINE_TABLES} WHERE l.channel = $1 AND l.id = $2");
+    let sql = format!("SELECT {LINE_COLUMNS} FROM chat_lines l {LINE_SPEAKER} WHERE l.channel = $1 AND l.id = $2");
     let row: Option<LineRow> = sqlx::query_as(&sql).bind(room).bind(&id).fetch_optional(db).await?;
     Ok(row.map(line_of))
 }
 
 pub(crate) async fn by_account(db: &PgPool, rooms: &[String], user: Uuid, before: Option<(i64, i64, &str)>, limit: i64) -> Result<Vec<(String, Line)>, sqlx::Error> {
-    let sql = format!(
-        "SELECT {LINE_COLUMNS} FROM {LINE_TABLES}
-         WHERE l.channel = ANY($1) AND l.user_id = $2 AND l.verified
-           AND (NOT $3 OR ((EXTRACT(EPOCH FROM l.at) * 1000)::bigint, l.seq, l.channel) < ($4, $5, $6))
-         ORDER BY l.at DESC, l.seq DESC, l.channel DESC LIMIT $7"
+    let sql = lines_sql(
+        "l.channel = ANY($1) AND l.user_id = $2 AND l.verified
+           AND (NOT $3 OR ((EXTRACT(EPOCH FROM l.at) * 1000)::bigint, l.seq, l.channel) < ($4, $5, $6))",
+        "l.at DESC, l.seq DESC, l.channel DESC",
+        "$7",
     );
     let rows: Vec<LineRow> = sqlx::query_as(&sql)
         .bind(rooms)
@@ -501,7 +506,7 @@ pub(crate) async fn by_account(db: &PgPool, rooms: &[String], user: Uuid, before
 
 async fn pg_older(db: &PgPool, room: &str, at: DateTime<Utc>, seq: i64, limit: i64) -> Result<Vec<Line>, sqlx::Error> {
     let sql = format!(
-        "SELECT {LINE_COLUMNS} FROM {LINE_TABLES}
+        "SELECT {LINE_COLUMNS} FROM chat_lines l {LINE_SPEAKER}
          WHERE l.channel = $1 AND (l.at, l.seq) < ($2, $3)
          ORDER BY l.at DESC, l.seq DESC LIMIT $4"
     );
@@ -520,7 +525,7 @@ async fn pg_side(db: &PgPool, room: &str, at: DateTime<Utc>, seq: i64, side: Sid
         Side::After => (">", "ASC"),
     };
     let sql = format!(
-        "SELECT {LINE_COLUMNS} FROM {LINE_TABLES}
+        "SELECT {LINE_COLUMNS} FROM chat_lines l {LINE_SPEAKER}
          WHERE l.channel = $1 AND (l.at, l.seq) {cmp} ($2, $3)
          ORDER BY l.at {order}, l.seq {order} LIMIT {WINDOW}"
     );
@@ -737,12 +742,13 @@ mod tests {
         let id = Uuid::nil();
         let s = parse_search("from:bob has:video hello before:2026-10-30").unwrap();
         let (sql, binds) = search_sql(&s, Some(id));
-        assert!(sql.starts_with(&format!("SELECT {LINE_COLUMNS} FROM {LINE_TABLES} WHERE l.channel = ANY($1)")), "the rooms are one array, a server's channels");
+        assert!(sql.starts_with(&format!("SELECT {LINE_COLUMNS} FROM (SELECT * FROM chat_lines l WHERE l.channel = ANY($1)")), "the rooms are one array, a server's channels");
         assert!(sql.contains("l.search @@ websearch_to_tsquery('simple', $2)"));
         assert!(sql.contains("(lower(l.speaker) = $3 OR l.user_id = $4)"));
         assert!(sql.contains("(l.video IS NOT NULL OR (l.has_link AND l.\"text\" ~* $5))"), "an uploaded video, or a link to one");
         assert!(sql.contains("l.at < $6"));
-        assert!(sql.ends_with("ORDER BY l.at DESC, l.seq DESC LIMIT $7"));
+        assert!(sql.contains("ORDER BY l.at DESC, l.seq DESC LIMIT $7) l"), "the lines are cut before a speaker is read");
+        assert!(sql.ends_with("ORDER BY l.at DESC, l.seq DESC"));
         assert_eq!(binds.len(), 5);
         assert!(matches!(&binds[0], Bind::Text(w) if w == "hello"));
         assert!(matches!(&binds[1], Bind::Text(n) if n == "bob"));
@@ -753,7 +759,7 @@ mod tests {
         let s = parse_search("from:guest has:image").unwrap();
         let (sql, binds) = search_sql(&s, None);
         assert!(sql.contains("lower(l.speaker) = $2 AND l.image IS NOT NULL"));
-        assert!(sql.ends_with("LIMIT $3"));
+        assert!(sql.contains(" LIMIT $3) l"));
         assert_eq!(binds.len(), 1);
     }
 
