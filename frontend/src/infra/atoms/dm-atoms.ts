@@ -5,6 +5,7 @@ import { askAgain } from '@/infra/ask-again';
 import { accountAtom, loginRefused, meAtom, onOwnRename, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { openUnlockSheet, shieldConfigAtom, shieldDmsAtom, shieldLocksAtom, shieldStateAtom, shieldStill, unlockSheetAtom, untilShieldStill } from '@/infra/atoms/shield-state';
 import { keepDmWindow, keptDmWindow } from '@/infra/atoms/chat-layout-atoms';
+import { openChatUnasked } from '@/infra/atoms/chat-unasked';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
 import type { Presence } from '@/infra/atoms/presence-atoms';
 import { anyAttached, type Attached, Attachments, idsOf, type Sealing, wordsOf } from '@/infra/chat-attach';
@@ -391,8 +392,10 @@ function restoreDmWindow(me: string) {
   const kept = keptDmWindow(me);
   if (kept && !store.get(dmOpenAtom)) {
     if (kept.active && find(kept.active)) store.set(dmActiveAtom, kept.active);
-    if (kept.open && !kept.active && window.matchMedia(MOBILE_QUERY).matches) openChats();
-    else if (kept.open) showDms();
+    openChatUnasked(() => {
+      if (kept.open && !kept.active && window.matchMedia(MOBILE_QUERY).matches) openChats();
+      else if (kept.open) showDms();
+    });
   }
   keepWindow();
 }

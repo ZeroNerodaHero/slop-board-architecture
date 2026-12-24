@@ -5,15 +5,16 @@ import { flushSync } from 'react-dom';
 import { Link } from 'react-router-dom';
 
 import { incomingAsks } from '@/contracts/ask';
+import { openOverAccount, pressOnAccount } from '@/infra/atoms/account-over';
 import { asksChanged } from '@/infra/atoms/ask-atoms';
 import { openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { dmOpenAtom, openChats, openDmList } from '@/infra/atoms/dm-atoms';
 import { followingAtom, friendsOpenAtom, searchQueryAtom, setSearchQuery } from '@/infra/atoms/follow-atoms';
 import { myServersAtom } from '@/infra/atoms/groups-atoms';
-import { closeNotifications, openNotificationsOver, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
+import { openNotificationsOver, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
 import { sidebarFoldsAtom } from '@/infra/atoms/settings-atoms';
 import { dmUnreadAtom } from '@/infra/atoms/unread-atoms';
-import { closeUserModal, openUserModal, openUserModalOver } from '@/infra/atoms/user-modal-atoms';
+import { openUserModal, openUserModalOver } from '@/infra/atoms/user-modal-atoms';
 import { BLUR_GRACE_MS } from '@/infra/keyboard';
 import { useAsks } from '@/infra/use-asks';
 import { Button } from '@/shared-components/Button';
@@ -33,16 +34,6 @@ const YOU_ROW = cn(CELL, 'flex w-full items-center gap-3.5 px-3.5 py-4 text-left
 const FIND_HIDES = 'group-data-[finding]/account:hidden';
 const DIVIDED = 'min-w-0 border-l border-primaryStroke first:border-l-0';
 
-function showNotifications(opener: string) {
-  closeUserModal();
-  openNotificationsOver(opener);
-}
-
-function showSettings() {
-  closeNotifications();
-  openUserModalOver('settings');
-}
-
 function Tally({ id, count, word, lit = false, onClick }: { id: string; count: number; word: string; lit?: boolean; onClick: () => void }) {
   return (
     <div className={DIVIDED}>
@@ -60,11 +51,11 @@ function Tallies() {
   const news = useAtomValue(unreadNotificationsAtom);
   const requests = () => {
     asksChanged();
-    openChats();
+    openOverAccount(openChats);
   };
   const dms = () => {
     asksChanged();
-    openDmList();
+    openOverAccount(openDmList);
   };
   return (
     <div className={cn('grid grid-cols-3 border-b border-primaryStroke', FIND_HIDES)}>
@@ -74,7 +65,7 @@ function Tallies() {
         id="notifications-new"
         count={news}
         word={news === 1 ? 'notification' : 'notifications'}
-        onClick={() => showNotifications('notifications-new')}
+        onClick={() => openOverAccount(() => openNotificationsOver('notifications-new'))}
       />
     </div>
   );
@@ -92,7 +83,7 @@ function GuestRequests() {
         aria-haspopup="dialog"
         onClick={() => {
           asksChanged();
-          openChats();
+          openOverAccount(openChats);
         }}
         className={cn(CELL, 'flex h-14 w-full items-center gap-2.5 px-3.5 text-left')}
       >
@@ -123,7 +114,7 @@ function Tool({ id, icon, word, busy, className, onClick }: { id: string; icon: 
 }
 
 function LogoutTool() {
-  const { busy, leave } = useLogout();
+  const { busy, leave } = useLogout(pressOnAccount);
   return <Tool id="logout" icon={<RiLogoutBoxRLine aria-hidden size={16} />} word="log out" busy={busy} className="active:text-decrease" onClick={leave} />;
 }
 
@@ -433,10 +424,10 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
           <Tallies />
         ) : (
           <div id="you-auth" className={cn('flex flex-col gap-2.5 border-b border-primaryStroke px-3.5 py-5', FIND_HIDES)}>
-            <Button id="signup-link" variant="primary" onClick={() => openAuthDialog('signup')} className="h-11 w-full py-0 text-sm">
+            <Button id="signup-link" variant="primary" onClick={() => openOverAccount(() => openAuthDialog('signup'))} className="h-11 w-full py-0 text-sm">
               sign up
             </Button>
-            <Button id="account-login" onClick={() => openAuthDialog('login')} className="h-11 w-full py-0 text-sm">
+            <Button id="account-login" onClick={() => openOverAccount(() => openAuthDialog('login'))} className="h-11 w-full py-0 text-sm">
               log in
             </Button>
           </div>
@@ -471,14 +462,14 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
             id="drawer-notifications"
             icon={<RiNotification3Line aria-hidden size={16} />}
             word="notifications"
-            onClick={() => showNotifications('drawer-notifications')}
+            onClick={() => openOverAccount(() => openNotificationsOver('drawer-notifications'))}
           />
         )}
         <Tool
           id="settings"
           icon={<RiSettings3Line aria-hidden size={16} />}
           word="settings"
-          onClick={showSettings}
+          onClick={() => openOverAccount(() => openUserModalOver('settings'))}
         />
         {me && <LogoutTool />}
       </div>

@@ -1,4 +1,5 @@
 import { acceptAsk, cancelAsk, declineAsk } from '@/contracts/ask';
+import { lastPress } from '@/infra/atoms/account-over';
 import { asksChanged, closeFriendManager } from '@/infra/atoms/ask-atoms';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { openDmWith } from '@/infra/atoms/dm-atoms';
@@ -14,12 +15,13 @@ export async function acceptRequest(id: string): Promise<void> {
     openAuthDialog('login');
     return;
   }
+  const stillLast = lastPress();
   try {
     const { name } = await acceptAsk(id);
     if (store.get(meAtom) !== me) return;
     dropFriendAskRows(id);
     await askAfterChange();
-    if (store.get(meAtom) !== me) return;
+    if (store.get(meAtom) !== me || !stillLast()) return;
     closeFriendManager();
     closeNotifications();
     openDmWith(name);

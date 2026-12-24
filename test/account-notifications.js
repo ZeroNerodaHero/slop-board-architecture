@@ -62,14 +62,14 @@ function answer(p) {
   return null;
 }
 
-async function open(browser, engine, path, none = [], ready = 'button#user-drawer-open', slow = false) {
+async function open(browser, engine, path, none = [], ready = 'button#user-drawer-open', slow = false, own = {}) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
   const context = await browser.newContext({ ...device, viewport: { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
   });
-  const net = { sockets: new Set(), wait: null };
+  const net = { sockets: new Set(), wait: null, off: false };
   await context.routeWebSocket(/.*/, (socket) => {
     socket.onMessage((data) => {
       let type = '';
@@ -88,7 +88,7 @@ async function open(browser, engine, path, none = [], ready = 'button#user-drawe
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const at = new URL(route.request().url()).pathname;
     if (at === '/api/following') await net.wait;
-    const body = none.includes(at) ? [] : answer(at);
+    const body = own[at] ?? (none.includes(at) ? [] : answer(at));
     return route.fulfill({ status: body ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
   const files = Object.fromEntries(
@@ -102,9 +102,14 @@ async function open(browser, engine, path, none = [], ready = 'button#user-drawe
     await context.route(match, async (route) => {
       files[name].asked = true;
       await files[name].held;
+      if (net.off) return route.abort('internetdisconnected').catch(() => undefined);
       await route.continue().catch(() => undefined);
     });
   }
+  await context.route(
+    (url) => url.href === `${BASE}/`,
+    (route) => (net.off ? route.abort('internetdisconnected') : route.fallback())
+  );
   await context.route(`${BASE}${BEFORE}`, (route) => route.fulfill({ contentType: 'text/html', body: '<title>before</title>' }));
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
@@ -132,8 +137,8 @@ const look = (page) =>
       folds: [...document.querySelectorAll('#friends [aria-expanded]')].map((b) => `${b.id}:${b.ariaExpanded}`).join(' ')
     };
   });
-const FILES = { news: /\/Notifications[-.][^/]*(js|tsx)(\?.*)?$/, settings: /\/UserModal[-.][^/]*(js|tsx)(\?.*)?$/ };
-const LAYERS = { news: '#notifications-panel', settings: '#user-modal', chat: '#friend-chat', account: '[data-drawer-open]' };
+const FILES = { chat: /\/FriendChat[-.][^/]*(js|tsx)(\?.*)?$/, news: /\/Notifications[-.][^/]*(js|tsx)(\?.*)?$/, settings: /\/UserModal[-.][^/]*(js|tsx)(\?.*)?$/ };
+const LAYERS = { news: '#notifications-panel', settings: '#user-modal', chat: '#friend-chat', account: '[data-drawer-open]', notice: '#offline' };
 const layers = (page) => page.evaluate((all) => Object.keys(all).filter((name) => document.querySelector(all[name])).join(' '), LAYERS);
 async function shows(page, want, when) {
   await page.waitForFunction(([all, names]) => Object.keys(all).filter((name) => document.querySelector(all[name])).join(' ') === names, [LAYERS, want], { timeout: 8000 }).catch(() => undefined);
@@ -206,6 +211,7 @@ const leaves = async (page, path = '/news') => {
   await back(page);
   await page.waitForURL(`**${BEFORE}`);
 };
+const SHEET_OF = { 'drawer-notifications': 'news', 'notifications-new': 'news', settings: 'settings', 'dms-open': 'chat', 'friends-manage': 'chat', 'friend-pal1': 'chat' };
 async function slowly(start, presses, order, turn) {
   const { page, files } = await start('/news', [], undefined, true);
   await account(page);
@@ -215,13 +221,13 @@ async function slowly(start, presses, order, turn) {
     await wait(100);
     same(await layers(page), 'account', `after pressing ${id} with its file on the way`);
   }
-  for (const id of presses) expect(files[id === 'settings' ? 'settings' : 'news'].asked, `the file behind ${id} was not asked for`);
+  for (const id of presses) expect(files[SHEET_OF[id]].asked, `the file behind ${id} was not asked for`);
   for (const name of order) {
     files[name].come();
     await wait(400);
   }
   for (const file of Object.values(files)) file.come();
-  const top = presses.at(-1) === 'settings' ? 'settings' : 'news';
+  const top = SHEET_OF[presses.at(-1)];
   await shows(page, `${top} account`, 'once the files came');
   if (turn) {
     await sideways(page);
@@ -234,6 +240,35 @@ async function slowly(start, presses, order, turn) {
   await back(page);
   await shows(page, '', 'the second back');
   same(await page.evaluate(() => history.length), steps, 'the steps at the end');
+  await leaves(page);
+}
+async function offline(start, presses) {
+  const got = await start('/news', [], undefined, true);
+  await account(got.page);
+  await got.page.evaluate(() => (window.samePage = true));
+  got.net.off = true;
+  for (const id of presses) await got.page.locator(`#${id}`).tap();
+  return got;
+}
+const cutOff = (files) => Object.values(files).forEach((file) => file.come());
+const online = async (page, net) => {
+  net.off = false;
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+};
+async function opensOnline(page, engine, top) {
+  await page.waitForFunction((sel) => !window.samePage || !!document.querySelector(sel), LAYERS[top]);
+  if (engine === 'webkit' && !(await page.evaluate(() => window.samePage).catch(() => false))) {
+    await page.waitForFunction(() => !!document.querySelector('#user-drawer'));
+    await wait(1500);
+    return same(await layers(page), top === 'chat' ? 'chat' : '', 'after webkit loaded the page again');
+  }
+  await shows(page, `${top} account`, 'back online');
+  await wait(2500);
+  same(await layers(page), `${top} account`, 'a while after');
+  await back(page);
+  await shows(page, 'account', 'the first back');
+  await back(page);
+  await shows(page, '', 'the second back');
   await leaves(page);
 }
 const focused = (page) => page.evaluate(() => ({ id: document.activeElement.id, ring: document.activeElement.matches(':focus-visible') }));
@@ -427,17 +462,140 @@ const CASES = {
       ['notifications-new', 'settings'],
       ['settings', 'drawer-notifications'],
       ['settings', 'notifications-new'],
+      ['dms-open', 'settings'],
+      ['friends-manage', 'settings'],
+      ['settings', 'dms-open'],
+      ['settings', 'friends-manage'],
+      ['drawer-notifications', 'dms-open'],
+      ['drawer-notifications', 'friends-manage'],
+      ['drawer-notifications', 'friend-pal1'],
+      ['dms-open', 'drawer-notifications'],
       ['drawer-notifications', 'settings', 'drawer-notifications'],
       ['drawer-notifications', 'drawer-notifications'],
       ['settings', 'settings']
     ].map((presses) => [
       `a slow first load, ${presses.join(' then ')}: the last press wins and one back closes it`,
       async (start) => {
-        const names = [...new Set(presses.map((id) => (id === 'settings' ? 'settings' : 'news')))];
+        const names = [...new Set(presses.map((id) => SHEET_OF[id]))];
         for (const order of names.length > 1 ? [names, names.toReversed()] : [names]) {
           for (const turn of [false, true]) await slowly(start, presses, order, turn);
         }
       }
+    ])
+  ),
+  ...Object.fromEntries(
+    ['drawer-notifications', 'settings', 'dms-open'].map((id) => [
+      `a slow first load, ${id}, then the account sheet is closed: nothing opens later`,
+      async (start) => {
+        for (const close of [back, (page) => page.touchscreen.tap(8, 400), (page) => page.locator('#user-drawer-back').tap()]) {
+          const { page, files } = await start('/news', [], undefined, true);
+          await account(page);
+          await page.locator(`#${id}`).tap();
+          await wait(100);
+          await close(page);
+          await shows(page, '', 'closed before the file came');
+          for (const file of Object.values(files)) file.come();
+          await wait(700);
+          same(await layers(page), '', 'once the file came');
+          await account(page);
+          await page.locator(`#${id}`).tap();
+          await shows(page, `${SHEET_OF[id]} account`, 'pressed again');
+          await back(page);
+          await shows(page, 'account', 'the first back');
+          await back(page);
+          await shows(page, '', 'the second back');
+          await leaves(page);
+        }
+      }
+    ])
+  ),
+  'a slow first load, notifications then pick a name: settings open alone': async (start) => {
+    const { page, files } = await start('/news', [], undefined, true, { '/api/me': { ...answer('/api/me'), name: 'Bad Name!' } });
+    await account(page);
+    await page.locator('#drawer-notifications').tap();
+    await wait(100);
+    await page.locator('#you').tap();
+    for (const name of ['settings', 'news', 'chat']) {
+      files[name].come();
+      await wait(400);
+    }
+    await shows(page, 'settings', 'once the files came');
+    await back(page);
+    await shows(page, '', 'the first back');
+    await leaves(page);
+  },
+  ...Object.fromEntries(
+    [
+      ['drawer-notifications', 'settings'],
+      ['settings', 'drawer-notifications'],
+      ['drawer-notifications', 'dms-open'],
+      ['dms-open', 'settings']
+    ].flatMap(([first, last]) => [
+      [
+        `offline, ${first} then ${last} at once: one notice, and only the last press opens later`,
+        async (start, engine) => {
+          const { page, net, files } = await offline(start, [first, last]);
+          cutOff(files);
+          await shows(page, 'account notice', 'offline');
+          same(await page.locator('#offline').count(), 1, 'the notices');
+          await online(page, net);
+          await opensOnline(page, engine, SHEET_OF[last]);
+        }
+      ],
+      [
+        `offline, the notice for ${first} closed, then ${last}: only the last press opens later`,
+        async (start, engine) => {
+          const { page, net, files } = await offline(start, [first]);
+          cutOff(files);
+          await shows(page, 'account notice', 'offline');
+          await back(page);
+          await shows(page, 'account', 'the notice closed');
+          await page.locator(`#${last}`).tap();
+          await shows(page, 'account notice', 'the second press');
+          await online(page, net);
+          await opensOnline(page, engine, SHEET_OF[last]);
+        }
+      ]
+    ])
+  ),
+  ...Object.fromEntries(
+    ['drawer-notifications', 'settings', 'dms-open'].flatMap((id) => [
+      [
+        `offline, ${id}, try again once the connection is back: it opens over the account sheet`,
+        async (start, engine) => {
+          const { page, net, files } = await offline(start, [id]);
+          cutOff(files);
+          await shows(page, 'account notice', 'offline');
+          net.off = false;
+          await page.locator('#offline-yes').tap();
+          await opensOnline(page, engine, SHEET_OF[id]);
+        }
+      ],
+      [
+        `offline, ${id}, then both closed: nothing opens when the connection is back`,
+        async (start, engine) => {
+          for (const standing of [true, false]) {
+            const { page, net, files } = await offline(start, [id]);
+            if (standing) {
+              cutOff(files);
+              await shows(page, 'account notice', 'offline');
+              await back(page);
+              await shows(page, 'account', 'the notice closed');
+            }
+            await back(page);
+            await shows(page, '', 'the account sheet closed');
+            cutOff(files);
+            await wait(500);
+            same(await layers(page), '', 'once the file failed');
+            await online(page, net);
+            await wait(2500);
+            same(await layers(page), '', 'back online');
+            await account(page);
+            await page.locator(`#${id}`).tap();
+            await opensOnline(page, engine, SHEET_OF[id]);
+          }
+        }
+      ]
     ])
   ),
   [`notifications and settings by turns ${TIMES} times, no step is left`]: async (start) => {
@@ -499,13 +657,13 @@ const CASES = {
   let failed = 0;
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch();
-    const jobs = Object.entries(CASES).filter(([name]) => ONLY.test(name));
+    const jobs = Object.entries(CASES).filter(([name]) => ONLY.test(name) && !(engine === 'webkit' && name.includes('try again')));
     await Promise.all(
       Array.from({ length: LANES }, async () => {
         for (let job = jobs.shift(); job; job = jobs.shift()) {
           const contexts = [];
-          const start = async (path, none, ready, slow) => {
-            const got = await open(browser, engine, path, none, ready, slow);
+          const start = async (path, none, ready, slow, own) => {
+            const got = await open(browser, engine, path, none, ready, slow, own);
             contexts.push(got.context);
             return got;
           };

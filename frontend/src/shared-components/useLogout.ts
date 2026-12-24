@@ -6,10 +6,11 @@ import { logoutCheck, logoutToastAtom, logoutWarnKindAtom, logoutWarningAtom, PA
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { store } from '@/infra/store';
 
-export function useLogout() {
+export function useLogout(press?: () => () => boolean) {
   const [busy, setBusy] = useState(false);
   const leave = () => {
     if (busy) return;
+    const stillLast = press?.();
     setBusy(true);
     void logoutCheck()
       .then((w) => {
@@ -17,6 +18,7 @@ export function useLogout() {
           if (w === 'toast') store.set(logoutToastAtom, PASSKEY_TOAST);
           return logout().then((left) => left && identityChanged());
         }
+        if (stillLast && !stillLast()) return;
         store.set(logoutWarnKindAtom, w);
         store.set(logoutWarningAtom, true);
         openUserModal('security');

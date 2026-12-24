@@ -1,9 +1,10 @@
 import { useAtomValue } from 'jotai';
-import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ComponentType, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { type Location, Navigate, Outlet, createBrowserRouter, useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { CrashPage } from '@/app/CrashPage';
 import { NotFoundPage } from '@/app/NotFoundPage';
+import { type AccountOver, overArrived } from '@/infra/atoms/account-over';
 import { authDialogAtom, closeAuthDialog } from '@/infra/atoms/auth-atoms';
 import { cropRequestAtom, dropCrop } from '@/infra/atoms/crop-atoms';
 import { dmOpenAtom, hideDms } from '@/infra/atoms/dm-atoms';
@@ -33,13 +34,20 @@ import { WhenUsed } from '@/shared-components/WhenUsed';
 import { strandedNotice, subscribeStranded } from '@/app/board/post-as';
 import { cn } from '@/utils/cn';
 
-const FriendChat = lazyPart(() => import('@/shared-components/FriendChat').then((m) => ({ default: m.FriendChat })), hideDms);
-const Notifications = lazyPart(() => import('@/shared-components/Notifications').then((m) => ({ default: m.Notifications })), closeNotifications);
+function arriving(name: AccountOver, Sheet: ComponentType) {
+  return function Arriving() {
+    useLayoutEffect(() => overArrived(name), []);
+    return <Sheet />;
+  };
+}
+
+const FriendChat = lazyPart(() => import('@/shared-components/FriendChat').then((m) => ({ default: arriving('chat', m.FriendChat) })), hideDms);
+const Notifications = lazyPart(() => import('@/shared-components/Notifications').then((m) => ({ default: arriving('notifications', m.Notifications) })), closeNotifications);
 const Inspector = lazyPart(() => import('@/shared-components/Inspector').then((m) => ({ default: m.Inspector })), closeInspector);
 const TimingsWindow = lazyPart(() => import('@/shared-components/debug/TimingsWindow').then((m) => ({ default: m.TimingsWindow })), closeTimings);
 const PerfHud = lazyPart(() => import('@/shared-components/debug/PerfHud').then((m) => ({ default: m.PerfHud })), 'quiet');
-const UserModal = lazyPart(() => import('@/shared-components/UserModal').then((m) => ({ default: m.UserModal })), closeUserModal);
-const AuthDialog = lazyPart(() => import('@/shared-components/AuthDialog').then((m) => ({ default: m.AuthDialog })), closeAuthDialog);
+const UserModal = lazyPart(() => import('@/shared-components/UserModal').then((m) => ({ default: arriving('settings', m.UserModal) })), closeUserModal);
+const AuthDialog = lazyPart(() => import('@/shared-components/AuthDialog').then((m) => ({ default: arriving('login', m.AuthDialog) })), closeAuthDialog);
 const ProfilePopup = lazyPart(() => import('@/shared-components/ProfilePopup').then((m) => ({ default: m.ProfilePopup })), closeProfilePopup);
 const VoicePip = lazyPart(() => import('@/app/explore/VoicePip').then((m) => ({ default: m.VoicePip })), 'quiet');
 const CallRing = lazyPart(() => import('@/shared-components/CallRing').then((m) => ({ default: m.CallRing })), 'quiet');
