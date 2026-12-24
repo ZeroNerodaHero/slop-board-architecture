@@ -137,7 +137,7 @@ export function PhoneBoard({
     const box = scroller.current
     const top = tops.get(place)
     if (!loading && box && top) box.scrollTop = top
-  }, [place, loading])
+  }, [place, loading, failed])
   const loadNext = () => {
     const box = scroller.current
     if (!box || loading || !more || box.scrollHeight - box.scrollTop - box.clientHeight >= MORE_PX) return

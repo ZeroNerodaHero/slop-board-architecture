@@ -1,7 +1,7 @@
 import { hashKey, notifyManager, type Query, type QueryKey } from '@tanstack/react-query';
 import { useCallback, useSyncExternalStore } from 'react';
 
-import { ApiError } from '@/infra/api';
+import { ApiError, type RequestOptions } from '@/infra/api';
 import { type AskAgain, askAgain } from '@/infra/ask-again';
 import { onEvents } from '@/infra/events';
 import { queryClient } from '@/infra/query-client';
@@ -17,11 +17,13 @@ const quiet = new Set<string>();
 const listeners = new Set<() => void>();
 let version = 0;
 
-export const comesBack = (together?: string, before?: () => void) => ({ comesBack: true, together, before });
+export const comesBack = (together?: string) => ({ comesBack: true, together });
 
 export const worthAsking = (err: unknown): boolean => !(err instanceof ApiError) || err.status >= 500;
 
-export const againOptions = (queryKey: QueryKey): { report?: boolean; timeoutMs?: number } => (quiet.has(hashKey(queryKey)) ? { report: false, timeoutMs: AGAIN_WAIT_MS } : {});
+export const againOptions = (queryKey: QueryKey): RequestOptions | undefined => (quiet.has(hashKey(queryKey)) ? { report: false, timeoutMs: AGAIN_WAIT_MS } : undefined);
+
+export const heldFailure = (queryKey: QueryKey): unknown => held.get(hashKey(queryKey)) ?? null;
 
 function nameOf(query: Query): string | null {
   if (!query.meta?.comesBack) return null;
@@ -37,8 +39,6 @@ function hold(hash: string, err: unknown) {
 
 function askRound(name: string) {
   const ready = [...(rounds.get(name)?.broken ?? [])].filter((query) => query.isActive() && query.state.fetchStatus === 'idle');
-  const before = ready[0]?.meta?.before;
-  if (typeof before === 'function') before();
   for (const query of ready) {
     const { options, queryHash } = query;
     quiet.add(queryHash);
@@ -145,9 +145,15 @@ function subscribe(tell: () => void) {
   return () => listeners.delete(tell);
 }
 
+export const useHeldFailures = (): number => useSyncExternalStore(subscribe, () => version, () => 0);
+
 export function useFirstLoad(queryKey: QueryKey, refetch: () => Promise<unknown>): { failure: unknown; retry: () => Promise<void> } {
   const hash = hashKey(queryKey);
-  const failure = useSyncExternalStore(subscribe, () => held.get(hash) ?? null);
+  const failure = useSyncExternalStore(
+    subscribe,
+    () => held.get(hash) ?? null,
+    () => null
+  );
   const retry = useCallback(() => askNow(queryKey, refetch), [hash, refetch]);
   return { failure, retry };
 }

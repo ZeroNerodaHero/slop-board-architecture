@@ -1,5 +1,5 @@
 import type { Board, SiteTotals } from '@/contracts/model'
-import { request } from '@/infra/api'
+import { request, type RequestOptions } from '@/infra/api'
 
 export interface GetBoardsResponse {
   boards: Board[]
@@ -7,6 +7,6 @@ export interface GetBoardsResponse {
   at: number
 }
 
-export function getBoards(changed?: number): Promise<GetBoardsResponse> {
-  return request<GetBoardsResponse>('GET', changed === undefined ? '/api/boards' : `/api/boards?changed=${changed}`)
+export function getBoards(changed?: number, options?: RequestOptions): Promise<GetBoardsResponse> {
+  return request<GetBoardsResponse>('GET', changed === undefined ? '/api/boards' : `/api/boards?changed=${changed}`, undefined, options)
 }

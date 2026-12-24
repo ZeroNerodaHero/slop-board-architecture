@@ -37,7 +37,10 @@ failure is held here: `useFirstLoad(key, refetch)` gives it to the page, whose w
 until an answer is in, and gives the button its `retry`, which drops the quiet ask that is running
 and shows the loading look. A quiet ask is one request, not reported and given up after 30 s; the
 query's function passes `againOptions(key)` on for that. A query with data never gets here.
-Used by `/news`, the news on home and a news post.
+Used by `/news`, the news on home, a news post, and everything `app/board/data.ts` loads for a page:
+the boards, thread lists, archives, threads and the new posts on home, which wait together. A round
+for the lists of all boards is one ask to `/api/board-threads` and, if that fails, one board's own
+list to tell an outage from a broken shared answer, so it costs two asks and not one per board.
 
 ## `atoms/auth-atoms.ts`
 
