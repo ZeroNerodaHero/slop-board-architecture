@@ -45,6 +45,13 @@ const FULL_PAGE = '1,1,9,5 12,1,5,5 3,6,3,13 6,6,4,13 10,6,7,13 1,19,14,3 1,22,1
   .split(' ')
   .map((at, i) => block(`f${i}`, ...at.split(',').map(Number), `block ${i}`));
 const FONT_MS = 4000;
+const WIDTHS = [800, 1280, 1920];
+const firstSaved = {};
+const sameFromEveryWindow = (at, what, saved) => {
+  const now = saved.map((b) => [b.col, b.row, b.w, b.h].join('.')).join(' ');
+  const first = (firstSaved[`${at.engine} ${what}`] ??= now);
+  expect(now === first, `small saves ${now} from this window and ${first} from another`);
+};
 
 async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest = false, lateFonts = false, cols = COLS }) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
@@ -700,14 +707,17 @@ const CASES = {
     [
       ['a row of three', [5, 4, 7], 1],
       ['a row of four too narrow for the small grid', [3, 3, 3, 7], 2]
-    ].map(([what, widths, straight]) => [
-      `${what} goes to the small grid and back with every word`,
+    ].flatMap(([what, widths, straight]) => WIDTHS.map((width) => [
+      `${what} goes to the small grid and back with every word, window ${width}`,
       {
         on: 'desktop',
+        width,
         blocks: ROW(widths),
         run: async (at) => {
           await at.whole('before the press');
-          const small = (await at.pressed('small')).slice(0, widths.length);
+          const saved = await at.pressed('small');
+          sameFromEveryWindow(at, what, saved);
+          const small = saved.slice(0, widths.length);
           await at.whole('after small');
           const starts = new Set(small.map((b) => b.row));
           expect(starts.size === straight, `the row starts on ${starts.size} rows, not ${straight}`);
@@ -718,7 +728,7 @@ const CASES = {
           await at.saved('after two undos');
         }
       }
-    ])
+    ]))
   ),
   ...Object.fromEntries(
     Object.entries(TALL_WORDS).map(([what, [h, mid]]) => [
@@ -755,18 +765,25 @@ const CASES = {
       expect(after.length === 2 && after.every((px) => px === 0), `after small the titles end ${after} px past their panels`);
     }
   },
-  'a page used to its last row keeps every block on the small grid': {
-    on: 'desktop',
-    blocks: FULL_PAGE,
-    run: async (at) => {
-      await at.still();
-      const small = await at.pressed('small');
-      expect(small.every((b) => b.row + b.h - 1 <= 80 && b.col + b.w - 1 <= 8), 'a block hangs over the end of the page');
-      expect((await at.still()).length === FULL_PAGE.length, 'a block is not drawn');
-      await at.page.locator('#about-undo').click();
-      await at.saved('after undo');
-    }
-  }
+  ...Object.fromEntries(
+    WIDTHS.map((width) => [
+      `a page used to its last row keeps every block on the small grid, window ${width}`,
+      {
+        on: 'desktop',
+        width,
+        blocks: FULL_PAGE,
+        run: async (at) => {
+          await at.still();
+          const small = await at.pressed('small');
+          sameFromEveryWindow(at, 'a full page', small);
+          expect(small.every((b) => b.row + b.h - 1 <= 80 && b.col + b.w - 1 <= 8), 'a block hangs over the end of the page');
+          expect((await at.still()).length === FULL_PAGE.length, 'a block is not drawn');
+          await at.page.locator('#about-undo').click();
+          await at.saved('after undo');
+        }
+      }
+    ])
+  )
 };
 
 async function main() {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type AboutBlock, biggest, fits } from '../src/infra/about-blocks.ts';
+import { type AboutBlock, biggest, fits, rescaled } from '../src/infra/about-blocks.ts';
 import { asSaved, drawnOf, NONE_TALLER, onlyMoves, regridded, sameTaller, split } from '../src/infra/about-fit.ts';
 
 const block = (id: string, col: number, row: number, w: number, h: number) => ({ id, kind: 'text', col, row, w, h }) as unknown as AboutBlock;
@@ -227,6 +227,69 @@ test('in a row of four texts of one height, the one that gets longer never gets 
         last = now;
       }
     }
+});
+
+const saying = (letters: number) => 'I draw small comics about my cat and the garden and most weeks I post a new one here '.repeat(3).slice(0, letters).trim();
+
+type Put = [col: number, row: number, w: number, h: number, letters: number, over?: Partial<AboutBlock>];
+const wordy = (kind: AboutBlock['kind'], puts: Put[]) =>
+  puts.map(([col, row, w, h, letters, over], i) => {
+    const words = saying(letters);
+    const own = kind === 'heading' || kind === 'panel' ? { title: words } : kind === 'schedule' ? { days: [words, '', '', '', '', '', ''] } : { md: words };
+    return { ...block(`w${i}`, col, row, w, h), kind, pad: 12, file: 0, ...own, ...over };
+  });
+const boxes = (list: AboutBlock[]) => list.map((b) => [b.col, b.row, b.w, b.h].join('.')).join(' ');
+
+for (const [what, kind, puts, small] of [
+  ['the words of a heading', 'heading', [[1, 1, 7, 2, 80], [8, 1, 5, 2, 112], [13, 1, 4, 2, 24]], '1.1.8.2 1.3.6.1 7.3.2.1'],
+  ['the words of a quote', 'quote', [[1, 1, 5, 4, 120], [6, 1, 11, 4, 64], [1, 5, 16, 6, 88]], '1.1.3.2 4.1.5.2 1.3.8.3'],
+  ['the words of a day', 'schedule', [[1, 1, 7, 3, 96], [8, 1, 6, 3, 144], [14, 1, 3, 3, 64]], '1.1.8.2 1.3.6.2 7.3.2.2'],
+  ['the title of a panel', 'panel', [[1, 1, 5, 4, 120], [6, 1, 11, 4, 64], [1, 5, 16, 6, 88]], '1.1.3.2 4.1.5.2 1.3.8.3'],
+  ['the inner margin', 'text', [[1, 1, 3, 4, 40, { pad: 32 }], [4, 1, 13, 4, 152], [1, 5, 16, 5, 32]], '1.1.2.2 3.1.6.2 1.4.8.3'],
+  ['the wider letters of the typewriter font', 'text', [[1, 1, 11, 3, 152, { font: 'mono' }], [12, 1, 5, 3, 104, { font: 'mono' }], [1, 6, 16, 3, 80]], '1.1.6.2 7.1.2.2 1.5.8.2'],
+  ['two lines of a long heading, not more', 'heading', [[1, 1, 6, 1, 80, { sub: saying(32) }], [7, 1, 7, 1, 8, { sub: saying(48) }], [14, 1, 1, 1, 112], [15, 1, 2, 1, 56, { sub: saying(64) }], [1, 2, 16, 2, 24]], '1.1.4.1 5.1.4.1 1.2.3.1 4.2.5.1 1.3.8.1'],
+  ['a heading in the typewriter font', 'heading', ([[1, 1, 5, 1, 104, { sub: saying(24) }], [6, 1, 2, 1, 104, { sub: saying(48) }], [8, 1, 3, 1, 96, { sub: saying(64) }], [11, 1, 6, 1, 40, { sub: saying(32) }], [1, 2, 16, 2, 24]] as Put[]).map(([col, row, w, h, letters, over]) => [col, row, w, h, letters, { ...over, font: 'mono' }]), '1.1.3.1 4.1.5.1 1.2.5.1 6.2.3.1 1.3.8.1']
+] as [string, AboutBlock['kind'], Put[], string][])
+  test(`a press counts ${what}`, () => assert.equal(boxes(regridded(wordy(kind, puts), 16, 8)), small));
+
+test('the boxes of one new row are as tall as the tallest of them', () => {
+  const saved = wordy('text', [[1, 1, 9, 1, 16], [10, 1, 3, 1, 80], [13, 1, 1, 1, 72], [14, 1, 3, 1, 152]]);
+  assert.equal(boxes(regridded(saved, 16, 8)), '1.1.5.2 6.1.3.2 1.3.3.1 4.3.5.1');
+});
+
+test('of two blocks that would land on each other one moves a row down', () => {
+  const saved = wordy('text', [[1, 1, 6, 3, 120], [7, 2, 1, 2, 80], [8, 2, 6, 2, 24], [14, 2, 3, 1, 144]]);
+  const small = regridded(saved, 16, 8);
+  assert.ok(isPage(small, 8));
+  assert.equal(boxes(small), '1.1.3.2 4.2.1.1 5.2.3.1 7.3.2.1');
+});
+
+test('on a full page the largest block gives up a row, not a column and not a small block, for one with no room', () => {
+  const saved = [[1, 1], [2, 32], [34, 32], [66, 29], [95, 31], [126, 32], [158, 3]].map(([row, h], i) => block(`f${i}`, 1, row!, 16, h!));
+  assert.equal(boxes(rescaled(saved, 16, 8)), '1.1.8.1 1.2.8.15 1.18.8.16 1.34.8.15 1.49.8.16 1.65.8.16 1.17.1.1');
+});
+
+test('a press saves the same page from every window', () => {
+  const pages = [
+    rowOf([3, 3, 3, 7]).map((b) => ({ ...b, pad: 12, md: saying(86) })),
+    wordy('text', [[1, 1, 11, 2, 40], [12, 1, 5, 2, 24], [1, 3, 16, 6, 160]]),
+    wordy('heading', [[1, 1, 7, 2, 80], [8, 1, 5, 2, 112], [13, 1, 4, 2, 24]])
+  ];
+  const none = pages.map((page) => boxes(regridded(page, 16, 8)));
+  const had = ['innerWidth', 'window', 'document', 'matchMedia'].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+  try {
+    for (const width of [390, 600, 800, 1280, 1920]) {
+      const matchMedia = (query: string) => ({ matches: width >= Number(/\d+/.exec(query)?.[0] ?? 0) });
+      const body = { clientWidth: width, offsetWidth: width, getBoundingClientRect: () => ({ width }) };
+      const seen = { innerWidth: width, matchMedia, document: { documentElement: body, body, querySelector: () => body, getElementById: () => body } };
+      for (const [name, value] of Object.entries({ ...seen, window: seen })) Object.defineProperty(globalThis, name, { value, configurable: true });
+      assert.deepEqual(pages.map((page) => boxes(regridded(page.map((b) => ({ ...b })), 16, 8))), none, `at ${width}`);
+    }
+  } finally {
+    for (const [name, before] of had)
+      if (before) Object.defineProperty(globalThis, name, before);
+      else Reflect.deleteProperty(globalThis, name);
+  }
 });
 
 const HAIKU = '漢字かなはい、今日は猫と庭の絵を描きました。';
