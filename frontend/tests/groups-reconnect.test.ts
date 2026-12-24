@@ -185,6 +185,7 @@ test('an older groups answer never lands over the newer one', async () => {
 })
 
 test('a refresh that fails keeps every list as it was and says nothing', async () => {
+  mock.method(Math, 'random', () => 0.9)
   status = 503
   await drop()
   await reopen()

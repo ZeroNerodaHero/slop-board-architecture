@@ -104,28 +104,32 @@ for (const how of ['busy', 'unreachable'] as const) {
   })
 }
 
-test('a list already shown is not asked again when a later ask fails', async () => {
+test('a list already shown stays while a later ask fails, and is asked again until it lands', async () => {
   await become('ann')
   failing = 'busy'
+  yours.ann = ['club', 'den', 'late']
   hear('late', 'joined', { who: 'ann' })
+  await pass(20)
+  assert.deepEqual([sidebar(), asked], [['club', 'den'], 2])
+  failing = null
+  await pass(RETRY_MS)
+  assert.deepEqual([sidebar(), asked], [['club', 'den', 'late'], 3])
   await pass(60_000)
-  await linkReturns()
-  await pass(60_000)
-  assert.deepEqual([sidebar(), asked], [['club', 'den'], 3])
+  assert.equal(asked, 3)
 })
 
-test('a server that stays down is asked a few times, then again when you come back', async () => {
+test('a server that stays down is asked less and less often, and at once when you come back', async () => {
   failing = 'busy'
   await become('ann')
-  await pass(300_000)
+  await pass(120_000)
   const tries = asked
-  assert.ok(tries > 1 && tries <= 5, `${tries} asks`)
-  await pass(300_000)
-  assert.equal(asked, tries)
+  assert.ok(tries >= 8 && tries <= 12, `${tries} asks`)
+  await pass(5_000)
   failing = null
   win.dispatchEvent(new Event('focus'))
   await pass(RETRY_MS)
-  assert.deepEqual([sidebar(), asked], [['club', 'den'], tries + 1])
+  assert.deepEqual(sidebar(), ['club', 'den'])
+  assert.ok(asked <= tries + 2, `${asked - tries} more asks`)
 })
 
 test('a refusal is not asked again', async () => {

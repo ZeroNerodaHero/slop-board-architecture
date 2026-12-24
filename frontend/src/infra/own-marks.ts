@@ -1,6 +1,12 @@
-import type { GroupRoom } from '@/infra/api';
 import { accountAtom } from '@/infra/atoms/auth-atoms';
 import { store } from '@/infra/store';
+
+interface Marked {
+  name: string;
+  favorite?: boolean;
+  muted?: string[];
+  channels?: readonly { name: string }[];
+}
 
 interface Press {
   turn: number;
@@ -57,21 +63,22 @@ export function dropMark(server: string, channel: string): void {
   if (mark) marks.delete(mark);
 }
 
-export function withMute(room: GroupRoom, channel: string, on: boolean): GroupRoom {
+export function withMute<T extends Marked>(room: T, channel: string, on: boolean): T {
   const was = room.muted ?? [];
   if (was.includes(channel) === on || !room.channels?.some((c) => c.name === channel)) return room;
   return { ...room, muted: on ? [...was, channel].sort() : was.filter((c) => c !== channel) };
 }
 
-export function withFavorite(room: GroupRoom, on: boolean): GroupRoom {
+export function withFavorite<T extends Marked>(room: T, on: boolean): T {
   return !!room.favorite === on ? room : { ...room, favorite: on };
 }
 
-export function withOwnMarks(answer: GroupRoom, askedAt: number): GroupRoom {
+export function withOwnMarks<T extends Marked>(answer: T, askedAt: number): T {
   let room = answer;
   for (const mark of marks) {
     if (mark.server !== answer.name) continue;
     const { channel } = mark;
+    if (channel !== null && !answer.channels) continue;
     if (mark.sureAt <= askedAt) mark.truth = channel === null ? !!answer.favorite : !!answer.muted?.includes(channel);
     room = channel === null ? withFavorite(room, shown(mark)) : withMute(room, channel, shown(mark));
   }
