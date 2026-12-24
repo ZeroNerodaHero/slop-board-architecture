@@ -30,6 +30,18 @@ test('a very long word is drawn in pieces, everything else in one', () => {
   assert.deepEqual(textPieces(long, false), [long]);
 });
 
+test('scripts written without spaces stay in one piece', () => {
+  for (const [script, words] of [
+    ['Thai', 'เด็กไทยไปโรงเรียนแต่เช้า'],
+    ['Lao', 'ເດັກນ້ອຍໄປໂຮງຮຽນແຕ່ເຊົ້າ'],
+    ['Khmer', 'ក្មេងៗទៅសាលារៀនពីព្រឹក'],
+    ['Myanmar', 'ကလေးများသည်ကျောင်းသို့သွားကြသည်']
+  ]) {
+    const text = words.repeat(100);
+    assert.deepEqual(textPieces(text, true), [text], script);
+  }
+});
+
 test('only long blocks on an overfull page wait to be drawn until they are near', () => {
   const page = src('PageView.tsx');
   assert.match(page, /FULL_PAGE = 60_000/);
