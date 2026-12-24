@@ -3,7 +3,9 @@ import { type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent
 import { createPortal } from 'react-dom';
 
 import { type AvatarChoice, avatarSaveOf, firstChoice } from '@/infra/avatar-pick';
-import { cropAvatar, pickMyAvatar, saveMyAvatar } from '@/infra/atoms/profile-atoms';
+import { messageOf } from '@/infra/api';
+import { cropAvatar, pickMyAvatar, profileAvatarStatusAtom, saveMyAvatar } from '@/infra/atoms/profile-atoms';
+import { store } from '@/infra/store';
 import { FADE_MS, HOLD_MS, useUpload } from '@/infra/upload';
 import { Avatar } from '@/shared-components/Avatar';
 import { Button } from '@/shared-components/Button';
@@ -11,6 +13,7 @@ import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
+import { useWindowHold, useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 interface AvatarDialogProps {
@@ -50,6 +53,8 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
   const [fresh, setFresh] = useState<Fresh | null>(null);
   const [busy, setBusy] = useState(false);
   const up = useUpload();
+  const held = useWindowHold(busy, up.state?.sent);
+  const here = useWindowUp();
   const plan = avatarSaveOf(version, custom, choice, fresh?.blob ?? null);
   const saveRef = useSaveShortcut({ dirty: plan.kind !== 'none', busy, press: false, save: saveOnly });
   const hasYours = fresh !== null || custom !== null;
@@ -70,12 +75,12 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
   }, [fresh]);
 
   const close = () => {
-    if (!busy) dialogRef.current?.close();
+    if (!held) dialogRef.current?.close();
   };
   const onCancel = (e: SyntheticEvent<HTMLDialogElement>) => {
-    if (busy) e.preventDefault();
+    if (held) e.preventDefault();
   };
-  useSheetBack(() => !busy && close());
+  useSheetBack(() => !held && close());
   const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
     pressedBackdrop.current = e.target === e.currentTarget;
   };
@@ -92,7 +97,15 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
   }
 
   async function sendAvatar(picture: Blob): Promise<boolean> {
-    const sent = await up.run(null, (onProgress) => saveMyAvatar(picture, onProgress).then(() => true));
+    const sent = await up.run(null, (onProgress) =>
+      saveMyAvatar(picture, onProgress).then(
+        () => true,
+        (err: unknown) => {
+          if (!here.current) store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
+          throw err;
+        }
+      )
+    );
     if (!sent) return false;
     await new Promise((done) => setTimeout(done, HOLD_MS + FADE_MS));
     return true;
@@ -146,7 +159,7 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
         SHEET_DIALOG
       )}
     >
-      <SheetGrab onDismiss={close} busy={busy} />
+      <SheetGrab onDismiss={close} busy={held} />
       <div className="mb-4 flex items-center justify-between gap-3">
         <h2 id="avatar-dialog-title" className="border-l-4 border-primaryBlue pl-2.5 text-lg font-semibold leading-tight">
           picture
@@ -156,7 +169,7 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
           type="button"
           aria-label="close"
           aria-keyshortcuts="Escape"
-          disabled={busy}
+          disabled={held}
           onClick={close}
           className="flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-[color,border-color,transform] duration-100 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100 max-md:hidden"
         >
@@ -209,7 +222,7 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
           }}
         />
         <span className="flex-1" />
-        <Button id="avatar-dialog-cancel" size="sm" disabled={busy} onClick={close}>
+        <Button id="avatar-dialog-cancel" size="sm" disabled={held} onClick={close}>
           cancel
         </Button>
         <Button ref={saveRef} id="avatar-dialog-save" size="sm" variant="primary" disabled={plan.kind === 'none' || busy} aria-busy={busy} onClick={() => void save()}>

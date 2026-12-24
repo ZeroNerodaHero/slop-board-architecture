@@ -18,7 +18,7 @@ import {
   passwordStatusAtom
 } from '@/infra/atoms/auth-atoms';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
-import { addShieldPasskey, shieldBusyAtom } from '@/infra/atoms/shield-atoms';
+import { addShieldPasskey, shieldBusyAtom, shieldErrorAtom } from '@/infra/atoms/shield-atoms';
 import { logoutCheck, logoutToastAtom, logoutWarnKindAtom, logoutWarningAtom, PASSKEY_TOAST, shieldPasskeysOnAtom } from '@/infra/atoms/shield-state';
 import { PASSKEY_WORDS } from '@/infra/shield/passkey';
 import { closeUserModal } from '@/infra/atoms/user-modal-atoms';
@@ -38,6 +38,7 @@ import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { Block, PasswordInput, Status } from '@/shared-components/user-modal/parts';
+import { useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 export function SecurityTab() {
@@ -60,6 +61,7 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
   const busy = useAtomValue(shieldBusyAtom);
   const [said, setSaid] = useState('');
   const [nope, setNope] = useState(false);
+  const here = useWindowUp();
   const words = LOGOUT_WARNING[kind];
   const keep = () => store.set(logoutWarningAtom, false);
   const out = () => {
@@ -69,6 +71,10 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
   const add = () => {
     setSaid('');
     void addShieldPasskey().then((result) => {
+      if (!here.current) {
+        if (result !== 'ok' && result !== 'none' && result !== 'unsupported') store.set(shieldErrorAtom, PASSKEY_WORDS[result]);
+        return;
+      }
       if (result === 'ok') return keep();
       if (result === 'unsupported') setNope(true);
       else setSaid(result === 'none' ? '' : PASSKEY_WORDS[result]);
@@ -385,7 +391,7 @@ function LinkedLogins() {
     } catch (err) {
       setStatus(`not unlinked: ${messageOf(err)}`);
     } finally {
-      setSure(null);
+      setSure((now) => (now === p ? null : now));
       setBusy(false);
       void refreshMeInfo();
     }

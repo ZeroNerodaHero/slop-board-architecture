@@ -208,6 +208,11 @@ to the button that asked. Every way out goes through the element's `close`, whic
 which answer it was. It is portalled onto the page's body,
 and not inside another dialog: a modal inside a modal closes the outer one with it. "no"
 has focus to begin with: a stray enter changes nothing.
+While `busy` it refuses back, the drag, escape, a press outside, the cross and "no", for at most ten
+seconds (`useWindowHold`). After that they work again and the yes stays off until the answer comes. Leaving does not
+cancel the request, so what runs after the answer must check the window is still up (`useWindowUp`, or a compare with
+what the window was asked about) before it closes something or changes the page, and must say an error on the page when the
+window is gone. A "no" with work of its own (`onNoClick`) stays off with the yes.
 
 ## `frontend/src/shared-components/CropDialog.tsx`
 
@@ -467,6 +472,14 @@ dialog and shown here as they will sit on the group. `make it` posts the group, 
 pictures on it, and goes to the new room. Home and `/groups` open it, for a login under the
 cap on owned groups (`groups_per_owner`, the api's); past it the api says so here.
 
+## `frontend/src/shared-components/window-hold.ts`
+
+`export function useWindowHold`: Whether a working window still refuses to close: true from the start of `busy` until
+`LET_GO_MS` (10 s) without a break, or without a change of `progress` (a picture upload that still moves keeps its
+window). A window opened while older work still runs is never held. ConfirmDialog, LinkDialog and AvatarDialog use it.
+
+`export function useWindowUp`: A ref that says if the window is still up, for an answer that comes late.
+
 ## `frontend/src/shared-components/MobileSheet.tsx`
 
 `export const SHEET_SNAP`: Let go past this share of its height and a sheet shuts.
@@ -491,7 +504,7 @@ no stroke. Its close is `SHEET_CLOSE`.
 `export function SheetGrab`: The bar a sheet is pulled down by, first thing in it, a phone's only: the sheet follows the
 finger (its own transform, no render per move), and let go past `SHEET_SNAP` of its height,
 or flicked, it slides the rest of the way out and `onDismiss` takes it off. Anything less and
-it springs back. With `busy` it does not move. The sheet is the nearest `[data-sheet]` up from the bar.
+it springs back. With `busy` (the window's hold, `useWindowHold`) it does not move. The sheet is the nearest `[data-sheet]` up from the bar.
 
 `export function useSheetBack`: The browser's back button shuts this sheet or page while it is up, on a phone, instead of
 leaving the page under it. `dismiss` is how it shuts any other way (a dialog's `close()`). A `dismiss` that

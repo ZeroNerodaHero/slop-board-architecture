@@ -55,13 +55,13 @@ function FriendButton({ name, addedYou }: { name: string; addedYou?: boolean }) 
   const guest = useAtomValue(meAtom) === null;
   const row = useAtomValue(followingAtom)?.find((f) => f.name === name);
   const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<string | null>(null);
   const state = friendState({ guest, added: !!row, addedYou: row ? addedYou || (row.mutual ?? addedYou) : addedYou });
   const run = (act: (name: string) => Promise<boolean>) => {
     setBusy(true);
     void act(name).finally(() => {
       setBusy(false);
-      setAsking(false);
+      setAsking((now) => (now === name ? null : now));
     });
   };
   return (
@@ -72,12 +72,12 @@ function FriendButton({ name, addedYou }: { name: string; addedYou?: boolean }) 
         variant={row ? 'secondary' : 'primary'}
         aria-pressed={!!row}
         disabled={busy}
-        onClick={() => (row ? setAsking(true) : run(follow))}
+        onClick={() => (row ? setAsking(name) : run(follow))}
         className={ACTION}
       >
         {state === 'follow' ? 'add friend' : state === 'friends' ? 'friends ✓' : FRIEND_WORDS[state].word}
       </Button>
-      {asking && row && (
+      {asking === name && row && (
         <ConfirmDialog
           id="profile-unfriend"
           title={guest ? 'stop following?' : `${FRIEND_WORDS[state].act}?`}
@@ -88,7 +88,7 @@ function FriendButton({ name, addedYou }: { name: string; addedYou?: boolean }) 
           yes={FRIEND_WORDS[state].act}
           no="keep"
           onYes={() => run(unfollow)}
-          onNo={() => setAsking(false)}
+          onNo={() => setAsking(null)}
         />
       )}
     </>

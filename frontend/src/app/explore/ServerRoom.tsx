@@ -148,6 +148,7 @@ import { FavoriteButton } from '@/shared-components/FavoriteButton';
 import { lazyPart } from '@/shared-components/lazy-part';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
+import { useWindowUp } from '@/shared-components/window-hold';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { TypeToConfirm } from '@/shared-components/TypeToConfirm';
@@ -623,6 +624,7 @@ export function ServerPage({ server }: { server: string }) {
   const bannerUp = useUpload();
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState('');
+  const leaveUp = useWindowUp(leaving);
   const [managing, setManaging] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [search, setSearch] = useSearchParams();
@@ -786,14 +788,15 @@ export function ServerPage({ server }: { server: string }) {
       await api.leaveGroup(server);
       reconnectChat();
       void loadMyEmotes();
-      if (lastOne) {
+      if (lastOne && leaveUp.current) {
         navigate('/groups');
         return;
       }
       await reloadRoom();
       setLeaving(false);
     } catch (err) {
-      setLeaveError(messageOf(err));
+      if (leaveUp.current) setLeaveError(messageOf(err));
+      else setActionError(`not left: ${messageOf(err)}`);
     } finally {
       setBusy(false);
     }
