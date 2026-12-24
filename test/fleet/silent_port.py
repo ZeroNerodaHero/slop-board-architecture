@@ -14,7 +14,7 @@ while queue_drops_callers:
     held.append(caller)
     try:
         caller.connect(hole.getsockname())
-    except TimeoutError:
+    except socket.timeout:
         break
 with open(sys.argv[1] + ".new", "w") as f:
     f.write(str(hole.getsockname()[1]))

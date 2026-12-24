@@ -160,7 +160,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     expect(list[0].last.id === line.id && list[0].last.images[0] === pictureId, `ben's list ends with ${JSON.stringify(list[0].last)}`);
     const both = await body(await ann.post(`/api/dm/${BEN}`, { data: { text: 'see', image: pictureId } }));
     expect(both && both.text === 'see' && both.images[0] === pictureId, `words and a picture: ${JSON.stringify(both)}`);
-    const linkLine = await body(await ann.post(`/api/dm/${BEN}`, { data: { text: 'read https://example.com/page then' } }));
+    const linkLine = await body(await ann.post(`/api/dm/${BEN}`, { data: { text: 'read https://127.0.0.1/page then' } }));
     const videoLine = await body(await ann.post(`/api/dm/${BEN}`, { data: { text: 'and watch https://youtu.be/abc123' } }));
     const found = async (q) => (await body(await ben.get(`/api/dm/${ANN}/search?q=${encodeURIComponent(q)}`))).lines;
     const pictured = await found('has:image');
