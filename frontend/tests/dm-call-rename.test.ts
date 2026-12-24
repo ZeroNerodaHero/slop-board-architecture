@@ -327,10 +327,17 @@ test('switching account in another tab ends the call when the question who you a
 })
 
 const chat = () => store.get(dms.dmActiveAtom)
-const friendRenamed = () => {
-  bob = 'bobby'
-  return hear({ type: 'dm', id: 9, from: 'bobby', to: cookie.name, from_id: 'id-bob', text: 'new name', at: 1 })
+let lines = 9
+const friendRenamed = (name = 'bobby') => {
+  bob = name
+  lines += 1
+  return hear({ type: 'dm', id: lines, from: name, to: cookie.name, from_id: 'id-bob', text: 'new name', at: 1 })
 }
+const friendRows = () =>
+  (calls.dmCallRoom(call()!, 'ann', null).roster ?? [])
+    .filter((one) => one.name !== 'ann')
+    .map((one) => [one.name, one.avatar])
+    .sort()
 
 test('the call stays with its chat when the friend is renamed and writes', async () => {
   dms.selectDm('bob')
@@ -351,4 +358,30 @@ test('an incoming ring stays with its chat when the friend is renamed and writes
   await event('ringing', { caller: 'bob', callee: 'ann', avatar: 7, ring: 30 })
   await friendRenamed()
   assert.equal(ring()?.from, 'bobby')
+})
+
+test('every earlier name of the friend keeps the picture after two renames in a row', async () => {
+  dms.selectDm('bob')
+  await talk()
+  await friendRenamed('bobby')
+  await friendRenamed('bobbo')
+  assert.equal(call()?.peer, 'bobbo')
+  assert.deepEqual(friendRows(), [['bob', 7], ['bobbo', 7], ['bobby', 7]])
+  assert.deepEqual(now(), TALKING)
+})
+
+test('a friend renamed back to an earlier name is in the roster once', async () => {
+  dms.selectDm('bob')
+  await talk()
+  await friendRenamed('bobby')
+  await friendRenamed('bob')
+  assert.equal(call()?.peer, 'bob')
+  assert.deepEqual(friendRows(), [['bob', 7], ['bobby', 7]])
+  await friendRenamed('bobby')
+  assert.deepEqual(friendRows(), [['bob', 7], ['bobby', 7]])
+  await friendRenamed('bobbo')
+  await friendRenamed('bob')
+  assert.equal(call()?.peer, 'bob')
+  assert.deepEqual(friendRows(), [['bob', 7], ['bobbo', 7], ['bobby', 7]])
+  assert.deepEqual(now(), TALKING)
 })

@@ -14,7 +14,7 @@ import { type Signed, signedAway } from '@/infra/voice-call';
 export interface DmCall {
   id: string;
   peer: string;
-  peerWas?: string;
+  peerWas?: string[];
   server: string;
   channel: string;
   phase: DmCallPhase;
@@ -61,7 +61,7 @@ export function dmCallRoom(call: Pick<DmCall, 'server' | 'channel' | 'peer' | 'p
     roster: [
       { name: me, owner: false, roles: [], avatar: myAvatar },
       { name: call.peer, owner: false, roles: [], avatar },
-      ...(call.peerWas ? [{ name: call.peerWas, owner: false, roles: [], avatar }] : [])
+      ...(call.peerWas ?? []).map((name) => ({ name, owner: false, roles: [], avatar }))
     ]
   };
 }
@@ -229,7 +229,7 @@ store.sub(dmMovedAtom, () => {
   const moved = store.get(dmMovedAtom);
   if (!moved) return;
   const call = store.get(dmCallAtom);
-  if (call?.peer === moved.from) store.set(dmCallAtom, { ...call, peer: moved.to, peerWas: moved.from });
+  if (call?.peer === moved.from) store.set(dmCallAtom, { ...call, peer: moved.to, peerWas: [...(call.peerWas ?? []), moved.from].filter((name) => name !== moved.to) });
   const ring = store.get(dmRingAtom);
   if (ring?.from === moved.from) store.set(dmRingAtom, { ...ring, from: moved.to });
 });
