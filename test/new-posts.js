@@ -1,0 +1,116 @@
+const { chromium, webkit } = require('playwright');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ROWS = 8;
+const HELD = 40;
+const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 1, posts: HELD, images: 0, archived: 0, postMax: 2000 };
+const postOf = (id) => ({ postId: id, board: 'random', slug: 'hello', subject: 'hello', kind: 'reply', text: `post ${id}`, images: [], audio: null, file: null, reply: null, at: 1765000000000 + id, closed: false, sunk: false });
+const newestFirst = (count) => Array.from({ length: count }, (_, i) => postOf(count - i));
+let failed = 0;
+const check = (name, ok, info = '') => {
+  if (!ok) failed += 1;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${info}`);
+};
+async function open(browser, count) {
+  const host = new URL(BASE).host;
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(() => delete window.SharedWorker);
+  const sockets = [];
+  await context.routeWebSocket(/.*/, (ws) => {
+    sockets.push(ws);
+    ws.onMessage((data) => {
+      const frame = JSON.parse(data);
+      if (frame.type === 'sub') ws.send(JSON.stringify({ type: 'subbed', rev: frame.rev, topics: frame.topics, refused: [], evicted: [] }));
+    });
+    ws.send(JSON.stringify({ type: 'ready' }));
+  });
+  let answer;
+  const asked = new Promise((resolve) => (answer = resolve));
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const p = new URL(route.request().url()).pathname;
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => {});
+    if (p === '/api/feed') {
+      await asked;
+      return json({ posts: newestFirst(count) });
+    }
+    if (p === '/api/boards') return json({ boards: [BOARD], totals: BOARD, at: 1 });
+    if (p === '/api/board-threads') return json({ boards: [{ slug: 'random', threads: [], next: null }] });
+    if (p === '/api/news') return json({ posts: [] });
+    if (p === '/api/config/turnstile') return json({ enabled: false, siteKey: null });
+    if (p === '/api/me') return json({ error: 'not logged in' }, 401);
+    return json(null, 404);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(20000);
+  await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#home-feed li');
+  return { context, page, answer, live: (id) => sockets.at(-1).send(JSON.stringify({ type: 'board_feed', ...postOf(id) })) };
+}
+const look = (page) =>
+  page.evaluate(() => {
+    const feed = document.querySelector('#home-feed');
+    const box = feed.getBoundingClientRect();
+    const list = feed.querySelector('ul').getBoundingClientRect();
+    const start = Math.max(box.top, box.top + (list.top + feed.scrollTop - box.top));
+    const rows = [...feed.querySelectorAll('li')].map((li) => ({ id: Number(li.querySelector('a')?.hash.slice(2) ?? 0), at: li.getBoundingClientRect() }));
+    const seen = rows.filter(({ at }) => at.height > 0 && at.top >= start - 0.5 && at.bottom <= box.bottom + 0.5);
+    return { ids: rows.map((row) => row.id).filter(Boolean), seen: seen.map((row) => row.id), top: box.top, height: box.height };
+  });
+const landed = (page, id) => page.waitForSelector(`#home-feed a[href$="#p${id}"]`, { state: 'attached' });
+const same = (a, b) => a.join() === b.join();
+const range = (from, count) => Array.from({ length: count }, (_, i) => from - i);
+async function full(browser, engine) {
+  const { context, page, answer, live } = await open(browser, HELD);
+  const waiting = await look(page);
+  check(`${engine}: loading holds ${ROWS} rows`, waiting.seen.length === ROWS, `${waiting.seen.length}`);
+  answer();
+  await landed(page, HELD);
+  const first = await look(page);
+  check(`${engine}: ${ROWS} rows at first`, same(first.seen, range(HELD, ROWS)), `${first.seen.length}`);
+  check(`${engine}: nothing moves when posts arrive`, first.top === waiting.top && first.height === waiting.height, `${waiting.top} to ${first.top}`);
+  live(HELD + 1);
+  await landed(page, HELD + 1);
+  const after = await look(page);
+  check(`${engine}: still ${ROWS} rows after a live post`, same(after.seen, range(HELD + 1, ROWS)) && after.top === first.top && after.height === first.height, `${after.seen.length}`);
+  await page.evaluate(() => (document.querySelector('#home-feed').scrollTop = 240));
+  const reading = await look(page);
+  live(HELD + 2);
+  await landed(page, HELD + 2);
+  const read = await look(page);
+  check(`${engine}: a live post leaves older rows in place`, reading.seen.length === ROWS && reading.seen[0] === HELD - 9 && same(read.seen, reading.seen), `${reading.seen[0]} to ${read.seen[0]}`);
+  await page.evaluate(() => (document.querySelector('#home-feed').scrollTop = 0));
+  const spot = await page.locator('#home-feed').boundingBox();
+  await page.mouse.move(spot.x + 100, spot.y + 60);
+  const met = new Set((await look(page)).seen);
+  for (let i = 0; i < 40 && !met.has(1); i++) {
+    await page.mouse.wheel(0, 96);
+    await page.waitForTimeout(60);
+    for (const id of (await look(page)).seen) met.add(id);
+  }
+  const end = await look(page);
+  check(`${engine}: scrolling reaches every older post once`, same(end.ids, range(HELD + 2, HELD + 2)) && end.ids.every((id) => met.has(id)), `${met.size} of ${HELD + 2}`);
+  await context.close();
+}
+async function few(browser, engine) {
+  const { context, page, answer } = await open(browser, 3);
+  answer();
+  await landed(page, 3);
+  const { seen } = await look(page);
+  const still = await page.evaluate(() => document.querySelector('#home-feed').scrollHeight === document.querySelector('#home-feed').clientHeight);
+  check(`${engine}: 3 posts keep ${ROWS} rows and do not scroll`, same(seen, [3, 2, 1, 0, 0, 0, 0, 0]) && still, `${seen}`);
+  await context.close();
+}
+(async () => {
+  await Promise.all(
+    [chromium, webkit].map(async (type) => {
+      const browser = await type.launch();
+      try {
+        await Promise.all([full(browser, type.name()), few(browser, type.name())]);
+      } catch (e) {
+        check(`${type.name()}: ran to the end`, false, e.message);
+      }
+      await browser.close();
+    })
+  );
+  process.exit(failed ? 1 : 0);
+})();
