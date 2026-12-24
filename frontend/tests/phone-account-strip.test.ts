@@ -40,6 +40,7 @@ const SCREEN = 700
 let size = 1
 let turned = false
 let late = false
+let tallYet = false
 let notch = 0
 let wide = 0
 let banner = 0
@@ -59,7 +60,7 @@ const find = (id: string) => {
 const finding = () => box.all().some((node) => 'data-finding' in node.attributes)
 const tools = () => 56 * size + 1
 const bar = () => BAR + (turned ? 0 : notch)
-const screen = () => (turned ? 360 : SCREEN)
+const screen = () => (turned && !tallYet ? 360 : SCREEN)
 const written = () => (late ? SCREEN : screen()) - keyboard
 const room = () => written() - bar() - strip - (finding() ? 0 : tools())
 const above = () => (finding() ? 60 : 280) * size + banner
@@ -217,7 +218,7 @@ afterEach(() => leave())
 
 async function search(friends: number, scale = 1, groups = 0) {
   size = scale
-  turned = late = false
+  turned = late = tallYet = false
   notch = 0
   keyboard = strip = wide = banner = groupTall = hiddenRows = 0
   page.activeElement = null
@@ -421,6 +422,103 @@ test('a turn that changes the height first and the width after it ends the same 
     turned = true
   })
   assert.equal(spot('last-fold').bottom, bottom(), 'the folded heading is below the bottom edge')
+})
+
+async function widthFirst() {
+  await change(() => (turned = tallYet = true))
+  body().props.onScroll!({})
+  await change(() => (tallYet = false))
+  body().props.onScroll!({})
+}
+
+test('a turn that changes the width first and the height after it has the folded heading on the screen with the page at its top', async () => {
+  await search(3, 1, 3)
+  await tap('last-fold')
+  body().scrollTop = 0
+  body().props.onScroll!({})
+  assert.ok(spot('last-fold').top > 360)
+  await widthFirst()
+  assert.equal(spot('last-fold').bottom, bottom(), 'the folded heading is below the bottom edge')
+})
+
+test('a turn that changes the width first keeps the folded heading of a scrolled page where it was tapped', async () => {
+  await search(12, 1, 6)
+  body().scrollTop = 200
+  await tap('fold')
+  const was = spot('fold').top
+  assert.ok(minHeight() > listed())
+  await widthFirst()
+  assert.equal(spot('fold').top, was, 'the folded heading moved although there was room to keep it')
+  letGo()
+})
+
+test('a bar that takes room after the turn leaves the folded heading on the screen', async () => {
+  await search(30, 0.8, 3)
+  await tap('fold')
+  body().scrollTop = 0
+  body().props.onScroll!({})
+  await change(() => (turned = true))
+  body().props.onScroll!({})
+  assert.equal(body().scrollTop, 0)
+  await change(() => (strip = 50))
+  assert.equal(spot('fold').bottom, bottom(), 'the folded heading is below the bottom edge')
+})
+
+test('a page at its top before the turn is at its top again once the phone is turned back', async () => {
+  await search(3, 1, 3)
+  await tap('last-fold')
+  body().scrollTop = 0
+  body().props.onScroll!({})
+  await change(() => (turned = true))
+  body().props.onScroll!({})
+  assert.ok(body().scrollTop > 0)
+  await change(() => (turned = false))
+  assert.equal(body().scrollTop, 0, 'the page stays scrolled after the phone is turned back')
+})
+
+test('a page the person scrolls back to its top after the turn stays there when a bar takes room', async () => {
+  await search(30, 0.8, 3)
+  await tap('fold')
+  body().scrollTop = 0
+  body().props.onScroll!({})
+  await change(() => (turned = true))
+  for (const to of [40, 0]) {
+    body().scrollTop = to
+    body().props.onScroll!({})
+  }
+  assert.ok(spot('fold').bottom > bottom() - 50)
+  await change(() => (strip = 50))
+  assert.equal(body().scrollTop, 0, 'the page scrolled away from its top by itself')
+})
+
+test('a page scrolled down and back to the same place keeps the heading there when a bar takes room', async () => {
+  await search(30, 1, 40)
+  await tap('fold')
+  const start = body().scrollTop
+  const was = spot('fold').top
+  for (const to of [start + 60, start]) {
+    body().scrollTop = to
+    body().props.onScroll!({})
+  }
+  assert.equal(spot('fold').top, was)
+  await change(() => (strip = 50))
+  assert.equal(spot('fold').top, was, 'the page jumped to a place it was scrolled past')
+})
+
+test('a heading scrolled away stays away when a turn back cuts the page and the phone is turned again', async () => {
+  await search(30, 1, 6)
+  await tap('fold')
+  await change(() => (turned = true))
+  body().scrollTop = 1e6
+  body().props.onScroll!({})
+  assert.ok(spot('fold').top < BAR)
+  await change(() => (turned = false))
+  body().props.onScroll!({})
+  const was = body().scrollTop
+  body().scrollTop = was
+  assert.ok(spot('fold').top > BAR)
+  await change(() => (turned = true))
+  assert.equal(body().scrollTop, was, 'the page jumped back to a heading that was scrolled away')
 })
 
 test('a heading low on a phone with a notch is on the screen once the phone is turned', async () => {
