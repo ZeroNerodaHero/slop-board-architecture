@@ -98,18 +98,21 @@ const MOST_GROWTH = 2;
 
 function linesOf(text: string, letters: number): number {
   let lines = 0;
+  let read = 0;
+  const all = () => (lines * text.length) / Math.max(1, Math.min(read, text.length));
   for (const line of text.slice(0, MOST_LINES * (letters + 2)).split(/\r\n|\r|\n/)) {
-    if (lines >= MOST_LINES) return lines;
+    if (lines >= MOST_LINES) return all();
     let used = 0;
     lines += 1;
     for (const word of line.trim().split(/\s+/)) {
       const long = [...word].length;
+      read += word.length + 1;
       if (used > 0 && used + 1 + long > letters) {
         lines += 1;
         used = 0;
       }
       used += long + (used > 0 ? 1 : 0);
-      if (lines >= MOST_LINES) return lines;
+      if (lines >= MOST_LINES) return all();
       while (used > letters) {
         lines += 1;
         used -= letters;
@@ -153,8 +156,14 @@ function filled(line: Sized[], to: number): void {
   for (let spare = to - line.reduce((sum, s) => sum + s.w, 0); spare > 0; spare -= 1) stretch.reduce((x, y) => (y.w / y.b.w < x.w / x.b.w ? y : x)).w += 1;
 }
 
-function linesOfRow(row: Sized[], to: number, need: (b: AboutBlock, w: number) => number): Sized[][] {
+function linesOfRow(row: Sized[], to: number, full: boolean, need: (b: AboutBlock, w: number) => number): Sized[][] {
   const wide = (list: Sized[]) => list.reduce((sum, s) => sum + s.w, 0);
+  const laid = (list: Sized[]) => {
+    const line = widened(list, to, need);
+    if (full) filled(line, to);
+    return line;
+  };
+  const base = new Map(row.map((s) => [s.b, s.h]));
   const split = (list: Sized[], n: number): Sized[][][] => {
     if (n === 1) return wide(list) <= to ? [[list]] : [];
     return list.slice(1).flatMap((_, i) => {
@@ -165,14 +174,16 @@ function linesOfRow(row: Sized[], to: number, need: (b: AboutBlock, w: number) =
   for (let n = 2; n < row.length; n += 1) {
     const ways = split(row, n);
     if (ways.length === 0) continue;
-    const cost = (lines: Sized[][]) => lines.reduce((sum, line, i) => sum + Math.max(...line.map((s) => s.h)) * (i < n - 1 ? 2 : 1), 0);
+    const rows = (lines: Sized[][]) => lines.reduce((sum, line) => sum + Math.max(...line.map((s) => s.h)), 0);
+    const grown = (lines: Sized[][]) => lines.flat().reduce((sum, s) => sum + s.h - base.get(s.b)!, 0);
+    const worded = (lines: Sized[][]) => wide(lines.flat().filter((s) => s.h > base.get(s.b)!));
     const uneven = (lines: Sized[][]) => Math.max(...lines.map((line) => Math.abs(wide(line) - wide(row) / n)));
     return ways
-      .map((way) => ({ lines: way.map((line) => widened(line, to, need)), uneven: uneven(way) }))
-      .map((way) => ({ ...way, cost: cost(way.lines) }))
-      .reduce((x, y) => (y.cost < x.cost || (y.cost === x.cost && y.uneven <= x.uneven) ? y : x)).lines;
+      .map((way) => ({ lines: way.map(laid), uneven: uneven(way) }))
+      .map((way) => ({ ...way, rows: rows(way.lines), grown: grown(way.lines), worded: worded(way.lines), above: rows(way.lines.slice(0, -1)) }))
+      .reduce((x, y) => ((y.rows - x.rows || y.grown - x.grown || x.worded - y.worded || y.above - x.above || y.uneven - x.uneven) <= 0 ? y : x)).lines;
   }
-  return row.map((s) => widened([s], to, need));
+  return row.map((s) => laid([s]));
 }
 
 function bands(blocks: AboutBlock[]): AboutBlock[][] {
@@ -199,7 +210,7 @@ function straight(saved: AboutBlock[], from: number, to: number): AboutBlock[] |
   const seen = new Map<string, number>();
   const wants = (b: AboutBlock, w: number) => {
     const key = `${b.id} ${w}`;
-    const rows = seen.get(key) ?? Math.min(hMax(to), rowsOfWords(b, w, to) ?? 0);
+    const rows = seen.get(key) ?? rowsOfWords(b, w, to) ?? 0;
     seen.set(key, rows);
     return rows;
   };
@@ -210,8 +221,7 @@ function straight(saved: AboutBlock[], from: number, to: number): AboutBlock[] |
     if (band.some((b) => b.row !== band[0]!.row)) continue;
     const row = [...band].sort((a, b) => a.col - b.col).map((b) => ({ b, w: spotOf(b).w, h: spotOf(b).h }));
     const full = row.reduce((sum, { b }) => sum + b.w, 0) === from;
-    linesOfRow(row, to, wants).forEach((list, line) => {
-      if (full) filled(list, to);
+    linesOfRow(row, to, full, wants).forEach((list, line) => {
       let col = 1;
       for (const { b, w } of list) {
         Object.assign(spotOf(b), { col, w, line, full: true });

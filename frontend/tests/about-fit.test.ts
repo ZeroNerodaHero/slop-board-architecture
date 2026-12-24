@@ -212,6 +212,46 @@ test('a longer text never gets a smaller box beside pictures', () => {
   assert.deepEqual(areas, [...areas].sort((a, b) => a - b));
 });
 
+const besidePictures = (seat: number, kind: AboutBlock['kind'], letters: number, pad?: number) => {
+  const row = rowOf([3, 3, 3, 3, 4], 'image').map((b, i) => ({ ...b, h: 3, ...(i === seat ? { kind, pad, md: 'ab '.repeat(Math.floor(letters / 3)) } : {}) }));
+  return regridded(row, 16, 8);
+};
+const areaOf = ({ w, h }: AboutBlock) => w * h;
+
+for (const [name, seat, kind, shorter, longer, pad] of [
+  ['text in the last seat', 4, 'text', 314, 315, 12],
+  ['text in the last seat, with no padding set,', 4, 'text', 392, 393, undefined],
+  ['text in the second seat', 1, 'text', 1541, 1542, 12],
+  ['text in the first seat', 0, 'text', 3500, 3600, 12],
+  ['quote in the last seat', 4, 'quote', 254, 255, 12],
+  ['quote in the last seat, with no padding set,', 4, 'quote', 317, 318, undefined]
+] as const)
+  test(`beside pictures a ${name} keeps its box at ${longer} letters`, () => {
+    const [before, after] = [shorter, longer].map((letters) => areaOf(besidePictures(seat, kind, letters, pad)[seat]!)) as [number, number];
+    assert.ok(after >= before, `${before} became ${after}`);
+  });
+
+test('in any seat beside pictures a text or a quote never loses area as it grows, and its rows stay straight', () => {
+  const counts = [...Array.from({ length: 220 }, (_, i) => 3 + i * 9), 2500, 2800, 3500, 3600, 4500, 6000, 12000];
+  for (const kind of ['text', 'quote'] as const)
+    for (const [seat, pad] of [0, 1, 2, 3, 4].flatMap((n) => [[n, undefined], [n, 12]] as const)) {
+      let most = 0;
+      for (const letters of counts) {
+        const small = besidePictures(seat, kind, letters, pad);
+        const area = areaOf(small[seat]!);
+        assert.ok(area >= most, `${kind} in seat ${seat} at ${letters} letters: ${most} became ${area}`);
+        most = area;
+        small.slice(1).forEach((b, i) => assert.ok(b.row === small[i]!.row ? b.col === small[i]!.col + small[i]!.w : b.col === 1 && b.row === small[i]!.row + small[i]!.h));
+      }
+    }
+});
+
+test('of two long texts in one row the much longer one gets the wider box', () => {
+  const row = rowOf([2, 2, 4, 3, 3, 2], 'image').map((b, i) => (i < 3 ? { ...said(b, [15, 136, 18][i]!), kind: 'text' as const } : b));
+  const small = regridded(row, 16, 8);
+  assert.ok(small[1]!.w > small[0]!.w && small[1]!.w > small[2]!.w, small.map((b) => b.w).join());
+});
+
 test('no empty row appears under a block that lost no width', () => {
   const saved = [{ ...block('line', 1, 1, 32, 9), kind: 'divider' as const }, block('a', 1, 10, 19, 4), block('b', 20, 10, 13, 4)];
   assert.deepEqual(regridded(saved, 32, 8).map((b) => b.row), [1, 3, 3]);
