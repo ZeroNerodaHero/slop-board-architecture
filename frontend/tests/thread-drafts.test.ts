@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { dropDraft, findDraft, isBlank, mediaWords, readDrafts, replyDraftId, resumeLater, resumeShown, resumeWaiting, saveDraft, setDraftMediaId } = await import('../src/app/board/drafts.ts')
+const { dropDraft, findDraft, isBlank, mediaWords, readDrafts, replyDraftId, resumeLater, resumeShown, resumeWaiting, saveDraft, setDraftMediaId, unsentWords } = await import('../src/app/board/drafts.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -21,6 +21,51 @@ test('drafts keep newest first and a delete takes only that one', () => {
   dropDraft('b')
   assert.equal(findDraft('b'), null)
   assert.deepEqual(readDrafts().map((d) => d.id), ['a', 'c'])
+})
+
+test('only the words typed after the sent ones stay in the box', () => {
+  for (const [now, sent, left] of [
+    ['a', 'a', ''],
+    ['a b', 'a', 'b'],
+    ['a\nb', 'a', 'b'],
+    ['a\n\n  b c ', 'a', 'b c '],
+    ['a b', 'a ', 'b'],
+    ['a\nb', 'a ', 'b'],
+    ['a ', 'a', ''],
+    ['a\n', 'a', ''],
+    ['a', 'a ', ''],
+    ['a a b', 'a', 'a b'],
+    ['a\n>b', 'a', '>b'],
+    ['>a\nb', '>a', 'b'],
+    ['>>12\na\nb', '>>12\na', 'b'],
+    ['a >>12 b', 'a', '>>12 b'],
+    ['a **b**', 'a', '**b**']
+  ] as const)
+    assert.equal(unsentWords(now, sent), left, JSON.stringify([now, sent]))
+})
+
+test('words that are not plainly typed after the sent ones all stay', () => {
+  for (const [now, sent] of [
+    ['apple', 'a'],
+    ['a, b', 'a'],
+    ['a!', 'a'],
+    ['b a', 'a'],
+    ['a x b', 'a b'],
+    ['A b', 'a'],
+    ['b', 'a'],
+    ['', 'a'],
+    ['b', ''],
+    [' b', ' '],
+    ['>a b', '>a'],
+    ['# a b', '# a'],
+    ['a > b', 'a'],
+    ['a # b', 'a'],
+    ['**a b**', '**a'],
+    ['[a b](https://example.com)', '[a'],
+    ['>>12\na', '>>12\n'],
+    ['>>12 a', '>>12']
+  ] as const)
+    assert.equal(unsentWords(now, sent), now, JSON.stringify([now, sent]))
 })
 
 test('a reply draft has one slot per thread', () => {
