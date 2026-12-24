@@ -4,6 +4,7 @@ import { type ReactNode, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 
 import { type Followed, groupWords, type Server } from '@/infra/api';
+import { openOverAccount } from '@/infra/atoms/account-over';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { openDmWith } from '@/infra/atoms/dm-atoms';
 import { followingAtom, followingFailedAtom, followNoteAtom, loadFollowing, searchQueryAtom } from '@/infra/atoms/follow-atoms';
@@ -75,7 +76,7 @@ function FriendRow({ person }: { person: Followed }) {
         type="button"
         data-presence={person.presence}
         aria-label={`chat with ${person.name} · ${word}${unread > 0 ? ` · ${unreadLabel(unread)}` : ''}`}
-        onClick={() => openDmWith(person.name)}
+        onClick={() => openOverAccount(() => openDmWith(person.name))}
         className={ROW}
       >
         <RowFace person={person} dot />
