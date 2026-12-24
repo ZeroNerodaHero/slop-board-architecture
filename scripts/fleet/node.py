@@ -334,6 +334,8 @@ class Node:
             return set()
 
     def last_counts(self):
+        if not self.last_registered():
+            return {}
         try:
             with open(WANTED) as f:
                 last = json.load(f).get("replicas") or {}
@@ -529,7 +531,7 @@ class Node:
         if r.returncode != 0:
             sys.exit(f"restarting {svc} failed")
         if svc in ROUTED:
-            self.register(self.chosen(), self.last_counts())
+            self.register(self.chosen(), {s: max(n, self.count(s)) for s, n in self.last_counts().items()})
         print(f"restarted {svc}")
 
     def container_name(self, svc, i):
@@ -767,11 +769,18 @@ class Node:
         old = replicas.read_counts(REPLICAS_FILE)
         ps = self.container_rows()
         have = {svc: {instance_of(n)[1] for n in ps if instance_of(n)[0] == svc} | set(range(1, old.get(svc, 1) + 1)) for svc in REPLICABLE}
-        serving = (set(self.chosen()) | self.last_registered()) & set(wanted)
+        known, last = self.last_registered(), self.last_counts()
+        for svc in known & set(last):
+            have[svc] |= set(range(1, last[svc] + 1))
+        serving = (set(self.chosen()) | known) & set(wanted)
+
+        def still_up():
+            return {s: min(max(have[s]), last[s]) if s in known and s in last else max(have[s]) for s in REPLICABLE}
+
         for svc in REPLICABLE:
             keep = self.count(svc) if svc in wanted else 0
             extra = sorted((i for i in have[svc] if i > max(keep, 1)), reverse=True)
-            if not extra or svc not in wanted or svc not in self.chosen():
+            if not extra or svc not in serving:
                 continue
             n = len(extra)
             rid = f"{self.name}-{svc}-{int(time.time())}"[:64]
@@ -786,17 +795,20 @@ class Node:
                 gone = self.remove_container((ps.get(name) or {}).get("Name") or self.container_name(svc, i))
                 left = self.container_rows() if gone and not self.dry else {}
                 if not force and (not gone or name in left):
-                    sys.exit(f"docker still has {name}, so it {'keeps its drain' if drained else 'stays without traffic'} and nothing else was touched. run the same command again")
+                    if drained and n == 1:
+                        have[svc].discard(i)
+                        self.end_drain(name, serving, still_up())
+                    sys.exit(f"docker still has {name}, so it {'keeps its drain' if drained and n > 1 else 'stays without traffic'} and nothing else was touched. run the same command again")
                 if left and name not in left:
                     have[svc].discard(i)
                     if drained and k < n:
-                        self.end_drain(name, serving, {s: max(have[s]) for s in REPLICABLE})
+                        self.end_drain(name, serving, still_up())
             self.write_roll(svc, n, n, "removed", extra[-1])
 
     def end_drain(self, name, services, up):
         ok, why = self.fleet("/node/register", self.want_registration(services, up))
         if not ok:
-            print(f"fleet didn't hear that {name} is gone ({why}). node-ctl tells it again within a minute")
+            print(f"fleet didn't hear that {name} is out ({why}). node-ctl tells it again within a minute")
 
     def roll_services(self, services, force=False):
         asked = [s for s in services if s != "all"] or list(REPLICABLE)
