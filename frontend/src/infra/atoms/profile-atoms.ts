@@ -1,6 +1,6 @@
 import { atom } from 'jotai';
 
-import { api, messageOf } from '@/infra/api';
+import { api, messageOf, quietly } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
 import { askWhoAfresh, meAtom, nameChanged, onNameBack, onViewerChange, signOutOnceGone, viewerChanged, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { refaceLines } from '@/infra/atoms/chat-atoms';
@@ -60,7 +60,7 @@ export async function loadMyProfile(): Promise<void> {
   const again = profileAgain.missing();
   profileAgain.asking();
   try {
-    const p = await api.user(name, again);
+    const p = await api.user(name, quietly(again));
     if (mine !== generation) return;
     if (saved !== saves) return loadMyProfile();
     const firstFill = !store.get(loadedBioAtom) && !store.get(profileBioAtom);

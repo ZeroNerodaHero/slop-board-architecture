@@ -23,7 +23,7 @@ function useLivePage(name: string): [Load, () => void] {
   useEffect(() => {
     if (!isValidName(name)) return;
     return askUntilAnswered(
-      (again) => api.aboutBlocks(name, again),
+      (options) => api.aboutBlocks(name, options),
       (page) => {
         const shown = shownBlocks(page.blocks, page.socials.links.length);
         setLoad(shown.length > 0 ? { kind: 'page', page } : { kind: 'none', avatar: page.avatar });

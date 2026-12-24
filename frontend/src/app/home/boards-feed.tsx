@@ -14,7 +14,7 @@ import { newsPath } from '@/app/home/news-slug'
 import { NewsPreview } from '@/app/home/news-text'
 import { getSiteNews } from '@/contracts/get-site-news'
 import type { FeedPost } from '@/contracts/model'
-import { againOptions, comesBack, useFirstLoad } from '@/infra/first-load'
+import { loadOptions, comesBack, useFirstLoad } from '@/infra/first-load'
 import { useReducedMotion } from '@/infra/mobile'
 import { olderThan } from '@/infra/tab-return'
 import { Button, buttonClassName } from '@/shared-components/Button'
@@ -157,7 +157,7 @@ function NewPosts() {
 const NEWS_KEY = ['site-news']
 
 export function useSiteNews() {
-  const query = useQuery({ queryKey: NEWS_KEY, queryFn: () => getSiteNews(againOptions(NEWS_KEY)), refetchOnWindowFocus: olderThan(60_000), meta: comesBack() })
+  const query = useQuery({ queryKey: NEWS_KEY, queryFn: () => getSiteNews(loadOptions(NEWS_KEY)), refetchOnWindowFocus: olderThan(60_000), meta: comesBack() })
   const { failure, retry } = useFirstLoad(NEWS_KEY, query.refetch)
   const failed = !!failure || (query.isError && !query.data)
   return {

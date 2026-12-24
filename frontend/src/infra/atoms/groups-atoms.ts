@@ -2,6 +2,7 @@ import { atom } from 'jotai';
 
 import { favoritesFirst, favoritesInOrder } from '@/app/home/arrange';
 import { askAgain, SLOW_MS } from '@/infra/ask-again';
+import { Stay } from '@/infra/ask-beside';
 import { api, type Explore, type Group, type NewGroup, type Server, messageOf, onGroupEdit } from '@/infra/api';
 import { mayRecover, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
@@ -9,6 +10,7 @@ import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { onEvents } from '@/infra/events';
+import { keepStay, stillRead } from '@/infra/first-load';
 import { marksNow, pressMark, withFavorite, withOwnMarks } from '@/infra/own-marks';
 import { lastLogin } from '@/infra/login-mark';
 import { resetOnSignChange } from '@/infra/private-read';
@@ -196,6 +198,7 @@ let exploreAsks = 0;
 let exploreLanded = 0;
 let askingExplore: { sure: string; answer: Promise<Explore>; slow: Set<() => void> } | null = null;
 let heldExplore: HeldExplore | null = null;
+const exploreStays = new Map<number, Stay>();
 
 const exploreKnown = () => `${exploreEdits} ${groupsMark()}`;
 const exploreSure = () => `${exploreDoubts} ${exploreKnown()}`;
@@ -216,6 +219,10 @@ function freshExplore() {
   return age >= 0 && age < SERVERS_FRESH_MS ? { found: withPresses(found, askedAt), at } : null;
 }
 
+function endExplores(before = Infinity) {
+  for (const [ask, stay] of exploreStays) if (ask < before) stay.end();
+}
+
 function askExplore(slow = new Set<() => void>(), again = false): Promise<Explore> {
   const sure = exploreSure();
   if (askingExplore?.sure === sure) {
@@ -227,6 +234,9 @@ function askExplore(slow = new Set<() => void>(), again = false): Promise<Explor
   const viewer = exploreViewers;
   const askedAt = marksNow();
   const ask = ++exploreAsks;
+  const stay = new Stay(() => signedIn() || stillRead(EXPLORE));
+  exploreStays.set(ask, stay);
+  keepStay(EXPLORE, stay);
   let late = false;
   const overtaken = () => ask < exploreLanded || (again || late ? sure !== exploreSure() : mark !== exploreMark());
   const newest = () => {
@@ -243,8 +253,9 @@ function askExplore(slow = new Set<() => void>(), again = false): Promise<Explor
     for (const run of slow) run();
   }, SLOW_MS);
   const answer: Promise<Explore> = api
-    .explore(serversAgain.missing())
+    .explore(serversAgain.missing(), stay)
     .finally(() => {
+      exploreStays.delete(ask);
       clearTimeout(limit);
       letGo();
     })
@@ -256,6 +267,7 @@ function askExplore(slow = new Set<() => void>(), again = false): Promise<Explor
         }
         exploreLanded = ask;
         heldExplore = { mark, sure, found, at: Date.now(), askedAt };
+        endExplores(ask);
         return withPresses(found, askedAt);
       },
       (err) => {
@@ -276,6 +288,7 @@ onGroupEdit(exploreEdited);
 onViewerChange(() => {
   exploreViewers += 1;
   exploreEdited();
+  endExplores();
 });
 store.sub(viewerUnsureAtom, exploreEdited);
 store.sub(roomAtom, () => {

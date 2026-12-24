@@ -99,7 +99,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
       return;
     }
     return askUntilAnswered(
-      (again) => api.aboutBlocks(name, again),
+      (options) => api.aboutBlocks(name, options),
       (p) => {
         setFailed(false);
         setPage(p);

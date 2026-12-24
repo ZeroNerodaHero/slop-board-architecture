@@ -3,6 +3,8 @@ import { useCallback, useSyncExternalStore } from 'react';
 
 import { ApiError, quietly, type RequestOptions } from '@/infra/api';
 import { type AskAgain, askAgain } from '@/infra/ask-again';
+import { askAfresh, Stay } from '@/infra/ask-beside';
+import { onViewerChange } from '@/infra/atoms/auth-atoms';
 import { onEvents } from '@/infra/events';
 import { queryClient } from '@/infra/query-client';
 
@@ -12,6 +14,7 @@ const cache = queryClient.getQueryCache();
 const rounds = new Map<string, Round>();
 const held = new Map<string, unknown>();
 const quiet = new Set<string>();
+const stays = new Map<string, Stay>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -19,7 +22,38 @@ export const comesBack = (together?: string) => ({ comesBack: true, together });
 
 export const worthAsking = (err: unknown): boolean => !(err instanceof ApiError) || err.status >= 500;
 
-export const againOptions = (queryKey: QueryKey): RequestOptions | undefined => (quiet.has(hashKey(queryKey)) ? quietly(true) : undefined);
+export function stillRead(queryKey: QueryKey): boolean {
+  const query = cache.get(hashKey(queryKey));
+  if (query?.isActive()) return true;
+  void query?.cancel({ revert: true });
+  return false;
+}
+
+export function keepStay(queryKey: QueryKey, stay: Stay) {
+  stays.set(hashKey(queryKey), stay);
+}
+
+export function loadOptions(queryKey: QueryKey): RequestOptions {
+  const hash = hashKey(queryKey);
+  stays.get(hash)?.end();
+  stays.delete(hash);
+  if (quiet.has(hash)) return quietly(true);
+  const stay = new Stay(() => stillRead(queryKey));
+  keepStay(queryKey, stay);
+  return { beside: stay };
+}
+
+function nobodyReads(query: Query) {
+  const stay = stays.get(query.queryHash);
+  if (stay?.late && !stay.here()) stay.end();
+}
+
+function dropStay(query: Query) {
+  stays.get(query.queryHash)?.end();
+  stays.delete(query.queryHash);
+}
+
+onViewerChange(() => queueMicrotask(askAfresh));
 
 export const heldFailure = (queryKey: QueryKey): unknown => held.get(hashKey(queryKey)) ?? null;
 
@@ -95,6 +129,12 @@ function started(name: string, query: Query) {
 
 cache.subscribe((event) => {
   const { query } = event;
+  if (event.type === 'removed') dropStay(query);
+  else if (event.type === 'observerRemoved') {
+    queueMicrotask(() => {
+      if (query.getObserversCount() === 0) nobodyReads(query);
+    });
+  }
   const name = nameOf(query);
   if (name === null) return;
   const { state } = query;
