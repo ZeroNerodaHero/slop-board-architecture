@@ -7,7 +7,7 @@ import { accountAtom, loadMe, loadOAuthProviders, meAtom, openAuthDialog } from 
 import { closeAllDms, dmOpenAtom, dmSheetAtom, loadDms } from '@/infra/atoms/dm-atoms';
 import { forgetFollowing, friendsOpenAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
 import { forgetMyServers, loadGroups, loadMyServers, myGroupsAtom, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms';
-import { forgetNotifications, loadNotifications } from '@/infra/atoms/notification-atoms';
+import { forgetNotifications, loadNotifications, notificationsOverAtom, notificationsSheetAtom } from '@/infra/atoms/notification-atoms';
 import { myPresenceAtom, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { loadMyProfile, myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
 import { panelSideAtom } from '@/infra/atoms/settings-atoms';
@@ -130,6 +130,8 @@ export function UserPanel() {
   const friendsOpen = useAtomValue(friendsOpenAtom);
   const chatting = useAtomValue(dmOpenAtom);
   const sheetUp = useAtomValue(dmSheetAtom);
+  const newsOver = useAtomValue(notificationsOverAtom) !== null;
+  const newsUp = useAtomValue(notificationsSheetAtom);
   const leaving = useRef<number | null>(null);
   const hovered = useRef(false);
   const parked = useRef(false);
@@ -320,7 +322,8 @@ export function UserPanel() {
         id="user-drawer"
         side="right"
         open={friendsOpen}
-        covered={chatting && sheetUp}
+        covered={(chatting && sheetUp) || (newsOver && newsUp)}
+        stacked={newsOver}
         onOpenChange={(to) => store.set(friendsOpenAtom, to)}
         label="your account"
         strip

@@ -5,6 +5,7 @@ import { FOCUSABLE, shouldRestore, tabWrap } from '@/infra/focus-trap';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { useSheetBack } from '@/shared-components/MobileSheet';
+import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
 export type DrawerSide = 'left' | 'right';
@@ -21,6 +22,7 @@ interface SwipeDrawerProps {
   side: DrawerSide;
   open: boolean;
   covered?: boolean;
+  stacked?: boolean;
   strip?: boolean;
   onOpenChange: (open: boolean) => void;
   label: string;
@@ -29,7 +31,7 @@ interface SwipeDrawerProps {
   children: (shown: boolean) => ReactNode;
 }
 
-export function SwipeDrawer({ side, open, covered = false, strip = false, onOpenChange, label, id, className, children }: SwipeDrawerProps) {
+export function SwipeDrawer({ side, open, covered = false, stacked = false, strip = false, onOpenChange, label, id, className, children }: SwipeDrawerProps) {
   const root = useRef<HTMLDivElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
@@ -40,6 +42,7 @@ export function SwipeDrawer({ side, open, covered = false, strip = false, onOpen
   });
 
   useSheetBack(() => change.current(false), open, true);
+  useStackedWindow(root, 'account', stacked);
 
   const [wasOpen, setWasOpen] = useState(open);
   if (wasOpen !== open) {

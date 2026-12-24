@@ -1,0 +1,408 @@
+const playwright = require('playwright');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 2);
+const TIMES = Number(process.env.TIMES || 20);
+const SHOTS = process.env.SHOTS || '';
+const BEFORE = '/before';
+const NOW = Date.now();
+const SIZES = [
+  [320, 568],
+  [360, 740],
+  [390, 844],
+  [430, 932],
+  [740, 360]
+];
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+const same = (now, want, what) => expect(JSON.stringify(now) === JSON.stringify(want), `${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
+const person = (name) => ({ name, bio: '', verified: true, avatar: null, presence: 'online', followed_at: '2026-12-01T00:00:00Z', mutual: true });
+const perms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
+const group = {
+  name: 'club', slug: 'club', title: 'club', tag: 100, badge: 'club', color: '#4f8bff', text_color: null, about: 'words', icon: null, banner: null, public: true, members: 2, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [],
+  channels: [{ name: 'general', about: 'talk', home: true, can_delete: false, can_edit: true }]
+};
+const members = ['ann', 'pal1'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1700000000000, roles: [], timeout: null }));
+const room = { ...group, owner: true, owner_role: 'owner', perms, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+const news = (id, kind, name, more) => ({ id, kind, name, actor: name, verified: true, avatar: null, at: NOW - (100 - id) * 60000, read: false, text: '', session: null, ...more });
+const NEWS = [
+  news(16, 'follow', 'pal2'),
+  news(15, 'dm', 'pal1', { text: 'hello there' }),
+  news(14, 'chat', 'pal1', { text: 'words', channel: 'club/general' }),
+  news(13, 'mention', 'fo3', { text: 'words for ann', channel: 'club/general' }),
+  news(12, 'shield', 'fo3', { text: 'a new phone' }),
+  news(11, 'friend_ask', 'pal3', { text: 'ask1' })
+];
+
+function answer(p) {
+  if (p === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
+  if (p === '/api/following') return ['fo3', ...Array.from({ length: 30 }, (_, i) => `pal${i}`)].map(person);
+  if (p === '/api/groups/club') return room;
+  if (p === '/api/groups/club/messages') return { general: [] };
+  if (p === '/api/groups/club/members') return { members, next: null };
+  if (p === '/api/groups/club/emotes') return { emotes: [], max: 50, manage: true };
+  if (p.endsWith('/pins')) return { pins: [] };
+  if (p === '/api/groups') return [group];
+  if (p === '/api/explore') return { yours: [group], discover: [] };
+  if (p === '/api/anon-requests') return { requests: [{ id: 'ask1', board: 'random', slug: 'hello', postId: 7, status: 'pending', incoming: true, from: { name: 'pal3', avatar: null, verified: true } }] };
+  if (p === '/api/anon-requests/ask1/accept') return { name: 'pal3' };
+  if (p === '/api/notifications/read') return { ok: true };
+  if (p === '/api/notifications') return { settings: {}, items: NEWS };
+  if (p === '/api/boards') return { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW };
+  if (p === '/api/news') return { posts: [] };
+  if (p === '/api/dms') return [];
+  const dm = p.match(/^\/api\/dm\/(\w+)$/);
+  if (dm) return { name: dm[1], friends: true, lines: [] };
+  const user = p.match(/^\/api\/users\/(\w+)$/);
+  if (user) return { ...person(user[1]), followers: 3, joined_at: '2026-12-02T00:00:00Z', badge: null, socials: { layout: 'row', size: 'medium', links: [] } };
+  if (p.endsWith('/about-blocks')) return { cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, blocks: [] };
+  return null;
+}
+
+async function open(browser, engine, path, none = []) {
+  const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
+  const context = await browser.newContext({ ...device, viewport: { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(() => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+  });
+  const net = { sockets: new Set(), wait: null };
+  await context.routeWebSocket(/.*/, (socket) => {
+    socket.onMessage((data) => {
+      let type = '';
+      try {
+        type = JSON.parse(data).type;
+      } catch {
+        return;
+      }
+      if (type !== 'hello') return;
+      socket.send(JSON.stringify({ type: 'ready', v: 1, beat: 20000 }));
+      net.sockets.add(socket);
+    });
+  });
+  const host = new URL(BASE).host;
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const at = new URL(route.request().url()).pathname;
+    if (at === '/api/following') await net.wait;
+    const body = none.includes(at) ? [] : answer(at);
+    return route.fulfill({ status: body ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+  });
+  await context.route(`${BASE}${BEFORE}`, (route) => route.fulfill({ contentType: 'text/html', body: '<title>before</title>' }));
+  const page = await context.newPage();
+  page.setDefaultTimeout(20000);
+  await page.goto(`${BASE}${BEFORE}`);
+  await page.goto(`${BASE}${path}`);
+  await page.waitForFunction(() => document.querySelector('#user-drawer-open')?.tagName === 'BUTTON' && !!document.querySelector('#user-drawer'));
+  await wait(500);
+  return { context, page, net };
+}
+
+const shot = async (page, name) => {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
+};
+const look = (page) =>
+  page.evaluate(() => {
+    const drawer = document.querySelector('#user-drawer');
+    const list = document.querySelector('#account-page');
+    const rows = list?.lastElementChild;
+    return {
+      open: !!document.querySelector('[data-drawer-open]') && getComputedStyle(drawer).visibility === 'visible',
+      left: drawer?.getBoundingClientRect().left,
+      scroll: list?.scrollTop,
+      tall: list?.scrollHeight,
+      held: rows?.style.minHeight,
+      folds: [...document.querySelectorAll('#friends [aria-expanded]')].map((b) => `${b.id}:${b.ariaExpanded}`).join(' ')
+    };
+  });
+const LAYERS = { news: '#notifications-panel', settings: '#user-modal', chat: '#friend-chat', account: '[data-drawer-open]' };
+const layers = (page) => page.evaluate((all) => Object.keys(all).filter((name) => document.querySelector(all[name])).join(' '), LAYERS);
+async function shows(page, want, when) {
+  await page.waitForFunction(([all, names]) => Object.keys(all).filter((name) => document.querySelector(all[name])).join(' ') === names, [LAYERS, want], { timeout: 8000 }).catch(() => undefined);
+  await wait(150);
+  same(await layers(page), want, when);
+}
+
+async function account(page) {
+  await page.locator('#user-drawer-open').tap();
+  await page.waitForFunction(() => document.querySelector('[data-drawer-open]') && document.querySelector('#user-drawer').getBoundingClientRect().right <= innerWidth + 0.5);
+  await page.locator('#groups-list-fold').waitFor();
+}
+
+async function scrolledAndFolded(page) {
+  await account(page);
+  await page.evaluate(() => {
+    const at = document.querySelector('#account-page');
+    at.scrollTop += document.querySelector('#groups-list-fold').getBoundingClientRect().top - at.getBoundingClientRect().top - 150;
+  });
+  await wait(100);
+  await page.locator('#groups-list-fold').tap();
+  await wait(900);
+  const was = await look(page);
+  expect(was.scroll > 100 && /groups-list-fold:false/.test(was.folds) && was.held, `nothing to keep: ${JSON.stringify(was)}`);
+  return was;
+}
+
+const tell = (net, frame) => [...net.sockets].at(-1).send(JSON.stringify(frame));
+const back = (page) => page.evaluate(() => history.back());
+const WAYS = {
+  back,
+  'the close button': (page) => page.locator('#notifications-close').tap(),
+  'a tap outside': (page) => page.touchscreen.tap(200, 60),
+  'a tap on the strip': (page) => page.touchscreen.tap(8, 60),
+  'a drag': async (page, engine) => {
+    const box = await page.locator('#notifications-panel [data-sheet-grab]').boundingBox();
+    const x = box.x + box.width / 2;
+    const y = box.y + 10;
+    if (engine === 'chromium') {
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at === undefined ? [] : [{ x, y: at }] });
+      await touch('touchStart', y);
+      for (let by = 40; by <= 320; by += 40) await touch('touchMove', y + by);
+      await touch('touchEnd');
+      return cdp.detach();
+    }
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 320, { steps: 8 });
+    await page.mouse.up();
+  },
+  escape: (page) => page.keyboard.press('Escape')
+};
+const BUTTONS = ['drawer-notifications', 'notifications-new'];
+const leaves = async (page, path = '/news') => {
+  const now = await page.evaluate(() => ({ path: location.pathname, held: !!history.state?.mobileSheet }));
+  same(now, { path, held: false }, 'the page after the last sheet');
+  await back(page);
+  await page.waitForURL(`**${BEFORE}`);
+};
+const focused = (page) => page.evaluate(() => ({ id: document.activeElement.id, ring: document.activeElement.matches(':focus-visible') }));
+
+const CASES = {
+  'notifications open over the account sheet, and closing them shows it as it was': async (start, engine) => {
+    const { page } = await start('/news');
+    const was = await scrolledAndFolded(page);
+    await shot(page, `${engine}-account`);
+    for (const [way, close] of Object.entries(WAYS)) {
+      await page.locator('#drawer-notifications').tap();
+      await shows(page, 'news account', 'after pressing notifications');
+      same(await look(page), was, 'the account sheet under notifications');
+      const under = await page.evaluate(() => {
+        const drawer = document.querySelector('#user-drawer');
+        const on = (x, y) => document.elementFromPoint(x, y)?.id;
+        const sheet = document.querySelector('#notifications-panel').getBoundingClientRect();
+        return { inert: drawer.inert, modal: drawer.ariaModal, page: document.querySelector('#page').inert, above: [on(8, 30), on(200, 30)], sheet: !!document.elementFromPoint(200, sheet.top + 30).closest('#notifications-panel'), focus: !!document.activeElement.closest('#notifications-panel') };
+      });
+      same(under, { inert: true, modal: 'false', page: true, above: ['notifications-dim', 'notifications-dim'], sheet: true, focus: true }, 'what is under notifications');
+      await shot(page, `${engine}-over`);
+      await close(page, engine);
+      await shows(page, 'account', `closed by ${way}`);
+      same(await look(page), was, `the account sheet after ${way}`);
+      const now = await focused(page);
+      expect(now.id === 'drawer-notifications', `the focus is on "${now.id}" after ${way}`);
+      if (way !== 'escape') expect(!now.ring, `a ring is drawn after ${way}`);
+      expect(!(await page.evaluate(() => document.querySelector('#user-drawer').inert)), 'the account sheet takes no taps');
+      await shot(page, `${engine}-closed`);
+    }
+    await page.touchscreen.tap(8, 400);
+    await shows(page, '', 'a tap on the strip');
+    await leaves(page);
+  },
+  'the count opens them too, and shows the new number after': async (start) => {
+    const { page } = await start('/news');
+    await account(page);
+    const count = () => page.locator('#notifications-new span').first().textContent();
+    same(await count(), '6', 'the count before');
+    await page.locator('#notifications-new').tap();
+    await shows(page, 'news account', 'after pressing the count');
+    await page.locator('#notifications-close').tap();
+    await shows(page, 'account', 'after closing');
+    same(await count(), '0', 'the count after');
+    same((await focused(page)).id, 'notifications-new', 'the focus');
+  },
+  ...Object.fromEntries(
+    Object.entries(WAYS).filter(([way]) => way !== 'escape' && way !== 'a tap on the strip').map(([way, close]) => [
+      `both opened and closed ${TIMES} times by ${way}, no step is left`,
+      async (start, engine) => {
+        const { page } = await start('/news');
+        const steps = await page.evaluate(() => history.length);
+        for (let i = 0; i < TIMES; i += 1) {
+          await account(page);
+          await page.locator(`#${BUTTONS[i % 2]}`).tap();
+          await page.locator('#notifications-panel').waitFor();
+          await close(page, engine);
+          await page.waitForFunction(() => !document.querySelector('#notifications-panel'));
+          expect(await page.evaluate(() => !!document.querySelector('[data-drawer-open]') && history.state?.mobileSheet), `the account sheet went too, time ${i + 1}`);
+          if (way === 'back') await back(page);
+          else if (way === 'the close button') await page.locator('#user-drawer-back').tap();
+          else await page.touchscreen.tap(8, 400);
+          await page.waitForFunction(() => !document.querySelector('[data-drawer-open]') && getComputedStyle(document.querySelector('#user-drawer')).visibility === 'hidden' && !history.state?.mobileSheet);
+          same(await page.evaluate(() => history.length), steps + 1, `the steps after time ${i + 1}`);
+        }
+        await wait(100);
+        await leaves(page);
+      }
+    ])
+  ),
+  'back closes the top sheet first, turned or not': async (start) => {
+    for (const turns of [0, 1, 2]) {
+      const { page } = await start('/news');
+      await account(page);
+      await page.locator('#drawer-notifications').tap();
+      await shows(page, 'news account', 'both open');
+      for (let i = 0; i < turns; i += 1) {
+        await page.setViewportSize({ width: 844, height: 390 });
+        await page.locator('#user-panel').waitFor();
+        await wait(400);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.locator('#user-drawer').waitFor();
+        await shows(page, 'news account', `after turn ${i + 1}`);
+        same(await page.evaluate(() => [document.elementFromPoint(200, 30).id, !!document.elementFromPoint(200, 830).closest('#notifications-panel')]), ['notifications-dim', true], 'what is on top after a turn');
+      }
+      await back(page);
+      await shows(page, 'account', `the first back, ${turns} turns`);
+      await back(page);
+      await shows(page, '', `the second back, ${turns} turns`);
+      await leaves(page);
+    }
+  },
+  'every notification takes the person where it leads': async (start) => {
+    for (const [from, id, path, after] of [
+      ['/news', 16, '/profile/pal2', ''],
+      ['/news', 14, '/groups/club', ''],
+      ['/news', 13, '/groups/club', ''],
+      ['/groups/club', 13, '/groups/club', ''],
+      ['/news', 12, '/profile/fo3', ''],
+      ['/news', 15, '/news', 'chat account']
+    ]) {
+      const { page } = await start(from);
+      await account(page);
+      await page.locator('#drawer-notifications').tap();
+      await page.locator(`#notification-${id}`).tap();
+      await page.waitForURL(`**${path}`);
+      await shows(page, after, `after notification ${id} from ${from}`);
+      same(await page.evaluate(() => document.querySelector('#page').inert), after !== '', `the page out of reach after notification ${id}`);
+    }
+    for (const what of ['words', 'accept', 'name']) {
+      const { page } = await start('/news');
+      await account(page);
+      await page.locator('#drawer-notifications').tap();
+      const row = page.locator('#notification-11');
+      await (what === 'accept' ? page.locator('#notification-11-yes') : what === 'words' ? row.locator('text=wants to be friends') : row.locator('a')).tap();
+      await shows(page, what === 'name' ? '' : 'chat account', `after the friend request: ${what}`);
+      if (what === 'name') await page.waitForURL('**/profile/pal3');
+    }
+  },
+  'news that comes and lists that reload leave both sheets still': async (start) => {
+    const { page, net } = await start('/news');
+    await account(page);
+    await page.locator('#user-drawer-back').tap();
+    await shows(page, '', 'closed to open again');
+    let answerNow;
+    net.wait = new Promise((done) => (answerNow = done));
+    const was = await scrolledAndFolded(page);
+    await page.locator('#drawer-notifications').tap();
+    await shows(page, 'news account', 'both open');
+    tell(net, { type: 'notification', ...news(17, 'follow', 'pal9'), read: undefined });
+    await page.locator('#notification-17').waitFor();
+    same(await look(page), was, 'after a new notification');
+    const answered = page.waitForResponse('**/api/following');
+    answerNow();
+    await answered;
+    const servers = page.waitForResponse('**/api/explore');
+    tell(net, { type: 'group', group: 'club', what: 'joined', who: 'ann' });
+    await servers;
+    await wait(500);
+    same(await layers(page), 'news account', 'after a reload');
+    same(await look(page), was, 'after a reload');
+    await back(page);
+    await shows(page, 'account', 'closed');
+    same(await look(page), was, 'closed after a reload');
+  },
+  'both fit at every width': async (start, engine) => {
+    const { page } = await start('/news');
+    for (const [width, height] of SIZES) {
+      await page.setViewportSize({ width, height });
+      await account(page);
+      await page.locator('#drawer-notifications').tap();
+      await shows(page, 'news account', `at ${width}`);
+      const now = await page.evaluate(() => {
+        const at = document.querySelector('#notifications-panel').getBoundingClientRect();
+        return { left: at.left, right: innerWidth - at.right, bottom: innerHeight - at.bottom, wide: document.documentElement.scrollWidth <= innerWidth };
+      });
+      same(now, { left: 0, right: 0, bottom: 0, wide: true }, `notifications at ${width}`);
+      await shot(page, `${engine}-over-${width}`);
+      await page.touchscreen.tap(8, 20);
+      await shows(page, 'account', `closed at ${width}`);
+      await page.touchscreen.tap(8, 20);
+      await shows(page, '', `both closed at ${width}`);
+    }
+  },
+  'settings open over the account sheet': async (start, engine) => {
+    const { page } = await start('/news');
+    const was = await scrolledAndFolded(page);
+    for (const close of [back, (p) => p.locator('#user-modal-close').tap()]) {
+      await page.locator('#settings').tap();
+      await shows(page, 'settings account', 'after pressing settings');
+      await shot(page, `${engine}-settings`);
+      await close(page);
+      await shows(page, 'account', 'after closing settings');
+      same(await look(page), was, 'the account sheet after settings');
+      same(await focused(page), { id: 'settings', ring: false }, 'the focus after settings');
+    }
+    await page.locator('#drawer-notifications').tap();
+    await page.locator('#notifications-settings').tap();
+    await shows(page, 'settings account', 'the gear on notifications');
+    await wait(300);
+    await back(page);
+    await shows(page, 'account', 'after the gear');
+    same(await focused(page), { id: 'drawer-notifications', ring: false }, 'the focus after the gear');
+    await back(page);
+    await shows(page, '', 'the account sheet closed');
+    await leaves(page);
+  },
+  'a link in settings shows its page, also from that page': async (start) => {
+    const { page } = await start('/groups', ['/api/groups']);
+    await account(page);
+    await page.locator('#settings').tap();
+    await page.locator('#tab-groups').tap();
+    await page.locator('#groups-find').tap();
+    await shows(page, '', 'after find groups');
+    same(await page.evaluate(() => [location.pathname, document.querySelector('#page').inert]), ['/groups', false], 'the page after find groups');
+  }
+};
+
+(async () => {
+  let failed = 0;
+  for (const engine of ENGINES) {
+    const browser = await playwright[engine].launch();
+    const jobs = Object.entries(CASES).filter(([name]) => ONLY.test(name));
+    await Promise.all(
+      Array.from({ length: LANES }, async () => {
+        for (let job = jobs.shift(); job; job = jobs.shift()) {
+          const contexts = [];
+          const start = async (path, none) => {
+            const got = await open(browser, engine, path, none);
+            contexts.push(got.context);
+            return got;
+          };
+          try {
+            await job[1](start, engine);
+            console.log(`PASS  ${engine}: ${job[0]}`);
+          } catch (e) {
+            failed += 1;
+            console.log(`FAIL  ${engine}: ${job[0]}: ${e.message.split('\n')[0]}`);
+          } finally {
+            await Promise.all(contexts.map((context) => context.close()));
+          }
+        }
+      })
+    );
+    await browser.close();
+  }
+  console.log(failed ? `${failed} failed` : 'all passed');
+  process.exit(failed ? 1 : 0);
+})();

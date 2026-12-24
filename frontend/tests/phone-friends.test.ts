@@ -58,7 +58,7 @@ test('unread dms opens the list with the chats above the requests', () => {
 });
 
 test('the account page takes no focus while a sheet is over it', () => {
-  assert.match(read('shared-components/UserPanel.tsx'), /covered=\{chatting && sheetUp\}/);
+  assert.match(read('shared-components/UserPanel.tsx'), /covered=\{\(chatting && sheetUp\) \|\| \(newsOver && newsUp\)\}/);
   const drawer = read('shared-components/SwipeDrawer.tsx');
   assert.match(drawer, /aria-modal=\{open && !covered\}/);
   assert.match(drawer, /inert=\{!shown \|\| covered\}/);

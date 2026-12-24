@@ -12,7 +12,7 @@ import { useAsks } from '@/infra/use-asks';
 import { Asker, AskerName, postWords } from '@/shared-components/FriendManager';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { dmsAtom, openDm } from '@/infra/atoms/dm-atoms';
-import { followingAtom } from '@/infra/atoms/follow-atoms';
+import { followingAtom, friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { myServersAtom } from '@/infra/atoms/groups-atoms';
 import {
   closeNotifications,
@@ -21,13 +21,17 @@ import {
   markNotificationsRead,
   notificationsAtom,
   notificationsFailedAtom,
-  notificationsOpenAtom
+  notificationsOpenAtom,
+  notificationsOverAtom,
+  notificationsSheetAtom
 } from '@/infra/atoms/notification-atoms';
-import { openUserModal } from '@/infra/atoms/user-modal-atoms';
+import { openUserModal, openUserModalOver } from '@/infra/atoms/user-modal-atoms';
 import type { NotificationKind } from '@/infra/frames';
+import { QUIET } from '@/infra/focus-trap';
 import { useIsMobile } from '@/infra/mobile';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
+import { raiseWindow } from '@/infra/window-stack';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
@@ -37,6 +41,7 @@ import { panelClassName } from '@/shared-components/Panel';
 import { Who } from '@/shared-components/PersonRow';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useFocusBack } from '@/shared-components/useFocusBack';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { ago } from '@/utils/since';
@@ -80,21 +85,31 @@ function channelPath(at: { server: string; channel: string }): string {
   return at.channel === 'general' ? groupPath(server) : groupPath(server, at.channel);
 }
 
-const QUIET: FocusOptions & { focusVisible: boolean } = { preventScroll: true, focusVisible: false };
-
 function leaveByTap() {
   document.getElementById('notifications')?.focus(QUIET);
   closeNotifications();
 }
 
+function leaveForPage() {
+  if (store.get(notificationsOverAtom)) store.set(friendsOpenAtom, false);
+  closeNotifications();
+}
+
+function Dim({ over }: { over: boolean }) {
+  const dim = useRef<HTMLDivElement | null>(null);
+  useStackedWindow(dim, 'notifications', over);
+  return <div ref={dim} id="notifications-dim" aria-hidden data-sheet-open="" onClick={leaveByTap} className="fixed inset-0 z-50 touch-none bg-black/60" />;
+}
+
 export function Notifications() {
   const open = useAtomValue(notificationsOpenAtom);
   const mobile = useIsMobile();
+  const over = useAtomValue(notificationsOverAtom);
   if (!open) return null;
   return (
     <>
-      {mobile && <div id="notifications-dim" aria-hidden data-sheet-open="" onClick={leaveByTap} className="fixed inset-0 z-50 touch-none bg-black/60" />}
-      <NotificationsList />
+      {mobile && <Dim over={over !== null} />}
+      <NotificationsList opener={over} />
     </>
   );
 }
@@ -186,7 +201,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
           data-kind={n.kind}
           data-fresh={fresh || undefined}
           data-channel={n.channel ?? undefined}
-          onClick={onPick}
+          onClick={leaveForPage}
           className={className}
         >
           {inner}
@@ -223,7 +238,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
         to={`/profile/${encodeURIComponent(n.name)}`}
         data-kind={n.kind}
         data-fresh={fresh || undefined}
-        onClick={onPick}
+        onClick={leaveForPage}
         className={className}
       >
         {inner}
@@ -253,7 +268,7 @@ function FriendAskRow({ n, fresh, now, className, onPick }: { n: Notification; f
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-1.5 leading-tight">
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-sm">
-          <AskerName from={{ name: n.name, avatar: n.avatar, verified: n.verified }} onPick={onPick} />
+          <AskerName from={{ name: n.name, avatar: n.avatar, verified: n.verified }} onPick={leaveForPage} />
           <button
             type="button"
             onClick={() => {
@@ -305,7 +320,7 @@ function RemoveButton({ id }: { id: number }) {
   );
 }
 
-function NotificationsList() {
+function NotificationsList({ opener }: { opener: string | null }) {
   const me = useAtomValue(meAtom);
   const list = useAtomValue(notificationsAtom);
   const failed = useAtomValue(notificationsFailedAtom);
@@ -317,7 +332,19 @@ function NotificationsList() {
   const [fresh, setFresh] = useState<ReadonlySet<number>>(() => new Set());
   const openedAt = useRef(pathname);
   const mobile = useIsMobile();
-  useStackedWindow(dialogRef, 'notifications', !mobile);
+  const over = opener !== null;
+  useStackedWindow(dialogRef, 'notifications', !mobile || over);
+
+  useLayoutEffect(() => {
+    if (over) raiseWindow('notifications');
+  }, [over, mobile]);
+
+  useLayoutEffect(() => {
+    store.set(notificationsSheetAtom, true);
+    return () => store.set(notificationsSheetAtom, false);
+  }, []);
+
+  useFocusBack(opener);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -355,7 +382,9 @@ function NotificationsList() {
       closeNotifications();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !shouldIgnore(e)) closeNotifications();
+      if (e.key !== 'Escape' || shouldIgnore(e)) return;
+      if (over) e.stopPropagation();
+      closeNotifications();
     };
     document.addEventListener('pointerdown', onDown, true);
     document.addEventListener('keydown', onKey);
@@ -363,7 +392,7 @@ function NotificationsList() {
       document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener('keydown', onKey);
     };
-  }, []);
+  }, [over]);
 
   useEffect(() => {
     if (pathname !== openedAt.current) closeNotifications();
@@ -386,10 +415,11 @@ function NotificationsList() {
 
   const toSettings = () => {
     closeNotifications();
-    openUserModal('notifications');
+    if (opener) openUserModalOver(opener, 'notifications');
+    else openUserModal('notifications');
   };
 
-  useSheetBack(closeNotifications, true, true);
+  useSheetBack(closeNotifications, true, !over);
 
   return (
     <dialog

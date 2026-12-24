@@ -27,6 +27,8 @@ function withEveryKind(settings: Partial<NotifySettings>): NotifySettings {
 export const notificationsAtom = atom<Notification[] | undefined>(undefined);
 export const unreadNotificationsAtom = atom((get) => (get(notificationsAtom) ?? []).filter((n) => !n.read).length);
 export const notificationsOpenAtom = atom(false);
+export const notificationsSheetAtom = atom(false);
+export const notificationsOverAtom = atom<string | null>(null);
 export const notifySettingsAtom = atom<NotifySettings>(ALL_ON);
 export const notifySettingsLoadedAtom = atom(false);
 export const notifySettingsNoteAtom = atom('');
@@ -129,10 +131,17 @@ export function toggleNotifications() {
   store.set(notificationsOpenAtom, !store.get(notificationsOpenAtom));
 }
 
+export function openNotificationsOver(opener: string) {
+  store.set(notificationsOverAtom, opener);
+  store.set(notificationsOpenAtom, true);
+}
+
 let readHeld = false;
 
 store.sub(notificationsOpenAtom, () => {
-  if (!store.get(notificationsOpenAtom)) readHeld = false;
+  if (store.get(notificationsOpenAtom)) return;
+  readHeld = false;
+  store.set(notificationsOverAtom, null);
 });
 
 export function markNotificationsRead() {

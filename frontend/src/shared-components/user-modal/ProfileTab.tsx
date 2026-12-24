@@ -44,7 +44,7 @@ import {
   saveMyBio,
   whyNotEditAtom
 } from '@/infra/atoms/profile-atoms';
-import { closeUserModal, pickTab } from '@/infra/atoms/user-modal-atoms';
+import { leaveUserModal, pickTab } from '@/infra/atoms/user-modal-atoms';
 import { api, groupWords } from '@/infra/api';
 import { peeksAtom } from '@/infra/atoms/follow-atoms';
 import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
@@ -532,7 +532,7 @@ export function ProfileTab() {
                 <Link
                   id="profile-your-page"
                   to={`/profile/${name}`}
-                  onClick={closeUserModal}
+                  onClick={leaveUserModal}
                   className={buttonClassName('secondary', 'gap-1.5 whitespace-nowrap', 'sm')}
                 >
                   <RiUserLine aria-hidden size={14} />
@@ -541,7 +541,7 @@ export function ProfileTab() {
                 <Link
                   id="profile-about-me"
                   to={`/about-me/${encodeURIComponent(name)}`}
-                  onClick={closeUserModal}
+                  onClick={leaveUserModal}
                   className={buttonClassName('secondary', 'gap-1.5 whitespace-nowrap', 'sm')}
                 >
                   <RiUserSmileLine aria-hidden size={14} />

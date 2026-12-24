@@ -14,6 +14,6 @@ test('focus going back to a control in the bar on top never scrolls the page', (
 test('a tap beside the notifications hands the focus to the bell without a ring', () => {
   const src = read('shared-components/Notifications.tsx');
   assert.match(src, /id="notifications-dim"[^>]*onClick=\{leaveByTap\}/);
-  assert.match(src, /const QUIET[^=]*= \{ preventScroll: true, focusVisible: false \};/);
+  assert.match(read('infra/focus-trap.ts'), /const QUIET[^=]*= \{ preventScroll: true, focusVisible: false \};/);
   assert.match(src, /function leaveByTap\(\) \{\n\s*document\.getElementById\('notifications'\)\?\.focus\(QUIET\);\n\s*closeNotifications\(\);/);
 });

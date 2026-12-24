@@ -2,6 +2,7 @@ import { WINDOW_IDS } from './debug/window-open.ts';
 
 export const STACK_IDS = [
   ...WINDOW_IDS,
+  'account',
   'dm',
   'notifications',
   'voice',
