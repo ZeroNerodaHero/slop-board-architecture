@@ -27,6 +27,7 @@ const RING_SECS: i64 = 30;
 const KEEP_SECS: i64 = 12 * 3600;
 const PAIR_SECS: i64 = 24 * 3600;
 const LEFT_GRACE: Duration = Duration::from_secs(8);
+const NEVER_IN: Duration = Duration::from_secs(22);
 const AWAY_MS: i64 = 15_000;
 const CALLS_KEY: &str = "dmcalls";
 const CALL_PREFIX: &str = "dmcall:";
@@ -461,6 +462,7 @@ async fn take_up(s: &AppState, room: &str, call: &Call, me: &Account, other: &Ac
     }
     say(s, &other.name, &me.name, "accepted", json!({ "id": call.id, "server": room, "channel": CHANNEL })).await;
     log::info!("{}: took the call from {}", me.name, other.name);
+    over_if_never_in(s.clone(), room.to_owned(), call.id.clone());
     let now = Call { id: call.id.clone(), caller: call.caller, callee: call.callee, phase: Phase::Accepted, rung: call.rung, accepted: Some(now_ms()), away: None };
     Ok(Json(answer(&now, room, &other.name)))
 }
@@ -630,6 +632,38 @@ async fn hang_up_if_gone(s: &AppState, room: &str, user: Uuid) -> Result<(), Api
         return Ok(());
     }
     finish(s, room, &call.id, None, How::Hangup).await?;
+    Ok(())
+}
+
+fn over_if_never_in(s: AppState, room: String, id: String) {
+    tokio::spawn(async move {
+        tokio::time::sleep(NEVER_IN).await;
+        if let Err(e) = hang_up_if_never_in(&s, &room, &id).await {
+            log::warn!("dm call {room}: {}", e.message());
+        }
+    });
+}
+
+async fn not_in(s: &AppState, room: &str, id: &str) -> Result<Vec<Uuid>, ApiError> {
+    let Some(call) = load(s, room).await?.filter(|call| call.id == id) else { return Ok(Vec::new()) };
+    let mut out = Vec::new();
+    for user in [call.caller, call.callee] {
+        if !seated(s, room, user).await? {
+            out.push(user);
+        }
+    }
+    Ok(out)
+}
+
+async fn hang_up_if_never_in(s: &AppState, room: &str, id: &str) -> Result<(), ApiError> {
+    let out = not_in(s, room, id).await?;
+    if out.is_empty() {
+        return Ok(());
+    }
+    tokio::time::sleep(LEFT_GRACE).await;
+    if not_in(s, room, id).await?.iter().any(|user| out.contains(user)) {
+        finish(s, room, id, Some(Phase::Accepted), How::Hangup).await?;
+    }
     Ok(())
 }
 
@@ -997,6 +1031,101 @@ mod tests {
 
         async fn forget(s: &AppState, a: &Account, b: &Account) {
             sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![a.id, b.id]).execute(&s.db).await.unwrap();
+        }
+
+        async fn sit(s: &AppState, room: &str, who: &Account) {
+            let _: () = redis::cmd("SET").arg(voice::voiceof_key(who.id)).arg(format!("{room}/{CHANNEL}")).query_async(&mut s.redis.clone()).await.unwrap();
+        }
+
+        async fn get_up(s: &AppState, who: &Account) {
+            let _: i64 = redis::cmd("DEL").arg(voice::voiceof_key(who.id)).query_async(&mut s.redis.clone()).await.unwrap();
+        }
+
+        async fn pass(s: &AppState, secs: u64) {
+            after(s, 20).await;
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(secs)).await;
+            tokio::time::resume();
+            after(s, 200).await;
+        }
+
+        async fn answered(s: &AppState, round: usize) -> (Account, Account, String, String) {
+            let (a, b) = two_friends(s, round).await;
+            let (id, _) = told(s, &a, &b).await.unwrap();
+            let room = room_of(a.id, b.id);
+            sit(s, &room, &a).await;
+            assert_eq!(told(s, &b, &a).await, Ok((id.clone(), "accepted".to_owned())));
+            (a, b, room, id)
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_call_somebody_answered_and_never_got_into_is_over_after_30_seconds() {
+            let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+            let (a, b, room, id) = answered(&s, 0).await;
+            pass(&s, 23).await;
+            assert!(load(&s, &room).await.unwrap().is_some(), "a slow line may still get in");
+            pass(&s, 9).await;
+            for _ in 0..200 {
+                if load(&s, &room).await.unwrap().is_none() {
+                    break;
+                }
+                after(&s, 20).await;
+            }
+            assert!(load(&s, &room).await.unwrap().is_none(), "the caller is not left alone");
+            after(&s, 400).await;
+            assert_eq!(said(&s, &id).await, ["ringing", "accepted", "ended"]);
+            get_up(&s, &a).await;
+            forget(&s, &a, &b).await;
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_call_somebody_gets_into_late_goes_on() {
+            let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+            for (round, late) in [1, 21, 28].into_iter().enumerate() {
+                let (a, b, room, id) = answered(&s, round).await;
+                pass(&s, late.min(23)).await;
+                pass(&s, late.saturating_sub(23)).await;
+                sit(&s, &room, &b).await;
+                for _ in 0..3 {
+                    pass(&s, 20).await;
+                }
+                assert_eq!(load(&s, &room).await.unwrap().map(|call| call.id), Some(id), "in after {late} s");
+                hang_up(&s, &a, &b).await;
+                get_up(&s, &a).await;
+                get_up(&s, &b).await;
+                forget(&s, &a, &b).await;
+            }
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_short_drop_at_the_limit_and_the_next_call_are_left_alone() {
+            let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+            let (a, b, room, id) = answered(&s, 0).await;
+            sit(&s, &room, &b).await;
+            pass(&s, 21).await;
+            get_up(&s, &b).await;
+            pass(&s, 2).await;
+            sit(&s, &room, &b).await;
+            pass(&s, 9).await;
+            assert_eq!(load(&s, &room).await.unwrap().map(|call| call.id), Some(id), "back in time");
+            hang_up(&s, &a, &b).await;
+
+            let (first, _) = told(&s, &a, &b).await.unwrap();
+            told(&s, &b, &a).await.unwrap();
+            hang_up(&s, &a, &b).await;
+            get_up(&s, &b).await;
+            pass(&s, 21).await;
+            let (next, _) = told(&s, &a, &b).await.unwrap();
+            assert_ne!(first, next);
+            told(&s, &b, &a).await.unwrap();
+            pass(&s, 10).await;
+            assert_eq!(load(&s, &room).await.unwrap().map(|call| call.id), Some(next), "the first call's limit is not the next one's");
+            hang_up(&s, &a, &b).await;
+            get_up(&s, &a).await;
+            forget(&s, &a, &b).await;
         }
 
         #[tokio::test]

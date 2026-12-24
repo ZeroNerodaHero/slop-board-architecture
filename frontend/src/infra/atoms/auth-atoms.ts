@@ -407,6 +407,12 @@ export async function register(name: string, password: string, turnstileToken?: 
 
 let leaving: { all: boolean; done: Promise<boolean> } | null = null;
 let leaves = 0;
+const beforeLeaving = new Set<() => void>();
+
+export function onLeaving(run: () => void): () => void {
+  beforeLeaving.add(run);
+  return () => beforeLeaving.delete(run);
+}
 
 const saysNobody = (): Promise<boolean | null> =>
   api.me(WHO_WAIT_MS).then(
@@ -437,6 +443,7 @@ function leave(all: boolean): Promise<boolean> {
   if (leaving && (leaving.all || !all)) return leaving.done;
   const mine = ++leaves;
   markLeaving();
+  for (const run of beforeLeaving) run();
   const done = askedToLeave(all ? api.logoutAll : api.logout)
     .then(async (out) => {
       if (!out) return false;

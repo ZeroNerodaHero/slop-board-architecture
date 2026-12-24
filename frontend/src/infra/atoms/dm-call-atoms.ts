@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, type DmCallAnswer, type GroupRoom, messageOf } from '@/infra/api';
-import { meAtom, myIdAtom, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, myIdAtom, onLeaving, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { dmMovedAtom, dmsAtom, showDmNotice } from '@/infra/atoms/dm-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
@@ -38,6 +38,7 @@ let ringTimer: ReturnType<typeof setTimeout> | null = null;
 let briefTimer: ReturnType<typeof setTimeout> | null = null;
 let lastId = '';
 let logins = 0;
+let answering: Pick<DmRing, 'id' | 'from'> | null = null;
 const early: { event: CallFrame; at: number }[] = [];
 const heard = new HeardCalls<number>();
 
@@ -139,11 +140,14 @@ export async function acceptDmCall(): Promise<void> {
   try {
     const { TAB } = await voice();
     if (login !== logins) return;
+    answering = ring;
     const answer = await api.acceptDmCall(ring.from, ring.id, TAB);
     if (!(await stays(login))) return;
     await enter(answer, login);
   } catch (err) {
     if (await stays(login)) showDmNotice(messageOf(err));
+  } finally {
+    if (answering === ring) answering = null;
   }
 }
 
@@ -249,6 +253,16 @@ store.sub(voiceCallAtom, () => {
       if (now.phase === 'failed' && now.server === call.server) v.leaveVoice();
     });
   }
+});
+
+onLeaving(() => {
+  const taken = answering;
+  if (store.get(dmCallAtom)) endDmCall();
+  else if (taken) api.endDmCall(taken.from, taken.id).catch(() => undefined);
+  if (!taken) return;
+  answering = null;
+  logins += 1;
+  store.set(dmCallBusyAtom, false);
 });
 
 let signedAs: Signed = { name: store.get(meAtom), id: store.get(myIdAtom) };
