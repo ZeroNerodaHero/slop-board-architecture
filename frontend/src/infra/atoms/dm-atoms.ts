@@ -26,6 +26,7 @@ import { MOBILE_QUERY } from '@/infra/mobile';
 import { sizesOf } from '@/infra/picture-size';
 import { type FailedLine, firstName, moveFailed, nextTurn, type Way } from '@/infra/failed-lines';
 import { holdsKey, letGo, NO_DRAFT_KEPT_MS, type SendKey, sendKey } from '@/infra/send-key';
+import { onePerKey } from '@/infra/one-per-key';
 import { store } from '@/infra/store';
 import { applyReaction, type Reaction, reacted, reactionsOf, redoReaction } from '@/shared-components/reaction-list';
 
@@ -653,6 +654,8 @@ export function append(name: string, line: DmLine, heard = 0) {
   }));
 }
 
+const accountNow = () => store.get(accountAtom);
+
 const accountStays = () => {
   const account = store.get(accountAtom);
   return () => store.get(accountAtom) === account;
@@ -890,13 +893,13 @@ export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'n
   }
 }
 
-export async function turnOffChatShield(name: string): Promise<string | null> {
+export const turnOffChatShield = onePerKey(accountNow, async (name: string): Promise<string | null> => {
   try {
     return await (await sealer()).shieldOff(name);
   } catch (err) {
     return messageOf(err);
   }
-}
+});
 
 export const shieldScreenAtom = atom<string | null>(null);
 let screenAfterUnlock: string | null = null;
@@ -932,7 +935,7 @@ function shieldAnswer(name: string, err: unknown): boolean {
   return true;
 }
 
-export async function askShield(name: string): Promise<boolean> {
+export const askShield = onePerKey(accountNow, async (name: string): Promise<boolean> => {
   const same = accountStays();
   try {
     const answer = await api.askDmShield(name);
@@ -943,9 +946,9 @@ export async function askShield(name: string): Promise<boolean> {
     if (!shieldAnswer(name, err)) refused(messageOf(err));
     return false;
   }
-}
+});
 
-export async function dropShieldAsk(name: string, how: 'cancel' | 'decline'): Promise<boolean> {
+export const dropShieldAsk = onePerKey(accountNow, async (name: string, how: 'cancel' | 'decline'): Promise<boolean> => {
   const same = accountStays();
   try {
     await (how === 'cancel' ? api.cancelDmShield(name) : api.declineDmShield(name));
@@ -957,9 +960,9 @@ export async function dropShieldAsk(name: string, how: 'cancel' | 'decline'): Pr
     if (err instanceof ApiError && err.status === 404) patchShield(name, { pending: null });
     return false;
   }
-}
+});
 
-export async function acceptShield(name: string): Promise<boolean> {
+export const acceptShield = onePerKey(accountNow, async (name: string): Promise<boolean> => {
   const me = store.get(meAtom);
   const press = nextTurn();
   const done = await sealer()
@@ -970,7 +973,7 @@ export async function acceptShield(name: string): Promise<boolean> {
     });
   if (!done && store.get(meAtom) === me) void fetchThread(name);
   return done;
-}
+});
 
 function shieldAskOn(frame: ShieldReqFrame) {
   const me = store.get(meAtom);
@@ -1294,7 +1297,7 @@ function dropDmLines(name: string, ids: ReadonlySet<number>) {
   }
 }
 
-export async function deleteMyPlaintext(name: string): Promise<boolean> {
+export const deleteMyPlaintext = onePerKey(accountNow, async (name: string): Promise<boolean> => {
   const same = accountStays();
   try {
     await api.deleteDmPlaintext(name);
@@ -1307,7 +1310,7 @@ export async function deleteMyPlaintext(name: string): Promise<boolean> {
   const thread = store.get(dmThreadsAtom)[name];
   if (me && thread) dropDmLines(name, new Set(thread.lines.filter((l) => isMyPlaintext(l, me)).map((l) => l.id)));
   return true;
-}
+});
 
 function unsaidManyOn(frame: { ids: number[]; from: string; to: string }) {
   const me = store.get(meAtom);

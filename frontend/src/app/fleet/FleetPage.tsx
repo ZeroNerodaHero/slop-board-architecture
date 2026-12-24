@@ -167,7 +167,7 @@ function Containers({ machine, onShell }: { machine: string; onShell: (c: FleetC
     setError('');
     act(machine, p.c.id, p.what)
       .then(() => {
-        setPending(null);
+        setPending((now) => (now?.c.id === p.c.id && now.what === p.what ? null : now));
         void client.invalidateQueries({ queryKey: ['fleet', 'containers', machine] });
       })
       .catch((e: unknown) => setError(messageOf(e)))

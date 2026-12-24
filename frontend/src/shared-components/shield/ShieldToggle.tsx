@@ -26,6 +26,7 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { lazyPart } from '@/shared-components/lazy-part';
 import { TurnOffChat } from '@/shared-components/shield/TurnOffChat';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 const SafetyCodeDialog = lazyPart(() => import('@/shared-components/shield/SafetyCodeDialog').then((m) => ({ default: m.SafetyCodeDialog })), (props) => props.onClose());
@@ -248,6 +249,7 @@ function ShieldPop({
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
   const [open, setOpen] = useState(false);
   const [modal, setModal] = useState<'purge' | 'purging' | 'off' | null>(null);
+  const purging = useWindowUp(modal === 'purging');
   const [code, setCode] = useState<{ name: string; them: ShieldKey } | null>(null);
   const keep = useRef<HTMLSpanElement>(null);
   const them = thread?.keys?.them ?? null;
@@ -343,7 +345,7 @@ function ShieldPop({
           busy={modal === 'purging'}
           onYes={() => {
             setModal('purging');
-            void deleteMyPlaintext(name).then(() => setModal(null));
+            void deleteMyPlaintext(name).then(() => purging.current && setModal(null));
           }}
           onNo={() => setModal(null)}
         />

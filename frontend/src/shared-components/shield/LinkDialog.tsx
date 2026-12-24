@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 
 import { TOOL } from '@/shared-components/about/tool';
 import { focusOnOpen, MODAL_BODY, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
+import { useWindowHold } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 interface LinkDialogProps {
@@ -31,6 +32,7 @@ export function LinkDialog(props: LinkDialogProps) {
 function LinkBox({ id, title, busy = false, onClose, children }: LinkDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBackdrop = useRef(false);
+  const held = useWindowHold(busy);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -43,12 +45,12 @@ function LinkBox({ id, title, busy = false, onClose, children }: LinkDialogProps
   }, []);
 
   const close = () => {
-    if (!busy) dialogRef.current?.close();
+    if (!held) dialogRef.current?.close();
   };
   const onCancel = (e: SyntheticEvent<HTMLDialogElement>) => {
-    if (busy) e.preventDefault();
+    if (held) e.preventDefault();
   };
-  useSheetBack(() => !busy && close());
+  useSheetBack(() => !held && close());
   const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
     pressedBackdrop.current = e.target === e.currentTarget;
   };
@@ -74,11 +76,11 @@ function LinkBox({ id, title, busy = false, onClose, children }: LinkDialogProps
         SHEET_DIALOG
       )}
     >
-      <SheetGrab onDismiss={close} busy={busy} />
+      <SheetGrab onDismiss={close} busy={held} />
       <h2 id={`${id}-title`} className="border-l-4 border-primaryBlue pl-3 pr-10 text-xl font-semibold leading-tight">
         {title}
       </h2>
-      <button id={`${id}-close`} type="button" aria-label="close" disabled={busy} onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
+      <button id={`${id}-close`} type="button" aria-label="close" disabled={held} onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
         <RiCloseLine size={14} aria-hidden />
       </button>
       <div data-modal-body="" className={cn('mt-5', MODAL_BODY)}>

@@ -1219,7 +1219,7 @@ function BansSection({ server }: ManageProps) {
       setError(messageOf(err));
     } finally {
       setBusy(false);
-      setUnbanning(null);
+      setUnbanning((now) => (now?.name === item.name ? null : now));
     }
   }
 
