@@ -399,6 +399,16 @@ test('a block added at the bottom on a phone lands under the last words', async 
   wholeWords('after adding at the bottom');
 });
 
+test('a block added on a phone lands beside the blocks when the page reaches its last row', async () => {
+  await opened([1, 33, 65, 97, 129].map((row, i) => text(i === 0 ? 'small' : `part${i}`, { col: 1, row, w: 6, h: 32 }, 'one')), PHONE);
+  await act(() => seen.buttons.get('about-add')!());
+  await act(() => seen.buttons.get('about-pick-text')!());
+  assert.equal(desk.latest.current.length, 6, 'add and text put no block on the page');
+  const { col, row, w, h } = desk.latest.current.at(-1)!;
+  assert.deepEqual({ col, row, w, h }, { col: 7, row: 1, w: 10, h: startRows('text', COLS) });
+  wholeWords('after adding beside the blocks');
+});
+
 test('a duplicate lands under the words of its original and keeps the saved height', async () => {
   await opened([tall(WHOLE_ROW)]);
   startsTaller();

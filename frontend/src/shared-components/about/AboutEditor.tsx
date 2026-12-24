@@ -20,6 +20,7 @@ import {
   type AboutBlock,
   type AboutPage,
   ADD_KINDS,
+  addSpot,
   PICK_COLS,
   PICK_GRID,
   BLOCKS_MAX,
@@ -56,7 +57,6 @@ import {
   unitPx,
   rowWithin,
   solidRows,
-  usedRows,
   wireBlock,
   without
 } from '@/infra/about-blocks';
@@ -459,8 +459,7 @@ export function AboutEditor({
   };
   const addBottom = (kind: BlockKind) => {
     const at = latestCols.current;
-    const h = startRows(kind, at);
-    return addAt(kind, freeSpot(drawn(), at, h, at, usedRows(drawn()) + 1));
+    return addAt(kind, addSpot(drawn(), startRows(kind, at), at));
   };
   const copy = (id: string) => {
     const src = blocks.find((b) => b.id === id);

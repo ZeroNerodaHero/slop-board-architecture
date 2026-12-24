@@ -498,6 +498,17 @@ export function freeSpot(blocks: readonly (Rect & { id: string })[], w: number, 
   return { col: 1, row: usedRows(blocks) + 1, w, h };
 }
 
+export function addSpot(blocks: readonly (Rect & { id: string })[], h: number, cols: number): Rect {
+  const under = freeSpot(blocks, cols, h, cols, usedRows(blocks) + 1);
+  if (fits(blocks, under, cols)) return under;
+  for (let tall = h; tall > 0; tall -= 1)
+    for (let wide = cols; wide > 0; wide -= 1) {
+      const spot = freeSpot(blocks, wide, tall, cols);
+      if (fits(blocks, spot, cols)) return spot;
+    }
+  return under;
+}
+
 export function without<T extends { id: string }>(blocks: readonly T[], id: string): T[] {
   return blocks.filter((b) => b.id !== id);
 }
