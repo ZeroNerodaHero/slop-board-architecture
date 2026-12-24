@@ -17,6 +17,7 @@ const STUBS: Record<string, string> = {
   'shared-components/NotificationsBell.tsx': 'export const NotificationsBell = () => null;',
   'shared-components/ConfirmDialog.tsx': 'import { useEffect, useRef } from "react"; export const ConfirmDialog = (props) => { const open = useRef(true); const shut = () => { open.current = false; props.onNo(); }; const yes = async () => { if (!props.waits || (await props.waits(() => open.current))) props.onYes(); }; globalThis.seen.confirm = { error: props.error, onYes: yes, onNo: shut }; useEffect(() => () => { globalThis.seen.confirm = null; shut(); }, []); return null };',
   'about/BlockModal.tsx': 'import { useEffect } from "react"; export const BlockModal = ({ b, onPatch }) => { globalThis.seen.modal = { id: b.id, onPatch }; useEffect(() => { globalThis.seen.modals += 1; return () => { globalThis.seen.modal = null; }; }, []); return null };',
+  'about/BlockDock.tsx': 'export const BlockDock = () => null;',
   'about/PageView.tsx': 'export const PageView = ({ blocks }) => { globalThis.seen.page = blocks.map((b) => b.id).join(); globalThis.seen.saw.push(globalThis.seen.page); return null };',
   'about/PresetParts.tsx': 'export const splitSide = (name) => name; export const SplitPublish = ({ children, items }) => { globalThis.seen.button = children.props; globalThis.seen.more = items ?? globalThis.seen.more; return null };',
   'about/AboutPreview.tsx': 'export const AboutPreview = () => null;',
@@ -52,6 +53,9 @@ type Confirm = { onYes: () => void | Promise<void>; onNo: () => void; error: str
 type Modal = { id: string; onPatch: (part: { md: string }) => void };
 const seen = { saw: [] as string[], more: [] as { key: string; onPick: () => void }[], confirm: null as Confirm | null, modal: null as Modal | null, modals: 0, press: () => undefined as void, phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null };
 const nothing = () => undefined;
+const made: Record<string, unknown>[] = [];
+let room = 0;
+const onBody = new Set<Record<string, unknown>>();
 const turns = new Set<() => void>();
 const resized = new Set<() => void>();
 const disk = new Map<string, string>();
@@ -76,7 +80,7 @@ const nodeOf = (name: string): Record<string, unknown> =>
     querySelectorAll: () => [],
     contains: () => false,
     hasAttribute: () => false,
-    getBoundingClientRect: () => ({ top: 0, left: 0, width: 0, height: 0 })
+    getBoundingClientRect: () => ({ top: 0, left: 0, width: room, height: 0 })
   });
 const page: Record<string, unknown> = {
   nodeType: 9,
@@ -84,7 +88,11 @@ const page: Record<string, unknown> = {
   addEventListener: nothing,
   removeEventListener: nothing,
   activeElement: null,
-  createElement: (name: string) => nodeOf(name),
+  createElement: (name: string) => {
+    const node = nodeOf(name);
+    made.push(node);
+    return node;
+  },
   createElementNS: (_: string, name: string) => nodeOf(name),
   createTextNode: () => ({ nodeType: 3, ownerDocument: page }),
   querySelector: () => null,
@@ -93,7 +101,7 @@ const page: Record<string, unknown> = {
   visibilityState: 'visible',
   fonts: []
 };
-Object.assign(page, { documentElement: { ...nodeOf('html'), classList: { toggle: nothing, add: nothing, remove: nothing } }, body: nodeOf('body') });
+Object.assign(page, { documentElement: { ...nodeOf('html'), classList: { toggle: nothing, add: nothing, remove: nothing } }, body: Object.assign(nodeOf('body'), { appendChild: (node: Record<string, unknown>) => void onBody.add(node), removeChild: (node: Record<string, unknown>) => void onBody.delete(node) }) });
 Object.assign(globalThis, {
   seen,
   window: globalThis,
@@ -136,6 +144,7 @@ const block = (id: string, row: number) =>
   ({ id, kind: 'text', col: 1, row, w: 4, h: 2, phone: 'full', fill: 'none', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'top', pad: 1, href: '', title: '', sub: '', md: id, file: 0, bg: 0 }) as unknown as AboutBlock;
 const doc = (...ids: string[]): Doc => ({ cols: 16, blocks: ids.map((id, i) => block(id, 1 + i * 2)) });
 const idsOf = (d: Doc) => d.blocks.map((b) => b.id).join();
+const asked: string[] = [];
 let live = doc('old');
 let draft: Doc | null = null;
 let saves: (() => void)[] | null = null;
@@ -145,6 +154,7 @@ const says = (body: unknown, status = 200) => Response.json(body, { status });
 const pageOf = (d: Doc) => ({ ...d, avatar: null, joined: null, followers: 1, socials: { layout: 'row', size: 'medium', links: [] } });
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const { pathname } = new URL(String(input instanceof Request ? input.url : input), 'http://localhost/');
+  asked.push(pathname);
   const method = init?.method ?? 'GET';
   if (pathname === '/api/me') return says({ id: 'id-ann', name: 'ann' });
   if (pathname.endsWith('/presets')) return says({ slots: [null, null, null] });
@@ -155,7 +165,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     draft = null;
     return says({ ...pageOf(live), changed: false });
   }
-  const asked = live;
+  const now = live;
   if (method === 'GET' && reads && /\/about-blocks(\/draft)?$/.test(pathname)) {
     const line = reads;
     if (!(await new Promise<boolean>((go) => line.push({ what: pathname.endsWith('/draft') ? 'draft' : 'page', go })))) return says({ error: 'down' }, 503);
@@ -163,7 +173,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (method === 'PUT' && saves) await new Promise<void>((go) => saves?.push(go));
   if (method === 'PUT') draft = JSON.parse(String(init?.body)) as Doc;
   if (method === 'PUT' || pathname.endsWith('/draft')) return says({ ...pageOf(draft ?? live), changed: draft !== null && idsOf(draft) !== idsOf(live) });
-  if (pathname.endsWith('/about-blocks')) return says(pageOf(asked));
+  if (pathname.endsWith('/about-blocks')) return says(pageOf(now));
   if (pathname.startsWith('/api/users/')) return says({ name: 'ann', followers: 1, presence: 'offline', verified: true, avatar: null, following: false });
   return says({});
 }) as typeof fetch;
@@ -174,6 +184,7 @@ const { flushSync } = await import('react-dom');
 const { createRoot } = await import('react-dom/client');
 const { MemoryRouter, Route, Routes } = await import('react-router-dom');
 const { meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
+const { forgetFollowing } = await import('../src/infra/atoms/follow-atoms.ts');
 const { store } = await import('../src/infra/store.ts');
 const { AboutDesk } = await import('../src/infra/about-desk.ts');
 const { ProfilePage } = await import('../src/app/profile/ProfilePage.tsx');
@@ -240,6 +251,9 @@ beforeEach(() => {
   saves = null;
   reads = null;
   disk.clear();
+  made.length = 0;
+  room = 0;
+  asked.length = 0;
   Object.assign(seen, { page: '', notice: '', pending: false, button: null, confirm: null, modal: null, modals: 0 });
   store.set(meAtom, 'ann');
   store.set(myIdAtom, 'id-ann');
@@ -496,3 +510,70 @@ for (const phone of [true, false]) {
     assert.equal(desk.latest.current[0]!.md, 'abcdefgh');
   });
 }
+
+const propsIn = (nodes: Record<string, unknown>[], is: (props: Record<string, unknown>) => boolean) => {
+  for (const node of nodes) {
+    const key = Object.keys(node).find((name) => name.startsWith('__reactProps$'));
+    if (key && is(node[key] as Record<string, unknown>)) return node[key] as Record<string, unknown>;
+  }
+  return null;
+};
+const propsOf = (is: (props: Record<string, unknown>) => boolean) => propsIn(made.toReversed(), is) ?? assert.fail('no such element');
+const picking = () => propsIn([...onBody], ({ id }) => id === 'about-cell-picker') !== null;
+const zoomed = () => propsOf(({ id }) => id === 'about-fit')['data-zoom'] === true;
+const onEmptyCell = async () => {
+  const { onKeyDown } = propsOf((props) => typeof props['data-cell'] === 'string');
+  flushSync(() => (onKeyDown as (e: unknown) => void)({ key: 'Enter', preventDefault: nothing }));
+  await settle();
+};
+
+test('the zoom of the phone editor is there again after a turn and back', async () => {
+  room = 360;
+  await opening(true);
+  await until(() => propsIn(made, ({ id }) => id === 'about-fit') !== null, 'the phone editor is drawn');
+  assert.equal(zoomed(), false);
+  flushSync(() => seen.more.find((item) => item.key === 'zoom')!.onPick());
+  assert.equal(zoomed(), true);
+  await turn();
+  await turn();
+  assert.equal(zoomed(), true);
+});
+
+for (const phone of [true, false]) {
+  const from = phone ? 'phone to desktop' : 'desktop to phone';
+  test(`${from}: the cell picker closes with the turn and stays closed`, async () => {
+    await opening(phone);
+    await onEmptyCell();
+    assert.equal(picking(), true);
+    await turn();
+    assert.equal(picking(), false);
+    await turn();
+    assert.equal(picking(), false);
+  });
+
+  test(`${from}: a word about a full page is not said again after the turn`, async () => {
+    seen.phone = phone;
+    draft = doc(...Array.from({ length: 60 }, (_, i) => `b${i}`));
+    profile();
+    await shows('old');
+    await edit();
+    await onEmptyCell();
+    assert.equal(picking(), false);
+    if (phone) assert.equal(seen.notice, '60 blocks at most');
+    seen.notice = '';
+    await turn();
+    if (phone) await turn();
+    assert.equal(seen.notice, '');
+  });
+}
+
+test('a computer never asks for the card that only a phone draws, a phone does', async () => {
+  forgetFollowing();
+  seen.phone = false;
+  profile();
+  await shows('old');
+  await settle();
+  assert.deepEqual(asked.filter((path) => path === '/api/users/ann'), []);
+  await turn();
+  await until(() => asked.includes('/api/users/ann'), 'the phone asks for the card');
+});

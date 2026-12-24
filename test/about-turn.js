@@ -5,7 +5,7 @@ const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 4);
 const ROUNDS = Number(process.env.ROUNDS || 1);
 const SLOW_MS = 15000;
-const NAME = 'billy';
+const NAME = 'ann';
 const UID = '00000000-0000-0000-0000-000000000001';
 const TEXT = 'tttttttttt1';
 const PIC = 'tttttttttt2';
@@ -36,7 +36,7 @@ async function open(browser, engine, { desktop = false, sideways = false, narrow
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const api = { live: doc('LIVE'), draft: null, version: '~start', log: [], ms: {}, fails: {}, puts: 0 };
+  const api = { live: doc('LIVE'), draft: null, version: '~start', log: [], ms: {}, fails: {}, holds: {}, puts: 0 };
   const own = (page, changed) => ({ pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, ...page, changed });
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const req = route.request();
@@ -48,6 +48,7 @@ async function open(browser, engine, { desktop = false, sideways = false, narrow
     if (what) {
       api.log.push(what);
       await wait(api.ms[what] || 0);
+      await api.holds[what];
       if (api.fails[what] > 0) {
         api.fails[what] -= 1;
         return json({ error: 'down' }, 503);
@@ -348,18 +349,20 @@ const CASES = {
   },
   'letters: a save that fails': {
     run: async (at) => {
-      at.api.fails.save = 1;
+      const retry = at.page.locator('#about-retry-save');
+      at.api.fails.save = Infinity;
       await at.opened();
       await at.page.keyboard.type('abc');
-      await until(() => at.api.fails.save === 0, 'the save fails');
-      await at.page.locator('#about-retry-save').waitFor({ state: 'attached' });
+      await retry.waitFor({ state: 'attached' });
       await at.turn();
       await at.settled();
       await at.held('LIVEabc');
-      expect((await at.page.locator('#about-retry-save').count()) === 1, 'retry is gone');
-      await at.hit('#about-modal-close');
-      await at.hit('#about-retry-save');
+      await retry.waitFor({ state: 'attached' });
+      expect(at.api.puts === 0, 'a save went through while the api was down');
+      at.api.fails.save = 0;
       await at.saved('LIVEabc');
+      await retry.waitFor({ state: 'detached' });
+      await at.held('LIVEabc');
     }
   },
   'letters: right after an add': {
@@ -430,11 +433,14 @@ const CASES = {
     run: async (at) => {
       await at.edited();
       await at.ask();
-      at.api.ms = { draft: 300, page: 300 };
+      let answer;
+      at.api.holds.draft = new Promise((done) => (answer = done));
       await at.yes();
+      await until(() => at.api.log.includes('draft'), 'the draft is asked');
       await at.hit('#about-discard-confirm-no');
       await at.turn();
       await at.settled();
+      answer();
       await wait(900);
       expect((await at.shown()) === 'LIVEAAA' && at.api.puts === 0, 'the discard went on');
       await gone(at, '#about-discard-confirm');

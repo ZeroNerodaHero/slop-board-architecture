@@ -187,3 +187,15 @@ test('sheets that hold again after a turn close in the order they opened, whiche
   await on.settle();
   assert.deepEqual(closed, ['inner', 'outer']);
 });
+
+test('a sheet opened and closed while the step back is on its way takes no second step', async () => {
+  const on = tab([page('people'), page('profile')]);
+  const { holdBack } = await boot(on);
+  const tick = () => new Promise((done) => setTimeout(done, 1));
+  holdBack({ dismiss: () => undefined })();
+  await tick();
+  holdBack({ dismiss: () => undefined })();
+  await tick();
+  await on.settle();
+  assert.equal(on.where(), 1);
+});
