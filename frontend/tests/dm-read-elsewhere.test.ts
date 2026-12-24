@@ -113,7 +113,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
 }) as typeof fetch
 
 const { store } = await import('../src/infra/store.ts')
-const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { accountAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { closeAllDms, dmsAtom, dmsShown, dmThreadsAtom, hideDms, loadDms, openDmWith } = await import('../src/infra/atoms/dm-atoms.ts')
 const { startEvents } = await import('../src/infra/events.ts')
 
@@ -400,5 +400,23 @@ test('a chat dropped before it is drawn stays unread, also when another one is d
   await loadDms()
   await settle()
   assert.equal(unread(), 4)
+  assert.deepEqual(puts, [])
+})
+
+test('a window drawn again reads nothing by itself, also for another login', async () => {
+  const away = dmsShown()
+  openDmWith('bob')
+  await until(() => store.get(dmThreadsAtom).bob?.loaded === true)
+  await settle()
+  away()
+  send(5)
+  hear(5)
+  puts = []
+  dmsShown()()
+  assert.deepEqual(puts, [])
+  hideDms()
+  openDmWith('bob')
+  store.set(accountAtom, store.get(accountAtom) + 1)
+  dmsShown()
   assert.deepEqual(puts, [])
 })

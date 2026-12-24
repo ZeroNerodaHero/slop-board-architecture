@@ -176,11 +176,14 @@ function personFor(name: string): Person {
 }
 
 let shown = false;
+let readOwed: number | null = null;
 
 export function dmsShown(): () => void {
   shown = true;
   const active = store.get(dmActiveAtom);
-  if (active && viewingDm(active)) markRead(active);
+  const owed = readOwed === store.get(accountAtom);
+  readOwed = null;
+  if (owed && active && viewingDm(active)) markRead(active);
   return () => {
     shown = false;
   };
@@ -1087,9 +1090,13 @@ export function moveDmAttach(from: string, to: string) {
 }
 
 export function markRead(name: string) {
+  if (!shown) {
+    readOwed = store.get(accountAtom);
+    return;
+  }
   const dm = find(name);
   const last = store.get(dmThreadsAtom)[name]?.lines.at(-1);
-  if (!shown || !dm || !last || (dm.unread === 0 && !viewingDm(name))) return;
+  if (!dm || !last || (dm.unread === 0 && !viewingDm(name))) return;
   setUnread(name, 0);
   const read = { id: last.id, asks: Infinity };
   reads.set(name, read);
