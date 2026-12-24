@@ -51,6 +51,7 @@ const opening = new Map<string, Promise<void>>();
 const carried = new Map<string, Carried>();
 const earlier: Tries[] = [];
 let desks = 0;
+let given = 0;
 
 const blank = (v: unknown) => v === undefined || v === null || v === '' || v === 0 || v === false || (Array.isArray(v) && v.length === 0);
 
@@ -184,7 +185,6 @@ export class AboutDesk {
   private chosen: Edited | null = null;
   private pressedAt: Edited | null = null;
   private noted = 0;
-  private given = 0;
   private typings = 0;
   private answered = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -303,8 +303,8 @@ export class AboutDesk {
 
   private moment(): Edited {
     const id = this.keeper();
-    this.given = Math.max(this.given + 1, id === null ? Date.now() : nextNth(id));
-    return { ...rightNow(), nth: this.given };
+    given = Math.max(given + 1, id === null ? Date.now() : nextNth(id));
+    return { ...rightNow(), nth: given };
   }
 
   private press(): Edited {
@@ -408,8 +408,8 @@ export class AboutDesk {
     this.latestCols.current = cols;
     const moment = this.placing ?? this.moment();
     if (!this.placing) this.edited = live?.at ?? moment;
-    else if (!this.asks && isAfter(this.placing, this.edited)) this.edited = this.placing;
-    if (this.chosen && (!this.placing || isAfter(this.edited, this.chosen))) this.chosen = null;
+    else if (!this.asks && this.placing.nth > this.edited.nth) this.edited = this.placing;
+    if (this.chosen && (!this.placing || this.edited.nth > this.chosen.nth)) this.chosen = null;
     this.whole = [];
     const id = this.keeper();
     if (id !== null && !this.placing && !live) this.stamps = { ...this.stamps, ...sentFrom(id) };
