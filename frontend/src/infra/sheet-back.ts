@@ -1,6 +1,12 @@
 const KEY = 'mobileSheet';
 
-const stack: { dismiss: () => void }[] = [];
+interface Hold {
+  dismiss: () => void;
+  nth?: number;
+}
+
+const stack: Hold[] = [];
+let opened = 0;
 let listening = false;
 let leaving = false;
 let closing = false;
@@ -48,9 +54,13 @@ export function installSheetBack() {
   window.history.back();
 }
 
-export function holdBack(entry: { dismiss: () => void }): () => void {
+export const nextSheet = () => ++opened;
+
+export function holdBack(entry: Hold): () => void {
   listen();
-  stack.push(entry);
+  const nth = (entry.nth ??= nextSheet());
+  const above = stack.findIndex((other) => (other.nth ?? 0) > nth);
+  stack.splice(above < 0 ? stack.length : above, 0, entry);
   mark();
   return () => {
     const at = stack.indexOf(entry);

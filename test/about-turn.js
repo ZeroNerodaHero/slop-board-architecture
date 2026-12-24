@@ -24,10 +24,10 @@ const block = (id, row, md, kind = 'text') => ({
 const doc = (md) => ({ cols: 16, blocks: [block(TEXT, 1, md), block(PIC, 5, '', 'image')] });
 const words = (page) => page.blocks.filter((b) => b.kind === 'text').map((b) => b.md).join('|');
 
-async function open(browser, engine, { desktop = false, sideways = false } = {}) {
+async function open(browser, engine, { desktop = false, sideways = false, narrow = 700 } = {}) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
   const upright = desktop ? { width: 1280, height: 900 } : engine === 'webkit' ? { width: 390, height: 844 } : device.viewport;
-  const wide = desktop ? { width: 700, height: 900 } : { width: upright.height, height: upright.width };
+  const wide = desktop ? { width: narrow, height: 900 } : { width: upright.height, height: upright.width };
   const context = await browser.newContext({ ...(desktop ? {} : device), viewport: upright, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
@@ -341,7 +341,12 @@ const CASES = {
       await at.page.getByText('could not load this page').last().waitFor();
       await at.settled();
       expect((await at.shown()) === 'LIVEAAA' && words(at.api.draft) === 'LIVEAAA' && at.api.puts === 0, 'something changed');
-      await at.hit('#about-discard-confirm-error-dialog-ok');
+      await at.turn();
+      await at.settled();
+      await wait(200);
+      await at.page.evaluate(() => window.history.back());
+      await at.page.locator('#about-discard-confirm-error-dialog').waitFor({ state: 'detached' });
+      expect((await at.page.locator('#about-discard-confirm').count()) === 1, 'one back closed both dialogs');
       await at.yes();
       await at.discarded();
     }
@@ -474,6 +479,17 @@ const CASES = {
       }
     ])
   ),
+  'focus: a cell rebuilt by a dragged window': {
+    desktop: true,
+    narrow: 450,
+    run: async (at) => {
+      for (let i = 0; i < 2; i += 1) {
+        await at.turn();
+        await at.settled();
+        await until(() => at.page.evaluate(() => document.activeElement.closest('[data-block]') !== null), 'a block has the focus');
+      }
+    }
+  },
   'held: cells drawn for a new block': {
     desktop: true,
     run: async (at) => {

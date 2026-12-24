@@ -2,7 +2,7 @@ import { type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, use
 
 import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { EASE_OUT } from '@/infra/motion';
-import { holdBack } from '@/infra/sheet-back';
+import { holdBack, nextSheet } from '@/infra/sheet-back';
 import { cn } from '@/utils/cn';
 
 export const SHEET_SNAP = 0.3;
@@ -142,9 +142,13 @@ export function useSheetBack(dismiss: () => void, up = true) {
   useLayoutEffect(() => {
     latest.current = dismiss;
   });
+  const nth = useRef(0);
+  useEffect(() => {
+    if (up) nth.current = nextSheet();
+  }, [up]);
   useEffect(() => {
     if (!up || !mobile || !window.matchMedia(MOBILE_QUERY).matches) return;
-    return holdBack({ dismiss: () => latest.current() });
+    return holdBack({ dismiss: () => latest.current(), nth: nth.current });
   }, [up, mobile]);
 }
 

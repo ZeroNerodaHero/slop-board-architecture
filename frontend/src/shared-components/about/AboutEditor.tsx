@@ -379,9 +379,19 @@ export function AboutEditor({
   });
 
   const opened = useRef(false);
+  const again = useRef(false);
+  useEffect(
+    () => () => {
+      again.current = opened.current;
+      opened.current = false;
+    },
+    [keepNotice]
+  );
   useEffect(() => {
     if (width === 0 || opened.current) return;
     opened.current = true;
+    const busy = document.activeElement !== document.body || document.querySelector('dialog[open], [data-modal-layer]') !== null;
+    if (again.current && busy) return;
     const first = document.querySelector<HTMLElement>(`#about-canvas ${CELL}`) ?? document.querySelector<HTMLElement>('#about-canvas [data-cell]');
     first?.focus({ preventScroll: true });
   }, [width]);

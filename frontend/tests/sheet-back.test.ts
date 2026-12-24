@@ -172,3 +172,18 @@ test('a sheet that lets go and holds again while the step back is on its way sta
   assert.equal(closed, 1);
   assert.equal(on.where(), 1);
 });
+
+test('sheets that hold again after a turn close in the order they opened, whichever holds first', async () => {
+  const on = tab([page('people'), page('profile')]);
+  const { holdBack, nextSheet } = await boot(on);
+  const closed: string[] = [];
+  const [outer, inner] = ['outer', 'inner'].map((name) => ({ dismiss: () => void closed.push(name), nth: nextSheet() }));
+  holdBack(inner!);
+  holdBack(outer!);
+  on.history.back();
+  await on.settle();
+  assert.deepEqual(closed, ['inner']);
+  on.history.back();
+  await on.settle();
+  assert.deepEqual(closed, ['inner', 'outer']);
+});
