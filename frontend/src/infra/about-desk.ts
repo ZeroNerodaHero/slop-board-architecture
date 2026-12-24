@@ -135,6 +135,8 @@ const timeFor = (size: number) => SAVE_GIVE_UP_MS + Math.ceil(size / SLOWEST_BYT
 
 const loggedOut = () => lastLogin().split(' ')[1];
 
+const marksOf = (copies: Seen[]) => copies.flatMap(({ mark }) => mark ?? []);
+
 class Overtaken extends Error {}
 
 export class AboutDesk {
@@ -164,6 +166,7 @@ export class AboutDesk {
   private seen: { print: string; at: When } | null = null;
   private asks: MadeOn | null = null;
   private readonly older: Seen[];
+  private readonly unseen: Seen[];
   private beside: string[] = [];
   private careful: boolean;
   private dirty = false;
@@ -194,10 +197,11 @@ export class AboutDesk {
     () => this.watch !== null && this.unsaved && !this.dirty && !this.sending && newest.get(this.name) === this && this.own()
   );
 
-  constructor(name: string, draft: AboutPage, kept?: KeptEdit, aside: Seen[] = [], known: MadeOn | undefined = kept, asks = false, older: Seen[] = []) {
+  constructor(name: string, draft: AboutPage, kept?: KeptEdit, aside: Seen[] = [], known: MadeOn | undefined = kept, asks = false, older: Seen[] = [], unseen: Seen[] = []) {
     this.name = name;
     this.aside = aside;
     this.older = older;
+    this.unseen = unseen;
     this.pcols = draft.pcols;
     this.changed = Boolean(draft.changed);
     this.base = versionOf(draft);
@@ -303,7 +307,7 @@ export class AboutDesk {
     const id = this.keeper();
     if (id === null || (!saved && !this.stored)) return;
     const older = this.older.splice(0);
-    this.passes(older.flatMap(({ mark }) => mark ?? []));
+    this.passes(marksOf(older));
     dropSeen(id, older);
   }
 
@@ -365,7 +369,7 @@ export class AboutDesk {
     this.whole = [];
     const id = this.keeper();
     if (id !== null && !this.placing && !live) this.stamps = { ...this.stamps, ...sentFrom(id) };
-    if (id !== null && !this.placing) this.passes(live?.beside ?? lyingBeside(id));
+    if (id !== null && !this.placing) this.passes(live?.beside ?? lyingBeside(id, this.unseen));
     this.dirty = true;
     this.sending = true;
     this.changed = true;
@@ -460,7 +464,7 @@ export class AboutDesk {
     const at = rightNow();
     const id = this.keeper();
     const own = id === null ? {} : sentFrom(id);
-    const beside = id === null ? [] : lyingBeside(id);
+    const beside = id === null ? [] : lyingBeside(id, this.unseen);
     const { draft, written } = await readDraft(this.name, SAVE_GIVE_UP_MS);
     const left = oneLimit ? Math.max(1, Math.ceil(SAVE_GIVE_UP_MS - (performance.now() - at.tick))) : SAVE_GIVE_UP_MS;
     return { page: await api.aboutBlocks(this.name, left), draft, written, version: draft.version ?? '', changed: Boolean(draft.changed), at, own, beside };
@@ -1006,13 +1010,17 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   dropCopies(kept.filter((edit) => edit !== ours && edit !== offered && !aside.includes(edit) && (!ours || edit.base.startsWith(PRINT))));
   if (id !== null && offered && !ours) keepLost(id, offered);
   const others = (shown?: KeptCopy) => (shown && !shown.dated ? aside : kept.slice(shown ? kept.indexOf(shown) + 1 : 0)).map(seenAs);
-  const last = ours || same ? undefined : aside[0];
+  const uploads = [...carried.values()].some((run) => run.desk.name === name);
+  const later = same?.past && !uploads ? aside.find((edit) => edit.mark) : undefined;
+  const last = ours || same ? later : aside[0];
+  const isOlder = (edit: KeptCopy) => (ours?.past && edit.mark ? ours.past.includes(edit.mark) : found.get(edit) !== 'unsure');
+  const unseen = kept.filter((edit) => edit !== ours && edit !== last && ['ours', 'unsure'].includes(found.get(edit)!) && !isOlder(edit)).map(seenAs);
   const asks = last && !draft.version ? { ...last, opened: PRINT, prints: [] } : last;
   if (asks && printOf(asks) === printOf(draft)) {
     dropCopies([asks]);
-    return new AboutDesk(name, draft, undefined, others(last), asks);
+    return new AboutDesk(name, draft, undefined, others(last), same ?? asks, false, [], unseen);
   }
-  const desk = new AboutDesk(name, draft, ours ?? asks, others(ours ?? last), ours ?? same ?? asks, asks !== undefined, asks && aside.slice(1).map(seenAs));
+  const desk = new AboutDesk(name, draft, ours ?? asks, others(ours ?? last), ours ?? same ?? asks, asks !== undefined, asks && aside.slice(aside.indexOf(last!) + 1).map(seenAs), asks ? [] : unseen);
   if (offered && !ours && !asks) desk.offer(offered);
   return desk;
 }
