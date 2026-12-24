@@ -117,10 +117,11 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use futures_util::future::BoxFuture;
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::postgres::{PgConnectOptions, PgPool};
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool};
 use sqlx::ConnectOptions;
 use tokio::time::sleep;
 
@@ -128,6 +129,7 @@ use tokio::time::sleep;
 pub(crate) struct AppState {
     pub(crate) db: PgPool,
     health_db: PgPool,
+    release: release::Latest,
     pub(crate) debug: Option<PgPool>,
     pub(crate) redis: timings::Redis,
     pub(crate) http: reqwest::Client,
@@ -319,11 +321,12 @@ struct BioBody {
 
 pub(crate) const OPTIONAL_PROBE: Duration = Duration::from_millis(1500);
 pub(crate) const HEALTH_PART: Duration = Duration::from_millis(1000);
+const RELEASE_PART: Duration = Duration::from_millis(500);
 
-async fn last_release(db: PgPool) -> Result<release::Current, sqlx::Error> {
+async fn ask_postgres<T>(db: PgPool, ask: for<'a> fn(&'a mut PgConnection) -> BoxFuture<'a, Result<T, sqlx::Error>>) -> Result<T, sqlx::Error> {
     let until = tokio::time::Instant::now() + db_pool::LONGEST_STATEMENT;
     let mut conn = tokio::time::timeout_at(until, db.acquire()).await.map_err(|_| sqlx::Error::PoolTimedOut)??;
-    match tokio::time::timeout_at(until, release::current(&mut *conn)).await {
+    match tokio::time::timeout_at(until, ask(&mut conn)).await {
         Ok(read) => read,
         Err(_) => {
             drop(conn.detach());
@@ -332,9 +335,14 @@ async fn last_release(db: PgPool) -> Result<release::Current, sqlx::Error> {
     }
 }
 
+async fn answers(db: PgPool) -> bool {
+    ask_postgres(db, |conn| Box::pin(sqlx::query("SELECT 1").execute(conn))).await.is_ok()
+}
+
 async fn health(State(s): State<AppState>) -> Response {
-    let (deploy, redis, debug_db, errors_dropped, s3_ok, emotes, pages) = tokio::join!(
-        async { tokio::spawn(last_release(s.health_db.clone())).await.unwrap_or(Err(sqlx::Error::WorkerCrashed)) },
+    let (answers, deploy, redis, debug_db, errors_dropped, s3_ok, emotes, pages) = tokio::join!(
+        async { tokio::spawn(answers(s.health_db.clone())).await.unwrap_or(false) },
+        s.release.within(RELEASE_PART, ask_postgres(s.health_db.clone(), |conn| Box::pin(release::current(conn)))),
         async { redis::cmd("PING").query_async::<String>(&mut s.redis.clone()).await.is_ok() },
         async {
             match &s.debug {
@@ -347,8 +355,8 @@ async fn health(State(s): State<AppState>) -> Response {
         async { tokio::time::timeout(HEALTH_PART, emotes::total(&s.db)).await.ok().flatten() },
         release::pages_published(),
     );
-    let postgres = deploy.is_ok() && db_pool::moves(&s.db, Instant::now());
-    let deploy = deploy.ok().flatten();
+    let postgres = answers && db_pool::moves(&s.db, Instant::now());
+    let deploy = deploy.filter(|_| answers);
     let draining = socket::draining();
     let ok = postgres && redis && !draining;
     let mut body = json!({
@@ -781,6 +789,7 @@ async fn run_role() {
 
     let state = AppState {
         health_db: db_pool::apart(&db),
+        release: release::Latest::default(),
         db,
         debug,
         redis,
@@ -830,6 +839,7 @@ pub(crate) async fn test_state(db: PgPool, shield: shield::Config) -> AppState {
     let url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
     AppState {
         health_db: db_pool::apart(&db),
+        release: release::Latest::default(),
         db,
         debug: None,
         redis: connect_redis(&url).await,
@@ -962,6 +972,53 @@ mod tests {
         sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
         assert!(seen.iter().all(|(postgres, emotes, soon, _)| *postgres == json!(true) && emotes.is_null() && *soon), "{seen:?}");
         assert_eq!((running, after), (0, Some(0)));
+    }
+
+    async fn asked_health(s: &AppState) -> (StatusCode, Value, Duration) {
+        let asked = Instant::now();
+        let answer = health(State(s.clone())).await;
+        let (status, took) = (answer.status(), asked.elapsed());
+        (status, serde_json::from_slice(&axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap()).unwrap(), took)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn health_reads_the_version_apart_from_the_database_check() {
+        let shared = crate::auth::tests::test_db().await;
+        let own = format!("health_{}", &crate::github_gate::random_hex()[..16]);
+        sqlx::query(&format!("CREATE DATABASE {own}")).execute(&shared).await.unwrap();
+        let at = env::var("TEST_DATABASE_URL").unwrap().parse::<PgConnectOptions>().unwrap().database(&own);
+        let other = db_pool::options().max_connections(2).connect_with(at.clone()).await.unwrap();
+        schema::ensure(&other).await.unwrap();
+        let pool = db_pool::options().max_connections(2).connect_with(db_pool::with_limit(at)).await.unwrap();
+        let no_shield = || crate::shield::Config::from_vars(|_| None);
+        let (s, fresh) = (crate::test_state(pool.clone(), no_shield()).await, crate::test_state(pool.clone(), no_shield()).await);
+        assert_eq!(asked_health(&s).await.1["version"], Value::Null);
+        release::insert(&other, "v901", "abc1234", "s", "b", "x").await.unwrap();
+        assert_eq!(asked_health(&s).await.1["version"], json!("v901"));
+        let mut held = other.begin().await.unwrap();
+        sqlx::query("LOCK TABLE deploys IN ACCESS EXCLUSIVE MODE").execute(&mut *held).await.unwrap();
+        let mut seen = Vec::new();
+        for s in [&s, &s, &s, &s, &s, &fresh] {
+            let (status, body, took) = asked_health(s).await;
+            seen.push((status.as_u16(), body["postgres"].clone(), body["version"].clone(), took < Duration::from_millis(1300), took));
+        }
+        futures_util::future::join_all((0..20).map(|_| asked_health(&s))).await;
+        let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_locks WHERE relation = 'deploys'::regclass AND NOT granted").fetch_one(&other).await.unwrap();
+        held.rollback().await.unwrap();
+        release::insert(&other, "v902", "abc1235", "s", "b", "x").await.unwrap();
+        sleep(Duration::from_millis(300)).await;
+        let after = asked_health(&s).await.1["version"].clone();
+        pool.close().await;
+        other.close().await;
+        sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
+        let (gone, body, took) = asked_health(&s).await;
+        let fine = |version: Value| move |(status, postgres, said, soon, _): &(u16, Value, Value, bool, Duration)| *status == 200 && *postgres == json!(true) && *said == version && *soon;
+        assert!(seen[..5].iter().all(fine(json!("v901"))) && seen[5..].iter().all(fine(Value::Null)), "{seen:?}");
+        assert!(waiting <= 2, "{waiting} reads wait, one for each api at most");
+        assert_eq!(after, json!("v902"));
+        assert_eq!((gone, &body["postgres"], &body["version"]), (StatusCode::SERVICE_UNAVAILABLE, &json!(false), &Value::Null));
+        assert!(took < db_pool::LONGEST_STATEMENT + Duration::from_millis(500), "{took:?}");
     }
 
     async fn broken<T: serde::de::DeserializeOwned>() -> JsonRejection {
