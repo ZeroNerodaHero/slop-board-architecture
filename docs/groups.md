@@ -82,8 +82,8 @@ every change to a group is one `group` entry on the `events` stream (`presence::
 | `unbanned` | `who` | `DELETE .../bans/:name` |
 | `channel` | `channel: { name, about, made_by, cooldown, kind, user_limit, home, uid }` (`uid`: the new channel's own, as the room lists it) | `POST .../channels` |
 | `channel_cooldown` | `channel`, `cooldown` (seconds; 0 none) | `PUT .../channels/:channel/cooldown` |
-| `unchannel` | `channel` (the name) | `DELETE .../channels/:channel` |
-| `channel_renamed` | `channel` (the old name), `name` (the new) | `PUT .../channels/:channel` with a new `name` |
+| `unchannel` | `channel` (the name), `uid` (the channel's own) | `DELETE .../channels/:channel` |
+| `channel_renamed` | `channel` (the old name), `name` (the new), `uid` (the channel's own) | `PUT .../channels/:channel` with a new `name` |
 | `channel_about` | `channel` (the name, the new one after a rename in the same call), `about` | `PUT .../channels/:channel` with a new `about` |
 | `channel_order` | `order`: the name of every channel you see, top to bottom | `PUT .../channels` |
 | `about` | `about` | `PUT .../about` |
@@ -102,6 +102,8 @@ every change to a group is one `group` entry on the `events` stream (`presence::
 | `deleted` | nothing | `DELETE /api/groups/:group`, and the last person out |
 
 **what changes the groups you are in reaches every page you have open.** `joined`, `left`, `banned` and `deleted` carry `to` on the stream entry (`presence::publish_group_and_tell`): the names whose list of groups changed, which is the one who came or went (whoever makes a group has come), and for a deleted group everyone who was in it, read in the transaction that deletes it. besides the watchers, the gateway gives the frame to the pages of those logins that do not watch the group, once each, with `who` and nothing else. a ban of someone who was not in the group has no `to`, so nobody hears of a private group they were never in. a gateway that does not know `to` yet tells the watchers alone, as before, and a page that is older ignores a group it does not have open.
+
+**a name can change hands, a `uid` can't.** the page's list tells channels apart by `uid` when a `channel_renamed` or `unchannel` is heard: one about another channel than the one that has the name now (the list was read after it) leaves that one alone, and a rename of a channel the list does not have at all reads the group again. the answer to your own rename changes the list only when the rename was not heard before it, so a name someone else took in the meantime stays theirs. a fact without `uid` goes by the name.
 
 **a channel's facts go to who sees the channel.** `channel_cooldown`, `channel_renamed`, `channel_about`, `unchannel`, `pin` and `unpin` name one channel (`groups::tell_channel`). an open channel's go to every watcher. one kept to roles is published with `only` on the stream entry, the ids of the accounts that see it (its roles' holders, the owners, the channels power, the site admins), and the gateway gives the frame to those alone, the same way as the voice facts (`voice.md`). `unchannel` reads who that was after the row is gone, from the roles the channel was kept to.
 

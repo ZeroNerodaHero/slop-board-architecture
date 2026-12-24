@@ -23,9 +23,9 @@ export type GroupChange =
       what: 'channel';
       channel: { name: string; about: string; made_by: string | null; cooldown?: number; kind?: 'text' | 'voice'; user_limit?: number; home?: boolean; uid?: string };
     }
-  | { what: 'unchannel'; channel: string }
+  | { what: 'unchannel'; channel: string; uid?: string }
   | { what: 'channel_cooldown'; channel: string; cooldown: number }
-  | { what: 'channel_renamed'; channel: string; name: string }
+  | { what: 'channel_renamed'; channel: string; name: string; uid?: string }
   | { what: 'channel_about'; channel: string; about: string }
   | { what: 'channel_order'; order: string[] }
   | { what: 'about'; about: string }
