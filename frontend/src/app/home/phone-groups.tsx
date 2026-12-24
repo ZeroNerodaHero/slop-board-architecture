@@ -53,8 +53,9 @@ function useFoundGroups(groups: TrendingGroup[] | undefined, text: string) {
     ).map((group) => ({ group }))
     return [...ranked, ...rest].filter((one) => groupMatches(one.group, q))
   }, [groups, all.data, q])
-  const none = q !== '' && !!groups && found.length === 0
-  return { found, looking: none && all.isPending, broken: none && !!all.error && !all.data, missed: none && !!all.data, again: () => void all.refetch() }
+  const searched = q !== '' && !!groups
+  const none = searched && found.length === 0
+  return { found, looking: none && all.isPending, broken: searched && !!all.error && !all.data, missed: none && !!all.data, again: () => void all.refetch() }
 }
 
 const ignore = () => undefined
@@ -222,7 +223,6 @@ export function PhoneGroups({ groups, failed, retry }: ReturnType<typeof usePhon
         </Skeleton>
       )}
       {failed && <Failed id="home-groups-failed" words="groups did not load" retry={retry} />}
-      {broken && <Failed id="home-groups-search-failed" words="groups did not load" retry={again} />}
       {found.length > 0 && (
         <ul id="home-groups-list" aria-label="groups" className={DECK}>
           {found.map(({ group, rank }, at) => (
@@ -230,6 +230,7 @@ export function PhoneGroups({ groups, failed, retry }: ReturnType<typeof usePhon
           ))}
         </ul>
       )}
+      {broken && <Failed id="home-groups-search-failed" words="groups did not load" retry={again} />}
       {(missed || (groups?.length === 0 && !text.trim())) && (
         <p id="home-groups-empty" role="status" className="flex h-16 items-center justify-center rounded-card border border-dashed border-secondaryStroke font-code text-xs text-textTertiary">
           {missed ? 'no groups found' : 'no groups yet'}
