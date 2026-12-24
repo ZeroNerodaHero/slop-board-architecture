@@ -35,6 +35,7 @@ export interface KeptEdit {
   source?: Writer;
   past?: string[];
   pressed?: Pressed;
+  unsure?: boolean;
   mark?: string;
 }
 
@@ -289,7 +290,7 @@ function editIn(key: string): KeptCopy | null {
   const mark = !isMs(raw.at) || newForm ? undefined : hashed(JSON.stringify([raw.by, raw.at, raw.cols, raw.blocks]));
   const pressed = isRaw(raw.pressed) && isMs(raw.pressed.at) ? { at: raw.pressed.at, typed: spanOf(raw.pressed.typed) } : undefined;
   const past = words(raw.past) ? raw.past : undefined;
-  return { key, mark, past, pressed, lost: key.startsWith(PREFIX) && key.endsWith(LOST), dated: isTime(raw.at), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, blocks, cols: raw.cols, reset: raw.reset === true, ...made };
+  return { key, mark, past, pressed, lost: key.startsWith(PREFIX) && key.endsWith(LOST), dated: isTime(raw.at), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, blocks, cols: raw.cols, reset: raw.reset === true, unsure: raw.unsure === true, ...made };
 }
 
 export function keptOf(id: string, name: string): KeptCopy[] {
@@ -352,6 +353,11 @@ export function dropSeen(id: string, seen: Writer[]): void {
 export function unprint({ key }: KeptCopy): void {
   const raw = rawIn(key);
   if (READS.includes(raw?.v)) put(key, JSON.stringify({ ...raw, opened: 'p:', prints: [] }), true);
+}
+
+export function noteUnsure({ key, unsure }: KeptCopy): void {
+  const raw = rawIn(key);
+  if (raw && !unsure) put(key, JSON.stringify({ ...raw, unsure: true }), true);
 }
 
 export function keepLost(id: string, { key }: KeptCopy): void {

@@ -5015,3 +5015,137 @@ test('an old text of a closed page never replaces a newer one by itself once the
     Date.now = real;
   }
 });
+
+for (const clock of ['run ahead', 'been put right'] as const)
+  for (const then of ['looks again', 'press', 'type', 'undo', 'press without network'] as const)
+    test(`a text a visit found undecidable is never saved by itself when the clock has ${clock}, then ${then}`, async () => {
+      const e = await (await openTab()).edit();
+      save = 'cut';
+      await typed(e, 'a', 'mine');
+      await wait(5);
+      e.close();
+      await settle();
+      serverNow = () => realNow() - 60_000;
+      draft = doc('a', 'theirs');
+      version();
+      save = 'ok';
+      const first = await (await openTab()).edit();
+      assert.deepEqual([shows(first.desk), first.desk.unsaved, idsOf(draft)], [['a', 'mine'], true, ['a', 'theirs']]);
+      first.close();
+      await settle();
+      serverNow = clock === 'run ahead' ? () => realNow() + 60_000 : realNow;
+      mark.at = realNow() - 60_000;
+      calls = [];
+      for (let visit = 0; visit < 2; visit++) {
+        const back = await (await openTab()).edit();
+        assert.deepEqual([shows(back.desk), back.desk.unsaved, idsOf(draft)], [['a', 'mine'], true, ['a', 'theirs']]);
+        back.close();
+        await settle();
+      }
+      assert.deepEqual(sentNow(), []);
+      const last = await (await openTab()).edit();
+      if (then === 'looks again') return;
+      if (then === 'press without network') {
+        save = 'cut';
+        assert.equal(await last.desk.flush(), false);
+        last.close();
+        await settle();
+        save = 'ok';
+        await (await openTab()).edit();
+        await settle();
+        assert.deepEqual(idsOf(draft), ['a', 'mine']);
+        return;
+      }
+      if (then === 'press') await last.desk.flush();
+      if (then === 'type') await typed(last, 'a', 'mine', 'more');
+      if (then === 'undo') {
+        const undone = last.desk.step('undo')!;
+        last.desk.edit(undone.blocks, undone.cols, true);
+        await wait(5);
+        await settle();
+      }
+      const end = { press: ['a', 'mine'], type: ['a', 'mine', 'more'], undo: ['a', 'theirs'] }[then];
+      assert.deepEqual([last.desk.unsaved, idsOf(draft), keptIds()], [false, end, []]);
+      last.close();
+      await settle();
+      const after = await (await openTab()).edit();
+      assert.deepEqual([shows(after.desk), after.desk.unsaved], [end, false]);
+    });
+
+test('a picture that lands in an undecided text leaves it undecided when the clock is put right', async () => {
+  const e = await (await openTab()).edit();
+  save = 'cut';
+  await typed(e, 'a', 'mine');
+  await wait(5);
+  e.close();
+  await settle();
+  serverNow = () => realNow() - 60_000;
+  draft = doc('a', 'theirs');
+  version();
+  save = 'ok';
+  const back = await (await openTab()).edit();
+  const placed = back.desk.latest.current.map((b) => ({ ...b, file: 7 }));
+  Object.assign(back.desk, { placing: { day: Date.now(), tick: performance.now() } });
+  back.desk.edit(placed, 16, true);
+  Object.assign(back.desk, { placing: null });
+  back.close();
+  await settle();
+  serverNow = realNow;
+  mark.at = realNow() - 60_000;
+  const last = await (await openTab()).edit();
+  assert.deepEqual([shows(last.desk), last.desk.latest.current[1]!.file, last.desk.unsaved, idsOf(draft)], [['a', 'mine'], 7, true, ['a', 'theirs']]);
+});
+
+test('a text left undecided never goes by itself over what another tab saved on a press', async () => {
+  const b = await (await openTab()).edit();
+  const a = await (await openTab()).edit();
+  save = 'cut';
+  await typed(b, 'a', 'pressed');
+  await typed(a, 'a', 'left');
+  await wait(5);
+  a.close();
+  await settle();
+  draft = doc('a', 'other');
+  version();
+  serverNow = () => realNow() - 60_000;
+  mark.at = serverNow();
+  save = 'ok';
+  const first = await (await openTab()).edit();
+  assert.deepEqual([shows(first.desk), first.desk.unsaved], [['a', 'left'], true]);
+  first.close();
+  await settle();
+  await wait(5);
+  if (!(await b.desk.flush())) assert.equal(await b.desk.flush(), true);
+  assert.deepEqual(idsOf(draft), ['a', 'pressed']);
+  serverNow = realNow;
+  const next = await (await openTab()).edit();
+  await settle();
+  next.close();
+  await settle();
+  assert.deepEqual([shows(next.desk), next.desk.unsaved, idsOf(draft)], [['a', 'left'], true, ['a', 'pressed']]);
+});
+
+test('a text left undecided gives way to what a second tab of this device saved after it', async () => {
+  const e = await (await openTab()).edit();
+  save = 'cut';
+  await typed(e, 'a', 'mine');
+  await wait(5);
+  e.close();
+  await settle();
+  serverNow = () => realNow() - 60_000;
+  draft = doc('a', 'theirs');
+  version();
+  save = 'ok';
+  const first = await (await openTab()).edit();
+  assert.equal(first.desk.unsaved, true);
+  const copy = disk.get('about-edit:id-ann:3')!;
+  assert.equal(JSON.parse(copy).unsure, true);
+  const second = await (await openTab()).edit();
+  serverNow = realNow;
+  await typed(second, 'a', 'mine', 'more');
+  second.close();
+  await settle();
+  disk.set('about-edit:id-ann:3', copy);
+  const back = await (await openTab()).edit();
+  assert.deepEqual([shows(back.desk), back.desk.unsaved, idsOf(draft)], [['a', 'mine', 'more'], false, ['a', 'mine', 'more']]);
+});

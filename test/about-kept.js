@@ -22,11 +22,12 @@ async function until(check, what) {
 }
 
 function server() {
-  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, held: null, who: { id: ID, name: 'ann' } };
-  api.save = (md, version) => Object.assign(api, { md, version, at: Date.now() });
+  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, who: { id: ID, name: 'ann' } };
+  api.now = () => Date.now() + api.shift;
+  api.save = (md, version) => Object.assign(api, { md, version, at: api.now() });
   api.says = () => ({
     blocks: [words(api.md)], cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] },
-    changed: api.md !== 'start', version: api.version, owner: ID, age: Date.now() - api.at, now: Date.now()
+    changed: api.md !== 'start', version: api.version, owner: ID, age: api.now() - api.at, now: api.now()
   });
   api.answer = async (route) => {
     const req = route.request();
@@ -42,7 +43,7 @@ function server() {
       const { blocks, stamp, over } = req.postDataJSON();
       if (!over.includes(api.version) && stamp !== api.version) {
         api.sent.push('refused');
-        return json({ error: 'the draft changed since', code: 'draft_moved', version: api.version, age: Date.now() - api.at, now: Date.now() }, 409);
+        return json({ error: 'the draft changed since', code: 'draft_moved', version: api.version, age: api.now() - api.at, now: api.now() }, 409);
       }
       api.save(blocks[0].md, stamp);
       api.sent.push(api.md);
@@ -180,6 +181,28 @@ const alone = (form) => async ({ api, open }) => {
   same([api.sent, api.md], [[], 'theirs'], 'sent without a press');
 };
 
+async function undecided({ api, open }) {
+  let page = await open();
+  api.up = false;
+  await type(page, ' mine');
+  await until(() => api.tried > 0, 'the save sent');
+  await page.close();
+  api.shift = -60_000;
+  api.save('theirs', 'theirs001');
+  api.up = true;
+  for (let visit = 0; visit < 3; visit += 1) {
+    page = await open();
+    await wait(300);
+    same(await seen(page), { text: 'start mine', retry: true }, `visit ${visit + 1} shows`);
+    await page.close();
+    api.shift = 0;
+  }
+  same([api.sent, api.md], [[], 'theirs'], 'sent without a press');
+  page = await open();
+  await page.locator('#about-retry-save').click();
+  await until(() => api.md === 'start mine', 'a press saves it');
+}
+
 const pressed = (end, later) => async ({ api, open, edit }) => {
   let page = await open();
   api.first = () => api.save('theirs', 'theirs001');
@@ -247,6 +270,7 @@ const CASES = {
   ...Object.fromEntries(Object.entries({ ...OLDER, ...SHARED }).map(([name, at]) => [`an older text never covers a newer one saved here, ${name}`, older(at)])),
   ...Object.fromEntries(Object.entries(OLDER).map(([name, at]) => [`a text typed last in an older page is offered, ${name}`, last(at)])),
   ...Object.fromEntries(Object.entries({ ...OLDER, ...SHARED }).map(([name, at]) => [`an older text that was not saved past is offered, ${name}`, alone(at)])),
+  'a text found undecidable stays on retry once the server clock is put right': undecided,
   'a press on retry without network holds after a reload': pressed('reload'),
   'a press on retry without network holds after a close': pressed('close'),
   'what another device saves after the press stays, undo has the pressed text': pressed('close', true)
