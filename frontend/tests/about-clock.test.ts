@@ -166,3 +166,90 @@ test('a steady clock that runs a little fast or slow for hours does not decide',
     for (const by of [-1000, 1000]) assert.equal(clock.orderOf({ first, last }, { age: 0, now: really + by }), 'unsure');
   }
 });
+
+let moved = 0;
+const serverNow = () => 5_000_000 + tick + moved;
+const ask = (writtenAt = serverNow(), took = 20) => {
+  const asked = clock.rightNow();
+  pass(took / 2);
+  const now = serverNow();
+  pass(took / 2);
+  clock.hear(asked, now);
+  return { age: now - writtenAt, now, asked, answered: clock.rightNow() };
+};
+const stepped = async (by: number, heard: boolean) => {
+  await fresh();
+  moved = 0;
+  ask();
+  pass(10_000);
+  const early = clock.rightNow();
+  pass(10_000);
+  moved = by;
+  if (heard) ask();
+  pass(10_000);
+  return early;
+};
+const STEPS = [-3_600_000, -60_000, -4000, -300, 300, 4000, 60_000, 3_600_000];
+
+test('a step of the server clock that was heard still leaves an edit after a later save newer', async () => {
+  for (const by of STEPS) {
+    await stepped(by, true);
+    const other = serverNow();
+    pass(1000);
+    const late = clock.rightNow();
+    pass(1000);
+    assert.deepEqual([by, clock.orderNow(late, ask(other))], [by, 'after']);
+  }
+});
+
+test('a press is newer than what was there before it, whatever the server clock did', async () => {
+  for (const by of STEPS) {
+    await stepped(by, false);
+    const other = serverNow();
+    pass(1000);
+    ask(other);
+    pass(1000);
+    const pressed = clock.rightNow();
+    assert.deepEqual([by, clock.orderNow(pressed, ask(other))], [by, 'after']);
+  }
+});
+
+test('an edit from before a step of the server clock is never called newer than a save after it', async () => {
+  for (const by of STEPS)
+    for (const heard of [true, false]) {
+      const early = await stepped(by, heard);
+      const other = serverNow();
+      pass(1000);
+      assert.notEqual(clock.orderNow(early, ask(other)), 'after', `${by} ${heard}`);
+    }
+});
+
+test('a save and an edit between two answers with a step of the server clock between them have no order', async () => {
+  for (const by of [59_700, -60_000]) {
+    await fresh();
+    moved = 0;
+    ask();
+    pass(3000);
+    const typed = clock.rightNow();
+    moved = -300;
+    pass(200);
+    const other = serverNow();
+    pass(200);
+    moved = by;
+    pass(200);
+    assert.deepEqual([by, clock.orderNow(typed, ask(other))], [by, 'unsure']);
+  }
+});
+
+test('a kept edit is not called newer once the server clock went back against the clock of the device', () => {
+  const typed = { first: 5_010_000, last: 5_010_020 };
+  const day = START + 10_000;
+  const read = (now: number, age: number, at: number) => ({ age, now, asked: { day: at, tick: 1 }, answered: { day: at + 40, tick: 41 } });
+  assert.equal(clock.orderOf(typed, read(5_040_000, 40_000, START + 40_000), day), 'after');
+  assert.equal(clock.orderOf(typed, read(5_025_000, 22_000, START + 40_000), day), 'unsure');
+  assert.equal(clock.orderOf(typed, read(5_025_000, 10_000, START + 40_000), day), 'before');
+  assert.equal(clock.orderOf(typed, read(5_025_000, 40_000, START + 40_000), day), 'after');
+  assert.equal(clock.orderOf(typed, read(5_055_000, 40_000, START + 40_000), day), 'before');
+  assert.equal(clock.orderOf(typed, read(5_055_000, 50_000, START + 40_000), day), 'after');
+  assert.equal(clock.orderOf(typed, read(5_025_000, 22_000, START + 40_000)), 'after');
+});

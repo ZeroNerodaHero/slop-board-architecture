@@ -93,7 +93,7 @@ const knows = (made: MadeOn, version: string) => version === made.base || made.s
 
 const unstamped = (version: string) => version.startsWith('~');
 
-export function foundIn(edit: MadeOn & Partial<Pick<KeptCopy, 'timed' | 'typed' | 'pressed'>>, draft: AboutPage): Found {
+export function foundIn(edit: MadeOn & Partial<Pick<KeptCopy, 'timed' | 'typed' | 'pressed' | 'at'>>, draft: AboutPage, read?: Written | null): Found {
   const print = PRINT + printOf(draft);
   const told = !draft.version || edit.base.startsWith(PRINT);
   if (told && [edit.opened, ...edit.prints].includes(print)) return 'ours';
@@ -102,9 +102,9 @@ export function foundIn(edit: MadeOn & Partial<Pick<KeptCopy, 'timed' | 'typed' 
   if (!told && edit.whole.includes(draft.version)) return 'same';
   if (!told && (knows(edit, draft.version) || (unstamped(draft.version) && edit.prints.includes(print)))) return 'ours';
   if (!timed) return told ? 'newer' : 'unsure';
-  const written = { age: draft.age ?? undefined, now: draft.now ?? undefined };
-  const chosen = edit.pressed ? orderOf(edit.pressed.typed, written) : 'before';
-  const order = chosen === 'before' ? orderOf(edit.typed, written) : chosen;
+  const written = { ...read, age: draft.age ?? undefined, now: draft.now ?? undefined };
+  const chosen = edit.pressed ? orderOf(edit.pressed.typed, written, edit.pressed.at) : 'before';
+  const order = chosen === 'before' ? orderOf(edit.typed, written, edit.at) : chosen;
   if (order === 'after') return 'ours';
   return order === 'before' && !unstamped(draft.version) ? 'newer' : 'unsure';
 }
@@ -131,7 +131,7 @@ async function readDraft(name: string, timeoutMs?: number): Promise<{ draft: Abo
 
 const spanOf = (edit: Edited): Span | null => (edit.tick === Number.NEGATIVE_INFINITY ? (edit.typed ?? null) : serverTime(edit));
 
-const orderFor = (edit: Edited, written: Written): Order => (edit.tick === Number.NEGATIVE_INFINITY ? orderOf(edit.typed, written) : orderNow(edit, written));
+const orderFor = (edit: Edited, written: Written): Order => (edit.tick === Number.NEGATIVE_INFINITY ? orderOf(edit.typed, written, edit.day) : orderNow(edit, written));
 
 const sizeOf = (list: AboutBlock[]) => new Blob([JSON.stringify(list)]).size + 100;
 
@@ -1031,7 +1031,7 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const before = id === null ? [] : keptOf(id, name);
   const running = lines.has(name);
   const loose = newest.get(name)?.loose() === true;
-  const { draft } = await readDraft(name);
+  const { draft, written } = await readDraft(name);
   check();
   if (id !== null && draft.owner && draft.owner !== id) {
     await Promise.race([refreshMeInfo(), new Promise((done) => setTimeout(done, ID_WAIT_MS))]);
@@ -1044,7 +1044,7 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const moved = madeOf(kept) !== madeOf(before);
   const late = running || lines.has(name);
   if (mine && kept.length === 0 && (moved || (loose && late))) return readDesk(name, wanted);
-  const found = new Map<KeptCopy, Found>(kept.map((edit) => [edit, edit.lost ? 'newer' : foundIn(edit, draft)]));
+  const found = new Map<KeptCopy, Found>(kept.map((edit) => [edit, edit.lost ? 'newer' : foundIn(edit, draft, written)]));
   const past = kept.flatMap((edit) => (found.get(edit) === 'same' ? (edit.past ?? []) : []));
   const gone = id === null ? [] : [...savedPast(id), ...past];
   for (const edit of kept) if (edit.mark && gone.includes(edit.mark) && found.get(edit) === 'unsure' && printOf(edit) !== printOf(draft)) found.set(edit, 'newer');

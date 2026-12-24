@@ -2,6 +2,7 @@ export type When = { day: number; tick: number };
 export type Span = { first: number; last: number | null };
 export type Order = 'after' | 'before' | 'unsure';
 type Heard = { asked: When; answered: When; now: number };
+type Gap = { from: When; to: When };
 export type Written = { age: number; now?: number; asked: When; answered: When };
 
 const HEARD_MAX = 50;
@@ -50,10 +51,49 @@ function orderIn(span: Span, written: number): Order {
   return last !== null && last < written - CLOSE_MS ? 'before' : 'unsure';
 }
 
-export function orderOf(typed: Span | null | undefined, { age, now }: { age?: number; now?: number }): Order {
+export function orderOf(typed: Span | null | undefined, { age, now, asked, answered }: Partial<Written>, day?: number): Order {
   if (!typed || typeof age !== 'number' || typeof now !== 'number') return 'unsure';
-  return typed.first > now + CLOSE_MS ? 'unsure' : orderIn(typed, now - age);
+  if (typed.first > now + CLOSE_MS) return 'unsure';
+  const order = orderIn(typed, now - age);
+  if (order !== 'after' || day === undefined || !asked || !answered) return order;
+  const byDay = { first: day + now - answered.day, last: day + now - asked.day };
+  const wentBack = byDay.last < typed.first - CLOSE_MS;
+  return wentBack ? (orderIn(byDay, now - age) === 'after' ? 'after' : 'unsure') : order;
 }
 
-export const orderNow = (at: When, { age, now, asked, answered }: Written): Order =>
-  orderIn(spanIn(at, now === undefined ? [{ asked, answered, now: 0 }] : [...heard, { asked, answered, now }]), (now ?? 0) - age);
+function runsOf(at: When, all: Heard[]): Heard[][] {
+  const runs: Heard[][] = [];
+  for (const one of all) {
+    const run = runs.at(-1);
+    if (run && !isEmpty(spanIn(at, [...run, one]))) run.push(one);
+    else runs.push([one]);
+  }
+  return runs;
+}
+
+function gapOf(at: When, older: Heard[], newer: Heard[]): Gap {
+  const last = older.findLast((one) => isEmpty(spanIn(at, [one, ...newer]))) ?? older.at(-1)!;
+  return { from: last.asked, to: newer[0]!.answered };
+}
+
+function orderAcross(at: When, { from, to }: Gap): Order {
+  if (at.tick >= to.tick) return 'after';
+  return at.tick <= from.tick ? 'before' : 'unsure';
+}
+
+function ordersBy(at: When, run: Heard[], written: number, before?: Gap, after?: Gap): Order[] {
+  const isEarlier = (when: When) => written < spanIn(when, run).first - CLOSE_MS;
+  const isLater = (when: When) => written > spanIn(when, run).last + CLOSE_MS;
+  if ((before && isEarlier(before.from)) || (after && isLater(after.to))) return [];
+  if (before && isEarlier(before.to)) return [orderAcross(at, before)];
+  if (after && isLater(after.from)) return [orderAcross(at, after)];
+  return [orderIn(spanIn(at, run), written)];
+}
+
+export function orderNow(at: When, { age, now, asked, answered }: Written): Order {
+  if (now === undefined) return orderIn(spanIn(at, [{ asked, answered, now: 0 }]), -age);
+  const runs = runsOf(at, [...heard, { asked, answered, now }]);
+  const gaps = runs.slice(1).map((run, i) => gapOf(at, runs[i]!, run));
+  const orders = new Set(runs.flatMap((run, i) => ordersBy(at, run, now - age, gaps[i - 1], gaps[i])));
+  return orders.size === 1 ? [...orders][0]! : 'unsure';
+}

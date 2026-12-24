@@ -3679,20 +3679,23 @@ test('a clock that ran ahead and is corrected never puts an old edit over a newe
   }
 });
 
-test('a clock that ran behind and is corrected never drops the newer edit', async () => {
-  for (const behind of [6000, 3_600_000]) {
+test('a clock that was wrong and is corrected never drops the newer edit, and asks when the server clock may have gone back instead', async () => {
+  for (const wrong of [6000, 3_600_000, -6000, -3_600_000]) {
     disk.clear();
     save = 'ok';
     serverNow = realNow;
     draft = doc('a', 'theirs');
     version();
     await wait(5);
-    await clockFast(-behind, () => failedEdit('a', 'mine'));
+    await clockFast(wrong, () => failedEdit('a', 'mine'));
     const text = JSON.parse(disk.get('about-edit:id-ann:3')!) as object;
     disk.set('about-edit:id-ann:3', JSON.stringify({ ...text, base: 'somebodyelse', own: {}, sent: [], whole: [] }));
     const { desk } = await (await openTab()).edit();
     await settle();
-    assert.deepEqual([desk.latest.current.map((b) => b.id), idsOf(draft)], [['a', 'mine'], ['a', 'mine']]);
+    const asks = wrong < 0;
+    assert.deepEqual([wrong, shows(desk), desk.unsaved, idsOf(draft)], [wrong, ['a', 'mine'], asks, ['a', asks ? 'theirs' : 'mine']]);
+    if (asks) assert.equal(await desk.flush(), true);
+    assert.deepEqual(idsOf(draft), ['a', 'mine']);
   }
 });
 
@@ -4957,4 +4960,58 @@ test('the press after an undo was saved and more was typed is a publish, and don
   assert.equal(finishWord(next.desk.changed), 'done');
   await pressPublish(next.desk);
   assert.equal(calls.filter((c) => c.url.endsWith('/publish')).length, 1);
+});
+
+for (const by of [-4000, 4000, -300])
+  test(`words typed after another device saved need no press when the server clock moved by ${by} ms meanwhile`, async () => {
+    const e = await (await openTab()).edit();
+    e.set(true, 'a', 'one');
+    await wait(5);
+    await settle();
+    serverNow = () => realNow() + by;
+    e.set(true, 'a', 'one', 'two');
+    await wait(400);
+    draft = doc('a', 'theirs');
+    version();
+    await wait(400);
+    e.set(true, 'a', 'mine');
+    await wait(5);
+    await settle();
+    assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'mine'], false]);
+  });
+
+test('an old text of a closed page never replaces a newer one by itself once the server clock went back', async () => {
+  const real = Date.now;
+  const goOn = (ms: number) => {
+    Date.now = () => real() + ms;
+    serverNow = () => realNow() + ms - 15_000;
+  };
+  try {
+    for (const later of [5000, 21_000, 3_600_000]) {
+      disk.clear();
+      draft = null;
+      Date.now = real;
+      serverNow = realNow;
+      await failedEdit('a', 'phone');
+      goOn(5000);
+      draft = doc('a', 'newer');
+      version();
+      goOn(later);
+      calls = [];
+      for (let visit = 0; visit < 2; visit++) {
+        const tab = await openTab();
+        const e = await tab.edit();
+        assert.deepEqual([later, shows(e.desk), e.desk.unsaved, idsOf(draft)], [later, ['a', 'phone'], true, ['a', 'newer']]);
+        await tab.hide();
+        e.close();
+        await settle();
+      }
+      assert.deepEqual([idsOf(draft), sentNow()], [['a', 'newer'], []]);
+      const e = await (await openTab()).edit();
+      assert.equal(await e.desk.flush(), true);
+      assert.deepEqual(idsOf(draft), ['a', 'phone']);
+    }
+  } finally {
+    Date.now = real;
+  }
 });
