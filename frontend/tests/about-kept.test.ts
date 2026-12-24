@@ -5243,3 +5243,120 @@ test('a copy kept before edits had a number is read as before, and what is typed
     });
   }
 });
+
+const pickedIn = async (tab: Tab, e: Editor) => {
+  await wait(3);
+  let end: (part: { file: number; video: boolean }) => void = () => undefined;
+  const done = e.desk.carry('a', () => new Promise((go) => (end = go)));
+  await wait(3);
+  const land = async () => {
+    const { desks } = tab;
+    const desk = await desks.openDesk('ann');
+    Object.assign(desk, { again: neverAgain });
+    const place = (id: string, part: object) => desk.edit(desk.latest.current.map((b) => (b.id === id ? { ...b, ...part } : b)), 16, true);
+    const close = desk.open({ changed: () => undefined, saved: () => undefined, place, stopped: () => undefined });
+    await settle();
+    end({ file: 7, video: false });
+    await done;
+    await wait(5);
+    await settle();
+    assert.equal(desk.latest.current[0]!.file, 7);
+    return { desk, close };
+  };
+  return land;
+};
+
+test('a picture picked before the words leaves them their time when it lands in an editor opened again', async () => {
+  for (const back of [0, 60_000]) {
+    disk.clear();
+    draft = null;
+    save = 'ok';
+    const tab = await openTab();
+    const e = await tab.edit();
+    const land = await pickedIn(tab, e);
+    e.close();
+    await settle();
+    draft = doc('a', 'theirs');
+    version();
+    await wait(5);
+    await withClock(-back, async () => {
+      const two = await tab.edit();
+      save = 'fail';
+      await typed(two, 'a', 'mine');
+      two.close();
+      await settle();
+      const { nth, typed: at } = slotNow() as { nth?: number; typed?: { first: number } };
+      const again = await land();
+      const now = slotNow() as { nth?: number; typed?: { first: number } };
+      assert.deepEqual([back, now.nth], [back, nth]);
+      assert.ok(Math.abs(now.typed!.first - at!.first) <= 2, `${now.typed!.first} ${at!.first}`);
+      save = 'ok';
+      again.close();
+      await settle();
+      assert.deepEqual([back, draft?.blocks.map((b) => [b.id, b.file])], [back, [['a', 7], ['mine', 0]]]);
+    });
+  }
+});
+
+test('words typed after a pick win over an older edit another tab sends late, also when the picture landed in an editor opened again', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  const other = await (await openTab()).edit();
+  const land = await pickedIn(tab, e);
+  const saves: (() => void)[] = [];
+  held = saves;
+  other.set(true, 'a', 'one');
+  await wait(5);
+  other.set(true, 'a', 'one', 'two');
+  await wait(5);
+  held = null;
+  save = 'fail';
+  await typed(e, 'a', 'mine');
+  e.close();
+  await settle();
+  const again = await land();
+  save = 'ok';
+  await letGo(saves);
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+  again.close();
+  await settle();
+  assert.deepEqual(draft?.blocks.map((b) => [b.id, b.file]), [['a', 7], ['mine', 0]]);
+});
+
+test('a press on retry after the pick is still known when the picture lands in an editor opened again', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  save = 'fail';
+  await typed(e, 'a', 'mine');
+  const land = await pickedIn(tab, e);
+  assert.equal(await e.desk.flush(true), false);
+  e.close();
+  await settle();
+  const { pressed } = slotNow();
+  assert.equal(typeof pressed?.nth, 'number');
+  const again = await land();
+  assert.deepEqual(slotNow().pressed, pressed);
+  draft = doc('a', 'theirs');
+  version();
+  save = 'ok';
+  again.close();
+  await settle();
+  const next = await (await openTab()).edit();
+  assert.deepEqual([shownIn(next), next.desk.past.map((s) => s.blocks.map((b) => [b.id, b.file]))], [['a', 'theirs'], [[['a', 7], ['mine', 0]]]]);
+});
+
+test('a picture picked after the words and the press still moves their time when it lands in an editor opened again', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  save = 'fail';
+  await typed(e, 'a', 'mine');
+  assert.equal(await e.desk.flush(true), false);
+  const before = slotNow();
+  assert.ok(before.pressed);
+  const land = await pickedIn(tab, e);
+  e.close();
+  await settle();
+  await land();
+  assert.ok(slotNow().nth! > before.pressed.nth!);
+  assert.equal(slotNow().pressed, undefined);
+});
