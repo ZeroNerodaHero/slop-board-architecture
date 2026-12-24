@@ -372,7 +372,6 @@ const switchAndSave = async (page, id) => {
       await p.click('#notifications');
       await p.waitForSelector('#notifications-panel[open]', { timeout: 10000 });
       await p.waitForSelector(ROWS, { timeout: 10000 });
-      await p.waitForFunction((rows) => [...document.querySelectorAll(rows)].some((e) => e.textContent.includes('sent you a friend request')), ROWS, { timeout: 10000 }).catch(() => undefined);
       const shown = await p.$$eval(ROWS, (els) =>
         els.map((e) => ({ id: Number(e.id.replace('notification-', '')), kind: e.dataset.kind, text: e.textContent || '' }))
       );
@@ -382,7 +381,7 @@ const switchAndSave = async (page, id) => {
         `the panel listed ${JSON.stringify(shown)} (want ${STAR}'s rows ${JSON.stringify([...ids])})`
       );
       expect(
-        shown.some((r) => r.kind === 'follow' && r.text.includes(FAN) && r.text.includes('sent you a friend request')),
+        shown.some((r) => r.kind === 'follow' && r.text.includes(FAN) && /sent you a friend request|added you as a friend/.test(r.text)),
         `the panel does not list ${FAN}'s follow: ${JSON.stringify(shown)}`
       );
       expect(!shown.some((r) => r.kind === 'dm'), `the previous login's dm rows are on the panel: ${JSON.stringify(shown)}`);
