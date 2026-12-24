@@ -1,13 +1,17 @@
+import { atom } from 'jotai';
+
 import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/infra/about-blocks';
 import { hear, isAfter, type Order, orderNow, orderOf, rightNow, serverTime, type Span, type When, type Written } from '@/infra/about-clock';
 import { pushed, stepped } from '@/infra/about-presets';
 import { afterKept, anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lyingBeside, type MadeOn, mostOf, notePress, noteSavedPast, noteSent, type Pressed, readKept, savedPast, sentBefore, sentFrom, type Source, unprint, writeKept } from '@/infra/about-kept';
 import { api, ApiError, type DraftTurn } from '@/infra/api';
 import { type AskAgain, askAgain } from '@/infra/ask-again';
-import { idOfThisLogin, mayRecover, meAtom, myIdAtom, refreshMeInfo, viewerSure } from '@/infra/atoms/auth-atoms';
+import { idOfThisLogin, mayRecover, meAtom, myIdAtom, refreshMeInfo, viewerSure, whoIsLoggedIn } from '@/infra/atoms/auth-atoms';
 import { onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
 import { store } from '@/infra/store';
+
+export const unsentAtom = atom<{ name: string; why: string } | null>(null);
 
 export type Snap = { blocks: AboutBlock[]; cols: number };
 export type FilePart = Pick<AboutBlock, 'file' | 'video'>;
@@ -139,6 +143,10 @@ const marksOf = (copies: Seen[]) => copies.flatMap(({ mark }) => mark ?? []);
 
 class Overtaken extends Error {}
 
+const notLoggedIn = () => new Overtaken('not logged in');
+
+const movedOn = () => new Overtaken('the draft changed since');
+
 export class AboutDesk {
   readonly name: string;
   readonly pcols: number | undefined;
@@ -155,6 +163,7 @@ export class AboutDesk {
   private readonly aside: Seen[];
   private readonly from: Source | undefined;
   private id = idOfThisLogin();
+  private readonly owner: string | null;
   private out = loggedOut();
   private base: string;
   private opened: string;
@@ -187,6 +196,9 @@ export class AboutDesk {
   private copied = false;
   private away = false;
   private pressing = false;
+  private asking = false;
+  private refused = false;
+  private went = false;
   private placing: When | null = null;
   private reset: Reset | null = null;
   private wentLive: string[] = [];
@@ -203,6 +215,7 @@ export class AboutDesk {
     this.older = older;
     this.unseen = unseen;
     this.pcols = draft.pcols;
+    this.owner = this.id ?? draft.owner ?? null;
     this.changed = Boolean(draft.changed);
     this.base = versionOf(draft);
     this.opened = PRINT + printOf(draft);
@@ -242,12 +255,38 @@ export class AboutDesk {
 
   private mine(): boolean {
     const id = store.get(myIdAtom);
-    this.id ??= idOfThisLogin();
+    const now = idOfThisLogin();
+    if (this.id === null && now !== null && this.owner !== null && now !== this.owner) return false;
+    this.id ??= now;
     return store.get(meAtom) === this.name && (id === null || this.id === null || id === this.id);
   }
 
   private own(): boolean {
     return this.mine() && this.out === loggedOut();
+  }
+
+  private doubtful(): boolean {
+    return !viewerSure() || (this.owner !== null && idOfThisLogin() === null);
+  }
+
+  private async sure(): Promise<void> {
+    if (!this.mine()) throw notLoggedIn();
+    const owner = this.id ?? this.owner;
+    const { id, name } = await whoIsLoggedIn(SAVE_GIVE_UP_MS);
+    const same = owner === null || id === owner;
+    this.refused = !same || name !== this.name || !this.mine();
+    if (this.refused) throw same && id && name !== this.name ? new Overtaken('that is not your name') : notLoggedIn();
+  }
+
+  async asOwner<T>(send: () => Promise<T>): Promise<T> {
+    await this.sure();
+    return send();
+  }
+
+  private async read(): Promise<{ draft: AboutPage; written: Written | null }> {
+    const read = await readDraft(this.name, SAVE_GIVE_UP_MS);
+    if (this.owner !== null && read.draft.owner && read.draft.owner !== this.owner) throw notLoggedIn();
+    return read;
   }
 
   private keeper(): string | null {
@@ -335,11 +374,14 @@ export class AboutDesk {
 
   finish(): void {
     this.finishing = true;
+    this.went = false;
+    store.set(unsentAtom, null);
     this.tell();
   }
 
   stop(why: string): void {
     this.finishing = false;
+    if (!this.went && (this.refused || !this.mine())) store.set(unsentAtom, { name: this.name, why });
     this.tell();
     this.watch?.stopped(why);
   }
@@ -449,6 +491,8 @@ export class AboutDesk {
     if (now()) this.whole = [...this.whole, turn.stamp].slice(-SENT_MAX);
     this.keep(false);
     const typings = now() ? this.typings : 0;
+    if (!this.mine()) throw notLoggedIn();
+    if (this.stored && this.doubtful()) await this.sure();
     const page = await this.write(blocks, cols, turn);
     if (!this.sent.includes(turn.stamp) || (!page.version && ahead)) return;
     this.answered = Math.max(this.answered, typings);
@@ -465,7 +509,7 @@ export class AboutDesk {
     const id = this.keeper();
     const own = id === null ? {} : sentFrom(id);
     const beside = id === null ? [] : lyingBeside(id, this.unseen);
-    const { draft, written } = await readDraft(this.name, SAVE_GIVE_UP_MS);
+    const { draft, written } = await this.read();
     const left = oneLimit ? Math.max(1, Math.ceil(SAVE_GIVE_UP_MS - (performance.now() - at.tick))) : SAVE_GIVE_UP_MS;
     return { page: await api.aboutBlocks(this.name, left), draft, written, version: draft.version ?? '', changed: Boolean(draft.changed), at, own, beside };
   }
@@ -510,7 +554,7 @@ export class AboutDesk {
 
   private async clear(edited: When): Promise<void> {
     if (!this.bare && !this.away) return;
-    const { draft } = await readDraft(this.name, SAVE_GIVE_UP_MS);
+    const { draft } = await this.read();
     if (!this.mine() || newest.get(this.name) !== this) throw new Overtaken('left');
     if (['ours', 'same'].includes(foundIn(this.knownNow(), draft))) return;
     if (draft.version || isAfter(edited, this.firstSeen(PRINT + printOf(draft)))) return;
@@ -529,7 +573,7 @@ export class AboutDesk {
   private async isMine(other: Other, look: boolean): Promise<boolean> {
     if (knows(this.knownNow(), other.version)) return true;
     if (!look && !unstamped(other.version)) return false;
-    const draft = await readDraft(this.name, SAVE_GIVE_UP_MS)
+    const draft = await this.read()
       .then((read) => read.draft)
       .catch(() => null);
     if (draft?.version !== other.version) return false;
@@ -539,7 +583,7 @@ export class AboutDesk {
   private async holds(other: Other, blocks: AboutBlock[], cols: number, n: number): Promise<boolean> {
     const latest = () => this.latest.current === blocks && this.latestCols.current === cols && this.mark.n === n;
     if (!latest()) return false;
-    const read = await readDraft(this.name, SAVE_GIVE_UP_MS).catch(() => null);
+    const read = await this.read().catch(() => null);
     if (read?.draft.version !== other.version || printOf(read.draft) !== printOf({ blocks, cols }) || !this.mine() || !latest()) return false;
     this.took(read.draft, `${this.mark.key}-${n.toString(36)}`, true);
     return true;
@@ -567,6 +611,7 @@ export class AboutDesk {
       } catch (err) {
         const other = movedTo(err, asked);
         if (!other || left <= 1 || !this.mine()) throw err;
+        await this.sure();
         if (other.version.startsWith(`${this.mark.key}-`) && this.since(other.version) < this.mark.n - n) return;
         const over = orderFor(pressed ? from : edited, other) === 'after';
         const own = await this.isMine(other, !over);
@@ -702,10 +747,15 @@ export class AboutDesk {
     let turn: DraftTurn = {} as DraftTurn;
     const ask = async (left: number): Promise<AboutPage> => {
       turn = this.turn(screen, true);
+      this.asking = true;
+      await this.sure().finally(() => (this.asking = false));
+      if (this.since(turn.stamp) > 0) throw movedOn();
+      this.went = true;
       try {
         return await send(screen, turn, timeFor(sizeOf(screen.blocks.map(wireBlock))));
       } catch (err) {
         const other = movedTo(err);
+        if (!this.stored && other?.version.startsWith(`${this.mark.key}-`) && this.since(other.version) < this.since(turn.stamp)) throw movedOn();
         if (!other || left <= 1 || !this.own() || !(await this.isMine(other, false)) || !this.own()) throw err;
         this.sent = this.sent.slice(this.sent.indexOf(other.version) + 1);
         this.base = other.version;
@@ -889,7 +939,7 @@ export class AboutDesk {
     if (!this.mine()) return;
     const busy = lines.has(this.name);
     this.leave();
-    if (busy && this.sending && !this.unsaved && !this.away && !this.unsure && this.wired !== this.latest.current) this.ahead();
+    if (busy && !(this.asking && this.stored) && this.sending && !this.unsaved && !this.away && !this.unsure && this.wired !== this.latest.current) this.ahead();
   };
 
   private listen(): void {

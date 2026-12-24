@@ -21,7 +21,7 @@ async function until(check, what) {
 }
 
 function server() {
-  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], first: null };
+  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, held: null, who: { id: ID, name: 'ann' } };
   api.save = (md, version) => Object.assign(api, { md, version, at: Date.now() });
   api.says = () => ({
     blocks: [words(api.md)], cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] },
@@ -31,7 +31,7 @@ function server() {
     const req = route.request();
     const p = new URL(req.url()).pathname;
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-    if (p === '/api/me') return json({ id: ID, name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true });
+    if (p === '/api/me') return json({ ...api.who, renamed_at: null, has_password: true, held: [], oauth_verified: true });
     if (p === '/api/users/ann') return json({ name: 'ann', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
     if (p === '/api/users/ann/about-blocks' && req.method() === 'PUT') {
       api.tried += 1;
@@ -46,7 +46,15 @@ function server() {
       api.save(blocks[0].md, stamp);
       api.sent.push(api.md);
       if (!api.heard) return route.abort();
-      return json(api.says());
+      const said = api.says();
+      await api.held;
+      return json(said);
+    }
+    if (p === '/api/users/ann/about-blocks/publish') {
+      api.published.push(req.postDataJSON().blocks[0].md);
+      if (api.who.id !== ID) return json({ error: 'the account changed', code: 'post_as_changed' }, 409);
+      api.save(api.published.at(-1), req.postDataJSON().stamp);
+      return json({ ...api.says(), changed: false });
     }
     if (p === '/api/users/ann/about-blocks/draft') return json(api.says());
     if (p === '/api/users/ann/about-blocks/presets') return json([null, null, null]);
@@ -200,7 +208,39 @@ const pressed = (end, later) => async ({ api, open, edit }) => {
   await until(() => api.md === 'start mine', 'undo brings the pressed text');
 };
 
+const publishAfter = (who, mark) => async ({ api, open }) => {
+  const page = await open();
+  let answer;
+  api.held = new Promise((done) => (answer = done));
+  await type(page, ' mine');
+  await until(() => api.sent.includes('start mine'), 'the save sent');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  await page.locator('#about-done').click();
+  await wait(200);
+  if (who) api.who = who;
+  if (mark) {
+    const other = await page.context().newPage();
+    await other.goto(`${BASE}/robots.txt`);
+    await other.evaluate((change) => {
+      const [last, out] = (localStorage.getItem('login-mark') ?? '0 0').split(' ');
+      localStorage.setItem('login-mark', change === 'in' ? `${Date.now()}.x ${out}` : `${last} ${Date.now()}.x`);
+    }, mark);
+  }
+  answer();
+  if (!who) return until(() => api.published[0] === 'start mine', 'the publish sent');
+  await wait(1200);
+  same(api.published, [], 'published for another account');
+  if (who.name !== 'ann') await page.locator('#about-unsent-notice', { hasText: 'not published' }).waitFor();
+};
+const BOB = { id: '00000000-0000-0000-0000-000000000002', name: 'bob' };
+
 const CASES = {
+  'a publish pressed during a save is sent': publishAfter(null),
+  'a publish pressed during a save is not sent after another login': publishAfter(BOB, 'in'),
+  'a publish pressed during a save is not sent when nothing tells of the other login': publishAfter(BOB),
+  'a publish pressed during a save is not sent for another account with the name': publishAfter({ ...BOB, name: 'ann' }),
+  'a publish pressed during a save is not sent after a log out': publishAfter({ id: null, name: null }, 'out'),
   ...Object.fromEntries(Object.entries(OLDER).map(([name, at]) => [`an older text never covers a newer one saved here, ${name}`, older(at)])),
   ...Object.fromEntries(Object.entries(OLDER).map(([name, at]) => [`a text typed last in an older page is offered, ${name}`, last(at)])),
   'an older text that was not saved past is offered': alone,
