@@ -88,7 +88,8 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
         const [row, h] = el.style.gridRow.split(' / span ').map(Number);
         const [col, w] = el.style.gridColumn.split(' / span ').map(Number);
         const r = el.getBoundingClientRect();
-        const cut = Math.max(0, ...words.map((x) => Math.max(x.bottom - box.bottom, box.top - x.top)));
+        const clips = [...fit.querySelectorAll('*')].filter((x) => getComputedStyle(x).overflowY === 'hidden' && !x.closest('svg, [role="radiogroup"]'));
+        const cut = Math.max(0, ...words.map((x) => Math.max(x.bottom - box.bottom, box.top - x.top)), ...clips.map((x) => x.scrollHeight - x.clientHeight));
         return { id: el.dataset.block, col, row, w, h, cut: Math.round(cut), over: fit.scrollHeight - fit.clientHeight, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
       })
     );
@@ -373,6 +374,41 @@ const CASES = {
       await at.taller('tall', 'side');
       await at.whole('on a coloured block');
       await at.unsaved('on a coloured block');
+    }
+  },
+  'words in a panel': {
+    blocks: [{ ...TALL, kind: 'panel', title: 'panel' }, { ...SIDE, kind: 'panel', fill: 'accent' }],
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      await at.unsaved('on a panel');
+    }
+  },
+  'words in a days block': {
+    blocks: ['card', 'accent'].map((fill, i) => ({ ...[TALL, SIDE][i], fill, kind: 'schedule', md: '', days: Array(7).fill([TALL, SIDE][i].md) })),
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      for (const width of at.phone ? [] : [860, 900, 960, 1020]) {
+        await at.page.setViewportSize({ width, height: 1000 });
+        await at.whole(`on a days block at ${width}`);
+      }
+      await at.unsaved('on a days block');
+    }
+  },
+  'larger text behind the settings': {
+    on: 'desktop',
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      await at.page.locator('#about-settings').click();
+      await at.page.locator('#about-settings-close').waitFor();
+      const other = await at.context.newPage();
+      await other.goto(`${BASE}/profile/billy`);
+      await other.evaluate(() => localStorage.setItem('settings.textSize', '125'));
+      await other.close();
+      await until(async () => (await at.page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))) > 16, 'the text gets larger');
+      await at.page.locator('#about-settings-close').click();
+      await at.page.locator('#about-settings-close').waitFor({ state: 'detached' });
+      await at.whole('after the settings close');
+      await at.unsaved('after larger text');
     }
   },
   'a coloured heading made narrower': {
