@@ -46,7 +46,8 @@ test('home has one layout and no query string flag', () => {
 })
 
 test('the home feed is the api feed, held while hovered and fed by board:feed', () => {
-  assert.match(feedHold, /queryFn: loadFeed, \.\.\.FRAMED \}/)
+  assert.match(feedHold, /queryFn: readFeed, \.\.\.FRAMED \}/)
+  assert.match(feedHold, /const data = await loadFeed\(/)
   assert.match(feedHold, /useFeedEvents\(/)
   assert.match(feedHold, /if \(hover\) queued = \[post, \.\.\.queued\b/)
   assert.match(home, /useHeldFeed\(\)/)
