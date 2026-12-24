@@ -24,7 +24,9 @@ test('a very long word is drawn in pieces, everything else in one', () => {
   const long = `a ${'😀W'.repeat(400)} b`;
   const pieces = textPieces(long, true);
   assert.equal(pieces.join(''), long);
-  assert.ok(pieces.length > 10 && pieces.every((piece) => piece.isWellFormed() && [...piece].length <= 50));
+  assert.ok(pieces.length > 10 && pieces.every((piece) => piece.isWellFormed() && [...piece].length <= 20));
+  for (const letter of ['👨‍👩‍👧', 'e\u0301', '👍🏽', '❤️', '🇫🇷'])
+    for (const piece of textPieces(letter.repeat(200), true)) assert.equal(piece.length % letter.length, 0, letter);
   assert.deepEqual(textPieces(long, false), [long]);
 });
 

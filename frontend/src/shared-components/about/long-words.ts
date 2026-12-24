@@ -1,6 +1,6 @@
 const LONG = /[^\s/?-]{101,}/;
 const LONG_RUNS = /([^\s/?-]{101,})/u;
-const PIECES = /[^]{1,50}/gu;
+const PIECES = /(?:[^](?:[\p{M}\p{EMod}\p{RI}\u{e0020}-\u{e007f}]|\u200d[^]?)*){1,20}/gu;
 
 const BLINK = typeof navigator !== 'undefined' && 'userAgentData' in navigator;
 
