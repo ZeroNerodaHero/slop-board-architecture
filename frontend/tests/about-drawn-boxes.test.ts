@@ -14,7 +14,7 @@ const STUBS: Record<string, string> = {
   'about/EditorCell.tsx': 'export const EditorCell = ({ b, on, h }) => { globalThis.seen.cells.set(b.id, { b, on }); globalThis.seen.hand = h; return null };',
   'about/AboutGrid.tsx':
     'import { createElement } from "react"; export const PHONE_AT = 560; export const useWidth = () => globalThis.seen.wide; export const GridFrame = ({ gridRef, onPointerDown, children }) => { globalThis.seen.gridDown = onPointerDown; return createElement("grid", { ref: gridRef }, children) };',
-  'about/GridParts.tsx': `export const KIND_ICON = {}; export const buzz = () => undefined; export const drawFoot = buzz; export const drawHoverKnock = buzz; export const drawKnock = buzz; export const geoOf = (width, cols, rows) => ({ pitch: width / cols, cell: width / cols, gap: 0, cols, rows }); export const CellCursor = ${NOTHING}; export const Footprint = ${NOTHING}; export const HoverMark = ${NOTHING}; export const MarkerLayer = ${NOTHING}; export const CellPicker = ({ onPick }) => { globalThis.seen.pick = onPick; return null };`,
+  'about/GridParts.tsx': `export const KIND_ICON = {}; export const buzz = () => undefined; export const drawFoot = buzz; export const drawHoverKnock = buzz; export const drawKnock = buzz; export const geoOf = (width, cols, rows) => ({ pitch: width / cols, cell: width / cols, gap: 0, cols, rows }); export const CellCursor = ${NOTHING}; export const Footprint = ({ bad }) => { globalThis.seen.footBad = bad; return null }; export const HoverMark = ${NOTHING}; export const MarkerLayer = ${NOTHING}; export const CellPicker = ({ onPick }) => { globalThis.seen.pick = onPick; return null };`,
   'about/AboutPreview.tsx': 'export const AboutPreview = ({ blocks }) => { globalThis.seen.preview = blocks; return null };',
   'about/AboutSheet.tsx': 'export const AboutSheet = ({ children }) => children;',
   'about/AboutSettings.tsx': `export const AboutSettings = ${NOTHING};`,
@@ -49,7 +49,7 @@ registerHooks({
 });
 await import('./alias.ts');
 
-type Hand = { startMove: (e: unknown, id: string) => void; keyDown: (e: unknown, b: AboutBlock, on: boolean) => void };
+type Hand = { startMove: (e: unknown, id: string) => void; keyDown: (e: unknown, b: AboutBlock, on: boolean) => void; gripBlur: (b: AboutBlock) => void; patch: (id: string, part: Partial<AboutBlock>) => void; sizeHeld: (id: string, stop: (() => void) | null) => void };
 type Seen = {
   wide: number;
   cells: Map<string, { b: AboutBlock; on: boolean }>;
@@ -59,6 +59,7 @@ type Seen = {
   pick: ((kind: BlockKind) => void) | null;
   duplicate: (() => void) | null;
   preview: AboutBlock[] | null;
+  footBad?: boolean;
 };
 const COLS = 16;
 const GAP = gapFor(COLS);
@@ -538,4 +539,186 @@ test('a coloured heading drawn taller gets shorter for visitors, and at one row 
   assert.equal(desk.latest.current, page, 'a height that cannot change is an edit');
   assert.equal(desk.past.length, steps[0]! + 1);
   wholeWords('after nothing more changes');
+});
+
+const PLAIN = { col: 1, row: 1, w: 6, h: 3 };
+const OTHER = { col: 10, row: 1, w: 3, h: 3 };
+const plain = (at: Rect = PLAIN) => text('plain', at, 'one');
+const other = (at: Rect = OTHER) => text('other', at, 'two');
+const placeOf = (id: string) => {
+  const { col, row, w, h } = saved(id);
+  return { col, row, w, h };
+};
+const apart = (when: string) => {
+  const all = desk.latest.current;
+  all.forEach((b, i) => all.slice(i + 1).forEach((c) => assert.ok(!overlaps(b, c), `${when}, the ${b.id} and ${c.id} blocks lie on top of each other, so the page is not saved any more`)));
+};
+const cornerHeld = async (id: string, shown: Rect) => {
+  let on = true;
+  await act(() =>
+    seen.hand!.sizeHeld(id, () => {
+      on = false;
+    })
+  );
+  return async () => {
+    if (on) await act(() => seen.hand!.patch(id, shown));
+    await act(() => seen.hand!.sizeHeld(id, null));
+  };
+};
+
+for (const [way, drop] of [
+  ['with m', () => key('plain', 'm')],
+  ['by moving on with tab', () => act(() => seen.hand!.gripBlur(drawnAt('plain')))]
+] as const) {
+  test(`a block dropped ${way} while the mouse sizes another one ends the sizing`, async () => {
+    await opened([plain({ ...PLAIN, row: 8 }), other({ ...PLAIN })]);
+    await key('plain', 'm');
+    const release = await cornerHeld('other', { ...PLAIN, h: 6 });
+    for (let i = 0; i < 3; i++) await key('plain', 'ArrowUp');
+    await drop();
+    await release();
+    apart(`after a drop ${way} with a corner held`);
+    assert.deepEqual([placeOf('plain').row, placeOf('other').h], [5, 3], 'the dropped block moves and the other one keeps its size');
+  });
+
+  test(`a block dropped ${way} on cells another block has taken since stays where it was`, async () => {
+    await opened([plain({ ...PLAIN, row: 8 }), other({ ...PLAIN })]);
+    await key('plain', 'm');
+    for (let i = 0; i < 3; i++) await key('plain', 'ArrowUp');
+    await (await cornerHeld('other', { ...PLAIN, h: 6 }))();
+    assert.equal(placeOf('other').h, 6, 'the other block is made taller');
+    await drop();
+    apart(`after a drop ${way} on taken cells`);
+    assert.equal(placeOf('plain').row, 8);
+  });
+}
+
+test('a picked up block follows its own new size and is not put back to the old one', async () => {
+  await opened([plain(), other()]);
+  await key('plain', 'm');
+  await (await cornerHeld('plain', { ...PLAIN, h: 6 }))();
+  await act(() => seen.hand!.gripBlur(drawnAt('plain')));
+  assert.equal(placeOf('plain').h, 6, 'moving on with tab takes the new size away again');
+});
+
+test('a corner pulled on a picked up coloured heading saves nothing taller for visitors', async () => {
+  await opened([blankBlock('heading', { id: 'tall', ...TALL, h: 1, title: 'many words', fill: 'accent' }), small()]);
+  const { b } = seen.cells.get('tall')!;
+  assert.ok(b.h > 1, 'the heading is drawn taller than it is saved');
+  await key('tall', 'm');
+  await (await cornerHeld('tall', { ...TALL, h: b.h - 1 }))();
+  await act(() => seen.hand!.gripBlur(drawnAt('tall')));
+  assert.deepEqual([saved('tall').h, desk.past.length], [1, 0]);
+});
+
+for (const [way, drop] of [
+  ['with m', () => seen.hand!.keyDown({ key: 'm', target: 1, currentTarget: 1, preventDefault: nothing, stopPropagation: nothing }, drawnAt('plain'), true)],
+  ['by moving on with tab', () => seen.hand!.gripBlur(drawnAt('plain'))]
+] as const)
+  test(`a block dropped ${way} the moment a page is put back does not land on another one`, async () => {
+    await opened([plain({ ...PLAIN, row: 8 }), other({ ...PLAIN })]);
+    await key('plain', 'm');
+    for (let i = 0; i < 3; i++) await key('plain', 'ArrowUp');
+    await act(() => {
+      desk.latest.current = [plain({ ...PLAIN, row: 8 }), other({ ...PLAIN, h: 6 })];
+      desk.finish();
+      drop();
+    });
+    apart(`after a drop ${way} on a page just put back`);
+  });
+
+test('a picked up block that a late page puts elsewhere stays there', async () => {
+  await opened([plain(), other()]);
+  await key('plain', 'm');
+  desk.latest.current = [plain({ ...PLAIN, row: 8, h: 5 }), other()];
+  await act(() => desk.finish());
+  await act(() => seen.hand!.gripBlur(drawnAt('plain')));
+  assert.deepEqual([placeOf('plain').row, placeOf('plain').h, desk.past.length], [8, 5, 0], 'moving on with tab takes the late page back');
+});
+
+test('a place that another block left is free for the picked up block', async () => {
+  await opened([plain({ ...PLAIN, row: 8 }), other({ ...PLAIN, h: 6 })]);
+  await key('plain', 'm');
+  for (let i = 0; i < 3; i++) await key('plain', 'ArrowUp');
+  await (await cornerHeld('other', PLAIN))();
+  assert.equal(seen.footBad, false, 'the free place is still shown red');
+  await key('plain', 'm');
+  assert.equal(placeOf('plain').row, 5);
+});
+
+test('a block added with the keyboard while another one is carried ends the carrying', async () => {
+  await opened([plain(), other()]);
+  await pressedCell([10, 7]);
+  const { x, y } = middle('other');
+  const at = mouse(x, y + 6 * pitch());
+  await held('other');
+  await act(() => tell('pointermove', mouse(x, y + 3 * pitch())));
+  await act(() => tell('pointermove', at));
+  await act(() => seen.pick!('text'));
+  await act(() => tell('pointerup', at));
+  assert.equal(desk.latest.current.length, 3, 'the new block is added');
+  apart('after a block added under a carried one');
+  assert.deepEqual(placeOf('other'), OTHER, 'the carried block goes back to its place');
+});
+
+test('a finger that lifts a block drops the one picked up with the keyboard, as a mouse does', async () => {
+  await opened([plain(), other()]);
+  await key('plain', 'm');
+  await key('plain', 'ArrowDown');
+  const { x, y } = middle('other');
+  const at = mouse(x, y + 6 * pitch());
+  await held('other');
+  await act(() => tell('pointermove', mouse(x, y + 3 * pitch())));
+  await act(() => tell('pointermove', at));
+  await act(() => tell('pointerup', at));
+  assert.deepEqual([placeOf('plain').row, placeOf('other').row], [2, 7], 'one of the two moved blocks jumps back');
+});
+
+test('a page put back late while a block is carried ends the carrying', async () => {
+  await opened([plain(), other()]);
+  const { x, y } = middle('other');
+  const at = mouse(x, y + 6 * pitch());
+  await held('other');
+  await act(() => tell('pointermove', mouse(x, y + 3 * pitch())));
+  await act(() => tell('pointermove', at));
+  desk.latest.current = [plain({ ...PLAIN, col: 8, row: 7, w: 8 }), other()];
+  await act(() => desk.finish());
+  await act(() => tell('pointerup', at));
+  apart('after a page put back under a carried block');
+  assert.deepEqual(placeOf('other'), OTHER);
+});
+
+test('a picture that lands while a block is carried leaves it in the hand', async () => {
+  await opened([blankBlock('image', { id: 'plain', ...PLAIN }), other()]);
+  const { x, y } = middle('other');
+  const at = mouse(x, y + 6 * pitch());
+  await held('other');
+  await act(() => tell('pointermove', mouse(x, y + 3 * pitch())));
+  await act(() => tell('pointermove', at));
+  await act(() => seen.hand!.patch('plain', { file: 5 }));
+  await act(() => tell('pointerup', at));
+  assert.deepEqual([saved('plain').file, placeOf('other').row], [5, 7], 'the picture is there and the block is dropped where it was carried');
+});
+
+for (const [what, change] of [
+  ['a move', () => key('other', 'ArrowDown', { altKey: true })],
+  ['new words', () => act(() => seen.hand!.patch('other', { md: 'three' }))]
+] as const)
+  test(`undo of ${what} while a corner is held ends the sizing`, async () => {
+    await opened([plain(), other()]);
+    await change();
+    const release = await cornerHeld('plain', { ...PLAIN, w: 4, h: 5 });
+    await act(() => tell('keydown', { key: 'z', ctrlKey: true }));
+    await release();
+    assert.deepEqual([placeOf('plain'), placeOf('other'), saved('other').md], [PLAIN, OTHER, 'two'], 'the page is as it was opened, and the held block keeps its size');
+  });
+
+test('a block put back in the same place by mouse makes no undo step and no save', async () => {
+  await opened([plain(), other()]);
+  const { x, y } = middle('other');
+  await held('other');
+  await act(() => tell('pointermove', mouse(x, y + 3 * pitch())));
+  await act(() => tell('pointermove', mouse(x, y)));
+  await act(() => tell('pointerup', mouse(x, y)));
+  assert.deepEqual([desk.past.length, desk.changed], [0, false], 'undo and publish are lit after nothing changed');
 });

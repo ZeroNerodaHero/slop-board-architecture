@@ -61,7 +61,7 @@ import {
   without
 } from '@/infra/about-blocks';
 import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
-import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
+import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameLayout, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
 import { finish, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
@@ -238,6 +238,17 @@ export function AboutEditor({
     press.current?.end(false);
     if (movingRef.current) setMoving(null);
   };
+  const laid = useRef({ blocks: latest.current, cols: latestCols.current });
+  const relaid = () => {
+    const was = laid.current;
+    laid.current = { blocks: latest.current, cols: latestCols.current };
+    if (was.cols === latestCols.current && sameLayout(was.blocks, latest.current)) return;
+    sizing.current?.();
+    if (press.current?.live) press.current.end(false);
+    const carried = movingRef.current;
+    const own = (list: AboutBlock[]) => list.filter((b) => b.id === carried?.id);
+    if (carried && !sameLayout(own(was.blocks), own(latest.current))) setMoving(null);
+  };
   const byKey = () => {
     if (press.current || sizing.current) letGo();
   };
@@ -282,6 +293,7 @@ export function AboutEditor({
     () =>
       desk.open({
         changed: () => {
+          relaid();
           setSaved(desk.latest.current);
           setCols(desk.latestCols.current);
           setSteps({ back: desk.past.length, ahead: desk.future.length });
@@ -943,7 +955,7 @@ export function AboutEditor({
         setSay(`picked up ${blockWord(b)}, column ${b.col} row ${b.row}`);
         return;
       }
-      if (m.bad) {
+      if (!fitsIn(occOf(), m.rect, b.id)) {
         setSay("can't drop here");
         return;
       }
@@ -990,7 +1002,7 @@ export function AboutEditor({
     const m = movingRef.current;
     if (!m || !m.keys || m.id !== b.id) return;
     setMoving(null);
-    if (m.bad) {
+    if (!fitsIn(occOf(), m.rect, b.id)) {
       setSay('move cancelled');
       return;
     }
@@ -1053,6 +1065,9 @@ export function AboutEditor({
     };
     const lift = () => {
       if (press.current !== p) return;
+      const carried = movingRef.current;
+      const other = carried?.keys && carried.id !== id ? drawn().find((b) => b.id === carried.id) : undefined;
+      if (other) gripBlur(other);
       p.live = true;
       try {
         grid.setPointerCapture(p.pointer);
@@ -1185,6 +1200,13 @@ export function AboutEditor({
     const m = movingRef.current;
     if (m && !m.keys) drawFoot(svgRef.current, footRef.current, geo, m);
   });
+
+  useLayoutEffect(() => {
+    const m = movingRef.current;
+    if (!m?.keys) return;
+    const bad = !fitsIn(occ, m.rect, m.id);
+    if (bad !== m.bad) setMoving({ ...m, bad });
+  }, [occ, setMoving]);
 
   useLayoutEffect(() => {
     if (!movingRef.current?.keys) return;
@@ -1337,6 +1359,10 @@ export function AboutEditor({
   };
   const sizeFits = (id: string, r: Rect) => fitsIn(occOf(), r, id);
   const sizeHeld = (id: string, stop: (() => void) | null) => {
+    if (stop && movingRef.current?.id === id) {
+      setMoving(null);
+      setSay('move cancelled');
+    }
     sizing.current = stop;
     setResizing(stop !== null);
     showPill(id, stop !== null);

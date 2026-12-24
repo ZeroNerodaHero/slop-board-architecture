@@ -189,6 +189,25 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
     else await page.mouse.up();
     await page.locator('#about-lifted').waitFor({ state: 'detached' });
   };
+  at.corner = async (name, cols, rows) => {
+    await at.focus(name);
+    const spot = await page.locator('#about-resize-wh').boundingBox();
+    const { step } = await at.pitch();
+    const [x, y] = [spot.x + spot.width / 2, spot.y + spot.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + cols * step, y + rows * step, { steps: 5 });
+    return () => page.mouse.move(x, y, { steps: 5 });
+  };
+  at.carry = async (name, cols, rows) => {
+    const b = await at.one(name);
+    const [col, row] = [b.col + 1, b.row + Math.floor((b.h - 1) / 2)];
+    await page.mouse.move(...(await at.cell(col, row)));
+    await page.mouse.down();
+    await page.locator('#about-lifted').waitFor();
+    await page.mouse.move(...(await at.cell(col + cols, row + rows)), { steps: 5 });
+  };
+  at.unlit = async (when) => expect(await page.locator('#about-undo').isDisabled(), `${when}: undo is lit with nothing changed`);
   at.press = async (x, y) => (phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
   at.taller = async (...names) => {
     await until(async () => (await Promise.all(names.map(at.one))).every((b) => b && b.h > SAVED_H), `${names.join(' and ')} drawn taller than saved`);
@@ -486,6 +505,96 @@ const CASES = {
       const now = await at.one('tall');
       expect(now.w === was.w && now.h === was.h, `a cancelled resize leaves the block at ${now.w} by ${now.h}, not ${was.w} by ${was.h}`);
       await at.unsaved('after a cancelled resize');
+    }
+  },
+  'the window left while a corner is held': {
+    on: 'desktop',
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      const was = await at.one('tall');
+      await at.corner('tall', -2, 2);
+      await at.page.evaluate(() => window.dispatchEvent(new Event('blur')));
+      await at.page.mouse.up();
+      await at.whole('after leaving the window with a corner held');
+      const now = await at.one('tall');
+      expect(now.w === was.w && now.h === was.h, `leaving the window with a corner held leaves the block at ${now.w} by ${now.h}, not ${was.w} by ${was.h}`);
+      await at.unlit('after leaving the window with a corner held');
+      await at.unsaved('after leaving the window with a corner held');
+    }
+  },
+  'undo while a corner is held': {
+    on: 'desktop',
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      const was = await at.one('tall');
+      await at.keys('small', 'Alt+ArrowRight');
+      await at.corner('tall', -2, 2);
+      await at.page.keyboard.press('Control+z');
+      await at.page.mouse.up();
+      await at.whole('after an undo with a corner held');
+      const now = await at.one('tall');
+      expect(now.w === was.w && now.h === was.h, `undo with a corner held leaves the block at ${now.w} by ${now.h}, not ${was.w} by ${was.h}`);
+      await at.saved('after an undo with a corner held');
+    }
+  },
+  'a corner dragged out and back': {
+    on: 'desktop',
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      const back = await at.corner('tall', -2, 2);
+      await back();
+      await at.page.mouse.up();
+      await at.whole('after a corner dragged out and back');
+      await at.unlit('after a corner dragged out and back');
+      await at.unsaved('after a corner dragged out and back');
+    }
+  },
+  'a block put back by mouse': {
+    on: 'desktop',
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      await at.carry('small', 2, 1);
+      await at.page.mouse.move(...(await at.cell(SMALL.col + 1, SMALL.row)), { steps: 5 });
+      await at.page.mouse.up();
+      await at.whole('after a block is put back');
+      await at.unlit('after a block is put back');
+      await at.unsaved('after a block is put back');
+    }
+  },
+  'a keyboard drop while a corner is held': {
+    on: 'desktop',
+    blocks: [{ ...TALL, md: 'short', h: 4 }, SIDE, { ...SMALL, row: 10 }],
+    run: async (at) => {
+      await at.taller('side');
+      await at.focus('tall');
+      await at.keys('small', 'm');
+      const handle = await at.page.locator('#about-resize-h').boundingBox();
+      const [x, y] = [handle.x + handle.width / 2, handle.y + handle.height / 2];
+      await at.page.mouse.move(x, y);
+      await at.page.mouse.down();
+      await at.page.mouse.move(x, y + (await at.pitch()).step * 4, { steps: 5 });
+      for (const press of ['ArrowUp', 'ArrowUp', 'ArrowUp', 'm']) await at.page.keyboard.press(press);
+      await at.page.mouse.up();
+      await at.whole('after a keyboard drop with a corner held');
+      await at.saved('after a keyboard drop with a corner held', { small: { row: 7 } });
+    }
+  },
+  'a block added by keys while another is carried': {
+    on: 'desktop',
+    blocks: [{ ...SIDE, md: 'short', col: 13, row: 3, w: 3 }],
+    run: async (at) => {
+      await at.whole('before anything is pressed');
+      await at.focus('side');
+      await at.carry('side', 0, 6);
+      for (let i = 0; i < 4; i += 1) await at.page.keyboard.press('ArrowDown');
+      await at.page.keyboard.press('Enter');
+      await at.page.locator('#about-cell-picker').waitFor();
+      await at.page.keyboard.press('Enter');
+      await until(async () => (await at.look()).length === 2, 'the keys add a block');
+      await at.page.mouse.up();
+      await at.whole('after a block added by keys while another is carried');
+      const added = await at.saved('after a block added by keys while another is carried');
+      expect(added.length === 1, `${added.length} blocks are added`);
     }
   }
 };
