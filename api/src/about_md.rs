@@ -159,252 +159,273 @@ fn push_href(out: &mut String, href: &str) {
 
 const PUNCT: &str = "\\`*_{}[]()#+-.!~>|<&\"'";
 
-fn find_close(s: &str, from: usize, mark: &str) -> Option<usize> {
+const DEPTH_MAX: usize = 32;
+const LINK_BYTES_MAX: usize = 2000;
+const NONE: u32 = u32::MAX;
+
+type Spots = Vec<u32>;
+
+fn spots(s: &str, step: impl Fn(&[u8], usize, &[u32]) -> u32) -> Spots {
     let bytes = s.as_bytes();
-    let mut i = from;
-    while i < s.len() {
-        if bytes[i] == b'\\' {
-            i += 1;
-            if i < s.len() {
-                i += s[i..].chars().next().map_or(1, char::len_utf8);
-            }
-            continue;
-        }
-        if s[i..].starts_with(mark) {
-            let single = mark.len() == 1;
-            let doubled = single && s[i + 1..].starts_with(mark);
-            if !doubled {
-                return Some(i);
-            }
-            i += 2;
-            continue;
-        }
-        i += s[i..].chars().next().map_or(1, char::len_utf8);
+    let mut out = vec![NONE; bytes.len() + 2];
+    for i in (0..bytes.len()).rev() {
+        out[i] = step(bytes, i, &out);
     }
-    None
+    out
 }
+
+fn mark_spots(s: &str, mark: &str) -> Spots {
+    let mark = mark.as_bytes();
+    spots(s, |bytes, i, next| {
+        if bytes[i] == b'\\' {
+            next[i + 2]
+        } else if !bytes[i..].starts_with(mark) {
+            next[i + 1]
+        } else if mark.len() == 1 && bytes[i + 1..].starts_with(mark) {
+            next[i + 2]
+        } else {
+            i as u32
+        }
+    })
+}
+
+fn brace_spots(s: &str) -> Spots {
+    spots(s, |bytes, i, next| match bytes[i] {
+        b'\\' => next[i + 2],
+        b'}' => i as u32,
+        b'{' if next[i + 1] == NONE => NONE,
+        b'{' => next[next[i + 1] as usize + 1],
+        _ => next[i + 1],
+    })
+}
+
+fn paren_spots(s: &str) -> Spots {
+    spots(s, |bytes, i, next| if bytes[i] == b')' { i as u32 } else { next[i + 1] })
+}
+
+fn star_spots(s: &str, strong: bool) -> Spots {
+    let want = if strong { 2 } else { 1 };
+    spots(s, |bytes, i, next| match bytes[i] {
+        b'\\' => next[i + 2],
+        b'*' => match star_run(s, i) {
+            3 => (i as u32) << 2 | 2,
+            n if n == want => (i as u32) << 2,
+            n if next[i + n] == NONE => NONE,
+            n => next[i + n] ^ 1,
+        },
+        _ => next[i + 1],
+    })
+}
+
+struct Scan<'a> {
+    s: &'a str,
+    links: bool,
+    depth: usize,
+    marks: [Option<Spots>; 4],
+    stars: [Option<Spots>; 2],
+    brace: Option<Spots>,
+    paren: Option<Spots>,
+    word: Option<(usize, usize)>,
+}
+
+fn at(spots: &[u32], i: usize) -> Option<usize> {
+    (spots[i] != NONE).then_some(spots[i] as usize)
+}
+
+const MARKS: [&str; 4] = ["]", "__", "~~", "_"];
 
 fn word_char(c: Option<char>) -> bool {
     c.is_some_and(|c| c.is_alphanumeric())
 }
 
 fn star_run(s: &str, i: usize) -> usize {
-    s[i..].bytes().take_while(|b| *b == b'*').count()
-}
-
-fn star_close(s: &str, from: usize, strong: bool) -> Option<(usize, bool)> {
-    let bytes = s.as_bytes();
-    let mut i = from;
-    let mut other = false;
-    while i < s.len() {
-        if bytes[i] == b'\\' {
-            i += 1;
-            if i < s.len() {
-                i += s[i..].chars().next().map_or(1, char::len_utf8);
-            }
-            continue;
-        }
-        if bytes[i] != b'*' {
-            i += s[i..].chars().next().map_or(1, char::len_utf8);
-            continue;
-        }
-        let n = star_run(s, i);
-        if n >= 3 {
-            return Some((if other { i + if strong { 1 } else { 2 } } else { i }, true));
-        }
-        if n == if strong { 2 } else { 1 } {
-            return Some((i, !other));
-        }
-        other = !other;
-        i += n;
-    }
-    None
-}
-
-fn star_span(s: &str, i: usize, strong: bool, links: bool) -> Option<(String, usize, bool)> {
-    let len = if strong { 2 } else { 1 };
-    let start = i + len;
-    let (end, even) = star_close(s, start, strong)?;
-    let inner = &s[start..end];
-    let first = inner.chars().next()?;
-    let last = inner.chars().next_back()?;
-    if first.is_whitespace() || last.is_whitespace() {
-        return None;
-    }
-    let tag = if strong { "strong" } else { "em" };
-    Some((format!("<{tag}>{}</{tag}>", inline(inner, links)), end + len, even))
-}
-
-fn stars(s: &str, i: usize, links: bool) -> Option<(String, usize)> {
-    let n = star_run(s, i);
-    let order: &[bool] = if n >= 3 { &[true, false] } else if n == 2 { &[true] } else { &[false] };
-    let mut pick = None;
-    for &strong in order {
-        let hit = star_span(s, i, strong, links);
-        if let Some((html, next, true)) = hit {
-            return Some((html, next));
-        }
-        if pick.is_none() {
-            pick = hit;
-        }
-    }
-    pick.map(|(html, next, _)| (html, next))
-}
-
-fn emphasis(s: &str, i: usize, links: bool) -> Option<(String, usize)> {
-    if s[i..].starts_with('*') {
-        return stars(s, i, links);
-    }
-    for (mark, tag) in [("__", "u"), ("~~", "s"), ("_", "em")] {
-        if !s[i..].starts_with(mark) {
-            continue;
-        }
-        if mark.len() == 1 && s[i + 1..].starts_with(mark) {
-            continue;
-        }
-        let start = i + mark.len();
-        if mark == "_" && word_char(s[..i].chars().next_back()) {
-            return None;
-        }
-        let end = find_close(s, start, mark)?;
-        let inner = &s[start..end];
-        let first = inner.chars().next()?;
-        let last = inner.chars().next_back()?;
-        if first.is_whitespace() || last.is_whitespace() {
-            return None;
-        }
-        let after = end + mark.len();
-        if mark == "_" && word_char(s[after..].chars().next()) {
-            return None;
-        }
-        return Some((format!("<{tag}>{}</{tag}>", inline(inner, links)), after));
-    }
-    None
+    s.as_bytes()[i..].iter().take(3).take_while(|b| **b == b'*').count()
 }
 
 fn size_head(s: &str) -> Option<&'static str> {
     SIZES.iter().copied().find(|size| s.strip_prefix(size).is_some_and(|rest| rest.starts_with('|')))
 }
 
-fn brace_close(s: &str, from: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut chars = s[from..].char_indices();
-    while let Some((at, c)) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
+fn padded(inner: &str) -> bool {
+    let first = inner.chars().next();
+    let last = inner.chars().next_back();
+    first.is_none_or(char::is_whitespace) || last.is_none_or(char::is_whitespace)
+}
+
+impl<'a> Scan<'a> {
+    fn new(s: &'a str, links: bool, depth: usize) -> Self {
+        Scan { s, links, depth, marks: Default::default(), stars: Default::default(), brace: None, paren: None, word: None }
+    }
+
+    fn inner(&self, from: usize, to: usize, links: bool) -> String {
+        Scan::new(&self.s[from..to], links, self.depth + 1).html()
+    }
+
+    fn mark_close(&mut self, from: usize, mark: usize) -> Option<usize> {
+        let s = self.s;
+        at(self.marks[mark].get_or_insert_with(|| mark_spots(s, MARKS[mark])), from)
+    }
+
+    fn star_close(&mut self, from: usize, strong: bool) -> Option<(usize, bool)> {
+        let s = self.s;
+        let found = at(self.stars[usize::from(strong)].get_or_insert_with(|| star_spots(s, strong)), from)?;
+        let (i, triple, other) = (found >> 2, found & 2 != 0, found & 1 != 0);
+        if !triple {
+            return Some((i, !other));
+        }
+        Some((if other { i + if strong { 1 } else { 2 } } else { i }, true))
+    }
+
+    fn star_span(&mut self, i: usize, strong: bool) -> Option<(bool, usize, bool)> {
+        let start = i + if strong { 2 } else { 1 };
+        let (end, even) = self.star_close(start, strong)?;
+        (!padded(&self.s[start..end])).then_some((strong, end, even))
+    }
+
+    fn star(&mut self, i: usize) -> Option<(String, usize)> {
+        let order: &[bool] = match star_run(self.s, i) {
+            3 => &[true, false],
+            2 => &[true],
+            _ => &[false],
+        };
+        let mut pick = None;
+        for &strong in order {
+            let hit = self.star_span(i, strong);
+            if hit.is_some_and(|(_, _, even)| even) {
+                pick = hit;
+                break;
             }
-            '{' => depth += 1,
-            '}' if depth == 0 => return Some(from + at),
-            '}' => depth -= 1,
-            _ => {}
+            pick = pick.or(hit);
+        }
+        let (strong, end, _) = pick?;
+        let (tag, len) = if strong { ("strong", 2) } else { ("em", 1) };
+        Some((format!("<{tag}>{}</{tag}>", self.inner(i + len, end, self.links)), end + len))
+    }
+
+    fn emphasis(&mut self, i: usize) -> Option<(String, usize)> {
+        let s = self.s;
+        if s[i..].starts_with('*') {
+            return self.star(i);
+        }
+        let (mark, tag) = [(1, "u"), (2, "s"), (3, "em")].into_iter().find(|(mark, _)| s[i..].starts_with(MARKS[*mark]))?;
+        let single = MARKS[mark].len() == 1;
+        if single && word_char(s[..i].chars().next_back()) {
+            return None;
+        }
+        let start = i + MARKS[mark].len();
+        let end = self.mark_close(start, mark)?;
+        if padded(&s[start..end]) {
+            return None;
+        }
+        let after = end + MARKS[mark].len();
+        if single && word_char(s[after..].chars().next()) {
+            return None;
+        }
+        Some((format!("<{tag}>{}</{tag}>", self.inner(start, end, self.links)), after))
+    }
+
+    fn sized(&mut self, i: usize) -> Option<(String, usize)> {
+        let s = self.s;
+        let size = size_head(&s[i + 1..])?;
+        let start = i + 1 + size.len() + 1;
+        let end = at(self.brace.get_or_insert_with(|| brace_spots(s)), start)?;
+        if s[start..end].trim().is_empty() {
+            return None;
+        }
+        Some((format!("<span data-size=\"{size}\">{}</span>", self.inner(start, end, self.links)), end + 1))
+    }
+
+    fn bracket_link(&mut self, i: usize) -> Option<(String, usize)> {
+        let s = self.s;
+        let close = self.mark_close(i + 1, 0)?;
+        if !s[close + 1..].starts_with('(') {
+            return None;
+        }
+        let end = at(self.paren.get_or_insert_with(|| paren_spots(s)), close + 1)?;
+        let target = s[close + 2..end].trim();
+        let label = self.inner(i + 1, close, false);
+        match http_url(target).filter(|_| self.links) {
+            Some(href) => {
+                let mut out = String::from("<a href=\"");
+                push_href(&mut out, &href);
+                out.push_str("\">");
+                out.push_str(if label.is_empty() { &href } else { &label });
+                out.push_str("</a>");
+                Some((out, end + 1))
+            }
+            None => Some((label, end + 1)),
         }
     }
-    None
-}
 
-fn sized(s: &str, i: usize, links: bool) -> Option<(String, usize)> {
-    let size = size_head(&s[i + 1..])?;
-    let start = i + 1 + size.len() + 1;
-    let end = brace_close(s, start)?;
-    let inner = &s[start..end];
-    if inner.trim().is_empty() {
-        return None;
-    }
-    Some((format!("<span data-size=\"{size}\">{}</span>", inline(inner, links)), end + 1))
-}
-
-fn bracket_link(s: &str, i: usize, links: bool) -> Option<(String, usize)> {
-    let close = find_close(s, i + 1, "]")?;
-    let rest = &s[close + 1..];
-    if !rest.starts_with('(') {
-        return None;
-    }
-    let end = rest.find(')')?;
-    let target = rest[1..end].trim();
-    let text = &s[i + 1..close];
-    let after = close + 1 + end + 1;
-    let label = inline(text, false);
-    match http_url(target).filter(|_| links) {
-        Some(href) => {
-            let mut out = String::from("<a href=\"");
-            push_href(&mut out, &href);
-            out.push_str("\">");
-            out.push_str(if label.is_empty() { &href } else { &label });
-            out.push_str("</a>");
-            Some((out, after))
+    fn word_end(&mut self, i: usize) -> usize {
+        if let Some((_, end)) = self.word.filter(|(stop, _)| i < *stop) {
+            return end;
         }
-        None => Some((label, after)),
+        let rest = &self.s[i..];
+        let stop = rest.find(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == '"').unwrap_or(rest.len());
+        let end = rest[..stop].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\'', '*', '_', '~']).len();
+        self.word = Some((i + stop, i + end));
+        i + end
     }
-}
 
-fn bare_link(s: &str, i: usize) -> Option<(String, usize)> {
-    let rest = &s[i..];
-    if !(rest.starts_with("https://") || rest.starts_with("http://")) {
-        return None;
+    fn bare_link(&mut self, i: usize) -> Option<(String, usize)> {
+        let s = self.s;
+        if !(s[i..].starts_with("https://") || s[i..].starts_with("http://")) {
+            return None;
+        }
+        if word_char(s[..i].chars().next_back()) {
+            return None;
+        }
+        let end = self.word_end(i);
+        if end - i > LINK_BYTES_MAX {
+            return None;
+        }
+        let href = http_url(&s[i..end])?;
+        let mut out = String::from("<a href=\"");
+        push_href(&mut out, &href);
+        out.push_str("\">");
+        for c in s[i..end].chars() {
+            push_escaped(&mut out, c);
+        }
+        out.push_str("</a>");
+        Some((out, end))
     }
-    if word_char(s[..i].chars().next_back()) {
-        return None;
+
+    fn html(mut self) -> String {
+        let s = self.s;
+        let nests = self.depth < DEPTH_MAX;
+        let mut out = String::new();
+        let mut i = 0;
+        while i < s.len() {
+            let c = s[i..].chars().next().unwrap_or(' ');
+            if c == '\\' {
+                if let Some(next) = s[i + 1..].chars().next().filter(|n| PUNCT.contains(*n)) {
+                    push_escaped(&mut out, next);
+                    i += 1 + next.len_utf8();
+                    continue;
+                }
+            }
+            let hit = match c {
+                '[' if nests => self.bracket_link(i),
+                '{' if nests => self.sized(i),
+                '*' | '_' | '~' if nests => self.emphasis(i),
+                'h' if self.links => self.bare_link(i),
+                _ => None,
+            };
+            if let Some((html, next)) = hit {
+                out.push_str(&html);
+                i = next;
+                continue;
+            }
+            push_escaped(&mut out, c);
+            i += c.len_utf8();
+        }
+        out
     }
-    let mut end = rest.find(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == '"').unwrap_or(rest.len());
-    while end > 0 && rest[..end].ends_with(['.', ',', ';', ':', '!', '?', ')', '\'', '*', '_', '~']) {
-        end -= 1;
-    }
-    let href = http_url(&rest[..end])?;
-    let mut out = String::from("<a href=\"");
-    push_href(&mut out, &href);
-    out.push_str("\">");
-    for c in rest[..end].chars() {
-        push_escaped(&mut out, c);
-    }
-    out.push_str("</a>");
-    Some((out, i + end))
 }
 
 pub(crate) fn inline(s: &str, links: bool) -> String {
-    let mut out = String::new();
-    let mut i = 0;
-    while i < s.len() {
-        let c = s[i..].chars().next().unwrap_or(' ');
-        if c == '\\' {
-            if let Some(next) = s[i + 1..].chars().next().filter(|n| PUNCT.contains(*n)) {
-                push_escaped(&mut out, next);
-                i += 1 + next.len_utf8();
-                continue;
-            }
-        }
-        if c == '[' {
-            if let Some((html, next)) = bracket_link(s, i, links) {
-                out.push_str(&html);
-                i = next;
-                continue;
-            }
-        }
-        if c == '{' {
-            if let Some((html, next)) = sized(s, i, links) {
-                out.push_str(&html);
-                i = next;
-                continue;
-            }
-        }
-        if c == '*' || c == '_' || c == '~' {
-            if let Some((html, next)) = emphasis(s, i, links) {
-                out.push_str(&html);
-                i = next;
-                continue;
-            }
-        }
-        if links && c == 'h' {
-            if let Some((html, next)) = bare_link(s, i) {
-                out.push_str(&html);
-                i = next;
-                continue;
-            }
-        }
-        push_escaped(&mut out, c);
-        i += c.len_utf8();
-    }
-    out
+    Scan::new(s, links, 0).html()
 }
 
 #[cfg(test)]
@@ -495,5 +516,47 @@ mod tests {
         let html = render(&md);
         assert_eq!(html.matches("<span").count(), crate::about_files::SPAN_MAX);
         assert_eq!(html.matches('w').count(), 250);
+    }
+
+    fn nest(deep: usize) -> String {
+        format!("{}x{}", "{lg|".repeat(deep), "}".repeat(deep))
+    }
+
+    #[test]
+    fn marks_nest_to_the_limit_and_deeper_ones_are_words() {
+        let open = "<span data-size=\"lg\">";
+        let full = format!("{}x{}", open.repeat(DEPTH_MAX), "</span>".repeat(DEPTH_MAX));
+        assert_eq!(inline(&nest(DEPTH_MAX), true), full);
+        assert_eq!(inline(&nest(DEPTH_MAX + 1), true), full.replace('x', "{lg|x}"));
+        let words = nest(DEPTH_MAX).replace('x', "**a** \\*b\\* https://x.example <i>");
+        let kept = "**a** *b* <a href=\"https://x.example/\">https://x.example</a> &lt;i&gt;";
+        assert_eq!(inline(&words, true), full.replace('x', kept));
+    }
+
+    #[test]
+    fn hostile_text_renders_fast() {
+        let long = |unit: &str| unit.repeat(20_000 / unit.len());
+        let texts = [
+            long("["),
+            format!("{}](", long("[")),
+            long("*"),
+            long("** "),
+            long("__ "),
+            long("{lg|"),
+            long("https://"),
+            nest(1_999),
+            format!("{}{}", "{lg|**a __b ~~c ".repeat(400), " d~~ e__ f**}".repeat(270)),
+        ];
+        for md in texts {
+            let took = (0..3)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    std::hint::black_box(render(&md));
+                    start.elapsed()
+                })
+                .min()
+                .unwrap();
+            assert!(took < std::time::Duration::from_secs(3), "{took:?} for {}", &md[..20]);
+        }
     }
 }
