@@ -312,6 +312,39 @@ for (const [what, h, rows, mid] of [
     assert.equal(small[3]!.row, small[1]!.h + 1);
   });
 
+const besideTwo = (md: string) => regridded([...rowOf([5, 5, 6]).map((b, i) => ({ ...b, h: 7, pad: 12, md: i === 1 ? md : 'A few words.' })), block('under', 1, 8, 16, 2)], 16, 8)[1]!;
+
+for (const [name, mark] of [['line', '\u2028'], ['paragraph', '\u2029']] as const)
+  test(`a unicode ${name} separator in a text counts as a new line`, () => {
+    const lines = ['Welcome to my little bakery page.', 'On weekends I bake bread and sell it at the small market by the river.', 'Come early, because the rye loaves are gone before ten most days.', 'In winter I also sell soup, and in summer lemon cake.'];
+    assert.deepEqual(besideTwo(lines.join(mark)), { ...besideTwo(lines.join('  \n')), md: lines.join(mark) });
+    assert.ok(besideTwo(lines.join(mark)).h > besideTwo('').h);
+  });
+
+test('a brace typed in a large text does not end its size', () => {
+  const large = (typed: string) => besideTwo(`{xl|I am so happy today :${typed} The cat found a new home and the garden is full of flowers again}`).h;
+  assert.equal(large('\\}'), large(')'));
+  assert.equal(large('\\{'), large(')'));
+  assert.ok(large('\\}') > besideTwo('I am so happy today :) The cat found a new home and the garden is full of flowers again').h);
+});
+
+test('a link that would run past the end of a large size does not keep the size open', () => {
+  const rest = 'The cat found a new home and the garden is full of flowers again, so come by and take a bag.';
+  assert.equal(besideTwo(`{xl|[a](b}c) ${rest}`).h, besideTwo(`{xl|a}bcd ${rest}`).h);
+});
+
+test('a press takes no longer than the length of a text asks for', () => {
+  const pieces = ['#', '>', '- ', '1. ', '*', '_', '~', '{', '}', '{xl|', '{xl|a}', '|', '[', ']', '](', '[a](', '(', ')', '\\', ' ', '\t', '\u00a0', '\u2028', '\u2029', '\n', 'a', '漢'];
+  for (const first of ['', '# '])
+    for (const piece of pieces)
+      for (const last of ['', 'a\u2028b']) {
+        const start = process.cpuUsage().user;
+        besideTwo(first + piece.repeat(3000).slice(0, 3000 - first.length - last.length) + last);
+        const ms = (process.cpuUsage().user - start) / 1000;
+        assert.ok(ms < 500, `${JSON.stringify([first, piece, last])} took ${Math.round(ms)} ms`);
+      }
+});
+
 const besidePictures = (seat: number, kind: AboutBlock['kind'], letters: number, pad?: number) => {
   const row = rowOf([3, 3, 3, 3, 4], 'image').map((b, i) => ({ ...b, h: 3, ...(i === seat ? { kind, pad, md: 'ab '.repeat(Math.floor(letters / 3)) } : {}) }));
   return regridded(row, 16, 8);
