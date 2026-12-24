@@ -148,8 +148,7 @@ jobs:
             ~/Library/Caches/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
 
-      - run: npx playwright install --with-deps chromium webkit
-        working-directory: test
+      - run: bash test/ci/browsers.sh
 
       - uses: actions/download-artifact@v4
         with:
@@ -236,8 +235,7 @@ jobs:
             ~/Library/Caches/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
 
-      - run: npx playwright install --with-deps chromium webkit
-        working-directory: test
+      - run: bash test/ci/browsers.sh
 
       - uses: actions/download-artifact@v4
         with:
