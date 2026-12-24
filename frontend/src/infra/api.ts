@@ -1044,7 +1044,8 @@ export const api = {
   hideDmEmbed: (name: string, id: number) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/embed/hide`, { id }),
   deleteDm: (name: string, id: number) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/delete`, { id }),
   deleteDmPlaintext: (name: string) => request<{ deleted: number }>('POST', `/api/dm/${encodeURIComponent(name)}/delete-plaintext`),
-  startDmCall: (name: string, tab: string) => request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call`, { tab }, { report: false }),
+  startDmCall: (name: string, id: string, tab: string) =>
+    request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call`, { id, tab }, { report: false }),
   acceptDmCall: (name: string, id: string, tab: string) =>
     request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call/accept`, { id, tab }, { report: false }),
   declineDmCall: (name: string, id: string) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/call/decline`, { id }, { report: false }),
