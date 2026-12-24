@@ -6,9 +6,9 @@ import { test } from 'node:test';
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
 const chat = read('shared-components/FriendChat.tsx');
 
-test('the phone account page is full screen and slides in from the right', () => {
+test('the phone account page slides in from the right and leaves a strip of the page', () => {
   assert.match(read('shared-components/UserPanel.tsx'), /id="user-drawer"\s+side="right"/);
-  assert.match(read('shared-components/UserPanel.tsx'), /label="your account"\s+className="w-full border-l-0"/);
+  assert.match(read('shared-components/UserPanel.tsx'), /label="your account"\s+strip\s+>/);
 });
 
 test('the chat sheet opens over the account page and leaves it open', () => {

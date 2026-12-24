@@ -251,7 +251,7 @@ const CASES = {
   'a list that comes back shorter leaves no blank': async (start) => {
     for (const friends of [5, 8]) {
       const { page, api } = await start(40);
-      await page.locator('#user-drawer-close').tap();
+      await page.locator('#user-drawer-back').tap();
       await wait(600);
       Object.assign(api, { friends, delay: 4000 });
       await show(page);

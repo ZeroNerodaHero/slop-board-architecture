@@ -1,4 +1,4 @@
-import { RiArrowLeftSLine, RiArrowRightSLine, RiCloseLine, RiLogoutBoxRLine, RiNotification3Line, RiSettings3Line } from '@remixicon/react';
+import { RiArrowLeftSLine, RiArrowRightSLine, RiLogoutBoxRLine, RiNotification3Line, RiSettings3Line } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -37,7 +37,7 @@ function Tally({ id, count, word, lit = false, onClick }: { id: string; count: n
     <div className={DIVIDED}>
       <button id={id} type="button" aria-haspopup="dialog" onClick={onClick} className={cn(CELL, 'flex h-16 w-full flex-col justify-center gap-1 px-2 text-left min-[360px]:px-3.5')}>
         <span className={cn('font-code text-lg font-medium leading-none', lit && count > 0 && 'text-primaryBlue')}>{compactCount(count)}</span>
-        <span className="whitespace-nowrap text-[length:min(0.75rem,3.9vw)] leading-4 text-textSecondary">{word}</span>
+        <span className="whitespace-nowrap text-[length:min(0.75rem,3.75vw)] leading-4 text-textSecondary">{word}</span>
       </button>
     </div>
   );
@@ -105,7 +105,7 @@ function Tool({ id, icon, word, busy, className, onClick }: { id: string; icon: 
         disabled={busy}
         aria-busy={busy}
         onClick={onClick}
-        className={cn(CELL, 'flex h-14 w-full items-center justify-center gap-2 text-[13px] font-medium text-textSecondary disabled:opacity-50 max-[359px]:gap-1.5 max-[359px]:text-[length:min(0.75rem,3.9vw)]', className)}
+        className={cn(CELL, 'flex h-14 w-full items-center justify-center gap-2 text-[13px] font-medium text-textSecondary disabled:opacity-50 max-[359px]:gap-1.5 max-[359px]:text-[length:min(0.75rem,3.75vw)]', className)}
       >
         {icon}
         {word}
@@ -373,13 +373,6 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
           <RiArrowLeftSLine aria-hidden size={20} className="shrink-0 text-textTertiary" />
           {me ? 'you' : 'account'}
         </button>
-        <div className="w-14 shrink-0 border-l border-primaryStroke">
-          <button id="user-drawer-close" type="button" aria-label="close" onClick={onClose} className="group/x flex h-full w-full items-center justify-center rounded-control outline-none">
-            <span className="flex h-10 w-10 items-center justify-center rounded-control border border-secondaryStroke bg-backgroundSecondary text-textSecondary group-focus-visible/x:border-primaryBlue">
-              <RiCloseLine aria-hidden size={20} />
-            </span>
-          </button>
-        </div>
       </div>
       <div
         ref={body}

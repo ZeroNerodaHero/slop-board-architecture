@@ -180,7 +180,7 @@ function Shell() {
         )}
       >
         <UserPanel />
-        <div className="relative min-w-0 flex-1">
+        <div id="page" className="relative min-w-0 flex-1">
           <Suspense fallback={null}>
             <Outlet />
           </Suspense>
