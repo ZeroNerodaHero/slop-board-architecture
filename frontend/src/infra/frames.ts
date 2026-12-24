@@ -115,6 +115,8 @@ export type ServerFrame =
   | { type: 'dm_read'; name: string; peer: string; peer_id: string; id: number }
   | {
       type: 'notification';
+      to?: string;
+      to_id?: string;
       id: number;
       kind: NotificationKind;
       name: string;
