@@ -129,7 +129,7 @@ afterEach(async () => {
   store.set(voiceCallAtom, IDLE)
   store.set(chatChannelAtom, '')
   leaveRoom()
-  await settle()
+  await signIn(null)
 })
 
 test('a renamed channel is read when it is opened', async () => {

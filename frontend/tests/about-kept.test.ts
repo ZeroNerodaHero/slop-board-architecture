@@ -1636,16 +1636,18 @@ test('a copy another tab put back after an unanswered log out clears too', async
   assert.deepEqual(keptIds(), []);
 });
 
-test('a newer edit under the same key does not get the time of the one before', async () => {
+test('a newer edit under the same key does not get the time of the one before', async (t) => {
   const { printOf } = (await openTab()).desks;
   const older = (...ids: string[]) => disk.set('about-kept:id-ann:ann', JSON.stringify({ by: 'x', ...doc(...ids), base: printOf(doc('a')), sent: [], pubs: [] }));
   older('a', 'first');
   const e = await (await openTab()).edit();
   assert.deepEqual(e.desk.latest.current.map((b) => b.id), ['a', 'first']);
   assert.deepEqual(keptKeys(), []);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   older('a', 'first', 'second');
-  await wait(3);
+  t.mock.timers.tick(3);
   e.set(true, 'a', 'first');
+  t.mock.timers.tick(1);
   older('a', 'first', 'third');
   await wait(5);
   await settle();
