@@ -14,7 +14,21 @@ import type { Late } from '@/infra/late-changes';
 import { lastLogin } from '@/infra/login-mark';
 import { dropMark, marksNow, pressMark, renameMark, withMute, withOwnMarks } from '@/infra/own-marks';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
-import { isOutside, mustAsk, replayChanges, replayMembers, sortChannels, takenByAnother, withAbout, withGroupChange, withoutKept, withPin } from '@/infra/room-changes';
+import {
+  type EarlyChannel,
+  isOutside,
+  mustAsk,
+  replayChanges,
+  replayMembers,
+  sortChannels,
+  takeFreed,
+  takenByAnother,
+  waitsForName,
+  withAbout,
+  withGroupChange,
+  withoutKept,
+  withPin
+} from '@/infra/room-changes';
 import { sortMembers } from '@/infra/member-list';
 import type { ServerWaits } from '@/infra/send-waits';
 import { store } from '@/infra/store';
@@ -74,6 +88,7 @@ let open = '';
 let attempt = 0;
 let lastRename = '';
 let chatHold: (() => void) | null = null;
+const early: EarlyChannel[] = [];
 
 export function enterRoom(server: string): void {
   if (open === server) return;
@@ -83,6 +98,7 @@ export function enterRoom(server: string): void {
   roomAgain.stop();
   linesAgain.stop();
   lastRename = '';
+  early.length = 0;
   chatHold?.();
   const chat = serverChat(server);
   chat.mayRead(true);
@@ -281,7 +297,7 @@ function hearRename(room: GroupRoom, from: string, to: string, uid?: string): vo
   if (from === to || (rename === lastRename && !has(from))) return;
   lastRename = rename;
   crossLoads(room.name);
-  renameMark(room.name, from, to);
+  if (!takenByAnother(room.channels, from, uid)) renameMark(room.name, from, to);
   if (has(from)) applyRename(room, from, to);
   else if (has(to) || uid) {
     if (has(to)) findServerChat(room.name)?.followChannel();
@@ -394,7 +410,8 @@ async function loadRoom(carried: GroupChange[] = [], retry = false): Promise<voi
     if (load.crossed) return load.slow ? undefined : loadRoom(before ? [] : load.heard.filter((change) => change.what === 'access' || joinsMe(change)));
     roomLanded = ask;
     if (!newerMissed()) roomAgain.stop();
-    const { room: replayed, asks } = replayChanges(got, load.heard, store.get(meAtom) ?? null);
+    const { room: replayed, asks } = replayChanges(got, load.heard, store.get(meAtom) ?? null, early);
+    if (before?.name === server) for (const c of before.channels ?? []) if (takenByAnother(replayed.channels, c.name, c.uid)) dropMark(server, c.name);
     const room = withOwnMarks(replayed, askedAt);
     rosterAsk++;
     store.set(rosterMoreAtom, 'idle');
@@ -599,10 +616,17 @@ function hearEarly(change: GroupChange): void {
 }
 
 function apply(change: GroupChange): void {
+  if (waitsForName(store.get(roomAtom)?.channels, change, early)) return;
+  const freed = takeFreed(change, early);
+  applyNow(change);
+  for (const made of freed) apply(made);
+}
+
+function applyNow(change: GroupChange): void {
   for (const load of loads) load.heard.push(change);
   for (const heard of [...memberAsks, ...edits]) heard.push(change);
-  if (change.what === 'unchannel') dropMark(open, change.channel);
   const room = store.get(roomAtom);
+  if (change.what === 'unchannel' && !takenByAnother(room?.channels, change.channel, change.uid)) dropMark(open, change.channel);
   if (!room) return hearEarly(change);
   if (change.what === 'channel_renamed') return hearRename(room, change.channel, change.name, change.uid);
   const me = store.get(meAtom) ?? null;

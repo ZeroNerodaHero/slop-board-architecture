@@ -31,6 +31,26 @@ export function takenByAnother(channels: Channel[] | undefined, name: string, ui
   return !!uid && !!held && held !== uid;
 }
 
+export interface EarlyChannel {
+  made: Extract<GroupChange, { what: 'channel' }>;
+  behind: string;
+}
+
+export function waitsForName(channels: Channel[] | undefined, change: GroupChange, early: EarlyChannel[]): boolean {
+  if (change.what !== 'channel' || !takenByAnother(channels, change.channel.name, change.channel.uid)) return false;
+  const behind = channels?.find((c) => c.name === change.channel.name)?.uid;
+  if (behind) early.push({ made: change, behind });
+  return true;
+}
+
+export function takeFreed(change: GroupChange, early: EarlyChannel[]): GroupChange[] {
+  if ((change.what !== 'unchannel' && change.what !== 'channel_renamed') || !change.uid) return [];
+  const { uid } = change;
+  const waiting = early.splice(0).filter(({ made }) => made.channel.uid !== uid);
+  early.push(...waiting.filter(({ behind }) => behind !== uid));
+  return waiting.filter(({ behind }) => behind === uid).map(({ made }) => made);
+}
+
 export function withAbout(room: GroupRoom, channel: string, about: string): GroupRoom {
   const channels = room.channels ?? [];
   if (!channels.some((c) => c.name === channel && c.about !== about)) return room;
@@ -234,11 +254,14 @@ export function mustAsk(room: GroupRoom, change: GroupChange, me: Me): 'room' | 
   }
 }
 
-export function replayChanges(answer: GroupRoom, heard: GroupChange[], me: Me): { room: GroupRoom; asks: Set<'room' | 'roster'> } {
+export function replayChanges(answer: GroupRoom, heard: GroupChange[], me: Me, early: EarlyChannel[]): { room: GroupRoom; asks: Set<'room' | 'roster'> } {
   const asks = new Set<'room' | 'roster'>();
   let room = answer;
-  for (const change of heard.slice(heard.findLastIndex((one) => one.what === 'channel_renamed') + 1)) {
+  const left = heard.slice(heard.findLastIndex((one) => one.what === 'channel_renamed') + 1);
+  for (let change = left.shift(); change; change = left.shift()) {
     if (change.what === 'voice' || change.what === 'voice_left' || change.what === 'voice_mute') continue;
+    if (waitsForName(room.channels, change, early)) continue;
+    left.unshift(...takeFreed(change, early));
     const ask = mustAsk(room, change, me);
     if (ask) asks.add(ask);
     room = withGroupChange(room, change, me);
