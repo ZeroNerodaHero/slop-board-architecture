@@ -832,23 +832,78 @@ function escapeAll(s: string): string {
 
 const PUNCT = '\\`*_{}[]()#+-.!~>|<&"\'';
 
-function findClose(s: string, from: number, mark: string): number {
-  let i = from;
-  while (i < s.length) {
-    if (s[i] === '\\') {
-      i += 2;
-      continue;
-    }
-    if (s.startsWith(mark, i)) {
-      if (mark.length === 1 && s.startsWith(mark, i + 1)) {
-        i += 2;
-        continue;
-      }
-      return i;
-    }
-    i += 1;
-  }
-  return -1;
+const DEPTH_MAX = 32;
+const STAR = 42;
+const SLASH = 92;
+const OPEN = 123;
+const CLOSE = 125;
+
+type Spots = Int32Array;
+
+function spots(s: string, step: (i: number, next: Spots) => number): Spots {
+  const out = new Int32Array(s.length + 2).fill(-1);
+  for (let i = s.length - 1; i >= 0; i -= 1) out[i] = step(i, out);
+  return out;
+}
+
+function markSpots(s: string, mark: string): Spots {
+  const first = mark.charCodeAt(0);
+  const single = mark.length === 1;
+  return spots(s, (i, next) => {
+    const c = s.charCodeAt(i);
+    if (c === SLASH) return next[i + 2]!;
+    if (c !== first) return next[i + 1]!;
+    const twice = s.charCodeAt(i + 1) === first;
+    if (single) return twice ? next[i + 2]! : i;
+    return twice ? i : next[i + 1]!;
+  });
+}
+
+function braceSpots(s: string): Spots {
+  return spots(s, (i, next) => {
+    const c = s.charCodeAt(i);
+    if (c === SLASH) return next[i + 2]!;
+    if (c === CLOSE) return i;
+    if (c !== OPEN) return next[i + 1]!;
+    const inner = next[i + 1]!;
+    return inner < 0 ? -1 : next[inner + 1]!;
+  });
+}
+
+function starSpots(s: string, strong: boolean): Spots {
+  const want = strong ? 2 : 1;
+  return spots(s, (i, next) => {
+    const c = s.charCodeAt(i);
+    if (c === SLASH) return next[i + 2]!;
+    if (c !== STAR) return next[i + 1]!;
+    const n = starRun(s, i);
+    if (n === 3) return (i << 2) | 2;
+    if (n === want) return i << 2;
+    const after = next[i + n]!;
+    return after < 0 ? -1 : after ^ 1;
+  });
+}
+
+interface Scan {
+  s: string;
+  links: boolean;
+  depth: number;
+  spots: Map<string, Spots>;
+  word: [number, number];
+}
+
+function spotAt(scan: Scan, i: number, key: string, make: (s: string) => Spots): number {
+  let found = scan.spots.get(key);
+  if (!found) scan.spots.set(key, (found = make(scan.s)));
+  return found[i]!;
+}
+
+function findClose(scan: Scan, from: number, mark: string): number {
+  return spotAt(scan, from, mark, (s) => markSpots(s, mark));
+}
+
+function innerHtml(scan: Scan, from: number, to: number, links = scan.links): string {
+  return inline(scan.s.slice(from, to), links, scan.depth + 1);
 }
 
 const WORD = /[\p{L}\p{N}]/u;
@@ -862,68 +917,64 @@ const MARKS: readonly [string, string][] = [
 
 function starRun(s: string, i: number): number {
   let n = 0;
-  while (s[i + n] === '*') n += 1;
+  while (n < 3 && s.charCodeAt(i + n) === STAR) n += 1;
   return n;
 }
 
-function starClose(s: string, from: number, strong: boolean): [number, boolean] | null {
-  let i = from;
-  let other = false;
-  while (i < s.length) {
-    if (s[i] === '\\') {
-      i += 2;
-      continue;
-    }
-    if (s[i] !== '*') {
-      i += 1;
-      continue;
-    }
-    const n = starRun(s, i);
-    if (n >= 3) return [other ? i + (strong ? 1 : 2) : i, true];
-    if (n === (strong ? 2 : 1)) return [i, !other];
-    other = !other;
-    i += n;
-  }
-  return null;
+function starClose(scan: Scan, from: number, strong: boolean): [number, boolean] | null {
+  const found = spotAt(scan, from, strong ? '**' : '*', (s) => starSpots(s, strong));
+  if (found < 0) return null;
+  const i = found >> 2;
+  const other = (found & 1) !== 0;
+  if (!(found & 2)) return [i, !other];
+  return [other ? i + (strong ? 1 : 2) : i, true];
 }
 
-function starSpan(s: string, i: number, strong: boolean, links: boolean): [string, number, boolean] | null {
-  const len = strong ? 2 : 1;
-  const start = i + len;
-  const hit = starClose(s, start, strong);
-  if (!hit) return null;
-  const inner = s.slice(start, hit[0]);
-  if (!inner || /^\s/u.test(inner) || /\s$/u.test(inner)) return null;
-  const tag = strong ? 'strong' : 'em';
-  return [`<${tag}>${inline(inner, links)}</${tag}>`, hit[0] + len, hit[1]];
+function padded(inner: string): boolean {
+  return !inner || /^\s/u.test(inner) || inner.trimEnd().length < inner.length;
 }
 
-function stars(s: string, i: number, links: boolean): [string, number] | null {
-  const n = starRun(s, i);
-  const order = n >= 3 ? [true, false] : [n === 2];
-  let pick: [string, number, boolean] | null = null;
-  for (const strong of order) {
-    const hit = starSpan(s, i, strong, links);
-    if (hit?.[2]) return [hit[0], hit[1]];
+interface StarSpan {
+  strong: boolean;
+  end: number;
+  even: boolean;
+}
+
+function starSpan(scan: Scan, i: number, strong: boolean): StarSpan | null {
+  const start = i + (strong ? 2 : 1);
+  const hit = starClose(scan, start, strong);
+  if (!hit || padded(scan.s.slice(start, hit[0]))) return null;
+  return { strong, end: hit[0], even: hit[1] };
+}
+
+function stars(scan: Scan, i: number): [string, number] | null {
+  const n = starRun(scan.s, i);
+  let pick: StarSpan | null = null;
+  for (const strong of n === 3 ? [true, false] : [n === 2]) {
+    const hit = starSpan(scan, i, strong);
+    if (hit?.even) {
+      pick = hit;
+      break;
+    }
     pick ??= hit;
   }
-  return pick && [pick[0], pick[1]];
+  if (!pick) return null;
+  const [tag, len] = pick.strong ? ['strong', 2] : ['em', 1];
+  return [`<${tag}>${innerHtml(scan, i + len, pick.end)}</${tag}>`, pick.end + len];
 }
 
-function emphasis(s: string, i: number, links: boolean): [string, number] | null {
-  if (s[i] === '*') return stars(s, i, links);
+function emphasis(scan: Scan, i: number): [string, number] | null {
+  const { s } = scan;
+  if (s[i] === '*') return stars(scan, i);
   for (const [mark, tag] of MARKS) {
     if (!s.startsWith(mark, i)) continue;
-    if (mark.length === 1 && s.startsWith(mark, i + 1)) continue;
     const start = i + mark.length;
     if (mark === '_' && isWord(s[i - 1])) return null;
-    const end = findClose(s, start, mark);
-    if (end < 0) return null;
-    const inner = s.slice(start, end);
-    if (!inner || /^\s/u.test(inner) || /\s$/u.test(inner)) return null;
+    const end = findClose(scan, start, mark);
+    if (end < 0 || padded(s.slice(start, end))) return null;
     const after = end + mark.length;
     if (mark === '_' && isWord(s[after])) return null;
-    return [`<${tag}>${inline(inner, links)}</${tag}>`, after];
+    return [`<${tag}>${innerHtml(scan, start, end)}</${tag}>`, after];
   }
   return null;
 }
@@ -957,56 +1008,61 @@ function sizeHead(s: string): TextSize | null {
   return TEXT_SIZES.find((size) => s.startsWith(`${size}|`)) ?? null;
 }
 
-function braceClose(s: string, from: number): number {
-  let depth = 0;
-  for (let i = from; i < s.length; i += 1) {
-    const c = s[i];
-    if (c === '\\') i += 1;
-    else if (c === '{') depth += 1;
-    else if (c === '}') {
-      if (depth === 0) return i;
-      depth -= 1;
-    }
-  }
-  return -1;
-}
-
-function sized(s: string, i: number, links: boolean): [string, number] | null {
+function sized(scan: Scan, i: number): [string, number] | null {
+  const { s } = scan;
   const size = sizeHead(s.slice(i + 1, i + 5));
   if (!size) return null;
   const start = i + size.length + 2;
-  const end = braceClose(s, start);
-  if (end < 0) return null;
-  const inner = s.slice(start, end);
-  if (!inner.trim()) return null;
-  return [`<span data-size="${size}">${inline(inner, links)}</span>`, end + 1];
+  const end = spotAt(scan, start, '}', braceSpots);
+  if (end < 0 || !s.slice(start, end).trim()) return null;
+  return [`<span data-size="${size}">${innerHtml(scan, start, end)}</span>`, end + 1];
 }
 
-function bracketLink(s: string, i: number, links: boolean): [string, number] | null {
-  const close = findClose(s, i + 1, ']');
+function bracketLink(scan: Scan, i: number): [string, number] | null {
+  const { s } = scan;
+  const close = findClose(scan, i + 1, ']');
   if (close < 0 || s[close + 1] !== '(') return null;
-  const end = s.indexOf(')', close + 1);
+  const end = spotAt(scan, close + 1, ')', () => spots(s, (at, next) => (s[at] === ')' ? at : next[at + 1]!)));
   if (end < 0) return null;
   const target = s.slice(close + 2, end).trim();
-  const label = inline(s.slice(i + 1, close), false);
-  const href = links ? httpUrl(target) : null;
+  const label = innerHtml(scan, i + 1, close, false);
+  const href = scan.links ? httpUrl(target) : null;
   if (!href) return [label, end + 1];
   return [`<a href="${escapeAll(href)}">${label || escapeAll(href)}</a>`, end + 1];
 }
 
-function bareLink(s: string, i: number): [string, number] | null {
-  const rest = s.slice(i);
-  if (!rest.startsWith('https://') && !rest.startsWith('http://')) return null;
-  if (isWord(s[i - 1])) return null;
+function wordEnd(scan: Scan, i: number): number {
+  if (i < scan.word[0]) return scan.word[1];
+  const rest = scan.s.slice(i);
   let end = rest.search(/[\s<>"]/u);
   if (end < 0) end = rest.length;
+  const stop = i + end;
   while (end > 0 && ".,;:!?)'*_~".includes(rest[end - 1] ?? '')) end -= 1;
-  const href = httpUrl(rest.slice(0, end));
-  if (!href) return null;
-  return [`<a href="${escapeAll(href)}">${escapeAll(rest.slice(0, end))}</a>`, i + end];
+  scan.word = [stop, i + end];
+  return i + end;
 }
 
-export function inline(s: string, links = true): string {
+function bareLink(scan: Scan, i: number): [string, number] | null {
+  const { s } = scan;
+  if (!s.startsWith('https://', i) && !s.startsWith('http://', i)) return null;
+  if (isWord(s[i - 1])) return null;
+  const end = wordEnd(scan, i);
+  const words = s.slice(i, end);
+  const href = httpUrl(words);
+  if (!href) return null;
+  return [`<a href="${escapeAll(href)}">${escapeAll(words)}</a>`, end];
+}
+
+function markAt(scan: Scan, i: number, c: string): [string, number] | null {
+  if (c === 'h') return scan.links ? bareLink(scan, i) : null;
+  if (scan.depth >= DEPTH_MAX) return null;
+  if (c === '[') return bracketLink(scan, i);
+  if (c === '{') return sized(scan, i);
+  return c === '*' || c === '_' || c === '~' ? emphasis(scan, i) : null;
+}
+
+export function inline(s: string, links = true, depth = 0): string {
+  const scan: Scan = { s, links, depth, spots: new Map(), word: [0, 0] };
   let out = '';
   let i = 0;
   while (i < s.length) {
@@ -1016,16 +1072,7 @@ export function inline(s: string, links = true): string {
       i += 2;
       continue;
     }
-    const hit =
-      c === '['
-        ? bracketLink(s, i, links)
-        : c === '{'
-          ? sized(s, i, links)
-          : c === '*' || c === '_' || c === '~'
-            ? emphasis(s, i, links)
-            : links && c === 'h'
-              ? bareLink(s, i)
-              : null;
+    const hit = markAt(scan, i, c);
     if (hit) {
       out += hit[0];
       i = hit[1];
