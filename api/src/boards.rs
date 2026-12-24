@@ -3147,7 +3147,7 @@ fn ask_expired() -> ApiError {
 }
 
 async fn stale_ask(s: &AppState, id: Uuid) -> Result<bool, ApiError> {
-    let stale: Option<bool> = sqlx::query_scalar("SELECT status = 'pending' AND created_at <= now() - make_interval(days => $2::int) FROM board_anon_requests WHERE id = $1")
+    let stale: Option<bool> = sqlx::query_scalar(&format!("SELECT r.status = 'pending' AND NOT {} FROM board_anon_requests r WHERE r.id = $1", live_ask_sql("r", "$2")))
         .bind(id)
         .bind(ASK_DAYS as i32)
         .fetch_optional(&s.db)
@@ -3172,9 +3172,18 @@ fn waiting_post_sql(post: &str, ask: &str) -> String {
     format!("({ask}.status = 'pending' OR ({ask}.status = 'declined' AND {post}.to_public_id <> {ask}.to_public_id))")
 }
 
-pub(crate) fn unsettled_ask_sql(ask: &str, days: &str) -> String {
+fn live_ask_sql(ask: &str, days: &str) -> String {
     format!(
-        "({ask}.status = 'pending' AND {ask}.created_at > now() - make_interval(days => {days}::int) AND NOT EXISTS (
+        "({ask}.created_at > now() - make_interval(days => {days}::int) AND COALESCE((
+            SELECT max(sent.created_at) FROM board_anon_request_posts sent WHERE sent.request_id = {ask}.id
+         ) > now() - make_interval(days => {days}::int), true))"
+    )
+}
+
+pub(crate) fn unsettled_ask_sql(ask: &str, days: &str) -> String {
+    let live = live_ask_sql(ask, days);
+    format!(
+        "({ask}.status = 'pending' AND {live} AND NOT EXISTS (
             SELECT 1 FROM follows there JOIN follows back ON back.follower_id = there.followed_id AND back.followed_id = there.follower_id
             WHERE there.follower_id = {ask}.from_user AND there.followed_id = {ask}.to_user AND GREATEST(there.followed_at, back.followed_at) > {ask}.created_at
          ) AND NOT EXISTS (
@@ -3185,11 +3194,12 @@ pub(crate) fn unsettled_ask_sql(ask: &str, days: &str) -> String {
 }
 
 pub(crate) async fn sweep_asks_once(s: &AppState) -> Result<usize, ApiError> {
-    let gone: Vec<Uuid> = sqlx::query_scalar(
+    let live = live_ask_sql("r", "$1");
+    let gone: Vec<Uuid> = sqlx::query_scalar(&format!(
         "DELETE FROM board_anon_requests WHERE id IN (
-            SELECT id FROM board_anon_requests WHERE status = 'pending' AND created_at <= now() - make_interval(days => $1::int) LIMIT $2
+            SELECT r.id FROM board_anon_requests r WHERE r.status = 'pending' AND NOT {live} LIMIT $2
          ) RETURNING id",
-    )
+    ))
     .bind(ASK_DAYS as i32)
     .bind(ASK_SWEEP_BATCH)
     .fetch_all(&s.db)
@@ -3200,7 +3210,7 @@ pub(crate) async fn sweep_asks_once(s: &AppState) -> Result<usize, ApiError> {
     let posts = sqlx::query(&format!(
         "DELETE FROM board_anon_request_posts WHERE id IN (
             SELECT p.id FROM board_anon_request_posts p JOIN board_anon_requests r ON r.id = p.request_id
-            WHERE p.created_at <= now() - make_interval(days => $1::int) AND {} LIMIT $2
+            WHERE p.created_at <= now() - make_interval(days => $1::int) AND {} AND (r.status <> 'pending' OR {live}) LIMIT $2
          )",
         waiting_post_sql("p", "r")
     ))
@@ -3296,12 +3306,47 @@ async fn hold_asker(tx: &mut sqlx::PgConnection, ask: Uuid) -> Result<(), sqlx::
     .map(|_| ())
 }
 
-async fn send_ask(db: &sqlx::PgPool, ask: &NewAsk<'_>) -> Result<(Uuid, bool), ApiError> {
+async fn show_again(tx: &mut sqlx::PgConnection, request: Uuid) -> Result<bool, sqlx::Error> {
+    let hidden: Option<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT r.id FROM board_anon_requests r
+         WHERE r.id = $1 AND r.status = 'pending' AND NOT {}
+           AND NOT EXISTS (
+             SELECT 1 FROM follows there JOIN follows back ON back.follower_id = there.followed_id AND back.followed_id = there.follower_id
+             WHERE there.follower_id = r.from_user AND there.followed_id = r.to_user
+           )
+           AND NOT EXISTS (SELECT 1 FROM board_anon_requests o WHERE o.from_user = r.from_user AND o.to_user = r.to_user AND {})
+         FOR UPDATE OF r",
+        unsettled_ask_sql("r", "$2"),
+        unsettled_ask_sql("o", "$2")
+    ))
+    .bind(request)
+    .bind(ASK_DAYS as i32)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(hidden) = hidden else { return Ok(false) };
+    keep_own_post(tx, hidden).await?;
+    sqlx::query("UPDATE board_anon_requests SET created_at = now() WHERE id = $1").bind(hidden).execute(tx).await?;
+    Ok(true)
+}
+
+async fn keep_own_post(tx: &mut sqlx::PgConnection, request: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO board_anon_request_posts (id, request_id, thread_id, to_public_id, created_at)
+         SELECT id, id, thread_id, to_public_id, created_at FROM board_anon_requests r
+         WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM board_anon_request_posts p WHERE p.request_id = r.id)",
+    )
+    .bind(request)
+    .execute(tx)
+    .await
+    .map(|_| ())
+}
+
+async fn send_ask(db: &sqlx::PgPool, ask: &NewAsk<'_>) -> Result<(Uuid, Option<Uuid>), ApiError> {
     let mut tx = db.begin().await?;
     sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(ask.from).execute(&mut *tx).await?;
     let waiting = waiting_post_sql("p", "r");
-    let same_post: Option<Uuid> = sqlx::query_scalar(&format!(
-        "SELECT COALESCE(p.id, r.id) FROM board_anon_requests r
+    let same_post: Option<(Uuid, Uuid)> = sqlx::query_as(&format!(
+        "SELECT COALESCE(p.id, r.id), r.id FROM board_anon_requests r
          LEFT JOIN board_anon_request_posts p ON p.request_id = r.id
          WHERE r.from_hash = $1 AND COALESCE(p.to_public_id, r.to_public_id) = $2 AND COALESCE(p.created_at, r.created_at) > now() - make_interval(days => $3::int)
            AND {waiting}
@@ -3312,8 +3357,10 @@ async fn send_ask(db: &sqlx::PgPool, ask: &NewAsk<'_>) -> Result<(Uuid, bool), A
     .bind(ASK_DAYS as i32)
     .fetch_optional(&mut *tx)
     .await?;
-    if let Some(id) = same_post {
-        return Ok((id, true));
+    if let Some((id, request)) = same_post {
+        let shown = show_again(&mut tx, request).await?;
+        tx.commit().await?;
+        return Ok((id, shown.then_some(request)));
     }
     sqlx::query(&format!("DELETE FROM board_anon_request_posts p USING board_anon_requests r WHERE r.id = p.request_id AND r.from_hash = $1 AND p.to_public_id = $2 AND {waiting}"))
         .bind(ask.from_hash)
@@ -3334,16 +3381,23 @@ async fn send_ask(db: &sqlx::PgPool, ask: &NewAsk<'_>) -> Result<(Uuid, bool), A
     .bind(ask.post)
     .fetch_optional(&mut *tx)
     .await?;
+    sqlx::query(
+        "UPDATE board_anon_requests r SET thread_id = f.thread_id, to_public_id = f.to_public_id
+         FROM (SELECT DISTINCT ON (request_id) request_id, thread_id, to_public_id FROM board_anon_request_posts
+               WHERE created_at > now() - make_interval(days => $4::int)
+                 AND request_id IN (SELECT id FROM board_anon_requests WHERE from_hash = $1 AND to_public_id = $2 AND status = 'pending')
+               ORDER BY request_id, created_at, id) f
+         WHERE r.id = f.request_id AND r.status = 'pending' AND r.id IS DISTINCT FROM $3",
+    )
+    .bind(ask.from_hash)
+    .bind(ask.post)
+    .bind(open)
+    .bind(ASK_DAYS as i32)
+    .execute(&mut *tx)
+    .await?;
     let id = match open {
         Some(open) => {
-            sqlx::query(
-                "INSERT INTO board_anon_request_posts (id, request_id, thread_id, to_public_id, created_at)
-                 SELECT id, id, thread_id, to_public_id, created_at FROM board_anon_requests r
-                 WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM board_anon_request_posts p WHERE p.request_id = r.id)",
-            )
-            .bind(open)
-            .execute(&mut *tx)
-            .await?;
+            keep_own_post(&mut tx, open).await?;
             let id = sqlx::query_scalar("INSERT INTO board_anon_request_posts (request_id, thread_id, to_public_id) VALUES ($1, $2, $3) RETURNING id")
                 .bind(open)
                 .bind(ask.thread)
@@ -3367,7 +3421,7 @@ async fn send_ask(db: &sqlx::PgPool, ask: &NewAsk<'_>) -> Result<(Uuid, bool), A
         .map_err(|e| if unique_violation(&e) { coded(StatusCode::CONFLICT, "already asked", "already_asked") } else { e.into() })?,
     };
     tx.commit().await?;
-    Ok((id, open.is_some()))
+    Ok((id, open.is_none().then_some(id)))
 }
 
 async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, post_id)): Path<(String, String, i64)>, Me(me): Me) -> Result<Response, ApiError> {
@@ -3384,9 +3438,13 @@ async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, 
         return Err(coded(StatusCode::BAD_REQUEST, "that is you", "ask_self"));
     }
     banned(&s, poster.account, &poster.hash, &ip).await?;
-    let stale: Vec<Uuid> = sqlx::query_scalar(
-        "DELETE FROM board_anon_requests WHERE to_public_id = $1 AND from_hash = $2 AND status = 'pending' AND created_at <= now() - make_interval(days => $3::int) RETURNING id",
-    )
+    let stale: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "DELETE FROM board_anon_requests r
+         WHERE r.from_hash = $2 AND r.status = 'pending' AND NOT {}
+           AND (r.to_public_id = $1 OR EXISTS (SELECT 1 FROM board_anon_request_posts p WHERE p.request_id = r.id AND p.to_public_id = $1))
+         RETURNING r.id",
+        live_ask_sql("r", "$3")
+    ))
     .bind(post_id)
     .bind(&poster.hash)
     .bind(ASK_DAYS as i32)
@@ -3398,9 +3456,10 @@ async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, 
     auth::limit(&s, &format!("rl:board:ask:who:{}", hex_of(&poster.hash)), 3600, 10, "slow down").await?;
     auth::limit(&s, &format!("rl:board:ask:ip:{}", crate::ratelimit::counted_as(&ip)), 3600, 15, "slow down").await?;
     let sent = NewAsk { thread: found.id, post: post_id, from_hash: &poster.hash, from: account.id, to_hash: &to_hash, to: to_user };
-    let (id, merged) = send_ask(&s.db, &sent).await?;
-    if let (Some(to), false) = (to_user, merged) {
-        crate::notify::friend_asked(&s, to, id, account.id).await;
+    let (id, ring) = send_ask(&s.db, &sent).await?;
+    if let (Some(to), Some(request)) = (to_user, ring) {
+        crate::notify::friend_ask_done(&s, request).await;
+        crate::notify::friend_asked(&s, to, request, account.id).await;
     }
     Ok(private_json(StatusCode::CREATED, json!({ "id": id }), poster.set_cookie))
 }
@@ -3414,13 +3473,14 @@ async fn anon_requests(State(s): State<AppState>, headers: HeaderMap, Me(me): Me
     type AskRow = (Uuid, String, String, i64, String, bool, Option<Uuid>, DateTime<Utc>, Option<String>, Option<i64>, Option<bool>, i64);
     let incoming = |ask: &str| format!("COALESCE(CASE WHEN {ask}.to_user IS NULL THEN {ask}.to_hash = ANY($1) ELSE {ask}.to_user = $2 END, false)");
     let (mine, theirs, open, other_open) = (incoming("r"), incoming("o"), unsettled_ask_sql("r", "$3"), unsettled_ask_sql("o", "$3"));
-    let waiting = waiting_post_sql("p", "r");
+    let (waiting, live) = (waiting_post_sql("p", "r"), live_ask_sql("r", "$3"));
     let rows: Vec<AskRow> = sqlx::query_as(&format!(
         "SELECT COALESCE(p.id, r.id), b.slug, t.slug, COALESCE(p.to_public_id, r.to_public_id),
                 CASE WHEN {waiting} THEN 'pending' ELSE r.status END,
                 {mine}, c.id, COALESCE(p.created_at, r.created_at),
                 fu.name, (EXTRACT(EPOCH FROM fu.avatar_at))::bigint, fu.password_hash IS NOT NULL,
-                (EXTRACT(EPOCH FROM COALESCE(p.created_at, r.created_at) + make_interval(days => $3::int)) * 1000)::bigint
+                (EXTRACT(EPOCH FROM CASE WHEN {mine} THEN LEAST(r.created_at, (SELECT max(sent.created_at) FROM board_anon_request_posts sent WHERE sent.request_id = r.id))
+                  ELSE COALESCE(p.created_at, r.created_at) END + make_interval(days => $3::int)) * 1000)::bigint
          FROM board_anon_requests r
          LEFT JOIN board_anon_request_posts p ON p.request_id = r.id AND NOT {mine}
               AND (NOT {waiting} OR p.created_at > now() - make_interval(days => $3::int))
@@ -3429,7 +3489,7 @@ async fn anon_requests(State(s): State<AppState>, headers: HeaderMap, Me(me): Me
          LEFT JOIN board_anon_chats c ON c.request_id = r.id
          LEFT JOIN users fu ON fu.id = r.from_user
          WHERE (r.from_hash = ANY($1) OR (r.to_user IS NULL AND r.to_hash = ANY($1)) OR ($2::uuid IS NOT NULL AND (r.from_user = $2 OR r.to_user = $2)))
-           AND (r.status <> 'pending' OR r.created_at > now() - make_interval(days => $3::int))
+           AND (r.status <> 'pending' OR {live})
            AND (r.status <> 'pending' OR NOT {mine} OR ({open} AND NOT EXISTS (
              SELECT 1 FROM board_anon_requests o
              WHERE o.from_hash = r.from_hash AND o.id <> r.id AND {theirs} AND {other_open}
@@ -3479,11 +3539,12 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     let both: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE").bind([me.id, from_user]).fetch_all(&mut *tx).await?;
     let from = both.into_iter().find(|(id, _)| *id == from_user).map(|(id, name)| Account { id, name });
     let Some(from) = from else { return Err(coded(StatusCode::CONFLICT, "they have no account", "no_account")) };
-    let taken: Option<(Vec<u8>, Vec<u8>, Option<Uuid>)> = sqlx::query_as(
-        "UPDATE board_anon_requests SET status = 'accepted', to_user = $3
-         WHERE id = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $2::int) AND (to_user IS NULL OR to_user = $3)
-         RETURNING from_hash, to_hash, to_user",
-    )
+    let taken: Option<(Vec<u8>, Vec<u8>, Option<Uuid>)> = sqlx::query_as(&format!(
+        "UPDATE board_anon_requests r SET status = 'accepted', to_user = $3
+         WHERE r.id = $1 AND r.status = 'pending' AND {} AND (r.to_user IS NULL OR r.to_user = $3)
+         RETURNING r.from_hash, r.to_hash, r.to_user",
+        live_ask_sql("r", "$2")
+    ))
     .bind(id)
     .bind(ASK_DAYS as i32)
     .bind(me.id)
@@ -3523,11 +3584,12 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
 }
 
 async fn settle_rest(tx: &mut sqlx::PgConnection, from_hash: &[u8], hashes: &[Vec<u8>], me: Option<Uuid>) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar(
-        "UPDATE board_anon_requests SET status = 'accepted', to_user = COALESCE(to_user, $3)
-         WHERE from_hash = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $4::int) AND ((to_user IS NULL AND to_hash = ANY($2)) OR ($3::uuid IS NOT NULL AND to_user = $3))
-         RETURNING id",
-    )
+    sqlx::query_scalar(&format!(
+        "UPDATE board_anon_requests r SET status = 'accepted', to_user = COALESCE(r.to_user, $3)
+         WHERE r.from_hash = $1 AND r.status = 'pending' AND {} AND ((r.to_user IS NULL AND r.to_hash = ANY($2)) OR ($3::uuid IS NOT NULL AND r.to_user = $3))
+         RETURNING r.id",
+        live_ask_sql("r", "$4")
+    ))
     .bind(from_hash)
     .bind(hashes)
     .bind(me)
@@ -3537,11 +3599,12 @@ async fn settle_rest(tx: &mut sqlx::PgConnection, from_hash: &[u8], hashes: &[Ve
 }
 
 async fn fold_rest(tx: &mut sqlx::PgConnection, declined: Uuid, from_hash: &[u8], hashes: &[Vec<u8>], me: Option<Uuid>) -> Result<Vec<Uuid>, sqlx::Error> {
-    let rest: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM board_anon_requests
-         WHERE from_hash = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $4::int) AND ((to_user IS NULL AND to_hash = ANY($2)) OR ($3::uuid IS NOT NULL AND to_user = $3))
-         ORDER BY id FOR UPDATE",
-    )
+    let rest: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT r.id FROM board_anon_requests r
+         WHERE r.from_hash = $1 AND r.status = 'pending' AND {} AND ((r.to_user IS NULL AND r.to_hash = ANY($2)) OR ($3::uuid IS NOT NULL AND r.to_user = $3))
+         ORDER BY r.id FOR UPDATE",
+        live_ask_sql("r", "$4")
+    ))
     .bind(from_hash)
     .bind(hashes)
     .bind(me)
@@ -3582,11 +3645,12 @@ async fn anon_decline(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     .bind(ASK_DAYS as i32)
     .execute(&mut *tx)
     .await?;
-    let declined: Option<(Vec<u8>, Option<Uuid>)> = sqlx::query_as(
-        "UPDATE board_anon_requests SET status = 'declined'
-         WHERE id = $1 AND status = 'pending' AND created_at > now() - make_interval(days => $4::int) AND ((to_user IS NULL AND to_hash = ANY($2)) OR ($3::uuid IS NOT NULL AND to_user = $3))
-         RETURNING from_hash, from_user",
-    )
+    let declined: Option<(Vec<u8>, Option<Uuid>)> = sqlx::query_as(&format!(
+        "UPDATE board_anon_requests r SET status = 'declined'
+         WHERE r.id = $1 AND r.status = 'pending' AND {} AND ((r.to_user IS NULL AND r.to_hash = ANY($2)) OR ($3::uuid IS NOT NULL AND r.to_user = $3))
+         RETURNING r.from_hash, r.from_user",
+        live_ask_sql("r", "$4")
+    ))
     .bind(id)
     .bind(&hashes)
     .bind(me)
@@ -3631,7 +3695,10 @@ async fn anon_cancel(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     .await?;
     if let Some(request) = merged {
         sqlx::query(
-            "UPDATE board_anon_requests r SET thread_id = f.thread_id, to_public_id = f.to_public_id, created_at = f.newest
+            "UPDATE board_anon_requests r SET thread_id = f.thread_id, to_public_id = f.to_public_id, created_at = GREATEST(f.newest, (
+               SELECT max(opened.created_at) FROM board_anon_requests met JOIN board_anon_chats opened ON opened.request_id = met.id
+               WHERE met.status = 'accepted' AND met.from_user = r.to_user AND met.to_user = r.from_user AND opened.created_at <= r.created_at
+             ))
              FROM (SELECT thread_id, to_public_id, max(created_at) OVER () AS newest FROM board_anon_request_posts
                    WHERE request_id = $1 AND created_at > now() - make_interval(days => $2::int) ORDER BY created_at, id LIMIT 1) f
              WHERE r.id = $1 AND r.status = 'pending'",
@@ -3641,16 +3708,18 @@ async fn anon_cancel(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
         .execute(&mut *tx)
         .await?;
     }
-    let gone: Option<Uuid> = sqlx::query_scalar(
+    let gone: Option<Uuid> = sqlx::query_scalar(&format!(
         "DELETE FROM board_anon_requests r
-         WHERE r.id = $1 AND r.status = 'pending' AND r.created_at > now() - make_interval(days => $4::int) AND (r.from_hash = ANY($2) OR ($3::uuid IS NOT NULL AND r.from_user = $3))
+         WHERE r.id = $1 AND r.status = 'pending' AND r.created_at > now() - make_interval(days => $4::int) AND ($5 OR {}) AND (r.from_hash = ANY($2) OR ($3::uuid IS NOT NULL AND r.from_user = $3))
            AND NOT EXISTS (SELECT 1 FROM board_anon_request_posts p WHERE p.request_id = r.id AND p.created_at > now() - make_interval(days => $4::int))
          RETURNING r.id",
-    )
+        live_ask_sql("r", "$4")
+    ))
     .bind(merged.unwrap_or(id))
     .bind(&hashes)
     .bind(me)
     .bind(ASK_DAYS as i32)
+    .bind(merged.is_some())
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -6283,6 +6352,222 @@ mod tests {
         let again = room.ask_as(&room.target, later).await;
         assert_eq!(crate::notify::requests_shown(&room.s.db, room.asker.id).await[0], ("friend_ask".to_owned(), again.to_string()), "a new request after unfriending rings again");
         room.gone().await;
+    }
+
+    impl AskRoom {
+        async fn posts_by_asker(&self) -> [i64; 3] {
+            let hash = poster_from(&HeaderMap::new(), Some(&self.asker), false).unwrap().unwrap().hash;
+            [self.post(&hash, Some(self.asker.id)).await, self.post(&hash, Some(self.asker.id)).await, self.post(&hash, Some(self.asker.id)).await]
+        }
+
+        async fn accept_first(&self) {
+            let id = self.ask(self.posts[0]).await;
+            self.accept(id).await;
+        }
+
+        async fn unfriend(&self) {
+            sqlx::query("DELETE FROM follows WHERE follower_id = ANY($1) AND followed_id = ANY($1)").bind([self.asker.id, self.target.id]).execute(&self.s.db).await.unwrap();
+        }
+
+        async fn age_post(&self, id: Uuid, days: i32) {
+            let aged = sqlx::query("UPDATE board_anon_request_posts SET created_at = now() - make_interval(days => $2) WHERE id = $1").bind(id).bind(days).execute(&self.s.db).await.unwrap();
+            assert_eq!(aged.rows_affected(), 1);
+        }
+
+        async fn reached(&self) -> (Vec<String>, Vec<String>) {
+            let list = incoming(&self.s, HeaderMap::new(), Some(&self.asker)).await.iter().filter(|r| r["status"] == "pending").map(|r| r["id"].as_str().unwrap().to_owned()).collect();
+            let bell = crate::notify::requests_shown(&self.s.db, self.asker.id).await.into_iter().filter(|(kind, _)| kind == "friend_ask").map(|(_, id)| id).collect();
+            (list, bell)
+        }
+    }
+
+    fn both(id: Uuid) -> (Vec<String>, Vec<String>) {
+        (vec![id.to_string()], vec![id.to_string()])
+    }
+
+    fn neither() -> (Vec<String>, Vec<String>) {
+        (vec![], vec![])
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_asking_the_same_post_again_after_unfriending_reaches_them() {
+        let _alone = SWEEPING.lock().await;
+        let room = AskRoom::new("aga").await;
+        let [theirs, ..] = room.posts_by_asker().await;
+        let first = room.ask_as(&room.target, theirs).await;
+        room.accept_first().await;
+        let since = room.last_event().await;
+        let before = room.listed_by(&room.target).await;
+        assert_eq!(room.ask_as(&room.target, theirs).await, first);
+        assert_eq!(room.reached().await, neither(), "still friends");
+        room.unfriend().await;
+        assert_eq!(room.reached().await, neither());
+        assert!(room.heard(&room.asker, &since).await.is_empty());
+
+        for _ in 0..3 {
+            assert_eq!(room.ask_as(&room.target, theirs).await, first);
+            assert_eq!(room.reached().await, both(first));
+            let heard = room.heard(&room.asker, &since).await;
+            assert!(heard.len() == 1 && heard[0].0 == "friend_ask", "rings once: {heard:?}");
+            assert_eq!(room.listed_by(&room.target).await, before, "their own list does not change");
+        }
+        let got = incoming(&room.s, HeaderMap::new(), Some(&room.asker)).await;
+        assert!(got.iter().any(|r| r["id"] == json!(first.to_string()) && r["expiresAt"] == before[0]["expiresAt"]), "both see the same end");
+
+        room.age_post(first, 8).await;
+        assert!(room.listed_by(&room.target).await.is_empty());
+        assert_eq!(room.reached().await, neither(), "it ends seven days after it was sent");
+        for act in ["accept", "decline"] {
+            assert_eq!(room.refused(act, first).await.0, StatusCode::GONE, "{act}");
+        }
+        let late = anon_cancel(State(room.s.clone()), HeaderMap::new(), Path(first), Me(Some(room.target.clone()))).await.unwrap_err();
+        assert_eq!(late.status(), StatusCode::GONE);
+        while sweep_asks_once(&room.s).await.unwrap() > 0 {}
+        assert!(room.listed_by(&room.target).await.is_empty() && room.reached().await == neither());
+        assert_eq!(room.heard(&room.asker, &since).await.last().unwrap().0, "removed");
+        let anew = room.ask_as(&room.target, theirs).await;
+        assert_ne!(anew, first, "an expired request starts over");
+        assert_eq!(room.reached().await, both(anew));
+        room.gone().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_request_that_reached_them_again_can_be_answered_and_cancelled() {
+        for end in ["accept", "decline", "cancel"] {
+            let room = AskRoom::new(&format!("ag{}", &end[..2])).await;
+            let [one, two, three] = room.posts_by_asker().await;
+            let first = room.ask_as(&room.target, one).await;
+            let second = room.ask_as(&room.target, two).await;
+            for (id, days) in [(first, 3), (second, 2)] {
+                room.age_post(id, days).await;
+            }
+            sqlx::query("UPDATE board_anon_requests SET created_at = now() - interval '2 days' WHERE id = $1").bind(first).execute(&room.s.db).await.unwrap();
+            room.accept_first().await;
+            room.unfriend().await;
+            let before = room.listed_by(&room.target).await;
+            assert_eq!(room.ask_as(&room.target, one).await, first);
+            assert_eq!(room.ask_as(&room.target, two).await, second);
+            assert_eq!(room.listed_by(&room.target).await, before);
+            assert_eq!(room.reached().await, both(first));
+            let since = room.last_event().await;
+            match end {
+                "accept" => {
+                    anon_accept(State(room.s.clone()), HeaderMap::new(), Path(first), Me(Some(room.asker.clone()))).await.unwrap();
+                    assert!(crate::follows::friends(&room.s.db, room.asker.id, room.target.id).await.unwrap());
+                }
+                "decline" => {
+                    anon_decline(State(room.s.clone()), HeaderMap::new(), Path(first), Me(Some(room.asker.clone()))).await.unwrap();
+                    let since = room.last_event().await;
+                    assert_eq!(room.ask_as(&room.target, two).await, second);
+                    assert!(room.heard(&room.asker, &since).await.is_empty(), "a declined request stays declined");
+                }
+                _ => {
+                    let cancel = |id: Uuid| anon_cancel(State(room.s.clone()), HeaderMap::new(), Path(id), Me(Some(room.target.clone())));
+                    let third = room.ask_as(&room.target, three).await;
+                    cancel(third).await.unwrap();
+                    cancel(second).await.unwrap();
+                    assert_eq!(room.reached().await, both(first), "the post asked again still stands");
+                    assert!(room.heard(&room.asker, &since).await.is_empty());
+                    cancel(first).await.unwrap();
+                    assert_eq!(room.heard(&room.asker, &since).await.iter().map(|(kind, _)| kind.as_str()).collect::<Vec<_>>(), ["removed"]);
+                }
+            }
+            assert_eq!(room.reached().await, neither());
+            room.gone().await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_asking_an_old_post_again_adds_nothing_to_an_open_request() {
+        let room = AskRoom::new("ago").await;
+        let [one, two, _] = room.posts_by_asker().await;
+        let first = room.ask_as(&room.target, one).await;
+        room.accept_first().await;
+        room.unfriend().await;
+        let open = room.ask_as(&room.target, two).await;
+        assert_eq!(room.reached().await, both(open));
+        let since = room.last_event().await;
+        assert_eq!(room.ask_as(&room.target, one).await, first);
+        assert_eq!(room.reached().await, both(open));
+        assert!(room.heard(&room.asker, &since).await.is_empty());
+        room.gone().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_asking_a_post_again_after_its_seven_days_always_works() {
+        for (tag, unfriended, open_first) in [("agh", true, false), ("agj", true, true), ("agu", false, false)] {
+            let room = AskRoom::new(tag).await;
+            let [one, two, three] = room.posts_by_asker().await;
+            let first = room.ask_as(&room.target, one).await;
+            let second = room.ask_as(&room.target, two).await;
+            if unfriended {
+                room.accept_first().await;
+                room.unfriend().await;
+            }
+            room.age_post(first, 8).await;
+            let open = if open_first { Some(room.ask_as(&room.target, three).await) } else { None };
+            let again = room.ask_as(&room.target, one).await;
+            assert!(again != first && again != second);
+            assert_eq!(room.reached().await, both(open.unwrap_or(if unfriended { again } else { first })), "{tag}");
+            let mut sent: Vec<i64> = room.listed_by(&room.target).await.iter().map(|r| r["postId"].as_i64().unwrap()).collect();
+            sent.sort();
+            assert_eq!(sent, if open_first { vec![one, two, three] } else { vec![one, two] });
+            for id in open.into_iter().chain([second, again]) {
+                let done = anon_cancel(State(room.s.clone()), HeaderMap::new(), Path(id), Me(Some(room.target.clone()))).await.unwrap();
+                assert_eq!(done.status(), StatusCode::NO_CONTENT, "{tag}");
+            }
+            assert!(room.listed_by(&room.target).await.is_empty() && room.reached().await == neither());
+            room.gone().await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_following_back_keeps_the_bell_and_its_number_the_same() {
+        following_back([("bka", false, false), ("bkc", false, true)]).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_an_asker_who_follows_last_keeps_the_bell_and_its_number_the_same() {
+        following_back([("bkb", true, false), ("bkd", true, true)]).await;
+    }
+
+    async fn following_back(cases: [(&str, bool, bool); 2]) {
+        for (tag, asker_last, crossed) in cases {
+            let room = AskRoom::new(tag).await;
+            let since = room.last_event().await;
+            room.ask(room.posts[0]).await;
+            if crossed {
+                room.ask_as(&room.target, room.posts_by_asker().await[0]).await;
+            }
+            let (one, other) = if asker_last { (&room.target, &room.asker) } else { (&room.asker, &room.target) };
+            let mut apart = Vec::new();
+            for step in 0..3 {
+                match step {
+                    1 => room.follow(one, other).await,
+                    2 => room.follow(other, one).await,
+                    _ => {}
+                }
+                for who in [&room.asker, &room.target] {
+                    let mut live = std::collections::BTreeSet::new();
+                    for (kind, id) in room.heard(who, &since).await {
+                        if kind == "removed" { live.remove(&id) } else { live.insert(id) };
+                    }
+                    let listed: std::collections::BTreeSet<i64> = crate::notify::ids_shown(&room.s.db, who.id).await.into_iter().collect();
+                    if live != listed {
+                        apart.push((step, who.name.clone(), live, listed));
+                    }
+                }
+            }
+            assert!(apart.is_empty(), "{tag}: {apart:?}");
+            assert_eq!(room.rows().await, 1, "the request itself stays");
+            room.gone().await;
+        }
     }
 
     #[tokio::test]
