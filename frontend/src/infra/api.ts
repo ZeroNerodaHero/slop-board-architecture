@@ -589,6 +589,7 @@ export interface ClientError {
 export interface RequestOptions {
   report?: boolean;
   timeoutMs?: number;
+  untilSilent?: boolean;
   cache?: RequestCache;
   signal?: AbortSignal;
   headers?: Record<string, string>;
@@ -609,8 +610,8 @@ export interface DraftTurn {
 }
 
 const LINES_WAIT_MS = 30_000;
-const AGAIN_WAIT_MS = 30_000;
-const askedAgain = (again: boolean): RequestOptions => (again ? { report: false, timeoutMs: AGAIN_WAIT_MS, cache: 'no-store' } : {});
+export const quietly = (again: boolean): RequestOptions => (again ? { report: false, untilSilent: true } : {});
+const askedAgain = (again: boolean): RequestOptions => (again ? { ...quietly(true), cache: 'no-store' } : {});
 const TIMED_OUT = ['TimeoutError', 'AbortError'];
 
 export interface LinesWait {
@@ -667,6 +668,7 @@ function tellingEdits<T>(method: string, path: string, answer: Promise<T>): Prom
 }
 
 export async function request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+  if (options.untilSilent) return linesInTime((wait) => request<T>(method, path, body, { ...options, ...wait, untilSilent: false }));
   const raw = body instanceof Blob;
   const asked = Date.now();
   const res = fetch(path, {
@@ -868,7 +870,7 @@ export const api = {
       tag = res.headers.get('x-lines-tag');
     };
     const pages = await linesInTime(
-      (wait) => request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages${query}`, undefined, { ...wait, report: !again, answered }),
+      (wait) => request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages${query}`, undefined, { ...wait, report: !again, cache: again ? 'no-store' : undefined, answered }),
       wanted
     );
     return seen && same ? seen : { pages, tag };
@@ -973,7 +975,7 @@ export const api = {
   siteJannies: () => request<Janny[]>('GET', '/api/jannies'),
   addSiteJanny: (who: string) => request<null>('POST', '/api/jannies', { name: who }),
   removeSiteJanny: (who: string) => request<null>('DELETE', `/api/jannies/${encodeURIComponent(who)}`),
-  user: (name: string, timeoutMs?: number, again = false) => request<UserCard>('GET', `/api/users/${name}`, undefined, { timeoutMs, report: !again }),
+  user: (name: string, again = false) => request<UserCard>('GET', `/api/users/${name}`, undefined, quietly(again)),
   following: (again = false, timeoutMs?: number) => request<Followed[]>('GET', '/api/following', undefined, { report: !again, timeoutMs }),
   follow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/follow`),
   unfollow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/unfollow`),
@@ -1047,13 +1049,13 @@ export const api = {
   searchDm: (name: string, q: string) =>
     linesInTime((wait) => request<{ lines: DmLine[] }>('GET', `/api/dm/${encodeURIComponent(name)}/search?q=${encodeURIComponent(q)}`, undefined, wait)),
   notifications: (timeoutMs?: number, again = false) =>
-    request<{ settings: NotifySettings; items: Notification[] }>('GET', '/api/notifications', undefined, { timeoutMs, report: !again }),
+    request<{ settings: NotifySettings; items: Notification[] }>('GET', '/api/notifications', undefined, { timeoutMs, ...quietly(again) }),
   readNotifications: (id: number) => request<null>('PUT', '/api/notifications/read', { id }),
   dismissNotification: (id: number) => request<null>('DELETE', `/api/notifications/${id}`),
   saveNotifySettings: (settings: NotifySettings, timeoutMs?: number) => request<NotifySettings>('PUT', '/api/notifications/settings', settings, { timeoutMs }),
   saveBio: (name: string, bio: string) => request<{ name: string; bio: string }>('PUT', `/api/users/${name}`, { bio }),
-  aboutBlocks: (name: string, timeoutMs?: number, again = false) =>
-    request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`, undefined, { timeoutMs, report: !again }).then(withCols),
+  aboutBlocks: (name: string, again = false, timeoutMs?: number) =>
+    request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`, undefined, { timeoutMs, ...quietly(again) }).then(withCols),
   aboutDraft: (name: string, timeoutMs?: number) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/draft`, undefined, { timeoutMs }).then(withCols),
   saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols: number | undefined, turn: DraftTurn, options: RequestOptions = {}) =>
     request<AboutPage>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }), ...turn }, options).then(withCols),
@@ -1069,7 +1071,7 @@ export const api = {
     uploadWithProgress<{ id: number; type: string; src: string }>('PUT', `/api/users/${encodeURIComponent(name)}/about-file?type=${type}`, file, onProgress),
   saveAvatar: (name: string, jpeg: Blob, onProgress?: Progress) =>
     uploadWithProgress<{ name: string; avatar: number }>('PUT', `/api/users/${name}/avatar`, jpeg, onProgress),
-  avatarInUse: (name: string, timeoutMs?: number, again = false) => request<AvatarInUse>('GET', `/api/users/${name}/avatar/use`, undefined, { timeoutMs, report: !again }),
+  avatarInUse: (name: string, again = false) => request<AvatarInUse>('GET', `/api/users/${name}/avatar/use`, undefined, quietly(again)),
   useAvatar: (name: string, pick: AvatarPick) => request<AvatarInUse>('PUT', `/api/users/${name}/avatar/use`, { use: pick }),
   saveSocials: (name: string, socials: Socials) => request<{ name: string; socials: Socials }>('PUT', `/api/users/${name}/socials`, socials),
   setPresence: (name: string, status: PresenceChoice) => request<{ status: PresenceChoice; presence: Presence }>('PUT', `/api/users/${name}/presence`, { status }),

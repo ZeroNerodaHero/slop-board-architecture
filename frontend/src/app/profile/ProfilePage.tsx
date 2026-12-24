@@ -35,7 +35,7 @@ function usePage(name: string) {
   useEffect(() => {
     if (!isValidName(name)) return;
     return askUntilAnswered(
-      (again, timeoutMs) => api.aboutBlocks(name, timeoutMs, again),
+      (again) => api.aboutBlocks(name, again),
       (page) => setLoad({ kind: 'page', page }),
       (err) => setLoad(isMissingPage(err) ? { kind: 'gone' } : { kind: 'failed' })
     );

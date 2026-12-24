@@ -143,16 +143,16 @@ export function loadPeek(name: string): Promise<void> {
   return askPeek(name).catch(() => undefined);
 }
 
-export function askPeek(name: string, timeoutMs?: number, again = false): Promise<void> {
+export function askPeek(name: string, again = false): Promise<void> {
   const had = store.get(peeksAtom)[name];
   if (had && Date.now() - had.at < PEEK_FRESH_MS) return Promise.resolve();
   let peek = peeking.get(name);
   if (!peek) {
     const from = viewer;
     const mine: Promise<void> = api
-      .user(name, timeoutMs, again)
+      .user(name, again)
       .then((card) => {
-        if (from !== viewer) return askPeek(name, timeoutMs, again);
+        if (from !== viewer) return askPeek(name, again);
         store.set(peeksAtom, { ...store.get(peeksAtom), [name]: { card, at: Date.now() } });
         if (store.get(goneNamesAtom)[name]) {
           const rest = { ...store.get(goneNamesAtom) };
@@ -161,7 +161,7 @@ export function askPeek(name: string, timeoutMs?: number, again = false): Promis
         }
       })
       .catch((err: unknown) => {
-        if (from !== viewer) return askPeek(name, timeoutMs, again);
+        if (from !== viewer) return askPeek(name, again);
         if (!isMissingPage(err)) throw err;
         store.set(goneNamesAtom, { ...store.get(goneNamesAtom), [name]: true });
       })

@@ -87,7 +87,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
       return;
     }
     return askUntilAnswered(
-      (again, timeoutMs) => api.aboutBlocks(name, timeoutMs, again),
+      (again) => api.aboutBlocks(name, again),
       (p) => {
         setFailed(false);
         setPage(p);

@@ -64,7 +64,7 @@ export function useProfileCard(name: string, on = true, popup = false) {
     if (!popup) return;
     const shows = () => !!store.get(peeksAtom)[name] || !!store.get(goneNamesAtom)[name];
     return askUntilAnswered(
-      (again, timeoutMs) => askPeek(name, timeoutMs, again),
+      (again) => askPeek(name, again),
       () => setFailed(false),
       () => setFailed(!shows()),
       (err) => worthAsking(err) && !shows()
