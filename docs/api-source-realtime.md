@@ -364,6 +364,9 @@ handle, not the api's state: the chat process writes a kind of its own (`channel
 are a login who keeps `follow` and have none from this follower among the rows kept. A `follows_changed`
 fact goes out first, row or no row, so the followed login's open pages read the friends list again.
 
+`async fn friend_accepted`: A friend request was accepted (boards.rs `anon_accept`, after the commit): the
+`follows_changed` fact once to each of the two, whichever follows were new, then a row for each new follow.
+
 `pub`: `from` wrote `text` to `to` (dms.rs, once the line is kept): the newest line from a friend
 is the one unread row from them, so a conversation is one line of the list that says what
 they said last, not thirty. An unread row from them goes as the new one comes, including

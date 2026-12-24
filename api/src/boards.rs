@@ -3570,18 +3570,13 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
         .execute(&mut *tx)
         .await?;
     let rest = settle_rest(&mut tx, &from_hash, &hashes, Some(me.id)).await?;
-    let (followed, followed_back) = crate::follows::befriend(&mut tx, me.id, from.id).await?;
+    let made = crate::follows::befriend(&mut tx, me.id, from.id).await?;
     let crossed: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM board_anon_requests WHERE from_user = $1 AND to_user = $2 AND status = 'pending'").bind(me.id).bind(from.id).fetch_all(&mut *tx).await?;
     tx.commit().await?;
     for done in std::iter::once(id).chain(rest).chain(crossed) {
         crate::notify::friend_ask_done(&s, done).await;
     }
-    if followed {
-        crate::notify::followed(&s, from.id, &from.name, &me).await;
-    }
-    if followed_back {
-        crate::notify::followed(&s, me.id, &me.name, &from).await;
-    }
+    crate::notify::friend_accepted(&s, &me, &from, made).await;
     Ok(private_json(StatusCode::OK, json!({ "chatId": chat, "name": from.name }), None))
 }
 
@@ -6088,6 +6083,26 @@ mod tests {
             assert_eq!(room.follows_told(&since).await, ["asker", "target"], "{tag}");
             room.gone().await;
         }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_an_accept_is_told_to_both_when_one_already_follows() {
+        let mut told = Vec::new();
+        for (tag, target_first) in [("fot", true), ("foa", false)] {
+            let room = AskRoom::new(tag).await;
+            let id = room.ask(room.posts[0]).await;
+            let (before, after) = if target_first { (&room.target, &room.asker) } else { (&room.asker, &room.target) };
+            room.follow(before, after).await;
+            let since = room.last_event().await;
+            room.accept(id).await;
+            assert!(crate::follows::friends(&room.s.db, room.asker.id, room.target.id).await.unwrap(), "{tag}");
+            let follows = |heard: Vec<(String, i64)>| heard.iter().filter(|(kind, _)| kind == "follow").count();
+            let notices = (follows(room.heard(before, &since).await), follows(room.heard(after, &since).await));
+            told.push((tag, notices, room.follows_told(&since).await));
+            room.gone().await;
+        }
+        assert_eq!(told, ["fot", "foa"].map(|tag| (tag, (1, 0), vec!["asker", "target"])));
     }
 
     #[tokio::test]
