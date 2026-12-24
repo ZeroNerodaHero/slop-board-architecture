@@ -13,7 +13,7 @@ await import('./alias.ts')
 
 type Frame = Record<string, unknown>
 type Row = { name: string; owner: boolean; avatar: number | null; joined: number; roles: { id: string; name: string; color: string }[]; timeout?: number | null; possible_alt?: boolean }
-type Ask = { who: string | null; answer: () => Promise<void>; fail: (status: number) => Promise<void> }
+type Ask = { who: string | null; answer: () => Promise<void>; fail: (status: number) => Promise<void>; say: (reply: Response) => Promise<void>; cut: () => Promise<void> }
 type Click = { what: string; lands: () => void; says: (status?: number) => Promise<void> }
 
 mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 })
@@ -108,10 +108,10 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     const who = account
     const room = JSON.stringify(seenBy(who))
     if (!holds) {
-      asks.push({ who, answer: async () => undefined, fail: async () => undefined })
+      asks.push({ who, answer: async () => undefined, fail: async () => undefined, say: async () => undefined, cut: async () => undefined })
       return new Response(room)
     }
-    return new Promise<Response>((done) => {
+    return new Promise<Response>((done, lose) => {
       asks.push({
         who,
         answer: async () => {
@@ -120,6 +120,14 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
         },
         fail: async (status) => {
           done(respond({ error: status === 404 ? 'no such group' : 'down' }, status))
+          await settle()
+        },
+        say: async (reply) => {
+          done(reply)
+          await settle()
+        },
+        cut: async () => {
+          lose(new TypeError('failed to fetch'))
           await settle()
         }
       })
@@ -139,6 +147,7 @@ const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { groupsAtom, myServersAtom, setGroupFavorite } = await import('../src/infra/atoms/groups-atoms.ts')
 const { prefetchRoute } = await import('../src/infra/prefetch.ts')
 const { accountAtom, meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { groupPath } = await import('../src/infra/group-slugs.ts')
 const { store } = await import('../src/infra/store.ts')
 
 const shown = () => store.get(roomAtom) as unknown as Room | null
@@ -1111,4 +1120,287 @@ test('a click refused because another tab signed in as someone else, and who it 
   await settle()
   await asks[0]!.answer()
   assert.deepEqual(marks(), NEITHER)
+})
+
+const isGone = () => store.get(roomGoneAtom)
+async function awayAndBack(more: Partial<Room> = {}) {
+  await arrive(false)
+  asks = []
+  phase('closed')
+  await settle()
+  truth = { ...truth, ...more }
+  holds = true
+  link()
+  await settle()
+  assert.equal(asks.length, 1)
+}
+
+for (const [how, comes] of comesBack)
+  test(`a group deleted while the link was away is shown as deleted once the link ${how}`, async () => {
+    await arrive(false)
+    asks = []
+    holds = true
+    await comes()
+    assert.equal(isGone(), false)
+    await asks[0]!.fail(404)
+    assert.equal(isGone(), true)
+    await pass(120_000)
+    for (const [, again] of returns.slice(2)) await again()
+    assert.equal(asks.length, 1)
+  })
+
+const noAnswers: [string, (ask: Ask) => Promise<void>][] = [
+  ['a 500', (ask) => ask.fail(500)],
+  ['a 503', (ask) => ask.fail(503)],
+  ['a 502 page', (ask) => ask.say(new Response('<html></html>', { status: 502 }))],
+  ['a 429', (ask) => ask.say(respond({ error: 'slow down', retry_after: 1 }, 429))],
+  ['a cut connection', (ask) => ask.cut()],
+  ['a page that is not an answer', (ask) => ask.say(new Response('<html></html>'))]
+]
+for (const [what, misses] of noAnswers) {
+  test(`${what} after the link returns leaves the group open, and the next ask finds it deleted`, async () => {
+    await awayAndBack()
+    await misses(asks[0]!)
+    assert.equal(isGone(), false)
+    assert.deepEqual(names(), ['general', 'side', 'talk'])
+    await pass(3_000)
+    assert.equal(asks.length, 2)
+    assert.equal(isGone(), false)
+    await asks[1]!.fail(404)
+    assert.equal(isGone(), true)
+    await pass(120_000)
+    assert.equal(asks.length, 2)
+  })
+
+  test(`${what} after the link returns leaves the group open, and the next ask brings what changed`, async () => {
+    await awayAndBack({ about: 'new words' })
+    await misses(asks[0]!)
+    assert.equal(shown()?.about, 'old words')
+    await pass(3_000)
+    await asks[1]!.answer()
+    assert.equal(shown()?.about, 'new words')
+    assert.equal(isGone(), false)
+    await pass(120_000)
+    assert.equal(asks.length, 2)
+  })
+}
+
+test('no answer at all leaves the group open', async () => {
+  await awayAndBack()
+  await pass(300_000)
+  assert.equal(isGone(), false)
+  assert.deepEqual(names(), ['general', 'side', 'talk'])
+  assert.equal(asks.length, 1)
+})
+
+test('an open group whose every ask fails stays open and is asked for less and less often', async () => {
+  await awayAndBack()
+  const gaps = await failFor(300_000)
+  assert.ok(asks.length >= 8 && asks.length <= 18, `${asks.length} asks in five minutes`)
+  assert.ok(gaps.at(-1)! > 20_000)
+  assert.equal(isGone(), false)
+  assert.deepEqual(names(), ['general', 'side', 'talk'])
+})
+
+for (const [status, words] of [[401, 'not logged in'], [403, 'not yours to see'], [404, 'no such route'], [404, '']] as const)
+  test(`a ${status} that says "${words}" does not call the open group deleted`, async () => {
+    await awayAndBack()
+    await asks[0]!.say(words ? respond({ error: words }, status) : new Response(null, { status }))
+    assert.equal(isGone(), false)
+    assert.deepEqual(names(), ['general', 'side', 'talk'])
+  })
+
+test('a group renamed while the link was away takes its new name and address', async () => {
+  await awayAndBack({ title: 'new title', slug: `fresh${rooms}`, renamed_at: 7 })
+  await asks[0]!.answer()
+  assert.equal(isGone(), false)
+  assert.equal(shown()?.title, 'new title')
+  assert.equal(groupPath(server), `/groups/fresh${rooms}`)
+})
+
+const out = (was: Room): Partial<Room> => ({ mine: false, members: 2, roster: was.roster!.filter((m) => m.name !== 'ann') })
+const awayChanges: [string, (was: Room) => Partial<Room>][] = [
+  ['turned private, the reader outside', (was) => ({ ...out(was), public: false, roster: null, holders: null, pins: {} })],
+  ['turned private, the reader inside', () => ({ public: false })],
+  ['the reader kicked or banned from an open group', out],
+  ['the reader kicked or banned from a private group', (was) => ({ ...out(was), public: false, roster: null, holders: null, pins: {} })]
+]
+for (const [what, next] of awayChanges)
+  test(`${what} while the link was away: the page is as a fresh one`, async () => {
+    await awayAndBack(next(truth))
+    await asks[0]!.answer()
+    assert.equal(isGone(), false)
+    assert.deepEqual(plain(shown()), plain(truth))
+  })
+
+test('a group left before its 404 lands does not close the next one', async () => {
+  await awayAndBack()
+  const old = asks[0]!
+  server = `club${++rooms}`
+  truth = fullRoom(server)
+  asks = []
+  await arrive(false)
+  await old.fail(404)
+  assert.equal(isGone(), false)
+  assert.equal(shown()?.name, server)
+})
+
+test('a group left before its 404 lands says nothing', async () => {
+  await awayAndBack()
+  leaveRoom()
+  await asks[0]!.fail(404)
+  assert.equal(isGone(), false)
+  assert.equal(store.get(roomErrorAtom), '')
+})
+
+test('a group left and opened again before the old 404 lands follows only its own answer', async () => {
+  await awayAndBack()
+  leaveRoom()
+  enterRoom(server)
+  await settle()
+  await asks[0]!.fail(404)
+  assert.equal(isGone(), false)
+  await asks[1]!.answer()
+  assert.equal(isGone(), false)
+  assert.deepEqual(names(), ['general', 'side', 'talk'])
+})
+
+test('an older answer that lands after the 404 does not open the group again', async () => {
+  await openThenAsk()
+  void reloadRoom()
+  await settle()
+  await asks[1]!.fail(404)
+  assert.equal(isGone(), true)
+  await asks[0]!.answer()
+  assert.equal(isGone(), true)
+})
+
+test('an older 404 that lands after a newer answer does not close the group', async () => {
+  await openThenAsk()
+  void reloadRoom()
+  await settle()
+  await asks[1]!.answer()
+  await asks[0]!.fail(404)
+  assert.equal(isGone(), false)
+})
+
+for (const told of ['the link was away', 'the page watched'] as const)
+  test(`deleted while ${told}, then its name is used again: the page shows the new group after the link returns`, async () => {
+    if (told === 'the link was away') {
+      await awayAndBack()
+      await asks[0]!.fail(404)
+    } else {
+      await arrive(false)
+      asks = [{} as Ask]
+      holds = true
+      await tell({ what: 'deleted' })
+    }
+    assert.equal(isGone(), true)
+    truth = { ...truth, about: 'another group', channels: [channel('general', { uid: 'u-other' })] }
+    lines = { general: [lineOf(9, 'another line')] }
+    await back()
+    assert.equal(isGone(), true)
+    await asks[1]!.answer()
+    assert.equal(isGone(), false)
+    assert.equal(shown()?.about, 'another group')
+    assert.deepEqual(names(), ['general'])
+    assert.deepEqual(texts(), ['another line'])
+  })
+
+test('a kept copy of the deleted group that answers later does not open it again', async () => {
+  await awayAndBack()
+  await asks[0]!.fail(404)
+  await back()
+  await asks[1]!.answer()
+  assert.equal(isGone(), true)
+})
+
+test('deleted while an open group reloads: the answer read before it does not bring the group back', async () => {
+  await openThenAsk()
+  await tell({ what: 'deleted' })
+  await asks[0]!.answer()
+  assert.equal(isGone(), true)
+})
+
+for (const [from, to] of [['ann', null], [null, 'bob'], ['ann', 'bob']] as const) {
+  const was = from ?? 'a guest'
+  const now = to ?? 'a guest'
+  const begin = async () => {
+    seenBy = mineOf
+    account = from
+    store.set(meAtom, from)
+    await awayAndBack()
+  }
+  const turnOver = async () => {
+    account = to
+    store.set(meAtom, to)
+    leaveRoom()
+    enterRoom(server)
+    await settle()
+  }
+  const watched = () => {
+    const seen: string[] = []
+    const off = store.sub(roomAtom, () => seen.push(shown()?.about ?? ''))
+    return { seen, off }
+  }
+
+  test(`${was} becomes ${now} while the refresh runs: its 404 and its answer are dropped`, async () => {
+    for (const reply of ['fail', 'answer'] as const) {
+      await begin()
+      const { seen, off } = watched()
+      await turnOver()
+      await (reply === 'fail' ? asks[0]!.fail(404) : asks[0]!.answer())
+      assert.equal(isGone(), false)
+      await asks[1]!.answer()
+      off()
+      assert.equal(isGone(), false)
+      assert.equal(seen.includes(`for ${was}`), false)
+      assert.equal(shown()?.about, `for ${now}`)
+      assert.equal(asks.length, 2)
+      leaveRoom()
+    }
+  })
+
+  test(`${was} becomes ${now} while a failed refresh waits its turn: asked once, for ${now}`, async () => {
+    await begin()
+    await asks[0]!.fail(503)
+    const { seen, off } = watched()
+    await turnOver()
+    await pass(60_000)
+    assert.deepEqual(asks.map((ask) => ask.who), [from, to])
+    await asks[1]!.answer()
+    off()
+    assert.equal(seen.includes(`for ${was}`), false)
+    assert.equal(shown()?.about, `for ${now}`)
+  })
+
+  test(`${was} becomes ${now} while a second refresh runs and the new ask fails: nobody sees the other's answer`, async () => {
+    await begin()
+    await asks[0]!.fail(503)
+    await pass(3_000)
+    assert.equal(asks.length, 2)
+    const { seen, off } = watched()
+    await turnOver()
+    await asks[2]!.fail(503)
+    await asks[1]!.answer()
+    assert.equal(shown(), null)
+    await pass(3_000)
+    await asks[3]!.answer()
+    off()
+    assert.equal(seen.includes(`for ${was}`), false)
+    assert.equal(shown()?.about, `for ${now}`)
+  })
+}
+
+test('who is reading becomes unsure while a failed refresh waits: nothing is asked until it is sure', async () => {
+  await awayAndBack()
+  await asks[0]!.fail(503)
+  store.set(viewerUnsureAtom, true)
+  await pass(60_000)
+  assert.equal(asks.length, 1)
+  store.set(viewerUnsureAtom, false)
+  await pass(100)
+  assert.equal(asks.length, 2)
+  await asks[1]!.answer()
+  assert.deepEqual(names(), ['general', 'side', 'talk'])
 })
