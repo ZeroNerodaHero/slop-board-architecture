@@ -225,9 +225,9 @@ export function RichText({
     last.current = md;
     composing.current = false;
     el.innerHTML = markdownToHtml(kit === 'marks' ? boldHeads(md) : md);
-    splitLongWords(el);
+    if (!editable) splitLongWords(el);
     good.current = el.innerHTML;
-  }, [md, kit]);
+  }, [md, kit, editable]);
 
   useEffect(() => {
     const el = ref.current;

@@ -95,6 +95,30 @@ const letters = (page, root) =>
     return out;
   }, root);
 
+async function enterInDeepMarks(browser, phone) {
+  const { context, page } = await open(browser, phone, 100, [block(nest(Array(6).fill('lg'), 'hello') + '\nafter', 0)]);
+  try {
+    const { id } = block('', 0);
+    await PLACES.editor(page, id);
+    await page.locator(`#about-canvas [data-block="${id}"] > [role=button]`).focus();
+    await page.keyboard.press('Enter');
+    const what = `#about-modal-ink-${id}-md`;
+    await page.locator(what).waitFor();
+    await page.evaluate((where) => {
+      const el = document.querySelector(where);
+      el.focus();
+      const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+      getSelection().collapse(text, text.length);
+    }, what);
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('one');
+    const lines = (await page.locator(what).innerText()).split('\n').map((l) => l.replace(/\u200b/g, '').trim()).filter(Boolean);
+    expect(lines.join('|') === 'hello|one|after', `the lines are ${lines.join('|')}`);
+  } finally {
+    await context.close();
+  }
+}
+
 (async () => {
   const browser = await playwright[ENGINE].launch();
   let failed = 0;
@@ -125,6 +149,16 @@ const letters = (page, root) =>
           }
           await context.close();
         }
+  for (const phone of [true, false]) {
+    const name = `${ENGINE} ${phone ? 'phone' : 'desktop'}: enter inside deep marks starts a line`;
+    try {
+      await enterInDeepMarks(browser, phone);
+      console.log(`ok   ${name}`);
+    } catch (err) {
+      failed += 1;
+      console.log(`FAIL ${name}: ${err.message.split('\n')[0]}`);
+    }
+  }
   await browser.close();
   process.exit(failed ? 1 : 0);
 })();

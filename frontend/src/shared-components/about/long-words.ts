@@ -1,11 +1,10 @@
-const LONG = /[^\s/?-]{101,}/;
-const LONG_RUNS = /([^\s/?-]{101,})/u;
+const LONG_RUNS = /([^ \t\n\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{201,})/u;
 const PIECES = /(?:[^](?:[\p{M}\p{EMod}\p{RI}\u{e0020}-\u{e007f}]|\u200d[^]?)*){1,20}/gu;
 
 const BLINK = typeof navigator !== 'undefined' && 'userAgentData' in navigator;
 
 export function textPieces(text: string, slow = BLINK): string[] {
-  if (!slow || !LONG.test(text)) return [text];
+  if (!slow || text.length <= 200) return [text];
   return text.split(LONG_RUNS).flatMap((run, i) => (i % 2 === 1 ? (run.match(PIECES) ?? []) : run === '' ? [] : [run]));
 }
 

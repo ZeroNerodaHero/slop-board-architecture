@@ -9,7 +9,7 @@ import { textPieces } from './long-words';
 export const FROM = 'posted on this profile.';
 
 export const SIZED =
-  '[&_[data-size="xs"]]:text-[length:0.75em] [&_[data-size="sm"]]:text-[length:0.875em] [&_[data-size="lg"]]:text-[length:min(1.25em,8rem)] [&_[data-size="xl"]]:text-[length:min(1.5em,8rem)] [&_[data-size="2xl"]]:text-[length:min(2em,8rem)] [&_[data-size]_[data-size]_[data-size]_[data-size]]:contents';
+  '[&_[data-size="xs"]]:text-[length:0.75em] [&_[data-size="sm"]]:text-[length:0.875em] [&_[data-size="lg"]]:text-[length:min(1.25em,8rem)] [&_[data-size="xl"]]:text-[length:min(1.5em,8rem)] [&_[data-size="2xl"]]:text-[length:min(2em,8rem)] [&:not([contenteditable])_[data-size]_[data-size]_[data-size]_[data-size]]:contents';
 
 const TAGS: Record<string, string> = {
   p: '',
