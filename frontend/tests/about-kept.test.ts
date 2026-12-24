@@ -1112,8 +1112,8 @@ test('a newer copy of the tab the edit came from is not dropped', async () => {
   const e = await (await openTab()).edit();
   assert.deepEqual(e.desk.latest.current.map((b) => b.id), ['a', 'mine']);
   assert.deepEqual(keptKeys(), []);
-  disk.set('about-kept:id-ann:', JSON.stringify({ ...from, at: Date.now() + 1, ...doc('a', 'mine', 'last') }));
   e.set(true, 'a', 'mine');
+  disk.set('about-kept:id-ann:', JSON.stringify({ ...from, at: Date.now() + 1, ...doc('a', 'mine', 'last') }));
   await wait(5);
   await settle();
   assert.deepEqual(keptIds(), [['about-kept:id-ann:', ['a', 'mine', 'last']]]);
@@ -3791,4 +3791,161 @@ test('a page set ahead whose answer has no version does not count as the last ty
   await settle();
   const back = await (await openTab()).edit();
   assert.deepEqual([back.desk.latest.current.map((b) => b.id), back.desk.unsaved, idsOf(draft)], [['a', 'one', 'two'], true, ['a', 'theirs']]);
+});
+
+const shows = (desk: { latest: { current: AboutBlock[] } }) => desk.latest.current.map((b) => b.id);
+const pageCopy = (at: number, ...ids: string[]) => ({ by: 'older', at, cols: 16, blocks: doc(...ids).blocks, base: 'beforestamp', sent: ['oldpage1-1'], whole: ['oldpage1-1'], prints: [] });
+const olderKeeps = { 'about-kept:id-ann:': undefined, 'about-edit:id-ann:2': 2 };
+const pastKey = 'about-sent:id-ann:past';
+
+for (const [key, v] of Object.entries(olderKeeps))
+  test(`an older text that cannot be dated never covers a newer one this device saved, kept under ${key}`, async () => {
+    for (const way of ['saved', 'kept and saved at the next visit', 'saved without an answer', 'saved, then another device', 'dated ahead', 'the older page keeps it again'] as const) {
+      disk.clear();
+      save = 'ok';
+      answers = null;
+      draft = null;
+      const e = await (await openTab()).edit();
+      const older = JSON.stringify({ v, ...pageCopy(way === 'dated ahead' ? Date.now() + 50 : Date.now() - 1000, 'a', 'older') });
+      disk.set(key, older);
+      if (way === 'dated ahead') await wait(60);
+      if (way === 'kept and saved at the next visit') save = 'cut';
+      if (way === 'saved without an answer') save = 'lost';
+      await typed(e, 'a', 'newest');
+      if (way === 'saved without an answer') save = 'cut';
+      e.close();
+      await settle();
+      save = 'ok';
+      if (way === 'the older page keeps it again') disk.set(key, older);
+      if (way === 'saved, then another device') draft = doc('a', 'theirs');
+      const end = way === 'saved, then another device' ? ['a', 'theirs'] : ['a', 'newest'];
+      for (let visit = 0; visit < 3; visit++) {
+        calls = [];
+        const back = await (await openTab()).edit();
+        await settle();
+        assert.deepEqual([way, back.desk.latest.current.map((b) => b.id), back.desk.unsaved, idsOf(draft)], [way, end, false, end]);
+        if (way !== 'kept and saved at the next visit') assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
+        back.close();
+        await settle();
+        assert.deepEqual([way, keptIds()], [way, []]);
+        if (way === 'the older page keeps it again') disk.set(key, older);
+      }
+      disk.delete(key);
+      const last = await (await openTab()).edit();
+      await typed(last, ...end, 'more');
+      assert.deepEqual([idsOf(draft), keptIds()], [[...end, 'more'], []]);
+    }
+  });
+
+test('an older text that cannot be dated and was not saved past is still offered', async () => {
+  for (const way of ['typed after', 'typed while the save runs', 'typed on in the older page', 'saved on another device', 'the save failed'] as const) {
+    disk.clear();
+    save = 'ok';
+    draft = null;
+    const e = await (await openTab()).edit();
+    const older = (...ids: string[]) => disk.set('about-kept:id-ann:', JSON.stringify(pageCopy(Date.now(), ...ids)));
+    if (way === 'typed on in the older page' || way === 'the save failed') older('a', 'older');
+    if (way === 'typed while the save runs') held = [];
+    if (way === 'the save failed') save = 'fail';
+    if (way !== 'saved on another device') await typed(e, 'a', 'newest');
+    if (way === 'the save failed') {
+      assert.deepEqual(keptIds().map(([, ids]) => ids), [['a', 'older'], ['a', 'newest']]);
+      e.close();
+      await settle();
+      continue;
+    }
+    if (way === 'saved on another device') draft = doc('a', 'newest');
+    older('a', 'later');
+    const go = held;
+    held = null;
+    go?.forEach((run) => run());
+    await settle();
+    e.close();
+    await settle();
+    for (let visit = 0; visit < 2; visit++) {
+      calls = [];
+      const back = await (await openTab()).edit();
+      assert.deepEqual([way, back.desk.latest.current.map((b) => b.id), back.desk.unsaved, idsOf(draft)], [way, ['a', 'later'], true, ['a', 'newest']]);
+      back.close();
+      await settle();
+      assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
+    }
+  }
+});
+
+test('an older page whose own slow save lands last keeps what was typed after it', async () => {
+  for (const saved of [true, false]) {
+    disk.clear();
+    const older = { ...pageCopy(Date.now() - 1000, 'a', 'one', 'two'), whole: ['oldpage1-2'], sent: ['oldpage1-1', 'oldpage1-2'] };
+    save = 'ok';
+    draft = null;
+    const e = await (await openTab()).edit();
+    disk.set('about-kept:id-ann:', JSON.stringify(older));
+    save = saved ? 'ok' : 'cut';
+    await typed(e, 'a', 'three');
+    await wait(5);
+    draft = doc('a', 'one');
+    setMark('oldpage1-1');
+    e.close();
+    await settle();
+    save = 'ok';
+    disk.set('about-kept:id-ann:', JSON.stringify(older));
+    const back = await (await openTab()).edit();
+    await settle();
+    assert.deepEqual([saved, shows(back.desk), back.desk.unsaved, idsOf(draft)], [saved, ['a', 'one', 'two'], !saved, saved ? ['a', 'one', 'two'] : ['a', 'one']]);
+  }
+});
+
+test('an older text stays on offer when the newer one kept here was never saved', async () => {
+  const e = await (await openTab()).edit();
+  disk.set('about-kept:id-ann:', JSON.stringify(pageCopy(Date.now() - 1000, 'a', 'older')));
+  save = 'cut';
+  await typed(e, 'a', 'mine');
+  await wait(5);
+  e.close();
+  await settle();
+  save = 'ok';
+  draft = doc('a', 'theirs');
+  for (let visit = 0; visit < 2; visit++) {
+    const back = await (await openTab()).edit();
+    assert.deepEqual([shows(back.desk), back.desk.unsaved, idsOf(draft)], [['a', 'older'], true, ['a', 'theirs']]);
+    back.close();
+    await settle();
+  }
+});
+
+test('an undecided text that was saved by a press or typed over does not come back from an older page', async () => {
+  for (const way of ['press', 'type'] as const) {
+    disk.clear();
+    save = 'ok';
+    draft = doc('a', 'theirs');
+    const older = JSON.stringify(pageCopy(Date.now() - 1000, 'a', 'older'));
+    disk.set('about-kept:id-ann:', older);
+    const e = await (await openTab()).edit();
+    assert.deepEqual([e.desk.latest.current.map((b) => b.id), e.desk.unsaved], [['a', 'older'], true]);
+    await wait(5);
+    if (way === 'press') assert.equal(await e.desk.flush(), true);
+    await typed(e, 'a', 'newest');
+    disk.set('about-kept:id-ann:', older);
+    e.close();
+    await settle();
+    const back = await (await openTab()).edit();
+    assert.deepEqual([way, back.desk.latest.current.map((b) => b.id), back.desk.unsaved, idsOf(draft), keptIds()], [way, ['a', 'newest'], false, ['a', 'newest'], []]);
+  }
+});
+
+test('the list of copies saved past stays for its account only and ends with a log out', async () => {
+  const kept = (await import('../src/infra/about-kept.ts')) as typeof import('../src/infra/about-kept.ts');
+  const e = await (await openTab()).edit();
+  disk.set('about-kept:id-ann:', JSON.stringify(pageCopy(Date.now() - 1000, 'a', 'older')));
+  await typed(e, 'a', 'newest');
+  assert.equal(kept.savedPast('id-ann').length, 1);
+  assert.deepEqual([disk.get(pastKey)!.includes('older'), kept.savedPast('id-bob')], [false, []]);
+  await openTab();
+  assert.equal(disk.has(pastKey), true);
+  await openTab(BOB);
+  assert.equal(disk.has(pastKey), false);
+  kept.noteSavedPast('id-ann', ['x']);
+  await (await openTab()).auth.logout();
+  assert.equal(disk.has(pastKey), false);
 });

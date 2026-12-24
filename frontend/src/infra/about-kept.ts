@@ -11,6 +11,8 @@ const LEAVING = 'about-edit-leaving';
 const SENT_PREFIX = 'about-sent:';
 const SENT_DESKS = 50;
 const SENT_TIMES = 100;
+const PAST = ':past';
+const PAST_MAX = 50;
 const OLDER_LEAVING = 'about-kept-leaving';
 const KEPT_DAYS = 30;
 const KEPT_MS = KEPT_DAYS * 86_400_000;
@@ -29,6 +31,8 @@ export interface KeptEdit {
   reset?: boolean;
   typed?: Span | null;
   source?: Writer;
+  past?: string[];
+  mark?: string;
 }
 
 type Writer = { by: string; at: number };
@@ -277,7 +281,9 @@ function editIn(key: string): KeptCopy | null {
   const blocks = blocksIn(raw.blocks);
   const at = atOf(key, raw);
   if (!made || !blocks || typeof raw.by !== 'string' || typeof raw.cols !== 'number' || Date.now() - at >= KEPT_MS) return null;
-  return { key, dated: isTime(raw.at), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, blocks, cols: raw.cols, reset: raw.reset === true, ...made };
+  const mark = !isMs(raw.at) || (key.startsWith(PREFIX) && raw.v === VERSION) ? undefined : hashed(JSON.stringify([raw.by, raw.at, raw.cols, raw.blocks]));
+  const past = words(raw.past) ? raw.past : [];
+  return { key, mark, past, dated: isTime(raw.at), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, blocks, cols: raw.cols, reset: raw.reset === true, ...made };
 }
 
 export function keptOf(id: string, name: string): KeptCopy[] {
@@ -293,6 +299,24 @@ export function keptOf(id: string, name: string): KeptCopy[] {
   } catch {
     return [];
   }
+}
+
+export function lyingBeside(id: string): string[] {
+  return keptOf(id, '').flatMap(({ mark }) => mark ?? []);
+}
+
+export function savedPast(id: string): string[] {
+  const past = rawIn(SENT_PREFIX + id + PAST)?.past;
+  return words(past) ? past : [];
+}
+
+export function noteSavedPast(id: string, past: string[]): void {
+  if (past.length === 0) return;
+  try {
+    const all = [...savedPast(id).filter((mark) => !past.includes(mark)), ...past].slice(-PAST_MAX);
+    localStorage.setItem(SENT_PREFIX + id + PAST, JSON.stringify({ at: Date.now(), past: all }));
+  } catch {}
+  dropCopies(keptOf(id, '').filter((edit) => edit.mark !== undefined && past.includes(edit.mark)));
 }
 
 export function readKept(id: string): KeptEdit | null {
@@ -386,7 +410,7 @@ export function keepOnlyOf(id: string): void {
     if (login && login !== loggedIn()) dropLeft();
     for (const key of [LEAVING, OLDER_LEAVING]) drop(key);
     for (const key of keptKeys()) if (!isOf(key, id)) drop(key);
-    for (const key of sentKeys()) if (key !== SENT_PREFIX + id) drop(key);
+    for (const key of sentKeys()) if (key !== SENT_PREFIX + id && key !== SENT_PREFIX + id + PAST) drop(key);
     dropOldKept();
   } catch {}
 }
