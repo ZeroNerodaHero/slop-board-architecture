@@ -689,7 +689,7 @@ for ss in ("names", "fails"):
     m.close()
 
 print("three apis become one, and one listing fails or is cut short")
-for how in ("fails", "part", "good fails", "good part"):
+for how in ("fails", "part", "good fails", "good part", "good always-fails"):
     m = Machine({"api": 3})
     m.run("--replicas", "api=1", "--roll", "api")
     listings(m, how)

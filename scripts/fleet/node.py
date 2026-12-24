@@ -799,7 +799,7 @@ class Node:
                         have[svc].discard(i)
                         self.end_drain(name, serving, still_up())
                     sys.exit(f"docker still has {name}, so it stays without traffic and nothing else was touched. run the same command again")
-                if left and name not in left:
+                if gone and name not in left:
                     have[svc].discard(i)
                     if drained and k < n:
                         self.end_drain(name, serving, still_up())
