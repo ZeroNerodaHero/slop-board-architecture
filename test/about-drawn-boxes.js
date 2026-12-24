@@ -31,6 +31,11 @@ const PAGE = [TALL, SIDE, SMALL];
 const COLOURED = ['accent', 'image'].map((fill, i) => ({ ...[TALL, SIDE][i], fill }));
 const LONG = 'A rather long heading that needs two or three lines to fit in here and then some';
 const HEADINGS = Array.from({ length: 60 }, (_, i) => ({ ...block(`h${i}`, 1 + (i % 4) * 4, 1 + Math.floor(i / 4) * 9, 4, 2, ''), kind: 'heading', title: LONG.slice(0, 20 + i) }));
+const WORDS = 'I draw small comics about my cat and the garden, and most weeks I post a new one here.';
+const ROW = (widths) => [...widths.map((w, i) => block(`r${i}`, 1 + widths.slice(0, i).reduce((a, b) => a + b, 0), 1, w, 4, WORDS)), block('foot', 1, 9, 8, 2, 'thanks for reading')];
+const FULL_PAGE = '1,1,9,5 12,1,5,5 3,6,3,13 6,6,4,13 10,6,7,13 1,19,14,3 1,22,16,11 1,33,5,15 9,33,2,15 11,33,3,15 14,33,3,15 1,48,7,7 8,48,9,7 1,55,6,12 8,55,4,12 12,55,4,12 4,67,7,17 11,67,3,17 14,67,2,17 16,67,1,17 1,84,16,4 1,88,10,10 11,88,2,10 13,88,4,10 4,98,4,14 8,98,4,14 12,98,1,14 13,98,1,14 14,98,3,14 1,112,6,15 9,112,5,15 14,112,2,15 16,112,1,15 1,127,3,14 4,127,3,14 7,127,3,14 10,127,4,14 1,141,16,9 1,150,16,1 1,151,3,10 4,151,1,10 5,151,2,10 7,151,5,10 12,151,5,10'
+  .split(' ')
+  .map((at, i) => block(`f${i}`, ...at.split(',').map(Number), `block ${i}`));
 const FONT_MS = 4000;
 
 async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest = false, lateFonts = false }) {
@@ -117,6 +122,20 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
       }
     }
     return all;
+  };
+  at.pressed = async (size) => {
+    await at.quiet();
+    const before = api.saves.length;
+    await page.locator('#about-settings').click();
+    await page.locator(`#about-density-${size}`).click();
+    await until(() => api.saves.length > before, `${size} is saved`);
+    await page.locator('#about-settings-close').click();
+    await page.locator('#about-settings-dialog').waitFor({ state: 'detached' });
+    await at.quiet();
+    expect(api.saves.length === before + 1, `${size} is saved ${api.saves.length - before} times`);
+    const ids = api.saves.at(-1).map((b) => b.id);
+    expect(blocks.every((b) => ids.includes(b.id)) && ids.length === blocks.length, `after ${size} ${ids.length} of ${blocks.length} blocks are left`);
+    return api.saves.at(-1);
   };
   at.focus = (name) => page.locator(`#about-canvas [data-block$="0${name}"] > [role=button]`).focus();
   at.keys = async (name, ...keys) => {
@@ -658,6 +677,42 @@ const CASES = {
       await at.whole('after a block added by keys while another is carried');
       const added = await at.saved('after a block added by keys while another is carried');
       expect(added.length === 1, `${added.length} blocks are added`);
+    }
+  },
+  ...Object.fromEntries(
+    [
+      ['a row of three', [5, 4, 7], 1],
+      ['a row of four too narrow for the small grid', [3, 3, 3, 7], 2]
+    ].map(([what, widths, straight]) => [
+      `${what} goes to the small grid and back with every word`,
+      {
+        on: 'desktop',
+        blocks: ROW(widths),
+        run: async (at) => {
+          await at.whole('before the press');
+          const small = (await at.pressed('small')).slice(0, widths.length);
+          await at.whole('after small');
+          const starts = new Set(small.map((b) => b.row));
+          expect(starts.size === straight, `the row starts on ${starts.size} rows, not ${straight}`);
+          expect(small.every((b) => b.w > 1), 'a block became one column wide');
+          await at.pressed('normal');
+          await at.whole('after small and normal');
+          for (let i = 0; i < 2; i += 1) await at.page.locator('#about-undo').click();
+          await at.saved('after two undos');
+        }
+      }
+    ])
+  ),
+  'a page used to its last row keeps every block on the small grid': {
+    on: 'desktop',
+    blocks: FULL_PAGE,
+    run: async (at) => {
+      await at.still();
+      const small = await at.pressed('small');
+      expect(small.every((b) => b.row + b.h - 1 <= 80 && b.col + b.w - 1 <= 8), 'a block hangs over the end of the page');
+      expect((await at.still()).length === FULL_PAGE.length, 'a block is not drawn');
+      await at.page.locator('#about-undo').click();
+      await at.saved('after undo');
     }
   }
 };

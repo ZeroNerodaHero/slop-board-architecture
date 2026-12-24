@@ -556,7 +556,7 @@ export function sizeIn(b: Pick<Rect, 'w' | 'h'>, from: number, to: number, round
   return { w: Math.min(to, Math.max(1, round.w(b.w * k))), h: Math.min(hMax(to), Math.max(1, round.h(b.h * k))) };
 }
 
-type Across = Map<string, { col: number; w: number }>;
+type Across = Map<string, { col: number; w: number; apart?: boolean }>;
 const NARROWEST = 0.8;
 export type Rows = 'readable' | 'tight' | 'loose';
 const NEEDS_WIDTH: ReadonlySet<string | undefined> = new Set<BlockKind>(['heading', 'schedule']);
@@ -625,7 +625,7 @@ export function across(blocks: readonly (Rect & { id: string; kind?: string })[]
     const near = Math.max(b.left, Math.min(to - b.w - b.right, at(b.col)));
     b.start = Math.max(near, ...list.slice(0, i).map((a) => (beside(a, b) && a.edge <= b.col ? a.start + a.w : 0)));
   });
-  return new Map(all.map((b) => [b.id, { col: b.start + 1, w: b.w }]));
+  return new Map(all.map((b) => [b.id, { col: b.start + 1, w: b.w, apart: !list.includes(b) }]));
 }
 
 function rowsAdded(blocks: readonly (Rect & { id: string })[], from: number, to: number, round: Round, cols: Across): number[] {
