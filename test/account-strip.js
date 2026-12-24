@@ -112,6 +112,40 @@ async function show(page) {
   await page.waitForFunction(() => document.querySelector('[data-drawer-open]') && document.querySelector('#user-drawer').getBoundingClientRect().right <= innerWidth + 0.5);
 }
 
+async function settles(read, good) {
+  let now = await read();
+  for (let i = 0; i < 15 && !good(now); i += 1) {
+    await wait(200);
+    now = await read();
+  }
+  return now;
+}
+
+async function part(page, where) {
+  const clip = await page.evaluate((where) => {
+    const sheet = document.querySelector('#user-drawer').getBoundingClientRect();
+    const head = document.querySelector('#user-drawer-back').parentElement.getBoundingClientRect();
+    const left = Math.ceil(sheet.left) + 1;
+    if (where === 'strip') return { x: 0, y: 0, width: Math.floor(sheet.left) - 1, height: innerHeight };
+    if (where === 'sheet') return { x: left, y: 0, width: Math.floor(sheet.right) - left - 2, height: innerHeight - 2 };
+    return { x: Math.floor(sheet.right) - 58, y: Math.ceil(head.top) + 1, width: 56, height: Math.floor(head.height) - 5 };
+  }, where);
+  return page.screenshot({ clip, animations: 'disabled' });
+}
+
+async function colours(page, picture) {
+  const blank = await page.context().newPage();
+  const found = await blank.evaluate(async (data) => {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height }).getContext('2d');
+    canvas.drawImage(image, 0, 0);
+    return new Set(new Uint32Array(canvas.getImageData(0, 0, image.width, image.height).data.buffer)).size;
+  }, picture.toString('base64'));
+  await blank.close();
+  return found;
+}
+
 async function closed(page) {
   await page.waitForFunction(() => !document.querySelector('[data-drawer-open]') && getComputedStyle(document.querySelector('#user-drawer')).visibility === 'hidden' && !history.state?.mobileSheet);
 }
@@ -223,19 +257,49 @@ const CASES = {
     expect(JSON.stringify(now.pressed) === '["user-drawer-back"]', `the head holds ${now.pressed.join(', ')}`);
     expect(now.words === 'you' && now.arrow === 1 && now.pictures === 1 && now.wide < 1, `the head is ${JSON.stringify(now)}`);
   },
+  'the top right of the sheet draws nothing and takes no tap of its own': async (start) => {
+    for (const [width, height] of SIZES) {
+      const { page } = await start('/');
+      await page.setViewportSize({ width, height });
+      await show(page);
+      const taps = () => page.evaluate(() => {
+        const back = document.querySelector('#user-drawer-back');
+        const head = back.parentElement.getBoundingClientRect();
+        const found = new Set();
+        for (let x = head.right - 58; x < head.right; x += 4) {
+          for (let y = head.top + 2; y < head.bottom - 3; y += 4) {
+            const at = document.elementFromPoint(x, y);
+            if (at !== back.parentElement && !at?.closest('#user-drawer-back')) found.add(at?.id || at?.outerHTML.slice(0, 80));
+          }
+        }
+        return [...found];
+      });
+      const hit = await settles(taps, (found) => found.length === 0);
+      expect(hit.length === 0, `the top right at ${width} belongs to ${hit.join(', ')}`);
+      const drawn = async () => colours(page, await part(page, 'corner'));
+      expect((await settles(drawn, (n) => n === 1)) === 1, `something is drawn in the top right at ${width}`);
+    }
+  },
   'nothing of the page shows through the sheet': async (start) => {
     const { page } = await start('/');
     await show(page);
-    const now = await page.evaluate(() => {
-      const canvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
-      const drawer = document.querySelector('#user-drawer');
-      canvas.fillStyle = getComputedStyle(drawer).backgroundColor;
-      canvas.fillRect(0, 0, 1, 1);
-      let opacity = 1;
-      for (let el = drawer; el; el = el.parentElement) opacity *= Number(getComputedStyle(el).opacity);
-      return { alpha: canvas.getImageData(0, 0, 1, 1).data[3], opacity, colour: getComputedStyle(drawer).backgroundColor };
+    let sheet = null;
+    const still = await settles(async () => {
+      const last = sheet;
+      sheet = await part(page, 'sheet');
+      return !!last?.equals(sheet);
+    }, Boolean);
+    expect(still, 'the sheet does not stay still');
+    const strip = await part(page, 'strip');
+    await page.evaluate(() => {
+      const under = document.querySelector('#page');
+      for (const el of [document.documentElement, document.body, under]) el.style.background = '#f0f';
+      for (const el of under.children) el.style.visibility = 'hidden';
     });
-    expect(now.alpha === 255 && now.opacity === 1, `the sheet is see-through: ${JSON.stringify(now)}`);
+    const strips = await settles(() => part(page, 'strip'), (now) => !strip.equals(now));
+    expect(!strip.equals(strips), 'the page beside the sheet did not change');
+    const after = await settles(() => part(page, 'sheet'), (now) => sheet.equals(now));
+    expect(sheet.equals(after), 'the page shows through the sheet');
   },
   'a tap on the strip only closes the sheet': async (start) => {
     const { page } = await start('/');
@@ -305,7 +369,9 @@ const CASES = {
         const gap = Math.max(0, beside - Math.max(at.left, later.left), Math.min(at.left, later.left) - beside);
         const now = under.getBoundingClientRect();
         const look = strip ? getComputedStyle(strip) : {};
-        out.push({ time, left: at.left, gap, blur: look.backdropFilter || look.webkitBackdropFilter, moved: now.left !== still.left || now.top !== still.top || now.width !== still.width });
+        let strength = 1;
+        for (let el = strip; el; el = el.parentElement) strength *= Number(getComputedStyle(el).opacity);
+        out.push({ time, strength, left: at.left, gap, blur: look.backdropFilter || look.webkitBackdropFilter, moved: now.left !== still.left || now.top !== still.top || now.width !== still.width });
       }
       return out;
     });
@@ -317,6 +383,7 @@ const CASES = {
     expect(frames.every((f) => f.left >= rest - 0.6), 'the sheet covered the strip on its way');
     expect(frames.every((f, i) => !i || f.left <= frames[i - 1].left + 0.6), 'the sheet went back on its way');
     expect(frames.every((f) => f.gap < 1.6 && /blur/.test(f.blur)), 'the blur is not beside the sheet all the way');
+    expect(frames.every((f) => f.strength === 1 && f.blur === frames.at(-1).blur), 'the blur grows after the sheet');
     expect(frames.every((f) => !f.moved), 'the page under the sheet moved');
   },
   'the group drawer is as it was': async (start) => {

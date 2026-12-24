@@ -255,16 +255,11 @@ const online = async (page, net) => {
   net.off = false;
   await page.evaluate(() => dispatchEvent(new Event('online')));
 };
-async function opensOnline(page, engine, top) {
-  await page.waitForFunction((sel) => !window.samePage || !!document.querySelector(sel), LAYERS[top]);
-  if (engine === 'webkit' && !(await page.evaluate(() => window.samePage).catch(() => false))) {
-    await page.waitForFunction(() => !!document.querySelector('#user-drawer'));
-    await wait(1500);
-    return same(await layers(page), top === 'chat' ? 'chat' : '', 'after webkit loaded the page again');
-  }
+async function opensOnline(page, top) {
   await shows(page, `${top} account`, 'back online');
   await wait(2500);
   same(await layers(page), `${top} account`, 'a while after');
+  expect(await page.evaluate(() => window.samePage), 'the page loaded again');
   await back(page);
   await shows(page, 'account', 'the first back');
   await back(page);
@@ -390,18 +385,25 @@ const CASES = {
   },
   'news that comes and lists that reload leave both sheets still': async (start) => {
     const { page, net } = await start('/news');
+    const listed = page.waitForResponse('**/api/following');
     await account(page);
+    await listed;
     await page.locator('#user-drawer-back').tap();
     await shows(page, '', 'closed to open again');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('#user-drawer')).visibility === 'hidden');
+    await wait(100);
     let answerNow;
     net.wait = new Promise((done) => (answerNow = done));
+    const asked = page.waitForRequest('**/api/following', { timeout: 60000 });
+    const answered = page.waitForResponse('**/api/following', { timeout: 60000 });
+    answered.catch(() => undefined);
     const was = await scrolledAndFolded(page);
+    await asked;
     await page.locator('#drawer-notifications').tap();
     await shows(page, 'news account', 'both open');
     tell(net, { type: 'notification', ...news(17, 'follow', 'pal9'), read: undefined });
     await page.locator('#notification-17').waitFor();
     same(await look(page), was, 'after a new notification');
-    const answered = page.waitForResponse('**/api/following');
     answerNow();
     await answered;
     const servers = page.waitForResponse('**/api/explore');
@@ -533,18 +535,18 @@ const CASES = {
     ].flatMap(([first, last]) => [
       [
         `offline, ${first} then ${last} at once: one notice, and only the last press opens later`,
-        async (start, engine) => {
+        async (start) => {
           const { page, net, files } = await offline(start, [first, last]);
           cutOff(files);
           await shows(page, 'account notice', 'offline');
           same(await page.locator('#offline').count(), 1, 'the notices');
           await online(page, net);
-          await opensOnline(page, engine, SHEET_OF[last]);
+          await opensOnline(page, SHEET_OF[last]);
         }
       ],
       [
         `offline, the notice for ${first} closed, then ${last}: only the last press opens later`,
-        async (start, engine) => {
+        async (start) => {
           const { page, net, files } = await offline(start, [first]);
           cutOff(files);
           await shows(page, 'account notice', 'offline');
@@ -553,7 +555,7 @@ const CASES = {
           await page.locator(`#${last}`).tap();
           await shows(page, 'account notice', 'the second press');
           await online(page, net);
-          await opensOnline(page, engine, SHEET_OF[last]);
+          await opensOnline(page, SHEET_OF[last]);
         }
       ]
     ])
@@ -562,18 +564,18 @@ const CASES = {
     ['drawer-notifications', 'settings', 'dms-open'].flatMap((id) => [
       [
         `offline, ${id}, try again once the connection is back: it opens over the account sheet`,
-        async (start, engine) => {
+        async (start) => {
           const { page, net, files } = await offline(start, [id]);
           cutOff(files);
           await shows(page, 'account notice', 'offline');
           net.off = false;
           await page.locator('#offline-yes').tap();
-          await opensOnline(page, engine, SHEET_OF[id]);
+          await opensOnline(page, SHEET_OF[id]);
         }
       ],
       [
         `offline, ${id}, then both closed: nothing opens when the connection is back`,
-        async (start, engine) => {
+        async (start) => {
           for (const standing of [true, false]) {
             const { page, net, files } = await offline(start, [id]);
             if (standing) {
@@ -592,7 +594,7 @@ const CASES = {
             same(await layers(page), '', 'back online');
             await account(page);
             await page.locator(`#${id}`).tap();
-            await opensOnline(page, engine, SHEET_OF[id]);
+            await opensOnline(page, SHEET_OF[id]);
           }
         }
       ]
@@ -657,7 +659,7 @@ const CASES = {
   let failed = 0;
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch();
-    const jobs = Object.entries(CASES).filter(([name]) => ONLY.test(name) && !(engine === 'webkit' && name.includes('try again')));
+    const jobs = Object.entries(CASES).filter(([name]) => ONLY.test(name));
     await Promise.all(
       Array.from({ length: LANES }, async () => {
         for (let job = jobs.shift(); job; job = jobs.shift()) {
