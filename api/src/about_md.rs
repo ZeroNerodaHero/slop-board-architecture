@@ -534,6 +534,15 @@ mod tests {
     }
 
     #[test]
+    fn the_editor_and_the_page_render_the_same_texts() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../frontend/tests/about-md-cases.json")).unwrap();
+        for case in cases {
+            let md = case["md"].as_str().unwrap();
+            assert_eq!(render(md), case["html"].as_str().unwrap(), "{md}");
+        }
+    }
+
+    #[test]
     fn hostile_text_renders_fast() {
         let long = |unit: &str| unit.repeat(20_000 / unit.len());
         let texts = [
