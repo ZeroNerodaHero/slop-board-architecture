@@ -2578,16 +2578,18 @@ async fn admin_ban(State(s): State<AppState>, headers: HeaderMap, body: Result<J
     if net.is_none() && scope.iter().any(|s| s == "net") {
         return Err(coded(StatusCode::BAD_REQUEST, "this post has no network", "no_net"));
     }
+    let mut tx = s.db.begin().await?;
     let mut id = None;
     if scope.iter().any(|s| s == "poster") {
-        id = Some(sqlx::query_scalar::<_, Uuid>("INSERT INTO board_bans (poster_hash, reason, expires_at, actor) VALUES ($1, $2, $3, $4) RETURNING id").bind(&hash).bind(&reason).bind(expires).bind(&actor).fetch_one(&s.db).await?);
+        id = Some(sqlx::query_scalar::<_, Uuid>("INSERT INTO board_bans (poster_hash, reason, expires_at, actor) VALUES ($1, $2, $3, $4) RETURNING id").bind(&hash).bind(&reason).bind(expires).bind(&actor).fetch_one(&mut *tx).await?);
     }
     if scope.iter().any(|s| s == "net") {
         if let Some(net) = net {
-            id = Some(sqlx::query_scalar::<_, Uuid>("INSERT INTO board_bans (net_hash, reason, expires_at, actor) VALUES ($1, $2, $3, $4) RETURNING id").bind(net).bind(&reason).bind(expires).bind(&actor).fetch_one(&s.db).await?);
+            id = Some(sqlx::query_scalar::<_, Uuid>("INSERT INTO board_bans (net_hash, reason, expires_at, actor) VALUES ($1, $2, $3, $4) RETURNING id").bind(net).bind(&reason).bind(expires).bind(&actor).fetch_one(&mut *tx).await?);
         }
     }
     let Some(id) = id else { return Err(coded(StatusCode::BAD_REQUEST, "nothing to ban", "bad_ban")) };
+    tx.commit().await?;
     audit("ban.post", &actor, &format!("post={post_id} id={id}"));
     Ok(private_json(StatusCode::CREATED, json!({ "id": id }), None))
 }
@@ -4861,6 +4863,22 @@ mod tests {
             assert_eq!(admin_ban(State(s.clone()), ops(), Ok(Json(endless))).await.map(|r| r.status()).map_err(|e| e.status()), Err(StatusCode::BAD_REQUEST));
         }
         assert_eq!(bans_on(db.clone(), hash.clone(), format!("nbn-net-{run}")).await, 0);
+
+        let refuse = format!("nbn_refuse_{run}");
+        sqlx::raw_sql(&format!(
+            "CREATE FUNCTION {refuse}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+             CREATE TRIGGER {refuse} BEFORE INSERT ON board_bans FOR EACH ROW WHEN (NEW.net_hash = 'nbn-net-{run}') EXECUTE FUNCTION {refuse}()"
+        ))
+        .execute(&db)
+        .await
+        .unwrap();
+        let half = admin_ban(State(s.clone()), ops(), Ok(Json(ask(netted, &["poster", "net"], Some("raid"))))).await.map(|r| r.status()).map_err(|e| e.status());
+        sqlx::raw_sql(&format!("DROP FUNCTION {refuse}() CASCADE")).execute(&db).await.unwrap();
+        assert_eq!(half, Err(StatusCode::INTERNAL_SERVER_ERROR));
+        assert_eq!(bans_on(db.clone(), hash.clone(), format!("nbn-net-{run}")).await, 0, "a ban that failed halfway leaves nothing behind");
+        assert_eq!(admin_ban(State(s.clone()), ops(), Ok(Json(ask(netted, &["poster", "net"], Some("raid"))))).await.unwrap().status(), StatusCode::CREATED);
+        assert_eq!(bans_on(db.clone(), hash.clone(), format!("nbn-net-{run}")).await, 2, "both or nothing");
+        sqlx::query("DELETE FROM board_bans WHERE poster_hash = $1 OR net_hash = $2").bind(&hash).bind(format!("nbn-net-{run}")).execute(&db).await.unwrap();
 
         let by_net = body_of(admin_ban(State(s.clone()), ops(), Ok(Json(ask(netted, &["net"], Some("raid"))))).await.unwrap()).await;
         let long = "x".repeat(BAN_REASON_MAX + 1);
