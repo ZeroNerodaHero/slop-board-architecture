@@ -75,7 +75,7 @@ function Poster({ author }: { author?: Author }) {
   )
 }
 
-function Figure({ post, at, total }: { post: Post; at: number; total: number }) {
+function Figure({ post }: { post: Post }) {
   const open = useOpenMedia()
   const entry = rowOf(post)[0]
   if (!entry || entry.kind === 'voice') return null
@@ -87,7 +87,7 @@ function Figure({ post, at, total }: { post: Post; at: number; total: number }) 
       <button
         type="button"
         id={`p${post.id}-media`}
-        aria-label={`open ${image ? 'image' : 'video'} ${at + 1} of ${total}`}
+        aria-label={image ? 'open image' : 'open video'}
         disabled={key === null}
         onClick={() => {
           if (key) open?.(key)
@@ -106,8 +106,6 @@ export const PhonePost = memo(function PhonePost({
   mine,
   asked,
   lit,
-  start,
-  total,
   onReply,
   onAsk,
   onJump,
@@ -118,8 +116,6 @@ export const PhonePost = memo(function PhonePost({
   mine: boolean
   asked: boolean
   lit: boolean
-  start: number
-  total: number
   onReply: (post: Post) => void
   onAsk: (id: number) => Promise<void>
   onJump: (id: number) => void
@@ -184,10 +180,10 @@ export const PhonePost = memo(function PhonePost({
           {`no.${post.id}`}
         </button>
       </header>
-      {single && <Figure post={post} at={start} total={total} />}
+      {single && <Figure post={post} />}
       {count > 0 && !single && (
         <div className="mb-2 mt-1">
-          <PostAttachments post={post} at={start} total={total} />
+          <PostAttachments post={post} />
         </div>
       )}
       {reply && (

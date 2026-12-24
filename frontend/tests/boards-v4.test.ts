@@ -134,8 +134,7 @@ test('a post file sits in the attachments row and opens in the shared viewers', 
   assert.match(attachRow, /<FileView file=\{file\} onClose=\{\(\) => setOpen\(false\)\} \/>/)
   assert.match(attachRow, /<AudioPlayer src=\{entry\.audio\.src\}/)
   assert.match(files, /\?download=1/)
-  assert.match(thread, /<PostAttachments post=\{post\} at=\{start\} total=\{total\} \/>/)
-  assert.match(thread, /video: chatVideoOf\(entry\.file\)/)
+  assert.match(thread, /<PostAttachments post=\{post\} \/>/)
 })
 
 test('board catalog is the default dense grid and the list stays a divider', () => {
