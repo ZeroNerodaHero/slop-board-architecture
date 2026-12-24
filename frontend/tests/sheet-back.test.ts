@@ -3,13 +3,17 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { createBrowserRouter } from 'react-router-dom';
+
 type State = Record<string, unknown> | null;
 
 function tab(entries: State[], at = entries.length - 1) {
   const pops: (() => void)[] = [];
   const queue: number[] = [];
   const list = [...entries];
+  const urls = list.map(() => 'http://site.test/');
   let index = at;
+  const address = (url?: string | null) => new URL(url || urls[index]!, urls[index]).href;
   const history = {
     get state() {
       return list[index];
@@ -17,18 +21,31 @@ function tab(entries: State[], at = entries.length - 1) {
     get length() {
       return list.length;
     },
-    pushState(state: State) {
+    pushState(state: State, _?: string, url?: string | null) {
+      const to = address(url);
       list.splice(index + 1);
+      urls.splice(index + 1);
       list.push(state);
+      urls.push(to);
       index++;
     },
-    replaceState(state: State) {
+    replaceState(state: State, _?: string, url?: string | null) {
       list[index] = state;
+      urls[index] = address(url);
     },
+    go: (by: number) => queue.push(by),
     back: () => queue.push(-1),
     forward: () => queue.push(1)
   };
-  const window = { history, setTimeout, addEventListener: (_: string, run: () => void) => pops.push(run) };
+  const window = {
+    history,
+    setTimeout,
+    get location() {
+      return new URL(urls[index]!);
+    },
+    addEventListener: (name: string, run: () => void) => void (name === 'popstate' && pops.push(run)),
+    removeEventListener: () => undefined
+  };
   const settle = async () => {
     await new Promise((done) => setTimeout(done, 1));
     while (queue.length > 0) {
@@ -39,14 +56,17 @@ function tab(entries: State[], at = entries.length - 1) {
       await new Promise((done) => setTimeout(done, 1));
     }
   };
-  return { window, history, settle, where: () => index, list };
+  return { window, history, settle, where: () => index, list, path: () => window.location.pathname + window.location.search };
 }
 
 let boots = 0;
-async function boot(on: ReturnType<typeof tab>) {
+async function load(on: ReturnType<typeof tab>) {
   (globalThis as { window?: unknown }).window = on.window;
   const file = `../src/infra/sheet-back.ts?boot=${++boots}`;
-  const code = (await import(file)) as typeof import('../src/infra/sheet-back.ts');
+  return (await import(file)) as typeof import('../src/infra/sheet-back.ts');
+}
+async function boot(on: ReturnType<typeof tab>) {
+  const code = await load(on);
   code.installSheetBack();
   return code;
 }
@@ -198,4 +218,113 @@ test('a sheet opened and closed while the step back is on its way takes no secon
   await tick();
   await on.settle();
   assert.equal(on.where(), 1);
+});
+
+async function visit(...paths: string[]) {
+  const on = tab([null]);
+  const code = await load(on);
+  code.watchSheetPages();
+  const router = createBrowserRouter([{ path: '*', element: null }], { window: on.window as unknown as Window & typeof globalThis });
+  code.trackSheetPages(router);
+  code.installSheetBack();
+  const at = () => router.state.location.pathname + router.state.location.search;
+  for (const path of paths) await router.navigate(path);
+  const go = async (way: 'back' | 'forward') => {
+    on.history[way]();
+    await on.settle();
+    assert.equal(on.path(), at(), 'the page shown is the page in the address bar');
+    return at();
+  };
+  return { ...code, on, router, at, back: () => go('back'), forward: () => go('forward') };
+}
+
+for (const how of ['its own button', 'back']) {
+  test(`a page that moves on under an open sheet leaves nothing behind when the sheet closes with ${how}`, async () => {
+    const { holdBack, on, router, at, back, forward } = await visit('/groups', '/groups/club?manage');
+    let shut = 0;
+    const letGo = holdBack({ dismiss: () => shut++ });
+    await router.navigate('/groups/club', { replace: true });
+    if (how === 'back') await back();
+    letGo();
+    await on.settle();
+    assert.equal(shut, how === 'back' ? 1 : 0);
+    assert.equal(at(), '/groups/club');
+    assert.equal(on.path(), '/groups/club');
+    assert.equal(await back(), '/groups');
+    assert.equal(await forward(), '/groups/club');
+  });
+}
+
+test('two sheets over a page that moves on close one at a time, then back leaves the page', async () => {
+  const { holdBack, router, back } = await visit('/news', '/groups/club/talk');
+  const closed: string[] = [];
+  holdBack({ dismiss: () => closed.push('drawer') });
+  holdBack({ dismiss: () => closed.push('rename') });
+  await router.navigate('/groups/club/calm', { replace: true });
+  assert.equal(await back(), '/groups/club/calm');
+  assert.deepEqual(closed, ['rename']);
+  assert.equal(await back(), '/groups/club/calm');
+  assert.deepEqual(closed, ['rename', 'drawer']);
+  assert.equal(await back(), '/news');
+});
+
+test('a page that moves on while the closed sheet still steps back is the only one left', async () => {
+  const { holdBack, on, router, at, back } = await visit('/news', '/groups/club/talk');
+  holdBack({ dismiss: () => undefined })();
+  await new Promise((done) => setTimeout(done, 1));
+  await router.navigate('/groups/club/calm', { replace: true });
+  await on.settle();
+  assert.equal(at(), '/groups/club/calm');
+  assert.equal(await back(), '/news');
+});
+
+test('back from a page opened in a sheet finds the page as it moved on under that sheet', async () => {
+  const { holdBack, router, back } = await visit('/news', '/groups/club/talk');
+  const letGo = holdBack({ dismiss: () => undefined });
+  await router.navigate('/groups/club/calm', { replace: true });
+  await router.navigate('/profile/ann');
+  letGo();
+  assert.equal(await back(), '/groups/club/calm');
+  assert.equal(await back(), '/news');
+});
+
+test('a reload under the sheet keeps the page it moved on to', async () => {
+  const first = await visit('/news', '/groups/club/talk');
+  first.holdBack({ dismiss: () => undefined });
+  await first.router.navigate('/groups/club/calm', { replace: true });
+  await boot(first.on);
+  await first.on.settle();
+  assert.equal(first.on.path(), '/groups/club/calm');
+  first.on.history.back();
+  await first.on.settle();
+  assert.equal(first.on.path(), '/news');
+});
+
+test('a page that moves on after its sheet closed is not put back by forward', async () => {
+  const { holdBack, on, router, forward, back } = await visit('/news', '/?view=boards');
+  holdBack({ dismiss: () => undefined })();
+  await on.settle();
+  await router.navigate('/?view=groups', { replace: true });
+  assert.equal(await forward(), '/?view=groups');
+  assert.equal(await back(), '/news');
+});
+
+test('forward goes on to a page that was opened in a sheet, also after a reload', async () => {
+  const { holdBack, on, router, back, forward } = await visit('/news', '/board/pol');
+  const letGo = holdBack({ dismiss: () => undefined });
+  await router.navigate('/profile/ann');
+  letGo();
+  assert.equal(await back(), '/board/pol');
+  assert.equal(await forward(), '/profile/ann');
+  assert.equal(await back(), '/board/pol');
+  await boot(on);
+  on.history.forward();
+  await on.settle();
+  assert.equal(on.path(), '/profile/ann');
+});
+
+test('the sheets see a step back before the router does, and hear when a page moves on', () => {
+  const router = readFileSync(join(import.meta.dirname, '../src/router.tsx'), 'utf8');
+  assert.match(router, /^watchSheetPages\(\);\nexport const router = createBrowserRouter\(/m);
+  assert.match(router, /^trackSheetPages\(router\);$/m);
 });
