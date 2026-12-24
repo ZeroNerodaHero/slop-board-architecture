@@ -138,6 +138,29 @@ export function wordsLeft(now: string, sent: SentDraft): string {
   return (sent.rewritten ? unlessSent : unsentWords)(now, sent.text)
 }
 
+export interface BoxWords {
+  typed: string
+  landed: readonly string[]
+}
+
+export function withoutLanded({ typed, landed }: BoxWords): string {
+  return landed.reduce((rest, sent) => unsentWords(rest, sent), typed)
+}
+
+export function typeInBox({ landed }: BoxWords, typed: string): BoxWords {
+  let rest = typed
+  const still = landed.filter((sent) => {
+    if (!rest.startsWith(sent.trimEnd())) return false
+    rest = unsentWords(rest, sent)
+    return true
+  })
+  return { typed, landed: still }
+}
+
+export function landInBox(now: BoxWords, sent: SentDraft): BoxWords {
+  return sent.rewritten && withoutLanded(now) !== sent.text ? now : { ...now, landed: [...now.landed, sent.text] }
+}
+
 export function sendStarts(key: string, id: string, text: string) {
   for (const [other, flight] of flying) if (flight.id === id && other !== key) flight.rewritten = true
   if (!flying.has(key)) flying.set(key, { id, text, rewritten: false })

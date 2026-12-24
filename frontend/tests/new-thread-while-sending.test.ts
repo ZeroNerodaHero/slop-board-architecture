@@ -368,6 +368,59 @@ test('coming back and typing more keeps the new words once it lands', async () =
   assert.deepEqual(drafts(), [['', 'and more']])
 })
 
+const compose = (on: boolean) => flushSync(() => (live('thread-text')[on ? 'onCompositionStart' : 'onCompositionEnd'] as () => void)())
+async function landInAWord() {
+  await fill()
+  await start()
+  await close()
+  board.show(true)
+  press('thread-resume')
+  compose(true)
+  type('thread-text', 'first second')
+  answer(true)
+  await wait(100)
+  assert.equal(live('thread-text').value, 'first second')
+}
+
+for (const ended of [false, true]) {
+  test(`a new thread sent ${ended ? 'in the same moment' : 'before'} a composed word ends posts only the words typed after the landed ones`, async () => {
+    await landInAWord()
+    await pick('two.png')
+    type('thread-subject', 'next')
+    if (ended) compose(false)
+    await start()
+    assert.equal(posted.at(-1)?.text, 'second')
+    assert.notEqual(keys[1], keys[0])
+    answer(true)
+    await until(() => board.path === '/board/tech/made')
+    assert.deepEqual(drafts(), [])
+  })
+}
+
+for (const how of ['the autosave', 'leaving'] as const) {
+  test(`${how} in the middle of a composed word saves a new thread without what landed`, async () => {
+    await landInAWord()
+    type('thread-text', 'first second x')
+    if (how === 'leaving') leave()
+    else await wait(700)
+    assert.deepEqual(drafts(), [['', 'second x']])
+    if (how === 'leaving') return
+    assert.equal(live('thread-text').value, 'first second x')
+    compose(false)
+    await wait(30)
+    assert.equal(live('thread-text').value, 'second x')
+  })
+}
+
+test('another draft opened in the middle of a composed word stays whole', async () => {
+  await landInAWord()
+  saveDraft({ id: 'other', mode: 'thread', board: 'tech', boardTitle: 'tech', subject: 'other', text: 'first theirs', media: [], at: 1 })
+  resume('other')
+  compose(false)
+  await wait(30)
+  assert.equal(live('thread-text').value, 'first theirs')
+})
+
 test('a subject changed while the thread sends stays whole', async () => {
   await fill()
   await start()

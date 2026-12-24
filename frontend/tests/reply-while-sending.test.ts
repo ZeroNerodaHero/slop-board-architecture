@@ -125,10 +125,13 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 }) as typeof fetch
 
 let replyTo: number | null = null
+let quoteAt: { id: number; n: number } | null = null
+let render: () => void = nothing
 
 function open() {
   const root = createRoot(nodeOf('div') as unknown as Element)
-  const composer = createElement(ReplyComposer, {
+  const composer = () => createElement(ReplyComposer, {
+    quoteAt,
     board: 'tech',
     slug: 'hi',
     title: 'hi',
@@ -142,7 +145,8 @@ function open() {
       return reload()
     }
   })
-  flushSync(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, composer))))
+  render = () => flushSync(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, composer()))))
+  render()
   leave = () => {
     leave = nothing
     flushSync(() => root.unmount())
@@ -188,6 +192,7 @@ function reloadPage() {
 
 beforeEach(() => {
   replyTo = null
+  quoteAt = null
   posted.length = 0
   keys.length = 0
   reload = async () => null
@@ -326,6 +331,140 @@ test('the box stays as it is in the middle of a composed word and lets go of the
   await rest()
   assert.equal(box().value, 'にほ')
   await until(() => findDraft(DRAFT)?.text === 'にほ')
+})
+
+async function landInAWord(typed: string, sentWords = 'first') {
+  type(sentWords)
+  await press()
+  box().onCompositionStart?.()
+  type(typed)
+  await arrive()
+  assert.equal(box().value, typed)
+}
+
+test('a send in the middle of a composed word posts only the words typed after the landed ones', async () => {
+  await landInAWord('first second')
+  await press()
+  assert.equal(posted.at(-1)?.text, 'second')
+  assert.equal(box().value, 'first second')
+  box().onCompositionEnd?.()
+  await rest()
+  assert.equal(box().value, 'second')
+  await arrive()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('a send in the same moment a composed word ends posts only the words typed after the landed ones', async () => {
+  await landInAWord('first second')
+  box().onCompositionEnd?.()
+  await press()
+  assert.equal(posted.at(-1)?.text, 'second')
+  await arrive()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('two sends that land in one composed word leave only the words typed after both', async () => {
+  await landInAWord('first second')
+  await press()
+  type('first second third')
+  await arrive()
+  assert.equal(box().value, 'first second third')
+  await until(() => findDraft(DRAFT)?.text === 'third')
+  await press()
+  assert.deepEqual(posted.map((item) => item.text), ['first', 'second', 'third'])
+  assert.equal(new Set(keys).size, 3)
+  await arrive()
+  box().onCompositionEnd?.()
+  await rest()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('a second send that fails in the middle of a composed word keeps its words and its key', async () => {
+  await landInAWord('first second')
+  await press()
+  answer(false)
+  await until(canSend)
+  box().onCompositionEnd?.()
+  await rest()
+  assert.equal(box().value, 'second')
+  assert.equal(findDraft(DRAFT)?.text, 'second')
+  await press()
+  assert.equal(posted.at(-1)?.text, 'second')
+  assert.equal(keys[2], keys[1])
+  await arrive()
+})
+
+test('leaving in the middle of a composed word saves only the words typed after the landed ones', async () => {
+  await landInAWord('first second')
+  type('first second x')
+  reopen()
+  await rest()
+  assert.equal(box().value, 'second x')
+})
+
+test('the autosave in the middle of a composed word saves only the words typed after the landed ones', async () => {
+  await landInAWord('first second')
+  type('first second x')
+  await new Promise((next) => setTimeout(next, 700))
+  assert.equal(findDraft(DRAFT)?.text, 'second x')
+  assert.equal(box().value, 'first second x')
+})
+
+test('with only the landed words in the box of a composed word there is nothing to send or save', async () => {
+  await landInAWord('first')
+  assert.equal(canSend(), false)
+  send()
+  await new Promise((next) => setTimeout(next, 700))
+  assert.equal(posted.length, 1)
+  assert.equal(findDraft(DRAFT), null)
+  box().onCompositionEnd?.()
+  await rest()
+  assert.equal(box().value, '')
+})
+
+for (const [what, steps, left] of [
+  ['changed', ['firs', 'firs second'], 'firs second'],
+  ['cleared and typed again', ['', 'first again'], 'first again'],
+  ['cleared and typed again alone', ['', 'first'], 'first']
+] as const) {
+  test(`landed words ${what} in the middle of a composed word all stay`, async () => {
+    await landInAWord('first')
+    for (const step of steps) type(step)
+    await until(() => findDraft(DRAFT)?.text === left)
+    box().onCompositionEnd?.()
+    await rest()
+    assert.equal(box().value, left)
+    await press()
+    assert.equal(posted.at(-1)?.text, left)
+    await arrive()
+  })
+}
+
+test('words typed again before the answer stay whole in the middle of a composed word', async () => {
+  type('ok')
+  await press()
+  type('')
+  box().onCompositionStart?.()
+  type('ok so')
+  await arrive()
+  type('ok')
+  await until(() => findDraft(DRAFT)?.text === 'ok')
+  box().onCompositionEnd?.()
+  await rest()
+  assert.equal(box().value, 'ok')
+})
+
+test('a quote put in front in the middle of a composed word keeps the new words and not the landed ones', async () => {
+  await landInAWord('first second')
+  quoteAt = { id: 7, n: 1 }
+  render()
+  await until(() => findDraft(DRAFT)?.text === '>>7\nsecond')
+  box().onCompositionEnd?.()
+  await rest()
+  assert.equal(box().value, '>>7\nsecond')
 })
 
 test('the caret stays at the same words when the sent ones go', async () => {
