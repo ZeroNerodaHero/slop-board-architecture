@@ -150,13 +150,15 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
 }) as typeof fetch
 
 const { startEvents } = await import('../src/infra/events.ts')
-const { editChannel, enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom, setChannelMuted } = await import('../src/infra/atoms/room-atoms.ts')
+const { channelRenamedAtom, editChannel, enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom, setChannelMuted } = await import('../src/infra/atoms/room-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { groupsAtom, myServersAtom, setGroupFavorite } = await import('../src/infra/atoms/groups-atoms.ts')
 const { prefetchRoute } = await import('../src/infra/prefetch.ts')
 const { accountAtom, meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { groupPath } = await import('../src/infra/group-slugs.ts')
 const { store } = await import('../src/infra/store.ts')
+const { IDLE, voiceCallAtom } = await import('../src/infra/atoms/voice-state.ts')
+const { callRoomAtom } = await import('../src/infra/atoms/call-room-atoms.ts')
 
 const shown = () => store.get(roomAtom) as unknown as Room | null
 const chat = () => serverChat(server)
@@ -1020,7 +1022,7 @@ test('a muted channel renamed or deleted while the click is on its way', async (
   await openThenAsk()
   await mute('side', true)
   await mute('general', true)
-  truth = { ...truth, channels: [channel('general'), channel('aside'), channel('talk', { kind: 'voice' })] }
+  truth = { ...truth, channels: [channel('general'), channel('aside', { uid: 'u-side' }), channel('talk', { kind: 'voice' })] }
   await tell({ what: 'channel_renamed', channel: 'side', name: 'aside' })
   assert.deepEqual([...shown()!.muted].sort(), ['aside', 'general'])
   await asks[0]!.answer()
@@ -1753,3 +1755,139 @@ test('my rename is answered after the connection dropped and the group was read 
   await answer()
   assert.deepEqual(uids(), spots())
 })
+
+const swaps = {
+  delete: () => removes('side'),
+  rename: () => moves('side', 'calm')
+}
+
+for (const [what, frees] of Object.entries(swaps)) {
+  const readable = () => {
+    lineIn('side', 'said in the old one')
+    const freed = frees()
+    const made = makes('side')
+    lineIn('side', 'said in the new one')
+    return { freed, made }
+  }
+
+  test(`a new channel heard before the ${what} that freed its name stays in the list with its own lines`, async () => {
+    lineIn('side', 'said in the old one')
+    await arrive(false)
+    chat().showChannel('side')
+    const { freed, made } = readable()
+    await tell(made)
+    await tell(freed)
+    assert.deepEqual(uids(), spots())
+    assert.ok(!sees('side').includes('said in the old one'))
+    if (what === 'rename') assert.deepEqual(sees('calm'), ['said in the old one'])
+  })
+
+  for (const [when, begin] of [['the first answer is', () => arrive(true)], ['a later answer is', openThenAsk]] as const)
+    for (const read of ['before', 'after'] as const)
+      for (const lands of ['between them', 'after both'] as const)
+        test(`a new channel heard before the ${what} that freed its name while ${when} on its way, read ${read} them, landing ${lands}: it stays`, async () => {
+          lineIn('side', 'said in the old one')
+          const was = [truth, lines] as const
+          const { freed, made } = readable()
+          const now = [truth, lines] as const
+          if (read === 'before' || when === 'a later answer is') [truth, lines] = was
+          if (when === 'a later answer is') {
+            await arrive(false)
+            asks = []
+            holds = true
+            if (read === 'after') [truth, lines] = now
+            void reloadRoom()
+            await settle()
+          } else await begin()
+          ;[truth, lines] = now
+          holds = false
+          await tell(made)
+          if (lands === 'between them') await asks[0]!.answer()
+          await tell(freed)
+          if (lands === 'after both') await asks[0]!.answer()
+          await settle()
+          assert.deepEqual(uids(), spots())
+          assert.ok(!sees('side').includes('said in the old one'))
+        })
+
+  test(`a mute on its way when a new channel is heard before the ${what} that freed its name does not reach the new one`, async () => {
+    await arrive(false)
+    void setChannelMuted(server, 'side', true)
+    await settle()
+    const { freed, made } = readable()
+    await tell(made)
+    await tell(freed)
+    await clicks[0]!.says()
+    assert.deepEqual(uids(), spots())
+    assert.deepEqual(shown()?.muted, what === 'rename' ? ['calm'] : [])
+  })
+
+  test(`a mute on its way when the group is read again after the ${what} and the new channel does not reach the new one`, async () => {
+    await arrive(false)
+    void setChannelMuted(server, 'side', true)
+    await settle()
+    const { freed } = readable()
+    await reloadRoom()
+    await settle()
+    assert.deepEqual(shown()?.muted, [])
+    await tell(freed)
+    await clicks[0]!.says()
+    assert.deepEqual(uids(), spots())
+    assert.deepEqual(shown()?.muted, [])
+  })
+
+  test(`a mute of the new channel stays with it when the ${what} that freed its name is heard late`, async () => {
+    const { freed } = readable()
+    await arrive(false)
+    holds = true
+    void setChannelMuted(server, 'side', true)
+    await settle()
+    await tell(freed)
+    clicks[0]!.lands()
+    await clicks[0]!.says()
+    assert.deepEqual(shown()?.muted, ['side'])
+  })
+
+  test(`a ${what} that names no uid goes by the name, as before`, async () => {
+    await arrive(false)
+    const { freed, made } = readable()
+    await tell(made)
+    await tell(old(freed))
+    assert.deepEqual(names(), what === 'rename' ? ['general', 'calm', 'talk'] : ['general', 'talk'])
+  })
+}
+
+test('a new channel deleted before the delete that freed its name is heard does not come back', async () => {
+  await arrive(false)
+  const freed = removes('side')
+  const made = makes('side')
+  await tell(made)
+  await tell(removes('side'))
+  await tell(freed)
+  assert.deepEqual(uids(), spots())
+})
+
+test('someone looking at a renamed channel follows it when a new one took its name first', async () => {
+  lineIn('side', 'said in the old one')
+  await arrive(false)
+  chat().showChannel('side')
+  const freed = moves('side', 'calm')
+  await tell(makes('side'))
+  await tell(freed)
+  assert.deepEqual(store.get(channelRenamedAtom), { from: 'side', to: 'calm' })
+  assert.deepEqual(texts(), ['said in the old one'])
+})
+
+for (const [what, frees, at] of [['deleted', () => removes('talk'), 'talk'], ['renamed', () => moves('talk', 'calm'), 'calm']] as const)
+  test(`the call window's group is the page's when a voice channel is ${what} after a new one is heard, and a call follows its own`, async () => {
+    await arrive(false)
+    store.set(voiceCallAtom, { ...IDLE, phase: 'connected', server, channel: 'talk', channelUid: 'u-talk' })
+    await settle()
+    const freed = frees()
+    await tell(makes('talk', { kind: 'voice' }))
+    await tell(freed)
+    assert.deepEqual(uids(), spots())
+    assert.deepEqual(store.get(callRoomAtom)?.channels?.map((c) => c.uid), shown()?.channels.map((c) => c.uid))
+    assert.equal(store.get(voiceCallAtom).channel, at)
+    store.set(voiceCallAtom, IDLE)
+  })

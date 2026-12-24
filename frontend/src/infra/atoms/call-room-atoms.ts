@@ -7,6 +7,7 @@ import { voiceCallAtom, voiceUidsAtom } from '@/infra/atoms/voice-state';
 import { isDmRoom } from '@/infra/dm-call';
 import { holdPresence, onEvents, releasePresence } from '@/infra/events';
 import { type GroupChange, groupTopic } from '@/infra/frames';
+import { takenByAnother } from '@/infra/room-changes';
 import { store } from '@/infra/store';
 import { replaysOnLoad, replayVoice, withVoiceChange } from '@/infra/voice-facts';
 
@@ -150,13 +151,14 @@ function apply(change: GroupChange): void {
   if (replaysOnLoad(change)) for (const heard of loads.values()) heard.push(change);
   const room = store.get(callRoomAtom);
   if (change.what === 'channel_renamed') {
-    if (room && change.channel !== change.name && has(room, change.channel)) store.set(callRoomAtom, renamed(room, change.channel, change.name));
+    if (room && change.channel !== change.name && has(room, change.channel) && !takenByAnother(room.channels, change.channel, change.uid))
+      store.set(callRoomAtom, renamed(room, change.channel, change.name));
     moveCall(change.channel, change.name);
     return;
   }
   if (!room) return;
   if (change.what === 'unchannel') {
-    store.set(callRoomAtom, removed(room, change.channel));
+    if (!takenByAnother(room.channels, change.channel, change.uid)) store.set(callRoomAtom, removed(room, change.channel));
     return;
   }
   const next = withVoiceChange(room, change);
