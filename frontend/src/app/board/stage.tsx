@@ -111,7 +111,7 @@ export function BoardStage() {
           ) : open ? (
             <PhoneThreadBones />
           ) : board ? (
-            <PhoneBoard key={location.key} place={location.key} board={board} archive={archive} loading={!listReady} failed={!!listFailure} cards={archive ? archived.cards : active.cards} more={archive && archived.more} next={archived.next} />
+            <PhoneBoard key={location.key} place={location.key} loading={!listReady} failed={!!listFailure} cards={archive ? archived.cards : active.cards} more={archive && archived.more} next={archived.next} />
           ) : (
             <PhoneBoardBones />
           )}

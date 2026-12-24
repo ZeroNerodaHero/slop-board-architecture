@@ -1,4 +1,4 @@
-import { RiLockLine, RiPushpinLine } from '@remixicon/react'
+import { RiArrowLeftSLine, RiLockLine, RiPushpinLine } from '@remixicon/react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -12,14 +12,12 @@ import { allows } from '@/contracts/board-filters'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
 import { Button } from '@/shared-components/Button'
-import { PhoneBar } from '@/shared-components/PhoneBar'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 import { shortCount } from '@/utils/count'
 
 const MORE_PX = 600
 const BONES = 7
 const KEEP = 50
-const HEAD = 'border-b-[3px] px-3 pb-2 pt-3 font-code text-[11px] leading-[14px] text-textTertiary'
 const ROW = 'flex min-h-[88px] w-full gap-2.5 border-b border-primaryStroke p-2.5'
 
 const tops = new Map<string, number>()
@@ -31,16 +29,53 @@ function park(place: string, top: number) {
   if (tops.size > KEEP && oldest !== undefined) tops.delete(oldest)
 }
 
+function threadCount(board: Board, archive: boolean): string {
+  const count = archive ? board.archived : board.threads
+  return `${archive ? 'archive · ' : ''}${count} ${count === 1 ? 'thread' : 'threads'}${board.title === board.slug ? '' : ` · ${board.title}`}`
+}
+
 export function PhoneBoardBar({ board, archive, onCompose }: { board: Board | null; archive: boolean; onCompose: () => void }) {
   const back = usePhoneBack()
+  const color = board ? boardColor(board.hue) : undefined
+  const goesTo = `back to ${back.label === 'back' ? 'last page' : back.label}`
   return (
-    <PhoneBar back={back}>
+    <div className="relative flex h-14 min-w-0 items-center justify-between gap-2 whitespace-nowrap pr-2.5">
+      <Link
+        id="phone-back"
+        to={back.to}
+        onClick={back.onClick}
+        aria-label={board ? `/${board.slug}/, ${goesTo}` : goesTo}
+        className="flex h-full min-w-11 items-center gap-1.5 rounded-control pl-2 pr-2.5 active:bg-backgroundSecondary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue"
+      >
+        <RiArrowLeftSLine aria-hidden size={20} className="shrink-0 text-textTertiary" />
+        {board ? (
+          <span className="min-w-0 font-code">
+            <h1 id="board-title" className="truncate text-lg font-bold leading-[22px]" style={{ color }}>
+              /{board.slug}/
+            </h1>
+            <p className="truncate text-[11px] leading-[14px] tabular-nums text-textTertiary">{threadCount(board, archive)}</p>
+          </span>
+        ) : (
+          <span className="flex flex-col gap-1">
+            <Bone className="h-[18px] w-24" />
+            <Bone className="h-3 w-16" />
+          </span>
+        )}
+      </Link>
       {!archive && (
-        <Button id="board-new-thread" variant="primary" size="sm" disabled={!board} onClick={onCompose} className="ml-auto h-11 shrink-0 px-3.5 py-0 text-[13px]">
+        <Button
+          id="board-new-thread"
+          variant="primary"
+          size="sm"
+          disabled={!board}
+          onClick={onCompose}
+          className="relative h-9 shrink-0 px-3 py-0 text-[13px] after:absolute after:-inset-x-1 after:-inset-y-[5px] after:content-[''] max-md:min-h-9"
+        >
           new thread
         </Button>
       )}
-    </PhoneBar>
+      {board && <span aria-hidden id="phone-board-rule" className="pointer-events-none absolute inset-x-0 -bottom-px h-0.5" style={{ background: color }} />}
+    </div>
   )
 }
 
@@ -64,10 +99,6 @@ function RowBones() {
 export function PhoneBoardBones() {
   return (
     <div className="h-full overflow-hidden">
-      <div className={`${HEAD} border-primaryStroke`}>
-        <Bone className="mb-1.5 mt-0.5 h-[25px] w-32" />
-        <Bone className="h-[14px] w-20" />
-      </div>
       <RowBones />
     </div>
   )
@@ -109,8 +140,6 @@ function Row({ card }: { card: ThreadCard }) {
 
 export function PhoneBoard({
   place,
-  board,
-  archive,
   loading,
   failed,
   cards,
@@ -118,8 +147,6 @@ export function PhoneBoard({
   next
 }: {
   place: string
-  board: Board
-  archive: boolean
   loading: boolean
   failed: boolean
   cards: ThreadCard[]
@@ -128,8 +155,6 @@ export function PhoneBoard({
 }) {
   const { filters } = useFilters()
   const scroller = useRef<HTMLDivElement>(null)
-  const color = boardColor(board.hue)
-  const count = archive ? board.archived : board.threads
   const shown = cards.filter((card) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`))
   useLayoutEffect(() => {
     const box = scroller.current
@@ -152,12 +177,6 @@ export function PhoneBoard({
       }}
       className="h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-[env(safe-area-inset-bottom)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
-      <section className={HEAD} style={{ borderColor: color, background: `color-mix(in srgb, ${color} 9%, rgb(var(--background)))` }}>
-        <h1 id="board-title" className="truncate text-[26px] font-bold leading-[33px]" style={{ color }}>
-          /{board.slug}/
-        </h1>
-        <p className="truncate tabular-nums">{`${board.title === board.slug ? '' : `${board.title} · `}${archive ? 'archive · ' : ''}${count} ${count === 1 ? 'thread' : 'threads'}`}</p>
-      </section>
       {loading ? (
         <RowBones />
       ) : shown.length === 0 ? (

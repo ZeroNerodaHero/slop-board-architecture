@@ -37,11 +37,24 @@ test('the phone back control names where it goes', () => {
 
 test('on a phone only the board bar has new thread', () => {
   const board = read('app/board/phone-board.tsx')
-  assert.match(board, /\{!archive && \(\s+<Button id="board-new-thread" variant="primary"/)
+  assert.match(board, /\{!archive && \(\s+<Button\s+id="board-new-thread"\s+variant="primary"/)
   assert.doesNotMatch(read('app/board/phone-thread.tsx'), /new thread|NewThreadDialog/)
   const stage = read('app/board/stage.tsx')
   assert.equal(stage.match(/<NewThreadDialog/g)?.length, 1)
   assert.match(stage, /phoneBar=\{open \? <PhoneThreadBar [^>]*\/> : <PhoneBoardBar /)
+})
+
+test('a phone board has one header row: back and its name are one control', () => {
+  const board = read('app/board/phone-board.tsx')
+  const bar = board.slice(board.indexOf('export function PhoneBoardBar'), board.indexOf('function RowBones'))
+  const link = bar.slice(bar.indexOf('<Link'), bar.indexOf('</Link>'))
+  assert.match(bar, /relative flex h-14 /)
+  assert.match(link, /id="phone-back"/)
+  assert.match(link, /<h1 id="board-title" className="truncate /)
+  assert.match(link, /threadCount\(board, archive\)/)
+  assert.match(bar, /h-9 shrink-0 [^"]*after:-inset-y-\[5px\]/)
+  assert.match(bar, /id="phone-board-rule"/)
+  assert.equal(board.match(/<h1/g)?.length, 1)
 })
 
 test('an anonymous post on a phone never draws a face', () => {
