@@ -50,8 +50,10 @@ function orderIn(span: Span, written: number): Order {
   return last !== null && last < written - CLOSE_MS ? 'before' : 'unsure';
 }
 
-export const orderOf = (typed: Span | null | undefined, { age, now }: { age?: number; now?: number }): Order =>
-  typed && typeof age === 'number' && typeof now === 'number' ? orderIn(typed, now - age) : 'unsure';
+export function orderOf(typed: Span | null | undefined, { age, now }: { age?: number; now?: number }): Order {
+  if (!typed || typeof age !== 'number' || typeof now !== 'number') return 'unsure';
+  return typed.first > now + CLOSE_MS ? 'unsure' : orderIn(typed, now - age);
+}
 
 export const orderNow = (at: When, { age, now, asked, answered }: Written): Order =>
   orderIn(spanIn(at, now === undefined ? [{ asked, answered, now: 0 }] : [...heard, { asked, answered, now }]), (now ?? 0) - age);
