@@ -115,7 +115,9 @@ function askNotifications(): Promise<void> {
       if (!listAgain.missed(err)) listAgain.stop();
     })
     .finally(() => {
-      if (asking?.promise === promise) asking = null;
+      if (asking?.promise !== promise) return;
+      asking = null;
+      pending = [];
     });
   asking = { me, promise, crossed: false, again: false, reads: [] };
   return promise;
@@ -386,7 +388,7 @@ function arrived(frame: {
     if (at) api.readChannel(at.server, at.channel).catch(() => undefined);
   }
   if (list === undefined) {
-    if (!pending.some((n) => n.id === row.id)) pending.push(row);
+    if (asking && !pending.some((n) => n.id === row.id)) pending.push(row);
     return;
   }
   if (list.some((n) => n.id === row.id)) return;
@@ -431,22 +433,28 @@ function rowOf(frame: {
   };
 }
 
+function sameThread(row: Notification): (n: Notification) => boolean {
+  if (row.kind === 'dm') return (n) => n.kind === 'dm' && (row.actor ? n.actor === row.actor : n.name === row.name);
+  if (inRoom(row) && row.channel) return (n) => n.kind === row.kind && n.channel === row.channel;
+  return () => false;
+}
+
 function place(list: Notification[], row: Notification): Notification[] {
   if (list.some((n) => n.id === row.id)) return list;
   const actor = row.actor;
   let rest = list;
   if (actor) rest = rest.map((n) => (n.actor === actor && n.name !== row.name ? { ...n, name: row.name } : n));
-  if (row.kind === 'dm') {
-    rest = rest.filter((n) => !(n.kind === 'dm' && !n.read && (actor ? n.actor === actor : n.name === row.name)));
-  } else if (inRoom(row) && row.channel) {
-    rest = rest.filter((n) => !(n.kind === row.kind && !n.read && n.channel === row.channel));
-  }
+  const same = sameThread(row);
+  rest = rest.filter((n) => n.read || !same(n));
   return [row, ...rest].slice(0, KEEP);
 }
 
 function foldIn(snapshot: Notification[], remembered: readonly Notification[]): Notification[] {
   let list = snapshot.slice(0, KEEP);
-  for (const row of remembered) list = place(list, row);
+  for (const row of remembered) {
+    const same = sameThread(row);
+    if (!list.some((n) => n.id > row.id && same(n))) list = place(list, row);
+  }
   if (readTo && list.some((n) => n.id <= readTo && !n.read)) {
     list = list.map((n) => (n.id <= readTo && !n.read ? { ...n, read: true } : n));
   }

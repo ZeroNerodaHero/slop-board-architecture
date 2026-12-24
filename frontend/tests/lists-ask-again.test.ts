@@ -28,6 +28,7 @@ let failing: (path: string) => (() => Response) | null = () => null
 let bio = 'words'
 let avatar = 7
 let seenAsks: string[] | undefined
+let inbox: object[] | null = null
 const note = (id: number, name: string) => ({ id, kind: 'follow', name, actor: `id-${name}`, verified: true, avatar: null, at: id, read: false, text: '', session: null, channel: null })
 const line = (id: number, from: string) => ({ id, from, to: who, text: `line ${id}`, at: id, images: [], reply: null })
 const chat = (name: string, id: number) => ({ id: `id-${name}`, name, avatar: null, verified: true, bio: '', presence: 'online', last: line(id, name), unread: 1 })
@@ -35,7 +36,7 @@ stage.answer = (path) => {
   const fails = failing(path)
   if (fails) return fails
   if (path === DMS) return says(200, who ? [chat(`${who}pal`, 1)] : [])
-  if (path === NOTES) return says(200, { settings: {}, items: who ? [note(1, `${who}fan`)] : [] })
+  if (path === NOTES) return says(200, { settings: {}, items: inbox ?? (who ? [note(1, `${who}fan`)] : []) })
   if (path === ASKS) return says(200, { requests: [{ id: `ask-${who}`, board: 'tech', slug: 'a', postId: 1, status: 'pending', incoming: true }] })
   if (path.endsWith('/avatar/use')) return says(200, { avatar, custom_avatar: avatar })
   if (path.endsWith('/avatar')) return says(200, { avatar })
@@ -58,6 +59,9 @@ const shown = () => ({
 })
 const NOTHING = { chats: [], notes: undefined, bell: 0, asks: undefined, picture: null }
 const full = (name: string) => ({ chats: [`${name}pal 1`], notes: [`${name}fan`], bell: 1, asks: [`ask-${name}`], picture: 7 })
+const rows = () => store.get(notificationsAtom)?.map((n) => `${n.id} ${n.name} ${n.read ? 'read' : 'new'}`)
+const catDm = (id: number, read = false) => ({ ...note(id, 'cat'), kind: 'dm', read })
+const heard = (id: number) => event({ kind: 'frame', frame: { type: 'notification', ...catDm(id), channel: undefined } })
 const fail = (how: () => Response = down) => (failing = (path) => (PRIVATE.test(path) ? how : null))
 const up = () => (failing = () => null)
 const become = async (name: string | null) => {
@@ -79,6 +83,7 @@ link(true)
 
 beforeEach(async () => {
   up()
+  inbox = null
   bio = 'words'
   avatar = 7
   stage.line = null
@@ -296,4 +301,72 @@ test('a picture and a line saved during a second ask are not undone by its older
   await release(held)
   await pass(2_000)
   assert.deepEqual([store.get(myAvatarVersionAtom), store.get(profileBioAtom)], [8, 'new words'])
+})
+
+const READS = {
+  notify_read: { type: 'notify_read', name: 'ann', id: 8 },
+  dm_read: { type: 'dm_read', name: 'ann', peer: 'cat', peer_id: 'id-cat' }
+}
+for (const [how, frame] of Object.entries(READS))
+  for (const when of ['before', 'during'] as const)
+    test(`a replaced message row does not come back when ${how} lands ${when} the second ask`, async () => {
+      fail()
+      await become('ann')
+      up()
+      inbox = [catDm(8, true)]
+      const held = when === 'during' ? hold() : []
+      if (when === 'during') await pass(2_000)
+      heard(5)
+      heard(8)
+      event({ kind: 'frame', frame })
+      await release(held)
+      stage.line = null
+      await pass(40_000)
+      assert.deepEqual([rows(), shown().bell], [['8 cat read'], 0])
+    })
+
+test('a replaced channel row does not come back when chat_read lands during the second ask', async () => {
+  fail()
+  await become('ann')
+  up()
+  const row = (id: number, read = false) => ({ ...note(id, 'cat'), kind: 'chat', channel: 'den/main', read })
+  inbox = [row(8, true)]
+  const held = hold()
+  await pass(2_000)
+  for (const id of [5, 8]) event({ kind: 'frame', frame: { type: 'notification', ...row(id) } })
+  event({ kind: 'frame', frame: { type: 'chat_read', name: 'ann', channel: 'den/main' } })
+  await release(held)
+  await pass(1_000)
+  assert.deepEqual([rows(), shown().bell], [['8 cat read'], 0])
+})
+
+test('a row heard during an ask that fails is there when the next one lands', async () => {
+  fail()
+  await become('ann')
+  const held = hold()
+  await pass(2_000)
+  heard(8)
+  await release(held)
+  stage.line = null
+  up()
+  inbox = [catDm(8)]
+  await pass(40_000)
+  assert.deepEqual([rows(), shown().bell], [['8 cat new'], 1])
+})
+
+test('words emptied while the picture is asked for again stay empty, and another account gets its own', async () => {
+  failing = (path) => (path.endsWith('/avatar/use') ? () => says(503, { error: 'busy' }) : null)
+  await become('ann')
+  assert.equal(store.get(profileBioAtom), 'words')
+  store.set(profileBioAtom, '')
+  const before = count(mineOf('ann'))
+  await pass(40_000)
+  assert.ok(count(mineOf('ann')) > before)
+  assert.equal(store.get(profileBioAtom), '')
+  up()
+  await pass(40_000)
+  assert.deepEqual([store.get(profileBioAtom), store.get(myAvatarVersionAtom)], ['', 7])
+  bio = 'other words'
+  await become('bob')
+  assert.equal(store.get(profileBioAtom), 'other words')
 })

@@ -64,8 +64,9 @@ export async function loadMyProfile(): Promise<void> {
     const p = await api.user(name, wait, again);
     if (mine !== generation) return;
     if (saved !== saves) return loadMyProfile();
+    const firstFill = !store.get(loadedBioAtom) && !store.get(profileBioAtom);
     store.set(loadedBioAtom, p.bio ?? '');
-    if (!store.get(profileBioAtom)) store.set(profileBioAtom, store.get(loadedBioAtom));
+    if (firstFill) store.set(profileBioAtom, store.get(loadedBioAtom));
     store.set(profileAvatarAtom, p.avatar ?? null);
     if (p.avatar != null) store.set(profileCustomAvatarAtom, p.avatar);
     if (!store.get(canEditProfileAtom)) return;
