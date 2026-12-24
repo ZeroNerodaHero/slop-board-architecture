@@ -33,6 +33,13 @@ test('a drawer with a strip leaves 5% of the page, at least 16px, blurred and no
   assert.match(html, /background-color:rgb\(0 0 0 \/ 0\)/);
 });
 
+test('the drawer itself is not see-through', () => {
+  for (const strip of [true, false]) {
+    const box = draw({ strip }).match(/role="dialog"[^>]*? class="([^"]*)"/)?.[1]?.split(' ') ?? [];
+    assert.deepEqual(box.filter((name) => /^(bg|opacity|backdrop)-/.test(name)), ['bg-background']);
+  }
+});
+
 test('a closed drawer with a strip is off the screen with its strip', () => {
   assert.match(draw({ strip: true, open: false }), /transform:translateX\(calc\(100% \+ 1 \* max\(16px, 5vw\)\)\)/);
 });

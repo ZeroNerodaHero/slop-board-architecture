@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
-import { afterEach, test } from 'node:test';
+import { after, afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
@@ -103,6 +103,7 @@ function Sheet() {
 
 let drop: () => void = nothing;
 afterEach(() => drop());
+after(() => queryClient.clear());
 const find = (node: Node, id: string): Node | undefined => (node.id === id ? node : node.kids.map((kid) => find(kid, id)).find(Boolean));
 const press = (node: Node | undefined) => {
   const key = Object.keys(node ?? {}).find((name) => name.startsWith('__reactProps$'));
@@ -145,4 +146,11 @@ test('settings open and leave the account sheet as it was', () => {
   flushSync(closeUserModal);
   assert.equal(find(host, 'account-page'), list);
   assert.equal(list.scrollTop, 240);
+});
+
+test('the head of the account sheet holds the back arrow and nothing else to press', () => {
+  const { host } = start();
+  const parts = (node: Node): Node[] => [node, ...(['account-page', 'user-drawer-tools'].includes(node.id ?? '') ? [] : node.kids.flatMap(parts))];
+  const pressed = parts(host).filter((node) => ['BUTTON', 'A', 'INPUT'].includes(String(node.tagName)));
+  assert.deepEqual(pressed.map((node) => node.id), ['user-drawer-back']);
 });
