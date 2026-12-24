@@ -53,7 +53,7 @@ FORCE_GRACE = "12"
 
 
 def roll_times():
-    t = {"stop": float(DRAIN_SECS), "drain_api": 3.0, "drain": 3.0, "ready": 90.0, "soak": 3.0, "wait": 120.0, "retry": 5.0, "done": 60.0, "poll": 1.0}
+    t = {"stop": float(DRAIN_SECS), "drain_api": 3.0, "drain": 3.0, "ready": 90.0, "soak": 3.0, "wait": 120.0, "retry": 5.0, "done": 60.0, "poll": 1.0, "list": 1.0}
     for part in os.environ.get("SLOP_ROLL_TIMES", "").split(","):
         k, _, v = part.partition("=")
         try:
@@ -420,7 +420,7 @@ class Node:
             self.stop(gone)
         self.shrink(wanted, force)
         self.write_replicas(wanted)
-        ps = self.container_rows()
+        ps = self.sure_rows("so nothing was started or rolled")
         fresh, rolled = [], []
         for name in self.compose_names(wanted):
             base, i = instance_of(name)
@@ -515,7 +515,7 @@ class Node:
         if svc in REPLICABLE and roll:
             if not written:
                 self.write_replicas()
-            ps = self.container_rows()
+            ps = self.sure_rows(f"so {replicas.instance_name(svc, i) if i else svc} was not restarted")
             items = [i] if i else list(range(1, self.count(svc) + 1))
             up = [x for x in items if (ps.get(replicas.instance_name(svc, x)) or {}).get("State") == "running"]
             down = [replicas.instance_name(svc, x) for x in items if x not in up]
@@ -848,7 +848,7 @@ class Node:
         if self.dry:
             return
         want = self.image_id(self.image())
-        ps = self.container_rows()
+        ps = self.sure_rows(f"so the roll finished but nothing confirms that everything is on {self.tag}")
         stale = []
         for svc in services:
             for i in range(1, self.count(svc) + 1):
@@ -960,12 +960,12 @@ class Node:
     def containers(self):
         return {s: f"{row.get('State', '?')} {row.get('Health', '')}".strip() for s, row in self.container_rows().items()}
 
-    def container_rows(self):
+    def list_containers(self):
         try:
             r = self.compose(self.chosen(), "ps", "--all", "--format", "json", capture=True)
-        except OSError:
-            return {}
-        rows = []
+        except (OSError, ValueError):
+            return {}, False
+        rows, noise, broken = [], False, r.returncode != 0
         for line in r.stdout.splitlines():
             line = line.strip()
             if not line:
@@ -973,9 +973,31 @@ class Node:
             try:
                 v = json.loads(line)
             except json.JSONDecodeError:
+                noise = True
+                broken = broken or line[0] in "{["
                 continue
-            rows.extend(v if isinstance(v, list) else [v])
-        return {row.get("Service"): row for row in rows if isinstance(row, dict)}
+            for row in v if isinstance(v, list) else [v]:
+                if isinstance(row, dict):
+                    rows.append(row)
+                    broken = broken or "Service" not in row or "State" not in row
+                elif row is not None:
+                    noise = True
+        return {row.get("Service"): row for row in rows}, not broken and bool(rows or not noise)
+
+    def container_rows(self):
+        return self.list_containers()[0]
+
+    def sure_rows(self, outcome):
+        if self.dry:
+            return self.container_rows()
+        for wait in (TIMES["list"], 3 * TIMES["list"], None):
+            rows, sure = self.list_containers()
+            if sure:
+                return rows
+            if wait is None:
+                sys.exit(f"docker did not list the containers in 3 tries, {outcome}. run the same command again")
+            print(f"docker did not list the containers. asking again in {wait:.0f}s")
+            time.sleep(wait)
 
     def status_lines(self):
         lines = [
