@@ -50,7 +50,7 @@ import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, DOC_ACCEPT, fileSize, PICTURE_ACCEPT, refusalOf, VIDEO_ACCEPT } from '@/app/board/files'
 import { Ago } from '@/app/board/clock'
-import { dropDraft, dropSent, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, resumeShown, resumeWaiting, type SavedDraft, saveDraft, sendStarts, type SentDraft, type SentFile, setDraftKey, setDraftMediaId, setDraftMediaSent, subscribeDrafts, subscribeSent, thumbOf, typedOn, unlessSent, unsentFiles, updateDraft, wordsLeft } from '@/app/board/drafts'
+import { type BoxWords, dropDraft, dropSent, type DraftMedia, findDraft, landInBox, readDrafts, replyDraftId, resumeLater, resumeShown, resumeWaiting, type SavedDraft, saveDraft, sendStarts, type SentDraft, type SentFile, setDraftKey, setDraftMediaId, setDraftMediaSent, subscribeDrafts, subscribeSent, thumbOf, typedOn, typeInBox, unlessSent, unsentFiles, updateDraft, withoutLanded, wordsLeft } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
 import { leadFirst, movedIn, orderBody, removedFrom, starred } from '@/app/board/attach-order'
 import { dropClip, holdFiles, keepClip, keptClip, keptFile, releaseFiles } from '@/app/board/kept-files'
@@ -384,7 +384,9 @@ function useDraft({
   const shown = shownOf(me, stored)
   const boardDrop = useContext(BoardAttachContext)
   const [opened] = useState(() => (place?.id ? findDraft(place.id) : null))
-  const [text, setText] = useState(opened?.text ?? '')
+  const [inBox, setInBox] = useState<BoxWords>({ typed: opened?.text ?? '', landed: [] })
+  const text = useMemo(() => withoutLanded(inBox), [inBox])
+  const setText = (next: SetStateAction<string>) => setInBox((prev) => (typeof next === 'string' ? typeInBox(prev, next) : { typed: next(withoutLanded(prev)), landed: [] }))
   const [start] = useState(() => {
     const held = heldOf(opened?.media ?? [])
     return { held, sign: signOf(opened?.subject ?? '', opened?.text ?? '', held) }
@@ -609,24 +611,28 @@ function useDraft({
   }, [saving, sign.all, busy])
 
   const composing = useRef(false)
-  const landedMeanwhile = useRef<SentDraft[]>([])
   const caret = useRef<{ start: number; end: number } | null>(null)
   useLayoutEffect(() => {
     const at = caret.current
     caret.current = null
     if (at) box.current?.setSelectionRange(at.start, at.end)
-  }, [box, text])
+  }, [box, inBox])
 
-  const takeWords = useCallback((sent: SentDraft) => {
+  const inBoxNow = useRef(inBox)
+  useLayoutEffect(() => {
+    inBoxNow.current = inBox
+  }, [inBox])
+
+  const takeWords = useCallback((sent?: SentDraft) => {
+    const left = (now: BoxWords) => (sent ? wordsLeft(withoutLanded(now), sent) : withoutLanded(now))
     const el = box.current
-    const rest = el ? wordsLeft(el.value, sent) : ''
+    const rest = el ? left({ ...inBoxNow.current, typed: el.value }) : ''
     if (el && rest && rest !== el.value && el.ownerDocument.activeElement === el) {
       const cut = el.value.length - rest.length
       caret.current = { start: Math.max(0, (el.selectionStart ?? 0) - cut), end: Math.max(0, (el.selectionEnd ?? 0) - cut) }
     }
-    setText((prev) => wordsLeft(prev, sent))
-    setSubject?.((prev) => unlessSent(prev, sent.subject))
-  }, [box, setSubject])
+    setInBox((prev) => ({ typed: left(prev), landed: [] }))
+  }, [box])
 
   const composition = {
     onCompositionStart: () => {
@@ -635,8 +641,7 @@ function useDraft({
     onCompositionEnd: () => {
       composing.current = false
       window.setTimeout(() => {
-        if (composing.current) return
-        for (const sent of landedMeanwhile.current.splice(0)) if (sent.id === openId.current) takeWords(sent)
+        if (!composing.current && inBoxNow.current.landed.length > 0) takeWords()
       }, 0)
     }
   }
@@ -644,10 +649,11 @@ function useDraft({
   const letGo = useCallback((sent: SentDraft) => {
     for (const item of filesRef.current) if (sent.files.has(item.key)) URL.revokeObjectURL(item.url)
     setFiles((prev) => leadFirst(unsentFiles(prev, sent)))
-    if (composing.current) landedMeanwhile.current.push(sent)
+    if (composing.current) setInBox((prev) => landInBox(prev, sent))
     else takeWords(sent)
+    setSubject?.((prev) => unlessSent(prev, sent.subject))
     if (sent.voice && latestClip.current?.blob === sent.voice) discardClip()
-  }, [takeWords, discardClip])
+  }, [takeWords, setSubject, discardClip])
 
   useEffect(
     () =>
@@ -670,7 +676,7 @@ function useDraft({
     redo.current = redoOf(draft, held)
     setSavedSign(signOf(draft?.subject ?? '', draft?.text ?? '', held))
     setFiles(held)
-    setText(draft?.text ?? '')
+    setInBox({ typed: draft?.text ?? '', landed: [] })
     setDraftId(draft?.id ?? null)
     setNextId(crypto.randomUUID())
     setSavedAt(draft?.at ?? null)
@@ -734,7 +740,6 @@ function useDraft({
     const draft = storedAs(saveId, sign.own)
     setBusy(true)
     sending.current = true
-    landedMeanwhile.current = []
     onStart?.()
     const pressed = shown
     const remembered = files.some((item) => item.id || item.sent || hasUpload(item.key)) || (!!clip && voice?.clip === clip)
@@ -829,6 +834,7 @@ function useDraft({
     shown,
     stored,
     text,
+    typed: inBox.typed,
     setText,
     composition,
     files,
@@ -891,7 +897,7 @@ function BoardComposer({
   onSend: OnSend
 }) {
   const textRef = useRef<ComposerElement | null>(null)
-  const { account, me, shown, stored, text, setText, composition, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, starFile, moveFile, over } =
+  const { account, me, shown, stored, typed, setText, composition, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, starFile, moveFile, over } =
     useDraft({ mode, board, box: textRef, seed, take, place, replyTo: reply?.id, onStart, onSend })
   const trayOpen = files.length > 0
   const strip = useStrip(files, moveFile)
@@ -1003,7 +1009,7 @@ function BoardComposer({
           state={READY}
           flash={flash}
           onFlashClear={() => setFlash(null)}
-          empty={!text}
+          empty={!typed}
           count={left}
           countId={`${id}-left`}
           placeholder="comment"
@@ -1064,7 +1070,7 @@ function BoardComposer({
             <ChatTextBox
               ref={textRef}
               id={`${id}-text`}
-              value={text}
+              value={typed}
               emotes={false}
               placeholder={slot.placeholder}
               disabled={slot.disabled}
@@ -1424,14 +1430,14 @@ export function NewThreadDialog({
                     post
                   </label>
                   <span className="tabular-nums">
-                    {draft.text.length}/{postMax}
+                    {draft.typed.length}/{postMax}
                   </span>
                 </div>
                 <textarea
                   ref={textRef}
                   {...draft.composition}
                   id="thread-text"
-                  value={draft.text}
+                  value={draft.typed}
                   maxLength={postMax}
                   placeholder="post"
                   onChange={(e) => {
