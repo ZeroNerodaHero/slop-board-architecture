@@ -795,10 +795,10 @@ class Node:
                 gone = self.remove_container((ps.get(name) or {}).get("Name") or self.container_name(svc, i))
                 left = self.container_rows() if gone and not self.dry else {}
                 if not force and (not gone or name in left):
-                    if drained and n == 1:
+                    if drained:
                         have[svc].discard(i)
                         self.end_drain(name, serving, still_up())
-                    sys.exit(f"docker still has {name}, so it {'keeps its drain' if drained and n > 1 else 'stays without traffic'} and nothing else was touched. run the same command again")
+                    sys.exit(f"docker still has {name}, so it stays without traffic and nothing else was touched. run the same command again")
                 if left and name not in left:
                     have[svc].discard(i)
                     if drained and k < n:

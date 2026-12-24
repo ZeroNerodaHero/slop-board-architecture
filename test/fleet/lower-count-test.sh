@@ -92,7 +92,7 @@ class Machine:
         os.chmod(os.path.join(self.dir, "bin/ss"), 0o755)
         service = lambda s: {"container_name": f"{s}-${{NODE_NAME:?}}", "image": "x", "environment": {"PORT": "4100"}, "ports": ["127.0.0.1:4100:4100"], "networks": {"default": None}}
         self.put("state/config.json", json.dumps({"name": "nodentity", "services": {s: service(s) for s in (*APPS, "agent")}}))
-        self.counts, self.leases, self.refuse_register, self.expire_after, self.registers = {}, {}, 0, 0, []
+        self.counts, self.leases, self.refuse_register, self.registers = {}, {}, 0, []
         self.out_at_once, self.first_left, self.lost, self.node_ctl = 0, False, 0, False
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -163,9 +163,6 @@ class Machine:
         if (svc, i) not in self.leases:
             other = next((o for s, o in self.leases if s == svc), None)
             if other:
-                self.expire_after -= 1
-                if self.expire_after == 0:
-                    self.leases.clear()
                 return 409, {"error": f"{instance(svc, other)} on node9 is already draining: one drain per service"}
             if not {n for n in self.routed() if n.split("-")[0] == svc} - {name}:
                 return 409, {"error": f"draining {name} on node9 would leave no healthy {svc}"}
@@ -275,8 +272,8 @@ m = Machine({"api": 3})
 m.put("state/stuck-api-3", "")
 r = m.run("--replicas", "api=1", "--start")
 check("the run stops and says why", r.returncode != 0 and "docker still has api-3" in r.stderr, r.stdout + r.stderr)
-check("api-3 keeps its drain and api-2 its traffic", m.leases.keys() == {("api", 3)} and m.routed() == {"api", "api-2"}, m.leases)
-check("fleet and node-ctl still count three", m.counts == m.wanted() == {"api": 3}, m.wanted())
+check("api-3 stays out without a drain and api-2 keeps its traffic", not m.leases and m.routed() == {"api", "api-2"}, m.leases)
+check("fleet and node-ctl count two", m.counts == m.wanted() == {"api": 2}, m.wanted())
 safe(m)
 os.unlink(os.path.join(m.state, "stuck-api-3"))
 r = m.run("--start")
@@ -284,14 +281,56 @@ check("once docker lets go, the same command finishes", r.returncode == 0 and m.
 safe(m)
 m.close()
 
-print("the stuck one's drain runs out before the next try")
+print("four apis become one, api-4 is stuck, and a deploy comes right after")
 m = Machine({"api": 4})
 m.put("state/stuck-api-4", "")
-m.run("--replicas", "api=1", "--start")
-m.expire_after = 2
+r = m.run("--replicas", "api=1", "--start")
+check("the run stops before anything else is touched", r.returncode != 0 and "docker still has api-4" in r.stderr and m.log() == ["drained api-4", "registered api=3"], r.stdout + r.stderr)
+check("api-4 stays out without a drain and the others serve", not m.leases and m.routed() == {"api", "api-2", "api-3"} and m.counts == m.wanted() == {"api": 3}, m.leases)
+safe(m)
+r = m.run("--roll", "api", tag="new")
+check("the deploy passes", r.returncode == 0, r.stdout + r.stderr)
+m.put("state/log", "")
+r = m.run("--start", tag="new")
+check("a second run while it is still stuck changes nothing", r.returncode != 0 and "docker still has api-4" in r.stderr and m.log() == [] and not m.leases and m.routed() == {"api", "api-2", "api-3"}, r.stdout + r.stderr)
+m.out_at_once, m.first_left = 0, False
+os.unlink(os.path.join(m.state, "stuck-api-4"))
+r = m.run("--start", tag="new")
+check("once docker lets go, the same command finishes", r.returncode == 0 and m.up() == m.routed() == {"api"}, r.stdout + r.stderr)
+check("and drains the rest one at a time", drains(m) == ["gone api-4", "drained api-3", "gone api-3", "drained api-2", "gone api-2"], m.log())
+safe(m)
+m.close()
+
+print("four apis become one, and api-3 in the middle is stuck")
+m = Machine({"api": 4})
+m.put("state/stuck-api-3", "")
+r = m.run("--replicas", "api=1", "--start")
+check("the run stops at api-3", r.returncode != 0 and m.log() == ["drained api-4", "gone api-4", "registered api=3", "drained api-3", "registered api=2"], m.log())
+check("api-3 stays out without a drain and api-2 serves", not m.leases and m.routed() == {"api", "api-2"}, m.leases)
+safe(m)
+r = m.run("--roll", "api", tag="new")
+check("a deploy right after it passes", r.returncode == 0, r.stdout + r.stderr)
+m.out_at_once, m.first_left = 0, False
+os.unlink(os.path.join(m.state, "stuck-api-3"))
+r = m.run("--start", tag="new")
+check("once docker lets go, the same command finishes", r.returncode == 0 and m.up() == m.routed() == {"api"}, r.stdout + r.stderr)
+safe(m)
+m.close()
+
+print("api-4 is stuck, and fleet doesn't take the count without it")
+m = Machine({"api": 4})
+m.put("state/stuck-api-4", "")
+m.refuse_register = 1
+r = m.run("--replicas", "api=1", "--start")
+check("the run stops and says so", r.returncode != 0 and "fleet didn't hear that api-4 is out" in r.stdout and "docker still has api-4" in r.stderr, r.stdout + r.stderr)
+check("api-4 is still drained and node-ctl has three to send", m.leases.keys() == {("api", 4)} and m.routed() == {"api", "api-2", "api-3"} and m.wanted() == {"api": 3}, m.leases)
+m.leases.clear()
 r = m.run("--start")
-check("the run stops with api-2 still serving", r.returncode != 0 and "api-2" in m.routed() and {"api", "api-2", "api-4"} <= m.up(), r.stdout + r.stderr)
-check("fleet still counts the one that is stuck", m.counts == m.wanted() == {"api": 4}, m.counts)
+check("after the drain ran out, a second run drains api-4 again and registers it away", r.returncode != 0 and m.log() == ["drained api-4", "drained api-4", "registered api=3"] and not m.leases and m.counts == {"api": 3}, m.log())
+safe(m)
+os.unlink(os.path.join(m.state, "stuck-api-4"))
+r = m.run("--start")
+check("once docker lets go, the same command finishes", r.returncode == 0 and m.up() == m.routed() == {"api"}, r.stdout + r.stderr)
 safe(m)
 m.close()
 
@@ -299,8 +338,8 @@ print("the last one to go is stuck")
 m = Machine({"api": 4})
 m.put("state/stuck-api-3", "")
 r = m.run("--replicas", "api=2", "--start")
-check("the run stops before anything else is touched", r.returncode != 0 and m.log() == ["drained api-4", "gone api-4", "registered api=3", "drained api-3"], m.log())
-check("and api-3 keeps its drain", m.leases.keys() == {("api", 3)} and m.routed() == {"api", "api-2"}, m.leases)
+check("the run stops before anything else is touched", r.returncode != 0 and m.log() == ["drained api-4", "gone api-4", "registered api=3", "drained api-3", "registered api=2"], m.log())
+check("and api-3 stays out without a drain", not m.leases and m.routed() == {"api", "api-2"}, m.leases)
 safe(m)
 os.unlink(os.path.join(m.state, "stuck-api-3"))
 r = m.run("--start")
@@ -312,7 +351,10 @@ m = Machine({"api": 3})
 m.put("state/up/z_api-3", "")
 r = m.run("--replicas", "api=1", "--start")
 check("the run stops while api-3 still runs", r.returncode != 0 and m.up() == {"api", "api-2", "api-3"} and "api-2" in m.routed(), r.stdout + r.stderr)
-check("only the container asked for is gone", m.log() == ["drained api-3", "gone z_api-3"], m.log())
+check("only the container asked for is gone", m.log() == ["drained api-3", "gone z_api-3", "registered api=2"], m.log())
+check("api-3 stays out without a drain", not m.leases and m.routed() == {"api", "api-2"}, m.leases)
+r = m.run("--start")
+check("the same command finishes", r.returncode == 0 and m.up() == m.routed() == {"api"}, r.stdout + r.stderr)
 safe(m)
 m.close()
 
