@@ -160,6 +160,7 @@ async fn tell(redis: &Redis, kind: Kind, actor: &Actor, made: &Made) {
 type MadeRow = (i64, String, Uuid, i64);
 
 pub(crate) async fn followed(s: &AppState, followed: Uuid, followed_name: &str, follower: &Account) {
+    friend_asks_settled(s, followed, follower.id).await;
     if let Err(e) = follow_row(s, followed, followed_name, follower).await {
         log::warn!("notify: {} followed {followed_name}: {}", follower.name, e.message());
     }
@@ -251,6 +252,29 @@ pub(crate) async fn friend_ask_done(s: &AppState, request: Uuid) -> Vec<(Uuid, S
         Err(e) => log::warn!("notify: friend ask {request} done: {e}"),
     }
     told
+}
+
+async fn friend_asks_settled(s: &AppState, a: Uuid, b: Uuid) {
+    let settled: Result<Vec<Uuid>, sqlx::Error> = sqlx::query_scalar(&format!(
+        "SELECT r.id FROM board_anon_requests r
+         WHERE ((r.from_user = $1 AND r.to_user = $2) OR (r.from_user = $2 AND r.to_user = $1)) AND r.status = 'pending' AND NOT {}
+           AND EXISTS (SELECT 1 FROM follows WHERE follower_id = $1 AND followed_id = $2)
+           AND EXISTS (SELECT 1 FROM follows WHERE follower_id = $2 AND followed_id = $1)",
+        crate::boards::unsettled_ask_sql("r", "$3")
+    ))
+    .bind(a)
+    .bind(b)
+    .bind(crate::boards::ASK_DAYS as i32)
+    .fetch_all(&s.db)
+    .await;
+    match settled {
+        Ok(requests) => {
+            for request in requests {
+                friend_ask_done(s, request).await;
+            }
+        }
+        Err(e) => log::warn!("notify: friend asks between {a} and {b}: {e}"),
+    }
 }
 
 pub(crate) async fn friend_ask_withdrawn(s: &AppState, request: Uuid) {
@@ -696,6 +720,11 @@ async fn item_rows(db: &PgPool, me: Uuid, admin: bool) -> Result<Vec<ItemRow>, s
 #[cfg(test)]
 pub(crate) async fn requests_shown(db: &PgPool, me: Uuid) -> Vec<(String, String)> {
     item_rows(db, me, false).await.unwrap().into_iter().filter(|r| r.1 == "follow" || r.1 == "friend_ask").map(|r| (r.1, r.7)).collect()
+}
+
+#[cfg(test)]
+pub(crate) async fn ids_shown(db: &PgPool, me: Uuid) -> Vec<i64> {
+    item_rows(db, me, false).await.unwrap().into_iter().map(|r| r.0).collect()
 }
 
 fn item((id, kind, name, verified, avatar, at, read, text, actor, channel, sealed): ItemRow, badges: &HashMap<String, crate::groups::Badge>) -> Value {
