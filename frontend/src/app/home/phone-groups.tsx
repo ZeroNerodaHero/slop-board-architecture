@@ -1,3 +1,4 @@
+import { RiGlobalLine } from '@remixicon/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAtom, useAtomValue } from 'jotai'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -18,12 +19,13 @@ import { Button, buttonClassName } from '@/shared-components/Button'
 import { GroupMark } from '@/shared-components/GroupMark'
 import { TextNotice } from '@/shared-components/NoticeDialog'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
+import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 import { compactCount, counted } from '@/utils/count'
 
 const DECK = 'grid grid-cols-2 gap-2'
 const JOIN = 'h-11 w-full shrink-0 px-0 text-[0.8125rem]'
-const CARD_HEIGHT = 'h-[calc(105px+8.625rem)]'
+const CARD_HEIGHT = 'h-[calc(102px+7.25rem)]'
 const EAGER = 6
 
 export function usePhoneGroups() {
@@ -103,7 +105,7 @@ function GroupCard({ group, rank, shown }: { group: TrendingGroup; rank: number;
   const [broken, setBroken] = useState('')
   const palette = useAtomValue(paletteAtom)
   const share = useMemo(() => cardInkShare(group.color, palette), [group.color, palette])
-  const label = [`${title}${tag ? ` #${tag}` : ''}`, `no.${rank}`, counted(group.members, 'member', 'members'), group.mine && 'joined', group.about]
+  const label = [`${title}${tag ? ` #${tag}` : ''}`, `no.${rank}`, counted(group.members, 'member', 'members'), group.mine && 'joined', 'open group', group.about]
   const ink = { color: `color-mix(in oklab, ${group.color} ${share}%, rgb(var(--text-primary)))` }
   return (
     <li className="flex min-w-0 flex-col rounded-card border border-t-[3px] border-secondaryStroke bg-backgroundSecondary p-[3px]" style={{ borderTopColor: group.color }}>
@@ -146,9 +148,11 @@ function GroupCard({ group, rank, shown }: { group: TrendingGroup; rank: number;
           <span className="absolute right-0 top-0 flex h-[1.125rem] items-center border-b border-l border-secondaryStroke bg-background px-[5px] font-code text-[0.625rem]" style={ink}>
             no.{rank}
           </span>
-        </span>
-        <span aria-hidden className="mt-[3px] flex h-[1.375rem] items-center rounded-card bg-backgroundTertiary px-1 font-code text-[0.59375rem] text-textSecondary bubble:px-2">
-          open group
+          <Tooltip content="open group">
+            <span data-kind="open" className="absolute bottom-[5px] right-[5px] flex h-5 w-5 items-center justify-center rounded-avatar border border-secondaryStroke bg-background text-textPrimary">
+              <RiGlobalLine size={12} />
+            </span>
+          </Tooltip>
         </span>
         <span aria-hidden className="block h-11 px-1 pt-1.5 text-[0.71875rem] leading-[1.3] text-textSecondary">
           <span className="line-clamp-2 [overflow-wrap:anywhere]">{group.about}</span>

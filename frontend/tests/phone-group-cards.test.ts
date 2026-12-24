@@ -263,10 +263,22 @@ test('a join that worked stays joined when the list does not load again', async 
   close()
 })
 
+test('an open group is a globe on the banner, with no words of its own', () => {
+  const { cards, close } = mount()
+  for (const card of cards) {
+    const link = part(card, 'A')!
+    const marks = inside(link).filter((node) => node.marks['data-kind'] === 'open')
+    assert.equal(marks.length, 1)
+    assert.ok(inside(marks[0]!).some((node) => node.nodeName === 'SVG'))
+    assert.doesNotMatch(words(link), /open group/)
+  }
+  close()
+})
+
 test('the card says its rank and its own line, and quiet groups are not counted', () => {
   const { box, cards, close } = mount()
-  assert.equal(part(cards[0]!, 'A')!.marks['aria-label'], 'mine #0007, no.1, 3 members, joined, words')
-  assert.equal(part(cards[1]!, 'A')!.marks['aria-label'], 'open #0007, no.2, 3 members, words')
+  assert.equal(part(cards[0]!, 'A')!.marks['aria-label'], 'mine #0007, no.1, 3 members, joined, open group, words')
+  assert.equal(part(cards[1]!, 'A')!.marks['aria-label'], 'open #0007, no.2, 3 members, open group, words')
   assert.match(words(box), /1 this week · 1 joined/)
   close()
 })
