@@ -98,10 +98,41 @@ export async function isOffline(err: unknown): Promise<boolean> {
   }
 }
 
+declare global {
+  interface Window {
+    __mended?: Record<string, Promise<unknown>>;
+  }
+}
+
+const filesOf = new WeakMap<object, string[]>();
+let mends = 0;
+
 const owned = new WeakSet<object>();
 
 export function ownChunkError(err: unknown): void {
   if (err instanceof Error) owned.add(err);
+}
+
+const bringFile = (url: string): Promise<unknown> =>
+  import(/* @vite-ignore */ url).catch((err: unknown) => {
+    ownChunkError(err);
+    throw err;
+  });
+
+export async function mendPart(err: unknown, bring = bringFile): Promise<boolean> {
+  const files = err instanceof Error ? filesOf.get(err)?.filter((file) => file.endsWith('.js')) : undefined;
+  const own = files?.[0];
+  if (!files || !own) return false;
+  await Promise.allSettled(files.map((file) => bring(`/${file}`)));
+  mends += 1;
+  const door = bring(`/${own.replace(/\.js$/, '.again.js')}?${mends}`);
+  try {
+    await door;
+  } catch {
+    return false;
+  }
+  window.__mended = { ...window.__mended, [own.replace(/^.*\//, './')]: door };
+  return true;
 }
 
 export async function reloadOnChunkError(err: unknown): Promise<boolean> {
@@ -121,8 +152,11 @@ export async function reloadOnChunkError(err: unknown): Promise<boolean> {
 export function installChunkReload(target: Window = window): void {
   target.addEventListener('vite:preloadError', (event) => {
     const err = preloadFailure(event);
-    setTimeout(() => {
-      if (!(err instanceof Error && owned.has(err))) void reloadOnChunkError(err);
+    const { files } = event as Event & { files?: string[] };
+    if (err instanceof Error && files) filesOf.set(err, files);
+    setTimeout(async () => {
+      if (err instanceof Error && owned.has(err)) return;
+      if (!(await mendPart(err))) await reloadOnChunkError(err);
     }, 0);
   });
 }

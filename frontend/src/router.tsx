@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { type ComponentType, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ComponentType, Suspense, use, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { type Location, Navigate, Outlet, createBrowserRouter, useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { CrashPage } from '@/app/CrashPage';
@@ -202,6 +202,24 @@ function HeldPage() {
   return <OfflineDialog key={refused} busy={busy} onRetry={retryPages} onClose={close} />;
 }
 
+const never = new Promise<never>(() => {});
+
+function PageGap() {
+  if (pageShown() && router.state.historyAction !== 'POP') use(never);
+  return null;
+}
+
+function Pages() {
+  return (
+    <>
+      <Suspense fallback={null}>
+        <Outlet />
+      </Suspense>
+      <HeldPage />
+    </>
+  );
+}
+
 function Shell() {
   const side = useAtomValue(panelSideAtom);
   const perf = useAtomValue(perfModeAtom);
@@ -217,7 +235,7 @@ function Shell() {
       >
         <UserPanel />
         <div id="page" className="relative min-w-0 flex-1">
-          <Suspense fallback={null}>
+          <Suspense fallback={<PageGap />}>
             <Outlet />
           </Suspense>
         </div>
@@ -233,7 +251,6 @@ function Shell() {
         <ShieldUnlockWhenUsed />
         <IpBannedDialog />
         <VpnDialog />
-        <HeldPage />
         <FriendManager />
         <InspectorWhenUsed />
         <TimingsWhenUsed />
@@ -260,8 +277,8 @@ const PeoplePage = lazyPage(() => import('@/app/people/PeoplePage').then((m) => 
 const AdminPage = lazyPage(() => import('@/app/admin/AdminPage').then((m) => ({ default: m.AdminPage })));
 const JoinPage = lazyPage(() => import('@/app/join/JoinPage').then((m) => ({ default: m.JoinPage })));
 const LinkPage = lazyPage(() => import('@/app/link/LinkPage').then((m) => ({ default: m.LinkPage })));
-const AboutMePage = lazyPart(() => import('@/app/about-me/AboutMePage').then((m) => ({ default: m.AboutMePage })));
-const FleetPage = lazyPart(() => import('@/app/fleet/FleetPage').then((m) => ({ default: m.FleetPage })));
+const AboutMePage = lazyPage(() => import('@/app/about-me/AboutMePage').then((m) => ({ default: m.AboutMePage })));
+const FleetPage = lazyPage(() => import('@/app/fleet/FleetPage').then((m) => ({ default: m.FleetPage })));
 const ProfilePage = lazyPage(() => import('@/app/profile/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 
 function useDesktopScrollSnap() {
@@ -295,51 +312,49 @@ function ServerRoute() {
 
 export const router = createBrowserRouter([
   {
-    path: '/fleet',
-    errorElement: <CrashPage />,
-    element: (
-      <Suspense fallback={null}>
-        <FleetPage />
-      </Suspense>
-    )
-  },
-  {
-    path: '/about-me/:name',
-    errorElement: <CrashPage />,
-    element: (
-      <Suspense fallback={null}>
-        <AboutMePage />
-      </Suspense>
-    )
-  },
-  {
-    element: <Shell />,
+    element: <Pages />,
     errorElement: <CrashPage />,
     children: [
-      { path: '/', element: <HomePage /> },
-      { path: '/news', element: <NewsPage /> },
-      { path: '/news/:slug', element: <NewsPostPage /> },
-      { path: '/board', element: <BoardIndex /> },
       {
-        path: '/board/:board',
-        element: <BoardRoute />,
-        children: [
-          { index: true, element: null },
-          { path: 'archive', element: null },
-          { path: ':slug', element: null }
-        ]
+        path: '/fleet',
+        errorElement: <CrashPage />,
+        element: <FleetPage />
       },
-      { path: '/groups', element: <ExplorePage /> },
-      { path: '/groups/:server/:channel?', element: <ServerRoute /> },
-      { path: '/login', element: <AuthPage mode="login" /> },
-      { path: '/signup', element: <AuthPage mode="signup" /> },
-      { path: '/oauth', element: <OAuthPage /> },
-      { path: '/people', element: <PeoplePage /> },
-      { path: '/profile/:name', element: <ProfilePage /> },
-      { path: '/join/:code', element: <JoinPage /> },
-      { path: '/link', element: <LinkPage /> },
-      { path: '/admin', element: <AdminPage /> },
-      { path: '*', element: <NotFoundPage /> }
+      {
+        path: '/about-me/:name',
+        errorElement: <CrashPage />,
+        element: <AboutMePage />
+      },
+      {
+        element: <Shell />,
+        errorElement: <CrashPage />,
+        children: [
+          { path: '/', element: <HomePage /> },
+          { path: '/news', element: <NewsPage /> },
+          { path: '/news/:slug', element: <NewsPostPage /> },
+          { path: '/board', element: <BoardIndex /> },
+          {
+            path: '/board/:board',
+            element: <BoardRoute />,
+            children: [
+              { index: true, element: null },
+              { path: 'archive', element: null },
+              { path: ':slug', element: null }
+            ]
+          },
+          { path: '/groups', element: <ExplorePage /> },
+          { path: '/groups/:server/:channel?', element: <ServerRoute /> },
+          { path: '/login', element: <AuthPage mode="login" /> },
+          { path: '/signup', element: <AuthPage mode="signup" /> },
+          { path: '/oauth', element: <OAuthPage /> },
+          { path: '/people', element: <PeoplePage /> },
+          { path: '/profile/:name', element: <ProfilePage /> },
+          { path: '/join/:code', element: <JoinPage /> },
+          { path: '/link', element: <LinkPage /> },
+          { path: '/admin', element: <AdminPage /> },
+          { path: '*', element: <NotFoundPage /> }
+        ]
+      }
     ]
   }
 ]);
