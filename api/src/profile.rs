@@ -271,7 +271,7 @@ pub(crate) async fn use_avatar(db: &PgPool, name: &str, pick: AvatarUse) -> Resu
             .await?;
         }
     }
-    let now = avatar_in_use(db, name).await?;
+    let now = crate::db_pool::follow_up(|| avatar_in_use(db, name)).await?;
     if pick == AvatarUse::Custom && now.avatar.is_none() {
         return Err(ApiError::new(StatusCode::CONFLICT, "no picture to use. upload one first"));
     }

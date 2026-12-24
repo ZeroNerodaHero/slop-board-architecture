@@ -60,14 +60,16 @@ pub(crate) async fn pinned_ids(db: &PgPool, server: &str, channels: &[String]) -
 
 type PinRow = (Value, Option<Uuid>, Option<String>, i64);
 
-async fn pins_json(db: &PgPool, room: &str, rows: Vec<PinRow>, viewer: Option<Uuid>) -> Vec<Value> {
+async fn sealed_of(db: &PgPool, room: &str, rows: &[PinRow], viewer: Option<Uuid>) -> Result<Vec<Value>, sqlx::Error> {
     let sealed_ids: Vec<i64> = rows.iter().filter_map(|(line, _, _, _)| line["sealed_id"].as_i64()).collect();
     let server = room.split_once('/').map_or(room, |(server, _)| server);
-    let sealed = if sealed_ids.is_empty() {
-        Vec::new()
-    } else {
-        crate::shield_groups::sealed_lines_by_id(db, viewer, server, &sealed_ids).await.unwrap_or_default()
-    };
+    if sealed_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    crate::shield_groups::sealed_lines_by_id(db, viewer, server, &sealed_ids).await
+}
+
+async fn pins_json(db: &PgPool, room: &str, rows: Vec<PinRow>, sealed: Vec<Value>) -> Vec<Value> {
     let mut out: Vec<(i64, Value)> = Vec::new();
     for (line, _, by, at) in &rows {
         let Some(id) = line["sealed_id"].as_i64() else { continue };
@@ -111,7 +113,8 @@ async fn list(State(s): State<AppState>, Path((group, channel)): Path<(String, S
     let (server, channel, room) = seen(&s, &group, &channel, user).await?;
     let sql = format!("SELECT {PIN_COLUMNS} WHERE p.server = $1 AND p.channel = $2 ORDER BY p.pinned_at DESC, p.message_id DESC");
     let rows: Vec<PinRow> = sqlx::query_as(&sql).bind(&server).bind(&channel).fetch_all(&s.db).await?;
-    Ok(Json(json!({ "pins": pins_json(&s.db, &room, rows, user).await })))
+    let sealed = sealed_of(&s.db, &room, &rows, user).await.unwrap_or_default();
+    Ok(Json(json!({ "pins": pins_json(&s.db, &room, rows, sealed).await })))
 }
 
 async fn pin(State(s): State<AppState>, Path((group, channel, message)): Path<(String, String, String)>, Me(me): Me) -> ApiResult {
@@ -179,8 +182,9 @@ async fn pin(State(s): State<AppState>, Path((group, channel, message)): Path<(S
         tell_channel(&s, &server, &channel, "pin", json!({ "channel": channel, "id": id })).await;
     }
     let sql = format!("SELECT {PIN_COLUMNS} WHERE p.server = $1 AND p.channel = $2 AND p.message_id = $3");
-    let rows: Vec<PinRow> = sqlx::query_as(&sql).bind(&server).bind(&channel).bind(&id).fetch_all(&s.db).await?;
-    let pin = pins_json(&s.db, &room, rows, Some(who.id)).await.into_iter().next().ok_or_else(no_such_channel)?;
+    let rows: Vec<PinRow> = crate::db_pool::follow_up(|| sqlx::query_as(&sql).bind(&server).bind(&channel).bind(&id).fetch_all(&s.db)).await?;
+    let sealed = crate::db_pool::follow_up(|| sealed_of(&s.db, &room, &rows, Some(who.id))).await?;
+    let pin = pins_json(&s.db, &room, rows, sealed).await.into_iter().next().ok_or_else(no_such_channel)?;
     Ok(Json(pin))
 }
 

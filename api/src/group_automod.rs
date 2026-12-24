@@ -338,7 +338,7 @@ pub(crate) async fn punish(db: &sqlx::PgPool, redis: &crate::timings::Redis, gro
         log::info!("automod warned {user} in {group} ({count})");
         return Ok(out);
     }
-    let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_one(db).await?;
+    let name: String = crate::db_pool::follow_up(|| sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_one(db)).await?;
     match &mut out {
         Verdict::Banned => {
             if crate::group_mod::put_ban(db, redis, group, (user, &name), None, "automod").await? {

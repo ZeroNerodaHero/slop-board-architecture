@@ -686,7 +686,7 @@ pub(crate) async fn call_line(s: &AppState, caller: &Account, callee: &Account, 
     .bind(call)
     .fetch_one(&s.db)
     .await?;
-    mark_read(&s.db, caller.id, callee.id, id).await?;
+    read_own(&s.db, caller.id, callee.id, id).await;
     let mut r = s.redis.clone();
     presence::publish_dm(&mut r, &caller.name, &callee.name, id, text, (&[], &Default::default()), (None, None), at, &caller.id.to_string(), None, &[], Some(call), None).await;
     Ok(())
@@ -729,11 +729,13 @@ async fn react(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
         reactions::Set::Same => {}
         reactions::Set::TooMany => return Err(ApiError::new(StatusCode::BAD_REQUEST, reactions::TOO_MANY)),
     }
-    let now: Value = sqlx::query_scalar(concat!("SELECT ", reactions::dm_reactions_sql!(), " FROM dms d WHERE d.id = $1"))
-        .bind(body.id)
-        .fetch_optional(&s.db)
-        .await?
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, NO_SUCH_LINE))?;
+    let now: Value = crate::db_pool::follow_up(|| {
+        sqlx::query_scalar(concat!("SELECT ", reactions::dm_reactions_sql!(), " FROM dms d WHERE d.id = $1"))
+            .bind(body.id)
+            .fetch_optional(&s.db)
+    })
+    .await?
+    .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, NO_SUCH_LINE))?;
     Ok(Json(json!({ "id": body.id, "reactions": now })))
 }
 
@@ -963,7 +965,7 @@ async fn mark_read(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<boo
     .await?;
     let moved = moved.rows_affected() > 0;
     if moved {
-        notify::dm_read(db, reader, peer).await?;
+        crate::db_pool::follow_up(|| notify::dm_read(db, reader, peer)).await?;
     }
     Ok(moved)
 }
@@ -1195,7 +1197,7 @@ pub(crate) async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(m
             Flipped::KeysMoved => return keys_moved(&s.db, me.id, other.id).await,
         }
     };
-    mark_read(&s.db, me.id, other.id, id).await?;
+    read_own(&s.db, me.id, other.id, id).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&body.sealed), Some(notice)).await;
     if optin {
@@ -1236,7 +1238,7 @@ pub(crate) async fn shield_off(State(s): State<AppState>, Name(name): Name, Me(m
         }
         Flipped::KeysMoved => return shield::keys_changed(&s.db, me.id, other.id).await,
     };
-    mark_read(&s.db, me.id, other.id, id).await?;
+    read_own(&s.db, me.id, other.id, id).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&body.sealed), Some("shield_off")).await;
     log::info!("{}: shield off with {} from settings", me.name, other.name);
@@ -1332,7 +1334,7 @@ async fn nudge(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
     .bind(other.id)
     .fetch_one(&s.db)
     .await?;
-    mark_read(&s.db, me.id, other.id, id).await?;
+    read_own(&s.db, me.id, other.id, id).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), None, Some("shield_nudge")).await;
     notify::messaged(&s, &other, &me, NUDGE_WORDS).await;
@@ -2094,5 +2096,24 @@ mod tests {
         assert_eq!((other_nudge.status(), other_nudge.message()), (StatusCode::CONFLICT, changed));
         assert_eq!((own_nudge.unwrap(), old_nudge.unwrap()), (StatusCode::CREATED, StatusCode::NO_CONTENT));
         assert_eq!(sent_in_all, 4);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_nudge_whose_read_mark_is_cut_is_still_sent() {
+        use crate::auth::tests::let_go_after_a_cut;
+        let (mut s, me, other) = sending("ncut").await;
+        let pool = s.db.clone();
+        s.db = crate::connect_postgres(&std::env::var("TEST_DATABASE_URL").unwrap(), true).await;
+        sqlx::query("INSERT INTO dm_reads (reader_id, peer_id, last_read_id) VALUES ($1, $2, 0)").bind(me.id).bind(other.id).execute(&pool).await.unwrap();
+        let mut held = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM dm_reads WHERE reader_id = $1 FOR UPDATE").bind(me.id).execute(&mut *held).await.unwrap();
+        let (sent, ()) = tokio::join!(nudge(State(s.clone()), Name(other.name.clone()), Me(Some(me.clone())), Ok(None)), let_go_after_a_cut(held));
+        let events: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut s.redis.clone(), presence::EVENTS_KEY, "+", "-", 1000).await.unwrap();
+        let told = events.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some("dm") && e.get::<String>("from_id") == Some(me.id.to_string())).count();
+        let (kept, read): (i64, bool) = sqlx::query_as("SELECT count(*), bool_and(r.last_read_id = d.id) FROM dms d JOIN dm_reads r ON r.reader_id = d.from_id WHERE d.from_id = $1").bind(me.id).fetch_one(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me.id, other.id]).execute(&pool).await.unwrap();
+        assert_eq!(sent.map(|r| r.status()).map_err(|e| e.message().to_owned()), Ok(StatusCode::CREATED));
+        assert_eq!((kept, read, told), (1, true, 1));
     }
 }

@@ -417,7 +417,7 @@ async fn put_presence(
     .await?;
     let mut r = s.redis.clone();
     publish_status(&mut r, &name, status).await;
-    let presence = presence(&s, &name).await?;
+    let presence = crate::db_pool::follow_up(|| presence(&s, &name)).await?;
     log::info!("{name}: status {}", status.as_str());
     Ok(Json(json!({ "status": status, "presence": presence })))
 }

@@ -239,7 +239,9 @@ channel that long.
 `pub(crate) fn apart`: A small pool to the same database, for `/api/health`.
 
 `pub(crate) async fn follow_up`: For a small read or write that follows a save, like the member count after a ban: when it is cut,
-or finds no free connection, it is asked again, up to `FOLLOW_UP_TRIES` times, so the rest of the action still happens. Only for what may run twice.
+or finds no free connection, it is asked again, up to `FOLLOW_UP_TRIES` times, so the rest of the action still happens. Only for what may run twice, and never while a
+transaction or a lock is held. The answer that reads back what was just saved goes through it too, so a saved line, pin or
+emote is not answered as failed. `sign_in` may: a login that was cut was not kept, so one login is made.
 
 `pub(crate) async fn without_limit`: A connection for work that takes what it takes: migrations, and what an api must finish to
 start. It is closed after use, so it never goes back to the pool without its limit.

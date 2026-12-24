@@ -992,7 +992,7 @@ async fn saved(s: &AppState, name: &str, row: uuid::Uuid, saved: Saved) -> Resul
         }
         Saved::Done(l, stale) => {
             drop_objects(s, name, row, stale).await;
-            Ok(draft_answer(s, name, &l).await?.into_response())
+            Ok(crate::db_pool::follow_up(|| draft_answer(s, name, &l)).await?.into_response())
         }
     }
 }

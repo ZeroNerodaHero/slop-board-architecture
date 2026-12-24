@@ -369,7 +369,7 @@ async fn take(s: &AppState, group: &str, Me(me): Me, headers: &HeaderMap, mut fo
     }
     crate::moderate::set_key(&s.db, looked.row, &key).await;
     log::info!("{}: new emote :{name}: in {group}, {} bytes", who.name, webp.len());
-    let row = one(&s.db, &group, id).await?;
+    let row = crate::db_pool::follow_up(|| one(&s.db, &group, id)).await?;
     Ok((StatusCode::CREATED, Json(emote_json(&row))))
 }
 
@@ -393,7 +393,7 @@ async fn rename(State(s): State<AppState>, Path((group, id)): Path<(String, Stri
         Err(e) => return Err(e.into()),
     }
     log::info!("{}: renamed emote {id} in {group} to :{name}:", who.name);
-    Ok(Json(emote_json(&one(&s.db, &group, id).await?)))
+    Ok(Json(emote_json(&crate::db_pool::follow_up(|| one(&s.db, &group, id)).await?)))
 }
 
 async fn remove(State(s): State<AppState>, Path((group, id)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
