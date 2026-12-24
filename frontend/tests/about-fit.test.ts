@@ -252,6 +252,27 @@ test('of two long texts in one row the much longer one gets the wider box', () =
   assert.ok(small[1]!.w > small[0]!.w && small[1]!.w > small[2]!.w, small.map((b) => b.w).join());
 });
 
+const widthsByRow = (list: AboutBlock[]) => [...new Set(list.map((b) => b.row))].map((row) => list.filter((b) => b.row === row).reduce((sum, b) => sum + b.w, 0));
+
+test('a line of only pictures is left with no gap when a split of the row fills it', () => {
+  for (const [widths, h, words] of [
+    [[6, 3, 3, 2, 2], 3, [9, 161, 0, 0, 0]],
+    [[3, 3, 3, 3, 2, 2], 2, [24, 6, 60, 0, 0, 0]],
+    [[2, 3, 3, 5, 3], 4, [20, 0, 175, 0, 0]],
+    [[6, 2, 3, 2, 3], 2, [12, 184, 0, 0, 0]],
+    [[3, 2, 4, 4, 3], 4, [0, 0, 168, 0, 0]],
+    [[3, 6, 3, 4], 3, [3, 145, 0, 0]]
+  ] as const) {
+    const row = rowOf([...widths], 'image').map((b, i) => ({ ...b, h, ...(words[i]! > 0 || (i === 1 && widths[0] === 3 && widths[1] === 2) ? { ...said(b, words[i]!), h, kind: 'text' as const } : {}) }));
+    assert.deepEqual([...new Set(widthsByRow(regridded(row, 16, 8)))], [8], String(widths));
+  }
+});
+
+test('a row where no block grows is split evenly, also when its blocks differ in height', () => {
+  const row = rowOf([3, 3, 3, 3, 4], 'image').map((b, i) => ({ ...b, h: [2, 2, 6, 2, 2][i]!, ...(i === 0 ? { kind: 'text' as const, md: 'garden' } : {}) }));
+  assert.deepEqual(regridded(row, 16, 8).map((b) => [b.col, b.row, b.w]), [[1, 1, 6], [7, 1, 2], [1, 2, 2], [3, 2, 2], [5, 2, 2]]);
+});
+
 test('no empty row appears under a block that lost no width', () => {
   const saved = [{ ...block('line', 1, 1, 32, 9), kind: 'divider' as const }, block('a', 1, 10, 19, 4), block('b', 20, 10, 13, 4)];
   assert.deepEqual(regridded(saved, 32, 8).map((b) => b.row), [1, 3, 3]);

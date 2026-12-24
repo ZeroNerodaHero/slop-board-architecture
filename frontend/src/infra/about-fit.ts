@@ -156,7 +156,14 @@ function filled(line: Sized[], to: number): void {
   for (let spare = to - line.reduce((sum, s) => sum + s.w, 0); spare > 0; spare -= 1) stretch.reduce((x, y) => (y.w / y.b.w < x.w / x.b.w ? y : x)).w += 1;
 }
 
-function linesOfRow(row: Sized[], to: number, full: boolean, need: (b: AboutBlock, w: number) => number): Sized[][] {
+function least<T>(list: T[], score: (item: T) => number[]): T {
+  const scored = list.map((item) => ({ item, at: score(item) }));
+  return scored.reduce((x, y) => ((y.at.map((n, i) => n - x.at[i]!).find((n) => n !== 0) ?? 0) <= 0 ? y : x)).item;
+}
+
+type Need = (b: AboutBlock, w: number) => number;
+
+function linesOfRow(row: Sized[], to: number, full: boolean, need: Need, keeps: Need): Sized[][] {
   const wide = (list: Sized[]) => list.reduce((sum, s) => sum + s.w, 0);
   const laid = (list: Sized[]) => {
     const line = widened(list, to, need);
@@ -174,14 +181,29 @@ function linesOfRow(row: Sized[], to: number, full: boolean, need: (b: AboutBloc
   for (let n = 2; n < row.length; n += 1) {
     const ways = split(row, n);
     if (ways.length === 0) continue;
-    const rows = (lines: Sized[][]) => lines.reduce((sum, line) => sum + Math.max(...line.map((s) => s.h)), 0);
+    const tall = (line: Sized[]) => Math.max(...line.map((s) => s.h));
+    const rows = (lines: Sized[][]) => lines.reduce((sum, line) => sum + tall(line), 0);
     const grown = (lines: Sized[][]) => lines.flat().reduce((sum, s) => sum + s.h - base.get(s.b)!, 0);
     const worded = (lines: Sized[][]) => wide(lines.flat().filter((s) => s.h > base.get(s.b)!));
     const uneven = (lines: Sized[][]) => Math.max(...lines.map((line) => Math.abs(wide(line) - wide(row) / n)));
-    return ways
-      .map((way) => ({ lines: way.map(laid), uneven: uneven(way) }))
-      .map((way) => ({ ...way, rows: rows(way.lines), grown: grown(way.lines), worded: worded(way.lines), above: rows(way.lines.slice(0, -1)) }))
-      .reduce((x, y) => ((y.rows - x.rows || y.grown - x.grown || x.worded - y.worded || y.above - x.above || y.uneven - x.uneven) <= 0 ? y : x)).lines;
+    const all = ways.map((way) => ({ lines: way.map(laid), uneven: uneven(way) }));
+    type Way = (typeof all)[number];
+    const even = least(all, ({ lines, uneven }) => [lines.reduce((sum, line, i) => sum + Math.min(hMax(to), tall(line)) * (i < n - 1 ? 2 : 1), 0), uneven]);
+    if (grown(even.lines) === 0) return even.lines;
+    const score = ({ lines, uneven }: Way) => [rows(lines), grown(lines), -worded(lines), rows(lines.slice(0, -1)), uneven];
+    const best = least(all, score);
+    const fills = (way: Way) => way.lines.every((line) => wide(line) === to);
+    if (!full || fills(best)) return best.lines;
+    const boxes = ({ lines }: Way) =>
+      lines.flatMap((line, i) => {
+        const h = Math.max(...line.map((s) => Math.max(base.get(s.b)!, keeps(s.b, s.w))));
+        return line.filter((s) => need(s.b, s.w) > 0).map((s) => ({ w: s.w, area: s.w * h, last: i === n - 1 }));
+      });
+    const now = boxes(best);
+    const filling = all.filter((way) => fills(way) && rows(way.lines) <= rows(even.lines));
+    const same = filling.filter((way) => boxes(way).every((s, i) => s.w >= now[i]!.w && s.area >= now[i]!.area && (now[i]!.last || !s.last)));
+    if (same.length > 0) return least(same, score).lines;
+    return now.length > 1 && fills(even) ? least(filling, score).lines : best.lines;
   }
   return row.map((s) => laid([s]));
 }
@@ -221,7 +243,7 @@ function straight(saved: AboutBlock[], from: number, to: number): AboutBlock[] |
     if (band.some((b) => b.row !== band[0]!.row)) continue;
     const row = [...band].sort((a, b) => a.col - b.col).map((b) => ({ b, w: spotOf(b).w, h: spotOf(b).h }));
     const full = row.reduce((sum, { b }) => sum + b.w, 0) === from;
-    linesOfRow(row, to, full, wants).forEach((list, line) => {
+    linesOfRow(row, to, full, wants, needs).forEach((list, line) => {
       let col = 1;
       for (const { b, w } of list) {
         Object.assign(spotOf(b), { col, w, line, full: true });
