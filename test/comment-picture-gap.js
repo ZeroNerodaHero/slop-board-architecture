@@ -107,88 +107,101 @@ const sits = (now) => {
   expect(now.tray.bottom <= now.dock.top, 'the pictures cross the top line of the bar');
   return `${gap}px`;
 };
+const strip = async (page) => {
+  while (await page.locator('#reply-tray button[aria-label="remove"]').count()) await page.locator('#reply-tray button[aria-label="remove"]').first().evaluate((el) => el.click());
+  await page.locator('#reply-tray').waitFor({ state: 'detached' });
+};
+const cancel = async (page) => {
+  await page.locator('#chat-reply-cancel').evaluate((el) => el.click());
+  await page.locator('#chat-replying').waitFor({ state: 'detached' });
+};
+const comesAndGoes = (files) => async (page) => {
+  const empty = await places(page);
+  await attach(page, files);
+  const full = await places(page);
+  const gap = sits(full);
+  held(empty, full);
+  await strip(page);
+  held(empty, await places(page));
+  return gap;
+};
+const CASES = [
+  ['one picture', comesAndGoes(pictures(1))],
+  ['ten pictures', comesAndGoes(pictures(10))],
+  ['a text file', comesAndGoes([TEXT])],
+  [
+    'pictures hold still when a reply starts',
+    async (page) => {
+      await attach(page, pictures(2));
+      const before = await places(page);
+      sits(before);
+      await replyTo(page, 38);
+      const after = await places(page);
+      expect(same(before.tray, after.tray), `the pictures moved from ${before.tray.bottom} to ${after.tray.bottom}`);
+      expect(apart(after.tray, after.strip), 'the pictures and the reply strip overlap');
+      return sits(after);
+    }
+  ],
+  [
+    'a reply strip holds still when pictures come and go',
+    async (page) => {
+      await replyTo(page, 38);
+      const before = await places(page);
+      await attach(page, pictures(1));
+      const full = await places(page);
+      expect(same(before.strip, full.strip), `the strip moved from ${before.strip.bottom} to ${full.strip.bottom}`);
+      expect(apart(full.tray, full.strip), 'the pictures and the reply strip overlap');
+      held(before, full);
+      await strip(page);
+      const after = await places(page);
+      expect(same(before.strip, after.strip), `the strip moved from ${before.strip.bottom} to ${after.strip.bottom}`);
+      held(before, after);
+      await attach(page, pictures(1));
+      await cancel(page);
+      return sits(await places(page));
+    }
+  ],
+  [
+    'a tall comment',
+    async (page) => {
+      await page.click('#reply-text');
+      await page.evaluate((words) => document.execCommand('insertText', false, words), LONG);
+      await page.waitForTimeout(200);
+      const empty = await places(page);
+      expect(empty.text.bottom - empty.text.top > 60, `the comment is only ${empty.text.bottom - empty.text.top}px tall`);
+      await attach(page, pictures(1));
+      const full = await places(page);
+      held(empty, full);
+      return sits(full);
+    }
+  ]
+];
+const BELOW = [
+  [
+    'a short thread keeps the pictures under the bar',
+    async (page) => {
+      const empty = await places(page);
+      await attach(page, pictures(1));
+      const full = await places(page);
+      held(empty, full);
+      const gap = full.tray.top - full.bar.bottom;
+      expect(near(gap, GAP), `the pictures sit ${gap}px under the comment bar, not ${GAP}px`);
+      return `${gap}px`;
+    }
+  ]
+];
 (async () => {
   const browser = await { chromium, webkit }[process.env.ENGINE || 'chromium'].launch();
-  const run = (name, view, shape, fn, count) =>
-    step(`${view}, ${shape}: ${name}`, async () => {
-      const { context, page } = await open(browser, view, shape, count);
-      try {
-        return await fn(page);
-      } finally {
-        await context.close();
-      }
-    });
-  for (const view of Object.keys(VIEWS)) {
-    for (const shape of ['block', 'bubble']) {
-      await Promise.all([
-        ...[
-          ['one picture', pictures(1)],
-          ['ten pictures', pictures(10)],
-          ['a text file', [TEXT]]
-        ].map(([name, files]) =>
-          run(name, view, shape, async (page) => {
-            const empty = await places(page);
-            await attach(page, files);
-            const full = await places(page);
-            const gap = sits(full);
-            held(empty, full);
-            for (let left = files.length; left > 0; left -= 1) await page.locator('#reply-tray button[aria-label="remove"]').first().evaluate((el) => el.click());
-            await page.locator('#reply-tray').waitFor({ state: 'detached' });
-            held(empty, await places(page));
-            return gap;
-          })
-        ),
-        run('a tall comment', view, shape, async (page) => {
-          await page.click('#reply-text');
-          await page.evaluate((words) => document.execCommand('insertText', false, words), LONG);
-          await page.waitForTimeout(200);
-          const empty = await places(page);
-          expect(empty.text.bottom - empty.text.top > 60, `the comment is only ${empty.text.bottom - empty.text.top}px tall`);
-          await attach(page, pictures(1));
-          const full = await places(page);
-          held(empty, full);
-          return sits(full);
-        }),
-        run('pictures hold still when a reply starts', view, shape, async (page) => {
-          await attach(page, pictures(2));
-          const before = await places(page);
-          sits(before);
-          await replyTo(page, 38);
-          const after = await places(page);
-          expect(same(before.tray, after.tray), `the pictures moved from ${before.tray.bottom} to ${after.tray.bottom}`);
-          expect(apart(after.tray, after.strip), 'the pictures and the reply strip overlap');
-          return sits(after);
-        }),
-        run('a reply strip holds still when pictures come and go', view, shape, async (page) => {
-          await replyTo(page, 38);
-          const before = await places(page);
-          await attach(page, pictures(1));
-          const full = await places(page);
-          expect(same(before.strip, full.strip), `the strip moved from ${before.strip.bottom} to ${full.strip.bottom}`);
-          expect(apart(full.tray, full.strip), 'the pictures and the reply strip overlap');
-          held(before, full);
-          await page.locator('#reply-tray button[aria-label="remove"]').evaluate((el) => el.click());
-          await page.locator('#reply-tray').waitFor({ state: 'detached' });
-          const after = await places(page);
-          expect(same(before.strip, after.strip), `the strip moved from ${before.strip.bottom} to ${after.strip.bottom}`);
-          held(before, after);
-          await attach(page, pictures(1));
-          await page.locator('#chat-reply-cancel').evaluate((el) => el.click());
-          await page.locator('#chat-replying').waitFor({ state: 'detached' });
-          return sits(await places(page));
-        })
-      ]);
+  const run = async (view, shape, cases, count) => {
+    const { context, page } = await open(browser, view, shape, count);
+    for (const [name, fn] of cases) {
+      await step(`${view}, ${shape}: ${name}`, () => fn(page));
+      if (await page.locator('#reply-tray').count()) await strip(page);
+      if (await page.locator('#chat-replying').count()) await cancel(page);
     }
-  }
-  await run('a short thread keeps the pictures under the bar', 'desktop', 'block', async (page) => {
-    const empty = await places(page);
-    await attach(page, pictures(1));
-    const full = await places(page);
-    held(empty, full);
-    const gap = full.tray.top - full.bar.bottom;
-    expect(near(gap, GAP), `the pictures sit ${gap}px under the comment bar, not ${GAP}px`);
-    return `${gap}px`;
-  }, 2);
+    await context.close();
+  };
+  await Promise.all([...Object.keys(VIEWS).flatMap((view) => ['block', 'bubble'].map((shape) => run(view, shape, CASES))), run('desktop', 'block', BELOW, 2)]);
   await browser.close();
   const failed = results.filter((ok) => !ok).length;
   console.log(`\n${results.length - failed} passed, ${failed} failed`);
