@@ -365,6 +365,27 @@ test('a little more margin or other letters do not double the rows of a box', ()
 
 const besideTwo = (md: string) => regridded([...rowOf([5, 5, 6]).map((b, i) => ({ ...b, h: 7, pad: 12, md: i === 1 ? md : 'A few words.' })), block('under', 1, 8, 16, 2)], 16, 8)[1]!;
 
+const times = (count: number, text: string, between: string) => Array.from({ length: count }, () => text).join(between);
+
+for (const [what, h, rows, md] of [
+  ['the indent of a numbered list', 6, 5, Array.from({ length: 4 }, (_, i) => `${i + 1}. draw the cat and the garden`).join('\n')],
+  ['the indent of a quoted line', 6, 5, times(4, '> draw the cat and the garden', '\n')],
+  ['the wide letters of korean', 6, 5, times(5, '안녕하세요 저는 고양이와 정원을 그립니다', ' ')],
+  ['the widths of cyrillic letters', 6, 5, CYRILLIC],
+  ['an empty line as the small gap it is drawn with', 6, 3, times(5, 'one line', '\n\n')],
+  ['the gap between two parts', 6, 4, times(8, 'one line', '\n\n')],
+  ['a heading in a text by its own size', 8, 7, times(6, '## watercolours and commissions', '\n')],
+  ['a size mark in a size mark only up to the largest size', 6, 3, `${'{2xl|'.repeat(4)}hi${'}'.repeat(4)}`],
+  ['chinese that wraps at any letter', 3, 2, `hi ${'漢字かなはい今日は猫と庭の絵を描きました'.repeat(3).slice(0, 30)}`],
+  ['the words of a link and not its address', 6, 3, times(2, '[my shop](https://example.com/a/very/long/address/of/a/page)', ' and ')],
+  ['a text of more than sixty lines to its end', 20, 14, times(30, saying(85), ' ')]
+] as const)
+  test(`a box made narrower counts ${what}`, () => {
+    const row = rowOf([5, 5, 6]).map((b, i) => ({ ...b, h, pad: 12, md: i === 1 ? md : 'A few words.' }));
+    const now = regridded([...row, block('under', 1, h + 1, 16, 2)], 16, 8)[1]!;
+    assert.deepEqual([now.w, now.h], [2, rows]);
+  });
+
 for (const [name, mark] of [['line', '\u2028'], ['paragraph', '\u2029']] as const)
   test(`a unicode ${name} separator in a text counts as a new line`, () => {
     const lines = ['Welcome to my little bakery page.', 'On weekends I bake bread and sell it at the small market by the river.', 'Come early, because the rye loaves are gone before ten most days.', 'In winter I also sell soup, and in summer lemon cake.'];
@@ -541,6 +562,22 @@ test('a title that is cut in every window before the press takes no width from i
 test('on a page used to its last row a block stays in its row when no panel has a picture', () => {
   const saved = pageOf([[1, 155, 8, 6, 'heading'], [9, 155, 5, 6, 'heading'], [14, 155, 3, 6, 'panel']]);
   assert.deepEqual(regridded(saved, 16, 8).map((b) => [b.col, b.row, b.w, b.h]), [[1, 78, 4, 3], [5, 78, 2, 3], [7, 78, 2, 3]]);
+});
+
+test('a cyrillic or greek title keeps the width it needs and no more', () => {
+  for (const [title, wide] of [['КАРТИНЫ', 3], ['НОВОСТИ', 2], ['ΕΙΚΟΝΕΣ', 3], ['ΣΧΕΔΙΑ', 2]] as const)
+    assert.deepEqual(smallPanels([11, 5], ['', title]).map(([, w]) => w), [8 - wide, wide], title);
+});
+
+test('near the end of a page a title still keeps its width when that fits without a new row', () => {
+  const saved = [...panels([11, 5], ['shop', 'announcements'], { file: 7 }).map((b) => ({ ...b, row: 139, h: 4 })), block('last', 12, 156, 5, 5)];
+  assert.deepEqual(regridded(saved, 16, 8).slice(0, 2).map((b) => [b.row, b.w]), [[70, 5], [70, 3]]);
+});
+
+test('on a page with no room to split a row of titles the texts still get their rows', () => {
+  const texts = rowOf([5, 5, 6]).map((b) => ({ ...b, id: `t${b.id}`, row: 151, h: 4, pad: 12, md: saying(120) }));
+  const saved = [block('top', 1, 131, 16, 20), ...texts, ...panels([5, 5, 6], ['announcements'], { file: 7 }).map((b) => ({ ...b, row: 155, h: 4 }))];
+  assert.deepEqual(regridded(saved, 16, 8).slice(1).map((b) => [b.row, b.h]), [[76, 3], [76, 3], [76, 3], [79, 2], [79, 2], [79, 2]]);
 });
 
 test('a row that gives up gives every block its width back', () => {
