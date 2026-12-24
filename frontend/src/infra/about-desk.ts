@@ -1050,7 +1050,7 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   for (const edit of kept) if (edit.mark && gone.includes(edit.mark) && found.get(edit) === 'unsure' && printOf(edit) !== printOf(draft)) found.set(edit, 'newer');
   const latest = kept[0] && found.get(kept[0]);
   if (latest && latest !== 'ours' && latest !== 'same' && (moved || late)) return readDesk(name, wanted);
-  if (id !== null) noteSavedPast(id, past);
+  if (id !== null) noteSavedPast(id, [...past, ...marksOf(kept.filter((edit) => found.get(edit) === 'same'))]);
   const ours = kept.find((edit) => found.get(edit) === 'ours');
   const same = kept.find((edit) => found.get(edit) === 'same');
   const aside = kept.filter((edit) => !ours && found.get(edit) === 'unsure');
@@ -1067,6 +1067,7 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const unseen = kept.filter((edit) => edit !== ours && edit !== last && ['ours', 'unsure'].includes(found.get(edit)!) && !isOlder(edit)).map(seenAs);
   const asks = last && !draft.version ? { ...last, opened: PRINT, prints: [] } : last;
   if (asks && printOf(asks) === printOf(draft)) {
+    if (id !== null) noteSavedPast(id, marksOf([asks]));
     dropCopies([asks]);
     return new AboutDesk(name, draft, undefined, others(last), same ?? asks, false, [], unseen);
   }

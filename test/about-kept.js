@@ -109,13 +109,15 @@ const seen = (page) =>
     retry: document.querySelector('#about-retry-save') !== null
   }));
 
+const SHARED = { 'the two builds of Dec 23': { key: `about-edit:${ID}:3`, v: 3, more: { out: '0', opened: 'p:start', own: { olderpage: 1 }, reset: false } } };
 const OLDER = { 'the key before stamps': { key: `about-kept:${ID}:` }, 'the key of version 2': { key: `about-edit:${ID}:2`, v: 2 } };
-const olderCopy = (v, ago = 60_000) => JSON.stringify({ v, by: 'older', at: Date.now() - ago, cols: 16, blocks: [words('older')], base: 'start0000', sent: ['olderpage-1'], whole: ['olderpage-1'], prints: [] });
+const olderCopy = ({ v, more }, ago = 60_000) => JSON.stringify({ v, ...more, by: 'older', at: Date.now() - ago, cols: 16, blocks: [words('older')], base: 'start0000', sent: ['olderpage-1'], whole: ['olderpage-1'], prints: [] });
 
-function older({ key, v }) {
+function older(form) {
+  const { key } = form;
   return async ({ api, open }) => {
     const first = await open();
-    const copy = olderCopy(v);
+    const copy = olderCopy(form);
     const keep = (page) => page.evaluate(([k, text]) => localStorage.setItem(k, text), [key, copy]);
     await keep(first);
     await type(first, ' newest');
@@ -139,14 +141,14 @@ function older({ key, v }) {
   };
 }
 
-function last({ key, v }) {
+function last(form) {
   return async ({ api, open }) => {
     const first = await open();
     api.heard = false;
     await type(first, ' newest');
     await until(() => api.md === 'start newest', 'the newest text landed');
     api.up = false;
-    await first.evaluate(([k, text]) => localStorage.setItem(k, text), [key, olderCopy(v, 0)]);
+    await first.evaluate(([k, text]) => localStorage.setItem(k, text), [form.key, olderCopy(form, 0)]);
     await first.close();
     Object.assign(api, { up: true, heard: true });
     api.sent.length = 0;
@@ -163,9 +165,9 @@ function last({ key, v }) {
   };
 }
 
-async function alone({ api, open }) {
+const alone = (form) => async ({ api, open }) => {
   const page = await open();
-  await page.evaluate(([k, text]) => localStorage.setItem(k, text), [`about-kept:${ID}:`, olderCopy()]);
+  await page.evaluate(([k, text]) => localStorage.setItem(k, text), [form.key, olderCopy(form)]);
   await page.close();
   api.save('theirs', 'theirs001');
   for (let visit = 0; visit < 2; visit += 1) {
@@ -175,7 +177,7 @@ async function alone({ api, open }) {
     await back.close();
   }
   same([api.sent, api.md], [[], 'theirs'], 'sent without a press');
-}
+};
 
 const pressed = (end, later) => async ({ api, open, edit }) => {
   let page = await open();
@@ -241,9 +243,9 @@ const CASES = {
   'a publish pressed during a save is not sent when nothing tells of the other login': publishAfter(BOB),
   'a publish pressed during a save is not sent for another account with the name': publishAfter({ ...BOB, name: 'ann' }),
   'a publish pressed during a save is not sent after a log out': publishAfter({ id: null, name: null }, 'out'),
-  ...Object.fromEntries(Object.entries(OLDER).map(([name, at]) => [`an older text never covers a newer one saved here, ${name}`, older(at)])),
+  ...Object.fromEntries(Object.entries({ ...OLDER, ...SHARED }).map(([name, at]) => [`an older text never covers a newer one saved here, ${name}`, older(at)])),
   ...Object.fromEntries(Object.entries(OLDER).map(([name, at]) => [`a text typed last in an older page is offered, ${name}`, last(at)])),
-  'an older text that was not saved past is offered': alone,
+  ...Object.fromEntries(Object.entries({ ...OLDER, ...SHARED }).map(([name, at]) => [`an older text that was not saved past is offered, ${name}`, alone(at)])),
   'a press on retry without network holds after a reload': pressed('reload'),
   'a press on retry without network holds after a close': pressed('close'),
   'what another device saves after the press stays, undo has the pressed text': pressed('close', true)

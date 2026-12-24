@@ -12,6 +12,7 @@ const SENT_PREFIX = 'about-sent:';
 const SENT_DESKS = 50;
 const SENT_TIMES = 100;
 const PAST = ':past';
+const PAST_PREFIX = 'about-past:';
 const LOST = ':pressed';
 const PAST_MAX = 50;
 const OLDER_LEAVING = 'about-kept-leaving';
@@ -115,7 +116,7 @@ function deviceKeys(): (string | null)[] {
   }
 }
 
-const sentKeys = () => deviceKeys().filter((key) => key?.startsWith(SENT_PREFIX) === true) as string[];
+const sentKeys = () => deviceKeys().filter((key) => key?.startsWith(SENT_PREFIX) === true || key?.startsWith(PAST_PREFIX) === true) as string[];
 
 const isKept = (key: string | null): key is string => key !== null && (key.startsWith(PREFIX) || key.startsWith(OLDER_PREFIX));
 
@@ -284,7 +285,8 @@ function editIn(key: string): KeptCopy | null {
   const blocks = blocksIn(raw.blocks);
   const at = atOf(key, raw);
   if (!made || !blocks || typeof raw.by !== 'string' || typeof raw.cols !== 'number' || Date.now() - at >= KEPT_MS) return null;
-  const mark = !isMs(raw.at) || (key.startsWith(PREFIX) && key.endsWith(`:${VERSION}`)) ? undefined : hashed(JSON.stringify([raw.by, raw.at, raw.cols, raw.blocks]));
+  const newForm = key.startsWith(PREFIX) && key.endsWith(`:${VERSION}`) && raw.typed !== undefined;
+  const mark = !isMs(raw.at) || newForm ? undefined : hashed(JSON.stringify([raw.by, raw.at, raw.cols, raw.blocks]));
   const pressed = isRaw(raw.pressed) && isMs(raw.pressed.at) ? { at: raw.pressed.at, typed: spanOf(raw.pressed.typed) } : undefined;
   const past = words(raw.past) ? raw.past : undefined;
   return { key, mark, past, pressed, lost: key.startsWith(PREFIX) && key.endsWith(LOST), dated: isTime(raw.at), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, blocks, cols: raw.cols, reset: raw.reset === true, ...made };
@@ -306,19 +308,21 @@ export function keptOf(id: string, name: string): KeptCopy[] {
 }
 
 export function lyingBeside(id: string, but: Writer[] = []): string[] {
-  return keptOf(id, '').filter((edit) => !but.some((one) => one.by === edit.by && one.at === edit.at)).flatMap(({ mark }) => mark ?? []);
+  return keptOf(id, '').filter((edit) => !but.some((one) => one.by === edit.by && one.at === edit.at)).flatMap(({ mark, past }) => [past ?? [], mark ?? []].flat());
 }
 
 export function savedPast(id: string): string[] {
-  const past = rawIn(SENT_PREFIX + id + PAST)?.past;
-  return words(past) ? past : [];
+  return [SENT_PREFIX + id + PAST, PAST_PREFIX + id].flatMap((key) => {
+    const past = rawIn(key)?.past;
+    return words(past) ? past : [];
+  });
 }
 
 export function noteSavedPast(id: string, past: string[]): void {
   if (past.length === 0) return;
   try {
     const all = [...savedPast(id).filter((mark) => !past.includes(mark)), ...past].slice(-PAST_MAX);
-    localStorage.setItem(SENT_PREFIX + id + PAST, JSON.stringify({ at: Date.now(), past: all }));
+    localStorage.setItem(PAST_PREFIX + id, JSON.stringify({ at: Date.now(), past: all }));
   } catch {}
   dropCopies(keptOf(id, '').filter((edit) => edit.mark !== undefined && past.includes(edit.mark)));
 }
@@ -424,7 +428,7 @@ export function keepOnlyOf(id: string): void {
     if (login && login !== loggedIn()) dropLeft();
     for (const key of [LEAVING, OLDER_LEAVING]) drop(key);
     for (const key of keptKeys()) if (!isOf(key, id)) drop(key);
-    for (const key of sentKeys()) if (key !== SENT_PREFIX + id && key !== SENT_PREFIX + id + PAST) drop(key);
+    for (const key of sentKeys()) if (![SENT_PREFIX + id, SENT_PREFIX + id + PAST, PAST_PREFIX + id].includes(key)) drop(key);
     dropOldKept();
   } catch {}
 }

@@ -4139,9 +4139,11 @@ test('a page set ahead whose answer has no version does not count as the last ty
 const shows = (desk: { latest: { current: AboutBlock[] } }) => desk.latest.current.map((b) => b.id);
 const pageCopy = (at: number, ...ids: string[]) => ({ by: 'older', at, cols: 16, blocks: doc(...ids).blocks, base: 'beforestamp', sent: ['oldpage1-1'], whole: ['oldpage1-1'], prints: [] });
 const olderKeeps = { 'about-kept:id-ann:': undefined, 'about-edit:id-ann:2': 2 };
-const pastKey = 'about-sent:id-ann:past';
+const sharedKeep = { 'about-edit:id-ann:3': 3 };
+const inForm = (v: number | undefined, copy: object) => JSON.stringify(v === 3 ? { v, out: '0', ...copy, opened: 'p:', own: {}, reset: false } : { v, ...copy });
+const pastKey = 'about-past:id-ann';
 
-for (const [key, v] of Object.entries(olderKeeps))
+for (const [key, v] of Object.entries({ ...olderKeeps, ...sharedKeep }))
   test(`an older text that cannot be dated never covers a newer one this device saved, kept under ${key}`, async () => {
     for (const way of ['saved', 'kept and saved at the next visit', 'saved without an answer', 'saved, then another device', 'dated ahead', 'the older page keeps it again'] as const) {
       disk.clear();
@@ -4149,7 +4151,7 @@ for (const [key, v] of Object.entries(olderKeeps))
       answers = null;
       draft = null;
       const e = await (await openTab()).edit();
-      const older = JSON.stringify({ v, ...pageCopy(way === 'dated ahead' ? Date.now() + 50 : Date.now() - 1000, 'a', 'older') });
+      const older = inForm(v, pageCopy(way === 'dated ahead' ? Date.now() + 50 : Date.now() - 1000, 'a', 'older'));
       disk.set(key, older);
       if (way === 'dated ahead') await wait(60);
       if (way === 'kept and saved at the next visit') save = 'cut';
@@ -4180,41 +4182,44 @@ for (const [key, v] of Object.entries(olderKeeps))
     }
   });
 
-test('an older text that cannot be dated and was not saved past is still offered', async () => {
-  for (const way of ['typed after', 'typed while the save runs', 'typed on in the older page', 'saved on another device', 'the save failed'] as const) {
-    disk.clear();
-    save = 'ok';
-    draft = null;
-    const e = await (await openTab()).edit();
-    const older = (...ids: string[]) => disk.set('about-kept:id-ann:', JSON.stringify(pageCopy(Date.now(), ...ids)));
-    if (way === 'typed on in the older page' || way === 'the save failed') older('a', 'older');
-    if (way === 'typed while the save runs') held = [];
-    if (way === 'the save failed') save = 'fail';
-    if (way !== 'saved on another device') await typed(e, 'a', 'newest');
-    if (way === 'the save failed') {
-      assert.deepEqual(keptIds().map(([, ids]) => ids), [['a', 'older'], ['a', 'newest']]);
+for (const [key, v] of Object.entries({ ...olderKeeps, ...sharedKeep }))
+  test(`an older text that cannot be dated and was not saved past is never dropped, kept under ${key}`, async () => {
+    for (const way of ['typed after', 'typed while the save runs', 'typed on in the older page', 'saved on another device', 'the save failed'] as const) {
+      if (way === 'the save failed' && v === 3) continue;
+      disk.clear();
+      save = 'ok';
+      draft = null;
+      const e = await (await openTab()).edit();
+      const older = (...ids: string[]) => disk.set(key, inForm(v, pageCopy(Date.now(), ...ids)));
+      if (way === 'typed on in the older page' || way === 'the save failed') older('a', 'older');
+      if (way === 'typed while the save runs') held = [];
+      if (way === 'the save failed') save = 'fail';
+      if (way !== 'saved on another device') await typed(e, 'a', 'newest');
+      if (way === 'the save failed') {
+        assert.deepEqual(keptIds().map(([, ids]) => ids), [['a', 'older'], ['a', 'newest']]);
+        e.close();
+        await settle();
+        continue;
+      }
+      if (way === 'saved on another device') draft = doc('a', 'newest');
+      older('a', 'later');
+      const go = held;
+      held = null;
+      go?.forEach((run) => run());
+      await settle();
       e.close();
       await settle();
-      continue;
+      for (let visit = 0; visit < 2; visit++) {
+        calls = [];
+        const back = await (await openTab()).edit();
+        const listed = v === 3 && way !== 'saved on another device';
+        assert.deepEqual([way, back.desk.latest.current.map((b) => b.id), back.desk.unsaved, idsOf(draft)], [way, ['a', 'later'], !listed, ['a', listed ? 'later' : 'newest']]);
+        back.close();
+        await settle();
+        assert.equal(calls.filter((c) => c.method !== 'GET').length, listed && visit === 0 ? 1 : 0);
+      }
     }
-    if (way === 'saved on another device') draft = doc('a', 'newest');
-    older('a', 'later');
-    const go = held;
-    held = null;
-    go?.forEach((run) => run());
-    await settle();
-    e.close();
-    await settle();
-    for (let visit = 0; visit < 2; visit++) {
-      calls = [];
-      const back = await (await openTab()).edit();
-      assert.deepEqual([way, back.desk.latest.current.map((b) => b.id), back.desk.unsaved, idsOf(draft)], [way, ['a', 'later'], true, ['a', 'newest']]);
-      back.close();
-      await settle();
-      assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
-    }
-  }
-});
+  });
 
 for (const [key, v] of Object.entries(olderKeeps))
   test(`a text typed last in an older page and never saved is offered and outlives typing on, kept under ${key}`, async () => {
@@ -4257,6 +4262,64 @@ for (const [key, v] of Object.entries(olderKeeps))
         await settle();
       }
   });
+
+for (const [key, v] of Object.entries({ ...olderKeeps, ...sharedKeep }))
+  test(`an older text the server already held never covers what was typed after it, kept under ${key}`, async () => {
+    for (const way of ['its own save landed', 'the draft has its words'] as const) {
+      disk.clear();
+      draft = doc('a', 'older');
+      setMark(way === 'its own save landed' ? 'oldpage1-1' : 'somebody1');
+      const older = inForm(v, pageCopy(Date.now() - 1000, 'a', 'older'));
+      disk.set(key, older);
+      const e = await (await openTab()).edit();
+      assert.deepEqual([way, shows(e.desk), e.desk.unsaved, keptIds()], [way, ['a', 'older'], false, []]);
+      await typed(e, 'a', 'newest');
+      e.close();
+      await settle();
+      disk.set(key, older);
+      const back = await (await openTab()).edit();
+      assert.deepEqual([way, shows(back.desk), back.desk.unsaved, idsOf(draft)], [way, ['a', 'newest'], false, ['a', 'newest']]);
+      back.close();
+      await settle();
+    }
+  });
+
+test('the list of copies saved past outlives an older page that clears the keys it does not know', async () => {
+  const older = inForm(3, pageCopy(Date.now() - 1000, 'a', 'older'));
+  const e = await (await openTab()).edit();
+  disk.set('about-edit:id-ann:3', older);
+  await typed(e, 'a', 'newest');
+  e.close();
+  await settle();
+  for (const key of disk.keys()) if (key.startsWith('about-sent:') && key !== 'about-sent:id-ann') disk.delete(key);
+  disk.set('about-edit:id-ann:3', older);
+  const back = await (await openTab()).edit();
+  assert.deepEqual([shows(back.desk), back.desk.unsaved], [['a', 'newest'], false]);
+  back.close();
+  await settle();
+  disk.set('about-sent:id-ann:past', disk.get(pastKey)!);
+  disk.delete(pastKey);
+  disk.set('about-edit:id-ann:3', older);
+  const moved = await (await openTab()).edit();
+  assert.deepEqual([shows(moved.desk), moved.desk.unsaved], [['a', 'newest'], false]);
+});
+
+test('an older text stays known when a second tab types over the edit that knew it', async () => {
+  const first = await (await openTab()).edit();
+  const second = await (await openTab()).edit();
+  const older = inForm(3, pageCopy(Date.now() - 1000, 'a', 'older'));
+  disk.set('about-edit:id-ann:3', older);
+  save = 'cut';
+  await typed(first, 'a', 'mine');
+  save = 'ok';
+  await typed(second, 'a', 'newest');
+  first.close();
+  second.close();
+  await settle();
+  disk.set('about-edit:id-ann:3', older);
+  const back = await (await openTab()).edit();
+  assert.deepEqual([shows(back.desk), back.desk.unsaved], [['a', 'newest'], false]);
+});
 
 test('a running upload lands in the draft its block is in, and the text typed last in an older page is offered after it', async () => {
   const tab = await openTab();
