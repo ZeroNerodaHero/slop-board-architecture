@@ -28,6 +28,23 @@ export function agoShort(iso: string, now: number): string {
   return `${Math.floor(hours / 24)}d`;
 }
 
+const DAY_MS = 86400000;
+
+function two(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+export function postedParts(at: number, now: number): [string] | [string, string] {
+  const past = Math.max(0, now - at);
+  if (past < DAY_MS) {
+    const mins = Math.floor(past / 60000);
+    if (mins < 1) return ['now'];
+    return [mins < 60 ? `${mins}m ago` : `${Math.floor(mins / 60)}h ago`];
+  }
+  const d = new Date(at);
+  return [`${d.getMonth() + 1}/${d.getDate()}/${two(d.getFullYear() % 100)}`, `${two(d.getHours())}:${two(d.getMinutes())}`];
+}
+
 const LONG_MONTH = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 
 export function monthOf(iso: string): string {

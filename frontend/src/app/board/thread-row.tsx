@@ -2,6 +2,7 @@ import { RiArrowRightLine, RiChat3Line, RiImageLine, RiLockLine, RiPushpinLine }
 import { Fragment, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 
+import { LastPost } from '@/app/board/clock'
 import { LeadThumb, RowThumb } from '@/app/board/lead-thumb'
 import { lineClass, parsePost, renderInline } from '@/app/board/post-format'
 import type { LastReply, ThreadCard } from '@/contracts/model'
@@ -164,15 +165,18 @@ export function ThreadRow({ card, color, onOpen }: { card: ThreadCard; color: st
             </div>
             {text && <Words text={text} className="mt-[3px] line-clamp-4 text-[13px] leading-[19px] text-textPrimary max-md:line-clamp-3" />}
             <div className="mt-[5px] flex items-center gap-2.5 text-xs tabular-nums text-textTertiary max-md:gap-2">
-              <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex items-center gap-1">
+              <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex shrink-0 items-center gap-1">
                 <RiChat3Line aria-hidden size={12} />
                 r: {card.replies}
               </span>
-              <span role="img" aria-label={counted(card.images, 'image', 'images')} className="inline-flex items-center gap-1">
+              <span role="img" aria-label={counted(card.images, 'image', 'images')} className="inline-flex shrink-0 items-center gap-1">
                 <RiImageLine aria-hidden size={12} />
                 i: {card.images}
               </span>
-              <span className="ml-auto inline-flex items-center gap-1 whitespace-nowrap group-hover:text-primaryBlue">
+              <Link to={`/board/${card.board}/${card.slug}`} preventScrollReset tabIndex={-1} className="relative ml-auto min-w-0">
+                <LastPost card={card} className="gap-x-1" />
+              </Link>
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap group-hover:text-primaryBlue">
                 open thread
                 <RiArrowRightLine aria-hidden size={12} />
               </span>

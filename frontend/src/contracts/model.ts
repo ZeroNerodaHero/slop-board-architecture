@@ -106,6 +106,7 @@ export interface ThreadCard {
   opText?: string
   opName?: string | null
   last?: LastReply[]
+  lastPostAt?: number
 }
 
 export interface LastReply {

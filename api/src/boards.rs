@@ -443,12 +443,14 @@ struct CardRow {
     op_num: i64,
     op_text: String,
     op_name: Option<String>,
+    last_post_at: DateTime<Utc>,
 }
 
 const CARD_COLS: &str = "t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.archived_at, t.reply_count, t.image_count, t.view_count, t.locked_at IS NOT NULL AS locked,
     t.sunk, t.sticky, t.op_excerpt, t.thumb_image_id,
     EXISTS (SELECT 1 FROM board_post_files f WHERE f.post_id = op.id AND f.kind = 'video' AND (t.thumb_image_id IS NULL OR f.poster = t.thumb_image_id)) AS lead_video, op.public_id AS op_num, left(op.body, 8000) AS op_text,
-    CASE WHEN op.as_account THEN COALESCE(ou.name, 'deleted') END AS op_name
+    CASE WHEN op.as_account THEN COALESCE(ou.name, 'deleted') END AS op_name,
+    (SELECT p.created_at FROM board_posts p WHERE p.thread_id = t.id ORDER BY p.public_id DESC LIMIT 1) AS last_post_at
     FROM board_threads t JOIN board_posts op ON op.thread_id = t.id AND op.is_op LEFT JOIN users ou ON op.as_account AND ou.id = op.author_id";
 
 const LAST_REPLIES: i64 = 3;
@@ -513,7 +515,7 @@ fn card_json(board: &str, row: &CardRow) -> Value {
         "replies": row.reply_count, "images": row.image_count, "views": row.view_count,
         "archived": archived, "closed": archived || row.locked, "sunk": row.sunk, "sticky": row.sticky, "excerpt": row.op_excerpt,
         "thumb": row.thumb_image_id.map(|id| format!("/api/chat-images/{id}")), "video": row.lead_video,
-        "opText": row.op_text, "opName": row.op_name,
+        "opText": row.op_text, "opName": row.op_name, "lastPostAt": ms(row.last_post_at),
     })
 }
 
@@ -3751,6 +3753,7 @@ mod tests {
     fn a_card_carries_its_number_times_and_views() {
         let created = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
         let bumped = DateTime::from_timestamp(1_700_000_600, 0).unwrap();
+        let replied = DateTime::from_timestamp(1_700_000_900, 0).unwrap();
         let mut row = CardRow {
             id: Uuid::from_u128(1),
             slug: "t".into(),
@@ -3770,6 +3773,7 @@ mod tests {
             op_num: 17,
             op_text: "hi there".into(),
             op_name: None,
+            last_post_at: replied,
         };
         let card = card_json("tech", &row);
         assert_eq!((card["opNum"].clone(), card["views"].clone()), (json!(17), json!(40)));
@@ -3780,6 +3784,7 @@ mod tests {
         let card = card_json("tech", &row);
         assert_eq!((card["archived"].clone(), card["closed"].clone()), (json!(true), json!(true)));
         assert_eq!(card["bumpedAt"], json!(ms(archived)));
+        assert_eq!(card["lastPostAt"], json!(ms(replied)));
     }
 
     #[test]
@@ -3843,6 +3848,7 @@ mod tests {
             op_num: n as i64,
             op_text: "hi".into(),
             op_name: None,
+            last_post_at: at,
         }
     }
 
