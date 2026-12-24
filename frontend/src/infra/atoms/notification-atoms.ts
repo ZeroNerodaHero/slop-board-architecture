@@ -3,7 +3,7 @@ import { atom } from 'jotai';
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
 import { asksChanged, asksChangedSoon, asksStale } from '@/infra/atoms/ask-atoms';
-import { meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { idOfThisLogin, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom } from '@/infra/atoms/chat-atoms';
 import { dmActiveAtom, dmOpenAtom } from '@/infra/atoms/dm-atoms';
 import { catchUpFollowing } from '@/infra/atoms/follow-atoms';
@@ -366,7 +366,27 @@ function viewingDm(name: string): boolean {
   return store.get(dmOpenAtom) && store.get(dmActiveAtom) === name && document.visibilityState === 'visible';
 }
 
+let linkName: string | null | undefined;
+let unplaced = false;
+
+function forThisLogin(frame: { to?: string; to_id?: string }): boolean {
+  const id = idOfThisLogin();
+  if (id && frame.to_id) return frame.to_id === id;
+  const to = frame.to ?? linkName;
+  return to === undefined || to === store.get(meAtom);
+}
+
+function linkIs(name: string | null) {
+  linkName = name;
+  if (!unplaced || !name || name !== store.get(meAtom)) return;
+  unplaced = false;
+  linkOpened();
+  void catchUpFollowing();
+}
+
 function arrived(frame: {
+  to?: string;
+  to_id?: string;
   id: number;
   kind: NotificationKind;
   name: string;
@@ -380,6 +400,10 @@ function arrived(frame: {
   sealed?: boolean;
 }) {
   if (!store.get(meAtom)) return;
+  if (!forThisLogin(frame)) {
+    if (!frame.to) unplaced = true;
+    return;
+  }
   if (frame.kind === 'friend_ask') asksChanged();
   if (frame.kind === 'follow') void catchUpFollowing();
   if (goneIds.has(frame.id)) return;
@@ -505,7 +529,10 @@ function chatReadElsewhere(frame: { name: string; channel: string }) {
 let linkWasOpen = false;
 onEvents((event) => {
   if (event.type === 'notification') arrived(event);
-  else if (event.type === 'notify_read') readElsewhere(event);
+  else if (event.type === 'me') linkIs(event.name);
+  else if (event.type === 'renamed') {
+    if (event.name === linkName) linkName = event.to;
+  } else if (event.type === 'notify_read') readElsewhere(event);
   else if (event.type === 'notify_removed') removedElsewhere(event);
   else if (event.type === 'dm_read') dmReadElsewhere(event);
   else if (event.type === 'chat_read') chatReadElsewhere(event);

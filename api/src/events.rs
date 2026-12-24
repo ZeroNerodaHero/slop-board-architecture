@@ -273,6 +273,9 @@ enum Out {
         peer_id: Option<String>,
     },
     Notification {
+        to: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        to_id: Option<Uuid>,
         id: i64,
         kind: String,
         name: String,
@@ -376,6 +379,11 @@ impl Registry {
             }
         }
         e.name
+    }
+
+    fn account_of(&self, name: &str) -> Option<Uuid> {
+        let s = self.lock();
+        s.own.get(name)?.iter().find_map(|id| s.by_id.get(id)?.account)
     }
 
     fn tell_topic(&self, topic: &str, out: Out, to: &Audience) {
@@ -991,6 +999,8 @@ impl Gateway {
                 for (login, id) in to {
                     let Some(id) = id.as_i64() else { continue };
                     let frame = Out::Notification {
+                        to: login.clone(),
+                        to_id: self.registry.account_of(&login),
                         id,
                         kind: kind.clone(),
                         name: name.clone(),
@@ -1745,6 +1755,36 @@ mod tests {
             })
             .collect();
         assert_eq!(heard, [vec![(names[0].clone(), 4), (names[0].clone(), 7)], vec![(names[1].clone(), 5)], vec![]]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_notice_says_whose_it_is() {
+        let (_db, g, _stop) = on_one_connection().await;
+        let people = [("a", 1), ("b", 2)].map(|(who, id)| (format!("evn{}-{who}", std::process::id()), Uuid::from_u128(id)));
+        let mut open = Vec::new();
+        for (name, account) in &people {
+            let (tx, rx) = mpsc::channel(OUT_QUEUE);
+            open.push((g.sit(tx, Arc::new(Notify::new()), Some(name.clone()), Some(*account)).await, rx));
+        }
+        let to = json!({ &people[0].0: 4, &people[1].0: 5 }).to_string();
+        let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
+        for (k, v) in [("type", "notify"), ("name", "cat"), ("kind", "dm"), ("to", to.as_str()), ("text", "hi")] {
+            entry.map.insert(k.into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+        }
+        g.deliver(entry).await;
+        let heard: Vec<Vec<Value>> = open
+            .iter_mut()
+            .map(|(_, rx)| {
+                std::iter::from_fn(|| rx.try_recv().ok())
+                    .map(|frame| serde_json::from_str::<Value>(&frame).unwrap())
+                    .filter(|frame| frame["type"] == "notification")
+                    .map(|frame| json!([frame["to"], frame["to_id"], frame["id"], frame["name"], frame["text"]]))
+                    .collect()
+            })
+            .collect();
+        let [(ann, ann_id), (bob, bob_id)] = &people;
+        assert_eq!(heard, [vec![json!([ann, ann_id, 4, "cat", "hi"])], vec![json!([bob, bob_id, 5, "cat", "hi"])]]);
     }
 
     #[tokio::test]

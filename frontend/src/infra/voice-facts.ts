@@ -18,9 +18,12 @@ export function voiceAvatar(room: Pick<GroupRoom, 'voice' | 'roster'>, name: str
   return room.roster?.find((m) => m.name === name)?.avatar ?? null;
 }
 
+const seesSeats = (room: GroupRoom): boolean => room.mine || !!room.admin || (room.public !== false && !room.adult);
+
 export function withVoiceChange(room: GroupRoom, change: GroupChange): GroupRoom | null {
   switch (change.what) {
     case 'voice': {
+      if (!seesSeats(room)) return null;
       const voice = withoutVoice(room.voice ?? {}, (p) => p.uid === change.uid);
       const came: VoiceMember = { name: change.who, uid: change.uid, since: Date.now(), muted: change.muted, avatar: change.avatar, ...(typeof change.has_page === 'boolean' && { has_page: change.has_page }) };
       const kept = (room.voice?.[change.channel] ?? []).find((p) => p.uid === change.uid);

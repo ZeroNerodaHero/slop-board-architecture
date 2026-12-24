@@ -101,3 +101,14 @@ test('a leave for someone not listed changes no list', () => {
   assert.deepEqual(withVoiceChange(got, left('cy', 'voice'))?.voice, got.voice);
   assert.equal(withVoiceChange(room(undefined), left('cy', 'voice')), null);
 });
+
+test('who is in a call is added only for someone who may see it', () => {
+  const seenBy = (more: Partial<GroupRoom>): GroupRoom => ({ ...room({}), mine: false, public: true, ...more });
+  const as = (more: Partial<GroupRoom>) => names(withVoiceChange(seenBy(more), came('bo', 'voice')) ?? seenBy(more));
+  const heard = (more: Partial<GroupRoom>) => names(replayVoice(seenBy(more), [came('bo', 'voice')]));
+  for (const seen of [as, heard]) {
+    assert.deepEqual(seen({ public: false }), {});
+    assert.deepEqual(seen({ adult: true }), {});
+    for (const sees of [{}, { public: false, mine: true }, { public: false, admin: true }, { adult: true, mine: true }]) assert.deepEqual(seen(sees), { voice: ['bo'] });
+  }
+});
