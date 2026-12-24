@@ -133,15 +133,19 @@ export function forgetFollowing() {
 }
 
 export function loadPeek(name: string): Promise<void> {
+  return askPeek(name).catch(() => undefined);
+}
+
+export function askPeek(name: string, timeoutMs?: number, again = false): Promise<void> {
   const had = store.get(peeksAtom)[name];
   if (had && Date.now() - had.at < PEEK_FRESH_MS) return Promise.resolve();
   let peek = peeking.get(name);
   if (!peek) {
     const from = viewer;
     const mine: Promise<void> = api
-      .user(name)
+      .user(name, timeoutMs, again)
       .then((card) => {
-        if (from !== viewer) return loadPeek(name);
+        if (from !== viewer) return askPeek(name, timeoutMs, again);
         store.set(peeksAtom, { ...store.get(peeksAtom), [name]: { card, at: Date.now() } });
         if (store.get(goneNamesAtom)[name]) {
           const rest = { ...store.get(goneNamesAtom) };
@@ -150,8 +154,9 @@ export function loadPeek(name: string): Promise<void> {
         }
       })
       .catch((err: unknown) => {
-        if (from !== viewer) return loadPeek(name);
-        if (isMissingPage(err)) store.set(goneNamesAtom, { ...store.get(goneNamesAtom), [name]: true });
+        if (from !== viewer) return askPeek(name, timeoutMs, again);
+        if (!isMissingPage(err)) throw err;
+        store.set(goneNamesAtom, { ...store.get(goneNamesAtom), [name]: true });
       })
       .finally(() => {
         if (peeking.get(name) === mine) peeking.delete(name);

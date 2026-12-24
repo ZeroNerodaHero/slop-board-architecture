@@ -57,7 +57,7 @@ const nodeOf = (name: string): FakeNode => ({
   querySelectorAll: () => [],
   contains: () => false,
   getBoundingClientRect: () => ({ top: 0, left: 0, width: 0, height: 0 }),
-  ...Object.fromEntries(['focus', 'scrollTo', 'addEventListener', 'removeEventListener', 'setAttribute', 'removeAttribute', 'append', 'prepend', 'remove', 'appendChild', 'insertBefore', 'removeChild'].map((what) => [what, nothing]))
+  ...Object.fromEntries(['focus', 'scrollTo', 'showModal', 'close', 'addEventListener', 'removeEventListener', 'setAttribute', 'removeAttribute', 'append', 'prepend', 'remove', 'appendChild', 'insertBefore', 'removeChild'].map((what) => [what, nothing]))
 })
 
 const port = { onmessage: null as ((e: { data: object }) => void) | null, start: nothing, close: nothing, postMessage: nothing }
@@ -99,7 +99,7 @@ function emptied(source: string, written: string): string {
 
 export async function setStage(stubs: [RegExp, string][], at: string, real: RegExp | null = null) {
   registerHooks({
-    resolve: (specifier, context, next) => next(/^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}.ts` : specifier, context),
+    resolve: (specifier, context, next) => next(specifier.endsWith('/shared-components/About') ? `${specifier}.tsx` : /^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}.ts` : specifier, context),
     load(url, context, next) {
       const stub = stubs.find(([file]) => file.test(url))
       if (stub && !real) return { format: 'module', source: IMPORTS + stub[1], shortCircuit: true }
