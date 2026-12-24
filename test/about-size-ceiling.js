@@ -1,0 +1,164 @@
+const playwright = require('playwright');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINE = process.env.ENGINE || 'chromium';
+const NAME = 'ann';
+const CEILING = 8 * 16;
+const MARKS = ['xs', 'sm', 'lg', 'xl', '2xl'];
+const FACTOR = { xs: 0.75, sm: 0.875, lg: 1.25, xl: 1.5, '2xl': 2 };
+const nest = (marks, words) => marks.map((m) => `{${m}|`).join('') + words + '}'.repeat(marks.length);
+const deep = (m) => nest(Array(32).fill(m), 'word');
+const TEXTS = [
+  ...['lg', 'xl', '2xl'].map(deep),
+  nest(Array.from({ length: 32 }, (_, i) => ['2xl', 'sm', 'xl', 'lg'][i % 4]), 'word'),
+  `# ${deep('2xl').slice(5, -1)}`,
+  `- ${deep('2xl').slice(5, -1)}`,
+  `> ${deep('xl').slice(4, -1)}`,
+  `**{2xl|__{2xl|~~{2xl|[{2xl|{2xl|word}}](https://x.example)}~~}__}**`,
+  `{2xl|{2xl|{2xl|{2xl|${'W'.repeat(300)}}}}}`
+];
+const THREES = MARKS.flatMap((a) => MARKS.flatMap((b) => MARKS.map((c) => [a, b, c])));
+const ORDINARY = ['', '# ', '- '].flatMap((start) =>
+  Array.from({ length: 5 }, (_, i) =>
+    THREES.slice(i * 25, i * 25 + 25)
+      .map((marks) => start + nest(marks, 'w'))
+      .join('\n')
+  )
+);
+const block = (md, i) => ({
+  id: `tttttttt${100 + i}`, kind: 'text', col: 1 + (i % 2) * 8, row: 1 + 4 * Math.floor(i / 2), w: 8, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
+  font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md, file: 0, bg: 0
+});
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+
+async function open(browser, phone, textSize, blocks) {
+  const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript((size) => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+    localStorage.setItem('settings.textSize', String(size));
+  }, textSize);
+  const host = new URL(BASE).host;
+  await context.routeWebSocket(/.*/, () => {});
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  const doc = { cols: 16, pcols: 3, blocks, changed: false, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] } };
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const req = route.request();
+    const p = new URL(req.url()).pathname;
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+    if (p === '/api/me') return json({ id: '00000000-0000-0000-0000-000000000001', name: NAME, renamed_at: null, has_password: true, held: [], oauth_verified: true });
+    if (p === `/api/users/${NAME}`) return json({ name: NAME, bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
+    if (p === `/api/users/${NAME}/about-blocks/presets`) return json([null, null, null]);
+    if (p === `/api/users/${NAME}/about-blocks` || p === `/api/users/${NAME}/about-blocks/draft`) return json(doc);
+    if (p === '/api/notifications') return json({ settings: {}, items: [] });
+    if (['/api/following', '/api/groups', '/api/dms'].includes(p)) return json([]);
+    return json(null, req.method() === 'GET' ? 404 : 403);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30000);
+  return { context, page };
+}
+
+const PLACES = {
+  public: async (page, last) => {
+    await page.goto(`${BASE}/about-me/${NAME}`, { waitUntil: 'domcontentloaded' });
+    await page.locator(`#about-${NAME}-${last}`).waitFor({ state: 'attached' });
+    return `#about-${NAME}`;
+  },
+  editor: async (page, last) => {
+    await page.goto(`${BASE}/profile/${NAME}`, { waitUntil: 'domcontentloaded' });
+    await page.locator('#about-edit').click();
+    await page.locator(`#about-canvas [data-block="${last}"]`).waitFor({ state: 'attached' });
+    return '#about-canvas';
+  }
+};
+
+const letters = (page, root) =>
+  page.evaluate((where) => {
+    const out = [];
+    const walk = document.createTreeWalker(document.querySelector(where), NodeFilter.SHOW_TEXT);
+    for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+      if (!t.data.trim() || !t.parentElement.closest('.about-md')) continue;
+      const marks = [];
+      let boxes = 0;
+      let base = 14;
+      for (let el = t.parentElement; el && !el.matches('.about-md'); el = el.parentElement) {
+        if (el.dataset.size) {
+          marks.push(el.dataset.size);
+          if (getComputedStyle(el).display !== 'contents') boxes += 1;
+        }
+        if (el.matches('h2')) base = 16;
+      }
+      out.push({ px: parseFloat(getComputedStyle(t.parentElement).fontSize), marks, boxes, base });
+    }
+    return out;
+  }, root);
+
+async function enterInDeepMarks(browser, phone) {
+  const { context, page } = await open(browser, phone, 100, [block(nest(Array(6).fill('lg'), 'hello') + '\nafter', 0)]);
+  try {
+    const { id } = block('', 0);
+    await PLACES.editor(page, id);
+    await page.locator(`#about-canvas [data-block="${id}"] > [role=button]`).focus();
+    await page.keyboard.press('Enter');
+    const what = `#about-modal-ink-${id}-md`;
+    await page.locator(what).waitFor();
+    await page.evaluate((where) => {
+      const el = document.querySelector(where);
+      el.focus();
+      const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+      getSelection().collapse(text, text.length);
+    }, what);
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('one');
+    const lines = (await page.locator(what).innerText()).split('\n').map((l) => l.replace(/\u200b/g, '').trim()).filter(Boolean);
+    expect(lines.join('|') === 'hello|one|after', `the lines are ${lines.join('|')}`);
+  } finally {
+    await context.close();
+  }
+}
+
+(async () => {
+  const browser = await playwright[ENGINE].launch();
+  let failed = 0;
+  for (const phone of [true, false])
+    for (const textSize of [100, 125])
+      for (const [place, enter] of Object.entries(PLACES))
+        for (const [what, texts] of [['hostile', TEXTS], ['ordinary', ORDINARY]]) {
+          const name = `${ENGINE} ${phone ? 'phone' : 'desktop'} text ${textSize} ${place}: ${what}`;
+          const { context, page } = await open(browser, phone, textSize, texts.map(block));
+          try {
+            const root = await enter(page, block('', texts.length - 1).id);
+            const seen = await letters(page, root);
+            const scale = textSize / 100;
+            expect(seen.length >= texts.length, `${seen.length} texts drawn`);
+            const top = Math.max(...seen.map((l) => l.px));
+            expect(top <= CEILING * scale + 0.01, `a letter is ${top}px`);
+            expect(seen.every((l) => l.boxes <= 3), 'a letter sits in more than three size boxes');
+            if (what === 'hostile') expect(top >= CEILING * scale - 0.01, `the largest letter is only ${top}px`);
+            else
+              for (const l of seen) {
+                const want = l.marks.reduce((px, m) => px * FACTOR[m], l.base * scale);
+                expect(l.boxes === l.marks.length && Math.abs(l.px - want) < 0.01, `${l.marks.join(' in ')} is ${l.px}px, not ${want}px`);
+              }
+            console.log(`ok   ${name}`);
+          } catch (err) {
+            failed += 1;
+            console.log(`FAIL ${name}: ${err.message.split('\n')[0]}`);
+          }
+          await context.close();
+        }
+  for (const phone of [true, false]) {
+    const name = `${ENGINE} ${phone ? 'phone' : 'desktop'}: enter inside deep marks starts a line`;
+    try {
+      await enterInDeepMarks(browser, phone);
+      console.log(`ok   ${name}`);
+    } catch (err) {
+      failed += 1;
+      console.log(`FAIL ${name}: ${err.message.split('\n')[0]}`);
+    }
+  }
+  await browser.close();
+  process.exit(failed ? 1 : 0);
+})();
