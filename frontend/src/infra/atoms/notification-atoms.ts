@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
-import { asksChanged, asksChangedSoon, asksStale } from '@/infra/atoms/ask-atoms';
+import { asksChanged, asksChangedSoon, asksStale, sentAsksChangedSoon } from '@/infra/atoms/ask-atoms';
 import { idOfThisLogin, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom } from '@/infra/atoms/chat-atoms';
 import { viewingDm } from '@/infra/atoms/dm-atoms';
@@ -362,6 +362,11 @@ if (typeof document !== 'undefined') {
   });
 }
 
+function followsChanged() {
+  void catchUpFollowing();
+  sentAsksChangedSoon();
+}
+
 let linkName: string | null | undefined;
 let unplaced = false;
 
@@ -377,7 +382,7 @@ function linkIs(name: string | null) {
   if (!unplaced || !name || name !== store.get(meAtom)) return;
   unplaced = false;
   linkOpened();
-  void catchUpFollowing();
+  followsChanged();
 }
 
 function arrived(frame: {
@@ -401,7 +406,7 @@ function arrived(frame: {
     return;
   }
   if (frame.kind === 'friend_ask') asksChanged();
-  if (frame.kind === 'follow') void catchUpFollowing();
+  if (frame.kind === 'follow') followsChanged();
   if (goneIds.has(frame.id)) return;
   const list = store.get(notificationsAtom);
   const row = rowOf(frame);
@@ -530,7 +535,9 @@ onEvents((event) => {
     if (event.name === linkName) linkName = event.to;
   } else if (event.type === 'notify_read') readElsewhere(event);
   else if (event.type === 'notify_removed') removedElsewhere(event);
-  else if (event.type === 'dm_read') dmReadElsewhere(event);
+  else if (event.type === 'follows_changed') {
+    if (forThisLogin(event)) followsChanged();
+  } else if (event.type === 'dm_read') dmReadElsewhere(event);
   else if (event.type === 'chat_read') chatReadElsewhere(event);
   else if (event.type === 'group') {
     if (event.what === 'channel_renamed') channelRenamed(`${event.group}/${event.channel}`, `${event.group}/${event.name}`);

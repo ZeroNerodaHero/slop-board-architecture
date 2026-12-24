@@ -1,6 +1,6 @@
 import { atom } from 'jotai';
 
-import { ASKS_KEY } from '@/contracts/ask';
+import { ASKS_KEY, type GetAsksResponse, outgoingAsks } from '@/contracts/ask';
 import { queryClient } from '@/infra/query-client';
 import { store } from '@/infra/store';
 
@@ -30,6 +30,12 @@ export function asksChangedSoon() {
     soon = null;
     asksChanged();
   }, SOON_MS);
+}
+
+export function sentAsksChangedSoon() {
+  const shown = queryClient.getQueryCache().findAll({ queryKey: ASKS_KEY, type: 'active' });
+  if (shown.some(({ state }) => state.fetchStatus !== 'idle' || outgoingAsks(state.data as GetAsksResponse | undefined).length > 0)) asksChangedSoon();
+  else asksStale();
 }
 
 export function asksStale() {
