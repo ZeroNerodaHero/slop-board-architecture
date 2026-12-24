@@ -15,7 +15,7 @@ await setStage(
     [/\/FollowButton\.tsx$/, `export const FollowButton = ({ added }) => shows(added === undefined ? '' : 'added ' + added)`]
   ],
   '/people',
-  /\/shared-components\/(ProfilePopup|About)\.tsx$/
+  /\/shared-components\/(ProfilePopup|About|lazy-part)\.tsx$/
 )
 
 const { startEvents } = await import('../src/infra/events.ts')
