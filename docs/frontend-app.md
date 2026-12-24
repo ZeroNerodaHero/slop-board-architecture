@@ -435,5 +435,7 @@ after where it goes, and on a thread a `/board/` link.
 - An open thread is one `ThreadPage` on both sides of 768px: `stage.tsx` gives it the key `thread` in both layouts and
   `PageFrame` wraps `fit` content in one box in both. So a turned phone keeps the comment box with its words, files, reply
   target, voice clip and running uploads. `ThreadPage` keeps the reading place (`rowSpotIn` in `infra/keep-place.ts`) and
-  puts it back when its width changes. `useIsMobile` tells everyone in one step: told one by one, `PageFrame` would draw
-  the new layout with the old content first and build the thread anew.
+  puts it back when its width changes. `useIsMobile` tells everyone in one step, and until then a part
+  drawn again still gets the old answer: with a newer one `PageFrame` would draw the new layout with the old content first
+  and build the thread anew. The place is kept as soon as the posts are drawn, so a thread that was never scrolled by hand
+  has one too, and a scroll caused by the turn itself counts neither as a new place nor as scrolling away from a sent comment.

@@ -20,7 +20,7 @@ const same = (now, want, what) => {
   if (JSON.stringify(now) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(now)} instead of ${JSON.stringify(want)}`);
 };
 
-async function open(browser, size) {
+async function open(browser, size, path = '/board/random/one') {
   const host = new URL(BASE).host;
   const context = await browser.newContext({ viewport: size, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
@@ -80,7 +80,7 @@ async function open(browser, size) {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
-  await page.goto(`${BASE}/board/random/one`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
   await page.locator('#reply-text').waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await wait(300);
@@ -120,6 +120,15 @@ const scrollTo = async (page, id, into) => {
   }, [id, into]);
   await wait(150);
 };
+const bothWays = async (page, [from, to], what, linked = false) => {
+  const was = await place(page);
+  if (linked && was.top === 0) throw new Error(`${what}: never went to the post`);
+  await turn(page, to);
+  near(await place(page), was, `${what} after one turn`);
+  await turn(page, from);
+  near(await place(page), was, `${what} after two turns`);
+};
+const startingAt = (path, run) => Object.assign(run, { path });
 const reply = async (page, id) => {
   await page.evaluate((id) => document.querySelector(`#p${id} [data-line-actions] button[aria-label="reply"]`).click(), id);
   await page.locator('#chat-replying').waitFor();
@@ -130,6 +139,23 @@ const press = async (page, seen) => {
   for (let i = 0; i < 100 && seen.posted.length === before; i++) await wait(50);
   same(seen.posted.length, before + 1, 'comments sent');
   return seen.posted[before];
+};
+
+const sentOverTurn = (atEnd) => async ({ page, seen }, [, to]) => {
+  let answer;
+  seen.hold = new Promise((done) => (answer = done));
+  await scrollTo(page, 'p20', 0.5);
+  if (atEnd) await page.evaluate(() => document.querySelector('#thread').scrollTo(0, 1e6));
+  await wait(150);
+  await page.locator('#reply-text').click();
+  await page.keyboard.type('first');
+  await press(page, seen);
+  await turn(page, to);
+  answer();
+  await page.locator('#p41').waitFor();
+  await wait(300);
+  const off = await page.evaluate(() => document.querySelector('#p41').getBoundingClientRect().bottom - document.querySelector('#thread').getBoundingClientRect().bottom);
+  if (off > TOLERANCE) throw new Error(`the comment is ${off} px below the edge`);
 };
 
 const CASES = {
@@ -168,6 +194,57 @@ const CASES = {
       near(await place(page), was, `${id} after two turns`);
     }
   },
+  'a linked post stays with no scroll': startingAt('/board/random/one#p20', ({ page }, sizes) => bothWays(page, sizes, 'the linked post', true)),
+  'a linked post in a kept thread stays with no scroll': async ({ page }, sizes) => {
+    await go(page, '/board/random');
+    await go(page, '/board/random/one#p20');
+    await bothWays(page, sizes, 'the linked post', true);
+  },
+  'a linked post in the next thread stays with no scroll': async ({ page }, sizes) => {
+    await scrollTo(page, 'p7', 0.5);
+    for (const path of ['two#p20', 'one#p30']) {
+      await go(page, `/board/random/${path}`);
+      await bothWays(page, sizes, path, true);
+    }
+  },
+  'the place in the next thread stays with no scroll': async ({ page }, sizes) => {
+    for (const slug of ['two', 'one']) {
+      await scrollTo(page, 'p20', 0.5);
+      await go(page, `/board/random/${slug}`);
+      await bothWays(page, sizes, slug);
+    }
+  },
+  'a turn right after the next thread opens keeps its place': async ({ page }, [from, to]) => {
+    await go(page, '/board/random/two');
+    await scrollTo(page, 'p20', 0.5);
+    const was = await place(page);
+    for (const [slug, size] of [['one', to], ['two', from]]) {
+      await page.evaluate(async (slug) => {
+        const old = document.querySelector('#reply-text');
+        history.pushState({}, '', `/board/random/${slug}`);
+        dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+        while (old.isConnected || !document.querySelector('#reply-text')) await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+      }, slug);
+      await turn(page, size);
+      near(await place(page), was, slug);
+    }
+  },
+  'two quick turns end where they began': async ({ page }, [from, to]) => {
+    for (const [id, into] of [['p7', 0.5], ['p20', 0], ['p31', 0.3]]) {
+      for (const ms of [0, 0, 16, 60]) {
+        await scrollTo(page, id, into);
+        const was = await place(page);
+        await page.setViewportSize(to);
+        await page.waitForFunction((phone) => !!document.querySelector('#thread h1') === phone, to.width < 768);
+        await wait(ms);
+        await turn(page, from);
+        near(await place(page), was, `${id}, back after ${ms} ms`);
+      }
+    }
+  },
+  'a comment sent from the middle over a turn is followed': sentOverTurn(false),
+  'a comment sent from the end over a turn is followed': sentOverTurn(true),
   'the top stays the top and the end stays the end': async ({ page }, [from, to]) => {
     for (const size of [to, from]) {
       await turn(page, size);
@@ -251,7 +328,7 @@ const CASES = {
         if (!ONLY.test(job.title)) continue;
         let on;
         try {
-          on = await open(browser, job.sizes[0]);
+          on = await open(browser, job.sizes[0], job.run.path);
           await job.run(on, job.sizes);
           passed += 1;
           console.log(`PASS  ${job.title}`);

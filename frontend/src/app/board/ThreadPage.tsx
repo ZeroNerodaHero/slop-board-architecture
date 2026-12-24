@@ -293,10 +293,14 @@ export function ThreadPage({
   }
   const backToSpot = useCallback(() => {
     const el = scroller.current
-    if (!el || !posts.current || el.clientWidth === wide.current) return
-    const first = wide.current === 0
+    if (!el || !posts.current) return
+    const turned = wide.current !== 0 && el.clientWidth !== wide.current
     wide.current = el.clientWidth
-    if (first || !spot.current) return
+    if (!spot.current) {
+      if (el.scrollHeight > el.clientHeight) spot.current = rowSpotIn(el, posts.current)
+      return
+    }
+    if (!turned) return
     showRowSpot(el, posts.current, spot.current)
     held.current = settled.current = el.scrollTop
   }, [])
@@ -310,7 +314,7 @@ export function ThreadPage({
   }, [])
   const heed = () => {
     const el = scroller.current
-    if (!el || el.scrollTop === held.current) return
+    if (!el || el.clientWidth !== wide.current || el.scrollTop === held.current) return
     const post = sentPost()
     if (!post) {
       away.current = el.scrollTop < held.current && toEnd.current > END_PX
@@ -400,6 +404,7 @@ export function ThreadPage({
 
   useLayoutEffect(() => {
     if (!scroller.current || !posts.current) return
+    backToSpot()
     const ro = new ResizeObserver(() => {
       backToSpot()
       follow()
