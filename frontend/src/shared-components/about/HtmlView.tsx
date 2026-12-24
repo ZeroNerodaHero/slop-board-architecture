@@ -4,10 +4,12 @@ import { httpUrl, textSize } from '@/infra/about-blocks';
 import { ExternalLink } from '@/shared-components/ExternalLink';
 import { cn } from '@/utils/cn';
 
+import { textPieces } from './long-words';
+
 export const FROM = 'posted on this profile.';
 
 export const SIZED =
-  '[&_[data-size="xs"]]:text-[length:0.75em] [&_[data-size="sm"]]:text-[length:0.875em] [&_[data-size="lg"]]:text-[length:1.25em] [&_[data-size="xl"]]:text-[length:1.5em] [&_[data-size="2xl"]]:text-[length:2em]';
+  '[&_[data-size="xs"]]:text-[length:0.75em] [&_[data-size="sm"]]:text-[length:0.875em] [&_[data-size="lg"]]:text-[length:min(1.25em,8rem)] [&_[data-size="xl"]]:text-[length:min(1.5em,8rem)] [&_[data-size="2xl"]]:text-[length:min(2em,8rem)] [&_[data-size]_[data-size]_[data-size]_[data-size]]:contents';
 
 const TAGS: Record<string, string> = {
   p: '',
@@ -26,7 +28,7 @@ const TAGS: Record<string, string> = {
 };
 
 function render(node: Node, key: string, plain: boolean): ReactNode {
-  if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+  if (node.nodeType === Node.TEXT_NODE) return textPieces(node.textContent ?? '');
   if (!(node instanceof Element)) return null;
   const tag = node.tagName.toLowerCase();
   const kids = Array.from(node.childNodes, (child, i) => render(child, `${key}.${i}`, plain));

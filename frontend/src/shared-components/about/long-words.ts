@@ -1,0 +1,21 @@
+const LONG = /[^\s/?-]{101,}/;
+const LONG_RUNS = /([^\s/?-]{101,})/u;
+const PIECES = /[^]{1,50}/gu;
+
+const BLINK = typeof navigator !== 'undefined' && 'userAgentData' in navigator;
+
+export function textPieces(text: string, slow = BLINK): string[] {
+  if (!slow || !LONG.test(text)) return [text];
+  return text.split(LONG_RUNS).flatMap((run, i) => (i % 2 === 1 ? (run.match(PIECES) ?? []) : run === '' ? [] : [run]));
+}
+
+export function splitLongWords(root: HTMLElement): void {
+  if (!BLINK) return;
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts: Text[] = [];
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) texts.push(node as Text);
+  for (const text of texts) {
+    const pieces = textPieces(text.data);
+    if (pieces.length > 1) text.replaceWith(...pieces);
+  }
+}
