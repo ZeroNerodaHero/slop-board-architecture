@@ -1454,6 +1454,9 @@ async fn claim_image(tx: &mut Transaction<'_, Postgres>, id: Uuid, channel: &str
 }
 
 async fn claim_images(tx: &mut Transaction<'_, Postgres>, ids: &[Uuid], channel: &str, hash: &[u8]) -> Result<Vec<HeldImage>, ApiError> {
+    if ids.len() > 1 {
+        sqlx::query("SELECT 1 FROM chat_images WHERE id = ANY($1) AND claim_poster_hash = $2 ORDER BY id FOR UPDATE").bind(ids).bind(hash).execute(&mut **tx).await?;
+    }
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
         let (w, h) = claim_image(tx, *id, channel, hash).await?;
@@ -6036,6 +6039,36 @@ mod tests {
         let limits: (i32, i32) = sqlx::query_as("SELECT b.bump_limit, t.bump_limit FROM boards b JOIN board_threads t ON t.board_id = b.id WHERE b.id = $1").bind(board).fetch_one(&s.db).await.unwrap();
         drop_send(&s, board, None).await;
         assert_eq!((free, saved, limits), (None, Ok(StatusCode::NO_CONTENT), (7, 7)));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn db_the_same_pictures_in_two_posts_in_opposite_order_never_deadlock() {
+        let s = send_state().await;
+        let (board, slug, _) = send_place(&s.db, "opp").await;
+        let me = sender(&s.db, "opp").await;
+        let hash = poster_from(&HeaderMap::new(), Some(&me), true).unwrap().unwrap().hash;
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            ids.push(claimable_image(&s.db, &hash).await);
+        }
+        ids.sort();
+        let chosen = vec![ids[0], ids[2], ids[1]];
+        let mut first = s.db.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM chat_images WHERE id = $1 FOR UPDATE").bind(ids[0]).fetch_one(&mut *first).await.unwrap();
+        let body = serde_json::from_value(json!({ "text": "both", "asAccount": true, "imageIds": [ids[2], ids[1], ids[0]] })).unwrap();
+        let second = tokio::spawn(reply(State(s.clone()), send_headers("opposite"), Path((slug.clone(), "here".into())), Me(Some(me.clone())), Json(body)));
+        crate::auth::tests::until_waiting_on(&s.db, holder).await;
+        let held = claim_images(&mut first, &chosen, &slug, &hash).await.map(|held| held.iter().map(|image| image.id).collect::<Vec<_>>()).map_err(|e| e.status());
+        if held.is_ok() {
+            first.commit().await.unwrap();
+        } else {
+            first.rollback().await.unwrap();
+        }
+        let answered = second.await.unwrap().map_or_else(|e| e.status(), |r| r.status());
+        drop_send(&s, board, Some(me.id)).await;
+        sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(&ids).execute(&s.db).await.unwrap();
+        assert_eq!((held, answered), (Ok(chosen), StatusCode::CONFLICT));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
