@@ -52,6 +52,7 @@ import { dropDraft, dropSent, type DraftMedia, findDraft, readDrafts, replyDraft
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
 import { leadFirst, movedIn, orderBody, removedFrom, starred } from '@/app/board/attach-order'
 import { dropClip, holdFiles, keepClip, keptClip, keptFile, releaseFiles } from '@/app/board/kept-files'
+import { type NearBar, nearBar } from '@/app/board/near-bar'
 import { leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
 import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
@@ -844,6 +845,10 @@ function BoardComposer({
     useDraft({ mode, board, seed, take, place, replyTo: reply?.id, onSend })
   const textRef = useRef<ComposerElement | null>(null)
   const trayOpen = files.length > 0
+  const floating = trayOpen && !trayBelow
+  const [lastNear, setLastNear] = useState<NearBar>(null)
+  const near = nearBar(lastNear, floating, !!reply)
+  if (near !== lastNear) setLastNear(near)
   const strip = useStrip(files, moveFile)
 
   useEffect(() => {
@@ -913,10 +918,9 @@ function BoardComposer({
 
   return (
     <div className="relative" onPaste={paste}>
-      {(reply || (trayOpen && !trayBelow)) && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-full mb-3 flex flex-col items-start gap-1.5 max-md:gap-3">
-          {trayOpen && !trayBelow && tray}
-          {trayOpen && !trayBelow && !reply && <div aria-hidden className="h-7 w-full shrink-0" />}
+      {near && (
+        <div className={cn('pointer-events-none absolute inset-x-0 bottom-full mb-3 flex items-start gap-1.5 max-md:gap-3', near === 'tray' ? 'flex-col-reverse' : 'flex-col')}>
+          {floating && tray}
           {reply && (
             <div
               id="chat-replying"

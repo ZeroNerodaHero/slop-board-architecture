@@ -238,7 +238,6 @@ test('board errors say the api text or the offline line, in one shared dialog', 
   assert.match(thread, /<div ref=\{posts\} className=\{cn\(!closed && 'pb-9'\)\}>/)
   assert.match(thread, /\{roomy && pinned && !closed && <div aria-hidden className="h-\[132px\] shrink-0" \/>\}/)
   assert.match(thread, /setReply\(\(now\) => \(now === reply \? null : now\)\)\s+return loadToEnd\(\)\.finally\(\(\) => setRoomy\(false\)\)/)
-  assert.match(compose, /\{trayOpen && !trayBelow && !reply && <div aria-hidden className="h-7 w-full shrink-0" \/>\}/)
   assert.doesNotMatch(thread, /\{!closed && human\.widget\}/)
   assert.doesNotMatch(read('shared-components/Turnstile.tsx'), /\.catch\(\(\) => \{\s+if \(gone\) return;\s+setFailed\(true\);\s+onTokenRef/)
 })
@@ -272,7 +271,7 @@ test('replies use the group composer and the group reply bar', () => {
   assert.match(thread, /PostText/)
   assert.match(thread, /`no\.\$\{id\}`/)
   assert.match(thread, /id="thread"[\s\S]*?cn\('isolate /)
-  assert.match(compose, /absolute inset-x-0 bottom-full[^"]*">\s+\{trayOpen && !trayBelow && tray\}\s+\{trayOpen[^\n]*\n\s+\{reply && \(\s+<div\s+id="chat-replying"/)
+  assert.match(compose, /absolute inset-x-0 bottom-full[^>]*>\s+\{floating && tray\}\s+\{reply && \(\s+<div\s+id="chat-replying"/)
   assert.doesNotMatch(compose, /aria-label="replace"|replace image/)
 })
 
