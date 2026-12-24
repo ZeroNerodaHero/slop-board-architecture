@@ -4428,3 +4428,40 @@ test('a publish pressed during the look at a refused save is not sent once anoth
     assert.equal(calls.some((c) => c.url.endsWith('/publish')), false);
   }
 });
+
+async function undoneThenTypedOn() {
+  const e = await (await openTab()).edit();
+  e.set(true, 'a', 'one');
+  await wait(5);
+  await settle();
+  const slow: (() => void)[] = (answers = []);
+  e.set(true, 'a');
+  await wait(5);
+  await settle();
+  e.set(false, 'a', 'half');
+  slow.forEach((go) => go());
+  answers = null;
+  await settle();
+  return e;
+}
+
+test('an answer to an older save never says nothing changed while newer words wait', async () => {
+  const e = await undoneThenTypedOn();
+  assert.deepEqual([idsOf(draft), e.desk.changed], [['a'], true]);
+  e.set(true, 'a');
+  await wait(5);
+  await settle();
+  assert.equal(e.desk.changed, false);
+});
+
+test('the press after an undo was saved and more was typed is a publish, and done publishes nothing', async () => {
+  const { finishWord } = await import('../src/infra/about-finish.ts');
+  const e = await undoneThenTypedOn();
+  const word = finishWord(e.desk.changed);
+  await pressPublish(e.desk);
+  assert.deepEqual([word, idsOf(live)], ['publish', ['a', 'half']]);
+  const next = await (await openTab()).edit();
+  assert.equal(finishWord(next.desk.changed), 'done');
+  await pressPublish(next.desk);
+  assert.equal(calls.filter((c) => c.url.endsWith('/publish')).length, 1);
+});

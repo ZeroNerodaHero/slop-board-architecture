@@ -659,7 +659,7 @@ export class AboutDesk {
 
   private took(page: AboutPage, stamp: string, whole: boolean): void {
     this.heard(page, stamp);
-    this.changed = page.changed ?? true;
+    this.changed = !whole || (page.changed ?? true);
     this.unsaved = false;
     this.careful = false;
     this.again.stop();
