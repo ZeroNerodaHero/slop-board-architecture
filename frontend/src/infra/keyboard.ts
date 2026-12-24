@@ -78,6 +78,16 @@ function repin() {
   }
 }
 
+export function pinNewPage() {
+  if (!pinned || pinned.path === location.pathname) return;
+  pinned = { y: 0, path: location.pathname };
+  document.documentElement.style.setProperty('--lock-y', '0px');
+}
+
+export function pageTop(): number {
+  return pinned ? pinned.y : window.scrollY;
+}
+
 let pages = 0;
 export function usePinnedPage(on: boolean) {
   useEffect(() => {
