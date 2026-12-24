@@ -61,7 +61,7 @@
     { "script": "dms", "on": "stack", "engines": ["chromium"], "seconds": 25 },
     { "script": "errors", "on": "stack", "engines": ["chromium"], "seconds": 5 },
     { "script": "follows", "on": "stack", "engines": ["chromium"], "seconds": 10 },
-    { "script": "groups", "on": "stack", "engines": ["chromium"], "seconds": 300, "bug": "the make a group dialog opens by itself on /groups once a login that was at its cap has room again" },
+    { "script": "groups", "on": "stack", "engines": ["chromium"], "seconds": 300 },
     { "script": "notifications", "on": "stack", "engines": ["chromium"], "seconds": 100 },
     { "script": "presence", "on": "stack", "engines": ["chromium"], "seconds": 90, "bug": "escape no longer closes settings once the messages inspector is opened from it, chrome gives the key to neither" },
     { "script": "rt", "on": "stack", "engines": ["api"], "seconds": 20, "env": { "RT_SLOW": "1" } },
