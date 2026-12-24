@@ -1,3 +1,4 @@
+import { longestTitleWord } from './about-letters.ts';
 import { fitInsert } from './composer-text.ts';
 import type { Socials } from './socials.ts';
 
@@ -560,18 +561,29 @@ type Across = Map<string, { col: number; w: number; apart?: boolean }>;
 const NARROWEST = 0.8;
 export type Rows = 'titled' | 'readable' | 'tight' | 'loose';
 const NEEDS_WIDTH: ReadonlySet<string | undefined> = new Set<BlockKind>(['heading', 'schedule']);
-type Worded = Rect & { id: string } & Partial<Pick<AboutBlock, 'kind' | 'fill' | 'title' | 'file' | 'bg'>>;
-const TITLE_PX = { letter: 19, i: 11, wide: 26, sides: 38 };
-const NARROW_CELL_PX = 72;
-const letterPx = (letter: string) => (letter === 'I' ? TITLE_PX.i : /[MW]|[^\u0020-\u024f]/.test(letter) ? TITLE_PX.wide : TITLE_PX.letter);
-const titleWide = ({ kind, fill, title, file, bg }: Worded, to: number) => {
-  if (kind !== 'panel' || !title || !(file || (fill === 'image' && bg))) return 0;
-  const longest = Math.max(...title.toUpperCase().split(/\s+/).map((word) => [...word].reduce((sum, letter) => sum + letterPx(letter), 0)));
-  return Math.ceil(((longest + TITLE_PX.sides) * to) / (NARROW_CELL_PX * GRID_PRESETS.small));
+type Worded = Rect & { id: string } & Partial<Pick<AboutBlock, 'kind' | 'fill' | 'title' | 'file' | 'font'>>;
+const TITLE_SIDES_PX = 25;
+const SURELY = 0.85;
+const TITLE_VIEWS = [
+  { em: 18, narrow: 72.4, wide: 135.4 },
+  { em: 22.5, narrow: 80.4, wide: 135 }
+];
+const longest = new WeakMap<Worded, number>();
+const titleWide = (b: Worded, cells: number, to: number) => {
+  const { kind, fill, title, file, font = 'geist' } = b;
+  if (kind !== 'panel' || !title || !(file || fill === 'accent' || fill === 'image')) return 0;
+  const k = to / GRID_PRESETS.small;
+  const word = longest.get(b) ?? longestTitleWord(title, font);
+  longest.set(b, word);
+  const needs = TITLE_VIEWS.map(({ em, narrow, wide }) => {
+    const px = word * em;
+    return px * SURELY + TITLE_SIDES_PX > (cells / k) * wide ? 0 : ((px + TITLE_SIDES_PX) / narrow) * k;
+  });
+  return Math.min(Math.ceil(cells), Math.ceil(Math.max(...needs)));
 };
 const leastWide = (b: Worded, cells: number, to: number, rows: Rows) => {
   const least = cells < 1.5 ? 1 : Math.max(2, Math.min(Math.floor(cells), Math.ceil(cells * 0.7)));
-  return NEEDS_WIDTH.has(b.kind) ? Math.max(least, Math.min(Math.round(cells), to / 2)) : Math.max(least, Math.min(Math.ceil(cells), rows === 'titled' ? titleWide(b, to) : 0));
+  return NEEDS_WIDTH.has(b.kind) ? Math.max(least, Math.min(Math.round(cells), to / 2)) : Math.max(least, rows === 'titled' ? titleWide(b, cells, to) : 0);
 };
 
 export function across(blocks: readonly Worded[], from: number, to: number, round = NEAREST, rows: Rows = 'readable'): Across {

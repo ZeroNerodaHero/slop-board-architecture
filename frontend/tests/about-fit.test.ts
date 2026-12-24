@@ -439,17 +439,52 @@ const pageOf = (blocks: [number, number, number, number, AboutBlock['kind']?][])
 
 const PANEL_TITLES = ['commissions', 'illustrations', 'photography', 'market dates', 'announcements'];
 
-test('a panel with a picture is never made narrower than the longest word of its title needs', () => {
-  const panels = (widths: number[], over: Partial<AboutBlock>) => rowOf(widths, 'panel').map((b, i) => ({ ...b, title: PANEL_TITLES[i % 5]!, ...over }));
-  const small = (widths: number[], over: Partial<AboutBlock>) => regridded(panels(widths, over), 16, 8).map((b) => [b.row, b.w]);
-  for (const over of [{ file: 7 }, { fill: 'image' as const, bg: 7 }]) {
-    assert.deepEqual(small([3, 5, 3, 5], over), [[1, 3], [1, 5], [3, 3], [3, 5]]);
-    assert.deepEqual(small([11, 5], over), [[1, 5], [1, 3]]);
-    assert.deepEqual(small([3, 5, 3, 5], { ...over, title: 'my cat' }).map(([row]) => row), [1, 1, 1, 1]);
-  }
-  assert.deepEqual(small([3, 5, 3, 5], { file: 0 }), small([3, 5, 3, 5], { file: 7, title: '' }));
-  for (const widths of [2, 3, 4, 5].flatMap((n) => splits(16, n)))
-    for (const [i, b] of regridded(panels(widths, { file: 7, title: 'announcements' }), 16, 8).entries()) assert.ok(b.w >= Math.min(5, widths[i]! / 2), `${widths} gives ${b.w} for ${widths[i]}`);
+const LARGE_TITLED: [string, Partial<AboutBlock>][] = [
+  ['with a picture', { file: 7 }],
+  ['on an uploaded picture', { fill: 'image', bg: 7 }],
+  ['on a picture not set yet', { fill: 'image', bg: 0 }],
+  ['in the accent colour', { fill: 'accent' }]
+];
+const panels = (widths: number[], titles: string[], over: Partial<AboutBlock>) => rowOf(widths, 'panel').map((b, i) => ({ ...b, file: 0, title: titles[i % titles.length]!, ...over }));
+const smallPanels = (widths: number[], titles: string[], over: Partial<AboutBlock> = { file: 7 }) => regridded(panels(widths, titles, over), 16, 8).map((b) => [b.row, b.w]);
+
+for (const [what, over] of LARGE_TITLED)
+  test(`a panel ${what} is never made narrower than the longest word of its title needs`, () => {
+    assert.deepEqual(smallPanels([3, 5, 3, 5], PANEL_TITLES, over), [[1, 3], [1, 5], [3, 3], [3, 5]]);
+    assert.deepEqual(smallPanels([11, 5], PANEL_TITLES, over), [[1, 5], [1, 3]]);
+    assert.deepEqual(smallPanels([3, 5, 3, 5], ['my cat'], over).map(([row]) => row), [1, 1, 1, 1]);
+    for (const widths of [2, 3, 4, 5].flatMap((n) => splits(16, n)))
+      for (const [i, [, w]] of smallPanels(widths, ['announcements'], over).entries()) assert.ok(widths[i]! < 4 || w! >= Math.min(4, widths[i]! / 2), `${widths} gives ${w} for ${widths[i]}`);
+  });
+
+test('a plain panel draws a small title and keeps no width for it', () => {
+  assert.deepEqual(smallPanels([3, 5, 3, 5], PANEL_TITLES, { file: 0, fill: 'card' }), smallPanels([3, 5, 3, 5], ['']));
+});
+
+test('a row of panels is not split for a title that can wrap or that fits', () => {
+  const rows = [2, 3, 4, 5].flatMap((n) => splits(16, n));
+  const split = (titles: string[], over?: Partial<AboutBlock>) => rows.filter((widths) => new Set(smallPanels(widths, titles, over).map(([row]) => row)).size > 1).length;
+  const none = split(['']);
+  assert.equal(split(['我的漫画和我的猫咪花园', '今日は猫と庭の絵を描きました', '공지사항안내페이지', '最新消息']), none);
+  assert.equal(split(['shop', 'cats', 'news', 'art']), none);
+  for (const mark of ['-', '\u2010', '–', '—', '…', '?']) assert.equal(split([`illustrations${mark}commissions`]), split([`illustrations${mark} commissions`]), mark);
+  assert.equal(split(['2024-2025']), none);
+  assert.ok(split(['announcements']) > none);
+  assert.ok(split(['market\u00a0dates']) > split(['market dates']));
+  assert.ok(split(['WWWWWWW']) > split(['IIIIIII']));
+  assert.equal(split(['IIIIIII']), none);
+  assert.ok(split(['IIIIIIIIII'], { file: 7, font: 'mono' }) > split(['IIIIIIIIII']));
+  assert.ok(split(['HHHHHHH'], { file: 7, font: 'serif' }) > split(['HHHHHHH']));
+});
+
+test('from the large grid a panel keeps the width of its title too', () => {
+  const row = panels([5, 13, 9, 5], ['woodworking'], { file: 7 });
+  for (const b of regridded(row, 32, 8)) assert.ok(b.w >= 2, `${b.w}`);
+  for (const b of regridded(row, 32, 16)) assert.ok(b.w >= 3, `${b.w}`);
+});
+
+test('a title that is cut in every window before the press takes no width from its row', () => {
+  assert.deepEqual(smallPanels([3, 5, 3, 5], ['internationalizationandlocalization']), smallPanels([3, 5, 3, 5], ['']));
 });
 
 test('on a page used to its last row a block stays in its row when no panel has a picture', () => {
