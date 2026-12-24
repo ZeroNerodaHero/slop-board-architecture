@@ -753,7 +753,7 @@ Auth account. Replaces the whole set. Words are trimmed, lowercased, 1 to 32 cha
 
 Auth an account: the "add friend" on a post. Rate 10 per hour per poster hash. Asks the author of that post to be friends. 201 `{ "id" }`. 400 `that is you` (also when the post is your own account's). 401 `sign_in` when logged out. 403 `banned`. 404 `no such post`. When the post has an account, that account gets a `friend_ask` notification whose actor is the asker.
 
-One person has one pending request to another. A second ask, from any other post of theirs, joins the open request (`boards::send_ask`, in a transaction that holds the asker's `users` row): the target keeps one row with the first post on it, gets no second notification, and the 7 days start again. The asker gets the same 201 with an id of its own, and their list keeps one row per post, each with its own 7 days and its own cancel. Asking the same post again answers 201 with the id it already has. Pending duplicates from before this are left in the table and read as one: the target's list and notifications show the oldest. Accept and decline settle every pending request from that asker to the target. After a decline the asker sees only the first post as declined; the others read `pending` until their own 7 days end, so nobody learns that two anonymous posts are one person. A request is also hidden from the target once the two became friends after it was sent.
+One person has one pending request to another. A second ask, from any other post of theirs, joins the open request (`boards::send_ask`, in a transaction that holds the asker's `users` row): the target keeps one row with the first post on it, gets no second notification, and the 7 days start again. The asker gets the same 201 with an id of its own, and their list keeps one row per post, each with its own 7 days and its own cancel. Asking the same post again answers 201 with the id it already has. Pending duplicates from before this are left in the table and read as one: the target's list and notifications show the oldest. Accept and decline settle every pending request from that asker to the target. After a decline the asker sees only the first post as declined; the others read `pending` until their own 7 days end, so nobody learns that two anonymous posts are one person. Until then they act like any other pending request: asking that post again answers with the id it already has, and cancel, expiry and the sweep work the same (`boards::waiting_post_sql` says which posts still wait). A request is also hidden from the target once the two became friends after it was sent.
 
 A follow and an ask from the same person share one notification too: whichever came first stays, and the other adds none. If the ask is cancelled or expires while the follow still waits, its notification turns into the follow's.
 
@@ -769,7 +769,7 @@ Auth poster.
 
 ### POST /api/anon-requests/:id/accept
 
-Auth the target, signed in. Makes the two accounts friends (each follows the other) and opens the anon chat. 200 `{ "chatId": "uuid", "name": "asker" }`. 401 `sign_in` for a logged-out target. 403 `not yours`. 409 `not pending`, or `no_account` when the asker has none.
+Auth the target, signed in. Makes the two accounts friends (each follows the other) and opens the anon chat. 200 `{ "chatId": "uuid", "name": "asker" }`. 401 `sign_in` for a logged-out target. 404 `no such ask` for anyone else. 409 `not pending`, or `no_account` when the asker has none.
 
 ### POST /api/anon-requests/:id/decline
 
@@ -779,7 +779,7 @@ Auth the target, by cookie or account. 204.
 
 Auth the asker, by cookie or account. Deletes a pending ask, or only that post of a request with several. 204. 404 `no such ask`.
 
-A pending ask lives 7 days from `created_at`. After that it is gone at read time: `GET /api/anon-requests` leaves it out (live rows carry `expiresAt`), its `friend_ask` notification is left out of the list, and accept, decline and cancel answer 410 `expired` ("request expired"). An hourly sweep (`boards::sweep_asks`, one box at a time under a redis lease) deletes expired pending rows and their notifications, and asking the same post again clears the old one first.
+A pending ask lives 7 days from `created_at`. After that it is gone at read time: `GET /api/anon-requests` leaves it out (live rows carry `expiresAt`), its `friend_ask` notification is left out of the list, and accept, decline and cancel answer 410 `expired` ("request expired"). An hourly sweep (`boards::sweep_asks`, one box at a time under a redis lease) deletes expired pending rows and their notifications, and the expired posts that still waited under another request, and asking the same post again clears the old one first.
 
 Each request to a post with an account is one `friend_ask` notification whose text is the request id. Accept, decline and cancel delete it and send `notify_removed`, so every tab drops it.
 
