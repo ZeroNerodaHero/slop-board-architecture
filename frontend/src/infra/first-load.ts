@@ -1,12 +1,10 @@
 import { hashKey, notifyManager, type Query, type QueryKey } from '@tanstack/react-query';
 import { useCallback, useSyncExternalStore } from 'react';
 
-import { ApiError, type RequestOptions } from '@/infra/api';
+import { ApiError, quietly, type RequestOptions } from '@/infra/api';
 import { type AskAgain, askAgain } from '@/infra/ask-again';
 import { onEvents } from '@/infra/events';
 import { queryClient } from '@/infra/query-client';
-
-const AGAIN_WAIT_MS = 30_000;
 
 type Round = { asks: AskAgain; broken: Set<Query>; running: boolean; linkReturned: boolean };
 
@@ -21,7 +19,7 @@ export const comesBack = (together?: string) => ({ comesBack: true, together });
 
 export const worthAsking = (err: unknown): boolean => !(err instanceof ApiError) || err.status >= 500;
 
-export const againOptions = (queryKey: QueryKey): RequestOptions | undefined => (quiet.has(hashKey(queryKey)) ? { report: false, timeoutMs: AGAIN_WAIT_MS } : undefined);
+export const againOptions = (queryKey: QueryKey): RequestOptions | undefined => (quiet.has(hashKey(queryKey)) ? quietly(true) : undefined);
 
 export const heldFailure = (queryKey: QueryKey): unknown => held.get(hashKey(queryKey)) ?? null;
 

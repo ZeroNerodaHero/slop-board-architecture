@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
-import { AGAIN_WAIT_MS, askAgain } from '@/infra/ask-again';
+import { askAgain } from '@/infra/ask-again';
 import { asksChanged, asksChangedSoon, asksStale } from '@/infra/atoms/ask-atoms';
 import { meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom } from '@/infra/atoms/chat-atoms';
@@ -82,7 +82,7 @@ function askNotifications(): Promise<void> {
   const again = listAgain.missing();
   listAgain.asking();
   const promise: Promise<void> = api
-    .notifications(again ? AGAIN_WAIT_MS : undefined, again)
+    .notifications(undefined, again)
     .then(({ settings, items }) => {
       if (store.get(meAtom) !== me) return;
       if (asking?.promise !== promise) return;

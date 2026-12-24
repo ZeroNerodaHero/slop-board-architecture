@@ -1,10 +1,8 @@
 import { askAgain } from '@/infra/ask-again';
 import { onEvents } from '@/infra/events';
 
-const AGAIN_WAIT_MS = 30_000;
-
 export function askUntilAnswered<T>(
-  ask: (again: boolean, timeoutMs?: number) => Promise<T>,
+  ask: (again: boolean) => Promise<T>,
   answered: (answer: T) => void,
   failed: (err: unknown) => void,
   worth: (err: unknown) => boolean = () => true
@@ -15,7 +13,7 @@ export function askUntilAnswered<T>(
     const again = asks.missing();
     linkReturned = false;
     asks.asking();
-    ask(again, again ? AGAIN_WAIT_MS : undefined).then(
+    ask(again).then(
       (answer) => {
         if (left) return;
         asks.stop();

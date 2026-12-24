@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, messageOf } from '@/infra/api';
-import { AGAIN_WAIT_MS, askAgain } from '@/infra/ask-again';
+import { askAgain } from '@/infra/ask-again';
 import { askWhoAfresh, meAtom, nameChanged, onNameBack, onViewerChange, signOutOnceGone, viewerChanged, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { refaceLines } from '@/infra/atoms/chat-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
@@ -58,10 +58,9 @@ export async function loadMyProfile(): Promise<void> {
   if (!isValidName(name)) return;
   const saved = saves;
   const again = profileAgain.missing();
-  const wait = again ? AGAIN_WAIT_MS : undefined;
   profileAgain.asking();
   try {
-    const p = await api.user(name, wait, again);
+    const p = await api.user(name, again);
     if (mine !== generation) return;
     if (saved !== saves) return loadMyProfile();
     const firstFill = !store.get(loadedBioAtom) && !store.get(profileBioAtom);
@@ -70,7 +69,7 @@ export async function loadMyProfile(): Promise<void> {
     store.set(profileAvatarAtom, p.avatar ?? null);
     if (p.avatar != null) store.set(profileCustomAvatarAtom, p.avatar);
     if (!store.get(canEditProfileAtom)) return;
-    const now = await api.avatarInUse(name, wait, again);
+    const now = await api.avatarInUse(name, again);
     if (mine !== generation) return;
     if (saved !== saves) return loadMyProfile();
     store.set(profileAvatarAtom, now.avatar);

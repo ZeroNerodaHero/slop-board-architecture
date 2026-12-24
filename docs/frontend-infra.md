@@ -22,7 +22,8 @@ pace a group page has: a growing wait with some chance in it (30 s at most), at 
 the network or the focus is back, and never from a hidden page. The words stay on screen until an
 answer is in. Any other refusal, a name nobody has included, is an answer. Leaving the page, another
 name and `try again` end the asks and drop the answer of one that is running. A second ask is given
-up after 30 s, and only the first failure is reported. When the page is in, the bars ask for the
+up after 30 s without a byte (`untilSilent`, api.ts), never for being long, so a big page on a slow line
+arrives, and only the first failure is reported. When the page is in, the bars ask for the
 name's card once more if that had failed too. A published page is the same for every login, so
 signing in or out changes nothing here.
 
@@ -39,7 +40,7 @@ Every other answer (404, 403, 429) ends it. Queries with the same `comesBack('<n
 together and are asked in one go. React-query drops the error the moment it asks again, so the
 failure is held here: `useFirstLoad(key, refetch)` gives it to the page, whose words and button stay
 until an answer is in, and gives the button its `retry`, which drops the quiet ask that is running
-and shows the loading look. A quiet ask is one request, not reported and given up after 30 s; the
+and shows the loading look. A quiet ask is one request, not reported and given up after 30 s without a byte; the
 query's function passes `againOptions(key)` on for that. A query with data never gets here.
 Used by `/news`, the news on home, a news post, and everything `app/board/data.ts` loads for a page:
 the boards, thread lists, archives, threads and the new posts on home, which wait together. A round
@@ -151,7 +152,7 @@ lands, first load or refresh, with the growing wait of `ask-again.ts` (30 s at m
 at once when you come back to the page, and never from a hidden or signed out page. An ask without an
 answer for 10 s (`SLOW_MS`) counts as failed too: later asks no longer wait for it, but its answer is still
 taken when nothing newer has landed, and then the ask made in its place is not repeated. An ask made
-again ends after 30 s, so asks that hang do not pile up, and skips the browser's cache (`no-store`),
+again ends after 30 s without a byte, so asks that hang do not pile up, and skips the browser's cache (`no-store`),
 where Chromium would hold it behind the hanging one for the same address for 20 s. Any other 4xx is an answer. Nothing is shown
 while it is unsure who is here. A mute or star pressed while a list is on its way stays on it, as in the
 room (`own-marks.ts`).
