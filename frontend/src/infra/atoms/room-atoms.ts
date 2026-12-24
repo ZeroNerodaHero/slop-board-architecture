@@ -14,7 +14,7 @@ import type { Late } from '@/infra/late-changes';
 import { lastLogin } from '@/infra/login-mark';
 import { dropMark, marksNow, pressMark, renameMark, withMute, withOwnMarks } from '@/infra/own-marks';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
-import { isOutside, mustAsk, replayChanges, replayMembers, sortChannels, withAbout, withGroupChange, withoutKept, withPin } from '@/infra/room-changes';
+import { isOutside, mustAsk, replayChanges, replayMembers, sortChannels, takenByAnother, withAbout, withGroupChange, withoutKept, withPin } from '@/infra/room-changes';
 import { sortMembers } from '@/infra/member-list';
 import type { ServerWaits } from '@/infra/send-waits';
 import { store } from '@/infra/store';
@@ -227,12 +227,17 @@ export async function setChannelOrder(server: string, order: string[]): Promise<
   }
 }
 
+const edits = new Set<GroupChange[]>();
+
 export async function editChannel(server: string, from: string, edit: { name?: string; about?: string }): Promise<void> {
-  const done = await api.editChannel(server, from, edit);
+  const heard: GroupChange[] = [];
+  edits.add(heard);
+  const done = await api.editChannel(server, from, edit).finally(() => edits.delete(heard));
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
-  hearRename(room, from, done.name);
-  store.set(roomAtom, withAbout(store.get(roomAtom) ?? room, done.name, done.about));
+  if (!heard.some((change) => change.what === 'channel_renamed' && change.channel === from && change.name === done.name)) hearRename(room, from, done.name, done.uid);
+  const now = store.get(roomAtom) ?? room;
+  if (!takenByAnother(now.channels, done.name, done.uid)) store.set(roomAtom, withAbout(now, done.name, done.about));
 }
 
 function withKeptRenamed(roles: GroupRole[], from: string, to: string): GroupRole[] {
@@ -270,17 +275,17 @@ function hearRenameEarly(from: string, to: string): void {
   void loadLines();
 }
 
-function hearRename(room: GroupRoom, from: string, to: string): void {
+function hearRename(room: GroupRoom, from: string, to: string, uid?: string): void {
   const rename = `${room.name}/${from}/${to}`;
-  const has = (name: string) => (room.channels ?? []).some((c) => c.name === name);
+  const has = (name: string) => (room.channels ?? []).some((c) => c.name === name) && !takenByAnother(room.channels, name, uid);
   if (from === to || (rename === lastRename && !has(from))) return;
   lastRename = rename;
   crossLoads(room.name);
   renameMark(room.name, from, to);
   if (has(from)) applyRename(room, from, to);
-  else if (has(to)) {
-    findServerChat(room.name)?.followChannel();
-    if ([...loads].every((load) => load.slow)) void loadRoom();
+  else if (has(to) || uid) {
+    if (has(to)) findServerChat(room.name)?.followChannel();
+    if ([...loads].every((load) => load.slow || load.stale())) void loadRoom();
   }
 }
 
@@ -595,11 +600,11 @@ function hearEarly(change: GroupChange): void {
 
 function apply(change: GroupChange): void {
   for (const load of loads) load.heard.push(change);
-  for (const heard of memberAsks) heard.push(change);
+  for (const heard of [...memberAsks, ...edits]) heard.push(change);
   if (change.what === 'unchannel') dropMark(open, change.channel);
   const room = store.get(roomAtom);
   if (!room) return hearEarly(change);
-  if (change.what === 'channel_renamed') return hearRename(room, change.channel, change.name);
+  if (change.what === 'channel_renamed') return hearRename(room, change.channel, change.name, change.uid);
   const me = store.get(meAtom) ?? null;
   const ask = mustAsk(room, change, me);
   const next = withGroupChange(room, change, me);
@@ -621,7 +626,7 @@ function apply(change: GroupChange): void {
       if (!isVoice(change.channel)) chat?.followChannel();
       break;
     case 'unchannel':
-      chat?.emptyChannel(change.channel);
+      if (next !== room) chat?.emptyChannel(change.channel);
       break;
     case 'pin':
     case 'unpin':

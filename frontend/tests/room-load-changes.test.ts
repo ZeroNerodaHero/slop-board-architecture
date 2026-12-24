@@ -76,6 +76,7 @@ let holds = false
 let lineAsks = 0
 let linesShut = false
 let clicks: Click[] = []
+let edits: ((done: Frame) => Promise<void>)[] = []
 
 const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const canRead = () => {
@@ -103,6 +104,13 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   const url = new URL(String(input), 'http://local')
   const path = url.pathname
   if (/\/(mute|favorite)$/.test(path)) return click(init?.method ?? 'GET', path)
+  if (init?.method === 'PUT' && /\/channels\/\w+$/.test(path))
+    return new Promise<Response>((done) => {
+      edits.push(async (body) => {
+        done(respond(body))
+        await settle()
+      })
+    })
   if (path === '/api/me') return respond({ name: account })
   if (path === `/api/groups/${server}`) {
     const who = account
@@ -142,7 +150,7 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
 }) as typeof fetch
 
 const { startEvents } = await import('../src/infra/events.ts')
-const { enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom, setChannelMuted } = await import('../src/infra/atoms/room-atoms.ts')
+const { editChannel, enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom, setChannelMuted } = await import('../src/infra/atoms/room-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { groupsAtom, myServersAtom, setGroupFavorite } = await import('../src/infra/atoms/groups-atoms.ts')
 const { prefetchRoute } = await import('../src/infra/prefetch.ts')
@@ -202,6 +210,7 @@ beforeEach(async () => {
   lineAsks = 0
   linesShut = false
   clicks = []
+  edits = []
 })
 afterEach(async () => {
   leaveRoom()
@@ -1607,4 +1616,140 @@ test('who is reading becomes unsure after the first load hung: its late answer i
   store.set(viewerUnsureAtom, false)
   await asks[1]!.answer()
   assert.equal(shown()?.about, 'newer words')
+})
+
+const uids = () => Object.fromEntries((shown()?.channels ?? []).map((c) => [c.name, c.uid]))
+const spots = () => Object.fromEntries(truth.channels.map((c) => [c.name, c.uid]))
+const lineIn = (name: string, text: string) => (lines = { ...lines, [name]: [lineOf(Object.keys(lines).length + 1, text)] })
+const sees = (name: string) => {
+  chat().showChannel(name)
+  return texts()
+}
+const moves = (from: string, to: string) => {
+  const uid = spots()[from]
+  truth = { ...truth, channels: truth.channels.map((c) => (c.name === from ? { ...c, name: to } : c)) }
+  lines = Object.fromEntries(Object.entries(lines).map(([name, said]) => [name === from ? to : name, said]))
+  return { what: 'channel_renamed', channel: from, name: to, uid }
+}
+const makes = (name: string, more: Frame = {}) => {
+  const one = channel(name, { uid: `u-new-${name}`, ...more })
+  truth = { ...truth, channels: [...truth.channels, one] }
+  return { what: 'channel', channel: one }
+}
+const removes = (name: string) => {
+  const uid = spots()[name]
+  truth = { ...truth, channels: truth.channels.filter((c) => c.name !== name) }
+  lines = Object.fromEntries(Object.entries(lines).filter(([at]) => at !== name))
+  return { what: 'unchannel', channel: name, uid }
+}
+const old = (change: Frame) => ({ ...change, uid: undefined })
+
+async function renames(from: string, to: string) {
+  await arrive(false)
+  void editChannel(server, from, { name: to, about: 'mine' })
+  await settle()
+  const change = moves(from, to)
+  truth.channels = truth.channels.map((c) => (c.name === to ? { ...c, about: 'mine' } : c))
+  return { change, answer: () => edits[0]!(channel(to, { uid: change.uid, about: 'mine' })) }
+}
+
+for (const [api, sent] of [['', (change: Frame) => change], [', from an api that names no uid', old]] as const) {
+  test(`a new channel takes the old name before my rename is answered: both stay${api}`, async () => {
+    lineIn('side', 'said on the side')
+    const { change, answer } = await renames('side', 'calm')
+    await tell(sent(change))
+    await tell(makes('side'))
+    lineIn('side', 'said in the new one')
+    await answer()
+    assert.deepEqual(uids(), spots())
+    assert.deepEqual(sees('calm'), ['said on the side'])
+  })
+
+  test(`another channel takes the old name before my rename is answered: both stay${api}`, async () => {
+    truth.channels = [...truth.channels, channel('plans')]
+    const { change, answer } = await renames('side', 'calm')
+    await tell(sent(change))
+    await tell(sent(moves('plans', 'side')))
+    await answer()
+    assert.deepEqual(uids(), spots())
+  })
+
+  test(`a new channel takes the new name before my rename is answered: it keeps its own about${api}`, async () => {
+    const { change, answer } = await renames('side', 'calm')
+    await tell(sent(change))
+    await tell(sent(moves('calm', 'quiet')))
+    await tell(makes('calm', { about: 'theirs' }))
+    await answer()
+    assert.deepEqual(uids(), spots())
+    assert.equal(shown()?.channels.find((c) => c.name === 'calm')?.about, 'theirs')
+  })
+
+  test(`my rename answered before it is heard shows at once, and hearing it changes nothing${api}`, async () => {
+    const { change, answer } = await renames('side', 'calm')
+    await answer()
+    assert.deepEqual(uids(), spots())
+    assert.equal(shown()?.channels.find((c) => c.name === 'calm')?.about, 'mine')
+    const before = asks.length
+    await tell(sent(change))
+    assert.deepEqual(uids(), spots())
+    assert.equal(asks.length, before)
+  })
+}
+
+test('a group opened while a channel is deleted and another takes its name lists that one', async () => {
+  truth.channels = [...truth.channels, channel('plans')]
+  const gone = removes('side')
+  const moved = moves('plans', 'side')
+  await arrive(true)
+  await tell(gone)
+  holds = false
+  await asks[0]!.answer()
+  await tell(moved)
+  assert.deepEqual(uids(), spots())
+})
+
+test('a rename of a channel the list does not have reads the group again', async () => {
+  await arrive(false)
+  makes('plans')
+  await tell(moves('plans', 'calm'))
+  assert.deepEqual(uids(), spots())
+})
+
+test('a delete heard after the group was read with a new channel under that name leaves the new one', async () => {
+  const gone = removes('side')
+  makes('side')
+  lineIn('side', 'said in the new one')
+  await arrive(false)
+  await tell(gone)
+  assert.deepEqual(uids(), spots())
+  assert.deepEqual(sees('side'), ['said in the new one'])
+})
+
+test('two renames heard after the group and its lines were read leave every channel its own name and lines', async () => {
+  truth.channels = [...truth.channels, channel('plans')]
+  lineIn('side', 'said on the side')
+  lineIn('plans', 'said in plans')
+  const late = [moves('side', 'calm'), moves('plans', 'side')]
+  await arrive(false)
+  for (const change of late) await tell(change)
+  assert.deepEqual(uids(), spots())
+  assert.deepEqual(sees('calm'), ['said on the side'])
+  assert.deepEqual(sees('side'), ['said in plans'])
+})
+
+test('my rename is undone before it is answered: the channel keeps the name it has now', async () => {
+  const { change, answer } = await renames('side', 'calm')
+  await tell(change)
+  await tell(moves('calm', 'side'))
+  await answer()
+  assert.deepEqual(uids(), spots())
+})
+
+test('my rename is answered after the connection dropped and the group was read again with a new channel under the old name: both stay', async () => {
+  const { answer } = await renames('side', 'calm')
+  makes('side')
+  await reloadRoom()
+  await settle()
+  await answer()
+  assert.deepEqual(uids(), spots())
 })

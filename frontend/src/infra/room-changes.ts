@@ -26,6 +26,11 @@ export function withoutKept(roles: GroupRole[], channel: string): GroupRole[] {
   return roles.map((role) => (role.channels?.includes(channel) ? { ...role, channels: role.channels.filter((c) => c !== channel) } : role));
 }
 
+export function takenByAnother(channels: Channel[] | undefined, name: string, uid: string | undefined): boolean {
+  const held = channels?.find((c) => c.name === name)?.uid;
+  return !!uid && !!held && held !== uid;
+}
+
 export function withAbout(room: GroupRoom, channel: string, about: string): GroupRoom {
   const channels = room.channels ?? [];
   if (!channels.some((c) => c.name === channel && c.about !== about)) return room;
@@ -81,6 +86,7 @@ export function withGroupChange(room: GroupRoom, change: GroupChange, me: Me): G
       return { ...room, channels: [...channels, { ...change.channel, can_delete: !change.channel.home && can_edit, can_edit }] };
     }
     case 'unchannel':
+      if (takenByAnother(room.channels, change.channel, change.uid)) return room;
       return {
         ...room,
         channels: (room.channels ?? []).filter((c) => c.name !== change.channel),

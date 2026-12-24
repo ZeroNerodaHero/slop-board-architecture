@@ -1727,7 +1727,7 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
             }
         }
         log::info!("{}: renamed #{channel} in {server} to #{name}", who.name);
-        tell_channel(&s, &server, &name, "channel_renamed", json!({ "channel": channel, "name": name })).await;
+        tell_channel(&s, &server, &name, "channel_renamed", json!({ "channel": channel, "name": name, "uid": uid })).await;
     }
     if let Some(about) = reworded.filter(|about| *about != was_about) {
         log::info!("{}: changed the about of #{name} in {server}", who.name);
@@ -1794,7 +1794,7 @@ async fn delete_channel_and_tell(s: AppState, server: String, channel: String, (
     log::info!("{by}: removed #{channel} from {server}");
     crate::voice::drop_channel_from_voice(&s, &server, Some(&channel)).await;
     let only = seers_by_role(&s, &server, &roles).await;
-    tell_only(&s, &server, "unchannel", json!({ "channel": channel }), only).await;
+    tell_only(&s, &server, "unchannel", json!({ "channel": channel, "uid": uid }), only).await;
     Ok(())
 }
 
@@ -3635,6 +3635,7 @@ mod tests {
             let room: Value = http.get(&base).header("cookie", cookie).send().await.unwrap().json().await.unwrap();
             orders.insert(*who, room["channels"].as_array().unwrap().iter().map(|c| c["name"].clone()).collect::<Vec<Value>>());
         }
+        let uids: HashMap<String, Uuid> = sqlx::query_as("SELECT name, uid FROM channels WHERE server = $1").bind(&group).fetch_all(&db).await.unwrap().into_iter().collect();
         for (from, to) in [("staff", "quiet"), ("open", "wide")] {
             for id in ["1-0", "2-0"] {
                 sqlx::query("INSERT INTO channel_pins (server, channel, message_id, line) VALUES ($1, $2, $3, '{}')").bind(&group).bind(from).bind(id).execute(&db).await.unwrap();
@@ -3675,6 +3676,14 @@ mod tests {
             let told: Vec<&Value> = heard[who].iter().filter(|(what, _)| what == "channel_order").map(|(_, d)| &d["order"]).collect();
             if told != [&json!(orders[who])] {
                 wrong.push(format!("{who} hears the orders {told:?}, not one of {:?}", orders[who]));
+            }
+        }
+        for (from, to) in [("staff", "quiet"), ("open", "wide")] {
+            for (what, channel) in [("channel_renamed", from), ("unchannel", to)] {
+                let told = heard["owner"].iter().find(|(kind, d)| kind == what && d["channel"] == channel).map(|(_, d)| &d["uid"]);
+                if told != Some(&json!(uids[from])) {
+                    wrong.push(format!("{what} of {channel} names {told:?}, not the channel's own uid"));
+                }
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
