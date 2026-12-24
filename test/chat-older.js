@@ -178,6 +178,48 @@ const hear = (page, from, count) =>
     [NAME, Array.from({ length: count }, (_, i) => lineOf(from + i))]
   );
 
+const topOf = (page, id) =>
+  page.evaluate((id) => {
+    const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+    const row = list.querySelector(`[data-id="${id}"]`);
+    return row ? row.getBoundingClientRect().top - list.getBoundingClientRect().top : null;
+  }, id);
+
+async function wheelsFull(page, dy, ticks, hearOne, slack = 16) {
+  const { seen, client } = await look(page);
+  const id = seen[seen.length >> 1].id;
+  const from = await topOf(page, id);
+  for (let i = 0; i < ticks; i++) {
+    await wheel(page, dy / ticks);
+    await page.waitForTimeout(50);
+    await hearOne?.();
+  }
+  await page.waitForTimeout(400);
+  const to = await topOf(page, id);
+  expect(to !== null, `line ${numberOf(id)} is gone after a wheel of ${dy}px in ${client}px`);
+  const off = Math.abs(to - from + dy);
+  expect(off < slack, `a wheel of ${dy}px moved the text ${from - to}px`);
+  return off;
+}
+
+async function heardPastTheCut(page, net, drawn) {
+  await readsOn(page, net, -200);
+  await page.waitForTimeout(400);
+  const first = await hear(page, 812, 2010);
+  await tell(page, [{ jump: lineOf(1900).id }]);
+  await page.waitForTimeout(3300);
+  for (const dy of drawn ? [-400, 400, 400, -400] : []) {
+    await wheel(page, dy);
+    await page.waitForTimeout(300);
+  }
+  await page.waitForTimeout(800);
+  let next = 2822;
+  const more = async (count) => hear(page, (next += count) - count, count);
+  expect(numberOf(await more(5)) === numberOf(first) + 5, 'no lines were cut');
+  await page.waitForTimeout(800);
+  return more;
+}
+
 const deleteOldestAsItLands = (page) =>
   page.evaluate(async (name) => {
     const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
@@ -371,6 +413,45 @@ const LONG = {
     const moved = Math.max(...tops.map((one) => (one === null ? Infinity : Math.abs(one - tops[0]))));
     expect(moved < 2, `the line being read moved ${moved}px`);
     return `moved ${moved.toFixed(1)}px, 20 lines cut`;
+  },
+  'a wheel after lines were cut far above goes its full way': async ({ page, net }) => {
+    const more = await heardPastTheCut(page, net);
+    const off = [];
+    for (const [count, wait] of [
+      [40, 700],
+      [1, 60],
+      [3, 100]
+    ])
+      for (const dy of [-200, 200]) {
+        await more(count);
+        await page.waitForTimeout(wait);
+        off.push(await wheelsFull(page, dy, 1));
+        await page.waitForTimeout(400);
+      }
+    return `off by ${Math.max(...off).toFixed(1)}px at most`;
+  },
+  'a wheel while lines are cut far above goes its full way': async ({ page, net }) => {
+    const more = await heardPastTheCut(page, net, true);
+    const off = [];
+    for (const dy of [-300, 300, 300, -300]) off.push(await wheelsFull(page, dy, 10, () => more(1)));
+    const kept = numberOf(await more(0));
+    await page.waitForTimeout(800);
+    const id = (await look(page)).seen[0].id;
+    const from = await topOf(page, id);
+    expect(numberOf(await more(1)) > kept, 'the lines that waited for the hand were not cut');
+    await page.waitForTimeout(400);
+    const moved = Math.abs((await topOf(page, id)) - from);
+    expect(moved < 2, `the late cut moved the text ${moved}px`);
+    return `off by ${Math.max(...off).toFixed(1)}px at most, ${moved.toFixed(1)}px at the late cut`;
+  },
+  'a hand that never rests still lets lines be cut': async ({ page, net }) => {
+    const more = await heardPastTheCut(page, net, true);
+    const first = numberOf(await more(0));
+    const off = [];
+    for (const dy of [-300, 300, -300, 300]) off.push(await wheelsFull(page, dy, 10, () => more(20), 40));
+    const last = numberOf(await more(0));
+    expect(last >= first + 300, `the first line went from ${first} to ${last}`);
+    return `off by ${Math.max(...off).toFixed(1)}px at most, ${last - first} lines cut`;
   }
 };
 

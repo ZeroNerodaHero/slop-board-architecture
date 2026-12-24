@@ -9,6 +9,7 @@ import postcss from 'postcss';
 import tailwindcss from 'tailwindcss';
 import { defineConfig, loadEnv, type Plugin, type ResolvedConfig } from 'vite';
 
+import { repairVirtuoso } from './scripts/repair-virtuoso.ts';
 import { shareShell } from './scripts/share-shell.ts';
 import tailwindConfig from './tailwind.config';
 
@@ -46,6 +47,14 @@ const techDocs = (dir: string): Plugin => ({
       const hit = changed.endsWith('.html') ? [relative(dir, changed)] : pages();
       for (const page of hit) server.hot.send({ type: 'full-reload', path: `/tech-docs/${page}` });
     });
+  }
+});
+
+const repairedVirtuoso = (): Plugin => ({
+  name: 'repaired-virtuoso',
+  transform(code, id) {
+    if (!/\/react-virtuoso\/dist\/index\.mjs(?:\?|$)/.test(id)) return null;
+    return { code: repairVirtuoso(code), map: null };
   }
 });
 
@@ -324,6 +333,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       remixIcons(),
+      repairedVirtuoso(),
       react(),
       preloadFirstPage(boot, [
         { path: '^/$', module: '/src/app/home/HomePage.tsx' }
@@ -342,6 +352,9 @@ export default defineConfig(({ mode }) => {
       alias: [
         { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) }
       ]
+    },
+    optimizeDeps: {
+      exclude: ['react-virtuoso']
     },
     server: {
       port: 42069,

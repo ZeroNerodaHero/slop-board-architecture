@@ -89,6 +89,8 @@ const RETRY_SEND_MS = 5000;
 const OLDER_PAGE = 50;
 const NEWEST_PAGE = 100;
 const MAX_LOADED = 2000;
+const HAND_LINES = 500;
+const CUT_STEP = 10;
 const OLDER_RETRY_MS = 3000;
 const LEAVE_MS = 100;
 const FOLLOW_REST_MS = 500;
@@ -363,6 +365,7 @@ export class ChatRoom {
   private noMoreOlder = false;
   private olderRetryAt = 0;
   private readCap = MAX_LOADED;
+  private handOn = () => false;
   private pinned = false;
   private savedTail: ChatLine[] | null = null;
   private unread = new Set<string>();
@@ -1062,6 +1065,11 @@ export class ChatRoom {
     return this.following ? KEEP_LINES : Infinity;
   }
 
+  private liveCap(count: number): number {
+    if (this.handOn()) return (this.following ? KEEP_LINES : this.readCap) + HAND_LINES;
+    return this.following ? KEEP_LINES : Math.max(this.readCap, count - CUT_STEP);
+  }
+
   private merge(channel: string, have: ChatLine[], more: ChatLine[], cap = KEEP_LINES): ChatLine[] {
     return more.length === 0 ? have : this.trim(channel, mergeLines(have, more), cap);
   }
@@ -1073,6 +1081,13 @@ export class ChatRoom {
     const oldest = kept.find((l) => l.sealed);
     if (this.seal && oldest && lines.slice(0, cut).some((l) => l.sealed)) this.sealNext.set(channel, oldest.id);
     return kept;
+  }
+
+  watchHand(handOn: () => boolean): () => void {
+    this.handOn = handOn;
+    return () => {
+      if (this.handOn === handOn) this.handOn = () => false;
+    };
   }
 
   private showMerged(lines: ChatLine[]) {
@@ -2168,7 +2183,7 @@ export class ChatRoom {
       this.countNewer([line]);
       return;
     }
-    const next = this.trim(this.channel, [...lines, line], this.following ? KEEP_LINES : this.readCap);
+    const next = this.trim(this.channel, [...lines, line], this.liveCap(lines.length + 1));
     if (next.length <= lines.length) this.noMoreOlder = false;
     store.set(this.linesAtom, next);
     if (!this.following) this.count([line]);

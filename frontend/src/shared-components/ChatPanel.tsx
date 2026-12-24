@@ -75,7 +75,7 @@ import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
 import { backTo, type LineSpot, lineSpotIn, type Place, placeIn, showLineSpot } from '@/infra/keep-place';
-import { forgetScroll, keepFocus, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard';
+import { forgetScroll, handOn, keepFocus, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf } from '@/infra/rt/wire';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
@@ -1085,7 +1085,7 @@ const ChatLog = memo(function ChatLog({
     let left = CUT_FRAMES;
     let frame = 0;
     const beforePaint = new ResizeObserver(() => {
-      if (!following.current && !aim.current && (left === CUT_FRAMES - 1 || !userScrolling(el))) backTo(el, place);
+      if (!following.current && !aim.current && !handOn(el)) backTo(el, place);
     });
     const watch = () => {
       beforePaint.disconnect();
@@ -1101,6 +1101,8 @@ const ChatLog = memo(function ChatLog({
   }, [pre]);
 
   useEffect(() => stopLanding, [room, stopLanding]);
+
+  useEffect(() => room.watchHand(() => !!scroller.current && handOn(scroller.current)), [room]);
 
   useEffect(() => {
     const plan = room.takeScrollPlan();

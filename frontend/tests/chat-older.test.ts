@@ -164,6 +164,41 @@ test('a chat left scrolled up in a busy channel stays bounded', () => {
   assert.equal(store.get(room.linesAtom).length, 500)
 })
 
+test('lines wait to be cut while a hand is on the chat, up to a limit', () => {
+  const room = enter(850)
+  const count = () => store.get(room.linesAtom).length
+  let hand = false
+  let n = 0
+  const more = (lines: number) => {
+    for (const end = n + lines; n < end; n++) hear(room, far(n))
+  }
+  const leave = room.watchHand(() => hand)
+  room.setFollowing(false)
+  more(2100)
+  assert.equal(count(), 2050)
+  const first = store.get(room.linesAtom)[0]!.id
+  hand = true
+  more(500)
+  assert.equal(count(), 2550)
+  assert.equal(store.get(room.linesAtom)[0]!.id, first)
+  for (let i = 0; i < 64; i++) {
+    more(100)
+    assert.equal(count(), 2550)
+  }
+  hand = false
+  more(1)
+  assert.equal(count(), 2541)
+  more(100)
+  assert.equal(count(), 2050)
+  hand = true
+  room.setFollowing(true)
+  more(600)
+  assert.equal(count(), 1000)
+  leave()
+  more(1)
+  assert.equal(count(), 500)
+})
+
 const SEALED = 1200
 const seal = (n: number) => ({ ...line(n), id: `s${n + 1}`, sealed: {} })
 const sealedRange = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => seal(from + i))
