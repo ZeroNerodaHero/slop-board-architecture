@@ -394,6 +394,33 @@ const CASES = {
       await at.unsaved('on a days block');
     }
   },
+  'an editor that is closed': {
+    on: 'desktop',
+    engine: 'chromium',
+    run: async (at) => {
+      const memory = await at.context.newCDPSession(at.page);
+      await at.page.evaluate(() => {
+        window.opened = [];
+      });
+      for (let i = 0; i < 8; i += 1) {
+        await at.page.evaluate(() => window.opened.push(new WeakRef(document.querySelector('#about-canvas'))));
+        await at.page.locator('#about-done').click();
+        await at.page.locator('#about-edit:not([disabled])').click();
+        await at.page.locator('#about-canvas [data-block]').first().waitFor();
+      }
+      const kept = async () => {
+        await memory.send('HeapProfiler.collectGarbage');
+        return at.page.evaluate(() => window.opened.filter((canvas) => canvas.deref()).length);
+      };
+      let left = await kept();
+      for (let i = 0; i < 10 && left > 1; i += 1) {
+        await wait(200);
+        left = await kept();
+      }
+      expect(left <= 1, `${left} of 8 closed editors stay in memory`);
+      await at.unsaved('after opening and closing');
+    }
+  },
   'larger text behind the settings': {
     on: 'desktop',
     run: async (at) => {
@@ -641,7 +668,7 @@ async function main() {
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch({ headless: !process.env.HEADED, ...(engine === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {}) });
     const jobs = Array.from({ length: ROUNDS }, () =>
-      Object.entries(CASES).flatMap(([name, one]) => ['desktop', 'phone'].filter((where) => !one.on || one.on === where).map((where) => ({ name: `${engine} ${where === 'phone' ? 'phone' : one.width || 800}: ${name}`, one, where })))
+      Object.entries(CASES).flatMap(([name, one]) => ['desktop', 'phone'].filter((where) => (!one.on || one.on === where) && (!one.engine || one.engine === engine)).map((where) => ({ name: `${engine} ${where === 'phone' ? 'phone' : one.width || 800}: ${name}`, one, where })))
     )
       .flat()
       .filter(({ name }) => ONLY.test(name));
