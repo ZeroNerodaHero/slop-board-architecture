@@ -62,13 +62,23 @@ test('a box the person sizes is no longer drawn taller, the others are', () => {
   assert.equal(asSaved(taller, 'c'), taller);
 });
 
-test('a grid size change keeps the drawn heights, or every block when they no longer fit', () => {
+test('a grid size change brings the saved sizes to the new grid, and shortens every block when they no longer fit', () => {
   const page = (n: number, h: number) => Array.from({ length: n * 2 }, (_, i) => block(`b${i}`, 1 + (i % 2) * 8, 1 + Math.floor(i / 2) * 7, 8, h));
-  const short = regridded(page(4, 5), page(4, 7), 16, 32);
-  assert.deepEqual([short.fitted, new Set(short.blocks.map((b) => b.h))], [true, new Set([14])]);
-  const tall = regridded(page(22, 5), page(22, 7), 16, 8);
-  assert.deepEqual([tall.fitted, tall.blocks.length], [false, 44]);
-  assert.ok(tall.blocks.every((b) => b.w === 4 && b.h === 3));
+  assert.deepEqual(new Set(regridded(page(4, 5), 16, 32).map((b) => b.h)), new Set([10]));
+  const tall = regridded(page(22, 7), 16, 8);
+  assert.equal(tall.length, 44);
+  assert.ok(tall.every((b) => b.w === 4 && b.h === 3));
+});
+
+test('from an even page the large and the small grid lead back to the page it was', () => {
+  const page = Array.from({ length: 8 }, (_, i) => block(`b${i}`, 1 + (i % 2) * 8, 1 + Math.floor(i / 2) * 6, 8, 4));
+  let now = page;
+  let cols = 16;
+  for (const to of [8, 32, 16, 32, 8, 16]) {
+    now = regridded(now, cols, to);
+    cols = to;
+  }
+  assert.deepEqual(now, page);
 });
 
 test('no block is lost or crushed when a tall page goes to the large grid and then to the small one', () => {
@@ -78,8 +88,8 @@ test('no block is lost or crushed when a tall page goes to the large grid and th
     [22, 7, 7, 7]
   ] as const) {
     const page = Array.from({ length: n * 2 }, (_, i) => block(`b${i}`, 1 + (i % 2) * w, 1 + Math.floor(i / 2) * apart, w, h));
-    const large = regridded(page, page, 16, 32).blocks;
-    const small = regridded(large, large, 32, 8).blocks;
+    const large = regridded(page, 16, 32);
+    const small = regridded(large, 32, 8);
     assert.equal(small.length, n * 2);
     assert.ok(small.every((b) => b.w >= 3 && b.h >= Math.floor(h / 2)));
   }

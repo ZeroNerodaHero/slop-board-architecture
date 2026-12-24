@@ -511,13 +511,9 @@ export function AboutEditor({
     if (to === from) return;
     letGo();
     switches.current += 1;
-    const list = latest.current;
-    const fitted = drawn().map((b, i) => (growsHereOnly(b) ? (list[i] ?? b) : b));
-    const next = regridded(list, fitted, from, to);
-    mine.current = new Set(next.fitted ? next.blocks.map((b) => b.id) : []);
-    setTaller(NONE_TALLER);
+    mine.current.clear();
     record(`density:${switches.current}`);
-    apply(next.blocks, to);
+    apply(regridded(latest.current, from, to), to);
     if (sel) reveal.current = sel;
   };
   const removeAll = () => {

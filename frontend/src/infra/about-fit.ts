@@ -69,12 +69,10 @@ function whole(list: AboutBlock[], from: number, to: number, round?: Round): Abo
   return kept ? blocks : null;
 }
 
-export function regridded(saved: AboutBlock[], drawn: AboutBlock[], from: number, to: number): { blocks: AboutBlock[]; fitted: boolean } {
-  const fitted = whole(drawn, from, to);
-  if (fitted) return { blocks: fitted, fitted: true };
+export function regridded(saved: AboutBlock[], from: number, to: number): AboutBlock[] {
   for (const round of ROUNDS) {
     const blocks = whole(saved, from, to, round);
-    if (blocks) return { blocks, fitted: false };
+    if (blocks) return blocks;
   }
-  return { blocks: rescaled(saved, from, to), fitted: false };
+  return rescaled(saved, from, to);
 }
