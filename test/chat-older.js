@@ -123,6 +123,8 @@ const watchPaint = (page) =>
         const at = (row) => row.getBoundingClientRect().top - list.getBoundingClientRect().top;
         const id = [...list.querySelectorAll('[data-id]')].find((row) => at(row) > 20).getAttribute('data-id');
         const tops = [];
+        const tall = list.scrollHeight;
+        const end = performance.now() + 5000;
         const kick = document.createElement('div');
         kick.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none';
         let deep = kick;
@@ -130,7 +132,7 @@ const watchPaint = (page) =>
         deep.style.cssText = 'width:1px;height:1px';
         document.body.appendChild(kick);
         let flip = false;
-        let left = 60;
+        let left = 30;
         const first = new ResizeObserver(() => {
           deep.style.width = flip ? '2px' : '1px';
         });
@@ -143,7 +145,8 @@ const watchPaint = (page) =>
         const tick = () => {
           flip = !flip;
           kick.style.width = flip ? '2px' : '1px';
-          if (--left > 0) return requestAnimationFrame(tick);
+          if (list.scrollHeight > tall + 500 || performance.now() > end) left -= 1;
+          if (left > 0) return requestAnimationFrame(tick);
           first.disconnect();
           last.disconnect();
           kick.remove();
@@ -154,13 +157,17 @@ const watchPaint = (page) =>
   );
 
 async function readsOn(page, net, dy) {
-  net.delay = 500;
+  let open;
+  net.gate = new Promise((done) => (open = done));
   const asked = net.older.length;
   expect(await wheelUntil(page, () => net.older.length > asked, dy), `no older page was asked for after ${asked}, at line ${await firstSeen(page)}, ${(await look(page)).top}px down`);
   await page.waitForTimeout(120);
   const before = (await look(page)).height;
-  const tops = await watchPaint(page);
-  net.delay = 60;
+  const watch = watchPaint(page);
+  await page.waitForTimeout(300);
+  open();
+  const tops = await watch;
+  net.gate = null;
   expect((await look(page)).height > before + 500, 'the older page did not arrive');
   const moved = Math.max(...tops.map((top) => (top === null ? Infinity : Math.abs(top - tops[0]))));
   expect(moved < STILL_PX, `the line being read moved ${moved}px`);
@@ -202,13 +209,13 @@ async function wheelsFull(page, dy, ticks, hearOne, slack = 16) {
   return off;
 }
 
-async function heardPastTheCut(page, net, drawn) {
+async function heardPastTheCut(page, net) {
   await readsOn(page, net, -200);
   await page.waitForTimeout(400);
   const first = await hear(page, 812, 2010);
   await tell(page, [{ jump: lineOf(1900).id }]);
   await page.waitForTimeout(3300);
-  for (const dy of drawn ? [-400, 400, 400, -400] : []) {
+  for (const dy of [-400, 400, 400, -400]) {
     await wheel(page, dy);
     await page.waitForTimeout(300);
   }
@@ -431,7 +438,7 @@ const LONG = {
     return `off by ${Math.max(...off).toFixed(1)}px at most`;
   },
   'a wheel while lines are cut far above goes its full way': async ({ page, net }) => {
-    const more = await heardPastTheCut(page, net, true);
+    const more = await heardPastTheCut(page, net);
     const off = [];
     for (const dy of [-300, 300, 300, -300]) off.push(await wheelsFull(page, dy, 10, () => more(1)));
     const kept = numberOf(await more(0));
@@ -445,7 +452,7 @@ const LONG = {
     return `off by ${Math.max(...off).toFixed(1)}px at most, ${moved.toFixed(1)}px at the late cut`;
   },
   'a hand that never rests still lets lines be cut': async ({ page, net }) => {
-    const more = await heardPastTheCut(page, net, true);
+    const more = await heardPastTheCut(page, net);
     const first = numberOf(await more(0));
     const off = [];
     for (const dy of [-300, 300, -300, 300]) off.push(await wheelsFull(page, dy, 10, () => more(20), 40));

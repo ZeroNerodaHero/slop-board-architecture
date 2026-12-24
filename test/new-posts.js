@@ -54,7 +54,7 @@ const look = (page) =>
     const start = Math.max(box.top, box.top + (list.top + feed.scrollTop - box.top));
     const rows = [...feed.querySelectorAll('li')].map((li) => ({ id: Number(li.querySelector('a')?.hash.slice(2) ?? 0), at: li.getBoundingClientRect() }));
     const seen = rows.filter(({ at }) => at.height > 0 && at.top >= start - 0.5 && at.bottom <= box.bottom + 0.5);
-    return { ids: rows.map((row) => row.id).filter(Boolean), seen: seen.map((row) => row.id), top: box.top, height: box.height };
+    return { ids: rows.map((row) => row.id).filter(Boolean), seen: seen.map((row) => row.id), top: box.top, height: box.height, scrolled: feed.scrollTop };
   });
 const landed = (page, id) => page.waitForSelector(`#home-feed a[href$="#p${id}"]`, { state: 'attached' });
 const same = (a, b) => a.join() === b.join();
@@ -79,20 +79,39 @@ async function full(browser, engine) {
   const read = await look(page);
   check(`${engine}: a live post leaves older rows in place`, reading.seen.length === ROWS && reading.seen[0] === HELD - 9 && same(read.seen, reading.seen), `${reading.seen[0]} to ${read.seen[0]}`);
   await page.evaluate(() => (document.querySelector('#home-feed').scrollTop = 103));
+  const t0 = Date.now();
+  const place = () => page.evaluate(() => document.querySelector('#home-feed').scrollTop);
+  while ((await place()) !== 96 && Date.now() - t0 < 5000) await page.waitForTimeout(30);
+  const took = Date.now() - t0;
   await page.waitForTimeout(600);
-  const rest = await page.evaluate(() => document.querySelector('#home-feed').scrollTop);
-  check(`${engine}: the list rests on whole rows`, rest === 96, `${rest}`);
+  const rest = await place();
+  check(`${engine}: the list rests on whole rows`, rest === 96, `${rest} after ${took} ms`);
   await page.evaluate(() => (document.querySelector('#home-feed').scrollTop = 0));
   const spot = await page.locator('#home-feed').boundingBox();
   await page.mouse.move(spot.x + 100, spot.y + 60);
-  const met = new Set((await look(page)).seen);
-  for (let i = 0; i < 40 && !met.has(1); i++) {
+  const met = new Set();
+  let last = 0;
+  let most = 0;
+  const note = async () => {
+    const now = await look(page);
+    for (const id of now.seen) met.add(id);
+    const step = Math.abs(now.scrolled - last);
+    most = Math.max(most, step);
+    last = now.scrolled;
+    return step > 0;
+  };
+  await note();
+  let turns = 0;
+  for (; turns < 20 && !met.has(1); turns++) {
     await page.mouse.wheel(0, 96);
-    await page.waitForTimeout(60);
-    for (const id of (await look(page)).seen) met.add(id);
+    for (let i = 0; i < 40 && !(await note()); i++) await page.waitForTimeout(30);
+    for (let i = 0; i < 40; i++) {
+      await page.waitForTimeout(100);
+      if (!(await note())) break;
+    }
   }
   const end = await look(page);
-  check(`${engine}: scrolling reaches every older post once`, same(end.ids, range(HELD + 2, HELD + 2)) && end.ids.every((id) => met.has(id)), `${met.size} of ${HELD + 2}`);
+  check(`${engine}: scrolling reaches every older post once`, same(end.ids, range(HELD + 2, HELD + 2)) && end.ids.every((id) => met.has(id)), `${met.size} of ${HELD + 2} in ${turns} turns, ${most}px at most between two looks, not seen: ${end.ids.filter((id) => !met.has(id)).join(', ') || 'none'}`);
   await context.close();
 }
 async function few(browser, engine) {
