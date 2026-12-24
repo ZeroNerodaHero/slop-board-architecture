@@ -1,18 +1,20 @@
 import { atom } from 'jotai';
 
 import { api, type DmCallAnswer, type GroupRoom, messageOf } from '@/infra/api';
-import { meAtom } from '@/infra/atoms/auth-atoms';
-import { dmsAtom, showDmNotice } from '@/infra/atoms/dm-atoms';
+import { meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
+import { dmMovedAtom, dmsAtom, showDmNotice } from '@/infra/atoms/dm-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { BRIEF_MS, briefPhase, callExit, type DmCallPhase, inCallRoom, RING_MS } from '@/infra/dm-call';
 import { onEvents } from '@/infra/events';
 import type { CallChange } from '@/infra/frames';
 import { store } from '@/infra/store';
+import { type Signed, signedAway } from '@/infra/voice-call';
 
 export interface DmCall {
   id: string;
   peer: string;
+  peerWas?: string;
   server: string;
   channel: string;
   phase: DmCallPhase;
@@ -41,7 +43,8 @@ function avatarOf(name: string): number | null {
   return store.get(dmsAtom).find((d) => d.name === name)?.avatar ?? store.get(followingAtom)?.find((f) => f.name === name)?.avatar ?? null;
 }
 
-export function dmCallRoom(call: Pick<DmCall, 'server' | 'channel' | 'peer'>, me: string, myAvatar: number | null): GroupRoom {
+export function dmCallRoom(call: Pick<DmCall, 'server' | 'channel' | 'peer' | 'peerWas'>, me: string, myAvatar: number | null): GroupRoom {
+  const avatar = avatarOf(call.peer);
   return {
     name: call.server,
     badge: '',
@@ -57,7 +60,8 @@ export function dmCallRoom(call: Pick<DmCall, 'server' | 'channel' | 'peer'>, me
     channels: [{ name: call.channel, about: '', can_delete: false, kind: 'voice' }],
     roster: [
       { name: me, owner: false, roles: [], avatar: myAvatar },
-      { name: call.peer, owner: false, roles: [], avatar: avatarOf(call.peer) }
+      { name: call.peer, owner: false, roles: [], avatar },
+      ...(call.peerWas ? [{ name: call.peerWas, owner: false, roles: [], avatar }] : [])
     ]
   };
 }
@@ -210,9 +214,24 @@ store.sub(voiceCallAtom, () => {
   }
 });
 
-store.sub(meAtom, () => {
+let signedAs: Signed = { name: store.get(meAtom), id: store.get(myIdAtom) };
+function signedChanged() {
+  const was = signedAs;
+  signedAs = { name: store.get(meAtom), id: store.get(myIdAtom) };
+  if (!signedAway(was, signedAs)) return;
   stopRing();
   setCall(null);
+}
+store.sub(meAtom, signedChanged);
+store.sub(myIdAtom, signedChanged);
+
+store.sub(dmMovedAtom, () => {
+  const moved = store.get(dmMovedAtom);
+  if (!moved) return;
+  const call = store.get(dmCallAtom);
+  if (call?.peer === moved.from) store.set(dmCallAtom, { ...call, peer: moved.to, peerWas: moved.from });
+  const ring = store.get(dmRingAtom);
+  if (ring?.from === moved.from) store.set(dmRingAtom, { ...ring, from: moved.to });
 });
 
 let tone: ReturnType<typeof setInterval> | null = null;
