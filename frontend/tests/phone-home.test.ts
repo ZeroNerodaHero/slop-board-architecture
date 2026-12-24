@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { editionDay, frontPage, homePath, HOME_VIEWS, railAt, smallStories, viewAt } = await import('../src/app/home/front-page.ts')
+const { frontPage, homePath, HOME_VIEWS, railAt, smallStories, viewAt } = await import('../src/app/home/front-page.ts')
 const { isValidName } = await import('../src/infra/names.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
@@ -35,10 +35,6 @@ test('the bulletin is the first view and every view has an address', () => {
   assert.equal(viewAt('nope'), 0)
   assert.equal(homePath(0), '/')
   for (const at of [1, 2]) assert.equal(viewAt(new URLSearchParams(homePath(at).slice(2)).get('view')), at)
-})
-
-test('the masthead carries the day', () => {
-  assert.equal(editionDay(new Date(2026, 11, 22)), 'tue 22 dec')
 })
 
 test('an anonymous story takes its face from the thread number, never a name', () => {
