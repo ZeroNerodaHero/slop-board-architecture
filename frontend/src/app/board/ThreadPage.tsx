@@ -474,6 +474,7 @@ export function ThreadPage({
   const [openThread, setOpenThread] = useState(`${board}/${slug}`)
   if (openThread !== `${board}/${slug}`) {
     setOpenThread(`${board}/${slug}`)
+    setView(null)
     setReply(null)
     setQuoteAt(null)
     setLit(null)
