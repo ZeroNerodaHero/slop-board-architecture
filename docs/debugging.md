@@ -182,7 +182,7 @@ per box in `STATS_TARGETS`:
 - its memory is one file, `/data/monitor.json` in the volume, rewritten after every round as a temp file and a rename. a restart or a rebuild keeps everything; a name removed from `STATS_TARGETS` is forgotten, a renamed one starts over. `docker exec monitor cat /data/monitor.json` is the whole database.
 - the page (`api/src/monitor.html`, built into the binary; no node, no vite) polls `GET /api/monitor` every 5s. the tabs are host, containers, endpoints and calls. the host tab has a row of machine cards on top (up/down/off, cpu, memory, load), a click picks one, and under it that box's graphs and its card, in a sidebar whose edge drags from 180 to 600 px: the pill, the 24-hour bar, the health grid (greyed while down, showing the last answer), the events, the error table, a row opening on click, then the host graphs over 1h, 24h or 7d. the rest is in `docs/metrics.md`. plain html and js, every string through `textContent`: the reports come from strangers' browsers.
 - the monitor has no login of its own: a caddy in front holds the password (the app's on test-machine, its own `monitor-caddy` elsewhere), or `ssh -L` is the door to its loopback port. `GET /health` on it answers `{ ok, up_secs, targets, build }` for whoever watches the watcher.
-- what it is not: alerts on cpu, memory or disk (the graphs are there, the thresholds are not yet: `docs/metrics.md`).
+- what it is not: alerts on cpu use or memory (the graphs are there, the thresholds are not yet; a hot cpu and a nearly full disk do alert: `docs/metrics.md`).
 
 ## the stats site
 
