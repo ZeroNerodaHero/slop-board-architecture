@@ -119,11 +119,21 @@ const bringFile = (url: string): Promise<unknown> =>
     throw err;
   });
 
+async function bringPastCache(url: string, bring: (url: string) => Promise<unknown>): Promise<void> {
+  try {
+    await bring(url);
+  } catch {
+    const answer = await fetch(url, { cache: 'reload', credentials: 'same-origin' });
+    await answer.arrayBuffer();
+    if (answer.ok) await bring(url);
+  }
+}
+
 export async function mendPart(err: unknown, bring = bringFile): Promise<boolean> {
   const files = err instanceof Error ? filesOf.get(err)?.filter((file) => file.endsWith('.js')) : undefined;
   const own = files?.[0];
   if (!files || !own) return false;
-  await Promise.allSettled(files.map((file) => bring(`/${file}`)));
+  await Promise.allSettled(files.map((file) => bringPastCache(`/${file}`, bring)));
   mends += 1;
   const door = bring(`/${own.replace(/\.js$/, '.again.js')}?${mends}`);
   try {

@@ -196,7 +196,7 @@ async function neededFileFailed(files: string[]) {
 const mended = () => (globalThis as { __mended?: Record<string, Promise<unknown>> }).__mended;
 
 test('a part whose needed file failed is brought back through a new door, without a reload', async () => {
-  const seen = browser();
+  const seen = browser({ answer: () => new Response('export {}') });
   Object.defineProperty(globalThis, 'window', { value: globalThis, configurable: true });
   const err = await neededFileFailed(NEWS);
   const asked: string[] = [];
@@ -206,13 +206,28 @@ test('a part whose needed file failed is brought back through a new door, withou
     if (url === '/assets/News-1.js') throw err;
     return news;
   };
+  const doors = () => asked.filter((url) => url.includes('.again.js'));
   assert.equal(await mendPart(err, bring), true);
-  assert.deepEqual(asked.slice(0, 2), ['/assets/News-1.js', '/assets/Panel-2.js']);
-  assert.match(asked[2]!, /^\/assets\/News-1\.again\.js\?\d+$/);
-  assert.equal(asked.length, 3);
+  assert.deepEqual(asked.slice(0, 3), ['/assets/News-1.js', '/assets/Panel-2.js', '/assets/News-1.js']);
+  assert.match(doors()[0]!, /^\/assets\/News-1\.again\.js\?\d+$/);
   assert.equal(await mended()?.['./News-1.js'], news);
   assert.equal(await mendPart(err, bring), true);
-  assert.notEqual(asked[5], asked[2]);
+  assert.equal(new Set(doors()).size, 2);
+  assert.equal(seen.reloads, 0);
+});
+
+test('a file the browser keeps as failed is fetched past its cache and asked for again', async () => {
+  const seen = browser({ answer: () => new Response('export {}') });
+  Object.defineProperty(globalThis, 'window', { value: globalThis, configurable: true });
+  const err = await neededFileFailed(NEWS);
+  const stuck = new Set(['/assets/Panel-2.js']);
+  const bring = async (url: string) => {
+    if (seen.asked.includes(url)) stuck.delete(url);
+    if (stuck.has(url) || (stuck.size && url.includes('.again.js'))) throw err;
+    return {};
+  };
+  assert.equal(await mendPart(err, bring), true);
+  assert.deepEqual(seen.asked, ['/assets/Panel-2.js']);
   assert.equal(seen.reloads, 0);
 });
 
