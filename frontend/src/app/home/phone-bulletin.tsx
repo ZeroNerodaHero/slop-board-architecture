@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom'
 
 import { greenLine } from '@/app/board/catalog'
 import { Ago } from '@/app/board/clock'
-import { useBoards } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import type { BulletinItem } from '@/app/home/bulletin-service'
@@ -24,16 +23,6 @@ const SPAN: Record<StoryPlace, string> = {
   ad: 'col-span-2 border-t-[3px] bg-backgroundSecondary',
   'wide-ad': 'col-span-3 border-t-[3px] bg-backgroundSecondary',
   classified: 'col-span-6 bg-backgroundSecondary'
-}
-
-const LEDGER = 'mt-3 flex min-h-[34px] flex-wrap items-center justify-between gap-x-2 border-y border-primaryStroke font-code text-[10.5px] text-textTertiary'
-
-function Sum({ value, word }: { value: number | undefined; word: string }) {
-  return (
-    <span>
-      <b className="font-semibold text-textPrimary">{value === undefined ? '\u2007' : compactCount(value)}</b> {word}
-    </span>
-  )
 }
 
 function wordsOf(item: BulletinItem): { head: string; lines: string[] } {
@@ -207,7 +196,6 @@ function FrontBones() {
 
 export function PhoneBulletin() {
   const { pool, held, show, failure, retry } = useBulletinSource()
-  const data = useBoards().data
   const fresh = new Map(pool.map((item) => [item.id, item]))
   const stories = (held ?? []).slice(0, FRONT_STORIES).map((item) => fresh.get(item.id) ?? item)
   const places = frontPage(stories.length)
@@ -227,31 +215,22 @@ export function PhoneBulletin() {
         </div>
       )}
       {show === 'tiles' && (
-        <>
-          <ul id="front-page" aria-label="hot threads" className="grid grid-cols-6 gap-px border-b border-primaryStroke bg-primaryStroke">
-            {stories.slice(0, stories.length - more).map((item, at) => (
-              <Story key={item.id} item={item} place={places[at] ?? 'classified'} />
-            ))}
-            {more > 0 && (
-              <li
-                aria-hidden
-                className="col-span-6 flex h-[34px] items-center gap-2 bg-background font-code text-[10px] tracking-[0.08em] text-textTertiary before:h-px before:flex-1 before:bg-secondaryStroke before:content-[''] after:h-px after:flex-1 after:bg-secondaryStroke after:content-['']"
-              >
-                classifieds · {more} more
-              </li>
-            )}
-            {stories.slice(stories.length - more).map((item, at) => (
-              <Story key={item.id} item={item} place={places[stories.length - more + at] ?? 'classified'} />
-            ))}
-          </ul>
-          <div id="home-stats" className={LEDGER}>
-            <Sum value={data?.totals.posts} word="posts" />
-            <Sum value={data?.totals.threads} word="threads" />
-            <Sum value={data?.totals.images} word="images" />
-            <Sum value={data?.boards.length} word="boards" />
-          </div>
-          <p className="flex h-11 items-center justify-center font-code text-[11px] text-textTertiary">end of today&apos;s edition · swipe for boards</p>
-        </>
+        <ul id="front-page" aria-label="hot threads" className="grid grid-cols-6 gap-px border-b border-primaryStroke bg-primaryStroke">
+          {stories.slice(0, stories.length - more).map((item, at) => (
+            <Story key={item.id} item={item} place={places[at] ?? 'classified'} />
+          ))}
+          {more > 0 && (
+            <li
+              aria-hidden
+              className="col-span-6 flex h-[34px] items-center gap-2 bg-background font-code text-[10px] tracking-[0.08em] text-textTertiary before:h-px before:flex-1 before:bg-secondaryStroke before:content-[''] after:h-px after:flex-1 after:bg-secondaryStroke after:content-['']"
+            >
+              classifieds · {more} more
+            </li>
+          )}
+          {stories.slice(stories.length - more).map((item, at) => (
+            <Story key={item.id} item={item} place={places[stories.length - more + at] ?? 'classified'} />
+          ))}
+        </ul>
       )}
       {words && <BoardError id="bulletin-failed" words={words} onClose={retry} retry />}
     </>

@@ -73,3 +73,8 @@ test('the phone header has the three words and your picture, no title and no cou
   assert.doesNotMatch(home, /compactCount|useBoards/)
   assert.match(top, /aria-label="you, friends and dms"/)
 })
+
+test('the phone bulletin ends at its last story, with no counts and no hint to swipe', () => {
+  assert.doesNotMatch(read('app/home/phone-bulletin.tsx'), /home-stats|totals|edition|swipe/)
+  for (const path of ['app/home/PhoneHome.tsx', 'app/home/phone-boards.tsx', 'app/home/phone-groups.tsx', 'app/home/phone-lists.tsx']) assert.doesNotMatch(read(path), /swipe/, path)
+})
