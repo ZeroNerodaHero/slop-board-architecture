@@ -14,6 +14,18 @@ the page names them by id. Scripts have no door: there is no block that takes on
 
 The json api behind /api. Same origin, so the dev server and caddy both forward it.
 
+## `ask-until-answered.ts`
+
+The first load of a page that is read once: `/profile/<name>` and `/about-me/<name>`. An ask that
+fails (cut, 429, 5xx) shows `could not load this page` and is asked again by `ask-again.ts`, at the
+pace a group page has: a growing wait with some chance in it (30 s at most), at once when the link,
+the network or the focus is back, and never from a hidden page. The words stay on screen until an
+answer is in. Any other refusal, a name nobody has included, is an answer. Leaving the page, another
+name and `try again` end the asks and drop the answer of one that is running. A second ask is given
+up after 30 s, and only the first failure is reported. When the page is in, the bars ask for the
+name's card once more if that had failed too. A published page is the same for every login, so
+signing in or out changes nothing here.
+
 ## `atoms/auth-atoms.ts`
 
 Who is logged in. The cookie is httponly, so the page never sees it; it asks

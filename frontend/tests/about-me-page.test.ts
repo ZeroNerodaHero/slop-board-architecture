@@ -6,7 +6,7 @@ const page = readFileSync(new URL('../src/app/about-me/AboutMePage.tsx', import.
 const router = readFileSync(new URL('../src/router.tsx', import.meta.url), 'utf8');
 
 test('the about me page only reads the published page', () => {
-  assert.ok(page.includes('api\n      .aboutBlocks(name)'));
+  assert.ok(page.includes('api.aboutBlocks(name, '));
   for (const word of ['aboutDraft', 'saveAboutDraft', 'publishAbout', 'AboutEditor', "'@/shared-components/About'", 'onEditing', 'edit=']) {
     assert.ok(!page.includes(word), word);
   }

@@ -154,7 +154,7 @@ function Person({ name, mine, state, pageAvatar, editing, noteRef }: ProfileHead
   const ready = mine !== undefined && Boolean(peek.card || peek.failed);
   const avatar = peek.card ? peek.card.avatar : pageAvatar;
   useEffect(() => {
-    if (state === 'loading' && peek.failed) peek.retry();
+    if (state !== 'failed' && peek.failed) peek.retry();
   }, [state]);
   const picture = !ready ? (
     <Bone className="size-8 shrink-0 rounded-avatar" />

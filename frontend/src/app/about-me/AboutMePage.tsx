@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 
 import { type AboutPage, shownBlocks } from '@/infra/about-blocks';
 import { api, isMissingPage } from '@/infra/api';
+import { askUntilAnswered } from '@/infra/ask-until-answered';
 import { cleanName, isValidName } from '@/infra/names';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { Button, buttonClassName } from '@/shared-components/Button';
@@ -21,21 +22,14 @@ function useLivePage(name: string): [Load, () => void] {
   const [tries, setTries] = useState(0);
   useEffect(() => {
     if (!isValidName(name)) return;
-    let live = true;
-    api
-      .aboutBlocks(name)
-      .then((page) => {
-        if (!live) return;
+    return askUntilAnswered(
+      (again, timeoutMs) => api.aboutBlocks(name, timeoutMs, again),
+      (page) => {
         const shown = shownBlocks(page.blocks, page.socials.links.length);
         setLoad(shown.length > 0 ? { kind: 'page', page } : { kind: 'none', avatar: page.avatar });
-      })
-      .catch((err: unknown) => {
-        if (!live) return;
-        setLoad(isMissingPage(err) ? { kind: 'gone' } : { kind: 'failed' });
-      });
-    return () => {
-      live = false;
-    };
+      },
+      (err) => setLoad(isMissingPage(err) ? { kind: 'gone' } : { kind: 'failed' })
+    );
   }, [name, tries]);
   const retry = () => {
     setLoad({ kind: 'loading' });
