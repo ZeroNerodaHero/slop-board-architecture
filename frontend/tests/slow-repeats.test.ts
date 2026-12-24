@@ -15,7 +15,7 @@ const { QueryObserver } = await import('@tanstack/react-query')
 const { startEvents } = await import('../src/infra/events.ts')
 const { api } = await import('../src/infra/api.ts')
 const { askUntilAnswered } = await import('../src/infra/ask-until-answered.ts')
-const { againOptions, comesBack } = await import('../src/infra/first-load.ts')
+const { loadOptions, comesBack } = await import('../src/infra/first-load.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { groupsAtom, loadGroups } = await import('../src/infra/atoms/groups-atoms.ts')
 const { forgetNotifications, loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
@@ -78,7 +78,7 @@ const page = { blocks: [], cols: 12, words: 'words '.repeat(200) }
 
 const watchThread = () => {
   const queryKey = ['board', 'tech', 'thread', 'long']
-  const watch = new QueryObserver(queryClient, { queryKey, queryFn: () => getThread('tech', 'long', 0, 0, againOptions(queryKey)), retry: false, meta: comesBack() })
+  const watch = new QueryObserver(queryClient, { queryKey, queryFn: () => getThread('tech', 'long', 0, 0, loadOptions(queryKey)), retry: false, meta: comesBack() })
   return { stop: watch.subscribe(() => undefined), data: () => queryClient.getQueryData(queryKey) }
 }
 
@@ -96,7 +96,7 @@ test('a long thread asked for again on a slow line is waited for', async () => {
 test('a big profile asked for again on a slow line is waited for', async () => {
   body = page
   let shown: unknown
-  const stop = askUntilAnswered((again) => api.aboutBlocks('cat', again), (answer) => (shown = answer), () => undefined)
+  const stop = askUntilAnswered((options) => api.aboutBlocks('cat', options), (answer) => (shown = answer), () => undefined)
   await pass(400)
   away = false
   await pass(50_000)

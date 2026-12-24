@@ -7,7 +7,8 @@ import { findNews, newsLinkShown } from '@/app/home/news-slug'
 import { NewsBody } from '@/app/home/news-text'
 import { getNewsPost, type GetSiteNewsResponse } from '@/contracts/get-site-news'
 import { ApiError } from '@/infra/api'
-import { againOptions, comesBack, useFirstLoad } from '@/infra/first-load'
+import { NoAnswer } from '@/infra/ask-beside'
+import { loadOptions, comesBack, useFirstLoad } from '@/infra/first-load'
 import { useTabTitle } from '@/infra/use-tab-title'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { ExternalLink } from '@/shared-components/ExternalLink'
@@ -44,12 +45,12 @@ export function NewsPostPage() {
   const queryKey = ['site-news', 'post', slug]
   const query = useQuery({
     queryKey,
-    queryFn: () => getNewsPost(slug, againOptions(queryKey)),
+    queryFn: () => getNewsPost(slug, loadOptions(queryKey)),
     placeholderData: () => {
       const post = findNews(client.getQueryData<GetSiteNewsResponse>(['site-news'])?.posts ?? [], slug)
       return post ? { post } : undefined
     },
-    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && !(error instanceof NoAnswer) && count < 2,
     meta: comesBack()
   })
   const { failure, retry } = useFirstLoad(queryKey, query.refetch)

@@ -511,7 +511,7 @@ export class AboutDesk {
     const beside = id === null ? [] : lyingBeside(id, this.unseen);
     const { draft, written } = await this.read();
     const left = oneLimit ? Math.max(1, Math.ceil(SAVE_GIVE_UP_MS - (performance.now() - at.tick))) : SAVE_GIVE_UP_MS;
-    return { page: await api.aboutBlocks(this.name, false, left), draft, written, version: draft.version ?? '', changed: Boolean(draft.changed), at, own, beside };
+    return { page: await api.aboutBlocks(this.name, { timeoutMs: left }), draft, written, version: draft.version ?? '', changed: Boolean(draft.changed), at, own, beside };
   }
 
   private async restore(reset: Reset, pressed: boolean, from: When): Promise<void> {
@@ -542,7 +542,7 @@ export class AboutDesk {
       try {
         await this.wire(current, this.latestCols.current);
         if (!this.bare || this.reset !== reset) return;
-        const page = await api.aboutBlocks(this.name, false, SAVE_GIVE_UP_MS);
+        const page = await api.aboutBlocks(this.name, { timeoutMs: SAVE_GIVE_UP_MS });
         if (this.reset !== reset || printOf(page) === printOf(this.now())) return;
         reset.version = null;
       } catch (err) {

@@ -13,9 +13,10 @@ import { getMine, getThread, viewThread } from '@/contracts/get-thread'
 import { getArchive } from '@/contracts/get-threads'
 import type { Board, BoardCounts, BoardPostRemoved, FeedPost, Post, ThreadCard } from '@/contracts/model'
 import { ApiError, type RequestOptions } from '@/infra/api'
+import { NoAnswer } from '@/infra/ask-beside'
 import { meAtom, viewerIs } from '@/infra/atoms/auth-atoms'
 import { eventsPhaseAtom, holdTopic, onEvents } from '@/infra/events'
-import { againOptions, askNow, comesBack, heldFailure, useFirstLoad, useHeldFailures } from '@/infra/first-load'
+import { loadOptions, askNow, comesBack, heldFailure, useFirstLoad, useHeldFailures } from '@/infra/first-load'
 import type { ServerFrame } from '@/infra/frames'
 import { dropOnSignChange } from '@/infra/private-read'
 import { queryClient } from '@/infra/query-client'
@@ -44,7 +45,7 @@ function isMissing(err: unknown): boolean {
 }
 
 function retryUnlessMissing(count: number, err: unknown): boolean {
-  return count < 3 && !isMissing(err)
+  return count < 3 && !isMissing(err) && !(err instanceof NoAnswer)
 }
 
 function failed(query: { error: unknown; isFetching: boolean }): unknown {
@@ -68,7 +69,7 @@ const heldCounts = new Map<string, BoardCounts>()
 let countsTimer: ReturnType<typeof setTimeout> | null = null
 
 async function loadBoards(changed?: number): Promise<GetBoardsResponse> {
-  return applyCounts(await getBoards(changed, againOptions(boardKeys.boards)), heldCounts)
+  return applyCounts(await getBoards(changed, loadOptions(boardKeys.boards)), heldCounts)
 }
 
 export const boardsQuery = { queryKey: boardKeys.boards, queryFn: () => loadBoards(), staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true, meta: COMES_BACK }
@@ -163,13 +164,13 @@ function withoutRemoved(cards: ThreadCard[]): ThreadCard[] {
 type LoadThreads = (board: string, seen: number, options?: RequestOptions) => Promise<ThreadCard[]>
 
 function listThreads(board: string, load: LoadThreads): Promise<ThreadCard[]> {
-  const options = againOptions(boardKeys.threads(board))
+  const options = loadOptions(boardKeys.threads(board))
   const ask = (seen: number) => load(board, seen, options).then(withoutRemoved)
   return withFrames(listMark(board), boardKeys.threads(board), ask, newestCard, landCard)
 }
 
 export function loadFeed(): Promise<GetFeedResponse> {
-  const options = againOptions(boardKeys.feed)
+  const options = loadOptions(boardKeys.feed)
   const ask = async (seen: number) => {
     const data = await getFeed(seen, options)
     return { ...data, posts: data.posts.filter((post) => !removedIds.has(post.postId)) }
@@ -251,7 +252,7 @@ export function useEveryBoardThreads(listed: readonly Board[] | undefined) {
 export function useArchive(board: string, on: boolean) {
   const query = useInfiniteQuery({
     queryKey: boardKeys.archive(board),
-    queryFn: ({ pageParam }) => getArchive(board, pageParam, againOptions(boardKeys.archive(board))),
+    queryFn: ({ pageParam }) => getArchive(board, pageParam, loadOptions(boardKeys.archive(board))),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next,
     retry: retryUnlessMissing,
@@ -319,7 +320,7 @@ async function threadPage(board: string, slug: string, after: number) {
   const seen = Math.max(after, heldPosts(board, slug).at(-1)?.id ?? 0, newestKnown(mark))
   const answeredUpTo = asking(mark)
   try {
-    const page = await getThread(board, slug, after, seen, againOptions(boardKeys.thread(board, slug)))
+    const page = await getThread(board, slug, after, seen, loadOptions(boardKeys.thread(board, slug)))
     answeredUpTo(page.thread.hasMoreAfter ? null : Math.max(seen, page.thread.posts.at(-1)?.id ?? 0))
     const cached = heldPosts(board, slug)
     return keepHeld(page, framedSince(cached, arrivals, since), after)

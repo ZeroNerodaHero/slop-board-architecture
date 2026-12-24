@@ -1,3 +1,4 @@
+import { askBeside, NoAnswer, SILENCE_MS, type Stay } from '@/infra/ask-beside';
 import { type AboutBlock, type AboutPage, withCols } from '@/infra/about-blocks';
 import { slotsOf } from '@/infra/about-presets';
 import type { AvatarInUse, AvatarPick } from '@/infra/avatar-pick';
@@ -590,6 +591,7 @@ export interface RequestOptions {
   report?: boolean;
   timeoutMs?: number;
   untilSilent?: boolean;
+  beside?: Stay;
   cache?: RequestCache;
   signal?: AbortSignal;
   headers?: Record<string, string>;
@@ -609,7 +611,6 @@ export interface DraftTurn {
   over?: string[];
 }
 
-const LINES_WAIT_MS = 30_000;
 export const quietly = (again: boolean): RequestOptions => (again ? { report: false, untilSilent: true } : {});
 const askedAgain = (again: boolean): RequestOptions => (again ? { ...quietly(true), cache: 'no-store' } : {});
 const TIMED_OUT = ['TimeoutError', 'AbortError'];
@@ -622,16 +623,16 @@ export interface LinesWait {
 export async function linesInTime<T>(ask: (wait: LinesWait) => Promise<T>, wanted: () => boolean = () => true): Promise<T> {
   const cut = new AbortController();
   const giveUp = () => cut.abort(new DOMException('The operation timed out.', 'TimeoutError'));
-  let limit = setTimeout(giveUp, LINES_WAIT_MS);
+  let limit = setTimeout(giveUp, SILENCE_MS);
   const heard = () => {
     clearTimeout(limit);
-    if (wanted()) limit = setTimeout(giveUp, LINES_WAIT_MS);
+    if (wanted()) limit = setTimeout(giveUp, SILENCE_MS);
     else giveUp();
   };
   try {
     return await ask({ signal: cut.signal, heard });
   } catch (err) {
-    throw err instanceof Error && TIMED_OUT.includes(err.name) ? new Error('no answer') : err;
+    throw err instanceof Error && TIMED_OUT.includes(err.name) ? new NoAnswer() : err;
   } finally {
     clearTimeout(limit);
   }
@@ -668,6 +669,7 @@ function tellingEdits<T>(method: string, path: string, answer: Promise<T>): Prom
 }
 
 export async function request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+  if (options.beside) return askBeside((wait) => request<T>(method, path, body, { ...options, ...wait, beside: undefined }), options.beside);
   if (options.untilSilent) return linesInTime((wait) => request<T>(method, path, body, { ...options, ...wait, untilSilent: false }));
   const raw = body instanceof Blob;
   const asked = Date.now();
@@ -728,6 +730,7 @@ function uploadWithProgress<T>(
 
 async function answerOf<T>(method: string, path: string, response: Promise<Response>, options: RequestOptions = {}): Promise<T> {
   const res = await response;
+  options.heard?.();
   options.answered?.(res);
   const text = await (options.heard ? textInPieces(res, options.heard) : res.text());
   let data: unknown = null;
@@ -875,8 +878,8 @@ export const api = {
     );
     return seen && same ? seen : { pages, tag };
   },
-  explore: (again = false) => request<Explore>('GET', '/api/explore', undefined, askedAgain(again)).then(learnedExplore),
-  trendingGroups: () => request<Trending>('GET', '/api/groups/trending'),
+  explore: (again = false, beside?: Stay) => request<Explore>('GET', '/api/explore', undefined, again ? askedAgain(again) : { beside }).then(learnedExplore),
+  trendingGroups: (options?: RequestOptions) => request<Trending>('GET', '/api/groups/trending', undefined, options),
   createChannel: (server: string, name: string, about = '', kind: ChannelKind = 'text') =>
     request<Channel>('POST', `/api/groups/${encodeURIComponent(server)}/channels`, { name, about, kind }),
   joinVoice: (server: string, channel: string, tab: string, rejoin = false) =>
@@ -975,7 +978,7 @@ export const api = {
   siteJannies: () => request<Janny[]>('GET', '/api/jannies'),
   addSiteJanny: (who: string) => request<null>('POST', '/api/jannies', { name: who }),
   removeSiteJanny: (who: string) => request<null>('DELETE', `/api/jannies/${encodeURIComponent(who)}`),
-  user: (name: string, again = false) => request<UserCard>('GET', `/api/users/${name}`, undefined, quietly(again)),
+  user: (name: string, options?: RequestOptions) => request<UserCard>('GET', `/api/users/${name}`, undefined, options),
   following: (again = false, timeoutMs?: number) => request<Followed[]>('GET', '/api/following', undefined, { report: !again, timeoutMs }),
   follow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/follow`),
   unfollow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/unfollow`),
@@ -1054,8 +1057,8 @@ export const api = {
   dismissNotification: (id: number) => request<null>('DELETE', `/api/notifications/${id}`),
   saveNotifySettings: (settings: NotifySettings, timeoutMs?: number) => request<NotifySettings>('PUT', '/api/notifications/settings', settings, { timeoutMs }),
   saveBio: (name: string, bio: string) => request<{ name: string; bio: string }>('PUT', `/api/users/${name}`, { bio }),
-  aboutBlocks: (name: string, again = false, timeoutMs?: number) =>
-    request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`, undefined, { timeoutMs, ...quietly(again) }).then(withCols),
+  aboutBlocks: (name: string, options?: RequestOptions) =>
+    request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`, undefined, options).then(withCols),
   aboutDraft: (name: string, timeoutMs?: number) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/draft`, undefined, { timeoutMs }).then(withCols),
   saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols: number | undefined, turn: DraftTurn, options: RequestOptions = {}) =>
     request<AboutPage>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }), ...turn }, options).then(withCols),

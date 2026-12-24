@@ -1,19 +1,22 @@
+import { quietly, type RequestOptions } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
+import { Stay } from '@/infra/ask-beside';
 import { onEvents } from '@/infra/events';
 
 export function askUntilAnswered<T>(
-  ask: (again: boolean) => Promise<T>,
+  ask: (options: RequestOptions) => Promise<T>,
   answered: (answer: T) => void,
   failed: (err: unknown) => void,
   worth: (err: unknown) => boolean = () => true
 ): () => void {
   let left = false;
+  const stay = new Stay();
   let linkReturned = false;
   const load = () => {
-    const again = asks.missing();
+    const options = asks.missing() ? quietly(true) : { beside: stay };
     linkReturned = false;
     asks.asking();
-    ask(again).then(
+    ask(options).then(
       (answer) => {
         if (left) return;
         asks.stop();
@@ -36,6 +39,7 @@ export function askUntilAnswered<T>(
   load();
   return () => {
     left = true;
+    stay.leave();
     asks.stop();
     unhear();
   };

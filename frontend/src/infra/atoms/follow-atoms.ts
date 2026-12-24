@@ -1,7 +1,8 @@
 import { atom } from 'jotai';
 
-import { api, cleanSearch, type Followed, isMissingPage, messageOf, nameMatches, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, type UserCard } from '@/infra/api';
+import { api, cleanSearch, type Followed, isMissingPage, messageOf, nameMatches, type RequestOptions, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, type UserCard } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
+import { Stay } from '@/infra/ask-beside';
 import { loadMe, meAtom, onViewerChange, refusedForMs, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { PRESENCE_RANK } from '@/infra/atoms/presence-atoms';
 import { onEvents } from '@/infra/events';
@@ -140,19 +141,19 @@ export function forgetFollowing() {
 }
 
 export function loadPeek(name: string): Promise<void> {
-  return askPeek(name).catch(() => undefined);
+  return askPeek(name, { beside: new Stay() }).catch(() => undefined);
 }
 
-export function askPeek(name: string, again = false): Promise<void> {
+export function askPeek(name: string, options?: RequestOptions): Promise<void> {
   const had = store.get(peeksAtom)[name];
   if (had && Date.now() - had.at < PEEK_FRESH_MS) return Promise.resolve();
   let peek = peeking.get(name);
   if (!peek) {
     const from = viewer;
     const mine: Promise<void> = api
-      .user(name, again)
+      .user(name, options)
       .then((card) => {
-        if (from !== viewer) return askPeek(name, again);
+        if (from !== viewer) return askPeek(name, options);
         store.set(peeksAtom, { ...store.get(peeksAtom), [name]: { card, at: Date.now() } });
         if (store.get(goneNamesAtom)[name]) {
           const rest = { ...store.get(goneNamesAtom) };
@@ -161,7 +162,7 @@ export function askPeek(name: string, again = false): Promise<void> {
         }
       })
       .catch((err: unknown) => {
-        if (from !== viewer) return askPeek(name, again);
+        if (from !== viewer) return askPeek(name, options);
         if (!isMissingPage(err)) throw err;
         store.set(goneNamesAtom, { ...store.get(goneNamesAtom), [name]: true });
       })

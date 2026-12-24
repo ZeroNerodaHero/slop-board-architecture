@@ -14,6 +14,20 @@ the page names them by id. Scripts have no door: there is no block that takes on
 
 The json api behind /api. Same origin, so the dev server and caddy both forward it.
 
+## `ask-beside.ts`
+
+What a first ask does when nothing comes back (`askBeside`, the `beside` option of `request`). It is never
+cut for being slow. After 20 s without one byte a second ask goes out beside it with `no-store`, because
+Chromium holds a second ask for the same address back behind the first one. The first to send a byte wins and
+the other is ended. From then on, and after the second ask went out, 30 s of silence end it with `NoAnswer`,
+which react-query does not try again by itself: the wait between asks is `ask-again.ts`'s, so an api that is
+away gets at most 2 asks a minute for each question.
+
+A `Stay` says whether somebody still waits for the answer. Left before the 20 s, no second ask is sent and
+the first is ended at 20 s; left later, both end at once. When the account changes while two asks are out, both
+end and the question is asked anew. Answers shared by several lists (`/api/board-threads`) end when the last
+of them is left (`join`).
+
 ## `ask-until-answered.ts`
 
 The first load of a page that is read once: `/profile/<name>` and `/about-me/<name>`. An ask that
@@ -41,7 +55,8 @@ together and are asked in one go. React-query drops the error the moment it asks
 failure is held here: `useFirstLoad(key, refetch)` gives it to the page, whose words and button stay
 until an answer is in, and gives the button its `retry`, which drops the quiet ask that is running
 and shows the loading look. A quiet ask is one request, not reported and given up after 30 s without a byte; the
-query's function passes `againOptions(key)` on for that. A query with data never gets here.
+query's function passes `loadOptions(key)` on for that, which also puts a second ask beside a first one
+that stays silent (`ask-beside.ts`). A query with data never gets here.
 Used by `/news`, the news on home, a news post, and everything `app/board/data.ts` loads for a page:
 the boards, thread lists, archives, threads and the new posts on home, which wait together. A round
 for the lists of all boards is one ask to `/api/board-threads` and, if that fails, one board's own
@@ -173,6 +188,9 @@ The same events change `groupsAtom`, the list your own badge comes from (`heardS
 left or that is gone stops being yours at once, and one you joined is added from the `/api/explore`
 answer above. They are played again over a `/api/groups` answer asked for before them.
 
+A first `/api/explore` that stays silent gets a second ask beside it (`ask-beside.ts`), and when a newer ask lands
+the older ones end and take its answer, so the groups page does not wait for them.
+
 ## `atoms/home-atoms.ts`
 
 The home page's groups: `homeGroups` takes the trending groups asked for on the press
@@ -181,7 +199,8 @@ The home page's groups: `homeGroups` takes the trending groups asked for on the 
 cancelled, `mine` is cleared on the cached groups and the list is asked for again. The list
 stays on screen meanwhile. A rename does the same: at that moment it looks like another
 account logging in.
-It is asked again every minute, and on a return to the tab only as `tab-return.ts` says.
+It is asked again every minute, and on a return to the tab only as `tab-return.ts` says. An ask that stays silent
+gets a second one beside it (`ask-beside.ts`).
 
 ## `atoms/inspector-atoms.ts`
 
