@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 
 import { type AboutBlock, kindWord } from '@/infra/about-blocks';
 import { shouldIgnore } from '@/infra/save-shortcut';
+import { useSheetBack } from '@/shared-components/MobileSheet';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
@@ -68,6 +69,7 @@ export function BlockModal({
   const played = useRef(false);
   const [fit, setFit] = useState<Fit | null>(null);
   useStackedWindow(root, 'about-block');
+  useSheetBack(onClose, true, true);
 
   useLayoutEffect(() => {
     const at = cell()?.querySelector<HTMLElement>('[data-fit]');

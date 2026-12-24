@@ -5,6 +5,7 @@ const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 4);
 const ROUNDS = Number(process.env.ROUNDS || 1);
 const SLOW_MS = 15000;
+const BEFORE = '/before';
 const NAME = 'ann';
 const UID = '00000000-0000-0000-0000-000000000001';
 const TEXT = 'tttttttttt1';
@@ -155,6 +156,8 @@ async function open(browser, engine, { desktop = false, sideways = false, narrow
     await until(async () => (await at.shown()) === 'LIVEAAA', 'one undo brings the edit back');
     await at.saved('LIVEAAA');
   };
+  await context.route(`${BASE}${BEFORE}`, (route) => route.fulfill({ contentType: 'text/html', body: '<title>before</title>' }));
+  await page.goto(`${BASE}${BEFORE}`);
   if (sideways) await at.turn();
   await page.goto(`${BASE}/profile/${NAME}`);
   await page.locator('#about-edit:not([disabled])').click();
@@ -306,6 +309,177 @@ const room = async (at) => {
   const [above, below, side] = await gaps();
   expect(above === side && below === side, `the add box has ${above} px above its buttons, ${below} below and ${side} beside`);
 };
+
+const HISTORY = () => ({ path: location.pathname, sheet: !!history.state?.mobileSheet, steps: history.length });
+const goBack = (at) => at.page.evaluate(() => history.back());
+const shut = async (at) => {
+  await at.field.waitFor({ state: 'detached' });
+  await wait(300);
+  const now = await at.page.evaluate(HISTORY);
+  expect(now.path === `/profile/${NAME}` && (await at.page.locator('#about-editor').count()) === 1, 'the editor is gone');
+  expect(!now.sheet, 'a history step is left');
+};
+const leaves = async (at) => {
+  await goBack(at);
+  await until(() => new URL(at.page.url()).pathname === BEFORE, 'the next back leaves the page');
+};
+const CLOSINGS = {
+  back: goBack,
+  'its button': (at) => at.hit('#about-modal-close'),
+  escape: (at) => at.page.keyboard.press('Escape'),
+  'a press outside': (at) => at.outside()
+};
+const backCases = () => ({
+  'back: closes the block, keeps the undo steps, then leaves': {
+    run: async (at) => {
+      await at.opened();
+      await at.page.keyboard.type('abc');
+      await at.hit('#about-set-align-center');
+      await at.saved('LIVEabc');
+      await goBack(at);
+      await shut(at);
+      expect((await at.shown()) === 'LIVEabc', 'the block lost letters');
+      const align = () => at.api.draft.blocks.find((b) => b.id === TEXT).align;
+      expect(align() === 'center', 'the block lost its look');
+      await at.hit('#about-undo');
+      await until(() => align() === 'left', 'the first undo takes the look back');
+      await at.hit('#about-undo');
+      await at.saved('LIVE');
+      await at.hit('#about-redo');
+      await at.saved('LIVEabc');
+      await leaves(at);
+    }
+  },
+  'back: in the same instant as a key': {
+    run: async (at) => {
+      await at.opened();
+      await at.page.keyboard.type('ab');
+      await at.page.evaluate(() => {
+        document.execCommand('insertText', false, 'c');
+        history.back();
+      });
+      await shut(at);
+      await at.saved('LIVEabc');
+      await wait(900);
+      expect((await at.shown()) === 'LIVEabc' && words(at.api.draft) === 'LIVEabc', 'a letter is lost');
+      await leaves(at);
+    }
+  },
+  'back: in the middle of a save': {
+    run: async (at) => {
+      let answer;
+      at.api.holds.save = new Promise((done) => (answer = done));
+      await at.opened();
+      await at.page.keyboard.type('abc');
+      await until(() => at.api.log.includes('save'), 'the save goes out');
+      await at.page.keyboard.type('de');
+      await goBack(at);
+      await shut(at);
+      answer();
+      await at.saved('LIVEabcde');
+      expect((await at.shown()) === 'LIVEabcde', 'a letter is lost');
+      await leaves(at);
+    }
+  },
+  'back: after a save that failed': {
+    run: async (at) => {
+      at.api.fails.save = Infinity;
+      await at.opened();
+      await at.page.keyboard.type('abc');
+      await at.page.locator('#about-retry-save').waitFor({ state: 'attached' });
+      await goBack(at);
+      await shut(at);
+      expect((await at.shown()) === 'LIVEabc' && at.api.puts === 0, 'the failed save');
+      at.api.fails.save = 0;
+      await at.saved('LIVEabc');
+      await leaves(at);
+    }
+  },
+  'back: the color box first, then the block': {
+    run: async (at) => {
+      await at.opened();
+      await at.hit('#about-set-color-ink-chip');
+      await at.page.locator('#about-set-color-pop').waitFor();
+      await goBack(at);
+      await at.page.locator('#about-set-color-pop').waitFor({ state: 'detached' });
+      await wait(300);
+      expect((await at.field.count()) === 1, 'the block closed with the color box');
+      await goBack(at);
+      await shut(at);
+      await leaves(at);
+    }
+  },
+  ...Object.fromEntries(
+    [0, 2].map((turns) => [
+      `back: the crop first, then the block${turns ? ', after a turn' : ''}`,
+      {
+        run: async (at) => {
+          await choose(at);
+          for (let i = 0; i < turns; i += 1) {
+            await at.turn();
+            await at.settled();
+          }
+          await goBack(at);
+          await at.page.locator('#crop-use').waitFor({ state: 'detached' });
+          await wait(300);
+          expect((await at.page.locator('#about-block-modal').count()) === 1, 'the block closed with the crop');
+          await goBack(at);
+          await at.page.locator('#about-block-modal').waitFor({ state: 'detached' });
+          await shut(at);
+          await leaves(at);
+        }
+      }
+    ])
+  ),
+  'back: after a turn and back': {
+    run: async (at) => {
+      await typed(at);
+      await goBack(at);
+      await shut(at);
+      await at.saved('LIVEabcdefgh');
+      await leaves(at);
+    }
+  },
+  'back: sideways it leaves the page': {
+    run: async (at) => {
+      await at.opened();
+      await at.turn();
+      await at.settled();
+      await wait(300);
+      await leaves(at);
+    }
+  },
+  'back: on a computer it leaves the page': {
+    desktop: true,
+    run: async (at) => {
+      const { steps } = await at.page.evaluate(HISTORY);
+      await at.opened();
+      const now = await at.page.evaluate(HISTORY);
+      expect(now.steps === steps && !now.sheet, 'a computer got a history step');
+      await leaves(at);
+    }
+  },
+  ...Object.fromEntries(
+    Object.entries(CLOSINGS).map(([what, close]) => [
+      `back: 20 times closed by ${what}, no step left`,
+      {
+        run: async (at) => {
+          const { steps } = await at.page.evaluate(HISTORY);
+          for (let i = 0; i < 20; i += 1) {
+            await at.opened();
+            await close(at);
+            await at.field.waitFor({ state: 'detached' });
+            if (i % 2) await wait(150);
+          }
+          await shut(at);
+          const now = await at.page.evaluate(HISTORY);
+          expect(now.steps === steps + 1, `${now.steps - steps} steps more after 20 blocks`);
+          await leaves(at);
+        }
+      }
+    ])
+  )
+});
 
 const CASES = {
   'letters: turn and back': { run: letters },
@@ -574,6 +748,7 @@ const CASES = {
     }
   },
   ...focusCases(),
+  ...backCases(),
   'held: cells drawn for a new block': {
     desktop: true,
     run: async (at) => {
