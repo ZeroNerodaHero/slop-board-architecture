@@ -687,9 +687,11 @@ const ChatLog = memo(function ChatLog({
   const [drawn, setDrawn] = useState(lines);
   if (lines !== drawn) setDrawn(lines);
   if (firstId !== pre.firstId) {
-    const oldIdx = pre.firstId !== undefined ? lines.findIndex((l) => l.id === pre.firstId) : -1;
-    const cut = oldIdx < 0 && paused ? drawn.findIndex((l) => l.id === firstId) : 0;
-    setPre({ firstId, restore: oldIdx > 0, cut: cut > 0, index: pre.index - Math.max(0, oldIdx) + Math.max(0, cut) });
+    const firstAt = pre.firstId !== undefined ? lines.findIndex((l) => l.id === pre.firstId) : -1;
+    const have = new Set(firstAt < 0 && paused ? lines.map((l) => l.id) : []);
+    const gone = Math.max(0, drawn.findIndex((l) => have.has(l.id)));
+    const oldIdx = gone > 0 ? lines.findIndex((l) => l.id === drawn[gone]!.id) : firstAt;
+    setPre({ firstId, restore: oldIdx > 0, cut: gone > 0 && oldIdx === 0, index: pre.index - Math.max(0, oldIdx) + gone });
   }
 
   const toBottom = useCallback(() => {

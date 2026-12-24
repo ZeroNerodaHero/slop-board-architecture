@@ -38,6 +38,7 @@ let asks: Ask[] = []
 let hold = false
 let holdPast = false
 let noList = false
+let refuse = false
 let who: string | null = 'ann'
 let words = (id: number) => `line ${id}`
 let lines: { id: number; reactions?: Frame[] }[] = []
@@ -83,8 +84,9 @@ const pastTo = (path: string, query: URLSearchParams): [string, ResponseInit] =>
   return [JSON.stringify({ lines: all.filter(({ id }) => id < ms! || (id === ms && seq! > 0)).slice(-50).map(lineOf), ...(keptFrom === null ? {} : { kept_from: `${keptFrom}-0` }) }), {}]
 }
 
-globalThis.fetch = ((input: string | URL | Request) => {
+globalThis.fetch = ((input: string | URL | Request, asked?: RequestInit) => {
   const { pathname: path, searchParams: query } = new URL(String(input), 'http://local')
+  if (refuse && asked?.method === 'DELETE') return Promise.resolve(Response.json({ error: 'no' }, { status: 500 }))
   const [said, init] = path.endsWith('/messages') ? linesTo(query) : path.startsWith('/chat/') ? pastTo(path, query) : [JSON.stringify(answerTo(path)), {}]
   return new Promise<Response>((done, fail) => {
     const ask = { path, query, status: init.status ?? 200, size: said?.length ?? 0, who, answer: () => done(new Response(said, init)), fail: () => fail(new TypeError('Failed to fetch')) }
@@ -142,6 +144,7 @@ beforeEach(() => {
   hold = false
   holdPast = false
   noList = false
+  refuse = false
   keptFrom = 0
   history.clear()
   asks = []
@@ -324,17 +327,18 @@ test('without word of what is kept, a deleted line further back than one answer 
   assert.deepEqual(shown(), ids(28, 300).filter((id) => id !== 90 && id !== 180))
 })
 
-test('a load with nothing deleted asks for nothing more, in quiet, short and full channels', async () => {
-  history.set('general', ids(1, 60))
-  lines = many(61, 63)
-  others = { side: many(100, 199), last: [], few: many(300, 304) }
-  await enter()
-  await chat().loadOlder()
-  await link()
-  await pass(60_000)
-  assert.equal(shown().length, 53)
-  assert.deepEqual([lineAsks().length, pastAsks().length], [2, 1])
-})
+for (const up of [false, true])
+  test(`a load with nothing deleted asks ${up ? 'once more for the older lines loaded before the connection' : 'for nothing more, in quiet, short and full channels'}`, async () => {
+    history.set('general', ids(1, 60))
+    lines = many(61, 63)
+    others = { side: many(100, 199), last: [], few: many(300, 304) }
+    await enter()
+    if (up) await chat().loadOlder()
+    await link()
+    await pass(60_000)
+    assert.equal(shown().length, up ? 53 : 3)
+    assert.deepEqual([lineAsks().length, pastAsks().length], [2, up ? 2 : 0])
+  })
 
 test('a reader at the bottom of a long channel asks for no old line after a drop', async () => {
   lines = many(1, 300)
@@ -472,4 +476,213 @@ for (const [what, next] of [['switching accounts', 'cat'], ['signing out', null]
       await pass(40_000)
       assert.deepEqual(shown(), [1, 2, 3])
       assert.equal(pastAsks().length, 1)
+    })
+
+const gone = (id: number) => {
+  without(id)
+  history.set('general', (history.get('general') ?? []).filter((one) => one !== id))
+}
+const hearGone = (id: number) => {
+  gone(id)
+  hear({ type: 'delete', topic: `chat:${server}/general`, id: `${id}-0` })
+}
+const readUp = async () => {
+  history.set('general', ids(1, 160))
+  lines = many(161, 260)
+  await enter()
+  chat().setFollowing(false)
+}
+
+test('older lines loaded before the first connection: one deleted in that moment goes, every other one stays', async () => {
+  await readUp()
+  await chat().loadOlder()
+  await chat().loadOlder()
+  assert.equal(shown()[0], 88)
+  for (const id of [88, 140]) gone(id)
+  asks = []
+  await link()
+  await pass(60_000)
+  assert.deepEqual(shown(), ids(89, 260).filter((id) => id !== 140))
+  assert.ok(pastAsks().length <= 5, `${pastAsks().length} asks`)
+})
+
+test('older lines loaded before the first connection to a reader now at the bottom are asked about once they scroll up', async () => {
+  await readUp()
+  await chat().loadOlder()
+  chat().setFollowing(true)
+  gone(140)
+  asks = []
+  await link()
+  assert.equal(pastAsks().length, 0)
+  chat().setFollowing(false)
+  await settle()
+  assert.deepEqual(shown(), ids(138, 260).filter((id) => id !== 140))
+})
+
+for (const when of ['before', 'after'])
+  test(`older lines asked for before the first connection land ${when} the check it makes: they show at once, and one deleted in between goes`, async () => {
+    await readUp()
+    holdPast = true
+    const load = chat().loadOlder()
+    await settle()
+    gone(140)
+    hold = true
+    await link()
+    const check = async () => {
+      hold = false
+      lineAsks().at(-1)!.answer()
+      await settle()
+    }
+    if (when === 'after') await check()
+    holdPast = false
+    pastAsks()[0]!.answer()
+    await load
+    assert.equal(shown()[0], 138)
+    if (when === 'before') await check()
+    await pass(60_000)
+    assert.deepEqual(shown(), ids(138, 260).filter((id) => id !== 140))
+    assert.ok(pastAsks().length <= 5, `${pastAsks().length} asks`)
+  })
+
+for (const [what, taken] of [['the oldest line', [188]], ['the three oldest lines', [188, 189, 190]], ['a line further down', [200]]] as const)
+  for (const own of [false, true])
+    test(`${what} deleted ${own ? 'by the reader' : 'by somebody'} while older ones load: the older ones still come, without another ask`, async () => {
+      await readUp()
+      await link()
+      holdPast = true
+      asks = []
+      const load = chat().loadOlder()
+      await settle()
+      for (const id of taken) {
+        if (own) chat().deleteOwn(store.get(chat().linesAtom).find((line) => line.id === `${id}-0`)!)
+        else hearGone(id)
+      }
+      pastAsks()[0]!.answer()
+      await load
+      assert.deepEqual(shown(), ids(138, 260).filter((id) => !taken.some((one) => one === id)))
+      assert.equal(pastAsks().length, 1)
+      assert.equal(chat().takeScrollPlan(), 'keep')
+    })
+
+test('every line deleted while older ones load: the older ones still come', async () => {
+  history.set('general', ids(1, 60))
+  lines = many(61, 63)
+  await enter()
+  await link()
+  holdPast = true
+  const load = chat().loadOlder()
+  await settle()
+  const [ask] = pastAsks()
+  for (const id of [62, 61, 63]) hearGone(id)
+  ask!.answer()
+  await load
+  assert.deepEqual(shown(), ids(11, 60))
+})
+
+test('the oldest line, taken off by the reader while older ones load and refused by the server, comes back in its place', async () => {
+  await readUp()
+  await link()
+  holdPast = true
+  asks = []
+  const load = chat().loadOlder()
+  await settle()
+  refuse = true
+  const oldest = store.get(chat().linesAtom)[0]!
+  chat().deleteOwn(oldest)
+  pastAsks()[0]!.answer()
+  await load
+  await pass(1_000)
+  assert.deepEqual(shown(), ids(138, 260))
+})
+
+test('older lines that come after the list was cut or left and opened again are not put above a hole', async () => {
+  await readUp()
+  await link()
+  holdPast = true
+  asks = []
+  const first = chat().loadOlder()
+  await settle()
+  chat().showChannel('side')
+  chat().setFollowing(true)
+  for (let id = 261; id <= 700; id++) hear({ type: 'message', topic: `chat:${server}/general`, ...lineOf({ id }) })
+  lines = many(161, 700)
+  chat().showChannel('general')
+  chat().setFollowing(false)
+  const from = shown()[0]!
+  assert.ok(from > 188)
+  const second = chat().loadOlder()
+  await settle()
+  hearGone(from)
+  pastAsks()[0]!.answer()
+  await first
+  assert.equal(shown()[0], from + 1)
+  pastAsks()[1]!.answer()
+  await second
+  assert.deepEqual(shown(), ids(from - 50, 700).filter((id) => id !== from))
+})
+
+for (const [what, next] of [['switching accounts', 'cat'], ['signing out', null], ['signing in', 'dan']] as const)
+  for (const fails of [false, true])
+    test(`${what} while older lines loaded before the first connection are checked, and the check ${fails ? 'fails' : 'answers'}: nothing of it reaches the next viewer`, async () => {
+      if (what === 'signing in') {
+        who = null
+        store.set(meAtom, null)
+      }
+      await readUp()
+      await chat().loadOlder()
+      gone(140)
+      holdPast = true
+      asks = []
+      await link()
+      const [old] = pastAsks()
+      leaveRoom()
+      who = next
+      store.set(meAtom, next)
+      words = (id) => `for ${next}: ${id}`
+      await enter()
+      const seen = store.get(chat().linesAtom)
+      if (fails) old!.fail()
+      else old!.answer()
+      await settle()
+      assert.deepEqual(store.get(chat().linesAtom), seen)
+      assert.equal(seen.at(-1)!.text, `for ${next}: 260`)
+      assert.equal(store.get(chat().noticeAtom), null)
+      holdPast = false
+      await pass(40_000)
+      assert.ok(pastAsks().slice(1).every((ask) => ask.who === next))
+    })
+
+for (const [what, next] of [['switching accounts', 'cat'], ['signing out', null], ['signing in', 'dan']] as const)
+  for (const fails of [false, true])
+    test(`${what} while older lines load and their oldest line is deleted, and the load ${fails ? 'fails' : 'answers'}: the next viewer sees only their own`, async () => {
+      if (what === 'signing in') {
+        who = null
+        store.set(meAtom, null)
+      }
+      await readUp()
+      await link()
+      holdPast = true
+      asks = []
+      const load = chat().loadOlder()
+      await settle()
+      hearGone(188)
+      const [old] = pastAsks()
+      leaveRoom()
+      who = next
+      store.set(meAtom, next)
+      words = (id) => `for ${next}: ${id}`
+      await enter()
+      if (fails) old!.fail()
+      else old!.answer()
+      await load
+      await settle()
+      const mine = () => store.get(chat().linesAtom).every((line) => line.text.startsWith(`for ${next}: `))
+      assert.ok(shown()[0]! > 180)
+      assert.ok(mine())
+      assert.equal(store.get(chat().noticeAtom), null)
+      holdPast = false
+      await chat().loadOlder()
+      await pass(10_000)
+      assert.ok(shown()[0]! < 150)
+      assert.ok(mine())
     })

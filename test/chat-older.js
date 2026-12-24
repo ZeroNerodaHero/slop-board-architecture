@@ -170,6 +170,21 @@ const hear = (page, from, count) =>
     [NAME, Array.from({ length: count }, (_, i) => lineOf(from + i))]
   );
 
+const deleteOldestAsItLands = (page) =>
+  page.evaluate(async (name) => {
+    const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+    const { store } = await import('/src/infra/store.ts');
+    const real = window.fetch;
+    window.fetch = async (input, init) => {
+      const res = await real(input, init);
+      if (!String(input).includes('/before')) return res;
+      window.fetch = real;
+      const parts = [new Uint8Array(await res.arrayBuffer())];
+      room.removeLine(store.get(room.linesAtom)[0].id, 'general');
+      return { ok: true, status: 200, headers: res.headers, body: { getReader: () => ({ read: async () => ({ done: parts.length === 0, value: parts.pop() }) }) } };
+    };
+  }, NAME);
+
 const quoting = (n, quoted) => ({ ...lineOf(n), reply: { id: lineOf(quoted).id, from: lineOf(quoted).from, text: lineOf(quoted).text, verified: false } });
 
 const tell = (page, steps) =>
@@ -471,6 +486,12 @@ const FROZEN = {
     await wheelUntil(page, atLine(page, 258), 600);
     const last = Math.max(...(await look(page)).rows.map((row) => numberOf(row.id)));
     expect(last === 258, `the last line is ${last}`);
+  },
+  'the oldest line deleted in the moment an older page lands': async ({ page, net }) => {
+    await deleteOldestAsItLands(page);
+    const moved = await readsOn(page, net, -300);
+    expect(await wheelUntil(page, atLine(page, 0)), `stopped at line ${await firstSeen(page)} after ${net.older.length} older pages`);
+    return `${moved}px`;
   }
 };
 
