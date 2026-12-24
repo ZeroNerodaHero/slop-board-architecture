@@ -830,7 +830,8 @@ modal inside a modal closes the outer one with it.
 `export function UserModal`: The user modal: who you are and how this browser shows things, the way discord does its
 settings. A rail of tabs down the left (the account: profile, groups, security,
 notifications; this browser: appearance, chat, voice, sidebar, advanced; a phone has no advanced,
-`tabsFor`), the open one's pane on the right. Mounted by the Shell; it renders nothing until `openUserModal`, and the page
+`tabsFor`), the open one's pane on the right. Under 640px the tabs are a grid of four across beside the x, each an
+icon over its name, so all of them show at once and nothing scrolls sideways. Mounted by the Shell; it renders nothing until `openUserModal`, and the page
 behind follows every change at once, so the layout and theme cards are their own preview.
 A native <dialog>: the browser keeps focus in it, closes it on escape and hands focus back
 to what opened it; a click on the backdrop closes it too.

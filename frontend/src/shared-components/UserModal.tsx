@@ -7,7 +7,6 @@ import { groupsLoadedAtom, myGroupsAtom } from '@/infra/atoms/groups-atoms';
 import { myPresenceAtom } from '@/infra/atoms/presence-atoms';
 import { myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
 import { DEFAULT_TAB, type UserTab, closeUserModal, pickTab, tabsFor, userModalOpenAtom, userTabAtom } from '@/infra/atoms/user-modal-atoms';
-import { useKeyboard } from '@/infra/keyboard';
 import { useIsMobile } from '@/infra/mobile';
 import { Badge } from '@/shared-components/Badge';
 import { Face } from '@/shared-components/Face';
@@ -37,7 +36,8 @@ const GATE_FILL = 'flex-1 max-w-[760px] has-[#account-gate]:flex has-[#account-g
 
 const GROUP_LABEL = 'hidden px-3 pb-1 pt-3 text-xs font-semibold text-textTertiary first:pt-0 sm:block';
 const SIDE_TAB = cn(
-  'flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm font-semibold leading-tight transition-colors duration-150 max-sm:min-h-11',
+  'flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm font-semibold leading-tight transition-colors duration-150 max-sm:min-h-12',
+  'max-sm:min-w-11 max-sm:flex-col max-sm:justify-center max-sm:gap-1 max-sm:rounded-card max-sm:px-0 max-sm:py-1 max-sm:text-[11px] max-sm:leading-none',
   'rounded-control border-b-2 sm:w-full sm:border-b-0 sm:border-l-2 bubble:border-transparent',
   'focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue'
 );
@@ -114,69 +114,14 @@ function UserDialog() {
   );
 }
 
-const HAND_MS = 400;
-
-function useStripPlace(ref: RefObject<HTMLDivElement | null>, tab: UserTab, on: boolean) {
-  const kept = useRef(0);
-  const { height, keyboard } = useKeyboard();
-
+function useFocusOnOpenTab(ref: RefObject<HTMLDivElement | null>, tab: UserTab, on: boolean) {
   useEffect(() => {
     const strip = ref.current;
     if (!on || !strip) return;
     const open = strip.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-    if (!open) return;
     const at = document.activeElement;
-    if (at instanceof HTMLElement && at !== open && strip.contains(at)) open.focus({ preventScroll: true });
-    const pad = parseFloat(getComputedStyle(strip).paddingLeft) || 0;
-    const s = strip.getBoundingClientRect();
-    const t = open.getBoundingClientRect();
-    if (t.left < s.left + pad) strip.scrollLeft -= s.left + pad - t.left;
-    else if (t.right > s.right - pad) strip.scrollLeft += t.right - (s.right - pad);
-    kept.current = strip.scrollLeft;
+    if (open && at instanceof HTMLElement && at !== open && strip.contains(at)) open.focus({ preventScroll: true });
   }, [ref, tab, on]);
-
-  useEffect(() => {
-    const strip = ref.current;
-    if (!on || !strip) return;
-    let touching = false;
-    let at = 0;
-    const down = () => {
-      touching = true;
-    };
-    const up = () => {
-      touching = false;
-      at = performance.now();
-    };
-    const wheel = () => {
-      at = performance.now();
-    };
-    const scrolled = () => {
-      const now = performance.now();
-      if (touching || now - at < HAND_MS) {
-        if (!touching) at = now;
-        kept.current = strip.scrollLeft;
-      } else if (strip.scrollLeft !== kept.current) {
-        strip.scrollLeft = kept.current;
-      }
-    };
-    strip.addEventListener('touchstart', down, { passive: true });
-    strip.addEventListener('touchend', up, { passive: true });
-    strip.addEventListener('touchcancel', up, { passive: true });
-    strip.addEventListener('wheel', wheel, { passive: true });
-    strip.addEventListener('scroll', scrolled, { passive: true });
-    return () => {
-      strip.removeEventListener('touchstart', down);
-      strip.removeEventListener('touchend', up);
-      strip.removeEventListener('touchcancel', up);
-      strip.removeEventListener('wheel', wheel);
-      strip.removeEventListener('scroll', scrolled);
-    };
-  }, [ref, on]);
-
-  useLayoutEffect(() => {
-    const strip = ref.current;
-    if (on && strip && strip.scrollLeft !== kept.current) strip.scrollLeft = kept.current;
-  }, [ref, on, height, keyboard]);
 }
 
 const POP = 'motion-safe:animate-[about-new_200ms_ease-out]';
@@ -211,7 +156,7 @@ function YouStatus({ me }: { me: string | null | undefined }) {
 
 function Rail({ tab, tabs, phone }: { tab: UserTab; tabs: readonly UserTab[]; phone: boolean }) {
   const strip = useRef<HTMLDivElement | null>(null);
-  useStripPlace(strip, tab, phone);
+  useFocusOnOpenTab(strip, tab, phone);
   const me = useAtomValue(meAtom);
   const name = useAtomValue(myNameAtom);
   const avatar = useAtomValue(myAvatarVersionAtom);
@@ -236,7 +181,7 @@ function Rail({ tab, tabs, phone }: { tab: UserTab; tabs: readonly UserTab[]; ph
         aria-orientation="vertical"
         aria-label="sections"
         onKeyDown={(e) => roveTabs(e, tabs)}
-        className="flex flex-row gap-1 overflow-x-auto p-2 max-sm:mr-[68px] max-sm:pl-5 sm:flex-col sm:gap-0 sm:overflow-visible"
+        className="grid grid-cols-[repeat(4,auto)] gap-1 p-2 max-sm:mr-[68px] max-sm:gap-x-0.5 sm:flex sm:flex-col sm:gap-0"
       >
         {tabs.map((t, i) => {
           const { label, group } = TABS[t];
