@@ -49,7 +49,10 @@ test('text people write is not tangled, however long', () => {
 });
 
 test('digits with signs between them switch beside hebrew, a lone separator does not', () => {
-  for (const unit of ["1'", '1(', '1..', '1\u00a0\u00a0', '-٢', '߁1', '\u{1e950}1', 'א\u{18b00}', 'א\u{1aff0}']) assert.equal(tangled(`א ${fill(unit)}`), true, unit);
+  for (const unit of ["1'", '1(', '1..', '1\u00a0\u00a0', '-٢', '߁1', '\u{1e950}1', 'א\u{18b00}', 'א\u{1aff0}', '٣،2', '٣:2:', '٣.2.'])
+    assert.equal(tangled(`א ${fill(unit)}`), true, unit);
+  assert.equal(tangled(`س ${fill('1+')}`), true);
+  assert.equal(tangled(`س ${fill('²+')}`), true);
   assert.equal(loadOf('ב 12.5,3:4/5-6'), 0);
   assert.equal(loadOf('ב ١٢٫٥٠٠,٣'), 0);
   assert.ok(loadOf("ב 1'1") > 0);

@@ -15,7 +15,9 @@ const SIGN_LETTER =
 const SIGN = /[ -\u02ff\u0370-\u0385\u2000-\u2bff\u2e00-\u303f\ufe10-\ufe6f\uff00-\uffff\u{1f000}-\u{1fbff}]/u;
 const BLOCKS = 'p,div,li,ul,ol,h2,h3,blockquote';
 
-const JOINT = /^[,./:+\u00a0\u060c\u202f\u2044-]$/;
+const ARABIC = /[\u0600-\u07bf\u0860-\u08ff\ufb50-\ufdff\ufe70-\ufefc]/;
+const JOINT = /^[,./:\u00a0\u060c\u202f\u2044]$/;
+const PLUS = /^[+-]$/;
 
 export const RUN_MOST = 10_000_000;
 export const LINE_MOST = 10_000_000;
@@ -34,7 +36,9 @@ function sideOf(c: string, last: Side): Side {
 
 export function loadOf(line: string): number {
   if (!MIXES.test(line)) return 0;
+  const arabic = ARABIC.test(line);
   let last: Side = '';
+  let european = false;
   let before = '';
   let between = '';
   let letters = 0;
@@ -63,8 +67,9 @@ export function loadOf(line: string): number {
       continue;
     }
     if (last !== '' && (side !== last || side === 'mark')) turns += 1;
-    else if (side === 'number' && between !== '' && !(JOINT.test(between) && NUMBER.test(c)) && !/^[.,:\u00a0\u060c]$/.test(between)) turns += 2;
+    else if (side === 'number' && between !== '' && !(NUMBER.test(c) === european && (JOINT.test(between) || (european && !arabic && PLUS.test(between))))) turns += 2;
     last = side;
+    european = NUMBER.test(c);
     between = '';
   }
   end();
