@@ -10,10 +10,10 @@ import { openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { dmOpenAtom, openChats, openDmList } from '@/infra/atoms/dm-atoms';
 import { followingAtom, friendsOpenAtom, searchQueryAtom, setSearchQuery } from '@/infra/atoms/follow-atoms';
 import { myServersAtom } from '@/infra/atoms/groups-atoms';
-import { toggleNotifications, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
+import { openNotificationsOver, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
 import { sidebarFoldsAtom } from '@/infra/atoms/settings-atoms';
 import { dmUnreadAtom } from '@/infra/atoms/unread-atoms';
-import { openUserModal } from '@/infra/atoms/user-modal-atoms';
+import { openUserModal, openUserModalOver } from '@/infra/atoms/user-modal-atoms';
 import { BLUR_GRACE_MS } from '@/infra/keyboard';
 import { useAsks } from '@/infra/use-asks';
 import { Button } from '@/shared-components/Button';
@@ -43,7 +43,7 @@ function Tally({ id, count, word, lit = false, onClick }: { id: string; count: n
   );
 }
 
-function Tallies({ onClose }: { onClose: () => void }) {
+function Tallies() {
   const waiting = incomingAsks(useAsks().data).length;
   const unread = [...useAtomValue(dmUnreadAtom).values()].reduce((sum, n) => sum + n, 0);
   const news = useAtomValue(unreadNotificationsAtom);
@@ -63,10 +63,7 @@ function Tallies({ onClose }: { onClose: () => void }) {
         id="notifications-new"
         count={news}
         word={news === 1 ? 'notification' : 'notifications'}
-        onClick={() => {
-          onClose();
-          toggleNotifications();
-        }}
+        onClick={() => openNotificationsOver('notifications-new')}
       />
     </div>
   );
@@ -415,7 +412,7 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
           )}
         </div>
         {me ? (
-          <Tallies onClose={onClose} />
+          <Tallies />
         ) : (
           <div id="you-auth" className={cn('flex flex-col gap-2.5 border-b border-primaryStroke px-3.5 py-5', FIND_HIDES)}>
             <Button id="signup-link" variant="primary" onClick={() => openAuthDialog('signup')} className="h-11 w-full py-0 text-sm">
@@ -456,20 +453,14 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
             id="drawer-notifications"
             icon={<RiNotification3Line aria-hidden size={16} />}
             word="notifications"
-            onClick={() => {
-              onClose();
-              toggleNotifications();
-            }}
+            onClick={() => openNotificationsOver('drawer-notifications')}
           />
         )}
         <Tool
           id="settings"
           icon={<RiSettings3Line aria-hidden size={16} />}
           word="settings"
-          onClick={() => {
-            onClose();
-            openUserModal();
-          }}
+          onClick={() => openUserModalOver('settings')}
         />
         {me && <LogoutTool />}
       </div>

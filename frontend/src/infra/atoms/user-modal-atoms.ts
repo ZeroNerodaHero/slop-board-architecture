@@ -16,6 +16,7 @@ export function tabsFor(mobile: boolean): readonly UserTab[] {
 }
 
 export const userModalOpenAtom = atom(false);
+export const userModalOverAtom = atom<string | null>(null);
 
 const storedUserTabAtom = storedAtom<unknown>('settings.userTab.v1', DEFAULT_TAB);
 export const userTabAtom = atom((get) => {
@@ -29,7 +30,13 @@ export function openUserModal(tab?: UserTab) {
   store.set(userModalOpenAtom, true);
 }
 
+export function openUserModalOver(opener: string) {
+  store.set(userModalOverAtom, opener);
+  openUserModal();
+}
+
 export function closeUserModal() {
+  store.set(userModalOverAtom, null);
   store.set(userModalOpenAtom, false);
 }
 
