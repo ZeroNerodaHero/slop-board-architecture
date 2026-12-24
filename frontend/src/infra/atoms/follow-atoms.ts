@@ -205,7 +205,7 @@ export async function follow(name: string): Promise<boolean> {
   else if (!list.some((f) => f.name === name)) {
     store.set(loginFollowingAtom, [
       ...list,
-      { name, verified: false, avatar: null, bio: '', presence: 'offline', followed_at: new Date().toISOString(), mutual: false }
+      { name, verified: false, avatar: null, bio: '', presence: 'offline', followed_at: new Date().toISOString() }
     ]);
   }
   markSearch(name, true);

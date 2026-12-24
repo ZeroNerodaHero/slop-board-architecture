@@ -56,7 +56,7 @@ function FriendButton({ name, addedYou }: { name: string; addedYou?: boolean }) 
   const row = useAtomValue(followingAtom)?.find((f) => f.name === name);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
-  const state = friendState({ guest, added: !!row, addedYou: row ? addedYou || row.mutual : addedYou });
+  const state = friendState({ guest, added: !!row, addedYou: row ? addedYou || (row.mutual ?? addedYou) : addedYou });
   const run = (act: (name: string) => Promise<boolean>) => {
     setBusy(true);
     void act(name).finally(() => {

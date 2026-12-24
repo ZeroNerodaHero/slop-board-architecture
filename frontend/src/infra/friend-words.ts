@@ -1,4 +1,4 @@
-export type FriendState = 'follow' | 'following' | 'unknown' | 'none' | 'asked' | 'sent' | 'friends';
+export type FriendState = 'follow' | 'following' | 'unknown' | 'none' | 'asked' | 'added' | 'sent' | 'friends';
 
 interface FriendWords {
   word: string;
@@ -12,6 +12,7 @@ export const FRIEND_WORDS: Record<FriendState, FriendWords> = {
   unknown: { word: 'add friend', act: 'add friend', about: (name) => `add ${name} as a friend` },
   none: { word: 'send friend request', act: 'send friend request', about: (name) => `send ${name} a friend request` },
   asked: { word: 'accept request', act: 'accept request', about: (name) => `accept ${name}'s friend request` },
+  added: { word: 'added', act: 'remove', about: (name) => `remove ${name}` },
   sent: { word: 'request sent', act: 'cancel request', about: (name) => `cancel friend request to ${name}` },
   friends: { word: 'friends', act: 'unfriend', about: (name) => `unfriend ${name}` }
 };
@@ -24,8 +25,8 @@ interface Pair {
 
 export function friendState({ guest, added, addedYou }: Pair): FriendState {
   if (guest) return added ? 'following' : 'follow';
+  if (addedYou === undefined) return added ? 'added' : 'unknown';
   if (added) return addedYou ? 'friends' : 'sent';
-  if (addedYou === undefined) return 'unknown';
   return addedYou ? 'asked' : 'none';
 }
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { beforeEach, test } from 'node:test'
+import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import ts from 'typescript'
@@ -33,14 +33,31 @@ Object.assign(globalThis, {
 })
 
 let list: object[] = []
-globalThis.fetch = (async (input: string) => new Response(JSON.stringify(String(input) === '/api/following' ? list : {}), { headers: { 'content-type': 'application/json' } })) as typeof fetch
+let me: string | null = 'ann'
+let broken = false
+let line: (() => void)[] | null = null
+const says = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+globalThis.fetch = (async (input: string) => {
+  const path = String(input)
+  const waiting = line
+  if (waiting) await new Promise<void>((go) => waiting.push(go))
+  if (path === '/api/me') return me ? says({ name: me }) : says(null)
+  if (path !== '/api/following') return says({})
+  return broken ? says({ error: 'broke' }, 400) : says(list)
+}) as typeof fetch
+const release = async () => {
+  const held = line ?? []
+  line = null
+  for (const go of held) go()
+  for (let i = 0; i < 12; i++) await new Promise((done) => setImmediate(done))
+}
 
 const { Provider } = await import('jotai')
 const { createElement } = await import('react')
 const { renderToStaticMarkup } = await import('react-dom/server')
 const { MemoryRouter } = await import('react-router-dom')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { followingAtom, forgetFollowing, loadFollowing } = await import('../src/infra/atoms/follow-atoms.ts')
+const { follow, followingAtom, followingFailedAtom, forgetFollowing, loadFollowing, peeksAtom, unfollow } = await import('../src/infra/atoms/follow-atoms.ts')
 const { addedYouWords, FRIEND_WORDS, friendState } = await import('../src/infra/friend-words.ts')
 const { store } = await import('../src/infra/store.ts')
 const { FollowButton } = await import('../src/shared-components/FollowButton.tsx')
@@ -67,9 +84,98 @@ const added = async (mutual: boolean) => {
 beforeEach(async () => {
   kept.clear()
   list = []
+  me = 'ann'
+  broken = false
   store.set(meAtom, 'ann')
   forgetFollowing()
   await loadFollowing()
+})
+afterEach(async () => {
+  await release()
+  forgetFollowing()
+})
+
+const become = (name: string | null) => {
+  me = name
+  store.set(meAtom, name)
+  forgetFollowing()
+}
+const small = () => shown(button({ small: true }))
+const read = (part: object) => store.set(peeksAtom, { bob: { card: { name: 'bob', bio: '', verified: true, avatar: null, presence: 'online', followers: 1, ...part }, at: Date.now() } })
+const popup = () => {
+  const card = store.get(peeksAtom).bob?.card
+  return button({ asks: true, added: card?.following, addedYou: card?.follows_you })
+}
+
+for (const { what, ends } of [
+  { what: 'the list comes back', ends: 'friends' },
+  { what: 'the list fails', ends: 'added' },
+  { what: 'signing out', ends: 'follow' },
+  { what: 'an account switch', ends: 'add friend' }
+]) {
+  test(`adding from a list never claims a request is waiting before the list is back: ${what}`, async () => {
+    broken = what === 'the list fails'
+    list = [{ name: 'bob', verified: true, avatar: null, bio: '', presence: 'online', followed_at: YOURS, mutual: true }]
+    const pressed = follow('bob')
+    await pressed
+    assert.equal(small(), 'added')
+    line = []
+    void loadFollowing()
+    assert.equal(small(), 'added')
+    if (what === 'signing out') become(null)
+    if (what === 'an account switch') become('dan')
+    await release()
+    assert.equal(store.get(followingFailedAtom), broken)
+    assert.equal(small(), ends)
+  })
+}
+
+test('a request the list has seen unanswered still says request sent', async () => {
+  list = [{ name: 'bob', verified: true, avatar: null, bio: '', presence: 'online', followed_at: YOURS, mutual: false }]
+  await follow('bob')
+  await release()
+  assert.equal(small(), 'request sent')
+})
+
+test('the popup knows their side from its own card while the list is away', async () => {
+  read({ following: false, follows_you: false })
+  broken = true
+  await follow('bob')
+  await release()
+  assert.equal(shown(popup()), 'request sent')
+})
+
+for (const way of ['has not loaded', 'failed to load']) {
+  test(`the popup takes the card's word for a friend while your list ${way}`, async () => {
+    forgetFollowing()
+    if (way === 'failed to load') {
+      broken = true
+      await loadFollowing()
+      assert.equal(store.get(followingFailedAtom), true)
+    }
+    assert.equal(store.get(followingAtom), undefined)
+    read({ following: true, follows_you: true })
+    assert.equal(shown(popup()), 'friends')
+    assert.match(popup(), /data-following="true"/)
+    read({ following: true, follows_you: false })
+    assert.equal(shown(popup()), 'request sent')
+    read({ following: true, follows_you: true })
+    assert.equal(await unfollow('bob'), true)
+    assert.equal(shown(popup()), 'accept request')
+
+    read({ following: true, follows_you: true })
+    store.set(meAtom, undefined)
+    assert.doesNotMatch(popup(), /data-following="true"/)
+    store.set(meAtom, null)
+    assert.equal(shown(popup()), 'follow')
+    become('dan')
+    assert.equal(shown(popup()), 'add friend')
+  })
+}
+
+test('once your list is there it is the one that counts', () => {
+  read({ following: true, follows_you: true })
+  assert.equal(shown(popup()), 'accept request')
 })
 
 for (const { what, mine, addedYou, icon, popup, phone } of [
@@ -124,8 +230,8 @@ test('every text is eight words or fewer', () => {
 })
 
 test('the group card and the popup are told whether they added you', () => {
-  assert.match(file('shared-components/PersonCard.tsx'), /<FollowButton[^>]*addedYou=\{peek\?\.follows_you\} icon/)
-  assert.match(file('shared-components/ProfilePopup.tsx'), /<FollowButton id="profile-popup-follow"[^>]*addedYou=\{card\?\.follows_you\} asks/)
+  assert.match(file('shared-components/PersonCard.tsx'), /<FollowButton[^>]*added=\{peek\?\.following\} addedYou=\{peek\?\.follows_you\} icon/)
+  assert.match(file('shared-components/ProfilePopup.tsx'), /<FollowButton id="profile-popup-follow"[^>]*added=\{card\?\.following\} addedYou=\{card\?\.follows_you\} asks/)
 })
 
 test('a notification says who was first, and stays neutral when it cannot tell', () => {

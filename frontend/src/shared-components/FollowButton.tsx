@@ -12,6 +12,7 @@ import { cn } from '@/utils/cn';
 interface FollowButtonProps {
   id: string;
   name: string;
+  added?: boolean;
   addedYou?: boolean;
   asks?: boolean;
   small?: boolean;
@@ -23,7 +24,7 @@ interface FollowButtonProps {
 
 const LABEL = 'col-start-1 row-start-1 inline-flex items-center justify-center whitespace-nowrap';
 const GUEST_WORDS = ['follow', 'following', 'unfollow'];
-const SHORT_WORDS = ['add friend', 'request sent', 'cancel request', 'friends', 'unfriend'];
+const SHORT_WORDS = ['add friend', 'added', 'remove', 'request sent', 'cancel request', 'friends', 'unfriend'];
 const ASK_WORDS = [...SHORT_WORDS, 'send friend request', 'accept request'];
 const TIGHT_WORDS = ['request sent', 'cancel request'];
 
@@ -47,10 +48,12 @@ function Label({ word, glyph: Glyph, size, tight, gap, className }: LabelProps) 
   );
 }
 
-export function FollowButton({ id, name, addedYou, asks, small, compact, icon, className, onChange }: FollowButtonProps) {
+export function FollowButton({ id, name, added, addedYou, asks, small, compact, icon, className, onChange }: FollowButtonProps) {
   const me = useAtomValue(meAtom);
-  const following = useAtomValue(followingNamesAtom).has(name);
-  const mutual = useAtomValue(followingAtom)?.find((f) => f.name === name)?.mutual;
+  const list = useAtomValue(followingAtom);
+  const listed = useAtomValue(followingNamesAtom).has(name);
+  const following = listed || (!!me && !list && !!added);
+  const mutual = list?.find((f) => f.name === name)?.mutual;
   const [busy, setBusy] = useState(false);
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
@@ -71,7 +74,7 @@ export function FollowButton({ id, name, addedYou, asks, small, compact, icon, c
   const gap = compact ? 'gap-1' : 'gap-1.5';
   const guest = me === null;
   const unfollowing = following && (hover || focus);
-  const words = FRIEND_WORDS[friendState({ guest, added: following, addedYou: following ? addedYou || mutual : addedYou })];
+  const words = FRIEND_WORDS[friendState({ guest, added: following, addedYou: following ? addedYou || (mutual ?? addedYou) : addedYou })];
   const Glyph = unfollowing ? RiUserUnfollowLine : following ? RiUserFollowLine : RiUserAddLine;
   const tight = !!small && !guest;
   if (icon) {
