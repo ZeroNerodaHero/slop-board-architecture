@@ -4,12 +4,15 @@ import { httpUrl, textSize } from '@/infra/about-blocks';
 import { ExternalLink } from '@/shared-components/ExternalLink';
 import { cn } from '@/utils/cn';
 
+import { untangle } from './directions';
 import { textPieces } from './long-words';
 
 export const FROM = 'posted on this profile.';
 
 export const SIZED =
   '[&_[data-size="xs"]]:text-[length:0.75em] [&_[data-size="sm"]]:text-[length:0.875em] [&_[data-size="lg"]]:text-[length:min(1.25em,8rem)] [&_[data-size="xl"]]:text-[length:min(1.5em,8rem)] [&_[data-size="2xl"]]:text-[length:min(2em,8rem)] [&:not([contenteditable])_[data-size]_[data-size]_[data-size]_[data-size]]:contents';
+
+export const TYPED = '[&_[data-typed]]:[unicode-bidi:isolate-override]';
 
 const TAGS: Record<string, string> = {
   p: '',
@@ -59,7 +62,7 @@ function render(node: Node, key: string, plain: boolean): ReactNode {
   if (cls === undefined) return <span key={key}>{kids}</span>;
   const Tag = tag as 'p';
   return (
-    <Tag key={key} className={cls || undefined}>
+    <Tag key={key} data-typed={node.hasAttribute('data-typed') ? '' : undefined} className={cls || undefined}>
       {kids}
     </Tag>
   );
@@ -69,7 +72,10 @@ export function HtmlView({ html, className, plain = false }: { html: string; cla
   const nodes = useMemo(() => {
     if (!html) return [];
     const doc = new DOMParser().parseFromString(html, 'text/html');
+    untangle(doc.body);
     return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), plain));
   }, [html, plain]);
-  return <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, className)}>{nodes}</div>;
+  return (
+    <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, TYPED, className)}>{nodes}</div>
+  );
 }

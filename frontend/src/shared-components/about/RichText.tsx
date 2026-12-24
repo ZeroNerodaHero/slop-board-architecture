@@ -4,13 +4,14 @@ import { boldHeads, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, 
 import { fitInsert } from '@/infra/composer-text';
 import { cn } from '@/utils/cn';
 
+import { untangle } from './directions';
 import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, type Tool, toolState, type ToolState } from './format';
 import { FormatTools, useLinkEdit } from './FormatTools';
-import { SIZED } from './HtmlView';
+import { SIZED, TYPED } from './HtmlView';
 import { splitLongWords } from './long-words';
 import { GAP, gapAt, keptSpot, spotIn } from './text-room';
 
-export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
+export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED} ${TYPED}`;
 
 export const EMPTY_HINT = 'data-[empty]:before:pointer-events-none data-[empty]:before:opacity-50 data-[empty]:before:content-[attr(data-placeholder)]';
 
@@ -225,7 +226,10 @@ export function RichText({
     last.current = md;
     composing.current = false;
     el.innerHTML = markdownToHtml(kit === 'marks' ? boldHeads(md) : md);
-    if (!editable) splitLongWords(el);
+    if (!editable) {
+      untangle(el);
+      splitLongWords(el);
+    }
     good.current = el.innerHTML;
   }, [md, kit, editable]);
 

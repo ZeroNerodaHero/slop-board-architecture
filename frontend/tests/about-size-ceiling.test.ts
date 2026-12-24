@@ -50,5 +50,5 @@ test('only long blocks on an overfull page wait to be drawn until they are near'
 });
 
 test('a text box that is being edited keeps whole words', () => {
-  assert.match(src('RichText.tsx'), /if \(!editable\) splitLongWords\(el\);/);
+  assert.match(src('RichText.tsx'), /if \(!editable\) \{[^}]*splitLongWords\(el\);/);
 });
