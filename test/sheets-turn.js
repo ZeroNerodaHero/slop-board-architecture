@@ -200,7 +200,7 @@ const CASES = {
         await byScript(at, '#group-channel-add');
         await at.page.locator('#channel-make').waitFor();
       });
-      await at.closes('channel', 'chat', 'chat');
+      await at.closes('channel', 'chat');
     }
   },
   'escape sideways closes only the dialog': {
@@ -228,7 +228,7 @@ const CASES = {
       await at.tap('#profile-popup-message');
       await at.shows(['chat'], 'the chat opens');
       await at.turn(400, () => spokeSideways(at, 'fo3'));
-      await at.closes('person', 'chat', 'chat');
+      await at.closes('person', 'chat');
     }
   },
   ...Object.fromEntries(

@@ -125,7 +125,7 @@ import { DropTarget, useFileDrop } from '@/shared-components/FileDrop';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { useMentionComplete } from '@/shared-components/MentionComplete';
 import { LinkedText } from '@/shared-components/LinkedText';
-import { SHEET_FLICK, SHEET_MS, useSheetBack } from '@/shared-components/MobileSheet';
+import { SHEET_FLICK, SHEET_MS, SHEET_SNAP, useSheetBack } from '@/shared-components/MobileSheet';
 import { panelClassName } from '@/shared-components/Panel';
 import { PersonCard } from '@/shared-components/PersonCard';
 import { usePeek } from '@/shared-components/peek';
@@ -432,11 +432,11 @@ const SHEET_HALF = 'min(57dvh, var(--vvh, 100dvh) - 24px)';
 type SheetGrip = Pick<DOMAttributes<HTMLElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel'>;
 
 function sheetHeight(full: boolean, drag: number): string {
-  if (full) return `max(${SHEET_HALF}, ${SHEET_FULL} - ${Math.max(0, drag)}px)`;
+  if (full) return SHEET_FULL;
   return `min(${SHEET_FULL}, ${SHEET_HALF} + ${Math.max(0, -drag)}px)`;
 }
 
-function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull: () => void, onHalf: () => void) {
+function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull: () => void) {
   const [entered, setEntered] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);
@@ -497,7 +497,7 @@ function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull:
     };
   }, [active]);
 
-  const turn = () => (full ? onHalf() : onFull());
+  const turn = () => (full ? setLeaving(true) : onFull());
 
   const grip: SheetGrip = {
     onPointerDown(e) {
@@ -524,13 +524,11 @@ function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull:
       held.current = null;
       if (!dragged.current) return;
       const by = e.clientY - h.y;
+      const tall = e.currentTarget.closest('#friend-chat')?.getBoundingClientRect().height ?? window.innerHeight;
       setDrag(null);
       setSizing((n) => n + 1);
       if (by < 0 && !full && (h.speed < -SHEET_FLICK || by < -SHEET_TURN_PX)) onFull();
-      else if (by > 0 && (h.speed > SHEET_FLICK || by > SHEET_TURN_PX)) {
-        if (full) onHalf();
-        else setLeaving(true);
-      }
+      else if (by > 0 && (h.speed > SHEET_FLICK || by > (full ? tall * SHEET_SNAP : SHEET_TURN_PX))) setLeaving(true);
     },
     onPointerCancel(e) {
       if (held.current?.id !== e.pointerId) return;
@@ -570,7 +568,7 @@ function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; lab
       if (!keyed && opener.matches(':focus-visible')) opener.blur();
     };
   }, [opener, keyed]);
-  const pulled = full ? 0 : Math.max(0, drag ?? 0);
+  const pulled = Math.max(0, drag ?? 0);
   const shown = up ? 1 - Math.min(1, pulled / Math.max(1, window.innerHeight / 2)) : 0;
   return createPortal(
     <div ref={layer} data-sheet-open="" className={PHONE_LAYER}>
@@ -598,7 +596,7 @@ function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; lab
         <button
           id="friend-chat-grab"
           type="button"
-          aria-label={full ? 'back to chats' : 'open latest chat'}
+          aria-label={full ? 'close the chat' : 'open latest chat'}
           {...grip}
           onClick={tap}
           className={cn('group/grab flex h-11 w-full shrink-0 cursor-grab items-center justify-center outline-none', GRIP)}
@@ -911,10 +909,12 @@ export function FriendChat() {
     hideDms,
     () => {
       if (newest) selectDm(newest.name);
-    },
-    pickDm
+    }
   );
-  useSheetBack(pickDm, mobile && open && active !== null, true);
+  const [listed, setListed] = useState(false);
+  if (listed && !open) setListed(false);
+  if (!listed && open && active === null) setListed(true);
+  useSheetBack(pickDm, mobile && open && listed && active !== null, true);
   const { pathname } = useLocation();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [searching, setSearching] = useState(false);
