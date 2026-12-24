@@ -1,8 +1,8 @@
-import { type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef } from 'react';
+import { type PointerEvent as ReactPointerEvent, type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { EASE_OUT } from '@/infra/motion';
-import { holdBack, nextSheet } from '@/infra/sheet-back';
+import { holdBack, nextSheet, type SheetPlace } from '@/infra/sheet-back';
 import { cn } from '@/utils/cn';
 
 export const SHEET_SNAP = 0.3;
@@ -137,20 +137,30 @@ export function SheetGrab({ onDismiss, onLetGo, tall = false, className }: { onD
   );
 }
 
-export function useSheetBack(dismiss: () => void, up = true) {
+export function useSheetPlace(open: boolean): RefObject<SheetPlace> {
+  const mobile = useIsMobile();
+  const place = useRef<SheetPlace>({ nth: 0, turned: false });
+  useLayoutEffect(() => {
+    if (open) place.current = { nth: nextSheet(), turned: false };
+  }, [open]);
+  useLayoutEffect(() => {
+    if (open && !mobile) place.current.turned = true;
+  }, [open, mobile]);
+  return place;
+}
+
+export function useSheetBack(dismiss: () => void, up = true, low = false, held?: RefObject<SheetPlace>) {
   const mobile = useIsMobile();
   const latest = useRef(dismiss);
   useLayoutEffect(() => {
     latest.current = dismiss;
   });
-  const nth = useRef(0);
-  useEffect(() => {
-    if (up) nth.current = nextSheet();
-  }, [up]);
+  const own = useSheetPlace(up);
+  const place = held ?? own;
   useEffect(() => {
     if (!up || !mobile || !window.matchMedia(MOBILE_QUERY).matches) return;
-    return holdBack({ dismiss: () => latest.current(), nth: nth.current });
-  }, [up, mobile]);
+    return holdBack({ dismiss: () => latest.current(), low, ...place.current });
+  }, [up, mobile, low, place]);
 }
 
 export function focusOnOpen(dialog: HTMLDialogElement, selector: string) {

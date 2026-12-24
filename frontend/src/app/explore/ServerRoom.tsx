@@ -116,6 +116,7 @@ import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/sh
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { groupKeysAtom } from '@/infra/atoms/shield-group-atoms';
 import { shouldIgnore } from '@/infra/save-shortcut';
+import type { SheetPlace } from '@/infra/sheet-back';
 import { groupApi } from '@/infra/shield/group-api';
 import { Face } from '@/shared-components/Face';
 import { type DropSink, DropSinkContext, DropTarget, useFileDrop } from '@/shared-components/FileDrop';
@@ -125,7 +126,7 @@ import { groupTitle } from '@/shared-components/group-card';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { BuryWall } from '@/shared-components/bury-wall';
 import { GroupModHost, lineModItems, useCardMod } from '@/shared-components/GroupMod';
-import { PAGE_DIALOG, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, focusOnOpen, useSheetBack } from '@/shared-components/MobileSheet';
+import { PAGE_DIALOG, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, focusOnOpen, useSheetBack, useSheetPlace } from '@/shared-components/MobileSheet';
 import { BAR_BUTTON, when } from '@/shared-components/ChatLine';
 import { ChatImages, ChatMedia, ChatPanel } from '@/shared-components/ChatPanel';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
@@ -628,6 +629,7 @@ export function ServerPage({ server }: { server: string }) {
   const [manageTaken, setManageTaken] = useState(false);
   const [adding, setAdding] = useState<ChannelKind | null>(null);
   const [editing, setEditing] = useState<Channel | null>(null);
+  const channelPlace = useSheetPlace(adding !== null || editing !== null);
   if (!room && (adding || editing)) {
     setAdding(null);
     setEditing(null);
@@ -644,6 +646,7 @@ export function ServerPage({ server }: { server: string }) {
     setDrawer(false);
   };
   const [pinSheet, setPinSheet] = useState(false);
+  const pinPlace = useSheetPlace(pinSheet);
   const membersOpen = useAtomValue(roomMembersOpenAtom);
   const channels = (room?.channels ?? []).filter((item) => !isVoice(item));
   const found = channel === home || channels.some((item) => item.name === channel) || renamed?.from === channel;
@@ -1126,6 +1129,7 @@ export function ServerPage({ server }: { server: string }) {
               server={server}
               channel={channel}
               open={pinSheet}
+              place={pinPlace}
               onOpenChange={setPinSheet}
               canPin={room.perms.channels}
               onUnpin={(id) => togglePin(server, channel, id, false)}
@@ -1151,8 +1155,8 @@ export function ServerPage({ server }: { server: string }) {
         </>
       )}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
-      {adding && <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} onClose={() => setAdding(null)} />}
-      {editing && <ChannelDialog server={server} channels={room.channels ?? []} editing={editing} onClose={() => setEditing(null)} />}
+      {adding && <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} place={channelPlace} onClose={() => setAdding(null)} />}
+      {editing && <ChannelDialog server={server} channels={room.channels ?? []} editing={editing} place={channelPlace} onClose={() => setEditing(null)} />}
       {manageStays && <ManageDialog server={server} channel={channel} room={room} me={me ?? null} onClose={() => setManaging(false)} />}
     </PageFrame>
   );
@@ -1286,12 +1290,14 @@ function ChannelDialog({
   channels,
   kind = 'text',
   editing,
+  place,
   onClose
 }: {
   server: string;
   channels: Channel[];
   kind?: ChannelKind;
   editing?: Channel;
+  place: RefObject<SheetPlace>;
   onClose: () => void;
 }) {
   const navigate = useNavigate();
@@ -1322,7 +1328,7 @@ function ChannelDialog({
   }, []);
 
   const close = () => dialogRef.current?.close();
-  useSheetBack(close);
+  useSheetBack(close, true, false, place);
 
   async function saveEdit(): Promise<boolean> {
     if (!editing || !ok || sending) return false;

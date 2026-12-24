@@ -71,7 +71,7 @@ test('a cut bio opens whole in a stacked panel, a bio that fits is no button', (
   const bio = read('app/profile/PhoneBio.tsx');
   assert.ok(STACK_IDS.includes('profile-bio'));
   assert.match(bio, /useStackedWindow\(root, 'profile-bio'\)/);
-  assert.match(bio, /useSheetBack\(onClose\)/);
+  assert.match(bio, /useSheetBack\(onClose, true, true\)/);
   assert.match(bio, /e\.key !== 'Escape'/);
   assert.match(bio, /onClick=\{onClose\} className="absolute inset-0"/);
   assert.match(bio, /opener\.focus\(\{ preventScroll: true \}\)/);
