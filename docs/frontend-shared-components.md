@@ -261,6 +261,13 @@ one with it). The way on is the link itself, so the browser opens the tab the wa
 `don't ask again` turns the links setting off as it goes through, and the chat tab turns it
 back on.
 
+On a phone it is a bottom sheet: who put the link there, the site's name big, the whole address
+(two lines, then `show all`), and one row with `don't show again` and an arrow that goes. Staying is
+the dimmed page, the grab bar, the back gesture or Escape; `stay` is there for screen readers only.
+The big name comes from `siteName` (`utils/site-name.ts`): a subdomain is split off only for the
+sites in `WHOLE_SITES`, where one owner holds every subdomain. Any other host is shown whole, port
+and punycode included, so a lookalike cannot hide. `test/leave-sheet.js` checks it in a browser.
+
 ## `frontend/src/shared-components/Face.tsx`
 
 `export function Face`: Somebody's picture, or the letter their name makes when they have none. One shape wherever a face goes.
