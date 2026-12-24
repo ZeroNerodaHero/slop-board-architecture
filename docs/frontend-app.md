@@ -382,8 +382,8 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   every tile at least 44px and grows the map when it has to. `DESK`, the default frame, is what the desktop column draws.
   A tile's faint picture is the newest one among that board's thread cards, already loaded for the bulletin; a board with
   none is plain. A thread with a hidden word gives neither the picture nor the words, and until the hidden words are known
-  no thread does. A tap on a tile only changes the strip under the map; the strip's button opens the board. The strip starts
-  on the board with the most threads and never closes; the chosen board is kept for the tab (`kept-board.ts`).
+  no thread does. A tile is a link: one tap opens the board. The site stats under the map take the rest of the screen, their
+  rows sharing the height evenly; on a short screen a row keeps its 30px and the page scrolls.
   A busier board weighs more, and `bigTiles` gives the big number and the title to boards with at least a fifth of the
   busiest one's threads. On the phone a board is never drawn smaller than one with half its threads or fewer, and the
   busiest boards always have room for the big number. When the first layout breaks that, `ranked` evens the drawn areas out
@@ -391,14 +391,12 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   space inside a tile is fixed in px, as the layout counts it, so names stay whole at every text size; a small number
   grows with the text only as far as `countRoom` allows. `StillImage` draws one frame of the
   tile's picture, so an animated one does not move there.
-  The strip is sticky, so it rests under the map when the map fits and stays at the bottom of the screen when it does not.
   New thread counts change the numbers but not the places: `keptTiles` holds the counts the map was laid out with until a
   board is added or removed or the page is opened again. A picture that fails gives way to the next newest of that board
-  (the eight newest are tried), then the strip draws the bury of the thread number. A board whose list failed offers try
-  again in the strip. The tile and the strip each keep their own tries (`picture-tries.ts`): failed pictures are asked for once
-  more when a board is tapped, and at 0, 2, 6 and 15 seconds after the browser is online again or the tab is back in view
+  (the eight newest are tried), then the tile is plain. Each tile keeps its own tries (`picture-tries.ts`): failed pictures are
+  asked for again at 0, 2, 6 and 15 seconds after the browser is online again or the tab is back in view
   (`picture-moments.ts`), then not until the next such moment. A try goes on top of what is drawn, so a drawn picture never goes
-  away for one that fails. The tile, strip and site pictures are asked for once the page starts to come into view (`page-shown.ts`).
+  away for one that fails. The tile and site pictures are asked for once the page starts to come into view (`page-shown.ts`).
   Every other lead picture (`LeadThumb` and `RowThumb`: the catalog, the board list, the thread lists, the board index, the phone board, both bulletins, new posts) is asked for
   again at the same moments after it fails, never oftener (`lost-picture.ts`). One that loaded is left alone, and a video keeps its
   film tile under the new try until the picture is there. `RowThumb` keeps its failed picture in place between tries.
