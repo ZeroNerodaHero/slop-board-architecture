@@ -22,6 +22,7 @@ const KEPT_MS = KEPT_DAYS * 86_400_000;
 export interface KeptEdit {
   by: string;
   at: number;
+  nth: number;
   blocks: AboutBlock[];
   cols: number;
   base: string;
@@ -39,9 +40,10 @@ export interface KeptEdit {
   mark?: string;
 }
 
-export type Pressed = { at: number; typed: Span | null };
-type Writer = { by: string; at: number };
-export type Source = Pick<KeptEdit, 'by' | 'at' | 'source'>;
+export type Pressed = { at: number; nth: number; typed: Span | null };
+type Writer = Pick<KeptEdit, 'by' | 'at' | 'nth'>;
+export type Source = Writer & Pick<KeptEdit, 'source'>;
+export type Seen = Pick<KeptEdit, 'by' | 'nth' | 'mark'>;
 
 export type MadeOn = Pick<KeptEdit, 'base' | 'opened' | 'own' | 'sent' | 'whole' | 'prints'>;
 export type KeptCopy = KeptEdit & { key: string; dated: boolean; timed: boolean; lost: boolean };
@@ -65,9 +67,13 @@ const keyOf = (id: string) => `${PREFIX}${id}:${VERSION}`;
 
 const inTab = new Map<string, { text: string; left: string | null }>();
 
-const timeIn = (text: string): number => {
+const isMs = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+const nthOf = (raw: Raw, at = Number(raw.at) || 0): number => (Number.isSafeInteger(raw.nth) ? (raw.nth as number) : at);
+
+const nthIn = (text: string): number => {
   try {
-    return Number((JSON.parse(text) as Raw | null)?.at) || 0;
+    return nthOf((JSON.parse(text) as Raw | null) ?? {});
   } catch {
     return 0;
   }
@@ -85,7 +91,7 @@ function textIn(key: string): string | null {
   const stored = onDevice(key);
   const here = inTab.get(key);
   if (!here) return stored;
-  if (stored === null || stored === here.left || timeIn(stored) < timeIn(here.text)) return here.text;
+  if (stored === null || stored === here.left || nthIn(stored) < nthIn(here.text)) return here.text;
   inTab.delete(key);
   return stored;
 }
@@ -203,8 +209,6 @@ function atOf(key: string, raw: Raw | null): number {
   return at;
 }
 
-const isMs = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-
 const spanOf = (raw: unknown): Span | null => (isRaw(raw) && isMs(raw.first) && (raw.last === null || isMs(raw.last)) ? { first: raw.first, last: raw.last } : null);
 
 const isOwn = (raw: unknown): raw is Record<string, number> => isRaw(raw) && Object.values(raw).every((n) => Number.isSafeInteger(n));
@@ -235,9 +239,9 @@ export const mostOf = (...all: Record<string, number>[]): Record<string, number>
   return most;
 };
 
-export function sentBefore(id: string, at: number, own: Record<string, number>): Record<string, number> {
+export function sentBefore(id: string, nth: number, own: Record<string, number>): Record<string, number> {
   const others = sentTimes(id).filter(([desk, n]) => n > (own[desk] ?? 0));
-  return others.some(([, , typed]) => typed > at) ? own : mostOf(own, ...others.map(([desk, n]) => ({ [desk]: n })));
+  return others.some(([, , typed]) => typed > nth) ? own : mostOf(own, ...others.map(([desk, n]) => ({ [desk]: n })));
 }
 
 export function noteSent(id: string, desk: string, n: number, typed: number): void {
@@ -248,20 +252,21 @@ export function noteSent(id: string, desk: string, n: number, typed: number): vo
   } catch {}
 }
 
-export function notePress(id: string, desk: string, at: number): void {
+export function notePress(id: string, desk: string, nth: number): void {
   try {
     const raw = rawIn(SENT_PREFIX + id);
     const times = sentTimes(id);
     const last = times.findLastIndex(([key]) => key === desk);
-    if (raw && last >= 0) localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ ...raw, times: times.map((row, i) => (i === last ? [desk, row[1], Math.max(row[2], at)] : row)) }));
+    if (raw && last >= 0) localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ ...raw, times: times.map((row, i) => (i === last ? [desk, row[1], Math.max(row[2], nth)] : row)) }));
   } catch {}
 }
 
-export function afterKept(id: string): number {
+export function nextNth(id: string): number {
   const now = Date.now();
   try {
-    const typed = rawIn(keyOf(id))?.at;
-    return typeof typed === 'number' ? Math.max(now, typed + 1) : now;
+    const copies = keptKeys().filter((key) => isOf(key, id)).map((key) => rawIn(key) ?? {});
+    const kept = copies.flatMap((raw) => [nthOf(raw), isRaw(raw.pressed) ? nthOf(raw.pressed) : 0]);
+    return Math.max(now, ...[...kept, ...sentTimes(id).map(([, , typed]) => typed)].map((nth) => nth + 1));
   } catch {
     return now;
   }
@@ -288,28 +293,28 @@ function editIn(key: string): KeptCopy | null {
   if (!made || !blocks || typeof raw.by !== 'string' || typeof raw.cols !== 'number' || Date.now() - at >= KEPT_MS) return null;
   const newForm = key.startsWith(PREFIX) && key.endsWith(`:${VERSION}`) && raw.typed !== undefined;
   const mark = !isMs(raw.at) || newForm ? undefined : hashed(JSON.stringify([raw.by, raw.at, raw.cols, raw.blocks]));
-  const pressed = isRaw(raw.pressed) && isMs(raw.pressed.at) ? { at: raw.pressed.at, typed: spanOf(raw.pressed.typed) } : undefined;
+  const pressed = isRaw(raw.pressed) && isMs(raw.pressed.at) ? { at: raw.pressed.at, nth: nthOf(raw.pressed), typed: spanOf(raw.pressed.typed) } : undefined;
   const past = words(raw.past) ? raw.past : undefined;
-  return { key, mark, past, pressed, lost: key.startsWith(PREFIX) && key.endsWith(LOST), dated: isTime(raw.at), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, blocks, cols: raw.cols, reset: raw.reset === true, unsure: raw.unsure === true, ...made };
+  return { key, mark, past, pressed, lost: key.startsWith(PREFIX) && key.endsWith(LOST), dated: Number.isSafeInteger(raw.nth) || isTime(raw.at), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, nth: nthOf(raw, at), blocks, cols: raw.cols, reset: raw.reset === true, unsure: raw.unsure === true, ...made };
 }
 
 export function keptOf(id: string, name: string): KeptCopy[] {
   const rank = (key: string) => [`${OLDER_PREFIX}${id}:${name}`, `${OLDER_PREFIX}${id}:`, keyOf(id)].indexOf(key);
-  const known = (edit: KeptCopy) => (edit.key === keyOf(id) && edit.dated ? { ...edit, own: sentBefore(id, edit.at, edit.own) } : edit);
+  const known = (edit: KeptCopy) => (edit.key === keyOf(id) && edit.dated ? { ...edit, own: sentBefore(id, edit.nth, edit.own) } : edit);
   try {
     const all = keptKeys().filter((key) => isOf(key, id));
     return all
       .map(editIn)
       .filter((edit) => edit !== null)
       .map(known)
-      .sort((a, b) => b.at - a.at || rank(b.key) - rank(a.key));
+      .sort((a, b) => b.nth - a.nth || rank(b.key) - rank(a.key));
   } catch {
     return [];
   }
 }
 
-export function lyingBeside(id: string, but: Writer[] = []): string[] {
-  return keptOf(id, '').filter((edit) => !but.some((one) => one.by === edit.by && one.at === edit.at)).flatMap(({ mark, past }) => [past ?? [], mark ?? []].flat());
+export function lyingBeside(id: string, but: Seen[] = []): string[] {
+  return keptOf(id, '').filter((edit) => !but.some((one) => one.by === edit.by && one.nth === edit.nth)).flatMap(({ mark, past }) => [past ?? [], mark ?? []].flat());
 }
 
 export function savedPast(id: string): string[] {
@@ -336,9 +341,9 @@ export function readKept(id: string): KeptEdit | null {
   }
 }
 
-const sourceOf = (raw: unknown): Writer | undefined => (isRaw(raw) && typeof raw.by === 'string' && isMs(raw.at) ? { by: raw.by, at: raw.at } : undefined);
+const sourceOf = (raw: unknown): Writer | undefined => (isRaw(raw) && typeof raw.by === 'string' && isMs(raw.at) ? { by: raw.by, at: raw.at, nth: nthOf(raw) } : undefined);
 
-const cameFrom = (old: Writer, from?: Source) => (old.by === from?.by && old.at <= from.at) || (old.by === from?.source?.by && old.at === from.source.at);
+const cameFrom = (old: Writer, from?: Source) => (old.by === from?.by && old.nth <= from.nth) || (old.by === from?.source?.by && old.nth === from.source.nth);
 
 export function dropKept(id: string, by: string, from?: Source): void {
   try {
@@ -346,8 +351,8 @@ export function dropKept(id: string, by: string, from?: Source): void {
   } catch {}
 }
 
-export function dropSeen(id: string, seen: Writer[]): void {
-  dropCopies(keptOf(id, '').filter((edit) => seen.some((one) => one.by === edit.by && one.at === edit.at)));
+export function dropSeen(id: string, seen: Seen[]): void {
+  dropCopies(keptOf(id, '').filter((edit) => seen.some((one) => one.by === edit.by && one.nth === edit.nth)));
 }
 
 export function unprint({ key }: KeptCopy): void {
@@ -375,13 +380,13 @@ export function dropCopies(copies: KeptCopy[]): void {
 }
 
 export function writeKept(id: string, edit: KeptEdit, from?: Source, asks = false): boolean {
-  const same = from?.at === edit.at;
+  const same = from?.nth === edit.nth;
   const slot = editIn(keyOf(id));
-  const still = same || (slot?.by === edit.by && slot.at === edit.at);
-  const source = same ? (from.source ?? { by: from.by, at: from.at }) : undefined;
+  const still = same || (slot?.by === edit.by && slot.nth === edit.nth);
+  const source = same ? (from.source ?? { by: from.by, at: from.at, nth: from.nth }) : undefined;
   const text = JSON.stringify({ v: VERSION, out: loggedOut(), ...edit, source });
   const stored = put(keyOf(id), text, still);
-  const over = (old: KeptCopy) => old.key !== keyOf(id) && old.at <= edit.at && (cameFrom(old, from) ? stored || !still : !asks && old.base.startsWith('p:'));
+  const over = (old: KeptCopy) => old.key !== keyOf(id) && old.nth <= edit.nth && (cameFrom(old, from) ? stored || !still : !asks && old.base.startsWith('p:'));
   dropCopies(keptOf(id, '').filter(over));
   return stored || put(keyOf(id), text, still);
 }
