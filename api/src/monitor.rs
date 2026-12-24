@@ -18,7 +18,7 @@ use tokio::task::JoinSet;
 
 use crate::agent::{round, ApiHealth, ApiRun, Container, Link, Sample};
 use crate::github_gate::GitHubGate;
-use crate::monitor_events::Event;
+use crate::monitor_events::{Event, Restart, Step};
 use crate::monitor_gate::Gate;
 use crate::monitor_starts::{clock_step, Starts};
 use crate::timings;
@@ -687,22 +687,66 @@ fn clock_moved(states: &mut [TargetState], by: TimeDelta) {
     }
 }
 
-fn apply_answer(t: &mut TargetState, p: Probe, now: DateTime<Utc>, lag: TimeDelta, down_after: u32) -> Vec<String> {
+fn api_steps(store: &Store, cfg: &Config, t: &Target) -> Vec<Step> {
+    let of = |s: &TargetState| crate::monitor_events::steps(&s.events, "api");
+    if t.fleet {
+        return store.targets.iter().filter(|s| s.name == t.name).flat_map(of).filter(|s| s.first_instance).collect();
+    }
+    if cfg.targets.first().is_none_or(|first| first.name != t.name) {
+        return vec![];
+    }
+    let mut all: Vec<Step> = store.targets.iter().flat_map(of).collect();
+    all.sort_by_key(|s| s.span);
+    all
+}
+
+type Roll = (String, DateTime<Utc>, String);
+
+fn last_rolls(store: &Store) -> Vec<Roll> {
+    let all: Vec<Roll> = store.targets.iter().flat_map(|t| t.events.iter().filter(|e| e.kind == "roll").map(|e| (t.name.clone(), e.at, e.text.clone()))).collect();
+    let newest = all.iter().map(|(_, at, _)| *at).max();
+    all.into_iter().filter(|(_, at, _)| Some(*at) == newest).collect()
+}
+
+fn new_rolls(rolls: &Value, seen: &mut Option<i64>, told: &mut Vec<Roll>, cfg: &Config, targets: &[Target]) -> Vec<Roll> {
+    let first_read = seen.is_none();
+    let newest = roll_events(rolls, *seen).1;
+    let since = seen.or(newest).map(|at| at - 1);
+    let named = roll_events(rolls, since).0.into_iter().filter_map(|(machine, at, text)| Some((target_of_machine(cfg, targets, &machine)?, at, text)));
+    let events: Vec<Roll> = named.filter(|roll| !told.contains(roll)).collect();
+    told.extend(events.iter().cloned());
+    told.retain(|(_, at, _)| Some(at.timestamp()) == newest);
+    *seen = newest;
+    if first_read { vec![] } else { events }
+}
+
+fn note_rolls(store: &mut Store, cfg: &Config, targets: &[Target], events: Vec<Roll>) {
+    let Some(since) = events.iter().map(|(_, at, _)| *at).min() else { return };
+    for (name, at, text) in events {
+        if let Some(t) = store.targets.iter_mut().find(|t| t.name == name) {
+            push_event(t, at, "roll", text);
+        }
+    }
+    for t in targets {
+        let steps = api_steps(store, cfg, t);
+        if let Some(s) = store.targets.iter_mut().find(|s| s.name == t.name) {
+            crate::monitor_events::rolled(&mut s.events, since, &steps);
+        }
+    }
+}
+
+fn apply_answer(t: &mut TargetState, p: Probe, now: DateTime<Utc>, lag: TimeDelta, down_after: u32, api_steps: &[Step]) -> Vec<String> {
     let mut restarts = vec![];
     let mut builds = vec![];
     if let Some(body) = p.body.as_ref() {
         for (starts, up, build, what) in [(&mut t.api_starts, "up_secs", "build", "api"), (&mut t.agent_starts, "agent_up_secs", "agent_build", "agent")] {
             let Some(up) = body.get(up).and_then(Value::as_u64) else { continue };
             let news = starts.hear(up, body.get(build).and_then(Value::as_str), now, lag);
-            restarts.extend(news.restarted_after.map(|up| format!("{what} restarted (had been up {})", human(up))));
+            restarts.extend(news.restarted_after.zip(news.began).map(|(up, began)| Restart { service: what, began, text: format!("{what} restarted (had been up {})", human(up)) }));
             builds.extend(news.build.map(|(a, b)| format!("{what} build {a} → {b}")));
         }
     }
-    for (kind, texts) in [("restart", restarts), ("build", builds)] {
-        for text in texts {
-            push_event(t, now, kind, text);
-        }
-    }
+    crate::monitor_events::polled(&mut t.events, now, restarts, builds, api_steps);
     let who = t.name.clone();
     apply_as(t, &who, p, now, down_after)
 }
@@ -1286,7 +1330,8 @@ fn target_of_machine(cfg: &Config, targets: &[Target], machine: &str) -> Option<
 
 async fn rolls_loop(app: App) {
     let (Some(url), Some(token)) = (app.cfg.targets_url.as_deref().and_then(rolls_url), app.cfg.targets_token.clone()) else { return };
-    let mut seen: Option<i64> = None;
+    let mut told = last_rolls(&*app.store.lock().await);
+    let mut seen = told.first().map(|(_, at, _)| at.timestamp());
     let mut failing = false;
     loop {
         let got = fetch_fleet(&app.fleet_http, &url, &token).await.and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string()));
@@ -1296,18 +1341,11 @@ async fn rolls_loop(app: App) {
                     log::info!("{url} answers again, roll progress is back on the machine cards");
                 }
                 failing = false;
-                let (events, newest) = roll_events(&v, seen);
-                seen = newest;
+                let events = new_rolls(&v, &mut seen, &mut told, &app.cfg, &app.targets());
                 if !events.is_empty() {
                     let _round = app.round.lock().await;
                     let targets = app.targets();
-                    let mut store = app.store.lock().await;
-                    for (machine, at, text) in events {
-                        let Some(name) = target_of_machine(&app.cfg, &targets, &machine) else { continue };
-                        if let Some(t) = store.targets.iter_mut().find(|t| t.name == name) {
-                            push_event(t, at, "roll", text);
-                        }
-                    }
+                    note_rolls(&mut *app.store.lock().await, &app.cfg, &targets, events);
                 }
                 let busy = v.get("active").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
                 *app.rolls.write().unwrap_or_else(|e| e.into_inner()) = v;
@@ -1436,6 +1474,7 @@ async fn check_loop(app: App) {
                     alerts.extend(apply_as(&mut store.probes[i - probes], &format!("{} probe", t.name), p, now, app.cfg.down_after));
                     continue;
                 }
+                let steps = api_steps(&store, &app.cfg, &targets[i]);
                 let Some(t) = store.targets.iter_mut().find(|s| s.name == targets[i].name) else { continue };
                 if t.status == Status::Off {
                     continue;
@@ -1446,7 +1485,7 @@ async fn check_loop(app: App) {
                 if p.ok {
                     t.health_path = path.map(str::to_owned);
                 }
-                alerts.extend(apply_answer(t, p, now, TimeDelta::from_std(lag).unwrap_or_default(), app.cfg.down_after));
+                alerts.extend(apply_answer(t, p, now, TimeDelta::from_std(lag).unwrap_or_default(), app.cfg.down_after, &steps));
             }
             for t in store.targets.iter_mut() {
                 let answer = stored.get(&t.name).copied();
@@ -4543,7 +4582,7 @@ mod tests {
     }
     fn apply(t: &mut TargetState, p: Probe, now: DateTime<Utc>, down_after: u32) -> Vec<String> {
         let lag = TimeDelta::milliseconds(p.latency_ms as i64);
-        apply_answer(t, p, now, lag, down_after)
+        apply_answer(t, p, now, lag, down_after, &[])
     }
 
     #[test]
@@ -4801,6 +4840,147 @@ mod tests {
         let of = |kind: &str| page.iter().filter(|e| e["kind"] == kind).count();
         assert_eq!((page.len(), of("down"), of("up")), (30, 1, 2));
         assert!(page.windows(2).all(|w| w[0]["at"].as_str() >= w[1]["at"].as_str()));
+    }
+
+    struct Site {
+        app: App,
+        store: Store,
+        targets: Vec<Target>,
+        seen: Option<i64>,
+        told: Vec<Roll>,
+        rolls: Vec<Value>,
+        starts: [(i64, &'static str); 3],
+        crashes: Vec<i64>,
+    }
+
+    impl Site {
+        fn new() -> Site {
+            let app = gated(Gate::new());
+            let node = Target { name: "pc1".into(), url: "http://127.0.0.1:9".into(), token: None, off: false, fleet: true };
+            let targets = vec![app.cfg.targets[0].clone(), node];
+            let rolls = vec![json!({ "at": at(-5000).timestamp(), "machine": "pc1", "service": "api", "i": 3, "k": 3, "n": 3, "phase": "done" })];
+            let mut site = Site { store: reconcile(Store::default(), &targets, &[]), app, targets, seen: Some(at(-6000).timestamp()), told: vec![], rolls, starts: [(-9000, "a"), (-8980, "a"), (-8960, "a")], crashes: vec![] };
+            site.read_rolls();
+            site
+        }
+
+        fn stats_restarts(&mut self) {
+            self.store = serde_json::from_value(serde_json::to_value(&self.store).unwrap()).unwrap();
+            self.told = last_rolls(&self.store);
+            self.seen = self.told.first().map(|(_, at, _)| at.timestamp());
+        }
+
+        fn read_rolls(&mut self) {
+            let events = new_rolls(&json!({ "recent": self.rolls }), &mut self.seen, &mut self.told, &self.app.cfg, &self.targets);
+            note_rolls(&mut self.store, &self.app.cfg, &self.targets, events);
+        }
+
+        fn poll(&mut self, now: i64, reached: usize) {
+            for (t, i) in [(0, reached), (1, 0)] {
+                let (start, build) = self.starts[i];
+                if start > now {
+                    continue;
+                }
+                let steps = api_steps(&self.store, &self.app.cfg, &self.targets[t]);
+                apply_answer(&mut self.store.targets[t], ok((now - start) as u64, build), at(now), TimeDelta::milliseconds(10), 3, &steps);
+            }
+        }
+
+        fn run(&mut self, seed: u64, promotes: &[(i64, &'static str)], crashes: &[(i64, usize)], stats_restarts: &[i64]) {
+            let mut pick = picks(seed);
+            for now in 0..1500i64 {
+                for (start, build) in promotes {
+                    for i in 0..3 {
+                        let step = start + i as i64 * 20;
+                        let phase = [(0, "restarting"), (14, "done")].into_iter().find(|(after, _)| step + after == now);
+                        if let Some((_, phase)) = phase {
+                            self.rolls.push(json!({ "at": at(now).timestamp(), "machine": "pc1", "service": "api", "i": i + 1, "k": i + 1, "n": 3, "phase": phase }));
+                        }
+                        if step + 7 == now {
+                            self.starts[i] = (now, build);
+                        }
+                    }
+                }
+                for (_, i) in crashes.iter().filter(|(t, _)| *t == now) {
+                    self.starts[*i].0 = now;
+                    self.crashes.push(now);
+                }
+                if stats_restarts.contains(&now) {
+                    self.stats_restarts();
+                }
+                let busy = promotes.iter().any(|(start, _)| (*start..start + 60).contains(&now));
+                if now % 30 == 3 || (busy && now % 5 == 3 && self.seen >= Some(at(now - 25).timestamp())) {
+                    self.read_rolls();
+                }
+                if now % 15 == 0 {
+                    self.poll(now, pick());
+                }
+            }
+        }
+
+        fn told(&self, t: usize) -> Vec<(bool, bool)> {
+            let events = serde_json::to_value(&self.store.targets[t].events).unwrap();
+            let time = |v: &Value| v.as_str().unwrap().parse::<DateTime<Utc>>().unwrap();
+            let crashed = |e: &Value| self.crashes.iter().any(|c| time(&e["began"][0]) <= at(*c) && at(*c) <= time(&e["began"][1]));
+            events.as_array().unwrap().iter().filter(|e| e["kind"] == "restart").map(|e| (crashed(e), e["unplanned"] == true)).collect()
+        }
+    }
+
+    #[test]
+    fn promotes_close_together_hide_no_crash_and_are_no_crash() {
+        let mut heard = [0; 2];
+        for seed in 1..4 {
+            for apart in [75i64, 113, 290, 330] {
+                for builds in [["a", "a"], ["b", "b"], ["a", "b"], ["b", "c"]] {
+                    let promotes = [(100, builds[0]), (100 + apart, builds[1])];
+                    let end = 100 + apart + 60;
+                    for crash in [None, Some(end - 23), Some(end - 4), Some(end + 1), Some(end + 90), Some(end + 270), Some(162), Some(98)] {
+                        for stats in [vec![], vec![112, 100 + apart + 26]] {
+                            let mut site = Site::new();
+                            let crashes: Vec<(i64, usize)> = crash.map(|t| (t, 0)).into_iter().collect();
+                            site.run(seed, &promotes, &crashes, &stats);
+                            for t in [0, 1] {
+                                let told = site.told(t);
+                                assert!(told.iter().all(|(crashed, unplanned)| crashed == unplanned), "seed {seed}, {apart} s apart, builds {builds:?}, crash {crash:?}, stats {stats:?}, target {t}: {told:?}");
+                                heard[t] += told.iter().filter(|(crashed, _)| *crashed).count();
+                                assert!(t == 0 || told.len() >= 2, "{told:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(heard.iter().all(|n| *n > 200), "{heard:?}");
+    }
+
+    #[test]
+    fn a_roll_step_of_the_second_already_read_is_told_once() {
+        let mut site = Site::new();
+        let step = |service: &str| json!({ "at": at(100).timestamp(), "machine": "pc1", "service": service, "i": 1, "k": 1, "n": 3, "phase": "restarting" });
+        for (service, lines) in [("chat", 1), ("events", 2), ("api", 3)] {
+            site.rolls.push(step(service));
+            for _ in 0..3 {
+                site.read_rolls();
+                site.stats_restarts();
+            }
+            assert_eq!(texts(&site.store.targets[1], "roll").iter().filter(|text| text.contains(" restarting ")).count(), lines, "{service}");
+        }
+        site.store.targets[1].events.retain(|e| e.kind != "roll");
+        site.read_rolls();
+        assert!(texts(&site.store.targets[1], "roll").is_empty(), "a line the list dropped does not come back");
+        site.seen = None;
+        site.told = vec![];
+        site.read_rolls();
+        site.read_rolls();
+        assert!(texts(&site.store.targets[1], "roll").is_empty(), "the first read only learns");
+    }
+
+    #[test]
+    fn a_crash_is_told_also_without_roll_steps_of_that_machine() {
+        let mut site = Site::new();
+        site.run(3, &[], &[(400, 0), (700, 0), (1000, 0)], &[]);
+        assert_eq!(site.told(1), vec![(true, true); 3]);
+        assert!(site.told(0).iter().all(|told| *told == (true, true)));
     }
 
     #[test]
