@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { boardOfPage, boardTrailFor, phoneBackLabel } from '../src/infra/back-trail.ts'
+import { boardOfPage, boardTrailFor, leadsToBoard, phoneBackLabel } from '../src/infra/back-trail.ts'
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 const at = (pathname: string, key: string) => ({ pathname, search: '', hash: '', state: null, key })
@@ -44,17 +44,35 @@ test('on a phone only the board bar has new thread', () => {
   assert.match(stage, /phoneBar=\{open \? <PhoneThreadBar [^>]*\/> : <PhoneBoardBar /)
 })
 
-test('a phone board has one header row: back and its name are one control', () => {
-  const board = read('app/board/phone-board.tsx')
-  const bar = board.slice(board.indexOf('export function PhoneBoardBar'), board.indexOf('function RowBones'))
+test('a phone board and its threads share one header row: back and the board name are one control', () => {
+  const bar = read('shared-components/PhoneBar.tsx')
   const link = bar.slice(bar.indexOf('<Link'), bar.indexOf('</Link>'))
   assert.match(bar, /relative flex h-14 /)
+  assert.equal(bar.match(/<Link/g)?.length, 1)
   assert.match(link, /id="phone-back"/)
-  assert.match(link, /<h1 id="board-title" className="truncate /)
-  assert.match(link, /threadCount\(board, archive\)/)
-  assert.match(bar, /h-9 shrink-0 [^"]*after:-inset-y-\[5px\]/)
+  assert.match(link, /<Name id=\{titleId\} className="block truncate /)
+  assert.match(link, /\{note\}/)
   assert.match(bar, /id="phone-board-rule"/)
-  assert.equal(board.match(/<h1/g)?.length, 1)
+  const board = read('app/board/phone-board.tsx')
+  assert.match(board, /titleId="board-title"\s+note=\{board \? threadCount\(board, archive\) : undefined\}/)
+  assert.match(board, /h-9 shrink-0 [^"]*after:-inset-y-\[5px\]/)
+  const thread = read('app/board/phone-thread.tsx')
+  const head = thread.slice(thread.indexOf('export function PhoneThreadBar'), thread.indexOf('export function PhoneThreadHead'))
+  assert.equal(head.match(/<PhoneBar /g)?.length, 1)
+  assert.doesNotMatch(head, /Link/)
+  assert.match(head, /id="phone-thread-meta" className="shrink-0 /)
+})
+
+test('a phone thread steps back only to its own board or archive', () => {
+  assert.equal(leadsToBoard('/board/tech?list=a', 'tech'), true)
+  assert.equal(leadsToBoard('/board/tech/archive', 'tech'), true)
+  assert.equal(leadsToBoard('/board/ai', 'tech'), false)
+  assert.equal(leadsToBoard('/', 'tech'), false)
+  assert.equal(leadsToBoard('/profile/ann', 'tech'), false)
+})
+
+test('a board that takes the place of a thread keeps the page the thread came from', () => {
+  assert.deepEqual(boardTrailFor(at('/board/tech/hi', 'a'), at('/board/tech', 'b'), 'REPLACE', () => ({ origin: '/', depth: 2 })), { origin: '/', depth: 2 })
 })
 
 test('an anonymous post on a phone never draws a face', () => {

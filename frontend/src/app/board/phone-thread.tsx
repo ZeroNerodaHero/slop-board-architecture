@@ -18,7 +18,7 @@ import { Face } from '@/shared-components/Face'
 import { MediaBox } from '@/shared-components/MediaBox'
 import { useOpenMedia } from '@/shared-components/media-context'
 import { OAuthMark } from '@/shared-components/OAuthMark'
-import { PhoneBar, PhoneBoardLink } from '@/shared-components/PhoneBar'
+import { PhoneBar } from '@/shared-components/PhoneBar'
 import { ProfileLink } from '@/shared-components/ProfileLink'
 import { cn } from '@/utils/cn'
 import { shortCount } from '@/utils/count'
@@ -26,16 +26,13 @@ import { shortCount } from '@/utils/count'
 const TALL = "relative after:absolute after:inset-x-0 after:-bottom-2 after:-top-1.5 after:content-['']"
 const NAME = 'inline-flex h-[30px] min-w-11 items-center gap-1 font-code text-[11px] font-semibold text-primaryBlue'
 
-export function PhoneThreadBar({ board, slug, card }: { board: Board | null; slug: string; card: ThreadCard | null }) {
+export function PhoneThreadBar({ board, card }: { board: Board | null; card: ThreadCard | null }) {
   const back = usePhoneBack()
-  const home = `/board/${slug}`
   return (
-    <PhoneBar back={back}>
-      {board && <PhoneBoardLink to={home} name={`/${board.slug}/`} color={boardColor(board.hue)} onClick={back.to === home ? back.onClick : undefined} />}
+    <PhoneBar back={back} name={board && `/${board.slug}/`} color={board ? boardColor(board.hue) : undefined}>
       {card && (
-        <span id="phone-thread-meta" className="ml-auto shrink-0 font-code text-[10.5px] tabular-nums text-textTertiary">
-          {`${shortCount(card.replies)} re`}
-          <span className="max-[359px]:hidden">{` · ${shortCount(card.views)} ${card.views === 1 ? 'view' : 'views'}`}</span>
+        <span id="phone-thread-meta" className="shrink-0 font-code text-[10.5px] tabular-nums text-textTertiary">
+          {`${shortCount(card.replies)} re · ${shortCount(card.views)} ${card.views === 1 ? 'view' : 'views'}`}
         </span>
       )}
     </PhoneBar>

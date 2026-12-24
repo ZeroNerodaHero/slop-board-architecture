@@ -96,12 +96,12 @@ export function BoardStage() {
     </>
   )
   if (mobile) {
-    const card = active.cards.find((item) => item.slug === thread) ?? null
+    const card = [...active.cards, ...archived.cards].find((item) => item.slug === thread) ?? null
     return withComposer(
       <PageFrame
         fit
         titleId={titleId}
-        phoneBar={open ? <PhoneThreadBar board={board} slug={slug} card={card} /> : <PhoneBoardBar key={slug} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
+        phoneBar={open ? <PhoneThreadBar board={board} card={card} /> : <PhoneBoardBar key={slug} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
       >
         <div className={PHONE_STAGE}>
           {open && board ? (
