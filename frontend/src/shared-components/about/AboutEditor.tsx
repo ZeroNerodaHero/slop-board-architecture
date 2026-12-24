@@ -521,7 +521,6 @@ export function AboutEditor({
     if (to === from) return;
     letGo();
     switches.current += 1;
-    mine.current.clear();
     record(`density:${switches.current}`);
     apply(regridded(latest.current, from, to), to);
     if (sel) reveal.current = sel;

@@ -8,10 +8,12 @@ const { onFontArrives } = await import('../src/infra/font-arrivals.ts');
 const settle = () => new Promise((done) => setImmediate(done));
 const face = () => {
   let arrive = () => undefined as void;
-  const loaded = new Promise<void>((done) => {
+  let fail: (why: Error) => void = () => undefined;
+  const loaded = new Promise<void>((done, failed) => {
     arrive = done;
+    fail = failed;
   });
-  return { status: 'loading', loaded, arrive };
+  return { status: 'loading', loaded, arrive, fail };
 };
 
 test('a late font reaches every open editor once and no closed one', async () => {
@@ -81,4 +83,25 @@ test('a closed editor leaves memory although its fonts never arrive', async () =
   await settle();
   clean();
   assert.equal(editors.filter((editor) => editor.deref()).length, 0, 'closed editors stay in memory until the tab is reloaded');
+});
+
+test('a font that fails to load is no uncaught error, and the next font is still told', async () => {
+  const [lost, late] = [face(), face()];
+  Object.assign(globalThis, { document: { fonts: [lost, late] } });
+  const uncaught: unknown[] = [];
+  const listen = (reason: unknown) => void uncaught.push(reason);
+  process.on('unhandledRejection', listen);
+  const heard: string[] = [];
+  const close = onFontArrives(() => heard.push('told'));
+  lost.fail(new Error('A network error occurred.'));
+  await settle();
+  await settle();
+  const early = heard.length;
+  late.arrive();
+  await settle();
+  close();
+  process.off('unhandledRejection', listen);
+  assert.deepEqual(uncaught, []);
+  assert.equal(early, 0);
+  assert.deepEqual(heard, ['told']);
 });
