@@ -75,7 +75,7 @@ import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
 import { backTo, type LineSpot, lineSpotIn, type Place, placeIn, showLineSpot } from '@/infra/keep-place';
-import { forgetScroll, keepFocus, userScrolling, watchScrollIntent } from '@/infra/keyboard';
+import { forgetScroll, keepFocus, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf } from '@/infra/rt/wire';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
@@ -682,6 +682,8 @@ const ChatLog = memo(function ChatLog({
   const unhook = useRef<(() => void) | null>(null);
   const aim = useRef<string | null>(null);
   const aimTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const listAims = useRef(false);
+  const hand = useRef(false);
   const landing = useRef(back ? -1 : 0);
   const unplace = useRef<(() => void) | null>(null);
   const cameDown = useRef(false);
@@ -819,6 +821,17 @@ const ChatLog = memo(function ChatLog({
     };
   }, [touch, repin, settle]);
 
+  const letGo = useCallback(() => {
+    hand.current = true;
+    aim.current = null;
+    const el = scroller.current;
+    if (!el || !listAims.current) return;
+    listAims.current = false;
+    el.scrollTo = () => void el.dispatchEvent(Object.assign(new Event('scroll'), { suppressFlushSync: true }));
+    vref.current?.scrollToIndex({ index: 0, align: 'start', offset: el.scrollTop, behavior: 'smooth' });
+    Reflect.deleteProperty(el, 'scrollTo');
+  }, []);
+
   const setScroller = useCallback(
     (el: HTMLElement | null) => {
       scroller.current = el;
@@ -873,11 +886,15 @@ const ChatLog = memo(function ChatLog({
       el.addEventListener('touchstart', grab, { passive: true });
       el.addEventListener('pointerdown', grab);
       el.addEventListener('scroll', hold, { passive: true });
+      for (const type of HANDS) el.addEventListener(type, letGo, { passive: true });
+      for (const type of TYPING) window.addEventListener(type, letGo, true);
       const unwatch = watchScrollIntent(el, () => following.current);
       if (landing.current < 0 && back) goBackTo(back.spot, true);
       unhook.current = () => {
         unwatch();
         el.removeEventListener('scroll', hold);
+        for (const type of HANDS) el.removeEventListener(type, letGo);
+        for (const type of TYPING) window.removeEventListener(type, letGo, true);
         cancelAnimationFrame(holdFrame);
         el.removeEventListener('wheel', grab);
         el.removeEventListener('wheel', unstall);
@@ -885,14 +902,16 @@ const ChatLog = memo(function ChatLog({
         el.removeEventListener('pointerdown', grab);
       };
     },
-    [repin, settle, stopGlide, room, goBackTo, noteSpot, back]
+    [repin, settle, stopGlide, room, goBackTo, noteSpot, letGo, back]
   );
 
   const scrollerRef = useCallback((el: HTMLElement | Window | null) => setScroller(el instanceof HTMLElement ? el : null), [setScroller]);
 
   const aimAgain = useCallback((id: string) => {
     const index = shown.current.findIndex((l) => l.id === id);
-    if (index >= 0) vref.current?.scrollToIndex({ index, align: 'center' });
+    if (index < 0) return;
+    listAims.current = true;
+    vref.current?.scrollToIndex({ index, align: 'center' });
   }, []);
 
   const aimAt = useCallback(
@@ -920,36 +939,28 @@ const ChatLog = memo(function ChatLog({
       cameDown.current = false;
       const start = performance.now();
       let found = false;
-      let hand = false;
       let calm = 0;
       let rested = start;
       let was: number | null = null;
-      const list = scroller.current;
-      const grab = () => {
-        hand = true;
-      };
-      for (const type of HANDS) list?.addEventListener(type, grab, { passive: true });
-      for (const type of TYPING) window.addEventListener(type, grab, true);
-      unplace.current = () => {
-        for (const type of HANDS) list?.removeEventListener(type, grab);
-        for (const type of TYPING) window.removeEventListener(type, grab, true);
-      };
+      hand.current = false;
       const look = () => {
         const el = scroller.current;
         const row = el && rowAim(el, id);
+        const held = !!el && pressing(el);
+        if (held && row?.seen) letGo();
         const now = performance.now();
         const late = now - start >= AIM_MS;
         const still = row && was !== null ? Math.abs(row.off - was) < 1 : !row && was === null;
         calm = still ? calm + 1 : 0;
         if (!still) rested = now;
         was = row ? row.off : null;
-        if (!found && (row || late || !el)) {
+        if (!found && (row || late || hand.current || !el)) {
           found = true;
-          const near = !el || (row?.gap ?? el.scrollHeight - el.scrollTop - el.clientHeight) <= FOLLOW_PX;
+          const near = !el || (row && !hand.current ? row.gap : el.scrollHeight - el.scrollTop - el.clientHeight) <= FOLLOW_PX;
           landing.current = 0;
           if (near) {
             aim.current = null;
-            if (el) forgetScroll(el);
+            if (el && !hand.current) forgetScroll(el);
           }
           following.current = near;
           if (near) room.keepSpot(null);
@@ -958,19 +969,19 @@ const ChatLog = memo(function ChatLog({
           if (near) {
             stopLanding();
             const check = setTimeout(() => {
-              if (el && !rowAim(el, id)?.seen) repin();
+              if (el && !hand.current && !rowAim(el, id)?.seen) repin();
             }, REST_MS);
             unplace.current = () => clearTimeout(check);
             return;
           }
         }
-        if (!el || (found && hand) || (row?.seen ? late || calm >= CALM_FRAMES : now - start >= CHASE_MS)) {
+        if (!el || (found && hand.current) || (row?.seen ? late || calm >= CALM_FRAMES : now - start >= CHASE_MS)) {
           stopLanding();
           if (cameDown.current) reachEnd();
           else noteSpot();
           return;
         }
-        if (!hand && !row?.seen && now - rested > REST_MS) {
+        if (!hand.current && !held && !row?.seen && now - rested > REST_MS) {
           if (row) el.scrollTop += row.off;
           else aimAgain(id);
           rested = now;
@@ -979,7 +990,7 @@ const ChatLog = memo(function ChatLog({
       };
       look();
     },
-    [room, stopLanding, noteSpot, repin, reachEnd, aimAgain]
+    [room, stopLanding, noteSpot, repin, reachEnd, aimAgain, letGo]
   );
 
   const onScroll = useCallback(
@@ -1097,6 +1108,7 @@ const ChatLog = memo(function ChatLog({
     if (!v || !plan) return;
     if (plan === 'bottom' || plan === 'smooth') {
       aim.current = null;
+      listAims.current = false;
       room.keepSpot(null);
       stopLanding();
     }
@@ -1123,7 +1135,7 @@ const ChatLog = memo(function ChatLog({
       if (id && idx >= 0) {
         stopGlide();
         following.current = false;
-        v.scrollToIndex({ index: idx, align: 'center' });
+        aimAgain(id);
         if (plan !== 'keep') {
           room.keepSpot(null);
           aimAt(id);
@@ -1131,7 +1143,7 @@ const ChatLog = memo(function ChatLog({
         }
       } else if (plan !== 'keep') room.setFollowing(following.current);
     }
-  }, [room, lines, scrollTick, toBottom, stopGlide, aimAt, land, stopLanding]);
+  }, [room, lines, scrollTick, toBottom, stopGlide, aimAgain, aimAt, land, stopLanding]);
 
   useEffect(
     () => () => {

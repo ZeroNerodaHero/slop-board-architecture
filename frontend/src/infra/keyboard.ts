@@ -307,7 +307,7 @@ export function keepFocus(e: ReactPointerEvent) {
   if (e.pointerType !== 'mouse' && typedIn(document.activeElement)) e.preventDefault();
 }
 
-const handled = new WeakMap<HTMLElement, { touching: boolean; at: number; follows: () => boolean }>();
+const handled = new WeakMap<HTMLElement, { touching: boolean; finger: boolean; at: number; follows: () => boolean }>();
 const HAND_MS = 600;
 const END_PX = 1;
 const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
@@ -315,7 +315,7 @@ const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
 export const MEDIA_SIZED = 'chat-media-sized';
 
 export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () => void {
-  const hand = { touching: false, at: 0, follows: () => follows() && !left() };
+  const hand = { touching: false, finger: false, at: 0, follows: () => follows() && !left() };
   handled.set(el, hand);
   let byHand = false;
   let last = el.scrollTop;
@@ -329,6 +329,19 @@ export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () =
   const down = () => {
     hand.touching = true;
   };
+  const finger = (e: TouchEvent) => {
+    const on = e.target;
+    const lift = (e: Event) => {
+      if ((e as TouchEvent).touches.length > 0) return;
+      hand.finger = false;
+      on?.removeEventListener('touchend', lift);
+      on?.removeEventListener('touchcancel', lift);
+    };
+    hand.finger = true;
+    on?.addEventListener('touchend', lift, { passive: true });
+    on?.addEventListener('touchcancel', lift, { passive: true });
+    down();
+  };
   const up = () => {
     if (!hand.touching) return;
     hand.touching = false;
@@ -341,7 +354,7 @@ export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () =
     if (UP_KEYS.has(e.key) || (e.key === ' ' && e.shiftKey)) hand.at = performance.now();
   };
   const win = el.ownerDocument.defaultView ?? window;
-  el.addEventListener('touchstart', down, { passive: true });
+  el.addEventListener('touchstart', finger, { passive: true });
   el.addEventListener('pointerdown', down);
   win.addEventListener('touchend', up, { passive: true });
   win.addEventListener('touchcancel', up, { passive: true });
@@ -351,7 +364,7 @@ export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () =
   el.addEventListener('keydown', key);
   el.addEventListener('scroll', left, { passive: true });
   return () => {
-    el.removeEventListener('touchstart', down);
+    el.removeEventListener('touchstart', finger);
     el.removeEventListener('pointerdown', down);
     win.removeEventListener('touchend', up);
     win.removeEventListener('touchcancel', up);
@@ -367,6 +380,11 @@ export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () =
 export function userScrolling(el: HTMLElement): boolean {
   const hand = handled.get(el);
   return !!hand && (hand.touching || performance.now() - hand.at < HAND_MS);
+}
+
+export function pressing(el: HTMLElement): boolean {
+  const hand = handled.get(el);
+  return !!hand && (hand.touching || hand.finger);
 }
 
 export function followsEnd(el: Element): boolean {
