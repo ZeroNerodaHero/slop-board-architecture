@@ -423,8 +423,12 @@ pub(crate) async fn drop_files(s: &AppState, rows: &[(Uuid, String)]) {
     crate::cf_purge::purge(rows.iter().map(|(id, _)| format!("/api/emotes/{id}")).collect());
 }
 
+const TOTAL_LIMIT: Duration = Duration::from_millis(500);
+
 pub(crate) async fn total(db: &PgPool) -> Option<i64> {
-    sqlx::query_scalar("SELECT count(*) FROM group_emotes").fetch_one(db).await.ok()
+    let left = TOTAL_LIMIT.as_millis();
+    let mut tx = db.begin_with(format!("BEGIN; SET LOCAL statement_timeout = {left}")).await.ok()?;
+    sqlx::query_scalar("SELECT count(*) FROM group_emotes").fetch_one(&mut *tx).await.ok()
 }
 
 type Described = (Uuid, String, String, Option<String>);
