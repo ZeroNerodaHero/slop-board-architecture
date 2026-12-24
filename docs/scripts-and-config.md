@@ -268,7 +268,7 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 - `load.py run|report`, `ws_client.py run|report`: the load and the socket, and what they saw.
 - `deploy-roll-test.sh`: `deploy.sh`'s roll with a fake docker and a fake fleet, on the host.
 - `api-stop-test.sh`: how long an api gets to stop, read from the compose file, `deploy.sh`, `node.py` and `node_ctl.rs`: the same everywhere, longer than the api's own waits, and short enough for fleet's lease, a promote and the fleet page. on the host, no docker.
-- `lower-count-test.sh`: `node.py --replicas` with a lower count, against a fake docker and a fake fleet that keeps one drain per service like the real one: every extra instance goes in one run, never two out of traffic at once, and a run that stopped halfway is finished by the same command. on the host, no docker.
+- `lower-count-test.sh`: `node.py --replicas` with a lower count, against a fake docker and a fake fleet that keeps one drain per service like the real one: every extra instance goes in one run, never two out of traffic at once (also when fleet lost its state, docker holds on to a container or another service goes off in the same run), and a run that stopped halfway is finished by the same command. on the host, no docker.
 - `node-test.sh` and `fleet-test.sh` cover node.py's roll and fleet's roll endpoints (docs/fleet.md, the test table).
 
 ## `docker-compose.yml`

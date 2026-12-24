@@ -40,8 +40,12 @@ if args[0] in ("stop", "rm"):
         os.unlink(path)
         say(f"gone {name}")
 elif args[0] == "compose" and "up" in args:
-    for name in args[args.index("--no-build") + 1:]:
-        open(os.path.join(state, "up", name), "w").close()
+    for name in [a for a in args[args.index("--no-build") + 1:] if not a.startswith("-")]:
+        with open(os.path.join(state, "up", name), "w") as f:
+            f.write(os.environ["TAG"])
+elif args[0] == "compose" and "ps" in args and os.path.exists(os.path.join(state, "ps-fails")):
+    os.unlink(os.path.join(state, "ps-fails"))
+    sys.exit("Error: timeout")
 elif args[0] == "compose" and "ps" in args:
     for name in names():
         print(json.dumps({"Service": name.split("_")[-1], "Name": container(name), "State": "running", "Health": "healthy"}))
@@ -49,8 +53,14 @@ elif args[0] == "compose" and "--services" in args:
     print("\n".join(["api", "chat", "events", "agent", "agent-docker", "node-ctl", "ctl-docker"]))
 elif args[0] == "compose" and "--no-interpolate" in args:
     print(open(os.path.join(state, "config.json")).read())
-elif args[0] in ("image", "inspect"):
-    print("sha256:same")
+elif args[0] == "image":
+    print("sha256:" + os.environ["TAG"])
+elif args[0] == "inspect" and "State.Status" in args[2]:
+    print("running 0")
+elif args[0] == "inspect":
+    with open(os.path.join(state, "up", service(args[-1]))) as f:
+        image = f.read()
+    print(f"sha256:{image} ghcr.io/o/nodentity-api:{image}" if "Config.Image" in args[2] else f"sha256:{image}")
 '''
 
 
@@ -83,7 +93,7 @@ class Machine:
         service = lambda s: {"container_name": f"{s}-${{NODE_NAME:?}}", "image": "x", "environment": {"PORT": "4100"}, "ports": ["127.0.0.1:4100:4100"], "networks": {"default": None}}
         self.put("state/config.json", json.dumps({"name": "nodentity", "services": {s: service(s) for s in (*APPS, "agent")}}))
         self.counts, self.leases, self.refuse_register, self.expire_after, self.registers = {}, {}, 0, 0, []
-        self.out_at_once, self.first_left = 0, False
+        self.out_at_once, self.first_left, self.lost, self.node_ctl = 0, False, 0, False
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.first = self.run("--services", ",".join(counts), "--replicas", ",".join(f"{s}={n}" for s, n in counts.items()))
@@ -121,9 +131,33 @@ class Machine:
         self.say("registered " + " ".join(f"{s}={n}" for s, n in sorted(counts.items())))
         return 200, {"ok": True}
 
+    def hear_node_ctl(self):
+        if self.node_ctl and os.path.exists(os.path.join(self.node_dir, "wanted/registration.json")):
+            with open(os.path.join(self.node_dir, "wanted/registration.json")) as f:
+                body = json.load(f)
+            if "services" in body:
+                self.register(body)
+                self.look()
+
+    def deregister(self, body):
+        self.counts = {s: n for s, n in self.counts.items() if s not in body["services"]}
+        self.leases = {(s, i): 1 for s, i in self.leases if s in self.counts}
+        self.say("deregistered " + ",".join(body["services"]))
+        return 200, {"ok": True}
+
+    def off(self, _):
+        self.counts, self.leases = {}, {}
+        return 200, {"ok": True}
+
+    def forget(self, lost=0):
+        self.counts, self.leases, self.lost = {}, {}, lost
+
     def roll(self, body):
         svc, i = body["service"], body["i"]
         name = instance(svc, i)
+        if self.lost and i <= self.counts.get(svc, 0):
+            self.lost -= 1
+            return 409, {"error": "fleet lost its state and is still checking what runs"}
         if i > self.counts.get(svc, 0):
             return 409, {"error": f"{name} isn't registered on node9"}
         if (svc, i) not in self.leases:
@@ -136,6 +170,10 @@ class Machine:
             if not {n for n in self.routed() if n.split("-")[0] == svc} - {name}:
                 return 409, {"error": f"draining {name} on node9 would leave no healthy {svc}"}
             self.leases[(svc, i)] = 1
+        if body["phase"] == "done":
+            del self.leases[(svc, i)]
+            self.say(f"done {name}")
+            return 200, {"ok": True}
         self.say(f"drained {name}")
         return 200, {"ok": True, "draining": True}
 
@@ -144,11 +182,18 @@ class Machine:
             def log_message(self, *a):
                 pass
 
+            def do_GET(self):
+                self.answer(200, {"ok": True})
+
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-                code, answer = {"/node/register": machine.register, "/node/roll": machine.roll}[self.path](body)
+                machine.hear_node_ctl()
+                code, answer = {"/node/register": machine.register, "/node/roll": machine.roll, "/node/deregister": machine.deregister, "/node/off": machine.off}[self.path](body)
                 if machine.counts:
                     machine.look()
+                self.answer(code, answer)
+
+            def answer(self, code, answer):
                 raw = json.dumps(answer).encode()
                 self.send_response(code)
                 self.send_header("content-length", str(len(raw)))
@@ -157,15 +202,22 @@ class Machine:
 
         return H
 
-    def run(self, *args):
+    def run(self, *args, tag="same"):
+        return self.python(os.path.join(ROOT, "scripts/fleet/node.py"), *args, tag=tag)
+
+    def restart_agent(self):
+        return self.python("-c", "import sys; sys.path.insert(0, sys.argv[1]); import node; node.Node().restart('agent')", os.path.join(ROOT, "scripts/fleet"))
+
+    def python(self, *args, tag="same"):
         env = {k: v for k, v in os.environ.items() if not k.startswith("SLOP_") and k not in ("TAG", "IMAGES")}
         env.update({
-            "PATH": os.path.join(self.dir, "bin") + ":" + env["PATH"], "FAKE_STATE": self.state, "IMAGES": "ghcr.io/o/", "TAG": "same",
+            "PATH": os.path.join(self.dir, "bin") + ":" + env["PATH"], "FAKE_STATE": self.state, "IMAGES": "ghcr.io/o/", "TAG": tag,
             "SLOP_NODE_DIR": self.node_dir, "SLOP_FLEET_PORT": str(self.server.server_address[1]), "SLOP_NODE_NO_SUDO": "1",
             "SLOP_ROLL_FILE": os.path.join(self.dir, "roll.json"), "no_proxy": "127.0.0.1",
+            "SLOP_NODE_HEALTH": f"http://127.0.0.1:{self.server.server_address[1]}/{{service}}/{{i}}",
             "SLOP_ROLL_TIMES": "stop=0,drain_api=0,drain=0,ready=1,soak=0,wait=1,retry=0.2,done=1,poll=0.1",
         })
-        return subprocess.run([sys.executable, "-B", os.path.join(ROOT, "scripts/fleet/node.py"), *args], capture_output=True, text=True, env=env, timeout=60)
+        return subprocess.run([sys.executable, "-B", *args], capture_output=True, text=True, env=env, timeout=60)
 
     def log(self):
         with open(os.path.join(self.state, "log")) as f:
@@ -184,6 +236,10 @@ class Machine:
 def safe(m):
     check("never more than one out of traffic while it still runs", m.out_at_once <= 1, m.out_at_once)
     check("and the first one always serves", not m.first_left)
+
+
+def drains(m):
+    return [l for l in m.log() if l.startswith(("drained api", "gone api"))]
 
 
 print("three apis become one")
@@ -288,6 +344,171 @@ os.unlink(os.path.join(m.state, "up", "api-3"))
 r = m.run("--replicas", "api=1", "--start")
 check("is finished by the same command", r.returncode == 0 and m.up() == m.routed() == {"api"}, r.stdout + r.stderr)
 safe(m)
+m.close()
+
+print("chat goes off and three apis become one, and node-ctl sends its file at every step")
+m = Machine({"api": 3, "chat": 1})
+m.node_ctl = True
+r = m.run("--services", "api", "--replicas", "api=1")
+check("the run ends well", r.returncode == 0 and m.up() == m.routed() == {"api"}, r.stdout + r.stderr)
+check("each api is drained before it goes", drains(m) == ["drained api-3", "gone api-3", "drained api-2", "gone api-2"], m.log())
+safe(m)
+m.close()
+
+print("the agent restarts between saving a lower count and applying it")
+m = Machine({"api": 3})
+m.run("--replicas", "api=1")
+r = m.restart_agent()
+check("all three still serve", r.returncode == 0 and m.counts == m.wanted() == {"api": 3} and m.routed() == {"api", "api-2", "api-3"}, m.counts)
+r = m.run("--start")
+check("and applying it drains each one", r.returncode == 0 and drains(m) == ["drained api-3", "gone api-3", "drained api-2", "gone api-2"], m.log())
+safe(m)
+m.close()
+
+print("fleet has just lost its state")
+m = Machine({"api": 3, "chat": 2})
+m.forget(lost=1)
+r = m.run("--replicas", "api=1", "--start")
+check("the run ends well", r.returncode == 0 and m.up() == m.routed() == {"api", "chat", "chat-2"}, r.stdout + r.stderr)
+check("each api is drained before it goes", drains(m) == ["drained api-3", "gone api-3", "drained api-2", "gone api-2"], m.log())
+check("fleet hears the counts that still run", m.registers[0] == {"api": 3, "chat": 2}, m.registers)
+safe(m)
+m.close()
+
+print("fleet lost its state and takes no registration")
+m = Machine({"api": 3})
+m.forget()
+m.refuse_register = 1000
+r = m.run("--replicas", "api=1", "--start")
+check("the run stops and nothing is removed", r.returncode != 0 and m.up() == {"api", "api-2", "api-3"} and m.log() == [], r.stdout + r.stderr)
+m.refuse_register = 0
+r = m.run("--start")
+check("the same command finishes later", r.returncode == 0 and m.up() == m.routed() == {"api"}, r.stdout + r.stderr)
+safe(m)
+m.close()
+
+print("a node that was stopped as a whole starts again with fewer")
+m = Machine({"api": 3, "chat": 1})
+m.run("--stop-all")
+m.put("state/log", "")
+r = m.run("--services", "api", "--replicas", "api=1")
+check("nothing serves, so nothing waits for a drain", r.returncode == 0 and m.up() == m.routed() == {"api"} and not any(l.startswith("drained") for l in m.log()), r.stdout + r.stderr)
+m.close()
+
+print("three apis become two on a new image, and docker can't remove api-3")
+m = Machine({"api": 3})
+m.put("state/stuck-api-3", "")
+r = m.run("--replicas", "api=2", "--start", tag="new")
+check("the run stops before it rolls the others", r.returncode != 0 and "docker still has api-3" in r.stderr and m.log() == ["drained api-3", "registered api=2"], r.stdout + r.stderr)
+check("two serve and api-3 stays out", m.routed() == {"api", "api-2"} and m.counts == m.wanted() == {"api": 2}, m.routed())
+check("no drain is left to hold up a deploy", not m.leases, m.leases)
+safe(m)
+r = m.run("--roll", "api", tag="new")
+check("so a deploy right after it passes", r.returncode == 0, r.stdout + r.stderr)
+m.out_at_once = 0
+os.unlink(os.path.join(m.state, "stuck-api-3"))
+r = m.run("--start", tag="newer")
+check("once docker lets go, the same command finishes", r.returncode == 0 and m.up() == m.routed() == {"api", "api-2"}, r.stdout + r.stderr)
+check("and both run the new image", m.log()[-4:] == ["drained api", "done api", "drained api-2", "done api-2"], m.log())
+check("never two apis out at once", m.out_at_once == 1, m.out_at_once)
+m.close()
+
+print("four apis become three, api-4 is stuck, then three become one")
+m = Machine({"api": 4})
+m.put("state/stuck-api-4", "")
+r = m.run("--replicas", "api=3", "--start")
+check("the first run stops, and api-4 stays out without a drain", r.returncode != 0 and not m.leases and m.counts == m.wanted() == {"api": 3}, r.stdout + r.stderr)
+r = m.run("--replicas", "api=1", "--start")
+check("so does the second, and only the other three serve", r.returncode != 0 and m.routed() == {"api", "api-2", "api-3"} and all(c["api"] < 4 for c in m.registers), r.stdout + r.stderr)
+safe(m)
+os.unlink(os.path.join(m.state, "stuck-api-4"))
+r = m.run("--start")
+check("once docker lets go, the same command finishes", r.returncode == 0 and m.up() == m.routed() == {"api"}, r.stdout + r.stderr)
+safe(m)
+m.close()
+
+print("a stuck api-4 that fleet had already let go")
+m = Machine({"api": 3})
+m.put("state/up/api-4", "same")
+m.put("state/stuck-api-4", "")
+r = m.run("--replicas", "api=1", "--start")
+check("the run stops, and api-4 gets no traffic back", r.returncode != 0 and "stays without traffic" in r.stderr and m.log() == [] and m.routed() == {"api", "api-2", "api-3"}, r.stdout + r.stderr)
+os.unlink(os.path.join(m.state, "stuck-api-4"))
+r = m.run("--start")
+check("once docker lets go, the same command finishes", r.returncode == 0 and m.up() == m.routed() == {"api"} and all(c["api"] < 4 for c in m.registers), m.registers)
+safe(m)
+m.close()
+
+print("a stuck chat-3 stays out while the apis go")
+m = Machine({"api": 3, "chat": 2})
+m.put("state/up/chat-3", "same")
+m.put("state/stuck-chat-3", "")
+r = m.run("--replicas", "api=1", "--start")
+check("chat-3 gets no traffic back", r.returncode != 0 and "docker still has chat-3" in r.stderr and m.registers and all(c["chat"] == 2 for c in m.registers), m.registers)
+check("and the apis were drained", drains(m) == ["drained api-3", "gone api-3", "drained api-2", "gone api-2"], m.log())
+safe(m)
+m.close()
+
+print("a higher count is deployed, then the agent restarts")
+m = Machine({"api": 3})
+m.run("--replicas", "api=5")
+m.run("--roll", "api")
+m.restart_agent()
+check("fleet knows all five", m.counts == m.wanted() == {"api": 5}, m.counts)
+r = m.run("--roll", "api", tag="new")
+check("so the next deploy passes", r.returncode == 0, r.stdout + r.stderr)
+m.close()
+
+print("a run that turns chat off is cut off early, then the agent restarts")
+m = Machine({"api": 1, "chat": 3})
+m.put("node/wanted/registration.json", '{"services":["agent","api"],"replicas":{"api":1}}')
+m.restart_agent()
+check("chat keeps its three", m.counts == {"api": 1, "chat": 3}, m.counts)
+m.close()
+
+print("a registration file without services")
+m = Machine({"api": 3, "chat": 1})
+m.node_ctl = True
+m.put("node/wanted/registration.json", "{}")
+r = m.run("--services", "api")
+check("the apis serve all along", r.returncode == 0 and all(c == {"api": 3} for c in m.registers), m.registers)
+safe(m)
+m.close()
+
+print("chat is registered but not saved, and gets fewer")
+m = Machine({"api": 1, "chat": 3})
+with open(os.path.join(m.node_dir, "node.env")) as f:
+    saved = f.read()
+m.put("node/node.env", saved.replace(",chat,", ","))
+r = m.run("--services", "api,chat", "--replicas", "chat=1")
+check("each chat is drained before it goes", r.returncode == 0 and [l for l in m.log() if l.startswith(("drained", "gone"))] == ["drained chat-3", "gone chat-3", "drained chat-2", "gone chat-2"], m.log())
+safe(m)
+m.close()
+
+print("docker doesn't list anything once, after a deploy wrote the lower count")
+m = Machine({"api": 3})
+m.run("--replicas", "api=1", "--roll", "api")
+m.put("state/log", "")
+m.put("state/ps-fails", "")
+r = m.run("--start")
+check("the extras are still drained and removed", r.returncode == 0 and drains(m) == ["drained api-3", "gone api-3", "drained api-2", "gone api-2"], r.stdout + r.stderr)
+check("one api serves", m.up() == m.routed() == {"api"}, m.up())
+m.close()
+
+print("api-2 is long gone but still registered, and the only api is down")
+m = Machine({"api": 2})
+m.run("--replicas", "api=1", "--roll", "api")
+for name in ("api", "api-2"):
+    os.unlink(os.path.join(m.state, "up", name))
+r = m.run("--start")
+check("the api is started without waiting for api-2", r.returncode == 0 and m.up() == m.routed() == {"api"} and m.counts == {"api": 1}, r.stdout + r.stderr)
+m.close()
+
+print("--force doesn't wait for a stuck one")
+m = Machine({"api": 3})
+m.put("state/stuck-api-3", "")
+r = m.run("--replicas", "api=1", "--start", "--force")
+check("the rest goes on", r.returncode == 0 and m.up() == {"api", "api-3"} and m.routed() == {"api"}, r.stdout + r.stderr)
 m.close()
 
 print(f"\n{passed} passed, {failed} failed")
