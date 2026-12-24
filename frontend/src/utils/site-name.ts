@@ -1,40 +1,4 @@
-export const WHOLE_SITES: readonly string[] = [
-  'apple.com',
-  'archive.org',
-  'bbc.com',
-  'debian.org',
-  'discord.com',
-  'example.com',
-  'example.net',
-  'example.org',
-  'facebook.com',
-  'github.com',
-  'google.com',
-  'imdb.com',
-  'instagram.com',
-  'kernel.org',
-  'linkedin.com',
-  'microsoft.com',
-  'mozilla.org',
-  'npmjs.com',
-  'openstreetmap.org',
-  'paypal.com',
-  'pinterest.com',
-  'python.org',
-  'reddit.com',
-  'soundcloud.com',
-  'spotify.com',
-  'stackoverflow.com',
-  'steampowered.com',
-  'tiktok.com',
-  'twitch.tv',
-  'twitter.com',
-  'vimeo.com',
-  'wikimedia.org',
-  'wikipedia.org',
-  'x.com',
-  'youtube.com'
-];
+export const WHOLE_SITES: readonly string[] = ['example.com'];
 
 export interface SiteName {
   sub: string;

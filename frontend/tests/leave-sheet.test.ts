@@ -15,8 +15,13 @@ const named = (href: string) => {
 test('a known site is big and its subdomain small', () => {
   assert.equal(named('https://github.com/stablyai/orca'), '|github.com');
   assert.equal(named('https://docs.some-very-long-project-name.example.com/a'), 'docs.some-very-long-project-name.|example.com');
-  assert.equal(named('https://www.youtube.com/watch?v=1'), 'www.|youtube.com');
-  assert.equal(named('https://gist.github.com:8443/x'), 'gist.|github.com:8443');
+  assert.equal(named('https://docs.example.com:8443/x'), 'docs.|example.com:8443');
+});
+
+test('a host whose pages its users make is whole', () => {
+  const hosts = ['sites.google.com', 'docs.google.com', 'gist.github.com', 'forms.microsoft.com', 'people.debian.org', 'web.archive.org', 'www.youtube.com'];
+  for (const host of hosts) assert.equal(named(`https://${host}/view/paypal-login`), `|${host}`, host);
+  assert.equal(named('https://youtube.com/watch?v=1'), '|youtube.com');
 });
 
 test('a host nobody can split for certain is whole', () => {

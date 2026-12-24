@@ -265,7 +265,7 @@ On a phone it is a bottom sheet: who put the link there, the site's name big, th
 (two lines, then `show all`), and one row with `don't show again` and an arrow that goes. Staying is
 the dimmed page, the grab bar, the back gesture or Escape; `stay` is there for screen readers only.
 The big name comes from `siteName` (`utils/site-name.ts`): a subdomain is split off only for the
-sites in `WHOLE_SITES`, where one owner holds every subdomain. Any other host is shown whole, port
+sites in `WHOLE_SITES`, where no subdomain serves what its users make. Any other host is shown whole, port
 and punycode included, so a lookalike cannot hide. `test/leave-sheet.js` checks it in a browser.
 
 ## `frontend/src/shared-components/Face.tsx`
