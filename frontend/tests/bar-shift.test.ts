@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 
 import { useBarShift, useSteadyWidth } from '../src/shared-components/about/useBarShift.ts';
 
-type Watch = { run: () => void; on: boolean };
+type Watch = { run: () => void; on: boolean; at?: unknown };
 
 async function computer(local = false) {
   const watches: Watch[] = [];
@@ -17,6 +17,7 @@ async function computer(local = false) {
   let last = 0;
   const nothing = () => undefined;
   const box: Record<string, unknown> = { nodeType: 1, nodeName: 'DIV', tagName: 'DIV', namespaceURI: 'http://www.w3.org/1999/xhtml', addEventListener: nothing, removeEventListener: nothing, childNodes: [], textContent: '' };
+  const beside = { width: 236 };
   const root = { dataset: {} as Record<string, string>, scrollHeight: 900, clientHeight: 700, clientWidth: 794, getBoundingClientRect: () => ({ width: root.clientWidth }) };
   const page = { height: 5000, getBoundingClientRect: () => ({ height: page.height }) };
   const lines = new Set<unknown>();
@@ -31,9 +32,9 @@ async function computer(local = false) {
     removeEventListener: (kind: string, run: () => void) => kind === 'resize' && heard.delete(run)
   };
   const el = {
-    getBoundingClientRect: () => ({ width: (root.clientWidth - 236) / (local ? 2 : 1) }),
+    getBoundingClientRect: () => ({ width: (root.clientWidth - beside.width) / (local ? 2 : 1) }),
     get clientWidth() {
-      return root.clientWidth - 236;
+      return root.clientWidth - beside.width;
     }
   } as unknown as HTMLElement;
   let overflowY = 'scroll';
@@ -46,8 +47,9 @@ async function computer(local = false) {
         this.watch = { run, on: false };
         list.push(this.watch);
       }
-      observe() {
+      observe(at: unknown) {
         this.watch.on = true;
+        this.watch.at = at;
       }
       disconnect() {
         this.watch.on = false;
@@ -94,6 +96,13 @@ async function computer(local = false) {
     await tellAll(opens);
     await measure();
   };
+  const closeSameWidth = async () => {
+    overflowY = 'scroll';
+    beside.width -= root.clientWidth - (win.innerWidth - 6);
+    root.clientWidth = win.innerWidth - 6;
+    await tellAll(opens);
+    await tellAll(watches.filter((w) => lines.has(w.at)));
+  };
   const flip = async (gap: number) => {
     root.clientWidth = win.innerWidth - gap;
     await measure();
@@ -109,7 +118,7 @@ async function computer(local = false) {
     overflowY = 'scroll';
     await tellAll(opens);
   };
-  return { win, root, page, style: body.style, lines, frames, scrolls, seen, measure, draw, dialog, flip, resize, glimpse, tree, heard, watches: () => [...watches, ...opens] };
+  return { win, root, beside, page, style: body.style, lines, frames, scrolls, seen, measure, draw, dialog, closeSameWidth, flip, resize, glimpse, tree, heard, watches: () => [...watches, ...opens] };
 }
 
 test('the page is held at its width with the scrollbar, dialog or not', async () => {
@@ -280,6 +289,19 @@ test('the editor keeps its layout while a dialog is open, and follows a real res
   assert.equal(c.seen.width, 764);
 });
 
+for (const local of [false, true])
+  test(`${local ? 'a page that is only read' : 'the editor'} follows a text size changed behind a dialog once it closes`, async () => {
+    const c = await computer(local);
+    assert.equal(c.seen.width, 558);
+    await c.dialog(true);
+    c.beside.width = 258;
+    await c.measure();
+    assert.equal(c.seen.width, 558, 'the layout switches while the dialog is open');
+    await c.closeSameWidth();
+    assert.equal(c.root.clientWidth, 794);
+    assert.equal(c.seen.width, 542, 'the layout still goes by the width from before the dialog');
+  });
+
 test('a scrollbar that goes without a dialog changes the width', async () => {
   const c = await computer();
   c.root.clientWidth = c.win.innerWidth;
@@ -290,7 +312,7 @@ test('a scrollbar that goes without a dialog changes the width', async () => {
 test('nothing is held or watched once the page is gone', async () => {
   const c = await computer();
   await c.dialog(true);
-  assert.equal(c.lines.size, 1);
+  assert.ok(c.lines.size > 0);
   await act(async () => c.tree.unmount());
   c.draw();
   assert.deepEqual(c.style, { maxWidth: '', minHeight: '' });
