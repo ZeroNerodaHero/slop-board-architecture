@@ -4,7 +4,7 @@ import { selectAtom } from 'jotai/utils';
 
 import { api, type Channel, type GroupLines, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
-import { accountAtom, meAtom, onOwnRename, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { accountAtom, mayRecover, meAtom, onOwnRename, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
 import { type AskedAt, type ChatLine, findServerChat, linesAskedNow, serverChat, warmServerChat } from '@/infra/atoms/chat-atoms';
 import { renameCallChannel } from '@/infra/atoms/voice-pip-atoms';
@@ -298,6 +298,7 @@ function putLinesAway(room: GroupRoom): void {
 const loads = new Set<{ heard: GroupChange[]; crossed: boolean; stale: () => boolean }>();
 let roomAsk = 0;
 let roomLanded = 0;
+let refreshMissed: { ask: number; err: unknown } = { ask: 0, err: null };
 let linkReturned = false;
 const roomAgain = askAgain(() => void loadRoom(), viewerSure);
 store.sub(viewerUnsureAtom, () => {
@@ -359,6 +360,8 @@ async function loadRoom(carried: GroupChange[] = []): Promise<void> {
   const stale = () => mine !== attempt || account !== store.get(accountAtom) || ask < roomLanded;
   const load = { heard: [...carried], crossed: false, stale };
   loads.add(load);
+  const othersRun = () => [...loads].some((other) => other !== load && !other.stale());
+  const newerMissed = () => ask < refreshMissed.ask && !othersRun() && roomAgain.missed(refreshMissed.err);
   roomAgain.asking();
   try {
     const roster = Math.min(MAX_PAGE, Math.max(pageFor(MEMBER_ROW_PX), shown));
@@ -368,7 +371,7 @@ async function loadRoom(carried: GroupChange[] = []): Promise<void> {
     const before = store.get(roomAtom);
     if (load.crossed) return loadRoom(before ? [] : load.heard.filter((change) => change.what === 'access' || joinsMe(change)));
     roomLanded = ask;
-    roomAgain.stop();
+    if (!newerMissed()) roomAgain.stop();
     const { room: replayed, asks } = replayChanges(got, load.heard, store.get(meAtom) ?? null);
     const room = withOwnMarks(replayed, askedAt);
     rosterAsk++;
@@ -399,8 +402,11 @@ async function loadRoom(carried: GroupChange[] = []): Promise<void> {
     if (statusOf(err) === 404) roomLanded = ask;
     store.set(roomErrorAtom, statusOf(err) === 404 ? 'no such group' : messageOf(err));
     if (store.get(roomAtom) && saysGone(err)) store.set(roomGoneAtom, true);
-    if ([...loads].some((other) => other !== load && !other.stale())) return;
-    if (!roomAgain.missed(err)) roomAgain.stop();
+    if (othersRun()) {
+      if (store.get(roomAtom) && mayRecover(err) && ask > refreshMissed.ask) refreshMissed = { ask, err };
+      return;
+    }
+    if (!roomAgain.missed(err) && !newerMissed()) roomAgain.stop();
     if (linkReturned) void loadRoom();
   } finally {
     loads.delete(load);
