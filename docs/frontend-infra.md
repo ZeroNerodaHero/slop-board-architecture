@@ -26,6 +26,19 @@ up after 30 s, and only the first failure is reported. When the page is in, the 
 name's card once more if that had failed too. A published page is the same for every login, so
 signing in or out changes nothing here.
 
+## `first-load.ts`
+
+The first load of a react-query query, once its own quick tries are used up. A query with
+`meta: comesBack()` that has nothing to show and failed for want of an answer or with a 5xx is asked
+again by `ask-again.ts`, at the same pace as above, for as long as something on screen reads it.
+Every other answer (404, 403, 429) ends it. Queries with the same `comesBack('<name>')` wait
+together and are asked in one go. React-query drops the error the moment it asks again, so the
+failure is held here: `useFirstLoad(key, refetch)` gives it to the page, whose words and button stay
+until an answer is in, and gives the button its `retry`, which drops the quiet ask that is running
+and shows the loading look. A quiet ask is one request, not reported and given up after 30 s; the
+query's function passes `againOptions(key)` on for that. A query with data never gets here.
+Used by `/news`, the news on home and a news post.
+
 ## `atoms/auth-atoms.ts`
 
 Who is logged in. The cookie is httponly, so the page never sees it; it asks

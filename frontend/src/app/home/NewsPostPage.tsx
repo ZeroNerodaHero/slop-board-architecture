@@ -7,6 +7,7 @@ import { findNews, newsLinkShown } from '@/app/home/news-slug'
 import { NewsBody } from '@/app/home/news-text'
 import { getNewsPost, type GetSiteNewsResponse } from '@/contracts/get-site-news'
 import { ApiError } from '@/infra/api'
+import { againOptions, comesBack, useFirstLoad } from '@/infra/first-load'
 import { useTabTitle } from '@/infra/use-tab-title'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { ExternalLink } from '@/shared-components/ExternalLink'
@@ -40,16 +41,19 @@ function NewsLinkButton({ href }: { href: string }) {
 export function NewsPostPage() {
   const { slug = '' } = useParams()
   const client = useQueryClient()
+  const queryKey = ['site-news', 'post', slug]
   const query = useQuery({
-    queryKey: ['site-news', 'post', slug],
-    queryFn: () => getNewsPost(slug),
+    queryKey,
+    queryFn: () => getNewsPost(slug, againOptions(queryKey)),
     placeholderData: () => {
       const post = findNews(client.getQueryData<GetSiteNewsResponse>(['site-news'])?.posts ?? [], slug)
       return post ? { post } : undefined
     },
-    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
+    meta: comesBack()
   })
-  const post = query.data?.post
+  const { failure, retry } = useFirstLoad(queryKey, query.refetch)
+  const post = failure ? undefined : query.data?.post
   const missing = !post && query.error instanceof ApiError && query.error.status === 404
   useTabTitle(post?.title ?? 'site news')
   return (
@@ -72,7 +76,7 @@ export function NewsPostPage() {
             all news
           </Link>
         </article>
-      ) : query.isPending ? (
+      ) : query.isPending && !failure ? (
         <Skeleton id="news-post-loading" className="mx-auto flex w-full max-w-2xl flex-col gap-3 py-2">
           <Bone className="h-7 w-2/3" />
           <Bone className="h-4 w-32" />
@@ -91,7 +95,7 @@ export function NewsPostPage() {
         <div id="news-post-failed" className={SLOT}>
           <RiNewspaperLine aria-hidden size={32} className="text-textTertiary" />
           <p className="text-textSecondary">news did not load</p>
-          <Button id="news-post-retry" size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
+          <Button id="news-post-retry" size="sm" disabled={query.isFetching && !failure} onClick={() => void retry()}>
             try again
           </Button>
         </div>

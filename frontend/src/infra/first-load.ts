@@ -1,0 +1,153 @@
+import { hashKey, notifyManager, type Query, type QueryKey } from '@tanstack/react-query';
+import { useCallback, useSyncExternalStore } from 'react';
+
+import { ApiError } from '@/infra/api';
+import { type AskAgain, askAgain } from '@/infra/ask-again';
+import { onEvents } from '@/infra/events';
+import { queryClient } from '@/infra/query-client';
+
+const AGAIN_WAIT_MS = 30_000;
+
+type Round = { asks: AskAgain; broken: Set<Query>; running: boolean; linkReturned: boolean };
+
+const cache = queryClient.getQueryCache();
+const rounds = new Map<string, Round>();
+const held = new Map<string, unknown>();
+const quiet = new Set<string>();
+const listeners = new Set<() => void>();
+let version = 0;
+
+export const comesBack = (together?: string, before?: () => void) => ({ comesBack: true, together, before });
+
+export const worthAsking = (err: unknown): boolean => !(err instanceof ApiError) || err.status >= 500;
+
+export const againOptions = (queryKey: QueryKey): { report?: boolean; timeoutMs?: number } => (quiet.has(hashKey(queryKey)) ? { report: false, timeoutMs: AGAIN_WAIT_MS } : {});
+
+function nameOf(query: Query): string | null {
+  if (!query.meta?.comesBack) return null;
+  return typeof query.meta.together === 'string' ? query.meta.together : query.queryHash;
+}
+
+function hold(hash: string, err: unknown) {
+  if (err === null ? !held.delete(hash) : held.get(hash) === err) return;
+  if (err !== null) held.set(hash, err);
+  version += 1;
+  notifyManager.schedule(() => listeners.forEach((tell) => tell()));
+}
+
+function askRound(name: string) {
+  const ready = [...(rounds.get(name)?.broken ?? [])].filter((query) => query.isActive() && query.state.fetchStatus === 'idle');
+  const before = ready[0]?.meta?.before;
+  if (typeof before === 'function') before();
+  for (const query of ready) {
+    const { options, queryHash } = query;
+    quiet.add(queryHash);
+    query
+      .fetch({ ...options, retry: false })
+      .catch(() => undefined)
+      .finally(() => quiet.delete(queryHash));
+    query.setOptions(options);
+  }
+}
+
+function roundFor(name: string): Round {
+  const known = rounds.get(name);
+  if (known) return known;
+  const wanted = () => [...round.broken].some((query) => query.isActive());
+  const round: Round = { asks: askAgain(() => askRound(name), wanted), broken: new Set(), running: true, linkReturned: false };
+  rounds.set(name, round);
+  return round;
+}
+
+function settle(name: string, round: Round) {
+  const [last] = [...round.broken].slice(-1);
+  if (!last) {
+    round.asks.stop();
+    rounds.delete(name);
+    return;
+  }
+  if (!round.running || [...round.broken].some((query) => query.state.fetchStatus !== 'idle')) return;
+  round.running = false;
+  round.asks.missed(held.get(last.queryHash));
+  if (round.linkReturned) round.asks.returned();
+}
+
+function forget(name: string, query: Query) {
+  hold(query.queryHash, null);
+  const round = rounds.get(name);
+  if (round?.broken.delete(query)) settle(name, round);
+}
+
+function failed(name: string, query: Query) {
+  const { error } = query.state;
+  if (!worthAsking(error) || !query.isActive()) return forget(name, query);
+  hold(query.queryHash, error);
+  const round = roundFor(name);
+  round.broken.add(query);
+  settle(name, round);
+}
+
+function started(name: string, query: Query) {
+  const round = rounds.get(name);
+  if (!round?.broken.has(query)) return;
+  round.running = true;
+  round.linkReturned = false;
+  round.asks.asking();
+}
+
+cache.subscribe((event) => {
+  const { query } = event;
+  const name = nameOf(query);
+  if (name === null) return;
+  const { state } = query;
+  if (event.type === 'updated') {
+    if (state.data !== undefined) forget(name, query);
+    else if (event.action.type === 'fetch') started(name, query);
+    else if (event.action.type === 'error') failed(name, query);
+  } else if (event.type === 'removed') forget(name, query);
+  else if (event.type === 'observerRemoved') {
+    queueMicrotask(() => {
+      if (query.getObserversCount() === 0) forget(name, query);
+    });
+  } else if (event.type === 'observerAdded') {
+    queueMicrotask(() => {
+      if (query.state.status === 'error' && query.state.data === undefined && query.state.fetchStatus === 'idle' && !held.has(query.queryHash)) failed(name, query);
+    });
+  }
+});
+
+onEvents((event) => {
+  if (event.type !== 'link' || event.phase !== 'open') return;
+  for (const round of rounds.values()) {
+    round.linkReturned = true;
+    round.asks.returned();
+  }
+});
+
+export async function askNow(queryKey: QueryKey, refetch: () => Promise<unknown>): Promise<void> {
+  const query = cache.find({ queryKey, exact: true });
+  const name = query && nameOf(query);
+  if (query && name) {
+    const waits = held.has(query.queryHash);
+    if (!waits && query.state.status !== 'error') return;
+    forget(name, query);
+    if (waits && query.state.fetchStatus !== 'idle') {
+      quiet.delete(query.queryHash);
+      await query.cancel({ revert: true });
+      if (!query.isActive()) return;
+    }
+  }
+  await refetch();
+}
+
+function subscribe(tell: () => void) {
+  listeners.add(tell);
+  return () => listeners.delete(tell);
+}
+
+export function useFirstLoad(queryKey: QueryKey, refetch: () => Promise<unknown>): { failure: unknown; retry: () => Promise<void> } {
+  const hash = hashKey(queryKey);
+  const failure = useSyncExternalStore(subscribe, () => held.get(hash) ?? null);
+  const retry = useCallback(() => askNow(queryKey, refetch), [hash, refetch]);
+  return { failure, retry };
+}
