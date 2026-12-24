@@ -75,7 +75,7 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
   const onCancel = (e: SyntheticEvent<HTMLDialogElement>) => {
     if (busy) e.preventDefault();
   };
-  useSheetBack(close);
+  useSheetBack(() => !busy && close());
   const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
     pressedBackdrop.current = e.target === e.currentTarget;
   };
@@ -146,7 +146,7 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
         SHEET_DIALOG
       )}
     >
-      <SheetGrab onDismiss={close} />
+      <SheetGrab onDismiss={close} busy={busy} />
       <div className="mb-4 flex items-center justify-between gap-3">
         <h2 id="avatar-dialog-title" className="border-l-4 border-primaryBlue pl-2.5 text-lg font-semibold leading-tight">
           picture

@@ -16,7 +16,7 @@ export interface SheetPlace {
 }
 
 interface Hold extends Partial<SheetPlace> {
-  dismiss: () => void;
+  dismiss: () => void | false;
   low?: boolean;
 }
 
@@ -77,7 +77,7 @@ function onPop() {
   if (closed && stack.length > 0) return mark();
   const top = stack.pop();
   if (!top) return;
-  top.dismiss();
+  if (top.dismiss() === false) stack.push(top);
   if (stack.length > 0) mark();
 }
 

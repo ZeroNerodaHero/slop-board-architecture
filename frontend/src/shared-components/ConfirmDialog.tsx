@@ -138,7 +138,7 @@ function ConfirmBox({
   const onCancel = (e: SyntheticEvent<HTMLDialogElement>) => {
     if (busy) e.preventDefault();
   };
-  useSheetBack(close);
+  useSheetBack(() => !busy && close());
   const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
     pressedBackdrop.current = e.target === e.currentTarget;
   };
@@ -170,6 +170,7 @@ function ConfirmBox({
     >
       <SheetGrab
         onDismiss={close}
+        busy={busy}
         onLetGo={() => {
           swiped.current = true;
         }}
