@@ -55,8 +55,12 @@ export function boardOfPage(path: string): string | null {
 }
 
 export function boardTrailFor(prev: Location | null, next: Location, action: Action, known: (key: string) => Trail | undefined): Trail | null {
-  if (!prev || action === 'POP' || boardOfPage(next.pathname) === null) return null;
-  if (action === 'REPLACE') return known(prev.key) ?? null;
+  const board = boardOfPage(next.pathname);
+  if (!prev || action === 'POP' || board === null) return null;
+  if (action === 'REPLACE') {
+    const before = known(prev.key);
+    return !before || (prev.pathname !== next.pathname && leadsToBoard(before.origin, board)) ? null : before;
+  }
   return { origin: prev.pathname + prev.search + prev.hash, depth: 1 };
 }
 
@@ -155,5 +159,5 @@ export function usePhoneBack(): PhoneBack {
   }
   const archive = board !== null && location.pathname.replace(/\/$/, '').endsWith('/archive');
   const to = thread !== null ? `/board/${thread}` : archive ? `/board/${board}` : isProfile(location.pathname) ? '/' : PHONE_BOARDS;
-  return { to, label: phoneBackLabel(to) };
+  return { to, label: phoneBackLabel(to), replace: thread !== null || archive };
 }

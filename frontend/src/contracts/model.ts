@@ -83,6 +83,8 @@ export interface Thread {
   subject: string
   archived: boolean
   closed: boolean
+  replies?: number
+  views?: number
   posts: Post[]
   hasMoreAfter: boolean
 }
