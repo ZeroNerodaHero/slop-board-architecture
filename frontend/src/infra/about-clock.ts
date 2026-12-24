@@ -27,6 +27,8 @@ export function hear(asked: When, now: unknown): void {
   if (typeof now === 'number' && Number.isFinite(now)) heard = [...heard, { asked, answered: rightNow(), now }].slice(-HEARD_MAX);
 }
 
+const isEmpty = ({ first, last }: Span) => last !== null && first > last + CLOSE_MS;
+
 function spanIn(at: When, all: Heard[]): { first: number; last: number } {
   const first = all.map(({ answered, now }) => (at.tick >= answered.tick ? now + least(answered, at) : now - most(at, answered)));
   const last = all.map(({ asked, now }) => (at.tick >= asked.tick ? now + most(asked, at) : now - least(at, asked)));
@@ -35,11 +37,15 @@ function spanIn(at: When, all: Heard[]): { first: number; last: number } {
 
 export function serverTime(at: When): Span | null {
   if (heard.length === 0) return null;
-  const { first, last } = spanIn(at, heard);
+  const span = spanIn(at, heard);
+  if (isEmpty(span)) return null;
+  const { first, last } = span;
   return Number.isFinite(first) ? { first: Math.floor(first), last: Number.isFinite(last) ? Math.ceil(last) : null } : null;
 }
 
-function orderIn({ first, last }: { first: number; last: number | null }, written: number): Order {
+function orderIn(span: Span, written: number): Order {
+  if (isEmpty(span)) return 'unsure';
+  const { first, last } = span;
   if (first > written + CLOSE_MS) return 'after';
   return last !== null && last < written - CLOSE_MS ? 'before' : 'unsure';
 }

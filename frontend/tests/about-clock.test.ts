@@ -86,3 +86,42 @@ test('what was written while the computer slept after the edit is newer', () => 
   assert.equal(clock.orderNow(typed, { age: 3_600_000, now: 12_200_000, asked, answered }), 'before');
   assert.equal(clock.orderNow(typed, { age: 3_600_000, asked, answered }), 'unsure');
 });
+
+const stepBack = () => {
+  answer(5_000_000);
+  pass(1000);
+  answer(4_996_000);
+  pass(1000);
+  return clock.rightNow();
+};
+
+test('a moment after the server clock stepped back has no server time', () => {
+  assert.equal(clock.serverTime(stepBack()), null);
+});
+
+test('an edit after the server clock stepped back is not called newer than a later save', () => {
+  const typed = stepBack();
+  pass(3000);
+  const asked = clock.rightNow();
+  pass(20);
+  const answered = clock.rightNow();
+  assert.equal(clock.orderNow(typed, { age: 1000, now: 5_000_000, asked, answered }), 'unsure');
+});
+
+test('a kept time whose earliest is past its latest orders nothing', () => {
+  const crossed = { first: 5_002_000, last: 4_997_000 };
+  assert.equal(clock.orderOf(crossed, { age: 1000, now: 5_000_000 }), 'unsure');
+  assert.equal(clock.orderOf(crossed, { age: 1000, now: 5_010_000 }), 'unsure');
+});
+
+test('answers in whole milliseconds that miss each other by less than one still tell the time', () => {
+  answer(5_000_000, 0);
+  pass(0.6);
+  answer(5_000_000, 0);
+  const typed = clock.rightNow();
+  const span = clock.serverTime(typed)!;
+  near(span.first, 5_000_000, 1);
+  near(span.last, 5_000_000, 1);
+  assert.equal(clock.orderOf(span, { age: 1000, now: 5_000_000 }), 'after');
+  assert.equal(clock.orderOf(span, { age: 0, now: 5_001_000 }), 'before');
+});
