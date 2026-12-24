@@ -3,7 +3,7 @@ import { atom } from 'jotai';
 import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/infra/about-blocks';
 import { hear, isAfter, type Order, orderNow, orderOf, rightNow, serverTime, type Span, type When, type Written } from '@/infra/about-clock';
 import { pushed, stepped } from '@/infra/about-presets';
-import { afterKept, anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lyingBeside, type MadeOn, mostOf, notePress, noteSavedPast, noteSent, type Pressed, readKept, savedPast, sentBefore, sentFrom, type Source, unprint, writeKept } from '@/infra/about-kept';
+import { afterKept, anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lyingBeside, type MadeOn, mostOf, notePress, noteSavedPast, noteSent, noteUnsure, type Pressed, readKept, savedPast, sentBefore, sentFrom, type Source, unprint, writeKept } from '@/infra/about-kept';
 import { api, ApiError, type DraftTurn } from '@/infra/api';
 import { type AskAgain, askAgain } from '@/infra/ask-again';
 import { idOfThisLogin, mayRecover, meAtom, myIdAtom, refreshMeInfo, viewerSure, whoIsLoggedIn } from '@/infra/atoms/auth-atoms';
@@ -93,13 +93,14 @@ const knows = (made: MadeOn, version: string) => version === made.base || made.s
 
 const unstamped = (version: string) => version.startsWith('~');
 
-export function foundIn(edit: MadeOn & Partial<Pick<KeptCopy, 'timed' | 'typed' | 'pressed' | 'at'>>, draft: AboutPage, read?: Written | null): Found {
+export function foundIn(edit: MadeOn & Partial<Pick<KeptCopy, 'timed' | 'typed' | 'pressed' | 'unsure' | 'at'>>, draft: AboutPage, read?: Written | null): Found {
   const print = PRINT + printOf(draft);
   const told = !draft.version || edit.base.startsWith(PRINT);
+  if (!told && edit.whole.includes(draft.version!)) return 'same';
+  if (edit.unsure) return 'unsure';
   if (told && [edit.opened, ...edit.prints].includes(print)) return 'ours';
   const timed = edit.timed || edit.typed;
   if (!draft.version) return timed ? 'unsure' : 'newer';
-  if (!told && edit.whole.includes(draft.version)) return 'same';
   if (!told && (knows(edit, draft.version) || (unstamped(draft.version) && edit.prints.includes(print)))) return 'ours';
   if (!timed) return told ? 'newer' : 'unsure';
   const written = { ...read, age: draft.age ?? undefined, now: draft.now ?? undefined };
@@ -339,7 +340,7 @@ export class AboutDesk {
     if (id === null || newest.get(this.name) !== this) return;
     if (!edited && this.keptElsewhere()) return;
     this.copied = true;
-    this.stored = writeKept(id, { by: this.by, at: this.edited.day, blocks: this.latest.current.map(wireBlock), cols: this.latestCols.current, reset: this.reset !== null, typed: spanOf(this.edited), pressed: this.pressed(), past: this.beside, ...this.known() }, this.from, this.asks !== null);
+    this.stored = writeKept(id, { by: this.by, at: this.edited.day, blocks: this.latest.current.map(wireBlock), cols: this.latestCols.current, reset: this.reset !== null, typed: spanOf(this.edited), pressed: this.pressed(), unsure: this.asks !== null, past: this.beside, ...this.known() }, this.from, this.asks !== null);
   }
 
   private decided(saved = false): void {
@@ -1044,7 +1045,9 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const moved = madeOf(kept) !== madeOf(before);
   const late = running || lines.has(name);
   if (mine && kept.length === 0 && (moved || (loose && late))) return readDesk(name, wanted);
-  const found = new Map<KeptCopy, Found>(kept.map((edit) => [edit, edit.lost ? 'newer' : foundIn(edit, draft, written)]));
+  const settledHere = id !== null && isOwn(sentFrom(id), draft.version ?? '');
+  const outdone = (edit: KeptCopy) => edit.lost || (settledHere && foundIn({ ...edit, unsure: false }, draft, written) === 'newer');
+  const found = new Map<KeptCopy, Found>(kept.map((edit) => [edit, outdone(edit) ? 'newer' : foundIn(edit, draft, written)]));
   const past = kept.flatMap((edit) => (found.get(edit) === 'same' ? (edit.past ?? []) : []));
   const gone = id === null ? [] : [...savedPast(id), ...past];
   for (const edit of kept) if (edit.mark && gone.includes(edit.mark) && found.get(edit) === 'unsure' && printOf(edit) !== printOf(draft)) found.set(edit, 'newer');
@@ -1055,6 +1058,7 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const same = kept.find((edit) => found.get(edit) === 'same');
   const aside = kept.filter((edit) => !ours && found.get(edit) === 'unsure');
   if (!draft.version) aside.forEach(unprint);
+  kept.filter((edit) => found.get(edit) === 'unsure').forEach(noteUnsure);
   const pressed = kept.filter((edit) => edit.pressed && !edit.reset && found.get(edit) === 'newer' && printOf(edit) !== printOf(draft));
   const offered = pressed.sort((a, b) => b.pressed!.at - a.pressed!.at)[0];
   dropCopies(kept.filter((edit) => edit !== ours && edit !== offered && !aside.includes(edit) && (!ours || edit.base.startsWith(PRINT))));
