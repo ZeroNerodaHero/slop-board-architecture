@@ -5,7 +5,11 @@ export const MOBILE_QUERY = '(max-width: 767.98px)';
 function subscribe(changed: () => void): () => void {
   const list = window.matchMedia(MOBILE_QUERY);
   list.addEventListener('change', changed);
-  return () => list.removeEventListener('change', changed);
+  window.addEventListener('resize', changed);
+  return () => {
+    list.removeEventListener('change', changed);
+    window.removeEventListener('resize', changed);
+  };
 }
 
 export function useIsMobile(): boolean {

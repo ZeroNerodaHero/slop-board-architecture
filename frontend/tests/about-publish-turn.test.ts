@@ -53,6 +53,7 @@ type Modal = { id: string; onPatch: (part: { md: string }) => void };
 const seen = { saw: [] as string[], more: [] as { key: string; onPick: () => void }[], confirm: null as Confirm | null, modal: null as Modal | null, modals: 0, press: () => undefined as void, phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null };
 const nothing = () => undefined;
 const turns = new Set<() => void>();
+const resized = new Set<() => void>();
 const disk = new Map<string, string>();
 class Watcher {
   observe = nothing;
@@ -122,8 +123,8 @@ Object.assign(globalThis, {
     addEventListener: (_: string, run: () => void) => void turns.add(run),
     removeEventListener: (_: string, run: () => void) => void turns.delete(run)
   }),
-  addEventListener: nothing,
-  removeEventListener: nothing,
+  addEventListener: (what: string, run: () => void) => void (what === 'resize' && resized.add(run)),
+  removeEventListener: (_: string, run: () => void) => void resized.delete(run),
   dispatchEvent: nothing,
   scrollY: 0,
   requestAnimationFrame: () => 0,
@@ -433,6 +434,16 @@ const discarding = async () => {
   reads = [];
   seen.confirm!.onYes();
 };
+
+test('a phone turned there and back within one frame gets its layout again', async () => {
+  await opening(true);
+  await turn();
+  seen.phone = true;
+  seen.more = [];
+  flushSync(() => [...resized].forEach((run) => run()));
+  await settle();
+  assert.ok(seen.more.some((item) => item.key === 'preview'), 'the phone keeps the computer layout');
+});
 
 for (const when of ['the first read', 'the second read']) {
   test(`a pressed discard goes through when the phone is turned during ${when}`, async () => {
