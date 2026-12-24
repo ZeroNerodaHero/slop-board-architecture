@@ -2,12 +2,12 @@ const RTL = /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u
 const MIXES = /[\u0590-\u08ff\u200e\u200f\u202a-\u202e\u2066-\u2069\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
 const SPACE = /[ \t\n\r]/;
 const PLAIN = /\p{L}/u;
-const TILE = /(?=\p{L})[\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const TILE = /(?=\p{L})(?![\u{18b00}-\u{18cff}\u{1aff0}-\u{1afff}])[\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const MARK = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 const MARKS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 const JOINED_LETTER = /[\u0cbf\u0cc6\u214f\u{110bd}\u{110cd}\u{11a07}\u{11a08}\u{11c3f}\u{13430}-\u{1343f}]/u;
-const COMBINES = /[\p{Mn}\p{Me}\p{Cf}\p{Cc}\u060c]/u;
-const RTL_NUMBER = /[\p{Nd}\u0600-\u0605\u066b\u066c\u06dd\u0890\u0891\u08e2\u{10e60}-\u{10e7e}]/u;
+const NEUTRAL = /[\p{Mn}\p{Me}\p{Cf}\p{Cc}\u0606-\u060a\u060c\u060e\u060f\u066a\u06de\u06e9\ufd3e\ufd3f]/u;
+const RTL_NUMBER = /[\u0660-\u0669\u06f0-\u06f9\u{10d30}-\u{10d39}\u0600-\u0605\u066b\u066c\u06dd\u0890\u0891\u08e2\u{10e60}-\u{10e7e}]/u;
 const NUMBER =
   /[0-9\u00b2\u00b3\u00b9\u2070\u2074-\u2079\u2080-\u2089\u2488-\u249b\uff10-\uff19\u{102e1}-\u{102fb}\u{1d7ce}-\u{1d7ff}\u{1f100}-\u{1f10a}\u{1fbf0}-\u{1fbf9}]/u;
 const SIGN_LETTER =
@@ -15,35 +15,39 @@ const SIGN_LETTER =
 const SIGN = /[ -\u02ff\u0370-\u0385\u2000-\u2bff\u2e00-\u303f\ufe10-\ufe6f\uff00-\uffff\u{1f000}-\u{1fbff}]/u;
 const BLOCKS = 'p,div,li,ul,ol,h2,h3,blockquote';
 
-export const RUN_MOST = 2_000;
-export const RUN_TURNS = 16;
-export const TEXT_TURNS = 600;
-export const TEXT_MOST = 5_000;
+const JOINT = /^[,./:+\u00a0\u060c\u202f\u2044-]$/;
+
+export const RUN_MOST = 10_000_000;
+export const LINE_MOST = 15_000_000;
+export const TEXT_TURNS = 3_000;
 
 type Side = '' | 'left' | 'right' | 'number' | 'mark';
 
 function sideOf(c: string, last: Side): Side {
   if (MARK.test(c)) return 'mark';
-  if (RTL.test(c)) return RTL_NUMBER.test(c) ? 'number' : COMBINES.test(c) ? '' : 'right';
+  if (RTL.test(c)) return RTL_NUMBER.test(c) ? 'number' : NEUTRAL.test(c) ? '' : 'right';
   if (NUMBER.test(c)) return last === 'left' ? 'left' : 'number';
   if (JOINED_LETTER.test(c)) return 'left';
-  if (COMBINES.test(c) || (SIGN.test(c) && !SIGN_LETTER.test(c))) return '';
+  if (NEUTRAL.test(c) || (SIGN.test(c) && !SIGN_LETTER.test(c))) return '';
   return 'left';
 }
 
-type Load = { turns: number; cost: number };
-
-export function loadOf(line: string): Load {
-  const load = { turns: 0, cost: 0 };
-  if (!MIXES.test(line)) return load;
+export function loadOf(line: string): number {
+  if (!MIXES.test(line)) return 0;
   let last: Side = '';
   let before = '';
+  let between = '';
   let letters = 0;
   let turns = 0;
+  let lineTurns = 0;
+  let lineLetters = 0;
+  let load = 0;
   const end = () => {
-    load.turns += turns;
-    load.cost += turns * letters;
+    lineTurns += turns;
+    lineLetters += turns * letters;
+    load += (turns * letters ** 2) / RUN_MOST;
     last = '';
+    between = '';
     letters = 0;
     turns = 0;
   };
@@ -54,38 +58,34 @@ export function loadOf(line: string): Load {
     if (space) continue;
     letters += 1;
     const side = sideOf(c, last);
-    if (side !== '') {
-      if (last !== '' && (side !== last || side === 'mark')) turns += 1;
-      last = side;
+    if (side === '') {
+      if (between.length < 2) between += c;
+      continue;
     }
-    if (turns > RUN_TURNS || turns * letters > RUN_MOST) return { turns: Infinity, cost: Infinity };
+    if (last !== '' && (side !== last || side === 'mark')) turns += 1;
+    else if (side === 'number' && between !== '' && !(JOINT.test(between) && NUMBER.test(c)) && !/^[.,:\u00a0\u060c]$/.test(between)) turns += 2;
+    last = side;
+    between = '';
   }
   end();
-  return load;
+  return load + (lineTurns * lineLetters) / LINE_MOST + lineTurns / TEXT_TURNS;
 }
 
-export function tangled(loads: readonly Load[]): number[] {
-  const share = ({ turns, cost }: Load) => Math.max(turns / TEXT_TURNS, cost / TEXT_MOST);
-  const order = loads.map((_, i) => i).sort((a, b) => share(loads[a]!) - share(loads[b]!));
-  let turns = 0;
-  let cost = 0;
-  const kept = order.findIndex((i) => {
-    turns += loads[i]!.turns;
-    cost += loads[i]!.cost;
-    return turns > TEXT_TURNS || cost > TEXT_MOST;
-  });
-  return kept < 0 ? [] : order.slice(kept);
+export function tangled(loads: readonly number[]): number[] {
+  const order = loads.map((_, i) => i).sort((a, b) => loads[a]! - loads[b]!);
+  let sum = 0;
+  const first = order.findIndex((i) => (sum += loads[i]!) > 1);
+  return first < 0 ? [] : order.slice(first);
 }
 
 export function untangle(root: Element): void {
   if (!MIXES.test(root.textContent ?? '')) return;
-  const loads = new Map<Element, Load>();
+  const loads = new Map<Element, number>();
   let owner = root;
   let line = '';
   const end = (next: Element) => {
-    const { turns, cost } = loadOf(line);
-    const sum = loads.get(owner);
-    if (turns) loads.set(owner, { turns: turns + (sum?.turns ?? 0), cost: cost + (sum?.cost ?? 0) });
+    const load = loadOf(line);
+    if (load) loads.set(owner, load + (loads.get(owner) ?? 0));
     owner = next;
     line = '';
   };

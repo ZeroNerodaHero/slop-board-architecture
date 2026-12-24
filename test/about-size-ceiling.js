@@ -24,7 +24,7 @@ const ORDINARY = ['', '# ', '- '].flatMap((start) =>
       .join('\n')
   )
 );
-const fill = (unit, n = 9900) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
+const fill = (unit, n = 9900) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n).toWellFormed();
 const TANGLED = [
   fill('aא'),
   fill('سa'),
@@ -34,6 +34,8 @@ const TANGLED = [
   fill('\u202ea\u202c'),
   fill('\u2067a\u2069'),
   fill('سก'),
+  `א ${fill("1'")}`,
+  fill('ס\u{18b00}', 9899),
   fill('س\u00a0字\u00a0'),
   fill('س**a**', 9898),
   `# ${fill('سa', 9000)}`,
@@ -47,7 +49,9 @@ const BILINGUAL = [
   'an english line with שלום עולם and مرحبا بالعالم inside, then 42.',
   '# ה-API של ה-SDK\n- ראשון first\n- ثاني second\n\n> א.ב.ג ארה"ב צה"ל',
   '\u200fשלום\u200f \u202a+972-50-123-4567\u202c \u2067עולם\u2069 end',
-  fill('שלום hello עולם 2024, ב-5:30 ', 2900)
+  fill('שלום hello עולם 2024, ב-5:30 ', 2900),
+  fill('כתבה https://he.site.example/חדשות/2024/05/כתבה-מספר-12345?a=whatsapp\n', 4000),
+  'שלום לכולם\nא=1,ב=2,ג=3,ד=4,ה=5,ו=6,ז=7,ח=8,ט=9\n#ישראל#israel#אהבה#love#מוזיקה#music#תלאביב#telaviv#קיץ#summer#ים#beach#חברים#friends#אוכל#food#טיול#trip'
 ];
 const block = (md, i) => ({
   id: `tttttttt${100 + i}`, kind: 'text', col: 1 + (i % 2) * 8, row: 1 + 4 * Math.floor(i / 2), w: 8, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
