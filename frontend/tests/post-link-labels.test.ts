@@ -126,7 +126,7 @@ test("this site's acting pages stay plain text however they are written", () => 
 
 test('a poster link and its leave dialog both carry ugc', () => {
   const source = readFileSync(join(import.meta.dirname, '../src/shared-components/ExternalLink.tsx'), 'utf8')
-  assert.match(source, /id="leave-site-go"[\s\S]*?rel=\{ugc \? `\$\{EXTERNAL_REL\} ugc` : EXTERNAL_REL\}/)
+  assert.match(source, /id: 'leave-site-go',[\s\S]*?rel: ugc \? `\$\{EXTERNAL_REL\} ugc` : EXTERNAL_REL,/)
   assert.match(source, /const link = useExternalLink\(href, from, ugc\)/)
   const quotes = readFileSync(join(import.meta.dirname, '../src/app/board/quotes.tsx'), 'utf8')
   assert.match(quotes, /<span className="text-textTertiary">\{` \(\$\{host\}\)`\}<\/span>/)
