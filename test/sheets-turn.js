@@ -47,21 +47,21 @@ function answer(p, me) {
   return undefined;
 }
 
-const LAYERS = { login: '#auth-dialog', person: '#profile-popup', settings: '#user-modal', note: '#friends-note', bell: '#notifications-panel', chat: '#friend-chat', account: '#user-drawer', group: '#group-drawer', pins: '#pin-sheet', channel: '#channel-make', window: '#inspector-panel' };
+const LAYERS = { login: '#auth-dialog', person: '#profile-popup', settings: '#user-modal', note: '#friends-note', bell: '#notifications-panel', chat: '#friend-chat', account: '#user-drawer', group: '#group-drawer', pins: '#pin-sheet', channel: '#channel-make', window: '#inspector-panel', timings: '#timings-panel' };
 
-async function open(browser, engine, { path, out = false, windows = false }) {
+async function open(browser, engine, { path, out = false, windows = '', size }) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
-  const upright = engine === 'webkit' ? { width: 390, height: 844 } : device.viewport;
+  const upright = size ?? (engine === 'webkit' ? { width: 390, height: 844 } : device.viewport);
   const context = await browser.newContext({ ...device, viewport: upright, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
   });
   if (windows)
-    await context.addInitScript(() => {
-      localStorage.setItem('settings.debugMessages', 'true');
-      localStorage.setItem('settings.debugWindows', '{"messages":true,"timings":false}');
-    });
+    await context.addInitScript((shown) => {
+      localStorage.setItem(shown === 'timings' ? 'settings.debugTimings' : 'settings.debugMessages', 'true');
+      localStorage.setItem('settings.debugWindows', JSON.stringify({ messages: shown === 'messages', timings: shown === 'timings' }));
+    }, windows);
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
@@ -92,8 +92,10 @@ async function open(browser, engine, { path, out = false, windows = false }) {
   };
   at.tap = (sel) => page.locator(sel).last().tap();
   at.size = async (wide) => {
-    await page.setViewportSize(wide ? { width: upright.height, height: upright.width } : upright);
-    await until(async () => (await page.locator(wide ? '#user-panel' : '#user-drawer').count()) === 1, 'the layout after a turn');
+    const to = wide ? { width: upright.height, height: upright.width } : upright;
+    await page.setViewportSize(to);
+    await page.waitForFunction((width) => innerWidth === width, to.width);
+    await until(async () => (await page.locator(to.width >= 768 ? '#user-panel' : '#user-drawer').count()) === 1, 'the layout after a turn');
   };
   at.turn = async (ms, sideways) => {
     await at.size(true);
@@ -143,6 +145,11 @@ const spoke = (at, name = 'pal1') => byScript(at, NAME(name));
 const spokeSideways = async (at, name) => {
   await spoke(at, name);
   await at.page.locator('#profile-popup').waitFor();
+  await wait(200);
+};
+const bellSideways = async (at) => {
+  await at.tap('#notifications');
+  await at.page.locator('#notifications-panel').waitFor();
   await wait(200);
 };
 const NEWS = { path: '/news', out: true };
@@ -232,20 +239,62 @@ const CASES = {
     }
   },
   ...Object.fromEntries(
-    [0, 1].map((turns) => [
-      `the account page over the messages window: ${turns} turns`,
+    ['messages', 'timings'].flatMap((windows) =>
+      [0, 1].map((turns) => {
+        const under = windows === 'messages' ? 'window' : 'timings';
+        return [
+          `the account page over the ${windows} window: ${turns} turns`,
+          {
+            path: '/news',
+            windows,
+            run: async (at) => {
+              await at.shows([under], 'the window is there');
+              await steps.account(at);
+              await at.shows([under, 'account'], 'the account page opens');
+              if (turns) await at.turn(400);
+              await at.closes('account', under);
+            }
+          }
+        ];
+      })
+    )
+  ),
+  'notifications opened sideways over the pins': {
+    ...CLUB,
+    run: async (at) => {
+      await steps.pins(at);
+      await at.shows(['pins'], 'the pins open');
+      await at.turn(400, () => bellSideways(at));
+      await at.closes('bell', 'pins');
+    }
+  },
+  'notifications opened sideways under a chat': {
+    ...CLUB,
+    run: async (at) => {
+      await spoke(at);
+      await at.shows(['person'], 'the person opens');
+      await at.tap('#profile-popup-message');
+      await at.shows(['chat'], 'the chat opens');
+      await at.turn(400, () => bellSideways(at));
+      await at.closes('chat', 'bell');
+    }
+  },
+  ...Object.fromEntries(
+    [{ width: 360, height: 740 }, undefined].flatMap((size) => [0, 1, 3].map((turns) => [
+      `notifications over the account page${size ? ' at 360x740' : ''}: ${turns} turns`,
       {
         path: '/news',
-        windows: true,
+        size,
         run: async (at) => {
-          await at.shows(['window'], 'the window is there');
           await steps.account(at);
-          await at.shows(['window', 'account'], 'the account page opens');
-          if (turns) await at.turn(400);
-          await at.closes('account', 'window');
+          await at.shows(['account'], 'the account page opens');
+          await at.tap('#notifications-new');
+          await at.shows(['account', 'bell'], 'the notifications open');
+          for (let i = 0; i < turns; i += 1) await at.turn(400);
+          await at.closes('bell', 'account');
         }
       }
-    ])
+    ]))
   ),
   'the group drawer lies over the account page': {
     ...CLUB,
