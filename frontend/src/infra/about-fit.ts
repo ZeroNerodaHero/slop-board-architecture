@@ -81,6 +81,8 @@ const FITS: { rows: Rows; roomy: boolean; inPlace: boolean }[] = [
   { rows: 'tight', roomy: false, inPlace: false }
 ];
 
+const TITLED: typeof FITS = FITS.filter((fit) => fit.rows === 'readable' && fit.inPlace).map((fit) => ({ ...fit, rows: 'titled' }));
+
 const CELL_PX = 72;
 const GAP_PX = 8;
 const PAD_PX = 12;
@@ -222,9 +224,9 @@ function bands(blocks: AboutBlock[]): AboutBlock[][] {
 
 type Spot = { col: number; row: number; w: number; h: number; reach: number; end: number; line: number; full: boolean; was: number };
 
-function straight(saved: AboutBlock[], from: number, to: number): AboutBlock[] | null {
+function straight(saved: AboutBlock[], from: number, to: number, rows: Rows): AboutBlock[] | null {
   const k = to / from;
-  const cols = across(saved, from, to);
+  const cols = across(saved, from, to, NEAREST, rows);
   const spots = new Map<string, Spot>(saved.map((b) => [b.id, { ...b, col: 1, w: 1, ...cols.get(b.id), h: sizeIn(b, from, to).h, reach: 0, end: b.row + b.h, line: 0, full: false, was: b.col }]));
   const spotOf = (b: AboutBlock) => spots.get(b.id)!;
   const crosses = (a: Spot, b: Spot) => a.col < b.col + b.w && b.col < a.col + a.w;
@@ -295,13 +297,21 @@ function straight(saved: AboutBlock[], from: number, to: number): AboutBlock[] |
   return saved.map((b) => ({ ...b, col: spotOf(b).col, row: spotOf(b).row, w: spotOf(b).w, h: spotOf(b).h }));
 }
 
-export function regridded(saved: AboutBlock[], from: number, to: number): AboutBlock[] {
-  const first = straight(saved, from, to);
-  if (first) return first;
-  for (const fit of FITS)
+function fitted(saved: AboutBlock[], from: number, to: number, fits: typeof FITS): AboutBlock[] | null {
+  for (const fit of fits)
     for (const round of ROUNDS) {
       const blocks = whole(saved, from, to, round, fit);
       if (blocks) return blocks;
     }
-  return rescaled(saved, from, to, NEAREST, false, 'loose');
+  return null;
+}
+
+export function regridded(saved: AboutBlock[], from: number, to: number): AboutBlock[] {
+  return (
+    straight(saved, from, to, 'titled') ??
+    fitted(saved, from, to, TITLED) ??
+    straight(saved, from, to, 'readable') ??
+    fitted(saved, from, to, FITS) ??
+    rescaled(saved, from, to, NEAREST, false, 'loose')
+  );
 }

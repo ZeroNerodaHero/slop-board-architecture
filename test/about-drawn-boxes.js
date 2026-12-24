@@ -33,12 +33,13 @@ const LONG = 'A rather long heading that needs two or three lines to fit in here
 const HEADINGS = Array.from({ length: 60 }, (_, i) => ({ ...block(`h${i}`, 1 + (i % 4) * 4, 1 + Math.floor(i / 4) * 9, 4, 2, ''), kind: 'heading', title: LONG.slice(0, 20 + i) }));
 const WORDS = 'I draw small comics about my cat and the garden, and most weeks I post a new one here.';
 const ROW = (widths) => [...widths.map((w, i) => block(`r${i}`, 1 + widths.slice(0, i).reduce((a, b) => a + b, 0), 1, w, 4, WORDS)), block('foot', 1, 9, 8, 2, 'thanks for reading')];
+const PANELS = ROW([3, 5, 3, 5]).map((b, i) => (i % 2 ? { ...b, h: 5, kind: 'panel', file: 7, title: i === 1 ? 'illustrations' : 'announcements' } : b));
 const FULL_PAGE = '1,1,9,5 12,1,5,5 3,6,3,13 6,6,4,13 10,6,7,13 1,19,14,3 1,22,16,11 1,33,5,15 9,33,2,15 11,33,3,15 14,33,3,15 1,48,7,7 8,48,9,7 1,55,6,12 8,55,4,12 12,55,4,12 4,67,7,17 11,67,3,17 14,67,2,17 16,67,1,17 1,84,16,4 1,88,10,10 11,88,2,10 13,88,4,10 4,98,4,14 8,98,4,14 12,98,1,14 13,98,1,14 14,98,3,14 1,112,6,15 9,112,5,15 14,112,2,15 16,112,1,15 1,127,3,14 4,127,3,14 7,127,3,14 10,127,4,14 1,141,16,9 1,150,16,1 1,151,3,10 4,151,1,10 5,151,2,10 7,151,5,10 12,151,5,10'
   .split(' ')
   .map((at, i) => block(`f${i}`, ...at.split(',').map(Number), `block ${i}`));
 const FONT_MS = 4000;
 
-async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest = false, lateFonts = false }) {
+async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest = false, lateFonts = false, cols = COLS }) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
   const context = await browser.newContext({ ...(phone ? device : { viewport: { width, height: 1000 } }), serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
@@ -53,7 +54,7 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
       await wait(FONT_MS);
       await route.continue().catch(() => undefined);
     });
-  const live = { blocks, cols: COLS };
+  const live = { blocks, cols };
   const api = { saves: [], draft: null, savedAt: 0 };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const req = route.request();
@@ -241,6 +242,15 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
   if (!lateFonts) await page.evaluate(() => document.fonts.ready.then(() => undefined));
   return at;
 }
+
+const titlesPast = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('[data-kind="panel"] h3')].map((title) => {
+      const words = document.createRange();
+      words.selectNodeContents(title);
+      return Math.max(0, Math.round(words.getBoundingClientRect().right - title.closest('[data-kind]').getBoundingClientRect().right));
+    })
+  );
 
 const boxesIn = (page, root) =>
   page.evaluate((where) => [...document.querySelectorAll(`${where} [data-kind]`)].map((el) => `${el.innerText.split('\n')[0]}: column ${el.style.gridColumn || 'full'}, row ${el.style.gridRow || 'stacked'}`).join('; '), root);
@@ -703,6 +713,27 @@ const CASES = {
       }
     ])
   ),
+  'the titles on picture panels are whole for a visitor after small': {
+    on: 'desktop',
+    width: 900,
+    blocks: PANELS,
+    run: async (at, browser) => {
+      const visited = async (blocks, cols) => {
+        const guest = await open(browser, at.engine, { guest: true, width: 900, blocks, cols });
+        try {
+          await guest.page.locator('[data-kind="panel"] h3').first().waitFor();
+          await guest.page.evaluate(() => document.fonts.ready.then(() => undefined));
+          return await titlesPast(guest.page);
+        } finally {
+          await guest.context.close();
+        }
+      };
+      const before = await visited(PANELS, COLS);
+      expect(before.length === 2 && before.every((px) => px === 0), `before the press the titles end ${before} px past their panels`);
+      const after = await visited(await at.pressed('small'), 8);
+      expect(after.length === 2 && after.every((px) => px === 0), `after small the titles end ${after} px past their panels`);
+    }
+  },
   'a page used to its last row keeps every block on the small grid': {
     on: 'desktop',
     blocks: FULL_PAGE,

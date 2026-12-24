@@ -304,6 +304,26 @@ test('a heading or a days block is not made narrower than its share, so its titl
 
 const pageOf = (blocks: [number, number, number, number, AboutBlock['kind']?][]) => blocks.map(([col, row, w, h, kind = 'text'], i) => ({ ...block(`b${i}`, col, row, w, h), kind }));
 
+const PANEL_TITLES = ['commissions', 'illustrations', 'photography', 'market dates', 'announcements'];
+
+test('a panel with a picture is never made narrower than the longest word of its title needs', () => {
+  const panels = (widths: number[], over: Partial<AboutBlock>) => rowOf(widths, 'panel').map((b, i) => ({ ...b, title: PANEL_TITLES[i % 5]!, ...over }));
+  const small = (widths: number[], over: Partial<AboutBlock>) => regridded(panels(widths, over), 16, 8).map((b) => [b.row, b.w]);
+  for (const over of [{ file: 7 }, { fill: 'image' as const, bg: 7 }]) {
+    assert.deepEqual(small([3, 5, 3, 5], over), [[1, 3], [1, 5], [3, 3], [3, 5]]);
+    assert.deepEqual(small([11, 5], over), [[1, 5], [1, 3]]);
+    assert.deepEqual(small([3, 5, 3, 5], { ...over, title: 'my cat' }).map(([row]) => row), [1, 1, 1, 1]);
+  }
+  assert.deepEqual(small([3, 5, 3, 5], { file: 0 }), small([3, 5, 3, 5], { file: 7, title: '' }));
+  for (const widths of [2, 3, 4, 5].flatMap((n) => splits(16, n)))
+    for (const [i, b] of regridded(panels(widths, { file: 7, title: 'announcements' }), 16, 8).entries()) assert.ok(b.w >= Math.min(5, widths[i]! / 2), `${widths} gives ${b.w} for ${widths[i]}`);
+});
+
+test('on a page used to its last row a block stays in its row when no panel has a picture', () => {
+  const saved = pageOf([[1, 155, 8, 6, 'heading'], [9, 155, 5, 6, 'heading'], [14, 155, 3, 6, 'panel']]);
+  assert.deepEqual(regridded(saved, 16, 8).map((b) => [b.col, b.row, b.w, b.h]), [[1, 78, 4, 3], [5, 78, 2, 3], [7, 78, 2, 3]]);
+});
+
 test('a row that gives up gives every block its width back', () => {
   const saved = pageOf([[1, 1, 7, 2, 'heading'], [1, 3, 7, 3], [1, 6, 7, 2, 'image'], [8, 1, 2, 2, 'heading'], [8, 3, 2, 3, 'panel'], [8, 6, 2, 2, 'image'], [10, 1, 7, 7, 'heading']]);
   assert.deepEqual(regridded(saved, 16, 8).map((b) => b.w), [4, 4, 4, 1, 1, 1, 4]);
