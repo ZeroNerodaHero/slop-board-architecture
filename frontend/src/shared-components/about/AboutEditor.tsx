@@ -89,6 +89,7 @@ import { BlockDock } from './BlockDock';
 import { BlockModal } from './BlockModal';
 import { PHONE_SEG_TOOL, SEG_TOOL, TOOL } from './tool';
 import { useSteadyWidth } from './useBarShift';
+import { useFocusAcross } from './useFocusAcross';
 import { usePressGuard } from './usePressGuard';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
@@ -117,6 +118,10 @@ const ARROWS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
+}
+
+function firstCell(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`#about-canvas ${CELL}`) ?? document.querySelector<HTMLElement>('#about-canvas [data-cell]');
 }
 
 type Mark = { key: string; at: number } | null;
@@ -391,6 +396,10 @@ export function AboutEditor({
     if (shown !== null) grid?.querySelector(`[data-block="${CSS.escape(shown)}"]`)?.scrollIntoView({ block: 'nearest' });
   });
 
+  const { crossed, land } = useFocusAcross(
+    bar,
+    () => (sel === null ? null : document.querySelector<HTMLElement>(`#about-canvas [data-block="${CSS.escape(sel)}"] > [role=button]`)) ?? firstCell()
+  );
   const opened = useRef(false);
   const again = useRef(false);
   useEffect(
@@ -404,9 +413,8 @@ export function AboutEditor({
     if (width === 0 || opened.current) return;
     opened.current = true;
     const busy = document.activeElement !== document.body || document.querySelector('dialog[open], [data-modal-layer]') !== null;
-    if (again.current && busy) return;
-    const first = document.querySelector<HTMLElement>(`#about-canvas ${CELL}`) ?? document.querySelector<HTMLElement>('#about-canvas [data-cell]');
-    first?.focus({ preventScroll: true });
+    if (again.current && (busy || crossed())) return;
+    land(firstCell());
   }, [width]);
 
   const patch = (id: string, part: Partial<AboutBlock>) => {

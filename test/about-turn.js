@@ -77,6 +77,7 @@ async function open(browser, engine, { desktop = false, sideways = false, narrow
   const at = { page, api, context, desktop, errors: [], turned: false };
   page.on('pageerror', (e) => e.message.includes('access control checks') || at.errors.push(e.message));
   at.hit = (sel) => (desktop ? page.locator(sel).click() : page.locator(sel).tap());
+  at.outside = () => (desktop ? page.mouse.click(5, 5) : page.touchscreen.tap(5, 5));
   at.turn = async () => {
     at.turned = !at.turned;
     await page.setViewportSize(at.turned ? wide : upright);
@@ -229,6 +230,80 @@ const gone = async (at, sel) => {
 const grab = async (at, sel) => {
   const r = await at.page.locator(sel).first().boundingBox();
   return [r.x + r.width / 2, r.y + r.height / 2];
+};
+
+const focused = (page) =>
+  page.evaluate(() => {
+    const at = document.activeElement;
+    if (at === document.body) return { at: 'nothing', ring: false };
+    return { at: at.closest('[data-block]') ? 'a block' : at.id || at.tagName, ring: at.matches(':focus-visible') };
+  });
+const OVER = 'dialog[open], [data-modal-layer], [role=menu]';
+const back = (path, { phone, wide, turns = 1, hand = false, way = 'Escape' }) => async (at) => {
+  const { page } = at;
+  const press = async (sel) => {
+    if (hand) return at.hit(sel);
+    await page.locator(sel).focus();
+    await page.keyboard.press('Enter');
+  };
+  for (const sel of path) await press(sel);
+  await page.locator(OVER).first().waitFor();
+  for (let i = 0; i < turns; i += 1) {
+    await at.turn();
+    await at.settled();
+  }
+  if (await page.locator(OVER).count()) await (way === 'Escape' ? page.keyboard.press('Escape') : way === 'outside' ? at.outside() : press(way));
+  await page.waitForFunction((over) => !document.querySelector(over), OVER);
+  const want = (await page.locator('#about-more').count()) ? phone : wide;
+  let last;
+  await until(async () => (last = await focused(page)).at === want, `the focus is on ${want}`).catch((err) => {
+    throw new Error(`${err.message}, it is on ${last.at}`);
+  });
+  if (hand) return expect(!last.ring, `${want} has a focus ring after a finger or a mouse`);
+  await page.keyboard.press('Enter');
+  await page.locator(`${OVER}, #about-block-modal`).first().waitFor();
+};
+const BACK = {
+  'remove all': [['#about-remove-all'], { phone: 'about-remove-all', wide: 'about-remove-all', way: '#about-remove-all-confirm-no' }],
+  settings: [['#about-settings'], { phone: 'about-settings', wide: 'about-settings' }],
+  'the preset menu': [['#about-save-preset'], { phone: 'about-save-preset', wide: 'about-save-preset' }]
+};
+const BACK_PHONE = {
+  'preview from the more menu': [['#about-more', '#about-preview'], { phone: 'about-more', wide: 'a block', way: '#about-preview-close' }],
+  'the more menu': [['#about-more'], { phone: 'about-more', wide: 'a block' }],
+  'the add sheet': [['#about-add'], { phone: 'about-add', wide: 'a block', way: 'outside' }]
+};
+const BACK_WIDE = { preview: [['#about-preview'], { phone: 'a block', wide: 'about-preview', way: '#about-preview-close' }] };
+const focusCases = () =>
+  Object.fromEntries(
+    [true, false].flatMap((desktop) =>
+      Object.entries({ ...BACK, ...(desktop ? BACK_WIDE : BACK_PHONE) }).flatMap(([what, [path, to]]) => {
+        const name = `focus: ${what} closed after a ${desktop ? 'drag' : 'turn'}`;
+        return [
+          [name, { desktop, run: back(path, { ...to, way: 'Escape' }) }],
+          [`${name} and back`, { desktop, run: back(path, { ...to, way: 'Escape', turns: 2 }) }],
+          [`${name}, by hand`, { desktop, run: back(path, { ...to, hand: true }) }]
+        ];
+      })
+    )
+  );
+const room = async (at) => {
+  const { page } = at;
+  if (at.desktop) await at.turn();
+  await at.hit('#about-add');
+  await page.locator('#about-pick-text').waitFor();
+  const gaps = () =>
+    page.evaluate(() => {
+      const box = document.querySelector('#about-add-sheet').getBoundingClientRect();
+      const button = document.querySelector('#about-pick-text').getBoundingClientRect();
+      return [button.top - box.top, box.bottom - button.bottom, button.left - box.left].map(Math.round);
+    });
+  if (!at.desktop) {
+    await at.turn();
+    await at.settled();
+  }
+  const [above, below, side] = await gaps();
+  expect(above === side && below === side, `the add box has ${above} px above its buttons, ${below} below and ${side} beside`);
 };
 
 const CASES = {
@@ -431,6 +506,8 @@ const CASES = {
       await at.usable();
     }
   },
+  'open: the add box has even room when turned': { phoneOnly: true, run: room },
+  'open: the add box has even room in a narrow window': { desktop: true, narrow: 775, run: room },
   'open: crop': {
     run: async (at) => {
       await choose(at);
@@ -490,6 +567,7 @@ const CASES = {
       }
     }
   },
+  ...focusCases(),
   'held: cells drawn for a new block': {
     desktop: true,
     run: async (at) => {
