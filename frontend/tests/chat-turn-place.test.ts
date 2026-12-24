@@ -18,7 +18,7 @@ const VIRTUOSO = `
   import { createElement, useEffect, useImperativeHandle, useRef } from 'react'
   export function Virtuoso({ ref, scrollerRef, data, firstItemIndex, initialTopMostItemIndex, itemContent, onScroll, atBottomStateChange }) {
     const box = useRef(null)
-    useImperativeHandle(ref, () => ({ scrollToIndex: ({ index }) => { box.current.scrollTop = index === 'LAST' ? box.current.scrollHeight : index * globalThis.row } }))
+    useImperativeHandle(ref, () => ({ scrollToIndex: ({ index, align }) => { globalThis.jumps += 1; box.current.scrollTop = index === 'LAST' ? box.current.scrollHeight : (index + globalThis.short) * globalThis.row - (align === 'center' ? (box.current.clientHeight - globalThis.row) / 2 : 0) } }))
     useEffect(() => {
       const { index, align } = initialTopMostItemIndex
       box.current.scrollTop = align === 'end' ? box.current.scrollHeight : index * globalThis.row
@@ -52,6 +52,7 @@ const LIST = 'virtuoso-item-list'
 const frames = new Map<number, () => void>()
 const sizes = new Set<{ run: (seen: { target: unknown }[]) => void; on: Set<unknown> }>()
 const asked = new Map<string, Set<() => void>>()
+const onWindow: { type: string; run: () => void }[] = []
 let frameId = 0
 type Props = Record<string, unknown>
 
@@ -127,12 +128,15 @@ class FakeElement {
   getBoundingClientRect = () => {
     const list = this.item?.parentElement
     const top = list ? list.children.indexOf(this.item!) * globalThis.row - list.parentElement!.scrollTop : 0
-    return { top, bottom: top + globalThis.row, left: 0, width: 0, height: globalThis.row }
+    const height = this.attributes.id === 'scroller' ? VIEW : globalThis.row
+    return { top, bottom: top + height, left: 0, width: 0, height }
   }
 }
 
 declare global {
   var row: number
+  var short: number
+  var jumps: number
 }
 
 class Sizes {
@@ -154,6 +158,8 @@ page.createTextNode = () => ({ nodeType: 3, ownerDocument: page })
 Object.assign(globalThis, {
   __BUILD__: 'test',
   row: 20,
+  short: 0,
+  jumps: 0,
   window: globalThis,
   innerWidth: 1280,
   innerHeight: 800,
@@ -180,8 +186,11 @@ Object.assign(globalThis, {
       removeEventListener: (_: string, run: () => void) => void heard.delete(run)
     }
   },
-  addEventListener: nothing,
-  removeEventListener: nothing,
+  addEventListener: (type: string, run: () => void) => void onWindow.push({ type, run }),
+  removeEventListener: (type: string, run: () => void) => {
+    const at = onWindow.findIndex((one) => one.type === type && one.run === run)
+    if (at >= 0) onWindow.splice(at, 1)
+  },
   dispatchEvent: nothing,
   document: {
     ...page,
@@ -216,8 +225,8 @@ const line = (n: number) => ({ id: `${1000 + n}-0`, channel: 'talk', from: 'ann'
 const room = serverChat('cats')
 const act = (run: () => void) => flushSync(run)
 
-function Page() {
-  const panel = createElement(ChatPanel, { name: 'cats', channel: 'talk' })
+function Page({ name }: { name: string }) {
+  const panel = createElement(ChatPanel, { name, channel: 'talk' })
   return useIsMobile() ? createElement('section', null, panel) : createElement('main', null, panel)
 }
 
@@ -227,7 +236,9 @@ store.set(meAtom, 'bob')
 const leave = room.join()
 act(() => room.showChannel('talk'))
 act(() => room.seedChannels({ talk: Array.from({ length: COUNT }, (_, n) => line(n)) } as never))
-act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, createElement(MemoryRouter, null, createElement(Page))))))
+const show = (name: string) =>
+  act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, createElement(MemoryRouter, null, createElement(Page, { name }))))))
+show('cats')
 after(() => {
   act(() => root.unmount())
   leave()
@@ -282,6 +293,7 @@ const crossTo = (width: number, row: number) => {
 }
 
 beforeEach(() => {
+  globalThis.short = 0
   turn(1280, 20)
   act(() => room.resume(false))
   draw()
@@ -341,4 +353,116 @@ test('the line being read stays when the text wraps anew without a new list', ()
   assert.equal(firstShown(), line)
   turn(1280, 20)
   assert.equal(log().scrollTop, 410)
+})
+
+const tellWindow = (type: string) => onWindow.filter((one) => one.type === type).forEach(({ run }) => run())
+const middleOf = (n: number) => n * globalThis.row - (VIEW - globalThis.row) / 2
+const jumpTo = (n: number) => {
+  globalThis.jumps = 0
+  act(() => void room.jumpToReply(line(n).id))
+}
+
+test('a jump the list leaves short goes on to its line', () => {
+  for (const short of [12, -14, 30]) {
+    globalThis.short = short
+    jumpTo(20)
+    draw(20)
+    assert.equal(log().scrollTop, middleOf(20), `${short} lines off`)
+    assert.ok(store.get(room.pausedAtom), 'reading back')
+    act(() => room.resume(false))
+    draw()
+  }
+})
+
+test('a jump to one of the newest lines that is left short goes on to the end', () => {
+  jumpTo(20)
+  draw(20)
+  globalThis.short = -15
+  jumpTo(COUNT - 2)
+  draw(5)
+  act(() => mock.timers.tick(250))
+  draw()
+  assert.equal(gap(), 0)
+  assert.ok(!store.get(room.pausedAtom))
+})
+
+test('a jump that lands is not aimed twice', () => {
+  jumpTo(20)
+  draw(20)
+  assert.equal(globalThis.jumps, 1)
+  log().scrollTop = middleOf(20) + 60
+  draw(20)
+  assert.equal(log().scrollTop, middleOf(20) + 60, 'a line still on screen is left alone')
+})
+
+test('a hand on the wheel, a finger, or a key ends the jump where it is', () => {
+  const hands = {
+    wheel: () => log().heard.wheel!.forEach((run) => run({ deltaY: 1 })),
+    touchstart: () => log().heard.touchstart!.forEach((run) => run({})),
+    keydown: () => tellWindow('keydown')
+  }
+  for (const [name, take] of Object.entries(hands)) {
+    globalThis.short = 15
+    jumpTo(20)
+    draw(3)
+    const top = log().scrollTop
+    act(take)
+    draw(200)
+    assert.equal(log().scrollTop, top, name)
+    if (name === 'touchstart') tellWindow('touchend')
+    act(() => room.resume(false))
+    draw()
+  }
+})
+
+test('a jump given up for the newest line stays at the newest line', () => {
+  globalThis.short = -15
+  jumpTo(20)
+  draw(3)
+  act(() => room.resume(false))
+  draw(30)
+  assert.equal(gap(), 0)
+  assert.ok(!store.get(room.pausedAtom))
+})
+
+test('a line that never comes on screen is not chased for ever', () => {
+  globalThis.short = 15
+  jumpTo(20)
+  const el = log()
+  Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => el.scrolled, set: nothing })
+  draw(200)
+  delete (el as Record<string, unknown>).scrollTop
+  const top = el.scrollTop
+  draw(60)
+  assert.equal(el.scrollTop, top)
+})
+
+test('a jump ends when the channel or the group changes', () => {
+  const dogs = serverChat('dogs')
+  const lines = Array.from({ length: COUNT }, (_, n) => ({ ...line(500 + n), channel: 'walks' }))
+  act(() => room.seedChannels({ walks: lines } as never))
+  act(() => dogs.showChannel('talk'))
+  act(() => dogs.seedChannels({ talk: lines } as never))
+  const places = {
+    channel: [() => act(() => room.showChannel('walks')), () => act(() => room.showChannel('talk'))],
+    group: [() => show('dogs'), () => show('cats')]
+  }
+  show('dogs')
+  show('cats')
+  for (const [name, [go, back]] of Object.entries(places)) {
+    globalThis.short = 15
+    jumpTo(20)
+    draw(3)
+    go!()
+    draw(4)
+    globalThis.jumps = 0
+    const top = log().scrollTop
+    draw(200)
+    assert.equal(log().scrollTop, top, name)
+    assert.equal(globalThis.jumps, 0, name)
+    assert.ok(!lines.some((one) => one.id === room.lineSpot()?.id), `${name}: the place kept is one of its own lines`)
+    back!()
+    act(() => room.resume(false))
+    draw()
+  }
 })
