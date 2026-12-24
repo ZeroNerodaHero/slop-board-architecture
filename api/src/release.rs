@@ -15,7 +15,9 @@ pub(crate) async fn pages_published() -> bool {
     tokio::fs::metadata(pages_dir().join("index.html")).await.is_ok_and(|m| m.is_file() && m.len() > 0)
 }
 
-pub(crate) async fn current(db: &PgPool) -> Result<Option<(String, DateTime<Utc>)>, sqlx::Error> {
+pub(crate) type Current = Option<(String, DateTime<Utc>)>;
+
+pub(crate) async fn current<'a>(db: impl sqlx::PgExecutor<'a>) -> Result<Current, sqlx::Error> {
     sqlx::query_as("SELECT release, deployed_at FROM deploys ORDER BY id DESC LIMIT 1").fetch_optional(db).await
 }
 

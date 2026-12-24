@@ -30,6 +30,7 @@ fn aside_key(key: &str, uid: Uuid) -> String {
 }
 
 pub(crate) async fn move_rows(tx: &mut PgConnection, from: &str, to: &str) -> Result<(), sqlx::Error> {
+    crate::db_pool::allow_big_change(tx).await?;
     for sql in [
         "UPDATE chat_lines SET channel = $2 WHERE channel = $1",
         "UPDATE chat_reactions SET channel = $2 WHERE channel = $1",

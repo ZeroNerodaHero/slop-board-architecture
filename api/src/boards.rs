@@ -3362,10 +3362,10 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
         .await?;
     tx.commit().await?;
     crate::notify::friend_ask_done(&s, id).await;
-    if let Some((id, name)) = crate::follows::follow_as(&s.db, me.id, &me.name, from.name.clone()).await? {
+    if let Some((id, name)) = crate::db_pool::follow_up(|| crate::follows::follow_as(&s.db, me.id, &me.name, from.name.clone())).await? {
         crate::notify::followed(&s, id, &name, &me).await;
     }
-    if let Some((id, name)) = crate::follows::follow_as(&s.db, from.id, &from.name, me.name.clone()).await? {
+    if let Some((id, name)) = crate::db_pool::follow_up(|| crate::follows::follow_as(&s.db, from.id, &from.name, me.name.clone())).await? {
         crate::notify::followed(&s, id, &name, &from).await;
     }
     Ok(private_json(StatusCode::OK, json!({ "chatId": chat, "name": from.name }), None))

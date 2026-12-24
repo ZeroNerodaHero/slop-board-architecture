@@ -912,20 +912,26 @@ fn count_minutes(redis: &crate::timings::Redis, spent: Vec<(String, i64)>) {
 }
 
 async fn close_session(redis: &crate::timings::Redis, db: &sqlx::PgPool, session: i64) -> Result<(), sqlx::Error> {
-    let spent: Vec<(String, i64)> = sqlx::query_as(&format!("UPDATE voice_sessions SET left_at = now() WHERE id = $1 AND left_at IS NULL RETURNING {SPENT_MINUTES}"))
-        .bind(session)
-        .fetch_all(db)
-        .await?;
+    let sql = format!("UPDATE voice_sessions SET left_at = now() WHERE id = $1 AND left_at IS NULL RETURNING {SPENT_MINUTES}");
+    let spent: Vec<(String, i64)> = crate::db_pool::follow_up(|| {
+        sqlx::query_as(&sql)
+            .bind(session)
+            .fetch_all(db)
+    })
+    .await?;
     count_minutes(redis, spent);
     Ok(())
 }
 
 async fn close_sessions(redis: &crate::timings::Redis, db: &sqlx::PgPool, server: &str, user: Uuid) -> Result<(), sqlx::Error> {
-    let spent: Vec<(String, i64)> = sqlx::query_as(&format!("UPDATE voice_sessions SET left_at = now() WHERE user_id = $1 AND server = $2 AND left_at IS NULL RETURNING {SPENT_MINUTES}"))
-        .bind(user)
-        .bind(server)
-        .fetch_all(db)
-        .await?;
+    let sql = format!("UPDATE voice_sessions SET left_at = now() WHERE user_id = $1 AND server = $2 AND left_at IS NULL RETURNING {SPENT_MINUTES}");
+    let spent: Vec<(String, i64)> = crate::db_pool::follow_up(|| {
+        sqlx::query_as(&sql)
+            .bind(user)
+            .bind(server)
+            .fetch_all(db)
+    })
+    .await?;
     count_minutes(redis, spent);
     Ok(())
 }

@@ -653,7 +653,10 @@ pub(crate) fn blob_headers(h: &mut HeaderMap) {
 }
 
 async fn gone_or_missing(db: &PgPool, id: Uuid) -> ApiError {
-    let removed: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM media_removed WHERE id = $1)").bind(id).fetch_one(db).await.unwrap_or(false);
+    let removed: bool = match sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM media_removed WHERE id = $1)").bind(id).fetch_one(db).await {
+        Ok(removed) => removed,
+        Err(e) => return e.into(),
+    };
     if removed {
         ApiError::new(StatusCode::GONE, "removed")
     } else {

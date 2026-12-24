@@ -25,7 +25,7 @@ pub(crate) async fn ensure_additive(db: &PgPool) -> anyhow::Result<Vec<&'static 
 }
 
 async fn locked<'a>(db: &PgPool, list: &[(&'a str, &'a str)], additive_only: bool) -> anyhow::Result<Vec<&'a str>> {
-    let mut conn = db.acquire().await?;
+    let mut conn = crate::db_pool::without_limit(db).await?;
     conn.execute("SELECT pg_advisory_lock(839201)").await?;
     let applied = apply(&mut conn, list, additive_only).await;
     let unlocked = conn.execute("SELECT pg_advisory_unlock(839201)").await;
@@ -265,6 +265,38 @@ mod tests {
         let limit: String = sqlx::query_scalar("SHOW lock_timeout").fetch_one(&pool).await.unwrap();
         assert_eq!(limit, "0", "the limit ends with the migration");
         assert!(locked(&pool, channels, true).await.unwrap().is_empty());
+        pool.close().await;
+        sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_migration_takes_the_time_it_needs() {
+        let shared = crate::auth::tests::test_db().await;
+        let own = format!("schema_time_{}", &crate::github_gate::random_hex()[..16]);
+        sqlx::query(&format!("CREATE DATABASE {own}")).execute(&shared).await.unwrap();
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let options = crate::db_pool::with_limit(url.parse::<sqlx::postgres::PgConnectOptions>().unwrap().database(&own));
+        let pool = crate::db_pool::options().max_connections(1).connect_with(options).await.unwrap();
+        let limit = || async { sqlx::query_scalar::<_, String>("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'").fetch_one(&pool).await.unwrap() };
+        let usual = crate::db_pool::LONGEST_STATEMENT.as_millis().to_string();
+        assert_eq!(limit().await, usual);
+        let long = format!("SELECT pg_sleep({});", crate::db_pool::LONGEST_STATEMENT.as_secs_f64() + 0.5);
+        let list = [("0001-long", long.as_str()), ("0002-table", "CREATE TABLE done (n int);")];
+        let (first, second) = tokio::join!(locked(&pool, &list, false), async {
+            let options = crate::db_pool::with_limit(url.parse::<sqlx::postgres::PgConnectOptions>().unwrap().database(&own));
+            let other = crate::db_pool::options().max_connections(1).connect_with(options).await.unwrap();
+            let applied = locked(&other, &list, false).await;
+            other.close().await;
+            applied
+        });
+        let mut applied = first.unwrap();
+        applied.extend(second.unwrap());
+        assert_eq!(applied, ["0001-long", "0002-table"], "one runner applies them, the other waits its turn");
+        assert_eq!(limit().await, usual, "the limit is back");
+        let failed = locked(&pool, &[("0003-bad", "SELECT 1 / 0;")], false).await.unwrap_err().to_string();
+        assert!(failed.contains("0003-bad"), "{failed}");
+        assert_eq!(limit().await, usual, "also after one that failed");
         pool.close().await;
         sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
     }

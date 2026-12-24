@@ -210,7 +210,7 @@ cache, on a task of its own. Returns at once.
 ## `api/src/db_pool.rs`
 
 Every pool of database connections starts here, so a connection is always clean when it is taken. The admin and blog
-apis have the same file. A new pool is made with `db_pool::options()`; the test `every_pool_is_made_here` fails on one that
+apis have the same `options`. A new pool is made with `db_pool::options()`; the test `every_pool_is_made_here` fails on one that
 is not. It also fails on `try_acquire` and `try_begin`, which hand out a connection without the check, on other
 hooks around taking a connection or giving it back, and on a `begin_with` it does not know: a first statement may
 set a limit but takes no lock and reads no row.
@@ -218,6 +218,34 @@ set a limit but takes no lock and reads no row.
 `pub(crate) fn options`: The pool settings to build on. Each connection is checked once, when it is taken: the server
 says whether anything is still open on it. This stands in for sqlx's own ping there (`test_before_acquire`), so the check
 adds no round trip.
+
+`const LONGEST_STATEMENT`: What one statement of the api, chat and events may take, a wait for a lock included. It is cut
+after that, answers `database error`, and its transaction is rolled back. The slowest one on live takes a tenth of it. Not
+under 2 s: chat gives a line that long to be stored.
+
+`const LONGEST_BIG_CHANGE`: What one statement of a rename, a delete or a clean-up may take, see `allow_big_change`.
+
+`pub(crate) fn with_limit`: The connections start with `LONGEST_STATEMENT`, so a `SET LOCAL` or a `RESET` ends back at it.
+The one-shot commands (`migrate-additive`, `release`, `passwd`) run without it.
+
+`const LONGEST_BIG_WAIT`: What such a statement may wait for a lock. More than `CHAT_ROWS_LIMIT` in notify.rs, which holds a
+channel that long.
+
+`pub(crate) fn watched`: `options` for the pool the whole process shares: it also keeps when a connection was last taken.
+
+`pub(crate) fn moves`: Whether that pool still hands out connections: one is free, or one was taken in the last 10 s
+(`LONGEST_STILL`). `/api/health` asks it.
+
+`pub(crate) fn apart`: A small pool to the same database, for `/api/health`.
+
+`pub(crate) async fn follow_up`: For a small read or write that follows a save, like the member count after a ban: when it is cut,
+or finds no free connection, it is asked again, up to `FOLLOW_UP_TRIES` times, so the rest of the action still happens. Only for what may run twice.
+
+`pub(crate) async fn without_limit`: A connection for work that takes what it takes: migrations, and what an api must finish to
+start. It is closed after use, so it never goes back to the pool without its limit.
+
+`pub(crate) async fn allow_big_change`: `LONGEST_BIG_CHANGE` for the rest of this transaction, for a change that touches every row
+of a channel, a group or a person. A wait for a lock ends after `LONGEST_BIG_WAIT`.
 
 `async fn leave_clean`: One round trip, which sqlx neither logs nor counts. Nothing open: `begin_with` answers `BeginFailed`
 and the connection is used as it is. Something open: it is rolled back, never committed. No good answer: the

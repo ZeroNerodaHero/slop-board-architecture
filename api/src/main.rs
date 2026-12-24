@@ -126,6 +126,7 @@ use tokio::time::sleep;
 #[derive(Clone)]
 pub(crate) struct AppState {
     pub(crate) db: PgPool,
+    health_db: PgPool,
     pub(crate) debug: Option<PgPool>,
     pub(crate) redis: timings::Redis,
     pub(crate) http: reqwest::Client,
@@ -318,9 +319,21 @@ struct BioBody {
 pub(crate) const OPTIONAL_PROBE: Duration = Duration::from_millis(1500);
 pub(crate) const HEALTH_PART: Duration = Duration::from_millis(1000);
 
+async fn last_release(db: PgPool) -> Result<release::Current, sqlx::Error> {
+    let until = tokio::time::Instant::now() + db_pool::LONGEST_STATEMENT;
+    let mut conn = tokio::time::timeout_at(until, db.acquire()).await.map_err(|_| sqlx::Error::PoolTimedOut)??;
+    match tokio::time::timeout_at(until, release::current(&mut *conn)).await {
+        Ok(read) => read,
+        Err(_) => {
+            drop(conn.detach());
+            Err(sqlx::Error::PoolTimedOut)
+        }
+    }
+}
+
 async fn health(State(s): State<AppState>) -> Response {
     let (deploy, redis, debug_db, errors_dropped, s3_ok, emotes, pages) = tokio::join!(
-        release::current(&s.db),
+        async { tokio::spawn(last_release(s.health_db.clone())).await.unwrap_or(Err(sqlx::Error::WorkerCrashed)) },
         async { redis::cmd("PING").query_async::<String>(&mut s.redis.clone()).await.is_ok() },
         async {
             match &s.debug {
@@ -333,7 +346,7 @@ async fn health(State(s): State<AppState>) -> Response {
         async { tokio::time::timeout(HEALTH_PART, emotes::total(&s.db)).await.ok().flatten() },
         release::pages_published(),
     );
-    let postgres = deploy.is_ok();
+    let postgres = deploy.is_ok() && db_pool::moves(&s.db, Instant::now());
     let deploy = deploy.ok().flatten();
     let draining = socket::draining();
     let ok = postgres && redis && !draining;
@@ -486,11 +499,12 @@ fn routes(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn connect_postgres(url: &str) -> PgPool {
-    let options = db_pool::options()
+async fn connect_postgres(url: &str, limited: bool) -> PgPool {
+    let options = db_pool::watched()
         .max_connections(8)
         .acquire_timeout(Duration::from_secs(5));
     let connect: PgConnectOptions = url.parse().expect("bad DATABASE_URL");
+    let connect = if limited { db_pool::with_limit(connect) } else { connect };
     let connect = connect.log_statements(log::LevelFilter::Info);
     loop {
         match options.clone().connect_with(connect.clone()).await {
@@ -629,7 +643,8 @@ async fn run_role() {
         .and_then(|p| p.parse::<u16>().ok())
         .unwrap_or(4000);
 
-    let db = connect_postgres(&database_url).await;
+    let one_command = matches!(env::args().nth(1).as_deref(), Some("migrate-additive" | "passwd" | "release"));
+    let db = connect_postgres(&database_url, !one_command).await;
 
     if env::args().nth(1).as_deref() == Some("migrate-additive") {
         match schema::ensure_additive(&db).await {
@@ -764,6 +779,7 @@ async fn run_role() {
     s3::ensure(&s3).await;
 
     let state = AppState {
+        health_db: db_pool::apart(&db),
         db,
         debug,
         redis,
@@ -812,6 +828,7 @@ async fn run_role() {
 pub(crate) async fn test_state(db: PgPool, shield: shield::Config) -> AppState {
     let url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
     AppState {
+        health_db: db_pool::apart(&db),
         db,
         debug: None,
         redis: connect_redis(&url).await,
@@ -848,6 +865,71 @@ mod tests {
         }
         let bad = new_name_ok("Bad Name").expect_err("not a name");
         assert_eq!(bad.1, ApiError::bad_name().1);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn every_statement_ends_within_its_limit() {
+        let url = env::var("TEST_DATABASE_URL").unwrap();
+        let pool = connect_postgres(&url, true).await;
+        let held = connect_postgres(&url, false).await;
+        let table = format!("limit_{}", std::process::id());
+        sqlx::query(&format!("CREATE TABLE {table} (n int)")).execute(&held).await.unwrap();
+        let mut holder = held.begin().await.unwrap();
+        sqlx::query(&format!("LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE")).execute(&mut *holder).await.unwrap();
+        let reads: Vec<_> = (1..pool.options().get_max_connections())
+            .map(|_| {
+                let (pool, sql) = (pool.clone(), format!("SELECT count(*) FROM {table}"));
+                tokio::spawn(async move { sqlx::query_scalar::<_, i64>(&sql).fetch_one(&pool).await })
+            })
+            .collect();
+        let (after_save, sql) = (pool.clone(), format!("SELECT count(*) FROM {table}"));
+        let follow_up = tokio::spawn(async move { db_pool::follow_up(|| sqlx::query_scalar::<_, i64>(&sql).fetch_one(&after_save)).await });
+        let waiting = "SELECT count(*) FROM pg_locks WHERE relation = $1::regclass AND NOT granted";
+        let soon = Instant::now() + Duration::from_secs(2);
+        while sqlx::query_scalar::<_, i64>(waiting).bind(&table).fetch_one(&held).await.unwrap() <= reads.len() as i64 && Instant::now() < soon {
+            sleep(Duration::from_millis(10)).await;
+        }
+        let asked = Instant::now();
+        let other: Result<i32, sqlx::Error> = sqlx::query_scalar("SELECT 1").fetch_one(&pool).await;
+        let took = asked.elapsed();
+        assert!(other.is_ok() && took < db_pool::LONGEST_STATEMENT + Duration::from_secs(1), "{other:?} after {took:?}");
+        for read in reads {
+            let ended = read.await.unwrap().unwrap_err();
+            assert_eq!(ended.as_database_error().and_then(|e| e.code()).as_deref(), Some("57014"), "{ended}");
+            let told = ApiError::from(ended);
+            assert_eq!((told.status(), told.message()), (StatusCode::INTERNAL_SERVER_ERROR, "database error"));
+        }
+        assert!(!follow_up.is_finished());
+        holder.rollback().await.unwrap();
+        assert_eq!(follow_up.await.unwrap().unwrap(), 0, "what follows a save waits its turn");
+
+        let mut half = pool.begin().await.unwrap();
+        sqlx::query(&format!("INSERT INTO {table} VALUES (1)")).execute(&mut *half).await.unwrap();
+        sqlx::query("SELECT pg_sleep($1)").bind(db_pool::LONGEST_STATEMENT.as_secs_f64() + 5.0).execute(&mut *half).await.unwrap_err();
+        drop(half);
+        let kept: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}")).fetch_one(&pool).await.unwrap();
+        sqlx::query(&format!("DROP TABLE {table}")).execute(&held).await.unwrap();
+        assert_eq!(kept, 0);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn health_has_a_connection_of_its_own() {
+        let pool = connect_postgres(&env::var("TEST_DATABASE_URL").unwrap(), true).await;
+        let s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let mut busy = Vec::new();
+        for _ in 0..pool.options().get_max_connections() {
+            busy.push(pool.acquire().await.unwrap());
+        }
+        let answer = tokio::time::timeout(Duration::from_secs(3), health(State(s.clone()))).await.expect("health answers");
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(body["postgres"], json!(true));
+        let later = Instant::now() + Duration::from_secs(60);
+        assert!(!db_pool::moves(&pool, later), "none was taken for a minute");
+        busy.pop();
+        sleep(Duration::from_millis(500)).await;
+        assert!(db_pool::moves(&pool, later), "one is free");
     }
 
     #[tokio::test]

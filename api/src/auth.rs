@@ -798,6 +798,7 @@ async fn change_name(
     }
 
     let mut tx = s.db.begin().await?;
+    crate::db_pool::allow_big_change(&mut tx).await?;
     crate::groups::hold_memberships(&mut tx, me.id).await?;
     hold_rooms(&mut tx, &me.name, &new).await?;
     let (called, last): (String, Option<DateTime<Utc>>) =

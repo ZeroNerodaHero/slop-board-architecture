@@ -236,8 +236,14 @@ async fn lease(s: &AppState) -> bool {
 }
 
 pub(crate) async fn sweep_once(db: &PgPool) -> Result<(u64, u64), sqlx::Error> {
-    let nets = sqlx::query(SWEEP_NETS_SQL).bind(KEEP_DAYS).execute(db).await?.rows_affected();
-    let logs = sqlx::query(SWEEP_LOG_SQL).bind(KEEP_DAYS).execute(db).await?.rows_affected();
+    let mut swept = [0; 2];
+    for (n, sql) in swept.iter_mut().zip([SWEEP_NETS_SQL, SWEEP_LOG_SQL]) {
+        let mut tx = db.begin().await?;
+        crate::db_pool::allow_big_change(&mut tx).await?;
+        *n = sqlx::query(sql).bind(KEEP_DAYS).execute(&mut *tx).await?.rows_affected();
+        tx.commit().await?;
+    }
+    let [nets, logs] = swept;
     Ok((nets, logs))
 }
 

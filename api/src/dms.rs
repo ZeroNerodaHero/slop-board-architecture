@@ -525,7 +525,7 @@ async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot, s
     let (id, at) = insert_mascot(&s.db, me.id, other.id, mascot).await?.ok_or_else(|| ApiError::new(StatusCode::CONFLICT, MASCOT_FIRST))?;
     saved.keep(&json!(id)).await;
     let text = mascot.words();
-    mark_read(&s.db, me.id, other.id, id).await?;
+    read_own(&s.db, me.id, other.id, id).await;
     notify::messaged(s, &other, me, text).await;
     let mut r = s.redis.clone();
     presence::publish_dm(&mut r, &me.name, &other.name, id, text, (&[], &Default::default()), (None, None), at, &me.id.to_string(), None, &[], None, Some(mascot.name())).await;
@@ -626,7 +626,7 @@ async fn post_dm(s: AppState, name: String, me: Option<Account>, body: Result<Js
     let image = if images.is_empty() { None } else { Some(images.join(",")) };
     let (id, at) = insert(&s.db, me.id, other.id, &text, image.as_deref(), body.reply, (video.as_ref(), audio.as_ref()), &mentions).await?;
     saved.keep(&json!(id)).await;
-    mark_read(&s.db, me.id, other.id, id).await?;
+    read_own(&s.db, me.id, other.id, id).await;
     notify::messaged(&s, &other, &me, &text).await;
     let sizes = if images.is_empty() { Default::default() } else { crate::chat_images::sizes(&s.db, &images.iter().map(String::as_str).collect::<Vec<_>>()).await };
     let mut r = s.redis.clone();
@@ -944,6 +944,12 @@ async fn delete_plaintext(State(s): State<AppState>, Name(name): Name, Me(me): M
     Ok(Json(json!({ "deleted": deleted })))
 }
 
+async fn read_own(db: &PgPool, me: Uuid, peer: Uuid, id: i64) {
+    if let Err(e) = crate::db_pool::follow_up(|| mark_read(db, me, peer, id)).await {
+        log::warn!("dm {id}: the sender's read mark: {e}");
+    }
+}
+
 async fn mark_read(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<bool, sqlx::Error> {
     let moved = sqlx::query(
         "INSERT INTO dm_reads (reader_id, peer_id, last_read_id) VALUES ($1, $2, $3)
@@ -1127,7 +1133,7 @@ async fn send_sealed(s: &AppState, me: Account, name: String, body: TextBody, sa
     crate::shield_media::attach_dm(&mut tx, &blobs, me.id, other.id, id).await?;
     tx.commit().await?;
     saved.keep(&json!(id)).await;
-    mark_read(&s.db, me.id, other.id, id).await?;
+    read_own(&s.db, me.id, other.id, id).await;
     notify::messaged_sealed(s, &other, &me).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&env), None).await;
