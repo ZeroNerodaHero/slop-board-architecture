@@ -5,7 +5,7 @@ import { askAgain } from '@/infra/ask-again';
 import { asksChanged, asksChangedSoon, asksStale } from '@/infra/atoms/ask-atoms';
 import { idOfThisLogin, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom } from '@/infra/atoms/chat-atoms';
-import { dmActiveAtom, dmOpenAtom } from '@/infra/atoms/dm-atoms';
+import { viewingDm } from '@/infra/atoms/dm-atoms';
 import { catchUpFollowing } from '@/infra/atoms/follow-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { onEvents } from '@/infra/events';
@@ -360,10 +360,6 @@ if (typeof document !== 'undefined') {
     if (document.visibilityState !== 'visible') return;
     readViewed();
   });
-}
-
-function viewingDm(name: string): boolean {
-  return store.get(dmOpenAtom) && store.get(dmActiveAtom) === name && document.visibilityState === 'visible';
 }
 
 let linkName: string | null | undefined;
