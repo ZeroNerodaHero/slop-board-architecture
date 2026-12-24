@@ -260,3 +260,16 @@ for (const [what, steps, order] of cases) {
     await closesIn(order);
   });
 }
+
+const lines = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8').split('\n').map((line) => line.trim());
+const written: [string, string, string[]][] = [
+  ['the pins sheet is low and keeps the place it is given', 'app/explore/PinSheet.tsx', ['useSheetBack(() => change.current(false), open, true, place);']],
+  ['the group page keeps the place of its pins through a turn', 'app/explore/ServerRoom.tsx', ['const pinPlace = useSheetPlace(pinSheet);', 'place={pinPlace}']],
+  ['notifications are low, but not over the account page', 'shared-components/Notifications.tsx', ['useSheetBack(closeNotifications, true, !over);']],
+  ['a debug window is low', 'shared-components/debug/DebugPanel.tsx', ['useSheetBack(onClose, true, true);']]
+];
+for (const [what, path, wanted] of written) {
+  test(what, () => {
+    for (const line of wanted) assert.equal(lines(path).filter((one) => one === line).length, 1, `${path}: ${line}`);
+  });
+}
