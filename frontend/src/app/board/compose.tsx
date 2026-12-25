@@ -1371,6 +1371,7 @@ export function NewThreadDialog({
       onPointerDown={onPointerDown}
       onClick={onClick}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return
         e.preventDefault()
         if (!asking && !human.check) leave()
       }}

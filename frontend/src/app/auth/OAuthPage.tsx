@@ -160,6 +160,7 @@ function Screen({ id, label, onClose, children }: { id: string; label: string; o
       id={id}
       aria-label={label}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         onClose();
       }}
