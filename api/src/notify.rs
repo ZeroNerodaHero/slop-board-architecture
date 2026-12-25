@@ -254,7 +254,7 @@ async fn friend_ask_row(s: &AppState, to: Uuid, request: Uuid, from: Uuid) -> Re
     Ok(())
 }
 
-pub(crate) async fn friend_ask_done(s: &AppState, request: Uuid) -> Vec<(Uuid, String, Uuid)> {
+pub(crate) async fn friend_ask_done(s: &AppState, request: Uuid, asked: Option<Uuid>) -> Vec<(Uuid, String, Uuid)> {
     let gone: Result<Vec<(i64, Uuid, String, Uuid)>, sqlx::Error> = sqlx::query_as(
         "DELETE FROM notifications n USING users u WHERE u.id = n.user_id AND n.kind = 'friend_ask' AND n.text = $1 RETURNING n.id, u.id, u.name, n.actor_id",
     )
@@ -271,12 +271,23 @@ pub(crate) async fn friend_ask_done(s: &AppState, request: Uuid) -> Vec<(Uuid, S
         }
         Err(e) => log::warn!("notify: friend ask {request} done: {e}"),
     }
+    if let Some(asked) = asked {
+        asks_changed(s, asked).await;
+    }
     told
 }
 
+async fn asks_changed(s: &AppState, asked: Uuid) {
+    match sqlx::query_scalar::<_, String>("SELECT name FROM users WHERE id = $1").bind(asked).fetch_optional(&s.db).await {
+        Ok(Some(name)) => presence::publish_asks_changed(&mut s.redis.clone(), &name).await,
+        Ok(None) => {}
+        Err(e) => log::warn!("notify: friend asks of {asked} changed: {e}"),
+    }
+}
+
 async fn friend_asks_settled(s: &AppState, a: Uuid, b: Uuid) {
-    let settled: Result<Vec<Uuid>, sqlx::Error> = sqlx::query_scalar(&format!(
-        "SELECT r.id FROM board_anon_requests r
+    let settled: Result<Vec<(Uuid, Option<Uuid>)>, sqlx::Error> = sqlx::query_as(&format!(
+        "SELECT r.id, r.to_user FROM board_anon_requests r
          WHERE ((r.from_user = $1 AND r.to_user = $2) OR (r.from_user = $2 AND r.to_user = $1)) AND r.status = 'pending' AND NOT {}
            AND EXISTS (SELECT 1 FROM follows WHERE follower_id = $1 AND followed_id = $2)
            AND EXISTS (SELECT 1 FROM follows WHERE follower_id = $2 AND followed_id = $1)",
@@ -289,16 +300,16 @@ async fn friend_asks_settled(s: &AppState, a: Uuid, b: Uuid) {
     .await;
     match settled {
         Ok(requests) => {
-            for request in requests {
-                friend_ask_done(s, request).await;
+            for (request, asked) in requests {
+                friend_ask_done(s, request, asked).await;
             }
         }
         Err(e) => log::warn!("notify: friend asks between {a} and {b}: {e}"),
     }
 }
 
-pub(crate) async fn friend_ask_withdrawn(s: &AppState, request: Uuid) {
-    for (to, name, from) in friend_ask_done(s, request).await {
+pub(crate) async fn friend_ask_withdrawn(s: &AppState, request: Uuid, asked: Option<Uuid>) {
+    for (to, name, from) in friend_ask_done(s, request, asked).await {
         let follower: Result<Option<String>, sqlx::Error> = sqlx::query_scalar(
             "SELECT u.name FROM follows f JOIN users u ON u.id = f.follower_id
              WHERE f.follower_id = $1 AND f.followed_id = $2

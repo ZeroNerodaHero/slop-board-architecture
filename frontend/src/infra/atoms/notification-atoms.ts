@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
-import { asksChanged, asksChangedSoon, asksStale, sentAsksChangedSoon } from '@/infra/atoms/ask-atoms';
+import { asksChanged, asksChangedSoon, asksStale, receivedAsksChangedSoon, sentAsksChangedSoon } from '@/infra/atoms/ask-atoms';
 import { idOfThisLogin, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom, chatShownAtom } from '@/infra/atoms/chat-atoms';
 import { dmSheetAtom, viewingDm } from '@/infra/atoms/dm-atoms';
@@ -540,13 +540,15 @@ onEvents((event) => {
   else if (event.type === 'notify_removed') removedElsewhere(event);
   else if (event.type === 'follows_changed') {
     if ((event.by !== PAGE || awaitsLostPress()) && forThisLogin(event)) followsChanged();
+  } else if (event.type === 'asks_changed') {
+    if (forThisLogin(event)) asksChangedSoon();
   } else if (event.type === 'dm_read') dmReadElsewhere(event);
   else if (event.type === 'chat_read') chatReadElsewhere(event);
   else if (event.type === 'group') {
     if (event.what === 'channel_renamed') channelRenamed(`${event.group}/${event.channel}`, `${event.group}/${event.name}`);
   } else if (event.type === 'link') {
     if (event.phase !== 'open') return;
-    if (linkWasOpen) asksStale();
+    if (linkWasOpen) receivedAsksChangedSoon();
     linkOpened();
     linkWasOpen = true;
   }
