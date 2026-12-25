@@ -66,7 +66,7 @@ async function site(isPublic) {
       reply.writeHead(404, { 'cache-control': 'no-store' });
       return reply.end();
     }
-    if (net.asked && net.slow && /^\/assets\/index-[^/]*\.css$/.test(pathname)) {
+    if (net.slow && /^\/assets\/index-[^/]*\.css$/.test(pathname)) {
       const { slow } = net;
       net.slow = null;
       await slow;
