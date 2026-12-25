@@ -546,7 +546,7 @@ mod tests {
     async fn the_search_reads_its_indexes() {
         let db = test_db().await;
         let mut tx = db.begin().await.unwrap();
-        tx.execute("SET LOCAL enable_seqscan = off; SET LOCAL enable_indexscan = off").await.unwrap();
+        tx.execute("DROP INDEX board_posts_one_op; SET LOCAL enable_seqscan = off; SET LOCAL enable_indexscan = off").await.unwrap();
         for raw in ["abc", "ab"] {
             let asked = asked(raw).unwrap();
             for (column, from, index) in [
