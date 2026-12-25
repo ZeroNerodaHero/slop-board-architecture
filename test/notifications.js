@@ -95,9 +95,11 @@ const switchAndSave = async (page, id) => {
     return 'three accounts, settings round-trip';
   });
 
+  let fanFollowedAt = 0;
   await step('a follow is a row in the followed inbox, unread, once: an unfollow and a follow again add none', async () => {
     const follow = await fan.post(`/api/users/${STAR}/follow`);
     expect(follow.status() === 204, `fan following star got ${follow.status()}`);
+    fanFollowedAt = performance.now();
     const { items } = await inbox(star);
     expect(items.length === 1, `star's inbox has ${items.length} rows (want 1): ${JSON.stringify(items)}`);
     const row = items[0];
@@ -251,6 +253,7 @@ const switchAndSave = async (page, id) => {
   });
 
   await step('a row pushed into the open list is there within 5s, marked, and read at once; escape closes the list', async () => {
+    await sleep(Math.max(0, fanFollowedAt + 6000 - performance.now()));
     const follow = await star.post(`/api/users/${FAN}/follow`);
     expect(follow.status() === 204, `star following fan got ${follow.status()}`);
     await page.waitForFunction((n) => [...document.querySelectorAll('#notifications-list [data-kind="follow"]')].some((e) => e.textContent.includes(n) && e.dataset.fresh), STAR, {
@@ -372,6 +375,7 @@ const switchAndSave = async (page, id) => {
       await p.click('#notifications');
       await p.waitForSelector('#notifications-panel[open]', { timeout: 10000 });
       await p.waitForSelector(ROWS, { timeout: 10000 });
+      await p.waitForFunction((rows) => [...document.querySelectorAll(rows)].some((e) => e.textContent.includes('sent you a friend request')), ROWS, { timeout: 10000 }).catch(() => undefined);
       const shown = await p.$$eval(ROWS, (els) =>
         els.map((e) => ({ id: Number(e.id.replace('notification-', '')), kind: e.dataset.kind, text: e.textContent || '' }))
       );
@@ -381,7 +385,7 @@ const switchAndSave = async (page, id) => {
         `the panel listed ${JSON.stringify(shown)} (want ${STAR}'s rows ${JSON.stringify([...ids])})`
       );
       expect(
-        shown.some((r) => r.kind === 'follow' && r.text.includes(FAN) && /sent you a friend request|added you as a friend/.test(r.text)),
+        shown.some((r) => r.kind === 'follow' && r.text.includes(FAN) && r.text.includes('sent you a friend request')),
         `the panel does not list ${FAN}'s follow: ${JSON.stringify(shown)}`
       );
       expect(!shown.some((r) => r.kind === 'dm'), `the previous login's dm rows are on the panel: ${JSON.stringify(shown)}`);
