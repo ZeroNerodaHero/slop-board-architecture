@@ -90,6 +90,30 @@ fn perms_json(bits: i32) -> Value {
     })
 }
 
+struct Seat {
+    mine: bool,
+    favorite: bool,
+    held: Held,
+}
+
+async fn seat_of<'e>(db: impl sqlx::PgExecutor<'e>, user: uuid::Uuid, group: &str) -> Result<Seat, sqlx::Error> {
+    let row: Option<(bool, bool, i32)> = sqlx::query_as(
+        "SELECT m.owner,
+                EXISTS (SELECT 1 FROM user_group_favorites f WHERE f.user_id = m.user_id AND f.group_name = m.group_name),
+                (SELECT COALESCE(bit_or(r.perms), 0)::int FROM role_members rm
+                 JOIN roles r ON r.id = rm.role_id
+                 WHERE rm.user_id = m.user_id AND r.group_name = m.group_name)
+         FROM memberships m WHERE m.user_id = $1 AND m.group_name = $2",
+    )
+    .bind(user)
+    .bind(group)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map_or(NO_SEAT, |(owner, favorite, perms)| Seat { mine: true, favorite, held: Held { owner, perms } }))
+}
+
+const NO_SEAT: Seat = Seat { mine: false, favorite: false, held: Held { owner: false, perms: 0 } };
+
 pub(crate) async fn allows(s: &AppState, user: uuid::Uuid, group: &str, bit: i32) -> Result<bool, sqlx::Error> {
     let held = held(&s.db, user, group).await?;
     let admin = s.admins.iter().any(|a| a.id == user);
@@ -428,65 +452,83 @@ pub(crate) fn routes() -> Router<AppState> {
         .merge(pictures)
 }
 
-pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Query(q): Query<RoomQuery>, Me(me): Me) -> ApiResult {
-    let group = server(&s.db, &group).await?;
-    let user = me.as_ref().map(|a| a.id);
-    #[allow(clippy::type_complexity)]
-    let row: (String, String, String, i64, Option<i64>, Option<i64>, bool, Option<String>, Option<i32>, String, String, bool, bool, Option<String>, Option<String>, Option<i64>) = sqlx::query_as(
-        "SELECT g.badge, g.color, g.about,
-                (SELECT count(*) FROM memberships m WHERE m.group_name = g.name),
-                (EXTRACT(EPOCH FROM g.icon_at))::bigint,
-                (EXTRACT(EPOCH FROM g.banner_at))::bigint,
-                g.public, g.title, g.tag, g.member_order, g.owner_role, g.adult_content, g.adult_locked_by IS NOT NULL, g.text_color, g.tab_title,
-                (EXTRACT(EPOCH FROM g.renamed_at))::bigint
-         FROM groups g WHERE g.name = $1",
+#[derive(sqlx::FromRow)]
+struct RoomRow {
+    name: String,
+    slug: String,
+    badge: String,
+    badge_changed_at: Option<i64>,
+    color: String,
+    text_color: Option<String>,
+    about: String,
+    members: i64,
+    icon: Option<i64>,
+    banner: Option<i64>,
+    public: bool,
+    title: Option<String>,
+    tab_title: Option<String>,
+    renamed_at: Option<i64>,
+    tag: Option<i32>,
+    member_order: String,
+    owner_role: String,
+    adult: bool,
+    adult_locked: bool,
+    #[sqlx(flatten)]
+    shield: crate::shield_groups::ShieldColumns,
+}
+
+async fn room_row<'e>(db: impl sqlx::PgExecutor<'e>, slug: &str) -> Result<Option<RoomRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT g.name, COALESCE(g.slug, g.name) AS slug, g.badge, (EXTRACT(EPOCH FROM g.badge_changed_at))::bigint AS badge_changed_at,
+                g.color, g.text_color, g.about,
+                (SELECT count(*) FROM memberships m WHERE m.group_name = g.name) AS members,
+                (EXTRACT(EPOCH FROM g.icon_at))::bigint AS icon,
+                (EXTRACT(EPOCH FROM g.banner_at))::bigint AS banner,
+                g.public, g.title, g.tab_title, (EXTRACT(EPOCH FROM g.renamed_at))::bigint AS renamed_at,
+                g.tag, g.member_order, g.owner_role, g.adult_content AS adult, g.adult_locked_by IS NOT NULL AS adult_locked,
+                g.shield_id, g.shield_epoch, (EXTRACT(EPOCH FROM g.shield_rotate_since) * 1000)::bigint AS shield_rotate_since
+         FROM groups g
+         WHERE g.name = COALESCE((SELECT name FROM groups WHERE name = $1), (SELECT group_name FROM group_slugs WHERE slug = $1))",
     )
-    .bind(&group)
-    .fetch_one(&s.db)
-    .await?;
-    let (badge, color, about, members, icon, banner, public, title, tag, member_order, owner_role, adult, adult_locked, text_color, tab_title, renamed_at) = row;
-    let (slug, badge_changed_at): (String, Option<i64>) = sqlx::query_as("SELECT COALESCE(slug, name), (EXTRACT(EPOCH FROM badge_changed_at))::bigint FROM groups WHERE name = $1")
-        .bind(&group)
-        .fetch_one(&s.db)
-        .await?;
-    let mine = match user {
-        Some(id) => groups::member(&s.db, id, &group).await?,
-        None => false,
-    };
-    let favorite: bool = match user {
-        Some(id) if mine => sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM user_group_favorites WHERE user_id = $1 AND group_name = $2)")
-            .bind(id)
-            .bind(&group)
-            .fetch_one(&s.db)
-            .await?,
-        _ => false,
-    };
-    let held = match user {
-        Some(id) => held(&s.db, id, &group).await?,
-        None => Held { owner: false, perms: 0 },
+    .bind(slug)
+    .fetch_optional(db)
+    .await
+}
+
+pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Query(q): Query<RoomQuery>, Me(me): Me) -> ApiResult {
+    let user = me.as_ref().map(|a| a.id);
+    let asked = groups::group_name(&group)?;
+    let mut db = s.db.acquire().await?;
+    let RoomRow {
+        name: group, slug, badge, badge_changed_at, color, text_color, about, members, icon, banner, public, title, tab_title, renamed_at, tag, member_order, owner_role, adult, adult_locked, shield,
+    } = room_row(&mut *db, &asked).await?.ok_or_else(missing)?;
+    let Seat { mine, favorite, held } = match user {
+        Some(id) => seat_of(&mut *db, id, &group).await?,
+        None => NO_SEAT,
     };
     let admin = user.is_some_and(|id| s.admins.iter().any(|a| a.id == id));
     let powers = if held.owner { ALL } else { held.perms | if admin { ALL } else { 0 } };
-    let seen = groups::visible_channels(&s.db, &group, user, admin).await?;
-    let roles = roles_of(&s.db, &group, &seen).await?;
-    let channels = groups::channels_of(&s, &group, user, admin).await?;
+    let channels = groups::channels_of(&mut *db, &group, user, admin, powers & CHANNELS != 0).await?;
+    let seen: Vec<String> = channels.iter().map(|c| c.name.clone()).collect();
+    let roles = roles_of(&mut *db, &group, &seen).await?;
     let sees = crate::moderate::sees_group(public, adult, mine, admin);
-    let muted = groups::muted_in(&s.db, user, &group, &seen).await?;
-    let pins = crate::pins::pinned_ids(&s.db, &group, &seen).await?;
-    let voice = if sees { voice_in(&s, &group, &seen).await } else { json!({}) };
+    let muted = groups::muted_in(&mut *db, user, &group, &seen).await?;
+    let pins = crate::pins::pinned_ids(&mut *db, &group, &seen).await?;
     let first = page_of(q.roster, None, None)?;
     let (roster, roster_next, holders) = if sees {
-        let (mut list, next) = members_of(&s.db, &group, &member_order, first.as_ref()).await?;
+        let (mut list, next) = members_of(&mut db, &group, &member_order, first.as_ref()).await?;
         if powers & MODERATE != 0 {
             let names: Vec<String> = list.iter().filter_map(|m| m["name"].as_str().map(str::to_owned)).collect();
-            crate::ip_bans::flag_alts(&mut list, &crate::ip_bans::possible_alts(&s.db, &group, &names).await?);
+            crate::ip_bans::flag_alts(&mut list, &crate::ip_bans::possible_alts(&mut *db, &group, &names).await?);
         }
-        (Some(list), next, Some(holders_of(&s.db, &group).await?))
+        (Some(list), next, Some(holders_of(&mut *db, &group).await?))
     } else {
         (None, None, None)
     };
-    let bans = if powers & BAN != 0 { Some(ban_count(&s.db, &group).await?) } else { None };
-    let (shield, join) = crate::shield_groups::room_view(&s.db, &group, user, mine).await?;
+    let bans = if powers & BAN != 0 { Some(ban_count(&mut *db, &group).await?) } else { None };
+    let (shield, join) = crate::shield_groups::room_view(&mut db, &group, user, mine, shield.on()).await?;
+    drop(db);
+    let voice = if sees { voice_in(&s, &group, &seen).await } else { json!({}) };
     Ok(Json(json!({
         "name": group,
         "slug": slug,
@@ -745,7 +787,7 @@ fn role_fact(id: uuid::Uuid, name: &str, color: &str, perms: i32, cooldown: i32,
     })
 }
 
-async fn roles_of(db: &sqlx::PgPool, group: &str, seen: &[String]) -> Result<Vec<Value>, sqlx::Error> {
+async fn roles_of<'e>(db: impl sqlx::PgExecutor<'e>, group: &str, seen: &[String]) -> Result<Vec<Value>, sqlx::Error> {
     let roles: Vec<(uuid::Uuid, String, String, i32, Vec<String>, i32)> = sqlx::query_as(
         "SELECT r.id, r.name, r.color, r.perms,
                 COALESCE((SELECT array_agg(cr.channel ORDER BY cr.channel) FROM channel_roles cr WHERE cr.role_id = r.id AND cr.channel = ANY($2)), '{}'),
@@ -759,7 +801,7 @@ async fn roles_of(db: &sqlx::PgPool, group: &str, seen: &[String]) -> Result<Vec
     Ok(roles.into_iter().map(|(id, name, color, perms, channels, cooldown)| role_json(id, &name, &color, perms, &channels, cooldown)).collect())
 }
 
-async fn holders_of(db: &sqlx::PgPool, group: &str) -> Result<Value, sqlx::Error> {
+async fn holders_of<'e>(db: impl sqlx::PgExecutor<'e>, group: &str) -> Result<Value, sqlx::Error> {
     let rows: Vec<(uuid::Uuid, String)> = sqlx::query_as(
         "SELECT rm.role_id, u.name FROM role_members rm
          JOIN roles r ON r.id = rm.role_id
@@ -1448,7 +1490,7 @@ fn like_pattern(words: &str) -> String {
     out
 }
 
-async fn members_of(db: &sqlx::PgPool, group: &str, order: &str, page: Option<&Page>) -> Result<(Vec<Value>, Option<String>), sqlx::Error> {
+async fn members_of(db: &mut sqlx::PgConnection, group: &str, order: &str, page: Option<&Page>) -> Result<(Vec<Value>, Option<String>), sqlx::Error> {
     members_where(db, group, order, page, None).await
 }
 
@@ -1502,7 +1544,7 @@ const MEMBERS_ALL: &str = member_rows_sql!(
     "m.user_id = (SELECT id FROM users WHERE name = $9)"
 );
 
-async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option<&Page>, only: Option<&str>) -> Result<(Vec<Value>, Option<String>), sqlx::Error> {
+async fn members_where(db: &mut sqlx::PgConnection, group: &str, order: &str, page: Option<&Page>, only: Option<&str>) -> Result<(Vec<Value>, Option<String>), sqlx::Error> {
     let after = page.and_then(|p| p.after.as_ref());
     let sql = if page.is_some() { MEMBERS_PAGE } else { MEMBERS_ALL };
     #[allow(clippy::type_complexity)]
@@ -1516,7 +1558,7 @@ async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option
         .bind(page.and_then(|p| p.q.as_deref()).map(like_pattern))
         .bind(page.map_or(i64::MAX, |p| p.limit + 1))
         .bind(only)
-        .fetch_all(db)
+        .fetch_all(&mut *db)
         .await?;
     let next = match page {
         Some(p) if rows.len() as i64 > p.limit => {
@@ -1534,7 +1576,7 @@ async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option
     )
     .bind(group)
     .bind(&names)
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
     let out = rows.into_iter().map(|(name, owner, avatar, joined, timeout, _, has_page)| {
         let mine: Vec<Value> = roles
@@ -1558,7 +1600,7 @@ async fn list_members(State(s): State<AppState>, Path(group): Path<String>, Quer
             return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
         }
     }
-    let (mut members, next) = members_of(&s.db, &group, &order, page.as_ref()).await?;
+    let (mut members, next) = members_of(&mut *s.db.acquire().await?, &group, &order, page.as_ref()).await?;
     let moderates = match &me {
         Some(who) => allows(&s, who.id, &group, MODERATE).await?,
         None => false,
@@ -1844,7 +1886,7 @@ pub(crate) async fn put_ban(
     Ok(true)
 }
 
-async fn ban_count(db: &sqlx::PgPool, group: &str) -> Result<i64, sqlx::Error> {
+async fn ban_count<'e>(db: impl sqlx::PgExecutor<'e>, group: &str) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT count(*) FROM bans WHERE group_name = $1").bind(group).fetch_one(db).await
 }
 
@@ -1967,7 +2009,7 @@ async fn one_member(State(s): State<AppState>, Path((group, name)): Path<(String
     let group = server(&s.db, &group).await?;
     sees_roster(&s, &group, me.as_ref()).await?;
     let name = target_name(&name)?;
-    let (rows, _) = members_where(&s.db, &group, "name", None, Some(&name)).await?;
+    let (rows, _) = members_where(&mut *s.db.acquire().await?, &group, "name", None, Some(&name)).await?;
     rows.into_iter().next().map(Json).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "they are not in the group"))
 }
 
@@ -2578,20 +2620,20 @@ mod tests {
             ids.push(id);
         }
         for order in ["name", "newest", "oldest"] {
-            let (whole, _) = members_of(&db, &group, order, None).await.unwrap();
+            let (whole, _) = members_of(&mut *db.acquire().await.unwrap(), &group, order, None).await.unwrap();
             assert_eq!(whole.len(), 9, "{order}");
             assert_eq!(whole[0]["name"], format!("pg{run}-7"), "{order}: the owner first");
             for member in &whole {
                 let n: i64 = member["name"].as_str().unwrap().rsplit('-').next().unwrap().parse().unwrap();
                 assert_eq!(member["has_page"], n % 3 != 2 && n != 4, "{order}: {member}");
-                let (one, _) = members_where(&db, &group, "name", None, member["name"].as_str()).await.unwrap();
+                let (one, _) = members_where(&mut *db.acquire().await.unwrap(), &group, "name", None, member["name"].as_str()).await.unwrap();
                 assert_eq!(&one, std::slice::from_ref(member), "{order}");
             }
             let mut paged = Vec::new();
             let mut after = None;
             loop {
                 let page = Page { limit: 2, after: after.take(), q: None };
-                let (rows, next) = members_of(&db, &group, order, Some(&page)).await.unwrap();
+                let (rows, next) = members_of(&mut *db.acquire().await.unwrap(), &group, order, Some(&page)).await.unwrap();
                 paged.extend(rows);
                 let Some(next) = next else { break };
                 after = Some(Cursor::read(&next).unwrap_or_else(|_| panic!("a cursor")));
@@ -3331,6 +3373,83 @@ mod tests {
         }
         assert_eq!(told(&k.facts().await), [("role", Some(true)), ("unrole", Some(true)), ("unrole", Some(false))]);
         k.done().await;
+    }
+
+    async fn counting_line(to: String) -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let count = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((page, _)) = listener.accept().await {
+                let (mut said, mut answers) = page.into_split();
+                let (mut back, mut on) = tokio::net::TcpStream::connect(&to).await.unwrap().into_split();
+                let count = count.clone();
+                tokio::spawn(async move { tokio::io::copy(&mut back, &mut answers).await });
+                tokio::spawn(async move {
+                    let mut hello = true;
+                    loop {
+                        let mut head = vec![0; if hello { 4 } else { 5 }];
+                        if said.read_exact(&mut head).await.is_err() {
+                            return;
+                        }
+                        if !hello && matches!(head[0], b'E' | b'Q') {
+                            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        }
+                        let size = u32::from_be_bytes(head[head.len() - 4..].try_into().unwrap()) as usize;
+                        hello = false;
+                        let from = head.len();
+                        head.resize(from + size - 4, 0);
+                        if said.read_exact(&mut head[from..]).await.is_err() || on.write_all(&head).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (port, asked)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_visit_to_a_group_asks_the_database_for_each_thing_once_over_one_connection() {
+        let k = keeps("rvq").await;
+        let at = std::env::var("TEST_DATABASE_URL").unwrap().parse::<sqlx::postgres::PgConnectOptions>().unwrap();
+        let (port, asked) = counting_line(format!("{}:{}", at.get_host(), at.get_port())).await;
+        let line = at.host("127.0.0.1").port(port).ssl_mode(sqlx::postgres::PgSslMode::Disable);
+        let one = crate::db_pool::options().max_connections(1).acquire_timeout(std::time::Duration::from_secs(5)).connect_with(line).await.unwrap();
+        let mut s = crate::test_state(one, crate::shield::Config::from_vars(|_| None)).await;
+        let name = |who: &str| format!("{}-{who}", k.group);
+        let account = |who: &str| k.people.iter().find(|p| p.0 == who).map(|p| crate::auth::Account { id: p.1, name: name(who) });
+        s.admins = vec![account("admin").unwrap()];
+        for id in [account("owner").unwrap().id, account("member").unwrap().id] {
+            sqlx::query("INSERT INTO group_keepers (group_name, user_id) VALUES ($1, $2)").bind(&k.group).bind(id).execute(&k.db).await.unwrap();
+        }
+        let mut wrong = Vec::new();
+        for (kind, change, most) in [
+            ("public", "public = true", [("owner", 12), ("admin", 12), ("holder", 10), ("member", 10), ("stranger", 10), ("nobody", 8)]),
+            ("private", "public = false", [("owner", 12), ("admin", 12), ("holder", 10), ("member", 10), ("stranger", 7), ("nobody", 5)]),
+            ("encrypted", "shield_id = gen_random_uuid(), shield_epoch = 1", [("owner", 15), ("admin", 13), ("holder", 12), ("member", 13), ("stranger", 8), ("nobody", 5)]),
+        ] {
+            sqlx::query(&format!("UPDATE groups SET {change} WHERE name = $1")).bind(&k.group).execute(&k.db).await.unwrap();
+            for (who, most) in most {
+                let mut took = 0;
+                for _ in 0..2 {
+                    let before = asked.load(std::sync::atomic::Ordering::SeqCst);
+                    let Json(got) = room(State(s.clone()), Path(k.group.clone()), Query(RoomQuery { roster: Some(57) }), Me(account(who))).await.unwrap();
+                    took = asked.load(std::sync::atomic::Ordering::SeqCst) - before;
+                    let inside = !matches!(who, "admin" | "stranger" | "nobody");
+                    assert_eq!((&got["name"], got["mine"] == json!(true), got["roster"].is_array()), (&json!(k.group), inside, kind == "public" || inside || who == "admin"), "{kind} {who}");
+                }
+                if took > most {
+                    wrong.push(format!("{kind}, {who}: {took} questions, not {most}"));
+                }
+            }
+        }
+        s.db.close().await;
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[tokio::test]
