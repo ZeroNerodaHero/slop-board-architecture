@@ -68,6 +68,7 @@ import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
 import { postReply } from '@/contracts/post-reply'
 import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
+import { ApiError } from '@/infra/api'
 import { meAtom, reloadMe, sameAccount, sameViewerLater } from '@/infra/atoms/auth-atoms'
 import { asAccountAt, chipWords, PostAsChanged, postAsChanged, type PostAsBody, readPostAs, type Shown, shownAt, shownOf, strand, subscribePostAs, togglePostAs } from '@/app/board/post-as'
 import { chipClassName, type ChipSize } from '@/app/board/post-as-chip'
@@ -950,7 +951,7 @@ function useDraft({
         if (err && !sending.current) fail(failureOf(err))
       })
     } catch (err) {
-      const changed = postAsChanged(err) || !stays()
+      const changed = postAsChanged(err) || (err instanceof ApiError && !stays())
       if (changed && !(err instanceof PostAsChanged)) freshMe()
       if (openId.current !== saveId) return
       if (clip && flight.voice && here.current) recorder.restore(clip)
