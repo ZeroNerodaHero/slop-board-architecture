@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { join } from 'node:path';
-import { beforeEach, mock, test } from 'node:test';
+import { beforeEach, mock, test, type TestContext } from 'node:test';
 
 import type { AboutBlock, AboutPage } from '../src/infra/about-blocks.ts';
 
@@ -206,6 +206,16 @@ const apiPublish = async (screen: Doc, turn: Turn) => {
 const puts = () => calls.filter((c) => c.method === 'PUT' && !c.refused);
 const keptIds = () => [...disk].filter(([k]) => k.startsWith('about-kept:') || k.startsWith('about-edit:')).map(([k, v]) => [k, idsOf(JSON.parse(v) as Doc)] as const);
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+const stillClock = (t: TestContext) => {
+  let tick = performance.now();
+  const day = Date.now() - tick;
+  t.mock.method(performance, 'now', () => tick);
+  t.mock.method(Date, 'now', () => Math.round(day + tick));
+  return (ms: number) => {
+    tick += ms;
+  };
+};
 
 const started = new Set<ReturnType<typeof setTimeout>>();
 const startTimer = globalThis.setTimeout;
@@ -4823,13 +4833,15 @@ test('a pressed text that lost to a later draft does not keep another tab from k
   }
 });
 
-test('a press while the save before it runs is kept when that one is refused after leaving', async () => {
+test('a press while the save before it runs is kept when that one is refused after leaving', async (t) => {
+  const pass = stillClock(t);
   const e = await (await openTab()).edit();
   held = [];
   await typed(e, 'a', 'mine');
+  pass(10);
   draft = doc('a', 'theirs');
   version();
-  await wait(5);
+  pass(10);
   void e.desk.flush();
   await settle();
   e.close();
