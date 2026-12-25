@@ -206,29 +206,69 @@ struct AccessRow {
 }
 
 const KEY: &str = crate::set_aside::key_sql!("c");
+const FIRST_KEY: &str = "x.posted_channel";
+const KEY_SET_ASIDE: &str = "regexp_replace(x.posted_channel, '~[0-9a-f-]{36}$', '')";
+const NEAR: &str = "BETWEEN x.posted_at - interval '1 minute' AND x.posted_at + interval '5 minutes'";
+const LINE_NAMES: &str = "strpos(concat_ws(',', l.image, l.video, l.audio), x.id::text) > 0";
+const PIN_NAMES: &str = "strpos(concat_ws(',', p.line->>'image', p.line->>'images', p.line->'video'->>'id', p.line->'video'->>'poster', p.line->'audio'->>'id'), x.id::text) > 0";
+const CARD_NAMES: &str = "NOT e.hidden AND e.embed->'image'->>'id' = x.id::text";
+
+fn channel_with(key: &str) -> String {
+    format!("FROM channels c WHERE c.server = x.posted_group AND {KEY} = {key} AND c.created_at <= x.posted_at")
+}
+
+fn deleted_with(key: &str) -> String {
+    format!("FROM deleted_channels d WHERE d.server = x.posted_group AND d.lines_key = {key}")
+}
+
+fn shown_sql(kind: Kind, sees: &str) -> String {
+    let seen = format!("c.server = x.posted_group AND c.kind = 'text' AND {sees}");
+    let has_some = match kind {
+        Kind::Image => "(l.image IS NOT NULL OR l.video IS NOT NULL)",
+        Kind::Video => "l.video IS NOT NULL",
+        _ => "l.audio IS NOT NULL",
+    };
+    let on_a_line = |when: &str| format!("EXISTS (SELECT 1 FROM channels c JOIN chat_lines l ON l.channel = {KEY} WHERE {seen} AND {has_some} AND {when} AND {LINE_NAMES})");
+    let since = "x.created_at - interval '1 minute'";
+    let on_a_card = match kind {
+        Kind::Image => format!("OR EXISTS (SELECT 1 FROM channels c JOIN chat_embeds e ON e.channel = {KEY} WHERE {seen} AND e.created_at >= {since} AND {CARD_NAMES})"),
+        _ => String::new(),
+    };
+    format!(
+        "({} {on_a_card}
+          OR EXISTS (SELECT 1 FROM channels c JOIN channel_pins p ON p.server = c.server AND p.channel = c.name WHERE {seen} AND {PIN_NAMES})
+          OR {})",
+        on_a_line(&format!("l.at {NEAR}")),
+        on_a_line(&format!("l.at >= {since}"))
+    )
+}
 
 fn access_sql(kind: Kind) -> String {
     let sees = crate::groups::sees_sql("$2", "$3");
     let posted_in = format!("c.server = x.posted_group AND {KEY} = x.posted_channel AND c.kind = 'text' AND c.created_at <= x.posted_at");
-    let near = "BETWEEN x.posted_at - interval '1 minute' AND x.posted_at + interval '5 minutes'";
     let moved_embed = match kind {
         Kind::Image => format!(
             "OR EXISTS (SELECT 1 FROM channels c JOIN chat_embeds e ON e.channel = {KEY}
-                        WHERE c.server = x.posted_group AND c.kind = 'text' AND e.created_at {near} AND e.embed->'image'->>'id' = x.id::text AND {sees})"
+                        WHERE c.server = x.posted_group AND c.kind = 'text' AND e.created_at {NEAR} AND e.embed->'image'->>'id' = x.id::text AND {sees})"
         ),
         _ => String::new(),
     };
+    let (channel, channel_aside) = (channel_with(FIRST_KEY), channel_with(KEY_SET_ASIDE));
+    let (deleted, deleted_aside) = (deleted_with(FIRST_KEY), deleted_with(KEY_SET_ASIDE));
+    let shown = shown_sql(kind, &sees);
     format!(
         "SELECT x.posted_kind, x.created_by,
                 (x.posted_kind = 'dm' AND $2::uuid IN (x.posted_dm_a, x.posted_dm_b))
                  OR (x.posted_kind = 'group' AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = $2 AND m.group_name = x.posted_group)
-                     AND NOT EXISTS (SELECT 1 FROM channels c WHERE {posted_in} AND NOT {sees})) AS belongs,
+                     AND COALESCE((SELECT {sees} {channel}), (SELECT NOT d.had_roles {deleted}),
+                                  (SELECT {sees} {channel_aside}), (SELECT NOT d.had_roles {deleted_aside}), {shown})) AS belongs,
                 x.posted_kind = 'group' AND EXISTS (SELECT 1 FROM groups g WHERE g.name = x.posted_group AND g.public)
                  AND (EXISTS (SELECT 1 FROM channels c WHERE {posted_in} AND {sees})
                       OR (strpos(x.posted_channel, '~') = 0 AND NOT EXISTS (SELECT 1 FROM channels c WHERE {posted_in})
+                          AND NOT EXISTS (SELECT 1 {deleted} AND d.had_roles)
                           AND (EXISTS (SELECT 1 FROM channels c JOIN chat_lines l ON l.channel = {KEY}
-                                       WHERE c.server = x.posted_group AND c.kind = 'text' AND l.at {near}
-                                         AND strpos(concat_ws(',', l.image, l.video, l.audio), x.id::text) > 0 AND {sees})
+                                       WHERE c.server = x.posted_group AND c.kind = 'text' AND l.at {NEAR}
+                                         AND {LINE_NAMES} AND {sees})
                                {moved_embed}))) AS readable,
                 x.posted_kind = 'group' AND EXISTS (SELECT 1 FROM bans b WHERE b.group_name = x.posted_group AND b.user_id = $2) AS banned,
                 x.posted_kind = 'group' AND EXISTS (SELECT 1 FROM groups g WHERE g.name = x.posted_group AND g.adult_content) AS adult
@@ -266,23 +306,25 @@ fn set_aside_sql(kind: Kind) -> String {
     let on_a_kept_card = match kind {
         Kind::Image => format!(
             "AND NOT EXISTS (SELECT 1 FROM channels c JOIN chat_embeds e ON e.channel = {KEY}
-                             WHERE {open} AND (e.channel, e.line_id) IS DISTINCT FROM ($4, $5) AND e.created_at >= {since}
-                               AND NOT e.hidden AND e.embed->'image'->>'id' = x.id::text)"
+                             WHERE {open} AND (e.channel, e.line_id) IS DISTINCT FROM ($4, $5) AND e.created_at >= {since} AND {CARD_NAMES})"
         ),
         _ => String::new(),
     };
+    let known = |key: &str| format!("EXISTS (SELECT 1 {}) OR EXISTS (SELECT 1 {})", channel_with(key), deleted_with(key));
     format!(
-        "UPDATE {} x SET posted_channel = $3 WHERE x.id = $1 AND x.posted_kind = 'group' AND x.posted_group = $2
+        "UPDATE {} x SET posted_channel = CASE WHEN {} THEN x.posted_channel || $3 WHEN {} THEN x.posted_channel ELSE $4 || $3 END
+         WHERE x.id = $1 AND x.posted_kind = 'group' AND x.posted_group = $2
          AND NOT EXISTS (SELECT 1 FROM channels c JOIN chat_lines l ON l.channel = {KEY}
-                         WHERE {open} AND (l.channel, l.id) IS DISTINCT FROM ($4, $5) AND l.at >= {since}
-                           AND strpos(concat_ws(',', l.image, l.video, l.audio), x.id::text) > 0)
+                         WHERE {open} AND (l.channel, l.id) IS DISTINCT FROM ($4, $5) AND l.at >= {since} AND {LINE_NAMES})
          {on_a_kept_card}",
-        kind.table()
+        kind.table(),
+        known(FIRST_KEY),
+        known(KEY_SET_ASIDE)
     )
 }
 
 async fn set_aside(tx: &mut sqlx::PgConnection, group: &str, key: &str, deleted: Option<&str>, media: impl Iterator<Item = (Kind, &str)>) -> Result<(), sqlx::Error> {
-    let gone = crate::set_aside::aside(key, Uuid::from_u128(rand::random()));
+    let gone = crate::set_aside::aside("", Uuid::from_u128(rand::random()));
     let mut media: Vec<(Kind, Uuid)> = media.filter_map(|(kind, id)| Some((kind, Uuid::parse_str(id).ok()?))).collect();
     media.sort_by_key(|(kind, id)| (kind.table(), *id));
     media.dedup();
@@ -670,6 +712,19 @@ mod tests {
             tx.commit().await.unwrap();
         }
 
+        async fn delete_channel(&self, channel: &str) {
+            let s = crate::test_state(self.db.clone(), crate::shield::Config::from_vars(|_| None)).await;
+            let found: (Uuid, String) = sqlx::query_as("SELECT uid, kind FROM channels WHERE server = $1 AND name = $2").bind(&self.group).bind(channel).fetch_one(&self.db).await.unwrap();
+            crate::groups::delete_channel_and_tell(s, self.group.clone(), channel.to_owned(), found, "x".into()).await.unwrap();
+        }
+
+        async fn deleted(&self, kind: Kind, channel: &str, line: &str) -> Uuid {
+            let id = self.posted(kind, channel).await;
+            self.line(channel, line, kind, id).await;
+            self.delete(channel, line, &[(kind, &id.to_string())]).await;
+            id
+        }
+
         async fn hide(&self, redis: &mut crate::timings::Redis, channel: &str, line: &str) {
             let uid: Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&self.group).bind(channel).fetch_one(&self.db).await.unwrap();
             let held = crate::set_aside::hold(&self.db, uid).await.unwrap().expect("a channel");
@@ -718,6 +773,18 @@ mod tests {
     fn to_the_role() -> [(&'static str, Access); 7] {
         let mut out = to_all(Access::Refused, Access::LogIn, Access::Refused);
         out[1].1 = Access::Refused;
+        out
+    }
+
+    fn to_the_role_inside() -> [(&'static str, Access); 7] {
+        let mut out = to_the_role();
+        out[3].1 = Access::Refused;
+        out
+    }
+
+    fn to_the_uploader() -> [(&'static str, Access); 7] {
+        let mut out = to_the_role_inside();
+        out[2].1 = Access::Refused;
         out
     }
 
@@ -788,7 +855,7 @@ mod tests {
             t.check("its line is deleted", kind, deleted, to_members()).await;
             t.check("another line is not", kind, id, to_everyone()).await;
 
-            t.run("DELETE FROM channels WHERE server = $1 AND name = 'shots'").await;
+            t.delete_channel("shots").await;
             t.check("the channel is deleted", kind, id, to_members()).await;
         }
         t.done().await;
@@ -950,6 +1017,126 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn media_set_aside_keep_the_rule_of_their_channel() {
+        let t = town("sak").await;
+        let now = chrono::Utc::now().timestamp_millis();
+        for (i, kind) in KINDS.into_iter().enumerate() {
+            let line = |n: usize| format!("{now}-{}", i * 10 + n);
+            let kept = t.deleted(kind, "staff", &line(0)).await;
+            t.check("a line of a channel kept to a role is deleted", kind, kept, to_the_role_inside()).await;
+            let open = t.deleted(kind, "clips", &line(1)).await;
+            t.check("a line of an open channel is deleted", kind, open, to_members()).await;
+
+            sqlx::query("DELETE FROM role_members WHERE user_id = $1").bind(t.people["staff"]).execute(&t.db).await.unwrap();
+            t.check("the role is taken away", kind, kept, to_the_uploader()).await;
+            sqlx::query("INSERT INTO role_members (role_id, user_id) SELECT id, $2 FROM roles WHERE group_name = $1").bind(&t.group).bind(t.people["staff"]).execute(&t.db).await.unwrap();
+            t.check("and given back", kind, kept, to_the_role_inside()).await;
+
+            t.keep_to_staff("clips").await;
+            t.check("the open channel is limited later", kind, open, to_the_role_inside()).await;
+            t.run("DELETE FROM channel_roles WHERE server = $1 AND channel = 'clips'").await;
+            t.check("and opened again", kind, open, to_members()).await;
+            t.run("DELETE FROM channel_roles WHERE server = $1 AND channel = 'staff'").await;
+            t.check("the limited channel is opened later", kind, kept, to_members()).await;
+            t.keep_to_staff("staff").await;
+            t.check("and limited again", kind, kept, to_the_role_inside()).await;
+
+            t.run(&format!("UPDATE channels SET name = 'crew', {} WHERE server = $1 AND name = 'staff'", crate::set_aside::RENAME_KEEPS_KEY)).await;
+            t.run("INSERT INTO channels (server, name, lines_key) VALUES ($1, 'staff', $1 || '/staff~' || gen_random_uuid())").await;
+            t.check("the channel is renamed and its old name is used again", kind, kept, to_the_role_inside()).await;
+            let after = t.deleted(kind, "crew", &line(2)).await;
+            t.check("a line of the renamed channel is deleted", kind, after, to_the_role_inside()).await;
+            let newer = t.deleted(kind, "staff", &line(3)).await;
+            t.check("a line of the channel with the old name is deleted", kind, newer, to_members()).await;
+            let there = t.posted(kind, "staff").await;
+            t.delete_channel("staff").await;
+            t.check("the open channel with the old name is deleted", kind, newer, to_members()).await;
+            t.check("with a line it still had", kind, there, to_members()).await;
+            t.run(&format!("UPDATE channels SET name = 'staff', {} WHERE server = $1 AND name = 'crew'", crate::set_aside::RENAME_KEEPS_KEY)).await;
+            t.check("the first channel has its name back", kind, kept, to_the_role_inside()).await;
+        }
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn media_of_a_deleted_channel_keep_its_last_rule() {
+        let t = town("dcr").await;
+        let now = chrono::Utc::now().timestamp_millis();
+        for (i, kind) in KINDS.into_iter().enumerate() {
+            let line = |n: usize| format!("{now}-{}", i * 10 + n);
+            for (n, own_key) in [false, true].into_iter().enumerate() {
+                let when = |what: &str| format!("{what}, own key {own_key}");
+                for channel in ["den", "yard", "late"] {
+                    sqlx::query("INSERT INTO channels (server, name, lines_key) VALUES ($1, $2, CASE WHEN $3 THEN $1 || '/' || $2 || '~' || gen_random_uuid() END)")
+                        .bind(&t.group)
+                        .bind(channel)
+                        .bind(own_key)
+                        .execute(&t.db)
+                        .await
+                        .unwrap();
+                }
+                t.keep_to_staff("den").await;
+                t.keep_to_staff("late").await;
+                let (den, den_gone) = (t.posted(kind, "den").await, t.deleted(kind, "den", &line(n * 3)).await);
+                let (yard, yard_gone) = (t.posted(kind, "yard").await, t.deleted(kind, "yard", &line(n * 3 + 1)).await);
+                let (late, late_gone) = (t.posted(kind, "late").await, t.deleted(kind, "late", &line(n * 3 + 2)).await);
+                t.line("general", &format!("{now}-9{i}{n}"), kind, den).await;
+                t.check(&when("another line names what a role had first"), kind, den, to_the_role()).await;
+                t.run("DELETE FROM channel_roles WHERE server = $1 AND channel = 'late'").await;
+                for channel in ["den", "yard", "late"] {
+                    t.delete_channel(channel).await;
+                }
+                for (what, id, want) in [
+                    ("a channel kept to a role", den, to_the_uploader()),
+                    ("a line deleted before it", den_gone, to_the_uploader()),
+                    ("an open channel", yard, to_members()),
+                    ("a line deleted before that one", yard_gone, to_members()),
+                    ("a channel opened before it went", late, to_members()),
+                    ("a line deleted while it was limited", late_gone, to_members()),
+                ] {
+                    t.check(&when(what), kind, id, want).await;
+                }
+            }
+        }
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn media_set_aside_go_by_the_channel_they_were_first_posted_in() {
+        let t = town("fpi").await;
+        let mut redis = crate::test_state(t.db.clone(), crate::shield::Config::from_vars(|_| None)).await.redis;
+        let now = chrono::Utc::now().timestamp_millis();
+        for (i, kind) in KINDS.into_iter().enumerate() {
+            let line = |n: usize| format!("{now}-{}", i * 10 + n);
+            for (n, order) in [["staff", "clips"], ["clips", "staff"]].into_iter().enumerate() {
+                for (m, (first, want)) in [("staff", to_the_role_inside as fn() -> _), ("clips", to_members)].into_iter().enumerate() {
+                    let id = t.posted(kind, first).await;
+                    let named = line(n * 2 + m);
+                    for channel in order {
+                        t.line(channel, &named, kind, id).await;
+                    }
+                    for channel in order {
+                        t.delete(channel, &named, &[(kind, &id.to_string())]).await;
+                    }
+                    t.check(&format!("first in {first}, deleted in {order:?}"), kind, id, want()).await;
+                }
+            }
+        }
+        let card = t.posted(Kind::Image, "staff").await;
+        t.card("staff", "1-0", card).await;
+        t.delete("staff", "1-0", &[]).await;
+        t.check("the line of a link card kept to a role is deleted", Kind::Image, card, to_the_role_inside()).await;
+        let hidden = t.posted(Kind::Image, "staff").await;
+        t.card("staff", &format!("{now}-80"), hidden).await;
+        t.hide(&mut redis, "staff", &format!("{now}-80")).await;
+        t.check("a link card kept to a role is hidden", Kind::Image, hidden, to_the_role_inside()).await;
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn media_of_a_channel_renamed_before_this_are_found_by_their_line() {
         let t = town("frn").await;
         let now = chrono::Utc::now().timestamp_millis();
@@ -967,18 +1154,19 @@ mod tests {
             };
             crate::history::store(&t.db, &format!("{}/{old}", t.group), &format!("{now}-{i}"), ("x", None), "hi", image, (video, audio), false, &[], None, &[]).await.unwrap();
             t.check("a line of the renamed channel names it", kind, id, to_everyone()).await;
-            t.check("no line names it", kind, lost, to_members()).await;
+            t.check("no line names it", kind, lost, to_the_uploader()).await;
+            t.run("UPDATE groups SET public = false WHERE name = $1").await;
+            t.check("the group is private", kind, id, to_members()).await;
+            t.run("UPDATE groups SET public = true WHERE name = $1").await;
             t.keep_to_staff(&old).await;
-            let mut kept = to_members();
-            kept[3].1 = Access::Private;
-            t.check("the renamed channel is limited", kind, id, kept).await;
+            t.check("the renamed channel is limited", kind, id, to_the_role()).await;
             t.run("INSERT INTO channels (server, name, created_at) VALUES ($1, 'clips', now() + interval '1 second')").await;
-            t.check("a newer channel has the old name", kind, lost, to_members()).await;
+            t.check("a newer channel has the old name", kind, lost, to_the_uploader()).await;
             t.run("DELETE FROM channels WHERE server = $1 AND name = 'clips'").await;
             t.run("INSERT INTO channels (server, name, created_at) VALUES ($1, 'clips', now() - interval '1 hour')").await;
         }
         let card = t.posted(Kind::Image, "gone").await;
-        t.check("no card names it", Kind::Image, card, to_members()).await;
+        t.check("no card names it", Kind::Image, card, to_the_uploader()).await;
         sqlx::query("INSERT INTO chat_embeds (channel, line_id, embed) VALUES ($1, '1-0', $2)")
             .bind(format!("{}/general", t.group))
             .bind(serde_json::json!({ "url": "https://example.com", "image": { "id": card.to_string() } }))
@@ -986,6 +1174,76 @@ mod tests {
             .await
             .unwrap();
         t.check("a link card names it", Kind::Image, card, to_everyone()).await;
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn media_with_no_channel_known_go_by_what_still_shows_them() {
+        let t = town("nck").await;
+        let now = chrono::Utc::now().timestamp_millis();
+        let later = now + 86_400_000;
+        for (i, kind) in KINDS.into_iter().enumerate() {
+            let line = |at: i64, n: usize| format!("{at}-{}", i * 10 + n);
+            t.run("INSERT INTO channels (server, name, lines_key) VALUES ($1, 'lost', $1 || '/lost~' || gen_random_uuid())").await;
+            let bare = t.posted(kind, "lost").await;
+            let aside = t.deleted(kind, "lost", &line(now, 0)).await;
+            let shown = t.posted(kind, "lost").await;
+            let inside = t.posted(kind, "lost").await;
+            let pinned = t.posted(kind, "lost").await;
+            t.run("DELETE FROM channels WHERE server = $1 AND name = 'lost'").await;
+            t.check("nothing shows it", kind, bare, to_the_uploader()).await;
+            t.check("nor what was set aside", kind, aside, to_the_uploader()).await;
+
+            t.line("general", &line(later, 1), kind, shown).await;
+            t.check("a line shows it", kind, shown, to_members()).await;
+            t.line("staff", &line(later, 2), kind, inside).await;
+            t.check("a line kept to a role shows it", kind, inside, to_the_role_inside()).await;
+            t.delete("general", &line(later, 1), &[(kind, &shown.to_string())]).await;
+            t.check("that line is deleted", kind, shown, to_members()).await;
+            t.delete("staff", &line(later, 2), &[(kind, &inside.to_string())]).await;
+            t.check("and the one kept to a role", kind, inside, to_the_role_inside()).await;
+
+            t.line("general", &line(later, 3), kind, pinned).await;
+            let key = t.key("general").await;
+            let kept = crate::history::line_at(&t.db, &mut crate::test_state(t.db.clone(), crate::shield::Config::from_vars(|_| None)).await.redis, &key, &line(later, 3)).await.unwrap().expect("a line");
+            sqlx::query("INSERT INTO channel_pins (server, channel, message_id, line) VALUES ($1, 'general', $2, $3)").bind(&t.group).bind(line(later, 3)).bind(serde_json::to_value(&kept).unwrap()).execute(&t.db).await.unwrap();
+            sqlx::query("DELETE FROM chat_lines WHERE channel = $1 AND id = $2").bind(&key).bind(line(later, 3)).execute(&t.db).await.unwrap();
+            t.check("only a pin shows it", kind, pinned, to_members()).await;
+            t.run("DELETE FROM channel_pins WHERE server = $1").await;
+            t.check("the pin is gone", kind, pinned, to_the_uploader()).await;
+        }
+        let card = t.posted(Kind::Image, "nowhere").await;
+        t.card("general", "1-0", card).await;
+        sqlx::query("UPDATE chat_embeds SET created_at = now() + interval '1 day' WHERE channel = $1").bind(t.key("general").await).execute(&t.db).await.unwrap();
+        t.check("a link card shows it", Kind::Image, card, to_members()).await;
+        sqlx::query("UPDATE chat_embeds SET hidden = true WHERE channel = $1").bind(t.key("general").await).execute(&t.db).await.unwrap();
+        t.check("a hidden link card does not", Kind::Image, card, to_the_uploader()).await;
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_new_group_under_an_old_name_starts_with_no_media() {
+        let t = town("ngo").await;
+        for kind in KINDS {
+            let gone = t.posted(kind, "clips").await;
+            t.delete_channel("clips").await;
+            let there = t.posted(kind, "general").await;
+            t.check("a deleted open channel", kind, gone, to_members()).await;
+            let mut tx = t.db.begin().await.unwrap();
+            assert!(crate::groups::delete_in(&mut tx, &t.group, false).await.unwrap().is_some());
+            tx.commit().await.unwrap();
+            t.run("INSERT INTO groups (name, badge, color, public) VALUES ($1, 'TWN', '#5865f2', true)").await;
+            for channel in ["general", "clips"] {
+                sqlx::query("INSERT INTO channels (server, name, home, lines_key) VALUES ($1, $2, $2 = 'general', $1 || '/' || $2 || '~' || gen_random_uuid())").bind(&t.group).bind(channel).execute(&t.db).await.unwrap();
+            }
+            for who in ["poster", "member", "staff"] {
+                sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2").bind(&t.group).bind(t.people[who]).execute(&t.db).await.unwrap();
+            }
+            t.check("a group with the old name, a channel deleted before", kind, gone, to_the_uploader()).await;
+            t.check("and one that went with the group", kind, there, to_the_uploader()).await;
+        }
         t.done().await;
     }
 

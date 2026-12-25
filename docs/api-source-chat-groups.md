@@ -321,6 +321,11 @@ the ones of `channels_lines_key_idx`.
 
 `async fn key_of`: The key of a room by its name now, None when there is no such channel.
 
+`async fn channel_deleted`: Keeps a deleted channel's key and whether it was kept to roles, for its media (media.rs `access`). In the
+transaction that deletes the channel. A key deleted twice stays kept to roles when it was once.
+
+`async fn group_deleted`: Those rows of a deleted group go with it.
+
 `async fn look`: One try at a channel's row (`FOR KEY SHARE SKIP LOCKED`): held, taken by a rename, a delete or a pin
 under way, or gone. It never waits in postgres, so whoever finds it taken gives the connection back, sleeps
 (`FIRST_PAUSE`, doubled up to `LONGEST_PAUSE`) and looks again.
@@ -1327,7 +1332,7 @@ room that sees the channel. A page on the channel moves to the new address. Noth
 `async fn delete_channel`: `DELETE /api/groups/:group/channels/:channel`: who made the channel, who made the server,
 or an admin. The home channel (`general`, under whatever name it has now) stays, and so does
 the server's last voice channel. For a voice channel the group's row is held first (`hold_keeps`), so two deletes sent at once take turns
-and the later one counts what is left. A text channel's delete holds only its own channel, so no one leaving, kicked or given a role waits for it. Its kept lines stay under its key, which no channel has then (docs/chat.md). Its inbox rows go there too (notify.rs `drop_room`). The `unchannel` fact (`channel`, `uid`) goes to who saw the channel, read from the
+and the later one counts what is left. A text channel's delete holds only its own channel, so no one leaving, kicked or given a role waits for it. Its kept lines stay under its key, which no channel has then (docs/chat.md), and `deleted_channels` keeps that key (set_aside.rs `channel_deleted`). Its inbox rows go there too (notify.rs `drop_room`). The `unchannel` fact (`channel`, `uid`) goes to who saw the channel, read from the
 roles it was kept to, which go in the same transaction (`seers_by_role`).
 
 `pub`: The channels of `server` this account has muted (docs/notifications.md), out of `seen`, the ones it

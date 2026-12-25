@@ -49,6 +49,24 @@ pub(crate) async fn key_of(db: impl sqlx::PgExecutor<'_>, room: &str) -> Result<
     sqlx::query_scalar(concat!("SELECT ", key_sql!("c"), " FROM channels c WHERE ", named_sql!("c", "$1"))).bind(room).fetch_optional(db).await
 }
 
+pub(crate) async fn channel_deleted(tx: &mut PgConnection, server: &str, key: &str, had_roles: bool) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO deleted_channels (server, lines_key, had_roles) VALUES ($1, $2, $3)
+         ON CONFLICT (server, lines_key) DO UPDATE SET had_roles = deleted_channels.had_roles OR EXCLUDED.had_roles",
+    )
+    .bind(server)
+    .bind(key)
+    .bind(had_roles)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn group_deleted(tx: &mut PgConnection, server: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM deleted_channels WHERE server = $1").bind(server).execute(tx).await?;
+    Ok(())
+}
+
 enum Look {
     Held(String, String),
     Taken,

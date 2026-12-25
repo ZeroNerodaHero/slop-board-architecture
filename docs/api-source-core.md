@@ -409,7 +409,11 @@ upload not posted yet, and a member who has since left).
 
 `pub`: How an upload may be served to one viewer.
 
-`pub`: Who `viewer` is to the upload `id`. None: there is no such upload.
+`pub`: Who `viewer` is to the upload `id`. None: there is no such upload. For a member of the group the first of these that is
+known decides: the channel with the key it was posted under, the deleted channel with that key, the same two for the key without
+what `set_aside` put behind it, and last what a line, a link card or a pin the member can read still shows (`shown_sql`).
+
+`fn set_aside_sql`: The key it was first posted under stays in front, so its channel is still known. One already set aside stays as it is.
 
 `pub`: The answer for an id with no row: 410 `removed` when an admin took it down, 404 otherwise.
 
