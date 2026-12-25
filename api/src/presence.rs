@@ -378,6 +378,10 @@ pub(crate) async fn publish_follows_changed<C: AsyncCommands>(r: &mut C, name: &
     publish(r, &fields).await;
 }
 
+pub(crate) async fn publish_asks_changed<C: AsyncCommands>(r: &mut C, asked: &str) {
+    publish(r, &[("type", "asks_changed".into()), ("name", asked.into())]).await;
+}
+
 pub(crate) async fn publish_chat_read<C: AsyncCommands>(r: &mut C, reader: &str, channel: &str) {
     publish(r, &[("type", "chat_read".into()), ("name", reader.into()), ("channel", channel.into())]).await;
 }

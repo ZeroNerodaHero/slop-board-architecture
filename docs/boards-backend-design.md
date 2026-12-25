@@ -781,7 +781,7 @@ Auth the asker, by cookie or account. Deletes a pending ask, or only that post o
 
 A pending ask lives 7 days from `created_at`, and no longer than the newest post on it (`boards::live_ask_sql`). After that it is gone at read time: `GET /api/anon-requests` leaves it out (live rows carry `expiresAt`), its `friend_ask` notification is left out of the list, and accept, decline and cancel answer 410 `expired` ("request expired"). An hourly sweep (`boards::sweep_asks`, one box at a time under a redis lease) deletes expired pending rows and their notifications, and the expired posts that still waited under another request, and asking the same post again clears the old one first.
 
-Each request to a post with an account is one `friend_ask` notification whose text is the request id. Accept, decline and cancel delete it and send `notify_removed`, so every tab drops it.
+Each request to a post with an account is one `friend_ask` notification whose text is the request id. Accept, decline and cancel delete it and send `notify_removed`, so every tab drops it. Whether or not that notification is still there (it may have been dismissed), the end of a request also sends `asks_changed` to the person it was sent to, so an open page reads the requests again (docs/notifications.md); the asker is told nothing by it.
 
 ### GET /api/anon-chats/:id
 

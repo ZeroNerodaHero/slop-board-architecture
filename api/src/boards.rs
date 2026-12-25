@@ -3197,17 +3197,17 @@ pub(crate) fn unsettled_ask_sql(ask: &str, days: &str) -> String {
 
 pub(crate) async fn sweep_asks_once(s: &AppState) -> Result<usize, ApiError> {
     let live = live_ask_sql("r", "$1");
-    let gone: Vec<Uuid> = sqlx::query_scalar(&format!(
+    let gone: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(&format!(
         "DELETE FROM board_anon_requests WHERE id IN (
             SELECT r.id FROM board_anon_requests r WHERE r.status = 'pending' AND NOT {live} LIMIT $2
-         ) RETURNING id",
+         ) RETURNING id, to_user",
     ))
     .bind(ASK_DAYS as i32)
     .bind(ASK_SWEEP_BATCH)
     .fetch_all(&s.db)
     .await?;
-    for id in &gone {
-        crate::notify::friend_ask_withdrawn(s, *id).await;
+    for (id, asked) in &gone {
+        crate::notify::friend_ask_withdrawn(s, *id, *asked).await;
     }
     let posts = sqlx::query(&format!(
         "DELETE FROM board_anon_request_posts WHERE id IN (
@@ -3440,11 +3440,11 @@ async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, 
         return Err(coded(StatusCode::BAD_REQUEST, "that is you", "ask_self"));
     }
     banned(&s, poster.account, &poster.hash, &ip).await?;
-    let stale: Vec<Uuid> = sqlx::query_scalar(&format!(
+    let stale: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(&format!(
         "DELETE FROM board_anon_requests r
          WHERE r.from_hash = $2 AND r.status = 'pending' AND NOT {}
            AND (r.to_public_id = $1 OR EXISTS (SELECT 1 FROM board_anon_request_posts p WHERE p.request_id = r.id AND p.to_public_id = $1))
-         RETURNING r.id",
+         RETURNING r.id, r.to_user",
         live_ask_sql("r", "$3")
     ))
     .bind(post_id)
@@ -3452,15 +3452,15 @@ async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, 
     .bind(ASK_DAYS as i32)
     .fetch_all(&s.db)
     .await?;
-    for old in stale {
-        crate::notify::friend_ask_withdrawn(&s, old).await;
+    for (old, asked) in stale {
+        crate::notify::friend_ask_withdrawn(&s, old, asked).await;
     }
     auth::limit(&s, &format!("rl:board:ask:who:{}", hex_of(&poster.hash)), 3600, 10, "slow down").await?;
     auth::limit(&s, &format!("rl:board:ask:ip:{}", crate::ratelimit::counted_as(&ip)), 3600, 15, "slow down").await?;
     let sent = NewAsk { thread: found.id, post: post_id, from_hash: &poster.hash, from: account.id, to_hash: &to_hash, to: to_user };
     let (id, ring) = send_ask(&s.db, &sent).await?;
     if let (Some(to), Some(request)) = (to_user, ring) {
-        crate::notify::friend_ask_done(&s, request).await;
+        crate::notify::friend_ask_done(&s, request, None).await;
         crate::notify::friend_asked(&s, to, request, account.id).await;
     }
     Ok(private_json(StatusCode::CREATED, json!({ "id": id }), poster.set_cookie))
@@ -3573,8 +3573,9 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     let made = crate::follows::befriend(&mut tx, me.id, from.id).await?;
     let crossed: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM board_anon_requests WHERE from_user = $1 AND to_user = $2 AND status = 'pending'").bind(me.id).bind(from.id).fetch_all(&mut *tx).await?;
     tx.commit().await?;
-    for done in std::iter::once(id).chain(rest).chain(crossed) {
-        crate::notify::friend_ask_done(&s, done).await;
+    let mine = std::iter::once(id).chain(rest).map(|done| (done, me.id));
+    for (done, asked) in mine.chain(crossed.into_iter().map(|done| (done, from.id))) {
+        crate::notify::friend_ask_done(&s, done, Some(asked)).await;
     }
     crate::notify::friend_accepted(&s, &me, &from, made).await;
     Ok(private_json(StatusCode::OK, json!({ "chatId": chat, "name": from.name }), None))
@@ -3663,7 +3664,7 @@ async fn anon_decline(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     let rest = fold_rest(&mut tx, id, &from_hash, &hashes, me).await?;
     tx.commit().await?;
     for done in std::iter::once(id).chain(rest) {
-        crate::notify::friend_ask_done(&s, done).await;
+        crate::notify::friend_ask_done(&s, done, me).await;
     }
     if let (Some(me), Some(from)) = (me, from_user) {
         crate::notify::friend_declined(&s, me, from).await;
@@ -3705,11 +3706,11 @@ async fn anon_cancel(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
         .execute(&mut *tx)
         .await?;
     }
-    let gone: Option<Uuid> = sqlx::query_scalar(&format!(
+    let gone: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(&format!(
         "DELETE FROM board_anon_requests r
          WHERE r.id = $1 AND r.status = 'pending' AND r.created_at > now() - make_interval(days => $4::int) AND ($5 OR {}) AND (r.from_hash = ANY($2) OR ($3::uuid IS NOT NULL AND r.from_user = $3))
            AND NOT EXISTS (SELECT 1 FROM board_anon_request_posts p WHERE p.request_id = r.id AND p.created_at > now() - make_interval(days => $4::int))
-         RETURNING r.id",
+         RETURNING r.id, r.to_user",
         live_ask_sql("r", "$4")
     ))
     .bind(merged.unwrap_or(id))
@@ -3723,8 +3724,8 @@ async fn anon_cancel(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     if merged.is_none() && gone.is_none() {
         return Err(if stale_sent(&s, id).await? { ask_expired() } else { coded(StatusCode::NOT_FOUND, "no such ask", "not_found") });
     }
-    if let Some(gone) = gone {
-        crate::notify::friend_ask_withdrawn(&s, gone).await;
+    if let Some((gone, asked)) = gone {
+        crate::notify::friend_ask_withdrawn(&s, gone, asked).await;
     }
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
@@ -5980,8 +5981,12 @@ mod tests {
         }
 
         async fn follows_told(&self, since: &str) -> Vec<&'static str> {
+            self.named_in("follows_changed", since).await
+        }
+
+        async fn named_in(&self, fact: &str, since: &str) -> Vec<&'static str> {
             let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut self.s.redis.clone(), crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
-            let named = after.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some("follows_changed")).filter_map(|e| e.get::<String>("name"));
+            let named = after.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some(fact)).filter_map(|e| e.get::<String>("name"));
             named.filter_map(|name| [(&self.asker, "asker"), (&self.target, "target")].into_iter().find(|(who, _)| who.name == name).map(|(_, who)| who)).collect()
         }
 
@@ -6643,6 +6648,67 @@ mod tests {
             assert_eq!(room.rows().await, 1, "the request itself stays");
             room.gone().await;
         }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_friend_ask_that_ends_tells_the_person_it_was_sent_to() {
+        let _alone = SWEEPING.lock().await;
+        for dismissed in [true, false] {
+            for end in ["decline", "cancel", "accept", "expire", "follow back"] {
+                let room = AskRoom::new("end").await;
+                let id = room.ask(room.posts[0]).await;
+                if end == "follow back" {
+                    room.follow(&room.asker, &room.target).await;
+                }
+                if dismissed {
+                    sqlx::query("DELETE FROM notifications WHERE user_id = $1").bind(room.target.id).execute(&room.s.db).await.unwrap();
+                }
+                let since = room.last_event().await;
+                match end {
+                    "decline" => room.decline(id).await,
+                    "cancel" => room.cancel(id).await,
+                    "accept" => drop(room.accept(id).await),
+                    "expire" => {
+                        room.age(id, 8).await;
+                        while sweep_asks_once(&room.s).await.unwrap() > 0 {}
+                    }
+                    _ => room.follow(&room.target, &room.asker).await,
+                }
+                assert!(room.waiting().await.is_empty(), "{end}");
+                let mut told = room.named_in("asks_changed", &since).await;
+                told.dedup();
+                assert_eq!(told, ["target"], "{end}, dismissed {dismissed}");
+                if matches!(end, "decline" | "expire") {
+                    assert!(room.heard(&room.asker, &since).await.is_empty() && room.follows_told(&since).await.is_empty(), "{end}: the asker hears nothing");
+                }
+                room.gone().await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_friend_ask_that_stays_open_tells_nobody_that_it_ended() {
+        let room = AskRoom::new("sty").await;
+        room.ask(room.posts[0]).await;
+        let second = room.ask(room.posts[1]).await;
+        room.cancel(second).await;
+        assert_eq!(room.waiting().await.len(), 1);
+        assert!(room.named_in("asks_changed", "0-0").await.is_empty());
+        room.gone().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_declined_friend_ask_to_a_guest_post_tells_the_person_who_declined() {
+        let room = AskRoom::new("dcg").await;
+        let (cookie, post, _) = room.guest().await;
+        let id = room.ask(post).await;
+        let since = room.last_event().await;
+        room.decline_with(&cookie, id).await;
+        assert_eq!(room.named_in("asks_changed", &since).await, ["target"]);
+        room.gone().await;
     }
 
     #[tokio::test]
