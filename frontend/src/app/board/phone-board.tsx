@@ -1,4 +1,4 @@
-import { RiAddLine, RiLockLine, RiPushpinLine } from '@remixicon/react'
+import { RiLockLine, RiPushpinLine } from '@remixicon/react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -6,15 +6,14 @@ import { NoThreads, OpText } from '@/app/board/catalog'
 import { LastPost } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
+import { NewThreadButton } from '@/app/board/new-thread-button'
 import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { allows } from '@/contracts/board-filters'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
-import { Button } from '@/shared-components/Button'
 import { PhoneBar } from '@/shared-components/PhoneBar'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
-import { Tooltip } from '@/shared-components/Tooltip'
 import { shortCount } from '@/utils/count'
 
 const MORE_PX = 600
@@ -42,19 +41,11 @@ export function PhoneBoardBar({ board, archive, onCompose }: { board: Board | nu
       tag={archive ? 'archive' : undefined}
     >
       {!archive && (
-        <Tooltip content="new thread" hideOnPress>
-          <Button
-            id="board-new-thread"
-            variant="primary"
-            size="sm"
-            aria-label="new thread"
-            disabled={!board}
-            onClick={onCompose}
-            className="relative mx-1 mb-[5px] size-9 shrink-0 px-0 py-0 after:absolute after:-inset-[5px] after:content-[''] max-md:min-h-9"
-          >
-            <RiAddLine aria-hidden size={20} />
-          </Button>
-        </Tooltip>
+        <NewThreadButton
+          disabled={!board}
+          onClick={onCompose}
+          className="relative mx-1 mb-[5px] size-9 after:absolute after:-inset-[5px] after:content-[''] max-md:min-h-9"
+        />
       )}
     </PhoneBar>
   )

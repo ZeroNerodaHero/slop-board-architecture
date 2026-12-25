@@ -57,6 +57,7 @@
     { "script": "offline-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "old-tab-words", "on": "build", "engines": ["chromium", "webkit"], "seconds": 40 },
     { "script": "picked-video", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
+    { "script": "board-plus", "on": "build", "engines": ["chromium", "webkit"], "seconds": 25 },
     { "script": "phone-picture", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "press-twice", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },
     { "script": "profile-bio-font", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium", "webkit"], "seconds": 15 },
