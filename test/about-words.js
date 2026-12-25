@@ -767,6 +767,55 @@ CASES.push([
   }
 ]);
 
+const SIGNED = [
+  ['one two', 'two', [], ' **sun*', '*', 'one two **sun**x'],
+  ['one two', 'two', [], ' *sun', '*', 'one two *sun*x'],
+  ['one two', 'two', [], ' _sun', '_', 'one two *sun*x'],
+  ['one two', 'two', [], ' ~~sun~', '~', 'one two ~~sun~~x'],
+  ['one two', 'two', [' ', 'a', 'b', UNDO, REDO], ' **sun*', '*', 'one two ab **sun**x'],
+  ['{lg|summer holidays}\n\nat the sea', 'summer', ['Enter'], '**sun*', '*', '{lg|summer}\n\n{lg|**sun**x holidays}\n\nat the sea'],
+  ['{lg|summer holidays}', 'summer', [], ' **sun*', '*', '{lg|summer **sun**x holidays}'],
+  ['- one\n- two', 'two', [], ' *sun', '*', '- one\n- two *sun*x'],
+  ['> one', 'one', [], ' ~~sun~', '~', '> one ~~sun~~x'],
+  ['one *tw\n\nsix ten', 'tw', ['Shift+ArrowRight', 'Shift+ArrowRight'], '', '*', 'one *tw*xix ten']
+];
+for (const phone of [false, true])
+  for (const [md, word, first, typed, sign, want] of phone ? [SIGNED[0], SIGNED[5]] : SIGNED)
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: ${[...first, typed + sign].join(', ')} after ${word} in ${JSON.stringify(md)} is undone and redone`,
+      async (browser, user) => {
+        await edit(browser, user, phone, md, async ({ page, caret }) => {
+          const press = async (key) => {
+            await page.keyboard.press(key);
+            const now = await screen(page);
+            return { ...now, html: now.html.replace(/<span(?: style="[^"]*")?>([^<]*)<\/span>/g, '$1') };
+          };
+          await caret(word);
+          const start = await screen(page);
+          for (const key of first) await press(key);
+          await page.keyboard.type(typed);
+          const plain = await screen(page);
+          if (ENGINE === 'webkit' && typed) for (const step of [UNDO, REDO]) await press(step);
+          const marked = await press(sign);
+          expect(/<[bis]>/.test(marked.html), `no mark in ${marked.html}`);
+          const next = await press('x');
+          for (let round = 0; round < 2; round += 1) {
+            const passed = [];
+            let now = await press(UNDO);
+            for (; now.html !== plain.html && passed.length < 4; now = await press(UNDO)) passed.push(now.html);
+            expect(now.held && now.html === plain.html, `undo of the mark ends at ${now.html}, not ${plain.html}`);
+            expect(passed.every((html) => html === marked.html || (!/<[bis]>/.test(html) && html.includes(sign))), `undo passes ${passed.join(' and ')}`);
+            if (ENGINE === 'chromium') expect(passed.length === 2, `undo takes ${passed.length + 1} presses`);
+            for (let i = 0; i < 20 && now.html !== start.html; i += 1) now = await press(UNDO);
+            expect(now.html === start.html, `undo ends at ${now.html}`);
+            for (let i = 0; i < 20 && now.html !== next.html; i += 1) now = await press(REDO);
+            expect(now.html === next.html, `redo ends at ${now.html}`);
+          }
+          return want;
+        });
+      }
+    ]);
+
 const JAPANESE = ['n', 'に', 'にほ', '日本'];
 const compose = async (page, steps = JAPANESE) => {
   const session = await page.context().newCDPSession(page);
