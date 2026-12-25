@@ -15,6 +15,7 @@ import { PhoneThreadBar } from '@/app/board/phone-thread'
 import { threadMedia } from '@/app/board/post-media'
 import { BoardSkeleton, PHONE_STAGE, PhoneThreadBones, STAGE } from '@/app/board/skeleton'
 import { firstInView, PicturesButton, ThreadGallery } from '@/app/board/thread-gallery'
+import { useForgetThreadSearch } from '@/app/board/thread-search'
 import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { ViewMenu } from '@/app/board/view-menu'
@@ -47,6 +48,7 @@ export function BoardStage() {
   const shots = threadMedia(posts.thread?.posts ?? [])
   const pictures = shots.length > 0 && <PicturesButton phone={mobile} onOpen={() => setGallery({ place, start: firstInView(shots) })} />
   useBoardEvents(slug, thread)
+  useForgetThreadSearch(place)
   const board = listed.board ?? posts.board ?? archived.board
   const listReady = ready && (archive ? archived.settled : active.settled)
   const listShown = !!board && (mobile ? !open : open || listReady)
@@ -110,7 +112,7 @@ export function BoardStage() {
       <PageFrame
         fit
         titleId={titleId}
-        phoneBar={open ? <PhoneThreadBar board={board}>{pictures}</PhoneThreadBar> : <PhoneBoardBar key={slug} slug={slug} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
+        phoneBar={open ? <PhoneThreadBar board={board} place={place}>{pictures}</PhoneThreadBar> : <PhoneBoardBar key={slug} slug={slug} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
       >
         <div className={PHONE_STAGE}>
           {open && board ? (

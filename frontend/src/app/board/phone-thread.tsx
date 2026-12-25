@@ -7,6 +7,7 @@ import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { quoteIdsOf } from '@/app/board/post-format'
 import { PostText } from '@/app/board/quotes'
+import { closeThreadSearch, THREAD_SEARCH_OPENER, ThreadSearchBox, useThreadSearch } from '@/app/board/thread-search'
 import type { Author, Board, Post } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
 import { pictureSrc } from '@/infra/chat-video'
@@ -19,17 +20,31 @@ import { MediaBox } from '@/shared-components/MediaBox'
 import { useOpenMedia } from '@/shared-components/media-context'
 import { OAuthMark } from '@/shared-components/OAuthMark'
 import { PhoneBar } from '@/shared-components/PhoneBar'
+import { PhoneSearchButton, PhoneSearchRow } from '@/shared-components/PhoneSearch'
 import { ProfileLink } from '@/shared-components/ProfileLink'
 import { cn } from '@/utils/cn'
 
 const TALL = "relative after:absolute after:inset-x-0 after:-bottom-2 after:-top-1.5 after:content-['']"
 const NAME = 'inline-flex h-[30px] min-w-11 items-center gap-1 font-code text-[11px] font-semibold text-primaryBlue'
 
-export function PhoneThreadBar({ board, children }: { board: Board | null; children?: ReactNode }) {
+export function PhoneThreadBar({ board, place, children }: { board: Board | null; place: string; children?: ReactNode }) {
   const back = usePhoneBack()
+  const { searching, open } = useThreadSearch(place)
   return (
-    <PhoneBar back={back} name={board && `/${board.slug}/`} color={board ? boardColor(board.hue) : undefined}>
+    <PhoneBar
+      back={back}
+      name={board && `/${board.slug}/`}
+      color={board ? boardColor(board.hue) : undefined}
+      search={
+        board && searching ? (
+          <PhoneSearchRow id="thread-search-close" onClose={closeThreadSearch}>
+            <ThreadSearchBox place={place} />
+          </PhoneSearchRow>
+        ) : undefined
+      }
+    >
       {children}
+      <PhoneSearchButton id={THREAD_SEARCH_OPENER} disabled={!board} onClick={open} />
     </PhoneBar>
   )
 }

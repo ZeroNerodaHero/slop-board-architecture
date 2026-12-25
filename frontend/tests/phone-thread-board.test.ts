@@ -38,10 +38,11 @@ test('the phone back control names where it goes', () => {
 test('on a phone only the board bar has new thread', () => {
   const board = read('app/board/phone-board.tsx')
   assert.match(board, /\{!archive && \(\s+<NewThreadButton\s+disabled=\{!board\}/)
+  assert.ok(board.indexOf('<NewThreadButton') < board.indexOf('<PhoneSearchButton'))
   assert.doesNotMatch(read('app/board/phone-thread.tsx'), /new thread|NewThreadDialog/)
   const stage = read('app/board/stage.tsx')
   assert.equal(stage.match(/<NewThreadDialog/g)?.length, 1)
-  assert.match(stage, /phoneBar=\{open \? <PhoneThreadBar board=\{board\}>\{pictures\}<\/PhoneThreadBar> : <PhoneBoardBar /)
+  assert.match(stage, /phoneBar=\{open \? <PhoneThreadBar board=\{board\} place=\{place\}>\{pictures\}<\/PhoneThreadBar> : <PhoneBoardBar /)
 })
 
 test('a phone board and its threads share one header row: back and the board name are one control', () => {
@@ -59,7 +60,7 @@ test('a phone board and its threads share one header row: back and the board nam
   assert.match(bar, /mx-1 mb-\[5px\] size-9 [^"]*after:-inset-\[5px\]/)
   const thread = read('app/board/phone-thread.tsx')
   const head = thread.slice(thread.indexOf('export function PhoneThreadBar'), thread.indexOf('export function PhoneThreadHead'))
-  assert.equal(head.match(/<PhoneBar /g)?.length, 1)
+  assert.equal(head.match(/<PhoneBar\s/g)?.length, 1)
   assert.doesNotMatch(head, /Link/)
   assert.doesNotMatch(thread, /phone-thread-meta|shortCount|views/)
   assert.match(bar, /\{children\}\s+<\/>\s+\)\}\s+<PhoneYou \/>/)

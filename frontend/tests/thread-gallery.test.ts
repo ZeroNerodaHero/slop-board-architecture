@@ -55,6 +55,6 @@ test('a swipe steps by its length or its speed, a wobble does not', () => {
 test('both headers get the button, only on a thread with pictures', () => {
   const stage = read('app/board/stage.tsx')
   assert.match(stage, /const pictures = shots\.length > 0 && <PicturesButton/)
-  assert.match(stage, /<PhoneThreadBar board=\{board\}>\{pictures\}<\/PhoneThreadBar>/)
+  assert.match(stage, /<PhoneThreadBar board=\{board\} place=\{place\}>\{pictures\}<\/PhoneThreadBar>/)
   assert.match(stage, /aside=\{pictures \|\| undefined\}/)
 })

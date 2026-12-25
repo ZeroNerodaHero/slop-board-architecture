@@ -13,6 +13,7 @@ import { postMedia } from '@/app/board/post-media'
 import { AuthorMark, backlinkCounts, PostText } from '@/app/board/quotes'
 import { PhonePost, PhoneThreadHead } from '@/app/board/phone-thread'
 import { PhoneThreadBones, ThreadBones } from '@/app/board/skeleton'
+import { ThreadFound, useThreadCovered } from '@/app/board/thread-search'
 import { ThreadListSheet } from '@/app/board/ThreadSidebar'
 import { ask } from '@/contracts/ask'
 import type { Author, Board, Post, ThreadCard } from '@/contracts/model'
@@ -265,6 +266,7 @@ export function ThreadPage({
   useThreadView(board, slug)
   const asked = askedPosts(useAsks().data, board, slug)
   const closed = !!found && (found.closed || found.archived)
+  const covered = useThreadCovered(`${board}/${slug}`) && phone
   const human = useHumanTokens('reply-turnstile', !closed, true)
   const [view, setView] = useState<{ post: number; key: string } | null>(null)
   const [reply, setReply] = useState<ReplyTarget | null>(null)
@@ -580,12 +582,12 @@ export function ThreadPage({
   const loadNear = () => {
     note()
     const el = scroller.current
-    if (!el || !more || moreFailed || waits(pin.current) || el.scrollHeight - el.scrollTop - el.clientHeight > MORE_PX) return
+    if (!el || !more || moreFailed || waits(pin.current) || (!covered && el.scrollHeight - el.scrollTop - el.clientHeight > MORE_PX)) return
     loadOn()
   }
 
   const loaded = found?.posts.length
-  useEffect(loadNear, [loaded, more])
+  useEffect(loadNear, [loaded, more, covered])
 
   const sought = useRef('')
   const shownPosts = found?.posts.length ?? 0
@@ -648,7 +650,7 @@ export function ThreadPage({
 
   return (
       <>
-        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col items-stretch">
+        <div inert={covered} className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col items-stretch', covered && 'invisible')}>
           <BoardDropZone ref={pane} id="thread-drop" off={closed} className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div
               id="thread"
@@ -732,6 +734,7 @@ export function ThreadPage({
             </div>
           </BoardDropZone>
         </div>
+        {covered && <ThreadFound posts={thread.posts} subject={thread.subject} rest={rest} onJump={jump} />}
         {listOpen && <ThreadListSheet board={spec} active={cards} total={total} currentSlug={slug} loading={loading} onClose={() => onList(false)} />}
         {view && at >= 0 && (
           <MediaView

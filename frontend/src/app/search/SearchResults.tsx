@@ -3,41 +3,21 @@ import { Link } from 'react-router-dom'
 
 import { Ago } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
-import { plainPost, plainSnippet } from '@/app/board/post-format'
+import { flatPost, plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
+import { Marked } from '@/app/search/Marked'
 import { allows, type BoardFilters } from '@/contracts/board-filters'
 import { groupWords } from '@/infra/api'
 import { groupPath } from '@/infra/group-slugs'
 import type { FoundKind, FoundReply, FoundThread, SiteAnswer } from '@/infra/site-search'
-import { markedPieces } from '@/shared-components/direction-marks'
 import { Face } from '@/shared-components/Face'
 import { GroupMark } from '@/shared-components/GroupMark'
 import { OAuthMark } from '@/shared-components/OAuthMark'
 import { ProfileLink } from '@/shared-components/ProfileLink'
-import { cardBound } from '@/shared-components/text-bound'
-import { cn } from '@/utils/cn'
-import { foundPieces } from '@/utils/found-words'
 
 const ROW =
   'flex h-11 min-w-0 items-center gap-2 rounded-control px-3 text-sm text-textPrimary hover:bg-backgroundSecondary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue'
 const SMALL = 'shrink-0 font-code text-[10.5px] tabular-nums text-textTertiary'
-
-function Marked({ text, words, className }: { text: string; words: string; className?: string }) {
-  const bound = cardBound(text)
-  return (
-    <span className={cn(className, bound.className)}>
-      {foundPieces(bound.text, words).map((piece, i) =>
-        piece.found ? (
-          <mark key={i} className="rounded-control bg-primaryBlue/25 text-inherit">
-            {markedPieces(piece.text)}
-          </mark>
-        ) : (
-          <span key={i}>{markedPieces(piece.text)}</span>
-        )
-      )}
-    </span>
-  )
-}
 
 function Row({ to, children }: { to: string; children: ReactNode }) {
   return (
@@ -84,8 +64,6 @@ function Post({ post, words, line, to }: { post: FoundThread; words: string; lin
   )
 }
 
-const flat = (line: string) => plainPost(line).replace(/\s+/g, ' ').trim()
-
 function allowed<T extends FoundThread>(kind: FoundKind<T>, filters: BoardFilters): FoundKind<T> {
   return { ...kind, items: kind.items.filter((post) => allows(filters, `${post.subject} ${post.line ?? ''} ${plainSnippet(post.excerpt ?? '', 140)}`)) }
 }
@@ -117,11 +95,11 @@ export function SearchResults({ found }: { found: SiteAnswer }) {
       </Kind>
       <Kind name="threads" kind={threads}>
         {(thread) => (
-          <Post key={`${thread.board}/${thread.slug}`} post={thread} words={words} line={thread.line === null ? thread.subject : flat(thread.line) || thread.subject} to={`/board/${thread.board}/${thread.slug}`} />
+          <Post key={`${thread.board}/${thread.slug}`} post={thread} words={words} line={thread.line === null ? thread.subject : flatPost(thread.line) || thread.subject} to={`/board/${thread.board}/${thread.slug}`} />
         )}
       </Kind>
       <Kind name="replies" kind={replies}>
-        {(reply) => <Post key={reply.id} post={reply} words={words} line={flat(reply.line)} to={`/board/${reply.board}/${reply.slug}#p${reply.id}`} />}
+        {(reply) => <Post key={reply.id} post={reply} words={words} line={flatPost(reply.line)} to={`/board/${reply.board}/${reply.slug}#p${reply.id}`} />}
       </Kind>
       <Kind name="groups" kind={groups}>
         {(group) => {

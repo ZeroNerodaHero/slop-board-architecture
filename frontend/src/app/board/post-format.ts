@@ -514,6 +514,10 @@ export function plainPost(text: string, cut = false): string {
     .join('\n')
 }
 
+export function flatPost(text: string): string {
+  return plainPost(text).replace(/\s+/g, ' ').trim()
+}
+
 export function plainSnippet(text: string, max: number): string {
   let length = 0
   for (const _ of text) if (++length >= max) break
