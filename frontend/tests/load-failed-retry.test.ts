@@ -57,14 +57,14 @@ test('the sidebar and the new chat picker retry a failed following load', () => 
   const friends = src('shared-components/Friends.tsx');
   const failed = between(friends, 'all === undefined && followFailed ?', ') : loading ?');
   assert.match(failed, /id="friends-failed"/);
-  assert.match(failed, /onClick=\{\(\) => void loadFollowing\(\)\}/);
+  assert.match(failed, /onClick=\{\(\) => void retryFollowing\(\)\}/);
   const chat = src('shared-components/FriendChat.tsx');
   assert.equal(chat.match(/following === undefined && failed \? \(\s*<PickFailed \/>/g)?.length, 1);
   const phone = src('shared-components/PhoneFriends.tsx');
-  assert.match(phone, /id="friends-retry" size="sm" onClick=\{\(\) => void loadFollowing\(\)\}/);
+  assert.match(phone, /id="friends-retry" size="sm" onClick=\{\(\) => void retryFollowing\(\)\}/);
   const list = src('shared-components/ChatList.tsx');
-  assert.match(list, /id="friend-chat-pick-retry" size="sm" onClick=\{\(\) => void loadFollowing\(\)\}/);
+  assert.match(list, /id="friend-chat-pick-retry" size="sm" onClick=\{\(\) => void retryFollowing\(\)\}/);
   const pick = between(chat, 'function PickFailed', 'function Picker');
   assert.match(pick, /could not load/);
-  assert.match(pick, /onClick=\{\(\) => void loadFollowing\(\)\}/);
+  assert.match(pick, /onClick=\{\(\) => void retryFollowing\(\)\}/);
 });

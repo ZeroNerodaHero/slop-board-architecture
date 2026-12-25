@@ -91,7 +91,7 @@ import {
 import { type ComposerAction, type ComposerFlash, type ComposerState, DM_PROMPT_WORDS, type DmPrompt, dmShieldPrompt, READY } from '@/infra/composer-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atoms/dm-call-atoms';
-import { followingAtom, followingFailedAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
+import { followingAtom, followingFailedAtom, retryFollowing } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/infra/atoms/settings-atoms';
 import { openShieldSetup, openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
@@ -365,7 +365,7 @@ function PickFailed() {
   return (
     <div id="friend-chat-pick-failed" className="flex h-full flex-col items-center justify-center gap-3 p-4">
       <p className="text-center text-sm text-textSecondary">could not load</p>
-      <Button id="friend-chat-pick-retry" size="sm" onClick={() => void loadFollowing()}>
+      <Button id="friend-chat-pick-retry" size="sm" onClick={() => void retryFollowing()}>
         try again
       </Button>
     </div>
