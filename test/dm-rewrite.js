@@ -98,6 +98,14 @@ const suggest = (page, text) =>
     },
     [BOX, text]
   );
+const all = (page, text) => page.evaluate((s) => document.querySelector(s).value.length, BOX).then((end) => select(page, 0, end)).then(() => paste(page, text));
+const undo = (page) => page.keyboard.press('ControlOrMeta+z');
+const redo = (page) => page.keyboard.press('ControlOrMeta+Shift+z');
+const later = () => wait(900);
+const pick = async (page) => {
+  await page.locator('[data-mention-option="ann"]').click({ timeout: 5000 });
+  await wait(100);
+};
 const compose = async (page, text, more = {}) => {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length, ...more });
@@ -119,13 +127,43 @@ const CASES = {
   'only later words replaced': { edit: (page) => page.keyboard.type(' see yu').then(() => select(page, 7, 9)).then(() => insert(page, 'you')), box: 'ok see you', left: 'see you' },
   'words put in front': { edit: (page) => select(page, 0, 0).then(() => insert(page, 'so ')), box: 'so ok', left: 'so' },
   'replaced and undone': { edit: (page) => select(page, 0, 2).then(() => paste(page, 'okay see you')).then(() => page.keyboard.press('ControlOrMeta+z')), box: 'ok', left: '' },
+  'replaced, undone and redone': { edit: (page) => all(page, 'okay see you').then(() => undo(page)).then(() => redo(page)), left: 'okay see you' },
+  'typed on, replaced and undone': { edit: (page) => page.keyboard.type(' hi').then(() => all(page, 'okay')).then(() => undo(page)), box: 'ok hi', left: 'hi' },
+  'typed on, replaced and undone, then the send fails': { edit: (page) => page.keyboard.type(' hi').then(() => all(page, 'okay')).then(() => undo(page)), box: 'ok hi', left: 'ok hi', status: 503 },
+  'all taken out and undone': { edit: (page) => all(page, 'hello').then(() => undo(page)), box: 'ok', left: '' },
+  'typed on, all taken out and undone': { edit: (page) => page.keyboard.type(' hi').then(() => all(page, 'hello')).then(() => undo(page)), box: 'ok hi', left: 'hi' },
+  'replaced by letter and undone': { edit: (page) => later().then(() => select(page, 0, 2)).then(() => page.keyboard.type('okay see you')).then(() => undo(page)), box: 'ok', left: '' },
+  'all taken out, undone and redone': { edit: (page) => all(page, 'hello').then(() => undo(page)).then(() => redo(page)), box: 'hello', left: 'hello' },
+  'typed again by hand': { edit: (page) => select(page, 0, 2).then(() => page.keyboard.press('Backspace')).then(() => page.keyboard.type('ok')), box: 'ok', left: 'ok' },
+  'typed again by hand, typed on and undone': {
+    edit: async (page) => {
+      await later();
+      await select(page, 0, 2);
+      await page.keyboard.press('Backspace');
+      await page.keyboard.type('ok');
+      await later();
+      await page.keyboard.type(' hi');
+      await undo(page);
+    },
+    box: 'ok',
+    left: 'ok'
+  },
+  'a mention picked for the sent letters': { say: 'hello @an', button: true, edit: pick, box: 'hello @ann ', left: 'hello @ann ' },
+  'a mention picked after the sent words': { edit: (page) => page.keyboard.type(' @an').then(() => pick(page)), box: 'ok @ann ', left: '@ann' },
+  'a mention picked, undone and redone': { say: 'hello @an', button: true, edit: (page) => pick(page).then(() => undo(page)).then(() => redo(page)), box: 'hello @ann ', left: 'hello @ann ' },
   'replaced, then the send fails': { edit: (page) => select(page, 0, 2).then(() => insert(page, 'okay see you')), left: 'okay see you', status: 503, back: 'ok' }
 };
 
-async function run(at, { edit, box = 'okay see you', left, status = 201, back }) {
+async function run(at, { say = 'ok', button, edit, box = 'okay see you', left, status = 201, back }) {
   const { page, words } = at;
-  await page.keyboard.type('ok');
-  await page.keyboard.press('Enter');
+  await page.keyboard.type(say);
+  if (button) {
+    await page.locator('#friend-chat-send').click();
+    await select(page, 0, 0);
+    await page.locator(BOX).focus();
+    await select(page, say.length, say.length);
+  }
+  else await page.keyboard.press('Enter');
   await until(() => at.answers.length === 1, 'the first message goes out');
   await edit(page);
   await until(async () => (await words()) === box, `the box says "${box}" before the answer`);
@@ -135,11 +173,11 @@ async function run(at, { edit, box = 'okay see you', left, status = 201, back })
   const now = await words();
   if (now !== left) throw new Error(`the box says "${now}", not "${left}"`);
   if (!left) return;
-  await page.locator(BOX).focus();
-  await page.keyboard.press('Enter');
+  await page.locator('#friend-chat-send').click();
   await until(() => at.answers.length === 2, 'the second message goes out');
   at.answers[1](201);
-  if (at.sent.join('|') !== `ok|${left}`) throw new Error(`sent ${at.sent.join('|')}`);
+  if (at.sent.join('|') !== `${say}|${left.trim()}`) throw new Error(`sent ${at.sent.join('|')}`);
+  if (status !== 201) await wait(1000);
   await until(async () => (await words()) === (back ?? ''), `the box says "${back ?? ''}" at the end`);
 }
 

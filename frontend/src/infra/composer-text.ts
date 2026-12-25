@@ -4,6 +4,7 @@ export interface ComposerSnap {
   value: string;
   start: number;
   end: number;
+  state?: object;
 }
 
 export interface ComposerHistory {
@@ -107,7 +108,8 @@ export function emptyHistory(): ComposerHistory {
 export function recordEdit(h: ComposerHistory, before: ComposerSnap, now: number, force = false): ComposerHistory {
   const last = h.past[h.past.length - 1];
   const fresh = force || now - h.at > HISTORY_GAP_MS || !last;
-  const past = fresh && last?.value !== before.value ? [...h.past, before].slice(-HISTORY_MAX) : h.past;
+  const same = last?.value === before.value;
+  const past = !fresh ? h.past : same ? [...h.past.slice(0, -1), { ...last, state: before.state }] : [...h.past, before].slice(-HISTORY_MAX);
   return { past, future: [], at: now };
 }
 

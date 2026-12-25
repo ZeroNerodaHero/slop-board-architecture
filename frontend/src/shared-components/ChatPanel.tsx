@@ -1256,10 +1256,10 @@ export function ChatPanel({
   const scrollTick = useAtomValue(room.scrollAtom);
   const shake = useAtomValue(room.shakeAtom);
   const wait = useCountdown(useAtomValue(room.waitAtom));
-  const emotes = useEmoteComplete({ value: draft, onChange: (next) => room.setDraft(next), input: textRef, id: 'chat-emotes', group: name });
+  const emotes = useEmoteComplete({ value: draft, onChange: (next, edit) => room.setDraft(next, edit), input: textRef, id: 'chat-emotes', group: name });
   const mentions = useMentionComplete({
     value: draft,
-    onChange: (next) => room.setDraft(next),
+    onChange: (next, edit) => room.setDraft(next, edit),
     input: textRef,
     id: 'chat-mentions',
     emotes,
@@ -1533,7 +1533,7 @@ export function ChatPanel({
               value={draft}
               {...mentions.box}
               onChange={(e) => {
-                room.setDraft(e.target.value, e.took);
+                room.setDraft(e.target.value, e);
                 mentions.box.onSelect(e);
                 room.clearNotice();
               }}

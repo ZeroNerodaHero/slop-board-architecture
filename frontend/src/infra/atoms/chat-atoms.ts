@@ -24,7 +24,7 @@ import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } 
 import { type Late, LateChanges } from '@/infra/late-changes';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { lockedLine, type SealedState } from '@/infra/shield/dm-logic';
-import { BOX_REST_MS, type BoxedLine, type FailedLine, failedLinesAtom, keepFailed, leftVoicesAtom, moveFailed, nextTurn, type Replaced, replacedBy, type Span, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
+import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, keepFailed, leftVoicesAtom, markEdit, type Marked, moveFailed, nextTurn, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
 import { boxCloses, boxOpens, closedWordsSent, readBoxes, type TypedWords } from '@/infra/reload-words';
 import { holdsKey, keepKey, letGo, newKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { CHANNEL_COOLDOWN, isWriter, movedWait, NO_WAITS, type SendWaits, type ServerWaits, settledWaits, waitIn, withWait, type Writer } from '@/infra/send-waits';
@@ -184,7 +184,7 @@ type Wire = {
 type Box = { text: string; reply: ChatLine | null } & Attached;
 type InFlight = { key: string; sending: SendKey } & Omit<BoxedLine, 'key'> & Box;
 
-interface Pressed {
+interface Pressed extends Marked {
   who: string;
   asking: boolean;
   channel: string;
@@ -199,7 +199,6 @@ interface Pressed {
   topic: Release | null;
   uploading: boolean;
   edited: boolean;
-  replaced: Replaced;
   due: boolean;
 }
 
@@ -547,14 +546,14 @@ export class ChatRoom {
     if (rooms.get(this.key) === this && this.carried.length === 0) rooms.delete(this.key);
   }
 
-  setDraft(raw: string, took?: Span | null) {
+  setDraft(raw: string, edit?: Edit) {
     const text = [...raw].slice(0, MAX_CHAT_CHARS + 50).join('');
     const was = store.get(this.draftAtom);
     if (text !== was) {
       letGo(this.key);
       if (this.pressed) {
         this.pressed.edited = true;
-        this.pressed.replaced = replacedBy(this.pressed.replaced, was, text, this.pressed.text, took);
+        markEdit(this.pressed, was, text, this.pressed.text, edit);
       }
     }
     store.set(this.draftAtom, text);
@@ -804,6 +803,7 @@ export class ChatRoom {
       uploading: true,
       edited: false,
       replaced: false,
+      marks: new WeakMap(),
       due: false
     });
   }

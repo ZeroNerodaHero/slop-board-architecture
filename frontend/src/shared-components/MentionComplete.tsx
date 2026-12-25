@@ -3,6 +3,7 @@ import { createElement, type KeyboardEvent, type ReactNode, type RefObject, Susp
 
 import { api, type Mention } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
+import type { Edit } from '@/infra/failed-lines';
 import { mentionQueryAt } from '@/infra/mention-query';
 import type { MentionLine } from '@/infra/mentions';
 import { Avatar } from '@/shared-components/Avatar';
@@ -33,7 +34,7 @@ export function useMentionComplete({
   lines = []
 }: {
   value: string;
-  onChange: (next: string) => void;
+  onChange: (next: string, edit: Edit) => void;
   input: RefObject<CaretTarget | null>;
   id: string;
   emotes: ReturnType<typeof useEmoteComplete>;

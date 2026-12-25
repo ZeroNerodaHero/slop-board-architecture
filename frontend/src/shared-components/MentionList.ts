@@ -1,6 +1,7 @@
 import type { createElement, ReactNode, RefObject, useEffect, useLayoutEffect, useState } from 'react';
 
 import type { Mention } from '@/infra/api';
+import type { Edit } from '@/infra/failed-lines';
 import {
   askMentions,
   cachedMentions,
@@ -31,7 +32,7 @@ export interface MentionListProps {
   at: { start: number; query: string };
   value: string;
   caret: number;
-  onChange: (next: string) => void;
+  onChange: (next: string, edit: Edit) => void;
   input: RefObject<{ setSelectionRange: (start: number, end: number) => void } | null>;
   setCaret: (caret: number | null) => void;
   server: string | null;
@@ -83,7 +84,7 @@ export function mentionList({ h, useState, useEffect, useLayoutEffect }: Mention
     function pick(m: Mention) {
       const word = `@${m.name} `;
       const to = at.start + word.length;
-      onChange(value.slice(0, at.start) + word + value.slice(caret));
+      onChange(value.slice(0, at.start) + word + value.slice(caret), { took: { start: at.start, end: caret } });
       setCaret(to);
       requestAnimationFrame(() => input.current?.setSelectionRange(to, to));
     }

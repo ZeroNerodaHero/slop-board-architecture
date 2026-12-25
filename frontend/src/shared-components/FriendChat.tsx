@@ -103,7 +103,7 @@ import { COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { isMascot, type Mascot as MascotKind, mascotSaid } from '@/infra/mascot';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
-import { BOX_REST_MS, type BoxedLine, type FailedLine, failedLinesAtom, keepFailed, nameNow, nextTurn, placeNow, type Replaced, replacedBy, type Span, takeFailed, typedSince, type Way } from '@/infra/failed-lines';
+import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, keepFailed, markEdit, type Marked, nameNow, nextTurn, placeNow, takeFailed, typedSince, type Way } from '@/infra/failed-lines';
 import { holdsKey, keepKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -159,7 +159,7 @@ import { cantGrab } from '@/infra/modal-guard';
 import { shouldIgnore } from '@/infra/save-shortcut';
 
 type DmFailed = FailedLine<DmLine>;
-type Out = { peer: string; line: DmFailed; sending: SendKey | null; boxed: boolean; aside: boolean; replaced: Replaced; keys: ReadonlySet<string>; held: Attached | null; uploading: boolean; press: number };
+type Out = Marked & { peer: string; line: DmFailed; sending: SendKey | null; boxed: boolean; aside: boolean; keys: ReadonlySet<string>; held: Attached | null; uploading: boolean; press: number };
 
 const fromBox = (outs: Out[], peer: string) => outs.find((one) => one.peer === peer && one.boxed && !one.aside);
 
@@ -1145,8 +1145,8 @@ export function FriendChat() {
     fillBox(name, null);
   }, [name, me, sending, thread?.lines, boxOf, fillBox]);
 
-  const emotes = useEmoteComplete({ value: draft, onChange: (next) => setDraft(next), input, id: 'friend-chat-emotes' });
-  const mentions = useMentionComplete({ value: draft, onChange: (next) => setDraft(next), input, id: 'friend-chat-mentions', emotes, ctx: null, first: dm });
+  const emotes = useEmoteComplete({ value: draft, onChange: setDraft, input, id: 'friend-chat-emotes' });
+  const mentions = useMentionComplete({ value: draft, onChange: setDraft, input, id: 'friend-chat-mentions', emotes, ctx: null, first: dm });
   const hits = results && results.name === name ? { ...results, lines: results.lines.filter((l) => l.lock !== 'locked') } : null;
   const search = useChatSearch(
     searchInput,
@@ -1383,14 +1383,14 @@ export function FriendChat() {
 
   if (!open) return null;
 
-  function setDraft(text: string, took?: Span | null) {
+  function setDraft(text: string, edit?: Edit) {
     if (!name) return;
     if (text !== draft) {
       letGoDm(name);
       askAhead(name);
     }
     const out = fromBox(going.current, name);
-    if (out) out.replaced = replacedBy(out.replaced, draft, text, out.line.text, took);
+    if (out) markEdit(out, draft, text, out.line.text, edit);
     setDrafts((prev) => ({ ...prev, [name]: text }));
   }
 
@@ -1461,7 +1461,7 @@ export function FriendChat() {
     const asked = Date.now();
     const now = boxOf(forThread);
     const line: DmFailed = { ...now, turn: backs.current[forThread]?.turn ?? nextTurn(), who: store.get(meAtom) ?? '', place: dmPlace(forThread), key: '', after: lastDmId(forThread), way: way ?? dmPress(forThread, anyAttached(now)) };
-    const out: Out = { peer: forThread, line, sending: null, boxed: true, aside: false, replaced: false, keys: new Set(attachedKeys(now)), held: null, uploading: true, press };
+    const out: Out = { peer: forThread, line, sending: null, boxed: true, aside: false, replaced: false, marks: new WeakMap(), keys: new Set(attachedKeys(now)), held: null, uploading: true, press };
     nowGoing([...going.current, out]);
     await into.settle(() => out.held ?? into.pick(out.keys));
     if (!out.aside && store.get(meAtom) !== nameNow(line.who, line.turn)) setAside(forThread, forThread);
@@ -1572,7 +1572,7 @@ export function FriendChat() {
       return;
     }
     takeFailed((one) => one === line);
-    void deliver({ peer, line, sending: null, boxed: false, aside: false, replaced: false, keys: new Set(), held: null, uploading: false, press: nextTurn() }, Date.now());
+    void deliver({ peer, line, sending: null, boxed: false, aside: false, replaced: false, marks: new WeakMap(), keys: new Set(), held: null, uploading: false, press: nextTurn() }, Date.now());
   }
 
   function unpause() {
@@ -2049,7 +2049,7 @@ export function FriendChat() {
                     value={draft}
                     {...mentions.box}
                     onChange={(e) => {
-                      setDraft(e.target.value, e.took);
+                      setDraft(e.target.value, e);
                       mentions.box.onSelect(e);
                       clearDmNotice();
                       clearDmPrompt(name);

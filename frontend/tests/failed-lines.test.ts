@@ -859,13 +859,37 @@ for (const [what, start, left] of [
     const upload = await speak(room)
     const going = say(room, 'ok')
     await settle()
-    room.setDraft('okay sure', { start, end: 2 })
+    room.setDraft('okay sure', { took: { start, end: 2 } })
     upload.finish('v1')
     await going
     await settle()
     assert.deepEqual(heard(), [{ to: 'general', text: 'ok', audio: 'v1' }])
     assert.equal(store.get(room.draftAtom), left)
     leave()
+  })
+}
+
+for (const other of ['okay sure', 'hello']) {
+  test(`while a message is still uploading, undo and redo of "${other}" bring back what each text was`, async () => {
+    for (const [last, left] of [['sent', ''], ['more', 'hi'], ['other', other]] as const) {
+      const { room, leave } = await enter()
+      const upload = await speak(room)
+      const going = say(room, 'ok')
+      await settle()
+      const [sent, more, replaced] = [{}, {}, {}]
+      room.setDraft('ok hi', { took: { start: 2, end: 2 }, left: sent, back: null })
+      room.setDraft(other, { took: { start: 0, end: 5 }, left: more, back: null })
+      room.setDraft('ok hi', { took: null, left: replaced, back: more })
+      room.setDraft('ok', { took: null, left: more, back: sent })
+      if (last !== 'sent') room.setDraft('ok hi', { took: null, left: sent, back: more })
+      if (last === 'other') room.setDraft(other, { took: null, left: more, back: replaced })
+      upload.finish('v1')
+      await going
+      await settle()
+      assert.equal(store.get(room.draftAtom), left, last)
+      room.setDraft('')
+      leave()
+    }
   })
 }
 

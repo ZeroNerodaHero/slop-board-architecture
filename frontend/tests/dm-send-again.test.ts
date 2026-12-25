@@ -203,7 +203,13 @@ interface Probe {
 }
 const probe = () => (globalThis as unknown as { composer: Probe }).composer
 const box = () => probe().field({}).props
-const type = (value: string, took: { start: number; end: number } | null = null) => flushSync(() => box().onChange({ target: { value }, currentTarget: { value }, took }))
+let state: object = {}
+const type = (value: string, took: { start: number; end: number } | null = null, back: object | null = null) => {
+  const left = state
+  state = back ?? {}
+  flushSync(() => box().onChange({ target: { value }, currentTarget: { value }, took, left, back }))
+  return state
+}
 const idle = () => !probe().send.props.children.props['aria-busy']
 const submit = () => {
   const form = made.findLast((node) => node.nodeName === 'FORM' && propsOf(node)?.onSubmit)!
@@ -414,6 +420,7 @@ for (const [what, edits, left] of [
   ['words typed straight on after the sent ones stay without them', [['okay see you', 2, 2]], 'ay see you'],
   ['one edit of the words typed since leaves the sent ones out', [['ok see yu', 2, 2], ['ok see you', 7, 9]], 'see you'],
   ['one edit that replaces the sent words after others were put in front keeps all', [['so ok', 0, 0], ['so not ok', 3, 5]], 'so not ok'],
+  ['one edit that puts the sent words in again leaves nothing behind', [['ok ', 0, 2]], ''],
   ['one edit that is taken back leaves nothing behind', [['okay see you', 0, 2], ['ok', 0, 0]], '']
 ] as const) {
   test(`while a direct message is on its way, ${what}`, async () => {
@@ -424,6 +431,57 @@ for (const [what, edits, left] of [
     await tidy()
   })
 }
+
+test('while a direct message is on its way, undo and redo bring back what each text was', async () => {
+  for (const other of ['okay see you', 'hello']) {
+    for (const [last, left] of [['sent', ''], ['more', 'hi'], ['other', other]] as const) {
+      const answer = await out('ok')
+      const states = { sent: state, more: type('ok hi', { start: 2, end: 2 }), other: type(other, { start: 0, end: 5 }) }
+      type('ok hi', null, states.more)
+      type('ok', null, states.sent)
+      if (last !== 'sent') type('ok hi', null, states.more)
+      if (last === 'other') type(other, null, states.other)
+      await answer(false)
+      assert.equal(box().value, left, `${other}, ${last}`)
+      await tidy()
+    }
+  }
+})
+
+test('a direct message whose replaced words are undone stays in the box once when it fails', async () => {
+  const answer = await out('ok')
+  const more = type('ok hi', { start: 2, end: 2 })
+  type('okay', { start: 0, end: 5 })
+  type('ok hi', null, more)
+  await answer(true)
+  assert.equal(box().value, 'ok hi')
+  assert.equal(store.get(failedLinesAtom).length, 0)
+  await tidy()
+})
+
+test('a sent word typed again by hand stays, also after an undo to it', async () => {
+  const answer = await out('ok')
+  type('', { start: 0, end: 2 })
+  type('o', { start: 0, end: 0 })
+  const again = type('ok', { start: 1, end: 1 })
+  type('ok hi', { start: 2, end: 2 })
+  type('ok', null, again)
+  await answer(false)
+  assert.equal(box().value, 'ok')
+  await tidy()
+})
+
+test('undo to words from before the send leaves only what was not sent', async () => {
+  for (const [before, left] of [['ok hi', 'hi'], ['hello', 'hello']] as const) {
+    const old = type(before)
+    const answer = await out('ok')
+    type('okay', { start: 0, end: 2 })
+    type(before, null, old)
+    await answer(false)
+    assert.equal(box().value, left)
+    await tidy()
+  }
+})
 
 test('a direct message replaced in one edit comes back by itself when it fails', async () => {
   const answer = await out('ok')
