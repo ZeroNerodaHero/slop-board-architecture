@@ -53,6 +53,14 @@ const PRESSED_WORDS = [
   ['a text with a margin of 16', 600, 100, 5, { md: BREAD, pad: 16 }],
   ['a very long plain text from the large grid', 700, 100, 16, { md: COMICS }, 32]
 ];
+const thingsOf = (count) => Array.from({ length: count }, (_, i) => `- thing number ${i + 1}`).join('\n');
+const CUT_LISTS = [
+  [15, 8, 800, 100],
+  [15, 8, 600, 125],
+  [10, 5, 600, 100],
+  [10, 5, 800, 100],
+  [10, 5, 900, 125]
+];
 const PANELS = ROW([3, 5, 3, 5]).map((b, i) => (i % 2 ? { ...b, h: 5, kind: 'panel', file: 7, title: i === 1 ? 'illustrations' : 'announcements' } : b));
 const FULL_PAGE = '1,1,9,5 12,1,5,5 3,6,3,13 6,6,4,13 10,6,7,13 1,19,14,3 1,22,16,11 1,33,5,15 9,33,2,15 11,33,3,15 14,33,3,15 1,48,7,7 8,48,9,7 1,55,6,12 8,55,4,12 12,55,4,12 4,67,7,17 11,67,3,17 14,67,2,17 16,67,1,17 1,84,16,4 1,88,10,10 11,88,2,10 13,88,4,10 4,98,4,14 8,98,4,14 12,98,1,14 13,98,1,14 14,98,3,14 1,112,6,15 9,112,5,15 14,112,2,15 16,112,1,15 1,127,3,14 4,127,3,14 7,127,3,14 10,127,4,14 1,141,16,9 1,150,16,1 1,151,3,10 4,151,1,10 5,151,2,10 7,151,5,10 12,151,5,10'
   .split(' ')
@@ -154,6 +162,16 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
       }
     }
     return all;
+  };
+  at.shares = async (name) => {
+    await at.still();
+    return page.evaluate((name) => {
+      const fit = document.querySelector(`#about-canvas [data-block$="0${name}"] [data-fit]`);
+      const box = fit.getBoundingClientRect();
+      const lines = [...fit.querySelectorAll('li')].map((li) => li.getBoundingClientRect());
+      const top = lines[0].top;
+      return (Math.min(box.bottom, lines.at(-1).bottom) - top) / (lines.at(-1).bottom - top);
+    }, name);
   };
   at.pressed = async (size) => {
     await at.quiet();
@@ -786,6 +804,24 @@ const CASES = {
           await at.whole('before the press');
           sameFromEveryWindow(at, what, await at.pressed('small'));
           await at.whole('after small');
+        }
+      }
+    ])
+  ),
+  ...Object.fromEntries(
+    CUT_LISTS.map(([count, h, width, textSize]) => [
+      `a list of ${count} lines that was cut shows the same share of them on the small grid, window ${width}, text size ${textSize}`,
+      {
+        on: 'desktop',
+        width,
+        textSize,
+        blocks: [...[5, 5, 6].map((w, i) => block(`r${i}`, 1 + [0, 5, 10][i], 1, w, h, i === 1 ? thingsOf(count) : 'a few words')), block('foot', 1, h + 1, COLS, 2, 'thanks for reading')],
+        run: async (at) => {
+          const before = await at.shares('r1');
+          expect(before < 0.98, `the list shows ${Math.round(before * 100)}% before the press, so nothing is cut`);
+          sameFromEveryWindow(at, `list ${count}`, await at.pressed('small'));
+          const after = await at.shares('r1');
+          expect(after >= before - 0.01, `the list showed ${Math.round(before * 100)}% before the press and ${Math.round(after * 100)}% after`);
         }
       }
     ])

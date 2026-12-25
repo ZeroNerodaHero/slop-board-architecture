@@ -1997,7 +1997,6 @@ export function FriendChat() {
                 voice={voiceNote}
                 over={drop.over}
                 locked={fieldDisabled(composerState)}
-                onEmotes={me ? () => attachRef.current?.show('emotes') : undefined}
               />
               <ComposerSlot
                 id="friend-chat"

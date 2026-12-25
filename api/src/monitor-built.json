@@ -912,7 +912,7 @@
       "pr": 914,
       "how": [
         "A reply can have words, up to 10 pictures and one file.",
-        "The attach button has pictures, files, voice and formatting help.",
+        "The attach button has files and voice messages. After you pick something, a square + adds more files.",
         "You can also paste or drop files anywhere on the thread.",
         "It is gone on closed threads, which say \"comments closed\"."
       ],
@@ -1034,7 +1034,7 @@
       "group": "posting",
       "name": "format button",
       "what": "Shows examples of what you can type to format a post.",
-      "where": "the new thread box, the \"?format\" button; the reply box, the attach button, \"format\"",
+      "where": "the new thread box, the \"?format\" button",
       "date": "2026-12-18",
       "pr": 983,
       "how": [
@@ -1823,8 +1823,8 @@
       "pr": 1850,
       "how": [
         "It goes away when the last file is removed or the message is sent.",
-        "With something picked, the + opens one file picker for everything the chat takes.",
-        "The microphone tile records a voice message."
+        "The square + after the picked files opens one file picker for everything the chat takes.",
+        "The + beside the text field still has voice messages and emotes."
       ],
       "also": [
         "attachments",
@@ -3957,6 +3957,7 @@
       "pr": 1193,
       "how": [
         "The first story is marked \"hottest\".",
+        "The top line of each card shows the board, the number, the writer and the age.",
         "The two after it are half width, and the rest sit under \"classifieds\".",
         "Tap one to open the thread."
       ],
@@ -4111,15 +4112,14 @@
       "id": "phone-settings-tabs",
       "group": "phone",
       "name": "phone settings tabs",
-      "what": "On a phone settings opens on a list of its tabs.",
-      "where": "the account page on a phone, \"settings\"",
+      "what": "On a phone, settings and managing a group open on a list of tabs.",
+      "where": "the account page on a phone, \"settings\"; a group on a phone, the gear (manage)",
       "date": "2026-12-25",
       "pr": 1854,
       "how": [
         "Pick a tab and the others stay beside it as a row of icons.",
-        "The back arrow at the top shows the list again.",
-        "Rows, sliders, pickers and buttons are slim and one size in every tab.",
-        "Managing a group on a phone works the same way.",
+        "The top shows the tab's name and a back arrow to the list.",
+        "Rows, sliders, pickers and buttons are slim and one size in every settings tab.",
         "The phone's back button goes to the list first, then closes."
       ],
       "also": [
@@ -4377,6 +4377,7 @@
       "pr": 904,
       "how": [
         "You type the current one and the new one twice, and small checks show what is still missing.",
+        "On a phone it is one row that opens a sheet, one step at a time, with a done page at the end.",
         "All your other devices are logged out after it.",
         "If you only log in with another site, you can set a first password here."
       ],
@@ -6871,6 +6872,13 @@
     }
   ],
   "removed": [
+    {
+      "id": "phone-bulletin-replies",
+      "name": "reply and view counts on the phone bulletin",
+      "what": "A row at the bottom of each card. The writer and the age moved up to the top line.",
+      "date": "2026-12-25",
+      "pr": 1875
+    },
     {
       "id": "phone-tabs-sheet",
       "name": "sheet of all tabs in phone settings",

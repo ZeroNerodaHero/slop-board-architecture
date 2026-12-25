@@ -1043,6 +1043,15 @@ Logged in: a new password (or a first one, for an account made with a provider),
 Google / Discord logins (which make the account verified), and the ways out. No email reset
 yet: the words say so.
 
+## `frontend/src/shared-components/user-modal/PasswordRow.tsx`
+
+`export function PasswordRow`: The password box on a phone: one 50px row, and the bottom sheet it opens. The sheet is one
+form with a page each for current, new, again and done, slid sideways, and never changes height.
+The pages off screen stay real inputs (hidden from readers and out of the tab order, not `inert`),
+so a password manager can still fill new and again together. A wrong current password goes back to
+the first page; any other failure stays where it is, ready to press again. It does not close while
+it saves until `useWindowHold` lets go; an answer after that shows on the row or in a notice.
+
 ## `frontend/src/shared-components/user-modal/SidebarTab.tsx`
 
 `export function SidebarTab`: This browser's settings for the column beside every page (Friends.tsx, docs/follows.md):

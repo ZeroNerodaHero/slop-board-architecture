@@ -539,19 +539,26 @@ export function closeAuthDialog() {
 export const passwordBusyAtom = atom(false);
 export const passwordStatusAtom = atom('');
 
-export async function changePassword(old: string, next: string): Promise<boolean> {
+export type PasswordAnswer = { ok: true } | { ok: false; err: unknown };
+
+export async function askPassword(old: string, next: string): Promise<PasswordAnswer> {
   store.set(passwordBusyAtom, true);
   store.set(passwordStatusAtom, '');
   try {
     await api.changePassword(old, next);
     store.set(hasPasswordAtom, true);
-    return true;
+    return { ok: true };
   } catch (err) {
-    store.set(passwordStatusAtom, `not changed: ${messageOf(err)}`);
-    return false;
+    return { ok: false, err };
   } finally {
     store.set(passwordBusyAtom, false);
   }
+}
+
+export async function changePassword(old: string, next: string): Promise<boolean> {
+  const answer = await askPassword(old, next);
+  if (!answer.ok) store.set(passwordStatusAtom, `not changed: ${messageOf(answer.err)}`);
+  return answer.ok;
 }
 
 export function clearPasswordStatus() {

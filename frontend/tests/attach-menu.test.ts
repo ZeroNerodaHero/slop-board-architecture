@@ -33,17 +33,28 @@ test('the + opens the menu, a row swaps to its view, esc goes back then closes',
   assert.deepEqual(open, { open: true, view: 'menu' });
   assert.deepEqual(attachToggle(open), ATTACH_CLOSED);
   const emotes = attachPick('emotes');
-  const back = attachBack(emotes, false);
+  const back = attachBack(emotes);
   assert.deepEqual(back.nav, { open: true, view: 'menu' });
   assert.equal(back.focus, 'emotes', 'focus lands on the row it came from');
-  const closed = attachBack(back.nav, false);
+  const closed = attachBack(back.nav);
   assert.deepEqual(closed.nav, ATTACH_CLOSED);
   assert.equal(closed.focus, 'trigger');
-  assert.deepEqual(attachBack(ATTACH_CLOSED, false), { nav: ATTACH_CLOSED, focus: null });
+  assert.deepEqual(attachBack(ATTACH_CLOSED), { nav: ATTACH_CLOSED, focus: null });
 });
 
-test('while something is picked, esc in the emotes closes them instead of opening the menu', () => {
-  assert.deepEqual(attachBack(attachPick('emotes'), true), { nav: ATTACH_CLOSED, focus: 'trigger' });
+test('after the picked things there is one + tile, and the + beside the field keeps the rest', () => {
+  const views = read('shared-components/AttachViews.tsx');
+  const add = views.slice(views.indexOf('export function AttachAdd('), views.indexOf('export function AttachPanel('));
+  assert.equal((add.match(/<button\b/g) ?? []).length, 1);
+  assert.match(add, /<Tooltip content="add file">/);
+  assert.match(add, /aria-label="add file"/);
+  assert.match(add, /onClick=\{\(\) => images\.input\.current\?\.click\(\)\}/);
+  assert.doesNotMatch(views, /onEmotes|extras|add more|record voice message/);
+  const menu = read('shared-components/AttachMenu.tsx');
+  const press = menu.slice(menu.indexOf('const next = attachToggle(nav)') - 80, menu.indexOf('const next = attachToggle(nav)'));
+  assert.doesNotMatch(press, /picked|input/, 'the + opens its menu with something picked too');
+  assert.match(menu, /if \(voice && !voice\.pending && phase === 'idle'\)/, 'one voice message at a time');
+  assert.match(menu, /if \(composer && signedIn\) rows\.push\(\{ key: 'emotes'/);
 });
 
 test('a tile dragged over a wrapped panel lands on the nearest place', () => {
