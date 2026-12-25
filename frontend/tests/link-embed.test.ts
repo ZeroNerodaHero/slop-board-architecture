@@ -78,3 +78,22 @@ test('firstLink finds the first http link the way the chat draws it', () => {
   assert.equal(firstLink('no links here'), null);
   assert.equal(firstLink(''), null);
 });
+
+test('firstLink is stopped only by a letter or a number before the address', () => {
+  for (const [text, link] of [
+    ['\u{e14}\u{e39}https://example.com/a', 'https://example.com/a'],
+    ['\u{1798}\u{17be}\u{179b}\u{178f}\u{17b6}https://example.com/a', 'https://example.com/a'],
+    ['\u{926}\u{947}\u{916}\u{93e}https://example.com/a', 'https://example.com/a'],
+    ['\u{24b6}https://example.com/a', 'https://example.com/a'],
+    ['\u{e14}\u{e39}https://example.com/a https://example.com/b', 'https://example.com/a'],
+    ['\u{e01}https://example.com/a', null],
+    ['\u{44f}https://example.com/a', null],
+    ['\u{770b}https://example.com/a', null],
+    ['\u{20000}https://example.com/a', null],
+    ['7https://example.com/a', null],
+    ['\u{e01}https://example.com/a https://example.com/b', 'https://example.com/b'],
+    ['\u{20000}https://example.com/a https://example.com/b', 'https://example.com/b']
+  ] as const) {
+    assert.equal(firstLink(text), link, text);
+  }
+});

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 use url::Url;
 
 pub(crate) const TITLE_CHARS: usize = 200;
@@ -379,7 +380,7 @@ pub(crate) fn first_link(text: &str) -> Option<String> {
     while from < text.len() {
         let at = [lower[from..].find("http://"), lower[from..].find("https://")].into_iter().flatten().min()? + from;
         from = at + 1;
-        if text[..at].chars().next_back().is_some_and(char::is_alphanumeric) {
+        if text[..at].chars().next_back().is_some_and(|c| matches!(c.general_category_group(), GeneralCategoryGroup::Letter | GeneralCategoryGroup::Number)) {
             continue;
         }
         let end = text[at..].find(|c: char| c.is_whitespace() || STOPS.contains(c)).map_or(text.len(), |e| e + at);
@@ -545,6 +546,26 @@ mod tests {
         assert_eq!(first_link("https:// nothing"), None);
         assert_eq!(first_link("\u{3010}https://example.jp/\u{3011}").as_deref(), Some("https://example.jp/"));
         assert_eq!(first_link("no links here"), None);
+    }
+
+    #[test]
+    fn only_letters_and_numbers_before_an_address_stop_it() {
+        for (text, link) in [
+            ("\u{e14}\u{e39}https://example.com/a", Some("https://example.com/a")),
+            ("\u{1798}\u{17be}\u{179b}\u{178f}\u{17b6}https://example.com/a", Some("https://example.com/a")),
+            ("\u{926}\u{947}\u{916}\u{93e}https://example.com/a", Some("https://example.com/a")),
+            ("\u{24b6}https://example.com/a", Some("https://example.com/a")),
+            ("\u{e14}\u{e39}https://example.com/a https://example.com/b", Some("https://example.com/a")),
+            ("\u{e01}https://example.com/a", None),
+            ("\u{44f}https://example.com/a", None),
+            ("\u{770b}https://example.com/a", None),
+            ("\u{20000}https://example.com/a", None),
+            ("7https://example.com/a", None),
+            ("\u{e01}https://example.com/a https://example.com/b", Some("https://example.com/b")),
+            ("\u{20000}https://example.com/a https://example.com/b", Some("https://example.com/b")),
+        ] {
+            assert_eq!(first_link(text).as_deref(), link, "{text}");
+        }
     }
 
     #[test]
