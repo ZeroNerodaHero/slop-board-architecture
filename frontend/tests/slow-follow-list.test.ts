@@ -431,6 +431,43 @@ for (const [what, next, sees] of [
   })
 }
 
+for (const [what, leave, sees] of [
+  ['signing out', () => become(null), []],
+  ['switching accounts', () => become('bob'), ['dan']],
+  ['a follow', () => void follow('eve'), [...MANY, 'eve']]
+] as [string, () => void, string[]][]) {
+  const begin = async () => {
+    fate = (nth) => (nth === 0 ? 'down' : 'never')
+    void loadFollowing()
+    await pass(5_000)
+    assert.deepEqual(sent.map((ask) => ask.cut), [false, false])
+  }
+
+  test(`${what} ends a silent repeated ask at once and nothing says "could not load"`, async () => {
+    await begin()
+    fate = () => SLOW
+    leave()
+    await settle()
+    assert.equal(sent[1]!.cut, true)
+    assert.equal(store.get(followingFailedAtom), false)
+    const seen: boolean[] = []
+    const stop = store.sub(followingFailedAtom, () => seen.push(store.get(followingFailedAtom)))
+    await pass(60_000)
+    stop()
+    assert.deepEqual(seen, [])
+    assert.deepEqual(friends(), sees)
+    assert.equal(sent.length, what === 'signing out' ? 2 : 3)
+  })
+
+  test(`${what} during a silent repeated ask counts no miss for it`, async () => {
+    await begin()
+    fate = () => 'down'
+    leave()
+    await pass(100_000)
+    assert.equal(sent.length, what === 'signing out' ? 2 : 7)
+  })
+}
+
 test('signing out and in again as somebody else during one slow list shows only the new account', async () => {
   void loadFollowing()
   await pass(3_000)

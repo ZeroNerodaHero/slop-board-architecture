@@ -114,11 +114,7 @@ export function loadFollowing(): Promise<void> {
 }
 
 export function retryFollowing(): Promise<void> {
-  const silent = silentAsk;
-  if (silent) {
-    dropFollowingAsk();
-    silent.end();
-  }
+  if (silentAsk) dropFollowingAsk();
   return loadFollowing();
 }
 
@@ -140,7 +136,7 @@ function askFollowing(): Promise<void> {
     if (res.ok && wanted()) store.set(followingFailedAtom, false);
   };
   const stay = new Stay(wanted);
-  followingStay = again ? null : stay;
+  followingStay = stay;
   silentAsk = stay;
   followingAgain.asking();
   const answer = again ? linesInTime((wait) => api.following({ ...wait, answered, report: false }), wanted, stay) : api.following({ beside: stay, answered });
