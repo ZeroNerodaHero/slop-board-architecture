@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 await import('./alias.ts')
+await import('./fetch-xhr.ts')
 
 const { acceptAsk, ask, cancelAsk, declineAsk, getAsks, incomingAsks, leftWords, outgoingAsks } = await import('../src/contracts/ask.ts')
 const { allows, getFilters, hideWord, NO_FILTERS, readLocalFilters, showWord, subscribeLocalFilters, wordOk, writeLocalFilters } = await import('../src/contracts/board-filters.ts')

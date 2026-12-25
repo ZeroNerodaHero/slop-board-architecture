@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-const { finishUpload, forgetUploads, hasUpload, startUpload } = await import('../src/app/board/upload-once.ts')
+await import('./alias.ts')
+
+const { finishUpload, forgetUploads, hasUpload, startUpload, wentUnanswered } = await import('../src/app/board/upload-once.ts')
+const { NoAnswer } = await import('../src/infra/ask-beside.ts')
 
 const compose = readFileSync(join(import.meta.dirname, '../src/app/board/compose.tsx'), 'utf8')
 
@@ -50,6 +53,25 @@ test('an upload that failed for send can be tried again', async () => {
   await assert.rejects(finishUpload('e', api.run), /broken 1/)
   assert.equal(hasUpload('e'), false)
   assert.equal(await finishUpload('e', api.run), 'id-2')
+})
+
+test('an upload that never got an answer is not sent again until send is pressed again', async () => {
+  let calls = 0
+  let giveUp: (err: Error) => void = () => {}
+  const run = () => {
+    calls += 1
+    return calls === 1 ? new Promise<string>((_, failed) => (giveUp = failed)) : Promise.resolve(`id-${calls}`)
+  }
+  const saved = startUpload('g', run)
+  const sent = finishUpload('g', run)
+  giveUp(new NoAnswer())
+  await assert.rejects(saved, NoAnswer)
+  await assert.rejects(sent, NoAnswer)
+  assert.equal(calls, 1)
+  assert.equal(wentUnanswered('g'), true)
+  assert.equal(hasUpload('g'), false)
+  assert.equal(await finishUpload('g', run), 'id-2')
+  assert.equal(wentUnanswered('g'), false)
 })
 
 test('a forgotten upload starts over', async () => {

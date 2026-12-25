@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { afterEach, beforeEach, test } from 'node:test'
+import { afterEach, beforeEach, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { ReactElement, ReactNode } from 'react'
@@ -26,6 +26,7 @@ registerHooks({
   }
 })
 await import('./alias.ts')
+await import('./fetch-xhr.ts')
 
 const nothing = () => undefined
 type FakeNode = Record<string, unknown>
@@ -85,7 +86,7 @@ interface Probe {
   field: (slot: object) => ReactElement<{ value: string; onChange: (e: unknown) => void; ref: { current: unknown }; onCompositionStart?: () => void; onCompositionEnd?: () => void }>
   send: ReactElement<{ children: ReactElement<{ disabled: boolean; onClick: () => void }> }>
   lead: ReactElement<{ onChange: (e: unknown) => void }>
-  attach: ReactElement<{ children: [ReactNode, ReactElement<{ images: { pictures: { file: File }[]; onRemovePicture: (key: string) => void } }>] }>
+  attach: ReactElement<{ children: [ReactNode, ReactElement<{ images: { pictures: { key: string; file: File }[]; onRemovePicture: (key: string) => void } }>] }>
 }
 const probe = () => (globalThis as unknown as { composer: Probe }).composer
 const box = () => probe().field({}).props
@@ -98,9 +99,10 @@ const pick = async (name: string) => {
   probe().lead.props.onChange({ target: { files: [new File(['x'], name, { type: 'image/png' })], value: '' } })
   await until(() => pictures().includes(name))
 }
-const rest = () => new Promise((next) => setTimeout(next, 30))
+const realTimeout = setTimeout
+const rest = () => new Promise((next) => realTimeout(next, 30))
 const until = async (done: () => boolean) => {
-  for (let i = 0; i < 300 && !done(); i += 1) await new Promise((next) => setTimeout(next, 10))
+  for (let i = 0; i < 300 && !done(); i += 1) await new Promise((next) => realTimeout(next, 10))
   assert.ok(done(), 'timed out')
   await rest()
 }
@@ -111,13 +113,19 @@ const posted: Record<string, unknown>[] = []
 let answer: (ok: boolean) => void = nothing
 let leave: () => void = nothing
 let sent = 0
+let asked = 0
+let holdUpload: Promise<void> | null = null
 let reload: () => Promise<unknown> = async () => null
 let meAnswer: ((signal: AbortSignal | null | undefined) => Promise<Response>) | null = null
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   if (String(input) === '/api/me' && meAnswer) return meAnswer(init?.signal)
-  if (!String(input).endsWith('/posts')) return reply({ id: `up-${posted.length}` })
+  if (!String(input).endsWith('/posts')) {
+    if (String(input).includes('/board-images')) asked += 1
+    await holdUpload
+    return reply({ id: `up-${posted.length}` })
+  }
   posted.push(JSON.parse(String(init?.body)))
   keys.push(new Headers(init?.headers).get('idempotency-key'))
   const ok = await new Promise<boolean>((done) => (answer = done))
@@ -197,11 +205,14 @@ beforeEach(() => {
   keys.length = 0
   reload = async () => null
   meAnswer = null
+  asked = 0
+  holdUpload = null
   clearStrandedNotice()
   dropDraft(DRAFT)
   open()
 })
 afterEach(() => {
+  mock.timers.reset()
   leave()
   dropDraft(DRAFT)
   queryClient.clear()
@@ -1067,3 +1078,66 @@ for (const [what, change] of [
     await arrive()
   })
 }
+
+const pass = async (seconds: number) => {
+  for (let i = 0; i < seconds; i += 1) mock.timers.tick(1000)
+  await rest()
+}
+async function hang() {
+  let land: () => void = nothing
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  holdUpload = new Promise((done) => (land = done))
+  await pick('one.png')
+  type('first')
+  send()
+  await rest()
+  assert.equal(asked, 1)
+  assert.equal(canSend(), false)
+  return async () => {
+    holdUpload = null
+    land()
+    await rest()
+  }
+}
+
+test('a picture that never gets an answer lets the reply be sent again', async () => {
+  const landLate = await hang()
+  await pass(125)
+  assert.equal(canSend(), false)
+  await pass(60)
+  assert.equal(canSend(), true)
+  assert.equal(words(), 'could not reach the server')
+  assert.deepEqual(pictures(), ['one.png'])
+  await landLate()
+  await pass(5)
+  assert.deepEqual([asked, posted.length], [1, 0])
+  await press()
+  assert.equal(asked, 2)
+  assert.deepEqual(posted[0]?.imageIds, ['up-0'])
+  await arrive()
+  assert.deepEqual(pictures(), [])
+})
+
+test('a reply picture taken out while it hangs does not come back', async () => {
+  const landLate = await hang()
+  takeOut(probe().attach.props.children[1].props.images.pictures[0]!.key)
+  await pass(185)
+  await landLate()
+  assert.equal(canSend(), true)
+  assert.deepEqual(pictures(), [])
+  assert.deepEqual([asked, posted.length], [1, 0])
+})
+
+test('a thread left while its picture hangs says so and keeps the reply', async () => {
+  const landLate = await hang()
+  leave()
+  await pass(185)
+  await landLate()
+  assert.deepEqual(strandedNotice(), { title: 'could not reach the server', kept: true })
+  assert.equal(findDraft(DRAFT)?.text, 'first')
+  assert.equal(findDraft(DRAFT)?.media.length, 1)
+  assert.deepEqual([asked, posted.length], [1, 0])
+  open()
+  assert.equal(canSend(), true)
+  assert.deepEqual(pictures(), ['one.png'])
+})

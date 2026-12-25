@@ -22,6 +22,7 @@ import type { DmWire } from '@/infra/shield/envelope';
 import type { SealedMedia } from '@/infra/shield/inner';
 import type { Socials } from '@/infra/socials';
 import { tellGroupsChanged } from '@/infra/tab-return';
+import { uploadLimit } from '@/infra/upload-limit';
 import { noticeVpn, type UploadKind, withKind } from '@/infra/vpn';
 import type { Reaction } from '@/shared-components/reaction-list';
 
@@ -694,17 +695,27 @@ function uploadWithProgress<T>(
   body: Blob | FormData,
   onProgress: Progress,
   tooBig: string | null = null,
-  failed = 'could not reach the server'
+  failed = 'could not reach the server',
+  { headers = {}, limited = false }: { headers?: Record<string, string>; limited?: boolean } = {}
 ): Promise<T> {
   const answer = new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const limit = limited
+      ? uploadLimit(() => {
+          limit?.end();
+          reject(new NoAnswer());
+          xhr.abort();
+        })
+      : null;
     xhr.open(method, path);
     if (body instanceof Blob && body.type) xhr.setRequestHeader('content-type', body.type);
-    for (const [name, value] of Object.entries(pageAccount(method))) xhr.setRequestHeader(name, value);
+    for (const [name, value] of Object.entries({ ...pageAccount(method), ...headers })) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (e) => {
+      limit?.moved(e.lengthComputable && e.loaded >= e.total);
       if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
     };
     xhr.onload = () => {
+      limit?.end();
       let data: unknown = null;
       try {
         data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
@@ -723,10 +734,17 @@ function uploadWithProgress<T>(
       noticeVpn(data);
       reject(new ApiError(said || (xhr.status === 413 && tooBig ? tooBig : `http ${xhr.status}`), xhr.status, data));
     };
-    xhr.onerror = () => reject(new ApiError(failed, 0));
+    xhr.onerror = () => {
+      limit?.end();
+      reject(new ApiError(failed, 0));
+    };
     xhr.send(body);
   });
   return tellingEdits(method, path, answer);
+}
+
+export function uploadInTime<T>(path: string, body: Blob, headers: Record<string, string>): Promise<T> {
+  return uploadWithProgress<T>('POST', path, body, undefined, null, undefined, { headers, limited: true });
 }
 
 async function answerOf<T>(method: string, path: string, response: Promise<Response>, options: RequestOptions = {}): Promise<T> {
