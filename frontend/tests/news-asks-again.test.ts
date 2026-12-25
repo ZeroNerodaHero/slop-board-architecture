@@ -5,12 +5,12 @@ import { down, FAILURES, focus, go, hold, leave, link, openPage, pass, release, 
 
 await setStage(
   [
-    [/\/Button\.tsx$/, `export const buttonClassName = () => ''; export const Button = ({ children, onClick, disabled }) => { if (children === 'try again') globalThis.stage.press = () => disabled || onClick(); return shows(children + (disabled ? ' (off)' : '')) }`],
+    [/\/Button\.tsx$/, `export const buttonClassName = () => ''; export const Button = ({ children, onClick, disabled }) => { if (children === 'try again') globalThis.stage.press = () => disabled || onClick(); return shows(children === 'try again' ? children + (disabled ? ' (off)' : '') : null) }`],
     [/\/Skeleton\.tsx$/, `export const Bone = () => null; export const Skeleton = () => shows('loading')`],
-    [/\/news-text\.tsx$/, `export const NewsBody = ({ body }) => shows('post ' + body); export const NewsCard = ({ body }) => shows('row ' + body)`],
+    [/\/news-text\.tsx$/, `export const NewsBody = ({ body }) => shows('row ' + body)`],
     [/\/news-words\.tsx$/, `export const NewsWords = ({ body }) => shows('row ' + body)`],
     [/\/PageFrame\.tsx$/, 'export const PageFrame = ({ children }) => children'],
-    [/\/(Tooltip|ExternalLink|clock|lead-thumb)\.tsx$/, 'const none = () => null; export { none as ExternalLink, none as Ago, none as LastPost, none as LeadThumb }; export const Tooltip = ({ children }) => children ?? null']
+    [/\/(Tooltip|ExternalLink|clock|lead-thumb)\.tsx$/, 'const none = () => null; export { none as ExternalLink, none as Ago, none as LastPost, none as LeadThumb }; export const useNow = () => Date.now(); export const Tooltip = ({ children }) => children ?? null']
   ],
   '/news'
 )
@@ -80,7 +80,7 @@ test('only the asks of the first load are reported', async () => {
 const PAGES = [
   ['the news', '/news', 'row one 1'],
   ['the news on home', '/home', 'row one 1'],
-  ['a news post', '/news/one', 'post one 1']
+  ['a news post', '/news/one', 'row one 1']
 ] as const
 
 for (const [what, at, wanted] of PAGES) {
@@ -104,7 +104,9 @@ for (const [what, at, wanted] of PAGES) {
     link(false)
     link(true)
     await pass(50_000)
-    assert.equal(asks().length, 1)
+    const lists = asks().filter((ask) => ask.path === '/api/news').length
+    assert.equal(lists, 1)
+    assert.equal(asks().length - lists, at === '/news/one' ? 1 : 0)
   })
 
   for (const [why, fails] of FAILURES)
@@ -286,7 +288,7 @@ test('another post ends the asks for the first, whose late answer never shows', 
   const ones = asks().filter((ask) => ask.path.endsWith('/one')).length
   failure = null
   await pass(25_000)
-  assert.deepEqual(stage.shown, ['post two 1'])
+  assert.deepEqual(stage.shown, ['row two 1'])
   assert.equal(asks().filter((ask) => ask.path.endsWith('/one')).length, ones)
 })
 

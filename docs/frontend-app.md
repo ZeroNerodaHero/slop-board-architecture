@@ -429,6 +429,21 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
 - `railAt` in `front-page.ts` places the blue block under the words from the scroll position, so it follows the finger. It
   rests under a word and is longer between two.
 
+## `frontend/src/app/home/NewsLog.tsx`
+
+The parts `/news` and `/news/:slug` share: a 7.5rem date gutter with a thin line and square nodes, blue on the
+newest post and red when the news did not load, the words beside it, and the `latest` rail. From 768 px up the
+gutter and the rail show; under it the gutter folds into a date line above the title and the rail is hidden.
+Loading, empty and failed are rows of the same gutter, so they sit where the list lands. A row is never lower
+than the title and three lines (two on a phone), the height of a loading row.
+
+Every body is drawn by `NewsBody` (`news-text.tsx`, copied to the admin preview, see `admin.md`), one part for
+each stretch between blank lines (`newsParts`), so only a blank line makes a gap. The parser gives `#` and `##` the same tag, so `newsParts`
+hands `##` on as `###`, which keeps the small mono heading apart from the big one.
+
+On the list a press in the rail scrolls to the post and keeps it marked until the reader scrolls by hand. On a
+post page the rail, `newer` and `older` come from the same list, asked for once the post is there.
+
 ## `frontend/src/app/board/phone-board.tsx` and `phone-thread.tsx`
 
 Under 768px a board and a thread are pages of their own, drawn by `stage.tsx` inside `PageFrame`'s `phoneBar`

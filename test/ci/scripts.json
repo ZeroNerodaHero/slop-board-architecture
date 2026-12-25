@@ -49,6 +49,7 @@
     { "script": "monitor-mock", "on": "build", "engines": ["chromium"], "pool": "monitor", "seconds": 300, "variant": "part 8 of 10", "env": { "PART": "8/10", "SKIP": "statusSlotHolds,reviewAsksHold,touchTargetsKeepApart,staleOnReturn,hintsStayTrue" } },
     { "script": "monitor-mock", "on": "build", "engines": ["chromium"], "pool": "monitor", "seconds": 378, "variant": "part 9 of 10", "env": { "PART": "9/10", "SKIP": "statusSlotHolds,reviewAsksHold,touchTargetsKeepApart,staleOnReturn,hintsStayTrue" } },
     { "script": "monitor-mock", "on": "build", "engines": ["chromium"], "pool": "monitor", "seconds": 98, "variant": "part 10 of 10", "env": { "PART": "10/10", "SKIP": "statusSlotHolds,reviewAsksHold,touchTargetsKeepApart,staleOnReturn,hintsStayTrue" } },
+    { "script": "news-log", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
     { "script": "news-markdown", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "new-posts", "on": "build", "engines": ["both"], "seconds": 10, "env": { "SETTLE_MS": "5000" } },
     { "script": "offline-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
