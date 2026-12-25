@@ -13,7 +13,7 @@ import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
-import { useWindowHold, useWindowUp } from '@/shared-components/window-hold';
+import { useEscapeHold, useWindowHold, useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 interface AvatarDialogProps {
@@ -54,6 +54,7 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
   const [busy, setBusy] = useState(false);
   const up = useUpload();
   const held = useWindowHold(busy, up.state?.sent);
+  useEscapeHold(dialogRef, held);
   const here = useWindowUp();
   const plan = avatarSaveOf(version, custom, choice, fresh?.blob ?? null);
   const saveRef = useSaveShortcut({ dirty: plan.kind !== 'none', busy, press: false, save: saveOnly });

@@ -26,6 +26,7 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
 import { focusOnOpen, SHEET_DIALOG, SHEET_PINNED, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { RememberCheck } from '@/shared-components/shield/RememberCheck';
+import { useEscapeHold } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 type Step = { kind: 'intro' } | { kind: 'words'; phrase: string } | { kind: 'confirm'; phrase: string; ask: number[] };
@@ -52,6 +53,7 @@ function SetupDialog({ reset }: { reset: boolean }) {
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
   const dirty = step.kind !== 'intro';
+  useEscapeHold(dialogRef, dirty);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;

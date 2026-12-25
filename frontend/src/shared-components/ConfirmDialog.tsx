@@ -7,7 +7,7 @@ import { Button } from '@/shared-components/Button';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { MODAL_BODY, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
-import { useWindowHold } from '@/shared-components/window-hold';
+import { useEscapeHold, useWindowHold } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 const FOOT = 'mt-6 flex items-center justify-end';
@@ -85,6 +85,7 @@ function ConfirmBox({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const yesRef = useSaveShortcut({ dirty, busy, enabled: !!onSave && stayOpen && !alone, press: false, save: () => onSave?.() });
   const held = useWindowHold(busy);
+  useEscapeHold(dialogRef, held);
   const saidYes = useRef(false);
   const yesButton = useRef<HTMLButtonElement | null>(null);
   const working = useRef(false);

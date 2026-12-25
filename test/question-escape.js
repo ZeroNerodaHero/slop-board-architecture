@@ -27,9 +27,52 @@ const ANSWERS = {
   '/api/dms': [],
   '/api/news': { posts: [] }
 };
+const group = {
+  name: 'slop', slug: 'slop', title: 'slop', tag: 100, badge: 'slop', color: '#4f8bff', text_color: null, about: '', icon: null, banner: null, public: true, members: 2, mine: true, made_by: 'ann', created_at: 1, score: 1,
+  channels: [{ name: 'general', about: 'talk', home: true, can_delete: false }], muted: []
+};
+const members = ['ann', 'billy'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1, roles: [], timeout: null }));
+const room = { ...group, owner: false, owner_role: 'owner', perms: {}, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+const SLOW = 6000;
+const later = (status, body) => async () => {
+  await wait(SLOW);
+  return { status, body };
+};
+const GROUP = {
+  '/api/groups': [group],
+  '/api/groups/slop': room,
+  '/api/groups/slop/messages': { general: [] },
+  '/api/groups/slop/members': members,
+  '/api/groups/slop/emotes': { emotes: [], max: 50, manage: false },
+  '/api/groups/slop/leave': later(500, { error: 'try later' })
+};
+const PICTURE = {
+  '/api/users/billy': { name: 'billy', bio: 'words', verified: true, avatar: 5, custom_avatar: 5, presence: 'online', followers: 3 },
+  '/api/users/billy/about-blocks': { blocks: [], cols: 16, pcols: 3, followers: 3, joined: null, avatar: 5, socials: { layout: 'row', size: 'medium', links: [] } },
+  '/api/users/billy/avatar/use': later(500, { error: 'try later' })
+};
+const LINK = Buffer.alloc(16, 7).toString('base64url');
+const shield = (link) => {
+  let key = null;
+  return {
+    '/api/shield/config': { enabled: { keys: true, dms: true, media: false, groups: false, unfurl: false, passkeys: false, link, optin: true }, allowed: true, rp_id: 'localhost', moderation_keys: [], limits: {} },
+    '/api/shield/me': () => ({ status: 200, body: { key, history: [], logins: 2 } }),
+    '/api/shield/passkeys': { passkeys: [] },
+    '/api/shield/keys': (sent) => {
+      key = { created_ms: NOW, ...sent };
+      return { status: 200, body: { key } };
+    },
+    '/api/shield/links': { link_id: LINK, handle: 'abcd' },
+    [`/api/shield/links/${LINK}/commit`]: {},
+    [`/api/shield/links/${LINK}/reveal`]: {},
+    [`/api/shield/links/${LINK}/seal`]: later(500, { error: 'try later' }),
+    [`/api/shield/links/${LINK}`]: { state: 'joined', via: 1, epk_j: Buffer.alloc(32, 9).toString('base64url'), peer: { device: 'phone', place: 'home', at: NOW } }
+  };
+};
 const GUEST = { '/api/me': null, '/api/oauth/signup': { provider: 'github', suggested: 'newname' }, '/api/names/newname': { free: true }, '/api/config/turnstile': { enabled: true, siteKey: 'k' } };
 
 async function open(browser, path, { answers = {}, drafts = [] }) {
+  const known = { ...ANSWERS, ...(typeof answers === 'function' ? answers() : answers) };
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript((kept) => {
     delete window.SharedWorker;
@@ -37,6 +80,7 @@ async function open(browser, path, { answers = {}, drafts = [] }) {
     HTMLMediaElement.prototype.play = () => Promise.resolve();
     delete window.AudioContext;
     delete window.webkitAudioContext;
+    window.localStorage.setItem('settings.userTab.v1', '"security"');
     if (kept.length > 0) window.localStorage.setItem('board.drafts', JSON.stringify(kept));
   }, drafts);
   await context.routeWebSocket(/.*/, (socket) => {
@@ -48,9 +92,10 @@ async function open(browser, path, { answers = {}, drafts = [] }) {
   });
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.abort());
-  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
-    const body = { ...ANSWERS, ...answers }[new URL(route.request().url()).pathname];
-    return route.fulfill({ status: body ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body ?? null) }).catch(() => undefined);
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const answer = known[new URL(route.request().url()).pathname];
+    const { status, body } = typeof answer === 'function' ? await answer(route.request().postDataJSON()) : { status: answer ? 200 : 404, body: answer };
+    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? null) }).catch(() => undefined);
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
@@ -63,6 +108,13 @@ const up = (page, selector) => page.evaluate((s) => !!document.querySelector(s)?
 const seen = (page, selector) => page.locator(`${selector}[open]`).waitFor();
 const escape = async (page) => {
   await page.keyboard.press('Escape');
+  await wait(400);
+};
+const row = async (page, times, gap = 300) => {
+  for (let n = 0; n < times; n += 1) {
+    await page.keyboard.press('Escape');
+    await wait(gap);
+  }
   await wait(400);
 };
 const typed = (page) => page.evaluate(() => [document.querySelector('#thread-subject')?.value, document.querySelector('#thread-text')?.value].join('|'));
@@ -97,7 +149,139 @@ const leaving = (press) => async (page) => {
   expect(await up(page, FORM), 'the next escape closed the form');
 };
 
+const inARow = (times, asked) => async (page) => {
+  await filled(page);
+  await row(page, times);
+  expect(await up(page, FORM), `${times} escapes in a row closed the form`);
+  expect((await up(page, '#thread-keep')) === asked, asked ? 'the last escape does not ask' : 'the last escape left the question open');
+  expect((await typed(page)) === `hello|${WORDS}`, `the form holds ${await typed(page)}`);
+};
+
+const working = (window, begin, error) => async (page) => {
+  await begin(page);
+  await row(page, 3);
+  expect(await up(page, window), `three escapes closed ${window} while it works`);
+  if (error) await seen(page, error);
+};
+
+async function shieldWords(page) {
+  await page.locator('#settings').first().dispatchEvent('click');
+  await page.locator('#shield-setup').click();
+  await seen(page, '#shield-setup-dialog');
+  await page.locator('#shield-intro-next').click();
+  await page.locator('#shield-kit-words').waitFor();
+  await wait(300);
+}
+
+async function givingKeys(page) {
+  await shieldWords(page);
+  const words = await page.locator('#shield-kit-words li').evaluateAll((all) => all.map((li) => li.lastElementChild.textContent.trim()));
+  await page.locator('#shield-wrote').click();
+  for (const input of await page.locator('[id^=shield-confirm-]:is(input)').all()) {
+    const at = Number((await input.getAttribute('id')).split('-').at(-1));
+    await input.fill(words[at - 1]);
+  }
+  await page.keyboard.press('Enter');
+  await page.locator('#shield-link-start').click();
+  await page.locator('#shield-link-give').click();
+  await page.locator('#shield-link-words, #shield-link-giving, #shield-link form').first().waitFor();
+  if (!(await page.locator('#shield-link-giving').count())) {
+    const inputs = await page.locator('#shield-link form input').all();
+    for (const [n, input] of inputs.entries()) await input.fill(words[n]);
+    await page.locator('#shield-link form button[type=submit]').click();
+  }
+  await page.locator('#shield-link-giving').waitFor();
+}
+
 const CASES = {
+  'three escapes in a row on a form with words': ['/board/g', inARow(3, true)],
+  'four escapes in a row on a form with words': ['/board/g', inARow(4, false)],
+  'seven escapes in a row on a form with words': ['/board/g', inARow(7, true)],
+  'two fast escapes on the question': [
+    '/board/g',
+    async (page) => {
+      await filled(page);
+      await page.locator('#new-thread-close').click();
+      await seen(page, '#thread-keep');
+      await wait(200);
+      await row(page, 2, 0);
+      expect(await up(page, FORM), 'two fast escapes closed the form');
+      expect((await typed(page)) === `hello|${WORDS}`, `the form holds ${await typed(page)}`);
+    }
+  ],
+  'a held escape asks once': [
+    '/board/g',
+    async (page) => {
+      await filled(page);
+      for (let n = 0; n < 8; n += 1) {
+        await page.keyboard.down('Escape');
+        await wait(40);
+      }
+      await page.keyboard.up('Escape');
+      await wait(400);
+      expect(await up(page, FORM), 'a held escape closed the form');
+      expect(await up(page, '#thread-keep'), 'a held escape closed the question it opened');
+    }
+  ],
+  'a half typed word, then an empty form': [
+    '/board/g',
+    async (page) => {
+      await page.locator('#board-new-thread').first().focus();
+      await page.keyboard.press('Enter');
+      await seen(page, FORM);
+      await page.locator('#thread-subject').fill('hello');
+      await page.locator('#thread-text').fill(WORDS);
+      await wait(300);
+      await page.evaluate(() => document.querySelector('#thread-text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true, cancelable: true })));
+      await wait(300);
+      expect(!(await up(page, '#thread-keep')), 'escape in a half typed word asks');
+      await page.locator('#thread-subject').fill('');
+      await page.locator('#thread-text').fill('');
+      await wait(300);
+      await escape(page);
+      expect(!(await up(page, FORM)), 'escape does not close an empty form');
+      expect((await page.evaluate(() => document.activeElement?.id)) === 'board-new-thread', 'the focus is not back on the button');
+    }
+  ],
+  'leaving a group while it works': [
+    '/groups/slop',
+    working(
+      '#room-leave-confirm',
+      async (page) => {
+        await page.locator('#room-leave').click();
+        await page.locator('#room-leave-confirm-yes').click();
+        await wait(200);
+      },
+      '#room-leave-confirm-error-dialog'
+    ),
+    { answers: GROUP }
+  ],
+  'the picture window while it saves': [
+    '/profile/billy',
+    working('#avatar-dialog', async (page) => {
+      await page.locator('#profile-picture').click();
+      await page.locator('#profile-change-picture').click();
+      await seen(page, '#avatar-dialog');
+      await page.locator('label[for=avatar-dialog-generated]').click();
+      await page.locator('#avatar-dialog-save').click();
+      await wait(200);
+    }),
+    { answers: PICTURE }
+  ],
+  'the shield setup with words': [
+    '/',
+    async (page) => {
+      await shieldWords(page);
+      await row(page, 3);
+      expect(await up(page, '#shield-setup-dialog'), 'three escapes closed the setup');
+      expect(await up(page, '#shield-discard'), 'the third escape does not ask');
+      await row(page, 1);
+      expect(await up(page, '#shield-setup-dialog'), 'the fourth escape closed the setup');
+      expect(!(await up(page, '#shield-discard')), 'the fourth escape left the question open');
+    },
+    { answers: () => shield(false) }
+  ],
+  'the phone link while it gives keys': ['/', working('#shield-link-dialog', givingKeys), { answers: () => shield(true) }],
   'keep as draft, asked by escape': ['/board/g', leaving((page) => page.keyboard.press('Escape'))],
   'keep as draft, asked by the x': ['/board/g', leaving((page) => page.locator('#new-thread-close').click())],
   'keep as draft, asked by cancel': ['/board/g', leaving((page) => page.locator('#thread-cancel').click())],

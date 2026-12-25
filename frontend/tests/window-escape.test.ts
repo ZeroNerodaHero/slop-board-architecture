@@ -6,6 +6,7 @@ import { leave, openPage, pass, setStage } from './fake-page.ts'
 await setStage([], '/')
 
 const { createElement } = await import('react')
+const { holdEscape } = await import('../src/infra/window-escape.ts')
 const { useDialogBox } = await import('../src/shared-components/debug/useDialogBox.ts')
 
 class Modal extends EventTarget {
@@ -136,4 +137,86 @@ test('the key is the browser\'s again once the window is closed', async () => {
   assert.equal(press().defaultPrevented, false)
   await pass(50)
   assert.deepEqual(open(), [true])
+})
+
+const hold = (modal: Modal) => holdEscape(modal as unknown as HTMLDialogElement)
+
+test('a window that refuses is asked at every escape and the browser never gets the key', async () => {
+  const form = new Modal(true)
+  modals = [form]
+  const stop = hold(form)
+  for (let n = 1; n <= 4; n += 1) {
+    assert.equal(press().defaultPrevented, true)
+    await pass(50)
+    assert.equal(form.asked, n)
+  }
+  assert.deepEqual(open(), [true])
+  stop()
+  assert.equal(press().defaultPrevented, false)
+})
+
+test('escape on a question over a window that refuses closes the question only', async () => {
+  const form = new Modal(true)
+  const question = new Modal()
+  modals = [form, question]
+  const stop = hold(form)
+  assert.equal(press().defaultPrevented, true)
+  await pass(50)
+  assert.deepEqual(open(), [true, false])
+  assert.equal(form.asked, 0)
+  stop()
+})
+
+test('two windows that refuse ask only the top one, once', async () => {
+  const form = new Modal(true)
+  const question = new Modal(true)
+  modals = [form, question]
+  const stops = [hold(form), hold(question)]
+  press()
+  await pass(50)
+  assert.deepEqual([form.asked, question.asked], [0, 1])
+  stops.forEach((stop) => stop())
+})
+
+test('with a debug window open a window that refuses is still asked once', async () => {
+  const form = new Modal(true)
+  modals = [form]
+  await openPage('/', { '/': Messages as () => null })
+  const stop = hold(form)
+  press()
+  await pass(50)
+  assert.equal(form.asked, 1)
+  assert.deepEqual(open(), [true])
+  stop()
+})
+
+test('a window that refuses leaves a half typed word, a key somebody took and another key', async () => {
+  const form = new Modal(true)
+  modals = [form]
+  const stop = hold(form)
+  assert.equal(press({ isComposing: true }).defaultPrevented, false)
+  assert.equal(press({ keyCode: 229 }).defaultPrevented, false)
+  assert.equal(press({ key: 'Enter' }).defaultPrevented, false)
+  press({}, true)
+  await pass(50)
+  assert.equal(form.asked, 0)
+  stop()
+})
+
+test('a held escape asks a window that refuses once', async () => {
+  const form = new Modal(true)
+  modals = [form]
+  const stop = hold(form)
+  press()
+  for (let n = 0; n < 5; n += 1) assert.equal(press({ repeat: true }).defaultPrevented, true)
+  await pass(50)
+  assert.equal(form.asked, 1)
+  stop()
+})
+
+test('a window that refuses but is not open leaves the key', () => {
+  modals = [new Modal()]
+  const stop = hold(new Modal(true))
+  assert.equal(press().defaultPrevented, false)
+  stop()
 })

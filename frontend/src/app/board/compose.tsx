@@ -93,6 +93,7 @@ import { BusySpinner, shake, SHAKE } from '@/shared-components/Motion'
 import { DragHandle } from '@/shared-components/Reorderable'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { useVoiceRecorder, type RecordedClip, type VoiceRecorder } from '@/shared-components/useVoiceRecorder'
+import { useEscapeHold } from '@/shared-components/window-hold'
 import { WaveBars } from '@/shared-components/ChatAudioPlayer'
 import { barsOf, clockOf } from '@/infra/chat-audio'
 import { shouldIgnore } from '@/infra/save-shortcut'
@@ -1237,6 +1238,7 @@ export function NewThreadDialog({
   useEffect(() => () => releaseVpn.current?.(), [])
 
   useSheetBack(onClose)
+  useEscapeHold(dialogRef, true)
 
   const close = () => dialogRef.current?.close()
   const onNew = tab === 'new'
