@@ -10,7 +10,8 @@ export const SHARED = [
   'shared-components/about/directions.ts',
   'shared-components/about/cheap-drawing.ts',
   'shared-components/about/drawing-cost.ts',
-  'shared-components/about/room.tsx'
+  'shared-components/about/room.tsx',
+  'shared-components/about/size-boxes.ts'
 ];
 
 export const here = (file) => fileURLToPath(new URL(`../src/${file}`, import.meta.url));
