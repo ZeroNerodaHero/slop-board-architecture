@@ -72,7 +72,7 @@ each badge on a line (groups.rs `Badge`, read by `badges_of` in one query at the
 
 they are a copy from when the line was said (the redis entry's `g`, postgres' badges json), so an older line may lack any of the optional ones, and its count and line are the ones it was said with. `GET /api/users/:name`'s `badge` is the same shape (`badge_of`).
 
-hovering a badge on a chat line, or tabbing to it, shows the group's card (`#group-badge-card`, `GroupCard` in `Badge.tsx`, in the site's `Tooltip`), from those fields alone, no fetch: the banner across the top (16:5, when there is one), the picture beside the full name with the badge under it, the line about it (three lines at most) and `N members`. 280px wide, a stroke, no shadow. a badge anywhere else (the person card, the groups tab) keeps its plain `title`.
+hovering a badge on a chat line, or tabbing to it, shows the group's card (`#group-badge-card`, `GroupCard` in `Badge.tsx`, in the site's `Tooltip`), from those fields alone, no fetch: the banner across the top (340x104), the picture over its lower edge, the badge at its top right, the name with `N members`, and the line about it (three lines at most). a group with no banner gets the drawn default one (`BuryWall`, the group's name and colour, the same faces explore and the group page show). while the list of groups still loads and the badge names no banner, the band stays plain, so the default is never swapped for a real banner. the default is drawn only when the card opens. 340px wide, a stroke, no shadow. the same card opens from the badge on a board post, in the profile popup and in the account panel. a badge anywhere else (the person card, pins, notifications) has no card.
 
 ### the facts
 

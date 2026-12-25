@@ -2415,7 +2415,7 @@
       "date": "2026-10-24",
       "how": [
         "When you change it, it is 1 to 4 letters or numbers.",
-        "Hover it to see a card of the group."
+        "Hover it to see a card of the group. A group without a banner shows its default one there."
       ],
       "also": [
         "ticker",

@@ -3,8 +3,8 @@ import { test } from 'node:test';
 
 import { FACE_SIZE, faceShown } from '../src/infra/chat-face.ts';
 
-test('face sizes: log 16px, bubbles 24px, blocks 32px', () => {
-  assert.match(FACE_SIZE.log, /\bh-4 w-4\b/);
+test('face sizes: log 18px, bubbles 24px, blocks 32px', () => {
+  assert.match(FACE_SIZE.log, /(^| )h-\[1\.125rem\] w-\[1\.125rem\] /);
   assert.match(FACE_SIZE.bubbles, /\bh-6 w-6\b/);
   assert.match(FACE_SIZE.blocks, /\bh-8 w-8\b/);
 });
