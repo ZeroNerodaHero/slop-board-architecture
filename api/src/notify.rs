@@ -425,19 +425,20 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str, sealed: 
     Ok(())
 }
 
-pub(crate) async fn dm_unsaid(db: &PgPool, to: Uuid, from: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "DELETE FROM notifications n WHERE n.user_id = $1 AND n.kind = 'dm' AND n.actor_id = $2 AND n.read_at IS NULL
+const DM_NOTE_BEHIND: &str = "user_id = $1 AND kind = 'dm' AND actor_id = $2 AND read_at IS NULL
            AND NOT EXISTS (
              SELECT 1 FROM dms u WHERE u.from_id = $2 AND u.to_id = $1
                AND u.id > COALESCE((SELECT r.last_read_id FROM dm_reads r WHERE r.reader_id = $1 AND r.peer_id = $2), 0)
-           )",
-    )
-    .bind(to)
-    .bind(from)
-    .execute(db)
-    .await?;
+           )";
+
+pub(crate) async fn dm_unsaid(db: &PgPool, to: Uuid, from: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!("DELETE FROM notifications WHERE {DM_NOTE_BEHIND}")).bind(to).bind(from).execute(db).await?;
     Ok(())
+}
+
+pub(crate) async fn dm_seen(db: &PgPool, reader: Uuid, peer: Uuid) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(&format!("UPDATE notifications SET read_at = now() WHERE {DM_NOTE_BEHIND}")).bind(reader).bind(peer).execute(db).await?;
+    Ok(done.rows_affected() > 0)
 }
 
 pub(crate) async fn dm_read(db: &PgPool, reader: Uuid, peer: Uuid) -> Result<(), sqlx::Error> {

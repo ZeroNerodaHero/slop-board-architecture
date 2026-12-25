@@ -989,8 +989,9 @@ async fn mark_read(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<Opt
     .await?;
     if passed.is_some() {
         crate::db_pool::follow_up(|| notify::dm_read(db, reader, peer)).await?;
+        return Ok(passed);
     }
-    Ok(passed)
+    Ok(notify::dm_seen(db, reader, peer).await?.then_some(false))
 }
 
 async fn read_upto(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<Option<i64>, sqlx::Error> {
@@ -1676,6 +1677,37 @@ mod tests {
         forget(&s, &[&me, &friend]).await;
         assert!(wrong.is_empty(), "{wrong:#?}");
         assert_eq!(seen, (0, 0), "looking at the chat reads them all");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_notice_saved_after_its_line_was_read_goes_with_the_next_read() {
+        let (s, me, friend) = sending("nl").await;
+        let mut ears = crate::events::tests::Ears::of(&[&me.name, &me.name, &friend.name]).await;
+        let mut told = async || ears.heard("dm_read").await.iter().map(|frames| frames.iter().map(|f| f["id"].as_i64().unwrap()).collect()).collect::<Vec<Vec<i64>>>();
+        let look = |id: i64| read(State(s.clone()), Name(friend.name.clone()), Me(Some(me.clone())), Ok(Json(IdBody { id })));
+        let nobody: Vec<Vec<i64>> = vec![vec![]; 3];
+
+        let (theirs, _) = insert(&s.db, friend.id, me.id, "theirs", None, None, (None, None), &[]).await.unwrap();
+        let (mine, _) = insert(&s.db, me.id, friend.id, "mine", None, None, (None, None), &[]).await.unwrap();
+        assert_eq!(read_own(&s.db, me.id, friend.id, mine).await, Some(mine));
+        notify::messaged(&s, &me, &friend, "theirs").await;
+        assert_eq!((unseen(&s, &me, &friend).await, told().await), ((0, 1), nobody.clone()), "the notice came after the mark");
+
+        look(theirs).await.unwrap();
+        let cleared = (unseen(&s, &me, &friend).await, told().await);
+        look(theirs).await.unwrap();
+        let again = told().await;
+
+        insert(&s.db, friend.id, me.id, "next", None, None, (None, None), &[]).await.unwrap();
+        notify::messaged(&s, &me, &friend, "next").await;
+        look(theirs).await.unwrap();
+        let next = (unseen(&s, &me, &friend).await, told().await);
+
+        forget(&s, &[&me, &friend]).await;
+        assert_eq!(cleared, ((0, 0), vec![vec![theirs], vec![theirs], vec![]]), "looking at the chat clears it on both of my devices");
+        assert_eq!(again, nobody, "and says so once");
+        assert_eq!(next, ((1, 1), nobody), "a line past the mark keeps its notice");
     }
 
     #[tokio::test]
