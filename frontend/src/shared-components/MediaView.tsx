@@ -17,6 +17,7 @@ import { SHEET_CLOSE, useSheetBack } from '@/shared-components/MobileSheet';
 import { Slider } from '@/shared-components/Slider';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { CHIP, CHIP_BUTTON, ControlTip, IconButton } from '@/shared-components/VideoControls';
+import { useLeftVideo } from '@/shared-components/useLeftVideo';
 import { cn } from '@/utils/cn';
 
 interface MediaViewProps {
@@ -298,6 +299,7 @@ interface VideoStageProps {
 
 function VideoStage({ src, poster, ratio, seconds, onSize }: VideoStageProps) {
   const video = useRef<HTMLVideoElement | null>(null);
+  useLeftVideo(video);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [now, setNow] = useState(0);
@@ -308,6 +310,7 @@ function VideoStage({ src, poster, ratio, seconds, onSize }: VideoStageProps) {
     const el = video.current;
     if (!el) return;
     void el.play().catch(() => {
+      if (!el.isConnected) return;
       el.muted = true;
       setMuted(true);
       void el.play().catch(() => setPlaying(false));

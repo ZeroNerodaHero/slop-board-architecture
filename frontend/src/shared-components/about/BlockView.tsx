@@ -25,6 +25,7 @@ import { Face } from '@/shared-components/Face';
 import { Segmented } from '@/shared-components/Segmented';
 import { SOCIAL_ICON } from '@/shared-components/Socials';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useLeftVideo } from '@/shared-components/useLeftVideo';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 
@@ -349,6 +350,7 @@ function SocialsBlock({ b, name, meta, edit, ink }: { b: AboutBlock; name: strin
 
 function Player({ src, className, fit, still = false }: { src: string; className: string; fit?: string; still?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
+  useLeftVideo(ref);
   const [on, setOn] = useState(false);
   const [length, setLength] = useState(0);
   if (still)
