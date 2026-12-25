@@ -10,6 +10,7 @@ import ts from 'typescript'
 const PROBES: Record<string, string> = {
   '/AttachMenu.tsx': 'export const AttachMenu = () => null',
   '/AttachViews.tsx': 'export const AttachPanel = () => null; export const AttachAdd = () => null; export const VoiceTiles = () => null; export const AttachTile = () => null; export const tileClass = () => ""; export const attachPicked = () => false',
+  '/Face.tsx': 'export const Face = () => null',
   '/Tooltip.tsx': 'export const Tooltip = ({ children }) => children',
   '/thread-preview.tsx': 'export const ThreadPreview = (props) => { globalThis.preview = props; return null }'
 }
@@ -73,7 +74,13 @@ const nodeOf = (name: string): FakeNode => {
   made.push(node)
   return node
 }
-page.createElement = nodeOf
+page.createElement = (name: string) => {
+  const node = nodeOf(name)
+  if (name !== 'video') return node
+  const broken: (() => void)[] = [() => (node.onerror as (() => void) | undefined)?.()]
+  Object.assign(node, { load: nothing, addEventListener: (event: string, fn: () => void) => void (event === 'error' && broken.push(fn)) })
+  return Object.defineProperty(node, 'src', { set: () => broken.forEach((fn) => setTimeout(fn, 0)) })
+}
 page.createElementNS = (_: string, name: string) => nodeOf(name)
 page.createTextNode = () => ({ nodeType: 3, ownerDocument: page })
 const documentElement = { ...nodeOf('html'), classList: { toggle: nothing, add: nothing, remove: nothing } }
@@ -127,7 +134,9 @@ const { MemoryRouter, useLocation } = await import('react-router-dom')
 const { NewThreadDialog } = await import('../src/app/board/compose.tsx')
 const { dropDraft, readDrafts, resumeLater, saveDraft, subscribeSent } = await import('../src/app/board/drafts.ts')
 const { keptClip, keptFile } = await import('../src/app/board/kept-files.ts')
+const { writePostAs } = await import('../src/app/board/post-as.ts')
 const { letGoKeys } = await import('../src/app/board/send-key.ts')
+const { uploadWord } = await import('../src/app/board/upload-once.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
@@ -151,6 +160,8 @@ let answer: (ok: boolean) => void = nothing
 let refusal: Record<string, unknown> = { error: 'slow down' }
 let holdUpload: Promise<void> | null = null
 let uploadStatuses: number[] = []
+let names: { began: string[]; cut: string[]; held: Map<string, Promise<void>> } | null = null
+let meAnswer: Promise<string> | null = null
 const reports: string[] = []
 Object.assign(globalThis, { __BUILD__: 'test', location: { origin: 'http://localhost', pathname: '/board/tech' } })
 
@@ -159,6 +170,15 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (String(input) === '/api/errors') {
     reports.push(JSON.parse(String(init?.body)).message)
     return reply(null)
+  }
+  if (String(input) === '/api/me') return reply({ id: '1', name: await meAnswer, renamed_at: null })
+  if (names && /board-(images|files)/.test(String(input))) {
+    const { name } = init!.body as unknown as File
+    const { began, cut, held } = names
+    began.push(name)
+    init?.signal?.addEventListener('abort', () => cut.push(name))
+    await held.get(name)
+    return reply({ id: name })
   }
   if (!String(input).endsWith('/threads')) {
     if (String(input).includes('/board-images')) asked += 1
@@ -256,6 +276,8 @@ beforeEach(() => {
   asked = 0
   holdUpload = null
   uploadStatuses = []
+  names = null
+  meAnswer = null
   reports.length = 0
   refusal = { error: 'slow down' }
   store.set(meAtom, 'ann')
@@ -1174,4 +1196,338 @@ test('pressing a picture makes it the primary one, and no star is drawn', async 
   assert.equal(tiles().get(second), 'image 1, primary')
   assert.equal(tiles().get(first), 'image 2, make primary')
   assert.equal(made.some((node) => /star/.test(String(propsOf(node)?.id)) || propsOf(node)?.['data-star'] !== undefined), false)
+})
+
+const row = () => tiles().filter((tile) => tile.key !== 'voice').map((tile) => tile.key)
+const inTile = (key: string, fits: (props: Props) => boolean) => {
+  const hit = made.findLast((node) => {
+    const props = propsOf(node)
+    if (!props || !fits(props)) return false
+    type Fiber = { key: string | null; return: Fiber | null }
+    let fiber = node[Object.keys(node).find((name) => name.startsWith('__reactFiber$')) ?? ''] as Fiber | null
+    while (fiber && fiber.key !== key) fiber = fiber.return
+    return !!fiber
+  })
+  assert.ok(hit, key)
+  return propsOf(hit)!
+}
+const inTileOf = (id: string) => {
+  const hit = made.findLast((node) => {
+    if (propsOf(node)?.['aria-label'] !== 'remove') return false
+    type Fiber = { memoizedProps: Props | null; return: Fiber | null }
+    let fiber = node[Object.keys(node).find((name) => name.startsWith('__reactFiber$')) ?? ''] as Fiber | null
+    while (fiber && fiber.memoizedProps?.id !== id) fiber = fiber.return
+    return !!fiber
+  })
+  assert.ok(hit, id)
+  return propsOf(hit)!
+}
+const takeOut = (key: string) => flushSync(() => (inTile(key, (props) => props['aria-label'] === 'remove').onClick as () => void)())
+const lead = (key: string) => flushSync(() => (live(`thread-primary-${key}`).onClick as (() => void) | undefined)?.())
+const toFront = (key: string) => {
+  for (const name of [' ', 'ArrowLeft', 'ArrowLeft', ' ']) flushSync(() => (live(`thread-drag-${key}`).onKeyDown as (e: unknown) => void)({ key: name, preventDefault: nothing, stopPropagation: nothing }))
+}
+const add = async (name: string, type = 'image/png') => {
+  const input = made.findLast((node) => propsOf(node)?.type === 'file')
+  const before = row()
+  ;(propsOf(input!)!.onChange as (e: unknown) => void)({ target: { files: [new File([name], name, { type })], value: '' } })
+  await until(() => row().length > before.length)
+  return row().find((key) => !before.includes(key))!
+}
+async function sendThree(...waits: string[]) {
+  const free = new Map<string, () => void>()
+  names = { began: [], cut: [], held: new Map(waits.map((name) => [name, new Promise<void>((done) => free.set(name, done))])) }
+  const keys = [await add('a.png'), await add('b.png'), await add('c.png')] as [string, string, string]
+  type('thread-subject', 'hello')
+  type('thread-text', 'first')
+  press('thread-send')
+  await until(() => names!.began.length > 0)
+  return { keys, names, land: (name: string) => free.get(name)!() }
+}
+const images = () => posted.at(-1)?.imageIds
+const idle = () => until(() => !sending())
+
+for (const [what, act, want] of [
+  ['the second taken out', ([, b]) => takeOut(b), ['a.png', 'c.png']],
+  ['the last moved to the front', ([, , c]) => toFront(c), ['c.png', 'a.png', 'b.png']],
+  ['the last made primary', ([, , c]) => lead(c), ['c.png', 'a.png', 'b.png']],
+  ['the last made primary and the first taken out', ([a, , c]) => (lead(c), takeOut(a)), ['c.png', 'b.png']]
+] as [string, (keys: [string, string, string]) => void, string[]][]) {
+  test(`a thread goes out as it is on screen: ${what} while it uploads`, async () => {
+    const { keys, land } = await sendThree('a.png')
+    act(keys)
+    const shown = row()
+    land('a.png')
+    await until(() => posted.length === 1)
+    assert.deepEqual(images(), want)
+    assert.deepEqual(posted[0]?.order, want)
+    assert.deepEqual(row(), shown)
+    answer(true)
+    await until(() => board.path === '/board/tech/made')
+    await wait(700)
+    assert.deepEqual(drafts(), [])
+  })
+}
+
+test('a picture taken out while it uploads stops, and the others go out without it', async () => {
+  const { keys, names } = await sendThree('b.png')
+  await until(() => names.began.includes('b.png'))
+  takeOut(keys[1])
+  await until(() => posted.length === 1)
+  assert.deepEqual(names.cut, ['b.png'])
+  assert.deepEqual(names.began, ['a.png', 'b.png', 'c.png'])
+  assert.deepEqual(images(), ['a.png', 'c.png'])
+  answer(true)
+  await wait(50)
+})
+
+test('a picture taken out while the autosave uploads it stops too', async () => {
+  names = { began: [], cut: [], held: new Map([['a.png', new Promise<void>(nothing)]]) }
+  const key = await add('a.png')
+  await until(() => names!.began.length === 1)
+  takeOut(key)
+  await wait(30)
+  assert.deepEqual(names.cut, ['a.png'])
+})
+
+test('a video taken out while it is converted stops, and the thread goes out without it', async () => {
+  names = { began: [], cut: [], held: new Map([['clip.mp4', new Promise<void>(nothing)]]) }
+  await add('a.png')
+  const video = await add('clip.mp4', 'video/mp4')
+  type('thread-subject', 'hello')
+  press('thread-send')
+  await until(() => names!.began.includes('clip.mp4'))
+  assert.equal(uploadWord(video), 'converting...')
+  takeOut(video)
+  await until(() => posted.length === 1)
+  assert.deepEqual(names.cut, ['clip.mp4'])
+  assert.equal(uploadWord(video), null)
+  assert.deepEqual(images(), ['a.png'])
+  assert.equal(posted[0]?.fileId, undefined)
+  answer(true)
+  await wait(50)
+})
+
+for (const how of ['one by one', 'with clear'] as const) {
+  test(`a thread whose pictures are all taken out ${how} while it sends stays in the form`, async () => {
+    const { keys, names } = await sendThree('a.png')
+    if (how === 'with clear') press('thread-clear-media')
+    else for (const key of keys) takeOut(key)
+    await idle()
+    assert.equal(notice(), 'add image or video')
+    assert.deepEqual([names.began, names.cut], [['a.png'], ['a.png']])
+    assert.deepEqual([posted.length, board.shown, live('thread-subject').value, live('thread-text').value], [0, true, 'hello', 'first'])
+    await until(() => readDrafts()[0]?.media.length === 0)
+    assert.deepEqual(drafts(), [['hello', 'first']])
+    await add('d.png')
+    assert.equal(notice(), undefined)
+    await start()
+    assert.deepEqual(images(), ['d.png'])
+    answer(true)
+    await until(() => board.path === '/board/tech/made')
+    assert.deepEqual(drafts(), [])
+  })
+}
+
+test('a thread left with only a text file while it sends stays in the form', async () => {
+  names = { began: [], cut: [], held: new Map([['a.png', new Promise<void>(nothing)]]) }
+  const picture = await add('a.png')
+  const file = await add('notes.txt', 'text/plain')
+  type('thread-subject', 'hello')
+  press('thread-send')
+  await until(() => names!.began.length === 1)
+  takeOut(picture)
+  await idle()
+  assert.deepEqual([posted.length, notice(), row()], [0, 'add image or video', [file]])
+})
+
+test('a picture swapped for another while it sends waits in the form for the next press', async () => {
+  names = { began: [], cut: [], held: new Map([['a.png', new Promise<void>(nothing)]]) }
+  const old = await add('a.png')
+  type('thread-subject', 'hello')
+  press('thread-send')
+  await until(() => names!.began.length === 1)
+  const fresh = await add('d.png')
+  takeOut(old)
+  await idle()
+  assert.deepEqual([posted.length, notice(), row()], [0, undefined, [fresh]])
+  await start()
+  assert.deepEqual(images(), ['d.png'])
+  answer(true)
+  await wait(50)
+})
+
+test('a picture added while a thread sends stays for the next one, also the same one again', async () => {
+  const { keys, land } = await sendThree('a.png')
+  takeOut(keys[1])
+  const again = await add('b.png')
+  lead(again)
+  land('a.png')
+  await until(() => posted.length === 1)
+  assert.deepEqual(images(), ['a.png', 'c.png'])
+  answer(true)
+  await until(() => board.path === '/board/tech/made')
+  await wait(50)
+  assert.deepEqual(readDrafts().map((draft) => draft.media.map((item) => item.key)), [[again]])
+})
+
+test('nothing in the row changes while the post is on its way, and everything does after it failed', async () => {
+  const { keys: files } = await sendThree()
+  const [a, b, c] = files
+  await until(() => posted.length === 1)
+  takeOut(b)
+  lead(c)
+  toFront(c)
+  assert.deepEqual(row(), files)
+  const more = await add('d.png')
+  assert.deepEqual(row(), [...files, more])
+  press('thread-clear-media')
+  assert.deepEqual(row(), files)
+  answer(false)
+  await idle()
+  takeOut(b)
+  lead(c)
+  assert.deepEqual(row(), [c, a])
+  await start()
+  assert.deepEqual(images(), ['c.png', 'a.png'])
+  assert.notEqual(keys[1], keys[0])
+  answer(true)
+  await wait(50)
+})
+
+test('a picture taken out while the account is checked is not in the post', async () => {
+  let known: (name: string) => void = nothing
+  meAnswer = new Promise((done) => (known = done))
+  writePostAs('tech', true)
+  try {
+    const { keys, names } = await sendThree()
+    await until(() => names.began.length === 3)
+    assert.equal(posted.length, 0)
+    takeOut(keys[1])
+    known('ann')
+    await until(() => posted.length === 1)
+    assert.deepEqual(images(), ['a.png', 'c.png'])
+    assert.equal(posted[0]?.asName, 'ann')
+    answer(true)
+    await wait(50)
+  } finally {
+    writePostAs('tech', false)
+  }
+})
+
+for (const how of ['in the same box', 'after a page reload'] as const) {
+  test(`a changed thread sent again after a lost answer keeps its key ${how}`, async () => {
+    const { keys: files, land } = await sendThree('a.png')
+    takeOut(files[1])
+    land('a.png')
+    await until(() => posted.length === 1)
+    if (how === 'in the same box') {
+      answer(false)
+      await idle()
+    } else reloadPage(idOf('hello'))
+    assert.deepEqual(row(), [files[0], files[2]])
+    await start()
+    assert.deepEqual(images(), ['a.png', 'c.png'])
+    assert.equal(keys[1], keys[0])
+    answer(true)
+    await until(() => board.path === '/board/tech/made')
+    await wait(50)
+    assert.deepEqual(drafts(), [])
+  })
+}
+
+test('a picture taken out before the form closes is not in the post', async () => {
+  const { keys, land } = await sendThree('a.png')
+  takeOut(keys[1])
+  await close()
+  land('a.png')
+  await until(() => posted.length === 1)
+  assert.deepEqual(images(), ['a.png', 'c.png'])
+  answer(true)
+  await wait(100)
+  assert.deepEqual(drafts(), [])
+})
+
+test('a picture taken out of the draft opened again while it sends is not in the post', async () => {
+  const { keys, land } = await sendThree('a.png')
+  await close()
+  board.show(true)
+  press('thread-resume')
+  assert.deepEqual(row(), keys)
+  takeOut(keys[1])
+  land('a.png')
+  await until(() => posted.length === 1)
+  assert.deepEqual(images(), ['a.png', 'c.png'])
+  takeOut(keys[0])
+  assert.deepEqual(row(), [keys[0], keys[2]])
+  answer(true)
+  await wait(100)
+  assert.deepEqual(row(), [])
+  leave()
+  assert.deepEqual(drafts(), [])
+})
+
+test('another draft opened while a thread sends does not change what goes out', async () => {
+  saveOther()
+  const { keys, land } = await sendThree('a.png')
+  takeOut(keys[1])
+  resume('other')
+  await add('d.png')
+  land('a.png')
+  await until(() => posted.length === 1)
+  assert.deepEqual(images(), ['a.png', 'c.png'])
+  answer(true)
+  await wait(100)
+  assert.deepEqual(drafts(), [['other', 'theirs']])
+})
+
+for (const ok of [true, false]) {
+  test(`a clip taken out while a thread sends is not in the post and does not come back when it ${ok ? 'lands' : 'fails'}`, async () => {
+    await record('a')
+    const { land } = await sendThree('a.png')
+    flushSync(() => (inTileOf('thread-voice-clip').onClick as () => void)())
+    assert.equal(hasVoice(), false)
+    land('a.png')
+    await until(() => posted.length === 1)
+    assert.deepEqual([posted[0]?.audioId, voices], [undefined, []])
+    assert.deepEqual(images(), ['a.png', 'b.png', 'c.png'])
+    answer(ok)
+    await wait(100)
+    assert.equal(hasVoice(), false)
+  })
+}
+
+test('a clip stays on screen while the post with it is on its way', async () => {
+  await record('a')
+  await sendThree()
+  await until(() => posted.length === 1)
+  flushSync(() => (inTileOf('thread-voice-clip').onClick as () => void)())
+  assert.equal(hasVoice(), true)
+  assert.equal(posted[0]?.audioId, 'voice-a')
+  answer(false)
+  await idle()
+  flushSync(() => (inTileOf('thread-voice-clip').onClick as () => void)())
+  assert.equal(hasVoice(), false)
+})
+
+test('a picture taken out while stale ones go up again is not in the second try', async () => {
+  names = { began: [], cut: [], held: new Map() }
+  const [, b] = [await add('a.png'), await add('b.png'), await add('c.png')]
+  type('thread-subject', 'hello')
+  await until(() => readDrafts()[0]?.media.filter((item) => item.id).length === 3)
+  refusal = { error: 'image is gone', code: 'image_missing' }
+  await start()
+  assert.deepEqual(images(), ['a.png', 'b.png', 'c.png'])
+  let free: () => void = nothing
+  names.held.set('a.png', new Promise((done) => (free = done)))
+  answer(false)
+  await until(() => names!.began.length === 4)
+  takeOut(b)
+  free()
+  await until(() => posted.length === 2)
+  assert.deepEqual(images(), ['a.png', 'c.png'])
+  answer(true)
+  await until(() => board.path === '/board/tech/made')
+  await wait(50)
+  assert.deepEqual(drafts(), [])
 })

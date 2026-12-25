@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { finishUpload, forgetUploads, hasUpload, leaveUpload, startUpload, subscribeUploads, uploadMoved, uploadWord, wentUnanswered } = await import('../src/app/board/upload-once.ts')
+const { dropUpload, finishUpload, forgetUploads, hasUpload, leaveUpload, startUpload, subscribeUploads, UploadLeft, uploadMoved, uploadWord, wentUnanswered } = await import('../src/app/board/upload-once.ts')
 const { ApiError, CutShort } = await import('../src/infra/api.ts')
 const { NoAnswer } = await import('../src/infra/ask-beside.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
@@ -130,7 +130,7 @@ for (const [when, begin] of Object.entries(starts)) {
     })
   }
 
-  for (const [what, stop] of Object.entries({ 'the file is taken out': () => leaveUpload('cut'), 'the account changes': () => store.set(meAtom, `someone ${Math.random()}`) })) {
+  for (const [what, stop] of Object.entries({ 'its draft is thrown away': () => leaveUpload('cut'), 'the account changes': () => store.set(meAtom, `someone ${Math.random()}`) })) {
     test(`an upload started ${when} is not sent again once ${what}`, async () => {
       const { tries, run, cut } = line()
       const made = begin('cut', run)
@@ -166,6 +166,41 @@ test('a waiting post that already sent the file again does not do so for a cut a
   cut()
   await assert.rejects(waiting, CutShort)
   assert.equal(tries.length, 2)
+})
+
+for (const second of [false, true]) {
+  test(`an upload whose file is taken out ${second ? 'during its second try ' : ''}stops at once for everybody who waits`, async () => {
+    const signals: AbortSignal[] = []
+    let cut: (err: Error) => void = () => undefined
+    const hangs = (_: AbortSignal | undefined, gone: AbortSignal) =>
+      new Promise<string>((_done, fail) => {
+        signals.push(gone)
+        cut = fail
+      })
+    const saved = startUpload('h', hangs)
+    const waiting = finishUpload('h', hangs)
+    if (second) {
+      cut(new CutShort('gone'))
+      await settled()
+    }
+    dropUpload('h')
+    await assert.rejects(saved, UploadLeft)
+    await assert.rejects(waiting, UploadLeft)
+    assert.equal(signals.length, second ? 2 : 1)
+    assert.equal(signals.at(-1)?.aborted, true)
+    assert.deepEqual([hasUpload('h'), wentUnanswered('h')], [false, false])
+    dropUpload('h')
+    assert.equal(await startUpload('h', async () => 'id-2'), 'id-2')
+    forgetUploads(['h'])
+  })
+}
+
+test('a draft thrown away lets the first try of an upload go on', () => {
+  const signals: AbortSignal[] = []
+  void startUpload('i', (_, gone) => new Promise<string>(() => signals.push(gone)))
+  leaveUpload('i')
+  assert.deepEqual([signals[0]?.aborted, hasUpload('i')], [false, true])
+  forgetUploads(['i'])
 })
 
 test('a forgotten upload starts over', async () => {

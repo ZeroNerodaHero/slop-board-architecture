@@ -100,5 +100,5 @@ test('a new thread sends its key too', async () => {
 test('one press makes one key, kept until the send went through', () => {
   const compose = readFileSync(new URL('../src/app/board/compose.tsx', import.meta.url), 'utf8')
   assert.equal(compose.match(/sendKeyOf\(\{/g)?.length, 1)
-  assert.match(compose, /send\(clip, false, pressed, key\)\.catch\([\s\S]+?return send\(clip, true, pressed, key\)\n\s+\}\)\n\s+sent\(\)/)
+  assert.match(compose, /send\(clip, false, pressed, flight, keyNow\)\.catch\([\s\S]+?return send\(clip, true, pressed, flight, keyNow\)\n\s+\}\)\n\s+out\.sent\(\)/)
 })

@@ -226,6 +226,17 @@ account or anonymous. A reload loses the quoted post and the voice take, so a dr
 still matches. Any edit drops the key, also one that ends in the same words, and the draft goes away
 once the post is known to be saved. The api remembers a key for 24 hours.
 
+What goes out is what the box shows when the post request leaves, not what it showed at the press.
+`in-flight.ts` keeps one flight for each running send and follows the row of whichever box shows
+that draft, also one closed and opened again. A file or voice clip taken out before then is not
+posted and its upload stops (`dropUpload` in `upload-once.ts`, also a second try after a cut), and
+a move or a new primary counts. A file added after the press, the same one again too, waits for the
+next press. If nothing that can lead a thread is left, the send stops, the words stay and the box
+says `add image or video`; a comment with words goes out with the words alone, one without is not
+sent. While the request itself is out, its files cannot be removed or moved, so the box never shows
+another post than the one that was sent; after a failure they can be again. The send key is made
+again for what really goes out and kept in the draft, so a retry still posts once.
+
 A picture uploaded by the send itself still asks to be added again after a reload, but its draft
 keeps the upload id and a hash of the file (`sent`). When the same file is added again and the words
 were not touched, `redo.ts` gives it its old place back, so the send uses the first id and key.

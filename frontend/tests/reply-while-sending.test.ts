@@ -34,24 +34,31 @@ const hear = (name: string, fn: () => void) => void heard.set(name, (heard.get(n
 const unhear = (name: string, fn: () => void) => void heard.get(name)?.delete(fn)
 type FakeNode = Record<string, unknown>
 const page: FakeNode = { nodeType: 9, nodeName: '#document', addEventListener: nothing, removeEventListener: nothing, activeElement: null }
-const nodeOf = (name: string): FakeNode => ({
-  scrollIntoView: nothing,
-  focus: nothing,
-  nodeType: 1,
-  nodeName: name.toUpperCase(),
-  tagName: name.toUpperCase(),
-  namespaceURI: 'http://www.w3.org/1999/xhtml',
-  ownerDocument: page,
-  style: {},
-  textContent: '',
-  addEventListener: nothing,
-  removeEventListener: nothing,
-  setAttribute: nothing,
-  removeAttribute: nothing,
-  appendChild: nothing,
-  insertBefore: nothing,
-  removeChild: nothing
-})
+const made: FakeNode[] = []
+const propsOf = (node: FakeNode) => node[Object.keys(node).find((key) => key.startsWith('__reactProps$')) ?? ''] as Record<string, unknown> | undefined
+const nodeOf = (name: string): FakeNode => {
+  const node: FakeNode = {
+    scrollIntoView: nothing,
+    focus: nothing,
+    querySelectorAll: () => [],
+    nodeType: 1,
+    nodeName: name.toUpperCase(),
+    tagName: name.toUpperCase(),
+    namespaceURI: 'http://www.w3.org/1999/xhtml',
+    ownerDocument: page,
+    style: {},
+    textContent: '',
+    addEventListener: nothing,
+    removeEventListener: nothing,
+    setAttribute: nothing,
+    removeAttribute: nothing,
+    appendChild: nothing,
+    insertBefore: nothing,
+    removeChild: nothing
+  }
+  made.push(node)
+  return node
+}
 page.createElement = nodeOf
 page.createElementNS = (_: string, name: string) => nodeOf(name)
 page.createTextNode = () => ({ nodeType: 3, ownerDocument: page })
@@ -59,6 +66,7 @@ const documentElement = { ...nodeOf('html'), dataset: {}, classList: { toggle: n
 Object.assign(globalThis, {
   window: globalThis,
   HTMLIFrameElement: class {},
+  matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }),
   Image: class {
     onerror = nothing
     set src(_: string) {
@@ -124,6 +132,7 @@ let holdAgain: Promise<void> | null = null
 let stopped = 0
 let take: () => Promise<string | undefined> = async () => undefined
 const fileTokens: (string | null)[] = []
+let names: { began: string[]; cut: string[]; held: Map<string, Promise<void>> } | null = null
 Object.assign(globalThis, { __BUILD__: 'test', location: { origin: 'http://localhost', pathname: '/board/tech/hi' } })
 let reload: () => Promise<unknown> = async () => null
 let meAnswer: ((signal: AbortSignal | null | undefined) => Promise<Response>) | null = null
@@ -131,6 +140,14 @@ let meAnswer: ((signal: AbortSignal | null | undefined) => Promise<Response>) | 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   if (String(input) === '/api/me' && meAnswer) return meAnswer(init?.signal)
+  if (names && String(input).includes('/board-images')) {
+    const { name } = init!.body as unknown as File
+    const { began, cut, held } = names
+    began.push(name)
+    init?.signal?.addEventListener('abort', () => cut.push(name))
+    await held.get(name)
+    return reply({ id: name })
+  }
   if (!String(input).endsWith('/posts')) {
     if (String(input).includes('/board-images')) asked += 1
     if (String(input).includes('/board-files')) {
@@ -236,6 +253,8 @@ beforeEach(() => {
   stopped = 0
   take = async () => undefined
   fileTokens.length = 0
+  names = null
+  made.length = 0
   clearStrandedNotice()
   dropDraft(DRAFT)
   open()
@@ -1032,6 +1051,7 @@ test('the same words sent anonymously and from an account never share a key over
 })
 
 async function loseFiles() {
+  await land(false)
   const draft = findDraft(DRAFT)!
   leave()
   letGoKeys(DRAFT)
@@ -1147,14 +1167,18 @@ test('a picture that never gets an answer lets the reply be sent again', async (
   await until(() => pictures().length === 0)
 })
 
-test('a reply picture taken out while it hangs does not come back', async () => {
+test('a reply picture taken out while it hangs does not come back, and the words go out at once', async () => {
   const landLate = await hang()
   takeOut(probe().attach.props.children[1].props.images.pictures[0]!.key)
-  await pass(185)
+  await until(() => posted.length === 1)
+  await pass(20)
   await landLate()
-  await until(canSend)
   assert.deepEqual(pictures(), [])
-  assert.deepEqual([asked, posted.length], [1, 0])
+  assert.deepEqual([posted[0]?.text, posted[0]?.imageIds], ['first', []])
+  answer(false)
+  await until(canSend)
+  assert.deepEqual([box().value, pictures()], ['first', []])
+  assert.deepEqual([asked, posted.length], [1, 1])
 })
 
 test('a thread left while its picture hangs says so and keeps the reply', async () => {
@@ -1261,6 +1285,11 @@ const ends = {
   'the account signs out': () => store.set(meAtom, null),
   'another account comes in': () => store.set(meAtom, 'bob')
 }
+const goesOn = (what: string, pressed: boolean) => {
+  if (!pressed || ends[what as keyof typeof ends] !== removeOnly) return 0
+  assert.deepEqual([posted[0]?.text, posted[0]?.fileId, words()], ['first', undefined, null])
+  return 1
+}
 for (const [what, end] of Object.entries(ends)) {
   for (const pressed of [false, true]) {
     test(`the second try ${pressed ? 'post waits for' : 'made while writing'} stops when ${what}`, async () => {
@@ -1276,7 +1305,7 @@ for (const [what, end] of Object.entries(ends)) {
       await until(() => stopped === 1)
       second.go()
       await rest()
-      assert.deepEqual([fileTokens.length, posted.length], [2, 0])
+      assert.deepEqual([fileTokens.length, posted.length], [2, goesOn(what, pressed)])
     })
 
     test(`no second try ${pressed ? 'for a waiting post' : 'while writing'} once ${what}`, async () => {
@@ -1293,10 +1322,26 @@ for (const [what, end] of Object.entries(ends)) {
       first.go()
       await rest()
       await rest()
-      assert.deepEqual([fileTokens.length, posted.length], [1, 0])
+      assert.deepEqual([fileTokens.length, posted.length], [1, goesOn(what, pressed)])
     })
   }
 }
+
+test('a file taken out during its second try leaves the picture and the words to be posted', async () => {
+  cuts = 1
+  holdAgain = new Promise(nothing)
+  await pick('one.png')
+  await attach('notes.txt')
+  type('first')
+  send()
+  await until(() => fileTokens.length === 2)
+  takeOut(shownRow()[1]!)
+  await until(() => posted.length === 1)
+  assert.deepEqual([stopped, words()], [1, null])
+  assert.deepEqual([posted[0]?.text, posted[0]?.imageIds, posted[0]?.fileId], ['first', ['up-0'], undefined])
+  await arrive()
+  assert.deepEqual([box().value, pictures(), findDraft(DRAFT)], ['', [], null])
+})
 
 test('a thread left after post was pressed still sends the second try and the reply', async () => {
   store.set(meAtom, 'ann')
@@ -1434,4 +1479,132 @@ test('coming back to the page saves nothing early, and a closed reply box listen
   dropDraft(DRAFT)
   tell('pagehide')
   assert.equal(findDraft(DRAFT), null)
+})
+
+const shownRow = () => probe().attach.props.children[1].props.images.pictures.map((item) => item.key)
+const live = (id: string) => {
+  const hit = made.findLast((node) => propsOf(node)?.id === id)
+  assert.ok(hit, id)
+  return propsOf(hit)!
+}
+const lead = (key: string) => flushSync(() => (live(`reply-primary-${key}`).onClick as (() => void) | undefined)?.())
+const toFront = (key: string) => {
+  for (const name of [' ', 'ArrowLeft', 'ArrowLeft', ' ']) flushSync(() => (live(`reply-drag-${key}`).onKeyDown as (e: unknown) => void)({ key: name, preventDefault: nothing, stopPropagation: nothing }))
+}
+async function sendThree(text: string, ...waits: string[]) {
+  const free = new Map<string, () => void>()
+  names = { began: [], cut: [], held: new Map(waits.map((name) => [name, new Promise<void>((done) => free.set(name, done))])) }
+  for (const name of ['a.png', 'b.png', 'c.png']) await pick(name)
+  if (text) type(text)
+  send()
+  await until(() => names!.began.length > 0)
+  return { files: shownRow() as [string, string, string], names, land: (name: string) => free.get(name)!() }
+}
+
+for (const [what, act, want] of [
+  ['the second taken out', ([, b]) => takeOut(b), ['a.png', 'c.png']],
+  ['the last moved to the front', ([, , c]) => toFront(c), ['c.png', 'a.png', 'b.png']],
+  ['the last made primary', ([, , c]) => lead(c), ['c.png', 'a.png', 'b.png']]
+] as [string, (files: [string, string, string]) => void, string[]][]) {
+  test(`a reply goes out as it is on screen: ${what} while it uploads`, async () => {
+    const { files, land: finish } = await sendThree('first', 'a.png')
+    act(files)
+    assert.deepEqual(pictures(), want)
+    finish('a.png')
+    await until(() => posted.length === 1)
+    assert.deepEqual([posted[0]?.text, posted[0]?.imageIds, posted[0]?.order], ['first', want, want])
+    await arrive()
+    assert.deepEqual([box().value, pictures(), findDraft(DRAFT)], ['', [], null])
+  })
+}
+
+test('a reply whose pictures are all taken out while it sends goes out with its words alone', async () => {
+  const { files, names } = await sendThree('first', 'a.png')
+  for (const key of files) takeOut(key)
+  await until(() => posted.length === 1)
+  assert.deepEqual([names.began, names.cut], [['a.png'], ['a.png']])
+  assert.deepEqual([posted[0]?.text, posted[0]?.imageIds, posted[0]?.order], ['first', [], []])
+  await arrive()
+  assert.deepEqual([box().value, findDraft(DRAFT)], ['', null])
+})
+
+test('a reply without words whose pictures are all taken out while it sends is not sent', async () => {
+  const { files } = await sendThree('', 'a.png')
+  for (const key of files) takeOut(key)
+  await until(() => findDraft(DRAFT) === null)
+  assert.deepEqual([posted.length, words(), canSend(), strandedNotice()], [0, null, false, null])
+  type('second')
+  await press()
+  assert.deepEqual([posted[0]?.text, posted[0]?.imageIds], ['second', []])
+  await arrive()
+})
+
+test('words typed after a reply without words was emptied stay in the box', async () => {
+  const { files } = await sendThree('', 'a.png')
+  type('second')
+  for (const key of files) takeOut(key)
+  await until(canSend)
+  assert.deepEqual([posted.length, box().value], [0, 'second'])
+})
+
+test('a picture stays in the reply box while the post with it is on its way', async () => {
+  const { files } = await sendThree('first')
+  await until(() => posted.length === 1)
+  takeOut(files[1])
+  lead(files[2])
+  assert.deepEqual(shownRow(), files)
+  answer(false)
+  await until(canSend)
+  takeOut(files[1])
+  await press()
+  assert.deepEqual(posted[1]?.imageIds, ['a.png', 'c.png'])
+  assert.notEqual(keys[1], keys[0])
+  await arrive()
+})
+
+for (const back of [false, true]) {
+  test(`a picture taken out before leaving the thread is not in the reply${back ? ', also for a box opened again' : ''}`, async () => {
+    const { files, land: finish } = await sendThree('first', 'a.png')
+    takeOut(files[1])
+    leave()
+    if (back) {
+      open()
+      assert.deepEqual(pictures(), ['a.png', 'c.png'])
+      takeOut(files[2])
+    }
+    finish('a.png')
+    await until(() => posted.length === 1)
+    assert.deepEqual(posted[0]?.imageIds, back ? ['a.png'] : ['a.png', 'c.png'])
+    await land()
+    assert.equal(findDraft(DRAFT), null)
+  })
+}
+
+test('one reply sent twice goes out the same both times when the first lands in between', async () => {
+  const ann = new Response(JSON.stringify({ id: '1', name: 'ann', renamed_at: null }))
+  let known: (res: Response) => void = nothing
+  meAnswer = async () => ann.clone()
+  store.set(meAtom, 'ann')
+  writePostAs('tech', true)
+  try {
+    await sendThree('first')
+    await until(() => posted.length === 1)
+    const old = answer
+    leave()
+    open()
+    meAnswer = () => new Promise((done) => (known = done))
+    send()
+    await rest()
+    assert.equal(posted.length, 1)
+    old(true)
+    await rest()
+    assert.deepEqual([box().value, pictures()], ['', []])
+    known(ann.clone())
+    await until(() => posted.length === 2)
+    assert.deepEqual([posted[1], keys[1]], [posted[0], keys[0]])
+    await arrive()
+  } finally {
+    writePostAs('tech', false)
+    store.set(meAtom, null)
+  }
 })

@@ -331,22 +331,23 @@ test('a double tap before send sends what the chip shows', async () => {
 const compose = readFileSync(new URL('../src/app/board/compose.tsx', import.meta.url), 'utf8')
 
 test('the composers take asAccount and asName only from the check, last, after the token', () => {
-  assert.equal(compose.match(/\.\.\.\(await postAs\(\)\)/g)?.length, 2)
   assert.doesNotMatch(compose, /asAccount:|asName:/)
-  assert.match(compose, /postReply\(board, slug, \{ \.\.\.draft, replyTo: reply\?\.id, turnstileToken: await take\(\), \.\.\.\(await postAs\(\)\) \}, key\)/)
-  assert.match(compose, /openThread\(board, \{ subject: subject\.trim\(\), \.\.\.sent, turnstileToken: await human\.take\(\), \.\.\.\(await postAs\(\)\) \}, key\)/)
-  assert.match(compose, /asAccountAt\(\{ board, pressed, me: \(\) => store\.get\(meAtom\), onStale: freshMe \}\)/)
+  assert.match(compose, /postReply\(board, slug, \{ \.\.\.body, replyTo: reply\?\.id \}, key\)/)
+  assert.match(compose, /openThread\(board, \{ subject: subject\.trim\(\), \.\.\.body \}, key\)/)
+  assert.match(compose, /const turnstileToken = await take\(\)\n\s+const as = await asAccountAt\(\{ board, pressed, me: \(\) => store\.get\(meAtom\), onStale: freshMe \}\)\n/)
+  assert.match(compose, /turnstileToken, \.\.\.as \}, key\)\)/)
+  assert.doesNotMatch(/const as = await asAccountAt[\s\S]+?\n  \}\n/.exec(compose)?.[0].slice(20) ?? 'await', /await/)
   assert.match(compose, /const freshMe = \(\) => void reloadMe\(\)\.then\(identityChanged\)/)
   assert.match(compose, /const pressed = shown\n/)
-  assert.match(compose, /send\(clip, false, pressed, key\)/)
-  assert.match(compose, /send\(clip, true, pressed, key\)/)
+  assert.match(compose, /send\(clip, false, pressed, flight, keyNow\)/)
+  assert.match(compose, /send\(clip, true, pressed, flight, keyNow\)/)
   assert.doesNotMatch(compose, /localStorage|useState\(\(\) => readPostAs/)
 })
 
 test('a stopped send keeps the voice clip, and a gone box keeps its text and still says why', () => {
   const caught = /\} catch \(err\) \{\n      const changed = postAsChanged\(err\)[\s\S]*?\n    \} finally/.exec(compose)?.[0] ?? ''
   assert.match(caught, /if \(changed && !\(err instanceof PostAsChanged\)\) freshMe\(\)/)
-  assert.match(caught, /if \(clip && here\.current\) recorder\.restore\(clip\)/)
+  assert.match(caught, /if \(clip && flight\.voice && here\.current\) recorder\.restore\(clip\)/)
   assert.match(caught, /if \(!here\.current && mode === 'reply'\) strand\(changed \? CHANGED : failureOf\(err\), !!place\?\.id && !!findDraft\(place\.id\)\)/)
   assert.match(caught, /else if \(changed\) fail\(CHANGED\)/)
   assert.match(compose, /id: replyDraftId\(board, slug\)/)

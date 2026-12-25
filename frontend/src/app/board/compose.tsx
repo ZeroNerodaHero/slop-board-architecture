@@ -48,9 +48,10 @@ import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, DOC_ACCEPT, fileSize, PICTURE_ACCEPT, refusalOf, VIDEO_ACCEPT } from '@/app/board/files'
 import { Ago } from '@/app/board/clock'
-import { type BoxWords, dropDraft, dropSent, type DraftMedia, findDraft, landInBox, readDrafts, replyDraftId, resumeLater, resumeShown, resumeWaiting, type SavedDraft, saveDraft, sendStarts, type SentDraft, type SentFile, setDraftKey, setDraftMediaId, setDraftMediaSent, subscribeDrafts, subscribeSent, thumbOf, typedOn, typeInBox, unlessSent, unsentFiles, updateDraft, withoutLanded, wordsLeft } from '@/app/board/drafts'
+import { type BoxWords, dropDraft, dropSent, type DraftMedia, findDraft, landInBox, readDrafts, replyDraftId, resumeLater, resumeShown, resumeWaiting, type SavedDraft, saveDraft, sendStarts, sendTurns, type SentDraft, type SentFile, setDraftKey, setDraftMediaId, setDraftMediaSent, subscribeDrafts, subscribeSent, thumbOf, typedOn, typeInBox, unlessSent, unsentFiles, updateDraft, withoutLanded, wordsLeft } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
 import { canLead, orderBody, withPrimary } from '@/app/board/attach-order'
+import { boxShows, fileIsOut, type Flight, rowIsOut, takeOff, touchDown, voiceIsOut, voiceLeft, whileOut } from '@/app/board/in-flight'
 import { dropClip, holdFiles, keepClip, keptClip, keptFile, releaseFiles } from '@/app/board/kept-files'
 import { leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
 import { MediaMenu } from '@/app/board/media-menu'
@@ -60,7 +61,7 @@ import { plainPost } from '@/app/board/post-format'
 import { FormatButton } from '@/app/board/format-help'
 import { PrimaryButton, TILE_HANDLE, useStrip } from '@/app/board/strip'
 import { ThreadPreview } from '@/app/board/thread-preview'
-import { finishUpload, forgetUploads, hasUpload, leaveUpload, startUpload, subscribeUploads, uploadMoved, uploadWord, wentUnanswered } from '@/app/board/upload-once'
+import { dropUpload, finishUpload, forgetUploads, hasUpload, startUpload, subscribeUploads, UploadLeft, uploadMoved, uploadWord, wentUnanswered } from '@/app/board/upload-once'
 import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
 import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
@@ -70,7 +71,7 @@ import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms'
 import { asAccountAt, chipWords, PostAsChanged, postAsChanged, type PostAsBody, readPostAs, type Shown, shownOf, strand, subscribePostAs, togglePostAs } from '@/app/board/post-as'
 import { chipClassName, type ChipSize } from '@/app/board/post-as-chip'
 import { printOf, putBack, type Redo, redoOf, wordsOf } from '@/app/board/redo'
-import { letGoKeys, sendKeyOf } from '@/app/board/send-key'
+import { type KeptKey, letGoKeys, sendKeyOf, voiceId } from '@/app/board/send-key'
 import { store } from '@/infra/store'
 import { trimBlankLines } from '@/infra/code-text'
 import { identityChanged, myAvatarVersionAtom } from '@/infra/atoms/profile-atoms'
@@ -238,8 +239,10 @@ const AUTOSAVE_MS = 600
 
 const isFile = (file: Held['file']): file is File => file instanceof File
 
-const uploadHeld = async (key: string, kind: BoardKind, file: File, token?: string, again?: AbortSignal) =>
-  (await (kind === 'image' ? uploadImage(file, token) : uploadFile(file, token, kind === 'video' && !again ? (part) => uploadMoved(key, part) : undefined, again))).id
+class NothingLeft extends Error {}
+
+const uploadHeld = async (key: string, kind: BoardKind, file: File, again: boolean, gone: AbortSignal, token?: string) =>
+  (await (kind === 'image' ? uploadImage(file, token, gone) : uploadFile(file, token, kind === 'video' && !again ? (part) => uploadMoved(key, part) : undefined, gone))).id
 
 function heldOf(media: readonly DraftMedia[]): Held[] {
   return media.map((item) => {
@@ -258,20 +261,20 @@ interface Sign {
   all: string
 }
 
-function ownOf(subject: string, text: string, files: readonly { key: string }[]): string {
-  return JSON.stringify([subject, text, files.map((item) => item.key)])
+function ownOf(subject: string, text: string, files: readonly string[]): string {
+  return JSON.stringify([subject, text, files])
 }
 
 function signOf(subject: string, text: string, files: readonly Held[]): Sign {
   return {
-    own: ownOf(subject, text, files),
+    own: ownOf(subject, text, files.map((item) => item.key)),
     all: JSON.stringify([subject, text, files.map((item) => [item.key, item.id, !!item.thumb, !!item.gone])])
   }
 }
 
 function storedAs(id: string, own: string): SavedDraft | null {
   const saved = findDraft(id)
-  return saved && ownOf(saved.subject, saved.text, saved.media) === own ? saved : null
+  return saved && ownOf(saved.subject, saved.text, saved.media.map((item) => item.key)) === own ? saved : null
 }
 
 function refreshed(media: readonly DraftMedia[], files: readonly Held[]): DraftMedia[] {
@@ -285,7 +288,9 @@ type Draft = Pick<WriteBody, 'text' | 'imageIds' | 'fileId' | 'audioId' | 'order
 
 type TakeToken = () => Promise<string | undefined>
 
-type OnSend = (draft: Draft, postAs: () => Promise<PostAsBody>, key: string) => Promise<{ reload: Promise<unknown> } | null>
+type Body = Draft & PostAsBody & Pick<WriteBody, 'turnstileToken'>
+
+type OnSend = (body: Body, key: string) => Promise<{ reload: Promise<unknown> } | null>
 
 interface Account {
   name: string
@@ -451,7 +456,7 @@ function useDraft({
 
   const settle = useCallback(() => {
     const back = redo.current
-    if (back) setFiles((prev) => putBack(prev, back))
+    if (back && !sending.current) setFiles((prev) => putBack(prev, back))
   }, [])
 
   const hold = useCallback((held: Held[], clear: boolean) => {
@@ -562,9 +567,20 @@ function useDraft({
     if (was.id !== saveId || was.own === sign.own) return
     letGoKeys(saveId)
     typedOn(saveId, text)
+    boxShows(saveId, files.map((item) => item.key))
     const same = storedAs(saveId, sign.own)
     if (same) setDraftKey(same, undefined)
-  }, [saveId, sign.own, text])
+  }, [saveId, sign.own, text, files])
+
+  const heldVoice = recorder.clip?.blob ?? null
+  const shownVoice = useRef({ id: saveId, blob: heldVoice })
+  useLayoutEffect(() => {
+    const was = shownVoice.current
+    shownVoice.current = { id: saveId, blob: heldVoice }
+    if (was.id !== saveId || !was.blob || was.blob === heldVoice) return
+    voiceLeft(saveId, was.blob)
+    dropUpload(voiceId(was.blob))
+  }, [saveId, heldVoice])
 
   const words = wordsOf(subject, text)
   useLayoutEffect(() => {
@@ -578,7 +594,7 @@ function useDraft({
       if (item.id || item.gone || !isFile(item.file) || wentUnanswered(item.key)) continue
       if (saved?.media.find((one) => one.key === item.key)?.id) continue
       const file = item.file
-      void startUpload(item.key, (again) => uploadHeld(item.key, item.kind, file, undefined, again))
+      void startUpload(item.key, (again, gone) => uploadHeld(item.key, item.kind, file, !!again, gone))
         .then((made) => {
           setDraftMediaId(savedId, item.key, made)
           if (here.current) setFiles((prev) => prev.map((held) => (held.key === item.key && !held.id ? { ...held, id: made } : held)))
@@ -745,7 +761,7 @@ function useDraft({
     const file = item.file
     if (!isFile(file)) throw new Error(REDO)
     const printing = printOf(file)
-    const made = await finishUpload(item.key, async (again) => uploadHeld(item.key, item.kind, file, await take(), again))
+    const made = await finishUpload(item.key, async (again, gone) => uploadHeld(item.key, item.kind, file, !!again, gone, await take()))
     const print = await printing
     if (print) setDraftMediaSent(saveId, item.key, { id: made, print })
     setDraftMediaId(saveId, item.key, made)
@@ -755,17 +771,43 @@ function useDraft({
 
   const uploadClip = async (clip: RecordedClip, fresh: boolean): Promise<string> => {
     if (voice?.clip === clip && !fresh) return voice.id
-    const { id: made } = await uploadAudio(clip.blob, clip.peaks, await take())
+    const made = await finishUpload(voiceId(clip.blob), async (_, gone) => (await uploadAudio(clip.blob, clip.peaks, await take(), gone)).id)
     setVoice({ clip, id: made })
     return made
   }
 
-  const send = async (clip: RecordedClip | null, fresh: boolean, pressed: Shown, key: string) => {
-    const again = key === redo.current?.sendKey.key
-    const made: { kind: string; id: string }[] = []
-    for (const item of files) made.push({ kind: item.kind, id: await upload(item, fresh, again) })
-    const audioId = clip ? await uploadClip(clip, fresh) : undefined
-    return onSend({ text: text.trim(), ...orderBody(made), audioId }, () => asAccountAt({ board, pressed, me: () => store.get(meAtom), onStale: freshMe }), key)
+  const send = async (clip: RecordedClip | null, fresh: boolean, pressed: Shown, flight: Flight, keyNow: () => string) => {
+    const again = keyNow() === redo.current?.sendKey.key
+    const ids = new Map<string, string>()
+    const onScreen = () => {
+      const left = flight.files.flatMap((key) => files.find((item) => item.key === key) ?? [])
+      if (mode === 'thread' ? !leadsThread(left) : !text.trim() && left.length === 0 && !flight.voice) throw new NothingLeft()
+      return left
+    }
+    for (;;) {
+      const item = onScreen().find((one) => !ids.has(one.key))
+      if (!item) break
+      try {
+        ids.set(item.key, await upload(item, fresh, again))
+      } catch (err) {
+        if (!(err instanceof UploadLeft)) throw err
+        flight.files = flight.files.filter((key) => key !== item.key)
+      }
+    }
+    const voiceAs = clip && flight.voice ? await uploadClip(clip, fresh).catch((err: unknown) => {
+      if (!(err instanceof UploadLeft)) throw err
+      flight.voice = null
+      return undefined
+    }) : undefined
+    onScreen()
+    const turnstileToken = await take()
+    const as = await asAccountAt({ board, pressed, me: () => store.get(meAtom), onStale: freshMe })
+    const made = onScreen().flatMap(({ key, kind }) => {
+      const id = ids.get(key)
+      return id ? [{ kind, id }] : []
+    })
+    const key = keyNow()
+    return whileOut(flight, () => onSend({ text: text.trim(), ...orderBody(made), audioId: flight.voice ? voiceAs : undefined, turnstileToken, ...as }, key))
   }
 
   const publish = async (clip: RecordedClip | null) => {
@@ -794,24 +836,36 @@ function useDraft({
     onStart?.()
     const pressed = shown
     const remembered = files.some((item) => item.id || item.sent || hasUpload(item.key)) || (!!clip && voice?.clip === clip)
-    const { key, kept, sent } = sendKeyOf({ draft: saveId, mode, board, slug: place?.slug, subject, text, files: files.map((item) => item.key), voice: clip?.blob ?? null, replyTo, as: pressed }, draft?.sendKey ?? redo.current?.sendKey)
-    if (draft) setDraftKey(draft, kept)
-    sendStarts(key, saveId, text)
+    const flight = takeOff(saveId, files.map((item) => item.key), clip?.blob ?? null)
+    const keyOf = (stored?: KeptKey) => sendKeyOf({ draft: saveId, mode, board, slug: place?.slug, subject, text, files: flight.files, voice: flight.voice, replyTo, as: pressed }, stored)
+    let out = keyOf(draft?.sendKey ?? redo.current?.sendKey)
+    if (draft) setDraftKey(draft, out.kept)
+    sendStarts(out.key, saveId, text)
+    const keyNow = () => {
+      const was = out.key
+      out = keyOf(out.kept)
+      sendTurns(was, out.key)
+      const own = [files.map((item) => item.key), flight.files].map((keys) => ownOf(subject, text, keys))
+      const saved = own.map((one) => storedAs(saveId, one)).find((one) => one !== null)
+      if (saved) setDraftKey(own[0] === own[1] ? saved : { ...saved, media: flight.files.flatMap((key) => saved.media.find((item) => item.key === key) ?? []) }, out.kept)
+      return out.key
+    }
     try {
-      const saved = await send(clip, false, pressed, key).catch((err: unknown) => {
+      const saved = await send(clip, false, pressed, flight, keyNow).catch((err: unknown) => {
         if (!remembered || !STALE_UPLOAD.has(errorCodeOf(err) ?? '')) throw err
-        const stale = new Set(files.map((item) => item.key))
-        forgetUploads([...stale])
-        if (files.some((item) => !isFile(item.file))) {
+        const stale = new Set(flight.files)
+        forgetUploads(clip ? [...stale, voiceId(clip.blob)] : [...stale])
+        if (files.some((item) => stale.has(item.key) && !isFile(item.file))) {
           setFiles((prev) => prev.map((held) => (!stale.has(held.key) ? held : isFile(held.file) ? { ...held, id: null } : { ...held, id: null, gone: true })))
           throw new Error(REDO)
         }
         setFiles((prev) => prev.map((held) => (stale.has(held.key) ? { ...held, id: null } : held)))
         setVoice(null)
-        return send(clip, true, pressed, key)
+        return send(clip, true, pressed, flight, keyNow)
       })
-      sent()
-      const gone: SentDraft = { id: saveId, key, subject, text, files: new Set(files.map((item) => item.key)), voice: clip?.blob }
+      out.sent()
+      touchDown(flight, true)
+      const gone: SentDraft = { id: saveId, key: out.key, subject, text, files: new Set(files.map((item) => item.key)), voice: clip?.blob }
       if (clip && latestClip.current?.blob === clip.blob) {
         recorder.discard()
         latestClip.current = null
@@ -823,7 +877,7 @@ function useDraft({
       }
       redo.current = null
       dropSent(gone)
-      forgetUploads(files.map((item) => item.key))
+      forgetUploads(clip ? [...gone.files, voiceId(clip.blob)] : [...gone.files])
       setSavedSign(signOf('', '', []))
       setVoice(null)
       setDraftId(null)
@@ -836,13 +890,16 @@ function useDraft({
       const changed = postAsChanged(err)
       if (changed && !(err instanceof PostAsChanged)) freshMe()
       if (openId.current !== saveId) return
-      if (clip && here.current) recorder.restore(clip)
-      if (err instanceof Error && err.message === REDO) fail(REDO)
+      if (clip && flight.voice && here.current) recorder.restore(clip)
+      if (err instanceof NothingLeft) {
+        if (mode === 'thread' && !leadsThread(filesRef.current)) fail('add image or video')
+      } else if (err instanceof Error && err.message === REDO) fail(REDO)
       else if (!here.current && mode === 'reply') strand(changed ? CHANGED : failureOf(err), !!place?.id && !!findDraft(place.id))
       else if (changed) fail(CHANGED)
       else if (mode === 'reply') fail(failureOf(err))
       else if (!isVpn(err)) fail(failureOf(err) ?? HUMAN_GONE.message)
     } finally {
+      touchDown(flight, false)
       sending.current = false
       setBusy(false)
     }
@@ -855,19 +912,30 @@ function useDraft({
     addFiles(dropped)
   }
 
+  const heldRecorder: VoiceRecorder = {
+    ...recorder,
+    cancel: () => {
+      if (!voiceIsOut(saveId, recorder.clip?.blob)) recorder.cancel()
+    },
+    discard: () => {
+      if (!voiceIsOut(saveId, recorder.clip?.blob)) recorder.discard()
+    }
+  }
+
   const clearFiles = () => {
-    for (const item of files) {
+    const gone = files.filter((item) => !fileIsOut(saveId, item.key))
+    for (const item of gone) {
       URL.revokeObjectURL(item.url)
-      leaveUpload(item.key)
+      dropUpload(item.key)
     }
     if (mode === 'thread') setFlash(null)
-    setFiles([])
-    setVoice(null)
-    recorder.cancel()
+    setFiles((prev) => prev.filter((item) => fileIsOut(saveId, item.key)))
+    heldRecorder.cancel()
   }
 
   const removeFile = (key: string) => {
-    leaveUpload(key)
+    if (fileIsOut(saveId, key)) return
+    dropUpload(key)
     if (mode === 'thread') setFlash(null)
     setFiles((prev) => {
       const gone = prev.find((item) => item.key === key)
@@ -877,9 +945,13 @@ function useDraft({
     settle()
   }
 
-  const makePrimary = (key: string) => setFiles((prev) => withPrimary(prev, key))
+  const makePrimary = (key: string) => {
+    if (!rowIsOut(saveId)) setFiles((prev) => withPrimary(prev, key))
+  }
 
-  const moveFile = (key: string, to: number) => setFiles((prev) => moveKeyed(prev, key, to))
+  const moveFile = (key: string, to: number) => {
+    if (!rowIsOut(saveId)) setFiles((prev) => moveKeyed(prev, key, to))
+  }
 
   const pictures: PendingPicture[] = files.flatMap((item) => (isFile(item.file) ? [{ key: item.key, file: item.file, previewUrl: item.url, status: 'ready' as const }] : []))
 
@@ -898,7 +970,7 @@ function useDraft({
     fail,
     busy,
     ready,
-    recorder,
+    recorder: heldRecorder,
     fileRef,
     pictures,
     left,
@@ -1255,8 +1327,8 @@ export function NewThreadDialog({
     setSubject,
     images: THREAD_IMAGES,
     single: true,
-    onSend: async (sent, postAs, key) => {
-      const made = await openThread(board, { subject: subject.trim(), ...sent, turnstileToken: await human.take(), ...(await postAs()) }, key)
+    onSend: async (body, key) => {
+      const made = await openThread(board, { subject: subject.trim(), ...body }, key)
       void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
       void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
       if (!dialogRef.current?.open) return null
@@ -1982,8 +2054,8 @@ export function ReplyComposer({
       onClearReply={onClearReply}
       place={place}
       onStart={onStart}
-      onSend={async (draft, postAs, key) => {
-        const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take(), ...(await postAs()) }, key)
+      onSend={async (body, key) => {
+        const made = await postReply(board, slug, { ...body, replyTo: reply?.id }, key)
         takePost(board, slug, made.post)
         void queryClient.invalidateQueries({ queryKey: boardKeys.mine(board, slug) })
         return here.current ? { reload: onSent(made.post.id) } : null
