@@ -436,6 +436,15 @@ name and no text. A tab hears a change from the `storage` event, or when it is s
 restored by the back button. `open` is only written after a `locked`, and only a tab closed by a
 lock opens again, from the keys the browser keeps for the same account.
 
+## `shield/leave-mark.ts`
+
+A log out whose answer the page never hears clears this device on the next visit. The press writes a mark in
+localstorage (`shield-leaving`): the time and random number of the sign-in it was made in (`login-mark.ts`), no name.
+The next answer of `/api/me` settles it. Nobody signed in, or a newer sign-in: the device is cleared, and private
+messages of that newer sign-in wait for it. The same sign-in still valid: the log out did not go through, nothing is
+cleared. The mark goes only once the clearing is done, and the clearing looks at the mark again right before it
+clears, so a slow tab never clears what was unlocked since. Without a mark nothing waits.
+
 ## `mic-level.ts`
 
 How loud the mic is, many times a second, for a bar that moves with the voice. An

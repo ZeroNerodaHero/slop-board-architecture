@@ -8,6 +8,7 @@ import { pageShows, tellWriterChanged } from '@/infra/page-account';
 import { retryDelay } from '@/infra/rt/wire';
 import { sessionGoneWith } from '@/infra/session-check';
 import { wipe as wipeShield } from '@/infra/shield/db';
+import { clearLeft, clearNow, markPress, pressFailed } from '@/infra/shield/leave-mark';
 import { store } from '@/infra/store';
 
 export const meAtom = atom<string | null | undefined>(undefined);
@@ -63,6 +64,7 @@ function setMeInfo(r: MeInfo) {
   known = r.id && r.name ? { name: r.name, id: r.id } : null;
   if (r.id) keepOnlyOf(r.id);
   else guestKept();
+  clearLeft(!!r.id, leaving !== null);
   idLogin = lastLogin();
   store.set(myIdAtom, r.id ?? null);
   store.set(renamedAtAtom, r.renamed_at ?? null);
@@ -458,22 +460,32 @@ async function askedToLeave(ask: (timeoutMs: number) => Promise<unknown>, saves:
   const login = lastLogin();
   const mine = leaves;
   const overtaken = () => from !== turn || login !== lastLogin() || mine !== leaves;
+  const stayed = () => {
+    if (mine === leaves) pressFailed(login);
+    return false;
+  };
   if (saves.length > 0) {
+    markPress(login);
     await savedOrGone(saves);
-    if (overtaken()) return false;
+    if (overtaken()) return stayed();
     markLeaving();
   }
   for (let failures = 1; ; failures++) {
+    markPress(login);
     try {
       await ask(WHO_WAIT_MS);
       return true;
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return true;
     }
-    if (overtaken()) return false;
-    if (failures === LEAVE_TRIES) return (await saysNobody()) === true && !overtaken();
+    if (overtaken()) return stayed();
+    if (failures === LEAVE_TRIES) {
+      const nobody = await saysNobody();
+      if (nobody === false || overtaken()) return stayed();
+      return nobody === true;
+    }
     await new Promise((done) => setTimeout(done, retryDelay(failures, Math.random)));
-    if (overtaken()) return false;
+    if (overtaken()) return stayed();
   }
 }
 
@@ -482,13 +494,14 @@ function leave(all: boolean): Promise<boolean> {
   const mine = ++leaves;
   markLeaving();
   const saves = [...beforeLeaving].map((run) => run()).filter((save) => save instanceof Promise);
-  const done = askedToLeave(all ? api.logoutAll : api.logout, saves)
+  const login = lastLogin();
+  const done = askedToLeave(all ? api.logoutAll : api.logout, all ? [] : saves)
     .then(async (out) => {
       if (!out) return false;
       tellLogin('out');
       dropAllKept();
-      if (all) void wipeShield();
-      else await wipeShield();
+      const cleared = clearNow(login);
+      if (!all) await cleared;
       clearMe(null);
       return true;
     })

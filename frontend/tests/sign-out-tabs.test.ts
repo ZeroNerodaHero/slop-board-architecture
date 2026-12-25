@@ -205,7 +205,12 @@ for (const [name, leave, path] of LEAVES) {
   test(`${name} pressed twice asks once and tells once`, async () => {
     const one = await open(ANN)
     let told = 0
-    heard.addEventListener('storage', () => told++)
+    let mark = localStorage.getItem('login-mark')
+    heard.addEventListener('storage', () => {
+      const now = localStorage.getItem('login-mark')
+      if (now !== mark) told++
+      mark = now
+    })
     script = (url) => (url === path && tries(path) < 2 ? cut() : null)
     await quickly(async () => assert.deepEqual(await Promise.all([one.auth[leave](), one.auth[leave]()]), [true, true]))
     assert.deepEqual([tries(path), told, one.me()], [2, 1, null])
