@@ -50,13 +50,14 @@ const ANSWERS = {
 };
 
 async function site(isPublic) {
-  const net = { who: 'ann', meFails: false, gone: false };
-  const server = http.createServer((ask, reply) => {
+  const net = { who: 'ann', meFails: false, gone: false, slow: null, asked: false };
+  const server = http.createServer(async (ask, reply) => {
     const { pathname } = new URL(ask.url, BASE);
     const json = (body, status = 200) => {
       reply.writeHead(status, { 'content-type': 'application/json' });
       reply.end(JSON.stringify(body));
     };
+    if (pathname === '/api/client-events') net.asked = true;
     if (pathname === '/api/me') return net.meFails ? json({ error: 'busy' }, 503) : json(net.who ? { id: `id-${net.who}`, name: net.who, renamed_at: null, has_password: true, held: [], oauth_verified: true } : { id: null, name: null, renamed_at: null });
     if (pathname === '/api/groups/club') return json({ ...room, public: isPublic });
     if (pathname.endsWith('/mine')) return json({ postIds: [] });
@@ -64,6 +65,11 @@ async function site(isPublic) {
     if (net.gone && GONE.test(pathname)) {
       reply.writeHead(404, { 'cache-control': 'no-store' });
       return reply.end();
+    }
+    if (net.asked && net.slow && /^\/assets\/index-[^/]*\.css$/.test(pathname)) {
+      const { slow } = net;
+      net.slow = null;
+      await slow;
     }
     const on = http.request({ host: BASE.hostname, port: BASE.port || 80, path: ask.url, method: ask.method, headers: { ...ask.headers, host: BASE.host } }, (got) => {
       reply.writeHead(got.statusCode, got.headers);
@@ -114,8 +120,9 @@ async function open(browser, engine, { wide, path = '/groups/club', isPublic = t
       await wait(500);
     }
     await page.evaluate((sel) => document.querySelector(sel).click(), wide ? '#notifications' : '#drawer-notifications');
-    await until(true, () => page.evaluate(() => window.here !== true && !!document.querySelector('#root *')), 'the page reloaded itself', 25000);
+    await at.reloaded();
   };
+  at.reloaded = () => until(true, () => page.evaluate(() => window.here !== true && !!document.querySelector('#root *')), 'the page reloaded itself', 25000);
   at.crossed = (words = WORDS) => page.evaluate((text) => window.found.includes(text), words);
   at.stays = (words = WORDS) => page.evaluate((text) => JSON.stringify([{ ...sessionStorage }, { ...localStorage }]).includes(text), words);
   at.close = async () => {
@@ -150,7 +157,48 @@ const neverWritten = (box, prepare) => async (at) => {
   same([await at.crossed(), await at.stays()], [false, false], 'words on the device during and after the reload');
 };
 
+const comesBackAnd = (then, want) => async (at) => {
+  const { page, net } = at;
+  await page.evaluate(() => {
+    history.pushState(null, '', '/groups/club');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await at.type(WORDS);
+  await wait(700);
+  let go;
+  net.slow = new Promise((done) => void (go = done));
+  net.gone = true;
+  await page.evaluate(() => {
+    window.here = true;
+    const later = window.setTimeout;
+    window.setTimeout = (run, ms, ...rest) => later(run, ms === 4000 ? 30000 : ms, ...rest);
+    const payload = new TypeError(`Failed to fetch dynamically imported module: ${location.origin}/assets/Notifications-old.js`);
+    window.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload }));
+  });
+  await until(true, async () => net.asked, 'the reload is on its way');
+  await page.evaluate(() => history.back());
+  await until(null, () => at.box(), 'the group is left');
+  await wait(300);
+  await page.evaluate(() => history.forward());
+  await until('', () => at.box(), 'the box after coming back', 20000);
+  await then(at);
+  same(await page.evaluate(() => window.here), true, 'the page before the reload');
+  go();
+  await at.reloaded();
+  await wait(1000);
+  same([await at.box(), await at.crossed(want || WORDS), await at.stays(want || WORDS)], [want, want !== '', false], 'the box and the device');
+};
+
 const CASES = {
+  'words emptied after leaving and coming back': {
+    wide: true,
+    path: '/groups',
+    run: comesBackAnd(async (at) => {
+      await at.type('x');
+      await at.page.keyboard.press('Backspace');
+    }, '')
+  },
+  'words typed again after leaving and coming back': { wide: true, path: '/groups', run: comesBackAnd((at) => at.type('newer words'), 'newer words') },
   'a group on a phone': { run: back },
   'a group on a computer': { wide: true, run: back },
   'another account after the reload': { wide: true, run: nothingFor('bob') },

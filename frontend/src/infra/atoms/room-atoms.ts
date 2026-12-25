@@ -103,7 +103,7 @@ export function enterRoom(server: string): void {
   chatHold?.();
   const chat = serverChat(server);
   chat.mayRead(true);
-  chat.openToAll = false;
+  chat.askAccess();
   chatHold = chat.join();
   chat.awaitPutAway();
   store.set(roomAtom, null);
