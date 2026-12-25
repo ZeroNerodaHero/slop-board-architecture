@@ -194,9 +194,9 @@ test('opening post requires an image or a video while replies do not', () => {
 })
 
 test('a post uploads its files first, then sends their ids with a fresh human token', () => {
-  assert.match(compose, /finishUpload\(item\.key, async \(again, gone\) => uploadHeld\(item\.key, item\.kind, file, !!again, gone, await take\(\)\)\)/)
+  assert.match(compose, /finishUpload\(item\.key, async \(again, gone\) => uploadHeld\(item\.key, item\.kind, file, !!again, gone, await tokenOf\(pressed\)\)\)/)
   assert.match(compose, /kind === 'image' \? uploadImage\(file, token, gone\) : uploadFile\(file, token, /)
-  assert.match(compose, /uploadAudio\(clip\.blob, clip\.peaks, await take\(\), gone\)/)
+  assert.match(compose, /uploadAudio\(clip\.blob, clip\.peaks, await tokenOf\(pressed\), gone\)/)
   assert.match(compose, /if \(item\.id && !fresh\) return item\.id/)
   assert.match(compose, /if \(voice\?\.clip === clip && !fresh\) return voice\.id/)
   assert.match(compose, /STALE_UPLOAD\.has\(errorCodeOf\(err\) \?\? ''\)/)
@@ -204,6 +204,7 @@ test('a post uploads its files first, then sends their ids with a fresh human to
   assert.doesNotMatch(compose, /err\.status/)
   assert.match(compose, /return send\(row, clip, true, pressed, flight, keyNow, back\)/)
   assert.match(compose, /take: human\.take,/)
+  assert.match(compose, /const token = await take\(\)\n\s+if \(!\(await same\(\)\)\) throw new PostAsChanged\(\)\n\s+return token/)
   assert.match(compose, /const turnstileToken = await take\(\)/)
   assert.match(compose, /fail\(failureOf\(err\)\)/)
   assert.match(compose, /refusalOf\(file, kind\)/)

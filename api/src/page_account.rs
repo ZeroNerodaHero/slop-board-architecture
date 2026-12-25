@@ -6,8 +6,8 @@ use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use percent_encoding::percent_decode;
 
-use crate::auth::{same_writer, Me, Seen};
-use crate::AppState;
+use crate::auth::{same_writer, writer_changed, Account, Me, Seen};
+use crate::{ApiError, AppState};
 
 pub(crate) const HEADER: &str = "x-page-account";
 const MOST_DROPPED: usize = 32 * 1024 * 1024;
@@ -16,19 +16,31 @@ fn shown(headers: &HeaderMap) -> Option<String> {
     headers.get(HEADER).map(|raw| percent_decode(raw.as_bytes()).decode_utf8_lossy().into_owned())
 }
 
-fn checked(method: &Method, path: &str) -> bool {
-    let read = matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
-    let signs_in_or_out = matches!(path, "/api/login" | "/api/signup" | "/api/logout" | "/api/logout-all" | "/api/oauth/signup" | "/api/oauth/handoff");
-    let open_to_anyone = matches!(
-        path,
-        "/api/boards/{slug}/threads"
-            | "/api/boards/{slug}/threads/{thread}/posts"
-            | "/api/boards/{slug}/threads/{thread}/views"
-            | "/api/board-images"
-            | "/api/board-audio"
-            | "/api/board-files"
-    );
-    !read && !signs_in_or_out && !open_to_anyone
+#[derive(Debug, PartialEq)]
+enum Rule {
+    Free,
+    Poster,
+    Account,
+}
+
+fn rule(method: &Method, path: &str) -> Rule {
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return Rule::Free;
+    }
+    match path {
+        "/api/login" | "/api/signup" | "/api/logout" | "/api/logout-all" | "/api/oauth/signup" | "/api/oauth/handoff" | "/api/boards/{slug}/threads/{thread}/views" => Rule::Free,
+        "/api/boards/{slug}/threads" | "/api/boards/{slug}/threads/{thread}/posts" | "/api/board-images" | "/api/board-audio" | "/api/board-files" => Rule::Poster,
+        _ => Rule::Account,
+    }
+}
+
+async fn allowed(s: &AppState, rule: Rule, me: Option<&Account>, shown: &str) -> Result<(), ApiError> {
+    match (rule, me) {
+        (Rule::Free, _) | (Rule::Account, None) => Ok(()),
+        (Rule::Poster, _) if shown.trim().is_empty() => Ok(()),
+        (Rule::Poster, None) => Err(writer_changed()),
+        (Rule::Poster | Rule::Account, Some(me)) => same_writer(&s.db, me, Some(shown)).await,
+    }
 }
 
 pub(crate) async fn drop_body(body: Body) {
@@ -44,7 +56,8 @@ pub(crate) async fn drop_body(body: Body) {
 
 pub(crate) async fn check(State(s): State<AppState>, req: Request, next: Next) -> Response {
     let Some(shown) = shown(req.headers()) else { return next.run(req).await };
-    if !req.extensions().get::<MatchedPath>().is_some_and(|path| checked(req.method(), path.as_str())) {
+    let rule = req.extensions().get::<MatchedPath>().map_or(Rule::Free, |path| rule(req.method(), path.as_str()));
+    if rule == Rule::Free {
         return next.run(req).await;
     }
     let (mut parts, body) = req.into_parts();
@@ -52,11 +65,9 @@ pub(crate) async fn check(State(s): State<AppState>, req: Request, next: Next) -
         Ok(Me(me)) => me,
         Err(e) => return e.into_response(),
     };
-    if let Some(account) = &me {
-        if let Err(e) = same_writer(&s.db, account, Some(&shown)).await {
-            drop_body(body).await;
-            return e.into_response();
-        }
+    if let Err(e) = allowed(&s, rule, me.as_ref(), &shown).await {
+        drop_body(body).await;
+        return e.into_response();
     }
     parts.extensions.insert(Seen(me));
     next.run(Request::from_parts(parts, body)).await
@@ -70,7 +81,7 @@ mod tests {
 
     use super::*;
     use crate::auth::tests::{row, test_db};
-    use crate::auth::{open_login, Account};
+    use crate::auth::open_login;
 
     fn header(value: &str) -> HeaderMap {
         HeaderMap::from_iter([(axum::http::HeaderName::from_static(HEADER), value.parse().unwrap())])
@@ -85,16 +96,22 @@ mod tests {
     }
 
     #[test]
-    fn every_write_is_checked_but_signing_in_or_out_and_posting_on_a_board() {
+    fn every_write_is_checked_but_signing_in_or_out_and_a_board_checks_only_a_named_account() {
         for path in ["/api/users/{name}/follow", "/api/groups/{group}/join", "/api/password", "/api/name", "/api/oauth/{provider}/unlink", "/api/boards/{slug}/threads/{thread}/posts/{post_id}/ask", "/api/shield/blobs"] {
-            assert!(checked(&Method::POST, path), "{path}");
-            assert!(!checked(&Method::GET, path), "{path}");
+            assert_eq!(rule(&Method::POST, path), Rule::Account, "{path}");
+            assert_eq!(rule(&Method::GET, path), Rule::Free, "{path}");
         }
-        for path in ["/api/login", "/api/signup", "/api/logout", "/api/logout-all", "/api/oauth/signup", "/api/oauth/handoff", "/api/boards/{slug}/threads", "/api/boards/{slug}/threads/{thread}/posts", "/api/boards/{slug}/threads/{thread}/views", "/api/board-images", "/api/board-audio", "/api/board-files"] {
-            assert!(!checked(&Method::POST, path), "{path}");
+        for path in ["/api/login", "/api/signup", "/api/logout", "/api/logout-all", "/api/oauth/signup", "/api/oauth/handoff", "/api/boards/{slug}/threads/{thread}/views"] {
+            assert_eq!(rule(&Method::POST, path), Rule::Free, "{path}");
         }
-        assert!(checked(&Method::DELETE, "/api/boards/{slug}/threads/{thread}/posts/{post_id}"));
+        for path in POSTING {
+            assert_eq!(rule(&Method::POST, path), Rule::Poster, "{path}");
+            assert_eq!(rule(&Method::GET, path), Rule::Free, "{path}");
+        }
+        assert_eq!(rule(&Method::DELETE, "/api/boards/{slug}/threads/{thread}/posts/{post_id}"), Rule::Account);
     }
+
+    const POSTING: [&str; 5] = ["/api/boards/{slug}/threads", "/api/boards/{slug}/threads/{thread}/posts", "/api/board-images", "/api/board-audio", "/api/board-files"];
 
     struct Site {
         s: AppState,
@@ -248,29 +265,47 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore]
-    async fn signing_in_or_out_and_posting_on_a_board_need_no_page_account() {
+    async fn signing_in_or_out_and_views_need_no_page_account() {
         let site = Site::open().await;
         let (ann, _) = site.person("poann").await;
         let (ben, cookie) = site.person("poben").await;
         let mut wrong = Vec::new();
-        for path in [
-            "/api/boards/none/threads",
-            "/api/boards/none/threads/none/posts",
-            "/api/boards/none/threads/none/views",
-            "/api/board-images",
-            "/api/board-audio",
-            "/api/board-files?name=a.txt",
-            "/api/login",
-            "/api/signup",
-            "/api/oauth/signup",
-            "/api/oauth/handoff",
-            "/api/logout-all",
-            "/api/logout",
-        ] {
+        for path in ["/api/boards/none/threads/none/views", "/api/login", "/api/signup", "/api/oauth/signup", "/api/oauth/handoff", "/api/logout-all", "/api/logout"] {
             for shown in ["", ann.name.as_str()] {
                 let answer = site.send(&cookie, Some(shown), Verb::POST, path, b"{}".to_vec()).await;
                 if answer.refused() {
                     wrong.push(format!("{path} shown as {shown:?}"));
+                }
+            }
+        }
+        site.close(&[ann.id, ben.id]).await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_board_refuses_a_post_only_when_the_page_names_another_account() {
+        let site = Site::open().await;
+        let (ann, _) = site.person("bdann").await;
+        let (ben, cookie) = site.person("bdben").await;
+        let old = format!("{}-old", ben.name);
+        sqlx::query("INSERT INTO held_names (name, user_id, until) VALUES ($1, $2, now() + interval '30 days')").bind(&old).bind(ben.id).execute(&site.s.db).await.unwrap();
+        let mut wrong = Vec::new();
+        for path in ["/api/boards/none/threads", "/api/boards/none/threads/none/posts", "/api/board-images", "/api/board-audio", "/api/board-files?name=a.txt"] {
+            for (who, cookie, shown, refused) in [
+                ("another account", cookie.as_str(), Some(ann.name.as_str()), true),
+                ("nobody, the page an account", "", Some(ann.name.as_str()), true),
+                ("a login that ended", "login=gone", Some(ann.name.as_str()), true),
+                ("the same account", cookie.as_str(), Some(ben.name.as_str()), false),
+                ("the same account, its old name", cookie.as_str(), Some(old.as_str()), false),
+                ("an account, the page nobody", cookie.as_str(), Some(""), false),
+                ("nobody", "", Some(""), false),
+                ("an account, an older page", cookie.as_str(), None, false),
+                ("nobody, an older page", "", None, false),
+            ] {
+                let answer = site.send(cookie, shown, Verb::POST, path, b"{}".to_vec()).await;
+                if answer.refused() != refused {
+                    wrong.push(format!("{path} by {who}: {} {}", answer.status, answer.body));
                 }
             }
         }
@@ -304,7 +339,7 @@ mod tests {
         let (ann, _) = site.person("puann").await;
         let (ben, cookie) = site.person("puben").await;
         let mut answers = Vec::new();
-        for path in ["/api/chat-images", "/api/chat-videos", "/api/chat-audio"] {
+        for path in ["/api/chat-images", "/api/chat-videos", "/api/chat-audio", "/api/board-images", "/api/board-audio", "/api/board-files?name=a.txt"] {
             answers.push((path, site.send(&cookie, Some(&ann.name), Verb::POST, path, vec![7; 10 * 1024 * 1024]).await));
         }
         site.close(&[ann.id, ben.id]).await;

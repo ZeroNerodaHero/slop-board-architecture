@@ -31,6 +31,7 @@ store.sub(meAtom, shownName);
 pageShows(shownName);
 
 let named = store.get(meAtom);
+let viewer = { name: named, login: lastLogin() };
 let known: { name: string; id: string } | null = null;
 let idLogin: string | null = null;
 
@@ -40,6 +41,8 @@ store.sub(meAtom, () => {
   const now = store.get(meAtom);
   if (now === named) return;
   named = now;
+  if (viewer.name === undefined && viewer.login === lastLogin()) viewer.name = now;
+  else viewer = { name: now, login: lastLogin() };
   store.set(accountAtom, store.get(accountAtom) + 1);
   store.set(passwordStatusAtom, '');
 });
@@ -58,6 +61,7 @@ function takeName(name: string) {
   renameFailed(was, name);
   if (known?.name === was) known = { ...known, name };
   named = name;
+  viewer.name = name;
   store.set(meAtom, name);
   for (const run of ownRenames) run(was, name);
 }
@@ -335,6 +339,17 @@ export function sameAccount(): () => boolean {
 }
 
 export const viewerIs = (name: string | null | undefined): boolean => name !== undefined && store.get(meAtom) === name && !store.get(viewerUnsureAtom);
+
+export function sameViewerLater(): () => Promise<boolean> {
+  const then = viewer;
+  const login = lastLogin();
+  return async () => {
+    if (viewer !== then && viewer.name === undefined) await loadMe();
+    const loginElsewhere = lastLogin() !== login && lastLogin() !== viewer.login;
+    if (typeof viewer.name !== 'string' && loginElsewhere) return false;
+    return viewer === then || (then.name !== undefined && viewer.name === then.name);
+  };
+}
 
 export async function viewerChanged(): Promise<boolean | null> {
   const from = turn;

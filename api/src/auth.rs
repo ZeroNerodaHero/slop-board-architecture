@@ -362,7 +362,7 @@ pub(crate) async fn same_writer(db: &PgPool, me: &Account, wrote: Option<&str>) 
     Err(writer_changed())
 }
 
-fn writer_changed() -> ApiError {
+pub(crate) fn writer_changed() -> ApiError {
     ApiError::new(StatusCode::CONFLICT, WRITER_CHANGED).code(WRITER_CHANGED_CODE)
 }
 

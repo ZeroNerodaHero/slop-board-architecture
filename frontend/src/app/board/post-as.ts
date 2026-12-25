@@ -98,16 +98,19 @@ async function signedInAs(): Promise<string | null> {
 export async function asAccountAt({
   board,
   pressed,
+  same,
   me,
   onStale,
   ask = signedInAs
 }: {
   board: string
   pressed: Shown
+  same: () => Promise<boolean>
   me: () => unknown
   onStale?: () => void
   ask?: () => Promise<string | null>
 }): Promise<PostAsBody> {
+  if (!(await same())) throw new PostAsChanged()
   if (pressed !== null && (await ask()) !== pressed) {
     onStale?.()
     throw new PostAsChanged()

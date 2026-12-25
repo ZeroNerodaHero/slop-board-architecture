@@ -983,7 +983,7 @@
         "It starts on anon.",
         "One press switches it, and this browser remembers it for each board.",
         "Signed out, you always post as anon.",
-        "If you switch accounts in another tab, the send stops and says who you post as changed."
+        "If the account changes while a post sends, it stops, says who you post as changed and keeps your words."
       ],
       "also": [
         "anonymous posting",

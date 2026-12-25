@@ -137,7 +137,8 @@ const { keptClip, keptFile } = await import('../src/app/board/kept-files.ts')
 const { writePostAs } = await import('../src/app/board/post-as.ts')
 const { letGoKeys } = await import('../src/app/board/send-key.ts')
 const { uploadWord } = await import('../src/app/board/upload-once.ts')
-const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { forgetMe, meAtom, nameChanged } = await import('../src/infra/atoms/auth-atoms.ts')
+const { tellLogin } = await import('../src/infra/login-mark.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 
@@ -287,6 +288,7 @@ beforeEach(() => {
 afterEach(() => {
   mock.timers.reset()
   leave()
+  forgetMe()
   made.length = 0
   queryClient.clear()
 })
@@ -1656,4 +1658,173 @@ test('a picture taken out while stale ones go up again is not in the second try'
   await until(() => board.path === '/board/tech/made')
   await wait(50)
   assert.deepEqual(drafts(), [])
+})
+
+type Who = string | null | undefined
+const heldPost = async (from: Who, picture = 'a.png') => {
+  store.set(meAtom, from)
+  let go: () => void = nothing
+  names = { began: [], cut: [], held: new Map([[picture, new Promise<void>((done) => (go = done))]]) }
+  await add(picture)
+  type('thread-subject', 'hello')
+  type('thread-text', 'first')
+  press('thread-send')
+  await until(() => names!.began.length === 1)
+  return go
+}
+const stopped = async () => {
+  await idle()
+  await wait(60)
+  assert.deepEqual([names?.began.length, posted.length], [1, 0])
+  assert.equal(notice(), 'who you post as changed')
+  assert.deepEqual([live('thread-subject').value, live('thread-text').value, row().length], ['hello', 'first', 1])
+}
+const goesOut = async () => {
+  await until(() => posted.length === 1)
+  assert.deepEqual([posted[0]?.asAccount, posted[0]?.text, names?.began.length], [false, 'first', 1])
+  answer(true)
+  await until(() => board.path === '/board/tech/made')
+  assert.equal(posted.length, 1)
+}
+const readyToPost = async () => {
+  names = { began: [], cut: [], held: new Map() }
+  await add('a.png')
+  type('thread-subject', 'hello')
+  type('thread-text', 'first')
+  await until(() => !!readDrafts()[0]?.media[0]?.id)
+}
+
+for (const [what, from, to] of [['logging out', 'ann', null], ['switching accounts', 'ann', 'bob'], ['logging in', null, 'ann']] as const) {
+  test(`${what} while the picture of an anonymous thread uploads posts nothing and keeps the words`, async () => {
+    const go = await heldPost(from)
+    flushSync(() => store.set(meAtom, to))
+    go()
+    await stopped()
+  })
+}
+
+test('logging out and in as somebody else while an anonymous thread uploads posts nothing', async () => {
+  const go = await heldPost('ann')
+  flushSync(() => store.set(meAtom, null))
+  flushSync(() => store.set(meAtom, 'bob'))
+  go()
+  await stopped()
+})
+
+test('an anonymous thread stopped by a change of account goes out once post is pressed again', async () => {
+  const go = await heldPost(null)
+  flushSync(() => store.set(meAtom, 'ann'))
+  go()
+  await stopped()
+  press('thread-send')
+  await goesOut()
+})
+
+test('an anonymous thread refused for its picture is not sent again for the next account', async () => {
+  await readyToPost()
+  refusal = { error: 'not your image', code: 'image_not_yours' }
+  await start()
+  flushSync(() => store.set(meAtom, 'bob'))
+  answer(false)
+  await idle()
+  await wait(60)
+  assert.deepEqual([names?.began.length, posted.length, notice()], [1, 1, 'who you post as changed'])
+  assert.equal(readDrafts()[0]?.media[0]?.id, 'a.png')
+})
+
+test('an anonymous thread the api refuses for another account is not sent again', async () => {
+  await readyToPost()
+  refusal = { error: 'who you post as changed', code: 'post_as_changed' }
+  await start()
+  answer(false)
+  await idle()
+  await wait(60)
+  assert.deepEqual([names?.began.length, posted.length, notice()], [1, 1, 'who you post as changed'])
+  assert.deepEqual([live('thread-subject').value, live('thread-text').value, row().length], ['hello', 'first', 1])
+})
+
+test('a new name while an anonymous thread uploads still posts it', async () => {
+  const go = await heldPost('ann')
+  meAnswer = Promise.resolve('anna')
+  await nameChanged('anna')
+  assert.equal(store.get(meAtom), 'anna')
+  go()
+  await goesOut()
+})
+
+test('an anonymous thread goes out when its account is back before the upload ends', async () => {
+  const go = await heldPost('ann')
+  flushSync(() => store.set(meAtom, 'bob'))
+  flushSync(() => store.set(meAtom, 'ann'))
+  go()
+  await goesOut()
+})
+
+test('a login that ends by itself while an anonymous thread uploads stops it', async () => {
+  const go = await heldPost('ann')
+  flushSync(() => forgetMe())
+  go()
+  await stopped()
+})
+
+for (const [what, now] of [['the same account', 'ann'], ['another account', 'bob'], ['no answer', null]] as const) {
+  test(`an anonymous thread waits while the page asks who is logged in and gets ${what}`, async () => {
+    const go = await heldPost('ann')
+    let told: (name: string) => void = nothing
+    let failed: (err: Error) => void = nothing
+    meAnswer = new Promise((done, fail) => ([told, failed] = [done, fail]))
+    flushSync(() => {
+      forgetMe()
+      store.set(meAtom, undefined)
+    })
+    go()
+    await wait(60)
+    assert.equal(posted.length, 0)
+    if (now) told(now)
+    else failed(new TypeError('offline'))
+    await (now === 'ann' ? goesOut() : stopped())
+  })
+}
+
+test('an anonymous thread pressed before the page knows the account goes out once it does', async () => {
+  const go = await heldPost(undefined)
+  flushSync(() => store.set(meAtom, 'ann'))
+  go()
+  await goesOut()
+})
+
+test('an anonymous thread pressed before the page knows the account stops when somebody logs in', async () => {
+  const go = await heldPost(undefined)
+  tellLogin('in')
+  flushSync(() => store.set(meAtom, 'bob'))
+  go()
+  await stopped()
+})
+
+test('a voice clip of an anonymous thread is not uploaded for the next account', async () => {
+  await record('a')
+  const go = await heldPost('ann')
+  flushSync(() => store.set(meAtom, 'bob'))
+  go()
+  await stopped()
+  assert.deepEqual([voices, hasVoice()], [[], true])
+})
+
+test('an anonymous thread of a visitor stops when somebody logs in in another tab, and goes out when pressed again', async () => {
+  const go = await heldPost(null)
+  tellLogin('in')
+  go()
+  await stopped()
+  press('thread-send')
+  await goesOut()
+})
+
+test('an anonymous thread of a visitor goes out after a login that was ended again on the page', async () => {
+  const go = await heldPost(null)
+  tellLogin('in')
+  flushSync(() => store.set(meAtom, 'bob'))
+  tellLogin('out')
+  flushSync(() => store.set(meAtom, null))
+  go()
+  await goesOut()
 })

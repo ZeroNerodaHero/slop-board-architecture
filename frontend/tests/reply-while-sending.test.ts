@@ -1469,10 +1469,11 @@ test('a video refused after the thread was left is told on the page', async () =
   assert.equal(posted.length, 0)
 })
 
-for (const [what, from, to] of [['logging out', 'ann', null], ['switching accounts', 'ann', 'bob'], ['logging in', null, 'ann']] as const) {
-  test(`${what} while the video is checked sends and uploads nothing`, async () => {
+const moves = [['logging out', 'ann', null], ['switching accounts', 'ann', 'bob'], ['logging in', null, 'ann']] as const
+for (const [what, from, to, account] of moves.flatMap((move) => [[...move, true], [...move, false]] as const)) {
+  test(`${what} while the video of ${account ? 'an account' : 'an anonymous'} comment is checked sends and uploads nothing`, async () => {
     store.set(meAtom, from)
-    writePostAs('tech', true)
+    writePostAs('tech', account)
     try {
       await hurry()
       flushSync(() => store.set(meAtom, to))
@@ -1804,4 +1805,38 @@ test('one reply sent twice goes out the same both times when the first lands in 
     writePostAs('tech', false)
     store.set(meAtom, null)
   }
+})
+
+for (const [what, from, to] of moves) {
+  test(`${what} while the picture of an anonymous comment uploads posts nothing and keeps the words`, async () => {
+    store.set(meAtom, from)
+    const upload = held()
+    holdUpload = upload.wait
+    await pick('one.png')
+    type('first')
+    send()
+    await until(() => asked === 1)
+    flushSync(() => store.set(meAtom, to))
+    upload.go()
+    await until(canSend)
+    await rest()
+    assert.deepEqual([asked, posted.length, box().value, pictures()], [1, 0, 'first', ['one.png']])
+    assert.equal(words(), 'who you post as changed')
+  })
+}
+
+test('an anonymous comment stopped by a change of account after its thread was left says so and keeps the words', async () => {
+  store.set(meAtom, 'ann')
+  const upload = held()
+  holdUpload = upload.wait
+  await pick('one.png')
+  type('first')
+  send()
+  await until(() => asked === 1)
+  leave()
+  store.set(meAtom, 'bob')
+  upload.go()
+  await until(() => strandedNotice() !== null)
+  assert.deepEqual(strandedNotice(), { title: 'who you post as changed', kept: true })
+  assert.deepEqual([asked, posted.length, findDraft(DRAFT)?.text], [1, 0, 'first'])
 })
