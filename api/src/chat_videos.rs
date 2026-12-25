@@ -1,8 +1,10 @@
+use std::fs::File;
 use std::io::Read as _;
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path as FsPath, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
@@ -383,29 +385,77 @@ pub(crate) fn bin(var: &str, name: &str) -> String {
     std::env::var(var).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| name.to_owned())
 }
 
-pub(crate) struct Scratch(PathBuf);
+const SCRATCH: &str = "chat-video-";
+const HELD: &str = "held";
+const LEFT_AFTER: Duration = Duration::from_secs(3600);
+
+pub(crate) struct Scratch {
+    dir: PathBuf,
+    _held: Option<File>,
+}
 
 impl Scratch {
     pub(crate) fn new() -> std::io::Result<Scratch> {
-        let dir = std::env::temp_dir().join(format!("chat-video-{}", Uuid::from_u128(rand::random())));
+        Scratch::under(&std::env::temp_dir())
+    }
+
+    fn under(root: &FsPath) -> std::io::Result<Scratch> {
+        let dir = root.join(format!("{SCRATCH}{}", Uuid::from_u128(rand::random())));
         std::fs::create_dir(&dir)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        }
-        Ok(Scratch(dir))
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+        let held = File::create_new(dir.join(HELD)).ok().filter(|held| held.try_lock().is_ok());
+        Ok(Scratch { dir, _held: held })
     }
 
     pub(crate) fn file(&self, name: &str) -> PathBuf {
-        self.0.join(name)
+        self.dir.join(name)
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+pub(crate) fn clear_left() {
+    let cleared = clear_left_in(&std::env::temp_dir(), SystemTime::now());
+    if cleared > 0 {
+        log::info!("removed {cleared} video folders an api left when it was stopped");
+    }
+}
+
+fn clear_left_in(root: &FsPath, now: SystemTime) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else { return 0 };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_str().is_some_and(is_scratch))
+        .filter(|entry| left_behind(&entry.path(), now).is_some_and(|_held| std::fs::remove_dir_all(entry.path()).is_ok()))
+        .count()
+}
+
+fn is_scratch(name: &str) -> bool {
+    name.strip_prefix(SCRATCH).is_some_and(|id| Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id))
+}
+
+fn left_behind(dir: &FsPath, now: SystemTime) -> Option<File> {
+    let made = std::fs::symlink_metadata(dir).ok()?;
+    if !made.is_dir() || made.uid() != unsafe { libc::geteuid() } {
+        return None;
+    }
+    let mut newest = made.modified().ok()?;
+    for entry in std::fs::read_dir(dir).ok()? {
+        newest = newest.max(entry.ok()?.metadata().ok()?.modified().ok()?);
+    }
+    if now.duration_since(newest).ok()? < LEFT_AFTER {
+        return None;
+    }
+    let held = File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(dir.join(HELD)).ok()?;
+    if !held.metadata().ok()?.is_file() {
+        return None;
+    }
+    held.try_lock().ok()?;
+    Some(held)
 }
 
 fn prepare(body: &[u8], mime: &'static str, limits: Limits, caller: &Caller) -> Result<Ready, Failed> {
@@ -1023,6 +1073,101 @@ pub(crate) mod tests {
         out.extend_from_slice(&mp4_box(b"moov", &moov));
         out.extend_from_slice(&mp4_box(b"mdat", &[0u8; 32]));
         out
+    }
+
+    struct Root(PathBuf);
+
+    impl Root {
+        fn new() -> Root {
+            let dir = std::env::temp_dir().join(format!("scratch-root-{}", Uuid::from_u128(rand::random())));
+            std::fs::create_dir(&dir).unwrap();
+            Root(dir)
+        }
+
+        fn named(&self) -> PathBuf {
+            self.0.join(format!("{SCRATCH}{}", Uuid::from_u128(rand::random())))
+        }
+
+        fn stopped(&self) -> PathBuf {
+            let mut scratch = Scratch::under(&self.0).unwrap();
+            std::fs::write(scratch.file("in"), b"a video").unwrap();
+            scratch._held.take().expect("a lock").unlock().unwrap();
+            std::mem::ManuallyDrop::new(scratch).dir.clone()
+        }
+    }
+
+    impl Drop for Root {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn in_hours(hours: u64) -> SystemTime {
+        SystemTime::now() + Duration::from_secs(hours * 3600)
+    }
+
+    #[test]
+    fn a_folder_of_an_api_that_was_killed_goes_after_an_hour() {
+        let root = Root::new();
+        let (one, two) = (root.stopped(), root.stopped());
+        std::fs::create_dir(one.join("pages")).unwrap();
+        std::fs::write(one.join("pages/page-1.jpg"), b"a page").unwrap();
+        assert_eq!(clear_left_in(&root.0, SystemTime::now()), 0, "too new");
+        assert!(one.exists() && two.exists());
+        assert_eq!(clear_left_in(&root.0, in_hours(2)), 2);
+        assert!(!one.exists() && !two.exists());
+    }
+
+    #[test]
+    fn a_folder_still_written_to_is_not_old() {
+        let root = Root::new();
+        let dir = root.stopped();
+        File::options().write(true).open(dir.join("in")).unwrap().set_modified(in_hours(2)).unwrap();
+        assert_eq!(clear_left_in(&root.0, in_hours(2)), 0);
+        assert!(dir.exists());
+        assert_eq!(clear_left_in(&root.0, in_hours(4)), 1);
+    }
+
+    #[test]
+    fn a_folder_in_use_stays_however_old_it_is() {
+        let root = Root::new();
+        let scratch = Scratch::under(&root.0).unwrap();
+        std::fs::write(scratch.file("in"), b"a video").unwrap();
+        assert_eq!(clear_left_in(&root.0, in_hours(48)), 0);
+        assert!(scratch.file("in").exists());
+        let dir = scratch.dir.clone();
+        drop(scratch);
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn what_the_api_did_not_make_stays() {
+        let root = Root::new();
+        let other = root.0.join("other");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join(HELD), b"").unwrap();
+        std::fs::write(other.join("kept"), b"kept").unwrap();
+        let link = root.named();
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        let bare = root.named();
+        std::fs::create_dir(&bare).unwrap();
+        let linked = root.named();
+        std::fs::create_dir(&linked).unwrap();
+        std::os::unix::fs::symlink(other.join(HELD), linked.join(HELD)).unwrap();
+        let file = root.named();
+        std::fs::write(&file, b"").unwrap();
+        let mine = root.stopped();
+        let named: Vec<_> = ["x".to_owned(), Uuid::nil().simple().to_string(), format!("{}-2", Uuid::nil())].map(|id| root.0.join(format!("{SCRATCH}{id}"))).into();
+        for name in &named {
+            std::fs::create_dir(name).unwrap();
+            std::fs::write(name.join(HELD), b"").unwrap();
+        }
+        std::os::unix::fs::symlink(&other, mine.join("out")).unwrap();
+        assert_eq!(clear_left_in(&root.0, in_hours(48)), 1);
+        assert!(!mine.exists());
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert!(named.iter().chain([&bare, &linked, &file]).all(|path| path.exists()));
+        assert_eq!(std::fs::read(other.join("kept")).unwrap(), b"kept");
     }
 
     #[test]

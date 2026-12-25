@@ -830,6 +830,7 @@ async fn run_role() {
         .expect("bind");
     log::info!("api on {addr}");
     timings::serve();
+    tokio::task::spawn_blocking(chat_videos::clear_left);
     tokio::spawn(voice::sweep(state.clone()));
     tokio::spawn(voice::hear_drops(state.clone(), redis_url.clone()));
     tokio::spawn(shield_media::sweep(state.clone()));
