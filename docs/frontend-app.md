@@ -168,6 +168,13 @@ entry (`stepsBackTo`, `stepTo`), so its key, scroll place and back trail stay. `
 with the sheets, so a sheet that closes with the press, or a second press, never adds a step. When the shown
 entry was replaced there is nothing to step back to, and the link replaces as usual.
 
+A tab so old that a file it needs is gone reloads itself (`infra/chunk-reload.ts`). The words typed in a public
+group's boxes outlive that reload (`infra/reload-words.ts`): they are written to the tab's `sessionStorage` as the
+page unloads, and taken out again with the first answer about who is logged in. Only the same account in the same
+login gets them back, in the same channel. A log out, another account or a guest drops them. Private and encrypted
+groups and direct messages are never written, so their words are still lost; pictures and the line replied to are too.
+Boards keep replies and new threads as drafts, and the about editor keeps its own copy.
+
 ## `frontend/src/app/board/banner-wait.ts`
 
 A board and its thread sidebar open scrolled just past the banner, which is a full-size picture. While
