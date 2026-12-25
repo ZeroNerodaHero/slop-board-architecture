@@ -901,7 +901,7 @@ row (PageFrame.tsx): the menu glyph, a 44px square. Who you are is the drawer's 
 
 `export function UserPanel`: A column beside every page (left, or the right from settings). Collapsed it is only as wide as
 the pictures, and the page uses the rest: the search box as its icon, then friends and the groups you are in, a line between them, in the order settings put
-them (Friends.tsx), you at the bottom. Hover or keyboard focus widens it (focus a window gives back after a mouse press does not)
+them (Friends.tsx), you at the bottom. Hover or keyboard focus widens it (focus a window gives back after a mouse press does not: the last press is remembered, because a browser can call that focus `:focus-visible` too)
 over the page (the page does not move, and neither do the pictures): the box, and beside
 each picture the name, how they are, unfollow, chat for a friend, and your actions. Logged
 in: your account name and a ✓, and under it the badge you picked (`#you-badge`, your primary group's), none if you picked none. Not logged in: a name box (localstorage,

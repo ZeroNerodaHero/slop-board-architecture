@@ -104,16 +104,24 @@ const FRIENDS = ['#friends-manage', '#friend-manager[open]'];
 async function friendsWindow(page) {
   await page.mouse.move(...STRIP);
   await opens(page, 'under the mouse');
+  await page.evaluate((s) => document.querySelector(s).setAttribute('tabindex', '0'), FRIENDS[0]);
   await page.click(FRIENDS[0]);
   await page.locator(FRIENDS[1]).waitFor();
   await page.mouse.move(...AWAY);
   await shuts(page, 'under the window');
 }
 
-async function goneBack(page, engine, byKeys) {
+async function friendsWindowByKeys(page, engine) {
+  await page.locator('#friends-search').focus();
+  await opens(page, 'with the keyboard in it');
+  for (let i = 0; i < 20 && (await page.evaluate(() => document.activeElement?.id)) !== 'friends-manage'; i += 1) await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+  await page.keyboard.press('Enter');
+  await page.locator(FRIENDS[1]).waitFor();
+}
+
+async function goneBack(page) {
   await page.waitForFunction((s) => !document.querySelector(s), FRIENDS[1]);
   await wait(400);
-  if (engine === 'webkit' && !byKeys) return;
   const at = await page.evaluate(() => document.activeElement?.id);
   expect(at === 'friends-manage', `the focus went to ${at || 'nothing'}`);
 }
@@ -165,7 +173,7 @@ const CASES = {
     async (page, engine) => {
       await friendsWindow(page);
       await page.click('#friend-manager-ok');
-      await goneBack(page, engine, false);
+      await goneBack(page);
       expect(!(await isOpen(page)), 'the sidebar opened with the mouse outside it');
       await page.mouse.move(600, 100);
       await wait(400);
@@ -178,7 +186,17 @@ const CASES = {
     async (page, engine) => {
       await friendsWindow(page);
       await page.mouse.click(1100, 120);
-      await goneBack(page, engine, false);
+      await goneBack(page);
+      expect(!(await isOpen(page)), 'the sidebar opened with the mouse outside it');
+      await moves(page);
+    }
+  ],
+  'the friends window opened by keys and closed by a press on done': [
+    {},
+    async (page, engine) => {
+      await friendsWindowByKeys(page, engine);
+      await page.click('#friend-manager-ok');
+      await goneBack(page);
       expect(!(await isOpen(page)), 'the sidebar opened with the mouse outside it');
       await moves(page);
     }
@@ -189,13 +207,9 @@ const CASES = {
       [
         {},
         async (page, engine) => {
-          await page.locator('#friends-search').focus();
-          await opens(page, 'with the keyboard in it');
-          for (let i = 0; i < 20 && (await page.evaluate(() => document.activeElement?.id)) !== 'friends-manage'; i += 1) await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
-          await page.keyboard.press('Enter');
-          await page.locator(FRIENDS[1]).waitFor();
+          await friendsWindowByKeys(page, engine);
           await page.keyboard.press(key);
-          await goneBack(page, engine, true);
+          await goneBack(page);
           await staysForKeys(page);
         }
       ]

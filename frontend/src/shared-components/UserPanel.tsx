@@ -138,6 +138,23 @@ export function UserPanel() {
   const leaving = useRef<number | null>(null);
   const hovered = useRef(false);
   const parked = useRef(false);
+  const pointed = useRef(false);
+  const givenBack = useRef(false);
+
+  useEffect(() => {
+    const press = () => {
+      pointed.current = true;
+    };
+    const key = () => {
+      pointed.current = false;
+    };
+    window.addEventListener('pointerdown', press, true);
+    window.addEventListener('keydown', key, true);
+    return () => {
+      window.removeEventListener('pointerdown', press, true);
+      window.removeEventListener('keydown', key, true);
+    };
+  }, []);
 
   useEffect(() => {
     void loadMe().then(loadMyProfile);
@@ -171,6 +188,7 @@ export function UserPanel() {
       panel.current?.querySelector<HTMLElement>('#you')?.focus();
       return;
     }
+    if (givenBack.current) return;
     const active = document.activeElement;
     if (active instanceof HTMLElement && active !== panel.current && panel.current?.contains(active)) active.blur();
   }, [friendsOpen]);
@@ -190,7 +208,7 @@ export function UserPanel() {
   }
   function leaveSoon() {
     const active = document.activeElement;
-    if (active && active !== panel.current && panel.current?.contains(active) && active.matches(':focus-visible')) return;
+    if (!givenBack.current && active && active !== panel.current && panel.current?.contains(active) && active.matches(':focus-visible')) return;
     if (leaving.current !== null) window.clearTimeout(leaving.current);
     leaving.current = window.setTimeout(() => {
       leaving.current = null;
@@ -358,7 +376,8 @@ export function UserPanel() {
         leaveSoon();
       }}
       onFocusCapture={(e) => {
-        if (hovered.current || e.target.matches(':focus-visible')) stayOpen();
+        givenBack.current = !hovered.current && (pointed.current || !e.target.matches(':focus-visible'));
+        if (!givenBack.current) stayOpen();
       }}
       onBlurCapture={(e) => {
         if (e.target instanceof HTMLElement && e.target.id === 'you' && e.relatedTarget) parked.current = false;
