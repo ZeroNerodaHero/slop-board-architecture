@@ -47,6 +47,7 @@ let index = 1;
 let steps = 0;
 let phone = true;
 class Box {}
+const caret = { inside: false, on: true };
 const nodeOf = (name: string): Record<string, unknown> =>
   Object.assign(new Box(), {
     nodeType: 1,
@@ -59,7 +60,7 @@ const nodeOf = (name: string): Record<string, unknown> =>
     ...Object.fromEntries(['focus', 'addEventListener', 'removeEventListener', 'setAttribute', 'removeAttribute', 'appendChild', 'insertBefore', 'removeChild'].map((what) => [what, nothing])),
     querySelector: () => null,
     querySelectorAll: () => [],
-    contains: () => false
+    contains: () => caret.inside
   });
 const page: Record<string, unknown> = {
   nodeType: 9,
@@ -77,6 +78,7 @@ Object.assign(page, { documentElement: nodeOf('html'), body: nodeOf('body') });
 Object.assign(globalThis, {
   seen,
   window: globalThis,
+  getSelection: () => ({ anchorNode: caret.on ? {} : null, removeAllRanges: () => void (caret.on = false) }),
   document: page,
   HTMLIFrameElement: class {},
   HTMLElement: Box,
@@ -189,4 +191,15 @@ test('on a computer an open block takes no step', async () => {
   assert.deepEqual([index, entries.length], [1, 2]);
   await back();
   assert.deepEqual([closed, index], [0, 0]);
+});
+
+test('a closed block takes its caret off the page, a caret elsewhere stays', async () => {
+  for (const inside of [true, false]) {
+    await start(false);
+    Object.assign(caret, { inside, on: true });
+    close();
+    await settle();
+    assert.equal(caret.on, !inside);
+  }
+  caret.inside = false;
 });

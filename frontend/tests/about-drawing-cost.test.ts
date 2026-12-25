@@ -8,7 +8,7 @@ import type { Room } from '../src/shared-components/about/drawing-cost.ts';
 const { markdownToHtml } = await import('../src/infra/about-blocks.ts');
 const { BLOCK_MOST, costOf, PAGE_MOST, limitsOf, NO_LIMITS, PARTS_MOST, plainWeight, RARE_MOST, roomOf, shareOut, tooDear, tooMuch, weigh, weightOf } =
   await import('../src/shared-components/about/drawing-cost.ts');
-const { cheapPieces, clustersOf, drawCheaply, ELLIPSIS } = await import('../src/shared-components/about/cheap-drawing.ts');
+const { cheapPieces, clustersOf, drawCheaply, ELLIPSIS, TEXT_BREAK } = await import('../src/shared-components/about/cheap-drawing.ts');
 
 const fill = (unit: string, n = 9_990) =>
   unit
@@ -235,9 +235,9 @@ class El {
   }
 }
 Object.assign(globalThis, { Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 }, document: { createElement: (name: string) => new El(name) } });
-const drawn = (kids: (El | string)[], room: Room) => {
+const drawn = (kids: (El | string)[], room: Room, inText = false) => {
   const root = new El('body', kids);
-  drawCheaply(root as unknown as Element, room);
+  drawCheaply(root as unknown as Element, room, inText);
   return root;
 };
 
@@ -257,6 +257,19 @@ test('a cheap drawing keeps every letter and may break anywhere', () => {
     PHONE
   );
   assert.ok(apart.count('WBR') > 5);
+});
+
+test('the canvas of the editor has the same breaks inside its text, without an element for each', () => {
+  const run = fill('W/', 3_000);
+  const kids = () => [new El('p', ['short words ', new El('strong', [run]), run])];
+  const page = drawn(kids(), PHONE);
+  const canvas = drawn(kids(), PHONE, true);
+  assert.equal(canvas.count('WBR'), 0);
+  assert.equal(canvas.count('#TEXT'), page.count('#TEXT'));
+  assert.equal(canvas.textContent.split(TEXT_BREAK).length - 1, page.count('WBR'));
+  assert.equal(canvas.textContent.replaceAll(TEXT_BREAK, ''), page.textContent);
+  const slim = drawn([new El('p', [fill('က')])], COLUMN, true);
+  assert.ok(slim.textContent.endsWith(ELLIPSIS) && slim.count('WBR') === 0);
 });
 
 test('a cheap drawing that still takes too long ends in an ellipsis', () => {

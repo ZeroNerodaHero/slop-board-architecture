@@ -13,6 +13,7 @@ const STRANGER_MS = 0.018;
 const STACK_MS = 0.02;
 
 export const ELLIPSIS = '…';
+export const TEXT_BREAK = '\u200b';
 
 export function clustersOf(text: string): string[] {
   return text.match(CLUSTER) ?? [];
@@ -87,7 +88,7 @@ function cutter({ wide, share, parts, pieces: piecesMost, rare }: Room) {
 
 export const cheapPieces = (text: string, room: Room): string[] => cutter(room).cut(text, 0).pieces;
 
-export function drawCheaply(root: Element, room: Room): void {
+export function drawCheaply(root: Element, room: Room, inText = false): void {
   const pen = cutter(room);
   let full = false;
   const walk = (el: Element, deep: number) => {
@@ -96,7 +97,8 @@ export function drawCheaply(root: Element, room: Room): void {
       else if (node.nodeType === Node.TEXT_NODE) {
         const done = pen.cut((node as Text).data, deep);
         full = done.full;
-        if (full || done.pieces.length > 1) (node as Text).replaceWith(...done.pieces.flatMap((piece, i) => (i > 0 ? [document.createElement('wbr'), piece] : [piece])));
+        if (!full && done.pieces.length < 2) continue;
+        (node as Text).replaceWith(...done.pieces.flatMap((piece, i) => (i === 0 ? [piece] : inText ? [TEXT_BREAK + piece] : [document.createElement('wbr'), piece])));
       } else if (node.nodeType === Node.ELEMENT_NODE) {
         const line = LINES[node.nodeName.toLowerCase()];
         full = pen.tag(line ?? INLINE);

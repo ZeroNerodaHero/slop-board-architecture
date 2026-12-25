@@ -72,6 +72,14 @@ export function BlockModal({
   useSheetBack(onClose, true, true);
 
   useLayoutEffect(() => {
+    const el = root.current;
+    return () => {
+      const s = window.getSelection();
+      if (s?.anchorNode && el?.contains(s.anchorNode)) s.removeAllRanges();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
     const at = cell()?.querySelector<HTMLElement>('[data-fit]');
     const room = stage.current;
     if (!at || !room) return;
