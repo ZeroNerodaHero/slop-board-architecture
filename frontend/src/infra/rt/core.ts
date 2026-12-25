@@ -557,8 +557,11 @@ export class RtCore {
     const asked: Record<string, string> = {};
     for (const [raw, id] of Object.entries(since)) {
       const topic = normalTopic(raw);
-      if (!isLineId(id) || !covers(held, topic)) continue;
-      if (isChatTopic(topic)) this.saw(topic, id);
+      if (!covers(held, topic)) continue;
+      if (isChatTopic(topic)) {
+        if (!isLineId(id)) continue;
+        this.saw(topic, id);
+      } else if (!id || typeof id !== 'string') continue;
       asked[topic] = id;
     }
     if (Object.keys(asked).length > 0) this.sendSub(false, asked);

@@ -5573,9 +5573,34 @@ mod tests {
             assert_eq!((&said["topic"], &said["id"]), (&json!(topic), since));
             json!([said["to"], said["all"]])
         };
-        crate::presence::publish(&mut rig.redis.clone(), &[("type", "seen".into()), ("name", "someone".into()), ("here", "1".into())]).await;
+        let seen = || vec![("type", "seen".to_owned()), ("name", "someone".to_owned()), ("here", "1".to_owned())];
+        let renamed = |to: &str| vec![("type", "renamed".to_owned()), ("name", "someone".to_owned()), ("to", to.to_owned())];
+        crate::presence::publish(&mut rig.redis.clone(), &seen()).await;
+        let next = format!("tsn{}", std::process::id());
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'TSN', '#5865f2')").bind(&next).execute(&rig.pool).await.unwrap();
+        let elsewhere: serde_json::Value = reqwest::Client::new().get(base.replace(&server, &next)).header("cookie", &ann).send().await.unwrap().json().await.unwrap();
 
         let mut wrong = Vec::new();
+        for (what, mark, after, whole) in [
+            ("somebody elsewhere has a new name", None, vec![renamed("nobody-here")], true),
+            ("much happened elsewhere", None, vec![seen(); 300], true),
+            ("somebody here has a new name", None, vec![renamed(&name)], false),
+            ("the mark of another group", Some(elsewhere["told"]["id"].clone()), vec![], false),
+            ("the mark of somebody else", Some(read(&own).await["id"].clone()), vec![], false),
+            ("the mark of nobody", Some(read("").await["id"].clone()), vec![], false),
+            ("a mark of the older kind", Some(json!("1729000000000-0")), vec![], false),
+            ("a broken mark", Some(json!("words, not a mark")), vec![], false),
+        ] {
+            let since = match mark {
+                Some(mark) => mark,
+                None => read(&ann).await["id"].clone(),
+            };
+            crate::presence::publish_together(&mut rig.redis.clone(), &after).await;
+            let got = link(&ann, &since).await;
+            if got != json!([name, whole]) {
+                wrong.push(format!("{what}: {got}, not {whole}"));
+            }
+        }
         for (what, method, path, body, who, whole) in [
             ("nothing", "", String::new(), json!({}), &ann, true),
             ("nothing, signed out", "", String::new(), json!({}), &String::new(), true),
@@ -5604,7 +5629,7 @@ mod tests {
             }
         }
         up.abort();
-        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&rig.pool).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1 OR name = $2").bind(&server).bind(&next).execute(&rig.pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![owner, member]).execute(&rig.pool).await.unwrap();
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
