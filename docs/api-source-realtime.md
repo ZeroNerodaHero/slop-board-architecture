@@ -443,7 +443,7 @@ fact the caller publishes then tells the reader's other devices.
 KEEP, each with who did it as they are now (`name`, and `actor`, the id), whether it has
 been read, and a `chat` row's `channel` and its group's `badge` (null once the group is gone); and which kinds are kept. 401 for nobody.
 
-`async fn read`: `PUT /api/notifications/read` with `{ id }`: the login has seen everything up to that row,
+`async fn read`: `PUT /api/notifications/read` with `{ id }`: the login has seen everything the list shows up to that row,
 on this device. 204. A `notify_read` fact tells the login's other devices, when anything
 was still unread.
 

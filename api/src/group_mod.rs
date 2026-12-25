@@ -1189,7 +1189,7 @@ async fn take_role(State(s): State<AppState>, Path((group, id, name)): Path<(Str
     }
     let taken = sqlx::query("DELETE FROM role_members WHERE role_id = $1 AND user_id = $2").bind(id).bind(user).execute(&s.db).await?;
     if taken.rows_affected() > 0 {
-        groups::tell(&s, &group, "unheld", json!({ "who": name, "id": id })).await;
+        groups::tell_also(&s, &group, "unheld", json!({ "who": name, "id": id }), std::slice::from_ref(&name)).await;
         crate::voice::drop_unseeing(&s, &group, None).await;
     }
     Ok(StatusCode::NO_CONTENT)
