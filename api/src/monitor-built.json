@@ -5088,6 +5088,7 @@
       "pr": 640,
       "how": [
         "It shows the owner, members, channels, roles, emotes, bans and messages in the last day and week.",
+        "In a busy channel it counts the newest 500 messages.",
         "You can only look here, nothing can be changed."
       ],
       "also": [
