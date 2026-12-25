@@ -411,7 +411,9 @@ export function ModCard({ id, name, avatar, q, line, head, children }: CardProps
     <li id={id} className="flex h-14 min-w-0 items-center gap-2.5 rounded-card border border-primaryStroke bg-background px-2.5">
       <Face name={name} version={avatar} className="h-8 w-8 shrink-0" />
       <div className={cn('min-w-0 flex-1', head && 'slim:relative')}>
-        <div className="truncate text-sm font-semibold">{head ? head(marked) : marked}</div>
+        <div className={cn('truncate text-sm font-semibold', head && 'slim:overflow-visible')}>
+          {head ? head(<span className="block truncate">{marked}</span>) : marked}
+        </div>
         <div className="truncate text-xs text-textTertiary">{line}</div>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">{children}</div>
