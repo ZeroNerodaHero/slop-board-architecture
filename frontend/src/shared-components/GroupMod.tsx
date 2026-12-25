@@ -16,7 +16,7 @@ import { type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useRef,
 import { createPortal } from 'react-dom';
 
 import { api, type GroupMember, type GroupRoom, type MemberLine, messageOf } from '@/infra/api';
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, serverChat } from '@/infra/atoms/chat-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { memberRoles, type Pending, settled } from '@/infra/member-roles';
@@ -146,10 +146,11 @@ function said(server: string, err: unknown): void {
 async function setVoiceMute(name: string, muted: boolean): Promise<void> {
   const server = store.get(roomAtom)?.name;
   if (!server) return;
+  const same = sameAccount();
   try {
     await api.voiceMute(server, name, muted);
   } catch (err) {
-    said(server, err);
+    if (same()) said(server, err);
   }
 }
 
@@ -186,6 +187,7 @@ function ModConfirm({ server, ask, onDone }: { server: string; ask: ModAsk; onDo
   const words = TITLES[ask.kind](ask.name);
   const run = async () => {
     const { kind, name, line } = ask;
+    const same = sameAccount();
     try {
       if (kind === 'delete' && line) {
         await api.deleteGroupMessage(server, line.channel, line.id);
@@ -197,7 +199,7 @@ function ModConfirm({ server, ask, onDone }: { server: string; ask: ModAsk; onDo
       else if (kind === 'disconnect') await api.voiceDisconnect(server, name);
       if ((kind === 'kick' || kind === 'ban') && store.get(memberInfoAtom) === name) store.set(memberInfoAtom, null);
     } catch (err) {
-      said(server, err);
+      if (same()) said(server, err);
     }
   };
   return (

@@ -1,10 +1,10 @@
 import { useAtomValue } from 'jotai';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import { type InviteError, inviteError } from '@/app/join/invite-error';
 import { messageOf, statusOf } from '@/infra/api';
-import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { groupPath } from '@/infra/group-slugs';
@@ -29,6 +29,7 @@ export function JoinPage() {
   const [busy, setBusy] = useState(false);
   const [sentAs, setSentAs] = useState<string | null>(null);
   const sent = !!me && sentAs === me;
+  useLayoutEffect(() => onAccountLeft(() => setError('')), []);
 
   useEffect(() => {
     let live = true;
@@ -44,6 +45,7 @@ export function JoinPage() {
   async function join() {
     if (!preview) return;
     const here = samePage();
+    const same = sameAccount();
     setBusy(true);
     setError('');
     try {
@@ -55,7 +57,7 @@ export function JoinPage() {
       reconnectChat();
       if (here()) navigate(groupPath(preview.group));
     } catch (err) {
-      if (!showIpBan(err, preview.group)) setError(messageOf(err));
+      if (same() && !showIpBan(err, preview.group)) setError(messageOf(err));
     } finally {
       setBusy(false);
     }

@@ -1,5 +1,6 @@
 import { atom } from 'jotai';
 
+import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { routeIpBan } from '@/infra/ip-ban';
 import { store } from '@/infra/store';
 
@@ -12,3 +13,5 @@ export function showIpBan(err: unknown, group: string): boolean {
 export function closeIpBan() {
   store.set(ipBannedAtom, null);
 }
+
+onAccountLeft(closeIpBan);

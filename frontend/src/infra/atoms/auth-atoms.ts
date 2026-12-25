@@ -329,6 +329,11 @@ export function onAccountLeft(then: () => void): () => void {
   });
 }
 
+export function sameAccount(): () => boolean {
+  const account = store.get(accountAtom);
+  return () => store.get(accountAtom) === account;
+}
+
 export const viewerIs = (name: string | null | undefined): boolean => name !== undefined && store.get(meAtom) === name && !store.get(viewerUnsureAtom);
 
 export async function viewerChanged(): Promise<boolean | null> {

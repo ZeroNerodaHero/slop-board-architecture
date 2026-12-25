@@ -3,6 +3,7 @@ import { useAtomValue } from 'jotai';
 import { useState } from 'react';
 
 import { api, messageOf } from '@/infra/api';
+import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { closeIpBan, ipBannedAtom } from '@/infra/atoms/ip-ban-atoms';
 import { store } from '@/infra/store';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -16,11 +17,12 @@ export function IpBannedDialog() {
   async function ask(group: string) {
     setAsking((now) => [...now, group]);
     setError('');
+    const same = sameAccount();
     try {
       await api.askPastIpBan(group);
       if (store.get(ipBannedAtom) === group) closeIpBan();
     } catch (err) {
-      setError(`not sent: ${messageOf(err)}`);
+      if (same()) setError(`not sent: ${messageOf(err)}`);
     } finally {
       setAsking((now) => now.filter((one) => one !== group));
     }

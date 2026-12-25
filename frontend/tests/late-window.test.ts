@@ -34,6 +34,7 @@ const { JoinPage } = await import('../src/app/join/JoinPage.tsx')
 const { ServerPage } = await import('../src/app/explore/ServerRoom.tsx')
 await import('../src/app/explore/ManageSections.tsx')
 const auth = await import('../src/infra/atoms/auth-atoms.ts')
+const { ipBannedAtom } = await import('../src/infra/atoms/ip-ban-atoms.ts')
 const servers = await import('../src/infra/atoms/groups-atoms.ts')
 const { startEvents } = await import('../src/infra/events.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
@@ -141,12 +142,13 @@ const said: string[] = []
 let waits: { ask: string; go: () => void }[] = []
 let slow: RegExp | null = null
 let refused: RegExp | null = null
+let refusal: object = { error: 'broke' }
 const inner = globalThis.fetch
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const ask = `${init?.method ?? 'GET'} ${new URL(String(path), 'http://local/').pathname}`
   said.push(ask)
   if (slow?.test(ask)) await new Promise<void>((next) => waits.push({ ask, go: next }))
-  if (refused?.test(ask)) return says(400, { error: 'broke' })
+  if (refused?.test(ask)) return says(400, refusal)
   if (init?.method === 'PUT' && /\/channels\/\w+$/.test(ask)) return says(200, channelOf(JSON.parse(String(init.body)).name, { uid: ask.split('/').at(-1) }))
   if (init?.method === 'POST' && ask === 'POST /api/groups') owned.push(groupOf('new', true))
   if (init?.method === 'POST' && ask.endsWith('/channels')) return says(201, channelOf(JSON.parse(String(init.body)).name))
@@ -203,6 +205,7 @@ beforeEach(() => {
 afterEach(async () => {
   slow = null
   refused = null
+  refusal = { error: 'broke' }
   for (const { go } of waits.splice(0)) go()
   await release([])
   leave()
@@ -810,4 +813,113 @@ for (const early of [false, true])
     placed.length = 0
     await land()
     assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty, placed], ['renxamed', true, [['channel-name', 3, 3]]])
+  })
+
+const become = async (who: string | null) => {
+  flushSync(() => store.set(auth.meAtom, who))
+  await pass(500)
+}
+const joinLate = async () => {
+  await arrive('/groups')
+  slow = /^POST /
+  await press('featured-join')
+}
+const joinHere = async () => {
+  room = { ...room, mine: false, owner: false }
+  await arrive('/groups/slop')
+  slow = /^POST /
+  await press('group-join')
+}
+const joinByCode = async () => {
+  await arrive('/join/code')
+  slow = /^POST /
+  await press('join-go')
+}
+const leaveLate = async () => {
+  await askToLeave(3)
+  say('room-leave-confirm')
+  await settle()
+}
+const LATE: [string, () => Promise<void>][] = [
+  ['groups-join-error: not joined: broke', joinLate],
+  ['group-action-error: broke', joinHere],
+  ['join-error-dialog: broke', joinByCode],
+  ['groups-join-error: not made: broke', async () => (await makeLate(), await shutOne(SHUT.make))],
+  ['group-action-error: not added: broke', async () => (await addLate(), await shutOne(SHUT.channel))],
+  ['group-action-error: not saved: broke', async () => (await editLate(), await shutOne(SHUT.edit))],
+  ...WORKS.map(([words, ask, work]): [string, () => Promise<void>] => [`group-action-error: ${words}`, async () => ((slow = ask), await work(), await shut())])
+]
+
+for (const [i, [words, start]] of LATE.entries())
+  test(`late ${i}, "${words}" is for the account that pressed`, async () => {
+    for (const [who, before, after] of [
+      ['ann', [words], [words]],
+      ['bob', [], []],
+      [null, [], []]
+    ] as const) {
+      await start()
+      await become(who)
+      await fails()
+      assert.deepEqual(stage.shown, before)
+      await pass(1000)
+      assert.deepEqual(stage.shown, after)
+      if (who === 'ann') {
+        await become('bob')
+        assert.deepEqual(stage.shown, [], 'what one account was told is not left for the next')
+      }
+      leave()
+      store.set(auth.meAtom, 'ann')
+    }
+  })
+
+for (const [i, [start, group]] of [
+  [joinLate, 'open'],
+  [joinHere, 'slop'],
+  [joinByCode, 'club']
+].entries() as Iterable<[number, [() => Promise<void>, string]]>)
+  test(`join ${i}, a network that is banned is told to the account that pressed`, async () => {
+    refusal = { error: 'banned', code: 'ip_banned' }
+    for (const who of ['ann', 'bob', null]) {
+      await start()
+      await become(who)
+      await fails()
+      assert.deepEqual([store.get(ipBannedAtom), stage.shown], [who === 'ann' ? group : null, []])
+      await become('cat')
+      assert.equal(store.get(ipBannedAtom), null)
+      leave()
+      store.set(auth.meAtom, 'ann')
+    }
+  })
+
+test('a leave that is refused late says nothing to the next account', async () => {
+  for (const who of ['bob', null]) {
+    await leaveLate()
+    await become(who)
+    await fails()
+    assert.deepEqual(stage.shown, [])
+    leave()
+    store.set(auth.meAtom, 'ann')
+  }
+})
+
+test('a new group made after the account left opens nothing', async () => {
+  await arrive('/groups')
+  await press('groups-empty-create')
+  picks['groups-make-icon-pick']!(new File(['x'], 'a.png', { type: 'image/png' }))
+  await fillGroup()
+  await become('bob')
+  await land()
+  assert.deepEqual([uploads.length, stage.shown, at], [0, [], '/groups'])
+})
+
+for (const who of ['bob', null])
+  test(`a picture of the group page that fails late says nothing to ${who ?? 'nobody'}`, async () => {
+    await arrive('/groups/slop')
+    picks['group-icon-pick']!(new File(['x'], 'a.png', { type: 'image/png' }))
+    await settle()
+    assert.equal(uploads.length, 1)
+    await become(who)
+    Object.assign(uploads[0]!, { status: 400, responseText: '{"error":"broke"}' }).onload!()
+    await pass(500)
+    assert.deepEqual(stage.shown, [])
   })
