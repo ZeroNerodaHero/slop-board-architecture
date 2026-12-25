@@ -2707,7 +2707,8 @@
       "how": [
         "You must join to send, react or go in a voice channel.",
         "A channel that only some roles can see stays hidden, with its pictures too.",
-        "Private groups are for members only."
+        "Private groups are for members only.",
+        "Once a message is deleted, visitors can't open its pictures, not even the one on its link card, unless another message has them too."
       ],
       "also": [
         "guest",
