@@ -60,7 +60,7 @@ import {
   wireBlock,
   without
 } from '@/infra/about-blocks';
-import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
+import { type AboutDesk, type DeskWatch, draftMoved } from '@/infra/about-desk';
 import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameLayout, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
 import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, TOO_LONG, TOO_LONG_WHY } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
@@ -326,7 +326,7 @@ export function AboutEditor({
           differed.current = desk.changed;
           if (wish.current?.desk === desk && !desk.unsaved && !desk.sending && !desk.finishing) {
             wish.current = null;
-            if (desk.changed) setRefusal(NOT_PUBLISHED);
+            if (desk.changed) setRefusal((why) => why || NOT_PUBLISHED);
           }
           setSending(desk.sending);
           setPublishing(desk.finishing);
@@ -614,6 +614,7 @@ export function AboutEditor({
     if (again) setStatus('');
     desk.finish(goes);
     setFinishes(again);
+    let moved = false;
     const out = await finish({
       meant,
       again,
@@ -627,7 +628,12 @@ export function AboutEditor({
       },
       changed: () => desk.changed,
       publish: async () => {
-        const page = await desk.goLive((screen, turn, timeoutMs) => api.publishAbout(name, screen.blocks.map(wireBlock), screen.cols, keptPcols, turn, timeoutMs));
+        const page = await desk
+          .goLive((screen, turn, timeoutMs) => api.publishAbout(name, screen.blocks.map(wireBlock), screen.cols, keptPcols, turn, timeoutMs))
+          .catch((err) => {
+            moved = draftMoved(err);
+            throw err;
+          });
         published.current = page;
         return page;
       },
@@ -638,9 +644,9 @@ export function AboutEditor({
       return;
     }
     desk.stop(out.status);
-    if (!goes || out.status !== NOT_SAVED) return;
+    if (!goes || (out.status !== NOT_SAVED && !moved)) return;
     if (desk.unsaved || desk.sending) wish.current = { desk, login };
-    else {
+    else if (!moved) {
       setStatus('');
       setRefusal(NOT_PUBLISHED);
     }

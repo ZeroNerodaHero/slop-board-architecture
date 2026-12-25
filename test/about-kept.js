@@ -23,7 +23,7 @@ async function until(check, what) {
 }
 
 function server() {
-  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', refuses: false, why: 'down', who: { id: ID, name: 'ann' } };
+  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', refuses: false, why: 'down', between: null, who: { id: ID, name: 'ann' } };
   api.now = () => Date.now() + api.shift;
   api.save = (md, version) => Object.assign(api, { md, version, at: api.now() });
   api.says = () => ({
@@ -62,6 +62,13 @@ function server() {
       api.published.push(req.postDataJSON().blocks[0].md);
       if (api.refuses) return json({ error: api.why }, 503);
       if (api.who.id !== ID) return json({ error: 'the account changed', code: 'post_as_changed' }, 409);
+      api.between?.();
+      api.between = null;
+      const { stamp, over } = req.postDataJSON();
+      if (!over.includes(api.version) && stamp !== api.version) {
+        api.published.pop();
+        return json({ error: 'the draft changed since', code: 'draft_moved', version: api.version, age: api.now() - api.at, now: api.now() }, 409);
+      }
       api.live = api.published.at(-1);
       api.save(api.live, req.postDataJSON().stamp);
       return json({ ...api.says(), changed: false });
@@ -531,6 +538,30 @@ const failedPress = (after, { plain = false } = {}) => async (at) => {
   same([await says(), api.published], ['not saved', []], 'after the press');
   await after({ ...at, page, shut, cut, retry, says });
 };
+const elsewhere = (api) => () => api.save('theirs', `${'e'.repeat(32)}-1`);
+const MOVED = 'not published: the draft changed since';
+const refusedPress = (after) => async (at) => {
+  const { api, open, phone } = at;
+  const page = await open();
+  const says = () => page.evaluate(() => document.querySelector('#about-draft')?.textContent ?? '');
+  const shut = async () => {
+    await page.keyboard.press('Escape');
+    await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => !history.state?.mobileSheet);
+  };
+  const retry = async () => {
+    if (phone) await page.locator('#about-status-notice button', { hasText: 'ok' }).click();
+    await page.locator('#about-retry-save').click();
+  };
+  await type(page, ' mine');
+  await until(() => api.md === 'start mine', 'the words saved');
+  await shut();
+  api.between = elsewhere(api);
+  await page.locator('#about-done').click();
+  await page.locator('#about-retry-save').waitFor();
+  same([await says(), api.published, api.live], [MOVED, [], 'start'], 'after the press');
+  await after({ ...at, page, says, shut, retry });
+};
 const closed = (page) => page.locator('#about-undo').waitFor({ state: 'detached' });
 
 const retryPublishes = failedPress(async ({ api, page, shut, retry, phone }) => {
@@ -560,6 +591,29 @@ const retryFails = failedPress(async ({ api, page, retry, says }) => {
   await retry();
   await until(async () => (await says()).startsWith('not published: '), 'the reason');
   same([(await says()).length > 'not published: '.length, api.live, api.md, await page.locator('#about-done').innerText()], [true, 'start', 'start mine', 'publish'], 'the reason, public, draft and the button');
+});
+const refusedRetry = refusedPress(async ({ api, page, retry }) => {
+  await retry();
+  await closed(page);
+  await wait(500);
+  same([api.published, api.live, api.md], [['start mine'], 'start mine', 'start mine'], 'published, public and draft');
+});
+const refusedTwice = refusedPress(async ({ api, page, retry, says, phone }) => {
+  api.between = elsewhere(api);
+  await retry();
+  await until(async () => (await says()) === MOVED && (await page.locator('#about-retry-save').count()) === 1, 'the reason again');
+  same([api.published, api.live, await page.locator('#about-status-notice').count()], [[], 'start', phone ? 1 : 0], 'published, public and sheets');
+  await retry();
+  await closed(page);
+  same([api.published, api.live], [['start mine'], 'start mine'], 'published and public');
+});
+const refusedReload = refusedPress(async ({ api, page, edit }) => {
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await edit(page);
+  await wait(500);
+  if (await page.locator('#about-retry-save').count()) await page.locator('#about-retry-save').click();
+  await wait(1500);
+  same([api.published, api.live], [[], 'start'], 'published and public');
 });
 const staysWhole = async (page) => {
   const other = await page.context().newPage();
@@ -847,6 +901,9 @@ const CASES = {
   'a retry that saves and cannot publish says why': retryFails,
   'a save that lands by itself after a failed press on publish publishes nothing and says only not published': landsAlone,
   'a failed press on publish whose save lands while words are typed opens no sheet': typingGoesOn,
+  'a retry after a publish refused for another device publishes the page on the screen': refusedRetry,
+  'a retry whose publish is refused again says why and can be pressed again': refusedTwice,
+  'a reload drops the wish of a refused publish': refusedReload,
   'a retry after a plain failed save does not publish': plainRetry,
   'a retry after a failed press on done does not publish': doneRetry,
   ...Object.fromEntries(Object.entries(DROPS).map(([name, run]) => [`${name} drops the wish of a failed press on publish`, failedPress(run)])),

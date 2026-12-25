@@ -646,6 +646,52 @@ for (const compact of [false, true]) {
   });
 }
 
+const MOVED = 'not published: the draft changed since';
+const refusedPress = async (compact = false) => {
+  barred(compact, false);
+  await retyped('pressed');
+  await press('about-done');
+  await until(() => publishes().length === 1, 'the publish sent');
+  await publishes()[0]!.answer({ error: 'the draft changed since', code: 'draft_moved', version: 'other-1', age: 0 }, 409);
+  assert.deepEqual([spoken(), at('about-retry-save')?.textContent], [MOVED, 'retry']);
+  if (compact) await press('about-status-notice-ok');
+  asks = [];
+};
+
+for (const compact of [false, true]) {
+  const where = compact ? 'a phone' : 'a wide screen';
+
+  test(`${where}: a retry after a publish refused for a draft saved elsewhere saves and publishes, and says why if it is refused again`, async () => {
+    await refusedPress(compact);
+    desk.edit(doc('on screen').blocks, 16, false);
+    await press('about-retry-save');
+    await until(() => publishes().length === 1, 'the publish sent');
+    assert.deepEqual([publishes()[0]!.sent, saves.at(-1)], ['on screen', 'on screen']);
+    await publishes()[0]!.answer({ error: 'the draft changed since', code: 'draft_moved', version: 'other-2', age: 0 }, 409);
+    assert.deepEqual([spoken(), at('about-retry-save')?.textContent, at('about-status-notice') !== null], [MOVED, 'retry', compact]);
+    await press('about-retry-save');
+    await until(() => publishes().length === 2, 'the next publish sent');
+  });
+
+  test(`${where}: words saved by themselves after a refused publish publish nothing and keep what was said`, async () => {
+    await refusedPress(compact);
+    await retyped('edited');
+    await until(() => !desk.unsaved, 'the save landed');
+    await settle();
+    assert.deepEqual([publishes().length, spoken(), at('about-done')?.textContent], [0, compact ? 'draft' : MOVED, 'publish']);
+    assert.equal(at('about-status-notice'), null);
+  });
+}
+
+test('after a log in a retry of a refused publish only saves', async () => {
+  await refusedPress();
+  tellLogin('in');
+  await press('about-retry-save');
+  await until(() => !desk.unsaved || !desk.sending, 'the retry ended');
+  await settle();
+  assert.equal(publishes().length, 0);
+});
+
 test('a retry after a plain failed save only saves', async () => {
   barred(false, false);
   refuse = true;
