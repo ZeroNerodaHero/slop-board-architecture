@@ -31,3 +31,32 @@ test('a dm search hit jumps to the line and flashes it', () => {
   assert.ok(hits.includes('void jumpTo(line.id);'));
   assert.ok(!hits.includes('openDmLine'));
 });
+
+test('the sign over a live message is there until the older ones are drawn, and not when a drawn chat loads again', () => {
+  assert.ok(friend.includes('const waiting = !thread?.loaded && (lines.length === 0 || !thread?.drawn);'));
+  assert.ok(read('shared-components/ChatSkeleton.tsx').includes('setTall((was) => Math.max(above ? was : 0, room.clientHeight))'), 'the sign over a live message never gets shorter');
+});
+
+test('a live message keeps its place when the older ones come', () => {
+  assert.ok(friend.includes('{low && !waiting && lines.length > 0 && <div ref={spacer}'));
+  assert.ok(friend.includes('pad.style.height = `${Math.ceil(tall) - tall}px`;'), 'to the whole pixel');
+});
+
+test('the row of older messages that did not load says so, and is as tall as a finger on a phone', () => {
+  const row = friend.slice(friend.indexOf('const OLDER_ROW'), friend.indexOf('function MascotWords'));
+  assert.ok(row.includes('max-md:min-h-11'));
+  assert.ok(row.includes('older messages did not load'));
+});
+
+test('try again moves the focus on a press, and takes it back when it is drawn again', () => {
+  const again = friend.slice(friend.indexOf('function TryAgain'), friend.indexOf('function ThreadFailed'));
+  assert.ok(again.includes('useEffect(() => focus.returned(button.current), [focus]);'));
+  assert.ok(again.includes('{...focus.hand}'));
+  assert.ok(/focus\.pressed\(\);\s+void loadThread\(name\);/.test(again));
+});
+
+test('the chats hand over their lines, and the call panel counts as a cover', () => {
+  assert.ok(friend.includes('dmsShown(() => log.current)'));
+  assert.ok(read('shared-components/ChatPanel.tsx').includes('chatShown(name, () => linesRef.current)'));
+  assert.ok(read('app/explore/VoicePip.tsx').includes('data-covers=""'));
+});
