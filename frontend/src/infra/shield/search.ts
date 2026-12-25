@@ -17,7 +17,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const LINK = /(^|[^\p{L}\p{N}])(https?:\/\/|www\.)\S/iu;
 const VIDEO_LINK =
-  /(^|[^\p{L}\p{N}])(https?:\/\/|www\.)\S*(youtube\.com\/(watch|shorts|live|embed)|youtu\.be\/|youtube-nocookie\.com\/embed\/|twitch\.tv\/[\p{L}\p{N}_]|vimeo\.com\/(\S*\/)?[0-9]|streamable\.com\/|dailymotion\.com\/(video|embed)\/|dai\.ly\/|kick\.com\/\S*\/clips?\/|tiktok\.com\/|\.(mp4|webm|mov|m3u8)([?#]|\p{P}*(\s|$)))/iu;
+  /(^|[^\p{L}\p{N}])(https?:\/\/|www\.)\S*(youtube\.com\/(watch|shorts|live|embed)|youtu\.be\/|youtube-nocookie\.com\/embed\/|twitch\.tv\/[\p{L}\p{N}_]|vimeo\.com\/(\S*\/|showcase\/\S*[?&]video=)?[0-9]|streamable\.com\/|dailymotion\.com\/(video|embed)\/|dai\.ly\/|kick\.com\/\S*\/clips?\/|tiktok\.com\/|\.(mp4|webm|mov|m3u8)([?#]|\p{P}*(\s|$)))/iu;
 const VALID_NAME = /^[a-z0-9_-]{1,32}$/;
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 

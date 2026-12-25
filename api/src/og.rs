@@ -452,7 +452,7 @@ pub(crate) fn poster(url: &Url) -> Option<Poster> {
             Some("shorts" | "live" | "embed") => youtube_poster(segs.get(1).copied()),
             _ => None,
         },
-        "vimeo.com" | "player.vimeo.com" => page(vimeo_video(&segs)),
+        "vimeo.com" | "player.vimeo.com" => page(vimeo_video(&segs) || vimeo_picked(url, &segs)),
         "clips.twitch.tv" => page(matches!(segs[..], [slug] if twitch_clip(slug))),
         "twitch.tv" => page(match segs[..] {
             [channel] => twitch_channel(channel),
@@ -478,11 +478,15 @@ fn vimeo_video(segs: &[&str]) -> bool {
             | ["manage", "videos", id, ..]
             | ["progressive_redirect", "playback", id, ..]
             | ["channels" | "ondemand", _, id, ..]
-            | ["groups" | "event", _, "videos", id, ..]
+            | ["groups" | "event" | "reviews", _, "videos", id, ..]
             | ["album" | "showcase", _, "video", id, ..]
             | [_, "review", id, ..]
             if digits(id)
     )
+}
+
+fn vimeo_picked(url: &Url, segs: &[&str]) -> bool {
+    matches!(segs, ["showcase", _]) && url.query_pairs().find(|(k, _)| k == "video").is_some_and(|(_, id)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn twitch_channel(name: &str) -> bool {

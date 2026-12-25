@@ -27,7 +27,7 @@ const SEARCH_LIMIT: i64 = 50;
 const AFTER_ALL: &str = "253402300799999-0";
 pub(crate) const SEARCH_CHARS: usize = 200;
 pub(crate) const LINK: &str = r"(^|[^[:alnum:]])(https?://|www\.)[^[:space:]]";
-pub(crate) const VIDEO_LINK: &str = r"(^|[^[:alnum:]])(https?://|www\.)[^[:space:]]*(youtube\.com/(watch|shorts|live|embed)|youtu\.be/|youtube-nocookie\.com/embed/|twitch\.tv/[[:alnum:]_]|vimeo\.com/([^[:space:]]*/)?[0-9]|streamable\.com/|dailymotion\.com/(video|embed)/|dai\.ly/|kick\.com/[^[:space:]]*/clips?/|tiktok\.com/|\.(mp4|webm|mov|m3u8)([?#]|[[:punct:]]*([[:space:]]|$)))";
+pub(crate) const VIDEO_LINK: &str = r"(^|[^[:alnum:]])(https?://|www\.)[^[:space:]]*(youtube\.com/(watch|shorts|live|embed)|youtu\.be/|youtube-nocookie\.com/embed/|twitch\.tv/[[:alnum:]_]|vimeo\.com/([^[:space:]]*/|showcase/[^[:space:]]*[?&]video=)?[0-9]|streamable\.com/|dailymotion\.com/(video|embed)/|dai\.ly/|kick\.com/[^[:space:]]*/clips?/|tiktok\.com/|\.(mp4|webm|mov|m3u8)([?#]|[[:punct:]]*([[:space:]]|$)))";
 
 const LINE_COLUMNS: &str = concat!(
     "l.id, l.at, l.speaker, l.user_id, l.\"text\", l.verified, l.badges, l.image,
@@ -1017,15 +1017,18 @@ mod tests {
         store(&pool, &room, &line(oct30, 11), ("cy", None),"live now https://www.twitch.tv/somebody", None, (None, None), false, &[], None, &[]).await.unwrap();
         store(&pool, &room, &line(oct30, 12), ("cy", None),"https://dai.ly/x8abc12 and https://www.dailymotion.com/video/x8abc12", None, (None, None), false, &[], None, &[]).await.unwrap();
         store(&pool, &room, &line(oct30, 13), ("cy", None),"https://player.vimeo.com/video/76979871", None, (None, None), false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 15), ("cy", None),"https://vimeo.com/showcase/some-name?video=119195465", None, (None, None), false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 16), ("cy", None),"https://vimeo.com/reviews/abc-def/videos/119195465", None, (None, None), false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 17), ("cy", None),"https://vimeo.com/showcase/some-name", None, (None, None), false, &[], None, &[]).await.unwrap();
         store(&pool, &room, &line(oct30, 14), (&ann_name, Some(ann)),"", None, (Some("22222222-2222-2222-2222-222222222222,33333333-3333-3333-3333-333333333333"), None), true, &[], None, &[]).await.unwrap();
 
         assert_eq!(found(&pool, &room, "everyone").await, vec![line(oct29, 0)], "the words alone, as before");
         assert_eq!(found(&pool, &room, "has:image").await, vec![line(oct30, 0)]);
-        let linked = vec![line(oct30, 13), line(oct30, 12), line(oct30, 11), line(oct30, 10), line(oct30, 9), line(oct30, 8), line(oct30, 7), line(oct30, 6), line(oct30, 5), line(oct30, 4), line(oct30, 2), line(oct30, 1), line(oct29, 1)];
+        let linked = vec![line(oct30, 17), line(oct30, 16), line(oct30, 15), line(oct30, 13), line(oct30, 12), line(oct30, 11), line(oct30, 10), line(oct30, 9), line(oct30, 8), line(oct30, 7), line(oct30, 6), line(oct30, 5), line(oct30, 4), line(oct30, 2), line(oct30, 1), line(oct29, 1)];
         assert_eq!(found(&pool, &room, "has:link").await, linked, "newest first, and a bare domain is not a link");
         assert_eq!(
             found(&pool, &room, "has:video").await,
-            vec![line(oct30, 14), line(oct30, 13), line(oct30, 12), line(oct30, 11), line(oct30, 6), line(oct30, 5), line(oct30, 4), line(oct30, 2), line(oct30, 1)],
+            vec![line(oct30, 16), line(oct30, 15), line(oct30, 14), line(oct30, 13), line(oct30, 12), line(oct30, 11), line(oct30, 6), line(oct30, 5), line(oct30, 4), line(oct30, 2), line(oct30, 1)],
             "an uploaded video; a file link may end a sentence; a video-looking word beside another link is not a video"
         );
         assert_eq!(found(&pool, &room, "has:video later").await, vec![line(oct30, 2)], "a filter and the words together");
@@ -1034,7 +1037,7 @@ mod tests {
         assert_eq!(found(&pool, &room, &format!("from:{ann_name} has:video")).await, vec![line(oct30, 14)]);
         assert_eq!(found(&pool, &room, "from:bob has:link").await, vec![line(oct29, 1)]);
         assert_eq!(found(&pool, &room, "before:2026-10-30").await, vec![line(oct29, 1), line(oct29, 0)]);
-        assert_eq!(found(&pool, &room, "after:2026-10-29").await.len(), 15, "after a day is from the next day on");
+        assert_eq!(found(&pool, &room, "after:2026-10-29").await.len(), 18, "after a day is from the next day on");
         assert_eq!(found(&pool, &room, "after:2026-10-29 before:2026-10-30").await, Vec::<String>::new());
 
         let dee_name = format!("dee7-{run}");
