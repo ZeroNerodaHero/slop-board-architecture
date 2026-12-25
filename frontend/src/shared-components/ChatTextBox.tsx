@@ -28,7 +28,7 @@ import {
   undoEdit
 } from '@/infra/composer-text';
 import { composerEmoteIds, type Emote, useUsableEmotes } from '@/infra/emotes';
-import type { Span } from '@/infra/failed-lines';
+import type { Edit, Span } from '@/infra/failed-lines';
 import {
   composerRange,
   composerSelection,
@@ -66,10 +66,9 @@ export type ComposerElement = HTMLDivElement &
     insertText: (text: string) => void;
   };
 
-export interface ComposerChange {
+export interface ComposerChange extends Edit {
   target: ComposerElement;
   currentTarget: ComposerElement;
-  took: Span | null;
 }
 
 export function isSendKey(e: KeyboardEvent<HTMLElement>): boolean {
@@ -180,6 +179,7 @@ export function ChatTextBox({
   const taking = useRef<Span | null>(null);
   const composing = useRef(false);
   const history = useRef<ComposerHistory>(emptyHistory());
+  const state = useRef<object>({});
   const [tip, setTip] = useState<Tip | null>(null);
   const tipWait = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pointing = useRef(false);
@@ -213,10 +213,12 @@ export function ChatTextBox({
     if (el.ownerDocument.activeElement === el) selectComposer(el, start, end);
   };
 
-  const emit = (took: Span | null) => {
+  const emit = (took: Span | null, back: object | null = null) => {
     const el = box.current as ComposerElement | null;
     if (!el) return;
-    live.current.onChange({ target: el, currentTarget: el, took });
+    const left = state.current;
+    state.current = back ?? {};
+    live.current.onChange({ target: el, currentTarget: el, took, left, back });
   };
 
   const commit = (text: string, pieces: ComposerPiece[]) => {
@@ -226,7 +228,7 @@ export function ChatTextBox({
   };
 
   const apply = (snap: ComposerSnap, force: boolean, took: Span | null) => {
-    const before: ComposerSnap = { value: current(), ...sel.current };
+    const before: ComposerSnap = { value: current(), ...sel.current, state: state.current };
     if (snap.value !== before.value) history.current = recordEdit(history.current, before, clock(), force);
     const pieces = parseComposer(snap.value, live.current.ids);
     paint(snap.value, pieces);
@@ -262,7 +264,7 @@ export function ChatTextBox({
     const pieces = parseComposer(text, live.current.ids);
     const flat = flatPieces(el, text);
     const at = read ?? { start: text.length, end: text.length };
-    if (text !== before) history.current = recordEdit(history.current, { value: before, ...beforeSel }, clock());
+    if (text !== before) history.current = recordEdit(history.current, { value: before, ...beforeSel, state: state.current }, clock());
     if (!flat || piecesKey(flat) !== piecesKey(pieces)) {
       paint(text, pieces);
       place(snapOffset(pieces, at.start), snapOffset(pieces, at.end));
@@ -277,13 +279,14 @@ export function ChatTextBox({
   const step = (back: boolean) => {
     const at = selection();
     const text = current();
-    const snap = back ? undoEdit(history.current, { value: text, ...at }) : redoEdit(history.current, { value: text, ...at });
+    const now: ComposerSnap = { value: text, ...at, state: state.current };
+    const snap = back ? undoEdit(history.current, now) : redoEdit(history.current, now);
     if (!snap) return;
     history.current = snap.history;
     const pieces = parseComposer(snap.snap.value, live.current.ids);
     paint(snap.snap.value, pieces);
     place(snapOffset(pieces, snap.snap.start), snapOffset(pieces, snap.snap.end));
-    emit(null);
+    emit(null, snap.snap.state);
     fit();
   };
 
@@ -342,7 +345,9 @@ export function ChatTextBox({
     const focused = el.ownerDocument.activeElement === el;
     const same = value === shown.current;
     const old = sel.current;
-    if (shown.current !== null && !same) history.current = value === '' ? emptyHistory() : recordEdit(history.current, { value: shown.current, ...old }, clock(), true);
+    if (shown.current !== null && !same)
+      history.current = value === '' ? emptyHistory() : recordEdit(history.current, { value: shown.current, ...old, state: state.current }, clock(), true);
+    if (!same) state.current = {};
     paint(value, pieces);
     const want = pending.current ?? (same ? old : { start: value.length, end: value.length });
     pending.current = null;
