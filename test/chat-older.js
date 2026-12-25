@@ -455,6 +455,75 @@ const LONG = {
   }
 };
 
+const landsWithThePress = (page) =>
+  page.evaluate(async (name) => {
+    const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+    const { store } = await import('/src/infra/store.ts');
+    const had = store.get(room.linesAtom).length;
+    const real = window.fetch;
+    window.fetch = async (input, init) => {
+      const res = await real(input, init);
+      if (!String(input).includes('/before')) return res;
+      window.fetch = real;
+      const parts = [new Uint8Array(await res.arrayBuffer())];
+      room.resume(true);
+      return { ok: true, status: 200, headers: res.headers, body: { getReader: () => ({ read: async () => ({ done: parts.length === 0, value: parts.pop() }) }) } };
+    };
+    await room.loadOlder();
+    window.fetch = real;
+    return store.get(room.linesAtom).length - had;
+  }, NAME);
+
+const BACK = {
+  'the way back to the newest line ends at it': async ({ page }) => {
+    for (const n of [232, 225]) {
+      await tell(page, [{ jump: lineOf(n).id }]);
+      await page.waitForTimeout(3200);
+      waits(await state(page, n), 0, 'away from the bottom');
+      await tell(page, [{ resume: true }]);
+      await page.waitForTimeout(1300);
+      follows(await state(page, 261), 'back at the bottom');
+    }
+  },
+  'a line that comes in while the chat glides down is not left below': async ({ page }) => {
+    for (const [i, frames] of [1, 3, 6, 10, 20].entries()) {
+      const from = 262 + i;
+      await tell(page, [{ jump: lineOf(from - 30).id }]);
+      await page.waitForTimeout(1600);
+      waits(await state(page, from - 30), 0, 'away from the bottom');
+      await tell(page, [{ resume: true, frames }, { lines: run(from, 1) }]);
+      await page.waitForTimeout(1300);
+      follows(await state(page, from), `a line ${frames} frames into the glide`);
+    }
+  },
+  'an older page that lands with the press back to latest does not stop it': async ({ page }) => {
+    await tell(page, [{ jump: lineOf(240).id }]);
+    await page.waitForTimeout(1600);
+    waits(await state(page, 240), 0, 'away from the bottom');
+    expect((await landsWithThePress(page)) === PAGE, 'no older page landed');
+    await page.waitForTimeout(1300);
+    follows(await state(page, 261), 'back at the bottom');
+  },
+  'a wheel up as the chat comes down is not fought': async ({ page }) => {
+    for (const [i, wait] of [150, 300, 450, 600].entries()) {
+      const from = 262 + i;
+      await tell(page, [{ jump: lineOf(from - 30).id }]);
+      await page.waitForTimeout(1600);
+      await page.locator('#chat-lines').hover();
+      await tell(page, [{ resume: true, frames: 2 }, { lines: run(from, 1) }]);
+      await page.waitForTimeout(wait);
+      await page.mouse.wheel(0, -30);
+      await page.waitForTimeout(400);
+      const was = (await look(page)).top;
+      await page.waitForTimeout(1200);
+      const moved = (await look(page)).top - was;
+      expect(Math.abs(moved) < 2, `it moved ${moved}px on its own after a wheel ${wait} ms in`);
+      await tell(page, [{ resume: true }]);
+      await page.waitForTimeout(1300);
+    }
+  }
+};
+
 const QUOTES = {
   'a quote off screen pauses the chat': async ({ page }) => {
     await tell(page, [{ lines: [quoting(262, 232)] }]);
@@ -746,6 +815,7 @@ const SHORT = {
     [LONG, 812],
     [SHORT, 5],
     [QUOTES, 262],
+    [BACK, 262],
     [LOADED, 812],
     [HASTY, 812, true],
     [AWAY, 812],

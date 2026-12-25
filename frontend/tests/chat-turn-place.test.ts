@@ -18,6 +18,7 @@ const VIRTUOSO = `
   import { createElement, useEffect, useImperativeHandle, useRef } from 'react'
   export function Virtuoso({ ref, scrollerRef, data, firstItemIndex, initialTopMostItemIndex, itemContent, onScroll, atBottomStateChange }) {
     const box = useRef(null)
+    globalThis.nearEnd = atBottomStateChange
     useImperativeHandle(ref, () => ({ scrollToIndex: ({ index, align, offset, behavior }) => { if (offset !== undefined) { globalThis.ended.push(behavior); box.current.scrollTop = offset; return } globalThis.jumps += 1; box.current.scrollTop = index === 'LAST' ? box.current.scrollHeight : (index + globalThis.short) * globalThis.row - (align === 'center' ? (box.current.clientHeight - globalThis.row) / 2 : 0) } }))
     useEffect(() => {
       const { index, align } = initialTopMostItemIndex
@@ -140,6 +141,7 @@ declare global {
   var short: number
   var jumps: number
   var ended: string[]
+  var nearEnd: (near: boolean) => void
 }
 
 class Sizes {
@@ -551,6 +553,73 @@ test('a jump ends when the channel or the group changes', () => {
     assert.equal(globalThis.jumps, 0, name)
     assert.ok(!lines.some((one) => one.id === room.lineSpot()?.id), `${name}: the place kept is one of its own lines`)
     back!()
+    act(() => room.resume(false))
+    draw()
+  }
+})
+
+const glideShortBy = (px: number) => {
+  readAt(410)
+  const el = log()
+  el.scrollTo = () => void (el.scrollTop = el.scrollHeight - VIEW - px)
+  act(() => room.resume(true))
+  draw(2)
+  delete (el as Record<string, unknown>).scrollTo
+  assert.equal(gap(), px)
+  act(() => globalThis.nearEnd(true))
+}
+
+test('a glide back to the newest line that ends short goes on to the end', () => {
+  for (const px of [2, 3, 34, 47]) {
+    glideShortBy(px)
+    draw()
+    assert.equal(gap(), 0, `${px} px short`)
+    assert.ok(!store.get(room.pausedAtom))
+  }
+})
+
+test('typing while a glide ends does not leave it short', () => {
+  glideShortBy(34)
+  draw(3)
+  act(() => tellWindow('keydown'))
+  draw()
+  assert.equal(gap(), 0)
+})
+
+test('a glide still on its way is not cut off', () => {
+  glideShortBy(40)
+  for (const left of [30, 20, 10]) {
+    draw(5)
+    log().scrollTop = log().scrollHeight - VIEW - left
+    draw(1)
+    assert.equal(gap(), left)
+  }
+  draw()
+  assert.equal(gap(), 0)
+})
+
+test('a hand that comes as a glide ends short keeps the chat', () => {
+  const row = new FakeElement('p')
+  const hands = {
+    wheel: () => log().heard.wheel!.forEach((run) => run({ deltaY: -1 })),
+    touchstart: () => log().heard.touchstart!.forEach((run) => run({ target: row })),
+    pointerdown: () => log().heard.pointerdown!.forEach((run) => run({})),
+    keydown: () => {
+      log().heard.keydown!.forEach((run) => run({ key: 'ArrowUp' }))
+      log().scrollTop -= 10
+    }
+  }
+  for (const [name, take] of Object.entries(hands)) {
+    glideShortBy(30)
+    draw(3)
+    act(take)
+    const left = gap()
+    draw(60)
+    row.heard.touchend?.forEach((run) => run({ touches: [] }))
+    tellWindow('pointerup')
+    clock += 1000
+    draw(60)
+    assert.equal(gap(), left, name)
     act(() => room.resume(false))
     draw()
   }

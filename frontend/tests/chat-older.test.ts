@@ -378,3 +378,27 @@ test('a page or a reconnect that comes in with a jump does not call it off', asy
   room.seedChannels({ general: all.slice(850) as never })
   assert.deepEqual(room.takeScrollPlan(), { id: all[870]!.id })
 })
+
+test('an older page that lands with a press back to the newest line does not call the press off', async () => {
+  for (const [smooth, plan] of [
+    [true, 'smooth'],
+    [false, 'bottom']
+  ] as const) {
+    const room = enter(850)
+    room.setFollowing(false)
+    const late = room.loadOlder()
+    room.resume(smooth)
+    await late
+    inOrder(room, 800, 900)
+    assert.equal(room.takeScrollPlan(), plan)
+  }
+})
+
+test('an older page keeps the place of someone who left the newest line again', async () => {
+  const room = enter(850)
+  const late = room.loadOlder()
+  room.resume(true)
+  room.setFollowing(false)
+  await late
+  assert.equal(room.takeScrollPlan(), 'keep')
+})
