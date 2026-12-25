@@ -1,6 +1,6 @@
 import { type RemixiconComponentType, RiFilmFill, RiPlayFill, RiTiktokFill, RiTwitchFill, RiVimeoFill, RiYoutubeFill } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import { showEmbedsAtom } from '@/infra/atoms/settings-atoms';
 import { codeFree } from '@/infra/code-text';
@@ -9,6 +9,7 @@ import { ExternalLink, siteOf } from '@/shared-components/ExternalLink';
 import { splitLinks, TALK_FROM } from '@/shared-components/LinkedText';
 import { MediaBox } from '@/shared-components/MediaBox';
 import { PLAYERS } from '@/shared-components/player-hosts';
+import { useLeftVideo } from '@/shared-components/useLeftVideo';
 import { cn } from '@/utils/cn';
 
 export type Provider = 'youtube' | 'vimeo' | 'twitch' | 'streamable' | 'tiktok' | 'file';
@@ -157,6 +158,8 @@ export function ChatEmbeds({ text, card }: { text: string; card?: LinkEmbed | nu
 }
 
 function EmbedCard({ embed, picture }: { embed: Embed; picture: string | null }) {
+  const video = useRef<HTMLVideoElement>(null);
+  useLeftVideo(video);
   const [playing, setPlaying] = useState(false);
   const [broken, setBroken] = useState<string | null>(null);
   const poster = picture === broken ? null : picture;
@@ -170,7 +173,7 @@ function EmbedCard({ embed, picture }: { embed: Embed; picture: string | null })
     >
       <span className={cn('relative block w-full overflow-hidden bg-black', embed.tall ? 'aspect-[9/16]' : 'aspect-video')}>
         {embed.player === null ? (
-          <video src={embed.href} controls preload="none" className="absolute inset-0 h-full w-full object-contain" />
+          <video ref={video} src={embed.href} controls preload="none" className="absolute inset-0 h-full w-full object-contain" />
         ) : playing ? (
           <iframe
             src={embed.player}
