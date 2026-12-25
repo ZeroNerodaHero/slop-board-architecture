@@ -2173,7 +2173,7 @@ test('a clock that was ahead does not cost the edit', async () => {
 });
 
 async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk, again = false) {
-  const { finish, NOT_SAVED, PRESS_AGAIN } = await import('../src/infra/about-finish.ts');
+  const { finish, NOT_PUBLISHED, NOT_SAVED } = await import('../src/infra/about-finish.ts');
   const { wireBlock } = await import('../src/infra/about-blocks.ts');
   const { api } = (await import(new URL(`../src/infra/api.ts?tab=k${tabs - 1}`, import.meta.url).href)) as typeof import('../src/infra/api.ts');
   const text = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutEditor.tsx'), 'utf8');
@@ -2194,7 +2194,7 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
     setStatus: () => undefined,
     wish: { current: null as unknown },
     lastLogin: () => '',
-    PRESS_AGAIN,
+    NOT_PUBLISHED,
     setFinishes: () => undefined,
     onClose: (page: AboutPage | null, left: boolean) => Object.assign(seen, { closed: page, draft: left })
   };

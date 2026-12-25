@@ -583,7 +583,6 @@ test('the two reads of a discard share one time limit', async (t) => {
   assert.ok(limits[1]! <= 3000 && limits[1]! > 0, `a discard on a dead connection waits ${12 + limits[1]! / 1000} s before it says so`);
 });
 
-const AGAIN = 'not published: press publish';
 const publishes = () => asks.filter((ask) => ask.what === 'publish');
 const until = async (check: () => boolean, what: string) => {
   for (let i = 0; i < 400; i++) {
@@ -631,15 +630,15 @@ for (const compact of [false, true]) {
     assert.deepEqual([publishes().map((ask) => ask.sent), saves.at(-1)], [['on screen'], 'on screen']);
   });
 
-  test(`${where}: a save that lands by itself after a failed press publishes nothing and says so`, async () => {
+  test(`${where}: a save that lands by itself after a failed press publishes nothing${compact ? ' and opens no sheet' : ' and says not published'}`, async () => {
     for (const by of ['an edit', 'the page']) {
       await failedPress(compact);
       refuse = false;
       if (by === 'an edit') await retyped('edited');
       await until(() => !desk.unsaved, 'the save landed');
       await settle();
-      assert.deepEqual([publishes().length, spoken(), at('about-done')?.textContent], [0, AGAIN, 'publish'], by);
-      if (compact) assert.equal(at('about-status-notice')!.textContent, 'not publishedpress publishok');
+      assert.deepEqual([publishes().length, spoken(), at('about-done')?.textContent], [0, compact ? 'draft' : 'not published', 'publish'], by);
+      assert.equal(at('about-status-notice'), null, by);
       quit();
       quit = nothing;
       asks = [];
