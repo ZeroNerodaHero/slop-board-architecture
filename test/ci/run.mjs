@@ -51,9 +51,10 @@ function attempt(task, n) {
       const said = lines.flatMap((line, i) => (/^\s*(FAIL|not ok|✗)/.test(line) ? [`${line.trim()} ${/^\s{4,}\S/.test(lines[i + 1] || '') ? lines[i + 1].trim() : ''}`.trim()] : []));
       if (late) said.unshift(`stopped after ${LIMIT / 60000} minutes`);
       if (code !== 0 && !said.length) said.push(...lines.filter((line) => line.trim()).slice(-3));
+      const notes = lines.flatMap((line) => /^NOTE\s+(.+)/.exec(line)?.[1] ?? []);
       const checks = lines.filter((line) => /^\s*(PASS|ok)\b/.test(line)).length;
       if (code === 0 && !checks) said.push('it ended well but no check in it ran');
-      done({ text, ok: code === 0 && checks > 0, seconds: Math.round((Date.now() - start) / 1000), said: said.slice(0, 40).map((line) => line.slice(0, 400)) });
+      done({ text, ok: code === 0 && checks > 0, seconds: Math.round((Date.now() - start) / 1000), notes, said: said.slice(0, 40).map((line) => line.slice(0, 400)) });
     });
   });
 }
@@ -67,6 +68,7 @@ async function next() {
     const id = ids.shift();
     const task = tasks.find((one) => one.id === id);
     const tries = [];
+    writeFileSync(join(OUT, `${id}.started`), '');
     while (tries.length < 2 && !tries.at(-1)?.ok) {
       const { text, ...one } = await attempt(task, tries.length + 1);
       tries.push(one);

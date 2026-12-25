@@ -47,6 +47,20 @@ jobs:
       - id: plan
         run: node test/ci/plan.mjs
 
+  passed-over:
+    needs: plan
+    if: needs.plan.outputs.newest == 'no'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" || true
+          sleep 120
+
   frontend:
     needs: plan
     if: needs.plan.outputs.newest == 'yes'
@@ -149,10 +163,12 @@ jobs:
             frontend/package-lock.json
             test/package-lock.json
 
-      - run: npm ci --ignore-scripts
+      - id: install-frontend
+        run: npm ci --ignore-scripts
         working-directory: frontend
 
-      - run: npm ci
+      - id: install
+        run: npm ci
         working-directory: test
 
       - uses: actions/cache@v4
@@ -162,7 +178,8 @@ jobs:
             ~/Library/Caches/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
 
-      - run: bash test/ci/browsers.sh
+      - id: browsers
+        run: bash test/ci/browsers.sh
 
       - uses: actions/download-artifact@v4
         with:
@@ -170,6 +187,7 @@ jobs:
           path: frontend/dist
 
       - name: serve
+        id: serve
         working-directory: frontend
         run: |
           BACKEND=http://127.0.0.1:5199 nohup npx vite preview --port 5173 --strictPort > "$RUNNER_TEMP/preview.log" 2>&1 < /dev/null &
@@ -179,9 +197,16 @@ jobs:
           done
 
       - name: run
+        id: run
         env:
           IDS: ${{ matrix.shard.ids }}
         run: node test/ci/run.mjs
+
+      - if: ${{ always() && steps.run.outcome == 'skipped' }}
+        env:
+          SHARD: ${{ matrix.shard.name }}
+          STEPS: ${{ toJSON(steps) }}
+        run: node test/ci/why.mjs
 
       - if: always()
         uses: actions/upload-artifact@v4
@@ -240,7 +265,8 @@ jobs:
           cache: npm
           cache-dependency-path: test/package-lock.json
 
-      - run: npm ci
+      - id: install
+        run: npm ci
         working-directory: test
 
       - uses: actions/cache@v4
@@ -250,23 +276,28 @@ jobs:
             ~/Library/Caches/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
 
-      - run: bash test/ci/browsers.sh
+      - id: browsers
+        run: bash test/ci/browsers.sh
 
       - uses: actions/download-artifact@v4
         with:
           name: images
           path: ${{ runner.temp }}
 
-      - run: zstd -dc "$RUNNER_TEMP/images.tar.zst" | docker load
+      - id: images
+        run: zstd -dc "$RUNNER_TEMP/images.tar.zst" | docker load
 
       - name: start the stack
+        id: stack
         env:
+          SHARD: ${{ matrix.shard.name }}
           POOL: ${{ matrix.shard.pool }}
           POSTGRES_ID: ${{ job.services.postgres.id }}
           REDIS_ID: ${{ job.services.redis.id }}
         run: BUILD="${GITHUB_SHA::7}" bash test/ci/stack.sh
 
       - name: run
+        id: run
         env:
           IDS: ${{ matrix.shard.ids }}
           VOICE_URL: ws://127.0.0.1:7881/ws
@@ -277,6 +308,12 @@ jobs:
           docker compose ps -a
           docker compose logs --tail 200 || true
           docker logs --tail 100 voice-open || true
+
+      - if: ${{ always() && steps.run.outcome == 'skipped' }}
+        env:
+          SHARD: ${{ matrix.shard.name }}
+          STEPS: ${{ toJSON(steps) }}
+        run: node test/ci/why.mjs
 
       - if: always()
         uses: actions/upload-artifact@v4
@@ -303,4 +340,6 @@ jobs:
           path: browser-results
           merge-multiple: true
 
-      - run: node test/ci/report.mjs
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node test/ci/report.mjs
