@@ -868,6 +868,54 @@
     .mgrp { flex: 1 1 100%; }
     .mtile { width: calc((100vw - 74px) / 3); min-height: 44px; padding: 4px 12px 4px 6px; font-size: 11.5px; }
   }
+  .built { gap: 8px; }
+  .built .bthead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; flex: none; }
+  .built .bthead h1 { margin: 0; font-size: 16px; font-weight: 600; }
+  .built .btchk { flex: 1 1 auto; font-size: 12px; color: var(--t2); font-variant-numeric: tabular-nums; }
+  .built .bthead .tq { flex: 0 1 340px; height: 30px; }
+  .built .btbody { display: flex; gap: 16px; }
+  .built .btnav { flex: none; width: 178px; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
+  .built .btnav button { flex: none; display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px; background: none; border: 1px solid transparent; text-align: left; font-size: 13px; color: var(--t2); }
+  .built .btnav button span { color: var(--t3); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .built .btnav button:hover, .built .btnav button.on { color: var(--t1); border-color: var(--stroke); background: var(--bg2); }
+  .built .btpane { flex: 1 1 auto; min-width: 0; position: relative; }
+  .built .btsec { max-width: 1020px; padding-bottom: 22px; }
+  .built .btsec > h2 { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; font-size: 15px; color: var(--t1); border-bottom: 1px solid var(--stroke); }
+  .built .btsec > h2 span { font-size: 12px; font-weight: 400; color: var(--t3); }
+  .bte { display: grid; grid-template-columns: 210px minmax(0, 1fr) auto; gap: 2px 18px; padding: 10px 0; border-bottom: 1px solid var(--stroke); }
+  .bte h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--t1); overflow-wrap: anywhere; }
+  .bte p { margin: 0; overflow-wrap: anywhere; }
+  .bte .btdate { margin-top: 2px; font-size: 12px; color: var(--t3); }
+  .bte .btdate a { color: inherit; }
+  .bte .btwhere { margin-top: 2px; font-size: 13px; color: var(--t2); }
+  .bte .btwhere b { font-weight: 400; color: var(--t3); }
+  .bte .btstate { display: inline-block; margin-top: 4px; padding: 0 6px; border: 1px solid var(--warn); font-size: 12px; color: var(--warn); }
+  .bte .btnote { margin-top: 2px; font-size: 13px; color: var(--warn); }
+  .bte .bthow { margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--blue); color: var(--t2); font-size: 13px; }
+  .bte .bthow p + p { margin-top: 4px; }
+  .bte.lit h3 { color: var(--blue); }
+  .btday { padding: 8px 0 10px; border-bottom: 1px solid var(--stroke); }
+  .btday h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--t1); }
+  .btday h3 span { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--t3); }
+  .btday li { display: flex; gap: 12px; justify-content: space-between; padding: 3px 0; border: 0; font-size: 13px; }
+  .btday li p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .btday li b { font-weight: 500; color: var(--t2); }
+  .btday li a { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .btday .btmore { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .btnone { padding: 18px 0; color: var(--t2); }
+  @media (max-width: 767px) {
+    .built .bthead h1 { flex: 1 1 100%; }
+    .built .btchk { flex: 1 1 100%; }
+    .built .bthead .tq { flex: 1 1 100%; height: 44px; font-size: 16px; }
+    .built .btbody { flex-direction: column; gap: 6px; }
+    .built .btnav { width: auto; flex-direction: row; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+    .built .btnav::-webkit-scrollbar { display: none; }
+    .built .btnav button { align-items: center; min-height: 44px; padding: 0 12px; border-color: var(--stroke); white-space: nowrap; }
+    .bte { grid-template-columns: minmax(0, 1fr); padding: 12px 0; }
+    .bte .btdate { display: inline-block; margin-right: 10px; }
+    .bte .bthb { justify-self: start; margin-top: 8px; }
+    .btday li { padding: 6px 0; }
+  }
 </style>
 </head>
 <body>
@@ -919,6 +967,7 @@
     { id: 'endpoints', label: 'endpoints' },
     { id: 'calls', label: 'calls' },
     { id: 'deploys', label: 'deploys' },
+    { id: 'built', label: "what's built" },
     { id: 'mod', label: 'mod' },
     { id: 'settings', label: 'settings' },
   ];
@@ -1114,6 +1163,9 @@
   const MACHINES_EVERY = 5000;
   const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, open: '', picker: '', slots: null, pick: '', go: '', busy: {}, promote: '', choice: '', held: false, sub: 'deploys', drawer: null, grip: null, dsig: '', order: [], shown: null, rows: [] };
   const DEPLOYS_SHOWN = 100;
+  const bt = { data: null, error: '', at: 0, q: '', open: new Set(), days: new Set(), inner: new Set(), last: '', goto: '', shell: null, drawn: '', index: null };
+  const BUILT_EVERY = 300000;
+  const BUILT_DAY_SHOWS = 12;
   const DP_SUBS = ['deploys', 'builds', 'timeline'];
   const DEPLOYS_EVERY = 30000;
   const REPO = 'https://github.com/ZeroNerodaHero/slop-stream-architecture';
@@ -1242,6 +1294,11 @@
       const next = row && rowbox ? `${rowbox}\u0000${row}` : null;
       if (next !== v.open) { v.open = next; v.detail = null; }
     }
+    if (tab === 'built') {
+      bt.q = p.get('q') || '';
+      bt.goto = p.get('row') || '';
+      if (bt.goto) bt.open.add(bt.goto);
+    }
     if (tab === 'deploys') {
       dp.open = /^[ms]\d+$/.test(p.get('row') || '') ? p.get('row') : '';
       dp.sub = DP_SUBS.includes(p.get('sub')) ? p.get('sub') : 'deploys';
@@ -1276,12 +1333,14 @@
         p.set('row', row);
       }
     }
+    if (sel.tab === 'built' && bt.q) p.set('q', bt.q);
+    if (sel.tab === 'built' && bt.last && bt.open.has(bt.last)) p.set('row', bt.last);
     if (sel.tab === 'deploys' && dp.sub !== 'deploys') p.set('sub', dp.sub);
     if (sel.tab === 'deploys' && dp.open) p.set('row', dp.open);
     history[push ? 'pushState' : 'replaceState'](null, '', p.toString() ? `#${p}` : location.pathname);
   }
   const allAllowed = () => sel.tab !== 'host';
-  const everyBox = () => sel.tab === 'containers' || sel.tab === 'deploys' || sel.tab === 'mod' || sel.tab === 'settings';
+  const everyBox = () => sel.tab === 'containers' || sel.tab === 'deploys' || sel.tab === 'built' || sel.tab === 'mod' || sel.tab === 'settings';
   function boxShown() {
     if (!state || !state.targets.length) return ALL;
     if (everyBox()) return ALL;
@@ -7783,10 +7842,344 @@
     return md.shell.sec;
   }
 
+  async function loadBuilt() {
+    if (bt.busy || Date.now() - bt.at < (bt.error ? 15000 : BUILT_EVERY)) return false;
+    bt.busy = true;
+    try {
+      const d = await getJson(`/api/monitor/built${bt.data ? `?have=${encodeURIComponent(bt.data.mark)}` : ''}`);
+      if (d.list) bt.index = null;
+      bt.data = { mark: str(d.mark), list: d.list || bt.data.list, merges: list(d.merges), mergesAt: str(d.merges_at), after: Number.isInteger(d.after) ? d.after : null, more: d.after_more === true };
+      bt.error = '';
+      problems.delete('built');
+    } catch (e) {
+      bt.error = `could not load the list: ${e.message}`;
+      problems.set('built', bt.error);
+    }
+    bt.at = Date.now();
+    bt.busy = false;
+    return true;
+  }
+
+  const BUILT_SMALL = new Set('a an and any are as at be by can did do does for from get got has have how i if in into is it its me my of on or our so some that the their them there they thing things this to was we what when where which who why will with you your'.split(' '));
+  const BUILT_INNER = /^(tests?|ci|lint|skills?|docs?|build|deps|repo|api|server|health|database|storage|nodes?|fleet|deploys?|backups?|nightly backup|live follows beta|beta follows main|stats and runner swaps|slots?|runner|edge|live updates|seo|silent browsers|[a-z ,]*\btests?)\b[^:]*:/i;
+  const builtWords = (s) => str(s).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/['\u2019]/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const builtStem = (w) => {
+    if (w.length <= 3 || /\d/.test(w)) return w;
+    const cut = w.replace(/(ing|ers|er|ies|ied|ed|es|s|y|e)$/, '');
+    const short = cut.length >= 3 ? cut : w;
+    return short.length > 3 && short.at(-1) === short.at(-2) ? short.slice(0, -1) : short;
+  };
+  function builtNear(a, b, most) {
+    if (Math.abs(a.length - b.length) > most) return false;
+    let two = null, one = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const row = [i];
+      for (let j = 1; j <= b.length; j++) {
+        row[j] = Math.min(one[j] + 1, row[j - 1] + 1, one[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (two && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) row[j] = Math.min(row[j], two[j - 2] + 1);
+      }
+      two = one;
+      one = row;
+    }
+    return one[b.length] <= most;
+  }
+  function builtIndex() {
+    if (bt.index) return bt.index;
+    const l = bt.data.list;
+    const groups = new Map(list(l.groups).map((g) => [g.id, g.name]));
+    const row = (e, group, parts) => ({ e, group, parts: parts.map(([weight, text]) => [weight, new Set(builtWords(text).map(builtStem))]) });
+    const rows = list(l.entries).map((e) => row(e, groups.get(e.group), [[8, e.name], [6, list(e.also).join(' ')], [4, `${e.what} ${groups.get(e.group)}`], [3, `${e.where} ${e.state || ''} ${e.note || ''}`], [2, e.how.join(' ')]]));
+    for (const e of list(l.removed)) rows.push(row({ ...e, gone: true }, 'removed', [[8, e.name], [6, list(e.also).join(' ')], [4, `${e.what} removed gone deleted`]]));
+    const same = new Map();
+    for (const set of list(l.words)) {
+      const stems = set.map(builtStem);
+      for (const w of stems) same.set(w, new Set([...(same.get(w) || []), ...stems]));
+    }
+    const all = new Set(rows.flatMap((r) => r.parts.flatMap(([, words]) => [...words])));
+    bt.index = { rows, same, all };
+    return bt.index;
+  }
+  function builtAsk(q) {
+    const { same, all } = builtIndex();
+    const words = builtWords(q);
+    const kept = words.filter((w, i) => !BUILT_SMALL.has(w) || (words.length === 1 && i === 0));
+    return kept.map((w) => {
+      const stem = builtStem(w);
+      const wants = new Map([[stem, 1]]);
+      if (w !== stem) wants.set(w, 1);
+      for (const s of same.get(stem) || []) if (!wants.has(s)) wants.set(s, 0.7);
+      if (stem.length >= 4 && ![...all].some((x) => x.startsWith(stem) || x.includes(stem))) {
+        const most = stem.length >= 8 ? 2 : 1;
+        for (const x of all) if (x.length >= 4 && builtNear(stem, x, most)) wants.set(x, 0.6);
+      }
+      return wants;
+    });
+  }
+  function builtHit(words, wants) {
+    let best = 0;
+    for (const [want, worth] of wants) {
+      if (words.has(want)) { best = Math.max(best, worth); continue; }
+      for (const x of words) {
+        if (x.startsWith(want) && want.length >= 2) best = Math.max(best, worth * 0.8);
+        else if (want.length >= 4 && x.includes(want)) best = Math.max(best, worth * 0.5);
+      }
+    }
+    return best;
+  }
+  function builtFind(q) {
+    const asked = builtAsk(q);
+    if (!asked.length) return { rows: [], merges: [], close: false };
+    const score = (parts) => {
+      let sum = 0, hit = 0, howOnly = false;
+      for (const wants of asked) {
+        const got = parts.map(([weight, words]) => weight * builtHit(words, wants));
+        const best = Math.max(...got);
+        if (best > 0) { hit += 1; sum += best + got.reduce((a, b) => a + b, 0) / 10; }
+        if (best > 0 && parts.length === 5 && got[4] === best) howOnly = true;
+      }
+      return { sum, hit, howOnly };
+    };
+    const rows = builtIndex().rows.map((r) => ({ ...r, ...score(r.parts) })).filter((r) => r.hit);
+    const merges = bt.data.merges.filter((m) => score([[1, new Set(builtWords(m.title).map(builtStem))]]).hit === asked.length);
+    const whole = rows.filter((r) => r.hit === asked.length);
+    const close = !whole.length && !merges.length;
+    const most = Math.max(0, ...rows.map((r) => r.hit));
+    const out = close ? rows.filter((r) => r.hit === most) : whole;
+    out.sort((a, b) => b.sum - a.sum || a.e.name.localeCompare(b.e.name));
+    return { rows: out, merges, close };
+  }
+
+  const builtDay = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(iso.startsWith(String(new Date().getFullYear())) ? {} : { year: 'numeric' }) }).toLowerCase();
+  function builtOut(href, text) {
+    const a = el('a', null, text);
+    a.href = href;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer nofollow';
+    return a;
+  }
+  function builtRow(e, group, open) {
+    const row = el('article', 'bte');
+    row.dataset.id = e.id;
+    const left = el('div');
+    left.append(el('h3', null, e.name));
+    const when = el('div', 'btdate');
+    const day = `${e.gone ? 'removed ' : ''}${builtDay(e.date)}`;
+    when.append(e.pr ? builtOut(`${REPO}/pull/${e.pr}`, day) : day);
+    if (group) when.append(` · ${group}`);
+    left.append(when);
+    if (e.state) left.append(el('span', 'btstate', e.state));
+    const mid = el('div');
+    mid.append(el('p', null, e.what));
+    if (e.where) {
+      const where = el('p', 'btwhere');
+      where.append(el('b', null, 'where: '), e.link ? builtOut(e.link, e.where) : e.where);
+      mid.append(where);
+    }
+    if (e.note) mid.append(el('p', 'btnote', e.note));
+    row.append(left, mid);
+    if (e.how) {
+      const how = el('div', 'bthow');
+      how.id = `how-${e.id}`;
+      how.append(...e.how.map((t) => el('p', null, t)));
+      mid.append(how);
+      const b = button('btn bthb', 'how it works', () => {
+        const on = how.hidden;
+        how.hidden = !on;
+        b.setAttribute('aria-expanded', String(on));
+        if (on) { bt.open.add(e.id); bt.last = e.id; } else bt.open.delete(e.id);
+        writeHash();
+      });
+      b.setAttribute('aria-controls', how.id);
+      how.hidden = !(open || bt.open.has(e.id));
+      b.setAttribute('aria-expanded', String(!how.hidden));
+      row.append(b);
+    }
+    return row;
+  }
+  function builtMerge(m) {
+    const li = el('li');
+    const p = el('p');
+    const at = m.title.indexOf(': ');
+    if (at > 0 && at < 40) p.append(el('b', null, `${m.title.slice(0, at)}: `), m.title.slice(at + 2));
+    else p.append(m.title);
+    li.append(p, builtOut(`${REPO}/pull/${m.pr}`, `#${m.pr}`));
+    return li;
+  }
+  function builtLately() {
+    const sec = el('section', 'btsec');
+    sec.dataset.group = 'lately';
+    const h = el('h2', null, 'changed lately');
+    if (bt.data.mergesAt) h.append(el('span', null, `read ${roughAgo(bt.data.mergesAt, srvNow())}`));
+    sec.append(h);
+    const days = new Map();
+    for (const m of bt.data.merges) {
+      const day = new Date(m.at).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }).toLowerCase();
+      if (!days.has(day)) days.set(day, []);
+      days.get(day).push(m);
+    }
+    if (!days.size) sec.append(el('p', 'btnone', bt.data.mergesAt ? 'nothing merged lately' : 'no merge data yet'));
+    let first = true;
+    for (const [day, all] of days) {
+      const seen = all.filter((m) => !BUILT_INNER.test(m.title)), inner = all.filter((m) => BUILT_INNER.test(m.title));
+      const box = el('div', 'btday');
+      const head = el('h3', null, day);
+      head.append(el('span', null, `${seen.length} on the site, ${inner.length} behind the scenes`));
+      const ul = el('ul');
+      const some = first ? BUILT_DAY_SHOWS : 0;
+      const whole = bt.days.has(day), deep = bt.inner.has(day);
+      ul.append(...(whole ? seen : seen.slice(0, some)).map(builtMerge), ...(deep ? inner : []).map(builtMerge));
+      const more = el('div', 'btmore');
+      const flip = (set, on, what, off, name) => {
+        const b = button('btn', on ? off : what, () => { if (on) set.delete(day); else set.add(day); renderBuilt(true); });
+        b.dataset.more = `${name} ${day}`;
+        b.setAttribute('aria-expanded', String(on));
+        more.append(b);
+      };
+      if (seen.length > some) flip(bt.days, whole, `show all ${seen.length}`, some ? `show newest ${some}` : 'hide', 'seen');
+      if (inner.length) flip(bt.inner, deep, `show ${inner.length} behind the scenes`, 'hide behind the scenes', 'inner');
+      box.append(head, ul, more);
+      sec.append(box);
+      first = false;
+    }
+    return sec;
+  }
+  function builtSection(id, name, n, rows) {
+    const sec = el('section', 'btsec');
+    sec.dataset.group = id;
+    const h = el('h2', null, name);
+    h.append(el('span', null, String(n)));
+    sec.append(h, ...rows);
+    return sec;
+  }
+  function builtResults() {
+    const { rows, merges, close } = builtFind(bt.q);
+    const out = [];
+    const sec = builtSection('found', close && rows.length ? 'closest matches' : 'matches', rows.length, rows.map((r) => builtRow(r.e, r.group, r.howOnly)));
+    if (!rows.length) sec.append(el('p', 'btnone', 'nothing matches'));
+    out.push(sec);
+    if (merges.length) {
+      const m = builtSection('found-merges', 'changed lately', merges.length, []);
+      const ul = el('ul');
+      ul.append(...merges.slice(0, 30).map(builtMerge));
+      const box = el('div', 'btday');
+      box.append(ul);
+      m.append(box);
+      out.push(m);
+    }
+    return out;
+  }
+  function builtShell() {
+    const s = {};
+    s.sec = el('section', 'grow dpsec built');
+    s.sec.id = 'built';
+    const head = el('div', 'bthead');
+    s.checked = el('span', 'btchk');
+    s.q = el('input', 'tq');
+    s.q.id = 'built-q';
+    s.q.type = 'search';
+    s.q.placeholder = 'search';
+    s.q.spellcheck = false;
+    s.q.autocomplete = 'off';
+    s.q.value = bt.q;
+    s.q.setAttribute('aria-label', 'search everything built');
+    s.q.addEventListener('input', () => { bt.q = s.q.value; writeHash(); renderBuilt(true); s.pane.scrollTop = 0; });
+    s.q.addEventListener('keydown', (e) => { if (e.key === 'Escape' && s.q.value) { e.preventDefault(); s.q.value = ''; s.q.dispatchEvent(new Event('input')); } });
+    head.append(el('h1', null, "what's built"), s.checked, s.q);
+    const body = el('div', 'btbody grow');
+    s.nav = el('nav', 'btnav');
+    s.nav.setAttribute('aria-label', 'groups');
+    s.pane = el('div', 'pane btpane');
+    s.pane.dataset.scroll = 'built';
+    s.pane.addEventListener('scroll', builtMark, { passive: true });
+    body.append(s.nav, s.pane);
+    s.sec.append(head, body);
+    return s;
+  }
+  function builtMark() {
+    const s = bt.shell;
+    if (!s || !s.pane.isConnected) return;
+    const top = s.pane.getBoundingClientRect().top;
+    let now = '';
+    if (!bt.q.trim()) for (const sec of s.pane.children) if (sec.getBoundingClientRect().top - top <= 40) now = sec.dataset.group;
+    if (!bt.q.trim() && s.pane.scrollTop + s.pane.clientHeight >= s.pane.scrollHeight - 2 && s.pane.scrollTop > 0 && s.pick) now = s.pick;
+    if (s.now === now) return;
+    s.now = now;
+    for (const b of s.nav.children) {
+      const on = b.dataset.group === now;
+      b.classList.toggle('on', on);
+      if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+      if (on && s.nav.scrollWidth > s.nav.clientWidth) s.nav.scrollLeft = b.offsetLeft - s.nav.offsetLeft - 8;
+    }
+  }
+  function builtJump(id) {
+    const s = bt.shell;
+    if (bt.q) { bt.q = ''; s.q.value = ''; writeHash(); renderBuilt(true); }
+    const to = [...s.pane.children].find((x) => x.dataset.group === id);
+    s.pick = id;
+    if (to) s.pane.scrollTop += to.getBoundingClientRect().top - s.pane.getBoundingClientRect().top;
+    builtMark();
+  }
+  function builtGoTo() {
+    if (!bt.goto || !bt.data || !bt.shell) return;
+    const to = bt.shell.pane.querySelector(`.bte[data-id="${CSS.escape(bt.goto)}"]`);
+    bt.last = bt.goto;
+    bt.goto = '';
+    if (!to) return;
+    to.classList.add('lit');
+    requestAnimationFrame(() => { bt.shell.pane.scrollTop += to.getBoundingClientRect().top - bt.shell.pane.getBoundingClientRect().top - 8; });
+  }
+  function renderBuilt(force) {
+    const s = bt.shell;
+    const d = bt.data;
+    if (s.q !== document.activeElement && s.q.value !== bt.q) s.q.value = bt.q;
+    if (!d) {
+      const line = bt.error || 'loading';
+      if (s.pane.textContent !== line) s.pane.replaceChildren(el('p', 'btnone', line));
+      return;
+    }
+    const sig = JSON.stringify([d.mark, d.mergesAt, d.after, d.merges.length, bt.q, new Date().getDate()]);
+    if (!force && bt.drawn === sig) return;
+    bt.drawn = sig;
+    const l = d.list;
+    s.checked.textContent = `checked against ${l.checked.version}${d.after === null ? '' : ` · ${d.after}${d.more ? '+' : ''} merge${d.after === 1 ? '' : 's'} since`}`;
+    if (s.navOf !== d.mark) {
+      s.navOf = d.mark;
+      const item = (id, name, n) => {
+        const b = button(null, name, () => builtJump(id));
+        b.dataset.group = id;
+        if (n !== null) b.append(el('span', null, String(n)));
+        return b;
+      };
+      s.nav.replaceChildren(item('lately', 'changed lately', null), ...l.groups.map((g) => item(g.id, g.name, l.entries.filter((e) => e.group === g.id).length)), item('removed', 'removed', l.removed.length));
+      s.now = undefined;
+    }
+    const held = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.more : '';
+    const top = s.pane.scrollTop;
+    if (bt.q.trim()) s.pane.replaceChildren(...builtResults());
+    else {
+      s.pane.replaceChildren(
+        builtLately(),
+        ...l.groups.map((g) => {
+          const rows = l.entries.filter((e) => e.group === g.id);
+          return builtSection(g.id, g.name, rows.length, rows.map((e) => builtRow(e, '', false)));
+        }),
+        builtSection('removed', 'removed', l.removed.length, l.removed.map((e) => builtRow({ ...e, gone: true }, '', false))),
+      );
+    }
+    s.pane.scrollTop = top;
+    if (held) { const b = [...s.pane.querySelectorAll('[data-more]')].find((x) => x.dataset.more === held); if (b) b.focus({ preventScroll: true }); }
+    builtMark();
+  }
+  function builtTab() {
+    if (!bt.shell) bt.shell = builtShell();
+    renderBuilt(false);
+    return bt.shell.sec;
+  }
+
   function renderNav(shown) {
     renderSite(shown);
     renderPicker(shown);
-    $ranges.hidden = (sel.tab === 'containers' && sel.cview !== 'table') || sel.tab === 'deploys' || sel.tab === 'mod' || sel.tab === 'settings';
+    $ranges.hidden = (sel.tab === 'containers' && sel.cview !== 'table') || sel.tab === 'deploys' || sel.tab === 'built' || sel.tab === 'mod' || sel.tab === 'settings';
     if ($ranges.dataset.sig !== sel.range) {
       $ranges.dataset.sig = sel.range;
       $ranges.replaceChildren(...Object.keys(RANGES).map((r) => {
@@ -7908,6 +8301,9 @@
     }
     if (sel.tab === 'mod') {
       mount([guard('mod', () => modTab())]);
+    } else if (sel.tab === 'built') {
+      mount([guard("what's built", () => builtTab())]);
+      builtGoTo();
     } else if (sel.tab === 'deploys') {
       mount([guard('deploys', () => deploysTab())]);
     } else if (sel.tab === 'settings') {
@@ -8185,6 +8581,7 @@
       else for (const b of boxesShown()) jobs.push(loadSeries(b, force));
     }
     if (sel.tab === 'deploys') jobs.push(loadDeploys(force), loadMachines(force));
+    if (sel.tab === 'built') jobs.push(loadBuilt());
     if (sel.tab === 'settings') jobs.push(loadSettings(force));
     if (sel.tab === 'mod') jobs.push(loadMod(force));
     const v = views[sel.tab];

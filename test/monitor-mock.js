@@ -119,6 +119,7 @@ const TABS = [
   ['endpoints', '#tab=endpoints', 'table.eps tr.ep', /^\/api\/monitor\/timings$/],
   ['calls', '#tab=calls', 'table.eps tr.ep', /^\/api\/monitor\/timings$/],
   ['deploys', '#tab=deploys', 'table.dps tr.pick', /^\/api\/monitor\/deploys$/],
+  ['built', '#tab=built', '.bte', /^\/api\/monitor$/],
   ['mod', '#tab=mod', '#mod-allow tbody tr', /^\/api\/monitor\/mod$/],
   ['settings', '#tab=settings', '.setcard', /^\/api\/monitor\/slots$/],
 ];
@@ -624,7 +625,7 @@ async function toolbarHolds(browser) {
       const h = await page.evaluate(() => document.querySelector('header.top').getBoundingClientRect().height);
       expect(h === 40, `${me}: the header is ${h}px at 1280`);
       if (slow === '/api/monitor/me') {
-        const views = [['host', '#views button[data-id="host"]'], ['containers', '#views button[data-id="containers"]'], ['table', 'button[aria-pressed]:has-text("table and graphs")'], ['arch', 'button[aria-pressed]:has-text("live graph")'], ['map', 'button[aria-pressed]:has-text("architecture")'], ['endpoints', '#views button[data-id="endpoints"]'], ['calls', '#views button[data-id="calls"]'], ['deploys', '#views button[data-id="deploys"]'], ['mod', '#views button[data-id="mod"]'], ['settings', '#views button[data-id="settings"]'], ['host again', '#views button[data-id="host"]']];
+        const views = [['host', '#views button[data-id="host"]'], ['containers', '#views button[data-id="containers"]'], ['table', 'button[aria-pressed]:has-text("table and graphs")'], ['arch', 'button[aria-pressed]:has-text("live graph")'], ['map', 'button[aria-pressed]:has-text("architecture")'], ['endpoints', '#views button[data-id="endpoints"]'], ['calls', '#views button[data-id="calls"]'], ['deploys', '#views button[data-id="deploys"]'], ['built', '#views button[data-id="built"]'], ['mod', '#views button[data-id="mod"]'], ['settings', '#views button[data-id="settings"]'], ['host again', '#views button[data-id="host"]']];
         const xs = [];
         for (const [name, sel] of views) {
           await page.click(sel);
@@ -651,7 +652,7 @@ async function toolbarHolds(browser) {
   const phone = [];
   try {
     await page.waitForSelector('.side', { timeout: 20000 });
-    for (const t of ['host', 'containers', 'endpoints', 'calls', 'deploys', 'mod', 'settings']) {
+    for (const t of ['host', 'containers', 'endpoints', 'calls', 'deploys', 'built', 'mod', 'settings']) {
       await page.evaluate((id) => document.querySelector(`#views button[data-id="${id}"]`).click(), t);
       await frames(page, 3);
       phone.push(`${t} ${Math.round(await page.evaluate(() => document.querySelector('header.top').getBoundingClientRect().height))}`);
@@ -1312,6 +1313,7 @@ const VIEWS = [
   ['endpoints', '#tab=endpoints', 'table.eps tr.ep'],
   ['calls', '#tab=calls', 'table.eps tr.ep'],
   ['deploys', '#tab=deploys', 'table.dps tr.pick'],
+  ['built', '#tab=built', '.bte'],
   ['mod', '#tab=mod', '#mod-allow tbody tr'],
   ['settings', '#tab=settings', '.setcard'],
 ];
@@ -1517,7 +1519,7 @@ async function copyIsShortAndLowercase(browser) {
   FAKE.reset({ me: 'readonly' });
   const got = await eachView(browser, (page) => page.evaluate(() => {
     const out = [];
-    const skip = (e) => !!e.closest('td, pre, .mono, svg, .evlist, .dr-name, .spick-subj, .fmsg, .hout, .np-head .name, .name, .mname, .fn, #mod-summary b + span, .notices .no, .tnotes, .ksum, .s-rel, .s-meta, .s-foot, .kv span, .desc, .afnote, .spick-sub, .mapc, .mapv > .side p, .mapv > .side .links');
+    const skip = (e) => !!e.closest('td, pre, .mono, svg, .evlist, .dr-name, .spick-subj, .fmsg, .hout, .np-head .name, .name, .mname, .fn, #mod-summary b + span, .notices .no, .tnotes, .ksum, .s-rel, .s-meta, .s-foot, .kv span, .desc, .afnote, .spick-sub, .mapc, .mapv > .side p, .mapv > .side .links, .bte, .btday li');
     const walk = document.createTreeWalker(document.getElementById('app'), NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       const p = n.parentElement;
@@ -1555,7 +1557,7 @@ async function copyIsShortAndLowercase(browser) {
   return `every fixed string on ${got.length} views is 8 words or fewer and lowercase`;
 }
 
-const BOX_GROUPS = '.views, .mtiles, .dpside, .tl, .seg, .fmenu, .links, .card, th, .azoom, .scard-wrap, .spick, .setopts, .setnav, .agrp';
+const BOX_GROUPS = '.views, .btnav, .mtiles, .dpside, .tl, .seg, .fmenu, .links, .card, th, .azoom, .scard-wrap, .spick, .setopts, .setnav, .agrp';
 async function buttonsAreBoxed(browser) {
   FAKE.reset({ me: 'readonly' });
   const got = await eachView(browser, (page, name) => page.evaluate(([groups, view]) => {
@@ -1659,7 +1661,7 @@ async function reviewAsksHold(browser) {
       await page.waitForSelector('.side', { timeout: 20000 });
       await page.waitForFunction(() => !document.querySelector('header.top.wait'), null, { timeout: 5000 });
       const hs = [];
-      for (const t of ['host', 'containers', 'endpoints', 'calls', 'deploys', 'mod', 'settings']) {
+      for (const t of ['host', 'containers', 'endpoints', 'calls', 'deploys', 'built', 'mod', 'settings']) {
         await page.evaluate((id) => document.querySelector(`#views button[data-id="${id}"]`).click(), t);
         await frames(page, 3);
         hs.push(Math.round(await page.evaluate(() => document.querySelector('header.top').getBoundingClientRect().height)));
@@ -1964,6 +1966,8 @@ const TOUCH_STATES = [
   ['builds choice', '#tab=deploys&sub=builds', '#dp-builds .bdep:not(:disabled)', async (p) => { await p.waitForTimeout(600); const tap = () => p.evaluate(() => document.querySelector('#dp-builds tr[data-build="bbbbbbb"] .bdep').click()); await tap(); await p.waitForSelector('.bchoice:popover-open'); }, 'github', (d) => ({ ...d, log: { ...d.log, deploys: d.log.deploys.slice(0, 2), count: 2 } })],
   ['builds table', '#tab=deploys&sub=builds', '#dp-builds .bdep', null],
   ['note', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('note-text').textContent = 'alpha is already on v699'; document.getElementById('note').showModal(); }); }],
+  ['built', '#tab=built', '.bte', null],
+  ['built found', '#tab=built&q=picture', '.bte', async (p) => { await p.click('.bte .bthb'); }],
   ['mod', '#tab=mod', '#mod-allow tbody tr', null],
   ['settings', '#tab=settings', '.setcard', null],
   ['deploys', '#tab=deploys', '.scard[data-slot="alpha"]', null],
@@ -4002,7 +4006,109 @@ async function mapFits(browser) {
   return notes.join('; ');
 }
 
+const BUILT_LIST = (whole) => ({
+  ...whole,
+  entries: [
+    { id: 'pl-video', group: whole.groups[0].id, name: 'videos in posts', what: 'Put a clip on a thread.', where: 'any board, the new thread button', link: 'https://nodentity.xyz/', date: '2026-12-10', pr: 11, how: ['Up to 25 MB.', 'It is made smaller first.'], also: ['movie'] },
+    { id: 'pl-face', group: whole.groups[0].id, name: 'your pfp', what: 'The picture beside your name.', where: 'settings, the profile tab', date: '2026-12-11', pr: 12, how: ['Drag to crop it.', 'Everyone sees the new one at once.'], also: ['avatar'] },
+    { id: 'pl-call', group: whole.groups[1].id, name: 'calls with a friend', what: 'Talk to one person.', where: 'a DM, the phone button', date: '2026-12-12', how: ['It rings for a while.', 'Nobody else can join.'], also: [], state: 'half built', note: 'There is no camera yet.' },
+    ...whole.groups.slice(2).map((g, k) => ({ id: `pl-${k}`, group: g.id, name: `filler ${k}`, what: 'Nothing of note.', where: 'nowhere', date: '2026-12-01', how: ['One.', 'Two.'], also: [] })),
+  ],
+  removed: [{ id: 'pl-old', name: 'trending line', what: 'A row of busy groups.', date: '2026-12-24', pr: 13, also: [] }],
+  words: [['picture', 'image', 'photo']],
+});
+const builtNames = (page) => page.$$eval('#built .bte', (xs) => xs.map((x) => x.dataset.id));
+
+async function builtSearch(browser) {
+  FAKE.setBuilt(BUILT_LIST);
+  const { context, page, errors } = await open(browser, '#tab=built');
+  try {
+    await page.waitForSelector('#built .bte', { timeout: 20000 });
+    const said = await page.textContent('#built .btchk');
+    expect(/^checked against v\d+ · 12 merges since$/.test(said), `the title says "${said}"`);
+    const all = await builtNames(page);
+    const first = await page.$eval('#built .btpane > :first-child', (x) => x.dataset.group);
+    expect(first === 'lately' && all.at(-1) === 'pl-old', `the order is ${first} … ${all.at(-1)}`);
+    for (const [ask, want] of [['VIDEO', 'pl-video'], ['how big can a movie be', 'pl-video'], ['25 mb', 'pl-video'], ['profile photo', 'pl-face'], ['cropping', 'pl-face'], ['avatr', 'pl-face'], ['calling a friend', 'pl-call'], ['half built', 'pl-call'], ['camera', 'pl-call'], ['trending', 'pl-old'], ['removed', 'pl-old']]) {
+      await page.fill('#built-q', ask);
+      const got = await builtNames(page);
+      expect(got[0] === want, `"${ask}" found ${got.join(', ') || 'nothing'}`);
+      expect(got.length < all.length, `"${ask}" hid nothing`);
+    }
+    await page.fill('#built-q', '25 mb');
+    expect(await page.isVisible('#how-pl-video'), 'a match inside how it works stays closed');
+    await page.fill('#built-q', 'pl change 2000');
+    expect((await page.$$('#built [data-group="found-merges"] li')).length === 1, 'the search does not reach the merges');
+    await page.fill('#built-q', 'zzzz qqqq');
+    expect((await page.textContent('#built .btpane')).includes('nothing matches'), 'a search with no hit says nothing');
+    expect(page.url().includes('q=zzzz'), 'the search is not in the address');
+    await page.press('#built-q', 'Escape');
+    expect((await builtNames(page)).length === all.length && !page.url().includes('q='), 'escape does not bring the list back');
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `${all.length} lines, loose words, typos and other words find theirs`;
+  } finally {
+    await context.close();
+  }
+}
+
+async function builtOpensAndHolds(browser) {
+  FAKE.setBuilt(BUILT_LIST);
+  const { context, page, errors } = await open(browser, '#tab=built&row=pl-call');
+  try {
+    await page.waitForSelector('#built .bte.lit', { timeout: 20000 });
+    expect(await page.isVisible('#how-pl-call'), 'an address with a row leaves it closed');
+    expect((await page.textContent('.bte[data-id="pl-call"]')).includes('There is no camera yet.'), 'a half built thing does not say so');
+    expect(await page.isHidden('#how-pl-face'), 'another row is open');
+    await page.click('.bte[data-id="pl-face"] .bthb');
+    expect(await page.isVisible('#how-pl-face') && page.url().includes('row=pl-face'), 'how it works did not open');
+    await help(page);
+    await watch(page, 'built', '#built', SUB);
+    await polls(page, '/api/monitor', 2);
+    const got = await read(page, 'built');
+    expect(!got.n, `the list was drawn again on a poll: ${got.what.join(', ')}`);
+    await page.click('.bte[data-id="pl-face"] .bthb');
+    expect(await page.isHidden('#how-pl-face'), 'how it works did not close');
+    const lately = await page.$eval('#built .btpane [data-group="lately"]', (x) => ({ rows: x.querySelector('.btday').querySelectorAll('li').length, text: x.textContent }));
+    expect(lately.rows > 0 && !/nodes: pl change|tests: pl change/.test(lately.text), 'work behind the scenes is in the open list');
+    await page.click('#built [data-more^="inner"]');
+    expect(/nodes: pl change|tests: pl change/.test(await page.textContent('#built .btpane [data-group="lately"]')), 'work behind the scenes cannot be shown');
+    await page.click('#built .btnav button[data-group="removed"]');
+    expect(await page.$eval('#built .btnav button.on', (b) => b.dataset.group) === 'removed', 'a press on a group does not mark it');
+    const links = await page.$$eval('#built a', (as) => [...new Set(as.map((a) => `${a.target} ${a.rel}`))]);
+    expect(links.length === 1 && links[0] === '_blank noopener noreferrer nofollow', `links: ${links.join(' / ')}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'a row opens from its address and by a press, polls leave the list alone, groups jump';
+  } finally {
+    await context.close();
+  }
+}
+
+async function builtFits(browser) {
+  const out = [];
+  for (const [width, height] of [[1280, 800], [768, 900], [390, 844], [320, 640]]) {
+    const { context, page, errors } = await open(browser, '#tab=built', { viewport: { width, height } });
+    try {
+      await page.waitForSelector('#built .bte', { timeout: 20000 });
+      await page.evaluate(() => { for (const h of document.querySelectorAll('.bthow')) h.hidden = false; });
+      const wide = await page.evaluate(() => {
+        const pane = document.querySelector('#built .btpane');
+        const edge = pane.getBoundingClientRect().right + 1;
+        return { page: document.documentElement.scrollWidth - innerWidth, pane: pane.scrollWidth - pane.clientWidth, out: [...pane.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > edge).length, head: document.querySelector('header.top').getBoundingClientRect().height };
+      });
+      expect(wide.page <= 0 && wide.pane <= 0 && !wide.out, `${width}px: ${JSON.stringify(wide)}`);
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+      out.push(`${width}px`);
+    } finally {
+      await context.close();
+    }
+  }
+  return `the real list fits at ${out.join(', ')}`;
+}
+
 const NEW = [
+  { name: 'builtSearch', fn: builtSearch },
+  { name: 'builtOpensAndHolds', fn: builtOpensAndHolds },
+  { name: 'builtFits', fn: builtFits },
   { name: 'hostHoldsStill', fn: hostHoldsStill },
   { name: 'errorRowsByKeyboard', fn: errorRowsByKeyboard },
   { name: 'statusSlotHolds', fn: statusSlotHolds },

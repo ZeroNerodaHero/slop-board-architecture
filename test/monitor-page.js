@@ -101,7 +101,7 @@ async function pageSurvivesOddAnswers(browser, MON) {
     const row = (await page.textContent('table.eps tr.ep')) || '';
     expect(/no-spark-no-percentiles/.test(row), `the odd row is not in the table: "${row}"`);
     const tabs = await page.$$eval('#views button', (bs) => bs.map((b) => b.textContent));
-    expect(tabs.join('|') === 'host|containers|endpoints|calls|deploys|mod|settings', `the tabs read ${tabs.join(', ')}`);
+    expect(tabs.join('|') === "host|containers|endpoints|calls|deploys|what's built|mod|settings", `the tabs read ${tabs.join(', ')}`);
     await page.click('#views button[data-id="calls"]');
     await page.waitForSelector('table.eps tr.ep', { timeout: 10000 });
     await page.click('#views button[data-id="containers"]');

@@ -43,6 +43,8 @@ function startFake(opts = {}) {
     f.rescans = 0;
     f.editDeploys = null;
     f.editSlots = null;
+    f.editBuilt = null;
+    f.builtAfter = 12;
     f.tagged = false;
     f.versionsError = '';
     f.moreVersions = !!o.moreVersions;
@@ -283,6 +285,15 @@ function startFake(opts = {}) {
     return f.editDeploys ? f.editDeploys(out) : out;
   }
 
+  const BUILT_MARK = 'pl-mark';
+  function built(q) {
+    const { titles, ...whole } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'api', 'src', 'monitor-built.json'), 'utf8'));
+    void titles;
+    const areas = ['boards', 'tests', 'about editor', 'chat', 'nodes', 'phone'];
+    const merges = Array.from({ length: 60 }, (_, k) => ({ pr: 2000 - k, title: `${areas[k % areas.length]}: pl change number ${2000 - k}`, at: at(1800 * (k + 1)), version: k % 2 ? null : `v${1500 - k}` }));
+    return { mark: BUILT_MARK, merges, merges_at: at(90), after: f.builtAfter, after_more: false, ...(q.get('have') === BUILT_MARK ? {} : { list: f.editBuilt ? f.editBuilt(whole) : whole }) };
+  }
+
   function slots() {
     const out = baseSlots();
     return f.editSlots ? f.editSlots(out) : out;
@@ -343,6 +354,7 @@ function startFake(opts = {}) {
     if (p === '/api/monitor/timings/errors') return timingErrors(q.get('range') || '1h');
     if (p === '/api/monitor/deploys') return deploys();
     if (p === '/api/monitor/slots') return slots();
+    if (p === '/api/monitor/built') return built(q);
     if (p === '/api/monitor/me') return ME[f.me] || ME.github;
     if (p.startsWith('/api/monitor/mod')) return mod(p, q);
     return null;
@@ -432,6 +444,7 @@ function startFake(opts = {}) {
         setMe: (v) => { f.me = v; },
         rescan: () => { f.rescans += 1; },
         setDeploys: (fn) => { f.editDeploys = fn; },
+        setBuilt: (fn) => { f.editBuilt = fn; },
         setSlots: (fn) => { f.editSlots = fn; },
         at,
         oneMachine: (on) => { f.one = on; },
