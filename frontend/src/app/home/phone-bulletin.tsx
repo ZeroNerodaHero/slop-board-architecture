@@ -49,8 +49,8 @@ function Kick({ item, place }: { item: BulletinItem; place: StoryPlace }) {
       )}
       <span className={cn(FITS, "-ml-1 flex-1 justify-end before:h-3.5 before:w-0 before:content-['']")}>
         {!item.by && <GeneratedAvatar name={`no.${item.opNum}`} className="ml-1 h-3.5 w-3.5 border-0" />}
-        <span className="ml-1 flex min-w-0 max-w-max grow basis-[calc(6ch+4px)] gap-1">
-          <span className="truncate">{item.by ?? 'anon'}</span>
+        <span className="ml-1 flex min-w-0 max-w-max grow basis-[calc(6ch+4px)] justify-end gap-1">
+          <span className="max-w-[round(down,calc(100%_-_1ch_-_3.5px),1ch)] truncate">{item.by ?? 'anon'}</span>
           <span className="shrink-0">·</span>
         </span>
       </span>
