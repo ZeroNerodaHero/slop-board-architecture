@@ -19,7 +19,7 @@ await import('./alias.ts');
 
 interface Cell {
   children: string;
-  onClick: () => void;
+  onClick: (e: { currentTarget: { focus: () => void } }) => void;
   'aria-expanded': boolean;
 }
 const cells: Cell[] = [];
@@ -47,7 +47,9 @@ test('signed out, a tap on the header cell opens the account page and no log in 
   assert.equal(cells.length, 1);
   assert.equal(cells[0]?.children, 'log in');
   assert.equal(cells[0]?.['aria-expanded'], false);
-  cells[0]?.onClick();
+  let focused = 0;
+  cells[0]?.onClick({ currentTarget: { focus: () => (focused += 1) } });
+  assert.equal(focused, 1);
   assert.equal(store.get(friendsOpenAtom), true);
   assert.equal(store.get(authDialogAtom), null);
 });
@@ -64,7 +66,7 @@ test('no line is drawn beside the picture or the log in button', () => {
   for (const me of ['ann', null, undefined]) {
     store.set(meAtom, me);
     const cell = /<div id="phone-you" class="([^"]*)"/.exec(draw())?.[1] ?? '';
-    assert.match(cell, /\bw-14\b/);
+    assert.match(cell, /\bh-14 w-14\b/);
     assert.match(cell, /\bpl-px\b/);
     assert.doesNotMatch(cell, /border|divide/);
   }

@@ -75,7 +75,12 @@ const small = (page) =>
   page.evaluate(() =>
     [...document.querySelectorAll('main a, main button')]
       .filter((el) => el.getClientRects().length && !el.closest('.about-md'))
-      .map((el) => [el.id || el.textContent.trim().slice(0, 20), el.getBoundingClientRect().height, el.getBoundingClientRect().width])
+      .map((el) => {
+        const box = el.getBoundingClientRect();
+        const over = getComputedStyle(el, '::after');
+        const press = over.position === 'absolute' ? [parseFloat(over.height), parseFloat(over.width)] : [0, 0];
+        return [el.id || el.textContent.trim().slice(0, 20), Math.max(box.height, press[0]), Math.max(box.width, press[1])];
+      })
       .filter(([, height, width]) => height < 44 || width < 44)
   );
 

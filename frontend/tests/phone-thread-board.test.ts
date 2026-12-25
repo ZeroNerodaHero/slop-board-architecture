@@ -37,7 +37,7 @@ test('the phone back control names where it goes', () => {
 
 test('on a phone only the board bar has new thread', () => {
   const board = read('app/board/phone-board.tsx')
-  assert.match(board, /\{!archive && \(\s+<Button\s+id="board-new-thread"\s+variant="primary"/)
+  assert.match(board, /\{!archive && \(\s+<Tooltip content="new thread" hideOnPress>\s+<Button\s+id="board-new-thread"\s+variant="primary"\s+size="sm"\s+aria-label="new thread"/)
   assert.doesNotMatch(read('app/board/phone-thread.tsx'), /new thread|NewThreadDialog/)
   const stage = read('app/board/stage.tsx')
   assert.equal(stage.match(/<NewThreadDialog/g)?.length, 1)
@@ -55,12 +55,13 @@ test('a phone board and its threads share one header row: back and the board nam
   assert.match(bar, /id="phone-board-rule"/)
   const board = read('app/board/phone-board.tsx')
   assert.match(board, /titleId="board-title"\s+note=\{board \? threadCount\(board, archive\) : undefined\}/)
-  assert.match(board, /h-9 shrink-0 [^"]*after:-inset-y-\[5px\]/)
+  assert.match(board, /mx-1 size-9 shrink-0 [^"]*after:-inset-\[5px\]/)
   const thread = read('app/board/phone-thread.tsx')
   const head = thread.slice(thread.indexOf('export function PhoneThreadBar'), thread.indexOf('export function PhoneThreadHead'))
   assert.equal(head.match(/<PhoneBar /g)?.length, 1)
   assert.doesNotMatch(head, /Link/)
-  assert.match(head, /id="phone-thread-meta" className="shrink-0 /)
+  assert.doesNotMatch(thread, /phone-thread-meta|shortCount|views/)
+  assert.match(bar, /\{children\}\s+<PhoneYou \/>/)
 })
 
 test('a phone thread steps back only to its own board or archive', () => {

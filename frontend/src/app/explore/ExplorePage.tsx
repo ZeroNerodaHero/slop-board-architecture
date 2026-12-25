@@ -133,7 +133,7 @@ export function ExplorePage() {
     );
 
   return (
-    <PageFrame wide section="offline" titleId="groups-title" title="groups">
+    <PageFrame wide phoneYou section="offline" titleId="groups-title" title="groups">
       {!query.data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
       {featured && !q && <FeaturedGroup group={featured} />}
       <TextNotice id="groups-join-error" text={joinError} onClose={() => setJoinError('')} />

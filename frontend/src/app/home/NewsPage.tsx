@@ -20,7 +20,7 @@ export function NewsPage() {
   const now = useNow()
   const slot = newsSlot({ loading, failed, count: posts.length })
   return (
-    <PageFrame wide shell bleed title="site news" titleId="news-title">
+    <PageFrame wide shell bleed phoneYou title="site news" titleId="news-title">
       <div className={NEWS_PAGE}>
         {slot === 'loading' && (
           <Skeleton id="news-loading">

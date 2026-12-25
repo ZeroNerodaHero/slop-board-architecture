@@ -14,6 +14,7 @@ import { loadOptions, comesBack, useFirstLoad } from '@/infra/first-load'
 import { useTabTitle } from '@/infra/use-tab-title'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { PageFrame } from '@/shared-components/PageFrame'
+import { PhoneYou } from '@/shared-components/PhoneYou'
 import { Skeleton } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 
@@ -23,7 +24,7 @@ const BAR_ICON =
 
 function PhoneNewsBar() {
   return (
-    <div className="flex min-h-[calc(3.5rem-1px)] items-center gap-1 px-4 py-1.5">
+    <div className="flex h-14 items-center gap-1 pl-4">
       <Tooltip content="back">
         <Link id="phone-back" to="/news" aria-label="back to news" className={`-ml-2.5 ${BAR_ICON}`}>
           <RiArrowLeftLine aria-hidden size={22} />
@@ -37,6 +38,7 @@ function PhoneNewsBar() {
           <RiHome5Line aria-hidden size={22} />
         </Link>
       </Tooltip>
+      <PhoneYou />
     </div>
   )
 }
