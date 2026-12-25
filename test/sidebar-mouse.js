@@ -1,0 +1,215 @@
+const playwright = require('playwright');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 3);
+const NOW = Date.now();
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+const ann = { name: 'ann', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3, following: true };
+const billy = { id: '00000000-0000-0000-0000-000000000001', name: 'billy', renamed_at: null, has_password: true, held: [], oauth_verified: true };
+const about = { blocks: [], cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] } };
+const ANSWERS = {
+  '/api/users/billy': { name: 'billy', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 },
+  '/api/users/ann': ann,
+  '/api/users/billy/about-blocks': about,
+  '/api/users/ann/about-blocks': about,
+  '/api/me/board-filters': { words: [] },
+  '/api/notifications': { settings: {}, items: [] },
+  '/api/boards': { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW },
+  '/api/groups': [],
+  '/api/following': [{ ...ann, followed_at: '2026-12-02T00:00:00Z', mutual: true }],
+  '/api/dms': [],
+  '/api/news': { posts: [] }
+};
+const STRIP = [24, 400];
+const NUDGED = [27, 406];
+const AWAY = [700, 300];
+
+async function open(browser, { guest = false, touch = false }) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: touch, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(() => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+  });
+  await context.routeWebSocket(/.*/, (socket) => {
+    socket.onMessage((raw) => {
+      const { type, rev, topics = [] } = JSON.parse(raw);
+      if (type === 'hello') socket.send(JSON.stringify({ type: 'ready', v: 1, beat: 20000 }));
+      if (type === 'sub') socket.send(JSON.stringify({ type: 'subbed', rev, topics }));
+    });
+  });
+  const live = { me: guest ? null : billy };
+  const host = new URL(BASE).host;
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/login') live.me = billy;
+    const body = path === '/api/me' || path === '/api/login' ? live.me : ANSWERS[path];
+    return route.fulfill({ status: body || path === '/api/me' ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body ?? null) }).catch(() => undefined);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  await page.goto(`${BASE}/`, { waitUntil: 'load' });
+  await page.locator('#user-panel').waitFor();
+  await page.locator(guest ? '#login-link' : '#friends li[data-presence]').waitFor({ state: 'attached' });
+  await page.mouse.move(...AWAY);
+  await wait(300);
+  return { context, page };
+}
+
+const isOpen = (page) => page.evaluate(() => document.querySelector('#user-panel').dataset.open === 'true');
+
+async function opens(page, when) {
+  await page.waitForFunction(() => document.querySelector('#user-panel').dataset.open === 'true', null, { timeout: 2000 }).catch(() => {
+    throw new Error(`the sidebar stayed shut ${when}`);
+  });
+}
+
+async function shuts(page, when) {
+  await page.waitForFunction(() => document.querySelector('#user-panel').dataset.open === 'false', null, { timeout: 2000 }).catch(() => {
+    throw new Error(`the sidebar stayed open ${when}`);
+  });
+}
+
+async function under(page, button, dialog) {
+  await page.evaluate((s) => document.querySelector(s).click(), button);
+  await page.locator(dialog).waitFor();
+  await page.mouse.move(...AWAY);
+  await page.mouse.move(...STRIP);
+  await wait(400);
+  await shuts(page, 'under the window');
+}
+
+async function closed(page, dialog, engine) {
+  await page.waitForFunction((s) => !document.querySelector(s), dialog);
+  await wait(700);
+  if (engine === 'chromium') expect(!(await isOpen(page)), 'a mouse that did not move opened the sidebar');
+}
+
+async function moves(page) {
+  await page.mouse.move(...NUDGED);
+  await opens(page, 'while the mouse moved inside it');
+  await page.mouse.move(...AWAY);
+  await shuts(page, 'after the mouse left');
+}
+
+const SETTINGS = ['#settings', '#user-modal[open]'];
+const LOGIN = ['#login-link', '#auth-dialog[open]'];
+
+const CASES = {
+  'settings closed by escape': [
+    {},
+    async (page, engine) => {
+      await under(page, ...SETTINGS);
+      await page.keyboard.press('Escape');
+      await closed(page, SETTINGS[1], engine);
+      await moves(page);
+    }
+  ],
+  'login closed by escape': [
+    { guest: true },
+    async (page, engine) => {
+      await under(page, ...LOGIN);
+      await page.keyboard.press('Escape');
+      await closed(page, LOGIN[1], engine);
+      await moves(page);
+    }
+  ],
+  'login closed by logging in': [
+    { guest: true },
+    async (page, engine) => {
+      await under(page, ...LOGIN);
+      await page.fill('#auth-name', 'billy');
+      await page.fill('#auth-password', 'correct horse battery 9!');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.querySelector('#me')?.textContent === 'billy');
+      await closed(page, LOGIN[1], engine);
+      await moves(page);
+    }
+  ],
+  'escape inside the sidebar keeps it shut': [
+    {},
+    async (page) => {
+      await page.mouse.move(...STRIP);
+      await opens(page, 'under the mouse');
+      await page.locator('#friends-search').focus();
+      await page.keyboard.press('Escape');
+      await shuts(page, 'after escape');
+      await page.mouse.move(...NUDGED);
+      await wait(400);
+      expect(!(await isOpen(page)), 'the sidebar opened again after escape');
+      await page.mouse.move(...AWAY);
+      await page.mouse.move(...STRIP);
+      await opens(page, 'after the mouse came back');
+    }
+  ],
+  'a picked row keeps it shut': [
+    {},
+    async (page) => {
+      await page.mouse.move(...STRIP);
+      await opens(page, 'under the mouse');
+      await wait(300);
+      await page.click('#you');
+      await page.waitForURL((url) => url.pathname === '/profile/billy');
+      await shuts(page, 'after the press');
+      const box = await page.locator('#you').boundingBox();
+      await page.mouse.move(box.x + 6, box.y + 6);
+      await wait(400);
+      expect(!(await isOpen(page)), 'the sidebar opened again after the press');
+    }
+  ],
+  'a tap after a closed window does what it did': [
+    { touch: true },
+    async (page, engine) => {
+      await under(page, ...SETTINGS);
+      await page.keyboard.press('Escape');
+      await closed(page, SETTINGS[1], engine);
+      const before = await isOpen(page);
+      await page.touchscreen.tap(...NUDGED);
+      await wait(400);
+      expect((await isOpen(page)) === before, 'the tap changed the sidebar');
+    }
+  ],
+  'a first tap opens it': [
+    { touch: true },
+    async (page) => {
+      await page.touchscreen.tap(...STRIP);
+      await opens(page, 'after a tap');
+    }
+  ]
+};
+
+(async () => {
+  let failed = 0;
+  await Promise.all(
+    ENGINES.map(async (engine) => {
+      const browser = await playwright[engine].launch();
+      const jobs = Object.entries(CASES).filter(([name]) => ONLY.test(`${engine}: ${name}`));
+      await Promise.all(
+        Array.from({ length: LANES }, async () => {
+          for (let job = jobs.shift(); job; job = jobs.shift()) {
+            const [name, [how, run]] = job;
+            let context;
+            try {
+              const opened = await open(browser, how);
+              context = opened.context;
+              await run(opened.page, engine);
+              console.log(`PASS  ${engine}: ${name}`);
+            } catch (e) {
+              failed += 1;
+              console.log(`FAIL  ${engine}: ${name}: ${e.message.split('\n')[0]}`);
+            } finally {
+              await context?.close();
+            }
+          }
+        })
+      );
+      await browser.close();
+    })
+  );
+  console.log(failed ? `${failed} failed` : 'all passed');
+  process.exit(failed ? 1 : 0);
+})();

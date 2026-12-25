@@ -181,6 +181,11 @@ export function UserPanel() {
     }
     if (!friendsOpen) store.set(friendsOpenAtom, true);
   }
+  function enter() {
+    hovered.current = true;
+    parked.current = false;
+    stayOpen();
+  }
   function leaveSoon() {
     const active = document.activeElement;
     if (active && active !== panel.current && panel.current?.contains(active) && active.matches(':focus-visible')) return;
@@ -341,10 +346,10 @@ export function UserPanel() {
       aria-label="you"
       data-side={side}
       data-open={friendsOpen}
-      onMouseEnter={() => {
-        hovered.current = true;
-        parked.current = false;
-        stayOpen();
+      onMouseEnter={enter}
+      onPointerMove={(e) => {
+        if (hovered.current || e.pointerType !== 'mouse' || (e.movementX === 0 && e.movementY === 0)) return;
+        if (e.currentTarget.contains(e.target as Node)) enter();
       }}
       onMouseLeave={() => {
         hovered.current = false;
