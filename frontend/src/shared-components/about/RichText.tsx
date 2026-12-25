@@ -12,7 +12,7 @@ import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, typ
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED } from './HtmlView';
 import { useRoom } from './room';
-import { boxWords, deepSizes } from './size-boxes.ts';
+import { boxWords, deepSizes, wayOf } from './size-boxes.ts';
 import {
   atEdge,
   breakBefore,
@@ -492,7 +492,7 @@ export function RichText({
     half.current = null;
     el.innerHTML = html;
     if (cheap) drawCheaply(el, weightOf(html), room, true);
-    if (deep) boxWords(el);
+    if (deep) boxWords(el, wayOf(html));
     good.current = el.innerHTML;
   }, [md, kit, editable, room]);
 

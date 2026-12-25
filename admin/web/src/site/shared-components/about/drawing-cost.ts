@@ -5,7 +5,7 @@ import { mixes, turnReader } from './directions.ts';
 const PARTS = /<(\/?)([a-z0-9]+)([^>]*)>|[^<]+/gi;
 const SIGN = /&(?:lt|gt|quot|#39|amp);/g;
 const SIGNS: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&amp;': '&' };
-const SIZES: Record<string, number> = { xs: 0.75, sm: 0.875, lg: 1.25, xl: 1.5, '2xl': 2 };
+export const SIZES: Record<string, number> = { xs: 0.75, sm: 0.875, lg: 1.25, xl: 1.5, '2xl': 2 };
 export const LINES: Record<string, number> = { p: 1, li: 2, h2: 1, h3: 1, blockquote: 1, br: 0.7, ul: 1, ol: 1 };
 
 const GAP = /[\t\n\r\f \u00ad\u0f0b\u1361\u1680\u2000-\u2006\u2008-\u200b\u205f\u3000]/;
