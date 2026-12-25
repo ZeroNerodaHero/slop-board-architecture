@@ -339,6 +339,10 @@ export function AboutEditor({
           const refused = why.startsWith(NOT_PUBLISHED);
           setRefusal(refused ? why : '');
           setStatus(refused ? '' : why);
+        },
+        landed: (page) => {
+          published.current = page;
+          setRefusal('');
         }
       }),
     [desk, keepNotice]

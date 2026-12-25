@@ -209,9 +209,11 @@ const doc = (md: string) => ({
   followers: 1,
   socials: { layout: 'row', size: 'medium', links: [] }
 });
-type Ask = { what: string; sent: string | null; answer: (body: unknown, status?: number) => Promise<void> };
+type Ask = { what: string; sent: string | null; stamp: string; lose: () => Promise<void>; answer: (body: unknown, status?: number) => Promise<void> };
 let asks: Ask[] = [];
 let saves: string[] = [];
+let lastSave = '';
+let closed = 0;
 let line: Promise<void> | null = null;
 let refuse = false;
 let same: string | null = null;
@@ -229,13 +231,19 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     saves.push(sent.blocks[0]!.md!);
     await line;
     if (refuse) return Response.json({ error: 'down' }, { status: 500 });
+    lastSave = sent.stamp;
     return Response.json({ ...doc(sent.blocks[0]!.md!), changed: sent.blocks[0]!.md !== same || sent.blocks[0]!.file !== 0, cut: sent.blocks[0]!.md === 'long', version: sent.stamp });
   }
   const what = pathname.endsWith('/publish') ? 'publish' : pathname.endsWith('/draft') ? 'draft' : pathname.endsWith('/about-blocks') ? 'page' : null;
   if (what === null) return Response.json(pathname.endsWith('/presets') ? { slots: [null, null, null] } : {});
-  return new Promise<Response>((done) => {
+  return new Promise<Response>((done, fail) => {
     asks.push({
       what,
+      stamp: init?.body ? (JSON.parse(String(init.body)) as { stamp: string }).stamp : '',
+      lose: () => {
+        fail(new TypeError('Failed to fetch'));
+        return settle();
+      },
       sent: init?.body ? (JSON.parse(String(init.body)) as { blocks: AboutBlock[] }).blocks[0]!.md! : null,
       answer: (answer, status = 200) => {
         done(Response.json(answer, { status }));
@@ -292,6 +300,7 @@ const draftIs = () => asks[0]!.answer({ ...doc('mine'), changed: true, version: 
 beforeEach(() => {
   asks = [];
   saves = [];
+  closed = 0;
   limits = [];
   line = null;
   refuse = false;
@@ -338,7 +347,7 @@ const barred = (compact: boolean, cut: boolean) => {
   const frameNode = body.appendChild(new Node('main'));
   const root = createRoot(frameNode as unknown as Element);
   const slots = { start, end, note, compact } as unknown as { start: HTMLElement; end: HTMLElement; note: HTMLElement | null; compact: boolean };
-  flushSync(() => root.render(createElement(AboutBar.Provider, { value: slots }, createElement(AboutEditor, { name: 'ann', desk, meta: doc('old'), onClose: nothing }))));
+  flushSync(() => root.render(createElement(AboutBar.Provider, { value: slots }, createElement(AboutEditor, { name: 'ann', desk, meta: doc('old'), onClose: () => void (closed += 1) }))));
   quit = () => {
     flushSync(() => root.unmount());
     for (const one of [start, end, note, frameNode]) body.removeChild(one!);
@@ -682,6 +691,79 @@ for (const compact of [false, true]) {
     assert.equal(at('about-status-notice'), null);
   });
 }
+
+const LOST = 'not published: Failed to fetch';
+const next = async (what: string) => {
+  await until(() => asks.some((ask) => ask.what === what), `a look at the ${what}`);
+  const ask = asks.find((one) => one.what === what)!;
+  asks = asks.filter((one) => one !== ask);
+  return ask;
+};
+const lostPress = async (compact = false) => {
+  barred(compact, false);
+  await retyped('pressed');
+  const before = lastSave;
+  await press('about-done');
+  const sent = await next('publish');
+  await sent.lose();
+  return { stamp: sent.stamp, before };
+};
+const isPublic = (stamp: string) => ({ ...doc('pressed'), changed: false, version: stamp });
+
+for (const compact of [false, true]) {
+  const where = compact ? 'a phone' : 'a wide screen';
+
+  test(`${where}: a publish whose answer is lost and that is public ends like any other`, async () => {
+    const { stamp } = await lostPress(compact);
+    assert.doesNotMatch(spoken(), /not published/);
+    await (await next('draft')).answer(isPublic(stamp));
+    assert.deepEqual([closed, at('about-status-notice')], [1, null]);
+  });
+
+  test(`${where}: a publish that lands after the words takes them away`, async () => {
+    const { stamp, before } = await lostPress(compact);
+    await (await next('draft')).answer({ ...doc('pressed'), changed: true, version: lastSave || before });
+    assert.deepEqual([spoken(), at('about-status-notice') !== null, closed], [LOST, compact, 0]);
+    await (await next('draft')).answer({ ...doc('pressed'), changed: true, version: lastSave });
+    assert.equal(spoken(), LOST);
+    await (await next('draft')).lose();
+    assert.equal(spoken(), LOST);
+    await (await next('draft')).answer(isPublic(stamp));
+    assert.deepEqual([at('about-done')!.textContent, at('about-status-notice'), spoken(), closed], ['done', null, '', 0]);
+  });
+}
+
+for (const [live, says] of [['pressed', 'draft'], ['old', LOST]] as const)
+  test(`words saved after a lost answer: with '${live}' public the bar says ${says}`, async () => {
+    await lostPress();
+    await (await next('draft')).lose();
+    assert.equal(spoken(), LOST);
+    await retyped('later');
+    await (await next('draft')).answer({ ...doc('later'), changed: true, version: lastSave });
+    await (await next('page')).answer(doc(live));
+    assert.deepEqual([spoken(), at('about-done')!.textContent, publishes().length], [says, 'publish', 0]);
+    await new Promise((done) => setTimeout(done, 1500));
+    assert.equal(asks.length, 0, 'it asks no more once it knows');
+  });
+
+test('a publish answered with a refusal asks nothing and keeps the words', async () => {
+  barred(false, false);
+  await retyped('pressed');
+  await press('about-done');
+  await (await next('publish')).answer({ error: 'too many requests' }, 429);
+  await new Promise((done) => setTimeout(done, 1200));
+  assert.deepEqual([spoken(), asks.length], ['not published: too many requests', 0]);
+});
+
+test('the next press on publish ends the looks for the one before', async () => {
+  const { stamp } = await lostPress();
+  await (await next('draft')).lose();
+  const look = await next('draft');
+  await press('about-done');
+  await until(() => publishes().length === 1, 'the next publish');
+  await look.answer(isPublic(stamp));
+  assert.equal(at('about-done')!.textContent, 'publishing…');
+});
 
 test('after a log in a retry of a refused publish only saves', async () => {
   await refusedPress();

@@ -23,7 +23,7 @@ async function until(check, what) {
 }
 
 function server() {
-  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', refuses: false, why: 'down', between: null, who: { id: ID, name: 'ann' } };
+  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', refuses: false, why: 'down', between: null, answers: true, late: null, who: { id: ID, name: 'ann' } };
   api.now = () => Date.now() + api.shift;
   api.save = (md, version) => Object.assign(api, { md, version, at: api.now() });
   api.says = () => ({
@@ -69,9 +69,15 @@ function server() {
         api.published.pop();
         return json({ error: 'the draft changed since', code: 'draft_moved', version: api.version, age: api.now() - api.at, now: api.now() }, 409);
       }
-      api.live = api.published.at(-1);
-      api.save(api.live, req.postDataJSON().stamp);
-      return json({ ...api.says(), changed: false });
+      const page = api.published.at(-1);
+      const land = () => {
+        if (!over.includes(api.version)) return;
+        api.live = page;
+        api.save(page, stamp);
+      };
+      if (api.answers === 'late') api.late = land;
+      else if (api.answers !== 'never') land();
+      return api.answers === true ? json({ ...api.says(), changed: false }) : route.abort();
     }
     if (p === '/api/users/ann/about-blocks/draft') {
       const said = api.says();
@@ -615,6 +621,54 @@ const refusedReload = refusedPress(async ({ api, page, edit }) => {
   await wait(1500);
   same([api.published, api.live], [[], 'start'], 'published and public');
 });
+const unheardPress = (answers, after) => async (at) => {
+  const { api, open } = at;
+  const page = await open();
+  const says = () => page.evaluate(() => document.querySelector('#about-draft')?.textContent ?? '');
+  await type(page, ' mine');
+  await until(() => api.md === 'start mine', 'the words saved');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !history.state?.mobileSheet);
+  api.answers = answers;
+  await page.locator('#about-done').click();
+  await until(() => api.published.length === 1, 'the publish sent');
+  if (answers !== 'lost') await until(async () => (await says()).startsWith('not published: '), 'the words');
+  await after({ ...at, page, says });
+};
+const lostAnswer = unheardPress('lost', async ({ api, page }) => {
+  await closed(page);
+  same([api.published, api.live], [['start mine'], 'start mine'], 'published and public');
+});
+const landsLate = unheardPress('late', async ({ api, page, says, phone }) => {
+  await wait(600);
+  same([(await says()).startsWith('not published: '), await page.locator('#about-status-notice').count(), api.live], [true, phone ? 1 : 0, 'start'], 'the words, sheets and public');
+  api.late();
+  await until(async () => (await page.locator('#about-done').innerText()) === 'done', 'the button says done');
+  same([await says(), await page.locator('#about-status-notice').count(), api.published.length], ['', 0, 1], 'the words, sheets and publishes');
+});
+const landsLateThenWords = unheardPress('late', async ({ api, page, says }) => {
+  api.late();
+  await type(page, ' later');
+  await until(() => api.md === 'start mine later', 'the later words saved');
+  await until(async () => (await says()) === 'draft', 'the words are gone');
+  same([api.live, await page.locator('#about-done').innerText(), api.published.length], ['start mine', 'publish', 1], 'public, the button and publishes');
+});
+const neverLands = unheardPress('never', async ({ api, page, says, phone }) => {
+  const stays = async () => {
+    for (let i = 0; i < 15; i += 1) {
+      same([(await says()).startsWith('not published: '), await page.locator('#about-status-notice').count()], [true, phone ? 1 : 0], 'the words and sheets');
+      await wait(100);
+    }
+  };
+  await stays();
+  if (!phone) {
+    await type(page, ' later');
+    await until(() => api.md === 'start mine later', 'the later words saved');
+    await stays();
+  }
+  same([api.live, api.published.length], ['start', 1], 'public and publishes');
+});
 const staysWhole = async (page) => {
   const other = await page.context().newPage();
   await other.goto(`${BASE}/robots.txt`);
@@ -904,6 +958,10 @@ const CASES = {
   'a retry after a publish refused for another device publishes the page on the screen': refusedRetry,
   'a retry whose publish is refused again says why and can be pressed again': refusedTwice,
   'a reload drops the wish of a refused publish': refusedReload,
+  'a publish whose answer is lost and that is public closes the editor': lostAnswer,
+  'a publish that lands after not published takes the words away': landsLate,
+  'words typed after a publish that landed late are a draft and not published goes': Object.assign(landsLateThenWords, { views: ['computer'] }),
+  'not published stays while the page is really not public': neverLands,
   'a retry after a plain failed save does not publish': plainRetry,
   'a retry after a failed press on done does not publish': doneRetry,
   ...Object.fromEntries(Object.entries(DROPS).map(([name, run]) => [`${name} drops the wish of a failed press on publish`, failedPress(run)])),
