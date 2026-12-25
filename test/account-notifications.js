@@ -49,7 +49,7 @@ function answer(p) {
   if (p === '/api/explore') return { yours: [group], discover: [] };
   if (p === '/api/anon-requests') return { requests: [{ id: 'ask1', board: 'random', slug: 'hello', postId: 7, status: 'pending', incoming: true, from: { name: 'pal3', avatar: null, verified: true } }] };
   if (p === '/api/anon-requests/ask1/accept') return { name: 'pal3' };
-  if (p === '/api/notifications/read') return { ok: true };
+  if (p === '/api/notifications/read' || /^\/api\/groups\/\w+\/channels\/\w+\/read$/.test(p)) return { ok: true };
   if (p === '/api/notifications') return { settings: {}, items: NEWS };
   if (p === '/api/boards') return { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW };
   if (p === '/api/news') return { posts: [] };
@@ -309,6 +309,31 @@ async function pressChat(page) {
   await thread;
   await wait(150);
 }
+const word = (id, channel, text) => ({ id: `${id}-0`, from: 'pal1', channel, text, verified: true, groups: [], avatar: null, at: id, images: [] });
+const withGroups = () => {
+  const channels = [group.channels[0], { name: 'memes', about: '', home: false, can_delete: true, can_edit: true }];
+  const [club, den] = ['club', 'den'].map((name) => ({ ...room, name, slug: name, title: name, badge: name, channels }));
+  const items = [news(14, 'chat', 'pal1', { text: 'words', channel: 'club/general' }), news(12, 'chat', 'pal1', { text: 'a joke', channel: 'club/memes' })];
+  return {
+    '/api/notifications': { settings: {}, items },
+    '/api/explore': { yours: [club, den], discover: [] },
+    '/api/groups/club': club,
+    '/api/groups/den': den,
+    '/api/groups/club/messages': { general: [word(NOW - 60000, 'general', 'words in club')], memes: [word(NOW - 90000, 'memes', 'a joke')] },
+    '/api/groups/den/messages': { general: [word(NOW - 60000, 'general', 'words in den')], memes: [word(NOW - 60000, 'memes', 'a den joke')] },
+    '/api/groups/den/members': { members, next: null },
+    '/api/groups/den/emotes': { emotes: [], max: 50, manage: true }
+  };
+};
+const readsOf = (page) => {
+  const reads = [];
+  page.on('request', (request) => {
+    const at = new URL(request.url()).pathname.match(/^\/api\/groups\/(\w+)\/channels\/(\w+)\/read$/);
+    if (at && request.method() === 'PUT') reads.push(`${at[1]}/${at[2]}`);
+  });
+  return reads;
+};
+const groupUnread = (page, name) => page.evaluate((id) => Number(document.querySelector(id).ariaLabel.match(/(\d+) unread/)?.[1] ?? 0), `#sidebar-group-${name}`);
 const focused = (page) => page.evaluate(() => ({ id: document.activeElement.id, ring: document.activeElement.matches(':focus-visible') }));
 
 const CASES = {
@@ -716,6 +741,24 @@ const CASES = {
       same(await unread(page), ['0', 'dm'], `the unread numbers, ${way}`);
     }
   },
+  ...Object.fromEntries(
+    ['general', 'memes'].map((from) => [
+      `a group opened from #${from} of another one: the channel shown is marked read, the others stay unread`,
+      async (start) => {
+        const { page } = await start(`/groups/den${from === 'general' ? '' : `/${from}`}`, [], undefined, false, withGroups());
+        const reads = readsOf(page);
+        await page.getByText(from === 'general' ? 'words in den' : 'a den joke').first().waitFor();
+        await account(page);
+        same(await groupUnread(page, 'club'), 2, 'the unread number before');
+        await page.locator('#sidebar-group-club').tap();
+        await page.getByText('words in club').first().waitFor();
+        await wait(500);
+        same(reads, ['club/general'], 'the channels marked read');
+        await account(page);
+        same(await groupUnread(page, 'club'), 1, 'the unread number after');
+      }
+    ])
+  ),
   [`notifications and settings by turns ${TIMES} times, no step is left`]: async (start) => {
     const { page } = await start('/news');
     const steps = await page.evaluate(() => history.length);

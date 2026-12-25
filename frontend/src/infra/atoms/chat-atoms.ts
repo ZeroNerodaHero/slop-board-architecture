@@ -142,6 +142,12 @@ const latestPath = (name: string) => `/chat/${chatPath(name)}/before`;
 
 const EVERY_CHANNEL = '*';
 export const chatChannelAtom = atom('');
+export const chatShownAtom = atom('');
+
+export function chatShown(server: string): () => void {
+  store.set(chatShownAtom, server);
+  return () => store.set(chatShownAtom, '');
+}
 
 export const CHAT_TIER = { burst: 3, window: 10_000, words: '3 lines in 10 seconds' };
 
