@@ -1118,6 +1118,41 @@ const CASES = {
     same(await page.locator('#chat-loading, #friend-chat-older-failed').count(), 0, 'the skeletons and rows once loaded');
     same(asks.length, 1, 'the times the chat was asked for');
   },
+  ...Object.fromEntries(
+    ['bubbles', 'blocks', 'log'].map((style) => [
+      `the live message stays where it is once the older ones are there, in the ${style} style`,
+      async (start) => {
+        for (const size of [100, 125]) {
+          const styled = async (...how) => {
+            const got = await start(...how);
+            await got.page.evaluate(([style, size]) => {
+              localStorage.setItem('settings.chatStyle', JSON.stringify(style));
+              localStorage.setItem('settings.textSize', String(size));
+            }, [style, size]);
+            await got.page.reload();
+            await got.page.locator('#user-drawer-open').waitFor();
+            await wait(500);
+            return got;
+          };
+          const { page, answered } = await liveInSlowChat(styled, lines.map((line) => ({ ...line, at: NOW - 1000 })));
+          const place = () =>
+            page.evaluate(() => {
+              const log = document.querySelector('#friend-chat-log');
+              const words = document.createTreeWalker(log.querySelector('[data-id="100"]'), NodeFilter.SHOW_TEXT);
+              while (words.nextNode() && words.currentNode.data !== 'line 100');
+              const text = document.createRange();
+              text.selectNodeContents(words.currentNode);
+              return { style: log.dataset.style, top: Math.round(text.getBoundingClientRect().top * 10) / 10 };
+            });
+          const was = await place();
+          same(was.style, style, 'the message style');
+          await answered();
+          same(await place(), was, `the words of the message at text size ${size}`);
+          await page.context().close();
+        }
+      }
+    ])
+  ),
   'a failed chat with a live message says so in a row and loads again in place': async (start) => {
     const { page, box, view, live, asks, answered, again } = await liveInSlowChat(start);
     await answered('fail');
