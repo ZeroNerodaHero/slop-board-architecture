@@ -7,7 +7,7 @@ import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { quoteIdsOf } from '@/app/board/post-format'
 import { PostText } from '@/app/board/quotes'
-import type { Author, Board, Post, Thread } from '@/contracts/model'
+import type { Author, Board, Post } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
 import { pictureSrc } from '@/infra/chat-video'
 import { pictureKey, videoKey } from '@/infra/media-gallery'
@@ -21,22 +21,13 @@ import { OAuthMark } from '@/shared-components/OAuthMark'
 import { PhoneBar } from '@/shared-components/PhoneBar'
 import { ProfileLink } from '@/shared-components/ProfileLink'
 import { cn } from '@/utils/cn'
-import { shortCount } from '@/utils/count'
 
 const TALL = "relative after:absolute after:inset-x-0 after:-bottom-2 after:-top-1.5 after:content-['']"
 const NAME = 'inline-flex h-[30px] min-w-11 items-center gap-1 font-code text-[11px] font-semibold text-primaryBlue'
 
-export function PhoneThreadBar({ board, counts }: { board: Board | null; counts: Pick<Thread, 'replies' | 'views'> | null }) {
+export function PhoneThreadBar({ board }: { board: Board | null }) {
   const back = usePhoneBack()
-  return (
-    <PhoneBar back={back} name={board && `/${board.slug}/`} color={board ? boardColor(board.hue) : undefined}>
-      {counts?.replies !== undefined && counts.views !== undefined && (
-        <span id="phone-thread-meta" className="shrink-0 font-code text-[10.5px] tabular-nums text-textTertiary">
-          {`${shortCount(counts.replies)} re · ${shortCount(counts.views)} ${counts.views === 1 ? 'view' : 'views'}`}
-        </span>
-      )}
-    </PhoneBar>
-  )
+  return <PhoneBar back={back} name={board && `/${board.slug}/`} color={board ? boardColor(board.hue) : undefined} />
 }
 
 export function PhoneThreadHead({ subject }: { subject: string }) {

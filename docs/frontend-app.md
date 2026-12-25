@@ -443,7 +443,12 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
 - `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the one-row phone header, 56px: the three words, and the viewer's
   picture in its own cell, which opens the account page (`PhoneAccount.tsx`). The cell keeps its size while the viewer is
   loading, and holds a log in button when nobody is signed in: it
-  opens the same page, which then has sign up, log in, search and settings.
+  opens the same page, which then has sign up, log in, search and settings. The cell is `PhoneYou`
+  (`src/shared-components/PhoneYou.tsx`), one part for every phone header that shows it: home, boards, the archive, threads
+  (`PhoneBar`), a site news post, and the pages that ask `PageFrame` for it with `phoneYou` (site news, the board list, groups,
+  people), where it takes the place of the menu button. It is always 56px square in the top right corner, and its picture is
+  drawn in the first frame (`ready` on `Face`), so it neither moves nor blinks from page to page. Group chat, dms, profiles and
+  settings keep their own buttons there.
 - `railAt` in `front-page.ts` places the blue block under the words from the scroll position, so it follows the finger. It
   rests under a word and is longer between two.
 
@@ -480,8 +485,9 @@ board's name are one link, with a rule in the board's colour under the row.
   the sheet's own history entry stays below the new page (`openedOnSheet` in `infra/sheet-back.ts`).
 - `PhoneBoard` keeps its scroll by history entry (`place`), so back lands on the same row and a fresh visit starts
   at the top. It always sorts by bump and ignores the desktop search and sort; hidden words still apply.
-- `PhoneBoardBar` adds the thread count under the name and holds the only new-thread button on a phone. The archive has none.
-- `PhoneThreadBar` adds the thread's replies and views at the right, from its card or, when no list holds it, from the thread itself. A long board name is cut before it reaches them.
+- `PhoneBar` ends with `PhoneYou`, the picture of the home header. A long board name is cut before it reaches the buttons.
+- `PhoneBoardBar` adds the thread count under the name and the only new-thread button on a phone, a + left of the picture. The archive has none.
+- `PhoneThreadBar` has the name and the picture only. A thread's counts are on its row in the board list.
 - `PhonePost` floats a lone picture or clip beside the text; several files keep the attachment row. Anonymous
   posts draw no face, since a bury would name the account.
 - `ThreadPage` takes `phone`: the reply dock is always at the foot, everything else is shared with desktop.

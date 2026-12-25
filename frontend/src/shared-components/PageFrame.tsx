@@ -9,6 +9,7 @@ import { store } from '@/infra/store';
 import { buttonClassName } from '@/shared-components/Button';
 import { RAIL_BUTTON, RAIL_ICON } from '@/shared-components/FriendsSkeleton';
 import { NotificationsBell } from '@/shared-components/NotificationsBell';
+import { PhoneYou } from '@/shared-components/PhoneYou';
 import { type Section } from '@/shared-components/section';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { DrawerOpener } from '@/shared-components/UserPanel';
@@ -36,6 +37,7 @@ interface PageFrameProps {
   backTo?: string;
   viewTransition?: boolean;
   phoneBar?: ReactNode;
+  phoneYou?: boolean;
   deskBar?: ReactNode;
   children: ReactNode;
 }
@@ -238,6 +240,7 @@ export function PageFrame({
   backTo,
   viewTransition,
   phoneBar,
+  phoneYou = false,
   deskBar,
   children
 }: PageFrameProps) {
@@ -299,7 +302,7 @@ export function PageFrame({
               bleed && 'px-4'
             )}
           >
-            <DrawerOpener />
+            {!phoneYou && <DrawerOpener />}
             {mobileStart}
             {title && !section && !homeInActions && !homeByEnd && <MobileHomeLink />}
             {section && title ? (
@@ -333,6 +336,7 @@ export function PageFrame({
             ) : (
               <TopActions bell={false} home={homeInActions && !section} backTo={backTo} viewTransition={viewTransition} />
             )}
+            {phoneYou && <PhoneYou className="-my-1.5 -mr-4" />}
           </header>
           <CallBarSlot className={bleed ? undefined : '-mx-4'} />
         </div>

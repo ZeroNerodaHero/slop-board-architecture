@@ -5,17 +5,18 @@ interface AvatarProps {
   name: string;
   version: number | null | undefined;
   className?: string;
+  ready?: boolean;
 }
 
-export function Avatar({ name, version, className }: AvatarProps) {
+export function Avatar({ name, version, className, ready = false }: AvatarProps) {
   if (version === null || version === undefined) return null;
   return (
     <img
       src={api.avatarUrl(name, version)}
       alt=""
       draggable={false}
-      loading="lazy"
-      decoding="async"
+      loading={ready ? 'eager' : 'lazy'}
+      decoding={ready ? 'sync' : 'async'}
       className={cn('mr-3 inline-block h-10 w-10 rounded-avatar border border-primaryStroke object-cover align-middle', className)}
     />
   );

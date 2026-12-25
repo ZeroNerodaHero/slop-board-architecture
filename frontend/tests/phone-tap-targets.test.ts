@@ -8,7 +8,7 @@ const input = read('shared-components/input.ts');
 const frame = read('shared-components/PageFrame.tsx');
 const panel = read('shared-components/UserPanel.tsx');
 const account = read('shared-components/PhoneAccount.tsx');
-const top = read('shared-components/PhoneTop.tsx');
+const top = read('shared-components/PhoneYou.tsx');
 const viewMenu = read('app/board/view-menu.tsx');
 
 test('composer buttons reach 44px tall on phones and meet their neighbours mid-gap', () => {

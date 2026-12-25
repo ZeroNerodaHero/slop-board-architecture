@@ -45,7 +45,7 @@ test('an anonymous story takes its face from the thread number, never a name', (
 })
 
 test('no view on the phone home starts a thread', () => {
-  for (const path of ['app/home/PhoneHome.tsx', 'app/home/phone-boards.tsx', 'app/home/phone-bulletin.tsx', 'app/home/phone-lists.tsx', 'app/home/phone-groups.tsx', 'shared-components/PhoneTop.tsx']) {
+  for (const path of ['app/home/PhoneHome.tsx', 'app/home/phone-boards.tsx', 'app/home/phone-bulletin.tsx', 'app/home/phone-lists.tsx', 'app/home/phone-groups.tsx', 'shared-components/PhoneTop.tsx', 'shared-components/PhoneYou.tsx']) {
     assert.doesNotMatch(read(path), /new thread|new-thread/, path)
   }
 })
@@ -67,7 +67,7 @@ test('the rail block rests under a word and stretches between two', () => {
 })
 
 test('the phone header has the three words and your picture, no title and no counts', () => {
-  const top = read('shared-components/PhoneTop.tsx')
+  const top = read('shared-components/PhoneTop.tsx') + read('shared-components/PhoneYou.tsx')
   const home = read('app/home/PhoneHome.tsx')
   assert.doesNotMatch(top, /nodentity|icon-192|compactCount|dmUnreadAtom/)
   assert.doesNotMatch(home, /compactCount|useBoards/)

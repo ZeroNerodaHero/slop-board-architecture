@@ -1,4 +1,4 @@
-import { RiLockLine, RiPushpinLine } from '@remixicon/react'
+import { RiAddLine, RiLockLine, RiPushpinLine } from '@remixicon/react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -14,6 +14,7 @@ import { usePhoneBack } from '@/infra/back-trail'
 import { Button } from '@/shared-components/Button'
 import { PhoneBar } from '@/shared-components/PhoneBar'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
+import { Tooltip } from '@/shared-components/Tooltip'
 import { shortCount } from '@/utils/count'
 
 const MORE_PX = 600
@@ -47,16 +48,19 @@ export function PhoneBoardBar({ board, archive, onCompose }: { board: Board | nu
       noted
     >
       {!archive && (
-        <Button
-          id="board-new-thread"
-          variant="primary"
-          size="sm"
-          disabled={!board}
-          onClick={onCompose}
-          className="relative h-9 shrink-0 px-3 py-0 text-[13px] after:absolute after:-inset-x-1 after:-inset-y-[5px] after:content-[''] max-md:min-h-9"
-        >
-          new thread
-        </Button>
+        <Tooltip content="new thread" hideOnPress>
+          <Button
+            id="board-new-thread"
+            variant="primary"
+            size="sm"
+            aria-label="new thread"
+            disabled={!board}
+            onClick={onCompose}
+            className="relative mx-1 size-9 shrink-0 px-0 py-0 after:absolute after:-inset-[5px] after:content-[''] max-md:min-h-9"
+          >
+            <RiAddLine aria-hidden size={20} />
+          </Button>
+        </Tooltip>
       )}
     </PhoneBar>
   )

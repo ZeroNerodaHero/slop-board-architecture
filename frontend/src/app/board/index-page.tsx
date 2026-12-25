@@ -190,7 +190,7 @@ export function BoardIndex() {
     }
   })
   return (
-    <PageFrame wide shell title="boards" titleId="board-index-title">
+    <PageFrame wide shell phoneYou title="boards" titleId="board-index-title">
       <div className="overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary/40">
         <div className={cn('hidden h-7 border-b border-primaryStroke px-3 font-code text-[11px] tabular-nums text-textTertiary md:grid', COLS)}>
           <span />
