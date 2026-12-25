@@ -44,6 +44,14 @@ export function serverTime(at: When): Span | null {
   return Number.isFinite(first) ? { first: Math.floor(first), last: Number.isFinite(last) ? Math.ceil(last) : null } : null;
 }
 
+export function dayNow(at: number, typed: Span | null | undefined): number {
+  const now = rightNow();
+  const time = serverTime(now);
+  if (!typed || typed.last === null || !time) return at;
+  if (now.day - (time.first - typed.last) >= at - CLOSE_MS) return at;
+  return time.last === null ? Number.NEGATIVE_INFINITY : now.day - (time.last - typed.first);
+}
+
 function orderIn(span: Span, written: number): Order {
   if (isEmpty(span)) return 'unsure';
   const { first, last } = span;
@@ -94,6 +102,7 @@ export function orderNow(at: When, { age, now, asked, answered }: Written): Orde
   if (now === undefined) return orderIn(spanIn(at, [{ asked, answered, now: 0 }]), -age);
   const runs = runsOf(at, [...heard, { asked, answered, now }]);
   const gaps = runs.slice(1).map((run, i) => gapOf(at, runs[i]!, run));
-  const orders = new Set(runs.flatMap((run, i) => ordersBy(at, run, now - age, gaps[i - 1], gaps[i])));
+  const writtenIn = age < -CLOSE_MS ? runs.slice(0, -1) : runs;
+  const orders = new Set(writtenIn.flatMap((run, i) => ordersBy(at, run, now - age, gaps[i - 1], gaps[i])));
   return orders.size === 1 ? [...orders][0]! : 'unsure';
 }

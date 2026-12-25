@@ -1,9 +1,9 @@
 import { atom } from 'jotai';
 
 import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/infra/about-blocks';
-import { hear, isAfter, type Order, orderNow, orderOf, rightNow, serverTime, type Span, type When, type Written } from '@/infra/about-clock';
+import { dayNow, hear, isAfter, type Order, orderNow, orderOf, rightNow, serverTime, type Span, type When, type Written } from '@/infra/about-clock';
 import { pushed, stepped } from '@/infra/about-presets';
-import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lyingBeside, type MadeOn, mostOf, nextNth, notePress, noteSavedPast, noteSent, noteUnsure, type Pressed, readKept, savedPast, type Seen, sentBefore, sentFrom, type Source, unprint, writeKept } from '@/infra/about-kept';
+import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lyingBeside, type MadeOn, mostOf, nextNth, notePick, notePress, noteSavedPast, noteSent, noteUnsure, type Pressed, readKept, savedPast, type Seen, sentBefore, sentFrom, type Source, unprint, writeKept } from '@/infra/about-kept';
 import { api, ApiError, type DraftTurn } from '@/infra/api';
 import { type AskAgain, askAgain } from '@/infra/ask-again';
 import { idOfThisLogin, mayRecover, meAtom, myIdAtom, onLeaving, refreshMeInfo, viewerSure, whoIsLoggedIn } from '@/infra/atoms/auth-atoms';
@@ -299,13 +299,27 @@ export class AboutDesk {
   private knownNow(): MadeOn {
     const made = this.known();
     const id = this.keeper();
-    return id !== null && readKept(id) !== null && !this.keptElsewhere() ? { ...made, own: sentBefore(id, this.edited.nth, made.own) } : made;
+    return id !== null && readKept(id) !== null && !this.keptElsewhere() ? { ...made, own: sentBefore(id, this.edited.nth, this.typedAt(), made.own) } : made;
+  }
+
+  private typedAt(): number {
+    const { edited } = this;
+    if (edited.tick === Number.NEGATIVE_INFINITY) return dayNow(edited.day, edited.typed);
+    const { day, tick } = rightNow();
+    return Math.min(edited.day, Math.ceil(day - (tick - edited.tick)));
   }
 
   private moment(): Edited {
     const id = this.keeper();
     given = Math.max(given + 1, id === null ? Date.now() : nextNth(id));
     return { ...rightNow(), nth: given };
+  }
+
+  private pick(): Edited {
+    const id = this.keeper();
+    const pick = this.moment();
+    if (id !== null) notePick(id, pick.nth);
+    return pick;
   }
 
   private press(): Edited {
@@ -800,7 +814,7 @@ export class AboutDesk {
     });
     stopped.catch(() => undefined);
     const run: Carried = {
-      from: this.moment(),
+      from: this.pick(),
       desk: this,
       id,
       was: this.latest.current.find((b) => b.id === id)?.file,
