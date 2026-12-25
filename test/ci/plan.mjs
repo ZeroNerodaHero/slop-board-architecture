@@ -27,6 +27,10 @@ export function shardsOf(pool, only) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const only = new RegExp(process.env.SCRIPTS || '');
+  if (!tasks.some((task) => only.test(task.id))) {
+    console.log(`::error::no script fits the pattern "${process.env.SCRIPTS}"`);
+    process.exit(1);
+  }
   const pages = ['mac', 'monitor', 'pages'].flatMap((pool) => shardsOf(pool, only));
   const stack = ['stack', 'shield'].flatMap((pool) => shardsOf(pool, only));
   const out = `pages=${JSON.stringify(pages)}\nstack=${JSON.stringify(stack)}\n`;
