@@ -1,5 +1,7 @@
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
+import { READ_MS } from '@/infra/chat-video'
+
 export type BoardKind = 'image' | 'video' | 'text' | 'pdf'
 
 const MAX_BYTES: Record<BoardKind, number> = {
@@ -93,6 +95,14 @@ export async function paintPdfDoc(src: string, host: HTMLElement): Promise<numbe
   }
 }
 
+function inTime(read: Promise<number>): Promise<number> {
+  let clock: ReturnType<typeof setTimeout>
+  const late = new Promise<number>((done) => {
+    clock = setTimeout(() => done(0), READ_MS)
+  })
+  return Promise.race([read, late]).finally(() => clearTimeout(clock))
+}
+
 async function pdfPages(file: File): Promise<number> {
   const lib = await pdfjs()
   const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), standardFontDataUrl: PDF_FONTS }).promise
@@ -107,17 +117,18 @@ function videoMs(file: File): Promise<number> {
   const url = URL.createObjectURL(file)
   const video = document.createElement('video')
   video.preload = 'metadata'
-  return new Promise<number>((done) => {
+  const read = new Promise<number>((done) => {
     video.onloadedmetadata = () => done(Number.isFinite(video.duration) ? video.duration * 1000 : 0)
     video.onerror = () => done(0)
     video.src = url
-  }).finally(() => URL.revokeObjectURL(url))
+  })
+  return inTime(read).finally(() => URL.revokeObjectURL(url))
 }
 
 export async function refusalOf(file: File, kind: BoardKind): Promise<string | null> {
   if (file.size > MAX_BYTES[kind]) return TOO_BIG[kind]
   if (kind === 'video' && (await videoMs(file)) > MAX_VIDEO_MS) return 'video too long. 2 minutes at most'
-  if (kind === 'pdf' && (await pdfPages(file).catch(() => 0)) > MAX_PDF_PAGES) return 'pdf too long. 50 pages at most'
+  if (kind === 'pdf' && (await inTime(pdfPages(file)).catch(() => 0)) > MAX_PDF_PAGES) return 'pdf too long. 50 pages at most'
   return null
 }
 

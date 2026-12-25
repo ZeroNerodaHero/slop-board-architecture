@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { leadsThread, previewRow, noticeOf, ONE_FILE_NOTICE, overFiles, threadFileError } = await import('../src/app/board/new-thread.ts')
+const { fitIn, leadsThread, previewRow, noticeOf, ONE_CLIP, ONE_FILE_NOTICE, overFiles, threadFileError } = await import('../src/app/board/new-thread.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -46,7 +46,7 @@ test('voice is cancelled, never sent through stopThen', () => {
   assert.match(compose, /recorder\.cancel\(\)/)
   assert.doesNotMatch(compose, /stopThen\(/)
   assert.match(dialog, /const clipTaken = !!doc \|\| recorder\.phase !== 'idle'/)
-  assert.match(dialog, /if \(noSubject \|\| !hasLead \|\| taking\) \{/)
+  assert.match(dialog, /if \(noSubject \|\| !leads \|\| taking\) \{/)
   assert.match(dialog, /const voiceOn = recorder\.phase === 'recording' \|\| recorder\.phase === 'stopped'/)
 })
 
@@ -196,7 +196,7 @@ test('a video plus another file is refused before upload while a video alone sti
   assert.ok(ONE_FILE_NOTICE.split(' ').length <= 8)
   const publish = compose.slice(compose.indexOf('const publish = async'), compose.indexOf('const paste = '))
   assert.match(publish, /const fileError = mode === 'thread' \? threadFileError\(files\) : null/)
-  assert.ok(publish.indexOf('threadFileError(files)') < publish.indexOf('send(clip'))
+  assert.ok(publish.indexOf('threadFileError(files)') < publish.indexOf('send(row, clip'))
 })
 
 test('the human check never takes footer room and opens in a dialog only when cloudflare asks', () => {
@@ -218,7 +218,7 @@ test('start thread stays pressable, shows a spinner while busy, and marks the mi
 
 test('a good attach or a remove clears an old refusal in the thread box only', () => {
   assert.match(compose, /else if \(clear\) setFlash\(null\)/)
-  assert.match(compose, /hold\(lists\.flat\(\), mode === 'thread' && !refusedAny\)/)
+  assert.match(compose, /land\(check, lists\.flat\(\), mode === 'thread' && !check\.refused\)/)
   assert.match(compose, /if \(mode === 'thread'\) setFlash\(null\)/)
 })
 
@@ -301,9 +301,12 @@ test('the new words are lowercase and short', () => {
 })
 
 test('dropping more than one non-image in a thread keeps one and shows ONE_CLIP', () => {
-  const hold = compose.slice(compose.indexOf('const hold = useCallback'), compose.indexOf('const addFiles = useCallback'))
-  assert.match(hold, /const docs = held\.filter\(\(item\) => item\.kind !== 'image'\)/)
-  assert.match(hold, /const refused = single && \(taken \? docs\.length > 0 : docs\.length > 1\)/)
-  assert.match(hold, /const doc = taken \? undefined : docs\.at\(-1\)/)
-  assert.match(hold, /else if \(refused\) setFlash\(\{ kind: 'error', words: ONE_CLIP, at: Date\.now\(\) \}\)/)
+  const [one, two, clip, pdf] = [{ kind: 'image' }, { kind: 'image' }, { kind: 'video' }, { kind: 'pdf' }]
+  const thread = { images: 1, single: true, voice: false }
+  assert.deepEqual(fitIn([], [clip, pdf], thread), { files: [pdf], words: ONE_CLIP })
+  assert.deepEqual(fitIn([clip], [pdf], thread), { files: [clip], words: ONE_CLIP })
+  assert.deepEqual(fitIn([one], [clip], { ...thread, voice: true }), { files: [one], words: ONE_CLIP })
+  assert.deepEqual(fitIn([one], [clip], thread), { files: [one, clip], words: null })
+  assert.deepEqual(fitIn([one], [two, clip], thread), { files: [one, clip], words: '1 pictures at most' })
+  assert.deepEqual(fitIn([one, clip], [pdf], { images: 10, single: false, voice: true }), { files: [one, pdf], words: null })
 })

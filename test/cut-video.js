@@ -7,6 +7,8 @@ const NOW = Date.now();
 const WORD = 'converting...';
 const VIDEO = { name: 'clip.mp4', mimeType: 'video/mp4', buffer: Buffer.from('a video no browser can play') };
 const SAVED = { id: '00000002-0000-4000-8000-000000000000', poster: '00000003-0000-4000-8000-000000000000', duration_ms: 1000 };
+const PDF = { name: 'notes.pdf', mimeType: 'application/pdf', buffer: Buffer.from('a pdf no browser can read') };
+const SLOW = 1200;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -53,7 +55,7 @@ const ANSWERS = {
 };
 
 async function standIn(cuts, guest) {
-  const seen = { uploads: [], left: 0, messages: [], finish: null };
+  const seen = { uploads: [], left: 0, messages: [], words: [], finish: null };
   const server = http.createServer((req, res) => {
     const path = new URL(req.url, BASE).pathname;
     const parts = [];
@@ -76,10 +78,13 @@ async function standIn(cuts, guest) {
       if (path === '/api/dm/mira' && req.method === 'POST') {
         const sent = JSON.parse(Buffer.concat(parts));
         seen.messages.push(sent.video);
+        seen.words.push(sent.text);
         return say({ ...line, id: 101, from: 'otto', to: 'mira', text: '', at: Date.now(), video: SAVED }, 201);
       }
       if (req.method === 'POST' && /\/(threads|posts)$/.test(path)) {
-        seen.messages.push(JSON.parse(Buffer.concat(parts)).fileId);
+        const { fileId, text } = JSON.parse(Buffer.concat(parts));
+        seen.messages.push(fileId);
+        seen.words.push(text);
         return say(path.endsWith('/threads') ? { thread: { slug: 'made' } } : { post: { ...POST, id: 2, op: false, text: 'sent' } }, 201);
       }
       if (guest && path === '/api/me') return say({ error: 'not logged in' }, 401);
@@ -95,6 +100,7 @@ async function standIn(cuts, guest) {
 const chat = (path, box) => ({
   path,
   file: `#${box}-picture-file`,
+  text: `#${box}-text`,
   word: `#${box}-picture-panel [role="status"]`,
   failed: `#${box}-picture-panel [data-status="error"]`,
   remove: `#${box}-picture-panel [data-attach-remove]`,
@@ -110,6 +116,8 @@ const chat = (path, box) => ({
 const thread = {
   path: '/board/random',
   file: '#thread-video-file',
+  text: '#thread-text',
+  zone: '#thread-text',
   word: '#new-thread-dialog [data-shot-word][role="status"]',
   failed: '#thread-notice:has-text("could not reach the server")',
   remove: '#thread-tray [aria-label^="remove"]',
@@ -123,6 +131,8 @@ const thread = {
 const comment = {
   path: '/board/random/hello',
   file: '#reply-image-file',
+  text: '#reply-text',
+  zone: '#reply-text',
   word: '#reply-tray [data-shot-word][role="status"]',
   failed: 'text=could not reach the server',
   remove: '#reply-tray [aria-label="remove"]',
@@ -134,20 +144,55 @@ const CHATS = { 'group chat': chat('/groups/slop', 'chat'), 'direct message': ch
 const BOARDS = { 'new thread': thread, comment };
 const GUESTS = { 'new thread, signed out': { ...thread, guest: true }, 'comment, signed out': { ...comment, guest: true } };
 
+const inHand = (file) => ({ name: file.name, type: file.mimeType, body: file.buffer.toString() });
+const HANDS = {
+  pick: (page, place, file) => page.setInputFiles(place.file, file),
+  drop: (page, place, file) =>
+    page.locator(place.zone).evaluate((zone, { name, type, body }) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File([body], name, { type }));
+      for (const what of ['dragenter', 'dragover', 'drop']) zone.dispatchEvent(new DragEvent(what, { bubbles: true, cancelable: true, dataTransfer }));
+    }, inHand(file)),
+  paste: (page, place, file) =>
+    page.locator(place.text).evaluate((box, { name, type, body }) => {
+      const files = new DataTransfer();
+      files.items.add(new File([body], name, { type }));
+      const paste = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, 'clipboardData', { value: files });
+      box.dispatchEvent(paste);
+    }, inHand(file))
+};
+const enter = async (page, place) => {
+  await page.focus(place.text);
+  await page.keyboard.press('Enter');
+};
+
 async function open(browser, place, cuts, posted) {
   const { seen, server, url } = await standIn(cuts, place.guest);
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
-  await context.addInitScript(() => {
+  await context.addInitScript((slow) => {
     delete window.SharedWorker;
-  });
+    if (!slow) return;
+    const late = (kind, name) => {
+      const own = Object.getOwnPropertyDescriptor(kind, name);
+      Object.defineProperty(kind, name, { ...own, set(to) { setTimeout(() => own.set.call(this, to), slow); } });
+    };
+    late(HTMLMediaElement.prototype, 'src');
+    const read = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = async function arrayBuffer() {
+      await new Promise((done) => setTimeout(done, slow));
+      return read.call(this);
+    };
+  }, posted?.at === 'once' ? SLOW : 0);
   await context.route((to) => to.origin !== url, (route) => route.fulfill({ status: 404, body: '' }));
   await context.routeWebSocket(/.*/, (socket) => {
     socket.onMessage((raw) => {
-      const { type, rev, rid, topics = [], video } = JSON.parse(raw);
+      const { type, rev, rid, topics = [], video, text } = JSON.parse(raw);
       if (type === 'hello') socket.send(JSON.stringify({ type: 'ready', v: 1, beat: 20000 }));
       if (type === 'sub') socket.send(JSON.stringify({ type: 'subbed', rev, topics }));
       if (type !== 'say') return;
       seen.messages.push(video);
+      seen.words.push(text);
       socket.send(JSON.stringify({ type: 'ack', rid, id: `k${seen.messages.length + 1}`, text: '' }));
     });
   });
@@ -156,6 +201,17 @@ async function open(browser, place, cuts, posted) {
   await page.goto(url + place.path, { waitUntil: 'load' });
   await place.ready(page);
   await wait(500);
+  const close = async () => {
+    await context.close();
+    server.closeAllConnections();
+    server.close();
+  };
+  if (posted?.at === 'once') {
+    await page.locator(place.text).fill('words');
+    await posted.by(page, place, posted.file ?? VIDEO);
+    await (posted.press ?? place.post)(page, place);
+    return { page, seen, close, place };
+  }
   await page.setInputFiles(place.file, VIDEO);
   await page.locator(place.remove).first().waitFor({ state: 'attached' });
   if (posted) await place.post(page);
@@ -169,11 +225,6 @@ async function open(browser, place, cuts, posted) {
     };
     look();
   }, place.word);
-  const close = async () => {
-    await context.close();
-    server.closeAllConnections();
-    server.close();
-  };
   return { page, seen, close, place, posted };
 }
 
@@ -217,7 +268,24 @@ const takenOut = async (at) => {
   await stops(at);
 };
 
+const goesAlong = async ({ seen }) => {
+  await until(() => seen.finish || seen.messages.length > 0, 'nothing went up and nothing was posted');
+  expect(seen.messages.length === 0, 'the words went out without the file');
+  seen.finish();
+  await until(() => seen.messages.length > 0, 'nothing was posted');
+  await wait(1500);
+  expect(seen.uploads.length === 1 && seen.messages.join() === SAVED.id, `${seen.uploads.length} uploads, posted ${seen.messages.join()}`);
+  expect(seen.words.join() === 'words', `the words were ${seen.words.join()}`);
+};
+const atOnce = (by, more) => [0, { at: 'once', by, ...more }, goesAlong];
+
 const CASES = [
+  [{ ...CHATS, ...BOARDS, ...GUESTS }, { 'a video sent right after it is picked goes along': atOnce(HANDS.pick) }],
+  [BOARDS, { 'a video posted right after it is dropped goes along': atOnce(HANDS.drop) }],
+  [{ comment }, {
+    'a video sent with enter right after it is pasted goes along': atOnce(HANDS.paste, { press: enter }),
+    'a pdf sent right after it is picked goes along': atOnce(HANDS.pick, { file: PDF })
+  }],
   [CHATS, {
     'a video cut short goes up once more and is posted once': [1, false, async (at) => {
       await at.place.post(at.page);

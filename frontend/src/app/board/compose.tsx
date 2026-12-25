@@ -53,8 +53,9 @@ import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/boa
 import { canLead, orderBody, withPrimary } from '@/app/board/attach-order'
 import { boxShows, fileIsOut, type Flight, rowIsOut, takeOff, touchDown, voiceIsOut, voiceLeft, whileOut } from '@/app/board/in-flight'
 import { dropClip, holdFiles, keepClip, keptClip, keptFile, releaseFiles } from '@/app/board/kept-files'
-import { leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
+import { fitIn, leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
 import { MediaMenu } from '@/app/board/media-menu'
+import { allChecked, type Check, FileRefused, leaveCheck, startCheck } from '@/app/board/picked-check'
 import { PickedPlayer, PlayButton, ShotFace } from '@/app/board/picked-shot'
 import { lookAt, lookedAt, shotOf, toLookAt } from '@/app/board/picked-video'
 import { plainPost } from '@/app/board/post-format'
@@ -68,7 +69,7 @@ import { openThread } from '@/contracts/open-thread'
 import { postReply } from '@/contracts/post-reply'
 import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
 import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms'
-import { asAccountAt, chipWords, PostAsChanged, postAsChanged, type PostAsBody, readPostAs, type Shown, shownOf, strand, subscribePostAs, togglePostAs } from '@/app/board/post-as'
+import { asAccountAt, chipWords, PostAsChanged, postAsChanged, type PostAsBody, readPostAs, type Shown, shownAt, shownOf, strand, subscribePostAs, togglePostAs } from '@/app/board/post-as'
 import { chipClassName, type ChipSize } from '@/app/board/post-as-chip'
 import { printOf, putBack, type Redo, redoOf, wordsOf } from '@/app/board/redo'
 import { type KeptKey, letGoKeys, sendKeyOf, voiceId } from '@/app/board/send-key'
@@ -459,49 +460,67 @@ function useDraft({
     if (back && !sending.current) setFiles((prev) => putBack(prev, back))
   }, [])
 
-  const hold = useCallback((held: Held[], clear: boolean) => {
-    if (held.length === 0) return
-    setFiles((prev) => {
-      const docs = held.filter((item) => item.kind !== 'image')
-      const taken = single && (voiceTaken.current || prev.some((item) => item.kind !== 'image'))
-      const refused = single && (taken ? docs.length > 0 : docs.length > 1)
-      const doc = taken ? undefined : docs.at(-1)
-      const kept = doc ? prev.filter((item) => item.kind === 'image') : prev
-      const room = Math.max(0, images - kept.filter((item) => item.kind === 'image').length)
-      const pictures = held.filter((item) => item.kind === 'image')
-      const fits = [...pictures.slice(0, room), ...(doc ? [doc] : [])]
-      for (const item of [...prev, ...held]) if (!kept.includes(item) && !fits.includes(item)) URL.revokeObjectURL(item.url)
-      if (pictures.length > room) setFlash({ kind: 'error', words: `${images} pictures at most`, at: Date.now() })
-      else if (refused) setFlash({ kind: 'error', words: ONE_CLIP, at: Date.now() })
-      else if (clear) setFlash(null)
-      return [...kept, ...fits]
-    })
+  const placeId = mode === 'reply' ? place?.id : null
+  const saveId = draftId ?? placeId ?? nextId
+  const openId = useRef(saveId)
+  useLayoutEffect(() => {
+    openId.current = saveId
+  }, [saveId])
+
+  const checks = useRef(new Set<Check<Held>>())
+
+  const hold = useCallback((held: Held[], clear: boolean): string | null => {
+    if (held.length === 0) return null
+    let words: string | null = null
+    flushSync(() =>
+      setFiles((prev) => {
+        const fit = fitIn(prev, held, { images, single, voice: voiceTaken.current })
+        words = fit.words
+        for (const item of [...prev, ...held]) if (!fit.files.includes(item)) URL.revokeObjectURL(item.url)
+        return fit.files
+      })
+    )
+    if (words) setFlash({ kind: 'error', words, at: Date.now() })
+    else if (clear) setFlash(null)
     settle()
+    return words
   }, [images, single, settle])
+
+  const land = useCallback((check: Check<Held>, held: Held[], clear: boolean) => {
+    const inBox = here.current && (!check.waited || openId.current === check.id)
+    if (check.left || !inBox) for (const item of held) URL.revokeObjectURL(item.url)
+    if (check.left) return
+    const over = inBox ? hold(held, clear) : null
+    check.refused ??= over
+    check.added = inBox ? held.filter((item) => filesRef.current.some((one) => one.file === item.file)) : held.map((item) => ({ ...item, url: '' }))
+    if (!check.waited) checks.current.delete(check)
+    check.end()
+  }, [hold])
 
   const addFiles = useCallback(
     (list: File[]) => {
-      let refusedAny = false
+      const picked = list.flatMap((file) => {
+        const kind = boardKind(file)
+        return kind ? [{ file, kind }] : []
+      })
+      if (picked.length === 0) return
+      const check = startCheck<Held>(openId.current, picked.map((item) => item.kind))
+      checks.current.add(check)
       void Promise.all(
-        list.map(async (file): Promise<Held[]> => {
-          const kind = boardKind(file)
-          if (!kind) return []
+        picked.map(async ({ file, kind }): Promise<Held[]> => {
           const refused = await refusalOf(file, kind)
+          if (check.left) return []
           if (refused) {
-            refusedAny = true
-            setFlash({ kind: 'error', words: refused, at: Date.now() })
+            check.refused = refused
+            if (!check.waited || openId.current === check.id) setFlash({ kind: 'error', words: refused, at: Date.now() })
             return []
           }
-          const print = redo.current ? await printOf(file) : undefined
+          const print = redo.current || check.waited ? await printOf(file) : undefined
           return [{ key: crypto.randomUUID(), file, kind, url: URL.createObjectURL(file), id: null, print }]
         })
       ).then((lists) => {
-        if (!here.current) {
-          for (const item of lists.flat()) URL.revokeObjectURL(item.url)
-          return
-        }
-        hold(lists.flat(), mode === 'thread' && !refusedAny)
-        if (!place) return
+        land(check, lists.flat(), mode === 'thread' && !check.refused)
+        if (!place || !here.current) return
         for (const item of lists.flat())
           if (isFile(item.file))
             void thumbOf(item.file, item.kind).then((thumb) => {
@@ -509,7 +528,7 @@ function useDraft({
             })
       })
     },
-    [hold, mode, place]
+    [land, mode, place]
   )
 
   useEffect(() => {
@@ -558,12 +577,6 @@ function useDraft({
   const blankNow = !subject.trim() && !text.trim() && files.length === 0
   const saving = !!place && sign.all !== savedSign.all && !(blankNow && !draftId)
   const changed = sign.own !== savedSign.own
-  const placeId = mode === 'reply' ? place?.id : null
-  const saveId = draftId ?? placeId ?? nextId
-  const openId = useRef(saveId)
-  useLayoutEffect(() => {
-    openId.current = saveId
-  }, [saveId])
   const written = useRef({ id: saveId, own: sign.own })
   useLayoutEffect(() => {
     const was = written.current
@@ -780,8 +793,31 @@ function useDraft({
     return made
   }
 
-  const send = async (clip: RecordedClip | null, fresh: boolean, pressed: Shown, flight: Flight, keyNow: () => string) => {
-    const again = keyNow() === redo.current?.sendKey.key
+  const coming = () => [...checks.current].filter((check) => check.id === saveId)
+  const leadComing = () => leadsThread(coming().flatMap((check) => check.kinds))
+
+  const join = async (waits: readonly Check<Held>[], flight: Flight, pressed: Shown, back: Redo | null): Promise<Held[]> => {
+    const added = await allChecked(waits)
+    if (shownAt(board, store.get(meAtom)) !== pressed) throw new PostAsChanged()
+    const joins = (item: Held) => added.some((one) => one.file === item.file)
+    const open = here.current && openId.current === saveId
+    if (open && back) flushSync(() => setFiles((prev) => putBack(prev, back)))
+    const row = filesRef.current.filter((item) => flight.files.includes(item.key) || joins(item))
+    const left = files.filter((item) => flight.files.includes(item.key))
+    const fit = open ? { files: row, words: null } : fitIn(left, added, { images, single, voice: !!flight.voice })
+    if (fit.words) throw new FileRefused(fit.words)
+    const now = open || !back ? fit.files : putBack(fit.files, back)
+    flight.files = now.map((item) => item.key)
+    const saved = findDraft(saveId)
+    if (!saved) return now
+    holdFiles(flight, now)
+    updateDraft({ ...saved, media: [...mediaOf(now), ...(open ? [] : saved.media.filter((item) => !flight.files.includes(item.key)))] })
+    releaseFiles(flight)
+    return now
+  }
+
+  const send = async (files: readonly Held[], clip: RecordedClip | null, fresh: boolean, pressed: Shown, flight: Flight, keyNow: () => string, back: Redo | null) => {
+    const again = keyNow() === back?.sendKey.key
     const ids = new Map<string, string>()
     const onScreen = () => {
       const left = flight.files.flatMap((key) => files.find((item) => item.key === key) ?? [])
@@ -821,11 +857,12 @@ function useDraft({
       fail(fileError)
       return
     }
-    if (mode === 'thread' && !leadsThread(files)) {
+    const waits = coming()
+    if (mode === 'thread' && !leadsThread(files) && !leadComing()) {
       fail('add image or video')
       return
     }
-    if (mode === 'reply' && text.trim().length === 0 && files.length === 0 && !clip) return
+    if (mode === 'reply' && text.trim().length === 0 && files.length === 0 && waits.length === 0 && !clip) return
     if (files.some((item) => item.gone)) {
       fail(REDO)
       return
@@ -834,42 +871,51 @@ function useDraft({
       if (mode === 'thread') write(place)
       else commit('sending')
     }
-    const draft = storedAs(saveId, sign.own)
+    for (const check of waits) check.waited = true
+    const back = redo.current
     setBusy(true)
     sending.current = true
     onStart?.()
     const pressed = shown
-    const remembered = files.some((item) => item.id || item.sent || hasUpload(item.key)) || (!!clip && voice?.clip === clip)
     const flight = takeOff(saveId, files.map((item) => item.key), clip?.blob ?? null)
     const keyOf = (stored?: KeptKey) => sendKeyOf({ draft: saveId, mode, board, slug: place?.slug, subject, text, files: flight.files, voice: flight.voice, replyTo, as: pressed }, stored)
-    let out = keyOf(draft?.sendKey ?? redo.current?.sendKey)
-    if (draft) setDraftKey(draft, out.kept)
-    sendStarts(out.key, saveId, text)
+    const firstKey = (row: readonly Held[]) => {
+      const draft = storedAs(saveId, ownOf(subject, text, row.map((item) => item.key)))
+      const first = keyOf(draft?.sendKey ?? back?.sendKey)
+      if (draft) setDraftKey(draft, first.kept)
+      return first
+    }
+    let row: readonly Held[] = files
+    let out = waits.length > 0 ? null : firstKey(row)
+    const waiting = crypto.randomUUID()
+    sendStarts(out?.key ?? waiting, saveId, text)
     const keyNow = () => {
-      const was = out.key
-      out = keyOf(out.kept)
+      const was = out?.key ?? waiting
+      out = out ? keyOf(out.kept) : firstKey(row)
       sendTurns(was, out.key)
-      const own = [files.map((item) => item.key), flight.files].map((keys) => ownOf(subject, text, keys))
+      const own = [row.map((item) => item.key), flight.files].map((keys) => ownOf(subject, text, keys))
       const saved = own.map((one) => storedAs(saveId, one)).find((one) => one !== null)
       if (saved) setDraftKey(own[0] === own[1] ? saved : { ...saved, media: flight.files.flatMap((key) => saved.media.find((item) => item.key === key) ?? []) }, out.kept)
       return out.key
     }
     try {
-      const saved = await send(clip, false, pressed, flight, keyNow).catch((err: unknown) => {
+      if (waits.length > 0) row = await join(waits, flight, pressed, back)
+      const remembered = row.some((item) => item.id || item.sent || hasUpload(item.key)) || (!!clip && voice?.clip === clip)
+      const saved = await send(row, clip, false, pressed, flight, keyNow, back).catch((err: unknown) => {
         if (!remembered || !STALE_UPLOAD.has(errorCodeOf(err) ?? '')) throw err
         const stale = new Set(flight.files)
         forgetUploads(clip ? [...stale, voiceId(clip.blob)] : [...stale])
-        if (files.some((item) => stale.has(item.key) && !isFile(item.file))) {
+        if (row.some((item) => stale.has(item.key) && !isFile(item.file))) {
           setFiles((prev) => prev.map((held) => (!stale.has(held.key) ? held : isFile(held.file) ? { ...held, id: null } : { ...held, id: null, gone: true })))
           throw new Error(REDO)
         }
         setFiles((prev) => prev.map((held) => (stale.has(held.key) ? { ...held, id: null } : held)))
         setVoice(null)
-        return send(clip, true, pressed, flight, keyNow)
+        return send(row, clip, true, pressed, flight, keyNow, back)
       })
-      out.sent()
+      out?.sent()
       touchDown(flight, true)
-      const gone: SentDraft = { id: saveId, key: out.key, subject, text, files: new Set(files.map((item) => item.key)), voice: clip?.blob }
+      const gone: SentDraft = { id: saveId, key: out?.key ?? waiting, subject, text, files: new Set(row.map((item) => item.key)), voice: clip?.blob }
       if (clip && latestClip.current?.blob === clip.blob) {
         recorder.discard()
         latestClip.current = null
@@ -897,12 +943,15 @@ function useDraft({
       if (clip && flight.voice && here.current) recorder.restore(clip)
       if (err instanceof NothingLeft) {
         if (mode === 'thread' && !leadsThread(filesRef.current)) fail('add image or video')
+      } else if (err instanceof FileRefused) {
+        if (!here.current && mode === 'reply') strand(err.message, !!place?.id && !!findDraft(place.id))
       } else if (err instanceof Error && err.message === REDO) fail(REDO)
       else if (!here.current && mode === 'reply') strand(changed ? CHANGED : failureOf(err), !!place?.id && !!findDraft(place.id))
       else if (changed) fail(CHANGED)
       else if (mode === 'reply') fail(failureOf(err))
       else if (!isVpn(err)) fail(failureOf(err) ?? HUMAN_GONE.message)
     } finally {
+      for (const check of waits) checks.current.delete(check)
       touchDown(flight, false)
       sending.current = false
       setBusy(false)
@@ -932,6 +981,10 @@ function useDraft({
       URL.revokeObjectURL(item.url)
       dropUpload(item.key)
     }
+    for (const check of coming()) {
+      leaveCheck(check)
+      if (!check.waited) checks.current.delete(check)
+    }
     if (mode === 'thread') setFlash(null)
     setFiles((prev) => prev.filter((item) => fileIsOut(saveId, item.key)))
     heldRecorder.cancel()
@@ -940,6 +993,7 @@ function useDraft({
   const removeFile = (key: string) => {
     if (fileIsOut(saveId, key)) return
     dropUpload(key)
+    for (const check of coming()) check.added = check.added.filter((item) => item.key !== key)
     if (mode === 'thread') setFlash(null)
     setFiles((prev) => {
       const gone = prev.find((item) => item.key === key)
@@ -979,6 +1033,7 @@ function useDraft({
     pictures,
     left,
     publish,
+    leadComing,
     addFiles,
     paste,
     removeFile,
@@ -1465,7 +1520,8 @@ export function NewThreadDialog({
       setShakeAt(Date.now())
       return
     }
-    if (noSubject || !hasLead || taking) {
+    const leads = hasLead || draft.leadComing()
+    if (noSubject || !leads || taking) {
       setTried(true)
       setShakeAt(Date.now())
       if (noSubject) subjectRef.current?.focus()
