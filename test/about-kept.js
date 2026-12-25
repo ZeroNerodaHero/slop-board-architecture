@@ -512,9 +512,10 @@ const failedPress = (after, { plain = false } = {}) => async (at) => {
   const retry = async (on = page, { twice = false } = {}) => {
     await on.evaluate(() => window.addEventListener('click', () => localStorage.removeItem('test-cut'), { capture: true, once: true }));
     const button = on.locator('#about-retry-save');
+    const box = await button.boundingBox();
     if (phone) await button.tap();
     else await button.click({ clickCount: twice ? 2 : 1 });
-    if (phone && twice) await on.touchscreen.tap(...(await on.locator('#about-done, #about-retry-save').boundingBox().then((box) => [box.x + box.width / 2, box.y + box.height / 2])));
+    if (phone && twice) await on.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
   };
   const says = (on = page) => on.evaluate(() => document.querySelector('#about-draft')?.textContent ?? '');
   await type(page, ' mine');
@@ -602,21 +603,31 @@ const onlySaves = async ({ api, retry }, on, want = 'start mine') => {
   await wait(800);
   same([api.published, api.live, api.md], [[], 'start', want], 'published, public and draft');
 };
+const unsaved = async ({ page, shut }) => {
+  await type(page, ' edited');
+  await shut();
+  return 'start mine edited';
+};
 const DROPS = {
   'a reload': async (at) => {
+    const words = await unsaved(at);
     await at.page.reload({ waitUntil: 'domcontentloaded' });
     await at.edit(at.page);
-    await onlySaves(at, at.page);
+    await onlySaves(at, at.page, words);
   },
   'leaving the editor': async (at) => {
     const { page } = at;
+    const words = await unsaved(at);
     await page.evaluate(() => [...document.querySelectorAll('a[href^="/"]')].find((a) => !/profile|about/.test(a.getAttribute('href'))).click());
     await closed(page);
     await page.goBack();
     await at.edit(page);
-    await onlySaves(at, page);
+    await onlySaves(at, page, words);
   },
-  'a second tab': async (at) => onlySaves(at, await at.open()),
+  'a second tab': async (at) => {
+    const words = await unsaved(at);
+    await onlySaves(at, await at.open(), words);
+  },
   'a discard': async (at) => {
     const { page, phone } = at;
     await page.locator(phone ? '#about-more' : '#about-save-preset').click();
