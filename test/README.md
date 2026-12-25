@@ -24,6 +24,7 @@ the default suite is listed in `scripts/test.sh`: auth, groups, follows, dms, no
 these run against the whole stack (`./scripts/test.sh <name>`):
 
 - `auth.js`: sign up, log in and out, passwords, a rename, and the limit on wrong passwords, over the api and on the login page.
+- `converted-video.js`: an iPhone's video (HEVC, HDR, turned, with its place in it) in a new thread, a reply, a group chat and a direct message at 390 px: it says it is converting, post waits for it, and what is kept is an upright H.264 mp4 without the place. (`CLIP=<file>` picks another iPhone video, `HELD=<ms>` holds each answer, `SHOTS=<folder>`).
 - `dms.js`: direct messages between two friends: sending, reading, search, pictures, copy and the chat window.
 - `errors.js`: a broken page is reported to the api and lands in its log and debug database, and `/admin` shows a stranger the health card.
 - `follows.js`: following and unfollowing, the friends corner, the people page, search, and a guest's follows.

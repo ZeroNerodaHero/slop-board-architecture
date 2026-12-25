@@ -841,7 +841,7 @@
       "pr": 1126,
       "how": [
         "A still from the video is shown on the board, the bulletin and the thread link card.",
-        "The video can be 25 MB and 2 minutes long."
+        "The video can be 25 MB and 2 minutes long, and it is posted whole."
       ],
       "also": [
         "video thread",
@@ -850,7 +850,9 @@
         "webm",
         "mp4",
         "video limit",
-        "video size"
+        "video size",
+        "mov",
+        "iphone video"
       ]
     },
     {
@@ -864,7 +866,7 @@
       "how": [
         "A picture can be 10 MB and 4096 pixels a side, in png, jpg, gif or webp.",
         "A moving picture can be 4 MB, and 1 MB after it is converted.",
-        "A video can be 25 MB and 2 minutes, a pdf 25 MB and 50 pages, and a text file 64 KB.",
+        "A video can be 25 MB and 2 minutes, in mp4, mov or webm, up to 4k. A pdf can be 25 MB and 50 pages, and a text file 64 KB.",
         "A voice clip can be 2 minutes. Files are checked, and one that is not allowed is refused."
       ],
       "also": [
@@ -881,7 +883,9 @@
         "how long can a video be",
         "upload limits",
         "pdf",
-        "mb"
+        "mb",
+        "mov",
+        "4k"
       ]
     },
     {
@@ -1249,8 +1253,8 @@
       "pr": 1842,
       "how": [
         "It plays in the same player as a posted video.",
-        "It takes mp4 (h.264) and webm videos, and refuses other kinds.",
-        "A video your browser can't show says \"can't play here\"."
+        "It takes mp4, mov and webm videos, iPhone ones too.",
+        "A video your browser can't show says \"can't play here\". You can still post it, and the posted one plays."
       ],
       "also": [
         "video preview",
@@ -1462,6 +1466,31 @@
       ]
     },
     {
+      "id": "video-converting",
+      "group": "posting",
+      "name": "every video plays everywhere",
+      "what": "A new video is made into an mp4 that every phone and browser plays.",
+      "where": "every video upload, on boards and in chats",
+      "date": "2026-12-25",
+      "pr": 1869,
+      "how": [
+        "An iPhone video comes out upright and in normal colours. It keeps its size on screen, its frame rate and its sound.",
+        "It is made smaller when that saves 15% or more and the picture looks the same.",
+        "It says \"converting...\" until it is ready, and a post waits for it.",
+        "Two videos are converted at once and the others wait. Videos posted before stay as they were."
+      ],
+      "also": [
+        "iphone",
+        "mov",
+        "hevc",
+        "h.265",
+        "hdr",
+        "sideways video",
+        "video size",
+        "compress"
+      ]
+    },
+    {
       "id": "chat-videos",
       "group": "chat",
       "name": "videos in chat",
@@ -1470,7 +1499,7 @@
       "date": "2026-11-21",
       "pr": 170,
       "how": [
-        "One video in a message, mp4 or webm.",
+        "One video in a message: mp4, mov or webm, iPhone ones too.",
         "Up to 10 mb and 30 seconds.",
         "The player has play, sound and full screen controls."
       ],
@@ -1479,7 +1508,9 @@
         "mp4",
         "webm",
         "clip",
-        "video limit"
+        "video limit",
+        "mov",
+        "iphone video"
       ]
     },
     {
@@ -1513,12 +1544,15 @@
       "pr": 650,
       "how": [
         "The picture shows at once and a ring fills as it uploads.",
+        "A video says \"converting...\" while the site gets it ready to play.",
         "If it fails you can press retry or remove."
       ],
       "also": [
         "progress ring",
         "loading",
-        "retry upload"
+        "retry upload",
+        "converting",
+        "stuck"
       ]
     },
     {

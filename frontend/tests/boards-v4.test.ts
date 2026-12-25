@@ -194,8 +194,8 @@ test('opening post requires an image or a video while replies do not', () => {
 })
 
 test('a post uploads its files first, then sends their ids with a fresh human token', () => {
-  assert.match(compose, /finishUpload\(item\.key, async \(\) => uploadHeld\(item\.kind, file, await take\(\)\)\)/)
-  assert.match(compose, /kind === 'image' \? uploadImage\(file, token\) : uploadFile\(file, token\)/)
+  assert.match(compose, /finishUpload\(item\.key, async \(\) => uploadHeld\(item\.key, item\.kind, file, await take\(\)\)\)/)
+  assert.match(compose, /kind === 'image' \? uploadImage\(file, token\) : uploadFile\(file, token, /)
   assert.match(compose, /uploadAudio\(clip\.blob, clip\.peaks, await take\(\)\)/)
   assert.match(compose, /if \(item\.id && !fresh\) return item\.id/)
   assert.match(compose, /if \(voice\?\.clip === clip && !fresh\) return voice\.id/)

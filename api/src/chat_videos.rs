@@ -1,6 +1,7 @@
 use std::io::Read as _;
 use std::path::{Path as FsPath, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
@@ -15,12 +16,14 @@ use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::arriving::Arriving;
-use crate::auth::Me;
-use crate::encoding::Line;
+use crate::arriving::{Arriving, Place};
+use crate::auth::{Account, Me};
+use crate::encoding::{Line, AT_ONCE, TRY_AGAIN};
+use crate::finish::Caller;
 use crate::media::{self, Kind};
 use crate::pictures::WEBP;
-use crate::{chat_images, s3};
+use crate::video_convert::{self, KIND, NO_VIDEO, SOUND};
+use crate::{chat_images, late, machine_turn, s3};
 use crate::{ApiError, ApiResult, AppState};
 
 #[derive(Clone, Copy)]
@@ -37,6 +40,8 @@ const SLACK_MS: u64 = 500;
 const RATE_PER_WINDOW: i64 = 5;
 const RATE_WINDOW_SECS: i64 = 600;
 pub(crate) static JOBS: Line = Line::of("video");
+pub(crate) static CONVERTS: Line = Line::patient("video", LONGEST_WAIT);
+const LONGEST_WAIT: Duration = Duration::from_secs(600);
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -63,7 +68,7 @@ pub(crate) fn video_row(id: Uuid, poster: Uuid, duration_ms: i32, width: i32, he
     }
 }
 
-async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery, headers: HeaderMap, req: Request) -> ApiResult {
+async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery, headers: HeaderMap, req: Request) -> Result<Response, ApiError> {
     let me = me.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "log in to send a video"))?;
     let kind = crate::vpn::upload_kind(query.as_deref());
     crate::vpn::upload(&s, me.id, &headers, kind, "chat video upload").await?;
@@ -73,12 +78,16 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(too_big(CHAT_LIMITS)),
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
     };
-    let ready = processed(&s, &me, body).await?;
     let ip = crate::ratelimit::forwarded_ip(&headers);
+    Ok(late::answer(&headers, HeaderMap::new(), async move { store(&s, &me, kind, ip, body, place).await.into_response() }).await)
+}
+
+async fn store(s: &AppState, me: &Account, kind: Option<&'static str>, ip: Option<String>, body: Bytes, place: Arc<Place<'static>>) -> ApiResult {
+    let ready = processed(s, me, body).await?;
     let sha = media::sha256_hex(&ready.poster);
     let up = crate::moderate::Upload { kind: crate::moderate::UploadKind::VideoPoster, who: Some(me.id), ip: ip.as_deref(), mime: WEBP, key: None, sha: Some(&sha) };
-    let passed = crate::moderate::check_frames(&s, up, &ready.poster, ready.frames).await?;
-    let poster = chat_images::store_checked(&s, &me, WEBP, &ready.poster, &sha, (ip.as_deref(), kind), passed).await?;
+    let passed = crate::moderate::check_frames(s, up, &ready.poster, ready.frames).await?;
+    let poster = chat_images::store_checked(s, me, WEBP, &ready.poster, &sha, (ip.as_deref(), kind), passed).await?;
     let id: Uuid = match sqlx::query_scalar(
         "INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, created_by, sha256, uploader_ip, width, height, intended_kind)
          VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
@@ -98,7 +107,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     {
         Ok(id) => id,
         Err(e) => {
-            chat_images::discard(&s, poster, WEBP).await;
+            chat_images::discard(s, poster, WEBP).await;
             log::warn!("{}: chat video row: {e}", me.name);
             return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the video"));
         }
@@ -106,19 +115,11 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     let video = place.keeps(Bytes::from(ready.video));
     if let Err(e) = s3::put_file(&s.s3, &key_of(id, ready.mime), &video, ready.mime).await {
         let _ = sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(id).execute(&s.db).await;
-        chat_images::discard(&s, poster, WEBP).await;
+        chat_images::discard(s, poster, WEBP).await;
         log::warn!("{}: chat video: {e}", me.name);
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not save the video"));
     }
-    log::info!(
-        "{}: chat video {id} ({} bytes in, {} kept, {} ms, {}{})",
-        me.name,
-        ready.bytes_in,
-        video.len(),
-        ready.duration_ms,
-        ready.mime,
-        if ready.encoded { ", encoded again" } else { "" }
-    );
+    log::info!("{}: chat video {id} ({} bytes in, {} kept, {} ms, {}, {})", me.name, ready.bytes_in, video.len(), ready.duration_ms, ready.mime, ready.how);
     Ok(Json(json!({
         "id": id,
         "poster": poster,
@@ -129,15 +130,15 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     })))
 }
 
-pub(crate) async fn processed(s: &AppState, me: &crate::auth::Account, body: Bytes) -> Result<Ready, ApiError> {
+pub(crate) async fn processed(s: &AppState, me: &Account, body: Bytes) -> Result<Ready, ApiError> {
     let mime = checked(&body, CHAT_LIMITS)?;
     crate::auth::limit(s, &format!("rl:chatvid:{}", me.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
-    finish(body, mime, CHAT_LIMITS, &me.name, &me.id.to_string()).await
+    finish(s, body, mime, CHAT_LIMITS, &me.name, &me.id.to_string()).await
 }
 
-pub(crate) async fn process_board(body: Bytes, sender: &str) -> Result<Ready, ApiError> {
+pub(crate) async fn process_board(s: &AppState, body: Bytes, sender: &str) -> Result<Ready, ApiError> {
     let mime = checked(&body, BOARD_LIMITS)?;
-    finish(body, mime, BOARD_LIMITS, "board", sender).await
+    finish(s, body, mime, BOARD_LIMITS, "board", sender).await
 }
 
 fn checked(body: &[u8], limits: Limits) -> Result<&'static str, ApiError> {
@@ -154,10 +155,12 @@ fn checked(body: &[u8], limits: Limits) -> Result<&'static str, ApiError> {
     Ok(probe.mime)
 }
 
-async fn finish(body: Bytes, mime: &'static str, limits: Limits, who: &str, sender: &str) -> Result<Ready, ApiError> {
+async fn finish(s: &AppState, body: Bytes, mime: &'static str, limits: Limits, who: &str, sender: &str) -> Result<Ready, ApiError> {
     let ready = {
-        let job = JOBS.place(sender, body.len()).await?;
-        match crate::encoding::holding(job, move || prepare(&body, mime, limits)).await {
+        let place = CONVERTS.place(sender, body.len()).await?;
+        let turn = machine_turn::of(&s.redis, "video", AT_ONCE, LONGEST_WAIT).await.ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, TRY_AGAIN))?;
+        let caller = Caller::now();
+        match crate::encoding::holding((place, turn), move || prepare(&body, mime, limits, &caller)).await {
             Ok(ready) => ready,
             Err(e) => Err(Failed::Broken(format!("the ffmpeg thread: {e}"))),
         }
@@ -354,7 +357,7 @@ pub(crate) struct Ready {
     pub(crate) duration_ms: u64,
     pub(crate) size: Option<(u32, u32)>,
     pub(crate) bytes_in: usize,
-    pub(crate) encoded: bool,
+    pub(crate) how: &'static str,
 }
 
 #[derive(Debug, PartialEq)]
@@ -363,12 +366,12 @@ pub(crate) enum Failed {
     Broken(String),
 }
 
+const STOPPED: &str = "upload stopped";
 const UNKNOWN_LENGTH: &str = "could not tell how long that video is";
-const UNREADABLE: &str = "could not read that video";
+pub(crate) const UNREADABLE: &str = "could not read that video";
 
 pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) const COPY_TIMEOUT: Duration = Duration::from_secs(30);
-const ENCODE_TIMEOUT: Duration = Duration::from_secs(120);
 const POSTER_TIMEOUT: Duration = Duration::from_secs(15);
 const SAMPLE_TIMEOUT: Duration = Duration::from_secs(60);
 const MIN_SAMPLE_STEP_SECS: f64 = 0.25;
@@ -405,36 +408,36 @@ impl Drop for Scratch {
     }
 }
 
-fn prepare(body: &[u8], mime: &'static str, limits: Limits) -> Result<Ready, Failed> {
-    let (demuxer, ext) = if mime == "video/webm" { ("matroska", "webm") } else { ("mov", "mp4") };
+fn prepare(body: &[u8], mime: &'static str, limits: Limits, caller: &Caller) -> Result<Ready, Failed> {
+    let begun = Instant::now();
+    let demuxer = demuxer_of(mime);
     let scratch = Scratch::new().map_err(|e| Failed::Broken(format!("scratch dir: {e}")))?;
-    let input = scratch.file(&format!("in.{ext}"));
+    let input = scratch.file("in");
     std::fs::write(&input, body).map_err(|e| Failed::Broken(format!("write the upload: {e}")))?;
 
-    let streams = probe_streams(&scratch, &input, demuxer)?;
-    check_codecs(mime, &streams.codecs)?;
-    let packets_ms = packets_end_ms(&scratch, &input, demuxer)?;
-    let duration_ms = length_of(streams.duration_ms, packets_ms, limits)?;
+    let look = video_convert::look(&scratch, &input, demuxer)?;
+    let packets = video_convert::packets(&scratch, &input, demuxer, &look.picked)?;
+    let duration_ms = length_of(look.duration_ms, packets.end_ms, limits)?;
+    let max_ms = limits.max_ms + SLACK_MS;
+    let job = video_convert::Job { scratch: &scratch, input: &input, demuxer, picked: &look.picked, packets: &packets, duration_ms, max_ms, max_bytes: limits.max_bytes, caller };
+    let kept = video_convert::keep(&job)?;
 
-    let copy = scratch.file(&format!("copy.{ext}"));
-    let (kept, kept_mime, kept_demuxer, encoded) = match remux(&input, demuxer, &copy, mime) {
-        Ok(()) => (copy, mime, demuxer, false),
-        Err(why) => {
-            log::info!("chat video: copy failed ({why}), encoding again");
-            let encoded = scratch.file("encoded.mp4");
-            encode(&input, demuxer, &encoded)?;
-            (encoded, "video/mp4", "mov", true)
-        }
-    };
-    let size = size_of(&scratch, &kept, kept_demuxer);
-    let poster = poster(&scratch, &kept, kept_demuxer)?;
+    let size = size_of(&scratch, &kept.file, MP4);
+    let poster = poster(&scratch, &kept.file, MP4)?;
     let poster = crate::pictures::to_webp(&poster, crate::pictures::Fit::Keep).map_err(|why| Failed::Broken(format!("poster webp: {why}")))?.bytes;
-    let frames = if crate::moderate::enabled() { sample_frames(&scratch, &kept, kept_demuxer, duration_ms)? } else { Vec::new() };
-    let video = std::fs::read(&kept).map_err(|e| Failed::Broken(format!("read the copy: {e}")))?;
+    let frames = if crate::moderate::enabled() { sample_frames(&scratch, &kept.file, MP4, duration_ms)? } else { Vec::new() };
+    let video = std::fs::read(&kept.file).map_err(|e| Failed::Broken(format!("read the copy: {e}")))?;
     if video.is_empty() {
         return Err(Failed::Broken("ffmpeg wrote nothing".to_owned()));
     }
-    Ok(Ready { mime: kept_mime, video, poster, frames, duration_ms: duration_ms.min(limits.max_ms + SLACK_MS), size, bytes_in: body.len(), encoded })
+    log::info!("video {} in {} ms: {} ms long, {} bytes in, {} kept", kept.how, begun.elapsed().as_millis(), duration_ms, body.len(), video.len());
+    Ok(Ready { mime: "video/mp4", video, poster, frames, duration_ms: duration_ms.min(max_ms), size, bytes_in: body.len(), how: kept.how })
+}
+
+const MP4: &str = "mov";
+
+fn demuxer_of(mime: &str) -> &'static str {
+    if mime == "video/webm" { "matroska" } else { MP4 }
 }
 
 pub(crate) fn sample_step_secs(duration_ms: u64) -> f64 {
@@ -472,15 +475,14 @@ fn sample_frames(scratch: &Scratch, video: &FsPath, demuxer: &str, duration_ms: 
 }
 
 pub(crate) async fn sample_upload(body: Bytes, mime: &str, sender: &str) -> Result<Vec<Vec<u8>>, ApiError> {
-    let demuxer = if mime == "video/webm" { "matroska" } else { "mov" };
+    let demuxer = demuxer_of(mime);
     let sampled = {
         let job = JOBS.place(sender, body.len()).await?;
         crate::encoding::holding(job, move || -> Result<Vec<Vec<u8>>, Failed> {
             let scratch = Scratch::new().map_err(|e| Failed::Broken(format!("scratch dir: {e}")))?;
             let input = scratch.file("in");
             std::fs::write(&input, &body).map_err(|e| Failed::Broken(format!("write the upload: {e}")))?;
-            let streams = probe_streams(&scratch, &input, demuxer)?;
-            let ms = match streams.duration_ms {
+            let ms = match header_ms(&scratch, &input, demuxer)? {
                 Some(ms) if ms > 0 => ms,
                 _ => packets_end_ms(&scratch, &input, demuxer)?.ok_or(Failed::Refused(UNKNOWN_LENGTH))?,
             };
@@ -513,44 +515,12 @@ fn length_of(header_ms: Option<u64>, packets_ms: Option<u64>, limits: Limits) ->
     Ok(ms)
 }
 
-#[derive(Debug, Default)]
-struct Streams {
-    codecs: Vec<(String, String)>,
-    duration_ms: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct ProbeJson {
-    #[serde(default)]
-    streams: Vec<ProbeStream>,
-    #[serde(default)]
-    format: Option<ProbeFormat>,
-}
-
-#[derive(Deserialize)]
-struct ProbeStream {
-    #[serde(default)]
-    codec_type: String,
-    #[serde(default)]
-    codec_name: String,
-}
-
-#[derive(Deserialize)]
-struct ProbeFormat {
-    duration: Option<String>,
-}
-
-fn probe_streams(scratch: &Scratch, input: &FsPath, demuxer: &str) -> Result<Streams, Failed> {
-    let out = scratch.file("streams.json");
+fn header_ms(scratch: &Scratch, input: &FsPath, demuxer: &str) -> Result<Option<u64>, Failed> {
+    let out = scratch.file("length.txt");
     let mut cmd = Command::new(bin("FFPROBE", "ffprobe"));
-    cmd.args(["-v", "error", "-protocol_whitelist", "file", "-f", demuxer, "-show_entries", "format=duration:stream=codec_type,codec_name", "-of", "json"]).arg(input);
+    cmd.args(["-v", "error", "-protocol_whitelist", "file", "-f", demuxer, "-show_entries", "format=duration", "-of", "csv=p=0"]).arg(input);
     run(&mut cmd, Some(&out), PROBE_TIMEOUT).map_err(|why| refused_or_broken(why, UNREADABLE))?;
-    let raw = read_capped(&out, MAX_PROBE_OUTPUT)?;
-    let parsed: ProbeJson = serde_json::from_slice(&raw).map_err(|e| Failed::Broken(format!("ffprobe json: {e}")))?;
-    Ok(Streams {
-        codecs: parsed.streams.into_iter().map(|s| (s.codec_type, s.codec_name)).collect(),
-        duration_ms: parsed.format.and_then(|f| f.duration).as_deref().and_then(seconds_ms),
-    })
+    Ok(seconds_ms(&String::from_utf8_lossy(&read_capped(&out, MAX_PROBE_OUTPUT)?)))
 }
 
 #[derive(Deserialize)]
@@ -638,52 +608,6 @@ pub(crate) fn seconds_ms(raw: &str) -> Option<u64> {
     raw.trim().parse::<f64>().ok().filter(|s| s.is_finite() && *s > 0.0).map(|s| (s * 1000.0).round() as u64)
 }
 
-fn check_codecs(mime: &str, codecs: &[(String, String)]) -> Result<(), Failed> {
-    let (videos, sounds, words): (&[&str], &[&str], &'static str) =
-        if mime == "video/webm" { (&["vp8", "vp9"], &["opus"], WEBM_CODECS) } else { (&["h264"], &["aac"], MP4_CODECS) };
-    let mut video = false;
-    for (kind, codec) in codecs {
-        match kind.as_str() {
-            "video" if videos.contains(&codec.as_str()) => video = true,
-            "video" => return Err(Failed::Refused(words)),
-            "audio" if !sounds.contains(&codec.as_str()) => return Err(Failed::Refused(words)),
-            _ => {}
-        }
-    }
-    if !video {
-        return Err(Failed::Refused(NO_VIDEO));
-    }
-    Ok(())
-}
-
-fn remux(input: &FsPath, demuxer: &str, out: &FsPath, mime: &str) -> Result<(), String> {
-    let mut cmd = ffmpeg_reading(input, demuxer);
-    cmd.args(["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy"]);
-    strip(&mut cmd);
-    if mime == "video/webm" {
-        cmd.args(["-f", "webm"]);
-    } else {
-        cmd.args(["-movflags", "+faststart", "-f", "mp4"]);
-    }
-    cmd.arg(out);
-    run(&mut cmd, None, COPY_TIMEOUT).map_err(|why| why.to_string())?;
-    match std::fs::metadata(out) {
-        Ok(m) if m.len() > 0 => Ok(()),
-        _ => Err("an empty copy".to_owned()),
-    }
-}
-
-fn encode(input: &FsPath, demuxer: &str, out: &FsPath) -> Result<(), Failed> {
-    let mut cmd = ffmpeg_reading(input, demuxer);
-    cmd.args(["-map", "0:v:0", "-map", "0:a:0?", "-t", "30.5"])
-        .args(["-vf", "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"])
-        .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p", "-threads", "2"])
-        .args(["-c:a", "aac", "-b:a", "96k", "-ac", "2"]);
-    strip(&mut cmd);
-    cmd.args(["-movflags", "+faststart", "-f", "mp4"]).arg(out);
-    run(&mut cmd, None, ENCODE_TIMEOUT).map_err(|why| refused_or_broken(why, UNREADABLE))
-}
-
 fn poster(scratch: &Scratch, video: &FsPath, demuxer: &str) -> Result<Vec<u8>, Failed> {
     let out = scratch.file("poster.jpg");
     for at in [Some("1"), None] {
@@ -718,7 +642,7 @@ fn ffmpeg_reading(input: &FsPath, demuxer: &str) -> Command {
     cmd
 }
 
-fn strip(cmd: &mut Command) {
+pub(crate) fn strip(cmd: &mut Command) {
     cmd.args(["-map_metadata", "-1", "-map_metadata:s:v", "-1", "-map_metadata:s:a", "-1", "-map_chapters", "-1", "-fflags", "+bitexact"]);
 }
 
@@ -726,6 +650,7 @@ fn strip(cmd: &mut Command) {
 pub(crate) enum RunError {
     Spawn(std::io::Error),
     TimedOut,
+    Left,
     Exit(String),
 }
 
@@ -734,6 +659,7 @@ impl std::fmt::Display for RunError {
         match self {
             RunError::Spawn(e) => write!(f, "could not start: {e}"),
             RunError::TimedOut => write!(f, "timed out"),
+            RunError::Left => write!(f, "the visitor left"),
             RunError::Exit(why) => write!(f, "{why}"),
         }
     }
@@ -745,6 +671,7 @@ pub(crate) fn refused_or_broken(why: RunError, words: &'static str) -> Failed {
             log::info!("chat video: {said}");
             Failed::Refused(words)
         }
+        RunError::Left => Failed::Refused(STOPPED),
         other => Failed::Broken(other.to_string()),
     }
 }
@@ -759,7 +686,23 @@ pub(crate) fn read_capped(path: &FsPath, cap: u64) -> Result<Vec<u8>, Failed> {
     Ok(raw)
 }
 
+struct Caps {
+    cpu_secs: u64,
+    memory: u64,
+    nice: i32,
+}
+
+const LIGHT: Caps = Caps { cpu_secs: 180, memory: 2 << 30, nice: 10 };
+
 pub(crate) fn run(cmd: &mut Command, stdout: Option<&FsPath>, timeout: Duration) -> Result<(), RunError> {
+    run_within(cmd, stdout, timeout, LIGHT, || false)
+}
+
+pub(crate) fn run_heavy(cmd: &mut Command, timeout: Duration, caller: &Caller) -> Result<(), RunError> {
+    run_within(cmd, None, timeout, Caps { cpu_secs: timeout.as_secs() * 4, memory: 4 << 30, nice: 19 }, || caller.left())
+}
+
+fn run_within(cmd: &mut Command, stdout: Option<&FsPath>, timeout: Duration, caps: Caps, left: impl Fn() -> bool) -> Result<(), RunError> {
     let dir = stdout.and_then(FsPath::parent).map(FsPath::to_path_buf).unwrap_or_else(std::env::temp_dir);
     let err_path = dir.join(format!("stderr-{}", Uuid::from_u128(rand::random())));
     let err_file = std::fs::File::create(&err_path).map_err(RunError::Spawn)?;
@@ -768,7 +711,7 @@ pub(crate) fn run(cmd: &mut Command, stdout: Option<&FsPath>, timeout: Duration)
         Some(path) => cmd.stdout(Stdio::from(std::fs::File::create(path).map_err(RunError::Spawn)?)),
         None => cmd.stdout(Stdio::null()),
     };
-    limit(cmd);
+    limit(cmd, caps);
     let mut child = cmd.spawn().map_err(RunError::Spawn)?;
     let deadline = Instant::now() + timeout;
     let status = loop {
@@ -779,6 +722,12 @@ pub(crate) fn run(cmd: &mut Command, stdout: Option<&FsPath>, timeout: Duration)
                 let _ = child.wait();
                 let _ = std::fs::remove_file(&err_path);
                 return Err(RunError::TimedOut);
+            }
+            Ok(None) if left() => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(&err_path);
+                return Err(RunError::Left);
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(e) => {
@@ -798,25 +747,25 @@ pub(crate) fn run(cmd: &mut Command, stdout: Option<&FsPath>, timeout: Duration)
 }
 
 #[cfg(target_os = "linux")]
-fn limit(cmd: &mut Command) {
+fn limit(cmd: &mut Command, caps: Caps) {
     use std::os::unix::process::CommandExt as _;
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             let cap = |what, n: libc::rlim_t| {
                 let lim = libc::rlimit { rlim_cur: n, rlim_max: n };
                 libc::setrlimit(what, &lim);
             };
-            cap(libc::RLIMIT_AS, 2 << 30);
-            cap(libc::RLIMIT_CPU, 180);
+            cap(libc::RLIMIT_AS, caps.memory);
+            cap(libc::RLIMIT_CPU, caps.cpu_secs);
             cap(libc::RLIMIT_FSIZE, 64 << 20);
-            libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+            libc::setpriority(libc::PRIO_PROCESS, 0, caps.nice);
             Ok(())
         });
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn limit(_: &mut Command) {}
+fn limit(_: &mut Command, _: Caps) {}
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Probe {
@@ -824,15 +773,13 @@ pub(crate) struct Probe {
     duration_ms: Option<u64>,
 }
 
-pub(crate) const WRONG_TYPE: &str = "not an mp4 or webm";
-const MP4_CODECS: &str = "an mp4 must be H.264 video with AAC sound";
-const WEBM_CODECS: &str = "a webm must be VP8 or VP9 video with Opus sound";
-const NO_VIDEO: &str = "no video in that file";
+pub(crate) const WRONG_TYPE: &str = "not an mp4, mov or webm";
+const ELSEWHERE: &str = "that video needs another file";
 
 pub(crate) fn probe(b: &[u8]) -> Result<Probe, &'static str> {
     if b.len() >= 12 && &b[4..8] == b"ftyp" {
         let brand = &b[8..12];
-        if brand == b"M4A " || brand == b"M4B " || brand == b"qt  " {
+        if brand == b"M4A " || brand == b"M4B " {
             return Err(WRONG_TYPE);
         }
         return probe_mp4(b);
@@ -901,26 +848,35 @@ fn probe_mp4(b: &[u8]) -> Result<Probe, &'static str> {
         }
         let Some(mdia) = child(trak, b"mdia") else { continue };
         let Some(handler) = child(mdia, b"hdlr").and_then(|h| h.get(8..12)) else { continue };
-        let entry = child(mdia, b"minf").and_then(|m| child(m, b"stbl")).and_then(|s| child(s, b"stsd")).and_then(|stsd| stsd.get(12..16));
+        let Some(minf) = child(mdia, b"minf") else { continue };
+        let entry = child(minf, b"stbl").and_then(|s| child(s, b"stsd")).and_then(|stsd| stsd.get(12..16));
         match handler {
             b"vide" => {
-                if !matches!(entry, Some(b"avc1") | Some(b"avc3")) {
-                    return Err(MP4_CODECS);
+                if !matches!(entry, Some(b"avc1") | Some(b"avc3") | Some(b"hvc1") | Some(b"hev1")) {
+                    return Err(KIND);
                 }
                 video = true;
             }
             b"soun" => {
-                if entry != Some(b"mp4a") {
-                    return Err(MP4_CODECS);
+                if !matches!(entry, Some(b"mp4a") | Some(b"alac") | Some(b"lpcm") | Some(b"sowt") | Some(b"twos") | Some(b"in24") | Some(b"in32") | Some(b"fl32") | Some(b"apac")) {
+                    return Err(SOUND);
                 }
             }
-            _ => {}
+            _ => continue,
+        }
+        if points_elsewhere(minf) {
+            return Err(ELSEWHERE);
         }
     }
     if !video {
         return Err(NO_VIDEO);
     }
     Ok(Probe { mime: "video/mp4", duration_ms })
+}
+
+fn points_elsewhere(minf: &[u8]) -> bool {
+    let Some(entries) = child(minf, b"dinf").and_then(|dinf| child(dinf, b"dref")).and_then(|dref| dref.get(8..)) else { return false };
+    boxes(entries).iter().any(|(_, entry)| entry.get(3).is_some_and(|flags| flags & 1 == 0) && entry.len() > 4)
 }
 
 fn vint(b: &[u8], id: bool) -> Option<(Option<u64>, usize)> {
@@ -1007,13 +963,13 @@ fn probe_webm(b: &[u8]) -> Result<Probe, &'static str> {
                     match kind {
                         Some(1) => {
                             if !matches!(codec, Some(b"V_VP8") | Some(b"V_VP9")) {
-                                return Err(WEBM_CODECS);
+                                return Err(KIND);
                             }
                             video = true;
                         }
                         Some(2) => {
                             if codec != Some(b"A_OPUS".as_slice()) {
-                                return Err(WEBM_CODECS);
+                                return Err(SOUND);
                             }
                         }
                         _ => {}
@@ -1078,12 +1034,37 @@ pub(crate) mod tests {
 
     #[test]
     fn other_mp4s_are_refused() {
-        assert_eq!(probe(&mp4(b"isom", 5, &[trak(b"vide", b"hvc1")])), Err(MP4_CODECS));
-        assert_eq!(probe(&mp4(b"isom", 5, &[trak(b"vide", b"avc1"), trak(b"soun", b"Opus")])), Err(MP4_CODECS));
+        assert_eq!(probe(&mp4(b"isom", 5, &[trak(b"vide", b"av01")])), Err(KIND));
+        assert_eq!(probe(&mp4(b"qt  ", 5, &[trak(b"vide", b"ap4h")])), Err(KIND));
+        assert_eq!(probe(&mp4(b"isom", 5, &[trak(b"vide", b"avc1"), trak(b"soun", b"Opus")])), Err(SOUND));
         assert_eq!(probe(&mp4(b"isom", 5, &[trak(b"soun", b"mp4a")])), Err(NO_VIDEO));
-        assert_eq!(probe(&mp4(b"qt  ", 5, &[trak(b"vide", b"avc1")])), Err(WRONG_TYPE));
         assert_eq!(probe(&mp4(b"M4A ", 5, &[trak(b"soun", b"mp4a")])), Err(WRONG_TYPE));
         assert_eq!(probe(&mp4(b"isom", 31, &[trak(b"vide", b"avc1")])).unwrap().duration_ms, Some(31_000));
+    }
+
+    #[test]
+    fn an_iphone_file_passes_the_header() {
+        let sounds = [b"mp4a", b"alac", b"lpcm", b"sowt", b"twos", b"in24", b"in32", b"fl32", b"apac"];
+        for (picture, sound) in [b"avc1", b"hvc1", b"hev1"].into_iter().flat_map(|v| sounds.map(|a| (v, a))) {
+            let file = mp4(b"qt  ", 5, &[trak(b"vide", picture), trak(b"soun", sound), trak(b"meta", b"mebx")]);
+            assert_eq!(probe(&file), Ok(Probe { mime: "video/mp4", duration_ms: Some(5_000) }));
+        }
+    }
+
+    #[test]
+    fn a_video_that_points_at_another_file_is_refused() {
+        let with = |entry: &[u8]| {
+            let dref = [&[0u8, 0, 0, 0, 0, 0, 0, 1], entry].concat();
+            let stsd = [&[0u8, 0, 0, 0, 0, 0, 0, 1], mp4_box(b"hvc1", &[0u8; 8]).as_slice()].concat();
+            let minf = [mp4_box(b"dinf", &mp4_box(b"dref", &dref)), mp4_box(b"stbl", &mp4_box(b"stsd", &stsd))].concat();
+            let hdlr = [&[0u8; 8], b"vide".as_slice(), &[0u8; 12]].concat();
+            let mdia = [mp4_box(b"hdlr", &hdlr), mp4_box(b"minf", &minf)].concat();
+            probe(&mp4(b"qt  ", 5, &[mp4_box(b"trak", &mp4_box(b"mdia", &mdia))])).map(|_| ())
+        };
+        assert_eq!(with(&mp4_box(b"url ", &[0, 0, 0, 1])), Ok(()), "the picture is in the file itself");
+        assert_eq!(with(&mp4_box(b"alis", &[0, 0, 0, 1])), Ok(()));
+        assert_eq!(with(&mp4_box(b"url ", b"\0\0\0\0file:///etc/passwd\0")), Err(ELSEWHERE));
+        assert_eq!(with(&mp4_box(b"alis", b"\0\0\0\0somewhere")), Err(ELSEWHERE));
     }
 
     fn el(id: &[u8], inside: &[u8]) -> Vec<u8> {
@@ -1129,8 +1110,8 @@ pub(crate) mod tests {
 
     #[test]
     fn other_webms_are_refused() {
-        assert_eq!(probe(&webm(None, &[track(1, b"V_AV1")], false)), Err(WEBM_CODECS));
-        assert_eq!(probe(&webm(None, &[track(1, b"V_VP8"), track(2, b"A_VORBIS")], false)), Err(WEBM_CODECS));
+        assert_eq!(probe(&webm(None, &[track(1, b"V_AV1")], false)), Err(KIND));
+        assert_eq!(probe(&webm(None, &[track(1, b"V_VP8"), track(2, b"A_VORBIS")], false)), Err(SOUND));
         assert_eq!(probe(&webm(None, &[track(2, b"A_OPUS")], false)), Err(NO_VIDEO));
         let mut mkv = webm(None, &[track(1, b"V_VP8")], false);
         let at = mkv.windows(4).position(|w| w == b"webm").unwrap();
@@ -1175,17 +1156,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ffprobe_codecs() {
-        let c = |pairs: &[(&str, &str)]| pairs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
-        assert_eq!(check_codecs("video/mp4", &c(&[("video", "h264"), ("audio", "aac"), ("data", "bin_data")])), Ok(()));
-        assert_eq!(check_codecs("video/mp4", &c(&[("video", "hevc")])), Err(Failed::Refused(MP4_CODECS)));
-        assert_eq!(check_codecs("video/mp4", &c(&[("video", "h264"), ("audio", "opus")])), Err(Failed::Refused(MP4_CODECS)));
-        assert_eq!(check_codecs("video/webm", &c(&[("video", "vp9"), ("audio", "opus")])), Ok(()));
-        assert_eq!(check_codecs("video/webm", &c(&[("video", "av1")])), Err(Failed::Refused(WEBM_CODECS)));
-        assert_eq!(check_codecs("video/webm", &c(&[("audio", "opus")])), Err(Failed::Refused(NO_VIDEO)));
-    }
-
-    #[test]
     fn the_size_is_the_shown_one_after_rotation() {
         let probe = |json: &str| shown_size(json.as_bytes());
         assert_eq!(probe(r#"{"streams":[{"width":1920,"height":1080}]}"#), Some((1920, 1080)));
@@ -1211,7 +1181,7 @@ pub(crate) mod tests {
         assert_eq!(video_row(id, poster, -1, -5, 0, 0).width, None);
     }
 
-    fn have_ffmpeg() -> bool {
+    pub(crate) fn have_ffmpeg() -> bool {
         if std::env::var("FFMPEG_TESTS").as_deref() == Ok("off") {
             return false;
         }
@@ -1238,16 +1208,34 @@ pub(crate) mod tests {
         std::fs::read(&out).unwrap()
     }
 
+    pub(crate) fn made(body: &[u8], mime: &'static str, limits: Limits) -> Result<Ready, Failed> {
+        prepare(body, mime, limits, &Caller::now())
+    }
+
     #[test]
-    fn a_short_clip_is_copied_bare_with_a_poster() {
+    fn a_board_video_over_30_seconds_is_kept_whole() {
+        if !have_ffmpeg() {
+            return;
+        }
+        let scratch = Scratch::new().unwrap();
+        let ready = made(&clip(&scratch, 45, true), "video/webm", BOARD_LIMITS).expect("45s is fine on a board");
+        assert_eq!(ready.how, "converted");
+        let file = scratch.file("kept.mp4");
+        std::fs::write(&file, &ready.video).unwrap();
+        let long = packets_end_ms(&scratch, &file, MP4).unwrap().unwrap();
+        assert!((44_500..=45_600).contains(&long), "{long}");
+        assert!((44_500..=45_600).contains(&ready.duration_ms), "{}", ready.duration_ms);
+    }
+
+    #[test]
+    fn a_short_clip_is_kept_bare_with_a_poster() {
         if !have_ffmpeg() {
             return;
         }
         let scratch = Scratch::new().unwrap();
         let mp4 = clip(&scratch, 3, false);
-        let ready = prepare(&mp4, "video/mp4", CHAT_LIMITS).expect("a 3s mp4 is fine");
+        let ready = made(&mp4, "video/mp4", CHAT_LIMITS).expect("a 3s mp4 is fine");
         assert_eq!(ready.mime, "video/mp4");
-        assert!(!ready.encoded, "an H.264 mp4 copies");
         assert!((2_900..=3_200).contains(&ready.duration_ms), "{}", ready.duration_ms);
         assert_eq!(ready.size, Some((64, 48)), "the size comes from the kept copy");
         assert!(!ready.video.windows(12).any(|w| w == b"SECRET-TITLE"), "the copy keeps no metadata");
@@ -1257,18 +1245,11 @@ pub(crate) mod tests {
         let mdat = ready.video.windows(4).position(|w| w == b"mdat").unwrap();
         assert!(moov < mdat, "moov first");
 
-        let input = scratch.file("again-in.mp4");
-        std::fs::write(&input, &mp4).unwrap();
-        let out = scratch.file("again.mp4");
-        encode(&input, "mov", &out).expect("encodes");
-        let again = std::fs::read(&out).unwrap();
-        assert_eq!(probe(&again).map(|p| p.mime), Ok("video/mp4"));
-        assert!(!again.windows(12).any(|w| w == b"SECRET-TITLE"));
-
         let webm = clip(&scratch, 3, true);
         assert_eq!(probe(&webm).unwrap().duration_ms, None);
-        let ready = prepare(&webm, "video/webm", CHAT_LIMITS).expect("a 3s recorder webm is fine");
-        assert_eq!(ready.mime, "video/webm");
+        let ready = made(&webm, "video/webm", CHAT_LIMITS).expect("a 3s recorder webm is fine");
+        assert_eq!((ready.mime, ready.how), ("video/mp4", "converted"), "a webm does not play on every phone");
+        assert_eq!(probe(&ready.video).map(|p| p.mime), Ok("video/mp4"));
         assert!((2_900..=3_200).contains(&ready.duration_ms), "{}", ready.duration_ms);
         assert_eq!(ready.size, Some((64, 48)));
         assert!(!ready.video.windows(12).any(|w| w == b"SECRET-TITLE"));
@@ -1280,10 +1261,10 @@ pub(crate) mod tests {
             return;
         }
         let scratch = Scratch::new().unwrap();
-        assert_eq!(prepare(&clip(&scratch, 32, false), "video/mp4", CHAT_LIMITS).unwrap_err(), Failed::Refused(CHAT_LIMITS.too_long));
+        assert_eq!(made(&clip(&scratch, 32, false), "video/mp4", CHAT_LIMITS).unwrap_err(), Failed::Refused(CHAT_LIMITS.too_long));
         let webm = clip(&scratch, 33, true);
         assert_eq!(probe(&webm).unwrap().duration_ms, None);
-        assert_eq!(prepare(&webm, "video/webm", CHAT_LIMITS).unwrap_err(), Failed::Refused(CHAT_LIMITS.too_long));
+        assert_eq!(made(&webm, "video/webm", CHAT_LIMITS).unwrap_err(), Failed::Refused(CHAT_LIMITS.too_long));
     }
 
     #[test]
@@ -1297,8 +1278,8 @@ pub(crate) mod tests {
         let mut bare = webm[..cluster].to_vec();
         bare.extend_from_slice(&[0x1F, 0x43, 0xB6, 0x75, 0x83, 0xE7, 0x81, 0x00]);
         assert_eq!(probe(&bare).map(|p| p.duration_ms), Ok(None), "the header walk is happy with it");
-        assert_eq!(prepare(&bare, "video/webm", CHAT_LIMITS).unwrap_err(), Failed::Refused(UNKNOWN_LENGTH));
-        assert_eq!(prepare(&webm[..cluster], "video/webm", CHAT_LIMITS).unwrap_err(), Failed::Refused(UNREADABLE));
+        assert_eq!(made(&bare, "video/webm", CHAT_LIMITS).unwrap_err(), Failed::Refused(UNKNOWN_LENGTH));
+        assert_eq!(made(&webm[..cluster], "video/webm", CHAT_LIMITS).unwrap_err(), Failed::Refused(UNREADABLE));
     }
 
     fn flash_clip(scratch: &Scratch, seconds: u32, flash_at: u32) -> PathBuf {

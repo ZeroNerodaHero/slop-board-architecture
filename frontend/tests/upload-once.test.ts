@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { finishUpload, forgetUploads, hasUpload, startUpload, wentUnanswered } = await import('../src/app/board/upload-once.ts')
+const { finishUpload, forgetUploads, hasUpload, startUpload, subscribeUploads, uploadMoved, uploadWord, wentUnanswered } = await import('../src/app/board/upload-once.ts')
 const { NoAnswer } = await import('../src/infra/ask-beside.ts')
 
 const compose = readFileSync(join(import.meta.dirname, '../src/app/board/compose.tsx'), 'utf8')
@@ -80,6 +80,17 @@ test('a forgotten upload starts over', async () => {
   assert.equal(hasUpload('f'), true)
   forgetUploads(['f'])
   assert.equal(await finishUpload('f', api.run), 'id-2')
+})
+
+test('a video says how far it is, then that it is converting', () => {
+  const seen: (string | null)[] = []
+  const stop = subscribeUploads(() => seen.push(uploadWord('v')))
+  assert.equal(uploadWord('v'), null)
+  for (const part of [0, 0.426, 0.999, 1, null]) uploadMoved('v', part)
+  stop()
+  uploadMoved('v', 0.5)
+  assert.deepEqual(seen, ['0%', '42%', '99%', 'converting...', null])
+  uploadMoved('v', null)
 })
 
 test('the compose box uploads files only through the shared upload', () => {

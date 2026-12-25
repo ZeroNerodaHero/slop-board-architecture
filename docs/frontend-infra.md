@@ -710,9 +710,9 @@ the last try's reason, '' for none; `retry` is which retry this is, 0 for the fi
 
 `export function isVideoFile`: A video the picker, a paste or a drop brought: anything the browser calls one, or a video's file name. It lives in `file-drop.ts`.
 
-`export async function readVideo`: A video file checked before it goes up: an mp4 or a webm, 10 mb and 30 seconds at most, read
-by a `<video>` of the page's own, so a file the api would refuse is not sent. The api reads the
-length again itself and draws the poster (chat_videos.rs). Throws the words the box shows.
+`export async function readVideo`: A video file checked before it goes up: an mp4, a mov or a webm, 10 mb and 30 seconds at most, its
+length read by a `<video>` of the page's own. One this browser cannot play goes up all the same (length 0): the api has the last
+word (chat_videos.rs). Throws the words the box shows.
 
 `export function videoOf`: A line's `video` as the wire has it: both ids, or none.
 

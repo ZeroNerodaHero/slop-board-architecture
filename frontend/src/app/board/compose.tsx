@@ -60,7 +60,7 @@ import { plainPost } from '@/app/board/post-format'
 import { FormatButton } from '@/app/board/format-help'
 import { PrimaryButton, TILE_HANDLE, useStrip } from '@/app/board/strip'
 import { ThreadPreview } from '@/app/board/thread-preview'
-import { finishUpload, forgetUploads, hasUpload, startUpload, wentUnanswered } from '@/app/board/upload-once'
+import { finishUpload, forgetUploads, hasUpload, startUpload, subscribeUploads, uploadMoved, uploadWord, wentUnanswered } from '@/app/board/upload-once'
 import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
 import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
@@ -238,7 +238,13 @@ const AUTOSAVE_MS = 600
 
 const isFile = (file: Held['file']): file is File => file instanceof File
 
-const uploadHeld = async (kind: BoardKind, file: File, token?: string) => (await (kind === 'image' ? uploadImage(file, token) : uploadFile(file, token))).id
+const uploadHeld = async (key: string, kind: BoardKind, file: File, token?: string) => {
+  try {
+    return (await (kind === 'image' ? uploadImage(file, token) : uploadFile(file, token, kind === 'video' ? (part) => uploadMoved(key, part) : undefined))).id
+  } finally {
+    uploadMoved(key, null)
+  }
+}
 
 function heldOf(media: readonly DraftMedia[]): Held[] {
   return media.map((item) => {
@@ -577,7 +583,7 @@ function useDraft({
       if (item.id || item.gone || !isFile(item.file) || wentUnanswered(item.key)) continue
       if (saved?.media.find((one) => one.key === item.key)?.id) continue
       const file = item.file
-      void startUpload(item.key, () => uploadHeld(item.kind, file))
+      void startUpload(item.key, () => uploadHeld(item.key, item.kind, file))
         .then((made) => {
           setDraftMediaId(savedId, item.key, made)
           if (here.current) setFiles((prev) => prev.map((held) => (held.key === item.key && !held.id ? { ...held, id: made } : held)))
@@ -744,7 +750,7 @@ function useDraft({
     const file = item.file
     if (!isFile(file)) throw new Error(REDO)
     const printing = printOf(file)
-    const made = await finishUpload(item.key, async () => uploadHeld(item.kind, file, await take()))
+    const made = await finishUpload(item.key, async () => uploadHeld(item.key, item.kind, file, await take()))
     const print = await printing
     if (print) setDraftMediaSent(saveId, item.key, { id: made, print })
     setDraftMediaId(saveId, item.key, made)
@@ -1014,7 +1020,7 @@ function BoardComposer({
               {item.kind === 'image' && item.url ? (
                 <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
               ) : item.kind === 'video' ? (
-                <ShotFace shot={shotOf(item)} mark="sm" className="h-full w-full" />
+                <PickedShot item={item} />
               ) : (
                 <span aria-hidden className="flex h-full w-full items-center justify-center text-textSecondary">
                   <KindIcon kind={item.kind} />
@@ -1687,6 +1693,17 @@ export function NewThreadDialog({
   )
 }
 
+function PickedShot({ item, timed = false }: { item: Held; timed?: boolean }) {
+  const busy = useSyncExternalStore(subscribeUploads, () => uploadWord(item.key))
+  const shot = shotOf(item)
+  return (
+    <>
+      <ShotFace shot={shot} mark="sm" busy={busy} className="h-full w-full" />
+      {timed && !busy && shot.play && !shot.word && <ClipTime src={shot.play.id} />}
+    </>
+  )
+}
+
 function ClipTime({ src }: { src: string }) {
   const [ms, setMs] = useState(0)
   useEffect(() => {
@@ -1880,8 +1897,7 @@ function ThreadMedia({
                   >
                     <span className="absolute inset-0 overflow-hidden rounded-[inherit]">
                       {item.kind === 'image' && <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />}
-                      {item.kind === 'video' && <ShotFace shot={shotOf(item)} mark="sm" className="h-full w-full" />}
-                      {item.kind === 'video' && shotOf(item).play && !shotOf(item).word && <ClipTime src={shotOf(item).play?.id ?? ''} />}
+                      {item.kind === 'video' && <PickedShot item={item} timed />}
                       {item.gone && item.kind === 'image' && <GoneMark />}
                     </span>
                     <PrimaryButton id={`thread-primary-${item.key}`} name={strip.name(item.key)} primary={strip.primary === item.key} held={strip.held !== null} onPrimary={() => onPrimary(item.key)} />

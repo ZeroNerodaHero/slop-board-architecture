@@ -7234,8 +7234,10 @@ mod tests {
         }
         let mut answers = Vec::new();
         while let Ok(Some(done)) = tokio::time::timeout(Duration::from_secs(if answers.len() < over { 40 } else { 1 }), jobs.join_next()).await {
-            let e = done.unwrap().expect_err("no place is free");
-            answers.push((e.status(), e.1.to_string()));
+            let refused = done.unwrap().unwrap_or_else(IntoResponse::into_response);
+            let status = refused.status();
+            let said: Value = serde_json::from_slice(&axum::body::to_bytes(refused.into_body(), 1024).await.unwrap()).expect("no place is free");
+            answers.push((status, said["error"].as_str().unwrap_or_default().to_owned()));
         }
         (jobs.len(), answers)
     }
@@ -7252,7 +7254,7 @@ mod tests {
         let video = filled(board_files::tests::mp4(), 24 * MB);
         let pdf = filled(b"%PDF-1.7\n".to_vec(), 24 * MB);
         let clip = filled(chat_audio::tests::mp4(b"M4A ", 5, &[chat_audio::tests::trak(b"soun", b"mp4a")]), 2 * MB);
-        for (what, line, voice, senders, each, body) in [("pdf", &board_files::PDF_JOBS, false, 4, 2, pdf), ("video", &crate::chat_videos::JOBS, false, 4, 2, video), ("voice clip", &chat_audio::JOBS, true, 9, 8, clip)] {
+        for (what, line, voice, senders, each, body) in [("pdf", &board_files::PDF_JOBS, false, 4, 2, pdf), ("video", &crate::chat_videos::CONVERTS, false, 4, 2, video), ("voice clip", &chat_audio::JOBS, true, 9, 8, clip)] {
             let held = line.all_places().await;
             let fit = 120 * MB / body.len();
             let over = senders * each - fit;

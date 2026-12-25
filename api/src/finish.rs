@@ -10,6 +10,7 @@ use axum::response::Response;
 use futures_util::{stream, StreamExt};
 use tokio::runtime::Handle;
 use tokio::sync::{watch, Semaphore, SemaphorePermit};
+use tokio::task::JoinHandle;
 use tokio::time::{sleep_until, Instant};
 
 use crate::socket::{self, Drain};
@@ -99,6 +100,30 @@ async fn writes_until(stop: &'static Drain, req: Request, next: Next) -> Respons
     Write { here: Some(here), work: Some(Box::pin(CALLER.scope(caller, next.run(req)))), unfinished }.await
 }
 
+#[derive(Clone)]
+pub(crate) struct Caller(Option<watch::Receiver<()>>);
+
+impl Caller {
+    pub(crate) fn now() -> Caller {
+        Caller(CALLER.try_with(Clone::clone).ok())
+    }
+
+    pub(crate) fn left(&self) -> bool {
+        self.0.as_ref().is_some_and(|caller| caller.has_changed().is_err())
+    }
+}
+
+pub(crate) fn apart<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> (watch::Sender<()>, JoinHandle<T>) {
+    let (here, caller) = watch::channel(());
+    let unfinished = UNFINISHED.try_acquire_many(1).ok();
+    let job = tokio::spawn(CALLER.scope(caller, async move {
+        let made = work.await;
+        drop(unfinished);
+        made
+    }));
+    (here, job)
+}
+
 pub(crate) async fn while_here<T>(wait: impl Future<Output = T>) -> Option<T> {
     let Ok(mut caller) = CALLER.try_with(Clone::clone) else { return Some(wait.await) };
     tokio::select! {
@@ -130,7 +155,6 @@ pub(crate) mod tests {
     use tokio::io::{duplex, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
-    use tokio::task::JoinHandle;
     use uuid::Uuid;
 
     const SOON: Duration = Duration::from_secs(10);

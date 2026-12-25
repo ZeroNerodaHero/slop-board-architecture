@@ -1,6 +1,7 @@
 class FetchXhr {
   status = 0
   responseText = ''
+  onprogress: (() => void) | null = null
   readonly upload: { onprogress: ((e: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = { onprogress: null }
   onload: (() => void) | null = null
   onerror: (() => void) | null = null
@@ -11,6 +12,10 @@ class FetchXhr {
 
   open(method: string, path: string) {
     Object.assign(this, { method, path })
+  }
+
+  getResponseHeader(): string | null {
+    return null
   }
 
   setRequestHeader(name: string, value: string) {

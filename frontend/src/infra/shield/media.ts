@@ -2,6 +2,7 @@ import { ApiError, TOOK_TOO_LONG } from '@/infra/api';
 import { shieldConfigAtom } from '@/infra/atoms/shield-state';
 import { readVideo } from '@/infra/chat-video';
 import { pageAccount, writerChanged } from '@/infra/page-account';
+import { answerBytes, LATE_OK } from '@/infra/late-answer';
 import { compressChatImage } from '@/infra/picture';
 import { measurePicture } from '@/infra/picture-size';
 import type { SealedOpen } from '@/infra/sealed-urls';
@@ -51,7 +52,7 @@ function put(path: string, body: Blob, onProgress?: Progress): Promise<Response>
     });
     xhr.open('POST', path);
     xhr.responseType = 'arraybuffer';
-    for (const [name, value] of Object.entries({ 'content-type': body.type || 'application/octet-stream', ...pageAccount('POST') })) xhr.setRequestHeader(name, value);
+    for (const [name, value] of Object.entries({ 'content-type': body.type || 'application/octet-stream', ...LATE_OK, ...pageAccount('POST') })) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (e) => {
       limit.moved(e.lengthComputable && e.loaded >= e.total);
       if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
@@ -60,8 +61,8 @@ function put(path: string, body: Blob, onProgress?: Progress): Promise<Response>
     xhr.onload = () => {
       if (xhr.status === TOOK_TOO_LONG) return end();
       limit.end();
-      const said = xhr.response as ArrayBuffer;
-      resolve(new Response(said.byteLength > 0 ? said : null, { status: xhr.status, headers: { 'content-type': xhr.getResponseHeader('content-type') ?? '' } }));
+      const { status, type, body: said } = answerBytes(xhr, xhr.response as ArrayBuffer);
+      resolve(new Response(said.byteLength > 0 ? said : null, { status, headers: { 'content-type': type } }));
     };
     xhr.onerror = end;
     xhr.send(body);
@@ -87,9 +88,9 @@ async function partOf(form: FormData, file: string, token: string): Promise<Part
   return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: blob.type.split(';')[0]!.trim(), token: tok };
 }
 
-async function check(kind: 'image' | 'video' | 'audio' | 'preview', body: Blob, place: string): Promise<Checked> {
+async function check(kind: 'image' | 'video' | 'audio' | 'preview', body: Blob, place: string, onProgress?: Progress): Promise<Checked> {
   const path = kind === 'video' ? `/api/shield/media/check/video?${placeQuery(place)}` : `/api/shield/media/check?kind=${kind}&${placeQuery(place)}`;
-  const res = await put(path, body);
+  const res = await put(path, body, onProgress);
   if (!res.ok) return failOf(res);
   const form = await res.formData().catch(() => null);
   const file = form && (await partOf(form, 'file', 'token'));
@@ -130,9 +131,9 @@ export async function sealPicture(file: Blob, place: string, onProgress?: Progre
 
 export async function sealVideo(file: File, place: string, onProgress?: Progress): Promise<NonNullable<Inner['video']>> {
   const { durationMs } = await readVideo(file);
-  const got = await check('video', file, place);
+  const got = await check('video', file, place, onProgress);
   const poster = await sealPart(got.poster!, 'poster', {});
-  const ref = await sealPart(got, 'video', got.meta, onProgress);
+  const ref = await sealPart(got, 'video', got.meta);
   return { ...ref, poster, duration_ms: got.meta.duration_ms ?? Math.round(durationMs), w: got.meta.w ?? 0, h: got.meta.h ?? 0 };
 }
 

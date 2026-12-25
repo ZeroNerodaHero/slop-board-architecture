@@ -143,6 +143,7 @@ Object.assign(globalThis, {
     onload = nothing
     open = nothing
     setRequestHeader = nothing
+    getResponseHeader = () => null
     abort = nothing
     send() {
       const answer = (status: number, body: object) => {

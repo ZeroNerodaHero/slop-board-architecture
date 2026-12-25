@@ -20,7 +20,7 @@ use crate::media::{self, Kind};
 use crate::moderate::{self, Passed, UploadKind};
 use crate::pictures::{self, WEBP};
 use crate::post_text;
-use crate::{chat_images, s3, ApiError, AppState};
+use crate::{chat_images, late, s3, ApiError, AppState};
 
 pub(crate) const MAX_BYTES: usize = 25 * 1024 * 1024;
 const TEXT_MAX_BYTES: usize = 64 * 1024;
@@ -100,7 +100,7 @@ fn clean_name(raw: Option<&str>, kind: &str, mime: &str) -> String {
     let name: String = kept.trim().chars().take(NAME_MAX).collect();
     let name = name.trim();
     if !post_text::blank(name) {
-        return name.to_owned();
+        return if mime == "video/mp4" { as_mp4(name) } else { name.to_owned() };
     }
     match (kind, mime) {
         ("pdf", _) => "file.pdf",
@@ -109,6 +109,15 @@ fn clean_name(raw: Option<&str>, kind: &str, mime: &str) -> String {
         _ => "video.mp4",
     }
     .to_owned()
+}
+
+fn as_mp4(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && ["mov", "qt", "webm", "m4v"].contains(&ext.to_ascii_lowercase().as_str()) => {
+            format!("{stem}.mp4")
+        }
+        _ => name.to_owned(),
+    }
 }
 
 fn name_of(headers: &HeaderMap, query: Option<&str>) -> Option<String> {
@@ -141,7 +150,7 @@ struct PdfReady {
 fn fault(why: RunError) -> PdfFault {
     match why {
         RunError::Spawn(e) => PdfFault::Unavailable(format!("could not start: {e}")),
-        RunError::TimedOut => PdfFault::Refused(SLOW_PDF),
+        RunError::TimedOut | RunError::Left => PdfFault::Refused(SLOW_PDF),
         RunError::Exit(said) => {
             log::info!("board pdf: {said}");
             PdfFault::Refused(UNREADABLE_PDF)
@@ -236,12 +245,12 @@ fn encoded_name(name: &str) -> String {
     name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-struct Claim<'a> {
-    poster: &'a Poster,
-    ip: &'a str,
+struct Claim {
+    poster: Poster,
+    ip: String,
     net: Option<String>,
     name: Option<String>,
-    place: &'a Arc<Place<'static>>,
+    place: Arc<Place<'static>>,
 }
 
 fn refused() -> ApiError {
@@ -278,21 +287,29 @@ pub(crate) async fn upload(State(s): State<AppState>, headers: HeaderMap, Me(me)
     auth::limit(&s, &format!("rl:board:file:ip:{}", crate::ratelimit::counted_as(&ip)), 600, 6, "slow down").await?;
     let sniffed = sniff(&body).map_err(|why| boards::coded(sniff_status(why), why, "bad_file"))?;
     let net = crate::net_hash::net_hash(&s.db, &ip).await?;
-    let claim = Claim { poster: &poster, ip: &ip, net, name, place: &place };
+    let mut head = HeaderMap::new();
+    if let Some(cookie) = poster.set_cookie.as_deref().and_then(|c| HeaderValue::from_str(c).ok()) {
+        head.insert(header::SET_COOKIE, cookie);
+    }
+    let claim = Claim { poster, ip, net, name, place };
+    Ok(late::answer(&headers, head, async move { stored(&s, claim, sniffed, body).await.into_response() }).await)
+}
+
+async fn stored(s: &AppState, claim: Claim, sniffed: Sniffed, body: Bytes) -> Result<Response, ApiError> {
     let file = match sniffed {
-        Sniffed::Video => store_video(&s, &claim, body).await?,
-        Sniffed::Pdf => store_pdf(&s, &claim, body).await?,
-        Sniffed::Text => store_text(&s, &claim, body).await?,
+        Sniffed::Video => store_video(s, &claim, body).await?,
+        Sniffed::Pdf => store_pdf(s, &claim, body).await?,
+        Sniffed::Text => store_text(s, &claim, body).await?,
     };
     let mut out = boards::file_json(&file);
     out["src"] = json!(format!("/api/board-files/{}", file.id));
     if file.poster.is_some() {
         out["poster"] = json!(format!("/api/board-files/{}?poster=1", file.id));
     }
-    Ok(boards::private_json(StatusCode::CREATED, out, poster.set_cookie))
+    Ok(boards::private_json(StatusCode::CREATED, out, claim.poster.set_cookie))
 }
 
-async fn insert_file(db: impl sqlx::PgExecutor<'_>, claim: &Claim<'_>, file: &HeldFile, sha: &str, key: Option<&str>) -> Result<(), sqlx::Error> {
+async fn insert_file(db: impl sqlx::PgExecutor<'_>, claim: &Claim, file: &HeldFile, sha: &str, key: Option<&str>) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO board_post_files (id, kind, mime, name, bytes, sha256, s3_key, video_id, poster, width, height, pages, duration_ms, created_by, uploader_ip, claim_poster_hash, claim_net_hash, claim_expires_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, now() + make_interval(mins => $18))",
@@ -311,7 +328,7 @@ async fn insert_file(db: impl sqlx::PgExecutor<'_>, claim: &Claim<'_>, file: &He
     .bind(file.pages)
     .bind(file.duration_ms)
     .bind(claim.poster.account)
-    .bind(claim.ip)
+    .bind(&claim.ip)
     .bind(&claim.poster.hash)
     .bind(&claim.net)
     .bind(boards::CLAIM_MINUTES)
@@ -320,7 +337,7 @@ async fn insert_file(db: impl sqlx::PgExecutor<'_>, claim: &Claim<'_>, file: &He
     Ok(())
 }
 
-async fn put_and_record(s: &AppState, claim: &Claim<'_>, file: &HeldFile, sha: &str, key: &str, body: &Bytes) -> Result<(), ApiError> {
+async fn put_and_record(s: &AppState, claim: &Claim, file: &HeldFile, sha: &str, key: &str, body: &Bytes) -> Result<(), ApiError> {
     s3::put_file(&s.s3, key, &claim.place.keeps(body.clone()), &file.mime).await.map_err(|e| not_saved(&file.kind, e))?;
     if let Err(e) = insert_file(&s.db, claim, file, sha, Some(key)).await {
         let _ = s3::delete(&s.s3, key).await;
@@ -329,14 +346,14 @@ async fn put_and_record(s: &AppState, claim: &Claim<'_>, file: &HeldFile, sha: &
     Ok(())
 }
 
-async fn store_video(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<HeldFile, ApiError> {
-    let ready = chat_videos::process_board(body, &sender(claim.poster.account, claim.ip)).await?;
+async fn store_video(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFile, ApiError> {
+    let ready = chat_videos::process_board(s, body, &sender(claim.poster.account, &claim.ip)).await?;
     let video_sha = media::sha256_hex(&ready.video);
     let poster_sha = media::sha256_hex(&ready.poster);
     if moderate::known_bad(&s.db, &video_sha).await? || moderate::known_bad(&s.db, &poster_sha).await? {
         return Err(refused());
     }
-    let up = moderate::Upload { kind: UploadKind::BoardVideo, who: claim.poster.account, ip: Some(claim.ip), mime: WEBP, key: None, sha: Some(&poster_sha) };
+    let up = moderate::Upload { kind: UploadKind::BoardVideo, who: claim.poster.account, ip: Some(&claim.ip), mime: WEBP, key: None, sha: Some(&poster_sha) };
     let passed = moderate::check_frames(s, up, &ready.poster, ready.frames).await?;
     refuse_unless_clean(passed)?;
     let positive = |n: u32| i32::try_from(n).ok().filter(|n| *n > 0);
@@ -369,7 +386,7 @@ async fn store_video(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Hel
         .bind(poster_id)
         .bind(WEBP)
         .bind(&poster_sha)
-        .bind(claim.ip)
+        .bind(&claim.ip)
         .bind(passed.checked)
         .bind(poster_size.and_then(|(w, _)| positive(w)))
         .bind(poster_size.and_then(|(_, h)| positive(h)))
@@ -385,7 +402,7 @@ async fn store_video(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Hel
         .bind(file.duration_ms.unwrap_or(0))
         .bind(poster_id)
         .bind(&video_sha)
-        .bind(claim.ip)
+        .bind(&claim.ip)
         .bind(file.width.unwrap_or(0))
         .bind(file.height.unwrap_or(0))
         .bind(&claim.poster.hash)
@@ -407,13 +424,13 @@ async fn store_video(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Hel
     Ok(file)
 }
 
-async fn store_pdf(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<HeldFile, ApiError> {
+async fn store_pdf(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFile, ApiError> {
     let sha = media::sha256_hex(&body);
     if moderate::known_bad(&s.db, &sha).await? {
         return Err(refused());
     }
-    let ready = pdf_ready(body.clone(), moderate::enabled(), &sender(claim.poster.account, claim.ip)).await?;
-    let up = moderate::Upload { kind: UploadKind::BoardPdf, who: claim.poster.account, ip: Some(claim.ip), mime: PDF, key: None, sha: Some(&sha) };
+    let ready = pdf_ready(body.clone(), moderate::enabled(), &sender(claim.poster.account, &claim.ip)).await?;
+    let up = moderate::Upload { kind: UploadKind::BoardPdf, who: claim.poster.account, ip: Some(&claim.ip), mime: PDF, key: None, sha: Some(&sha) };
     let passed = moderate::check_frames(s, up, &body, ready.frames).await?;
     refuse_unless_clean(passed)?;
     let file = HeldFile {
@@ -435,7 +452,7 @@ async fn store_pdf(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<HeldF
     Ok(file)
 }
 
-async fn store_text(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<HeldFile, ApiError> {
+async fn store_text(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFile, ApiError> {
     let sha = media::sha256_hex(&body);
     if moderate::known_bad(&s.db, &sha).await? {
         return Err(refused());
@@ -444,7 +461,7 @@ async fn store_text(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Held
     if blocked_word_hit(text, &site_blocked_words()).is_some() {
         return Err(boards::coded(StatusCode::UNPROCESSABLE_ENTITY, BLOCKED, "blocked_word"));
     }
-    let up = moderate::Upload { kind: UploadKind::BoardText, who: claim.poster.account, ip: Some(claim.ip), mime: TEXT, key: None, sha: Some(&sha) };
+    let up = moderate::Upload { kind: UploadKind::BoardText, who: claim.poster.account, ip: Some(&claim.ip), mime: TEXT, key: None, sha: Some(&sha) };
     let passed = moderate::check_text(s, up, text).await?;
     let file = HeldFile {
         id: boards::fresh_id(),
@@ -600,7 +617,7 @@ pub(crate) mod tests {
     async fn db_insert_file_sets_a_claim_that_expires_in_claim_minutes() {
         let db = crate::auth::tests::test_db().await;
         let poster = Poster { hash: vec![7; 32], account: None, set_cookie: None };
-        let claim = Claim { poster: &poster, ip: "203.0.113.9", net: Some("net".into()), name: None, place: &crate::arriving::tests::a_place() };
+        let claim = Claim { poster, ip: "203.0.113.9".into(), net: Some("net".into()), name: None, place: crate::arriving::tests::a_place() };
         let file = HeldFile {
             id: Uuid::from_u128(rand::random()),
             kind: "pdf".into(),
@@ -669,6 +686,9 @@ pub(crate) mod tests {
         assert_eq!(clean_name(Some("  "), "text", TEXT), "file.txt");
         assert_eq!(clean_name(Some("dir/"), "video", "video/mp4"), "video.mp4");
         assert_eq!(clean_name(None, "video", "video/webm"), "video.webm");
+        assert_eq!(clean_name(Some("IMG_0042.MOV"), "video", "video/mp4"), "IMG_0042.mp4", "the name says what the file is now");
+        assert_eq!(clean_name(Some("my.cat.mp4"), "video", "video/mp4"), "my.cat.mp4");
+        assert_eq!(clean_name(Some(".mov"), "video", "video/mp4"), ".mov");
     }
 
     #[test]
