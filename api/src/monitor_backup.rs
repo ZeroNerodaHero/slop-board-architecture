@@ -30,13 +30,14 @@ async fn read_time(path: &Path, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     past(&read_line(path).await?, now)
 }
 
-async fn trouble(dir: &Path, now: DateTime<Utc>) -> Option<(DateTime<Utc>, &'static str, &'static str)> {
+async fn trouble(dir: &Path, now: DateTime<Utc>) -> Option<(DateTime<Utc>, &'static str, String, &'static str)> {
     let raw = read_line(&dir.join(TROUBLE_FILE)).await?;
-    let (at, word) = raw.trim().split_once(' ')?;
+    let (at, said) = raw.trim().split_once(' ')?;
     let at = past(at, now).filter(|at| !is_old(*at, now))?;
-    match word {
-        "damaged" => Some((at, "damaged", "DAMAGED: a piece is broken or gone in the backup before it, and in the older ones that share it. This one is whole")),
-        "no-room" => Some((at, "no-room", "NO ROOM for the weekly fresh copy. This one is whole, but shares pieces with older ones")),
+    let (word, last_fresh) = said.split_once(' ').map_or((said, None), |(word, rest)| (word, Some(rest)));
+    match (word, last_fresh) {
+        ("damaged", None) => Some((at, "damaged", stamp(at), "DAMAGED: a piece is broken or gone in the backup before it, and in the older ones that share it. This one is whole")),
+        ("no-room", _) if last_fresh.is_none_or(|s| s.parse::<u64>().is_ok()) => Some((at, "no-room", last_fresh.map_or_else(|| stamp(at), str::to_owned), "NO ROOM for the weekly fresh copy. This one is whole, but shares pieces with older ones")),
         _ => None,
     }
 }
@@ -76,7 +77,7 @@ async fn last_known(dir: &Path, data_dir: &Path, now: DateTime<Utc>) -> Option<D
 
 pub(crate) async fn alerts(dir: &Path, data_dir: &Path, now: DateTime<Utc>) -> Vec<(String, String)> {
     let old = last_known(dir, data_dir, now).await.filter(|at| is_old(*at, now)).map(|at| (format!("backup|old|{}", stamp(at)), format!("nightly backup OLD: the last whole one known is from {}, over {}h ago", at.format("%Y-%m-%d %H:%MZ"), OLD_AFTER.num_hours())));
-    let trouble = trouble(dir, now).await.map(|(at, word, text)| (format!("backup|{word}|{}", stamp(at)), format!("nightly backup of {} {text}", at.format("%Y-%m-%d %H:%MZ"))));
+    let trouble = trouble(dir, now).await.map(|(at, word, spell, text)| (format!("backup|{word}|{spell}"), format!("nightly backup of {} {text}", at.format("%Y-%m-%d %H:%MZ"))));
     old.into_iter().chain(trouble).collect()
 }
 
@@ -148,6 +149,35 @@ mod tests {
             std::fs::write(dir.join(TROUBLE_FILE), raw).unwrap();
             assert_eq!((health(&dir, now).await["status"].as_str(), alerts(&dir, &data, now).await), (Some("ok"), vec![]), "{raw}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[tokio::test]
+    async fn no_room_for_many_nights_is_told_once_until_a_fresh_night() {
+        let (dir, data) = (folder("spell"), folder("spell-data"));
+        let night = |day: u32, rest: &str| {
+            std::fs::write(dir.join(FILE), format!("2026-12-{day}T09:21:07Z\n")).unwrap();
+            std::fs::write(dir.join(TROUBLE_FILE), format!("2026-12-{day}T09:21:05Z {rest}\n")).unwrap();
+            at(&format!("2026-12-{day}T10:00:00Z"))
+        };
+        let mut keys = vec![];
+        for (day, rest) in [(20, "no-room 1765617665"), (21, "no-room 1765617665"), (22, "no-room 1766395265"), (23, "no-room 0"), (24, "no-room")] {
+            let now = night(day, rest);
+            assert_eq!(health(&dir, now).await["status"], "no-room", "{rest}");
+            let told = alerts(&dir, &data, now).await;
+            assert!(told.len() == 1 && told[0].1.starts_with(&format!("nightly backup of 2026-12-{day} 09:21Z NO ROOM for ")), "{told:?}");
+            keys.push(told[0].0.clone());
+        }
+        assert_eq!(keys, ["backup|no-room|1765617665", "backup|no-room|1765617665", "backup|no-room|1766395265", "backup|no-room|0", "backup|no-room|2026-12-24T09:21:05Z"]);
+        for rest in ["no-room soon", "no-room -1", "no-room 1 2", "no-room  1", "damaged 1765617665"] {
+            let now = night(20, rest);
+            assert_eq!((health(&dir, now).await["status"].as_str(), alerts(&dir, &data, now).await), (Some("ok"), vec![]), "{rest}");
+        }
+        night(20, "no-room 1765617665");
+        let later = at("2026-12-21T11:21:08Z");
+        std::fs::write(dir.join(FILE), "2026-12-21T09:21:07Z\n").unwrap();
+        assert_eq!((health(&dir, later).await["status"].as_str(), alerts(&dir, &data, later).await), (Some("ok"), vec![]), "26 hours without a new word");
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&data);
     }

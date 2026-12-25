@@ -17,7 +17,8 @@ under() { if [ "$2" -lt "$3" ]; then ok "$1 ($2 kB)"; else bad "$1 (got $2 kB, w
 REAL_GZIP="$(command -v gzip)"
 REAL_SLEEP="$(command -v sleep)"
 REAL_DF="$(command -v df)"
-export REAL_GZIP REAL_SLEEP
+REAL_DU="$(command -v du)"
+export REAL_GZIP REAL_SLEEP REAL_DU
 mkdir -p "$D/bin"
 cat > "$D/bin/ssh" <<'SH'
 #!/usr/bin/env bash
@@ -46,7 +47,17 @@ if [ "$FAKE" = full-disk ] && [ "$*" = "-n -1" ]; then
   printf x >> "$FAKE_STATE/pieces"
   if [ "$(wc -c < "$FAKE_STATE/pieces")" -gt 4 ]; then head -c 1000; echo "gzip: stdout: No space left on device" >&2; exit 1; fi
 fi
+if [ "$FAKE" = no-notes ] && [ "$*" = "-n -1" ]; then (cd "$SLOP_BACKUP_DIR"/.*.part/unfinished-s3 && mkdir -p fresh pieces); fi
 exec "$REAL_GZIP" "$@"
+SH
+cat > "$D/bin/du" <<'SH'
+#!/usr/bin/env bash
+if [ -n "${FAKE_DU:-}" ] && [ "$1" = -sk ]; then
+  [ "$FAKE_DU" = nothing ] || printf '%s\t%s\n' "$FAKE_DU" "$2"
+  echo "du: $2/x: Input/output error" >&2
+  exit 1
+fi
+exec "$REAL_DU" "$@"
 SH
 printf '#!/usr/bin/env bash\nexit 0\n' > "$D/bin/sleep"
 cat > "$D/bin/date" <<'SH'
@@ -195,6 +206,40 @@ for how in changed cut empty gone; do
   is_eq "$how: the night after that is whole and says nothing" "$(unpacks "$LAST" "$DATA")$(grep -c 'is damaged' <<< "$OUT" || true)" same0
 done
 
+for how in "the last piece is" "the last three pieces are" "all pieces are"; do
+  for kind in "" ", in a night without a count"; do
+    [ -z "$kind" ] || [ "$how" = "all pieces are" ] || continue
+    echo "$how gone from the night before$kind"
+    fresh "missing-${how//[^a-z]/-}-${#kind}"
+    night good
+    hurt="$LAST"
+    case "$how" in *last\ piece*) n=1 ;; *three*) n=3 ;; *) n=999 ;; esac
+    find "$hurt/s3" -name '*.gz' | sort -r | head -n "$n" | while read -r piece; do rm "$piece"; done
+    [ -z "$kind" ] || rm -f "$hurt/s3/pieces"
+    hurt_sums="$(sums "$hurt")"
+    night good
+    is_eq "the next night is whole" "$CODE $(unpacks "$LAST" "$DATA")" "0 same"
+    has "it says so" "$OUT" "is damaged, pieces are gone"
+    is_eq "stats is told" "$(trouble)" damaged
+    is_eq "the night before is not written to" "$(sums "$hurt")" "$hurt_sums"
+    rm -f "$C/status/trouble"
+    night good
+    is_eq "the night after that says nothing" "$CODE $(trouble) $(grep -c 'is damaged' <<< "$OUT" || true)" "0 none 0"
+  done
+done
+
+for count in missing junk; do
+  fresh "count-$count"
+  night good
+  if [ "$count" = missing ]; then rm -f "$LAST/s3/pieces"; else echo many > "$LAST/s3/pieces"; fi
+  night good
+  is_eq "the count of the night before is $count: no false alarm" "$CODE $(trouble) $(grep -c 'is damaged' <<< "$OUT" || true) $(unpacks "$LAST" "$DATA")" "0 none 0 same"
+done
+fresh one-tar
+old_night 20260101-031700
+night good
+is_eq "a night before that is one full tar is no damage" "$CODE $(trouble) $(grep -c 'is damaged' <<< "$OUT" || true)" "0 none 0"
+
 copies() { (cd "$B" && ls -i 20*/s3/*.gz) | awk '{ n = split($2, at, "/"); key = at[n]; sub(/^[0-9]+-/, "", key); if (!((key, $1) in seen)) { seen[key, $1] = 1; copies[key]++ } if (!((key, at[1]) in had)) { had[key, at[1]] = 1; nights[key]++ } day[at[1]] = 1 }
   END { for (d in day) all++; for (k in nights) if (nights[k] == all && (min == "" || copies[k] < min)) min = copies[k]; print min + 0 }'; }
 
@@ -250,7 +295,7 @@ is_eq "it is not linked to any other night" "$(find "$LAST/s3" -type f -links +1
 has "it still finds the damage in the night before" "$OUT" "is damaged"
 is_eq "and stats is told" "$(trouble)" damaged
 is_eq "the night before is not written to" "$(sums "$before_night")" "$before_sums"
-is_eq "the night holds only pieces, the checksum and the day" "$(ls "$LAST/s3" | grep -v '\.gz$' | tr '\n' ' ')" "cksum fresh "
+is_eq "the night holds only pieces, the checksum, the day and the count" "$(ls "$LAST/s3" | grep -v '\.gz$' | tr '\n' ' ')" "cksum fresh pieces "
 said="$(cat "$C/status/trouble" 2>/dev/null || true)"
 FAKE_DAY=8 night good
 is_eq "the next night shares again and tells nothing new" "$(grep -c ' 0 of them shared' <<< "$OUT" || true) $(cat "$C/status/trouble" 2>/dev/null || true)" "0 $said"
@@ -269,6 +314,38 @@ for odd in missing junk future; do
   is_eq "the day of the last fresh night is $odd: it is whole" "$CODE $(unpacks "$LAST" "$DATA")" "0 same"
 done
 
+for said in 12 nothing soon; do
+  echo "du fails on the night before and says $said"
+  fresh "du-$said"
+  night good
+  first="$LAST"
+  FAKE_DAY=7 FAKE_DU="$said" night good
+  is_eq "the fresh night is whole" "$CODE $([ "$LAST" != "$first" ] && unpacks "$LAST" "$DATA")" "0 same"
+  has "it shares nothing" "$OUT" " 0 of them shared"
+  is_eq "it is not called no room" "$(trouble)" none
+  written=
+  for day in 8 9 13 14; do
+    FAKE_DAY="$day" FAKE_DU="$said" night good
+    case "$CODE $OUT" in "0 "*" 0 of them shared"*) written="$written$day " ;; esac
+  done
+  is_eq "the next nights share, until a week later" "$written" "14 "
+done
+fresh du-size
+night good
+FAKE_DAY=7 FAKE_DU=60000 FAKE_DISK=100000 FAKE_FREE=50000 night good
+is_eq "a size that du still says is used" "$CODE $(trouble) $(unpacks "$LAST" "$DATA")" "0 no-room same"
+fresh du-tight
+night good
+FAKE_DAY=7 FAKE_DU=nothing FAKE_DISK=100000 FAKE_FREE=5000 night good
+is_eq "without a size a tight disk is still seen" "$CODE $(trouble) $(unpacks "$LAST" "$DATA")" "0 no-room same"
+
+echo "the day and the count cannot be written"
+fresh no-notes
+night no-notes
+is_eq "the night is whole all the same" "$CODE $([ -z "$LAST" ] || unpacks "$LAST" "$DATA")" "0 same"
+night good
+is_eq "the next one is fresh, whole and says nothing" "$CODE $(grep -c ' 0 of them shared' <<< "$OUT" || true) $(trouble) $(unpacks "$LAST" "$DATA")" "0 1 none same"
+
 echo "no room for a fresh night"
 is_eq "df gives the two numbers the script reads" "$("$REAL_DF" -Pk "$D" | awk 'END { print $2, $4 }' | grep -Ecx '[0-9]+ [0-9]+')" 1
 fresh no-room
@@ -282,6 +359,22 @@ FAKE_DAY=8 night good
 has "with room again the next night is fresh" "$OUT" " 0 of them shared"
 FAKE_DAY=15 FAKE_DISK=- FAKE_FREE=- night good
 is_eq "df without numbers counts as no room, and the night is whole" "$CODE $(trouble) $(unpacks "$LAST" "$DATA")" "0 no-room same"
+
+echo "many nights without room"
+fresh spell
+night good
+made="$(cat "$LAST/s3/fresh")"
+told=
+for day in 7 8 9; do
+  FAKE_DAY="$day" FAKE_DISK=100000 FAKE_FREE=15000 night good
+  told="$told$(cut -d' ' -f2- "$C/status/trouble");"
+done
+is_eq "each names the same last fresh night" "$told" "no-room $made;no-room $made;no-room $made;"
+is_eq "the line is a time, the word and that night, and fits" "$(grep -Ecx '20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z no-room [0-9]+' "$C/status/trouble") $([ "$(wc -c < "$C/status/trouble")" -le 64 ] && echo fits)" "1 fits"
+FAKE_DAY=10 night good
+again="$(cat "$LAST/s3/fresh")"
+FAKE_DAY=17 FAKE_DISK=100000 FAKE_FREE=15000 night good
+is_eq "after a fresh night a new spell names that one" "$([ "$again" != "$made" ] && cut -d' ' -f2- "$C/status/trouble")" "no-room $again"
 
 fresh nothing-to-share
 FAKE_FREE=15 night good
