@@ -574,11 +574,12 @@ const staysWhole = async (page) => {
       for (const width of [768, 775, 776, 800, 900, 960, 961, 1024, 1280]) {
         await page.setViewportSize({ width, height: 800 });
         await wait(60);
+        await page.waitForFunction(() => document.querySelector('#about-draft').getBoundingClientRect().width > 1, null, { timeout: 3000 }).catch(() => undefined);
         const seen = await page.evaluate(() => {
           const el = document.querySelector('#about-draft');
           const range = document.createRange();
           range.selectNodeContents(el);
-          return { text: el.textContent, room: el.getBoundingClientRect().width, words: range.getBoundingClientRect().width, cut: el.scrollWidth > el.clientWidth };
+          return { text: el.textContent, room: el.getBoundingClientRect().width, words: range.getBoundingClientRect().width, cut: el.scrollWidth > el.clientWidth, window: innerWidth, phone: matchMedia('(max-width: 767.98px)').matches };
         });
         if (process.env.SAYS) console.log(`NOTE ${shape} ${size} ${width}: ${seen.words.toFixed(1)} of ${seen.room.toFixed(1)}`);
         if (seen.text !== 'not published' || seen.cut || seen.words > seen.room + 0.01) cuts.push([shape, size, width, seen]);
