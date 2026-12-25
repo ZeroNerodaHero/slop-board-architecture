@@ -7,6 +7,7 @@ import type { Shot } from '@/app/board/picked-video'
 import type { ChatVideo } from '@/infra/chat-video'
 import type { MediaItem } from '@/infra/media-gallery'
 import { MediaView } from '@/shared-components/MediaView'
+import { PictureLabel } from '@/shared-components/PictureLabel'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
@@ -26,9 +27,9 @@ export function ShotFace({ shot, mark, busy = null, className }: { shot: Shot; m
       )}
       {shot.play && !busy && <PlayMark mark={mark} />}
       {busy && (
-        <span data-shot-word="" role="status" className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/60 text-[10px] font-semibold leading-3 text-white">
-          <span className="motion-safe:animate-pulse">{busy}</span>
-        </span>
+        <PictureLabel data-shot-word="" role="status" className="text-[10px] font-semibold leading-3">
+          <span className="relative motion-safe:animate-pulse">{busy}</span>
+        </PictureLabel>
       )}
       {!busy && shot.word && (
         <span

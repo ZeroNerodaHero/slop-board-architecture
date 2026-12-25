@@ -25,6 +25,7 @@ import { LiveBars } from '@/shared-components/ChatVoice';
 import { DragHandle, TILE_HELD, useReorder } from '@/shared-components/Reorderable';
 import { EMOTE_TIP, EmoteCard, EmotePicture } from '@/shared-components/EmoteCard';
 import { GroupMark } from '@/shared-components/GroupMark';
+import { PictureLabel } from '@/shared-components/PictureLabel';
 import { SearchInput } from '@/shared-components/SearchInput';
 import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -144,19 +145,19 @@ export function AttachTile({
 
 function Uploading({ percent, label }: { percent: number; label: string }) {
   return (
-    <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/45 text-xs font-semibold tabular-nums text-white">
-      {percent}%
+    <PictureLabel veil="thin" className="text-xs font-semibold tabular-nums">
+      <span className="relative">{percent}%</span>
       <Progress percent={percent} label={label} />
-    </span>
+    </PictureLabel>
   );
 }
 
 function Converting() {
   return (
-    <span role="status" className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-background/60 text-[10px] font-semibold leading-3 text-white">
-      <RiLoader4Line aria-hidden size={18} className="motion-safe:animate-spin" />
-      converting...
-    </span>
+    <PictureLabel role="status" className="flex-col gap-1 text-[10px] font-semibold leading-3">
+      <RiLoader4Line aria-hidden size={18} className="relative motion-safe:animate-spin" />
+      <span className="relative">converting...</span>
+    </PictureLabel>
   );
 }
 

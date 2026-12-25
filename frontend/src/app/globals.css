@@ -26,6 +26,10 @@
   --sidebar-edge-shadow: 4px 0 12px -6px rgb(0 0 0 / 0.55);
   --hover-shade: 0.15;
   --increase-ink: 100%;
+  --picture-ink: 255 255 255;
+  --picture-veil: 0;
+  --picture-cap-thin: block;
+  --picture-cap-thick: none;
   --r-panel: 0px;
   --r-control: 0px;
   --r-bubble: 0px;

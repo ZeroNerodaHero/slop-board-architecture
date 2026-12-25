@@ -346,12 +346,29 @@ export const HOVER_SHADE = { dark: '0.15', light: '0.1' } as const;
 export const INCREASE_INK_VAR = '--increase-ink';
 export const INCREASE_INK = { dark: '100%', light: '70%' } as const;
 
+export const PICTURE_INK_VAR = '--picture-ink';
+export const PICTURE_VEIL_VAR = '--picture-veil';
+export const PICTURE_VEIL = { dark: '0', light: '0.85' } as const;
+export const PICTURE_SHARE = { thin: 0.45, thick: 0.6 } as const;
+export const PICTURE_CAP_VAR = { thin: '--picture-cap-thin', thick: '--picture-cap-thick' } as const;
+
+export function pictureCapOf(p: Palette, veil: keyof typeof PICTURE_SHARE): 'block' | 'none' {
+  if (schemeOf(p) === 'light') return 'none';
+  const share = PICTURE_SHARE[veil];
+  const [r, g, b] = p.background.map((v) => v * share + 255 * (1 - share)) as RGB;
+  return contrast(WHITE, rgb(r, g, b)) < READABLE ? 'block' : 'none';
+}
+
 export const toCssVars = (p: Palette): Record<string, string> => ({
   ...Object.fromEntries(TOKENS.map((t) => [CSS_VAR[t], rgb(...p[t]).join(' ')])),
   [SIDEBAR_EDGE_SHADOW_VAR]: SIDEBAR_EDGE_SHADOW[schemeOf(p)],
   [OWN_BUBBLE_VAR]: ownBubbleOf(p).join(' '),
   [HOVER_SHADE_VAR]: HOVER_SHADE[schemeOf(p)],
-  [INCREASE_INK_VAR]: INCREASE_INK[schemeOf(p)]
+  [INCREASE_INK_VAR]: INCREASE_INK[schemeOf(p)],
+  [PICTURE_INK_VAR]: (schemeOf(p) === 'dark' ? WHITE : rgb(...p.textPrimary)).join(' '),
+  [PICTURE_VEIL_VAR]: PICTURE_VEIL[schemeOf(p)],
+  [PICTURE_CAP_VAR.thin]: pictureCapOf(p, 'thin'),
+  [PICTURE_CAP_VAR.thick]: pictureCapOf(p, 'thick')
 });
 
 export function applyPalette(p: Palette, root: HTMLElement = document.documentElement): void {
@@ -367,6 +384,9 @@ export function clearPalette(root: HTMLElement = document.documentElement): void
   style.removeProperty(OWN_BUBBLE_VAR);
   style.removeProperty(HOVER_SHADE_VAR);
   style.removeProperty(INCREASE_INK_VAR);
+  style.removeProperty(PICTURE_INK_VAR);
+  style.removeProperty(PICTURE_VEIL_VAR);
+  for (const name of Object.values(PICTURE_CAP_VAR)) style.removeProperty(name);
   style.removeProperty('color-scheme');
 }
 
