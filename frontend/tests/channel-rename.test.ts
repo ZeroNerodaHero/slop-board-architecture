@@ -61,7 +61,7 @@ const { startEvents } = await import('../src/infra/events.ts')
 const { store } = await import('../src/infra/store.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { channelRenamedAtom, enterRoom, leaveRoom, reloadLines, reloadRoom, roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
-const { chatChannelAtom, searchRoom, serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+const { chatChannelAtom, chatShown, chatShownAtom, searchRoom, serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { forgetNotifications, loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 const { forgetMyServers, loadMyServers, myServersAtom } = await import('../src/infra/atoms/groups-atoms.ts')
 const { groupUnreadAtom } = await import('../src/infra/atoms/unread-atoms.ts')
@@ -95,6 +95,7 @@ const unread = () => store.get(groupUnreadAtom).get('club') ?? 0
 const asks = (what: string) => asked.filter((one) => one === what).length
 const open = async (name: string) => {
   serverChat('club').showChannel(name)
+  chatShown('club')
   await settle()
 }
 const enter = async () => {
@@ -128,6 +129,7 @@ afterEach(async () => {
   for (const one of held.splice(0)) one.go()
   store.set(voiceCallAtom, IDLE)
   store.set(chatChannelAtom, '')
+  store.set(chatShownAtom, '')
   leaveRoom()
   await signIn(null)
 })
