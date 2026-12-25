@@ -359,7 +359,7 @@ export function ThreadPage({
     const el = scroller.current
     const post = sentPost()
     if (!el || !post || away.current) return
-    if (followed.current === sent.current && el.clientWidth === wide.current && el.scrollTop !== held.current && cut(el, post)) {
+    if (followed.current === sent.current && el.clientWidth === wide.current && el.scrollTop < held.current && cut(el, post)) {
       sent.current = null
       return
     }
