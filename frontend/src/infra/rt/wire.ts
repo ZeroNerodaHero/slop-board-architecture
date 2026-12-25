@@ -13,6 +13,7 @@ export const RETRY_MAX_MS = 30_000;
 export const RESTART_SPREAD_MS = 1_500;
 export const HOLD_MS = 3_000;
 export const WORKER_WAIT_MS = 2_000;
+export const WORKER_WAIT_STEPS = 4;
 
 export type RtPhase = 'off' | 'connecting' | 'open' | 'closed';
 
