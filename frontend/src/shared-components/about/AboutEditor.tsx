@@ -1856,6 +1856,13 @@ export function AboutEditor({
       </Tooltip>
     </span>
   );
+  const phoneNote = (
+    <div aria-hidden className="absolute inset-x-0 top-full -mt-px flex justify-end border-b border-primaryStroke bg-backgroundSecondary px-4 pb-px pt-px">
+      <span id="about-too-long" className="whitespace-nowrap px-1 font-code text-[0.6875rem] leading-none text-decrease">
+        {TOO_LONG}
+      </span>
+    </div>
+  );
   const barStart = (
     <div role="group" aria-label="about tools" className={cn('flex items-stretch rounded-control border border-secondaryStroke bg-background', compact ? 'h-full w-full' : 'h-[38px]')}>
       {tools}
@@ -1882,18 +1889,12 @@ export function AboutEditor({
 
   return (
     <div ref={setFrame} id="about-editor" className={cn('flex flex-col gap-3', scaled && 'pb-16')}>
-      {compact && cut && (
-        <div aria-hidden className="pointer-events-none sticky top-[calc(var(--sticky-top,var(--banner-h,0px))+var(--title-row,4rem)+0.6875rem+4px)] z-20 -mb-3 h-0">
-          <span id="about-too-long" className="absolute bottom-[4px] right-0 whitespace-nowrap bg-background px-1 font-code text-[0.6875rem] leading-none text-decrease">
-            {TOO_LONG}
-          </span>
-        </div>
-      )}
       {bar ? (
         <>
           {bar.start && createPortal(barStart, bar.start)}
           {bar.end && createPortal(barEnd, bar.end)}
           {inBar && bar.note && createPortal(barNote, bar.note)}
+          {compact && cut && bar.note && createPortal(phoneNote, bar.note)}
         </>
       ) : (
         <div className="flex flex-wrap items-center gap-2">

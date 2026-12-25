@@ -52,7 +52,7 @@ async function run(browser, shape, phone, nth) {
     const seen = () => note.evaluateAll((all) => all.some((e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && e.getBoundingClientRect().width > 40 && e.scrollWidth <= e.clientWidth + 1));
     const boxes = () =>
       tab.evaluate(() =>
-        ['#phone-back', '#profile-picture', '#profile-title', '#notifications', '#about-undo', '#about-redo', '#about-preview', '#about-more', '#about-done', '#about-save-preset', '#about-canvas', ...Array.from({ length: 9 }, (_, n) => `#about-canvas [data-block="b${n}"]`)]
+        ['#phone-back', '#profile-picture', '#profile-title', '#notifications', '#about-undo', '#about-redo', '#about-preview', '#about-more', '#about-done', '#about-save-preset', '#about-add', '#phone-profile-bar', '#about-canvas', ...Array.from({ length: 9 }, (_, n) => `#about-canvas [data-block="b${n}"]`)]
           .map((s) => {
             const r = document.querySelector(s)?.getBoundingClientRect();
             return r ? [s, r.x, r.y, r.width, r.height].join(' ') : `${s} none`;
@@ -62,13 +62,15 @@ async function run(browser, shape, phone, nth) {
     await tab.waitForTimeout(1000);
     expect(!(await seen()), 'the notice shows on a page that fits');
     const before = await boxes();
-    await tab.locator(`#about-canvas [data-block="b${BLOCKS - 1}"] > [role=button]`).focus();
-    await tab.keyboard.press('Enter');
-    const ink = tab.locator(`#about-modal-ink-b${BLOCKS - 1}-md`);
-    await ink.focus();
-    await tab.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
-    await tab.keyboard.insertText(LETTER);
-    await press('#about-modal-close');
+    const atEnd = async (type) => {
+      await tab.locator(`#about-canvas [data-block="b${BLOCKS - 1}"] > [role=button]`).focus();
+      await tab.keyboard.press('Enter');
+      await tab.locator(`#about-modal-ink-b${BLOCKS - 1}-md`).focus();
+      await tab.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
+      await type();
+      await press('#about-modal-close');
+    };
+    await atEnd(() => tab.keyboard.insertText(LETTER));
     const until = async (cond, what) => {
       for (let i = 0; i < 300; i += 1) {
         if (await cond()) return;
@@ -80,11 +82,47 @@ async function run(browser, shape, phone, nth) {
     await tab.evaluate(() => scrollTo(0, 0));
     expect((await boxes()) === before, 'something moved when the notice came');
     if (SHOTS) await tab.screenshot({ path: `${SHOTS}/notice-${shape}-${phone ? 'phone' : '1280'}-${ENGINE}.png` });
+    if (phone) {
+      for (const y of [0, 300, 900]) {
+        await tab.evaluate((to) => scrollTo(0, to), y);
+        await tab.waitForTimeout(200);
+        const strip = await tab.evaluate(() => {
+          const label = document.querySelector('#about-too-long').getBoundingClientRect();
+          const bar = document.querySelector('#phone-profile-bar').getBoundingClientRect();
+          const row = label.top + label.height / 2;
+          const over = Array.from({ length: Math.floor(innerWidth / 4) }, (_, n) => document.elementFromPoint(n * 4 + 1, row));
+          return { near: label.top - bar.bottom <= 2, open: over.filter((e) => e?.closest('#about-editor')).length };
+        });
+        expect(strip.near && strip.open === 0, `scrolled ${y}: the page shows beside the notice at ${strip.open} places`);
+      }
+      const step = (what) => tab.locator(`#about-${what}`).evaluate((e) => e.click());
+      await step('undo');
+      await until(async () => answers.at(-1) === false && !(await seen()), 'the notice going away on a scrolled page');
+      await tab.waitForTimeout(500);
+      expect(await tab.evaluate(() => scrollY > 0), 'the page is not scrolled');
+      const far = await boxes();
+      await step('redo');
+      await until(async () => answers.at(-1) === true && (await seen()), 'the notice coming back on a scrolled page');
+      expect((await boxes()) === far, 'something moved on a scrolled page when the notice came');
+      await step('undo');
+      await until(async () => answers.at(-1) === false && !(await seen()), 'the notice going away again on a scrolled page');
+      expect((await boxes()) === far, 'something moved on a scrolled page when the notice went');
+      await step('redo');
+      await until(async () => answers.at(-1) === true && (await seen()), 'the notice coming back again on a scrolled page');
+      await tab.evaluate(() => scrollTo(0, 0));
+    }
     await press('#about-undo');
     await until(async () => answers.at(-1) === false && !(await seen()), `the notice going away, the saves said ${answers}`);
     expect((await boxes()) === before, 'something moved when the notice went');
     await press('#about-redo');
     await until(async () => answers.at(-1) === true && (await seen()), 'the notice coming back');
+    await atEnd(() => tab.keyboard.press('Backspace'));
+    await until(async () => answers.at(-1) === false && !(await seen()), 'the notice going away when the letter is deleted');
+    await tab.evaluate(() => scrollTo(0, 0));
+    expect((await boxes()) === before, 'something moved when the letter was deleted');
+    await press('#about-undo');
+    await until(async () => answers.at(-1) === true && (await seen()), 'the notice coming back with the letter');
+    expect((await boxes()) === before, 'something moved when the letter came back');
     let free;
     const line = new Promise((done) => (free = done));
     await tab.route(about, async (route) => {
