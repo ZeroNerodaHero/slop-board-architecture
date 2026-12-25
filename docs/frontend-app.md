@@ -537,6 +537,10 @@ board's name are one link, with a rule in the board's colour under the row.
 - `PhonePost` floats a lone picture or clip beside the text; several files keep the attachment row. Anonymous
   posts draw no face, since a bury would name the account.
 - `ThreadPage` takes `phone`: the reply dock is always at the foot, everything else is shared with desktop.
+- On a phone `ThreadPage` holds one of three places while the pane changes size (`pin`): the end, the bottom of one post, or
+  the bottom edge the reader had. A press in the comment box holds the end. When posts are still to load it holds the
+  reader's edge until the last page is in, then goes to the end once. `reply` and a post number hold that post. A scroll away
+  lets go, a scroll back to the end while typing holds it again. The room under the last post is 6px, and 36px while the reply line is up.
 - An open thread is one `ThreadPage` on both sides of 768px: `stage.tsx` gives it the key `thread` in both layouts and
   `PageFrame` wraps `fit` content in one box in both. So a turned phone keeps the comment box with its words, files, reply
   target, voice clip and running uploads. `ThreadPage` keeps the reading place (`rowSpotIn` in `infra/keep-place.ts`) and
