@@ -420,8 +420,13 @@ after the mark passed their line; true when there was one. The `dm_read` fact th
 
 `async fn dm_seen_to`: The mark can pass a line while its notice is still being saved. `dm_row` asks this right after its
 commit, so such a notice is read at once and told to nobody, whichever came first. The sender (dms.rs) then says `dm_read`
-once more behind the `dm` fact, so a device that heard the read before the line does not keep it as new. A wish to chat
-privately has no line and is always told.
+once more behind the `dm` fact, so a device that heard the read before the line does not keep it as new. That fact names the
+stored mark, capped at the newest line from the writer (`read_so_far`), never the line just saved: with two sends at once
+the mark can be past it already. A wish to chat privately has no line and is always told.
+
+`async fn dm_row`: One unread notice a writer, for their newest line. When two sends overlap, the older line's notice can
+come last: it then leaves the unread notice of the newer line alone and adds none. A line that is read already takes no
+notice away, and its own row is saved as read.
 
 `pub`: The chat's room key for a channel, the one on the row and in the fact (chat.rs `room_key`
 without the prefix): `<server>/<channel>`.

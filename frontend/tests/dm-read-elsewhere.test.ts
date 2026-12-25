@@ -569,6 +569,25 @@ test('a line that was read on another device before it was heard here is not new
   assert.equal(unread(), 1)
 })
 
+test('a read of an older line heard late changes nothing, and the next line counts', async () => {
+  await openAndRead()
+  hideDms()
+  assert.equal(unread(), 0)
+  readAway(3, true)
+  assert.equal(unread(), 0)
+  hear(4)
+  assert.equal(unread(), 0)
+  send(5)
+  hear(5)
+  assert.equal(unread(), 1)
+  readAway(5, true)
+  readAway(4, true)
+  assert.equal(unread(), 0)
+  send(6)
+  hear(6)
+  assert.equal(unread(), 1)
+})
+
 test('lines drawn from an answer the link opened during are read, the ones after them are not', async () => {
   dmsShown()
   const [first, second] = [gate(), gate()]

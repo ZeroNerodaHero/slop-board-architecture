@@ -467,25 +467,35 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, line: Option<i64>, t
         "WITH locked AS (
             SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE
          ),
+         seen AS (
+            SELECT 1 FROM dm_reads WHERE reader_id = $1 AND peer_id = $2 AND last_read_id >= $5
+         ),
+         newer AS (
+            SELECT 1 FROM notifications WHERE user_id = $1 AND kind = 'dm' AND actor_id = $2 AND read_at IS NULL
+              AND CASE kind WHEN 'dm' THEN line_id::bigint END > $5
+         ),
          gone AS (
             DELETE FROM notifications WHERE user_id = $1 AND kind = 'dm' AND actor_id = $2 AND read_at IS NULL
               AND EXISTS (SELECT 1 FROM locked)
+              AND NOT EXISTS (SELECT 1 FROM seen)
+              AND NOT EXISTS (SELECT 1 FROM newer)
               AND EXISTS (
                 SELECT 1 FROM users u
                 WHERE u.id = $1 AND COALESCE((u.notify->>'dm')::boolean, true)
               )
          )
-         INSERT INTO notifications (user_id, kind, actor_id, text, sealed, line_id)
-         SELECT u.id, 'dm', $2, $3, $4, $5 FROM users u
+         INSERT INTO notifications (user_id, kind, actor_id, text, sealed, line_id, read_at)
+         SELECT u.id, 'dm', $2, $3, $4, $5::bigint::text, CASE WHEN EXISTS (SELECT 1 FROM seen) THEN now() END FROM users u
          WHERE u.id = $1 AND COALESCE((u.notify->>'dm')::boolean, true)
            AND EXISTS (SELECT 1 FROM locked)
+           AND NOT EXISTS (SELECT 1 FROM newer)
          RETURNING id, (EXTRACT(EPOCH FROM at) * 1000)::bigint",
     )
     .bind(to.id)
     .bind(actor.id)
     .bind(&words)
     .bind(sealed)
-    .bind(line.map(|id| id.to_string()))
+    .bind(line)
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -493,7 +503,7 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, line: Option<i64>, t
         clip(&s.db, &[to.id]).await;
     }
     if let Some(line) = line {
-        if dm_seen_to(&s.db, to.id, from.id, line).await? {
+        if dm_seen_to(&s.db, to.id, from.id, line, row.map(|(id, _)| id)).await? {
             return Ok(true);
         }
     }
@@ -503,7 +513,7 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, line: Option<i64>, t
     Ok(false)
 }
 
-async fn dm_seen_to(db: &PgPool, reader: Uuid, peer: Uuid, line: i64) -> Result<bool, sqlx::Error> {
+async fn dm_seen_to(db: &PgPool, reader: Uuid, peer: Uuid, line: i64, note: Option<i64>) -> Result<bool, sqlx::Error> {
     let seen: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dm_reads WHERE reader_id = $1 AND peer_id = $2 AND last_read_id >= $3)")
         .bind(reader)
         .bind(peer)
@@ -511,6 +521,7 @@ async fn dm_seen_to(db: &PgPool, reader: Uuid, peer: Uuid, line: i64) -> Result<
         .fetch_one(db)
         .await?;
     if seen {
+        sqlx::query("UPDATE notifications SET read_at = now() WHERE id = $1 AND read_at IS NULL").bind(note).execute(db).await?;
         dm_seen(db, reader, peer).await?;
     }
     Ok(seen)
