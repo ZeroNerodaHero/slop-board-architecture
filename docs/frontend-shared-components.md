@@ -513,8 +513,11 @@ css content, which is never copied, so an override in one text cannot turn the w
 `export function shortPieces`: A text whose long unbroken stretches cost a browser a lot, in text nodes of 32 to 64 letters
 side by side, any other text as it is. A stretch counts from 90 letters without a place to break, in any script. Its letters,
 marks and changes of script are added up with the weight the engine gives them, Safari's more than Chromium's, and from `MOST`
-it is cut between whole letters. Nothing is added: no new place for a line to end, and a copy has the same letters. Thai, lao,
-khmer and burmese words are left alone while the browser's word list knows them.
+it is cut between whole letters. Safari shapes each node alone, so from 32 letters the cut falls at the first place where nothing
+joins across (`STANDS_FREE`): after a sign, a zero width non-joiner, or a letter that does not join the next one, like alef, dal or
+waw, with its marks. Only a stretch without such a place is cut at 64 between letters that join. Nothing is added: no new place for
+a line to end, and a copy has the same letters. Thai, lao, khmer and burmese words are left alone while the browser's word list
+knows them.
 
 ## `frontend/src/shared-components/few-turns.ts`
 
