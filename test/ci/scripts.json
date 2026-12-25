@@ -57,6 +57,7 @@
     { "script": "scrollbar-flip", "on": "build", "engines": ["both"], "mac": ["both"], "seconds": 65 },
     { "script": "sheets-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 80 },
     { "script": "switching-lists", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
+    { "script": "sidebar-mouse", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },
     { "script": "thread-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 110 },
     { "script": "words-fit", "on": "dev", "engines": ["chromium"], "mac": ["chromium"], "seconds": 45 },
     { "script": "about-words", "on": "stack", "engines": ["chromium", "webkit"], "seconds": 40, "env": { "LANES": "2" } },
