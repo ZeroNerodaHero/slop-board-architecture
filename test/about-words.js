@@ -444,6 +444,47 @@ for (const [what, md, at, keys, want] of [
     }
   ]);
 
+const LINE_BACK = 'Meta+Backspace';
+const TURNED = [...PAIRS, [(w) => `**${w}**`, (w) => `*${w}*`], [(w) => `*${w}*`, (w) => `~~${w}~~`]];
+if (process.platform === 'darwin')
+  for (const phone of [false, true])
+    for (const [a, b] of phone ? TURNED.slice(0, 3) : TURNED)
+      for (const undone of [false, true]) {
+        const md = `${a('one two')}\n\n${b('six ten')}`;
+        CASES.push([
+          `${phone ? 'phone' : 'desktop'}: cmd and backspace at the start of a line${undone ? ' and undo' : ''} in ${JSON.stringify(md)}`,
+          async (browser, user) => {
+            await edit(browser, user, phone, md, async ({ page, caret }) => {
+              await caret('six', 0);
+              await page.keyboard.press(LINE_BACK);
+              if (undone) {
+                await page.keyboard.press(UNDO);
+                return md;
+              }
+              await page.keyboard.type('x');
+              return a === b ? a('one twoxsix ten') : `${a('one twox')}${b('six ten')}`;
+            });
+          }
+        ]);
+      }
+if (process.platform === 'darwin')
+  for (const [what, md, at, want] of [
+    ['in the middle of a line takes the words before it', '{lg|one two}\n\n{lg|six ten}', ['ten', 0], '{lg|one two}\n\n{lg|xten}'],
+    ['at the end of a line takes the line', 'one two\n\n**six ten**\n\nsun', ['six ten'], 'one two\n\n**x**\n\nsun'],
+    ['at the start of the first line takes nothing', '{lg|one two}\n\n{lg|six ten}', ['one', 0], '{lg|xone two}\n\n{lg|six ten}']
+  ])
+    CASES.push([
+      `cmd and backspace ${what}`,
+      async (browser, user) => {
+        await edit(browser, user, false, md, async ({ page, caret }) => {
+          await caret(...at);
+          await page.keyboard.press(LINE_BACK);
+          await page.keyboard.type('x');
+          return want;
+        });
+      }
+    ]);
+
 const JAPANESE = ['n', 'に', 'にほ', '日本'];
 const compose = async (page, steps = JAPANESE) => {
   const session = await page.context().newCDPSession(page);
