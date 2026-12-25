@@ -184,13 +184,41 @@ fn ask_over_sql(days: &str) -> String {
     format!(
         "(n.kind = 'follow'
           AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = n.actor_id AND f.followed_id = n.user_id)
-          AND NOT EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = n.user_id AND b.followed_id = n.actor_id)
+          AND (n.line_id IS NOT DISTINCT FROM '{FOLLOW_OVER}' OR NOT EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = n.user_id AND b.followed_id = n.actor_id))
           AND NOT EXISTS (
             SELECT 1 FROM board_anon_requests r WHERE r.to_user = n.user_id AND r.from_user = n.actor_id AND {}
               AND NOT EXISTS (SELECT 1 FROM notifications own WHERE own.user_id = n.user_id AND own.kind = 'friend_ask' AND own.text = r.id::text)
           ))",
         crate::boards::unsettled_ask_sql("r", days)
     )
+}
+
+const FOLLOW_OVER: &str = "over";
+
+pub(crate) async fn follow_marks(tx: &mut PgConnection, followed: Uuid, followers: &[Uuid]) -> Result<(), sqlx::Error> {
+    let held: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM notifications
+         WHERE kind = 'follow' AND ((user_id = $1 AND actor_id = ANY($2)) OR (user_id = ANY($2) AND actor_id = $1))
+         ORDER BY id FOR NO KEY UPDATE",
+    )
+    .bind(followed)
+    .bind(followers)
+    .fetch_all(&mut *tx)
+    .await?;
+    if held.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE notifications n SET line_id = CASE WHEN n.user_id = $1 THEN NULL ELSE $3 END
+         WHERE n.id = ANY($2)
+           AND (n.user_id = $1 OR NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = n.actor_id AND f.followed_id = n.user_id))",
+    )
+    .bind(followed)
+    .bind(&held)
+    .bind(FOLLOW_OVER)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 pub(crate) async fn unfollowed(s: &AppState, me: Uuid, them: Uuid) {
@@ -405,6 +433,7 @@ pub(crate) async fn friend_declined(s: &AppState, me: Uuid, from: Uuid) {
         }
         Err(e) => log::warn!("notify: friend ask from {from} declined: {e}"),
     }
+    ask_over(s, me, Some(from)).await;
 }
 
 pub(crate) async fn shield_notice(s: &AppState, me: &Account, text: &str) {

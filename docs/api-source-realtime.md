@@ -378,8 +378,13 @@ already shows again when it was left out, and `notify_back` says so. A `follows_
 fact goes out first, row or no row, so the followed login's open pages read the friends list again.
 
 `async fn unfollowed`: `me` unfollowed `them` (follows.rs, after the commit): the `follow` row of either about the other
-that is over now (`ask_over_sql`: neither follows the other, no request on a post waits without a row of its own) leaves their open pages with a
+that is over now (`ask_over_sql`: neither follows the other or the row is marked over, no request on a post waits without a row of its own) leaves their open pages with a
 `notify_removed` fact. Nothing is locked, so an unfollow never waits for a rename; a follow looks once more after its own row instead. The row stays in the table, so a second ask finds it and does not ring.
+
+`async fn follow_marks`: The `follow` rows between `followed` and those who just followed them, in the transaction that makes the
+follows (follows.rs `add_follow`, auth.rs `take_free_row`). A row about a new follower is true again and loses its mark. A row about
+`followed`, who does not follow the new follower, is marked over (`line_id` `over`): that request was taken back, and the new follow must not
+show it again. The rows are locked first, so of two who add each other at once the second sees the first. Older code passes the mark by.
 
 `async fn friend_accepted`: A friend request was accepted (boards.rs `anon_accept`, after the commit): the
 `follows_changed` fact once to each of the two, whichever follows were new, then a row for each new follow.

@@ -744,15 +744,17 @@ pub(crate) async fn take_free_row(conn: &mut PgConnection, free: Uuid, me: Uuid,
         orphaned.push(crate::about_files::about_key(free, *id, crate::about_files::ext_of(mime)));
     }
     sqlx::query("DELETE FROM about_files WHERE name = $1").bind(new).execute(&mut *conn).await?;
-    sqlx::query(
+    let moved: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE follows SET followed_id = $2 WHERE followed_id = $1 AND follower_id <> $2
-           AND follower_id NOT IN (SELECT follower_id FROM follows WHERE followed_id = $2)",
+           AND follower_id NOT IN (SELECT follower_id FROM follows WHERE followed_id = $2)
+         RETURNING follower_id",
     )
     .bind(free)
     .bind(me)
-    .execute(&mut *conn)
+    .fetch_all(&mut *conn)
     .await?;
     sqlx::query("SELECT 1 FROM notifications WHERE user_id = $1 OR actor_id = $1 ORDER BY id FOR UPDATE").bind(free).execute(&mut *conn).await?;
+    crate::notify::follow_marks(&mut *conn, me, &moved).await?;
     let gone = sqlx::query("DELETE FROM users WHERE id = $1 AND password_hash IS NULL").bind(free).execute(&mut *conn).await?;
     if gone.rows_affected() == 0 {
         return Err(name_taken());
@@ -1142,6 +1144,33 @@ pub(crate) mod tests {
             crate::follows::stats(&pool, &name, Some(fan)).await.unwrap(),
             crate::follows::Stats { followers: 2, following: true, follows_you: false }
         );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn taking_a_free_name_brings_no_old_friend_notice_back() {
+        let pool = test_db().await;
+        let run = std::process::id();
+        let alice = row(&pool, &format!("alice-back{run}"), Some("h")).await;
+        let [left, friend] = [row(&pool, &format!("left-back{run}"), Some("h")).await, row(&pool, &format!("friend-back{run}"), Some("h")).await];
+        let name = format!("nova-back{run}");
+        let nova = row(&pool, &name, None).await;
+        for fan in [left, friend] {
+            sqlx::query("INSERT INTO notifications (user_id, kind, actor_id) VALUES ($1, 'follow', $2)").bind(fan).bind(alice).execute(&pool).await.unwrap();
+            edge(&pool, fan, nova, Utc::now()).await;
+        }
+        edge(&pool, alice, friend, Utc::now()).await;
+        let shown = async || (crate::notify::ids_shown(&pool, left).await.len(), crate::notify::ids_shown(&pool, friend).await.len());
+        let before = shown().await;
+
+        let mut tx = pool.begin().await.unwrap();
+        take_free_row(&mut tx, nova, alice, &name).await.expect("the free row is taken");
+        tx.commit().await.unwrap();
+        let after = shown().await;
+        sqlx::query("DELETE FROM follows WHERE follower_id = $1").bind(alice).execute(&pool).await.unwrap();
+        let once_gone = shown().await;
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![alice, left, friend]).execute(&pool).await.unwrap();
+        assert_eq!([before, after, once_gone], [(0, 1), (0, 1), (0, 1)], "alice took left's request back long ago, and is still friend's friend");
     }
 
     #[tokio::test]
