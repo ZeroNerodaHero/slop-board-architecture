@@ -21,7 +21,8 @@ import {
   rtSocketUrl,
   TAB_PING_MS,
   wildcardOf,
-  WORKER_WAIT_MS
+  WORKER_WAIT_MS,
+  WORKER_WAIT_STEPS
 } from '@/infra/rt/wire';
 import { store } from '@/infra/store';
 
@@ -217,9 +218,12 @@ function attachWorker(): boolean {
   post({ kind: 'attach', build: __BUILD__ });
   post({ kind: 'debug', on: tapOn() });
   post({ kind: 'set', topics: refs.topics(), peek: refs.peeked() });
-  setTimeout(() => {
-    if (!heard) fallBack(`the rt worker did not answer in ${WORKER_WAIT_MS}ms`);
-  }, WORKER_WAIT_MS);
+  const wait = (steps: number) => {
+    if (heard) return;
+    if (steps === 0) fallBack(`the rt worker did not answer in ${WORKER_WAIT_MS}ms`);
+    else setTimeout(() => wait(steps - 1), WORKER_WAIT_MS / WORKER_WAIT_STEPS);
+  };
+  wait(WORKER_WAIT_STEPS);
   return true;
 }
 
