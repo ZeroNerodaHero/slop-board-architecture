@@ -6,6 +6,7 @@ import { LastPost } from '@/app/board/clock'
 import { LeadThumb, RowThumb } from '@/app/board/lead-thumb'
 import { lineClass, parsePost, renderInline } from '@/app/board/post-format'
 import type { LastReply, ThreadCard } from '@/contracts/model'
+import { previewBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 import { counted } from '@/utils/count'
@@ -33,7 +34,8 @@ function replyStamp(at: number, opAt: number): string {
 }
 
 function Words({ text, className }: { text: string; className: string }) {
-  const lines = useMemo(() => parsePost(text, location.origin).flat(), [text])
+  const bound = useMemo(() => previewBound(text), [text])
+  const lines = useMemo(() => parsePost(bound.text, location.origin).flat(), [bound])
   const link = (_href: string, label: string, key: string) => (
     <span key={key} className="text-primaryBlue underline underline-offset-2">
       {label}
@@ -46,7 +48,7 @@ function Words({ text, className }: { text: string; className: string }) {
     </span>
   )
   return (
-    <span className={cn('block whitespace-pre-wrap [overflow-wrap:anywhere]', className)}>
+    <span className={cn('block whitespace-pre-wrap [overflow-wrap:anywhere]', className, bound.className)}>
       {lines.map((line, i) => (
         <Fragment key={i}>
           {i > 0 && '\n'}

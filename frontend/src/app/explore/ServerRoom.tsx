@@ -111,6 +111,7 @@ import { clickInput, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { drawerPlace, voiceAfterRename } from '@/infra/voice-call';
 import { Badge } from '@/shared-components/Badge';
+import { BoundText } from '@/shared-components/BoundText';
 import { Button } from '@/shared-components/Button';
 import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/shared-components/ChatSearch';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -419,7 +420,11 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
                         >
                           <span className="mr-1.5 text-xs tabular-nums text-textTertiary">{when(pin.at)}</span>
                           <span className="font-semibold text-primaryBlue">{pin.from}</span>
-                          {pin.text && <span className="text-textSecondary">: {pin.text}</span>}
+                          {pin.text && (
+                            <span className="text-textSecondary">
+                              : <BoundText text={pin.text} />
+                            </span>
+                          )}
                         </button>
                       </Tooltip>
                       <MediaGallery line={{ from: pin.from, at: pin.at, images: pictures, video: pin.video }}>

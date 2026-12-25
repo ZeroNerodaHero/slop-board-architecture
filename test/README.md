@@ -42,6 +42,7 @@ these need no server stack, only `frontend/` at `BASE_URL` (default http://local
 - `account-notifications.js`: on a phone, notifications and settings open over the account sheet and close back to it, and the links in settings lead to their page (`ENGINE`, `ONLY`, `LANES`).
 - `leave-sheet.js`: the phone's leaving window shows the address in full, stays or leaves as pressed, and fits every phone (`ENGINE`, `ONLY`, `LANES`).
 - `offline-press.js`: a part pressed while offline opens once the network is back, with no reload and the typed words kept (`ENGINE`, `ONLY`, `LANES`).
+- `switching-lists.js`: text that switches direction at every letter does not freeze a thread, a chat, the board's list, the search results, the pins or a member's messages, and real hebrew and arabic keep their order there (`ENGINE`, `ONLY`, `LANES`, `MEASURE=1` prints the longest stop of each instead of judging).
 - `rt-roll.js`: a group's chat loses and doubles no line while the server restarts (start vite with `BACKEND=http://127.0.0.1:5199` to cover the shared worker too).
 
 - `copy-check.js` is not run alone: `dms.js` uses it to check copy in a line's menu.

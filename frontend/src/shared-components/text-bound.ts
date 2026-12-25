@@ -16,9 +16,14 @@ const LETTER_COST = 5_000;
 const LINE_COST = 2_500;
 const MOST = 500_000;
 const LINE_LETTERS = 45;
+const PREVIEW = 800;
+const NOT_LATIN = /[\u0250-\uffff]/;
+const LONG = /\S{40}(?!\p{M})/gu;
+const LONG_NOT_LATIN = /(?:(?!\s)[^\0-\u024f]){40}(?!\p{M})/gu;
 
 export interface TextBound {
   text: string;
+  typed: boolean;
   className: string;
   style: CSSProperties;
 }
@@ -41,7 +46,21 @@ export function textBound(raw: string): TextBound | null {
   const tall = lines.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / LINE_LETTERS)), 0);
   return {
     text,
+    typed,
     className: typed ? `${LAZY} ${TYPED}` : LAZY,
     style: { containIntrinsicSize: `100vw auto ${tall}lh` }
   };
+}
+
+export function wordsBound(raw: string): TextBound | null {
+  return NOT_LATIN.test(raw) ? textBound(raw) : null;
+}
+
+export function previewBound(raw: string): { text: string; className?: string } {
+  if (!wordsBound(raw)) return { text: raw };
+  const start = raw.slice(0, PREVIEW).replace(/[\ud800-\udbff]$/, '');
+  const bound = textBound(start);
+  const text = bound?.text ?? start;
+  if (bound?.typed) return { text: text.replace(LONG, '$&\u200b'), className: TYPED };
+  return { text: text.replace(LONG_NOT_LATIN, '$&\u200b') };
 }

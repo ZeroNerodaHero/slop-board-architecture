@@ -15,6 +15,7 @@ import {
 import { searchRoom } from '@/infra/atoms/chat-atoms';
 import { plainEmotes } from '@/infra/emotes';
 import { shouldIgnore } from '@/infra/save-shortcut';
+import { BoundText } from '@/shared-components/BoundText';
 import { Button } from '@/shared-components/Button';
 import { stamp, when } from '@/shared-components/ChatLine';
 import { Face } from '@/shared-components/Face';
@@ -608,7 +609,11 @@ export function SearchHit({ id, at, before, who, text, images, video = false, au
       >
         {before}
         {who}
-        {text && <span className="text-textSecondary">: {plainEmotes(text)}</span>}
+        {text && (
+          <span className="text-textSecondary">
+            : <BoundText text={plainEmotes(text)} />
+          </span>
+        )}
         {images > 0 && (
           <Tooltip content={pictures}>
             <span role="img" aria-label={pictures} className="relative z-10 ml-1 inline-flex items-center gap-0.5 align-middle text-textTertiary">
