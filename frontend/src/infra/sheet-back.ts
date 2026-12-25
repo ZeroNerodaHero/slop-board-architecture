@@ -120,6 +120,15 @@ export function installSheetBack() {
   window.history.back();
 }
 
+export function stepTo(steps: () => number | null): void {
+  listen();
+  if (closing) return window.addEventListener('popstate', () => stepTo(steps), { once: true });
+  const by = steps();
+  if (by === null) return;
+  closing = true;
+  window.history.go(by);
+}
+
 export const nextSheet = () => ++opened;
 
 function isOver(one: Hold, other: Hold): boolean {
