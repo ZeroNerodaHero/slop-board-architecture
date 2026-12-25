@@ -12,7 +12,7 @@ const nest = (deep: number, inner = 'x') => '{lg|'.repeat(deep) + inner + '}'.re
 const spans = (inner: string) => OPEN.repeat(DEPTH) + inner + '</span>'.repeat(DEPTH);
 
 test('the editor draws what the server renders, text for text', () => {
-  assert.ok(CASES.length > 80);
+  assert.ok(CASES.length >= 155, 'cases were taken out');
   for (const { md, html } of CASES) assert.equal(markdownToHtml(md), html, md);
 });
 
@@ -29,9 +29,9 @@ test('deeper marks are words', () => {
 });
 
 test('a hostile text is fast', () => {
-  const long = (unit: string) => unit.repeat(Math.floor(10_000 / unit.length));
+  const long = (unit: string, letters = 10_000) => unit.repeat(Math.floor(letters / unit.length));
   const mixed = '{lg|**a __b ~~c '.repeat(400) + ' d~~ e__ f**}'.repeat(270);
-  for (const md of [long('['), `${long('[')}](`, long('*'), long('** '), long('_'), long('__ '), long('`'), long('{'), long('{lg|'), long('https://'), nest(1999), mixed]) {
+  for (const md of [long('['), `${long('[')}](`, long('*'), long('** '), long('_'), long('__ '), long('`'), long('{'), long('{lg|', 40_000), long('~~~~'), long('~~ '), long('https://'), nest(1999), mixed]) {
     let took = Infinity;
     for (let i = 0; i < 5; i += 1) {
       const start = performance.now();

@@ -193,6 +193,45 @@ test('a space between letters of another font is a switch, and costs more in a n
   assert.ok(cost(fill('We ', 3_300), DESK.wide) < 1);
 });
 
+test('the limits are where a browser takes a quarter of a second for a block, and half a second for a row of them', () => {
+  const longest = (room: Room) => {
+    let n = 100;
+    while (!dear(fill('ب', n), room)) n += 50;
+    return cost(fill('ب', n), room.wide);
+  };
+  assert.ok(longest(PHONE) >= 250 && longest(PHONE) < 275, `${longest(PHONE)}`);
+  assert.ok(longest(DESK) >= 250 && longest(DESK) < 275);
+  assert.ok(longest(QUARTER) >= 125 && longest(QUARTER) < 140);
+  assert.ok(longest(roomOf(1_000, 1 / 8, 12)) >= 62.5 && longest(roomOf(1_000, 1 / 8, 12)) < 75);
+});
+
+test('a page may use rare letters that take 0.4 seconds to look up, not more', () => {
+  const page = (count: number) => limitsOf([plainWeight(Array.from({ length: count }, (_, i) => String.fromCodePoint(0xa000 + (i % 1_100) + (i < 1_100 ? 0 : 0x8000))).join(' '))]).rare;
+  assert.equal(page(1_100), Infinity);
+  assert.equal(page(1_300), Infinity);
+  assert.ok(page(1_400) <= 400);
+});
+
+test('each thing that takes time is counted by itself', () => {
+  const slim = weigh(fill('مرحبا بالعالم ', 3_000));
+  assert.ok(costOf(slim, 56) > costOf(slim, 72) + 40);
+  assert.ok(cost(fill('字。', 9_000), DESK.wide) > 12);
+  const bold = weigh(markdownToHtml(fill('**a**b', 9_000)));
+  assert.ok(costOf(bold, DESK.wide) - costOf({ ...bold, runs: bold.runs.map((run) => ({ ...run, boxes: 0 })) }, DESK.wide) > 2);
+  assert.ok(weigh(fill('אa ', 9_000)).directions > 17);
+  assert.ok(weigh(fill('ש \u200f', 9_000)).directions > 140);
+});
+
+test('a block with more marks or rarer letters than its share is over the budget, however cheap it is to draw', () => {
+  const list = weigh(markdownToHtml(fill('- a\n', 400)));
+  assert.equal(tooDear(list, DESK), false);
+  assert.equal(tooDear(list, { ...DESK, parts: 100 }), true);
+  assert.equal(tooDear(list, { ...DESK, parts: 100, calm: true }), true);
+  const rare = weigh('ꀀ ꀁ ꀂ ꀃ');
+  assert.equal(tooDear(rare, DESK), false);
+  assert.equal(tooDear(rare, { ...DESK, rare: 1 }), true);
+});
+
 test('padding takes from the width a block has', () => {
   assert.ok(roomOf(1_000, 1 / 8, 48).wide < roomOf(1_000, 1 / 8, 0).wide - 80);
   assert.equal(roomOf(1_000, 1 / 32, 48).wide, 8);
@@ -341,6 +380,18 @@ test('the canvas of the editor has the same breaks inside its text, without an e
   assert.equal(canvas.textContent.replaceAll(TEXT_BREAK, ''), page.textContent);
   const slim = drawn([new El('p', [fill('က')])], COLUMN, true);
   assert.ok(slim.textContent.endsWith(ELLIPSIS) && slim.count('WBR') === 0);
+});
+
+test('a cheap drawing ends in an ellipsis at its share of breaks, of rare letters and of changes of font', () => {
+  assert.equal(ELLIPSIS, '…');
+  const all = cheapPieces(fill('ب'), PHONE);
+  assert.ok(all.length > 300 && !all.at(-1)!.endsWith('…'));
+  const few = cheapPieces(fill('ب'), { ...PHONE, pieces: 100 });
+  assert.ok(few.length <= 102 && few.at(-1)!.endsWith('…'));
+  const rare = cheapPieces('ꀀ ꀁ ꀂ ꀃ ꀄ ꀅ ꀆ ꀇ', { ...PHONE, rare: 1 }).join('');
+  assert.ok(rare.endsWith('…') && rare.length < 12);
+  const fonts = cheapPieces(fill('Ж字'), COLUMN).join('');
+  assert.ok(fonts.endsWith('…') && fonts.length < 3_000, `${fonts.length}`);
 });
 
 test('a cheap drawing that still takes too long ends in an ellipsis', () => {
