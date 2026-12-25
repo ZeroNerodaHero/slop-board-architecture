@@ -89,7 +89,7 @@ import { BlockDock } from './BlockDock';
 import { BlockModal } from './BlockModal';
 import { PHONE_SEG_TOOL, SEG_TOOL, TOOL } from './tool';
 import { useSteadyWidth } from './useBarShift';
-import { useFocusAcross } from './useFocusAcross';
+import { TYPING, useFocusAcross } from './useFocusAcross';
 import { usePressGuard } from './usePressGuard';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
@@ -112,7 +112,6 @@ const TOUCH_CELL = 28;
 const DESIGN_WIDTH = 800;
 const COALESCE_MS = 1000;
 const EDGE = 64;
-const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable=false])';
 const CELL = '[data-block] > [role=button]';
 const ARROWS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] };
 
@@ -122,10 +121,6 @@ function clamp(n: number, lo: number, hi: number): number {
 
 function firstCell(): HTMLElement | null {
   return document.querySelector<HTMLElement>(`#about-canvas ${CELL}`) ?? document.querySelector<HTMLElement>('#about-canvas [data-cell]');
-}
-
-function focusTaken(): boolean {
-  return document.activeElement !== document.body || document.querySelector('dialog[open], [data-modal-layer]') !== null;
 }
 
 type Mark = { key: string; at: number } | null;
@@ -405,11 +400,10 @@ export function AboutEditor({
 
   const small = width > 0 && width < PHONE_AT;
   const scaled = small;
-  const { crossed, land } = useFocusAcross(
-    bar,
-    scaled,
-    () => (sel === null ? null : document.querySelector<HTMLElement>(`#about-canvas [data-block="${CSS.escape(sel)}"] > [role=button]`)) ?? firstCell()
-  );
+  const { land, give } = useFocusAcross(bar, scaled, frame, (spot) => {
+    const at = (where: string) => document.querySelector<HTMLElement>(`#about-canvas ${where}`);
+    return (spot ? at(spot) : null) ?? (sel === null ? null : at(`[data-block="${CSS.escape(sel)}"] > [role=button]`)) ?? firstCell();
+  });
   const opened = useRef(false);
   const again = useRef(false);
   useEffect(
@@ -422,18 +416,9 @@ export function AboutEditor({
   useEffect(() => {
     if (width === 0 || opened.current) return;
     opened.current = true;
-    if (again.current && (focusTaken() || crossed())) return;
-    land(firstCell());
+    if (again.current) give.current();
+    else land(firstCell());
   }, [width]);
-  const [built, setBuilt] = useState({ scaled, held: false });
-  if (built.scaled !== scaled) setBuilt({ scaled, held: frame?.contains(document.activeElement) === true });
-  useEffect(() => {
-    if (!built.held) return;
-    const soon = requestAnimationFrame(() => {
-      if (!focusTaken() && !crossed()) land(firstCell());
-    });
-    return () => cancelAnimationFrame(soon);
-  }, [built]);
 
   const patch = (id: string, part: Partial<AboutBlock>) => {
     if (!onlyMoves(part)) mine.current.add(id);
