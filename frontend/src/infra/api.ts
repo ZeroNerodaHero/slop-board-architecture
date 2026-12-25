@@ -1093,7 +1093,7 @@ export const api = {
     request<{ pending: DmShieldPending | null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/request`, undefined, { report: false }),
   cancelDmShield: (name: string) => request<{ pending: null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/cancel`, undefined, { report: false }),
   declineDmShield: (name: string) => request<{ pending: null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/decline`, undefined, { report: false }),
-  nudgeDmShield: (name: string, as: string) => request<(DmLine & { to: string }) | null>('POST', `/api/dm/${encodeURIComponent(name)}/shield/nudge`, { as }, { report: false }),
+  nudgeDmShield: (name: string, as: string, view: DmView) => request<(DmLine & { to: string }) | null>('POST', `/api/dm/${encodeURIComponent(name)}/shield/nudge`, { as, ...view }, { report: false }),
   sendDm: (name: string, text: string, images: string[], reply: number | null, video: string | null, audio: string | null, unsealed: boolean, key: string, as: string, view: DmView) =>
     request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, {
       ...(unsealed ? { kind: 'plain' } : {}),

@@ -315,16 +315,41 @@ const settled = async (read, want, what) => {
   }
 };
 async function serverSaves(page, box) {
-  await page.route('**/api/dm/pal1', async (route) => {
+  await page.route(/\/api\/dm\/pal1(\/shield\/nudge)?$/, async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     const { text = '', kind, mascot, viewing, seen } = route.request().postDataJSON();
+    const notice = route.request().url().endsWith('/nudge') ? { text: '', notice: 'shield_nudge' } : {};
     const id = 1 + Math.max(0, ...box.lines.map((l) => l.id));
-    const line = { id, from: 'ann', to: 'pal1', text: text || 'mood', at: NOW + id, images: [], reply: null, ...(mascot ? { kind, mascot } : {}) };
+    const line = { id, from: 'ann', to: 'pal1', text: text || 'mood', at: NOW + id, images: [], reply: null, ...(mascot ? { kind, mascot } : {}), ...notice };
     box.lines = [...box.lines, line];
     if (viewing !== false) box.read = Math.max(box.read, Math.min(id, seen ?? id));
     box.sent = (box.sent ?? 0) + 1;
     return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(line) });
   });
+}
+async function setUpToChatPrivately(page) {
+  const json = (body) => (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route('**/api/shield/config', json({ enabled: { keys: true, dms: true }, allowed: true, moderation_keys: [], limits: {} }));
+  await page.route('**/api/shield/me', json({ key: { kid: 'A'.repeat(22) }, history: [], logins: 1 }));
+  await page.evaluate(async () => {
+    const { id } = await (await fetch('/api/me')).json();
+    const none = new Uint8Array(32);
+    const self = { id: 'self', accountId: id, kid: new Uint8Array(16), xpk: none, edpk: none, createdMs: 1, cache: {}, x: {}, ed: {}, basic: null, link: null };
+    await new Promise((done, fail) => {
+      const ask = indexedDB.open('shield');
+      ask.onupgradeneeded = () => ['self', 'peers', 'groupKeys', 'cache', 'seen', 'media', 'device'].forEach((name) => ask.result.createObjectStore(name));
+      ask.onerror = () => fail(ask.error);
+      ask.onsuccess = () => {
+        const save = ask.result.transaction('self', 'readwrite');
+        save.objectStore('self').put(self, 'self');
+        save.oncomplete = () => done(ask.result.close());
+        save.onerror = () => fail(save.error);
+      };
+    });
+  });
+  await page.reload();
+  await page.locator('#user-drawer, #user-panel').first().waitFor({ state: 'attached' });
+  await wait(500);
 }
 async function besideList(start, wide, box, how = {}) {
   const got = await start('/news', [], undefined, false, {
@@ -332,7 +357,7 @@ async function besideList(start, wide, box, how = {}) {
       return [{ id: 'pal1', ...person('pal1'), last: box.lines.at(-1), unread: box.lines.filter((l) => l.from === 'pal1' && l.id > box.read).length }];
     },
     get '/api/dm/pal1'() {
-      return { name: 'pal1', friends: true, lines: box.lines };
+      return { name: 'pal1', friends: true, lines: box.lines, ...box.thread };
     }
   }, { ...how, wide });
   const { page } = got;
@@ -1358,17 +1383,24 @@ const CASES = {
   ),
   ...Object.fromEntries(
     BOTH_SIZES.flatMap(([size, wide]) =>
-      ['words', 'a mood'].map((what) => [
+      ['words', 'a mood', 'a nudge'].map((what) => [
         `${what} sent while the friend's last messages are missing here read only what was drawn, on ${size}`,
         async (start) => {
           const box = { read: 1, lines };
           const { page, net, openChat, closeChat, fresh } = await besideList(start, wide, box);
           await serverSaves(page, box);
+          if (what === 'a nudge') {
+            box.thread = { shield: { on: false, by: null, at: null }, keys: { me: null, them: null } };
+            await setUpToChatPrivately(page);
+          }
           const send = async () => {
             const sent = box.sent ?? 0;
             if (what === 'words') {
               await page.locator('#friend-chat-text').fill('mine');
               await page.locator('#friend-chat-send').click();
+            } else if (what === 'a nudge') {
+              await page.locator('#friend-chat-shield').click();
+              await page.getByText('nudge', { exact: true }).click();
             } else {
               await page.locator('#friend-chat-picture').click();
               await page.locator('#friend-chat-picture-menu [data-pick=mood]').click();
@@ -1379,7 +1411,7 @@ const CASES = {
           };
           await openChat();
           await settled(() => box.read, 3, 'the messages read');
-          await send();
+          if (what !== 'a nudge') await send();
           const say = () => {
             const id = box.lines.at(-1).id + 1;
             box.lines = [...box.lines, { id, from: 'pal1', to: 'ann', text: `line ${id}`, at: NOW + id }];

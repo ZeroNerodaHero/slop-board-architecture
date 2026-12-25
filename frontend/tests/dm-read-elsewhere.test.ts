@@ -106,6 +106,11 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
     box(who!).read.set(read[1]!, Math.max(id, box(who!).read.get(read[1]!) ?? 0))
     return new Response(null, { status: 204 })
   }
+  const nudged = /^\/api\/dm\/([^/]+)\/shield\/nudge$/.exec(path)
+  if (nudged) {
+    said.push(JSON.parse(String(init.body)) as Frame)
+    return Response.json(lineOf(50, who!, nudged[1]!), { status: 201 })
+  }
   const thread = /^\/api\/dm\/([^/]+)$/.exec(path)
   if (thread && init.method === 'POST') {
     said.push(JSON.parse(String(init.body)) as Frame)
@@ -123,7 +128,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
 
 const { store } = await import('../src/infra/store.ts')
 const { accountAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { closeAllDms, dmsAtom, dmsShown, dmThreadsAtom, hideDms, loadDms, openDmWith, sendMascot } = await import('../src/infra/atoms/dm-atoms.ts')
+const { closeAllDms, dmsAtom, dmsShown, dmThreadsAtom, hideDms, loadDms, nudgeShield, openDmWith, sendMascot } = await import('../src/infra/atoms/dm-atoms.ts')
 const { loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 const { startEvents } = await import('../src/infra/events.ts')
 
@@ -541,6 +546,17 @@ test('a send says the last line it was told of, not the ones it never drew, and 
   hideDms()
   await sendMascot('bob', 'wave')
   assert.deepEqual(said.slice(2).map(({ viewing, seen }) => [viewing, seen]), [[true, 7], [false, undefined]])
+})
+
+test('a nudge says the last line it was told of, and nothing from a chat that is not on screen', async () => {
+  await openAndRead()
+  send(5)
+  await nudgeShield('bob')
+  hear(5)
+  await nudgeShield('bob')
+  hideDms()
+  await nudgeShield('bob')
+  assert.deepEqual(said, [{ as: 'ann', viewing: true, seen: 4 }, { as: 'ann', viewing: true, seen: 5 }, { as: 'ann', viewing: false }])
 })
 
 test('a line that was read on another device before it was heard here is not new', async () => {
