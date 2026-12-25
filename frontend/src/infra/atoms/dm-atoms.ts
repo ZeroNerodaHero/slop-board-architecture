@@ -246,8 +246,10 @@ function drawn(name: string): boolean {
   return onScreen(name) && whole(store.get(dmThreadsAtom)[name]);
 }
 
+const covered = (name: string): boolean => store.get(dmResultsAtom)?.name === name || linesCovered(shownLines);
+
 export function viewingDm(name: string): boolean {
-  return drawn(name) && !linesCovered(shownLines);
+  return drawn(name) && !covered(name);
 }
 
 export function viewOf(name: string): DmView {
@@ -661,7 +663,7 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
     if (answer.keys) void checkPeerKey(name, answer.keys.them);
     openThread(name);
     if (drawn(name)) markRead(name);
-    else if (early && onScreen(name) && !linesCovered(shownLines)) readUpTo(name, lines.at(-1)?.id);
+    else if (early && onScreen(name) && !covered(name)) readUpTo(name, lines.at(-1)?.id);
   } catch (err) {
     if (passed()) return;
     load.error = err;
