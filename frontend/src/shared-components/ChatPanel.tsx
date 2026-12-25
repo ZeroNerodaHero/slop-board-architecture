@@ -456,7 +456,7 @@ const ChatRow = memo(function ChatRow({
                 <ChatAudioPlayer audio={line.audio} />
               </SealedMedia>
             )}
-            <ChatEmbeds text={line.text} />
+            <ChatEmbeds text={line.text} card={line.sealed ? null : line.embed} />
             <SealedMedia
               media={line.sealedMedia}
               ids={line.embed?.image ? [line.embed.image.id] : []}

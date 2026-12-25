@@ -231,8 +231,8 @@ the panel leaves out of a link (`LinkedText.tsx`) is allowed before a space or t
 This is the pasted kind: the hosts people paste, and the file types a browser plays. A video
 uploaded to the chat (`video` on the row) matches `has:video` too, apart from this. Not the
 schema's: a host is added here. The same providers the panel draws a player for
-(`ChatEmbeds.tsx`: youtube, vimeo, a twitch channel, vod or clip, streamable, dailymotion,
-tiktok, a file), and kick's clips and `.m3u8`, which it draws none for.
+(`ChatEmbeds.tsx`: youtube, vimeo, a twitch channel, vod or clip, streamable,
+tiktok, a file), and dailymotion, kick's clips and `.m3u8`, which it draws none for.
 
 `const LINE_COLUMNS`: A line's columns, with its speaker's picture as it is now (`LineRow`), and its room last (a
 server's search spans channels, and says which one a hit is in). The row keeps no picture:

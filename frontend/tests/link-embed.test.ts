@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { fromWire } from '../src/infra/chat-wire.ts';
-import { embedImageSrc, firstLink, linkEmbedOf } from '../src/infra/link-embed.ts';
+import { embedImageSrc, firstLink, linkEmbedOf, namesUnplayedVideo } from '../src/infra/link-embed.ts';
 
 const ID = '6b1e0c3a-7c2d-4e5f-9a10-11b12c13d14e';
 const FULL = {
@@ -18,7 +18,7 @@ test('linkEmbedOf reads a whole card', () => {
   assert.deepEqual(linkEmbedOf(FULL), { ...FULL, color: '#3366cc' });
 });
 
-test('linkEmbedOf is null without a title and a description, or without a web url', () => {
+test('linkEmbedOf is null without a title, a description and a picture, or without a web url', () => {
   for (const raw of [
     undefined,
     null,
@@ -40,6 +40,15 @@ test('linkEmbedOf is null without a title and a description, or without a web ur
 test('linkEmbedOf keeps a card with only one of title and description', () => {
   assert.deepEqual(linkEmbedOf({ url: FULL.url, description: 'words' }), { url: FULL.url, description: 'words' });
   assert.deepEqual(linkEmbedOf({ url: FULL.url, title: 'name' }), { url: FULL.url, title: 'name' });
+});
+
+test('linkEmbedOf keeps a card that is only a picture', () => {
+  assert.deepEqual(linkEmbedOf({ url: FULL.url, image: FULL.image }), { url: FULL.url, image: FULL.image });
+});
+
+test('a private chat asks for no card for a dailymotion link', () => {
+  for (const url of ['https://www.dailymotion.com/video/xc7hqh6', 'https://dai.ly/xc7hqh6']) assert.ok(namesUnplayedVideo(url), url);
+  for (const url of [FULL.url, 'https://notdailymotion.com/x', 'https://example.com/dailymotion.com']) assert.ok(!namesUnplayedVideo(url), url);
 });
 
 test('linkEmbedOf drops a bad picture or colour and keeps the rest', () => {

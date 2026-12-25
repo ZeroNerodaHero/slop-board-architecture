@@ -72,18 +72,22 @@ files and a paste of words alone are the browser's as ever. A drop is `FileDrop.
 
 `export function embedOf`: The card a link makes, or null for a link that is not a video this knows. The same hosts as
 `has:video` (`VIDEO_LINK` in api/src/history.rs), less Kick, whose clips have no player to
-frame, and `.m3u8`, which only Safari plays. Twitch's player wants the page's own host as
+frame, Dailymotion, which refuses sites without a player id, and `.m3u8`, which only Safari plays. Twitch's player wants the page's own host as
 `parent`, or it will not draw.
 
 `export function embedsOf`: The video links of a line's words, in order, each once, at most `MAX_EMBEDS`. The links as `LinkedText` draws them.
 
 `export function ChatEmbeds`: The players for the video links of a line (`embedsOf`), under its words and its pictures, like
-discord. Nothing of the provider's loads until a click: a poster card first (YouTube's own
-thumbnail; the others the provider's colour, its mark and the address), then on the click the
+discord. Nothing of the provider's loads until a click: a tile first (the picture our own
+server fetched, `card`, else the provider's colour, its mark and the address), then on the click the
 provider's player in a frame. A link to a file is a plain `<video>` that fetches nothing until
 it is played. The frame is sandboxed without `allow-popups`, so a link inside a player cannot
 open a tab past the leave-site word; the card's own `open on …` link goes through it
 (`ExternalLink`). Off with the chat tab's `show embeds` (`settings.showEmbeds`).
+
+## `frontend/src/shared-components/player-hosts.ts`
+
+`export const PLAYERS`: The origins the players come from. The policy names the same ones (`docs/csp.md`), and a test compares them.
 
 ## `frontend/src/shared-components/ChatLine.tsx`
 

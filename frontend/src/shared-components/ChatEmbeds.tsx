@@ -4,17 +4,19 @@ import { useMemo, useState } from 'react';
 
 import { showEmbedsAtom } from '@/infra/atoms/settings-atoms';
 import { codeFree } from '@/infra/code-text';
+import { embedImageSrc, type LinkEmbed } from '@/infra/link-embed';
 import { ExternalLink, siteOf } from '@/shared-components/ExternalLink';
 import { splitLinks, TALK_FROM } from '@/shared-components/LinkedText';
+import { MediaBox } from '@/shared-components/MediaBox';
+import { PLAYERS } from '@/shared-components/player-hosts';
 import { cn } from '@/utils/cn';
 
-export type Provider = 'youtube' | 'vimeo' | 'twitch' | 'streamable' | 'dailymotion' | 'tiktok' | 'file';
+export type Provider = 'youtube' | 'vimeo' | 'twitch' | 'streamable' | 'tiktok' | 'file';
 
 export interface Embed {
   provider: Provider;
   href: string;
   player: string | null;
-  poster?: string;
   tall: boolean;
 }
 
@@ -51,8 +53,8 @@ export function startOf(t: string | null): number {
 
 function youtube(id: string | undefined, start: number, tall: boolean, href: string): Embed | null {
   if (!id || !YOUTUBE_ID.test(id)) return null;
-  const player = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1${start > 0 ? `&start=${start}` : ''}`;
-  return { provider: 'youtube', href, player, poster: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, tall };
+  const player = `${PLAYERS.youtube}/embed/${id}?autoplay=1${start > 0 ? `&start=${start}` : ''}`;
+  return { provider: 'youtube', href, player, tall };
 }
 
 export function embedOf(href: string): Embed | null {
@@ -80,7 +82,7 @@ export function embedOf(href: string): Embed | null {
     const at = segs.findIndex((s) => /^\d+$/.test(s));
     if (at < 0) return null;
     const hash = q.get('h') ?? (/^[0-9a-f]{6,}$/i.test(segs[at + 1] ?? '') ? segs[at + 1] : null);
-    return { provider: 'vimeo', href, player: `https://player.vimeo.com/video/${segs[at]}?autoplay=1&dnt=1${hash ? `&h=${hash}` : ''}`, tall: false };
+    return { provider: 'vimeo', href, player: `${PLAYERS.vimeo}/video/${segs[at]}?autoplay=1&dnt=1${hash ? `&h=${hash}` : ''}`, tall: false };
   }
 
   if (host === 'twitch.tv' || host === 'clips.twitch.tv') {
@@ -88,35 +90,28 @@ export function embedOf(href: string): Embed | null {
     const clip = host === 'clips.twitch.tv' ? segs[0] : segs[1] === 'clip' ? segs[2] : undefined;
     if (clip !== undefined) {
       if (!/^[\w-]+$/.test(clip) || clip === 'embed') return null;
-      return { provider: 'twitch', href, player: `https://clips.twitch.tv/embed?clip=${clip}&${parent}&autoplay=true`, tall: false };
+      return { provider: 'twitch', href, player: `${PLAYERS.twitchClip}/embed?clip=${clip}&${parent}&autoplay=true`, tall: false };
     }
     if (host !== 'twitch.tv') return null;
     if (segs[0] === 'videos' && /^\d+$/.test(segs[1] ?? '')) {
-      return { provider: 'twitch', href, player: `https://player.twitch.tv/?video=v${segs[1]}&${parent}&autoplay=true`, tall: false };
+      return { provider: 'twitch', href, player: `${PLAYERS.twitch}/?video=v${segs[1]}&${parent}&autoplay=true`, tall: false };
     }
     const channel = segs[0]?.toLowerCase();
     if (segs.length !== 1 || !channel || !/^\w{3,25}$/.test(channel) || TWITCH_PAGES.has(channel)) return null;
-    return { provider: 'twitch', href, player: `https://player.twitch.tv/?channel=${channel}&${parent}&autoplay=true`, tall: false };
+    return { provider: 'twitch', href, player: `${PLAYERS.twitch}/?channel=${channel}&${parent}&autoplay=true`, tall: false };
   }
 
   if (host === 'streamable.com') {
     const id = segs[0] === 'e' || segs[0] === 'o' ? segs[1] : segs[0];
     if (!id || !/^[a-z0-9]{2,12}$/i.test(id) || segs.length > 2) return null;
-    return { provider: 'streamable', href, player: `https://streamable.com/e/${id}?autoplay=1`, tall: false };
-  }
-
-  if (host === 'dailymotion.com' || host === 'dai.ly') {
-    const raw = host === 'dai.ly' ? segs[0] : segs[0] === 'video' ? segs[1] : segs[0] === 'embed' && segs[1] === 'video' ? segs[2] : undefined;
-    const id = raw?.split('_')[0];
-    if (!id || !/^[a-z0-9]+$/i.test(id)) return null;
-    return { provider: 'dailymotion', href, player: `https://www.dailymotion.com/embed/video/${id}?autoplay=1`, tall: false };
+    return { provider: 'streamable', href, player: `${PLAYERS.streamable}/e/${id}?autoplay=1`, tall: false };
   }
 
   if (host === 'tiktok.com') {
     const at = segs.indexOf('video');
     const id = at >= 0 ? segs[at + 1] : undefined;
     if (!id || !/^\d+$/.test(id)) return null;
-    return { provider: 'tiktok', href, player: `https://www.tiktok.com/embed/v2/${id}`, tall: true };
+    return { provider: 'tiktok', href, player: `${PLAYERS.tiktok}/player/v1/${id}?autoplay=1`, tall: true };
   }
 
   if (/\.(mp4|webm|mov)$/i.test(url.pathname)) return { provider: 'file', href, player: null, tall: false };
@@ -143,26 +138,28 @@ const LOOKS: Record<Provider, { name: string; bg: string; Icon: RemixiconCompone
   vimeo: { name: 'vimeo', bg: 'bg-[#1ab7ea]', Icon: RiVimeoFill },
   twitch: { name: 'twitch', bg: 'bg-[#9146ff]', Icon: RiTwitchFill },
   streamable: { name: 'streamable', bg: 'bg-[#0f90fa]', Icon: RiFilmFill },
-  dailymotion: { name: 'dailymotion', bg: 'bg-[#0d0d0d]', Icon: RiFilmFill },
   tiktok: { name: 'tiktok', bg: 'bg-[#010101]', Icon: RiTiktokFill },
   file: { name: 'video', bg: 'bg-black', Icon: RiFilmFill }
 };
 
-export function ChatEmbeds({ text }: { text: string }) {
+export function ChatEmbeds({ text, card }: { text: string; card?: LinkEmbed | null }) {
   const on = useAtomValue(showEmbedsAtom);
   const embeds = useMemo(() => (on && text ? embedsOf(codeFree(text)) : []), [on, text]);
   if (embeds.length === 0) return null;
+  const pictured = card?.image ? embedOf(card.url)?.player : null;
   return (
     <span data-embeds="" className="mt-1 flex max-w-full flex-col gap-1">
       {embeds.map((embed) => (
-        <EmbedCard key={embed.player ?? embed.href} embed={embed} />
+        <EmbedCard key={embed.player ?? embed.href} embed={embed} picture={card?.image && embed.player && embed.player === pictured ? embedImageSrc(card.image) : null} />
       ))}
     </span>
   );
 }
 
-function EmbedCard({ embed }: { embed: Embed }) {
+function EmbedCard({ embed, picture }: { embed: Embed; picture: string | null }) {
   const [playing, setPlaying] = useState(false);
+  const [broken, setBroken] = useState<string | null>(null);
+  const poster = picture === broken ? null : picture;
   const { name, bg, Icon } = LOOKS[embed.provider];
   const site = siteOf(embed.href);
   return (
@@ -179,8 +176,8 @@ function EmbedCard({ embed }: { embed: Embed }) {
             src={embed.player}
             title={`${name} player`}
             className="absolute inset-0 h-full w-full border-0"
-            sandbox="allow-scripts allow-same-origin allow-presentation"
-            allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+            sandbox="allow-scripts allow-same-origin"
+            allow="autoplay; encrypted-media; fullscreen"
             allowFullScreen
             referrerPolicy="strict-origin-when-cross-origin"
           />
@@ -190,10 +187,10 @@ function EmbedCard({ embed }: { embed: Embed }) {
             data-embed-play=""
             aria-label={`play the ${name} video`}
             onClick={() => setPlaying(true)}
-            className={cn('group/embed absolute inset-0 flex h-full w-full items-center justify-center focus-visible:outline-none', !embed.poster && bg)}
+            className={cn('group/embed absolute inset-0 flex h-full w-full items-center justify-center focus-visible:outline-none', !poster && bg)}
           >
-            {embed.poster ? (
-              <img src={embed.poster} alt="" loading="lazy" referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full object-cover" />
+            {poster ? (
+              <MediaBox src={poster} draggable={false} onError={() => setBroken(poster)} className="absolute inset-0" />
             ) : (
               <>
                 <Icon aria-hidden size={embed.tall ? 24 : 32} className="absolute left-3 top-3 text-white" />
