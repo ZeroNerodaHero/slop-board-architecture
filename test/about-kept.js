@@ -64,6 +64,7 @@ function server() {
       if (api.who.id !== ID) return json({ error: 'the account changed', code: 'post_as_changed' }, 409);
       api.between?.();
       api.between = null;
+      if (api.answers === 'none') return new Promise(() => {});
       const { stamp, over } = req.postDataJSON();
       if (!over.includes(api.version) && stamp !== api.version) {
         api.published.pop();
@@ -669,6 +670,17 @@ const neverLands = unheardPress('never', async ({ api, page, says, phone }) => {
   }
   same([api.live, api.published.length], ['start', 1], 'public and publishes');
 });
+const noAnswer = async ({ api, open }) => {
+  const page = await open();
+  await type(page, ' mine');
+  await until(() => api.md === 'start mine', 'the words saved');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  api.answers = 'none';
+  await page.locator('#about-done').click();
+  await page.waitForFunction(() => document.querySelector('#about-draft')?.textContent.startsWith('not published: '), null, { timeout: 40000 });
+  same(await page.locator('#about-draft').textContent(), 'not published: no answer', 'the words');
+};
 const staysWhole = async (page) => {
   const other = await page.context().newPage();
   await other.goto(`${BASE}/robots.txt`);
@@ -962,6 +974,7 @@ const CASES = {
   'a publish that lands after not published takes the words away': landsLate,
   'words typed after a publish that landed late are a draft and not published goes': Object.assign(landsLateThenWords, { views: ['computer'] }),
   'not published stays while the page is really not public': neverLands,
+  'a publish that never answers says no answer': Object.assign(noAnswer, { views: ['computer'] }),
   'a retry after a plain failed save does not publish': plainRetry,
   'a retry after a failed press on done does not publish': doneRetry,
   ...Object.fromEntries(Object.entries(DROPS).map(([name, run]) => [`${name} drops the wish of a failed press on publish`, failedPress(run)])),
