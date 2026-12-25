@@ -606,6 +606,7 @@ test('lines drawn from an answer the link opened during are read, the ones after
   hear(5)
   await first.open()
   assert.equal(loaded(), false)
+  assert.equal(store.get(dmThreadsAtom).bob?.drawn, true)
   assert.deepEqual(puts.map((put) => put.id), [4])
   assert.equal(unread(), 1)
   later()
@@ -632,6 +633,39 @@ for (const [what, leave] of [
     await second.open()
     assert.deepEqual([puts, unread(), rowsOf('ann')[0]!.unread], [[], 4, 4])
   })
+
+test('lines from an answer the link opened during are not read while something covers them', async () => {
+  Object.assign(globalThis, { innerWidth: 390, innerHeight: 844, getComputedStyle: () => ({ visibility: 'hidden' }) })
+  Object.assign(globalThis.window, { innerWidth: 390, innerHeight: 844 })
+  const log = { getBoundingClientRect: () => ({ left: 0, top: 60, right: 390, bottom: 760 }), querySelectorAll: () => [] }
+  dmsShown(() => log as unknown as HTMLElement)
+  const [first, second] = [gate(), gate()]
+  threadGate = first.wait
+  openDmWith('bob')
+  await settle()
+  await drop(() => undefined)
+  threadGate = second.wait
+  await first.open()
+  assert.equal(store.get(dmThreadsAtom).bob?.drawn, true)
+  assert.deepEqual(puts, [])
+  await second.open()
+  assert.deepEqual([puts, unread()], [[], 4])
+})
+
+test('a friend renamed while their chat loads has it loaded under the new name', async () => {
+  dmsShown()
+  const wait = gate()
+  threadGate = wait.wait
+  openDmWith('bob')
+  await settle()
+  threadGate = null
+  box('ann').lines = box('ann').lines.map((l) => ({ ...l, from: l.from === 'bob' ? 'rob' : l.from, to: l.to === 'bob' ? 'rob' : l.to }))
+  send(5, 'rob')
+  sockets.at(-1)!.hear({ type: 'dm', ...lineOf(5, 'rob'), from_id: 'id-bob' })
+  await settle()
+  await wait.open()
+  assert.equal(store.get(dmThreadsAtom).rob?.loaded, true)
+})
 
 test('a message counts under the bell unless its chat is drawn, loaded and open', async () => {
   let id = 100
