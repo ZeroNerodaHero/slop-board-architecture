@@ -657,9 +657,7 @@ mod tests {
 
     fn fake_docker(dir: &Path, inspect: &str) -> PathBuf {
         let script = dir.join("docker");
-        std::fs::write(&script, format!("#!/bin/sh\necho \"$*\" >> \"{}\"\n[ \"$1\" = inspect ] && echo '{inspect}'\n[ -n \"$FAIL_PULL\" ] && [ \"$1\" = pull ] && exit 1\nexit 0\n", dir.join("calls").display())).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script_run::write_script(&script, &format!("#!/bin/sh\necho \"$*\" >> \"{}\"\n[ \"$1\" = inspect ] && echo '{inspect}'\n[ -n \"$FAIL_PULL\" ] && [ \"$1\" = pull ] && exit 1\nexit 0\n", dir.join("calls").display()));
         script
     }
 
@@ -807,7 +805,7 @@ mod tests {
 
     fn docker_that(root: &Path, body: &str) -> PathBuf {
         let script = root.join("docker");
-        std::fs::write(&script, format!("#!/bin/bash\ncd \"{}\"\necho \"$*\" >> calls\n{body}\n", root.display())).unwrap();
+        script_run::write_script(&script, &format!("#!/bin/bash\ncd \"{}\"\necho \"$*\" >> calls\n{body}\n", root.display()));
         script
     }
 
