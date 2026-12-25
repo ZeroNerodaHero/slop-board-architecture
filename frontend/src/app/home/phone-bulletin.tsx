@@ -3,7 +3,7 @@ import { type CSSProperties, memo, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { greenLine } from '@/app/board/catalog'
-import { Ago } from '@/app/board/clock'
+import { Ago, useAgoBrief } from '@/app/board/clock'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import type { BulletinItem } from '@/app/home/bulletin-service'
@@ -146,10 +146,11 @@ const INNER: Record<StoryPlace, string> = {
 }
 
 const Story = memo(function Story({ item, place }: { item: BulletinItem; place: StoryPlace }) {
+  const age = useAgoBrief(item.at)
   const tint: CSSProperties | undefined = place === 'ad' || place === 'wide-ad' ? { borderTopColor: item.color } : undefined
   return (
     <li className={cn('min-w-0', SPAN[place])} style={tint}>
-      <Link to={`/board/${item.board}/${item.slug}`} aria-label={`open thread: ${wordsOf(item).head}`} data-story={place} className={cn(STORY, INNER[place])}>
+      <Link to={`/board/${item.board}/${item.slug}`} aria-label={`open thread: ${wordsOf(item).head}, ${item.by ?? 'anon'}, ${age}`} data-story={place} className={cn(STORY, INNER[place])}>
         {body(item, place)}
       </Link>
     </li>
