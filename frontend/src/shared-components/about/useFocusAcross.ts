@@ -13,7 +13,7 @@ function buttonOf(id: string): HTMLElement | null {
   return el instanceof HTMLButtonElement && !el.disabled && !el.closest(OVER) && drawn(el) ? el : null;
 }
 
-export function useFocusAcross(bar: AboutBarSlots | null, instead: () => HTMLElement | null) {
+export function useFocusAcross(bar: AboutBarSlots | null, scaled: boolean, instead: () => HTMLElement | null) {
   const opener = useRef('');
   const byHand = useRef(false);
   const placed = useRef<Element | null>(null);
@@ -21,11 +21,11 @@ export function useFocusAcross(bar: AboutBarSlots | null, instead: () => HTMLEle
   const done = useRef(0);
   const start = bar?.start ?? null;
   const compact = bar?.compact ?? false;
-  const [from, setFrom] = useState({ start, compact, nth: 0, over: 0 });
-  if (from.start !== start || from.compact !== compact) {
+  const [from, setFrom] = useState({ start, compact, scaled, nth: 0, over: 0 });
+  if (from.start !== start || from.compact !== compact || from.scaled !== scaled) {
     const nth = from.nth + 1;
     const over = from.start !== null && (from.start.querySelector(OVER) ?? document.querySelector(OVER)) !== null;
-    setFrom({ start, compact, nth, over: over ? nth : from.over });
+    setFrom({ start, compact, scaled, nth, over: over ? nth : from.over });
   }
   const crossed = () => done.current < (stays.current ? from.nth : from.over);
   useEffect(() => {
