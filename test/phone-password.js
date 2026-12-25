@@ -250,6 +250,20 @@ async function late(browser) {
   go();
   let now = await told(page);
   check('turned while it saves: the notice says how it ended', right(now), now);
+  const turn = async (width, height, there) => {
+    await page.setViewportSize({ width, height });
+    await page.locator(there).waitFor();
+    await page.waitForTimeout(300);
+  };
+  await turn(390, 844, '#sec-password');
+  now = await told(page);
+  check('a notice still open stays through a turn', right(now), now);
+  await page.locator('#sec-status-dialog-ok').tap();
+  await page.locator('#sec-status-dialog').waitFor({ state: 'detached' });
+  for (const [width, height, there] of [[844, 390, '#panel-security form'], [390, 844, '#sec-password']]) {
+    await turn(width, height, there);
+    check(`a closed notice stays closed after a turn to ${width}`, (await page.locator('#sec-status-dialog').count()) === 0);
+  }
   check('turned while it saves: no page errors', errors.length === 0, errors);
   await context.close();
 
