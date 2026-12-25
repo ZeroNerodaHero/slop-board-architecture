@@ -218,7 +218,16 @@ const back = (was, now) => {
   expect(same({ ...was.posts[0], left: 0, right: 0 }, { ...now.posts[0], left: 0, right: 0 }), 'the posts moved');
 };
 const shot = (page) => page.locator('#thread-drop, #thread').first().evaluate(() => document.activeElement?.blur()).then(() => page.screenshot({ animations: 'disabled' }));
-const barOf = (page) => page.locator('[data-dock]').evaluate((el) => el.outerHTML.replaceAll(' style=""', ''));
+const barOf = (page) =>
+  page.locator('[data-dock]').evaluate((el) => {
+    const copy = el.cloneNode(true);
+    for (const part of [copy, ...copy.querySelectorAll('*')]) {
+      const own = [...part.attributes].sort((a, b) => a.name.localeCompare(b.name));
+      for (const { name } of own) part.removeAttribute(name);
+      for (const { name, value } of own) if (name !== 'style' || value) part.setAttribute(name, value);
+    }
+    return copy.outerHTML;
+  });
 const farthest = (page, a, b) =>
   page.evaluate(
     async (shots) => {

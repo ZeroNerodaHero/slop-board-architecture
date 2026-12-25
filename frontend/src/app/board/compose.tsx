@@ -78,7 +78,8 @@ import { identityChanged, myAvatarVersionAtom } from '@/infra/atoms/profile-atom
 import { queryClient } from '@/infra/query-client'
 import type { ChatVideo } from '@/infra/chat-video'
 import { MAX_CHAT_IMAGES, type PendingPicture } from '@/infra/chat-attach'
-import { AttachMenu } from '@/shared-components/AttachMenu'
+import { type AttachAction, type AttachImages, AttachMenu, type AttachVoice } from '@/shared-components/AttachMenu'
+import { AttachAdd, VoiceTiles } from '@/shared-components/AttachViews'
 import { Button } from '@/shared-components/Button'
 import { quoteWords } from '@/shared-components/ChatLine'
 import { type CaretSource, type CaretTarget, ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox'
@@ -950,7 +951,25 @@ function BoardComposer({
   const textRef = useRef<ComposerElement | null>(null)
   const { account, me, shown, stored, typed, setText, composition, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, play, playing, stopPlaying, makePrimary, moveFile, over } =
     useDraft({ mode, board, box: textRef, seed, take, place, replyTo: reply?.id, onStart, onSend })
-  const trayOpen = files.length > 0
+  const images: AttachImages = {
+    pictures,
+    video: null,
+    max: MAX_CHAT_IMAGES,
+    input: fileRef,
+    onRemovePicture: removeFile,
+    onRetryPicture: () => undefined,
+    onRemoveVideo: () => undefined,
+    onRetryVideo: () => undefined
+  }
+  const voice: AttachVoice = {
+    recorder,
+    pending: null,
+    onStart: () => recorder.start(),
+    onSend: (clip) => void publish(clip),
+    onRemove: () => undefined,
+    onRetry: () => undefined
+  }
+  const trayOpen = files.length > 0 || recorder.phase !== 'idle'
   const strip = useStrip(files, moveFile)
 
   useLayoutEffect(() => {
@@ -966,6 +985,7 @@ function BoardComposer({
 
   const [quoted, setQuoted] = useState(quoteAt)
   const [formatOpen, setFormatOpen] = useState(false)
+  const format: AttachAction = { key: 'format', label: 'format', icon: <RiText aria-hidden size={18} />, onPick: () => setFormatOpen(true) }
   const replyWords = useMemo(() => (reply ? plainPost(reply.text) : ''), [reply])
   if (quoted !== quoteAt) {
     setQuoted(quoteAt)
@@ -1021,6 +1041,8 @@ function BoardComposer({
           </div>
         )
       })}
+      <VoiceTiles id={`${id}-attach`} voice={voice} className="h-full max-md:h-full" />
+      <AttachAdd id={`${id}-attach`} images={images} voice={voice} extras={[format]} over={over} className="h-full max-md:h-full" />
       {strip.status}
     </div>
   )
@@ -1092,28 +1114,12 @@ function BoardComposer({
               id={`${id}-attach`}
               className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
               boardFiles
-              images={{
-                pictures,
-                video: null,
-                max: MAX_CHAT_IMAGES,
-                input: fileRef,
-                onRemovePicture: removeFile,
-                onRetryPicture: () => undefined,
-                onRemoveVideo: () => undefined,
-                onRetryVideo: () => undefined
-              }}
-              voice={{
-                recorder,
-                pending: null,
-                onStart: () => recorder.start(),
-                onSend: (clip) => void publish(clip),
-                onRemove: () => undefined,
-                onRetry: () => undefined
-              }}
-              over={over}
+              images={images}
+              voice={voice}
+              picked={trayOpen}
               error={null}
               onError={fail}
-              actions={[{ key: 'format', label: 'format', icon: <RiText aria-hidden size={18} />, onPick: () => setFormatOpen(true) }]}
+              actions={[format]}
             />
             {formatOpen && <FormatDialog id={`${id}-format-dialog`} onClose={() => setFormatOpen(false)} />}
             </>

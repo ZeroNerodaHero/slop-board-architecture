@@ -77,6 +77,6 @@ test('group chat draws several attachments as one row and reorders them by handl
   assert.match(panel, /<ChatMedia ids=\{line\.images\} sizes=\{line\.sizes\} video=\{line\.video\} \/>/);
   assert.match(panel, /onMovePicture: \(key, to\) => room\.attach\.movePicture\(key, to\)/);
   const views = source('shared-components/AttachViews.tsx');
-  assert.match(views, /axis: 'x'/);
+  assert.match(views, /axis: 'wrap'/);
   assert.match(views, /<DragHandle /);
 });
