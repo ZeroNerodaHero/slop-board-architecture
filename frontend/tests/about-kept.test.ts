@@ -2887,13 +2887,32 @@ test('a publish whose answer was lost is known as this editor and can be pressed
   e.set(true, 'a', 'b');
   assert.equal(await e.desk.flush(), true);
   publish = 'lost';
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/draft')) throw new TypeError('failed to fetch');
+    return real(url, init);
+  }) as typeof fetch;
   await assert.rejects(e.desk.goLive(apiPublish));
+  globalThis.fetch = real;
   publish = 'ok';
   await e.desk.goLive(apiPublish);
   assert.deepEqual(idsOf(live), ['a', 'b']);
   e.set(true, 'a', 'b', 'c');
   assert.equal(await e.desk.flush(), true);
   assert.deepEqual(idsOf(draft), ['a', 'b', 'c']);
+});
+
+test('a publish whose answer was lost and that landed ends as published when the desk can ask', async () => {
+  const e = await (await openTab()).edit();
+  e.set(true, 'a', 'b');
+  assert.equal(await e.desk.flush(), true);
+  publish = 'lost';
+  const page = await e.desk.goLive(apiPublish);
+  assert.deepEqual([idsOf(live), page.changed, e.desk.unsaved], [['a', 'b'], false, false]);
+  publish = 'ok';
+  e.set(true, 'a', 'b', 'c');
+  assert.equal(await e.desk.flush(), true);
+  assert.deepEqual([idsOf(draft), idsOf(live)], [['a', 'b', 'c'], ['a', 'b']]);
 });
 
 test('an older api that knows no stamps keeps working, and so does the change to a newer one', async () => {

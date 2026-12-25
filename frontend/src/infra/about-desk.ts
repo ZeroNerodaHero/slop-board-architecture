@@ -15,7 +15,7 @@ export const unsentAtom = atom<{ name: string; why: string } | null>(null);
 
 export type Snap = { blocks: AboutBlock[]; cols: number };
 export type FilePart = Pick<AboutBlock, 'file' | 'video'>;
-export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void; stopped: (why: string) => void };
+export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void; stopped: (why: string) => void; landed?: (page: AboutPage) => void };
 export type Carry = <T>(send: (seen: () => void) => Promise<T>) => Promise<T>;
 type Carried = { from: Edited; desk: AboutDesk; id: string; was: number | undefined; seen: number; failed: boolean; dropped: boolean; ended: boolean; part: FilePart | null; quit: () => void; done: Promise<void> };
 type OnPress = Snap & { nth: number; runs: Carried[]; saved: boolean; over: boolean };
@@ -23,6 +23,7 @@ type Found = 'same' | 'ours' | 'newer' | 'unsure';
 type Tries = { name: string; id: string | null; nth: number; key: string; n: number; sent: string[]; prints: string[] };
 type Other = Written & { version: string };
 type Reset = { version: string | null; blocks: AboutBlock[] };
+type Doubt = { stamp: string; over: string[]; print: string };
 type Typed = When & { typed?: Span | null };
 type Edited = Typed & { nth: number };
 
@@ -41,6 +42,8 @@ export const QUIET_MS = 30_000;
 const LOOK_MS = 1000;
 const LAND_TRIES = 5;
 const LAST_TRIES = 5;
+const FIRST_LOOK_MS = 3000;
+const LOOK_TRIES = 10;
 const NO_ANSWER = 'TimeoutError';
 const OVER_TRIES = 3;
 const PRINT = 'p:';
@@ -127,6 +130,8 @@ function movedTo(err: unknown, asked = rightNow()): Other | null {
 
 export const draftMoved = (err: unknown): boolean => movedTo(err) !== null;
 
+const unanswered = (err: unknown): boolean => !(err instanceof ApiError) || err.status >= 500;
+
 async function readDraft(name: string, timeoutMs?: number): Promise<{ draft: AboutPage; written: Written | null }> {
   const asked = rightNow();
   const draft = await api.aboutDraft(name, timeoutMs);
@@ -210,6 +215,12 @@ export class AboutDesk {
   private wentLive: string[] = [];
   private curable = false;
   private linkReturned = false;
+  private doubt: Doubt | null = null;
+  private readonly looks: AskAgain = askAgain(
+    () => void this.look(),
+    () => this.doubt !== null && this.watch !== null && this.own(),
+    LOOK_TRIES
+  );
   private readonly again: AskAgain = askAgain(
     () => this.retry(),
     () => this.watch !== null && this.unsaved && !this.dirty && !this.sending && newest.get(this.name) === this && this.own()
@@ -309,8 +320,8 @@ export class AboutDesk {
     return send();
   }
 
-  private async read(): Promise<{ draft: AboutPage; written: Written | null }> {
-    const read = await readDraft(this.name, SAVE_GIVE_UP_MS);
+  private async read(timeoutMs = SAVE_GIVE_UP_MS): Promise<{ draft: AboutPage; written: Written | null }> {
+    const read = await readDraft(this.name, timeoutMs);
     if (this.owner !== null && read.draft.owner && read.draft.owner !== this.owner) throw notLoggedIn();
     return read;
   }
@@ -413,6 +424,7 @@ export class AboutDesk {
 
   finish(goes = false): void {
     this.finishing = true;
+    this.believe();
     this.onPress = goes ? { ...this.now(), nth: this.edited.nth, runs: this.carrying(), saved: false, over: false } : null;
     this.went = false;
     store.set(unsentAtom, null);
@@ -425,6 +437,43 @@ export class AboutDesk {
     if (!this.went && (this.refused || !this.mine())) store.set(unsentAtom, { name: this.name, why });
     this.tell();
     this.watch?.stopped(why);
+  }
+
+  private believe(): void {
+    this.doubt = null;
+    this.looks.stop();
+  }
+
+  private async look(): Promise<void> {
+    const { doubt } = this;
+    if (!doubt) return;
+    this.looks.asking();
+    let page: AboutPage | null = null;
+    let over = false;
+    try {
+      const { draft } = await this.read();
+      if (draft.version === doubt.stamp) page = draft;
+      else if (!draft.version || !doubt.over.includes(draft.version)) {
+        const live = await api.aboutBlocks(this.name, { timeoutMs: SAVE_GIVE_UP_MS });
+        if (printOf(live) === doubt.print) page = live;
+        over = Boolean(draft.version);
+      }
+    } catch {
+      page = null;
+    }
+    if (this.doubt !== doubt) return;
+    if (!page && !over) {
+      this.looks.missed(null);
+      return;
+    }
+    this.believe();
+    if (!page || !this.own()) return;
+    if (page.version === doubt.stamp && this.since(doubt.stamp) === 0 && printOf(this.now()) === doubt.print && !this.dirty && !this.sending && !this.unsaved) {
+      this.heard(page, doubt.stamp);
+      this.changed = Boolean(page.changed);
+    }
+    this.watch?.landed?.(page);
+    this.tell();
   }
 
   private letGo(): void {
@@ -447,6 +496,7 @@ export class AboutDesk {
 
   edit(blocks: AboutBlock[], cols: number, now: boolean, live?: { draft: AboutPage; version: string; changed: boolean; at: Edited; own: Record<string, number>; beside: string[] }): void {
     if (!this.watch) return;
+    if (live) this.believe();
     if (live) this.stamps = { ...this.stamps, ...live.own };
     if (live && !live.version) this.prints = [...this.prints, PRINT + printOf(live.draft)].slice(-PRINTS_MAX);
     if (!this.placing) this.asks = null;
@@ -774,6 +824,7 @@ export class AboutDesk {
     this.decided(true);
     const id = this.keeper();
     if (id !== null && whole) noteSavedPast(id, this.beside.splice(0));
+    if (this.doubt) void this.look();
   }
 
   async flush(again = false): Promise<boolean> {
@@ -812,6 +863,7 @@ export class AboutDesk {
     const from = this.typings;
     const typings = pressed ? 0 : from;
     let turn: DraftTurn = {} as DraftTurn;
+    let lost: Doubt | null = null;
     const ask = async (left: number): Promise<AboutPage> => {
       turn = this.turn(screen, true, false, typed);
       if (pressed) this.keep(false);
@@ -823,6 +875,7 @@ export class AboutDesk {
       try {
         return await send(screen, turn, timeFor(sizeOf(screen.blocks.map(wireBlock))));
       } catch (err) {
+        lost = unanswered(err) ? { stamp: turn.stamp, over: turn.over ?? [], print: printOf(screen) } : null;
         const other = movedTo(err);
         if (!this.stored && other?.version.startsWith(`${this.mark.key}-`) && this.since(other.version) < this.since(turn.stamp)) throw movedOn();
         if (!other || left <= 1 || !this.own() || !(await this.isMine(other, false)) || !this.own()) throw err;
@@ -837,7 +890,12 @@ export class AboutDesk {
     };
     this.pressing = true;
     try {
-      const answer = ask(OVER_TRIES);
+      const answer = ask(OVER_TRIES).catch(async (err: unknown) => {
+        if (!lost || err instanceof ApiError) throw err;
+        const read = await this.read(FIRST_LOOK_MS).catch(() => null);
+        if (read?.draft.version !== lost.stamp) throw err;
+        return read.draft;
+      });
       this.join(answer);
       const page = await answer;
       this.answered = Math.max(this.answered, typings);
@@ -848,6 +906,10 @@ export class AboutDesk {
       return page;
     } catch (err) {
       this.pressing = false;
+      if (lost && this.watch) {
+        this.doubt = lost;
+        this.looks.missed(null);
+      }
       if (movedTo(err)) {
         this.unsaved = true;
         this.careful = true;
@@ -1065,6 +1127,7 @@ export class AboutDesk {
       queueMicrotask(() => {
         if (this.watch) return;
         this.again.stop();
+        this.believe();
         this.leave();
         this.listen();
       });
