@@ -3,7 +3,7 @@ import { atom } from 'jotai';
 import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/infra/about-blocks';
 import { dayNow, hear, isAfter, type Order, orderNow, orderOf, rightNow, serverTime, type Span, type When, type Written } from '@/infra/about-clock';
 import { pushed, stepped } from '@/infra/about-presets';
-import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lyingBeside, type MadeOn, mostOf, nextNth, notePick, notePress, noteSavedPast, noteSent, noteUnsure, type Pressed, readKept, savedPast, type Seen, sentBefore, sentFrom, type Source, unprint, writeKept } from '@/infra/about-kept';
+import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lastMarks, lyingBeside, type MadeOn, marksOf, mostOf, nextNth, notePick, notePress, noteSavedPast, noteSent, noteUnsure, type Pressed, readKept, savedPast, type Seen, sentBefore, sentFrom, type Source, unprint, writeKept } from '@/infra/about-kept';
 import { api, ApiError, type DraftTurn } from '@/infra/api';
 import { type AskAgain, askAgain } from '@/infra/ask-again';
 import { idOfThisLogin, mayRecover, meAtom, myIdAtom, onLeaving, refreshMeInfo, viewerSure, whoIsLoggedIn } from '@/infra/atoms/auth-atoms';
@@ -30,7 +30,6 @@ const KEEPALIVE_MAX = 60_000;
 const SAVE_GIVE_UP_MS = 15_000;
 const SLOWEST_BYTES_PER_MS = 25;
 const SENT_MAX = 50;
-const BESIDE_MAX = 50;
 const PRINTS_MAX = 4000;
 const EARLIER_MAX = 20;
 const HISTORY = 50;
@@ -142,7 +141,6 @@ const timeFor = (size: number) => SAVE_GIVE_UP_MS + Math.ceil(size / SLOWEST_BYT
 
 const loggedOut = () => lastLogin().split(' ')[1];
 
-const marksOf = (copies: Seen[]) => copies.flatMap(({ mark }) => mark ?? []);
 
 class Overtaken extends Error {}
 
@@ -240,7 +238,7 @@ export class AboutDesk {
     }
     if (kept.reset) this.reset = { version: null, blocks: this.latest.current };
     this.whole = kept.whole;
-    this.beside = [kept.past ?? [], kept.mark ?? []].flat();
+    this.beside = lastMarks([kept.past ?? [], kept.mark ?? []].flat());
     this.prints = this.bare ? [kept.opened, ...kept.prints] : kept.prints;
     this.changed = true;
     if (!asks) {
@@ -367,7 +365,7 @@ export class AboutDesk {
   }
 
   private passes(copies: string[]): void {
-    this.beside = [...this.beside.filter((mark) => !copies.includes(mark)), ...copies].slice(-BESIDE_MAX);
+    this.beside = lastMarks([...this.beside, ...copies]);
   }
 
   private pressed(): Pressed | undefined {

@@ -4482,6 +4482,43 @@ test('the list of copies saved past outlives an older page that clears the keys 
   assert.deepEqual([shows(moved.desk), moved.desk.unsaved], [['a', 'newest'], false]);
 });
 
+for (const beside of ['an older page', 'a lost press'] as const)
+  test(`many letters typed in one go keep every older text known, with ${beside} next to a page of Dec 23`, async () => {
+    const dec = inForm(3, pageCopy(Date.now() - 1000, 'a', 'december'));
+    const other = beside === 'a lost press' ? 'about-edit:id-ann:pressed' : 'about-edit:id-ann:2';
+    const e = await (await openTab()).edit();
+    disk.set(other, inForm(beside === 'a lost press' ? 3 : 2, pageCopy(Date.now() - 2000, 'a', 'morning')));
+    disk.set('about-edit:id-ann:3', dec);
+    for (let n = 0; n < 60; n++) e.set(false, 'a', `newest${n}`);
+    const { past } = JSON.parse(disk.get('about-edit:id-ann:3')!) as { past: string[] };
+    assert.deepEqual([past.length, new Set(past).size], [2, 2]);
+    await typed(e, 'a', 'newest');
+    assert.deepEqual([...(JSON.parse(disk.get(pastKey)!) as { past: string[] }).past].sort(), [...past].sort());
+    e.close();
+    await settle();
+    for (let visit = 0; visit < 2; visit++) {
+      disk.set('about-edit:id-ann:3', dec);
+      const back = await (await openTab()).edit();
+      assert.deepEqual([shows(back.desk), back.desk.unsaved, idsOf(draft)], [['a', 'newest'], false, ['a', 'newest']]);
+      back.close();
+      await settle();
+    }
+  });
+
+test('the full list of copies saved past drops the oldest of those not on the device', async () => {
+  const tab = await openTab();
+  await tab.edit();
+  const kept = (await import(new URL(`../src/infra/about-kept.ts?tab=k${tabs - 1}`, import.meta.url).href)) as typeof import('../src/infra/about-kept.ts');
+  disk.set('about-edit:id-ann:2', inForm(2, pageCopy(Date.now() - 1000, 'a', 'older')));
+  const [lies] = kept.lyingBeside('id-ann');
+  const names = Array.from({ length: 60 }, (_, i) => `m${i}`);
+  disk.set(pastKey, JSON.stringify({ at: Date.now(), past: [lies, 'gone', 'gone', ...names.slice(0, 30)] }));
+  kept.noteSavedPast('id-ann', names.slice(20));
+  assert.deepEqual(kept.savedPast('id-ann'), [...names.slice(11), lies]);
+  const back = await (await openTab()).edit();
+  assert.deepEqual([shows(back.desk), back.desk.unsaved, keptIds()], [['a'], false, []]);
+});
+
 test('an older text stays known when a second tab types over the edit that knew it', async () => {
   const first = await (await openTab()).edit();
   const second = await (await openTab()).edit();
