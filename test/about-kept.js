@@ -507,6 +507,7 @@ const failedPress = (after, { plain = false } = {}) => async (at) => {
   const shut = async (on = page) => {
     await on.keyboard.press('Escape');
     await on.locator('#about-block-modal').waitFor({ state: 'hidden' });
+    await on.waitForFunction(() => !history.state?.mobileSheet);
   };
   const cut = (on) => page.evaluate((yes) => (yes ? localStorage.setItem('test-cut', '1') : localStorage.removeItem('test-cut')), on);
   const retry = async (on = page, { twice = false } = {}) => {
