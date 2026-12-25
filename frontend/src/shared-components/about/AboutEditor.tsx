@@ -62,10 +62,11 @@ import {
 } from '@/infra/about-blocks';
 import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
 import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameLayout, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
-import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, TOO_LONG, TOO_LONG_WHY } from '@/infra/about-finish';
+import { finish, type Finished, type FinishSteps, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, PRESS_AGAIN, TOO_LONG, TOO_LONG_WHY } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
+import { lastLogin } from '@/infra/login-mark';
 import { onFontArrives } from '@/infra/font-arrivals';
 import { isHeic } from '@/infra/heic';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
@@ -183,6 +184,7 @@ export function AboutEditor({
   const [asking, setAsking] = useState(false);
   const failed = useRef(desk.unsaved);
   const differed = useRef(desk.changed);
+  const wish = useRef<{ desk: AboutDesk; login: string } | null>(null);
   const [unread, setUnread] = useState('');
   const [wiping, setWiping] = useState(false);
   const [sheet, setSheet] = useState(false);
@@ -321,6 +323,10 @@ export function AboutEditor({
           failed.current = desk.unsaved;
           if (differed.current && !desk.changed) setRefusal('');
           differed.current = desk.changed;
+          if (wish.current?.desk === desk && !desk.unsaved && !desk.finishing) {
+            wish.current = null;
+            if (desk.changed) setRefusal(PRESS_AGAIN);
+          }
           setSending(desk.sending);
           setPublishing(desk.finishing);
         },
@@ -519,6 +525,7 @@ export function AboutEditor({
     record();
     if (desk.unsaved) setStatus('');
     setRefusal('');
+    wish.current = null;
     desk.edit(back, colsOf(page.cols), true, now);
     keepSel(back);
     return true;
@@ -584,6 +591,11 @@ export function AboutEditor({
     };
   }, [name]);
   const retry = () => {
+    if (desk.finishing) return;
+    if (wish.current?.desk === desk && wish.current.login === lastLogin()) {
+      void done('publish', true);
+      return;
+    }
     if (sending) return;
     setStatus('');
     void flush().catch(() => undefined);
@@ -592,19 +604,28 @@ export function AboutEditor({
   const word = finishWord(changed);
   const pressedOn = useRef<{ word: FinishWord; keys: boolean } | null>(null);
   const heldOn = useRef<FinishWord | null>(null);
-  const done = async (meant: FinishWord) => {
-    if (desk.finishing || unsaved) return;
+  const done = async (meant: FinishWord, again = false) => {
+    if (desk.finishing || (unsaved && !again)) return;
+    const goes = meant === 'publish' && desk.changed;
+    const login = lastLogin();
+    wish.current = null;
     setRefusal('');
-    desk.finish(meant === 'publish' && desk.changed);
-    const out = await finish({
+    if (again) setStatus('');
+    desk.finish(goes);
+    let fresh = again && (await desk.flush(true));
+    const steps: FinishSteps = {
       meant,
-      uploads: () =>
-        desk.settled().catch(() => {
+      uploads: async () => {
+        const landed = await desk.settled().catch(() => {
           throw new Error(UPLOAD_FAILED);
-        }),
-      flush: async (again) => {
-        if (desk.unsaved) throw new Error(NOT_SAVED);
-        await flush(again);
+        });
+        fresh &&= !landed;
+        return landed;
+      },
+      flush: async (asked) => {
+        if (fresh) return;
+        if (desk.unsaved && !again) throw new Error(NOT_SAVED);
+        await flush(asked);
       },
       changed: () => desk.changed,
       publish: async () => {
@@ -613,12 +634,19 @@ export function AboutEditor({
         return page;
       },
       live: published.current
-    });
+    };
+    const out: Finished = again && !fresh ? { close: false, status: NOT_SAVED } : await finish(steps);
     if (out.close) {
       onClose(out.live, out.draft === true || desk.waits());
       return;
     }
     desk.stop(out.status);
+    if (!goes || out.status !== NOT_SAVED) return;
+    if (desk.unsaved) wish.current = { desk, login };
+    else {
+      setStatus('');
+      setRefusal(PRESS_AGAIN);
+    }
   };
   const carryFile = (kind: FileKind, id: string, file: File) =>
     desk.carry(id, async (carry, dropped) => {
@@ -1680,7 +1708,7 @@ export function AboutEditor({
       </div>
     </>
   );
-  const retrying = bar !== null && unsaved;
+  const retrying = bar !== null && unsaved && !publishing;
   const off = !unsaved && !publishing && finger.held;
   const told = (status !== NOT_SAVED && status) || refusal || status;
   const unpublished = told !== '' && told === refusal;
