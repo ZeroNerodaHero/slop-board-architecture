@@ -614,6 +614,7 @@ export interface DraftTurn {
 
 export const quietly = (again: boolean): RequestOptions => (again ? { report: false, untilSilent: true } : {});
 const askedAgain = (again: boolean): RequestOptions => (again ? { ...quietly(true), cache: 'no-store' } : {});
+const TOOK_TOO_LONG = 524;
 const TIMED_OUT = ['TimeoutError', 'AbortError'];
 
 export interface LinesWait {
@@ -729,6 +730,10 @@ function uploadWithProgress<T>(
       const said = data && typeof data === 'object' && 'error' in data ? String((data as { error: unknown }).error) : '';
       if (xhr.status >= 500 && xhr.status !== 502 && xhr.status !== 504) {
         report('api', `${method} ${new URL(path, location.origin).pathname}: http ${xhr.status}${said ? ` ${said}` : ''}`);
+      }
+      if (limited && xhr.status === TOOK_TOO_LONG) {
+        reject(new NoAnswer());
+        return;
       }
       writerChanged(data);
       noticeVpn(data);

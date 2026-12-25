@@ -10,10 +10,10 @@ class Upload {
   cut = false
   readonly path: string
   private readonly sent: (bytes: number) => void
-  private readonly done: (id: string) => void
+  private readonly done: (id: string, status?: number) => void
   private readonly lost: () => void
 
-  constructor(path: string, sent: (bytes: number) => void, done: (id: string) => void, lost: () => void) {
+  constructor(path: string, sent: (bytes: number) => void, done: (id: string, status?: number) => void, lost: () => void) {
     this.path = path
     this.sent = sent
     this.done = done
@@ -27,6 +27,10 @@ class Upload {
 
   answer(id: string) {
     this.done(id)
+  }
+
+  fail(status: number) {
+    this.done('', status)
   }
 
   drop() {
@@ -57,8 +61,8 @@ class Xhr {
     this.request = new Upload(
       this.path,
       (loaded) => this.upload.onprogress?.({ lengthComputable: true, loaded, total: SIZE }),
-      (id) => {
-        Object.assign(this, { status: 201, responseText: JSON.stringify({ id }) })
+      (id, status = 201) => {
+        Object.assign(this, { status, responseText: id && JSON.stringify({ id }) })
         this.onload?.()
       },
       () => this.onerror?.()
@@ -66,13 +70,20 @@ class Xhr {
   }
 }
 
-Object.assign(globalThis, { XMLHttpRequest: Xhr })
-globalThis.fetch = ((path: string) =>
+const reports: string[] = []
+Object.assign(globalThis, { XMLHttpRequest: Xhr, __BUILD__: 'test', location: { origin: 'http://localhost', pathname: '/board/tech' } })
+globalThis.fetch = ((path: string, init?: RequestInit) =>
   new Promise((done, lost) => {
+    if (path === '/api/errors') {
+      reports.push(JSON.parse(String(init?.body)).message)
+      done(new Response())
+      return
+    }
     new Upload(path, () => undefined, (id) => done(Response.json({ id }, { status: 201 })), () => lost(new TypeError('Failed to fetch')))
   })) as typeof fetch
 
 const { uploadAudio, uploadFile, uploadImage } = await import('../src/contracts/board-uploads.ts')
+const { api, ApiError } = await import('../src/infra/api.ts')
 const { NoAnswer } = await import('../src/infra/ask-beside.ts')
 
 const settle = () => new Promise((next) => setImmediate(next))
@@ -102,6 +113,7 @@ const picture = () => {
 
 beforeEach(() => {
   requests.length = 0
+  reports.length = 0
   mock.timers.enable({ apis: ['setTimeout', 'Date'] })
 })
 afterEach(() => mock.timers.reset())
@@ -128,7 +140,31 @@ for (const [name, send] of [['picture', () => uploadImage(file)], ['file', () =>
     await pass(300)
     assert.equal(requests[0]!.cut, false)
   })
+
+  test(`a ${name} cloudflare gives up on counts as never answered and is still reported`, async () => {
+    const sent = send()
+    const { path } = requests[0]!
+    requests[0]!.take(SIZE)
+    await pass(125)
+    requests[0]!.fail(524)
+    await assert.rejects(sent, NoAnswer)
+    assert.deepEqual(reports, [`POST ${path.split('?')[0]}: http 524`])
+  })
 }
+
+for (const status of [429, 500, 502, 503, 504, 520, 522, 523]) {
+  test(`a picture answered with ${status} keeps that status`, async () => {
+    const sent = uploadImage(file)
+    requests[0]!.fail(status)
+    await assert.rejects(sent, (err: unknown) => err instanceof ApiError && err.status === status)
+  })
+}
+
+test('a chat picture answered with 524 keeps that status', async () => {
+  const sent = api.uploadChatImage(file, 'dm')
+  requests[0]!.fail(524)
+  await assert.rejects(sent, (err: unknown) => err instanceof ApiError && err.status === 524 && err.message === 'http 524')
+})
 
 test('an upload that stops halfway fails after 45 seconds', async () => {
   const { end, server } = picture()

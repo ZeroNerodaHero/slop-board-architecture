@@ -115,6 +115,8 @@ let leave: () => void = nothing
 let sent = 0
 let asked = 0
 let holdUpload: Promise<void> | null = null
+let uploadStatuses: number[] = []
+Object.assign(globalThis, { __BUILD__: 'test', location: { origin: 'http://localhost', pathname: '/board/tech/hi' } })
 let reload: () => Promise<unknown> = async () => null
 let meAnswer: ((signal: AbortSignal | null | undefined) => Promise<Response>) | null = null
 
@@ -124,6 +126,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (!String(input).endsWith('/posts')) {
     if (String(input).includes('/board-images')) asked += 1
     await holdUpload
+    const status = String(input).includes('/board-images') ? uploadStatuses.shift() : undefined
+    if (status) return new Response('<html></html>', { status })
     return reply({ id: `up-${posted.length}` })
   }
   posted.push(JSON.parse(String(init?.body)))
@@ -207,6 +211,7 @@ beforeEach(() => {
   meAnswer = null
   asked = 0
   holdUpload = null
+  uploadStatuses = []
   clearStrandedNotice()
   dropDraft(DRAFT)
   open()
@@ -1140,4 +1145,20 @@ test('a thread left while its picture hangs says so and keeps the reply', async 
   open()
   assert.equal(canSend(), true)
   assert.deepEqual(pictures(), ['one.png'])
+})
+
+test('a reply picture cloudflare gives up on goes up again only when send is pressed', async () => {
+  uploadStatuses = [524]
+  type('first')
+  await pick('one.png')
+  send()
+  await until(() => words() !== null)
+  assert.equal(words(), 'could not reach the server')
+  assert.deepEqual([asked, posted.length, canSend()], [1, 0, true])
+  type('first and more')
+  await until(() => findDraft(DRAFT)?.text === 'first and more')
+  assert.equal(asked, 1)
+  await press()
+  assert.equal(asked, 2)
+  await arrive()
 })
