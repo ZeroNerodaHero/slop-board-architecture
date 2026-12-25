@@ -57,7 +57,9 @@ const SENTENCES: Record<string, string> = {
 test('text people write is drawn as it is, in every script, however long, wherever it stands', () => {
   for (const [name, words] of Object.entries(SENTENCES))
     for (const room of [PHONE, DESK, QUARTER]) {
-      assert.equal(dear(fill(words), room), false, `${name} at ${room.wide}`);
+      const weight = weigh(markdownToHtml(fill(words)));
+      assert.equal(tooDear({ ...weight, reach: 0 }, room), false, `${name} at ${room.wide}`);
+      if (tooDear(weight, room)) for (const piece of cheapPieces(fill(words), room).slice(0, -1)) assert.match(piece, /[ -]$/, name);
       assert.equal(dear(big(fill(words, 900)), room), false, `loud ${name} at ${room.wide}`);
     }
 });

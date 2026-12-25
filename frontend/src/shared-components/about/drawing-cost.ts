@@ -18,7 +18,7 @@ const QUOTE = /["'\p{Pi}\p{Pf}\u275b-\u2760\u{1f676}-\u{1f678}]/u;
 const HOLDS =
   /["'\p{Pi}\p{Pf}\u275b-\u2760\u{1f676}-\u{1f678}\p{Sc}\p{Cf}+\\%\u00b0\u00b1\u00b4\u02c8\u02cc\u02df\u0f01-\u0f12\u0fd0-\u0fda\u17db\u1806\u1ffd\u2030-\u2037\u2103\u2109\u2116\u2212\u2213\u2e00-\u2e0b\u2e18\u3028\u3030-\u303d\ufe69\uff05]/u;
 const CLOSES =
-  /[\u3021-\u3029\u3038-\u303a\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308e\u3095\u3096\u30a1\u30a3\u30a5\u30a7\u30a9\u30c3\u30e3\u30e5\u30e7\u30ee\u30f5\u30f6\u31f0-\u31ff\uff67-\uff6f\u{16ff2}\u{16ff3}\u{1b132}\u{1b150}-\u{1b152}\u{1b155}\u{1b164}-\u{1b167}\u2060\ufeff\p{Pe}\p{Pf}!?,.:;/\u2014\u203c\u2047-\u2049\u30fb\u303b\u309b-\u309e\u30fd\u30fe\uff0e\uff1a\uff1b\uff61\uff64\uff65\ufe50-\ufe57\ufe10-\ufe16]/u;
+  /[\u05be\u060d\u3021-\u3029\u3038-\u303a\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308e\u3095\u3096\u30a1\u30a3\u30a5\u30a7\u30a9\u30c3\u30e3\u30e5\u30e7\u30ee\u30f5\u30f6\u31f0-\u31ff\uff67-\uff6f\u{16ff2}\u{16ff3}\u{1b132}\u{1b150}-\u{1b152}\u{1b155}\u{1b164}-\u{1b167}\u2060\ufeff\p{Pe}\p{Pf}!?,.:;/\u2014\u203c\u2047-\u2049\u30fb\u303b\u309b-\u309e\u30fd\u30fe\uff0e\uff1a\uff1b\uff61\uff64\uff65\ufe50-\ufe57\ufe10-\ufe16]/u;
 const OPENS = /[\p{Ps}\p{Pi}]/u;
 const COMMON = /[\u3005\u30fc\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const SCRIPTS = ['Latin', 'Cyrillic', 'Greek', 'Ethiopic', 'Tibetan', 'Myanmar', 'Georgian', 'Mongolian', 'Cherokee', 'Canadian_Aboriginal', 'Yi'].map(
@@ -52,6 +52,7 @@ const PARTS_FREE_MS = 18;
 export const INLINE = 2;
 export const TURN_MS = 0.006;
 const TURN_NS = 5;
+const BEFORE_NS = 50;
 const DIRECTION_MS = 0.05;
 const BARE_NS = 300;
 const BOX_NS = 80;
@@ -126,6 +127,7 @@ export interface Weight {
   swaps: number;
   parts: number;
   directions: number;
+  reach: number;
   signs: number;
   dots: number;
   rare: ReadonlySet<string>;
@@ -300,6 +302,7 @@ export function weigh(html: string): Weight {
   let deep = 0;
   let parts = 0;
   let directions = 0;
+  let reach = 0;
   let size = 1;
   let tallest = 0;
   let ems = 0;
@@ -316,6 +319,7 @@ export function weigh(html: string): Weight {
   };
   const endLine = () => {
     endRun();
+    reader?.line();
     link(chain.end());
     run.boxes = 0;
     last = undefined;
@@ -353,7 +357,9 @@ export function weigh(html: string): Weight {
     inked ||= text !== '';
     tallest = Math.max(tallest, size);
     deep = Math.max(deep, open);
+    let nth = 0;
     for (const c of text) {
+      nth += c.length;
       const letter = letterOf(c);
       ems += letter.ems * size;
       let hop = false;
@@ -388,8 +394,10 @@ export function weigh(html: string): Weight {
       }
       before = letter.mark && before.length < 4 ? before + c : c;
       if (reader) {
+        const dear = reader.dear();
         const turns = reader.read(c);
         run.turns += turns;
+        reach += ((reader.dear() - dear) * nth * BEFORE_NS) / 1e6;
         directions += turns * TURN_MS + (DIRECTION_MARK.test(c) ? DIRECTION_MS : 0);
       }
       if (letter.kind !== 'plain') odd += 1;
@@ -400,7 +408,7 @@ export function weigh(html: string): Weight {
     }
   }
   endLine();
-  return { runs, chains, rows, odd, swaps, parts, directions, signs, dots, rare };
+  return { runs, chains, rows, odd, swaps, parts, directions, reach, signs, dots, rare };
 }
 
 function runMs({ letters, ems, boxes, bare, turns, strangers, stacked, hops, signs, kind }: Run, wide: number): number {
@@ -415,15 +423,22 @@ function runMs({ letters, ems, boxes, bare, turns, strangers, stacked, hops, sig
   return (Math.max(blink, webkit + hopped + TURN_NS * turns * letters * lines + STRANGER_NS * strangers * fits ** 1.5) + marks + SIGN_NS * signs ** 2 * lines + BOX_NS * boxes * lines) / 1e6;
 }
 
-export function heavyRuns({ runs }: Weight, { wide, share }: Room): ReadonlySet<number> {
-  let left = Math.min(BLOCK_MOST, ROW_MOST * share) * WHOLE_SHARE;
+const mostOf = ({ share }: Room): number => Math.min(BLOCK_MOST, ROW_MOST * share);
+
+export const onlyReaches = (weight: Weight, room: Room): boolean => ownMs(weight, room.wide) <= mostOf(room) && costOf(weight, room.wide) > mostOf(room);
+
+export function heavyRuns(weight: Weight, room: Room): ReadonlySet<number> {
+  if (onlyReaches(weight, room)) return new Set();
+  const { runs } = weight;
+  const { wide } = room;
+  let left = mostOf(room) * WHOLE_SHARE;
   const costs = runs.map((run) => ({ nth: run.nth, ms: runMs(run, Math.max(8, wide)) })).toSorted((a, b) => a.ms - b.ms);
   return new Set(costs.filter(({ ms }) => (left -= ms) < 0).map(({ nth }) => nth));
 }
 
 export const swapMs = (wide: number): number => SWAP_MS * (1 + 80 / (wide + 8));
 
-export function costOf({ runs, chains, rows, odd, swaps, parts, directions, signs, dots }: Weight, wide: number): number {
+function ownMs({ runs, chains, rows, odd, swaps, parts, directions, signs, dots }: Weight, wide: number): number {
   const room = Math.max(8, wide);
   const words = runs.reduce((ms, run) => ms + runMs(run, room), 0);
   const boxes = rows.reduce((ms, { ems, deep, apart }) => ms + ((ems * FONT) / room) * (deep * DEEP_MS + (apart * APART_NS) / 1e6), 0);
@@ -432,6 +447,8 @@ export function costOf({ runs, chains, rows, odd, swaps, parts, directions, sign
   const row = (dots * DOT_NS * room) / FONT / 1e6;
   return words + kerned + boxes + row + signs * SIGN_MS + Math.max(directions, swaps * swapMs(room)) + (marks > PARTS_FREE_MS ? marks : 0) + (room < SLIM ? odd * ODD_MS : 0);
 }
+
+export const costOf = (weight: Weight, wide: number): number => ownMs(weight, wide) + weight.reach;
 
 export function tallOf(weight: Weight, wide: number): number {
   const room = Math.max(8, wide);
@@ -516,6 +533,6 @@ export function tooMuch(costs: readonly number[]): number[] {
 
 export const calm = (costs: readonly number[]): boolean => costs.reduce((sum, cost) => sum + cost, 0) <= PAGE_MOST;
 
-export function tooDear(weight: Weight, { wide, share, parts, rare, calm }: Room): boolean {
-  return weight.parts > parts || rareOf([weight]) > rare || (!calm && costOf(weight, wide) > Math.min(BLOCK_MOST, ROW_MOST * share));
+export function tooDear(weight: Weight, room: Room): boolean {
+  return weight.parts > room.parts || rareOf([weight]) > room.rare || (!room.calm && costOf(weight, room.wide) > mostOf(room));
 }

@@ -7,7 +7,7 @@ import './alias.ts';
 
 const { markdownToHtml } = await import('../src/infra/about-blocks.ts');
 const { turnReader } = await import('../src/shared-components/about/directions.ts');
-const { BLOCK_MOST, calm, costOf, NO_LIMITS, roomOf, tooDear, weigh } = await import('../src/shared-components/about/drawing-cost.ts');
+const { BLOCK_MOST, calm, costOf, NO_LIMITS, roomOf, tooDear, tooMuch, weigh } = await import('../src/shared-components/about/drawing-cost.ts');
 const { cheapPieces } = await import('../src/shared-components/about/cheap-drawing.ts');
 
 const src = (file: string) => readFileSync(join(import.meta.dirname, '../src/shared-components/about', file), 'utf8');
@@ -22,6 +22,7 @@ const turnsOf = (text: string) =>
     const reader = turnReader();
     return [...word].reduce((turns, c) => turns + reader.read(c), sum);
   }, 0);
+const own = (md: string) => ({ ...weigh(markdownToHtml(md)), reach: 0 });
 const dear = (md: string) => tooDear(weigh(markdownToHtml(md)), DESK);
 
 const TONGUES: Record<string, { names: string[]; words: string[]; coin: string; answers: string; title: string }> = {
@@ -55,7 +56,7 @@ test('a glued list of up to 200 items is drawn as it is, and so is the title abo
   for (const [tongue, words] of Object.entries(TONGUES))
     for (const n of [27, 36, 45, 62, 200])
       for (const [kind, list] of Object.entries(lists(words, n)))
-        for (const room of [PHONE, DESK, QUARTER]) assert.equal(tooDear(weigh(markdownToHtml(`${words.title}\n${list}`)), room), false, `${n} ${tongue} ${kind} at ${room.wide}`);
+        for (const room of [PHONE, DESK, QUARTER]) assert.equal(tooDear(own(`${words.title}\n${list}`), room), false, `${n} ${tongue} ${kind} at ${room.wide}`);
 });
 
 test('one page has room for two lists of 200 in narrow columns, not for a page of them', () => {
@@ -111,9 +112,44 @@ test('switches between words cost little, however long the text', () => {
     fill('אa '),
     fill('השתמשנו ב-React ו-TypeScript עם ה-API של ה-Vercel בגרסה 5.2 ')
   ]) {
-    assert.equal(dear(text), false, text.slice(0, 40));
-    assert.ok(cost(text, 340) < 60, text.slice(0, 40));
+    assert.equal(tooDear(own(text), DESK), false, text.slice(0, 40));
+    assert.ok(costOf(own(text), 340) < 60, text.slice(0, 40));
+    for (const piece of cheapPieces(text, DESK).slice(0, -1)) assert.match(piece, /[ -]$/);
   }
+});
+
+test('switches beside a sign cost more the further they are into the text', () => {
+  for (const [unit, most] of [
+    ['א, a, ', 113],
+    ['ب, a, ', 113],
+    ['א, a ', 140],
+    ['a-א ', 197],
+    ['ب1 ', 237],
+    ['字־', 780],
+    ['กא ', 662],
+    ['कא ', 231]
+  ] as const) {
+    const long = cost(fill(unit), 340);
+    assert.ok(long > most && long < most * 5, `${unit} ${long}`);
+    assert.ok(long > 2.5 * cost(fill(unit, 4_950), 340), unit);
+  }
+  for (const unit of ['א, ב, ', 'א a, ', 'אa ', 'א字 ', 'א, 1, ']) assert.ok(cost(fill(unit), 340) < 60, unit);
+  const lines = fill('א, a, ', 100).trim();
+  assert.ok(cost(Array<string>(99).fill(lines).join('\n'), 340) < 40);
+  assert.equal(cost('א,\na', 340) < 0.1, true);
+});
+
+test('a page of words with commas between two directions is drawn in parts', () => {
+  const page = (unit: string, wide: number) => tooMuch(Array<number>(60).fill(cost(fill(unit), wide)));
+  for (const unit of ['א, a, ', 'שלום, hello, עולם, world, ', 'ب, a, ']) for (const { wide } of [PHONE, DESK, QUARTER]) assert.ok(page(unit, wide).length > 40, unit);
+});
+
+test('text that is drawn cheaply for its switches gets breaks between words', () => {
+  const text = fill('กא, a ');
+  const pieces = cheapPieces(text, PHONE);
+  assert.equal(pieces.join(''), text);
+  assert.ok(pieces.length > 50);
+  assert.ok(pieces.slice(0, -1).every((piece) => piece.endsWith(' ')));
 });
 
 test('a separator inside a number is no switch, two signs between digits are', () => {

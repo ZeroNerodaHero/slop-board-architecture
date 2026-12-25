@@ -11,6 +11,9 @@ const SIGN_LETTER =
 const SIGN = /[ -\u02ff\u0370-\u0385\u2000-\u2bff\u2e00-\u303f\ufe10-\ufe6f\uff00-\uffff\u{1f000}-\u{1fbff}]/u;
 
 const ARABIC = /(?=\p{L}|\u061c)[\u0600-\u07bf\u0860-\u08ff\ufb50-\ufdff\ufe70-\ufefc]/u;
+const HEBREW = /[\u05d0-\u05ea]/;
+const WORDED = /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const EASY = /[^\u0530-\u1fff\ua000-\uabff\ufb1d-\ufdff\ufe70-\ufefc\u{10000}-\u{1ffff}]/u;
 const JOINT = /^[,./:\u00a0\u060c\u202f\u2044]$/;
 const PLUS = /^[+-]$/;
 
@@ -25,15 +28,31 @@ function sideOf(c: string, last: Side): Side {
   return 'left';
 }
 
-export function turnReader(): { read: (c: string) => number; end: () => void } {
+function dearness(before: string, between: string, c: string): number {
+  if (WORDED.test(before) || WORDED.test(c)) return 3;
+  const easy = between === '' && ((HEBREW.test(before) && EASY.test(c)) || (HEBREW.test(c) && EASY.test(before)));
+  return easy ? 0 : 1;
+}
+
+export function turnReader(): { read: (c: string) => number; end: () => void; line: () => void; dear: () => number } {
   let arabic = false;
+  let tail = false;
+  let dear = 0;
+  let before = '';
   let last: Side = '';
   let between = '';
+  const end = () => {
+    if (last !== '') tail = between !== '' && (last === 'right' || last === 'number');
+    last = '';
+    between = '';
+  };
   return {
-    end: () => {
-      last = '';
-      between = '';
+    end,
+    line: () => {
+      end();
+      tail = false;
     },
+    dear: () => dear,
     read: (c) => {
       const plain = sideOf(c, last);
       const side = plain === 'digit' && arabic ? 'number' : plain;
@@ -41,9 +60,13 @@ export function turnReader(): { read: (c: string) => number; end: () => void } {
         if (between.length < 2) between += c;
         return 0;
       }
+      if (tail && (side === 'left' || side === 'mark')) dear += dearness(before, ',', c);
+      tail = false;
       let turns = 0;
       if (last !== '' && (side !== last || side === 'mark')) turns = 1;
       else if ((side === 'digit' || side === 'number') && between !== '' && !JOINT.test(between) && !(side === 'digit' && PLUS.test(between))) turns = 2;
+      if (turns > 0) dear += turns * dearness(before, between, c);
+      before = c;
       if (side === 'left' || side === 'right' || side === 'mark') arabic = ARABIC.test(c);
       last = side;
       between = '';
