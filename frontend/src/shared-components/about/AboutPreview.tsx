@@ -331,7 +331,7 @@ export function AboutPreview({
           <FailNote
             text={note}
             sending={sending}
-            className={cn('h-8', small ? 'absolute left-3 top-2 w-[5.5rem]' : 'flex-1 justify-end', !small && tight && 'max-[863px]:absolute max-[863px]:left-3 max-[863px]:top-2 max-[863px]:w-[380px] max-[863px]:justify-start')}
+            className={cn('h-8', small ? 'absolute left-3 top-2 w-[5.75rem]' : 'flex-1 justify-end', !small && tight && 'max-[863px]:absolute max-[863px]:left-3 max-[863px]:top-2 max-[863px]:w-[380px] max-[863px]:justify-start')}
           />
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {discard}

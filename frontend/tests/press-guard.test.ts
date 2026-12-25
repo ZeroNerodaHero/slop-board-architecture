@@ -295,3 +295,80 @@ for (const by of ['mouse', 'touch'] as const) {
     assert.equal(guard.take(by, 5121, 2), null);
   });
 }
+
+for (const by of WAYS)
+  test(`once a failed press on publish is freed, a press by ${by} publishes at once, and one that began on retry too`, () => {
+    for (const order of ['freed first', 'saved first']) {
+      const guard = failed();
+      assert.equal(guard.take(by, 50), 'retry');
+      guard.start(by, 100);
+      if (order === 'freed first') guard.free();
+      assert.ok(order === 'saved first' || guard.waitMs(150) === 0);
+      guard.setFailed(false, 200);
+      if (order === 'saved first') guard.free();
+      guard.end(by, 210);
+      assert.deepEqual([guard.take(by, 210), guard.waitMs(210)], ['go', 0], order);
+      assert.equal(press(guard, by, 900), 'go', order);
+    }
+  });
+
+test('a freed press holds for one failed save only', () => {
+  const guard = failed();
+  guard.free();
+  assert.equal(press(guard, 'touch', 50), 'retry', 'while the save is failed it stays retry');
+  guard.setFailed(false, 200);
+  guard.setFailed(true, 5000);
+  guard.setFailed(false, 5300);
+  assert.equal(press(guard, 'touch', 5400), null);
+  const again = failed();
+  again.free();
+  again.setFailed(true, 100);
+  again.setFailed(false, 300);
+  assert.equal(press(again, 'touch', 400), null);
+});
+
+test('a double tap on a freed publish publishes once, as one click or as two', () => {
+  const one = failed();
+  one.free();
+  one.setFailed(false, 200);
+  assert.equal(doubled(one, 300), 'go');
+  const two = failed();
+  two.free();
+  two.setFailed(false, 200);
+  assert.equal(press(two, 'touch', 300), 'go');
+  two.start('touch', 380);
+  two.end('touch', 420);
+  assert.equal(two.take('touch', 420, 2), null);
+});
+
+test('a tap within half a second of the failed press counts for itself once the press is freed', () => {
+  for (const began of ['after', 'before']) {
+    const guard = new PressGuard();
+    assert.equal(press(guard, 'touch', 0), 'go');
+    guard.setFailed(true, 40);
+    guard.free();
+    if (began === 'before') guard.start('touch', 340);
+    guard.setFailed(false, 355);
+    if (began === 'after') guard.start('touch', 388);
+    guard.end('touch', 390);
+    assert.equal(guard.take('touch', 390, 2), 'go', began);
+    guard.start('touch', 470);
+    guard.end('touch', 480);
+    assert.equal(guard.take('touch', 480, 3), null, began);
+  }
+});
+
+test('a tap on retry within half a second of the failed press on publish retries, and a double one once', () => {
+  const guard = new PressGuard();
+  assert.equal(press(guard, 'touch', 0), 'go');
+  guard.setFailed(true, 40);
+  guard.countNext();
+  guard.start('touch', 340);
+  guard.end('touch', 345);
+  assert.equal(guard.take('touch', 345, 2), 'retry');
+  guard.start('touch', 430);
+  guard.end('touch', 435);
+  assert.equal(guard.take('touch', 435, 3), null);
+  guard.setFailed(false, 500);
+  assert.equal(press(guard, 'touch', 900), null, 'the lock stays');
+});

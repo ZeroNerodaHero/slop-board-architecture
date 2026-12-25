@@ -45,7 +45,7 @@ function server() {
       api.tried += 1;
       if (!api.up) return route.abort();
       if (api.who.name && api.who.name !== decodeURIComponent(req.headers()['x-page-account'] ?? api.who.name)) return json({ error: 'who you post as changed', code: 'post_as_changed' }, 409);
-      if (api.broken) return json({ error: 'refused' }, 400);
+      if (api.broken) return json({ error: 'refused' }, api.broken === true ? 400 : api.broken);
       api.first?.();
       api.first = null;
       const { blocks, stamp, over } = req.postDataJSON();
@@ -726,15 +726,35 @@ const staysWhole = async (page) => {
   await other.close();
 };
 const noSheet = async (page) => same(await page.locator('#about-status-notice').count(), 0, 'sheets');
+const places = (page) =>
+  page.evaluate(() =>
+    ['#phone-profile-bar', '#phone-back', '#about-undo', '#about-more', '#about-done, #about-retry-save', '#about-save-preset', '#about-add', '#about-canvas', '#about-canvas [data-block]'].map((what) => {
+      const r = document.querySelector(what).getBoundingClientRect();
+      return [what, r.x, r.y, r.width, r.height].join(' ');
+    })
+  );
+const strip = (page) =>
+  page.evaluate(() => {
+    const el = document.querySelector('#about-not-published');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const bar = document.querySelector('#phone-profile-bar').getBoundingClientRect();
+    const add = document.querySelector('#about-add').getBoundingClientRect();
+    return { text: el.textContent, near: r.top - bar.bottom <= 2, whole: el.checkVisibility() && r.left >= 0 && r.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1, free: el.parentElement.getBoundingClientRect().bottom <= add.top };
+  });
 const landsAlone = failedPress(async ({ api, page, cut, says, phone }) => {
+  const before = phone && (await places(page));
   api.sent.length = 0;
   await cut(false);
   await until(() => api.sent.length > 0, 'the page saved by itself');
-  await until(async () => (await says()) === (phone ? 'draft' : 'not published'), 'the words');
+  await until(async () => (await says()) === 'not published', 'the words');
   await wait(1500);
-  same([api.published, await says(), await page.locator('#about-done').innerText()], [[], phone ? 'draft' : 'not published', 'publish'], 'published, the words and the button');
+  same([api.published, await says(), await page.locator('#about-done').innerText()], [[], 'not published', 'publish'], 'published, the words and the button');
   await noSheet(page);
-  if (!phone) {
+  if (phone) {
+    same(await strip(page), { text: 'not published', near: true, whole: true, free: true }, 'the words under the bar');
+    same(await places(page), before, 'places in the bar and on the page');
+  } else {
     await page.locator('#about-draft').hover();
     await page.locator('[role="tooltip"]', { hasText: 'not published' }).waitFor();
     same(await page.locator('[role="tooltip"]').allInnerTexts(), ['not published'], 'the tooltip');
@@ -744,10 +764,68 @@ const landsAlone = failedPress(async ({ api, page, cut, says, phone }) => {
   await closed(page);
   same(api.published, ['start mine'], 'published by the next press');
 });
-const typingGoesOn = failedPress(async ({ api, page, cut, says, shut, phone }) => {
+const nextTap = (taps, { inPreview = false, onRetry = false } = {}) => async ({ api, open }) => {
+  const page = await open();
+  await type(page, ' mine');
+  await until(() => api.md === 'start mine', 'the words saved');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !history.state?.mobileSheet);
+  if (inPreview) {
+    await page.locator('#about-more').click();
+    await page.locator('#about-preview').click();
+  }
+  const button = inPreview ? '#about-preview-publish' : '#about-done, #about-retry-save';
+  const box = await page.locator(button).boundingBox();
+  const tap = () => page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  const reads = (word) => page.waitForFunction(([at, want]) => document.querySelector(at)?.innerText === want, [button, word], { polling: 'raf' });
+  api.broken = 500;
+  await tap();
+  await reads('retry');
+  api.broken = false;
+  if (!onRetry) {
+    await reads('publish');
+    same([api.published, await page.locator(button).getAttribute('aria-disabled')], [[], inPreview ? 'false' : null], 'published without a tap, and the button is off');
+  }
+  for (let i = 0; i < taps; i += 1) await tap();
+  await closed(page);
+  await wait(300);
+  same([api.published, api.live], [['start mine'], 'start mine'], 'published and public');
+};
+const landsInPreview = async ({ api, open, phone }) => {
+  const page = await open();
+  await type(page, ' mine');
+  await until(() => api.md === 'start mine', 'the words saved');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !history.state?.mobileSheet);
+  if (phone) await page.locator('#about-more').click();
+  await page.locator('#about-preview').click();
+  const publish = page.locator('#about-preview-publish');
+  await publish.waitFor();
+  const reads = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('#about-preview-note');
+      const r = el?.getBoundingClientRect();
+      const words = document.createRange();
+      words.selectNodeContents(el);
+      return r?.width && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) && words.getBoundingClientRect().width <= r.width + 0.01 ? el.textContent : '';
+    });
+  api.broken = 500;
+  await publish.click();
+  await until(async () => (await publish.innerText()) === 'retry', 'retry');
+  api.broken = false;
+  await until(async () => (await publish.innerText()) === 'publish', 'the page saved by itself');
+  await wait(1200);
+  same([await reads(), api.published, await page.locator('#about-status-notice').count()], ['not published', [], 0], 'the whole words in the preview, published and sheets');
+  await publish.click();
+  await closed(page);
+  same([api.published, api.live], [['start mine'], 'start mine'], 'published and public after the next press');
+};
+const typingGoesOn = failedPress(async ({ api, page, cut, says, shut }) => {
   await type(page, ' and');
   await cut(false);
-  await until(async () => (await says()) === (phone ? 'draft' : 'not published'), 'the words');
+  await until(async () => (await says()) === 'not published', 'the words');
   await wait(300);
   await page.keyboard.type(' on');
   same((await seen(page)).text, 'start mine and on', 'typing goes on');
@@ -755,7 +833,7 @@ const typingGoesOn = failedPress(async ({ api, page, cut, says, shut, phone }) =
   await shut();
   await until(() => api.md === 'start mine and on', 'the words saved');
   await wait(300);
-  same(await says(), phone ? 'draft' : 'not published', 'the words after typing');
+  same(await says(), 'not published', 'the words after typing');
   await noSheet(page);
   same(api.published, [], 'published');
 });
@@ -1028,6 +1106,12 @@ const CASES = {
   'a retry that saves and cannot publish says why': retryFails,
   'a save that lands by itself after a failed press on publish publishes nothing and says only not published': landsAlone,
   'a failed press on publish whose save lands while words are typed opens no sheet': typingGoesOn,
+  'a failed press in the preview whose save lands by itself says not published there': landsInPreview,
+  'a tap as soon as publish is back after a failed press publishes': Object.assign(nextTap(1), { views: ['phone'] }),
+  'a tap on retry right after a failed press publishes': Object.assign(nextTap(1, { onRetry: true }), { views: ['phone'] }),
+  'two fast taps on retry right after a failed press publish once': Object.assign(nextTap(2, { onRetry: true }), { views: ['phone'] }),
+  'two fast taps as soon as publish is back publish once': Object.assign(nextTap(2), { views: ['phone'] }),
+  'a tap in the preview as soon as publish is back publishes': Object.assign(nextTap(1, { inPreview: true }), { views: ['phone'] }),
   'a retry after a publish refused for another device publishes the page on the screen': refusedRetry,
   'a retry whose publish is refused again says why and can be pressed again': refusedTwice,
   'a reload drops the wish of a refused publish': refusedReload,

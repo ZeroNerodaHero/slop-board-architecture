@@ -28,7 +28,7 @@ test('the quiet second after a retry holds back publish only', () => {
 
 test('a failed publish is said in the footer of the preview, in a slot that is always there', () => {
   const modal = src('shared-components/about/AboutPreview.tsx');
-  assert.match(modal, /\/>\s*<FailNote\s*text=\{note\}\s*sending=\{sending\}\s*className=\{cn\('h-8', small \? 'absolute left-3 top-2 w-\[5\.5rem\]' : 'flex-1 justify-end'/);
+  assert.match(modal, /\/>\s*<FailNote\s*text=\{note\}\s*sending=\{sending\}\s*className=\{cn\('h-8', small \? 'absolute left-3 top-2 w-\[5\.75rem\]' : 'flex-1 justify-end'/);
   assert.match(modal, /\{failed \? 'retry' : nothing \? 'publish' : publishWord\}/);
 });
 
