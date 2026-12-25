@@ -189,6 +189,68 @@ function faults(tab, m, { width, text }) {
   return bad;
 }
 
+const TURNED = [[844, 390], [932, 430]];
+
+const inReach = (page, tab) =>
+  page.evaluate((id) => {
+    const el = document.querySelector(id);
+    const box = el.getBoundingClientRect();
+    return [box.top + 1, box.top + box.height / 2, box.bottom - 1].every((y) => el.contains(document.elementFromPoint(box.left + 20, y)));
+  }, `#tab-${tab}`);
+
+async function low(browser, width, height, how) {
+  const { context, page, errors } = await open(browser, { width, height });
+  const bad = [];
+  const selected = async (tab, by) => {
+    await wait(150);
+    if (await page.locator(`#tab-${tab}`).getAttribute('aria-selected') !== 'true') bad.push(`${by} does not pick ${tab}`);
+    if (!(await inReach(page, tab))) bad.push(`${tab} is out of sight after ${by}`);
+    if (await page.evaluate(() => document.querySelector('#user-modal').scrollTop)) bad.push(`${by} scrolls the window itself`);
+  };
+  if (await inReach(page, 'advanced')) bad.push('advanced is in reach at once, so nothing is tested');
+  if (how === 'keys') {
+    await page.keyboard.press('End');
+    await selected('advanced', 'the end key');
+    await page.keyboard.press('Home');
+    await selected('profile', 'the home key');
+    await page.keyboard.press('ArrowUp');
+    await selected('advanced', 'arrow up');
+    await page.locator('#user-modal-close').click();
+    await page.locator('#user-modal').waitFor({ state: 'detached' });
+    await page.locator('#settings').first().dispatchEvent('click');
+    await page.locator('#user-modal').waitFor();
+    await selected('advanced', 'opening settings again');
+  } else {
+    if (how === 'wheel') {
+      await page.mouse.move(150, 250);
+      await page.mouse.wheel(0, 600);
+    } else {
+      const session = await context.newCDPSession(page);
+      await session.send('Input.synthesizeScrollGesture', { x: 150, y: 250, yDistance: -200, gestureSourceType: 'touch' });
+    }
+    await wait(500);
+    for (const tab of ['sidebar', 'advanced']) if (!(await inReach(page, tab))) bad.push(`${tab} can not be reached`);
+    if (!bad.length) {
+      const box = await page.locator('#tab-advanced').boundingBox();
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await selected('advanced', 'a press');
+    }
+  }
+  bad.push(...errors);
+  await context.close();
+  return bad;
+}
+
+async function roomy(browser) {
+  const { context, page } = await open(browser, { width: 1280, height: 800 });
+  const spare = await page.evaluate(() => {
+    const el = document.querySelector('#user-tabs');
+    return [el.scrollHeight - el.clientHeight, el.offsetWidth - el.clientWidth, document.querySelector('#user-modal').scrollTop];
+  });
+  await context.close();
+  return spare.some((n) => n !== 0) ? [`the tabs scroll by ${spare[0]}px with a ${spare[1]}px bar where they all fit`] : [];
+}
+
 if (require.main === module) {
   (async () => {
     const browser = await playwright[ENGINE].launch(ENGINE === 'chromium' ? { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] } : {});
@@ -231,6 +293,19 @@ if (require.main === module) {
             console.log(`FAIL  ${name} page errors: ${errors.join('; ')}`);
           }
           await context.close();
+        }
+      })
+    );
+    const checks = [
+      ...TURNED.flatMap(([width, height]) => ['wheel', 'keys', ...(ENGINE === 'chromium' ? ['finger'] : [])].map((how) => [`turned-${width}x${height}-${how}`, () => low(browser, width, height, how)])),
+      ['turned-not-1280x800', () => roomy(browser)]
+    ].filter(([name]) => ONLY.test(name));
+    await Promise.all(
+      Array.from({ length: LANES }, async () => {
+        for (let check = checks.shift(); check; check = checks.shift()) {
+          const bad = await check[1]().catch((e) => [String(e.message).split('\n')[0]]);
+          if (bad.length) failed += 1;
+          console.log(`${bad.length ? 'FAIL' : 'PASS'}  ${check[0]}${bad.map((it) => `\n      ${it}`).join('')}`);
         }
       })
     );
