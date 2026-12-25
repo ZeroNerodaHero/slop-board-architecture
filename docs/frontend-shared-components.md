@@ -470,7 +470,7 @@ through this.
 
 `export function textBound`: What a text needs so that drawing it cannot freeze the reader, or null for the texts people
 write, which are drawn as ever. `PostText` (`quotes.tsx`) and `LinkedText` each ask it once, so it covers
-board posts, direct messages and group channels. Four things:
+board posts, direct messages and group channels. Five things:
 
 - A text that costs a lot is laid out only when it comes near the screen
   (`content-visibility: auto`), its height a guess in lines until then. The cost (`runCost`) is the square of
@@ -483,6 +483,10 @@ board posts, direct messages and group channels. Four things:
   which makes it cheap. A glued list of 200 items in hebrew, arabic or persian stays under that and keeps its lines. The order
   of the letters is never changed, and nothing is added to the text, so a copy of it is what was written.
 - An ordinary text of words in two directions is not estimated at all (`few-turns.ts`).
+- A text with more than `SIGNS_MOST` signs that stay slow (`lateSigns`, `about/sign-font.ts`) waits like the others. In Safari it is a text
+  with more than 100 tibetan dots or signs that forbid a line break (`GLUE`). Only posts and chat lines wait for that; rows and
+  previews keep their layout. What waits is clipped at its edge and stands on
+  a whole pixel, so such a text stops waiting as soon as it is drawn (`drawnWhole`).
 - 30 burmese letters stacked on one another (no word stacks more than a few) are followed by a zero width space.
   Chromium takes 300 ms to lay out 2 000 of them without a place to break, 2 ms with.
 
@@ -505,8 +509,27 @@ places to break. A start that still switches direction for more than `PREVIEW_MO
 pieces of 40 to 80 letters, any other text as `shortPieces` gives it. React draws the pieces as text nodes side by side: Safari takes half a
 second for 2 000 letters with such marks in one node, 1 ms in pieces, and a copy has the same letters. Long posts, chats, search results, quotes and news go through this.
 
+`export function signPieces`: Only the emoji part of `markedPieces`, for the short texts that are not cut otherwise: subjects, bios,
+topics, notes, titles.
+
 `export function closers`: The marks that close what a text leaves open in its last line. `ClosedText.tsx` puts them behind the text as
 css content, which is never copied, so an override in one text cannot turn the words behind it.
+
+## `frontend/src/shared-components/about/sign-font.ts`
+
+The font of the signs in a text. A plain sign is one whose font the browser picks by itself: an emoji without its colour
+sign, or a part of an emoji on its own. Hearts, tones on hands, whole flags, families and keycaps in colour are not, so a text with any
+number of them is drawn as ever.
+
+`export function signsIn`: What a text needs. `as ever` up to `SIGNS_MOST` plain signs. `named`: the whole text is drawn with `SIGN_FACE`, the
+fonts of the site with `Signs` behind them, a name (`@font-face` in `globals.css`, and in the admin's `index.css`) for the
+emoji font of the computer, for coloured emoji only. The system's own font comes first, so a sign it draws itself stays that one, and a
+computer without that font draws the text as it did. No sign is put in a box of its own, so no word moves. `late`: naming would change a
+pixel or not help, so the text is drawn as ever: a heart or a sun without its colour sign, or a tone that is not right
+after another sign, unless the text has no other plain sign and it is the first,
+or letters whose font the browser picks by what stands beside them: rare scripts, and korean with east asian punctuation. In Safari only marks on a wide space count, and only for the about pages.
+
+`export function lateSigns`: How many signs stay slow, for `textBound` and the about pages, which let such a text wait until it is near.
 
 ## `frontend/src/shared-components/short-pieces.ts`
 

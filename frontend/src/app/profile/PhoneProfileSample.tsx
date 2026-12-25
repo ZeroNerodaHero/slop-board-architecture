@@ -6,6 +6,7 @@ import { PhonePicture } from '@/app/profile/ProfileHeader';
 import { FRIEND_WORDS } from '@/infra/friend-words';
 import { buttonClassName } from '@/shared-components/Button';
 import type { ProfilePeek } from '@/shared-components/ProfilePopup';
+import { signPieces } from '@/shared-components/direction-marks';
 import { cn } from '@/utils/cn';
 
 const ICON = 'flex size-11 shrink-0 items-center justify-center text-textSecondary';
@@ -23,7 +24,7 @@ export function PhoneBarSample({ name, avatar, peek }: { name: string; avatar: n
         </span>
         <div className={WORDS}>
           <p className={NAME}>{name}</p>
-          {card?.bio && <p dir="auto" className={BIO}>{card.bio}</p>}
+          {card?.bio && <p dir="auto" className={BIO}>{signPieces(card.bio)}</p>}
         </div>
         <span aria-hidden className={ICON}>
           <RiNotification3Line size={18} />

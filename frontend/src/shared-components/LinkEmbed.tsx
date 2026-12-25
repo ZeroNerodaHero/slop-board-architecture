@@ -9,6 +9,7 @@ import { ExternalLink, siteOf } from '@/shared-components/ExternalLink';
 import { TALK_FROM } from '@/shared-components/LinkedText';
 import { MediaBox } from '@/shared-components/MediaBox';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { signPieces } from '@/shared-components/direction-marks';
 
 const HIDE_BUTTON =
   'flex h-6 w-6 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textTertiary transition-colors duration-100 hover:border-primaryBlue hover:text-textPrimary focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue max-md:h-9 max-md:w-9';
@@ -47,14 +48,14 @@ export function LinkEmbed({ embed, text, onHide }: { embed: Embed | null | undef
             {title && (
               <span className="absolute inset-x-0 bottom-0 flex min-h-12 items-end bg-gradient-to-t from-black/75 to-transparent p-2.5">
                 <span data-embed-title="" className="line-clamp-2 text-[13px] font-semibold leading-snug text-white [overflow-wrap:anywhere]">
-                  {title}
+                  {signPieces(title)}
                 </span>
               </span>
             )}
           </span>
         ) : (
           <span data-embed-title="" className="line-clamp-2 px-2.5 pt-2 text-[13px] font-semibold leading-snug text-textPrimary [overflow-wrap:anywhere]">
-            {title}
+            {signPieces(title ?? '')}
           </span>
         )}
         <span className="flex items-center justify-between gap-2 px-2.5 py-2">

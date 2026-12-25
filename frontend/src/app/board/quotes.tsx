@@ -4,12 +4,13 @@ import { createPortal } from 'react-dom'
 
 import { lineClass, parsePost, plainPost, quoteIdsOf, renderInline } from '@/app/board/post-format'
 import type { Post } from '@/contracts/model'
+import { type Signs, signsIn } from '@/shared-components/about/sign-font'
 import { clock, stamp } from '@/shared-components/ChatLine'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
-import { markedPieces } from '@/shared-components/direction-marks'
+import { markedPieces, signPieces } from '@/shared-components/direction-marks'
 import { ExternalLink } from '@/shared-components/ExternalLink'
 import { Face } from '@/shared-components/Face'
-import { textBound } from '@/shared-components/text-bound'
+import { drawnWhole, textBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
@@ -17,10 +18,10 @@ const POSTER_FROM = 'a poster put this link here.'
 export const POST_LINK =
   'rounded-control text-primaryBlue underline-offset-2 [overflow-wrap:anywhere] [unicode-bidi:isolate] hover:underline focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
 
-export function PostLink({ href, label, host }: { href: string; label: string; host: string | null }) {
+export function PostLink({ href, label, host, signs }: { href: string; label: string; host: string | null; signs?: Signs }) {
   return (
     <ExternalLink href={href} from={POSTER_FROM} ugc data-site={new URL(href).hostname} className={POST_LINK}>
-      {markedPieces(label)}
+      {markedPieces(label, signs)}
       {host && <span className="text-textTertiary">{` (${host})`}</span>}
     </ExternalLink>
   )
@@ -53,13 +54,14 @@ export function PostText({
   const [sheet, setSheet] = useState<number | null>(null)
   const bound = useMemo(() => textBound(text), [text])
   const paras = useMemo(() => parsePost(bound?.text ?? text, location.origin), [bound, text])
+  const signs = useMemo(() => signsIn(text), [text])
   const quote = (id: number, key: string) => <QuoteLink key={key} id={id} known={known} onJump={onJump} setHover={setHover} setSheet={setSheet} />
-  const link = (href: string, label: string, key: string, host: string | null) => <PostLink key={key} href={href} label={label} host={host} />
+  const link = (href: string, label: string, key: string, host: string | null) => <PostLink key={key} href={href} label={label} host={host} signs={signs} />
   const words = paras.map((para, i) => (
     <p key={i} className="whitespace-pre-wrap">
       {para.map((line, j) => (
         <span key={j} className={cn('block', lineClass(line))}>
-          {renderInline(line.parts, { link, quote })}
+          {renderInline(line.parts, { link, quote, signs })}
         </span>
       ))}
     </p>
@@ -67,7 +69,7 @@ export function PostText({
   return (
     <>
       {bound ? (
-        <div className={cn('flex flex-col gap-[0.5lh]', bound.className)} style={bound.style}>
+        <div ref={drawnWhole} className={cn('flex flex-col gap-[0.5lh]', bound.className)} style={bound.style}>
           {words}
         </div>
       ) : (
@@ -126,7 +128,7 @@ function QuoteBody({ post }: { post: Post | undefined }) {
           </Tooltip>
         </span>
       </div>
-      {post.text && <p className="mt-1 line-clamp-6 whitespace-pre-wrap text-sm text-textPrimary">{previewText(post.text)}</p>}
+      {post.text && <p className="mt-1 line-clamp-6 whitespace-pre-wrap text-sm text-textPrimary">{signPieces(previewText(post.text))}</p>}
     </div>
   )
 }

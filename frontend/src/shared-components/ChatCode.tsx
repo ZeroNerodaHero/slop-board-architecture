@@ -1,6 +1,7 @@
 import { RiCheckLine, RiFileCopyLine } from '@remixicon/react';
 import { useEffect, useState } from 'react';
 
+import type { Signs } from '@/shared-components/about/sign-font';
 import { markedPieces } from '@/shared-components/direction-marks';
 import { Tooltip } from '@/shared-components/Tooltip';
 
@@ -11,11 +12,11 @@ const COPY_BUTTON =
 const COPY_SPOT =
   'absolute right-1 top-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/code:opacity-100 [@media(hover:none)]:opacity-100';
 
-export function InlineCode({ code }: { code: string }) {
-  return <code className={`rounded-bubble-join px-[4px] py-px font-code text-[0.9em] [overflow-wrap:anywhere] ${TINT}`}>{markedPieces(code)}</code>;
+export function InlineCode({ code, signs }: { code: string; signs?: Signs }) {
+  return <code className={`rounded-bubble-join px-[4px] py-px font-code text-[0.9em] [overflow-wrap:anywhere] ${TINT}`}>{markedPieces(code, signs)}</code>;
 }
 
-export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
+export function CodeBlock({ code, lang, signs }: { code: string; lang?: string; signs?: Signs }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -25,7 +26,7 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   return (
     <span data-code-block="" data-lang={lang} className={`group/code relative my-1 block max-w-full whitespace-normal rounded-card border border-primaryStroke ${TINT}`}>
       {lang && <span className="block px-2 pt-1 font-code text-[10px] leading-tight text-textTertiary">{lang}</span>}
-      <code className="block overflow-x-auto overflow-y-hidden whitespace-pre px-2 py-1.5 font-code text-[12.5px] leading-[1.45]">{markedPieces(code)}</code>
+      <code className="block overflow-x-auto overflow-y-hidden whitespace-pre px-2 py-1.5 font-code text-[12.5px] leading-[1.45]">{markedPieces(code, signs)}</code>
       <span className={COPY_SPOT}>
         <Tooltip content={copied ? 'copied' : 'copy'}>
           <button

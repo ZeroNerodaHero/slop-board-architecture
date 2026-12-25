@@ -1,8 +1,8 @@
 import type { CSSProperties, ReactNode } from 'react';
 
-import { closers } from '@/shared-components/direction-marks';
+import { closers, signPieces } from '@/shared-components/direction-marks';
 
-export function ClosedText({ text, children = text }: { text: string; children?: ReactNode }) {
+export function ClosedText({ text, children = signPieces(text) }: { text: string; children?: ReactNode }) {
   const close = closers(text);
   if (!close) return <>{children}</>;
   return (

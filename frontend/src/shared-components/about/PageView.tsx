@@ -5,7 +5,7 @@ import { cn } from '@/utils/cn';
 
 import { cellStyle, GridFrame, PHONE_AT } from './AboutGrid';
 import { BlockView, type PageMeta } from './BlockView';
-import { calm, costOf, heaviestOf, type Limits, limitsOf, plainWeight, type Room, roomOf, tallOf, tooDear, tooMuch, type Weight, weightOf } from './drawing-cost.ts';
+import { calm, costOf, heaviestOf, type Limits, limitsOf, plainWeight, type Room, roomOf, tallOf, tooDear, tooMuch, waitOf, type Weight, weightOf } from './drawing-cost.ts';
 import { CellRoom } from './room';
 import { useSteadyWidth } from './useBarShift';
 
@@ -64,7 +64,7 @@ function waitingHeights(blocks: readonly AboutBlock[], roomFor: (b: AboutBlock) 
   const texts = blocks.map((b) => ({ b, room: roomFor(b), weight: weightFor(b) }));
   const dear = texts.filter(({ weight, room }) => tooDear(weight, { ...room, calm: false }));
   const rest = texts.filter((text) => !dear.includes(text));
-  const late = tooMuch(rest.map(({ weight, room }) => costOf(weight, room.wide))).map((i) => rest[i]!);
+  const late = tooMuch(rest.map(({ weight, room }) => waitOf(weight, room.wide))).map((i) => rest[i]!);
   return new Map([...dear, ...late].map(({ b, room, weight }) => [b, tallOf(weight, room.wide) + 2 * b.pad]));
 }
 

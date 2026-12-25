@@ -13,6 +13,7 @@ import { ICON_BUTTON } from '@/shared-components/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
 import { Bone } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
+import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
 import { counted, shortCount } from '@/utils/count'
 
@@ -143,7 +144,7 @@ function RowTitle({ text, className, plain }: { text: string; className: string;
   }, [text, className])
   const node = (
     <span ref={ref} className={className}>
-      {text}
+      {signPieces(text)}
     </span>
   )
   if (plain || !cut) return node
@@ -239,7 +240,7 @@ function ThreadRow({
               </span>
             ) : (
               <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-card bg-backgroundTertiary p-1 text-center text-xs leading-4 text-textSecondary">
-                <span className="line-clamp-4">{card.subject}</span>
+                <span className="line-clamp-4">{signPieces(card.subject)}</span>
                 <CardStats card={card} now={now} />
               </span>
             )}

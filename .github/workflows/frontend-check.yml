@@ -9,6 +9,7 @@ on:
       - 'api/src/voice.rs'
       - 'admin/web/src/site/**'
       - 'admin/web/src/BoardForms.tsx'
+      - 'admin/web/src/index.css'
       - 'admin/web/Caddyfile'
       - 'monitor/Caddyfile'
       - 'desktop/src-tauri/tauri.conf.json'

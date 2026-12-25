@@ -104,6 +104,7 @@ import { barsOf, clockOf } from '@/infra/chat-audio'
 import { moveKeyed } from '@/infra/media-row'
 import { shouldIgnore } from '@/infra/save-shortcut'
 import { HUMAN_GONE, HumanCheck, useHumanTokens } from '@/app/board/human'
+import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
 import { TAB, TAB_OFF, TAB_ON } from '@/utils/tabs'
 
@@ -360,7 +361,7 @@ function PostAsChip({
         <RiUserLine aria-hidden size={16} className="shrink-0" />
       )}
       <span className="flex min-w-0">
-        <span className="min-w-0 truncate">{words.text}</span>
+        <span className="min-w-0 truncate">{signPieces(words.text)}</span>
         {words.you && <span className="shrink-0 whitespace-pre"> (you)</span>}
       </span>
     </Button>

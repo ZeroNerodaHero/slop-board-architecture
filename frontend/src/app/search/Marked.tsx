@@ -10,10 +10,10 @@ export function Marked({ text, words, className }: { text: string; words: string
       {foundPieces(bound.text, words).map((piece, i) =>
         piece.found ? (
           <mark key={i} className="rounded-control bg-primaryBlue/25 text-inherit">
-            {markedPieces(piece.text)}
+            {markedPieces(piece.text, bound.signs)}
           </mark>
         ) : (
-          <span key={i}>{markedPieces(piece.text)}</span>
+          <span key={i}>{markedPieces(piece.text, bound.signs)}</span>
         )
       )}
     </span>

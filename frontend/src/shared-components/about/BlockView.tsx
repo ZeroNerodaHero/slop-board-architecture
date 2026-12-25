@@ -25,6 +25,7 @@ import { Face } from '@/shared-components/Face';
 import { Segmented } from '@/shared-components/Segmented';
 import { SOCIAL_ICON } from '@/shared-components/Socials';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { signPieces } from '@/shared-components/direction-marks';
 import { useLeftVideo } from '@/shared-components/useLeftVideo';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
@@ -35,6 +36,7 @@ import { FROM, HtmlView } from './HtmlView';
 import { InlineText } from './InlineText';
 import { RichText } from './RichText';
 import { useRoom } from './room';
+import { signsIn } from './sign-font.ts';
 
 export type PageMeta = Omit<AboutPage, 'blocks' | 'changed'>;
 
@@ -246,8 +248,8 @@ function Heading({ b, name, meta, ink }: { b: AboutBlock; name: string; meta: Pa
         </div>
       ) : (
         <div className={cn('min-w-0', ALIGN[b.align])}>
-          <h2 className={cn('truncate', big)}>{b.title || name}</h2>
-          {b.sub && <p className="truncate text-sm text-textSecondary">{b.sub}</p>}
+          <h2 className={cn('truncate', big)}>{signPieces(b.title || name)}</h2>
+          {b.sub && <p className="truncate text-sm text-textSecondary">{signPieces(b.sub)}</p>}
         </div>
       )}
     </div>
@@ -488,12 +490,12 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
     >
       {header ? (
         <div style={headStyle} className={cn('flex min-h-14 items-end bg-cover bg-center px-3 py-2.5', b.file > 0 && 'min-h-28')}>
-          <h3 className={cn('w-full text-lg font-extrabold uppercase leading-tight tracking-wide text-white', ALIGN[b.align])}>{b.title}</h3>
+          <h3 className={cn('w-full text-lg font-extrabold uppercase leading-tight tracking-wide text-white', ALIGN[b.align])}>{signPieces(b.title)}</h3>
         </div>
       ) : (
         b.title && (
           <Title b={b} className={cn(b.fill !== 'none' && 'px-3 pt-3')}>
-            {b.title}
+            {signPieces(b.title)}
           </Title>
         )
       )}
@@ -536,7 +538,7 @@ function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
               }}
               className="flex h-[84px] items-end overflow-hidden rounded-card bg-cover bg-center px-2 py-1.5"
             >
-              {item.label && <span className="truncate text-xs font-semibold text-white">{item.label}</span>}
+              {item.label && <span className="truncate text-xs font-semibold text-white">{signPieces(item.label)}</span>}
             </div>
           );
           return (
@@ -579,11 +581,11 @@ function Buttons({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
           return item.href && !edit ? (
             <ExternalLink data-link key={`${item.label}-${i}`} href={item.href} from={FROM} style={tinted} className={cls}>
               <RiExternalLinkLine size={12} aria-hidden />
-              <span className="truncate">{item.label || shortLink(item.href)}</span>
+              <span className="truncate">{signPieces(item.label || shortLink(item.href))}</span>
             </ExternalLink>
           ) : (
             <span data-link key={`${item.label}-${i}`} style={tinted} className={cls}>
-              <span className="truncate">{item.label || shortLink(item.href)}</span>
+              <span className="truncate">{signPieces(item.label || shortLink(item.href))}</span>
             </span>
           );
         })}
@@ -597,12 +599,13 @@ const DAY_OPTIONS = WEEKDAYS.map((d) => ({ value: d, label: d }));
 function DayText({ text }: { text: string }) {
   const room = useRoom();
   const pieces = useMemo(() => (tooDear(plainWeight(text), room) ? cheapPieces(text, room) : [text]), [text, room]);
+  const signs = signsIn(text);
   return (
     <p className="whitespace-pre-line">
       {pieces.map((piece, i) => (
         <Fragment key={i}>
           {i > 0 && <wbr />}
-          {piece}
+          {signPieces(piece, signs)}
         </Fragment>
       ))}
     </p>
@@ -768,7 +771,7 @@ function Quote({ b, name }: { b: AboutBlock; name: string }) {
         <blockquote className="border-l-2 border-primaryBlue pl-3">
           <HtmlView html={html} className="text-base italic text-textPrimary" />
         </blockquote>
-        {b.sub && <figcaption className="pl-3 text-xs text-textTertiary">— {b.sub}</figcaption>}
+        {b.sub && <figcaption className="pl-3 text-xs text-textTertiary">— {signPieces(b.sub)}</figcaption>}
       </figure>
     </Shell>
   );
@@ -781,7 +784,7 @@ function Divider({ b }: { b: AboutBlock }) {
       <span role="separator" style={line} className="h-px flex-1 bg-primaryStroke" />
       {b.title && (
         <span style={b.ink ? { color: b.ink } : undefined} className="text-[11px] font-semibold uppercase tracking-wider text-textTertiary">
-          {b.title}
+          {signPieces(b.title)}
         </span>
       )}
       <span aria-hidden style={line} className="h-px flex-1 bg-primaryStroke" />

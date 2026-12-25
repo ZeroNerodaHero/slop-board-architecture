@@ -48,6 +48,7 @@ import { cn } from '@/utils/cn';
 import { ago } from '@/utils/since';
 import { groupPath } from '@/infra/group-slugs';
 import { shouldIgnore } from '@/infra/save-shortcut';
+import { signPieces } from '@/shared-components/direction-marks';
 
 const WIDTH = 400;
 const ROWS_GUESS = 4;
@@ -183,7 +184,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
           )}
           {!lined && <span className="text-textSecondary">{n.kind === 'follow' ? addedYouWords(n.at, following?.find((f) => f.name === n.name), following !== undefined) : KIND_WORDS[n.kind]}</span>}
         </span>
-        {lined && <span className="truncate text-sm text-textSecondary [overflow-wrap:anywhere]">{plainEmotes(n.text) || 'a picture or a video'}</span>}
+        {lined && <span className="truncate text-sm text-textSecondary [overflow-wrap:anywhere]">{signPieces(plainEmotes(n.text) || 'a picture or a video')}</span>}
         <Tooltip content={when.toLocaleString()}>
           <span className="text-xs text-textTertiary" onPointerEnter={() => setOnTime(true)} onPointerLeave={() => setOnTime(false)}>
             {ago(when.toISOString(), now)}

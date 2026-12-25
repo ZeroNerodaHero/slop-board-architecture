@@ -3,6 +3,7 @@ import { memo } from 'react'
 import { AttachRow, ChipTile, PreviewPicture, PreviewVideo } from '@/app/board/attach-row'
 import type { PreviewTile } from '@/app/board/new-thread'
 import { lineClass, parseLine, renderInline } from '@/app/board/post-format'
+import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
 
 const LABEL = 'mb-1 flex h-4 items-center justify-between font-code text-[11px] text-textTertiary'
@@ -58,7 +59,7 @@ export const ThreadPreview = memo(function ThreadPreview({
           <span className="rounded-control border border-secondaryStroke px-1 text-textSecondary">op</span>
         </div>
         <div className={cn('break-words text-[15px] leading-[1.3]', shownSubject ? 'font-semibold' : 'font-normal text-textTertiary')}>
-          {shownSubject || 'subject'}
+          {signPieces(shownSubject || 'subject')}
         </div>
         {tiles.length > 0 && (
           <AttachRow id="thread-preview-media" size="preview">

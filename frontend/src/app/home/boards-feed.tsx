@@ -22,6 +22,7 @@ import { ClosedText } from '@/shared-components/ClosedText'
 import { RowText } from '@/shared-components/RowText'
 import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
+import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
 import { HIDE_BARS } from '@/utils/hide-bars'
 
@@ -134,7 +135,7 @@ function NewPosts() {
             <li key={post.postId} className={cn(ROW, arrived.has(post.postId) && 'motion-safe:animate-feed-in')}>
               <Link to={`/board/${post.board}/${post.slug}#p${post.postId}`} className={cn(ROW_LINK, NEW_COLS)}>
                 <span className={cn(CELL, 'font-semibold text-primaryBlue')}>/{post.board}/</span>
-                <span className={cn(CELL, post.kind === 'thread' ? 'font-semibold text-textPrimary' : 'text-textTertiary')}>{post.subject}</span>
+                <span className={cn(CELL, post.kind === 'thread' ? 'font-semibold text-textPrimary' : 'text-textTertiary')}>{signPieces(post.subject)}</span>
                 <span className={cn(CELL, 'text-textSecondary')}>
                   {quote && <span className="text-textTertiary [unicode-bidi:isolate]"><ClosedText text={`> ${quote} `} /></span>}
                   <span className={quote ? '[unicode-bidi:isolate]' : undefined}>

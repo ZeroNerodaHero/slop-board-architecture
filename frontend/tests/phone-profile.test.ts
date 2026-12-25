@@ -76,7 +76,7 @@ test('a cut bio opens whole in a stacked panel, a bio that fits is no button', (
   assert.match(bio, /line\.scrollWidth > line\.clientWidth/);
   assert.doesNotMatch(bio, /Socials|GroupLink|role="tab|line-clamp|truncate|zIndex|\bz-/);
   assert.match(bar, /\{bio && cut && <BioReader name=\{name\} bio=\{bio\} \/>\}/);
-  assert.match(bar, /id="profile-line" dir="auto" className=\{BIO\}>\s*\{bio\}\s*<\/p>/);
+  assert.match(bar, /id="profile-line" dir="auto" className=\{BIO\}>\s*\{signPieces\(bio\)\}\s*<\/p>/);
 });
 
 test('the mobile preview draws the phone profile without tabs or socials', () => {

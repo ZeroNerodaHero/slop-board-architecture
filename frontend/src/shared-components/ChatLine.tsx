@@ -14,6 +14,7 @@ import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import type { Reaction } from '@/shared-components/reaction-list';
 import { ReactionPicker } from '@/shared-components/Reactions';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { signPieces } from '@/shared-components/direction-marks';
 import { cn } from '@/utils/cn';
 
 export function stamp(at: number): string {
@@ -286,7 +287,7 @@ export function ReplyQuote({ shape, quote, onJump, color }: { shape: ChatStyle; 
       <span className={cn('shrink-0 font-semibold', !color && 'text-textPrimary')} style={color ? { color } : undefined}>
         {quote.from}
       </span>
-      <span className="min-w-0 truncate text-textSecondary">{words}</span>
+      <span className="min-w-0 truncate text-textSecondary">{signPieces(words)}</span>
     </>
   );
   const inner =

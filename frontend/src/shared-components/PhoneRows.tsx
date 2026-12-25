@@ -11,6 +11,7 @@ import { plainEmotes } from '@/infra/emotes';
 import { mascotPreview } from '@/infra/mascot';
 import { noticeWords, PRIVATE_PREVIEW } from '@/infra/shield/dm-logic';
 import { unreadLabel } from '@/infra/unread';
+import { signPieces } from '@/shared-components/direction-marks';
 import { Face } from '@/shared-components/Face';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { cn } from '@/utils/cn';
@@ -54,7 +55,7 @@ export function PhoneWords({ name, note, strong = false }: { name: string; note?
   return (
     <span className="flex min-w-0 flex-1 flex-col leading-tight">
       <span className="truncate text-sm font-semibold">{name}</span>
-      {note && <span className={cn('truncate text-xs', strong ? 'text-textSecondary' : 'text-textTertiary')}>{note}</span>}
+      {note && <span className={cn('truncate text-xs', strong ? 'text-textSecondary' : 'text-textTertiary')}>{signPieces(note)}</span>}
     </span>
   );
 }

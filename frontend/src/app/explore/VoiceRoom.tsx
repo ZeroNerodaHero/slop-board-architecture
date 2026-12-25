@@ -49,6 +49,7 @@ import { Face } from '@/shared-components/Face';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useHeardLevel } from '@/shared-components/VoiceLevel';
+import { signPieces } from '@/shared-components/direction-marks';
 import { cn } from '@/utils/cn';
 
 type Member = VoiceMember & { muted?: boolean };
@@ -107,7 +108,7 @@ function JoinCard({ room, channel, className }: { room: GroupRoom; channel: stri
         </span>
         <div className="flex min-w-0 max-w-full flex-col gap-1">
           <h2 className="truncate text-lg font-semibold text-textPrimary">{channel}</h2>
-          {item?.about && <p className="text-sm text-textSecondary">{item.about}</p>}
+          {item?.about && <p className="text-sm text-textSecondary">{signPieces(item.about)}</p>}
         </div>
         {people.length > 0 ? (
           <ul id="voice-room-people" aria-label={`in ${channel}`} className="flex max-w-full flex-wrap justify-center gap-3">

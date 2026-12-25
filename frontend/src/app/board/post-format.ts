@@ -1,5 +1,6 @@
 import { createElement, type ReactNode } from 'react'
 
+import type { Signs } from '../../shared-components/about/sign-font.ts'
 import { markedPieces } from '../../shared-components/direction-marks.ts'
 
 export type Inline =
@@ -15,6 +16,7 @@ export interface FormatParts {
   link: (href: string, label: string, key: string, host: string | null) => ReactNode
   quote?: (id: number, key: string) => ReactNode
   bare?: (text: string, key: string) => ReactNode
+  signs?: Signs
 }
 
 const LABEL_MAX = 120
@@ -559,9 +561,9 @@ export function renderInline(parts: Inline[], with_: FormatParts, key = ''): Rea
     const k = `${key}${i}`
     switch (part.kind) {
       case 'text':
-        return markedPieces(part.text)
+        return markedPieces(part.text, with_.signs)
       case 'bare':
-        return with_.bare ? with_.bare(part.text, k) : markedPieces(part.text)
+        return with_.bare ? with_.bare(part.text, k) : markedPieces(part.text, with_.signs)
       case 'quote':
         return with_.quote ? with_.quote(part.id, k) : part.text
       case 'link':

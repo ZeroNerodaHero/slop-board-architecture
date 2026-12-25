@@ -348,7 +348,12 @@ async function oddWaits(browser, phone) {
   }
 }
 
+const EMOJI = [[0x1f54a, 0x1f385], [0x1f1e6, 0x7d5], [0x1f3fb], [0x65b, 0x3000], [0x1f34b, 0x1f3ff]].map((codes) => String.fromCodePoint(...codes));
+const BESIDE_PLAIN = 2000;
+const PLAIN = 'ordinary words';
 const HEAVY = {
+  [PLAIN]: [fill('ordinary words '), 12],
+  ...Object.fromEntries(EMOJI.map((unit, i) => [`emoji row ${i + 1}`, [unit.repeat(Math.floor(9900 / unit.length)), 12, BESIDE_PLAIN, true]])),
   'burmese letters': ['က'.repeat(9900), 60],
   'arabic letters': ['ب'.repeat(5000), 12],
   'loud letters': [nest(['2xl', '2xl', '2xl'], 'W'.repeat(9900)), 60],
@@ -379,7 +384,8 @@ const HEAVY = {
 };
 
 async function freezes(browser, phone) {
-  for (const [what, [md, count, most = FREEZE_MOST]] of Object.entries(HEAVY)) {
+  let plain = 0;
+  for (const [what, [md, count, most = FREEZE_MOST, beside]] of Object.entries(HEAVY).filter(([what]) => what === PLAIN || new RegExp(process.env.HEAVY || '').test(what))) {
     const slim = !phone && count === 60;
     const place = (i) => (slim ? { col: 1 + (i % 30), row: 1 + 4 * Math.floor(i / 30), w: 1, h: 4, pad: 0 } : { col: 1, row: 1 + 2 * i, w: 16, h: 2 });
     const { context, page } = await open(browser, phone, 100, Array.from({ length: count }, (_, i) => ({ ...block(md, i), ...place(i) })), slim ? 32 : 16);
@@ -403,8 +409,10 @@ async function freezes(browser, phone) {
         }
       });
       const ms = Math.round(await page.evaluate(() => window.frozen));
-      console.log(`time ${ENGINE} ${phone ? 'phone' : 'desktop'} public: ${what}: ${ms} ms, limit ${most} ms`);
-      expect(ms < most, `${what} freeze the page for ${ms} ms`);
+      if (what === PLAIN) plain = ms;
+      const limit = most + (beside ? plain : 0);
+      console.log(`time ${ENGINE} ${phone ? 'phone' : 'desktop'} public: ${what}: ${ms} ms, limit ${limit} ms`);
+      expect(ms < limit, `${what} freeze the page for ${ms} ms`);
     } finally {
       await context.close();
     }

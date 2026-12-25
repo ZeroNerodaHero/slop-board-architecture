@@ -1,10 +1,28 @@
+import { createElement, type ReactElement } from 'react';
+
+import { signFace, type Signs, signsIn } from './about/sign-font.ts';
 import { shortPieces } from './short-pieces.ts';
 
 const MARKS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 const MARKS_MOST = 200;
 const PIECE = /[^]{40,79}?(?=[\s!-~\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069])|[^]{80}|[^]+/gu;
 
-export function markedPieces(text: string): string | string[] {
+export type Pieces = string | string[] | ReactElement;
+
+export function markedPieces(text: string, signs: Signs = signsIn(text)): Pieces {
+  return named(plainPieces(text), signs);
+}
+
+export function signPieces(text: string, signs: Signs = signsIn(text)): Pieces {
+  return named(text, signs);
+}
+
+function named(pieces: string | string[], signs: Signs): Pieces {
+  const face = signFace(signs);
+  return face ? createElement('span', { className: face }, ...[pieces].flat()) : pieces;
+}
+
+function plainPieces(text: string): string | string[] {
   if (text.length <= MARKS_MOST || (text.match(MARKS)?.length ?? 0) <= MARKS_MOST) return shortPieces(text);
   return text.match(PIECE) ?? text;
 }

@@ -22,6 +22,7 @@ import { TextNotice } from '@/shared-components/NoticeDialog'
 import { SearchInput } from '@/shared-components/SearchInput'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
+import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
 import { compactCount, counted } from '@/utils/count'
 
@@ -192,7 +193,7 @@ function GroupCard({ group, rank, eager, shown }: { group: Listed; rank?: number
           </Tooltip>
         </span>
         <span aria-hidden className="block h-11 px-1 pt-1.5 text-[0.71875rem] leading-[1.3] text-textSecondary">
-          <span className="line-clamp-2 [overflow-wrap:anywhere]">{group.about}</span>
+          <span className="line-clamp-2 [overflow-wrap:anywhere]">{signPieces(group.about)}</span>
         </span>
       </Link>
       <JoinButton group={group} title={title} />
