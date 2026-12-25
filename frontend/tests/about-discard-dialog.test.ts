@@ -943,35 +943,6 @@ test('a retry after a press on done that could not save only saves', async () =>
   assert.deepEqual([publishes().length, closed, at('about-done')!.textContent, spoken()], [0, 0, 'publish', 'draft']);
 });
 
-test('a press on publish whose save lands just as the press ends says not published', async () => {
-  barred(false, false);
-  await retyped('pressed');
-  desk.flush = async () => false;
-  await press('about-done');
-  assert.deepEqual([spoken(), at('about-done')!.textContent, publishes().length], ['not published', 'publish', 0]);
-});
-
-test('a press on publish that ends while a save is still on its way is remembered by retry', async () => {
-  barred(false, false);
-  await retyped('pressed');
-  const { flush } = desk;
-  desk.flush = async () => false;
-  const free = holdLine();
-  desk.edit(doc('later').blocks, 16, true);
-  await until(() => desk.sending, 'the save on its way');
-  desk.unsaved = false;
-  await press('about-done');
-  desk.flush = flush;
-  refuse = true;
-  await free();
-  await until(() => desk.unsaved && !desk.sending, 'that save failed');
-  await settle();
-  refuse = false;
-  await press('about-retry-save');
-  await until(() => publishes().length === 1, 'the retry publishes');
-  assert.equal(publishes()[0]!.sent, 'later');
-});
-
 test('a second press on retry in the same moment saves nothing more', async () => {
   await failedPress();
   refuse = false;
@@ -1043,13 +1014,13 @@ test('leaving the editor ends the questions about a publish without an answer', 
   await retyped('pressed');
   const look = await unheard();
   desk.edit(doc('last words').blocks, 16, false);
+  asks = [];
   quit();
   quit = nothing;
-  await look.lose();
-  asks = [];
-  await until(() => saves.at(-1) === 'last words', 'the last words saved');
+  await until(() => saves.at(-1) === 'last words' && !desk.unsaved && !desk.sending, 'the last words saved');
   await settle();
-  assert.deepEqual(asks, []);
+  assert.deepEqual(asks.map((ask) => ask.what), [], 'the save on the way out asks');
+  await look.lose();
   await asksNoMore('after leaving');
 });
 
@@ -1061,4 +1032,85 @@ test('a later save asks at once about a publish without an answer', async () => 
   assert.deepEqual(asks, []);
   await retyped('later');
   assert.deepEqual(asks.map((ask) => ask.what), ['draft']);
+});
+
+test('a second press on publish in the same moment starts no second press', async () => {
+  barred(false, false);
+  await retyped('pressed');
+  const free = holdLine();
+  const { finish } = desk;
+  let presses = 0;
+  desk.finish = (goes) => {
+    presses += 1;
+    finish.call(desk, goes);
+  };
+  const button = at('about-done')!;
+  const { onClick } = button.props;
+  const click = { detail: 1, target: button, currentTarget: button, timeStamp: 0 };
+  onClick!(click);
+  onClick!(click);
+  await settle();
+  const seen = presses;
+  await free();
+  assert.equal(seen, 1);
+  await until(() => publishes().length > 0, 'the publish sent');
+  await new Promise((done) => setTimeout(done, 50));
+  assert.equal(publishes().length, 1);
+});
+
+const meanwhile = (run: () => Promise<void>) => {
+  const { flush } = desk;
+  desk.flush = async (again) => {
+    desk.flush = flush;
+    const saved = await desk.flush(again);
+    await run();
+    return saved;
+  };
+};
+
+test('a press on publish whose save fails and lands by itself before the press ends says not published', async () => {
+  barred(false, false);
+  await retyped('pressed');
+  refuse = true;
+  const before = saves.length;
+  meanwhile(async () => {
+    assert.deepEqual([desk.unsaved, desk.finishing], [true, true]);
+    refuse = false;
+    await until(() => !desk.unsaved && !desk.sending, 'the page saved by itself');
+  });
+  await press('about-done');
+  await until(() => !desk.finishing, 'the press ended');
+  await settle();
+  assert.deepEqual([saves.slice(before).length > 1, saves.at(-1), spoken(), at('about-done')!.textContent, publishes().length], [true, 'pressed', 'not published', 'publish', 0]);
+});
+
+test('a press on publish that fails while the words typed after it wait to be saved is remembered by retry', async () => {
+  barred(false, false);
+  await retyped('pressed');
+  refuse = true;
+  const first = holdLine();
+  let second = first;
+  meanwhile(async () => {
+    refuse = false;
+    await second();
+    await until(() => !desk.unsaved, 'the save sent as the page was hidden landed');
+    assert.deepEqual([saves.at(-1), desk.sending], ['later', true]);
+    refuse = true;
+  });
+  await press('about-done');
+  desk.edit(doc('later').blocks, 16, false);
+  second = holdLine();
+  (desk as unknown as { gone: () => void }).gone();
+  await until(() => saves.at(-1) === 'later', 'the later words sent as the page was hidden');
+  const held = line;
+  await first();
+  line = held;
+  await until(() => !desk.finishing, 'the press ended');
+  line = null;
+  await until(() => desk.unsaved && !desk.sending, 'the next save failed');
+  await settle();
+  refuse = false;
+  await press('about-retry-save');
+  await until(() => publishes().length === 1, 'the retry publishes');
+  assert.equal(publishes()[0]!.sent, 'later');
 });
