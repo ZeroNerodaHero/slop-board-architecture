@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { chromium } = require('playwright');
+const { chromium } = require('./browser');
 const { startFake } = require('./monitor-fake');
 
 const old = require('./monitor-page');
@@ -3877,7 +3877,7 @@ async function main() {
   const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
   let browser;
   try {
-    browser = guardBrowser(await chromium.launch({ ...opts, headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] }));
+    browser = guardBrowser(await chromium.launch({ ...opts, args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] }));
   } catch (e) {
     await FAKE.close();
     throw e;

@@ -1,4 +1,4 @@
-const { chromium, request } = require('playwright');
+const { chromium, request } = require('./browser');
 const { execSync } = require('child_process');
 const BASE = (process.env.BASE_URL || 'https://127.0.0.1').replace(/\/$/, '');
 const LOCAL = process.env.LOCAL === '1';
@@ -118,7 +118,7 @@ const shown = (page) =>
     return 'nobody and a stranger both refused';
   });
 
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: !process.env.HEADED, args: ARGS });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: ARGS });
   const viewer = await browser.newContext({ ignoreHTTPSErrors: true });
   const owner = await browser.newContext({ ignoreHTTPSErrors: true });
   const login = async (p, name) => {

@@ -1,7 +1,7 @@
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { execFileSync } = require('child_process');
-const { request } = require('playwright');
+const { request } = require('./browser');
 const REPO = require('path').join(__dirname, '..');
 const LOCAL = process.env.LOCAL === '1';
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';

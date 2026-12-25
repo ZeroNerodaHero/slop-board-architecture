@@ -1,4 +1,4 @@
-const { chromium, request } = require('playwright');
+const { chromium, request } = require('./browser');
 const { execSync } = require('child_process');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const LOCAL = process.env.LOCAL === '1';
@@ -106,7 +106,7 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     return `${STAR} is ${s.presence}; ${FREE} is no such user and followed; mutual and follows_you flip`;
   });
 
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true, args: ARGS });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: ARGS });
   const fresh = async () => (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
   const login = async (p, name) => {
     await p.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' });

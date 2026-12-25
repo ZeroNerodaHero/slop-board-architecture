@@ -1,4 +1,4 @@
-const { chromium, webkit } = require('playwright');
+const { chromium, webkit } = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const UID = '00000000-0000-0000-0000-000000000001';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');

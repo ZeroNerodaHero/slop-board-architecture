@@ -1,4 +1,4 @@
-const { chromium } = require('playwright');
+const { chromium } = require('./browser');
 const { execFileSync } = require('child_process');
 const BASE = (process.env.BASE_URL || 'https://127.0.0.1').replace(/\/$/, '');
 const LOCAL = process.env.LOCAL === '1';
@@ -103,7 +103,7 @@ window.packets = async (n) => {
 </script></body>`;
 
 (async () => {
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: !process.env.HEADED, args: ARGS });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: ARGS });
   const context = () => browser.newContext({ baseURL: BASE, bypassCSP: true, ignoreHTTPSErrors: true, permissions: ['microphone'] });
   const ctx = { owner: await context(), member: await context(), outsider: await context(), anon: await context() };
   const owner = ctx.owner.request;

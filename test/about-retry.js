@@ -1,4 +1,4 @@
-const playwright = require('playwright');
+const playwright = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const UID = '00000000-0000-0000-0000-000000000001';
 const SAVE_MS = 300;

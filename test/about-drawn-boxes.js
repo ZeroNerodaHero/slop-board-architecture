@@ -1,4 +1,4 @@
-const playwright = require('playwright');
+const playwright = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
@@ -796,7 +796,7 @@ async function main() {
   let bad = 0;
   let good = 0;
   for (const engine of ENGINES) {
-    const browser = await playwright[engine].launch({ headless: !process.env.HEADED, ...(engine === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {}) });
+    const browser = await playwright[engine].launch(engine === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {});
     const jobs = Array.from({ length: ROUNDS }, () =>
       Object.entries(CASES).flatMap(([name, one]) => ['desktop', 'phone'].filter((where) => (!one.on || one.on === where) && (!one.engine || one.engine === engine)).map((where) => ({ name: `${engine} ${where === 'phone' ? 'phone' : one.width || 800}: ${name}`, one, where })))
     )

@@ -1,4 +1,4 @@
-const playwright = require('playwright');
+const playwright = require('./browser');
 const BASE = (process.env.BASE_URL || 'https://127.0.0.1').replace(/\/$/, '');
 const ENGINE = process.env.ENGINE || 'chromium';
 const ONLY = new RegExp(process.env.ONLY || '');

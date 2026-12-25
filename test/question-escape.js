@@ -1,4 +1,4 @@
-const playwright = require('playwright');
+const playwright = require('./browser');
 const { mkdirSync } = require('node:fs');
 const { join } = require('node:path');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');

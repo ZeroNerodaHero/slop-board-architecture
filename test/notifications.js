@@ -1,4 +1,4 @@
-const { chromium, request } = require('playwright');
+const { chromium, request } = require('./browser');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const RUN = Date.now().toString(36).slice(-5);
 const STAR = 'star' + RUN;
@@ -215,7 +215,7 @@ const switchAndSave = async (page, id) => {
     return `row ${unreadDm[0].id} was the one unread line`;
   });
 
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true, args: ARGS });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: ARGS });
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const login = async (p, name) => {
     await p.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' });

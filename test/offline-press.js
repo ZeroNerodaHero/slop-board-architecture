@@ -1,5 +1,5 @@
 const http = require('node:http');
-const playwright = require('playwright');
+const playwright = require('./browser');
 const BASE = new URL(process.env.BASE_URL || 'http://localhost:5173');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
