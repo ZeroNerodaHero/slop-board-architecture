@@ -32,7 +32,7 @@ case "$cmd" in
   *'pg_database'*) hang ask; echo 1 ;;
   *'-Fc debug'*) printf PGDMP-debug; hang debug ;;
   *'-Fc blog'*) printf PGDMP-blog; hang blog ;;
-  *'s3 tar'*) printf tarbytes; hang s3 ;;
+  *'s3 tar'*) printf tarbytes; hang s3; head -c 1024 /dev/zero ;;
   *'docker volume ls -q'*) echo end-of-list ;;
   *) echo "unexpected: $cmd" >&2; exit 9 ;;
 esac
@@ -83,7 +83,7 @@ old_kept() { [ "$(cat "$dir/backups/20200101-000000/nodentity.dump")" = old ]; }
 latest_is_old() { [ "$(readlink "$dir/backups/latest")" = "$dir/backups/20200101-000000" ]; }
 kept() { (cd "$dir/backups" && ls -A partial-*/ 2>/dev/null | tr '\n' ' '); }
 latest_is_new() { [ -d "$dir/backups/latest/" ] && ! latest_is_old; }
-whole() { [ -s "$dir/backups/latest/nodentity.dump" ] && [ -s "$dir/backups/latest/debug.dump" ] && [ -s "$dir/backups/latest/blog.dump" ] && gzip -t "$dir/backups/latest/s3.tar.gz"; }
+whole() { [ -s "$dir/backups/latest/nodentity.dump" ] && [ -s "$dir/backups/latest/debug.dump" ] && [ -s "$dir/backups/latest/blog.dump" ] && cat "$dir/backups/latest/${1:-s3}"/*.gz | gzip -t; }
 
 hang_case() {
   new_case "$1"
@@ -181,7 +181,7 @@ bare_case() {
   chmod +x "$dir/bin/ssh"
   CASE_PATH="$dir/bin" backup
   check "without the timeout command there is still a backup (exit $rc)" [ "$rc" = 0 ]
-  check "without the timeout command every file is there" whole
+  check "without the timeout command every file is there" whole .
 }
 
 hour_case() {

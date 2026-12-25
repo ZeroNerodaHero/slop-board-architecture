@@ -309,10 +309,32 @@ below. The home machine takes connections only from the edge, over the tunnel.
 ## backups
 
 `slop-backup.timer` on the edge (03:17 America/Chicago, `systemctl list-timers slop-backup.timer`)
-runs `scripts/backup-pull.sh` as the edge's own login. It pulls `nodentity.dump`, `debug.dump`, `blog.dump` (pg_dump `-Fc`), `s3.tar.gz` and `admin-audit.tar.gz` into `/srv/backups/<date>`, keeps
+runs `scripts/backup-pull.sh` as the edge's own login. It pulls `nodentity.dump`, `debug.dump`, `blog.dump` (pg_dump `-Fc`), `s3/` (the uploaded files) and `admin-audit.tar.gz` into `/srv/backups/<date>`, keeps
 14 days, `/srv/backups/latest` is the newest. The `debug` and `blog` databases are skipped only when the node
 answers that they do not exist. When the question itself fails three times, 10 seconds apart, the run fails and
 `latest` stays where it was. `test/edge/backup-dbs-test.sh` checks this.
+
+`s3/` is one `tar.gz` of the storage's `/data`, cut into pieces of about 1 MB: put behind each other in the order of their
+names they are the whole archive. A piece that is the same in the backup before is a hard link to it, so it takes no room
+again, and every night is still complete by itself. The storage keeps pictures and videos in a few big `.dat` files that
+grow at the end, so a night costs what was added, and the last piece of each file that changed. When the storage cleans up a
+`.dat` file after many deletes, that file costs its full size once. The whole archive still comes over the tunnel every
+night. How safe it is:
+
+- Every piece is made anew from what the node sent. Only when the old piece holds exactly the same bytes is it linked. A
+  piece that is damaged, cut off or gone in the backup before is written again, and the log says `is damaged`. The nights
+  that share the damaged piece stay damaged: the script never writes into an older backup.
+- `s3/cksum` is the checksum of the tar as it came in. The pieces are read back and must give the same one, and the tar must
+  have its end. Otherwise the run fails.
+- When a link cannot be made, the piece is a copy.
+- An old night that is removed frees only the pieces no other night has, so a deleted file is gone with the last night that
+  held it, after the same 14 days as before. Only the hidden `.<date>.part` of a run that was killed outright, or a `keep-`
+  folder, can hold it longer, as before.
+- Backups made before this have `s3.tar.gz` instead of `s3/`, and nothing touches them. A machine without `perl` still makes
+  that kind, a full copy.
+
+`du -sh` of one night shows its full size, `du -sh /srv/backups` what all of them take together.
+`test/edge/backup-pieces-test.sh` checks this.
 
 A run that stops after `nodentity.dump` is done (a database question or a later dump fails, copying the s3 data fails,
 or the service is stopped) still exits non-zero, and leaves the dumps it finished in `/srv/backups/partial-<date>`.
@@ -367,19 +389,23 @@ stand here against a real storage and a real postgres in CI.
 
 1. Pick the last backup from before the loss, by its date, and put the date in `day`. Do not take `latest` on trust: once
    the fresh node runs, the next night makes `latest` a copy of the empty node. The second line keeps the backup from being
-   removed after 14 days (it takes no room), and the last ones read the pictures' archive to its very end.
+   removed after 14 days (it takes no room), and the last ones read the pictures' archive to its very end. `pictures` gives
+   that archive from either kind of backup, `s3/` or the older `s3.tar.gz`; step 5 needs it, so stay in this terminal.
 
 ```
 day=<date>
 cd /srv/backups && [ -s "$day/nodentity.dump" ] && mkdir -p "keep-$day" && { cp -alf "$day/." "keep-$day/" 2>/dev/null; diff -r "$day" "keep-$day"; } && cd "keep-$day" && ls -l
-whole() { gzip -t s3.tar.gz && tar -tzf s3.tar.gz >/dev/null && [ "$(gunzip -c s3.tar.gz | tail -c 1024 | tr -d '\0' | wc -c)" -eq 0 ]; }
-tar -tzvf s3.tar.gz | grep -E '/filerldb2/$|\.dat$'
-whole && echo "the archive is complete, it needs $(gunzip -c s3.tar.gz | wc -c) bytes on the node"
+pictures() { if [ -d s3 ]; then find s3 -name '*.gz' | sort | xargs cat; else cat s3.tar.gz; fi; }
+same() { [ ! -d s3 ] || [ "$(pictures | gunzip -c | cksum)" = "$(cat s3/cksum)" ]; }
+whole() { same && pictures | gzip -t && pictures | tar -tzf - >/dev/null && [ "$(pictures | gunzip -c | tail -c 1024 | tr -d '\0' | wc -c)" -eq 0 ]; }
+pictures | tar -tzvf - | grep -E '/filerldb2/$|\.dat$'
+whole && echo "the archive is complete, it needs $(pictures | gunzip -c | wc -c) bytes on the node"
 ```
 
-   There must be `nodentity.dump`, `debug.dump`, `blog.dump`, `s3.tar.gz` and `admin-audit.tar.gz` (older backups have no
-   admin log: skip step 7). It must say `the archive is complete` and list `filerldb2/`, a `nodentity_<n>.dat` and a
-   `blog_<n>.dat`, none of them 0 bytes. If not, take an older backup.
+   There must be `nodentity.dump`, `debug.dump`, `blog.dump`, `s3` (or `s3.tar.gz`) and `admin-audit.tar.gz` (older backups
+   have no admin log: skip step 7). It must say `the archive is complete` and list `filerldb2/`, a `nodentity_<n>.dat` and a
+   `blog_<n>.dat`, none of them 0 bytes. If not, take another backup. Nights share pieces, so the
+   ones next to it can have the same damage: run these lines on each until one is complete.
    When you come back later and the backup itself is gone, use `day=keep-<date>`.
 
 2. Start the fresh node with the "first start" command under "deploy" below. The lost node still holds the three primary locks,
@@ -447,7 +473,7 @@ whole &&
   ssh thinkpad 'sudo docker stop s3' &&
   stopped &&
   ssh thinkpad "sudo docker run --rm --volumes-from s3 --entrypoint sh chrislusf/seaweedfs:4.48 -c 'mkdir /data/$aside && find /data -mindepth 1 -maxdepth 1 ! -name before-restore-\* -exec mv {} /data/$aside/ \; && ! find /data -mindepth 1 -maxdepth 1 ! -name before-restore-\* | grep -q .'" &&
-  cat s3.tar.gz | ssh thinkpad 'sudo docker run --rm -i --volumes-from s3 --entrypoint tar chrislusf/seaweedfs:4.48 -C /data -xzf -' &&
+  (set -o pipefail; pictures | ssh thinkpad 'sudo docker run --rm -i --volumes-from s3 --entrypoint tar chrislusf/seaweedfs:4.48 -C /data -xzf -') &&
   stopped &&
   ssh thinkpad 'sudo docker start s3' &&
   echo "the pictures are in"

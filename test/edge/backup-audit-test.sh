@@ -42,7 +42,7 @@ tries() { printf x >> "$FAKE_STATE/$1.tries"; wc -c < "$FAKE_STATE/$1.tries" | t
 case "$*" in
   "docker exec database psql "*) echo 1 ;;
   "docker exec database pg_dump -U nodentity -Fc "*) printf 'PGDMP-%s' "${*: -1}" ;;
-  "docker exec s3 tar -C /data -cf - .") printf 'files'; [ "$FAKE" != no-s3 ] || drop ;;
+  "docker exec s3 tar -C /data -cf - .") printf 'files'; [ "$FAKE" != no-s3 ] || drop; head -c 1024 /dev/zero ;;
   "docker volume ls -q")
     case "$FAKE" in
       ask-drop) drop ;;
@@ -88,7 +88,7 @@ night() {
   OUT="$(settings "$1" bash "$SCRIPT" 2>&1)" || CODE=$?
 }
 names() { (cd "$B/latest/" && ls -A | tr '\n' ' '); }
-rest() { printf '%s %s %s %s' "$(cat "$B/latest/nodentity.dump")" "$(cat "$B/latest/debug.dump")" "$(cat "$B/latest/blog.dump")" "$(gunzip -c "$B/latest/s3.tar.gz")"; }
+rest() { printf '%s %s %s %s' "$(cat "$B/latest/nodentity.dump")" "$(cat "$B/latest/debug.dump")" "$(cat "$B/latest/blog.dump")" "$(cat "$B/latest/s3"/*.gz | gunzip -c | tr -d '\0')"; }
 moved() { if [ "$(readlink "$B/latest")" = "$B/20200101-000000" ]; then echo no; else echo yes; fi; }
 marked() { if [ "$(cat "$C/status/last-ok")" = 2020-01-01T00:00:00Z ]; then echo no; else echo yes; fi; }
 old() { if [ -d "$B/20200101-000000" ]; then echo kept; else echo pruned; fi; }
@@ -102,7 +102,7 @@ log_in() {
 }
 
 REST="PGDMP-nodentity PGDMP-debug PGDMP-blog files"
-DUMPS="blog.dump debug.dump nodentity.dump s3.tar.gz "
+DUMPS="blog.dump debug.dump nodentity.dump s3 "
 ALL="admin-audit.tar.gz $DUMPS"
 LOG="$(printf './actions.jsonl\n'; cat "$D/node/full/actions.jsonl")"
 
@@ -132,7 +132,7 @@ is_eq "the log comes back as it was" "$(log_in)" "$LOG"
 is_eq "old backups go before the log is copied, so a hung copy cannot stop that" "$(grep -c 20200101 "$C/state/saw" || true)" 0
 is_eq "no waits" "$(slept)" ""
 is_eq "the folder stays closed" "$(ls -ld "$B/latest/" | cut -c1-10)" "drwx------"
-is_eq "the log has the same mode as the files" "$(ls -l "$B/latest/admin-audit.tar.gz" 2>/dev/null | cut -c1-10)" "$(ls -l "$B/latest/s3.tar.gz" | cut -c1-10)"
+is_eq "the log has the same mode as the files" "$(ls -l "$B/latest/admin-audit.tar.gz" 2>/dev/null | cut -c1-10)" "$(ls -l "$B/latest/s3"/*.gz | cut -c1-10)"
 is_eq "the node is only asked, listed and read" "$(grep -vEc '^docker (exec database (psql|pg_dump) |exec (s3|admin-api) tar -C [^ ]+ -cf - \.$|volume ls -q$)' "$C/state/asked" || true)" 0
 
 echo "the volume is empty"
