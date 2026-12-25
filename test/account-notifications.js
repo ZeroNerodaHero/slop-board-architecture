@@ -896,6 +896,59 @@ const CASES = {
     if (!(await page.evaluate(() => !!document.querySelector('[data-drawer-open]')))) await account(page);
     same(await unread(page), ['0', 'dm'], 'the unread numbers after a reload');
   },
+  'a message that comes while its chat is on its way counts under the bell': async (start) => {
+    const { page, files, net, box } = await withUnread(start);
+    const bell = () => page.evaluate(() => document.querySelector('#notifications-new span').textContent);
+    const live = { id: 4, from: 'pal1', to: 'ann', text: 'line 4', at: NOW };
+    const before = await bell();
+    await pressChat(page);
+    same(await layers(page), 'account', 'the chat on its way');
+    box.lines = [...lines, live];
+    tell(net, { type: 'dm', ...live });
+    tell(net, { type: 'notification', ...news(17, 'dm', 'pal1', { text: 'line 4' }), to: 'ann' });
+    await page.waitForFunction(() => document.querySelector('#friend-pal1').lastElementChild.textContent === '3 new');
+    await wait(150);
+    same(await bell(), before, 'the bell while the chat is on its way');
+    await back(page);
+    await shows(page, '', 'closed');
+    cutOff(files);
+    await account(page);
+    same([await bell(), box.puts], [before, 0], 'the bell and the marks after closing');
+  },
+  'a chat is marked read only while it is drawn, at each opening': async (start) => {
+    const { page, files, net, box } = await withUnread(start);
+    await page.evaluate(() => {
+      window.marks = [];
+      const real = window.fetch;
+      window.fetch = (...ask) => {
+        if (ask[1]?.method === 'PUT' && String(ask[0]).endsWith('/read')) window.marks.push(!!document.querySelector('#friend-chat'));
+        return real(...ask);
+      };
+    });
+    const marks = () => page.evaluate(() => window.marks.splice(0));
+    await pressChat(page);
+    await back(page);
+    await shows(page, '', 'closed before it opened');
+    files.chat.come();
+    await wait(500);
+    same([box.puts, await marks()], [0, []], 'marked read though it never opened');
+    for (const id of [4, 5]) {
+      await account(page);
+      await page.locator('#friend-pal1').tap();
+      await shows(page, 'chat account', `open before line ${id}`);
+      await wait(300);
+      same(await marks(), [true], `drawn when it was marked read, before line ${id}`);
+      await back(page);
+      await shows(page, 'account', 'closed again');
+      const live = { id, from: 'pal1', to: 'ann', text: `line ${id}`, at: NOW + id };
+      box.lines = [...box.lines, live];
+      tell(net, { type: 'dm', ...live });
+      await page.waitForFunction(() => document.querySelector('#friend-pal1').lastElementChild.textContent === '1 new');
+      same(await marks(), [], `marked read while closed, line ${id}`);
+      await back(page);
+      await shows(page, '', 'the sheet closed');
+    }
+  },
   [`notifications and settings by turns ${TIMES} times, no step is left`]: async (start) => {
     const { page } = await start('/news');
     const steps = await page.evaluate(() => history.length);
