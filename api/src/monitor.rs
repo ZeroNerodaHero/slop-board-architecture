@@ -2571,8 +2571,11 @@ async fn instance_version(i: &Instance) -> String {
     }
 }
 
+const LIST_TRIES: u32 = 8;
+
 async fn instances_on(app: &App, slot: &str, version: &str) -> Result<(), String> {
     let mut why = String::new();
+    let mut unknown = 0;
     for i in 0..app.cfg.live.tries.max(1) {
         if i > 0 {
             tokio::time::sleep(app.cfg.live.settle).await;
@@ -2582,15 +2585,26 @@ async fn instances_on(app: &App, slot: &str, version: &str) -> Result<(), String
         } else {
             node_instances(app).await
         };
+        unknown = if found.is_empty() { unknown + 1 } else { 0 };
+        if unknown >= LIST_TRIES || (unknown == 1 && live_smoke(&app.hooks, &app.cfg.live).await.is_err()) {
+            break;
+        }
         match all_on(&found, version).await {
             Ok(()) => return Ok(()),
             Err(e) => why = e,
         }
     }
+    if unknown > 0 {
+        log::warn!("{slot} {version}: no instances known, none was asked for its version");
+        return Ok(());
+    }
     Err(why)
 }
 
 async fn all_on(found: &[Instance], version: &str) -> Result<(), String> {
+    if found.is_empty() {
+        return Err("no instances known".into());
+    }
     let mut wrong = vec![];
     for i in found {
         let on = instance_version(i).await;
@@ -5674,7 +5688,11 @@ mod tests {
                 (if sick { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::OK }, Json(json!({ "ok": !sick, "s3": f.live_s3, "build_version": f.live })))
             }
         };
-        let node = site.clone();
+        let s = site.clone();
+        let on_node = move || {
+            let s = s.clone();
+            async move { Json(json!({ "ok": true, "build_version": s.lock().unwrap().node })) }
+        };
         let s = site.clone();
         let news = move || {
             let s = s.clone();
@@ -5768,10 +5786,8 @@ mod tests {
                 .route("/beta/api/board-threads", get(beta_page("/api/board-threads")))
                 .route("/beta/api/feed", get(beta_page("/api/feed")))
                 .route("/live/api/health", get(live))
-                .route("/node/api/health", get(move || {
-                    let s = node.clone();
-                    async move { Json(json!({ "ok": true, "build_version": s.lock().unwrap().node })) }
-                }))
+                .route("/node/api/health", get(on_node.clone()))
+                .route("/api/health", get(on_node))
                 .route("/live/", get(|| async { "<html></html>" }))
                 .route("/live/news", get(news.clone()))
                 .route("/live/api/news", get(news))
@@ -10031,6 +10047,146 @@ mod tests {
             assert_eq!(names, ["pc1 api", "pc1 api-2"], "pushed {pushed}");
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    fn landing_app(fake: &Arc<std::sync::Mutex<FakeSite>>, base: &str, name: &str, settle: u64) -> (App, PathBuf) {
+        let (mut app, dir) = told_app(fake, base, name);
+        let live = &mut Arc::get_mut(&mut app.cfg).unwrap().live;
+        live.tries = 12;
+        live.settle = Duration::from_millis(settle);
+        app.fleet_http = reqwest::Client::builder().proxy(reqwest::Proxy::http(format!("{base}/")).unwrap()).build().unwrap();
+        *app.targets.write().unwrap() = Arc::new(vec![Target { name: "pc1".into(), url: "http://127.0.0.1:4300".into(), token: None, off: false, fleet: true }]);
+        app.slots.set_landed(landed_gate(app.clone()));
+        (app, dir)
+    }
+
+    async fn lists(app: &App, services: &[&str]) {
+        let containers = services.iter().map(|s| Container { name: (*s).into(), service: Some((*s).into()), project: Some("nodentity".into()), state: "running".into(), ..Default::default() }).collect();
+        let now = Utc::now();
+        app.metrics.lock().await.entry("pc1".into()).or_default().heard = Some(Heard { at: now, received: now, containers });
+    }
+
+    async fn asked_for(fake: &Arc<std::sync::Mutex<FakeSite>>, path: &str) {
+        for _ in 0..5000 {
+            if fake.lock().unwrap().asked.iter().any(|p| p == path) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        panic!("{path} was never asked");
+    }
+
+    const LAST_PAGE: &str = "/live/api/boards/b/threads";
+
+    #[tokio::test]
+    async fn no_instances_known_is_no_proof_that_all_are_on_the_version() {
+        assert_eq!(all_on(&[], "v900").await, Err("no instances known".into()));
+    }
+
+    #[tokio::test]
+    async fn a_promote_waits_for_the_list_of_instances_and_then_asks_them() {
+        for (sticks, rolls, last) in [(0, 1, "promoted"), (1, 2, "promoted"), (2, 2, "failed")] {
+            let fake = site("v900", "v897");
+            {
+                let mut f = fake.lock().unwrap();
+                f.node = "v897".into();
+                f.node_sticks = sticks;
+            }
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = landing_app(&fake, &base, &format!("list-late-{sticks}"), 200);
+            let answers = async {
+                asked_for(&fake, LAST_PAGE).await;
+                lists(&app, &["api"]).await;
+            };
+            let mut watch = ready("v900");
+            tokio::join!(live_tick(&app, &mut watch), answers);
+            let f = fake.lock().unwrap();
+            assert!(f.asked.iter().any(|p| p == "/api/health"), "the instance was never asked");
+            assert_eq!((f.runs.len(), f.live.as_str()), (rolls, "v900"));
+            assert_eq!(app.slots.live_status()["last"]["action"].as_str(), Some(last));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_good_version_stays_live_after_one_roll_when_the_machine_never_answers() {
+        for services in [None, Some(vec![]), Some(vec!["agent"])] {
+            let fake = site("v900", "v897");
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = landing_app(&fake, &base, "list-never", 50);
+            if let Some(services) = &services {
+                lists(&app, services).await;
+            }
+            let started = Instant::now();
+            live_tick(&app, &mut ready("v900")).await;
+            assert!(started.elapsed() >= app.cfg.live.settle * (LIST_TRIES - 1), "it asks again before it gives up");
+            let s = app.slots.live_status();
+            assert_eq!((s["status"].as_str(), s["failed"].as_bool()), (Some("promoted v900 from v897"), Some(false)));
+            let f = fake.lock().unwrap();
+            assert_eq!((f.runs.len(), f.live.as_str()), (1, "v900"), "no second roll and no rollback");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_broken_version_goes_back_without_waiting_for_a_machine_that_never_answers() {
+        let fake = site("v900", "v897");
+        fake.lock().unwrap().news_down = true;
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = landing_app(&fake, &base, "list-never-broken", 600);
+        let started = Instant::now();
+        assert_eq!(instances_on(&app, "main", "v900").await, Ok(()));
+        assert!(started.elapsed() < app.cfg.live.settle * (LIST_TRIES - 1), "broken pages end the wait");
+        live_tick(&app, &mut ready("v900")).await;
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("rolled back v900 to v897 (/news answered 500)"));
+        assert_eq!(fake.lock().unwrap().live, "v897");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_list_that_goes_empty_is_waited_for_and_its_instances_are_asked_again() {
+        for lands in [true, false] {
+            let fake = site("v900", "v900");
+            fake.lock().unwrap().node = "v897".into();
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = landing_app(&fake, &base, &format!("list-gone-{lands}"), 200);
+            lists(&app, &["api"]).await;
+            let gone = async {
+                asked_for(&fake, "/api/health").await;
+                lists(&app, &[]).await;
+                asked_for(&fake, LAST_PAGE).await;
+                if lands {
+                    fake.lock().unwrap().node = "v900".into();
+                }
+                lists(&app, &["api"]).await;
+            };
+            let (got, ()) = tokio::join!(instances_on(&app, "main", "v900"), gone);
+            assert_eq!(got, if lands { Ok(()) } else { Err("1 of 1 instances not on v900: pc1 api on v897".into()) });
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_machine_switched_off_during_the_check_costs_no_second_roll() {
+        let fake = site("v900", "v897");
+        {
+            let mut f = fake.lock().unwrap();
+            f.node = "v897".into();
+            f.node_sticks = 2;
+        }
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = landing_app(&fake, &base, "list-off", 200);
+        lists(&app, &["api"]).await;
+        let off = async {
+            asked_for(&fake, "/api/health").await;
+            let pc1 = app.targets()[0].clone();
+            *app.targets.write().unwrap() = Arc::new(vec![Target { off: true, ..pc1 }]);
+        };
+        let mut watch = ready("v900");
+        tokio::join!(live_tick(&app, &mut watch), off);
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("promoted v900 from v897"));
+        assert_eq!(fake.lock().unwrap().runs.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
