@@ -185,3 +185,41 @@ test("a press that began on done never publishes, also when the word turned befo
   assert.deepEqual(order, ["uploads", "flush"]);
   assert.deepEqual(out, { close: false, status: "" });
 });
+
+test("a retry of a failed publish saves first, waits for the uploads, and publishes what was asked for at the press", async () => {
+  for (const landed of [false, true]) {
+    const did: string[] = [];
+    let changed = true;
+    const live = page(3);
+    const out = await finish({
+      meant: "publish",
+      again: true,
+      flush: async (asked) => {
+        did.push(`flush ${asked}`);
+        changed = false;
+      },
+      uploads: async () => {
+        did.push("uploads");
+        return landed;
+      },
+      changed: () => changed,
+      publish: async () => {
+        did.push("publish");
+        return live;
+      },
+      live: null,
+    });
+    assert.deepEqual([did, out], [["flush true", "uploads", ...(landed ? ["flush true"] : []), "publish"], { close: true, live }]);
+  }
+  const down = await finish({
+    again: true,
+    flush: async () => {
+      throw new Error("down");
+    },
+    uploads: async () => assert.fail("the uploads are waited for before the save"),
+    changed: () => true,
+    publish: async () => assert.fail("published unsaved"),
+    live: null,
+  });
+  assert.deepEqual(down, { close: false, status: NOT_SAVED });
+});

@@ -62,7 +62,7 @@ import {
 } from '@/infra/about-blocks';
 import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
 import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameLayout, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
-import { finish, type Finished, type FinishSteps, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, PRESS_AGAIN, TOO_LONG, TOO_LONG_WHY } from '@/infra/about-finish';
+import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, PRESS_AGAIN, TOO_LONG, TOO_LONG_WHY } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
@@ -173,6 +173,7 @@ export function AboutEditor({
   const [changed, setChanged] = useState(desk.changed);
   const [cut, setCut] = useState(desk.cut);
   const [publishing, setPublishing] = useState(desk.finishing);
+  const [finishes, setFinishes] = useState(false);
   const [status, setStatus] = useState('');
   const [refusal, setRefusal] = useState('');
   const uploads = useUploads();
@@ -323,7 +324,7 @@ export function AboutEditor({
           failed.current = desk.unsaved;
           if (differed.current && !desk.changed) setRefusal('');
           differed.current = desk.changed;
-          if (wish.current?.desk === desk && !desk.unsaved && !desk.finishing) {
+          if (wish.current?.desk === desk && !desk.unsaved && !desk.sending && !desk.finishing) {
             wish.current = null;
             if (desk.changed) setRefusal(PRESS_AGAIN);
           }
@@ -612,18 +613,15 @@ export function AboutEditor({
     setRefusal('');
     if (again) setStatus('');
     desk.finish(goes);
-    let fresh = again && (await desk.flush(true));
-    const steps: FinishSteps = {
+    setFinishes(again);
+    const out = await finish({
       meant,
-      uploads: async () => {
-        const landed = await desk.settled().catch(() => {
+      again,
+      uploads: () =>
+        desk.settled().catch(() => {
           throw new Error(UPLOAD_FAILED);
-        });
-        fresh &&= !landed;
-        return landed;
-      },
+        }),
       flush: async (asked) => {
-        if (fresh) return;
         if (desk.unsaved && !again) throw new Error(NOT_SAVED);
         await flush(asked);
       },
@@ -634,15 +632,14 @@ export function AboutEditor({
         return page;
       },
       live: published.current
-    };
-    const out: Finished = again && !fresh ? { close: false, status: NOT_SAVED } : await finish(steps);
+    });
     if (out.close) {
       onClose(out.live, out.draft === true || desk.waits());
       return;
     }
     desk.stop(out.status);
     if (!goes || out.status !== NOT_SAVED) return;
-    if (desk.unsaved) wish.current = { desk, login };
+    if (desk.unsaved || desk.sending) wish.current = { desk, login };
     else {
       setStatus('');
       setRefusal(PRESS_AGAIN);
@@ -1708,7 +1705,7 @@ export function AboutEditor({
       </div>
     </>
   );
-  const retrying = bar !== null && unsaved && !publishing;
+  const retrying = bar !== null && unsaved && !(publishing && finishes);
   const off = !unsaved && !publishing && finger.held;
   const told = (status !== NOT_SAVED && status) || refusal || status;
   const unpublished = told !== '' && told === refusal;
@@ -2006,7 +2003,7 @@ export function AboutEditor({
       {compact && told !== NOT_SAVED && (
         <TextNotice
           id="about-status-notice"
-          text={told}
+          text={told === PRESS_AGAIN && modal !== null ? '' : told}
           onClose={() => {
             setStatus('');
             setRefusal('');

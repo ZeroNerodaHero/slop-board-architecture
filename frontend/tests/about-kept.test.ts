@@ -2195,6 +2195,7 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
     wish: { current: null as unknown },
     lastLogin: () => '',
     PRESS_AGAIN,
+    setFinishes: () => undefined,
     onClose: (page: AboutPage | null, left: boolean) => Object.assign(seen, { closed: page, draft: left })
   };
   const stop = desk.stop.bind(desk);
@@ -2202,7 +2203,7 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
     seen.status = why;
     stop(why);
   };
-  const press = new Function(...Object.keys(world), `${part('flush')}\n${part('done').replace('(meant: FinishWord, again = false)', '(meant, again = false)').replace('steps: FinishSteps', 'steps').replace('out: Finished', 'out')}\nreturn done(desk.changed ? 'publish' : 'done', ${again});`);
+  const press = new Function(...Object.keys(world), `${part('flush')}\n${part('done').replace('(meant: FinishWord, again = false)', '(meant, again = false)')}\nreturn done(desk.changed ? 'publish' : 'done', ${again});`);
   await press(...Object.values(world));
   await settle();
   return Object.assign(seen, { wish: world.wish.current !== null });

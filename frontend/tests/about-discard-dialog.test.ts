@@ -214,6 +214,7 @@ let asks: Ask[] = [];
 let saves: string[] = [];
 let line: Promise<void> | null = null;
 let refuse = false;
+let same: string | null = null;
 let limits: number[] = [];
 const timeout = AbortSignal.timeout.bind(AbortSignal);
 AbortSignal.timeout = (ms) => {
@@ -228,7 +229,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     saves.push(sent.blocks[0]!.md!);
     await line;
     if (refuse) return Response.json({ error: 'down' }, { status: 500 });
-    return Response.json({ ...doc(sent.blocks[0]!.md!), changed: true, cut: sent.blocks[0]!.md === 'long', version: sent.stamp });
+    return Response.json({ ...doc(sent.blocks[0]!.md!), changed: sent.blocks[0]!.md !== same || sent.blocks[0]!.file !== 0, cut: sent.blocks[0]!.md === 'long', version: sent.stamp });
   }
   const what = pathname.endsWith('/publish') ? 'publish' : pathname.endsWith('/draft') ? 'draft' : pathname.endsWith('/about-blocks') ? 'page' : null;
   if (what === null) return Response.json(pathname.endsWith('/presets') ? { slots: [null, null, null] } : {});
@@ -294,6 +295,7 @@ beforeEach(() => {
   limits = [];
   line = null;
   refuse = false;
+  same = null;
   closedOnScreen = [];
   frame = null;
   disk.clear();
@@ -682,6 +684,33 @@ test('a retry saves at once while a picture uploads, and publishes when it is th
   land({ file: 7, video: false });
   await until(() => publishes().length > 0, 'the publish sent');
   assert.deepEqual(publishes().map((ask) => ask.sent), ['pressed']);
+});
+
+test('a retry on the page that is live already still publishes the picture that was on its way', async () => {
+  await failedPress();
+  await retyped('old');
+  let land: (part: { file: number; video: boolean }) => void = nothing;
+  void desk.carry('b', () => new Promise((done) => (land = done as typeof land)));
+  refuse = false;
+  same = 'old';
+  await press('about-retry-save');
+  await until(() => !desk.unsaved, 'the words saved');
+  land({ file: 7, video: false });
+  await until(() => publishes().length > 0, 'the publish sent');
+  assert.equal(publishes().length, 1);
+});
+
+test('a save that fails while a press waits for an upload shows retry as before', async () => {
+  barred(false, false);
+  void desk.carry('b', () => new Promise(() => undefined));
+  refuse = true;
+  desk.edit(doc('mine').blocks, 16, false);
+  await press('about-done');
+  assert.equal(at('about-done')!.textContent, 'publishing…');
+  await until(() => desk.unsaved, 'the save failed');
+  assert.equal(at('about-retry-save')!.textContent, 'retry');
+  desk.dropUploads();
+  await settle();
 });
 
 for (const change of ['in', 'out'] as const)

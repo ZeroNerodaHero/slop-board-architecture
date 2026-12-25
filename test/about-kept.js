@@ -571,6 +571,18 @@ const landsAlone = failedPress(async ({ api, page, cut, says, phone }) => {
   await closed(page);
   same(api.published, ['start mine'], 'published by the next press');
 });
+const typingGoesOn = failedPress(async ({ api, page, cut, says, shut, phone }) => {
+  await type(page, ' and');
+  await cut(false);
+  await until(async () => (await says()) === 'not published: press publish again', 'the reason');
+  await wait(300);
+  await page.keyboard.type(' on');
+  same([(await seen(page)).text, await page.locator('#about-status-notice').isVisible()], ['start mine and on', false], 'typing goes on');
+  await shut();
+  if (phone) await page.locator('#about-status-notice', { hasText: 'press publish again' }).waitFor();
+  await until(() => api.md === 'start mine and on', 'the words saved');
+  same(api.published, [], 'published');
+});
 const plainRetry = failedPress(
   async ({ api, page, retry, says }) => {
     await retry();
@@ -715,6 +727,7 @@ const CASES = {
   'two fast presses on retry after a failed press on publish publish once': retryTwice,
   'a retry that saves and cannot publish says why': retryFails,
   'a save that lands by itself after a failed press on publish publishes nothing and says so': landsAlone,
+  'the reason of a failed press waits until the words are typed': typingGoesOn,
   'a retry after a plain failed save does not publish': plainRetry,
   'a retry after a failed press on done does not publish': doneRetry,
   ...Object.fromEntries(Object.entries(DROPS).map(([name, run]) => [`${name} drops the wish of a failed press on publish`, failedPress(run)])),
