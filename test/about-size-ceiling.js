@@ -178,6 +178,65 @@ const LONG_RUNS = [
   `[${fill('fifty-flowers+offline/', 600)}](https://x.example)`
 ];
 
+const PROSE = fill('We walked along the river until the rain came, and then we ran home. My sister made tea while I looked for a dry shirt. ', 500);
+const ARABIC = fill('ذهبت مع أصدقائي إلى السوق صباح اليوم واشترينا كتبا جديدة وبعض الفواكه، ثم رجعنا إلى البيت. ', 3000);
+const KEY = Array.from({ length: 9000 }, (_, i) => 'k7Qx2ZpL9mB4'[(i * i + (i >> 3)) % 12]).join('');
+
+async function wordsByLongRuns(browser, phone, place) {
+  const slim = !phone || place === 'editor';
+  const key = `${PROSE}\n\nmy key: ${KEY.slice(0, slim ? 3000 : 9000)}`;
+  const { context, page } = await open(
+    browser,
+    phone,
+    100,
+    Array.from({ length: 32 }, (_, i) => ({ ...block(i < 16 ? key : ARABIC, i), row: 1 + 4 * Math.floor(i / 8), ...(i < 16 ? { col: 1 + (i % 8) * 4, w: 4 } : { col: 1 + (i % 8) * 3, w: 3 }) })),
+    32
+  );
+  try {
+    const root = await PLACES[place](page, block('', 31).id);
+    await page.evaluate(() => document.fonts.ready);
+    const { split, cuts } = await page.evaluate((where) => {
+      const halves = (el) => {
+        const out = [];
+        for (const p of el.querySelectorAll('p')) {
+          const spots = [];
+          const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+          while (walk.nextNode()) for (let i = 0; i < walk.currentNode.length; i += 1) if (walk.currentNode.data[i] !== '\u200b') spots.push([walk.currentNode, i]);
+          const text = spots.map(([node, i]) => node.data[i]).join('');
+          const range = document.createRange();
+          for (const word of text.matchAll(/\S+/g)) {
+            if (word[0].length > 14) continue;
+            const tops = [word.index, word.index + word[0].length - 1].map((i) => {
+              range.setStart(...spots[i]);
+              range.setEnd(spots[i][0], spots[i][1] + 1);
+              return range.getBoundingClientRect().top;
+            });
+            if (Math.abs(tops[0] - tops[1]) > 8) out.push(word[0]);
+          }
+        }
+        return out;
+      };
+      const split = new Set();
+      let cuts = 0;
+      for (const el of [...document.querySelectorAll(`${where} .about-md`)].filter((_, i) => i % 8 === 0)) {
+        cuts += el.querySelectorAll('wbr').length + el.textContent.split('\u200b').length - 1;
+        const seen = halves(el);
+        const uncut = el.cloneNode(true);
+        for (const p of uncut.querySelectorAll('p')) p.textContent = p.textContent.replaceAll('\u200b', '');
+        el.replaceWith(uncut);
+        const wide = new Set(halves(uncut));
+        uncut.replaceWith(el);
+        for (const word of seen) if (!wide.has(word)) split.add(word);
+      }
+      return { split: [...split], cuts };
+    }, root);
+    expect(cuts > 100, `the long runs have only ${cuts} places to break`);
+    expect(split.length === 0, `words are cut over two lines: ${split.slice(0, 5).join(', ')}`);
+  } finally {
+    await context.close();
+  }
+}
+
 async function longRuns(browser, phone, place) {
   const texts = [...LONG_RUNS, nest(['2xl', '2xl', '2xl'], fill('office/first/', 9900))];
   const { context, page } = await open(browser, phone, 100, texts.map(block));
@@ -440,6 +499,7 @@ async function enterInDeepMarks(browser, phone) {
       const name = `${ENGINE} ${phone ? 'phone' : 'desktop'} ${place}: long addresses and words stay whole`;
       try {
         await longRuns(browser, phone, place);
+        await wordsByLongRuns(browser, phone, place);
         console.log(`ok   ${name}`);
       } catch (err) {
         failed += 1;

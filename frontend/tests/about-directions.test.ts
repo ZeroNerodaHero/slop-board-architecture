@@ -125,5 +125,5 @@ test('a separator inside a number is no switch, two signs between digits are', (
 });
 
 test('a text box that is being edited is left alone', () => {
-  assert.match(src('RichText.tsx'), /const cheap = !editable && [^;]+;[^]+if \(cheap\) drawCheaply\(el, room, true\);/);
+  assert.match(src('RichText.tsx'), /const cheap = !editable && [^;]+;[^]+if \(cheap\) drawCheaply\(el, weightOf\(html\), room, true\);/);
 });

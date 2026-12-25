@@ -1,5 +1,5 @@
 import { turnReader } from './directions.ts';
-import { CHEAP_MOST, FONT, INLINE, JOINED_WIDER, KEYCAP, letterOf, lineBreaks, LINES, type Room, SLIM, strange, swapMs, TURN_MS } from './drawing-cost.ts';
+import { CHEAP_MOST, FONT, heavyRuns, INLINE, JOINED_WIDER, KEYCAP, letterOf, lineBreaks, LINES, plainWeight, type Room, SLIM, strange, swapMs, TURN_MS, type Weight } from './drawing-cost.ts';
 
 const LINKS = '[\\u094d\\u09cd\\u0a4d\\u0acd\\u0b4d\\u0bcd\\u0c4d\\u0ccd\\u0d4d\\u0dca\\u1039\\u17d2\\u1a60\\u1b44\\ua9c0]';
 const MARKS = '(?:[\\p{M}\\p{EMod}\\u0e33\\u0eb3\\u1160-\\u11ff\\uff9e\\uff9f\\u{e0020}-\\u{e007f}]|\\u200d[^]?){0,12}';
@@ -29,7 +29,9 @@ function letterMs(cluster: string, wide: number, deep: number): number {
   return ms / 1_000;
 }
 
-function cutter({ wide, share, parts, pieces: piecesMost, rare }: Room) {
+function cutter(weight: Weight, room: Room) {
+  const { wide, share, parts, pieces: piecesMost, rare } = room;
+  const heavy = heavyRuns(weight, room);
   const pieceLetters = Math.max(4, Math.min(40, Math.round(wide / 20)));
   const seen = new Set<string>();
   const reader = turnReader();
@@ -38,6 +40,9 @@ function cutter({ wide, share, parts, pieces: piecesMost, rare }: Room) {
   let ms = 0;
   let rareMs = 0;
   let since = 0;
+  let run = 0;
+  let inRun = false;
+  let dotted = false;
   let face = 0;
   const spent = () => ms > CHEAP_MOST * share || made > Math.min(parts, piecesMost) || rareMs > rare;
   const see = (c: string) => {
@@ -45,11 +50,24 @@ function cutter({ wide, share, parts, pieces: piecesMost, rare }: Room) {
     seen.add(c);
     rareMs += letterOf(c).rare;
   };
+  const endRun = () => {
+    if (inRun) run += 1;
+    inRun = false;
+  };
+  const line = () => {
+    endRun();
+    since = 0;
+    breaks = lineBreaks();
+  };
+  const startsRun = (c: string) => {
+    const letter = letterOf(c);
+    const starts = breaks(letter);
+    if (starts) endRun();
+    inRun ||= !letter.gap;
+    return starts;
+  };
   return {
-    line: () => {
-      since = 0;
-      breaks = lineBreaks();
-    },
+    line,
     tag: (own: number) => {
       ms += wide < SLIM ? SLIM_TAG_MS : TAG_MS;
       made += own;
@@ -63,7 +81,7 @@ function cutter({ wide, share, parts, pieces: piecesMost, rare }: Room) {
         const letters = [...cluster];
         letters.forEach(see);
         for (const c of letters) ms += reader.read(c) * TURN_MS;
-        const { face: next, home } = letterOf(letters[0] ?? '');
+        const { face: next, home, gap, space } = letterOf(letters[0] ?? '');
         const strangers = KEYCAP.test(cluster) ? 0 : letters.filter((c) => strange(letterOf(c), home)).length;
         ms += strangers * STRANGER_MS + (letterOf(letters[0] ?? '').mark ? letters.length * STACK_MS : 0);
         if (next > 0) {
@@ -71,8 +89,11 @@ function cutter({ wide, share, parts, pieces: piecesMost, rare }: Room) {
           face = next;
         }
         if (spent()) return { pieces: [...pieces, piece + ELLIPSIS], full: true };
-        if (letters.map((c) => breaks(letterOf(c)))[0]) since = 0;
-        if (since >= pieceLetters) {
+        if (letters.map(startsRun)[0]) since = 0;
+        const dot = gap && !space;
+        const may = gap ? dot && dotted : heavy.has(run);
+        dotted = dot;
+        if (may && since >= pieceLetters) {
           made += wide < SLIM ? INLINE : 1;
           pieces.push(piece);
           piece = '';
@@ -86,10 +107,22 @@ function cutter({ wide, share, parts, pieces: piecesMost, rare }: Room) {
   };
 }
 
-export const cheapPieces = (text: string, room: Room): string[] => cutter(room).cut(text, 0).pieces;
+export function cheapPieces(text: string, room: Room): string[] {
+  const pen = cutter(plainWeight(text), room);
+  const all: string[] = [];
+  let open = '';
+  for (const line of text.split('\n')) {
+    const { pieces, full } = pen.cut(line, 0);
+    all.push(open + pieces[0]!, ...pieces.slice(1));
+    if (full) return all;
+    open = `${all.pop()!}\n`;
+    pen.line();
+  }
+  return [...all, open.slice(0, -1)];
+}
 
-export function drawCheaply(root: Element, room: Room, inText = false): void {
-  const pen = cutter(room);
+export function drawCheaply(root: Element, weight: Weight, room: Room, inText = false): void {
+  const pen = cutter(weight, room);
   let full = false;
   const walk = (el: Element, deep: number) => {
     for (const node of Array.from(el.childNodes)) {
@@ -109,6 +142,7 @@ export function drawCheaply(root: Element, room: Room, inText = false): void {
         }
         if (line !== undefined) pen.line();
         walk(node as Element, deep + (line === undefined ? 1 : 0));
+        if (line !== undefined) pen.line();
       }
     }
   };

@@ -227,6 +227,10 @@ class El {
   remove() {
     this.replaceWith();
   }
+  get html(): string {
+    const name = this.nodeName.toLowerCase();
+    return this.nodeType === 3 ? this.data : `<${name}>${this.childNodes.map((kid) => kid.html).join('')}</${name}>`;
+  }
   get textContent(): string {
     return this.data + this.childNodes.map((kid) => kid.textContent).join('');
   }
@@ -237,7 +241,7 @@ class El {
 Object.assign(globalThis, { Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 }, document: { createElement: (name: string) => new El(name) } });
 const drawn = (kids: (El | string)[], room: Room, inText = false) => {
   const root = new El('body', kids);
-  drawCheaply(root as unknown as Element, room, inText);
+  drawCheaply(root as unknown as Element, weigh(root.childNodes.map((kid) => kid.html).join('')), room, inText);
   return root;
 };
 
@@ -251,12 +255,51 @@ test('a cheap drawing keeps every letter and may break anywhere', () => {
     [
       new El(
         'p',
-        Array.from({ length: 200 }, () => new El('strong', ['a']))
+        Array.from({ length: 2_000 }, () => new El('strong', ['a']))
       )
     ],
-    PHONE
+    COLUMN
   );
   assert.ok(apart.count('WBR') > 5);
+});
+
+test('only a long run gets breaks, the words beside it stay whole', () => {
+  const key = Array.from({ length: 3_000 }, (_, i) => 'k7Qx2ZpL9'[(i * i) % 9]).join('');
+  const prose = fill(SENTENCES.english!, 500);
+  const eighth = roomOf(1_000, 1 / 8, 12);
+  assert.equal(dear(`${prose}\n\nmy key: ${key}`, eighth), true);
+  const pieces = (root: El): string[] => root.childNodes.flatMap((kid) => (kid.nodeType === 3 ? [kid.data] : pieces(kid)));
+  for (const kids of [
+    () => [new El('p', [prose]), new El('p', [`my key: ${key}`])],
+    () => [new El('p', [prose, new El('br'), new El('strong', ['my key: ', key]), ' ', prose])],
+    () => [new El('ul', [new El('li', [prose]), new El('li', [`(${key}) “${prose}”`])]), new El('p', [prose])]
+  ]) {
+    const root = drawn(kids(), eighth);
+    assert.equal(root.textContent.includes(ELLIPSIS), false);
+    assert.ok(root.count('WBR') > 500);
+    assert.equal(pieces(drawn(kids(), eighth, true)).join('').replace(/[A-Za-z0-9]{0,40}(\u200b[A-Za-z0-9]{1,40}[)]?)+/g, '').includes(TEXT_BREAK), false);
+    for (const word of prose.trim().split(' ').slice(0, -1)) assert.ok(pieces(root).some((piece) => piece.includes(` ${word} `) || piece.startsWith(`${word} `)), word);
+  }
+  const day = cheapPieces(`${prose}\n“(${prose}\n${key}`, eighth);
+  assert.ok(day.length > 500 && day[0]!.startsWith(`${prose}\n“(${prose}\n`));
+});
+
+test('a line of a day that ends or starts inside a joined letter does not move the breaks', () => {
+  for (const start of ['a\u200d\n) ', '\u0600\n) ', '\n\u0301中 ']) {
+    const text = `${start}ordinaryword ${'က'.repeat(480)}`;
+    const pieces = cheapPieces(text, COLUMN);
+    assert.equal(pieces.join(''), text);
+    assert.ok(pieces.length > 50 && pieces[0]!.includes('ordinaryword'), JSON.stringify(start));
+  }
+});
+
+test('arabic words are never cut in a narrow column', () => {
+  const narrow = roomOf(1_000, 3 / 32, 12);
+  for (const words of [SENTENCES.arabic!, 'ذهبت مع أصدقائي إلى السوق صباح اليوم واشترينا كتبا جديدة وبعض الفواكه. ']) {
+    assert.equal(dear(fill(words, 3_000), narrow), true);
+    assert.equal(drawn([new El('p', [fill(words, 3_000)])], narrow).count('WBR'), 0);
+  }
+  assert.ok(drawn([new El('p', [fill('ب', 3_000)])], narrow).count('WBR') > 100);
 });
 
 test('the canvas of the editor has the same breaks inside its text, without an element for each', () => {

@@ -68,6 +68,7 @@ const HOP_WIDE = 960;
 export const BLOCK_MOST = 250;
 export const ROW_MOST = 500;
 export const RARE_MOST = 400;
+const WHOLE_SHARE = 0.25;
 export const PAGE_MOST = 700;
 
 type Kind = 'plain' | 'worded' | 'lao' | 'other' | 'joined';
@@ -96,6 +97,7 @@ interface Letter {
   rare: number;
 }
 interface Run {
+  nth: number;
   letters: number;
   ems: number;
   boxes: number;
@@ -212,7 +214,7 @@ export function lineBreaks(): (next: Letter) => boolean {
   };
 }
 
-const emptyRun = (): Run => ({ letters: 0, ems: 0, boxes: 0, bare: 0, turns: 0, strangers: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
+const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, turns: 0, strangers: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
 const matters = (run: Run) => run.letters > (run.kind === 'plain' ? 8 : 1) || run.boxes > 2;
 
 export function weigh(html: string): Weight {
@@ -242,7 +244,7 @@ export function weigh(html: string): Weight {
   const rare = new Set<string>();
   const endRun = () => {
     if (matters(run)) runs.push(run);
-    if (run.letters > 0) run = emptyRun();
+    if (run.letters > 0) run = emptyRun(run.nth + 1);
     reader?.end();
   };
   const endLine = () => {
@@ -338,6 +340,12 @@ function runMs({ letters, ems, boxes, bare, turns, strangers, stacked, hops, sig
   const hopped = kind === 'plain' ? 0 : HOP_NS * hops * (wide / HOP_WIDE) ** 4;
   const webkit = kind === 'joined' || kind === 'lao' ? 2 * letters * fits ** 2 : kind === 'other' ? 100 * letters * fits : 0;
   return (Math.max(blink, webkit + hopped + TURN_NS * turns * letters * lines + STRANGER_NS * strangers * fits ** 1.5) + marks + SIGN_NS * signs ** 2 * lines + BOX_NS * boxes * lines) / 1e6;
+}
+
+export function heavyRuns({ runs }: Weight, { wide, share }: Room): ReadonlySet<number> {
+  let left = Math.min(BLOCK_MOST, ROW_MOST * share) * WHOLE_SHARE;
+  const costs = runs.map((run) => ({ nth: run.nth, ms: runMs(run, Math.max(8, wide)) })).toSorted((a, b) => a.ms - b.ms);
+  return new Set(costs.filter(({ ms }) => (left -= ms) < 0).map(({ nth }) => nth));
 }
 
 export const swapMs = (wide: number): number => SWAP_MS * (1 + 80 / (wide + 8));
