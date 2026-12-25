@@ -148,11 +148,11 @@ test('a text that switches is drawn as it is up to a length, and over the budget
     ["س1'", 1_650, 1_050, 1_150],
     ['\u202ea\u202c', 1_000, 1_350, 700],
     ['בا', 3_350, 1_350, 1_900],
-    ['א, a, ', 7_600, 7_600, 5_300],
-    ['ب, a, ', 7_600, 7_600, 5_300],
-    ['ب1 ', 5_300, 5_350, 3_700],
-    ['字־', 4_300, 4_350, 3_000],
-    ['กא ', 3_100, 3_100, 2_150]
+    ['א, a, ', 6_950, 6_950, 5_300],
+    ['ب, a, ', 6_950, 6_950, 5_300],
+    ['ب1 ', 4_900, 4_900, 3_700],
+    ['字־', 4_000, 4_000, 3_000],
+    ['กא ', 2_850, 2_850, 2_150]
   ] as const)
     [PHONE, DESK, roomOf(1_000, 1 / 4, 12)].forEach((room, i) => {
       const at = (letters: number) => tooDear(weigh(markdownToHtml(fill(unit, Math.round(letters)))), room);
@@ -175,6 +175,20 @@ test('glued lists with a space every 100 to 1,500 letters are drawn cheaply, and
   const pieces = cheapPieces(page, DESK);
   assert.equal(pieces.join(''), page);
   assert.ok(pieces.length > 10 && pieces.slice(0, -1).every((piece) => piece.endsWith(' ')));
+});
+
+test('one glued list with spaces is cut at its spaces, also on a page that has nothing else', () => {
+  const alone = { ...NO_LIMITS, calm: true };
+  for (const letters of [300, 500, 1_000])
+    for (const room of [roomOf(366, 1, 12, alone), roomOf(1_000, 1, 12, alone), QUARTER]) {
+      const text = fill(`${fill('tree=עץ,', letters)} `);
+      assert.equal(tooDear(weigh(markdownToHtml(text)), room), true);
+      const pieces = cheapPieces(text, room);
+      assert.equal(pieces.join(''), text);
+      assert.ok(pieces.length > 5 && pieces.slice(0, -1).every((piece) => piece.endsWith(' ')), `${letters} at ${room.wide}`);
+    }
+  for (const prose of ['השתמשנו ב-React ו-TypeScript עם ה-API של ה-Vercel בגרסה 5.2 ', 'שלום, hello, עולם, world, ', 'مرحبا، hello, بالعالم world. ٢٠٢٤ (١٢٣) ']) assert.equal(tooDear(weigh(markdownToHtml(fill(prose))), roomOf(1_000, 1, 12, alone)), false, prose);
+  for (const { names } of Object.values(TONGUES)) assert.equal(tooDear(weigh(markdownToHtml(items(200, (i) => `${names[i % 6]}=${ENGLISH[i % 5]}`))), roomOf(366, 1, 12, alone)), false);
 });
 
 test('a page of words with commas between two directions is drawn in parts', () => {

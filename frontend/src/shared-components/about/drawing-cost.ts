@@ -74,6 +74,7 @@ const APART_NS = 30;
 export const BLOCK_MOST = 250;
 export const ROW_MOST = 500;
 export const RARE_MOST = 400;
+export const REACH_MOST = 200;
 const WHOLE_SHARE = 0.25;
 export const PAGE_MOST = 700;
 
@@ -430,7 +431,11 @@ function runMs({ letters, ems, boxes, bare, turns, strangers, stacked, hops, sig
 
 const mostOf = ({ share }: Room): number => Math.min(BLOCK_MOST, ROW_MOST * share);
 
-export const onlyReaches = (weight: Weight, room: Room): boolean => ownMs(weight, room.wide) <= mostOf(room) && costOf(weight, room.wide) > mostOf(room);
+export function onlyReaches(weight: Weight, room: Room): boolean {
+  const own = ownMs(weight, room.wide);
+  const most = mostOf(room);
+  return weight.reach > REACH_MOST ? room.calm || own <= most : own <= most && own + weight.reach > most;
+}
 
 export function heavyRuns(weight: Weight, room: Room): ReadonlySet<number> {
   if (onlyReaches(weight, room)) return new Set();
@@ -539,5 +544,5 @@ export function tooMuch(costs: readonly number[]): number[] {
 export const calm = (costs: readonly number[]): boolean => costs.reduce((sum, cost) => sum + cost, 0) <= PAGE_MOST;
 
 export function tooDear(weight: Weight, room: Room): boolean {
-  return weight.parts > room.parts || rareOf([weight]) > room.rare || (!room.calm && costOf(weight, room.wide) > mostOf(room));
+  return weight.parts > room.parts || rareOf([weight]) > room.rare || weight.reach > REACH_MOST || (!room.calm && costOf(weight, room.wide) > mostOf(room));
 }
