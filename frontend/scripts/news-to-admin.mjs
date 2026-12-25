@@ -1,0 +1,21 @@
+import { cpSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const SHARED = [
+  'app/home/news-text.tsx',
+  'infra/markdown.ts',
+  'shared-components/about/HtmlView.tsx',
+  'shared-components/about/directions.ts',
+  'shared-components/about/long-words.ts'
+];
+
+export const here = (file) => fileURLToPath(new URL(`../src/${file}`, import.meta.url));
+export const there = (file) => fileURLToPath(new URL(`../../admin/web/src/site/${file}`, import.meta.url));
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  for (const file of SHARED) {
+    mkdirSync(dirname(there(file)), { recursive: true });
+    cpSync(here(file), there(file));
+  }
+}

@@ -1,0 +1,109 @@
+import { type ReactNode, useMemo } from 'react';
+
+import { httpUrl, sitePath, textSize } from '@/infra/markdown';
+import { ExternalLink } from '@/shared-components/ExternalLink';
+import { SiteLink } from '@/shared-components/SiteLink';
+import { cn } from '@/utils/cn';
+
+import { untangle } from './directions';
+import { CUT, textRuns } from './long-words';
+
+export const FROM = 'posted on this profile.';
+
+export const SIZED =
+  '[&_[data-size="xs"]]:text-[length:0.75em] [&_[data-size="sm"]]:text-[length:0.875em] [&_[data-size="lg"]]:text-[length:min(1.25em,8rem)] [&_[data-size="xl"]]:text-[length:min(1.5em,8rem)] [&_[data-size="2xl"]]:text-[length:min(2em,8rem)] [&:not([contenteditable])_[data-size]_[data-size]_[data-size]_[data-size]]:contents';
+
+export const TYPED = '[&_[data-typed]]:[unicode-bidi:isolate-override]';
+
+const TAGS: Record<string, string> = {
+  p: '',
+  h2: 'text-base font-bold text-textPrimary',
+  h3: 'text-sm font-bold text-textPrimary',
+  ul: 'list-disc pl-5',
+  ol: 'list-decimal pl-5',
+  li: '',
+  blockquote: 'border-l-2 border-primaryStroke pl-3 text-textSecondary',
+  strong: 'font-bold text-textPrimary',
+  b: 'font-bold text-textPrimary',
+  em: 'italic',
+  i: 'italic',
+  u: 'underline underline-offset-2',
+  s: 'line-through',
+  code: 'rounded-control bg-backgroundTertiary px-1 py-0.5 font-code text-[0.875em] text-textPrimary'
+};
+
+const LINK = 'text-primaryBlue underline-offset-2 hover:underline';
+
+interface Look {
+  plain: boolean;
+  site: boolean;
+  from: string;
+}
+
+function render(node: Node, key: string, look: Look): ReactNode {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return textRuns(node.textContent ?? '').map((run, i) =>
+      typeof run === 'string' ? (
+        run
+      ) : (
+        <span key={`${key}.${i}`} data-cut="">
+          {run}
+        </span>
+      )
+    );
+  }
+  if (!(node instanceof Element)) return null;
+  const tag = node.tagName.toLowerCase();
+  const kids = Array.from(node.childNodes, (child, i) => render(child, `${key}.${i}`, look));
+  if (tag === 'br') return <br key={key} />;
+  if (tag === 'a') {
+    const raw = node.getAttribute('href') ?? '';
+    const path = look.site ? sitePath(raw) : null;
+    const href = path ?? httpUrl(raw);
+    if (!href) return <span key={key}>{kids}</span>;
+    if (look.plain)
+      return (
+        <span data-link key={key} className="text-primaryBlue">
+          {kids}
+        </span>
+      );
+    if (path)
+      return (
+        <SiteLink data-link key={key} href={path} className={LINK}>
+          {kids}
+        </SiteLink>
+      );
+    return (
+      <ExternalLink data-link key={key} href={href} from={look.from} className={LINK}>
+        {kids}
+      </ExternalLink>
+    );
+  }
+  const size = tag === 'span' ? textSize(node.getAttribute('data-size')) : null;
+  if (size)
+    return (
+      <span key={key} data-size={size}>
+        {kids}
+      </span>
+    );
+  const cls = TAGS[tag];
+  if (cls === undefined) return <span key={key}>{kids}</span>;
+  const Tag = tag as 'p';
+  return (
+    <Tag key={key} data-typed={node.hasAttribute('data-typed') ? '' : undefined} className={cls || undefined}>
+      {kids}
+    </Tag>
+  );
+}
+
+export function HtmlView({ html, className, plain = false, site = false, from = FROM }: { html: string; className?: string } & Partial<Look>) {
+  const nodes = useMemo(() => {
+    if (!html) return [];
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    untangle(doc.body);
+    return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), { plain, site, from }));
+  }, [html, plain, site, from]);
+  return (
+    <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, TYPED, CUT, className)}>{nodes}</div>
+  );
+}
