@@ -912,7 +912,10 @@ test('another account never reads or sends a kept edit, and it is cleared', asyn
 
 test('logging out clears the kept edit and nothing writes it again', async () => {
   const { tab, e } = await failedEdit('a', 'secret');
+  save = 'fail';
   await tab.auth.logout();
+  save = 'ok';
+  calls = [];
   assert.deepEqual(keptIds(), []);
   e.set(false, 'a', 'secret', 'more');
   await tab.hide();
@@ -1127,6 +1130,7 @@ test('a log out whose answer was never heard ends the copy, also when an older p
   ] as const) {
     disk.clear();
     const { tab } = await failedEdit('a', 'mine');
+    save = 'fail';
     const real = globalThis.fetch;
     globalThis.fetch = (async (url: string, init?: RequestInit) => (url === '/api/logout' ? new Promise(() => undefined) : real(url, init))) as typeof fetch;
     void tab.auth.logout();
@@ -1352,10 +1356,27 @@ test('a login that ended by itself keeps the edit for the same account only', as
 
 type Tab = Awaited<ReturnType<typeof openTab>>;
 
+async function logOut(tab: Tab) {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const done = tab.auth.logout();
+    await settle();
+    mock.timers.tick(5_000);
+    await settle();
+    return await done;
+  } finally {
+    mock.timers.reset();
+  }
+}
+
 const loginEnds: Record<string, (tab: Tab) => Promise<void>> = {
   'was asked about again': async (tab) => void tab.auth.askWhoAfresh(),
   'ended by itself': async (tab) => tab.auth.forgetMe(),
-  'was ended by a pressed log out': async (tab) => void (await tab.auth.logout())
+  'was ended by a pressed log out': async (tab) => {
+    save = 'fail';
+    await logOut(tab);
+    save = 'ok';
+  }
 };
 
 async function leftBehind(end: (tab: Tab) => Promise<void>) {
@@ -1575,6 +1596,7 @@ test('a press during a save also saves what was typed since', async () => {
 
 test('a pressed log out whose answer was never heard still clears the edit', async () => {
   const { tab } = await failedEdit('a', 'secret');
+  save = 'fail';
   const real = globalThis.fetch;
   globalThis.fetch = ((url: string, init?: RequestInit) => {
     if (url !== '/api/logout') return real(url, init);
@@ -1604,6 +1626,7 @@ test('a log out that did not go through keeps the edit and forgets the press', a
 
 test('an edit kept after an unanswered log out stays when the login ends by itself', async () => {
   const { tab } = await failedEdit('a', 'before');
+  save = 'fail';
   const { base, sent, whole, prints, cols } = keptText();
   const { by, blocks } = keptText();
   disk.set('about-kept:id-ann:ann', JSON.stringify({ by, blocks, cols, base: 'x', sent: [], pubs: [] }));
@@ -1624,6 +1647,7 @@ test('an edit kept after an unanswered log out stays when the login ends by itse
 test('a copy another tab put back after an unanswered log out clears too', async () => {
   const { tab } = await failedEdit('a', 'secret');
   const other = await openTab();
+  save = 'fail';
   const real = globalThis.fetch;
   globalThis.fetch = ((url: string, init?: RequestInit) => (url === '/api/logout' ? new Promise(() => undefined) : real(url, init))) as typeof fetch;
   void tab.auth.logout();
@@ -2909,7 +2933,7 @@ test('a save never names more versions than the api takes', async () => {
 test('a refused publish is not sent again once the login ended', async () => {
   const { tab, answer } = await editedWhilePublishing();
   await tab.hide();
-  await tab.auth.logout();
+  await logOut(tab);
   cookie = ANN;
   await tab.auth.reloadMe();
   calls = [];
@@ -2968,7 +2992,7 @@ test('an edit waiting for publish is not sent once somebody else is signed in', 
     live = doc('a');
     draft = null;
     const { tab, answer } = await editedWhilePublishing();
-    await tab.auth.logout();
+    await logOut(tab);
     if (next) {
       cookie = next;
       await tab.auth.reloadMe();
@@ -3191,7 +3215,7 @@ for (const how of ['another account logs in', 'a pressed log out', 'the second r
       cookie = BOB;
       await tab.auth.login('bob', 'password');
     }
-    if (how === 'a pressed log out') await tab.auth.logout();
+    if (how === 'a pressed log out') await logOut(tab);
     await settle();
     held = null;
     if (how === 'the second read fails') {
@@ -5009,7 +5033,7 @@ test('a publish pressed during the look at a refused save is not sent once anoth
     await answer();
     const pressed = pressPublish(e.desk);
     await settle();
-    if (who === BOB) await tab.auth.logout();
+    if (who === BOB) await logOut(tab);
     cookie = who;
     await tab.auth.reloadMe();
     await settle();
