@@ -787,12 +787,16 @@ export class AboutDesk {
     if (again && !this.dirty && !this.sending) void this.put(true, false, true);
     let run: Promise<boolean>;
     let saved: boolean;
+    let waited: boolean;
     do {
       const later = this.pressedScreen() !== null;
-      if (later ? !lines.has(this.name) : this.dirty) void this.put(true, false, false, !later && isAfter(this.edited, press) ? this.edited : press);
+      const line = later ? lines.get(this.name) : undefined;
+      if (later ? !line : this.dirty) void this.put(true, false, false, !later && isAfter(this.edited, press) ? this.edited : press);
       run = this.last;
-      saved = await run;
-    } while (run !== this.last || (this.pressedScreen() ? saved && !this.onPress?.saved : this.dirty));
+      waited = line !== undefined && line !== run;
+      if (waited) await line;
+      saved = (await run) || (waited && this.onPress?.saved === true);
+    } while (run !== this.last || (this.pressedScreen() ? (saved || waited) && !this.onPress?.saved : this.dirty));
     return saved;
   }
 

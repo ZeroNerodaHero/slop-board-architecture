@@ -1788,6 +1788,93 @@ test('an editor left and opened again during a slow publish keeps what was typed
   assert.deepEqual([idsOf(live), shows((await (await openTab()).edit()).desk)], [['a', 'b'], ['a', 'b', 'typed']]);
 });
 
+const neverSpins = (desk: object) => {
+  const at = desk as { pressedScreen: () => unknown };
+  const look = at.pressedScreen;
+  let looks = 0;
+  at.pressedScreen = () => {
+    looks += 1;
+    if (looks > 500) throw new Error('the press never lets the page breathe');
+    return look.call(desk);
+  };
+};
+
+for (const stuck of ['lands', 'is cut', 'fails'] as const)
+  test(`a press with more typed after it waits for a stuck save and then publishes its page, the stuck save ${stuck}`, async () => {
+    const tab = await openTab();
+    const e = await tab.edit();
+    const line: (() => void)[] = [];
+    held = line;
+    e.set(true, 'a', 'b');
+    await wait(5);
+    e.set(false, 'a', 'b', 'c');
+    if (stuck !== 'lands') save = stuck === 'fails' ? 'fail' : 'cut';
+    await tab.hide();
+    save = 'ok';
+    assert.equal(line.length, 2);
+    held = null;
+    line[0]!();
+    await settle();
+    assert.deepEqual([idsOf(draft), e.desk.sending], [['a', 'b', 'c'], false]);
+    neverSpins(e.desk);
+    e.desk.finish(true);
+    e.set(false, 'a', 'b', 'c', 'typed');
+    let ended = false;
+    const saved = e.desk.flush(true).finally(() => (ended = true));
+    await wait(5);
+    await settle();
+    assert.equal(ended, false);
+    line[1]!();
+    assert.equal(await saved, true);
+    await e.desk.goLive(apiPublish);
+    assert.deepEqual(idsOf(live), ['a', 'b', 'c']);
+    e.close();
+    await settle();
+    assert.deepEqual([idsOf(live), idsOf(draft), keptIds().length], [['a', 'b', 'c'], ['a', 'b', 'c', 'typed'], 0]);
+    assert.equal(calls.filter((c) => c.url.endsWith('/publish')).length, 1);
+  });
+
+test('on a simulated clock a press during a slow publish of an editor left before waits for it and then publishes its page', async (t) => {
+  const tab = await openTab();
+  const first = await tab.edit();
+  first.set(true, 'a', 'b');
+  await wait(5);
+  await settle();
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const pass = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await settle();
+  };
+  first.desk.finish(true);
+  assert.equal(await first.desk.flush(true), true);
+  stalled = [];
+  const line = stalled;
+  const slow = first.desk.goLive(apiPublish);
+  await settle();
+  assert.equal(line.length, 1);
+  first.close();
+  await settle();
+  const opening = tab.edit();
+  await pass(4000);
+  const again = await opening;
+  neverSpins(again.desk);
+  again.desk.finish(true);
+  again.set(false, 'a', 'b', 'typed');
+  let ended = false;
+  const saved = again.desk.flush(true).finally(() => (ended = true));
+  await pass(700);
+  await pass(14_000);
+  assert.equal(ended, false);
+  stalled = null;
+  line.splice(0).forEach((go) => go());
+  await slow;
+  assert.equal(await saved, true);
+  await again.desk.goLive(apiPublish);
+  again.close();
+  await pass(5000);
+  assert.deepEqual([idsOf(live), idsOf(draft)], [['a', 'b'], ['a', 'b', 'typed']]);
+});
+
 test('what was typed after the press is not sent under another login', async () => {
   const { e } = await pressedThenTyped();
   cookie = OTHER_ANN;

@@ -411,6 +411,50 @@ const doneThenPreset = async ({ api, open, context }) => {
   same([(await seen(page)).text, await page.locator('#about-done').innerText()], ['preset', 'publish'], 'the editor stays on the preset');
 };
 
+const answers = (page) => Promise.race([page.evaluate(() => true), wait(6000).then(() => false)]);
+
+const showAs = (page, state) =>
+  page.evaluate((to) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => to });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+
+const stuckThenPublish = async ({ api, open }) => {
+  api.picture = true;
+  const page = await open();
+  const hold = (what) => {
+    let answer;
+    api[what] = new Promise((done) => (answer = done));
+    return answer;
+  };
+  const first = hold('held');
+  await type(page, ' one');
+  await until(() => api.sent.length === 1, 'the first save on its way');
+  const stuck = hold('held');
+  await type(page, ' two');
+  await showAs(page, 'hidden');
+  await until(() => api.sent.length === 2, 'the save of the hidden page on its way');
+  await showAs(page, 'visible');
+  api.held = null;
+  first();
+  await until(() => api.sent.length === 3, 'the next save');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  const uploaded = hold('upload');
+  await dropPicture(page);
+  await until(() => api.uploads === 1, 'the upload on its way');
+  await page.locator('#about-done').click();
+  await type(page, ' three');
+  uploaded();
+  await wait(800);
+  same([await answers(page), api.published], [true, []], 'the page answers while a save is stuck, published');
+  stuck();
+  await page.locator('#about-undo').waitFor({ state: 'detached' });
+  await until(() => api.md === 'start one two three', 'the later words saved');
+  await wait(300);
+  same([api.published, api.live], [['start one two'], 'start one two'], 'published and public');
+};
+
 const asleep = (theirs) => async ({ api, context, open }) => {
   await context.addInitScript(() => {
     const day = Date.now.bind(Date);
@@ -456,6 +500,7 @@ const asleep = (theirs) => async ({ api, context, open }) => {
 
 const CASES = {
   'a press on done never publishes a preset loaded while a picture uploads': doneThenPreset,
+  'a press on publish with a picture uploading and a save stuck never hangs the page': stuckThenPublish,
   'after a sleep the words saved last in another tab stay': asleep(false),
   'after a sleep a text another device saved past waits for a press': asleep(true),
   'the last words are saved before a log out': leaves(false),
