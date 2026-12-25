@@ -641,6 +641,10 @@ function rowAim(el: HTMLElement, id: string): { off: number; gap: number; seen: 
   return { off, gap: Math.min(most, most - el.scrollTop - off), seen: shown >= Math.min(at.bottom - at.top, box.bottom - box.top) * MOSTLY };
 }
 
+function heldAway(el: HTMLElement | null): boolean {
+  return !!el && pressing(el) && el.scrollHeight - el.scrollTop - el.clientHeight > FOLLOW_PX;
+}
+
 function offCentre(el: HTMLElement, id: string): number {
   const item = el.querySelector(`[data-id="${CSS.escape(id)}"]`)?.closest('[data-index]');
   if (!item) return 0;
@@ -971,6 +975,9 @@ const ChatLog = memo(function ChatLog({
       let calm = 0;
       let rested = start;
       let was: number | null = null;
+      let tall = 0;
+      let firm = 0;
+      let firstSeen = 0;
       hand.current = false;
       const look = () => {
         const el = scroller.current;
@@ -983,7 +990,11 @@ const ChatLog = memo(function ChatLog({
         calm = still ? calm + 1 : 0;
         if (!still) rested = now;
         was = row ? row.off : null;
-        if (!found && (row || late || hand.current || !el)) {
+        firm = el?.scrollHeight === tall ? firm + 1 : 0;
+        tall = el?.scrollHeight ?? 0;
+        if (row) firstSeen ||= now;
+        const growing = (held || hand.current) && firm < CALM_FRAMES && now - (firstSeen || start) < AIM_MS;
+        if (!found && !growing && (row || late || hand.current || !el)) {
           found = true;
           const near = !el || (row && !hand.current ? row.gap : el.scrollHeight - el.scrollTop - el.clientHeight) <= FOLLOW_PX;
           landing.current = 0;
@@ -1014,7 +1025,7 @@ const ChatLog = memo(function ChatLog({
         }
         if (!el || (found && hand.current) || (row?.seen ? late || calm >= CALM_FRAMES : now - start >= CHASE_MS)) {
           stopLanding();
-          if (cameDown.current) reachEnd();
+          if (cameDown.current && !heldAway(el)) reachEnd();
           else noteSpot();
           return;
         }
@@ -1235,7 +1246,7 @@ const ChatLog = memo(function ChatLog({
       atBottomStateChange={(atBottom) => {
         cameDown.current = atBottom;
         if (!atBottom) repin();
-        else if (!landing.current) reachEnd();
+        else if (!landing.current && !heldAway(scroller.current)) reachEnd();
       }}
       totalListHeightChanged={repin}
       startReached={loadOlder}

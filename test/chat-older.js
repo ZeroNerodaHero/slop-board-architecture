@@ -8,6 +8,7 @@ const WHEEL_PULL_LINES = 3;
 const PICTURE_MS = 250;
 const HASTY_MS = [150, 5];
 const HELD_MS = 70;
+const SLOWED = 6;
 const TICK_LOST = process.env.WEBKIT ? 24 : 16;
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false };
 const ROOM = { name: NAME, badge: 'old', color: '#f2cc60', about: '', members: 1, mine: false, owner: false, icon: null, banner: null, perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true, can_delete: false }, { name: 'small', about: '', home: false, can_delete: false }], roster: [], roster_next: null };
@@ -816,6 +817,34 @@ const DRAG = {
   }
 };
 
+const SLOW_DRAG = {
+  'a finger dragged while a slow jump lands is not pulled to the end': async ({ context, page }) => {
+    const box = await page.locator('#chat-lines').boundingBox();
+    const x = box.x + box.width / 2;
+    let y = box.y + 10;
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: SLOWED });
+    const touch = (type) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    await touch('touchStart');
+    for (let turn = 0; turn < 8; turn++) {
+      y += 5;
+      await touch('touchMove');
+    }
+    await tell(page, [{ jump: lineOf(200).id }]);
+    for (let turn = 0; turn < 12; turn++) {
+      y += (box.y + box.height - 10 - y) / (12 - turn);
+      await touch('touchMove');
+      await page.waitForTimeout(90);
+    }
+    await page.waitForTimeout(1400);
+    const { top, height, client } = await look(page);
+    await touch('touchEnd');
+    const left = Math.round(height - top - client);
+    expect(left > 100, `it is ${left}px from the last line`);
+    return `${left}px from the last line`;
+  }
+};
+
 const SHORT_QUOTES = {
   'a jump in a channel too short to scroll keeps it going': async ({ page }) => {
     await tell(page, [{ lines: [quoting(5, 0)] }]);
@@ -913,6 +942,7 @@ const SHORT = {
     [HASTY, 812, true],
     [AWAY, 812],
     [DRAG, 262],
+    [SLOW_DRAG, 312],
     [FROZEN, 262],
     [SHORT_QUOTES, 5]
   ])
@@ -921,10 +951,11 @@ const SHORT = {
         ['blocks', false],
         ['bubbles', true],
         ['log', false],
-        ['blocks', true]
+        ['blocks', true],
+        ...(cases === SLOW_DRAG ? [['log', true]] : [])
       ]) {
         const title = `${view} ${mobile ? 'phone' : 'desktop'}: ${name}`;
-        if ((process.env.WEBKIT && mobile) || (cases === DRAG && !mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
+        if ((process.env.WEBKIT && mobile) || ((cases === DRAG || cases === SLOW_DRAG) && !mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         runs.push(() =>
           step(title, async () => {
             const opened = await open(browser, view, mobile, count, hasty);
