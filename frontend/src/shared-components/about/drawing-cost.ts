@@ -69,6 +69,7 @@ const SIGN_NS = 0.22;
 const STRANGER_NS = 16_000;
 const STRANGER_WIDE = 1.5;
 const JOINT_NS = 5_000;
+const JOINT_LEAST = 3;
 const STRANGER_MS = 0.06;
 const FONTLESS_TIMES = 4;
 const STACK_NS = 90;
@@ -129,6 +130,7 @@ interface Run {
   strangers: number;
   broad: number;
   joints: number;
+  parted: number;
   stacked: number;
   hops: number;
   signs: number;
@@ -307,7 +309,7 @@ export function lineBreaks(): (next: Letter) => boolean {
   };
 }
 
-const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, turns: 0, strangers: 0, broad: 0, joints: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
+const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, turns: 0, strangers: 0, broad: 0, joints: 0, parted: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
 const matters = (run: Run) => run.letters > (run.kind === 'plain' ? 8 : 1) || run.boxes > 2;
 
 export function weigh(html: string): Weight {
@@ -418,7 +420,7 @@ export function weigh(html: string): Weight {
       run.letters += c === DOUBLE ? 2 : 1;
       if (letter.joins && base.kind !== 'plain' && !base.tile && !base.picture && JOINT.test(c)) {
         run.joints += 1;
-        run.broad += size;
+        run.parted += size;
       }
       if (letter.mark) {
         if (looseMark(c, letter, base.home, before, stack)) run.stacked += 1;
@@ -452,12 +454,14 @@ export function weigh(html: string): Weight {
   return { runs, chains, rows, odd, swaps, parts, directions, reach, signs, dots, strangers, rare };
 }
 
-function runMs({ letters, ems, boxes, bare, turns, strangers, broad, joints, stacked, hops, signs, kind }: Run, wide: number): number {
+function runMs({ letters, ems, boxes, bare, turns, strangers, broad, joints, parted, stacked, hops, signs, kind }: Run, wide: number): number {
   const lines = Math.min(letters, (ems * FONT) / wide);
   const drawn = kind === 'joined' ? Math.min(letters, lines * JOINED_WIDER) : lines;
   const loose = stacked > STACK_LEAST ? 3 * stacked : 0;
   const marks = STACK_NS * Math.min(letters, loose) * letters + (kind === 'other' && lines <= 1 ? letters ** 2 * 5 : 0);
-  const foreign = ((ems + broad) * FONT) / wide > 1 ? ((STRANGER_NS * strangers + JOINT_NS * joints) * letters) / Math.max(1, lines) : 0;
+  const glued = joints > JOINT_LEAST;
+  const spread = ems + broad + (glued ? parted : 0);
+  const foreign = (spread * FONT) / wide > 1 ? ((STRANGER_NS * strangers + (glued ? JOINT_NS * joints : 0)) * letters) / Math.max(1, lines) : 0;
   if (lines <= 1) return (marks + foreign) / 1e6;
   const fits = letters / lines;
   const blink = LINE_NS[kind] * drawn + (LETTER_NS[kind] + (BARE_NS * bare) / letters) * letters * drawn;

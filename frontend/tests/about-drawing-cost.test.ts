@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import type { Room } from '../src/shared-components/about/drawing-cost.ts';
 
 const { markdownToHtml } = await import('../src/infra/about-blocks.ts');
-const { BLOCK_MOST, costOf, PAGE_MOST, limitsOf, NO_LIMITS, PARTS_MOST, plainWeight, RARE_MOST, roomOf, shareOut, tooDear, tooMuch, weigh, weightOf } =
+const { BLOCK_MOST, costOf, heavyRuns, PAGE_MOST, limitsOf, NO_LIMITS, PARTS_MOST, plainWeight, RARE_MOST, roomOf, shareOut, tooDear, tooMuch, weigh, weightOf } =
   await import('../src/shared-components/about/drawing-cost.ts');
 const { cheapPieces, clustersOf, drawCheaply, ELLIPSIS, TEXT_BREAK } = await import('../src/shared-components/about/cheap-drawing.ts');
 
@@ -164,6 +164,7 @@ test('a variation sign or an accent on a letter whose font lacks it counts like 
 test('a sign that joins costs what safari takes beside arabic, indian, thai and mongolian letters, in words it does not', () => {
   for (const [unit, gap] of [
     ['ب\u00a0', '字'],
+    ['ب\u00a0', ' '],
     ['ب\u200c', ' '],
     ['ب\u202f', ' '],
     ['क\u00a0', ' '],
@@ -177,6 +178,37 @@ test('a sign that joins costs what safari takes beside arabic, indian, thai and 
   for (const words of ['من امروز به مدرسه می\u200cروم و کتاب می\u200cخوانم. ', 'क्\u200cष नमस्ते\u00a0दुनिया ', 'ᠮᠣᠩᠭᠣᠯ\u202fᠤᠨ ᠬᠡᠯᠡ ', 'ක්\u200dෂ ශ්\u200dරී ', '👨\u200d👩\u200d👧'])
     assert.ok(cost(fill(words), DESK.wide) < 25 && !dear(fill(words), QUARTER), words);
   assert.ok(cost(fill('a\u200c'.repeat(100) + ' '), DESK.wide) < 25);
+  for (const unit of ['a\u200c', 'a\u00a0', '👨\u200d👩\u200d👧', 'ක්\u200dෂ']) assert.ok(weigh(fill(unit.repeat(100) + ' ')).runs.every((run) => run.joints === 0), unit);
+});
+
+test('ordinary words with a joining sign break where they would without its charge, at every width', () => {
+  const words: Record<string, string> = {
+    persian: 'من امروز به مدرسه می\u200cروم و کتاب می\u200cخوانم. ',
+    hindi: 'क्\u200cष नमस्ते\u00a0दुनिया ',
+    mongolian: 'ᠮᠣᠩᠭᠣᠯ\u202fᠤᠨ ᠬᠡᠯᠡ ',
+    urdu: 'میں آج اپنے دوستوں کے ساتھ خوب\u200cصورت باغ میں گیا۔ ',
+    compound: 'او کتاب\u200cخانه\u200cهای\u200cمان را ندید. ',
+    french: 'Voici la question\u00a0: tu viens demain\u00a0? ',
+    prices: 'Pommes 3\u00a0kg, lait 2\u00a0l, farine 500\u00a0g, '
+  };
+  const eighth = roomOf(1_000, 1 / 8, 12);
+  const sixteenth = roomOf(1_000, 1 / 16, 12);
+  assert.equal(sixteenth.wide, 24);
+  for (const [name, unit] of Object.entries(words)) {
+    const weight = weigh(markdownToHtml(fill(unit)));
+    const free = { ...weight, runs: weight.runs.map((run) => ({ ...run, joints: 0, parted: 0 })) };
+    for (const room of [DESK, PHONE, QUARTER, eighth]) {
+      assert.equal(tooDear(weight, room), false, `${name} at ${room.wide}`);
+      assert.equal(cheapPieces(fill(unit), room).length, 1, `${name} at ${room.wide}`);
+    }
+    for (const room of [DESK, PHONE, QUARTER, eighth, sixteenth, roomOf(1_000, 1 / 16, 0), COLUMN]) {
+      assert.equal(costOf(weight, room.wide), costOf(free, room.wide), `${name} at ${room.wide}`);
+      assert.deepEqual(heavyRuns(weight, room), heavyRuns(free, room), `${name} at ${room.wide}`);
+    }
+    if (name === 'french' || name === 'prices') assert.ok(weight.runs.every((run) => run.joints === 0) && !tooDear(weight, sixteenth), name);
+  }
+  const stretches = (name: string) => heavyRuns(weigh(markdownToHtml(fill(words[name]!))), sixteenth).size;
+  assert.deepEqual([stretches('persian'), stretches('hindi'), stretches('urdu')], [92, 517, 205]);
 });
 
 test('a text of marks that no font has ends in an ellipsis', () => {
