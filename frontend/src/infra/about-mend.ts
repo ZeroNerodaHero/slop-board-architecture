@@ -3,7 +3,7 @@ import { httpUrl, markFinder, MD_MAX } from './markdown.ts';
 
 const SIZE_OPEN = /^\{(?:xs|sm|lg|xl|2xl)\|/;
 const KEPT_SIZE_OPEN = /(?<!\\)\\(?=\{(?:xs|sm|lg|xl|2xl)\|)/g;
-const LINK = /^\[([\s\S]*)\]\(([^()\s]+)\)$/;
+const LINK = /^\[([\s\S]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)$/;
 const TWICE_LINKED = /^([^[]*\]\()\[([^\]\s]+)\]\(\2\)\)/;
 const LETTER = /[\p{N}\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]/u;
 const MARKS: Record<string, string> = { '<strong>': '**', '<em>': '*', '<s>': '~~', '<u>': '__' };
