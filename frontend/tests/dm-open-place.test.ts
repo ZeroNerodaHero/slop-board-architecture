@@ -80,6 +80,7 @@ class FakeElement {
   addEventListener = (type: string, run: (e: unknown) => void) => void (this.heard[type] = run)
   removeEventListener = nothing
   focus = nothing
+  blur = nothing
   closest = () => null
   matches = () => false
   contains = () => false
@@ -94,7 +95,7 @@ class FakeElement {
   all(): FakeElement[] {
     return this.children.flatMap((child) => (child instanceof FakeElement ? [child, ...child.all()] : []))
   }
-  querySelectorAll = () => []
+  querySelectorAll = (what?: string) => (what === '[data-id]' ? this.all().filter((node) => node.attributes['data-id']) : [])
   querySelector = (what: string) => {
     const id = /^\[data-id="(\d+)"\]$/.exec(what)?.[1]
     return (id && this.all().find((node) => node.attributes['data-id'] === id)) || null
@@ -106,7 +107,8 @@ class FakeElement {
   getBoundingClientRect = () => {
     const log = this.row?.parentElement
     const top = log ? log.children.indexOf(this.row!) * ROW - log.scrollTop : 0
-    return { top, bottom: top + this.offsetHeight, left: 0, width: 0, height: this.offsetHeight }
+    const height = this.props?.id === LOG ? VIEW : this.offsetHeight
+    return { top, bottom: top + height, left: 0, width: 0, height }
   }
 }
 
@@ -114,7 +116,7 @@ const LOG = 'friend-chat-log'
 const page: Record<string, unknown> = { nodeType: 9, nodeName: '#document', addEventListener: nothing, removeEventListener: nothing, activeElement: null }
 page.createElement = (name: string) => new FakeElement(name)
 page.createElementNS = (_: string, name: string) => new FakeElement(name)
-page.createTextNode = () => ({ nodeType: 3, ownerDocument: page })
+page.createTextNode = (nodeValue: string) => ({ nodeType: 3, nodeValue, ownerDocument: page })
 const watcher = class {
   observe = nothing
   unobserve = nothing
@@ -147,6 +149,8 @@ class Sizes {
 Object.assign(globalThis, {
   window: globalThis,
   innerWidth: 1280,
+  CSS: { escape: String },
+  getComputedStyle: () => ({ rowGap: '0px' }),
   requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
   cancelAnimationFrame: (id: number) => clearTimeout(id),
   innerHeight: 800,
@@ -178,11 +182,15 @@ let lateOlder: Promise<void> | null = null
 let slowSend: Promise<void> | null = null
 globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
   const url = new URL(String(input), 'http://localhost')
-  const peer = /^\/api\/dm\/(\w+)$/.exec(url.pathname)?.[1]
+  const [, peer, after] = /^\/api\/dm\/(\w+)(\/after)?$/.exec(url.pathname) ?? []
   if (!peer) return Response.json({})
   if (init.method === 'POST') {
     await slowSend
     return Response.json(raw(NEWEST + 50, peer, 'ann'), { status: 201 })
+  }
+  if (after) {
+    const id = Number(url.searchParams.get('id'))
+    return Response.json({ lines: Array.from({ length: Math.min(PAGE, NEWEST - id) }, (_, i) => raw(id + 1 + i, peer)) })
   }
   const before = Number(url.searchParams.get('before') ?? NEWEST + 1)
   if (before <= NEWEST) await lateOlder
@@ -199,6 +207,7 @@ const { FriendChat } = await import('../src/shared-components/FriendChat.tsx')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { append, closeAllDms, dmsAtom, dmThreadsAtom, hideDms, lineOf, openDm, openDmLine, pickDm, selectDm, showDms } = await import('../src/infra/atoms/dm-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
+const { shieldStateAtom } = await import('../src/infra/atoms/shield-state.ts')
 const { store } = await import('../src/infra/store.ts')
 
 const until = async (done: () => boolean) => {
@@ -208,7 +217,7 @@ const until = async (done: () => boolean) => {
 }
 
 interface Composer {
-  field: (slot: object) => { props: { onChange: (e: unknown) => void } }
+  field: (slot: object) => { props: { ref: { current: unknown }; onChange: (e: unknown) => void } }
 }
 
 const host = new FakeElement('div')
@@ -258,10 +267,11 @@ async function older() {
   lateOlder = new Promise((done) => (go = done))
   scrollTo(20)
   await new Promise((next) => setTimeout(next, 20))
-  return async () => {
+  return async (left = false) => {
     lateOlder = null
     go()
-    await until(() => held('bob') === PAGE * 2)
+    await new Promise((next) => setTimeout(next, 30))
+    await until(() => held('bob') === (left ? PAGE : PAGE * 2))
   }
 }
 
@@ -289,8 +299,8 @@ test('older lines on their way for one friend leave the next friend at the newes
   act(() => selectDm('cat'))
   await until(() => held('cat') === PAGE)
   atNewest('the next friend')
-  await land()
-  atNewest('the next friend, once the older lines are in')
+  await land(true)
+  atNewest('the next friend, once the older lines were due')
   act(() => selectDm('bob'))
   atNewest('back with the first friend')
 })
@@ -300,11 +310,11 @@ test('older lines on their way when the chat is hidden leave it at the newest li
     await reading()
     const land = await older()
     act(hideDms)
-    if (landsHidden) await land()
+    if (landsHidden) await land(true)
     act(showDms)
     atNewest('opened again')
-    if (!landsHidden) await land()
-    atNewest('with the older lines in')
+    if (!landsHidden) await land(true)
+    atNewest('once the older lines were due')
   }
 })
 
@@ -446,4 +456,54 @@ test('older lines on their way keep the place across the phone width', async () 
   assert.equal(firstShown(), line)
   await toDesktop()
   assert.equal(log().scrollTop, 20 + PAGE * ROW)
+})
+
+test('the message box lets go of the focus before its window goes, and keeps it for the next friend', async () => {
+  const composer = () => (globalThis as unknown as { composer: Composer }).composer
+  const ways: [string, () => void, boolean][] = [
+    ['the window closes', hideDms, true],
+    ['back to the list', pickDm, true],
+    ['everything closes', closeAllDms, true],
+    ['the phone turns', () => void ((globalThis.innerWidth = 390), asked.get(PHONE)?.forEach((run) => run())), true],
+    ['the next friend', () => selectDm('cat'), false]
+  ]
+  for (const [way, leave, lets] of ways) {
+    await reading()
+    const [box, list] = [new FakeElement('div'), log()]
+    let inPlace: boolean | null = null
+    box.blur = () => void (inPlace = log() === list)
+    composer().field({}).props.ref.current = box
+    Object.assign(document, { activeElement: box })
+    act(leave)
+    Object.assign(document, { activeElement: null })
+    assert.equal(inPlace, lets || null, way)
+    composer().field({}).props.ref.current = null
+    globalThis.innerWidth = 1280
+    act(() => asked.get(PHONE)?.forEach((run) => run()))
+  }
+})
+
+test('the words of the locked line being answered are there again after its chat was cut, and gone once locked', async () => {
+  const answering = () => {
+    const bar = find('friend-chat-replying')
+    return bar && [bar, ...bar.all()].map((node) => node.textContent + node.children.map((child) => (child as unknown as { nodeValue?: string }).nodeValue ?? '').join('')).join(' ')
+  }
+  await reading()
+  scrollTo(log().scrollHeight)
+  act(() => {
+    store.set(shieldStateAtom, 'ready')
+    for (let id = NEWEST + 1; id <= NEWEST + 100; id++) append('bob', { ...lineOf(raw(id, 'bob')), ...(id === NEWEST + 5 ? { text: 'the old secret', sealed: { mid: 'x' }, lock: 'ok' as const } : {}) }, id)
+  })
+  const row = log().all().find((node) => node.attributes['data-id'] === String(NEWEST + 5))!
+  act(() => (row.all().find((node) => String(node.props?.['aria-label']).startsWith('reply'))!.props!.onClick as () => void)())
+  assert.match(answering()!, /the old secret/)
+  act(hideDms)
+  act(showDms)
+  assert.equal(held('bob'), PAGE)
+  assert.match(answering()!, /the old secret/)
+  act(() => store.set(shieldStateAtom, 'locked'))
+  assert.doesNotMatch(answering()!, /the old secret/)
+  act(() => store.set(shieldStateAtom, 'ready'))
+  assert.doesNotMatch(answering()!, /the old secret/)
+  act(() => store.set(shieldStateAtom, 'hidden'))
 })

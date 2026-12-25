@@ -1694,7 +1694,7 @@
         "Group messages are saved for good, and older ones load as you scroll up.",
         "A channel that was quiet for a long time still opens with its messages.",
         "A deleted message is gone from the saved ones too.",
-        "Direct messages load 50 more at a time as you scroll up."
+        "Direct messages load 50 at a time, and the page holds about 200 of them, wherever you scroll."
       ],
       "also": [
         "chat history",

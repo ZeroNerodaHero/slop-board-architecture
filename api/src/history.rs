@@ -64,6 +64,7 @@ fn one_line_sql() -> String {
 pub(crate) fn routes() -> Router<ChatState> {
     Router::new()
         .route("/chat/{server}/{channel}/before", get(before_channel))
+        .route("/chat/{server}/{channel}/after", get(after_channel))
         .route("/chat/{server}/{channel}/search", get(search_channel))
         .route("/chat/{server}/{channel}/around/{id}", get(around_channel))
 }
@@ -97,11 +98,37 @@ async fn before_channel(
     let (room, me) = room_of_channel(&s, &headers, &server, &channel).await?;
     let lines = page(&s, &room, q.id.as_deref()).await?;
     let kept = if q.id.is_some() { kept_from(&s, &room).await } else { None };
-    let mut answer = json_lines(&s, &room, me, lines).await;
+    Ok(kept_lines(&s, &room, me, lines, kept).await)
+}
+
+async fn after_channel(
+    State(s): State<ChatState>,
+    Path((server, channel)): Path<(String, String)>,
+    headers: HeaderMap,
+    Query(q): Query<AfterQuery>,
+) -> Result<JsonLines, ApiError> {
+    let (room, me) = room_of_channel(&s, &headers, &server, &channel).await?;
+    let lines = newer(&s, &room, &stream_id(&q.id)?, PAGE as usize).await?;
+    let kept = kept_from(&s, &room).await;
+    Ok(kept_lines(&s, &room, me, lines, kept).await)
+}
+
+async fn kept_lines(s: &ChatState, room: &str, viewer: Option<Uuid>, lines: Vec<Line>, kept: Option<String>) -> JsonLines {
+    let mut answer = json_lines(s, room, viewer, lines).await;
     if let Some(kept) = kept {
         answer["kept_from"] = json!(kept);
     }
-    Ok(answer)
+    answer
+}
+
+async fn newer(s: &ChatState, room: &str, id: &str, limit: usize) -> Result<Vec<Line>, ApiError> {
+    let live = redis_newer(s, room, id, limit).await?;
+    let Some((at, seq)) = at_seq(id).filter(|_| s.persist) else {
+        return Ok(live);
+    };
+    let mut lines = merged(live, pg_newer(&s.db, room, at, seq, limit).await?);
+    lines.truncate(limit);
+    Ok(lines)
 }
 
 async fn kept_from(s: &ChatState, room: &str) -> Option<String> {
@@ -235,6 +262,11 @@ pub(crate) async fn unquote(db: impl sqlx::PgExecutor<'_>, key: &str, id: &str) 
 #[derive(Deserialize)]
 struct IdQuery {
     id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AfterQuery {
+    id: String,
 }
 
 #[derive(Deserialize)]
@@ -443,9 +475,9 @@ async fn window(s: &ChatState, room: &str, id: &str, viewer: Option<Uuid>) -> Re
     };
     let mut lines = older(s, room, &id, WINDOW).await?;
     lines.push(hit);
-    let newer = if in_redis || !s.saves() { redis_newer(s, room, &id).await? } else { Vec::new() };
+    let newer = if in_redis || !s.saves() { redis_newer(s, room, &id, WINDOW).await? } else { Vec::new() };
     let newer = if s.persist && !(in_redis && s.saves()) {
-        let mut both = merged(newer, pg_newer(&s.db, room, at, seq).await?);
+        let mut both = merged(newer, pg_newer(&s.db, room, at, seq, WINDOW).await?);
         both.truncate(WINDOW);
         both
     } else {
@@ -536,9 +568,9 @@ async fn redis_line(s: &ChatState, room: &str, id: &str) -> Result<Option<Line>,
     Ok(line)
 }
 
-async fn redis_newer(s: &ChatState, room: &str, id: &str) -> Result<Vec<Line>, ApiError> {
+async fn redis_newer(s: &ChatState, room: &str, id: &str, limit: usize) -> Result<Vec<Line>, ApiError> {
     let mut r = s.redis.clone();
-    let newer: StreamRangeReply = r.xrange_count(room_key(room), format!("({id}"), "+", WINDOW).await?;
+    let newer: StreamRangeReply = r.xrange_count(room_key(room), format!("({id}"), "+", limit).await?;
     let mut lines = lines_from(&mut r, room, newer.ids).await?;
     with_faces(&s.db, &mut lines).await;
     Ok(lines)
@@ -574,13 +606,13 @@ pub(crate) async fn by_account(db: &PgPool, rooms: &[String], user: Uuid, before
     Ok(rows.into_iter().map(|row| (row.room().to_owned(), line_of(row))).collect())
 }
 
-async fn pg_newer(db: &PgPool, room: &str, at: DateTime<Utc>, seq: i64) -> Result<Vec<Line>, sqlx::Error> {
+async fn pg_newer(db: &PgPool, room: &str, at: DateTime<Utc>, seq: i64, limit: usize) -> Result<Vec<Line>, sqlx::Error> {
     let sql = format!(
         "SELECT {LINE_COLUMNS} FROM {ROOMS} CROSS JOIN LATERAL (SELECT c.*, k.room FROM chat_lines c WHERE c.channel = k.key AND (c.at, c.seq) > ($2, $3)
                                                                 ORDER BY c.at, c.seq LIMIT $4) l
          {LINE_SPEAKER} ORDER BY l.at, l.seq"
     );
-    let rows: Vec<LineRow> = sqlx::query_as(&sql).bind([room].as_slice()).bind(at).bind(seq).bind(WINDOW as i64).fetch_all(db).await?;
+    let rows: Vec<LineRow> = sqlx::query_as(&sql).bind([room].as_slice()).bind(at).bind(seq).bind(limit as i64).fetch_all(db).await?;
     Ok(rows.into_iter().map(line_of).collect())
 }
 

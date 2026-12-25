@@ -12,6 +12,7 @@ import { Button } from '@/shared-components/Button';
 import { clock } from '@/shared-components/ChatLine';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
 import { Face } from '@/shared-components/Face';
+import { useLineInUse } from '@/shared-components/line-in-use';
 import { MenuButton } from '@/shared-components/MenuButton';
 import { SHEET_CLOSE, useSheetBack } from '@/shared-components/MobileSheet';
 import { Slider } from '@/shared-components/Slider';
@@ -41,6 +42,7 @@ const AT_END = 'opacity-40 hover:border-white/10 hover:bg-black/70 hover:text-wh
 const shownKey = (item: MediaItem) => (item.kind === 'picture' ? item.id : item.video.poster);
 
 export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, more = false, onStep, onClose }: MediaViewProps) {
+  useLineInUse(true);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBeside = useRef(false);
   const [ratios, setRatios] = useState<Record<string, number>>({});

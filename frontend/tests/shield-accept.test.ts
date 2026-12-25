@@ -1056,6 +1056,8 @@ test('a chat still loading older lines looks at its key too', async () => {
   lines = { ann: [row(1, 'ben', 'hi')] }
   const tab = await shielded()
   const { wait, open: go } = gate()
+  tab.store.set(tab.dms.dmActiveAtom, 'ben')
+  tab.store.set(tab.dms.dmOpenAtom, true)
   tab.store.set(tab.dms.dmReadingAtom, 'ben')
   tab.dms.patchThread('ben', { loaded: false })
   lines = { ann: Array.from({ length: 100 }, (_, i) => row(500 + i, 'ben', 'hi')) }

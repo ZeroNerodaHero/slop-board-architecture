@@ -114,7 +114,7 @@ load, per action), not a measurement.
 | ✅ | `POST /api/errors` | Page error reports | 60 / IP + global cap | same **+ 120 / IP** | IP | 10 min; 1 min | low (on page errors) |
 | ✅ | `GET /api/errors` | Read error reports | admin / ops token only | **600** | account / IP | 1 min | rare (admin) |
 | ✅ | `GET /chat/{server}/{channel}` (WebSocket) | Open a group channel's chat socket | 8 sockets / IP / room, 32 chat sockets / IP in all; lines (login only): 3/10 s; reactions (login only): 10 at once, then 1/s | same **+ 60 opens / IP** | IP | 1 min | medium (per room page) |
-| ✅ | `GET /chat/{server}/{channel}/before`, `/around/{id}` | Chat history | none | **300 / IP** | IP | 1 min | medium (scrollback) |
+| ✅ | `GET /chat/{server}/{channel}/before`, `/after`, `/around/{id}` | Chat history | none | **300 / IP** | IP | 1 min | medium (scrollback) |
 | ✅ | `GET /chat/{server}/{channel}/search` | Search chat history | none | **60 / IP** | IP | 1 min | low |
 | ✅ | `GET /events` (WebSocket) | Presence & push socket | none | **60 opens / IP** and **20 open at once / IP** | IP | 1 min | medium (one per browser, reconnects) |
 | ✅ | events socket `watch` / `unwatch` frames | Subscribe to names/topics | none | **1000 watched at once / socket**, **2000 frames / socket** | socket | 1 min | high on page load (sidebar follows) |

@@ -6,6 +6,27 @@ export function placeIn(el: HTMLElement): Place {
   return rows.filter((row) => row.top >= 0 && row.top < box.height);
 }
 
+export type Held = { scroll: number; rows: Place };
+
+export function heldPlace(el: HTMLElement): Held {
+  const { top: edge, height } = el.getBoundingClientRect();
+  const all = [...el.querySelectorAll<HTMLElement>('[data-id]')];
+  const seen = all.flatMap((row, at) => {
+    const { top, bottom } = row.getBoundingClientRect();
+    return bottom > edge && top < edge + height ? [{ id: row.dataset.id ?? '', top: top - edge, first: at === 0 }] : [];
+  });
+  const last = (row: { top: number; first: boolean }) => (row.first ? 2 : row.top < 0 ? 1 : 0);
+  return { scroll: el.scrollTop, rows: seen.sort((a, b) => last(a) - last(b)).map(({ id, top }) => ({ id, top: top + el.scrollTop })) };
+}
+
+export function movedBy(el: HTMLElement, { rows }: Held): number | null {
+  for (const { id, top } of rows) {
+    const row = el.querySelector(`[data-id="${CSS.escape(id)}"]`);
+    if (row) return row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - top;
+  }
+  return null;
+}
+
 export function backTo(el: HTMLElement, place: Place): void {
   for (const { id, top } of place) {
     const row = el.querySelector(`[data-id="${CSS.escape(id)}"]`);

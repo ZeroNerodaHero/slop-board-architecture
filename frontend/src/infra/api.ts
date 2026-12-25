@@ -882,6 +882,9 @@ export type ShieldKey = {
 export type ShieldMe = { key: ShieldKey | null; history: string[]; logins: number };
 export type ShieldKeyBody = { kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number };
 
+const dmPage = (path: string) =>
+  linesInTime((wait) => request<{ name: string; friends: boolean; lines: DmLine[]; shield?: DmShield; keys?: DmKeys }>('GET', path, undefined, wait));
+
 export const api = {
   me: (timeoutMs?: number) => request<MeInfo>('GET', '/api/me', undefined, { timeoutMs }),
   meAgain: (signal: AbortSignal) => request<MeInfo>('GET', '/api/me', undefined, { signal, report: false }),
@@ -1081,15 +1084,8 @@ export const api = {
     ),
   people: () => request<Person[]>('GET', '/api/people'),
   dms: (again = false) => linesInTime((wait) => request<DmThread[]>('GET', '/api/dms', undefined, { ...wait, report: !again })),
-  dmThread: (name: string, before?: number) =>
-    linesInTime((wait) =>
-      request<{ name: string; friends: boolean; lines: DmLine[]; shield?: DmShield; keys?: DmKeys }>(
-        'GET',
-        `/api/dm/${encodeURIComponent(name)}${before === undefined ? '' : `?before=${before}`}`,
-        undefined,
-        wait
-      )
-    ),
+  dmThread: (name: string, before?: number) => dmPage(`/api/dm/${encodeURIComponent(name)}${before === undefined ? '' : `?before=${before}`}`),
+  dmThreadAfter: (name: string, id: number) => dmPage(`/api/dm/${encodeURIComponent(name)}/after?id=${id}`),
   sendSealedDm: (name: string, sealed: DmWire, blobs: string[], key: string, as: string, view: DmView) =>
     request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs, as, ...view }, { report: false, ...keyed(key) }),
   setDmShield: (name: string, on: boolean, sealed: DmWire, view: DmView) =>

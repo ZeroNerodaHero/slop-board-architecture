@@ -402,7 +402,8 @@ async function quoteIn(name: string, line: DmLine, keep: boolean): Promise<DmRep
 
 function isWhole(name: string, id: number): boolean {
   const thread = store.get(dmThreadsAtom)[name];
-  return !!thread?.loaded && thread.seam === undefined && (thread.start || id >= (thread.lines[0]?.id ?? Infinity));
+  if (!thread?.loaded || thread.seam !== undefined || (thread.missed && id > (thread.lines.at(-1)?.id ?? 0))) return false;
+  return thread.start || id >= (thread.lines[0]?.id ?? Infinity);
 }
 
 async function quoteOf(name: string, id: number): Promise<DmReply> {
@@ -547,7 +548,7 @@ export async function openThread(name: string): Promise<void> {
   const todo = (store.get(dmThreadsAtom)[name]?.lines ?? []).filter(shut).reverse();
   for (const line of todo) {
     const key = `${name}:${line.id}`;
-    if (opening.has(key)) continue;
+    if (opening.has(key) || !lineIn(name, line.id)) continue;
     opening.add(key);
     try {
       const shown = await openLine(name, line);

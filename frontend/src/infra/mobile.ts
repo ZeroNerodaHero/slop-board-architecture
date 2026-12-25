@@ -8,8 +8,12 @@ let told = false;
 
 const isNarrow = () => window.matchMedia(MOBILE_QUERY).matches;
 
+const turning = new Set<() => void>();
+
 function tellAll() {
+  const was = told;
   told = isNarrow();
+  if (told !== was) for (const run of turning) run();
   for (const changed of watchers) changed();
 }
 
@@ -28,6 +32,11 @@ function subscribe(changed: () => void): () => void {
     window.removeEventListener('resize', tellAll);
     watched = null;
   };
+}
+
+export function beforeTurn(run: () => void): () => void {
+  turning.add(run);
+  return () => void turning.delete(run);
 }
 
 export function useIsMobile(): boolean {
