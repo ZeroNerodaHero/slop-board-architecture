@@ -40,6 +40,7 @@ const FONTLESS = /[\u08d3-\u08ff\u0afa-\u0aff\u0b55\u0c04\u0c3c\u0d00\u0d01\ua8f
 const DOT = '\u0f0b';
 const BURMESE_STOP = /[\u104a\u104b]/;
 const MONGOLIAN_FORM = /[\u180b-\u180d\u180f]/;
+const SPACED = /[\u1361\u1680\u2000-\u2006\u2008-\u200a\u205f\u3000]/;
 const WIDE_SPACE = /[\u2000-\u2006\u2008-\u200a\u205f]/;
 export const KEYCAP = /^[0-9#*]\ufe0f?\u20e3$/;
 const DOUBLE = '\u0620';
@@ -60,6 +61,8 @@ export const INLINE = 2;
 export const TURN_MS = 0.006;
 const TURN_NS = 5;
 const BEFORE_NS = 50;
+const BEFORE_LINE = 0.36;
+const SPACED_TURN_MS = 0.022;
 const DIRECTION_MS = 0.05;
 const BARE_NS = 300;
 const BURMESE_NS = 200;
@@ -133,6 +136,8 @@ interface Run {
   bare: number;
   burmese: number;
   turns: number;
+  from: number;
+  reach: number;
   strangers: number;
   broad: number;
   joints: number;
@@ -317,7 +322,7 @@ export function lineBreaks(): (next: Letter) => boolean {
   };
 }
 
-const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, burmese: 0, turns: 0, strangers: 0, broad: 0, joints: 0, parted: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
+const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, burmese: 0, turns: 0, from: 0, reach: 0, strangers: 0, broad: 0, joints: 0, parted: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
 const matters = (run: Run) => run.letters > (run.kind === 'plain' ? 8 : 1) || run.boxes > 2;
 
 export function weigh(html: string): Weight {
@@ -337,6 +342,7 @@ export function weigh(html: string): Weight {
   let stack: readonly string[] = [];
   let base = letterOf(' ');
   let before = '';
+  let spaced = false;
   let apart = 0;
   let inkBefore: string | undefined;
   let face = 0;
@@ -421,10 +427,12 @@ export function weigh(html: string): Weight {
       if (letter.gap) {
         last = undefined;
         before = c;
+        spaced = SPACED.test(c);
         continue;
       }
       if (hop && run.letters > 0) run.hops += 1;
       if (!letter.mark) inkBefore = c;
+      if (run.letters === 0) run.from = nth - c.length;
       run.letters += c === DOUBLE ? 2 : 1;
       if (letter.joins && base.kind !== 'plain' && !base.tile && !base.picture && JOINT.test(c)) {
         run.joints += 1;
@@ -448,7 +456,9 @@ export function weigh(html: string): Weight {
         const dear = reader.dear();
         const turns = reader.read(c);
         run.turns += turns;
-        reach += ((reader.dear() - dear) * nth * BEFORE_NS) / 1e6;
+        const far = ((reader.dear() - dear) * BEFORE_NS) / 1e6;
+        run.reach += far * run.from;
+        reach += far * nth + (spaced ? turns * SPACED_TURN_MS : 0);
         directions += turns * TURN_MS + (DIRECTION_MARK.test(c) ? DIRECTION_MS : 0);
       }
       if (letter.kind !== 'plain') odd += 1;
@@ -479,12 +489,23 @@ function runMs({ letters, ems, boxes, bare, burmese, turns, strangers, broad, jo
   return (Math.max(blink, webkit + hopped + TURN_NS * turns * letters * lines + foreign) + marks + SIGN_NS * signs ** 2 * lines + BOX_NS * boxes * lines) / 1e6;
 }
 
+const linesOf = ({ letters, ems }: Run, wide: number): number => Math.min(letters, (ems * FONT) / wide);
+
+function reachMs({ runs, reach }: Weight, wide: number): number {
+  const room = Math.max(8, wide);
+  return runs.reduce((ms, run) => {
+    const lines = run.reach > 0 ? linesOf(run, room) : 0;
+    return lines > 1 ? ms + run.reach * BEFORE_LINE * lines : ms;
+  }, reach);
+}
+
 const mostOf = ({ share }: Room): number => Math.min(BLOCK_MOST, ROW_MOST * share);
 
 export function onlyReaches(weight: Weight, room: Room): boolean {
   const own = ownMs(weight, room.wide);
   const most = mostOf(room);
-  return weight.reach > REACH_MOST ? room.calm || own <= most : own <= most && own + weight.reach > most;
+  const reach = reachMs(weight, room.wide);
+  return reach > REACH_MOST ? room.calm || own <= most : own <= most && own + reach > most;
 }
 
 export function heavyRuns(weight: Weight, room: Room): ReadonlySet<number> {
@@ -508,7 +529,7 @@ function ownMs({ runs, chains, rows, odd, swaps, parts, directions, signs, dots,
   return words + kerned + boxes + row + signs * SIGN_MS + strangers * STRANGER_MS + Math.max(directions, swaps * swapMs(room)) + (marks > PARTS_FREE_MS ? marks : 0) + (room < SLIM ? odd * ODD_MS : 0);
 }
 
-export const costOf = (weight: Weight, wide: number): number => ownMs(weight, wide) + weight.reach;
+export const costOf = (weight: Weight, wide: number): number => ownMs(weight, wide) + reachMs(weight, wide);
 
 export function tallOf(weight: Weight, wide: number): number {
   const room = Math.max(8, wide);
@@ -594,5 +615,5 @@ export function tooMuch(costs: readonly number[]): number[] {
 export const calm = (costs: readonly number[]): boolean => costs.reduce((sum, cost) => sum + cost, 0) <= PAGE_MOST;
 
 export function tooDear(weight: Weight, room: Room): boolean {
-  return weight.parts > room.parts || rareOf([weight]) > room.rare || weight.reach > REACH_MOST || (!room.calm && costOf(weight, room.wide) > mostOf(room));
+  return weight.parts > room.parts || rareOf([weight]) > room.rare || reachMs(weight, room.wide) > REACH_MOST || (!room.calm && costOf(weight, room.wide) > mostOf(room));
 }
