@@ -12,10 +12,13 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
     <link rel="manifest" href="/site.webmanifest" />
     <script type="application/ld+json">
-      [
-        { "@context": "https://schema.org", "@type": "WebSite", "@id": "https://nodentity.xyz/#website", "name": "nodentity", "url": "https://nodentity.xyz/", "description": "A less-than-anonymous modern day Mongolian basket weaving forum.", "publisher": { "@id": "https://nodentity.xyz/#organization" } },
-        { "@context": "https://schema.org", "@type": "Organization", "@id": "https://nodentity.xyz/#organization", "name": "nodentity", "url": "https://nodentity.xyz/", "logo": { "@type": "ImageObject", "url": "https://nodentity.xyz/icon-512.png", "width": 512, "height": 512 } }
-      ]
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          { "@type": "WebSite", "@id": "https://nodentity.xyz/#website", "name": "nodentity", "url": "https://nodentity.xyz/", "description": "A less-than-anonymous modern day Mongolian basket weaving forum.", "publisher": { "@id": "https://nodentity.xyz/#organization" } },
+          { "@type": "Organization", "@id": "https://nodentity.xyz/#organization", "name": "nodentity", "url": "https://nodentity.xyz/", "logo": { "@type": "ImageObject", "url": "https://nodentity.xyz/icon-512.png", "width": 512, "height": 512 } }
+        ]
+      }
     </script>
   </head>
   <body>
