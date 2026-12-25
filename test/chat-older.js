@@ -845,6 +845,56 @@ const SLOW_DRAG = {
   }
 };
 
+async function fingerAt(context, page, down) {
+  const box = await page.locator('#chat-lines').boundingBox();
+  const at = { x: box.x + box.width / 2, y: box.y + down };
+  const cdp = await context.newCDPSession(page);
+  const touch = (type) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [at] });
+  const drag = async (by) => {
+    at.y += by;
+    await touch('touchMove');
+  };
+  await touch('touchStart');
+  await drag(15);
+  return { cdp, drag, lift: () => touch('touchEnd') };
+}
+
+const HELD = {
+  'a jump under a resting finger pauses the chat as lines come': async ({ context, page }) => {
+    const finger = await fingerAt(context, page, 40);
+    await tell(page, [{ jump: lineOf(235).id }, ...run(262, 25).map((line) => ({ lines: [line], frames: 2 })), { frames: 30 }]);
+    waits(await state(page, 235), 25, 'under the finger');
+    await finger.lift();
+    await page.waitForTimeout(700);
+    waits(await state(page, 235), 25, 'after the finger');
+    await goesOn(page, 287);
+  },
+  'a second jump under a resting finger pauses the chat': async ({ context, page }) => {
+    const finger = await fingerAt(context, page, 40);
+    await tell(page, [{ jump: lineOf(215).id, frames: 4 }, { jump: lineOf(232).id, frames: 90 }]);
+    await finger.lift();
+    await page.waitForTimeout(700);
+    waits(await state(page, 232), 0, 'after the finger');
+    await tell(page, [{ lines: run(262, 2), frames: 20 }]);
+    waits(await state(page, 232), 2, 'after two new lines');
+    await goesOn(page, 264);
+  },
+  'a finger dragged past the end of a slow jump pauses the chat': async ({ context, page }) => {
+    const finger = await fingerAt(context, page, 40);
+    await finger.cdp.send('Emulation.setCPUThrottlingRate', { rate: SLOWED / 2 });
+    let landed = false;
+    const lines = tell(page, [{ jump: lineOf(213).id }, ...run(262, 80).map((line) => ({ lines: [line], frames: 1 }))]).then(() => (landed = true));
+    for (let turn = 0; !landed; turn++) {
+      await finger.drag(turn % 2 ? -8 : 8);
+      await page.waitForTimeout(35);
+    }
+    await lines;
+    await finger.lift();
+    await page.waitForTimeout(900);
+    waits(await state(page, 213), 80, 'after the finger');
+  }
+};
+
 const SHORT_QUOTES = {
   'a jump in a channel too short to scroll keeps it going': async ({ page }) => {
     await tell(page, [{ lines: [quoting(5, 0)] }]);
@@ -943,6 +993,7 @@ const SHORT = {
     [AWAY, 812],
     [DRAG, 262],
     [SLOW_DRAG, 312],
+    [HELD, 262],
     [FROZEN, 262],
     [SHORT_QUOTES, 5]
   ])
@@ -952,10 +1003,10 @@ const SHORT = {
         ['bubbles', true],
         ['log', false],
         ['blocks', true],
-        ...(cases === SLOW_DRAG ? [['log', true]] : [])
+        ...(cases === SLOW_DRAG || cases === HELD ? [['log', true]] : [])
       ]) {
         const title = `${view} ${mobile ? 'phone' : 'desktop'}: ${name}`;
-        if ((process.env.WEBKIT && mobile) || ((cases === DRAG || cases === SLOW_DRAG) && !mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
+        if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         runs.push(() =>
           step(title, async () => {
             const opened = await open(browser, view, mobile, count, hasty);

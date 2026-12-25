@@ -993,7 +993,7 @@ const ChatLog = memo(function ChatLog({
         firm = el?.scrollHeight === tall ? firm + 1 : 0;
         tall = el?.scrollHeight ?? 0;
         if (row) firstSeen ||= now;
-        const growing = (held || hand.current) && firm < CALM_FRAMES && now - (firstSeen || start) < AIM_MS;
+        const growing = !!el && (held || hand.current) && firm < CALM_FRAMES && now - (firstSeen || start) < AIM_MS;
         if (!found && !growing && (row || late || hand.current || !el)) {
           found = true;
           const near = !el || (row && !hand.current ? row.gap : el.scrollHeight - el.scrollTop - el.clientHeight) <= FOLLOW_PX;
@@ -1023,7 +1023,7 @@ const ChatLog = memo(function ChatLog({
             calm = 0;
           }
         }
-        if (!el || (found && hand.current) || (row?.seen ? late || calm >= CALM_FRAMES : now - start >= CHASE_MS)) {
+        if (!el || (found && (hand.current || (row?.seen ? late || calm >= CALM_FRAMES : now - start >= CHASE_MS)))) {
           stopLanding();
           if (cameDown.current && !heldAway(el)) reachEnd();
           else noteSpot();
