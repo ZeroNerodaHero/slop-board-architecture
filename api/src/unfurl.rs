@@ -301,15 +301,41 @@ fn place_key(place: &Place) -> String {
     }
 }
 
+fn picture_key(raw: &str, place: &Place) -> String {
+    format!("unfurl:img:{}:{}", place_key(place), media::sha256_hex(raw.as_bytes()))
+}
+
 async fn picture_for(s: &AppState, user: Uuid, raw: &str, place: &Place) -> Option<EmbedImage> {
     let mut r = s.redis.clone();
-    let key = format!("unfurl:img:{}:{}", place_key(place), media::sha256_hex(raw.as_bytes()));
+    let key = picture_key(raw, place);
     if let Some(hit) = cached::<EmbedImage>(&mut r, &key).await {
-        return hit;
+        match &hit {
+            Some(image) if was_closed(&s.db, &image.id, place).await => {
+                if !may_fetch(s, user).await {
+                    return None;
+                }
+            }
+            _ => return hit,
+        }
     }
     let picture = fetch_picture(s, user, raw, place).await.ok()?;
     remember(&mut r, &key, picture.as_ref()).await;
     picture
+}
+
+async fn was_closed(db: &PgPool, id: &str, place: &Place) -> bool {
+    let (Place::Group { key, .. }, Ok(id)) = (place, Uuid::parse_str(id)) else { return false };
+    let closed = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM chat_images i WHERE i.id = $1 AND i.posted_channel IS DISTINCT FROM $2 AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = i.id))",
+    )
+    .bind(id)
+    .bind(key)
+    .fetch_one(db)
+    .await;
+    closed.unwrap_or_else(|e| {
+        log::warn!("unfurl: picture {id}: {e}");
+        false
+    })
 }
 
 pub(crate) async fn fetch_shrunk(raw: &str) -> Result<Option<Shrunk>, ApiError> {
@@ -665,5 +691,53 @@ mod tests {
         }
         assert!(!may_fetch(&s, user).await, "one past the cap");
         assert!(may_fetch(&s, Uuid::from_bytes(rand::random())).await, "someone else is counted apart");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_picture_that_was_closed_goes_on_no_new_card() {
+        let db = crate::auth::tests::test_db().await;
+        let s = crate::test_state(db.clone(), crate::shield::Config::default()).await;
+        let mut r = s.redis.clone();
+        let group = format!("pcn{}", std::process::id());
+        let channel = format!("{group}/general");
+        let place = Place::group(&channel, &group);
+        let user = crate::auth::tests::row(&db, &format!("{group}-u"), Some("h")).await;
+        sqlx::query("INSERT INTO groups (name, badge, color, public) VALUES ($1, 'PCN', '#5865f2', true)").bind(&group).execute(&db).await.unwrap();
+        let uid: Uuid = sqlx::query_scalar("INSERT INTO channels (server, name, home) VALUES ($1, 'general', true) RETURNING uid").bind(&group).fetch_one(&db).await.unwrap();
+        let now = now_ms();
+        for (n, (what, closed, used)) in
+            [("left alone", false, true), ("deleted", true, false), ("hidden", true, false), ("deleted, and on another card", false, true), ("taken down", true, true)].into_iter().enumerate()
+        {
+            let raw = format!("http://127.0.0.1/{group}/{n}.png");
+            let line = |of: usize| format!("{now}-{}", n * 10 + of);
+            let id: Uuid = sqlx::query_scalar("INSERT INTO chat_images (id, mime, created_by) VALUES (gen_random_uuid(), 'image/webp', $1) RETURNING id").bind(user).fetch_one(&db).await.unwrap();
+            media::mark_posted(&db, Kind::Image, &[&id.to_string()], &place).await.unwrap();
+            let image = EmbedImage { id: id.to_string(), width: 700, height: 500 };
+            remember(&mut r, &picture_key(&raw, &place), Some(&image)).await;
+            let card = Embed { url: "https://example.com/".into(), site: None, title: Some("t".into()), description: None, image: Some(image.clone()), color: None };
+            for of in 0..if what == "deleted, and on another card" { 2 } else { 1 } {
+                sqlx::query("INSERT INTO chat_embeds (channel, line_id, embed) VALUES ($1, $2, $3)").bind(&channel).bind(line(of)).bind(serde_json::to_value(&card).unwrap()).execute(&db).await.unwrap();
+            }
+            assert_eq!(picture_for(&s, user, &raw, &place).await, Some(image.clone()), "{what}: before");
+            match what {
+                "hidden" => hide_line(crate::set_aside::hold(&db, uid).await.unwrap().expect("a channel"), &mut r, &group, &line(0)).await.unwrap(),
+                "taken down" => assert_eq!(media::unlist(&db, Kind::Image, id, user).await.unwrap(), media::Unlisted::Gone),
+                "left alone" => {}
+                _ => {
+                    let mut tx = db.begin().await.unwrap();
+                    media::line_deleted(&mut tx, &group, &channel, &line(0), &[]).await.unwrap();
+                    tx.commit().await.unwrap();
+                }
+            }
+            assert_eq!(picture_for(&s, user, &raw, &place).await, used.then_some(image), "{what}: the link again");
+            let open = media::access(&db, Kind::Image, id, None, false).await.unwrap() == Some(media::Access::Private);
+            assert_eq!(open, !closed, "{what}: to a visitor");
+            sqlx::query("DELETE FROM media_removed WHERE id = $1").bind(id).execute(&db).await.unwrap();
+        }
+        sqlx::query("DELETE FROM chat_embeds WHERE channel = $1").bind(&channel).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM chat_images WHERE created_by = $1").bind(user).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(&db).await.unwrap();
     }
 }
