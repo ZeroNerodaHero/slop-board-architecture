@@ -28,12 +28,14 @@ let leaving = false;
 let closing = false;
 let at = 0;
 let fromBelow = false;
+let onSheet = false;
 let page: { state: Exclude<State, null>; url: string } | null = null;
 
 const stateNow = () => window.history.state as State;
 const change = (more: object) => window.history.replaceState({ ...stateNow(), ...more }, '');
 
 export const marked = () => Boolean(stateNow()?.[KEY]);
+export const openedOnSheet = () => onSheet;
 
 function note() {
   at = Number(stateNow()?.idx ?? 0);
@@ -99,6 +101,7 @@ export function trackSheetPages(router: Routed): void {
   router.subscribe(({ location, historyAction }) => {
     if (location === last) return;
     last = location;
+    onSheet = historyAction === 'PUSH' && page !== null;
     if (historyAction === 'POP') return;
     if (historyAction === 'REPLACE' && page) change({ [KEY]: true });
     note();

@@ -1,6 +1,8 @@
 import type { MouseEvent } from 'react';
 import { type Location, useLocation, useNavigate } from 'react-router-dom';
 
+import { openedOnSheet } from './sheet-back.ts';
+
 type Action = 'POP' | 'PUSH' | 'REPLACE';
 type Trail = { origin: string; depth: number };
 type Watched = { state: { location: Location; historyAction: Action }; subscribe: (fn: (state: { location: Location; historyAction: Action }) => void) => unknown };
@@ -40,11 +42,11 @@ function isProfile(path: string): boolean {
   return path.startsWith('/profile/');
 }
 
-export function trailFor(prev: Location | null, next: Location, action: Action, known: (key: string) => Trail | undefined): Trail | null {
+export function trailFor(prev: Location | null, next: Location, action: Action, known: (key: string) => Trail | undefined, onSheet = false): Trail | null {
   if (!prev || action === 'POP' || (boardOfThread(next.pathname) === null && !isProfile(next.pathname))) return null;
   const before = known(prev.key);
   if (action === 'REPLACE') return before ?? null;
-  if (boardOfThread(prev.pathname) !== null && !isProfile(next.pathname)) return before ? { origin: before.origin, depth: before.depth + 1 } : null;
+  if (boardOfThread(prev.pathname) !== null && !isProfile(next.pathname)) return before ? { origin: before.origin, depth: before.depth + (onSheet ? 2 : 1) } : null;
   return { origin: prev.pathname + prev.search + prev.hash, depth: 1 };
 }
 
@@ -66,7 +68,7 @@ export function boardTrailFor(prev: Location | null, next: Location, action: Act
 
 function noteLocation(next: Location, action: Action): void {
   const known = (key: string) => trails.get(key);
-  const trail = trailFor(last, next, action, known) ?? boardTrailFor(last, next, action, known);
+  const trail = trailFor(last, next, action, known, openedOnSheet()) ?? boardTrailFor(last, next, action, known);
   last = next;
   if (!trail) return;
   trails.delete(next.key);
