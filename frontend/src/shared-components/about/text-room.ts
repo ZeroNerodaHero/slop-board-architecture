@@ -74,6 +74,17 @@ export function placeCaret(line: HTMLElement, spot: number) {
   window.getSelection()?.collapse(...nodeAt(line, spot));
 }
 
+export function breakBefore(root: HTMLElement): Spot | null {
+  const at = spotIn(root);
+  const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
+  if (!at || !line || !atEdge(line, at, true)) return null;
+  const lines = linesOf(root);
+  const above = lines[lines.indexOf(line) - 1];
+  if (!above) return null;
+  const [startContainer, startOffset] = nodeAt(above, lineSpot(above));
+  return { startContainer, startOffset, endContainer: at.endContainer, endOffset: at.endOffset };
+}
+
 export type Picked = { first: HTMLElement; last: HTMLElement; before: HTMLElement; after: HTMLElement; soft: boolean };
 
 function trimmed(part: HTMLElement, end: boolean): HTMLElement {
