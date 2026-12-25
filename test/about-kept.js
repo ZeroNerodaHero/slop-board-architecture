@@ -44,6 +44,7 @@ function server() {
     if (p === '/api/users/ann/about-blocks' && req.method() === 'PUT') {
       api.tried += 1;
       if (!api.up) return route.abort();
+      if (api.who.name && api.who.name !== decodeURIComponent(req.headers()['x-page-account'] ?? api.who.name)) return json({ error: 'who you post as changed', code: 'post_as_changed' }, 409);
       api.first?.();
       api.first = null;
       const { blocks, stamp, over } = req.postDataJSON();
@@ -312,6 +313,19 @@ const publishAfter = (who, mark) => async ({ api, open }) => {
   await wait(1200);
   same(api.published, [], 'published for another account');
   if (who.name !== 'ann') await page.locator('#about-unsent-notice', { hasText: 'not published' }).waitFor();
+};
+const publishAfterSaved = (who, why) => async ({ api, open }) => {
+  const page = await open();
+  await type(page, ' mine');
+  await until(() => api.md === 'start mine', 'the words saved');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  api.who = who;
+  await page.locator('#about-done').click();
+  await closed(page);
+  await page.locator('#about-unsent-notice').waitFor();
+  same((await page.locator('#about-unsent-notice').innerText()).split('\n').map((line) => line.trim()).filter(Boolean), ['not published', why, 'ok'], 'the notice');
+  same([api.published, api.live, api.md], [[], 'start', 'start mine'], 'published, public and draft');
 };
 const typedAfterPublish = async ({ api, open }) => {
   const page = await open();
@@ -988,6 +1002,8 @@ const CASES = {
   'a publish pressed during a save is sent': publishAfter(null),
   'a publish pressed during a save is not sent after another login': publishAfter(BOB, 'in'),
   'a publish pressed during a save is not sent when nothing tells of the other login': publishAfter(BOB),
+  'a publish pressed after another login elsewhere says so when the editor closes': publishAfterSaved(BOB, 'not logged in'),
+  'a publish pressed after a new name elsewhere says so when the editor closes': publishAfterSaved({ id: ID, name: 'ann2' }, 'that is not your name'),
   'a publish pressed during a save is not sent for another account with the name': publishAfter({ ...BOB, name: 'ann' }),
   'a publish pressed during a save is not sent after a log out': publishAfter({ id: null, name: null }, 'out'),
   ...Object.fromEntries(Object.entries({ ...OLDER, ...SHARED }).map(([name, at]) => [`an older text never covers a newer one saved here, ${name}`, older(at)])),
