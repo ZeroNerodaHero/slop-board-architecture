@@ -4,6 +4,7 @@ const NAME = 'older';
 const PAGE = 50;
 const STILL_PX = 20;
 const PULL_LINES = 10;
+const WHEEL_PULL_LINES = 3;
 const PICTURE_MS = 250;
 const HASTY_MS = [150, 5];
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false };
@@ -629,6 +630,7 @@ const HASTY = {
     for (let i = 0; i < 4; i++) {
       await page.locator('#chat-lines').hover();
       await tell(page, [{ jump: lineOf(start + 157 + i * 137).id, frames: i * 2 }]);
+      const watch = watchPull(page, 1700);
       for (let turn = 0; turn < 5; turn++) {
         await page.mouse.wheel(0, -200);
         await page.waitForTimeout(50);
@@ -639,6 +641,8 @@ const HASTY = {
       await page.waitForTimeout(1000);
       const now = await look(page);
       const row = now.rows.find((one) => one.id === line.id);
+      const pull = await watch;
+      expect(pull <= WHEEL_PULL_LINES, `pulled back ${pull} lines, ${i * 2} frames in`);
       const drift = Math.round(now.top - was.top);
       const moved = row ? row.top - line.top : null;
       expect(row && Math.abs(moved) < 2, `the line on screen moved ${moved}px on its own, the scroll place ${drift}px, ${i * 2} frames in`);

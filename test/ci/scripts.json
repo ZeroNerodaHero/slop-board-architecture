@@ -25,7 +25,7 @@
     { "script": "account-notifications", "on": "build", "engines": ["chromium", "webkit"], "seconds": 230 },
     { "script": "account-strip", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": 30 },
     { "script": "chat-jitter", "on": "dev", "engines": ["chromium"], "seconds": 80 },
-    { "script": "chat-older", "on": "dev", "engines": ["chromium"], "seconds": 220 },
+    { "script": "chat-older", "on": "dev", "engines": ["chromium"], "seconds": 220, "bug": "if it is \"a finger already moving when a jump starts\": the chat follows its end again under the finger and scrolls itself down" },
     { "script": "chat-older", "on": "dev", "engines": ["webkit"], "seconds": 220, "env": { "LANES": "2" } },
     { "script": "comment-pictures-inside", "on": "build", "engines": ["chromium", "webkit"], "seconds": 70, "env": { "ROUNDING": "40" } },
     { "script": "dialog-keeps-place", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
