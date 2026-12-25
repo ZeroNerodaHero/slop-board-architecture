@@ -96,7 +96,7 @@ const switchAndSave = async (page, id) => {
   });
 
   let fanFollowedAt = 0;
-  await step('a follow is a row in the followed inbox, unread, once: an unfollow and a follow again add none', async () => {
+  await step('a follow is a row in the followed inbox, unread, once: an unfollow takes it out, a follow again brings the same one back', async () => {
     const follow = await fan.post(`/api/users/${STAR}/follow`);
     expect(follow.status() === 204, `fan following star got ${follow.status()}`);
     fanFollowedAt = performance.now();
@@ -108,9 +108,11 @@ const switchAndSave = async (page, id) => {
       `the follow row: ${JSON.stringify(row)}`
     );
     await fan.post(`/api/users/${STAR}/unfollow`);
+    const over = await inbox(star);
+    expect(over.items.length === 0, `after the unfollow star's inbox has: ${JSON.stringify(over.items)}`);
     await fan.post(`/api/users/${STAR}/follow`);
     const after = await inbox(star);
-    expect(after.items.length === 1 && after.items[0].id === row.id, `after unfollow and follow again: ${JSON.stringify(after.items)}`);
+    expect(after.items.length === 1 && after.items[0].id === row.id && !after.items[0].read, `after unfollow and follow again: ${JSON.stringify(after.items)}`);
     const fansOwn = await inbox(fan);
     expect(fansOwn.items.length === 0, `the follower's own inbox has ${fansOwn.items.length} rows (want 0)`);
     return `row ${row.id} in ${STAR}'s inbox`;
