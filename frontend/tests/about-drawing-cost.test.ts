@@ -211,6 +211,24 @@ test('ordinary words with a joining sign break where they would without its char
   assert.deepEqual([stretches('persian'), stretches('hindi'), stretches('urdu')], [92, 517, 205]);
 });
 
+test('greek with separate accents stays under the budget in a block of an eighth of the page', () => {
+  const john = 'Ἐν ἀρχῇ ἦν ὁ λόγος, καὶ ὁ λόγος ἦν πρὸς τὸν θεόν, καὶ θεὸς ἦν ὁ λόγος. '.normalize('NFD');
+  const eighth = roomOf(1_000, 1 / 8, 12);
+  assert.ok(cost(fill(john), eighth.wide) < 40);
+  assert.equal(dear(fill(john), eighth), false);
+});
+
+test('wide spaces, mongolian forms and burmese words without a space cost what chrome takes', () => {
+  for (const space of ['\u2003', '\u2002', '\u2009', '\u205f']) {
+    for (const unit of [`Ж${space}`, `가${space}`, `ב${space}`, `字${space}`]) assert.equal(dear(fill(unit), COLUMN), true, unit);
+    assert.equal(cost(fill(`a${space}`), COLUMN.wide), cost(fill('a '), COLUMN.wide));
+  }
+  assert.ok(cost(fill('ᠮ\u180b'), DESK.wide) > BLOCK_MOST);
+  for (const word of ['မင်္ဂလာပါ', 'ကမ္ဘာ', 'ကာ']) assert.equal(dear(fill(word), PHONE), true, word);
+  for (const words of ['မင်္ဂလာပါ ', 'မြန်မာနိုင်ငံသည်အရှေ့တောင်အာရှတွင်တည်ရှိသောနိုင်ငံဖြစ်သည်။', 'ကလေးများသည် ကျောင်းသို့ သွားကြသည်။ ', 'ᠮᠣᠩᠭᠣᠯ ᠪᠢᠴᠢᠭ\u180c ', 'Он сказал:\u2009«да». '])
+    for (const room of [DESK, PHONE, QUARTER]) assert.ok(cost(fill(words), room.wide) < 40, words);
+});
+
 test('a text of marks that no font has ends in an ellipsis', () => {
   const kept = (unit: string) => cheapPieces(fill(unit), DESK).join('').length;
   for (const mark of ['\u0c04', '\u0d00', '\u0afa', '\u08d3']) assert.ok(kept(`a${mark} `) > 1_500 && kept(`a${mark} `) < 6_000, mark);

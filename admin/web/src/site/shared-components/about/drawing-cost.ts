@@ -38,6 +38,9 @@ const VARIES = /[\ufe00-\ufe0f]/;
 const DRESSED = /[0-9#*\p{Extended_Pictographic}]/u;
 const FONTLESS = /[\u08d3-\u08ff\u0afa-\u0aff\u0b55\u0c04\u0c3c\u0d00\u0d01\ua8ff]/;
 const DOT = '\u0f0b';
+const BURMESE_STOP = /[\u104a\u104b]/;
+const MONGOLIAN_FORM = /[\u180b-\u180d\u180f]/;
+const WIDE_SPACE = /[\u2000-\u2006\u2008-\u200a\u205f]/;
 export const KEYCAP = /^[0-9#*]\ufe0f?\u20e3$/;
 const DOUBLE = '\u0620';
 const GIANT = /[\ufdfa\ufdfb\ufdfd\u{12000}-\u{1254f}\u{13000}-\u{1345f}]/u;
@@ -59,6 +62,7 @@ const TURN_NS = 5;
 const BEFORE_NS = 50;
 const DIRECTION_MS = 0.05;
 const BARE_NS = 300;
+const BURMESE_NS = 200;
 const BOX_NS = 80;
 const DEEP_MS = 0.0012;
 const ODD_MS = 0.02;
@@ -113,6 +117,7 @@ interface Letter {
   holds: boolean;
   wide: boolean;
   hyphen: boolean;
+  stop: boolean;
   word: boolean;
   rare: number;
 }
@@ -126,6 +131,7 @@ interface Run {
   ems: number;
   boxes: number;
   bare: number;
+  burmese: number;
   turns: number;
   strangers: number;
   broad: number;
@@ -158,7 +164,7 @@ const HANGUL_FACE = 9_999;
 const HANGUL = /\p{Script=Hangul}/u;
 const FACED = /\p{L}|(?=[\p{N}\p{P}\p{S}])(?![\u2000-\u2bff\u3000-\u303f\ufe10-\uffef\u{1f000}-\u{1fbff}])[\u0590-\u{1ffff}]/u;
 function faceOf(c: string): number {
-  if (c < '\u00a1') return LATIN_FACE;
+  if (c < '\u00a1' || WIDE_SPACE.test(c)) return LATIN_FACE;
   if (!FACED.test(c)) return 0;
   const code = c.codePointAt(0) ?? 0;
   if (HANGUL.test(c)) return HANGUL_FACE;
@@ -168,10 +174,11 @@ function faceOf(c: string): number {
   return 3 + (script < 0 ? SCRIPTS.length + (code >> 7) : script);
 }
 
+const BURMESE = 0x20;
 function homeOf(c: string): number {
   const code = c.codePointAt(0) ?? 0;
   if (ANYWHERE.test(c)) return 0;
-  if (WORDED.test(c) && code < 0x10a0 && code >= 0x1000) return 0x20;
+  if (WORDED.test(c) && code < 0x10a0 && code >= 0x1000) return BURMESE;
   if (code >= 0xf00 && code < 0x1000) return 0x1e;
   return code >> 7;
 }
@@ -242,7 +249,7 @@ export function letterOf(c: string): Letter {
   const joins = JOINS.test(c);
   const kind: Kind = c < '\u00a1' ? 'plain' : JOINED.test(c) ? 'joined' : LAO.test(c) ? 'lao' : WORDED.test(c) ? 'worded' : SIMPLE.test(c) ? 'plain' : 'other';
   const letter: Letter = {
-    ems: GIANT.test(c) ? WIDE : kind === 'joined' && !mark ? NARROW : plainLetter(c, 'geist'),
+    ems: GIANT.test(c) ? WIDE : kind === 'joined' && !mark ? NARROW : plainLetter(MONGOLIAN_FORM.test(c) ? '\u182e' : c, 'geist'),
     kind,
     face: faceOf(c),
     home: homeOf(c),
@@ -262,6 +269,7 @@ export function letterOf(c: string): Letter {
     holds: HOLDS.test(c),
     wide: c > '\u2fff',
     hyphen: c === '-',
+    stop: BURMESE_STOP.test(c),
     word: /[0-9a-z]/i.test(c),
     rare: rareMs(c)
   };
@@ -305,11 +313,11 @@ export function lineBreaks(): (next: Letter) => boolean {
     if (spaced) return !(before.quote && next.opens);
     if (before.holds || next.holds || before.joins || next.joins) return false;
     if (before.hyphen && next.word) return hyphened && bare;
-    return next.tile || before.tile || (before.wide && before.closes && next.wide && next.opens);
+    return next.tile || before.tile || before.stop || (before.wide && before.closes && next.wide && next.opens);
   };
 }
 
-const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, turns: 0, strangers: 0, broad: 0, joints: 0, parted: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
+const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, burmese: 0, turns: 0, strangers: 0, broad: 0, joints: 0, parted: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
 const matters = (run: Run) => run.letters > (run.kind === 'plain' ? 8 : 1) || run.boxes > 2;
 
 export function weigh(html: string): Weight {
@@ -446,6 +454,7 @@ export function weigh(html: string): Weight {
       if (letter.kind !== 'plain') odd += 1;
       run.ems += letter.ems * size;
       if (letter.bare && last?.bare) run.bare += 1;
+      if (letter.home === BURMESE) run.burmese += 1;
       if (KINDS.indexOf(letter.kind) > KINDS.indexOf(run.kind)) run.kind = letter.kind;
       last = letter;
     }
@@ -454,7 +463,7 @@ export function weigh(html: string): Weight {
   return { runs, chains, rows, odd, swaps, parts, directions, reach, signs, dots, strangers, rare };
 }
 
-function runMs({ letters, ems, boxes, bare, turns, strangers, broad, joints, parted, stacked, hops, signs, kind }: Run, wide: number): number {
+function runMs({ letters, ems, boxes, bare, burmese, turns, strangers, broad, joints, parted, stacked, hops, signs, kind }: Run, wide: number): number {
   const lines = Math.min(letters, (ems * FONT) / wide);
   const drawn = kind === 'joined' ? Math.min(letters, lines * JOINED_WIDER) : lines;
   const loose = stacked > STACK_LEAST ? 3 * stacked : 0;
@@ -464,7 +473,7 @@ function runMs({ letters, ems, boxes, bare, turns, strangers, broad, joints, par
   const foreign = (spread * FONT) / wide > 1 ? ((STRANGER_NS * strangers + (glued ? JOINT_NS * joints : 0)) * letters) / Math.max(1, lines) : 0;
   if (lines <= 1) return (marks + foreign) / 1e6;
   const fits = letters / lines;
-  const blink = LINE_NS[kind] * drawn + (LETTER_NS[kind] + (BARE_NS * bare) / letters) * letters * drawn;
+  const blink = LINE_NS[kind] * drawn + (LETTER_NS[kind] + Math.max(BARE_NS * bare, BURMESE_NS * burmese) / letters) * letters * drawn;
   const hopped = kind === 'plain' ? 0 : HOP_NS * hops * (wide / HOP_WIDE) ** 4;
   const webkit = kind === 'joined' || kind === 'lao' ? 2 * letters * fits ** 2 : kind === 'other' ? 100 * letters * fits : 0;
   return (Math.max(blink, webkit + hopped + TURN_NS * turns * letters * lines + foreign) + marks + SIGN_NS * signs ** 2 * lines + BOX_NS * boxes * lines) / 1e6;
