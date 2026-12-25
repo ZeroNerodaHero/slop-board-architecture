@@ -35,6 +35,9 @@ pub(crate) async fn move_rows(tx: &mut PgConnection, from: &str, to: &str) -> Re
         "UPDATE chat_lines SET channel = $2 WHERE channel = $1",
         "UPDATE chat_reactions SET channel = $2 WHERE channel = $1",
         "UPDATE chat_embeds SET channel = $2 WHERE channel = $1",
+        "UPDATE chat_images SET posted_channel = $2 WHERE posted_channel = $1",
+        "UPDATE chat_videos SET posted_channel = $2 WHERE posted_channel = $1",
+        "UPDATE chat_audio SET posted_channel = $2 WHERE posted_channel = $1",
     ] {
         sqlx::query(sql).bind(from).bind(to).execute(&mut *tx).await?;
     }

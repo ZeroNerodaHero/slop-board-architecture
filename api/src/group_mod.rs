@@ -1951,7 +1951,7 @@ pub(crate) async fn moderated(s: &AppState, who: &crate::auth::Account, group: &
     Ok((user, name))
 }
 
-async fn sees_roster(s: &AppState, group: &str, me: Option<&crate::auth::Account>) -> Result<(), ApiError> {
+pub(crate) async fn sees_roster(s: &AppState, group: &str, me: Option<&crate::auth::Account>) -> Result<(), ApiError> {
     let (public, adult): (bool, bool) = sqlx::query_as("SELECT public, adult_content FROM groups WHERE name = $1").bind(group).fetch_one(&s.db).await?;
     if crate::moderate::roster_public(public, adult) {
         return Ok(());
@@ -2164,6 +2164,7 @@ async fn delete_line(s: AppState, who: crate::auth::Account, group: String, chan
         .bind(&id)
         .execute(&mut *held.tx)
         .await?;
+    crate::media::line_deleted(&mut held.tx, &group, &held.room, &crate::chat::media_on(&line)).await?;
     crate::chat::remove_line(held, &mut r, &id).await?;
     if unpinned.rows_affected() > 0 {
         groups::tell_channel(&s, &group, &channel, "unpin", json!({ "channel": channel, "id": id })).await;

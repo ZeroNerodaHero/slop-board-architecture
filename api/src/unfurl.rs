@@ -278,7 +278,7 @@ async fn html_page(url: &Url) -> Option<Page> {
 
 fn place_key(place: &Place) -> String {
     match place {
-        Place::Group { group, .. } => format!("group:{group}"),
+        Place::Group { room, .. } => format!("group:{room}"),
         Place::Dm { a, b } => format!("dm:{a}:{b}"),
     }
 }

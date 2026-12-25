@@ -261,7 +261,7 @@ async fn new_thumb(s: &AppState, id: Uuid, original: &[u8], side: u32) -> Option
         log::warn!("chat picture thumbnail {key}: {e}");
         return Some(drawn);
     }
-    if !matches!(media::access(&s.db, Kind::Image, id, None).await, Ok(Some(media::Access::Public))) {
+    if !matches!(media::access(&s.db, Kind::Image, id, None, false).await, Ok(Some(media::Access::Public))) {
         if let Err(e) = s3::delete(&s.s3, &key).await {
             log::warn!("chat picture thumbnail {key}: {e}");
         }
@@ -290,7 +290,8 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad picture"));
     };
     let viewer = me.map(|m| m.id);
-    let Some(access) = media::access(&s.db, Kind::Image, id, viewer).await? else {
+    let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
+    let Some(access) = media::access(&s.db, Kind::Image, id, viewer, site_admin).await? else {
         return Err(media::missing(&s.db, Kind::Image, id).await);
     };
     if let Some(no) = media::refused(&access) {
@@ -300,7 +301,6 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
         return Err(media::missing(&s.db, Kind::Image, id).await);
     };
     let uploader = viewer.is_some() && by == viewer;
-    let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
     if moderate::hidden(nsfw, in_group, adult_now.unwrap_or(false), uploader || site_admin) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, moderate::HIDDEN));
     }

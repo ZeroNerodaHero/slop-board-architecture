@@ -282,6 +282,8 @@ While it is on:
 - the member list is not public, whatever `public` says (`moderate::roster_public`: public only
   when `public && !adult_content`). The room's `roster`, `GET /api/groups/:group/members` and
   `GET /api/groups/:group/members/:name` (`sees_roster`) answer it only to members and site admins.
+  The group's emotes (`GET /api/groups/:group/emotes`) and the pictures, videos and voice messages
+  in its channels do too (`media::access`: 403 `nsfw. join to see`).
   The room's `voice` (who is in which voice channel) follows the same rule
   (`moderate::sees_group`): `{}` for anyone else.
 - the group's events topic follows the same rule, below.

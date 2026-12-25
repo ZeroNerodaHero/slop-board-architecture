@@ -1708,6 +1708,14 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
     Ok(Said { id, censored: censored.then_some(settled), again: false })
 }
 
+pub(crate) fn media_on(line: &Line) -> Vec<(crate::media::Kind, &str)> {
+    use crate::media::Kind;
+    let pictures = line.image.iter().chain(&line.images).chain(line.video.iter().map(|v| &v.poster)).map(|id| (Kind::Image, id.as_str()));
+    let video = line.video.iter().map(|v| (Kind::Video, v.id.as_str()));
+    let audio = line.audio.iter().map(|a| (Kind::Audio, a.id.as_str()));
+    pictures.chain(video).chain(audio).collect()
+}
+
 const DELETED_SECS: u64 = 60;
 
 fn deleted_key(channel: Uuid, id: &str) -> String {
