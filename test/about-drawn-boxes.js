@@ -63,9 +63,12 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  const fonts = { asked: 0 };
+  const held = new Promise((done) => (fonts.arrive = done));
   if (lateFonts)
     await context.route(/\.woff2$/, async (route) => {
-      await wait(FONT_MS);
+      fonts.asked += 1;
+      await held;
       await route.continue().catch(() => undefined);
     });
   const live = { blocks, cols };
@@ -94,7 +97,7 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
   const page = await context.newPage();
   page.setDefaultTimeout(SLOW_MS);
   page.setDefaultNavigationTimeout(SLOW_MS);
-  const at = { page, api, blocks, phone, engine, context, errors: [] };
+  const at = { page, api, blocks, phone, engine, context, fonts, errors: [] };
   page.on('pageerror', (e) => e.message.includes('access control checks') || at.errors.push(e.message));
 
   at.look = () =>
@@ -506,10 +509,15 @@ const CASES = {
     blocks: HEADINGS,
     lateFonts: true,
     run: async (at) => {
-      const early = await at.page.evaluate(() => [...document.fonts].filter((font) => font.status === 'loaded').map((font) => font.family));
+      const loaded = () => at.page.evaluate(() => [...document.fonts].filter((font) => font.status === 'loaded').map((font) => font.family));
+      await at.still();
+      const early = await loaded();
       expect(early.length === 0, `${early} is there before the page is measured`);
+      expect(at.fonts.asked > 0, 'the page asked for no font');
+      at.fonts.arrive();
       await wait(FONT_MS);
-      await at.page.evaluate(() => document.fonts.ready);
+      await at.page.evaluate(() => document.fonts.ready.then(() => undefined));
+      expect((await loaded()).length > 0, 'the fonts did not arrive');
       const short = (await at.still()).filter((b) => b.over > 1);
       expect(short.length === 0, `${short.length} boxes are too short after the fonts arrive, the worst by ${Math.max(0, ...short.map((b) => b.over))} px`);
       await at.unsaved('after the fonts arrive');
