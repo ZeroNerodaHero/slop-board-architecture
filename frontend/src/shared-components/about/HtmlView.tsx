@@ -5,7 +5,7 @@ import { ExternalLink } from '@/shared-components/ExternalLink';
 import { cn } from '@/utils/cn';
 
 import { untangle } from './directions';
-import { textPieces } from './long-words';
+import { CUT, textRuns } from './long-words';
 
 export const FROM = 'posted on this profile.';
 
@@ -31,7 +31,17 @@ const TAGS: Record<string, string> = {
 };
 
 function render(node: Node, key: string, plain: boolean): ReactNode {
-  if (node.nodeType === Node.TEXT_NODE) return textPieces(node.textContent ?? '');
+  if (node.nodeType === Node.TEXT_NODE) {
+    return textRuns(node.textContent ?? '').map((run, i) =>
+      typeof run === 'string' ? (
+        run
+      ) : (
+        <span key={`${key}.${i}`} data-cut="">
+          {run}
+        </span>
+      )
+    );
+  }
   if (!(node instanceof Element)) return null;
   const tag = node.tagName.toLowerCase();
   const kids = Array.from(node.childNodes, (child, i) => render(child, `${key}.${i}`, plain));
@@ -76,6 +86,6 @@ export function HtmlView({ html, className, plain = false }: { html: string; cla
     return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), plain));
   }, [html, plain]);
   return (
-    <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, TYPED, className)}>{nodes}</div>
+    <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, TYPED, CUT, className)}>{nodes}</div>
   );
 }

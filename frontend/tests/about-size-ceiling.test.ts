@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { textPieces } from '../src/shared-components/about/long-words.ts';
+import { RUN_MAX, textRuns } from '../src/shared-components/about/long-words.ts';
 
 const src = (file: string) => readFileSync(join(import.meta.dirname, '../src/shared-components/about', file), 'utf8');
 
@@ -19,15 +19,44 @@ test('size marks that grow letters stop at one ceiling, which three of the large
   assert.ok(src('HtmlView.tsx').includes('[&:not([contenteditable])_[data-size]_[data-size]_[data-size]_[data-size]]:contents'));
 });
 
-test('a very long word is drawn in pieces, everything else in one', () => {
-  for (const text of ['', 'plain words', 'w'.repeat(200), '字'.repeat(2000), 'word '.repeat(2000)]) assert.deepEqual(textPieces(text, true), [text]);
-  const long = `a ${'😀W/'.repeat(400)} b`;
-  const pieces = textPieces(long, true);
-  assert.equal(pieces.join(''), long);
-  assert.ok(pieces.length > 10 && pieces.every((piece) => piece.isWellFormed() && [...piece].length <= 20));
-  for (const letter of ['👨‍👩‍👧', 'e\u0301', '👍🏽', '❤️', '🇫🇷'])
-    for (const piece of textPieces(letter.repeat(600), true)) assert.equal(piece.length % letter.length, 0, letter);
-  assert.deepEqual(textPieces(long, false), [long]);
+test('a run people write is one text, however it is made', () => {
+  assert.equal(RUN_MAX, 2_048);
+  for (const unit of ['w', 'fi', 'لا', '=', '😀', 'ab\u00a0', 'བཀྲ་ཤིས་', 'https://shop.example/office/first?offer=waffle&']) {
+    const letters = [...unit.repeat(RUN_MAX)];
+    for (const length of [201, 400, 1_000, RUN_MAX]) {
+      const run = letters.slice(0, length).join('');
+      assert.deepEqual(textRuns(`see ${run} there`, true), [`see ${run} there`], `${length} of ${unit}`);
+    }
+  }
+  for (const text of ['', 'plain words', '字'.repeat(9_000), 'word '.repeat(2_000)]) assert.deepEqual(textRuns(text, true).join(''), text);
+});
+
+test('a longer run is drawn in short pieces, the words around it whole', () => {
+  const run = 'W/'.repeat(1_025);
+  const [before, pieces, after, ...more] = textRuns(`a ${run} b`, true);
+  assert.deepEqual([before, after, more], ['a ', ' b', []]);
+  assert.ok(Array.isArray(pieces) && pieces.length > 100 && pieces.every((piece) => piece.length <= 20));
+  assert.equal(pieces.join(''), run);
+  assert.deepEqual(textRuns(run, false), [run]);
+});
+
+test('no cut falls inside letters that are drawn as one', () => {
+  for (const letter of ['👨\u200d👩\u200d👧', '👩\u200d💻', 'e\u0301', '👍🏽', '❤️', '🇫🇷', '1️⃣', 'لا', 'لَا', 'क्ष', 'ക്ഷ', 'ක්\u200dෂ'])
+    for (const lead of ['', 'a', 'ab']) {
+      const pieces = textRuns(lead + letter.repeat(2_500), true).flat();
+      assert.ok(pieces.length > 50, letter);
+      let at = -lead.length;
+      for (const piece of pieces) {
+        assert.equal(Math.max(at, 0) % letter.length, 0, `${letter} after ${lead.length}`);
+        at += piece.length;
+      }
+    }
+});
+
+test('letters a font may join are drawn apart in a cut run', () => {
+  assert.match(src('long-words.ts'), /\[data-cut\]\]:\[font-variant-ligatures:none\]/);
+  assert.match(src('HtmlView.tsx'), /SIZED, TYPED, CUT, className/);
+  assert.match(src('RichText.tsx'), /\$\{SIZED\} \$\{TYPED\} \$\{CUT\}/);
 });
 
 test('scripts written without spaces stay in one piece', () => {
@@ -38,7 +67,7 @@ test('scripts written without spaces stay in one piece', () => {
     ['Myanmar', 'ကလေးများသည်ကျောင်းသို့သွားကြသည်']
   ]) {
     const text = words.repeat(100);
-    assert.deepEqual(textPieces(text, true), [text], script);
+    assert.deepEqual(textRuns(text, true), [text], script);
   }
 });
 
