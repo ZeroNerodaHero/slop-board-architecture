@@ -8,9 +8,10 @@ const STRIP = 0.1;
 const HAIR = 1;
 const COVERS = 'dialog[open], [role="dialog"], [data-covers]';
 
-export function hides(cover: Box, lines: Box): boolean {
+export function hides(cover: Box, lines: Box, blocks = false): boolean {
   const beside = Math.max(0, cover.left - lines.left) + Math.max(0, lines.right - cover.right);
-  return cover.top <= lines.top + HAIR && cover.bottom >= lines.bottom - HAIR && beside <= (lines.right - lines.left) * STRIP + HAIR;
+  const beyond = Math.max(0, cover.top - lines.top - HAIR) + Math.max(0, lines.bottom - cover.bottom - HAIR);
+  return beyond <= (blocks ? (lines.bottom - lines.top) * STRIP : 0) && beside <= (lines.right - lines.left) * STRIP + HAIR;
 }
 
 function onScreen(el: HTMLElement): Box | null {
@@ -27,9 +28,11 @@ function layer(el: Element): number {
   return z;
 }
 
+const blocksPage = (cover: Element) => cover.closest('dialog:modal') !== null;
+
 function above(cover: Element, lines: Element): boolean {
   if (cover.contains(lines)) return false;
-  if (cover.closest('dialog:modal')) return true;
+  if (blocksPage(cover)) return true;
   const by = layer(cover) - layer(lines);
   return by > 0 || (by === 0 && (lines.compareDocumentPosition(cover) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
 }
@@ -40,7 +43,7 @@ export function linesCovered(lines: Lines): boolean {
   if (!box) return false;
   const full = document.fullscreenElement;
   if (hidden(el) || (full && !full.contains(el))) return true;
-  return [...document.querySelectorAll(COVERS)].some((cover) => hides(cover.getBoundingClientRect(), box) && !hidden(cover) && above(cover, el));
+  return [...document.querySelectorAll(COVERS)].some((cover) => hides(cover.getBoundingClientRect(), box, blocksPage(cover)) && !hidden(cover) && above(cover, el));
 }
 
 export function lookAgain(look: () => void): () => void {
