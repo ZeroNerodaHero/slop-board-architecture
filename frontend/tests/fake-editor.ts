@@ -396,6 +396,12 @@ const selection = {
   get anchorOffset() {
     return this.range?.startOffset ?? 0;
   },
+  get focusNode() {
+    return this.range?.endContainer ?? null;
+  },
+  get focusOffset() {
+    return this.range?.endOffset ?? 0;
+  },
   getRangeAt() {
     return this.range!;
   },
@@ -404,6 +410,12 @@ const selection = {
   },
   addRange(range: FakeRange) {
     this.range = range;
+  },
+  selectAllChildren(node: FakeNode) {
+    this.setBaseAndExtent(node, 0, node, node.size);
+  },
+  collapseToEnd() {
+    this.range!.collapse();
   },
   collapse(node: FakeNode, offset: number) {
     this.setBaseAndExtent(node, offset, node, offset);
@@ -435,7 +447,11 @@ const page = Object.assign(new FakeElement('#document'), {
     };
   },
   queryCommandState: () => false,
-  execCommand: (name: string, _?: boolean, value = '') => command(name, value)
+  execCommand(name: string, _?: boolean, value = '') {
+    if (name !== 'insertText' || !selection.range || box().contains(selection.range.startContainer)) return command(name, value);
+    put(value);
+    return true;
+  }
 });
 
 const frames: (() => void)[] = [];
