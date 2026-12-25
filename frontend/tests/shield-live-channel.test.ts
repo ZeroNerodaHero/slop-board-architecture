@@ -107,11 +107,12 @@ const CLIPS = '55555555-5555-4555-8555-555555555555'
 const { K, epoch } = await createEpoch(BEN.signer, SID, 1, 'create', [ANN.id, BEN.id], null)
 const wrap = wrapWire(await wrapTo(BEN.signer, ANN.pub, SID, 1, K))
 
-const sealedBy = async (n: number, text: string, cid: string, channel: string) => ({
+const sealedBy = async (n: number, text: string, cid: string, channel: string, reply: string | null = null) => ({
   id: `s${n}`, from: 'ben', from_id: BEN.id, verified: true, groups: [], avatar: null, at: Date.now(), reactions: [], channel,
-  sealed: (await sealGroup(BEN.signer, { sid: SID, cid, epoch: 1, K }, textInner(text))).wire
+  sealed: (await sealGroup(BEN.signer, { sid: SID, cid, epoch: 1, K }, textInner(text, reply ? { reply: { id: reply } } : undefined))).wire
 })
 let posted: Row[] = []
+let earlier: Row[] = []
 const members = [ANN, BEN].map((one) => ({ name: one.name, id: one.id, kid: one.wire.kid }))
 globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
   const path = new URL(String(input), 'http://local').pathname
@@ -134,18 +135,18 @@ globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
     posted.push(body)
     return Response.json({ id: `s${100 + posted.length}`, from: 'ann', from_id: ANN.id, verified: true, groups: [], avatar: null, at: Date.now(), reactions: [], channel: path.split('/')[5], sealed: body.sealed }, { status: 201 })
   }
-  if (path.endsWith('/sealed')) return Response.json({ lines: [], next: null })
+  if (path.endsWith('/sealed')) return Response.json({ lines: path.includes('/clips/') ? earlier : [], next: null })
   if (path.endsWith('/messages')) return Response.json({ general: [] })
   return Response.json({})
 }) as typeof fetch
 
 const { startEvents } = await import('../src/infra/events.ts')
 const { enterRoom } = await import('../src/infra/atoms/room-atoms.ts')
-const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+const { lineKey, serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { loadMe } = await import('../src/infra/atoms/auth-atoms.ts')
 const { shieldStateAtom } = await import('../src/infra/atoms/shield-state.ts')
 const { unlockShield } = await import('../src/infra/atoms/shield-atoms.ts')
-const { groupKeysAtom } = await import('../src/infra/atoms/shield-group-atoms.ts')
+const { groupKeysAtom, openLines } = await import('../src/infra/atoms/shield-group-atoms.ts')
 const { send } = await import('../src/infra/shield/group-crypto.ts')
 const { store } = await import('../src/infra/store.ts')
 
@@ -184,4 +185,30 @@ test('a line can be sent in an encrypted channel made while the page is open, se
   const read = await openGroup(posted[0]!.sealed as never, { sid: SID, cid: CLIPS, rowFrom: ANN.id, senderKey: async () => ANN.pub, epochKey: async () => K })
   assert.equal(read.state, 'ok')
   assert.ok(shown().includes('ok:hi ben'), shown().join())
+})
+
+test('a reply in an encrypted channel says deleted when its line is deleted, and after a reload when the page has a hole there', async () => {
+  const gone = (id: string) => store.get(chat.deletedAtom).has(lineKey('clips', id))
+  const quoted = (id: string) => store.get(chat.linesAtom).find((line) => line.id === id)?.reply?.text
+  const say = async (n: number, text: string, reply: string | null = null) => {
+    const line = await sealedBy(n, text, CLIPS, 'clips', reply)
+    hear({ type: 'group', group: 'club', what: 'sealed', channel: 'clips', line })
+    await until(() => store.get(chat.linesAtom).find((l) => l.id === `s${n}`)?.lock === 'ok', () => shown().join())
+    return line
+  }
+  await say(201, 'first')
+  await say(202, 'second')
+  const kept = [await say(200, 'oldest'), await say(203, 'to first', 's201'), await say(204, 'to second', 's202'), await say(205, 'to an older one', 's7')]
+  assert.deepEqual([quoted('s203'), quoted('s204'), quoted('s205')], ['first', 'second', 'hello from ben'])
+  hear({ type: 'group', group: 'club', what: 'sealed_delete', channel: 'clips', id: 's201' })
+  assert.deepEqual([gone('s201'), gone('s202')], [true, false])
+
+  earlier = kept
+  chat.emptyChannel('clips')
+  store.set(chat.deletedAtom, new Set<string>())
+  await until(() => gone('s201') && gone('s202') && quoted('s205') !== undefined, () => shown().join())
+  assert.equal(gone('s7'), false, 'older than the page')
+  store.set(chat.deletedAtom, new Set<string>())
+  await openLines('club', store.get(chat.linesAtom))
+  assert.equal(gone('s201'), false, 'lines that are no page prove nothing')
 })

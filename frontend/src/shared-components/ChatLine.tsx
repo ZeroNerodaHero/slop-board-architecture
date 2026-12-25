@@ -270,10 +270,14 @@ export function quoteWords(q: Pick<Quoted, 'text' | 'images' | 'video' | 'audio'
   return '';
 }
 
+export function DeletedMessage() {
+  return <span className="truncate italic text-textTertiary">deleted message</span>;
+}
+
 export function ReplyQuote({ shape, quote, onJump, color }: { shape: ChatStyle; quote: Quoted; onJump?: () => void; color?: string }) {
   const words = quoteWords(quote);
   const body = quote.gone ? (
-    <span className="truncate italic text-textTertiary">original message was deleted</span>
+    <DeletedMessage />
   ) : quote.waiting ? (
     <span aria-hidden>&nbsp;</span>
   ) : (

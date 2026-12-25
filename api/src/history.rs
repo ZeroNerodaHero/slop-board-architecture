@@ -11,7 +11,7 @@ use sqlx::PgPool;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-use crate::chat::{line_from, room_key, with_faces, ChatState, Line, Reply, HISTORY_LINES, KEEP_LINES, ROOM_TTL_SECS};
+use crate::chat::{lines_from, room_key, with_faces, ChatState, Line, Reply, HISTORY_LINES, KEEP_LINES, ROOM_TTL_SECS};
 use crate::groups::Badge;
 use crate::reactions::with_reactions;
 use crate::set_aside::{key_sql, named_sql};
@@ -216,6 +216,19 @@ pub(crate) async fn store(
     .bind(audio)
     .execute(db)
     .await?;
+    Ok(())
+}
+
+pub(crate) async fn unquote(db: impl sqlx::PgExecutor<'_>, key: &str, id: &str) -> Result<(), sqlx::Error> {
+    let Some((at, seq)) = at_seq(id) else { return Ok(()) };
+    sqlx::query("UPDATE chat_lines SET reply = $5 WHERE channel = $1 AND (at, seq) > ($2, $3) AND reply->>'id' = $4")
+        .bind(key)
+        .bind(at)
+        .bind(seq)
+        .bind(id)
+        .bind(json!(Reply::gone(id)))
+        .execute(db)
+        .await?;
     Ok(())
 }
 
@@ -510,21 +523,23 @@ async fn redis_older(s: &ChatState, room: &str, id: &str, limit: usize) -> Resul
     };
     let mut r = s.redis.clone();
     let reply: StreamRangeReply = r.xrevrange_count(room_key(room), end, "-", limit).await?;
-    let mut lines: Vec<Line> = reply.ids.into_iter().filter_map(line_from).collect();
+    let mut lines = lines_from(&mut r, room, reply.ids).await?;
     with_faces(&s.db, &mut lines).await;
     Ok(lines)
 }
 
 async fn redis_line(s: &ChatState, room: &str, id: &str) -> Result<Option<Line>, ApiError> {
-    let hit: StreamRangeReply = s.redis.clone().xrange_count(room_key(room), id, id, 1).await?;
-    let mut line = hit.ids.into_iter().find_map(line_from);
+    let mut r = s.redis.clone();
+    let hit: StreamRangeReply = r.xrange_count(room_key(room), id, id, 1).await?;
+    let mut line = lines_from(&mut r, room, hit.ids).await?.pop();
     with_faces(&s.db, line.iter_mut()).await;
     Ok(line)
 }
 
 async fn redis_newer(s: &ChatState, room: &str, id: &str) -> Result<Vec<Line>, ApiError> {
-    let newer: StreamRangeReply = s.redis.clone().xrange_count(room_key(room), format!("({id}"), "+", WINDOW).await?;
-    let mut lines: Vec<Line> = newer.ids.into_iter().filter_map(line_from).collect();
+    let mut r = s.redis.clone();
+    let newer: StreamRangeReply = r.xrange_count(room_key(room), format!("({id}"), "+", WINDOW).await?;
+    let mut lines = lines_from(&mut r, room, newer.ids).await?;
     with_faces(&s.db, &mut lines).await;
     Ok(lines)
 }
@@ -532,7 +547,7 @@ async fn redis_newer(s: &ChatState, room: &str, id: &str) -> Result<Vec<Line>, A
 pub(crate) async fn line_at(db: impl sqlx::PgExecutor<'_>, redis: &mut crate::timings::Redis, room: &str, id: &str) -> Result<Option<Line>, ApiError> {
     let id = stream_id(id)?;
     let hit: StreamRangeReply = redis.xrange_count(room_key(room), &id, &id, 1).await?;
-    if let Some(line) = hit.ids.into_iter().find_map(line_from) {
+    if let Some(line) = lines_from(redis, room, hit.ids).await?.pop() {
         return Ok(Some(line));
     }
     let row: Option<LineRow> = sqlx::query_as(&one_line_sql()).bind([room].as_slice()).bind(&id).fetch_optional(db).await?;
@@ -909,7 +924,7 @@ mod tests {
         let al_name = format!("al{run}");
         let al = row(&pool, &al_name, Some("h")).await;
         let bo = row(&pool, &format!("bo{run}"), Some("h")).await;
-        let quote = Reply { id: "1729000000000-0".into(), from: "bo".into(), text: "hi al".into(), verified: true, avatar: None, images: 0, video: false, audio: false };
+        let quote = Reply::Said(crate::chat::Quote { id: "1729000000000-0".into(), from: "bo".into(), text: "hi al".into(), verified: true, avatar: None, images: 0, video: false, audio: false });
         store(&pool, &general, "1729000000000-0", ("bo", Some(bo)),"hi al", None, (None, None), true, &[], None, &[]).await.unwrap();
         store(&pool, &general, "1729000000001-0", (&al_name, Some(al)),"one", None, (None, None), true, &[], Some(&quote), &[]).await.unwrap();
         store(&pool, &clips, "1729000000002-0", (&al_name, Some(al)),"two", None, (None, None), true, &[], None, &[]).await.unwrap();
@@ -921,8 +936,7 @@ mod tests {
         let all = by_account(&pool, &rooms, al, None, 50).await.unwrap();
         let got: Vec<(&str, &str)> = all.iter().map(|(room, l)| (room.as_str(), l.text.as_str())).collect();
         assert_eq!(got, vec![(general.as_str(), "three"), (clips.as_str(), "two"), (general.as_str(), "one")]);
-        let reply = all[2].1.reply.as_ref().expect("the reply's quote rides along");
-        assert_eq!((reply.from.as_str(), reply.text.as_str()), ("bo", "hi al"));
+        assert_eq!(all[2].1.reply.as_ref(), Some(&quote), "the reply's quote rides along");
 
         let first = by_account(&pool, &rooms, al, None, 1).await.unwrap();
         assert_eq!(first[0].1.text, "three");

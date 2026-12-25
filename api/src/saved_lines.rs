@@ -7,7 +7,7 @@ use sqlx::PgPool;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::chat::{line_from, room_key, Line};
+use crate::chat::{lines_from, room_key, Line};
 use crate::set_aside::{begin_in, key_sql, Begun};
 use crate::timings::{Dir, Outcome, Redis};
 
@@ -193,16 +193,22 @@ async fn copy_lines(db: &PgPool, redis: &Redis, room: &Room, ids: &[String]) -> 
 async fn copy_together(db: &PgPool, redis: &Redis, room: &Room, ids: &[String]) -> Result<usize, Fail> {
     let (Some(first), Some(last)) = (ids.first(), ids.last()) else { return Ok(0) };
     let Begun { mut tx, room: Some(now), key } = begin_in(db, &room.name, room.uid).await? else { return Ok(0) };
-    crate::reactions::lock_lines(&mut tx, &key, ids).await?;
-    let still: StreamRangeReply = redis.clone().xrange(room_key(&now), first, last).await?;
     let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
-    let mut saved = 0;
-    for line in still.ids.into_iter().filter(|entry| wanted.contains(entry.id.as_str())).filter_map(line_from) {
-        store_line(&mut tx, &key, &line).await?;
-        saved += 1;
+    let mut r = redis.clone();
+    let mut read = async || {
+        let still: StreamRangeReply = r.xrange(room_key(&now), first, last).await?;
+        lines_from(&mut r, &now, still.ids.into_iter().filter(|entry| wanted.contains(entry.id.as_str())).collect()).await
+    };
+    let mut held = ids.to_vec();
+    held.extend(read().await?.iter().filter_map(|line| line.reply.as_ref()).map(|reply| reply.id().to_owned()));
+    held.sort_by_key(|id| crate::socket::id_parts(id));
+    crate::reactions::lock_lines(&mut tx, &key, &held).await?;
+    let lines = read().await?;
+    for line in &lines {
+        store_line(&mut tx, &key, line).await?;
     }
     tx.commit().await?;
-    Ok(saved)
+    Ok(lines.len())
 }
 
 async fn store_line(tx: &mut sqlx::PgConnection, key: &str, line: &Line) -> Result<(), sqlx::Error> {

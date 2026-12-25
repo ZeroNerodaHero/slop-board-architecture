@@ -132,7 +132,7 @@ function hooksFor(group: string): SealHooks {
     older: async (channel, before) => {
       const page = await groupApi.lines(group, channel, { before, limit: PAGE });
       const lines = page.lines.filter(isSealedLine).map(lineOf);
-      void openLines(group, lines);
+      void openLines(group, lines, true);
       return { lines, next: page.next };
     },
     react: (channel, line, emoji, on, as) => {
@@ -160,10 +160,10 @@ function hooksFor(group: string): SealHooks {
   };
 }
 
-export function openLines(group: string, lines: ChatLine[]): Promise<void> {
+export function openLines(group: string, lines: ChatLine[], page = false): Promise<void> {
   if (lines.length === 0) return Promise.resolve();
   return groupCrypto()
-    .then((m) => m.openLines(group, lines))
+    .then((m) => m.openLines(group, lines, page))
     .catch(() => undefined);
 }
 
@@ -182,7 +182,7 @@ async function loadChannel(group: string, channel: string) {
     if (current !== group) return;
     const lines = late.redo(page.lines.filter(isSealedLine).map(lineOf), channel);
     serverChat(group).putSealed(channel, lines, page.next);
-    void openLines(group, lines);
+    void openLines(group, lines, true);
   } catch {
     loaded.delete(channel);
   } finally {
