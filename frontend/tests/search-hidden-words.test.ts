@@ -12,10 +12,10 @@ const { SearchResults } = await import('../src/app/search/SearchResults.tsx')
 
 const none = { items: [], more: false }
 const thread = (slug: string, more: object) => ({ board: 'tech', hue: 10, slug, subject: 'apple pie', archived: false, at: 1, line: null, ...more })
-const shown = (threads: ReturnType<typeof thread>[]) => {
-  const found = { words: 'apple', boards: none, threads: { items: threads, more: false }, replies: none, groups: none, people: none }
+const shown = (threads: ReturnType<typeof thread>[], replies: ReturnType<typeof thread>[] = []) => {
+  const found = { words: 'apple', boards: none, threads: { items: threads, more: false }, replies: { items: replies.map((one, i) => ({ id: i + 2, ...one })), more: false }, groups: none, people: none }
   const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(SearchResults, { found })))
-  return [...html.matchAll(/href="\/board\/tech\/(\w+)"/g)].map((link) => link[1])
+  return [...html.matchAll(/href="\/board\/tech\/(\w+)["#?]/g)].map((link) => link[1])
 }
 
 test('a thread found by its title is left out for a hidden word in its first text, as on its board', () => {
@@ -32,4 +32,9 @@ test('only words a reader sees count, as on the board', () => {
 
 test('a thread without its first text is judged by its title and its line', () => {
   assert.deepEqual(shown([thread('archived', { archived: true, excerpt: null }), thread('older', {}), thread('titled', { subject: 'rotten apple', excerpt: null }), thread('lined', { line: 'a rotten apple' })]), ['archived', 'older'])
+})
+
+test('a reply is left out with the thread its board hides', () => {
+  const line = 'an apple'
+  assert.deepEqual(shown([], [thread('bad', { line, excerpt: 'a **Rotten** core' }), thread('good', { line, excerpt: 'a good core' }), thread('archived', { line, archived: true, excerpt: null })]), ['good', 'archived'])
 })

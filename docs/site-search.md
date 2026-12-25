@@ -12,7 +12,7 @@ one box that finds boards, threads, replies, groups and people. today only the p
 {
   "boards":  { "items": [{ "slug", "title", "hue" }], "more": false },
   "threads": { "items": [{ "board", "hue", "slug", "subject", "archived", "at", "line", "excerpt" }], "more": false },
-  "replies": { "items": [{ "board", "hue", "slug", "subject", "archived", "id", "at", "line" }], "more": true },
+  "replies": { "items": [{ "board", "hue", "slug", "subject", "archived", "id", "at", "line", "excerpt" }], "more": true },
   "groups":  { "items": [{ "name", "slug", "title", "tag", "color", "icon", "mine", "line" }], "more": false },
   "people":  { "items": [{ "name", "verified", "oauth_verified", "avatar", "following" }], "more": false }
 }
@@ -21,8 +21,9 @@ one box that finds boards, threads, replies, groups and people. today only the p
 - 5 of each kind at most. `more` says there is at least one more.
 - `line` is the piece of the text around the first found word, 200 letters at most. a thread found by its title has
   `line: null`.
-- `excerpt` is the start of the first post that the board's list has too. it is never shown: the page checks it for
-  hidden words. an archived thread has `excerpt: null`, because the archive checks the title only.
+- `excerpt` is the start of the thread's first post that the board's list has too, 140 letters at most, also on a reply.
+  it is never shown: the page checks it for hidden words. an archived thread has `excerpt: null`, because the archive
+  checks the title only.
 - 64 letters and 6 words at most, the rest is cut. without one word of two letters the answer is empty.
 - never cached, because your own groups are in it.
 - 180 searches a minute per ip (429), and 1.5 seconds for all the queries of one search (503 `search took too long`).
@@ -48,7 +49,8 @@ one box that finds boards, threads, replies, groups and people. today only the p
 - who wrote a thread or a reply, named or not.
 
 the site has no nsfw boards and no way to block a person, so there is no rule for them here. hidden words are kept
-in the page, so the page leaves out the threads a board leaves out, and replies whose title or line has such a word.
+in the page, so the page leaves out the threads a board leaves out with their replies, and replies whose line has such a
+word.
 
 ## speed
 
