@@ -6720,6 +6720,34 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn db_a_friend_ask_without_a_row_of_its_own_still_reaches_an_open_page() {
+        for (tag, follows, told, rows) in [("nrf", true, vec!["target"], vec![]), ("nrp", false, vec![], vec!["friend_ask"])] {
+            let room = AskRoom::new(tag).await;
+            if follows {
+                room.follow(&room.asker, &room.target).await;
+            }
+            let since = room.last_event().await;
+            let id = room.ask(room.posts[0]).await;
+            assert_eq!(room.waiting().await, vec![(id.to_string(), room.posts[0])], "{tag}");
+            assert_eq!(room.named_in("asks_changed", &since).await, told, "{tag}");
+            assert_eq!(room.heard(&room.target, &since).await.iter().map(|(kind, _)| kind.as_str()).collect::<Vec<_>>(), rows, "{tag}");
+            assert!(room.heard(&room.asker, &since).await.is_empty() && room.follows_told(&since).await.is_empty(), "{tag}: the asker hears nothing");
+            assert_eq!(room.stored_notes().await, 1, "{tag}");
+
+            let since = room.last_event().await;
+            assert_eq!(room.ask(room.posts[0]).await, id);
+            room.ask(room.posts[1]).await;
+            assert!(room.named_in("asks_changed", &since).await.is_empty(), "{tag}: a request that is open already is not told again");
+            room.decline(id).await;
+            let since = room.last_event().await;
+            room.ask(room.posts[1]).await;
+            assert!(room.named_in("asks_changed", &since).await.is_empty() && room.heard(&room.target, &since).await.is_empty(), "{tag}: a declined request stays quiet");
+            room.gone().await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn db_a_declined_friend_ask_to_a_guest_post_tells_the_person_who_declined() {
         let room = AskRoom::new("dcg").await;
         let (cookie, post, _) = room.guest().await;

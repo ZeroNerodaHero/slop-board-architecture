@@ -247,7 +247,10 @@ async fn friend_ask_row(s: &AppState, to: Uuid, request: Uuid, from: Uuid) -> Re
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
-    let Some((id, at_ms)) = row else { return Ok(()) };
+    let Some((id, at_ms)) = row else {
+        asks_changed(s, to).await;
+        return Ok(());
+    };
     clip(&s.db, &[to]).await;
     let made = Made { to: HashMap::from([(target.name, id)]), at_ms, text, channel: None, sealed: false };
     tell(&s.redis, Kind::FriendAsk, &actor, &made).await;

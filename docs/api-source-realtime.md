@@ -379,6 +379,8 @@ fact goes out first, row or no row, so the followed login's open pages read the 
 `async fn friend_accepted`: A friend request was accepted (boards.rs `anon_accept`, after the commit): the
 `follows_changed` fact once to each of the two, whichever follows were new, then a row for each new follow.
 
+`async fn friend_asked`: A friend request came: its row and the `notify` fact, or, when it gets no row, an `asks_changed` fact.
+
 `async fn friend_ask_done`: A friend request ended: its row goes with a `notify_removed` fact, and the person it was sent to
 (`asked`) gets an `asks_changed` fact, row or no row. The asker gets neither. `None` when the request goes on and is rung again.
 
